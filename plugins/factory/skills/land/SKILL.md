@@ -179,7 +179,7 @@ Only when the batch isn't clear. Ask `land-check`'s `question` literally, as pri
 your own. Its fullest form, each clause there only when some change in the batch has what it
 names:
 
-> `Land <n> changes in this order, <NNN-slug, NNN-slug>, each shipped with its approver's impact as shown, or the one you give, its acceptance checks run as shown, and again as stacked (or passed as shown, and run again as stacked, when every change with checks has them passed), its person's steps run or confirmed by you as shown, its skills' cases run as shown (at most $<total>), its slow gate run once at the tip, its failed, inconclusive or skipped skills' cases approved as shown, its host probe's refusals approved as shown, its undone notes carried, filed as bugs or dropped and its assumed decisions confirmed as shown, its agents' nits filed as shown, its looks filed as shown, its approver's notes seen as shown, its agents' findings read as shown, with how to recover shown, each change's deploy (<command>) run from the main checkout after its close, in order, stopping at the first owed or failed, each change's cleanup (<command>) run from the main checkout as its close's last step, what its changes set for a close to run taking effect as shown, committed, stacked in this order on <base>, gated once at the tip (a change alone on the base reusing its round gate where that passed on the tree that lands, running only what a round check left out; a red tip bisected, the change at fault left out with why and the rest landed; a conflict resolved by one landing agent and reviewed again), brought up to date as often as <base> moves while landing, up to <moves> times (a move that touches only the register rebased as each change closes, never gated or reviewed again), and closed in order, pushed as git.push says? (yes / yes, with a change / leave one out / no)`
+> `Land <n> changes in this order, <NNN-slug, NNN-slug>, each shipped with its approver's impact as shown, or the one you give, its acceptance checks run as shown, and again as stacked (or passed as shown, and run again as stacked, when every change with checks has them passed), its person's steps run or confirmed by you as shown, its skills' cases run as shown (at most $<total>), its slow gate run once at the tip, its failed, inconclusive or skipped skills' cases approved as shown, its host probe's refusals approved as shown, its undone notes carried, filed as bugs or dropped and its assumed decisions confirmed as shown, its agents' nits filed as shown, its looks filed as shown, its approver's notes seen as shown, its agents' findings read as shown, with how to recover shown, each change's deploy (<command>) run from the main checkout after its close, in order, stopping at the first deploy that stops, each change's cleanup (<command>) run from the main checkout as its close's last step, what its changes set for a close to run taking effect as shown, committed, stacked in this order on <base>, gated once at the tip (a change alone on the base reusing its round gate where that passed on the tree that lands, running only what a round check left out; a red tip bisected, the change at fault left out with why and the rest landed; a conflict resolved by one landing agent and reviewed again), brought up to date as often as <base> moves while landing, up to <moves> times (a move that touches only the register rebased as each change closes, never gated or reviewed again), and closed in order, pushed as git.push says? (yes / yes, with a change / leave one out / no)`
 
 `<moves>` is `config`'s `land.moves`.
 
@@ -345,11 +345,12 @@ mend, acceptance checks failing as stacked; `refusal`: a landing command's own),
 gone, a red build at the tip), `accept` when its acceptance checks aren't cleared (`checks.md` changed since
 the yes, and the read-only list or the approver didn't clear it: the reason says which), a
 `commit` whose `before` names what hasn't run, a refused push (the change has landed; `/sdlc:publish` pushes it), a
-deploy owed or failed (the change has landed, and `sdlc.py close` ran its deploy once and never
-runs it again: report the stop's `reason` and `way_on` as they are, each owed step
-(`deploy.steps`) in the order the stop gives them or the failure's line, then `sdlc.py deployed
-<NNN>` for the person to run, then `/sdlc-factory:land` again; the JSON's `deploys` lists each
-close's deploy state), a
+deploy that stopped (the change has landed, and `sdlc.py close` ran its deploy once and never
+runs it again: report the stop's `reason` and `way_on` as they are; the reason says how it ended
+and its own last line, and `sdlc.py status` shows its kept lines, stdout's then stderr's, as
+printed. The person does what they say, then runs `sdlc.py deployed <NNN>`, then
+`/sdlc-factory:land` again; the JSON's `deploys` lists each close's deploy, `deploying` or
+`stopped` or done), a
 command that refuses or an agent session that fails, a cancel, or the same step named twice with
 nothing changed.
 

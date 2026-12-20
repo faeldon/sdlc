@@ -39,8 +39,8 @@ The host's deploy, the base branch's `[commands] land_deploy`, is never one of t
 --close` runs it through `sdlc`'s close, which runs it once after the change lands (448). Here it
 is only named: a `deploy` signal on every change (`base_deploy()`), so no batch that deploys
 passes itself, the question's clause and `shown`'s line, and the loop's stop after a close whose
-deploy is owed or failed, the change landed (`_deploy_stop()`), with each close's deploy in the
-exit JSON's `deploys`.
+deploy stopped, in any state but done, the change landed (`_deploy_stop()`, 488), with each
+close's deploy in the exit JSON's `deploys`.
 """
 
 from __future__ import annotations
@@ -1622,7 +1622,7 @@ def land_question(
         parts.append("with how to recover shown")
     if deploy:
         parts.append(f"each change's deploy ({deploy}) run from the main checkout after its "
-                     "close, in order, stopping at the first owed or failed")  # fmt: skip
+                     "close, in order, stopping at the first deploy that stops")  # fmt: skip
     if cleanup:
         parts.append(f"each change's cleanup ({cleanup}) run from the main checkout as its "
                      "close's last step")  # fmt: skip
@@ -4938,30 +4938,44 @@ def _clearance_now(main: Path, reading: dict) -> dict:
     return checks_clearance(tree, tree / factory.work_rel(tree) / name, state["changes"][name])
 
 
+def deploy_said(deploy: dict) -> str:
+    """How a close's deploy that isn't done ended, from its own fields, as `sdlc.py`'s
+    `deploy_line()` says it (488 R13, R14): `stopped (exit <n>)`, or with no exit its `why`
+    (`never ran: ` before it unless a close had `started` it), `timed out` for its timeout's line,
+    else `no exit`; then `: <line>` when it printed one. Reads nothing into either."""
+    if deploy.get("exit") is not None:
+        ended = f"exit {deploy['exit']}"
+    elif why := deploy.get("why"):
+        ended = str(why) if deploy.get("started") else f"never ran: {why}"
+    elif str(deploy.get("line") or "").startswith("timed out"):
+        ended = "timed out"
+    else:
+        ended = "no exit"
+    return f"stopped ({ended})" + (f": {deploy['line']}" if deploy.get("line") else "")
+
+
 def _deploy_stop(name: str, nxt: str, out: dict) -> dict | None:
-    """The loop's stop after `land --close` of `name` (448 R13): its deploy owed or failed, its
-    push refused, or both, with the change landed; None when neither. `sdlc.py close` ran the
-    deploy and never runs it again, so the way on is the person's, then `deployed`."""
+    """The loop's stop after `land --close` of `name` (448 R13, 488 R13): its deploy in any state
+    but `done` (a report from an older close included; a close that ran none, `ran: false`, has
+    no state), its push refused, or both, with the change landed; None when neither. `sdlc.py
+    close` ran the deploy and never runs it again, so the way on is the person's: what its output
+    says, then `deployed`."""
     deploy, push = out.get("deploy") or {}, out.get("push_failed")
-    state = deploy.get("state")
-    if state not in ("owed", "failed") and not push:
+    stopped = deploy.get("state") not in (None, "done")
+    if not stopped and not push:
         return None
     number = name.split("-")[0]
     reasons, ways = [], []
     if push:
         reasons.append("its push was refused")
         ways.append(push)
-    if state == "owed":
-        # Each of the person's steps, in order (463 R9); a report from before steps, its command.
-        steps = deploy.get("steps") or [deploy.get("command")]
-        reasons.append(f"its deploy is owed: {'; '.join(map(str, steps))}")
-        ways += [f"{'then run' if i else 'run'} {step}" for i, step in enumerate(steps)]
-    elif state == "failed":
-        code = f" (exit {deploy['exit']})" if deploy.get("exit") is not None else ""
-        reasons.append(f"its deploy failed{code}: {deploy.get('line')}")
-        ways.append("fix its deploy and run it by hand")
-    if state in ("owed", "failed"):
-        ways += [f"then sdlc.py deployed {number}", f"then {RERUN}"]
+    if stopped:
+        reasons.append(f"its deploy {deploy_said(deploy)}")
+        ways += [
+            "do what its output says (sdlc.py status shows its last lines)",
+            f"then sdlc.py deployed {number}",
+            f"then {RERUN}",
+        ]
     return {
         "next": nxt, "change": name, "cause": None,
         "reason": f"{name} landed, but {' and '.join(reasons)}", "way_on": "; ".join(ways),
@@ -5112,8 +5126,8 @@ def _run_steps(main: Path) -> int:
                     released |= {r["change"]: r for r in out.get("released") or []}
                 if result["argv"][-1] == "--close" and out.get("deploy"):
                     deploys.append({"change": name, **out["deploy"]})
-                # Landed, but its push was refused or its deploy is owed or failed: a stop, never
-                # an ejection or an undo; the next close would refuse anyway (448 R13).
+                # Landed, but its push was refused or its deploy stopped: a stop, never an
+                # ejection or an undo; the next close would refuse anyway (448 R13, 488 R13).
                 if result["argv"][-1] == "--close" and (held := _deploy_stop(name, nxt, out)):
                     return end(held)
                 # A red gate or a failed check is the next reading's to read (R3); a refusal

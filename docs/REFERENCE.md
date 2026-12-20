@@ -156,38 +156,48 @@ then close does nothing new. When the base branch's config from before the merge
 change that adds or edits it takes effect from the next close, as the cleanup's keys do), `sdlc.py
 close` runs it once for a shipped change, from the main checkout, after the push (or the nudge)
 and before the cleanup, with thirty minutes to finish, and `/sdlc:close`'s question names it. A
-dropped change lands nothing, so it deploys nothing. The deploy's own output says what it means:
+dropped change lands nothing, so it deploys nothing. Close reads nothing into what the deploy
+prints: the deploy's own output says what it means, to the person reading it. Its record, in
+`sdlc-deploy.json` in the git common dir (state like the caches, in no checkout), holds facts in
+two states:
 
-- exit 0 is `done`, and close reports `deploy: {state: done}`;
-- stdout ending in non-empty lines that each read `SDLC-OWED: <command>`, whatever the exit, is
-  `owed`, each line one step only a person can take, such as an admin-only migration, in the
-  order printed (blank lines between them don't count). One such line is one step, as it always
-  was. Close reports the steps for the person to take, and never runs one itself. A marker with
-  any other line after it isn't one, and a marker with nothing after its colon is a failure;
-- any other exit, a timeout or a command that can't start is `failed`, with its exit and its last
-  line. A host whose exit means "the rest is yours" prints its steps as `SDLC-OWED:` lines before
-  it exits, and its deploy then reads as owed, never failed.
+- `deploying`, from the `Close` commit, written under the same lock, until the command returns,
+  with its `command` and when (`at`). Close holds a lock of its own for the deploy's whole life,
+  `sdlc-deploy.<NNN-slug>.lock` in the git common dir. `status` and the board try it read-only,
+  never creating it: held is a deploy still running; free, with no outcome written, is a close
+  that stopped before its deploy finished, and the way on is to rerun `/sdlc:close <NNN>`. No
+  clock decides which.
+- `stopped`: it ended any way but exit 0, or never ran. It keeps its `command`, its `exit` (null
+  when there is none: a timeout, or a deploy that never ran), its last line (`line`: the last
+  non-empty line of stderr, else of stdout) and the tail of what it printed: the last 20
+  non-empty lines of stdout and of stderr, kept apart, each cut to 300 characters, exactly as
+  printed. One that never ran says `why` instead: a refused push, a base config from before the
+  merge that can't be read, a command that can't start.
 
-Either way the change has landed and close exits 0. Close never retries a deploy, a rerun of close
-included: a deploy has effects outside the repo. A refused push never runs the deploy: it is
-`owed`, its command the deploy itself, and `why` says the push was refused.
+Exit 0 removes the entry, and close reports `deploy: {state: done}`. Either way the change has
+landed and close exits 0. A deploy past thirty minutes is killed with its whole process group,
+never its shell alone, and is stopped. A host's `SDLC-OWED:` lines are no longer read; they show as printed, like any other line.
 
-Close keeps each deploy that isn't done in `sdlc-deploy.json` in the git common dir, state like the
-caches, in no checkout. It writes `pending` with the `Close` commit, under the same lock, so a close
-that stops before its deploy still leaves it seen, and runs the deploy only while that entry is
-`pending`. A `done` deploy leaves no entry; an `owed` or `failed` one keeps its `steps` (owed, in
-order; `command` is the first), its `line` (failed), the `deploy_command` close ran, its `exit`,
-and the tail of what it printed: the last 20 non-empty lines of stdout and of stderr, kept apart,
-each cut to 300 characters. So what ran can be shown after the session that ran it is gone. An
-entry written before steps were kept reads with its `command` as its one step. While any entry is
-there for another change, in any state, close refuses the next change (and `--check` says so),
-naming what to run, then `sdlc.py deployed <NNN>`: the person's word that the deploy is done,
-which removes the entry and runs nothing. `status` and the board show each entry under Needs you
-until then, naming every step in order, and `/sdlc-factory:land` after `deployed` while a landing
-train holds the change. The board's card says its state in words (`your steps`, `failed`,
-`pending`) and opens a drawer with each step to copy, the deploy command and its exit, the tail,
-and the way on. The factory's landing train stops after a close whose deploy is owed
-or failed, with that change landed (*The factory*, `plugins/factory/README.md`).
+Close never retries a deploy, a rerun of close included: a deploy has effects outside the repo.
+Close writes `started` just before it starts the command, and a rerun runs the deploy only when
+it takes the lock itself and finds the entry `deploying` with no `started`. An entry with
+`started` and its lock free is a close that ended mid-deploy: the rerun records it as stopped,
+with why, and runs nothing, since it may have run. A rerun beside a close still running it runs
+nothing and writes nothing. An entry an earlier plugin wrote reads as one of the two states, an
+unfinished one as already started.
+
+While any entry is there for another change, in either state, a running one included, close
+refuses the next change (and `--check` says so), with the entry's line, which says only what
+happened. `status` shows a running deploy under Landing, with its command and since when, and
+every other entry under Needs you, a stopped one followed by its kept lines, stdout's then
+stderr's. Once the person has done what a stopped deploy's output says, `sdlc.py deployed <NNN>`,
+their word that it is done, removes the entry and runs nothing; it refuses while the deploy
+runs. `/sdlc-factory:land` follows it in the line while a landing train holds the change. On the
+board a running deploy is a card in Landing (`deploy · deploying`), and every other is a card in
+the attention band, whose drawer shows the command, how it ended (`exited <n>`, `never ran:
+<why>` or `timed out`), each stream's last lines, and the way on to copy. The factory's landing
+train stops after a close whose deploy stopped, with that change landed (*The factory*,
+`plugins/factory/README.md`).
 
 A version line is `"version": "1.2.0"` (JSON) or `version = "1.2.0"` (TOML). A file with none,
 or more than one, is refused rather than guessed at.
@@ -1020,8 +1030,9 @@ read-only, writing nothing and running no `factory.py`.
 `status` ends with `■ Needs you`, which on the board leads the attention band at the top of the
 page: each change waiting on the person, its
 line, and under it a `needs you:` line saying what it waits for, or `nothing` when none is. Each
-open deploy comes first, a line of its own and not a change, in close's words for it
-(`land_deploy`, in *Configuration*), and counts in the section's total. The
+open deploy its close isn't running comes first, a line of its own and not a change, in close's
+words for it (`land_deploy`, in *Configuration*), a stopped one followed by its kept lines, and
+counts in the section's total; one still running is under Landing instead. The
 texts are the board's (below), read by the same rules: `fix:` and
 each problem, at any stage; at `build`, a stop's way on in plain words (`stopped: fix its cause and
 rerun`, `stopped: rerun to ask an agent again` for a mend whose reply still has to be read,
@@ -1103,7 +1114,7 @@ first words, whole on hover, and the command to run next, the step `/sdlc:status
 copy button.
 Needs you and Stalled lead the page at every width, as its attention band, above a
 `Workflow · N in flow` divider and the five columns of the flow: one section headed `Needs you 2 ·
-Stalled 1`, holding owed deploys, then Needs you cards, then Stalled cards, and only that heading,
+Stalled 1`, holding the deploys waiting on the person, then Needs you cards, then Stalled cards, and only that heading,
 quiet, while both are 0. An empty column of the flow shows an empty-card icon, no sentence. A
 card's column is said by its left stripe alone (red under Needs you, the stall colour under
 Stalled, the accent in Ready, the gate's in Landing). The header holds, in order, a Seeds button

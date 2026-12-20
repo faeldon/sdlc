@@ -3482,7 +3482,7 @@ def test_the_preview_question_names_the_deploy(tmp_path, capsys, fake_sdlc, no_e
     _, out = _run(capsys, ap.cmd_autopilot, root, "preview", None, ["drafts"], 20.0, 6.0, 1)
     clause = (
         ", each landed change's deploy (make deploy {id}) run from the main checkout after its "
-        "close, the run ending at the first owed or failed"
+        "close, the run ending at the first deploy that stops"
     )
     assert clause in out["question"], out["question"]
     assert out["question"].replace(clause, "") == unset["question"]
@@ -3496,8 +3496,9 @@ def test_land_batch_reads_a_deploy_stop(tmp_path, monkeypatch) -> None:
     state = {"changes": {name: {"worktree": str(tmp_path)}}}
     monkeypatch.setattr(factory.landing, "_checks_now", lambda folder, tree: ([], None))
     batch = [{"change": name, "signal_kinds": ["deploy"], "signals": ["x"]}]
-    stopped = {"next": "close", "change": name, "reason": "008-one landed, but its deploy is owed"}
-    deploys = [{"change": name, "state": "owed", "command": "./admin.sh 8"}]
+    stopped = {"next": "close", "change": name, "reason": "008-one landed, but its deploy stopped"}
+    deploys = [{"change": name, "state": "stopped", "exit": 77, "command": "make deploy 8",
+                "line": '{"run": "./admin.sh 8"}'}]  # fmt: skip
     outs = {"land-check": {"batch": batch},
             "train": {"landed": [name], "stopped": stopped, "deploys": deploys}}  # fmt: skip
 
@@ -3506,16 +3507,21 @@ def test_land_batch_reads_a_deploy_stop(tmp_path, monkeypatch) -> None:
 
     monkeypatch.setattr(ap, "run_step", step)
     got = ap.land_batch(tmp_path, state, [name])
-    assert got["landed"] == [name] and "./admin.sh 8" in got["deploy_stop"], got
-    assert name in got["deploy_stop"]
+    assert got["deploy_stop"] == f'{name}\'s deploy stopped (exit 77): {{"run": "./admin.sh 8"}}'
+    assert got["landed"] == [name], got
     ap.apply_landing(tmp_path, state, got)
     assert state["deploy_stop"] == got["deploy_stop"]
     assert ap.end_reason(state).endswith(got["deploy_stop"]) and "deploy" in ap.end_reason(state)
-    # 463 R9: several owed steps are named in order, as the train's stop names them.
-    steps = [{"change": name, "state": "owed", "steps": ["./a 8", "./b"], "command": "./a 8"}]
-    outs["train"] = {"landed": [name], "stopped": stopped, "deploys": steps}
+    # 488 R14: one that never ran names why; an older close's report still ends the run.
+    never = [{"change": name, "state": "stopped", "exit": None, "why": "the push was refused"}]
+    outs["train"] = {"landed": [name], "stopped": stopped, "deploys": never}
     assert ap.land_batch(tmp_path, state, [name])["deploy_stop"] == (
-        f"{name}'s deploy is owed: ./a 8; ./b"
+        f"{name}'s deploy stopped (never ran: the push was refused)"
+    )
+    older = [{"change": name, "state": "failed", "exit": 4, "line": "it broke"}]
+    outs["train"] = {"landed": [name], "stopped": stopped, "deploys": older}
+    assert ap.land_batch(tmp_path, state, [name])["deploy_stop"] == (
+        f"{name}'s deploy stopped (exit 4): it broke"
     )
     outs["train"] = {"landed": [name], "deploys": [{"change": name, "state": "done"}]}
     assert "deploy_stop" not in ap.land_batch(tmp_path, state, [name])
@@ -3538,8 +3544,8 @@ def test_a_deploy_stop_ends_the_run_and_begins_no_train_after(
             return {
                 "landed": [name],
                 "ejected": [],
-                "stopped": {"next": "close", "change": name, "reason": "deploy owed"},
-                "deploys": [{"change": name, "state": "owed", "command": "./admin.sh"}],
+                "stopped": {"next": "close", "change": name, "reason": "deploy stopped"},
+                "deploys": [{"change": name, "state": "stopped", "line": "./admin.sh"}],
             }
         return real_reply(argv, cwd)
 
@@ -3607,7 +3613,7 @@ def test_the_preview_question_names_the_cleanup(tmp_path, capsys, fake_sdlc, no_
     assert "by=autopilot" + clause in on, on
     assert on.replace(clause, "") == unset
     both = asked(cleanup + "close_cleanup_runs = true\nland_deploy = 'make deploy {id}'\n")
-    assert "the run ending at the first owed or failed" + clause in both, both
+    assert "the run ending at the first deploy that stops" + clause in both, both
 
 
 def test_land_batch_holds_a_change_that_sets_a_close_key(tmp_path, monkeypatch) -> None:

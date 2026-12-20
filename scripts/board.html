@@ -232,7 +232,7 @@ body.autopilot { border: 3px solid var(--stop); min-height: 100vh; }
 .meta { color: var(--muted); font-size: 12px; display: flex; flex-wrap: wrap; gap: 4px 10px; }
 .next { margin-top: 6px; font-size: 12px; }
 .next code { font-size: 12px; overflow-wrap: anywhere; }
-.reg-problem, .deploy-failed { font-size: 12px; color: var(--stop); margin-top: 6px; overflow-wrap: anywhere; }
+.reg-problem { font-size: 12px; color: var(--stop); margin-top: 6px; overflow-wrap: anywhere; }
 /* What a card waits on the person for, in one row (457 R8): the state's icon, its words, left
    aligned and wrapping, and the path badge at the right end, coloured as the card's stripe. */
 .yours {
@@ -466,13 +466,10 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .card.seed { cursor: default; border-style: dashed; }
 .card.seed:hover { border-color: var(--line); }
 .badge.seed { color: var(--accent); }
-/* A landed change's open deploy (463): its card's marker hint, and its drawer's view. */
-.card .owed-hint { font-size: 12px; color: var(--muted); margin-top: 6px; overflow-wrap: anywhere; }
+/* A landed change's open deploy (463, 488): its drawer's view. */
 .deploy-view { max-width: 72ch; overflow-wrap: anywhere; }
 .deploy-view h4 { margin: 1.2em 0 .4em; font-size: 14px; }
 .deploy-view h5 { margin: .8em 0 .3em; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
-.deploy-view .deploy-steps { margin: 0; padding-left: 1.6em; }
-.deploy-view .deploy-steps li { margin: 0 0 4px; }
 .deploy-view pre.deploy-tail { padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
 .seeds-view { max-width: 72ch; overflow-wrap: anywhere; }
 .seeds-view h4 { margin: 1.2em 0 .4em; font-size: 14px; display: flex; align-items: baseline; }
@@ -1132,28 +1129,35 @@ function seedCard(d) {
     d.problems.length ? fold(`seed ${d.seed}`, plural(d.problems.length, "problem"), d.problems) : null);
 }
 
-// A landed change's open deploy (448 R11): the person runs what it says, then `sdlc.py deployed`.
-// Never a change card: it has no column of its own. It opens its own drawer (463 R11, R13), its
-// badge its state in words; a failed one says how a host marks a step as the person's (R12).
-const DEPLOY_WORDS = { owed: "your steps", failed: "failed", pending: "pending" };
-const OWED_HINT = "If this is a step of yours, not a fault, the deploy can say so: end its output "
-  + "with an SDLC-OWED: <command> line per step.";
+// A landed change's open deploy (448 R11, 488 R10), facts alone: one its close still runs is a
+// card in Landing; any other is the person's, in the attention band. Never a change card. It
+// opens its own drawer (463 R13), its badge what happened in words.
+function deployWords(d) {
+  return d.running ? "deploying" : d.state === "deploying" ? "close stopped" : d.state;
+}
 function deployCard(d) {
-  return h("button", { class: "card deploy needs-you", type: "button", "data-deploy": d.change },
+  return h("button", { class: `card deploy ${d.running ? "landing" : "needs-you"}`, type: "button",
+    "data-deploy": d.change },
     h("div", { class: "card-top" },
       h("span", { class: "num" }, d.change),
-      h("span", { class: "badge" }, `deploy · ${DEPLOY_WORDS[d.state] || d.state}`)),
-    h("div", { class: "state" }, d.said),
-    d.state === "failed" ? h("div", { class: "owed-hint" }, OWED_HINT) : null);
+      h("span", { class: "badge" }, `deploy · ${deployWords(d)}`)),
+    h("div", { class: "state" }, d.said));
 }
 
-// The deploy drawer's head: the change, its state in the badge's words, and its exit.
+// The deploy drawer's head: the change, what happened in the badge's words, and its exit.
 function deployMeta(d) {
   return [
     h("span", { class: "num" }, d.change),
-    h("span", { class: "badge" }, `deploy · ${DEPLOY_WORDS[d.state] || d.state}`),
+    h("span", { class: "badge" }, `deploy · ${deployWords(d)}`),
     d.exit !== null && d.exit !== undefined ? h("span", {}, `exit ${d.exit}`) : null,
   ].filter(Boolean);
+}
+
+// How a stopped deploy ended, from its own fields, as `sdlc.py`'s `deploy_ended()` says it.
+function deployEnded(d) {
+  if (d.exit !== null && d.exit !== undefined) return `exited ${d.exit}`;
+  if (d.why) return d.started ? d.why : `never ran: ${d.why}`;
+  return String(d.line || "").startsWith("timed out") ? "timed out" : "no exit";
 }
 
 // What a deploy said, under its stream's label: its kept lines as text, never parsed.
@@ -1162,34 +1166,27 @@ function tailBlock(label, lines) {
     : h("p", { class: "empty" }, "nothing")];
 }
 
-// The deploy drawer's view (463 R13), from `/state.json`'s `deploys` alone: the person's steps in
-// order, each to copy; the deploy command that ran and its exit; the tail of each stream; and the
-// way on, `sdlc.py deployed <NNN>`, then the landing only while a train holds the change.
+// The deploy drawer's view (488 R10), from `/state.json`'s `deploys` alone: the command and how it
+// ended, each stream's last lines as printed, and the way on: nothing while it runs; a crashed
+// close's rerun; else `sdlc.py deployed <NNN>`, then the landing only while a train holds it.
 function deployView(d) {
   const number = d.change.split("-")[0];
-  const steps = d.steps || [];
-  const ran = d.deploy_command || (d.state === "pending" ? d.command : null);
-  const exit = d.state === "pending" ? "not run yet"
-    : d.exit !== null && d.exit !== undefined ? `exited ${d.exit}`
-    : d.why ? `didn't run: ${d.why}`
-    : d.state === "failed" ? "no exit" : null;
-  const out = [];
-  if (steps.length) {
-    out.push(h("h4", {}, "Your steps, in order"),
-      h("ol", { class: "deploy-steps" }, steps.map((s) => h("li", {}, copyable(s)))));
-  }
-  if (d.state === "failed") out.push(h("p", { class: "deploy-failed" }, d.line || "it failed"), h("p", {}, OWED_HINT));
-  out.push(h("h4", {}, "What ran"),
-    h("p", {}, ran ? h("code", {}, ran) : "the deploy command wasn't kept", exit ? ` · ${exit}` : null));
+  const ended = d.running ? "running" : d.state === "stopped" ? deployEnded(d) : "its close stopped";
+  const out = [h("h4", {}, "The command"),
+    h("p", {}, d.command ? h("code", {}, d.command) : "the deploy command wasn't kept", ` · ${ended}`)];
   if (d.tail) {
     out.push(h("h4", {}, "Its output's last lines"),
       ...tailBlock("stdout", d.tail.stdout || []), ...tailBlock("stderr", d.tail.stderr || []));
   }
-  const before = d.state === "failed" ? "Fix the deploy and run it by hand, then:"
-    : d.state === "pending" ? `Rerun /sdlc:close ${number}, or run the deploy by hand, then:`
-    : "Once your steps are done:";
-  out.push(h("h4", {}, "The way on"), h("p", {}, before), copyable(`sdlc.py deployed ${number}`));
-  if (d.train) out.push(copyable("/sdlc-factory:land"));
+  out.push(h("h4", {}, "The way on"));
+  if (d.running) {
+    out.push(h("p", {}, "Its close is running it."));
+  } else if (d.state === "deploying") {
+    out.push(h("p", {}, `Rerun /sdlc:close ${number}`), copyable(`/sdlc:close ${number}`));
+  } else {
+    out.push(h("p", {}, "Once you've done what it says:"), copyable(`sdlc.py deployed ${number}`));
+    if (d.train) out.push(copyable("/sdlc-factory:land"));
+  }
   return out;
 }
 
@@ -1579,29 +1576,34 @@ function render(st) {
   const heldFold = document.activeElement && document.activeElement.closest
     ? document.activeElement.closest("details.fold") : null;
   changes = st.changes;
-  // Each column's cards; Designing's begin with the seeds being drafted.
-  const inColumn = (key) => [...(key === "designing" ? drafts : []), ...(key === "needs-you" ? deploys : []), ...st.changes.filter((c) => c.column === key)];
+  // A deploy its close still runs is on its way, in Landing; every other is the person's (488 R10).
+  const landingDeploys = deploys.filter((d) => d.running);
+  const yourDeploys = deploys.filter((d) => !d.running);
+  // Each column's cards; Designing's begin with the seeds being drafted, Landing's with deploys.
+  const inColumn = (key) => [...(key === "designing" ? drafts : []), ...(key === "needs-you" ? yourDeploys : []), ...(key === "landing" ? landingDeploys : []), ...st.changes.filter((c) => c.column === key)];
   // The flow's columns, each its cards, or, empty, its dashed-card icon (455 R13).
   const cols = columnOrder().slice(ATTENTION.length).map((col) => {
     const cards = st.changes.filter((c) => c.column === col.key);
     const seeds = col.key === "designing" ? drafts : [];
-    const n = cards.length + seeds.length;
+    const going = col.key === "landing" ? landingDeploys : [];
+    const n = cards.length + seeds.length + going.length;
     return h("section", { class: `col ${col.key}`, id: `col-${col.key}`, "aria-label": col.label },
       h("div", { class: "col-head" }, h("h2", {}, col.label), h("span", { class: "who" }, col.who),
         h("span", { class: "count" }, n || "")),
-      n ? h("div", { class: "cards" }, [...seeds.map(seedCard), ...cards.map(card)])
+      n ? h("div", { class: "cards" }, [...seeds.map(seedCard), ...going.map(deployCard), ...cards.map(card)])
         : h("div", { class: "empty" }, icon("empty", "empty")));
   });
-  // The attention band (455 R10): one section, headed by both counts, one gallery of the owed
-  // deploys, then Needs you's cards, then Stalled's; with neither, its heading alone, quiet.
-  const needing = [...deploys, ...st.changes.filter((c) => c.column === "needs-you")];
+  // The attention band (455 R10): one section, headed by both counts, one gallery of the deploys
+  // waiting on the person, then Needs you's cards, then Stalled's; with neither, its heading
+  // alone, quiet.
+  const needing = [...yourDeploys, ...st.changes.filter((c) => c.column === "needs-you")];
   const stalled = st.changes.filter((c) => c.column === "stalled");
   const quiet = !needing.length && !stalled.length;
   const attention = h("section", { class: `col needs-you attention${quiet ? " quiet" : ""}`, id: "col-needs-you",
     "aria-label": "Needs you and Stalled" },
     h("div", { class: "col-head" }, h("h2", {}, `Needs you ${needing.length} · Stalled ${stalled.length}`)),
     quiet ? null : h("div", { class: "cards" },
-      [...deploys.map(deployCard), ...needing.slice(deploys.length).map(card), ...stalled.map(card)]));
+      [...yourDeploys.map(deployCard), ...needing.slice(yourDeploys.length).map(card), ...stalled.map(card)]));
   // The attention band, a divider counting the flow, then the flow's five columns (450 R6).
   const inFlow = columnOrder().slice(ATTENTION.length).reduce((n, col) => n + inColumn(col.key).length, 0);
   $("board").replaceChildren(

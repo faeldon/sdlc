@@ -1390,7 +1390,7 @@ def test_needs_you_and_stalled_lead_at_every_width() -> None:
     render = re.search(r"function render\(st\) \{(.*?)\n\}", script, re.S).group(1)
     assert 'id: "col-needs-you"' in render and "col-stalled" not in script
     assert "`Needs you ${needing.length} · Stalled ${stalled.length}`" in render
-    gallery = "[...deploys.map(deployCard), ...needing.slice(deploys.length).map(card), "
+    gallery = "[...yourDeploys.map(deployCard), ...needing.slice(yourDeploys.length).map(card), "
     assert f"{gallery}...stalled.map(card)]" in render
     assert 'quiet ? " quiet" : ""' in render and "quiet ? null :" in render, "its heading alone"
     assert 'ATTENTION.includes(col.key) ? "#col-needs-you"' in render
@@ -5155,17 +5155,19 @@ def test_the_state_and_page_carry_each_open_deploy(repo: Path) -> None:
     so no deploy enters `column()` or `needs_of()`."""
     assert board.state(repo)["deploys"] == []
     record = repo / ".git" / sdlc.DEPLOY_RECORD
-    record.write_text(
-        json.dumps({"290-open-two": {"state": "owed", "command": "./admin.sh 290", "at": "t"}}),
-        encoding="utf-8",
-    )
+    entry = {"state": "stopped", "command": "make deploy 290", "exit": 77, "line": "x",
+             "tail": {"stdout": ["x"], "stderr": []}, "at": "t"}  # fmt: skip
+    record.write_text(json.dumps({"290-open-two": entry}), encoding="utf-8")
     before = record.read_bytes()
     st = board.state(repo)
     [d] = st["deploys"]
-    assert (d["change"], d["state"], d["command"]) == ("290-open-two", "owed", "./admin.sh 290")
+    assert (d["change"], d["state"], d["command"]) == ("290-open-two", "stopped", "make deploy 290")
     assert "sdlc.py deployed 290" in d["said"]
-    # 463 R8, R13: the fields the drawer reads, from an entry written before they were kept.
-    assert (d["steps"], d["deploy_command"], d["train"]) == (["./admin.sh 290"], None, False)
+    # 488 R7: the fields the drawer reads.
+    assert (d["exit"], d["line"], d["tail"], d["running"], d["train"]) == (
+        77, "x", entry["tail"], False, False
+    )  # fmt: skip
+    assert "steps" not in d and "deploy_command" not in d
     assert record.read_bytes() == before
     assert all(c["change"] != "290-open-two" for c in st["changes"])
     _, script = _page_parts()
@@ -5173,7 +5175,7 @@ def test_the_state_and_page_carry_each_open_deploy(repo: Path) -> None:
     assert card, "the deploy card's builder"
     assert "h(" in card.group(1) and "innerHTML" not in card.group(1)
     # 455 R10: first in the attention band's one gallery.
-    assert "st.deploys" in script and "[...deploys.map(deployCard)," in script
+    assert "st.deploys" in script and "[...yourDeploys.map(deployCard)," in script
 
 
 # ---------------------------------------------------------------- 450: the redesign's fields
@@ -6013,25 +6015,36 @@ def test_a_cards_state_is_its_stripe_alone() -> None:
     assert not re.search(r"\.card\.[\w-]+[^{]*\{[^}]*background: var\(--ready-bg\)", css)
 
 
-STEPS = ["./setup.sh 290", "./admin.sh 290", "./mark-done.sh"]
+AT = "2026-12-20T04:41:00+00:00"
+WAY = "once you've done what it says, sdlc.py deployed 291"
 DEPLOYS = {
-    "owed": {
-        "change": "290-open-two", "state": "owed", "steps": STEPS, "command": STEPS[0],
-        "exit": 77, "deploy_command": "make deploy 290", "train": False,
-        "tail": {"stdout": ["set up", "<b>bold</b>", *(f"SDLC-OWED: {s}" for s in STEPS)],
-                 "stderr": ["warned"]},
-        "said": "290-open-two's deploy is owed: your steps, in order: …",
+    "running": {
+        "change": "290-open-two", "state": "deploying", "command": "make deploy 290", "since": AT,
+        "running": True, "train": False,
+        "said": "290-open-two's deploy is running since 04:41 UTC: make deploy 290",
     },
-    "failed": {
-        "change": "291-open-three", "state": "failed", "exit": 4, "line": "it broke",
-        "steps": [], "deploy_command": "make deploy 291", "train": False,
-        "tail": {"stdout": [], "stderr": ["it broke"]},
-        "said": "291-open-three's deploy failed (exit 4): it broke; …",
+    "crashed": {
+        "change": "290-open-two", "state": "deploying", "command": "make deploy 290", "since": AT,
+        "running": False, "train": False,
+        "said": "290-open-two's close stopped before its deploy finished: rerun /sdlc:close 290",
     },
-    "pending": {
-        "change": "292-open-four", "state": "pending", "command": "make deploy 292",
-        "steps": [], "deploy_command": "make deploy 292", "train": False,
-        "said": "292-open-four's deploy is pending: …",
+    "stopped": {
+        "change": "291-open-three", "state": "stopped", "command": "make deploy 291", "since": AT,
+        "running": False, "train": False, "exit": 77, "line": '{"run": "./admin.sh 291"}',
+        "tail": {"stdout": ["set up", "<b>bold</b>", "SDLC-OWED: ./admin.sh 291"],
+                 "stderr": ["warned", '{"run": "./admin.sh 291"}']},
+        "said": f'291-open-three\'s deploy stopped (exit 77): {{"run": "./admin.sh 291"}}; {WAY}',
+    },
+    "never": {
+        "change": "292-open-four", "state": "stopped", "command": "make deploy 292", "since": AT,
+        "running": False, "train": False, "exit": None, "why": "the push was refused",
+        "said": "292-open-four's deploy stopped (never ran: the push was refused); …",
+    },
+    "timed out": {
+        "change": "293-open-five", "state": "stopped", "command": "make deploy 293", "since": AT,
+        "running": False, "train": False, "exit": None, "line": "timed out after 1800s",
+        "tail": {"stdout": ["migrating"], "stderr": []},
+        "said": "293-open-five's deploy stopped (timed out): …",
     },
 }  # fmt: skip
 
@@ -6043,33 +6056,32 @@ def _badge(tree) -> str:
 
 @needs_node
 @pytest.mark.parametrize(
-    ("state", "words"),
+    ("kind", "column", "words"),
     [
-        ("owed", "deploy · your steps"),
-        ("failed", "deploy · failed"),
-        ("pending", "deploy · pending"),
+        ("running", "landing", "deploy · deploying"),
+        ("crashed", "needs-you", "deploy · close stopped"),
+        ("stopped", "needs-you", "deploy · stopped"),
+        ("never", "needs-you", "deploy · stopped"),
     ],
 )
-def test_an_owed_deploy_stripes_as_needs_you(state: str, words: str) -> None:
-    """455 R11: an open deploy's card carries `needs-you`, so it takes that column's stripe; 463
-    R11: it is a button naming its change, its badge its state in words, its summary `said`."""
-    d = DEPLOYS[state]
+def test_a_running_deploy_card_is_in_landing(kind: str, column: str, words: str) -> None:
+    """488 R10: a running deploy's card takes Landing's stripe, its badge `deploy · deploying`,
+    its summary its command and since when; every other deploy's stays in the attention band, as
+    Needs you's; each is a button naming its change. `render()` puts the running ones in the
+    Landing column and its count, and the rest first in the band's one gallery."""
+    d = DEPLOYS[kind]
     got = _run_cards("deployCard(input)", d)
     assert got["tag"] == "button" and got["attrs"]["type"] == "button", got["attrs"]
-    assert got["attrs"]["class"] == "card deploy needs-you", got["attrs"]
+    assert got["attrs"]["class"] == f"card deploy {column}", got["attrs"]
     assert got["attrs"]["data-deploy"] == d["change"]
     assert _badge(got) == words
     assert d["said"] in _text(got)
-
-
-@needs_node
-def test_a_failed_deploy_card_names_the_owed_marker() -> None:
-    """463 R12: a failed card says how a host marks a step as the person's, an `SDLC-OWED:
-    <command>` line per step ending its output; an owed or pending card doesn't."""
-    failed = _text(_run_cards("deployCard(input)", DEPLOYS["failed"]))
-    assert "SDLC-OWED: <command>" in failed and "per step" in failed, failed
-    for state in ("owed", "pending"):
-        assert "SDLC-OWED" not in _text(_run_cards("deployCard(input)", DEPLOYS[state])), state
+    _, script = _page_parts()
+    render = re.search(r"function render\(st\) \{(.*?)\n\}", script, re.S).group(1)
+    assert "const landingDeploys = deploys.filter((d) => d.running);" in render
+    assert "const yourDeploys = deploys.filter((d) => !d.running);" in render
+    assert '...(key === "landing" ? landingDeploys : [])' in render
+    assert "[...seeds.map(seedCard), ...going.map(deployCard), ...cards.map(card)]" in render
 
 
 def _copies(tree) -> list[str]:
@@ -6077,34 +6089,40 @@ def _copies(tree) -> list[str]:
 
 
 @needs_node
-def test_a_deploy_card_opens_a_drawer_on_its_steps() -> None:
-    """463 R13: the deploy drawer's view holds each step in an ordered list, each to copy, the
-    deploy command that ran and its exit, each stream's tail under its own label, and the way on,
-    `sdlc.py deployed <NNN>`, then `/sdlc-factory:land` only when a train names it; no file
-    list. Its head says the state in the badge's words."""
-    owed = DEPLOYS["owed"]
-    view = _run_cards("deployView(input)", owed)
-    [steps] = _nodes(view, "ol")
-    assert [_text(li) for li in _nodes(steps, "li")] == STEPS
-    assert _copies(view) == [*STEPS, "sdlc.py deployed 290"]
+def test_a_stopped_deploy_drawer_shows_its_lines_and_the_way_on() -> None:
+    """488 R10: a stopped deploy's drawer shows its command and how it ended (`exited <n>`, `never
+    ran: <why>` or `timed out`), each stream's tail as printed, under its own label, then
+    `sdlc.py deployed <NNN>` to copy and `/sdlc-factory:land` while a train holds it; a crashed
+    close's says to rerun `/sdlc:close <NNN>` and copies it; a running one's names its command.
+    No steps, no hint, no advice to fix anything, and no file list."""
+    stopped = DEPLOYS["stopped"]
+    view = _run_cards("deployView(input)", stopped)
     said = _text(view)
-    assert "make deploy 290" in said and "77" in said
-    pres = {_text(p) for p in _nodes(view, "pre")}
-    assert pres == {"\n".join(owed["tail"]["stdout"]), "warned"}, pres
-    assert "stdout" in said and "stderr" in said
-    assert not any("data-path" in n["attrs"] for n in _nodes(view)), "no file list"
-    trained = _run_cards("deployView(input)", {**owed, "train": True})
-    assert _copies(trained) == [*STEPS, "sdlc.py deployed 290", "/sdlc-factory:land"]
-    assert "your steps" in _text(_run_cards("deployMeta(input)", owed))
-    failed = _run_cards("deployView(input)", DEPLOYS["failed"])
-    assert not _nodes(failed, "ol") and "it broke" in _text(failed)
-    assert _copies(failed) == ["sdlc.py deployed 291"]
-    pending = _text(_run_cards("deployView(input)", DEPLOYS["pending"]))
-    assert "make deploy 292" in pending and "not run yet" in pending
-    # A record from before 463 (no tail, no deploy command) still opens.
-    old = {"change": "293-old", "state": "owed", "command": "./a", "steps": ["./a"],
-           "deploy_command": None, "train": False, "said": "x"}  # fmt: skip
-    assert _copies(_run_cards("deployView(input)", old)) == ["./a", "sdlc.py deployed 293"]
+    assert "make deploy 291" in said and "exited 77" in said, said
+    pres = [_text(p) for p in _nodes(view, "pre")]
+    assert pres == ["\n".join(stopped["tail"]["stdout"]), "\n".join(stopped["tail"]["stderr"])]
+    assert said.index("stdout") < said.index("stderr")
+    assert _copies(view) == ["sdlc.py deployed 291"]
+    assert not _nodes(view, "ol") and not any("data-path" in n["attrs"] for n in _nodes(view))
+    trained = _run_cards("deployView(input)", {**stopped, "train": True})
+    assert _copies(trained) == ["sdlc.py deployed 291", "/sdlc-factory:land"]
+    never = _text(_run_cards("deployView(input)", DEPLOYS["never"]))
+    assert "never ran: the push was refused" in never and "make deploy 292" in never, never
+    assert "timed out" in _text(_run_cards("deployView(input)", DEPLOYS["timed out"]))
+    crashed = _run_cards("deployView(input)", DEPLOYS["crashed"])
+    assert "Rerun /sdlc:close 290" in _text(crashed)
+    assert _copies(crashed) == ["/sdlc:close 290"]
+    running = _run_cards("deployView(input)", DEPLOYS["running"])
+    assert "make deploy 290" in _text(running) and _copies(running) == []
+    assert "exit 77" in _text(_run_cards("deployMeta(input)", stopped))
+    for d in DEPLOYS.values():
+        for tree in (_run_cards("deployView(input)", d), _run_cards("deployCard(input)", d)):
+            text = _text(tree)
+            for word in ("Your steps", "Fix the deploy", "by hand"):
+                assert word not in text, (word, d["change"])
+    css, script = _page_parts()
+    for gone in ("OWED_HINT", "DEPLOY_WORDS", "owed-hint", "deploy-steps"):
+        assert gone not in script and gone not in css, gone
 
 
 @pytest.mark.portable

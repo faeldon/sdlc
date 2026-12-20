@@ -357,7 +357,7 @@ def test_a_handed_off_close_frees_the_lock_after_its_close_commit(tmp_path) -> N
     (waits / "B").write_text("", encoding="utf-8")
     closer.join(1)
     assert closer.is_alive(), "the deploy record was rewritten while another process held the lock"
-    assert sdlc.deploy_record(root)[tree.name]["state"] == "pending"
+    assert sdlc.deploy_record(root)[tree.name]["state"] == "deploying"
     let_go.set()
     closer.join(600)
     ran = closed["ran"]
@@ -5806,59 +5806,70 @@ def test_a_train_holding_an_unmade_fix_stops_and_carries_it(tmp_path, capsys, ho
 
 @pytest.mark.portable
 @pytest.mark.parametrize(
-    ("deploy", "said", "way"),
+    ("deploy", "said"),
     [
-        ({"state": "owed", "command": "./admin.sh 2"}, "its deploy is owed: ./admin.sh 2",
-         "run ./admin.sh 2"),
-        ({"state": "failed", "exit": 4, "line": "it broke"}, "its deploy failed (exit 4): it broke",
-         "fix its deploy and run it by hand"),
+        ({"state": "stopped", "exit": 77, "line": '{"run": "./admin.sh 2"}',
+          "command": "make deploy 002", "tail": {"stdout": [], "stderr": []}},
+         '002-bb landed, but its deploy stopped (exit 77): {"run": "./admin.sh 2"}'),
+        ({"state": "stopped", "exit": None, "line": "timed out after 1800s",
+          "command": "make deploy 002"},
+         "002-bb landed, but its deploy stopped (timed out): timed out after 1800s"),
+        ({"state": "stopped", "exit": None, "why": "didn't run: no such shell",
+          "command": "make deploy 002"},
+         "002-bb landed, but its deploy stopped (never ran: didn't run: no such shell)"),
+        # A report from an older close still stops the train.
+        ({"state": "failed", "exit": 4, "line": "it broke"},
+         "002-bb landed, but its deploy stopped (exit 4): it broke"),
     ],
 )  # fmt: skip
-def test_train_run_stops_after_a_close_whose_deploy_is_open(
-    tmp_path, capsys, monkeypatch, deploy, said, way
+def test_train_run_stops_after_a_close_whose_deploy_stopped(
+    tmp_path, capsys, monkeypatch, deploy, said
 ) -> None:
-    """448 R13: a `land --close` whose `deploy` is owed or failed stops the loop with the change
-    landed; the stop names the change and the command or the line, its way on is the command,
-    `sdlc.py deployed`, then the landing again; and the exit JSON lists each close's deploy."""
+    """488 R13: a `land --close` whose `deploy.state` is anything but `done` stops the loop with
+    the change landed; the reason names how it ended and its own last line, its way on is to do
+    what its output says, `sdlc.py deployed`, then the landing again; and the exit JSON lists
+    each close's deploy."""
     result = {"out": {"done": ["merge"], "deploy": deploy}}
     code, out, ran = _stubbed_loop(tmp_path, capsys, monkeypatch, _step("close"), result)
     assert code == 1 and len(ran) == 1, out
     stopped = out["stopped"]
     assert (stopped["next"], stopped["change"]) == ("close", "002-bb"), stopped
-    assert "002-bb landed" in stopped["reason"] and said in stopped["reason"], stopped
-    assert way in stopped["way_on"] and "sdlc.py deployed 002" in stopped["way_on"], stopped
-    assert stopped["way_on"].endswith(factory.landing.RERUN), stopped
+    assert stopped["reason"] == said, stopped
+    assert stopped["way_on"] == (
+        "do what its output says (sdlc.py status shows its last lines); then sdlc.py deployed "
+        f"002; then {factory.landing.RERUN}"
+    ), stopped
+    for word in ("fix", "by hand"):
+        assert word not in stopped["way_on"], stopped
     assert out["deploys"] == [{"change": "002-bb", **deploy}]
 
 
 @pytest.mark.portable
-def test_a_refused_push_and_an_owed_deploy_are_both_named(tmp_path, capsys, monkeypatch) -> None:
-    """448 R13: with the push refused too, the stop names both."""
-    deploy = {"state": "owed", "command": "make deploy 002", "why": "the push was refused"}
+def test_a_refused_push_and_a_stopped_deploy_are_both_named(tmp_path, capsys, monkeypatch) -> None:
+    """448 R13, 488 R13: with the push refused too, the stop names both, the push's way first."""
+    deploy = {"state": "stopped", "exit": None, "command": "make deploy 002",
+              "why": "the push was refused"}  # fmt: skip
     result = {"out": {"done": ["merge"], "push_failed": "rejected", "deploy": deploy}}
     code, out, _ = _stubbed_loop(tmp_path, capsys, monkeypatch, _step("close"), result)
     stopped = out["stopped"]
-    assert code == 1 and "push was refused" in stopped["reason"], stopped
-    assert "make deploy 002" in stopped["reason"], stopped
-    assert "rejected" in stopped["way_on"] and "sdlc.py deployed 002" in stopped["way_on"]
+    assert code == 1 and stopped["reason"] == (
+        "002-bb landed, but its push was refused and its deploy stopped (never ran: the push was "
+        "refused)"
+    ), stopped
+    assert stopped["way_on"] == (
+        "rejected; do what its output says (sdlc.py status shows its last lines); then sdlc.py "
+        f"deployed 002; then {factory.landing.RERUN}"
+    ), stopped
 
 
 @pytest.mark.portable
-def test_the_train_stop_names_every_owed_step_in_order(tmp_path, capsys, monkeypatch) -> None:
-    """463 R9: a deploy owing several steps is stopped on with each named, in order, in the reason
-    and the way on, before `sdlc.py deployed` and the landing again."""
-    steps = ["./setup.sh 2", "./admin.sh 2", "./mark-done.sh"]
-    deploy = {"state": "owed", "steps": steps, "command": steps[0], "exit": 77}
+def test_a_ran_false_deploy_never_stops_the_train(tmp_path, capsys, monkeypatch) -> None:
+    """488 R13: a close that ran no deploy (`ran: false`, no state) is no deploy stop."""
+    why = "its record holds no deploy to run"
+    deploy = {"command": "make deploy 002", "ran": False, "why": why}
     result = {"out": {"done": ["merge"], "deploy": deploy}}
     code, out, _ = _stubbed_loop(tmp_path, capsys, monkeypatch, _step("close"), result)
-    stopped = out["stopped"]
-    assert code == 1 and stopped["reason"] == (
-        "002-bb landed, but its deploy is owed: ./setup.sh 2; ./admin.sh 2; ./mark-done.sh"
-    ), stopped
-    assert stopped["way_on"] == (
-        "run ./setup.sh 2; then run ./admin.sh 2; then run ./mark-done.sh; "
-        f"then sdlc.py deployed 002; then {factory.landing.RERUN}"
-    ), stopped
+    assert code == 0 and out["done"] is True, out
 
 
 @pytest.mark.portable

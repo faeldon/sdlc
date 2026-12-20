@@ -1077,10 +1077,9 @@ def _cleanup_plan(cfg: dict | None, fallback: dict, number: str) -> dict | None:
     return plan
 
 
-DEPLOY_TIMEOUT = 1800  # seconds for the host's deploy; a hung one is failed, never run again
-DEPLOY_OWED_RE = re.compile(r"^SDLC-OWED:(.*)$")
-DEPLOY_LINE = 300  # characters of a failed deploy's last line, and of each tail line, kept
-DEPLOY_TAIL = 20  # non-empty lines of each stream an owed or failed deploy's record keeps (463 R4)
+DEPLOY_TIMEOUT = 1800  # seconds for the host's deploy; a hung one is stopped, never run again
+DEPLOY_LINE = 300  # characters of a stopped deploy's last line, and of each tail line, kept
+DEPLOY_TAIL = 20  # non-empty lines of each stream a stopped deploy's record keeps (463 R4)
 
 
 def _tail(text: str) -> list[str]:
@@ -1090,34 +1089,20 @@ def _tail(text: str) -> list[str]:
     return [ln[:DEPLOY_LINE] for ln in lines[-DEPLOY_TAIL:]]
 
 
-def deploy_outcome(code: int | None, stdout: str, stderr: str) -> dict:
-    """What a deploy's run means (448 R4, R5; 463 R1–R4), pure. The trailing run of stdout's
-    non-empty lines, trailing whitespace and `\\r` dropped, that each read `SDLC-OWED: <command>`
-    are the person's steps, in order: `owed`, whatever the exit, with `steps` and `command`, the
-    first. A marker with nothing after it anywhere in that run is a failure, its own line said.
-    With no run, `done` on exit 0; else `failed` with the last non-empty line of stderr, else
-    stdout, cut to `DEPLOY_LINE`. Owed and failed carry `exit` and `tail`, each stream's last lines
-    kept apart (`_tail()`), since the marker is read from stdout alone; done carries nothing."""
-    lines = [ln.rstrip() for ln in stdout.splitlines() if ln.strip()]
-    tail = {"stdout": _tail(stdout), "stderr": _tail(stderr)}
-    run = []
-    for line in reversed(lines):
-        if not (m := DEPLOY_OWED_RE.match(line)):
-            break
-        run.insert(0, (line, m.group(1).strip()))
-    if empty := next((line for line, step in run if not step), None):
-        return {"state": "failed", "exit": code, "line": empty, "tail": tail}
-    if run:
-        steps = [step for _, step in run]
-        return {"state": "owed", "steps": steps, "command": steps[0], "exit": code, "tail": tail}
+def _stopped(code: int | None, stdout: str, stderr: str) -> dict:
+    """What a deploy's run was (488 R2), pure, reading nothing into what it printed: `done` on
+    exit 0; else `stopped` with its `exit`, `line`, the last non-empty line of stderr, else of
+    stdout (`no output` with neither), cut to `DEPLOY_LINE`, and `tail`, each stream's last lines
+    kept apart (`_tail()`). Done carries nothing."""
     if code == 0:
         return {"state": "done"}
-    said = [ln.strip() for ln in stderr.splitlines() if ln.strip()] or lines
+    said = [ln.strip() for ln in stderr.splitlines() if ln.strip()]
+    said = said or [ln.strip() for ln in stdout.splitlines() if ln.strip()]
     return {
-        "state": "failed",
+        "state": "stopped",
         "exit": code,
-        "line": (said[-1].strip() if said else "no output")[:DEPLOY_LINE],
-        "tail": tail,
+        "line": (said[-1] if said else "no output")[:DEPLOY_LINE],
+        "tail": {"stdout": _tail(stdout), "stderr": _tail(stderr)},
     }
 
 
@@ -1125,7 +1110,7 @@ def _deploy_plan(cfg: dict | None, fallback: dict, number: str) -> dict | None:
     """What close's deploy runs: `land_deploy` with `{id}` filled and a leading `!` dropped, as
     `_cleanup_plan()` does, from `cfg`, the base branch's config from before the merge. With that
     unreadable (None), the command comes from `fallback` with `because`: it isn't run, and is
-    owed. None when no deploy is set."""
+    stopped with that why (488 R4). None when no deploy is set."""
     command = (cfg or fallback)["commands"]["land_deploy"]
     if not command:
         return None
@@ -1136,14 +1121,20 @@ def _deploy_plan(cfg: dict | None, fallback: dict, number: str) -> dict | None:
 
 
 def _open_deploys(c: _Close) -> list[str]:
-    """Close's refusals for another change's open deploy (448 R9): one for each entry in the
-    deploy record that isn't this change's, in any state."""
+    """Close's refusals for another change's open deploy (448 R9, 488 R11): one for each entry in
+    the deploy record that isn't this change's, in either state, a running one included."""
     found = sdlc.deploy_record(c.main)
     return [
-        f"{sdlc.deploy_line(name, entry)}; no other change closes until then"
+        f"{sdlc.deploy_line(name, entry, running=_running(c, name, entry))}; "
+        "no other change closes until then"
         for name, entry in sorted(found.items())
         if name != c.branch
     ]
+
+
+def _running(c: _Close, name: str, entry: dict) -> bool:
+    """Whether another change's `deploying` entry is running now, its lock tried read-only."""
+    return entry.get("state") == "deploying" and sdlc.deploy_running(c.main, name)
 
 
 def _carries_others(main: Path, branch: str, trunk: str) -> list[str]:
@@ -1191,7 +1182,9 @@ class _Close:
         self.plan: dict = {}  # the push plan
         self.wipe: dict | None = None  # the cleanup plan
         self.deploy: dict | None = None  # the deploy plan (448)
-        self.unrecorded: str | None = None  # why its `pending` entry couldn't be written
+        self.unrecorded: str | None = None  # why its `deploying` entry couldn't be written
+        self.deploy_fd: int | None = None  # its deploy lock's descriptor, while held (488 R5)
+        self.unheld = False  # its deploy lock couldn't be taken at its `Close` commit
         self.kept: dict = {}  # a drop's `reached` and `reason`
         self.captured: list[str] = []  # the measure step's trailers
 
@@ -1263,7 +1256,12 @@ def cmd_close(root: Path, ident: str | None, check_only: bool = False) -> int:
         names += ["cleanup"] if c.wipe and c.wipe["runs"] else []
         c.report["skipped"] = [f"{name} (--check)" for name in names]
         return _emit(c.report, 0)
-    return _run_close_steps(c, steps)
+    # Every way out lets the deploy's lock go, a stop at `remove worktree` and a raise included
+    # (488 R5): a crashed close then reads as one, never as a deploy still running.
+    try:
+        return _run_close_steps(c, steps)
+    finally:
+        _let_deploy_go(c)
 
 
 def _emit(report: dict, code: int) -> int:
@@ -1596,13 +1594,59 @@ def _step_remove_folder(c: _Close) -> str | None:
     tracked = bool(sdlc._git(c.main, "ls-files", folder))
     err = _close_commit(c.main, c.branch, c.sha, where, trailers, closes, c.report)
     if err is None and tracked and c.deploy:
-        # This run made the `Close` commit: the deploy is owed from now, inside the same hold of
-        # `_main_lock()`, so a close that stops before it runs still leaves it seen (448 R8).
-        entry = {"state": "pending", "command": c.deploy["command"], "at": sdlc._checked_now()}
+        # This run made the `Close` commit: the deploy is `deploying` from now, inside the same
+        # hold of `_main_lock()`, so a close that stops before it ends still leaves it seen (448
+        # R8), and under its own lock, held until its outcome is written (488 R5).
+        entry = {"state": "deploying", "command": c.deploy["command"], "at": sdlc._checked_now()}
+        if not _hold_deploy(c):
+            c.unheld = True
+            entry = {"state": "stopped", "command": c.deploy["command"], "exit": None,
+                     "why": "its lock couldn't be taken", "at": entry["at"]}  # fmt: skip
         c.unrecorded = sdlc._write_deploy_record(c.main, c.branch, entry)
         if c.unrecorded:
             c.report["deploy_record_failed"] = c.unrecorded
     return err
+
+
+def _hold_deploy(c: _Close) -> bool:
+    """Take the change's deploy lock (`sdlc.DEPLOY_LOCK` in the git common dir) without waiting,
+    and keep its descriptor on `c` until `_let_deploy_go()`: True when held, now or already;
+    False when another process holds it, or it can't be opened (488 R5)."""
+    if c.deploy_fd is not None:
+        return True
+    common = sdlc.git_common_dir(c.main)
+    if common is None:
+        return False
+    try:
+        fd = os.open(common / sdlc.DEPLOY_LOCK.format(c.branch), os.O_RDWR | os.O_CREAT, 0o644)
+    except OSError:
+        return False
+    try:
+        taken = sdlc._try_lock(fd)
+    except OSError:
+        taken = False
+    if not taken:
+        os.close(fd)
+        return False
+    c.deploy_fd = fd
+    return True
+
+
+def _let_deploy_go(c: _Close) -> None:
+    """Let the change's deploy lock go, if `c` holds it, and remove its file: unlocked and closed
+    first, since Windows can't remove an open file (488 R5). Its outcome is written before, so a
+    reader that takes the lock after finds it."""
+    fd, c.deploy_fd = c.deploy_fd, None
+    if fd is None:
+        return
+    with suppress(OSError):
+        _unlock(fd)
+    with suppress(OSError):
+        os.close(fd)
+    common = sdlc.git_common_dir(c.main)
+    if common is not None:
+        with suppress(OSError):
+            (common / sdlc.DEPLOY_LOCK.format(c.branch)).unlink(missing_ok=True)
 
 
 def _step_tell_issues(c: _Close) -> None:
@@ -1664,37 +1708,62 @@ def _step_push(c: _Close) -> None:
 
 
 def _step_deploy(c: _Close) -> None:
-    # Never a refusal, like the push and the cleanup: the change has landed. Run only while its
-    # record says `pending`, so no rerun of close runs it twice (448 R5, R8); never after a push
-    # that was refused (R6), nor with no `pending` entry written, both then owed.
+    # Never a refusal, like the push and the cleanup: the change has landed. It runs at most once
+    # per close, a rerun included (448 R5, R8; 488 R6): only while this close holds its lock, its
+    # entry is `deploying` and no close has started it.
     plan, report = c.deploy, c.report
-    entry = sdlc.deploy_record(c.main).get(c.branch)
-    owed = None
+    command = plan["command"]
+
+    def stopped(why: str, **more) -> dict:
+        return {"state": "stopped", "exit": None, "command": command, "why": why, **more}
+
     if c.unrecorded:
-        owed = "the deploy record couldn't be written"
-    elif "push_failed" in report:
-        owed = "the push was refused"
-    elif plan.get("because"):
-        owed = plan["because"]
-    if owed:
-        # Never run: its one step is the deploy itself (463 R6).
-        outcome = {"state": "owed", "command": plan["command"], "steps": [plan["command"]],
-                   "why": owed}  # fmt: skip
-    elif not entry or entry.get("state") != "pending":
-        # Done, or owed or failed, in an earlier close: never run again.
-        report["deploy"] = {**plan, "ran": False, "why": "its record holds no pending deploy"}
+        # No entry to keep: the report alone says it never ran (488 R4).
+        report["deploy"] = stopped("the deploy record couldn't be written")
         return
+    if c.unheld:
+        # Its entry was written stopped with its `Close` commit (R5).
+        report["deploy"] = stopped("its lock couldn't be taken")
+        return
+    if not _hold_deploy(c):
+        report["deploy"] = {**plan, "ran": False, "why": "its deploy is running in another close"}
+        return
+    # Read only once the lock is this close's (R6): an outcome is written before a lock goes.
+    entry = sdlc.deploy_record(c.main).get(c.branch)
+    if not entry or entry.get("state") != "deploying":
+        # Done, or stopped, in an earlier close: never run again.
+        report["deploy"] = {**plan, "ran": False, "why": "its record holds no deploy to run"}
+        return
+    if entry.get("started"):
+        # A close ended between starting it and writing how it ended: it may have run, so it is
+        # never run again, and its start is kept (R6).
+        outcome = stopped(
+            "its close ended before recording how the deploy ended", started=entry["started"]
+        )
+    elif "push_failed" in report:
+        outcome = stopped("the push was refused")
+    elif plan.get("because"):
+        outcome = stopped(plan["because"])
     else:
-        outcome = _run_deploy(c.main, plan["command"])
-    if outcome["state"] != "done":
-        # What ran, or would have, kept beside the outcome, so it can be shown once this session
-        # is gone (463 R6).
-        outcome["deploy_command"] = plan["command"]
+        with _main_lock(c.main):
+            # Read again where `started` is written (D4): a close that took the lock as another
+            # let it go, before its file was removed, may since have started it. Never run twice.
+            now = sdlc.deploy_record(c.main).get(c.branch)
+            if not now or now.get("state") != "deploying" or now.get("started"):
+                why = "another close started its deploy"
+                report["deploy"] = {**plan, "ran": False, "why": why}
+                return
+            started = {**now, "started": sdlc._checked_now()}
+            if err := sdlc._write_deploy_record(c.main, c.branch, started):
+                report["deploy_record_failed"] = err
+                report["deploy"] = stopped("the deploy record couldn't be written")
+                return
+        outcome = _run_deploy(c.main, command)
+        if outcome["state"] != "done":
+            outcome["command"] = command
     report["deploy"] = outcome
     if outcome["state"] == "done":
         report["done"].append("deploy")
-    if c.unrecorded:
-        return
     with _main_lock(c.main):
         kept = None if outcome["state"] == "done" else {**outcome, "at": sdlc._checked_now()}
         if err := sdlc._write_deploy_record(c.main, c.branch, kept):
@@ -1702,23 +1771,26 @@ def _step_deploy(c: _Close) -> None:
 
 
 def _run_deploy(main: Path, command: str) -> dict:
-    """Run the host's deploy once from the main checkout and read its outcome
-    (`deploy_outcome()`); a timeout or a command that can't start is `failed`. A timeout keeps
-    the tail of what it said before the kill (463 R5); one that can't start said nothing."""
+    """Run the host's deploy once from the main checkout, in a process group of its own
+    (`sdlc._own_group()`), and say how it ended (`_stopped()`). Past `DEPLOY_TIMEOUT` its whole
+    group is killed, never its `sh` alone (`sdlc._communicate_whole()`), and it is stopped with no
+    exit, keeping what it said before the kill (463 R5, 488 R3). One that can't start is stopped
+    with `why` and no tail: it said nothing (R4)."""
     try:
-        ran = subprocess.run(
-            sdlc._sh(command), cwd=main, capture_output=True, encoding="utf-8",
-            errors="replace", timeout=DEPLOY_TIMEOUT, stdin=subprocess.DEVNULL,
-            env=sdlc.host_env(),
+        proc = subprocess.Popen(
+            sdlc._sh(command), cwd=main, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, encoding="utf-8", errors="replace", env=sdlc.host_env(),
+            **sdlc._own_group(),
         )  # fmt: skip
+    except OSError as e:
+        return {"state": "stopped", "exit": None, "why": f"didn't run: {e}"[:DEPLOY_LINE]}
+    try:
+        stdout, stderr = sdlc._communicate_whole(proc, DEPLOY_TIMEOUT)
     except subprocess.TimeoutExpired as e:
         tail = {"stdout": _tail(_said(e.stdout)), "stderr": _tail(_said(e.stderr))}
         line = f"timed out after {DEPLOY_TIMEOUT}s"
-        return {"state": "failed", "exit": None, "line": line, "tail": tail}
-    except OSError as e:
-        line = f"didn't run: {e}"[:DEPLOY_LINE]
-        return {"state": "failed", "exit": None, "line": line, "tail": {"stdout": [], "stderr": []}}
-    return deploy_outcome(ran.returncode, ran.stdout or "", ran.stderr or "")
+        return {"state": "stopped", "exit": None, "line": line, "tail": tail}
+    return _stopped(proc.returncode, stdout or "", stderr or "")
 
 
 def _said(captured: bytes | str | None) -> str:

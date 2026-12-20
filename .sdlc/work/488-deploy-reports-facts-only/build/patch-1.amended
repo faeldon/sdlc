@@ -1,0 +1,3 @@
+.sdlc/deprecations.toml
+scripts/closing.py
+tests/test_deploy.py

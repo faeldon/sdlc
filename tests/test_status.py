@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -175,54 +176,84 @@ def test_status_prints_rank_words_and_check(tmp_path, capsys, monkeypatch) -> No
     assert _common(root) == before
 
 
-STEPS = ["./setup.sh 292", "./admin.sh 292", "./mark-done.sh"]
+AT = "2026-12-20T04:41:00+00:00"
+TAIL = {"stdout": ["set up", "<b>bold</b>  spaced", "SDLC-OWED: ./admin.sh 291"],
+        "stderr": ["warned", '{"run": "./admin.sh 291"}']}  # fmt: skip
 
 
 def _deploys(root: Path) -> None:
-    """Three open deploys in the record: 290's owed, written before steps were kept (463 R7),
-    291's failed, 292's owed with three steps."""
+    """Three open deploys in the record: 290's deploying (its lock as the test leaves it),
+    291's stopped with its tail, 292's stopped before it ran."""
     record = {
-        "290-open-two": {"state": "owed", "command": "./admin.sh 290", "at": "t"},
-        "291-open-three": {"state": "failed", "exit": 2, "line": "it broke", "at": "t"},
-        "292-open-four": {"state": "owed", "steps": STEPS, "command": STEPS[0], "exit": 77,
-                          "tail": {"stdout": [], "stderr": []}, "deploy_command": "make deploy",
-                          "at": "t"},
+        "290-open-two": {"state": "deploying", "command": "make deploy 290", "at": AT},
+        "291-open-three": {"state": "stopped", "command": "make deploy 291", "exit": 77,
+                           "line": '{"run": "./admin.sh 291"}', "tail": TAIL, "at": AT},
+        "292-open-four": {"state": "stopped", "command": "make deploy 292", "exit": None,
+                          "why": "the push was refused", "at": AT},
     }  # fmt: skip
     path = root / ".git" / sdlc.DEPLOY_RECORD
     path.write_text(json.dumps(record), encoding="utf-8", newline="\n")
 
 
-def test_status_shows_each_open_deploy_under_needs_you(tmp_path, capsys, monkeypatch) -> None:
-    """448 R11: each entry in the deploy record is a Needs you line with its change, its state,
-    the command or the line, and the way on; `--json` carries them as `deploys`, [] with none."""
+def _hold(root: Path, change: str) -> int:
+    """`change`'s deploy lock, held as its close would hold it, until the descriptor is closed."""
+    fd = os.open(root / ".git" / sdlc.DEPLOY_LOCK.format(change), os.O_RDWR | os.O_CREAT, 0o644)
+    assert sdlc._try_lock(fd)
+    return fd
+
+
+def _section(out: str, name: str) -> list[str]:
+    """The lines of `status`'s section `name`, its heading included, up to the next one."""
+    lines = out.split(f"\n■ {name}", 1)[1].split("\n■ ", 1)[0]
+    return f"■ {name}{lines}".splitlines()
+
+
+def test_a_running_deploy_is_landing_not_needs_you(tmp_path, capsys, monkeypatch) -> None:
+    """488 R9: a deploy whose close holds its lock prints under Landing, counted there and never
+    in Needs you; with its lock free, the same entry is a close that stopped, under Needs you;
+    `--json` carries each with `running`, [] with none; status writes nothing."""
     root = _repo(tmp_path)
-    data = json.loads(_status(root, capsys, monkeypatch, "--json"))
-    assert data["deploys"] == []
+    assert json.loads(_status(root, capsys, monkeypatch, "--json"))["deploys"] == []
     _deploys(root)
-    before = _common(root)
-    data = json.loads(_status(root, capsys, monkeypatch, "--json"))
+    fd = _hold(root, "290-open-two")
+    try:
+        before = _common(root)
+        data = json.loads(_status(root, capsys, monkeypatch, "--json"))
+        out = _status(root, capsys, monkeypatch)
+        assert _common(root) == before, "status writes nothing to the git common dir"
+    finally:
+        os.close(fd)
     got = {d["change"]: d for d in data["deploys"]}
     assert list(got) == ["290-open-two", "291-open-three", "292-open-four"]
-    assert got["290-open-two"]["state"] == "owed"
-    assert got["290-open-two"]["command"] == "./admin.sh 290"
-    assert got["290-open-two"]["steps"] == ["./admin.sh 290"]
-    assert got["291-open-three"]["line"] == "it broke"
-    assert got["291-open-three"]["steps"] == []
-    # 463 R8: every step, in order, with the deploy command that ran; no train names any.
-    assert got["292-open-four"]["steps"] == STEPS
-    assert got["292-open-four"]["deploy_command"] == "make deploy"
-    assert not any(d["train"] for d in got.values())
+    assert got["290-open-two"]["running"] is True and got["291-open-three"]["running"] is False
+    running = "290-open-two's deploy is running since 04:41 UTC: make deploy 290"
+    landing, needs = _section(out, "Landing"), _section(out, "Needs you")
+    assert landing[0] == "■ Landing: 1" and f"  ⧗ {running}" in landing, landing
+    assert needs[0] == "■ Needs you: 2" and not any("290-open-two" in ln for ln in needs), needs
     out = _status(root, capsys, monkeypatch)
-    needs = out.split("■ Needs you", 1)[1]
-    owed = next(ln for ln in needs.splitlines() if "290-open-two" in ln)
-    assert "owed" in owed and "./admin.sh 290" in owed and "sdlc.py deployed 290" in owed
-    failed = next(ln for ln in needs.splitlines() if "291-open-three" in ln)
-    assert "failed" in failed and "it broke" in failed and "sdlc.py deployed 291" in failed
-    steps = next(ln for ln in needs.splitlines() if "292-open-four" in ln)
-    at = [steps.index(s) for s in [*STEPS, "sdlc.py deployed 292"]]
-    assert at == sorted(at), steps
-    assert "/sdlc-factory:land" not in needs
-    assert _common(root) == before, "status writes nothing to the git common dir"
+    landing, needs = _section(out, "Landing"), _section(out, "Needs you")
+    assert landing[0] == "■ Landing: 0" and not any("290-open-two" in ln for ln in landing)
+    crashed = "290-open-two's close stopped before its deploy finished: rerun /sdlc:close 290"
+    assert needs[0] == "■ Needs you: 3" and f"  ⧗ {crashed}" in needs, needs
+
+
+def test_a_stopped_deploy_shows_its_last_lines(tmp_path, capsys, monkeypatch) -> None:
+    """488 R9: a stopped deploy is a Needs you line followed by its kept tail, indented and
+    exactly as kept, stdout's then stderr's, each under its stream's name; one that never ran
+    has no tail to show."""
+    root = _repo(tmp_path)
+    _deploys(root)
+    needs = _section(_status(root, capsys, monkeypatch), "Needs you")
+    said = ('291-open-three\'s deploy stopped (exit 77): {"run": "./admin.sh 291"}; once you\'ve '
+            "done what it says, sdlc.py deployed 291")  # fmt: skip
+    at = needs.index(f"  ⧗ {said}")
+    shown = ["      stdout:", *(f"        {ln}" for ln in TAIL["stdout"]),
+             "      stderr:", *(f"        {ln}" for ln in TAIL["stderr"])]  # fmt: skip
+    assert needs[at + 1 : at + 1 + len(shown)] == shown, needs
+    never = ("292-open-four's deploy stopped (never ran: the push was refused); once you've done "
+             "what it says, sdlc.py deployed 292")  # fmt: skip
+    after = needs[needs.index(f"  ⧗ {never}") + 1 :]
+    assert not after or not after[0].startswith("      "), needs
 
 
 def test_status_names_the_landing_when_a_train_holds_the_deploy(
@@ -237,11 +268,11 @@ def test_status_names_the_landing_when_a_train_holds_the_deploy(
     before = _common(root)
     data = json.loads(_status(root, capsys, monkeypatch, "--json"))
     got = {d["change"]: d for d in data["deploys"]}
-    assert got["292-open-four"]["train"] is True and got["290-open-two"]["train"] is False
+    assert got["292-open-four"]["train"] is True and got["291-open-three"]["train"] is False
     assert got["292-open-four"]["said"].endswith(", then /sdlc-factory:land")
     out = _status(root, capsys, monkeypatch)
     line = next(ln for ln in out.splitlines() if "292-open-four" in ln)
-    assert line.endswith("then sdlc.py deployed 292, then /sdlc-factory:land"), line
+    assert line.endswith("sdlc.py deployed 292, then /sdlc-factory:land"), line
     assert _common(root) == before
     state.write_text('{"order": ["292-open-four"]}', encoding="utf-8")
     got = json.loads(_status(root, capsys, monkeypatch, "--json"))["deploys"]

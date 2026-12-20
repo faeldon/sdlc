@@ -1393,24 +1393,20 @@ def land_batch(main: Path, state: dict, names: list[str]) -> dict:
     got = {"held": held, "landed": landed, "results": results, "kinds": kinds,
            "stacked": len(batch) > 1,
            "cancelled": (stopped or {}).get("next") == "cancel"}  # fmt: skip
-    # A landed change's deploy owed or failed (448 R14) ends the run: `sdlc.py close` refuses
-    # every later close until the person says `deployed`, so no train after it could land.
+    # A landed change's deploy that stopped (448 R14, 488 R14) ends the run: `sdlc.py close`
+    # refuses every later close until the person says `deployed`, so no train after it could land.
     if stopped and (why := deploy_stop(run_out.get("deploys") or [], landed)):
         got["deploy_stop"] = why
     return got
 
 
 def deploy_stop(deploys: list[dict], landed: list[str]) -> str | None:
-    """The first landed change's deploy that is owed or failed, as the run's end names it: the
-    change and each step the person takes, in order (463 R9), or the failure's line; None when
-    there is none."""
+    """The first landed change's deploy in any state but `done` (488 R14), as the run's end names
+    it: `<change>'s deploy stopped (exit <n>): <line>`, in the train's words
+    (`landing.deploy_said()`); None when there is none. A close that ran none has no state."""
     for d in deploys:
-        if d.get("change") not in landed or d.get("state") not in ("owed", "failed"):
-            continue
-        if d["state"] == "owed":
-            steps = d.get("steps") or [d.get("command")]
-            return f"{d['change']}'s deploy is owed: {'; '.join(map(str, steps))}"
-        return f"{d['change']}'s deploy failed: {d.get('line')}"
+        if d.get("change") in landed and d.get("state") not in (None, "done"):
+            return f"{d['change']}'s deploy {factory.landing.deploy_said(d)}"
     return None
 
 
@@ -1883,7 +1879,7 @@ def write_summary(main: Path, state: dict) -> Path:
 # ---------------------------------------------------------------- the command
 
 
-# The run's end when a landing's deploy is owed or failed (448 R14).
+# The run's end when a landing's deploy stopped (448 R14, 488 R14).
 DEPLOY_STOPPED = "a landing's deploy stopped the run"
 
 
@@ -1896,7 +1892,7 @@ def preview_question(
     quotes it with its values as `<…>` marks (`test_the_skill_quotes_the_preview_question`)."""
     deploying = (
         f", each landed change's deploy ({deploy}) run from the main checkout after its close, "
-        "the run ending at the first owed or failed"
+        "the run ending at the first deploy that stops"
         if deploy
         else ""
     )

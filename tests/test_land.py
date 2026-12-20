@@ -7106,7 +7106,7 @@ def test_a_deploy_is_a_signal_on_every_change_and_the_question_names_it(tmp_path
         assert f"Deploy after its close: make deploy {number}" in out["shown"]
     clause = (
         "each change's deploy (make deploy {id}) run from the main checkout after its close, "
-        "in order, stopping at the first owed or failed"
+        "in order, stopping at the first deploy that stops"
     )
     assert clause in out["question"], out["question"]
     assert out["question"].replace(f", {clause}", "") == unset["question"]
@@ -7309,7 +7309,7 @@ def test_the_bases_cleanup_is_named_only_when_close_runs_it(tmp_path, capsys) ->
     clause = (
         f", each change's cleanup ({cleanup}) run from the main checkout as its close's last step"
     )
-    assert "stopping at the first owed or failed" + clause in out["question"], out["question"]
+    assert "stopping at the first deploy that stops" + clause in out["question"], out["question"]
     assert out["question"].replace(clause, "") == plain["question"]
     assert not (tmp_path / "deployed").exists() and not (tmp_path / "cleaned").exists()
 

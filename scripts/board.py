@@ -42,8 +42,10 @@ is drafting before any change exists, read from its folder under `.sdlc/reports/
 file `/file` serves. `instructions` is the person's open instructions about the queue, as `status`
 lists them (`sdlc.instructions()`, 434), ranked first, each with its `rank` and `check` (485):
 the supervisor ledger read, never locked or written.
-`deploys` is each landed change's open deploy, as `status` lists them (`sdlc.deploys_of()`, 448):
-the deploy record read, never written, each a card the page puts under Needs you, never a change.
+`deploys` is each landed change's open deploy, as `status` lists them (`sdlc.deploys_of()`, 448,
+488): the deploy record read, never written, and each deploy's lock tried read-only, never made;
+each a card, never a change, the page puts in Landing while its close runs it and in the attention
+band otherwise.
 `/state.json` names its repo by `repo_id`, a hash of the main checkout's path, never the path, so
 a second `board` on a taken port calls the board there its own only when the ids match; another
 repo's, or one too old to say, is a refusal.

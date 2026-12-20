@@ -154,10 +154,13 @@ which a stopped train leaves. The host's
 so a change can't turn on its own, and it is the one thing close deletes beyond the change's own
 folder, worktree and branch, only behind the question's yes. The host's `land_deploy`, read the
 same way, is the one host command close runs for a landed change (`_step_deploy()`), once, after
-the push and before the cleanup, never retried: owed (`SDLC-OWED:`) or failed is a report key,
-never a failed close. Its record, `DEPLOY_RECORD` in the git common dir, holds it `pending` from
-the `Close` commit, under the same lock, until it is done or the person's `deployed`, and close
-refuses another change while it holds one (`_open_deploys()`). In this repo, close hands itself to
+the push and before the cleanup, never retried, nothing read into what it prints: `stopped` is a
+report key, never a failed close. Its record, `DEPLOY_RECORD` in the git common dir, holds it
+`deploying` from the `Close` commit, under the same lock, and `stopped` once it ends any way but
+exit 0, until it is done or the person's `deployed`; close holds `DEPLOY_LOCK` for the deploy's
+life, which `status` and the board try read-only (`deploy_running()`), and a rerun runs it only
+holding that lock with no `started` (`_step_deploy()`). Close refuses another change while the
+record holds one (`_open_deploys()`). In this repo, close hands itself to
 `main`'s script and then to the merged one (`_handoff()`), and the commands ship runs from a
 change's worktree to the change's own script (`_own_script()`): CONTRIBUTING.md, *When a change
 lands*.
@@ -398,7 +401,7 @@ a fresh base tree, read-only and with no prompt, reading its `SDLC-PROBE:` last 
 one place it commits,
 through `sdlc`'s own `ship` and `close` of its own version (`sdlc_path()`), so `land --close` runs
 the host's deploy through `sdlc`'s close, never a deploy of its own, and the loop stops after a
-close whose deploy is owed or failed (`_deploy_stop()`): a batch lands as a train
+close whose deploy stopped (`_deploy_stop()`): a batch lands as a train
 (`cmd_train()`, its state `TRAIN_STATE` in the git common dir, never in a tree), each change
 committed by `land` (which no longer runs `base`), stacked on the one before it by the factory's own
 rebase (`resolve --onto`), the gate run once at the tip, but reused for a change alone on the base

@@ -198,14 +198,15 @@ reviewing, and deciding whether to escalate.
   base commit with the same changes in the same order (its build record says `build: reused from
   land-<n>`, and the loop's output says so), and stops only where you're needed (any other ejection, a train stop, a red
   build, checks changed since your yes that the script's read-only list and the approver haven't
-  both cleared, a refused push, a deploy owed or failed, a command or agent that fails), naming
+  both cleared, a refused push, a deploy that stopped, a command or agent that fails), naming
   why and the way on. When the base branch names `[commands] land_deploy`, each change's
   `sdlc.py close` runs its deploy after its close (the factory runs none of its own), every
   change carries a `deploy` signal so the batch never passes itself, and the question names the
-  command. A deploy that is owed (its last lines `SDLC-OWED: <command>`, one a step) or failed
-  stops the train with that change landed, never an ejection or an undo: run each step the stop
-  names, in order, then `sdlc.py
-  deployed <NNN>`, then `/sdlc-factory:land` again. Autopilot ends its run there. With the base
+  command. A deploy that stopped (any exit but 0, a timeout, or one that never ran) stops the
+  train with that change landed, never an ejection or an undo: the stop names how it ended and
+  its own last line, `sdlc.py status` shows its kept lines, and nothing is read into them. Do
+  what its output says, then `sdlc.py deployed <NNN>`, then `/sdlc-factory:land` again. Autopilot
+  ends its run there. With the base
   branch's `close_cleanup_runs` true, the question and what it shows name the cleanup each close
   runs as its last step too (`Cleanup after its close:`), beside the deploy and never a signal.
   Since a close reads what it runs from the config an earlier change in the batch already landed,

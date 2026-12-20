@@ -266,8 +266,8 @@ CONFIG_KEYS: dict[str, dict[str, object]] = {
         "close_cleanup": None,
         "close_cleanup_runs": False,
         # A landed change's deploy; {id}. Run by close from the main checkout after the push and
-        # before the cleanup, behind its question; its last line `SDLC-OWED: <command>` is a
-        # person's step owed (448).
+        # before the cleanup, behind its question; any exit but 0 leaves it stopped, its own
+        # output saying what it means (448, 488).
         "land_deploy": None,
     },
     # The process's own docs live in .sdlc/ beside its config, leaving docs/ to the host.
@@ -4754,18 +4754,29 @@ def _ledger_dir(root: Path) -> Path | None:
     return git_common_dir(root)
 
 
-# A landed change's deploy until it is done (448): `{<change>: {state, command?, steps?, line?,
-# exit?, tail?, deploy_command?, why?, at}}` in the git common dir, state like the caches, never
-# in a tree; `steps` and the rest from 463, an older entry read through `deploy_steps()`. Close
-# writes `pending` under `_main_lock()` with its `Close` commit and rewrites it after the deploy;
-# the person's `deployed` removes it. `state` is `pending`, `owed` or `failed`; a done deploy has
-# none.
+# A landed change's deploy until it is done (448, 488): `{<change>: {state, command, at,
+# started?, exit?, line?, tail?, why?}}` in the git common dir, state like the caches, never in a
+# tree. `state` is `deploying` or `stopped`, facts alone: close writes `deploying` under
+# `_main_lock()` with its `Close` commit, `started` just before it starts the command, and
+# `stopped` (or nothing, for a done deploy) once it ends; the person's `deployed` removes it. An
+# entry an older plugin wrote is read through `older_deploy()`.
 DEPLOY_RECORD = "sdlc-deploy.json"
+# Close's lock for one change's deploy, held from its `Close` commit until the deploy's outcome
+# is written (488 R5), in the git common dir; whether a `deploying` entry still runs is read from
+# it (`deploy_running()`), never from a clock.
+DEPLOY_LOCK = "sdlc-deploy.{}.lock"
+
+
+def deploy_running(home: Path, change: str) -> bool:
+    """Whether a close holds `change`'s deploy lock now (488 R7): tried as `train_run_held()`
+    tries the train's, opened read-only, never created, a free one let go at once."""
+    common = git_common_dir(home)
+    return common is not None and _ticket_alive(common / DEPLOY_LOCK.format(change))
 
 
 def deploy_record(home: Path) -> dict[str, dict]:
-    """Every open deploy, by change folder name; {} when there is none or it won't read. Writes
-    nothing, so `status` and the board read it freely."""
+    """Every open deploy, by change folder name, each read through `older_deploy()`; {} when
+    there is none or it won't read. Writes nothing, so `status` and the board read it freely."""
     where = git_common_dir(home)
     try:
         data = json.loads((where / DEPLOY_RECORD).read_text(encoding="utf-8")) if where else {}
@@ -4773,7 +4784,38 @@ def deploy_record(home: Path) -> dict[str, dict]:
         return {}
     if not isinstance(data, dict):
         return {}
-    return {k: v for k, v in data.items() if isinstance(v, dict) and isinstance(k, str)}
+    return {
+        k: older_deploy(v) for k, v in data.items() if isinstance(v, dict) and isinstance(k, str)
+    }
+
+
+def older_deploy(entry: dict) -> dict:
+    """An entry an earlier plugin wrote, read as one of the two states (488 R15), a shim
+    (`.sdlc/deprecations.toml`): `pending` is `deploying`, started at its `at`, since its start
+    can't be known and a rerun must never run it; `owed` and `failed` are `stopped`, their command
+    the `deploy_command` that ran, else `command`, keeping `exit`, `line`, `tail` and `why`. An
+    owed one that never ran (its `why`) printed nothing; another kept no tail, and shows its
+    steps as its stdout lines, `line` read from the tail as `closing._stopped()` reads it. A
+    `deploying` or `stopped` entry, or one it doesn't know, is itself."""
+    state = entry.get("state")
+    if state == "pending":
+        return {**entry, "state": "deploying", "started": entry.get("at")}
+    if state not in ("owed", "failed"):
+        return entry
+    out = {"state": "stopped", "command": entry.get("deploy_command") or entry.get("command"),
+           "exit": entry.get("exit")}  # fmt: skip
+    out |= {k: entry[k] for k in ("line", "tail", "why") if entry.get(k) is not None}
+    steps = entry.get("steps")
+    if "tail" not in out and "why" not in out and isinstance(steps, list) and steps:
+        out["tail"] = {"stdout": [str(s) for s in steps], "stderr": []}
+    tail = out.get("tail")
+    if "line" not in out and isinstance(tail, dict):
+        said = (tail.get("stderr") or []) or (tail.get("stdout") or [])
+        if said:
+            out["line"] = str(said[-1])
+    if "at" in entry:
+        out["at"] = entry["at"]
+    return out
 
 
 def _write_deploy_record(home: Path, change: str, entry: dict | None) -> str | None:
@@ -4800,39 +4842,37 @@ def _write_deploy_record(home: Path, change: str, entry: dict | None) -> str | N
     return None
 
 
-def deploy_steps(entry: dict) -> list[str]:
-    """An open deploy's owed steps, in order (463 R7): its `steps` when they are a non-empty list
-    of strings; else, for an `owed` entry written before steps were kept, its one `command`;
-    else none."""
-    steps = entry.get("steps")
-    if isinstance(steps, list) and steps and all(isinstance(s, str) for s in steps):
-        return steps
-    if entry.get("state") == "owed" and entry.get("command"):
-        return [str(entry["command"])]
-    return []
+def deploy_ended(entry: dict) -> str:
+    """How a stopped deploy ended, as the parentheses of its line say it (488 R8), from its own
+    fields: `exit <n>`; with no exit, its `why`, after `never ran: ` unless a close had started it
+    (`started`), when it may have run; else `timed out` for its timeout's line; else `no exit`."""
+    if entry.get("exit") is not None:
+        return f"exit {entry['exit']}"
+    if why := entry.get("why"):
+        return str(why) if entry.get("started") else f"never ran: {why}"
+    if str(entry.get("line") or "").startswith("timed out"):
+        return "timed out"
+    return "no exit"
 
 
-def deploy_line(change: str, entry: dict, train: bool = False) -> str:
-    """One open deploy as close's refusal and `status` say it: the change, its state, what the
-    person runs or reads, and `sdlc.py deployed <NNN>`, the way on; two or more owed steps each
-    named, in order, and `/sdlc-factory:land` after when a landing train names it (463 R8)."""
+def deploy_line(change: str, entry: dict, train: bool = False, running: bool = False) -> str:
+    """One open deploy as close's refusal and `status` say it (488 R8), what happened and the way
+    on, no advice of its own: a `deploying` one running since when (`running`, its lock held),
+    else its close stopped before it finished and is rerun; a stopped one how it ended
+    (`deploy_ended()`) and its own last line, then `sdlc.py deployed <NNN>`, and
+    `/sdlc-factory:land` after when a landing train names it."""
     number = change.split("-")[0]
-    done = f"then sdlc.py deployed {number}" + (", then /sdlc-factory:land" if train else "")
-    state = entry.get("state")
-    if state == "owed":
-        why = f" ({entry['why']})" if entry.get("why") else ""
-        steps = deploy_steps(entry)
-        if len(steps) > 1:
-            listed = "; ".join(f"{i}. {s}" for i, s in enumerate(steps, 1))
-            return f"{change}'s deploy is owed{why}: your steps, in order: {listed}; {done}"
-        return f"{change}'s deploy is owed{why}: run {entry.get('command')}, {done}"
-    if state == "failed":
-        code = f" (exit {entry['exit']})" if entry.get("exit") is not None else ""
-        said = entry.get("line")
-        return f"{change}'s deploy failed{code}: {said}; fix it and run it by hand, {done}"
+    if entry.get("state") == "deploying":
+        if running:
+            at = re.search(r"T(\d\d:\d\d)", str(entry.get("at") or ""))
+            since = f"{at.group(1)} UTC" if at else "an unknown time"
+            return f"{change}'s deploy is running since {since}: {entry.get('command')}"
+        return f"{change}'s close stopped before its deploy finished: rerun /sdlc:close {number}"
+    said = f": {entry['line']}" if entry.get("line") else ""
+    land = ", then /sdlc-factory:land" if train else ""
     return (
-        f"{change}'s deploy is pending: its close stopped before its deploy ran; rerun /sdlc:close "
-        f"{number}, or run {entry.get('command')} by hand, {done}"
+        f"{change}'s deploy stopped ({deploy_ended(entry)}){said}; once you've done what it says, "
+        f"sdlc.py deployed {number}{land}"
     )
 
 
@@ -4849,28 +4889,38 @@ def _train_order(home: Path) -> list | None:
 
 
 def deploys_of(home: Path) -> list[dict]:
-    """Every open deploy as `status` and the board show it (448 R11): `change`, its entry's
-    fields but its time, its `steps` (`deploy_steps()`), the `deploy_command` that ran (a pending
-    entry's `command`), whether a landing train names it (`train`), and `line`'s wording as
-    `said`, sorted by change (463 R8). Writes nothing."""
+    """Every open deploy as `status` and the board show it (448 R11, 488 R7): `change`, `state`,
+    `command`, `since` (its `at`), `running` (`deploy_running()`, tried only for a `deploying`
+    entry), whether a landing train names it (`train`), its line as `said`, and a stopped one's
+    `exit`, `line`, `tail` and `why` when it has them; sorted by change. A `deploying` entry whose
+    lock is free is read again, since its close writes the outcome before it lets the lock go.
+    Writes nothing, and never makes a lock."""
     found = deploy_record(home)
     order = _train_order(home) if found else None
     out = []
     for name, entry in sorted(found.items()):
+        running = entry.get("state") == "deploying" and deploy_running(home, name)
+        if entry.get("state") == "deploying" and not running:
+            entry = deploy_record(home).get(name)
+            if entry is None:
+                continue
         train = bool(order) and name in order
-        ran = entry.get("deploy_command") or (
-            entry.get("command") if entry.get("state") == "pending" else None
-        )
-        out.append({"change": name, **{k: v for k, v in entry.items() if k != "at"},
-                    "steps": deploy_steps(entry), "deploy_command": ran, "train": train,
-                    "said": deploy_line(name, entry, train)})  # fmt: skip
+        shown = {"change": name, "state": entry.get("state"), "command": entry.get("command"),
+                 "since": entry.get("at"), "running": running, "train": train}  # fmt: skip
+        shown |= {k: entry[k] for k in ("exit", "line", "tail", "why") if k in entry}
+        # A stop a crashed close left may have run: its start says so (`deploy_ended()`).
+        if entry.get("state") == "stopped" and entry.get("started"):
+            shown["started"] = entry["started"]
+        shown["said"] = deploy_line(name, entry, train, running)
+        out.append(shown)
     return out
 
 
 def cmd_deployed(root: Path, ident: str) -> int:
-    """The person's word that a change's owed or failed deploy is done (448 R10): remove its
-    entry from `DEPLOY_RECORD`, under `_main_lock()` so it never races a close's write. It never
-    runs the deploy. No entry is a refusal, and nothing is written."""
+    """The person's word that a change's deploy is done (448 R10, 488 R12): remove its entry from
+    `DEPLOY_RECORD`, in either state, under `_main_lock()` so it never races a close's write. It
+    never runs the deploy. No entry, or one whose deploy is running (its lock held), is a refusal,
+    and nothing is written."""
     main = main_root(root)
     with closing._main_lock(main):
         found = [k for k in deploy_record(main) if names_change(k, ident)]
@@ -4878,6 +4928,10 @@ def cmd_deployed(root: Path, ident: str) -> int:
             return _refused(
                 f"{ident!r} names {len(found) or 'no'} recorded deploy(s)"
                 + (f": {', '.join(found)}" if found else "")
+            )
+        if deploy_running(main, found[0]):
+            return _refused(
+                f"{found[0]}'s deploy is running: its close holds its lock; run this once it ends"
             )
         entry = deploy_record(main)[found[0]]
         if err := _write_deploy_record(main, found[0], None):
@@ -4888,8 +4942,8 @@ def cmd_deployed(root: Path, ident: str) -> int:
 
 @command(
     "deployed",
-    "the person's word that a landed change's owed or failed deploy is done: remove its entry "
-    "from the deploy record, so the next close goes ahead; runs nothing",
+    "the person's word that a landed change's stopped deploy is done: remove its entry from the "
+    "deploy record, so the next close goes ahead; refused while it runs; runs nothing",
     arg("id", help="the change, e.g. 023"),
 )
 def cli_deployed(root: Path, home: Path, args) -> int:
@@ -13932,16 +13986,22 @@ def print_status(a: dict) -> None:
     print(f"{a['work']} — {len(a['open'])} open, {len(a['changes'])} total   today: {a['today']}")
 
     states = _by_state(a)
+    # A landed change's deploy its close still runs is on its way, under Landing; every other
+    # open deploy is the person's, under Needs you (488 R9).
+    running = [d for d in a.get("deploys") or [] if d.get("running")]
     # The `~` legend once, after the last section that showed one.
     tildes = [k for k, (recs, _) in states.items() if any(r["unfilled"] for r in recs)]
     for key, label in STATUS_STATES:
         recs, closing = states[key]
-        print(f"\n■ {label}: {len(recs) + len(closing)}")
+        landing = running if key == "landing" else []
+        print(f"\n■ {label}: {len(recs) + len(closing) + len(landing)}")
         for rec in recs:
             for line in _change_lines(rec, a):
                 print(line)
         for rec in closing:
             print(_close_line(rec, a))
+        for d in landing:
+            print(f"  ⧗ {d['said']}")
         if tildes and tildes[-1] == key:
             print(STATUS_TILDE)
 
@@ -14145,13 +14205,20 @@ def print_status(a: dict) -> None:
 
     # Last, so the answer to "what needs me?" is the line the eye ends on: the board's last state.
     recs, closing = states["needs-you"]
-    # A landed change's open deploy (448 R11) is the person's too: no change, just its line.
-    deploys = a.get("deploys") or []
+    # A landed change's open deploy that isn't running (448 R11, 488 R9) is the person's too: no
+    # change, just its line, and a stopped one's kept lines under it, exactly as kept.
+    deploys = [d for d in a.get("deploys") or [] if not d.get("running")]
     print(f"\n■ Needs you: {len(recs) + len(closing) + len(deploys)}")
     if not recs and not closing and not deploys:
         print("    nothing")
     for d in deploys:
         print(f"  ⧗ {d['said']}")
+        tail = d.get("tail") if isinstance(d.get("tail"), dict) else {}
+        for stream in ("stdout", "stderr"):
+            if lines := tail.get(stream) or []:
+                print(f"      {stream}:")
+                for line in lines:
+                    print(f"        {line}")
     indent = " " * 30
     for rec in recs + closing:
         lines = _change_lines(rec, a) if rec in recs else [_close_line(rec, a)]
