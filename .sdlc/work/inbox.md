@@ -158,16 +158,6 @@ Theme: factory
 Origin: host
 Raised 2026-12-20.
 
-## [2026-12-20-27] [idea] The spec-writer reads the supervisor's design notes from the discussion, kept out of the repo
-
-A seed is often designed in a long talk between the person and the supervisor: decisions and why, options rejected and why, examples such as a rendered output, the person's exact words. The spec-writer is a fresh session that reads only the intent and the repo, and an intent's shape holds conclusions, not reasoning or examples. So a spec can miss what was settled, or bring back an option the person already turned down. Seen designing 2026-12-20-26, whose first spec draft specified the script side in detail and the person-facing design barely at all, until the intent was rewritten to hold it.
-
-Let the supervisor write the discussion down as design notes in the seed's folder (`.sdlc/reports/seeds/<lead>/notes.md`), in prose, before the spec-writer runs, and show them to the person at the seed's question beside the intent, since they are the supervisor's reading, not the person's words. The spec-writer's prompt names the file when it exists: each decision in it becomes a requirement, goes under Alternatives rejected, or is named in its questions as not taken and why, so a gap shows instead of passing silently.
-
-The notes are never committed. They can be long and hold images, pasted documents, references to local files and other repos, which would add to what the repo's checks must keep safe for a public history, and the spec and intent already carry what lasts. `open-seed` moves them to an ignored place in the main checkout keyed by the change (`.sdlc/reports/notes/<NNN-slug>.md`, say) rather than into the change's folder, so a later spec revision of the same change (a restart, an upgrade, a released hold) still reads them; nothing else reads them, and close leaves or removes them. A change opened by `/sdlc:intent` can have them the same way. No new command: the build skill's seed steps, the spec prompt and `open-seed`'s list of what it moves.
-Theme: factory
-Raised 2026-12-20.
-
 ## [2026-12-20-30] [idea] The board's card shows a patch round in progress
 
 A change in a patch round shows no progress on its board card: the round track knows build rounds (B<n>) and landing rounds (L<n>) only, so while the builder, gate and reviewers work on a patch, the card has no `→ now:` line, and the only sign is the next-step text ("the factory is patching it, in patch round 1"). Seen on 484's patch round 1, which built D6, was gated and reviewed by four reviewers, with nothing on its card saying so.
