@@ -4457,10 +4457,10 @@ def instructions(
 ) -> tuple[list[dict], list[str]]:
     """The person's open instructions about the factory's queue (434 R8), as `status` and the
     board show them: each open line of the supervisor ledger in the git common dir, its `id`,
-    `at`, `words`, `names`, `until`, `points` and `stale` (a `lands:` change neither among
-    `open_names` nor closed on `trunk`), read through `factory_records.py`'s copies; and the
-    problems of reading it. Read-only: no lock is opened and nothing is written. Empty outside
-    git or with no ledger."""
+    `at`, `words`, `names`, `until`, `points`, `stale` (a `lands:` change neither among
+    `open_names` nor closed on `trunk`), `rank` and `check` (485), ranked lines first, read
+    through `factory_records.py`'s copies; and the problems of reading it. Read-only: no lock is
+    opened and nothing is written. Empty outside git or with no ledger."""
     common = git_common_dir(home)
     if not common:
         return [], []
@@ -4472,7 +4472,7 @@ def instructions(
         return [], [f"couldn't read the supervisor ledger: {e}"]
     rows, problems = factory_records.read_instructions(text)
     closed = [r["name"] for r in closed_changes(home, None, trunk, read=False)]
-    keys = ("id", "at", "words", "names", "until", "points", "stale")
+    keys = ("id", "at", "words", "names", "until", "points", "stale", "rank", "check")
     lines = [
         {k: s[k] for k in keys}
         for s in factory_records.instruction_state(rows, closed, open_names)
@@ -4482,12 +4482,22 @@ def instructions(
 
 
 def instruction_line(line: dict) -> str:
-    """One open instruction as `status` prints it: id, words, what it names, its condition and
-    any pointer."""
+    """One open instruction as `status` prints it (485 R10): its id, `#<rank>` when ranked and
+    the first line of its words, then what it names, its condition and any pointer, each only
+    when it has one; each further line of the words indented beneath; then its how-to-check
+    words on a line of their own when it has them."""
+    first, *more = line["words"].splitlines() or [""]
+    rank = f"  #{line['rank']}" if line.get("rank") is not None else ""
+    names = f"  · names {', '.join(line['names'])}" if line["names"] else ""
+    until = f"  · until {line['until']}" if line["until"] else ""
     points = "".join(f"  → {p}" for p in line["points"])
     stale = "  (stale: its change is gone: instruct --close it)" if line["stale"] else ""
-    return (f"    {line['id']}  {line['words']}  · names {', '.join(line['names'])}"
-            f"  · until {line['until']}{points}{stale}")  # fmt: skip
+    out = [f"    {line['id']}{rank}  {first}{names}{until}{points}{stale}"]
+    out += [f"        {m}" for m in more]
+    if line.get("check"):
+        head, *rest = line["check"].splitlines() or [""]
+        out += [f"        how to check: {head}", *(f"        {r}" for r in rest)]
+    return "\n".join(out)
 
 
 def machine_use(home: Path, trunk: str | None = None) -> dict:

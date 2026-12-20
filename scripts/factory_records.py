@@ -436,9 +436,11 @@ INSTRUCTION_ID_RE = re.compile(r"^S(\d+)$")
 
 def read_instructions(text: str) -> tuple[list[dict], list[str]]:
     """The supervisor ledger's rows, in order, and a problem for each line that won't read: not
-    JSON, not an object, a `line` or `close` row missing a field, or a `line` row whose `words`
-    isn't text or whose `names` or `points` isn't a list of text (442 R13). A copy of
-    `factory.py`'s, pinned."""
+    JSON, not an object, a `line`, `close` or `set` row missing a field, a `line` row whose
+    `words` isn't text or whose `names` or `points` isn't a list of text (442 R13), a `set` row
+    setting nothing, or a `line` or `set` row whose `rank` is neither a whole number of at least 1
+    nor null, or whose `check` is neither text nor null (485 R9). A copy of `factory.py`'s,
+    pinned."""
     rows, problems = [], []
     for n, raw in enumerate(text.splitlines(), 1):
         if not raw.strip():
@@ -449,18 +451,28 @@ def read_instructions(text: str) -> tuple[list[dict], list[str]]:
             problems.append(f"line {n}: not JSON")
             continue
         kind = row.get("kind") if isinstance(row, dict) else None
-        need = {"line": INSTRUCTION_LINE_KEYS, "close": ("id", "at", "by", "why")}.get(kind)
+        need = {"line": INSTRUCTION_LINE_KEYS, "close": ("id", "at", "by", "why"),
+                "set": ("id", "at", "by")}.get(kind)  # fmt: skip
         if need is None or any(k not in row for k in need) or not (
             isinstance(row["id"], str) and INSTRUCTION_ID_RE.match(row["id"])
         ) or kind == "line" and not (
             isinstance(row["words"], str)
             and all(isinstance(row[k], list) and all(isinstance(x, str) for x in row[k])
                     for k in ("names", "points"))
+        ) or kind == "set" and "rank" not in row and "check" not in row or not (
+            _rank_ok(row.get("rank")) and (row.get("check") is None
+                                           or isinstance(row["check"], str))
         ):  # fmt: skip
-            problems.append(f"line {n}: not a line or close row")
+            problems.append(f"line {n}: not a line, close or set row")
             continue
         rows.append(row)
     return rows, problems
+
+
+def _rank_ok(rank: object) -> bool:
+    """Whether `rank` is a line's rank as the ledger keeps it: null, or a whole number of at least
+    1, never a `bool`."""
+    return rank is None or (type(rank) is int and rank >= 1)
 
 
 def _names_closed(ident: str, names: list[str]) -> bool:
@@ -471,19 +483,27 @@ def _names_closed(ident: str, names: list[str]) -> bool:
 def instruction_state(
     rows: list[dict], closed_names: list[str], open_names: list[str] | None = None
 ) -> list[dict]:
-    """Each `line` row in order, with its state: `open`, `why` (`said` for a `close` row, `landed`
-    once its `lands:<NNN>` change is among `closed_names`, else None), `closed_at` and `stale`, an
-    open `lands:` line whose change is neither closed nor among `open_names` (with `open_names`
-    given). A copy of `factory.py`'s, pinned: the caller reads the closed and open changes."""
-    closes = {}
+    """Each `line` row with its state: `rank` and `check`, as the line gave them and each `set`
+    row since changed them, in file order, the latest winning per field (a `set` row naming no
+    line changes nothing); `open`, `why` (`said` for a `close` row, `landed` once its
+    `lands:<NNN>` change is among `closed_names`, else None), `closed_at` and `stale`, an open
+    `lands:` line whose change is neither closed nor among `open_names` (with `open_names`
+    given). The ranked lines first, by rank then by the number of `S<n>`, then the unranked by
+    `S<n>` (485 R8). A copy of `factory.py`'s, pinned: the caller reads the closed and open
+    changes."""
+    closes, sets = {}, {}
     for row in rows:
         if row["kind"] == "close":
             closes.setdefault(row["id"], row)
+        elif row["kind"] == "set":
+            given = sets.setdefault(row["id"], {})
+            given.update({k: row[k] for k in ("rank", "check") if k in row})
     out = []
     for row in rows:
         if row["kind"] != "line":
             continue
         line = {k: row[k] for k in INSTRUCTION_LINE_KEYS}
+        line |= {"rank": row.get("rank"), "check": row.get("check")} | sets.get(row["id"], {})
         m = INSTRUCTION_UNTIL_RE.match(str(row["until"]))
         lands = m.group(1) if m else None
         landed = lands is not None and _names_closed(lands, closed_names)
@@ -495,7 +515,13 @@ def instruction_state(
         )  # fmt: skip
         out.append({**line, "open": why is None, "why": why,
                     "closed_at": close["at"] if close else None, "stale": bool(stale)})  # fmt: skip
-    return out
+    return sorted(out, key=_instruction_order)
+
+
+def _instruction_order(line: dict) -> tuple[int, int, int]:
+    """A line's place: the ranked first, by rank, then by the number of its `S<n>`."""
+    n = int(INSTRUCTION_ID_RE.match(line["id"]).group(1))
+    return (0, line["rank"], n) if line["rank"] is not None else (1, 0, n)
 
 
 def mending(folder: Path) -> dict | None:

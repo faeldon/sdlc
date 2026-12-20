@@ -426,12 +426,17 @@ D<n>)` (`amend_spec()`), so no agent edits an approved spec; `tell` is the perso
 the records ledger first, so `session_edits()` reads a change chaining through those rows as the
 person's, never the agent's, and refuses inside an agent's session (`AGENT_SESSION_ENV`);
 `instruct` is the person's write about the queue, their words from a file as a line of the
-supervisor ledger in the git common dir (`SUPERVISOR_LEDGER`, `cmd_instruct()`, 434), refused
-there too, a record that never acts and decides nothing, so no write before a WAIT; every
-heavy step (a gate, `check`, `precheck`, `accept`, or an agent's each Bash call, per command by
-default, through the `CLAUDE_CODE_SHELL_PREFIX` wrapper `agent` gives the session and
-`command-run`, a call's own timeout raised by its wait by a `PreToolUse` hook, `command-timeout`,
-the session whole wherever that can't be relied on, `command_slots()`, 363, 374) holds
+supervisor ledger in the git common dir, with an optional rank and how-to-check words, which
+`--set` changes by a row of its own (`SUPERVISOR_LEDGER`, `cmd_instruct()`, 434, 485), refused
+there too, a record that never acts and decides nothing, so no write before a WAIT; the one hook
+in the factory's `hooks/hooks.json`, `SessionStart` with the `compact` matcher, runs
+`instruct --hook`, which points a session back to the supervisor's `prompts/orienting.md`
+(`SESSION_PROMPTS`, never sent to an agent) and the open lines after a context summary, writes
+nothing and prints nothing in an agent's session; every heavy step (a gate, `check`, `precheck`,
+`accept`, or an agent's each Bash call, per command by default, through the
+`CLAUDE_CODE_SHELL_PREFIX` wrapper `agent` gives the session and `command-run`, a call's own
+timeout raised by its wait by a `PreToolUse` hook, `command-timeout`, the session whole wherever
+that can't be relied on, `command_slots()`, 363, 374) holds
 its measured fit weight, capped by its plugin-defined weight and falling back to that weight with
 no history or CPU reading (`sdlc-factory-machine-history.jsonl`, `measured_cores()`, 366), of the
 base branch's `[machine] slots` (`step_weight()`, `machine_slots()`), locks in the git common dir,

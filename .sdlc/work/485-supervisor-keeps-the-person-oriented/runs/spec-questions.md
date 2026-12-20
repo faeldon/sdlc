@@ -1,0 +1,13 @@
+
+- **Example ids, left for you.** The intent's example numbers instructions `I<n>` and writes `S11` for what reads as a seed. The ledger's ids are `S<n>`: `INSTRUCTION_ID_RE`, `--close S<n>` and every existing row, pinned in both copies. I kept `S<n>` and used it in the example. Renaming to `I<n>` would mean a reader that accepts both forms, and a change to `--close`, `--set` and the pins: say so if you want it.
+- **Example content, resolved.** The intent's example names a product area, a host's deploy command and a host's change numbers. `tests/test_nothing_local.py` forbids citing a project the plugin has been used in, so `orienting.md`'s example keeps the shape with neutral content (R23).
+- **Prompt requirements vs the "no test of the prompt's wording" constraint, resolved.** Each part of `orienting.md` is a requirement (R16 to R28), checked by a `checks.md` section, which runs at landing and never joins the suite. The anchor phrases the checks grep for are named in each requirement.
+- **Ungated how-to-check, resolved.** The script stores the words as given and never reads what they name (R4, with a test). Commands the supervisor runs still go through Claude Code's permission prompts.
+- **Open question 1 (`--until`), resolved.** It is dropped from the command. Old rows keep their `until`, which is still shown, and an old `lands:<NNN>` row still closes on landing, so nothing closed reopens. If you'd rather old `lands:` lines stay open until you close them, R7 changes.
+- **Open question 2 (rank changes), resolved.** A `set` row per change, the latest winning per field, and the line keeps its id. The cost: an older plugin reports each `set` row as a problem line, in a mixed install only.
+- **Open question 3 (the hook's output), resolved.** It prints the file's full path and the open lines in rank order, through `instruct --hook`. It is silent in an agent's session, since agents load the factory plugin and so its hooks too.
+- **Beyond the intent's Affected list.** `docs/REFERENCE.md` (*Your instructions*, and the factory entry), and `tests/test_prompts.py`'s every-file test (`SESSION_PROMPTS`, R14).
+- **Left for you.**
+  - Should the factory's `hooks/` join autopilot's `FACTORY_OWN`? I left it out, since no step of a run executes the hook.
+  - When two lines share a rank, is sorting by id right, or should the script renumber?
+- **Nits.** None were offered, so none is taken in.

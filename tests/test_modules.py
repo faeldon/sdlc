@@ -1469,6 +1469,8 @@ RECORD_NAMES = {
     # 434: the person's instructions about the queue, for status and the board.
     "SUPERVISOR_LEDGER", "INSTRUCTION_UNTIL_RE", "INSTRUCTION_LINE_KEYS", "INSTRUCTION_ID_RE",
     "read_instructions", "instruction_state", "_names_closed",
+    # 485: a line's rank and `set` rows, and the order ranked lines come in.
+    "_rank_ok", "_instruction_order",
     # 442: why a question was asked, filed under its ledger line.
     "QUESTION_REASONS", "QUESTION_REASON_RE",
 }  # fmt: skip
@@ -1840,6 +1842,39 @@ INSTRUCTION_TEXTS = [
          "until": "said", "points": None},
         {"kind": "line", "id": "S6", "at": "a", "by": "person", "words": "w", "names": ["8"],
          "until": "said", "points": ["x", 1]},
+    ]),
+    # 485 R9: ranked lines, multi-line words, `set` rows good, wrongly typed and orphaned.
+    "".join(json.dumps(r) + "\n" for r in [
+        {"kind": "line", "id": "S1", "at": "a", "by": "person", "words": "one\n  two",
+         "names": [], "until": None, "points": [], "rank": None, "check": None},
+        {"kind": "line", "id": "S2", "at": "a", "by": "person", "words": "x", "names": ["8"],
+         "until": None, "points": [], "rank": 2, "check": "read ../other/plan.md"},
+        {"kind": "line", "id": "S3", "at": "a", "by": "person", "words": "y", "names": [],
+         "until": "said", "points": []},
+        {"kind": "line", "id": "S4", "at": "a", "by": "person", "words": "z", "names": [],
+         "until": None, "points": [], "rank": 1, "check": None},
+        {"kind": "line", "id": "S5", "at": "a", "by": "person", "words": "r", "names": [],
+         "until": None, "points": [], "rank": 0, "check": None},
+        {"kind": "line", "id": "S6", "at": "a", "by": "person", "words": "r", "names": [],
+         "until": None, "points": [], "rank": True, "check": None},
+        {"kind": "line", "id": "S7", "at": "a", "by": "person", "words": "r", "names": [],
+         "until": None, "points": [], "rank": None, "check": 3},
+        {"kind": "set", "id": "S3", "at": "b", "by": "person", "rank": 1},
+        {"kind": "set", "id": "S1", "at": "b", "by": "person", "check": "count the seeds"},
+        {"kind": "set", "id": "S4", "at": "b", "by": "person", "rank": None},
+        {"kind": "set", "id": "S2", "at": "b", "by": "person", "rank": "1"},
+        {"kind": "set", "id": "S2", "at": "b", "by": "person", "rank": 1.5},
+        {"kind": "set", "id": "S2", "at": "b", "by": "person", "check": ["x"]},
+        {"kind": "set", "id": "S2", "at": "b", "by": "person"},
+        {"kind": "set", "id": "S2", "by": "person", "rank": 3},
+        {"kind": "set", "id": "S9", "at": "b", "by": "person", "rank": 1},
+        {"kind": "set", "id": "S3", "at": "c", "by": "person", "rank": 4},
+        {"kind": "close", "id": "S4", "at": "c", "by": "person", "why": "said"},
+    ]),
+    # 485 R8: a ledger with no ranks keeps its order; one of `set` rows alone lists nothing.
+    "".join(json.dumps(r) + "\n" for r in [
+        {"kind": "set", "id": "S1", "at": "b", "by": "person", "rank": 1},
+        {"kind": "set", "id": "S2", "at": "b", "by": "person", "check": "c"},
     ]),
 ]  # fmt: skip
 

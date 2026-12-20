@@ -163,6 +163,7 @@ body.autopilot { border: 3px solid var(--stop); min-height: 100vh; }
 /* The person's instructions about the queue (434). */
 .queue-strip { display: flex; flex-wrap: wrap; gap: 12px; padding: 6px 16px; color: var(--muted); }
 .queue-strip strong { color: inherit; }
+.instruction-words { white-space: pre-line; }
 /* The Machine strip (450 R7), in one row: the pool's meter and words, the gate queue in the order
    a freed slot goes to its steps (309), and what waits on other changes. */
 .strip {
@@ -1480,13 +1481,23 @@ function waitingRows(changes) {
     })));
 }
 
-// The person's open instructions about the queue (434 R9), from `st.instructions` alone: each
-// line's id, words, what it names, its condition and any pointer. Every node by h().
+// The person's open instructions about the queue (434 R9), from `st.instructions` alone, in the
+// order the ledger's reading gives, ranked first (485 R11): each line's id, its rank when ranked,
+// its words with their line breaks, and only the parts it has: what it names, an old line's
+// condition and pointers, its how-to-check words. Every node by h().
 function instructionsBand(lines) {
   if (!lines || !lines.length) return null;
   return h("div", { class: "queue-strip" }, h("strong", {}, `your instructions: ${lines.length}`),
-    ...lines.map((i) => h("span", {},
-      `${i.id} · ${i.words} · names ${i.names.join(", ")} · until ${i.until}${(i.points || []).map((p) => ` → ${p}`).join("")}${i.stale ? " · stale" : ""}`)));
+    ...lines.map((i) => h("span", { class: "instruction" },
+      i.id,
+      i.rank ? h("strong", {}, ` #${i.rank}`) : null,
+      " · ",
+      h("span", { class: "instruction-words" }, i.words),
+      i.names.length ? ` · names ${i.names.join(", ")}` : null,
+      i.until ? ` · until ${i.until}` : null,
+      (i.points || []).map((p) => ` → ${p}`),
+      i.stale ? " · stale" : null,
+      i.check ? h("span", { class: "instruction-words" }, ` · how to check: ${i.check}`) : null)));
 }
 // ---- end cards
 

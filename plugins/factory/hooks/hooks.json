@@ -1,0 +1,17 @@
+{
+  "description": "One hook. After a context summary, points the session back to the factory's prompts/orienting.md and lists the person's open instructions about the queue, ranked first: it reads the supervisor ledger, writes nothing, and prints nothing inside a factory agent's own session.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv run --quiet --script \"${CLAUDE_PLUGIN_ROOT}\"/scripts/factory.py instruct --hook",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

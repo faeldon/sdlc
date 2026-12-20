@@ -5095,6 +5095,36 @@ def test_the_state_lists_the_persons_open_instructions(repo: Path) -> None:
     assert board.state(repo)["instructions"] == []
 
 
+def test_the_state_lists_ranked_instructions_first(repo: Path) -> None:
+    """485 R8, R11: `state()`'s `instructions` carries each open line's `rank` and `check`, the
+    ranked first by rank then id, a `set` row's rank counted, every open line listed; the band
+    shows a ranked line's rank and leaves out each part a line lacks, every node by `h()`."""
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "changes")
+
+    def line(ident: str, rank: int | None, check: str | None = None) -> dict:
+        return {"kind": "line", "id": ident, "at": "2026-12-18T01:00:00Z", "by": "person",
+                "words": f"words {ident}\nsecond line", "names": [], "until": None,
+                "points": [], "rank": rank, "check": check}  # fmt: skip
+
+    rows = [line("S1", None), line("S2", 2, "count the seeds"), line("S3", None), line("S4", 1),
+            {"kind": "set", "id": "S3", "at": "2026-12-18T02:00:00Z", "by": "person",
+             "rank": 2}]  # fmt: skip
+    ledger = repo / ".git" / "sdlc-factory-supervisor.jsonl"
+    ledger.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    before = ledger.read_bytes()
+    st = board.state(repo)
+    got = [(i["id"], i["rank"], i["check"]) for i in st["instructions"]]
+    assert got == [("S4", 1, None), ("S2", 2, "count the seeds"), ("S3", 2, None),
+                   ("S1", None, None)], got  # fmt: skip
+    assert ledger.read_bytes() == before
+    page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
+    band = page.split("function instructionsBand", 1)[1].split("\n}\n", 1)[0]
+    assert "h(" in band and "innerHTML" not in band
+    assert "i.rank" in band and "i.check" in band and "i.names.length" in band, band
+    assert ".instruction-words" in page and "white-space: pre-line" in page
+
+
 def test_the_state_and_page_carry_each_open_deploy(repo: Path) -> None:
     """448 R11: `state()`'s `deploys` is `status`'s, read from the deploy record without writing
     it; the page builds a card for each under Needs you with `h()`, apart from the change cards,

@@ -126,6 +126,55 @@ def test_status_json_gives_the_same_list(tmp_path, capsys, monkeypatch) -> None:
     assert "Your instructions" not in out
 
 
+def _ranked(root: Path) -> None:
+    """Three rows more on `_repo()`'s ledger (485): S6, ranked 2, and S7, ranked 1 over two lines
+    with how-to-check words and nothing it names, as `instruct` writes them now; and a `set` row
+    giving the old line S5 rank 2."""
+    rows = [
+        {**_line("S6", "ranked second", []), "until": None, "rank": 2, "check": None},
+        {**_line("S7", "ranked first\nover two lines", []), "until": None, "rank": 1,
+         "check": "count the seeds in ../other-repo/plan.md"},
+        {"kind": "set", "id": "S5", "at": "2026-12-18T03:00:00Z", "by": "person", "rank": 2},
+    ]  # fmt: skip
+    ledger = root / ".git" / "sdlc-factory-supervisor.jsonl"
+    with ledger.open("a", encoding="utf-8", newline="\n") as f:
+        f.write("".join(json.dumps(r) + "\n" for r in rows))
+
+
+def test_status_lists_ranked_lines_first(tmp_path, capsys, monkeypatch) -> None:
+    """485 R8: `status --json`'s `instructions` and *Your instructions* give the ranked lines
+    first, by rank and then by id, then the unranked by id; a `set` row's rank counts."""
+    root = _repo(tmp_path)
+    _ranked(root)
+    data = json.loads(_status(root, capsys, monkeypatch, "--json"))
+    got = [(i["id"], i["rank"]) for i in data["instructions"]]
+    assert got == [("S7", 1), ("S5", 2), ("S6", 2), ("S1", None), ("S4", None)], got
+    assert data["instructions"][0]["check"] == "count the seeds in ../other-repo/plan.md"
+    section = _status(root, capsys, monkeypatch).split("■ Your instructions", 1)[1]
+    section = section.split("\n■ ", 1)[0]
+    at = [section.index(f"    {i}  ") for i in ("S7", "S5", "S6", "S1", "S4")]
+    assert at == sorted(at), section
+
+
+def test_status_prints_rank_words_and_check(tmp_path, capsys, monkeypatch) -> None:
+    """485 R10: a ranked line prints its id, `#<rank>` and the first line of its words, each
+    further line indented beneath, its how-to-check words on a line of their own, and no
+    `names`, `until` or pointer it lacks; an old line prints as before."""
+    root = _repo(tmp_path)
+    _ranked(root)
+    before = _common(root)
+    out = _status(root, capsys, monkeypatch)
+    lines = out.split("■ Your instructions: 5", 1)[1].split("\n■ ", 1)[0].splitlines()
+    at = lines.index("    S7  #1  ranked first")
+    assert lines[at + 1] == "        over two lines", lines
+    assert lines[at + 2] == "        how to check: count the seeds in ../other-repo/plan.md"
+    assert lines[at + 3].startswith("    S5  #2  wait for 008  · names 2026-12-18-3"), lines
+    assert "    S6  #2  ranked second" in lines, lines
+    s1 = next(ln for ln in lines if ln.startswith("    S1  "))
+    assert s1 == "    S1  land 008 alone first  · names 008  · until said  → after:2026-12-18-3"
+    assert _common(root) == before
+
+
 STEPS = ["./setup.sh 292", "./admin.sh 292", "./mark-done.sh"]
 
 

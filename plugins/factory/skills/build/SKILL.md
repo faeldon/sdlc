@@ -90,6 +90,12 @@ ledger (*Words about the queue*, below) with `instruct --list`, and act on what 
 through `hold`, never through the ledger itself. `start`'s `instructions` gives the lines naming
 the change it reads.
 
+**Keep the person oriented.** `Read` the factory's `prompts/orienting.md`
+(`${CLAUDE_PLUGIN_ROOT}/prompts/orienting.md`) at this session's first build and again after a
+context summary, when the factory's hook names it, and give the update it describes after every
+turn that did work: where things stand and what's next for the person, led by their ranked
+instructions. It says how to read and judge; this skill still says what to run.
+
 **Given register ids rather than a change**, skip Steps 0 and 1: *A seed — opened and built behind
 the one question*, after Step 1, says what runs before the question.
 
@@ -1123,36 +1129,47 @@ person as any `decide` does. A refusal from `tell` is reported, and nothing is w
 ### Words about the queue
 
 When the person tells you something about the queue rather than one running change (*hold 431
-until we've read 430's design*, *land 430 alone first*, *seed 2026-12-18-3 waits for 430*), it is
-an instruction, and it goes in the supervisor ledger, in the git common dir, where it outlives
-this session's context. Record the mechanism first where one carries its effect: a hold through
-`hold` (the hold path above), a direction through `tell`, a seed's wait as an `After:` line
-through the register's skills. Then `Write` their words, as they gave them, on one line, to
-`.sdlc/reports/instruction.md` in the main checkout, and run:
+until we've read 430's design*, *land 430 alone first*, *refactor the deploy handling*), it is an
+instruction, and it goes in the supervisor ledger, in the git common dir, where it outlives this
+session's context. Record it only on the person's words. Record the mechanism first where one
+carries its effect: a hold through `hold` (the hold path above), a direction through `tell`, a
+seed's wait as an `After:` line through the register's skills. Then `Write` their words, as they
+gave them and of any length, to `.sdlc/reports/instruction.md` in the main checkout. Draft
+how-to-check words from what the repo already has (a command, a file, a count `status` gives),
+show them to the person beside their words, and `Write` them, as shown, to
+`.sdlc/reports/instruction-check.md` there; with none, write no file. Then run:
 
 ```bash
-uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py instruct --names <ids> --until <condition> --points <pointer>
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py instruct --rank <n> --names <ids>
 ```
 
-`--names` is the change numbers and seed ids it names, comma-separated; `--until` is
-`lands:<NNN>`, an open change whose landing ends it, or `said`, until the person says so;
-`--points` (repeatable, or left out) is the mechanism you recorded it by: `hold:<NNN>`,
-`depends_on:<NNN>`, `direction:<NNN>/R<n>` or `after:<seed id>`. It appends a line with the next
-`S<n>` and removes the words file. Say back the `id` and the `words` it reports, exactly. Never
-put the words on a command line, never write words they didn't give, and never edit the ledger.
-A refusal is reported, and nothing is written. When the person says a line is done:
+`--rank` is the rank the person gave it, 1 at the top, which makes it a focus item; leave it out
+for a standing instruction, applied as written. `--names` is the change numbers and seed ids it
+names, comma-separated, left out when it names none: `start` shows a line beside each change or
+seed it names. It appends a line with the next `S<n>` and removes both files. Say back the `id`,
+`words`, `rank` and `check` it reports, exactly. Never put the words on a command line, never write
+words they didn't give, and never edit the ledger. A refusal is reported, and nothing is written.
+When the person re-ranks a line (`none` unranks it), or gives it new how-to-check words, through
+the check file:
+
+```bash
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py instruct --set <S<n>> --rank <n>
+```
+
+When the person says a line is done (you may propose it, never decide it):
 
 ```bash
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py instruct --close <S<n>>
 ```
 
-Read the open lines with:
+Read the open lines, ranked first, with:
 
 ```bash
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py instruct --list
 ```
 
-A `stale` line names a `lands:` change that was dropped: ask the person whether to close it.
+A `stale` line, written before ranks, names a `lands:` change that was dropped: ask the person
+whether to close it.
 
 ## Step 4 — Report it ready to land
 

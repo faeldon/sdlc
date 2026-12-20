@@ -8847,11 +8847,15 @@ def cli_tell(root: Path, args) -> int:
 # ---------------------------------------------------------------- the supervisor ledger (434)
 #
 # The person's instructions about the queue, across changes or before a change exists (`hold B
-# until we've read A`, `land A alone first`): one append-only JSON line a row, in the git common
-# dir beside the train's state, so it never rides a change's branch. A `line` row holds the
-# person's words, read from `INSTRUCTION_FILE` alone, the ids it names, the condition that ends
-# it (`until`: `lands:<NNN>` or `said`) and its pointers at the mechanism that carries its effect;
-# a `close` row ends one when the person says so. A line's state is read, never stored
+# until we've read A`, `land A alone first`, `refactor the deploy handling`): one append-only JSON
+# line a row, in the git common dir beside the train's state, so it never rides a change's branch.
+# A `line` row holds the person's words, of any length, read from `INSTRUCTION_FILE` alone, the
+# ids it names (none, maybe), an optional `rank` (1 at the top: a focus item; none: a standing
+# instruction) and optional how-to-check words (`check`, from `INSTRUCTION_CHECK_FILE`, stored
+# unread). It still carries the keys an older reader needs: `until` (null now; a row from before
+# 485 holds `lands:<NNN>` or `said`, and an old `lands:` line still closes on landing) and
+# `points` (empty now). A `set` row gives a line a new rank or check, the latest winning per
+# field; a `close` row ends one when the person says so. A line's state is read, never stored
 # (`instruction_state()`), and nothing is rewritten. It records and reminds, and never acts:
 # `start`, the hold and the landing decide the same whatever it holds. `factory_records.py`'s
 # copies of `SUPERVISOR_LEDGER`, `read_instructions()` and `instruction_state()` are pinned.
@@ -8861,19 +8865,20 @@ SUPERVISOR_LOCK_WAIT = 30.0
 # Where the build skill puts the person's words for `instruct`, with `Write`, in the main
 # checkout: an instruction may name no change yet, and `.sdlc/reports/` ignores itself.
 INSTRUCTION_FILE = Path(".sdlc") / "reports" / "instruction.md"
+# And the how-to-check words the supervisor drafted and showed the person, beside it (485 R4).
+INSTRUCTION_CHECK_FILE = Path(".sdlc") / "reports" / "instruction-check.md"
 INSTRUCTION_UNTIL_RE = re.compile(r"^(?:lands:(\d+)|said)$")
-# A pointer at the mechanism that carries an instruction's effect.
-POINT_RE = re.compile(
-    r"^(?:(hold|depends_on):(\d+)|direction:(\d+)/(R\d+)|after:(\d{4}-\d{2}-\d{2}-\d+))$"
-)
+INSTRUCTION_RANK_RE = re.compile(r"^[1-9][0-9]*$")
 INSTRUCTION_LINE_KEYS = ("id", "at", "by", "words", "names", "until", "points")
 INSTRUCTION_ID_RE = re.compile(r"^S(\d+)$")
 
 
 def read_instructions(text: str) -> tuple[list[dict], list[str]]:
     """The supervisor ledger's rows, in order, and a problem for each line that won't read: not
-    JSON, not an object, a `line` or `close` row missing a field, or a `line` row whose `words`
-    isn't text or whose `names` or `points` isn't a list of text (442 R13). Pure."""
+    JSON, not an object, a `line`, `close` or `set` row missing a field, a `line` row whose
+    `words` isn't text or whose `names` or `points` isn't a list of text (442 R13), a `set` row
+    setting nothing, or a `line` or `set` row whose `rank` is neither a whole number of at least 1
+    nor null, or whose `check` is neither text nor null (485 R9). Pure."""
     rows, problems = [], []
     for n, raw in enumerate(text.splitlines(), 1):
         if not raw.strip():
@@ -8884,18 +8889,28 @@ def read_instructions(text: str) -> tuple[list[dict], list[str]]:
             problems.append(f"line {n}: not JSON")
             continue
         kind = row.get("kind") if isinstance(row, dict) else None
-        need = {"line": INSTRUCTION_LINE_KEYS, "close": ("id", "at", "by", "why")}.get(kind)
+        need = {"line": INSTRUCTION_LINE_KEYS, "close": ("id", "at", "by", "why"),
+                "set": ("id", "at", "by")}.get(kind)  # fmt: skip
         if need is None or any(k not in row for k in need) or not (
             isinstance(row["id"], str) and INSTRUCTION_ID_RE.match(row["id"])
         ) or kind == "line" and not (
             isinstance(row["words"], str)
             and all(isinstance(row[k], list) and all(isinstance(x, str) for x in row[k])
                     for k in ("names", "points"))
+        ) or kind == "set" and "rank" not in row and "check" not in row or not (
+            _rank_ok(row.get("rank")) and (row.get("check") is None
+                                           or isinstance(row["check"], str))
         ):  # fmt: skip
-            problems.append(f"line {n}: not a line or close row")
+            problems.append(f"line {n}: not a line, close or set row")
             continue
         rows.append(row)
     return rows, problems
+
+
+def _rank_ok(rank: object) -> bool:
+    """Whether `rank` is a line's rank as the ledger keeps it: null, or a whole number of at least
+    1, never a `bool`."""
+    return rank is None or (type(rank) is int and rank >= 1)
 
 
 def _names_closed(ident: str, names: list[str]) -> bool:
@@ -8906,19 +8921,26 @@ def _names_closed(ident: str, names: list[str]) -> bool:
 def instruction_state(
     rows: list[dict], closed_names: list[str], open_names: list[str] | None = None
 ) -> list[dict]:
-    """Each `line` row in order, with its state: `open`, `why` (`said` for a `close` row, `landed`
-    once its `lands:<NNN>` change is among `closed_names`, else None), `closed_at` and `stale`, an
-    open `lands:` line whose change is neither closed nor among `open_names` (with `open_names`
-    given). Pure: the caller reads the closed and open changes."""
-    closes = {}
+    """Each `line` row with its state: `rank` and `check`, as the line gave them and each `set`
+    row since changed them, in file order, the latest winning per field (a `set` row naming no
+    line changes nothing); `open`, `why` (`said` for a `close` row, `landed` once its
+    `lands:<NNN>` change is among `closed_names`, else None), `closed_at` and `stale`, an open
+    `lands:` line whose change is neither closed nor among `open_names` (with `open_names`
+    given). The ranked lines first, by rank then by the number of `S<n>`, then the unranked by
+    `S<n>` (485 R8). Pure: the caller reads the closed and open changes."""
+    closes, sets = {}, {}
     for row in rows:
         if row["kind"] == "close":
             closes.setdefault(row["id"], row)
+        elif row["kind"] == "set":
+            given = sets.setdefault(row["id"], {})
+            given.update({k: row[k] for k in ("rank", "check") if k in row})
     out = []
     for row in rows:
         if row["kind"] != "line":
             continue
         line = {k: row[k] for k in INSTRUCTION_LINE_KEYS}
+        line |= {"rank": row.get("rank"), "check": row.get("check")} | sets.get(row["id"], {})
         m = INSTRUCTION_UNTIL_RE.match(str(row["until"]))
         lands = m.group(1) if m else None
         landed = lands is not None and _names_closed(lands, closed_names)
@@ -8930,7 +8952,13 @@ def instruction_state(
         )  # fmt: skip
         out.append({**line, "open": why is None, "why": why,
                     "closed_at": close["at"] if close else None, "stale": bool(stale)})  # fmt: skip
-    return out
+    return sorted(out, key=_instruction_order)
+
+
+def _instruction_order(line: dict) -> tuple[int, int, int]:
+    """A line's place: the ranked first, by rank, then by the number of its `S<n>`."""
+    n = int(INSTRUCTION_ID_RE.match(line["id"]).group(1))
+    return (0, line["rank"], n) if line["rank"] is not None else (1, 0, n)
 
 
 def _open_names(root: Path) -> list[str]:
@@ -8954,7 +8982,7 @@ def open_instructions(root: Path, base: str | None = None) -> tuple[list[dict], 
     rows, problems = read_instructions(text)
     base = base or _base(root)
     closed = list(closes(root, base)[0]) if base else []
-    keys = ("id", "at", "words", "names", "until", "points", "stale")
+    keys = ("id", "at", "words", "names", "until", "points", "stale", "rank", "check")
     lines = [
         {k: s[k] for k in keys}
         for s in instruction_state(rows, closed, _open_names(root))
@@ -9027,79 +9055,139 @@ def _agent_refusal(what: str) -> str | None:
     return None
 
 
-def _point_refusal(root: Path, point: str) -> str | None:
-    """Why pointer `point` names no mechanism the script can find (434 R4), or None."""
-    m = POINT_RE.match(point)
-    if not m:
-        return (f"{point!r} isn't a pointer: hold:<NNN>, depends_on:<NNN>, "
-                "direction:<NNN>/R<n> or after:<seed id>")  # fmt: skip
-    if m.group(5):
-        return None
-    ident = m.group(2) or m.group(3)
-    folder, refusal = find_change(root, ident)
-    if refusal:
-        return f"{point}: {refusal}"
-    if m.group(1) == "hold":
-        return None if holding.held(folder) else f"{point}: {folder.name} has no runs/held.md hold"
-    if m.group(1) == "depends_on":
-        text = (folder / "intent.md").read_text(encoding="utf-8")
-        return None if depends_ids(text) else f"{point}: {folder.name}'s depends_on: is empty"
-    path = folder / "decisions.md"
-    text = path.read_text(encoding="utf-8") if path.is_file() else ""
-    rid = m.group(4)
-    found = any(
-        (r := R_LINE_RE.match(line)) and f"R{r.group(1)}" == rid for line in text.splitlines()
-    )
-    return None if found else f"{point}: no {rid} line in {folder.name}'s decisions.md"
+def _rank_refusal(rank: str | None, clear: bool = False) -> tuple[int | None, str | None]:
+    """`--rank` as given: (the rank, None), a whole number of at least 1, or None left out (or
+    `none`, with `clear`, as `--set` takes it); else (None, why not)."""
+    if rank is None or (clear and rank == "none"):
+        return None, None
+    if INSTRUCTION_RANK_RE.match(rank):
+        return int(rank), None
+    takes = "a whole number of at least 1" + (", or none" if clear else "")
+    return None, f"--rank takes {takes}, not {rank!r}"
+
+
+def _instruction_text(root: Path, rel: Path) -> tuple[str | None, str | None]:
+    """The text of `rel` in the main checkout, stripped at both ends and kept byte for byte
+    otherwise (no newline translated): (text, None), `None` text with no file; (None, why) when
+    it can't be read."""
+    try:
+        return (main_checkout(root) / rel).read_bytes().decode("utf-8").strip(), None
+    except FileNotFoundError:
+        return None, None
+    except (OSError, UnicodeDecodeError) as e:
+        return None, f"couldn't read {rel.as_posix()}: {e}"
+
+
+def _remove_read(root: Path, *rels: Path) -> None:
+    """Remove the files `instruct` read, once its row is written: one left behind is no reason to
+    send it twice (438)."""
+    for rel in rels:
+        with suppress(OSError):
+            (main_checkout(root) / rel).unlink()
 
 
 @memo_call
-def cmd_instruct(root: Path, names: str, until: str, points: list[str]) -> int:
+def cmd_instruct(root: Path, names: str | None, rank: str | None) -> int:
     """Write the person's words from `INSTRUCTION_FILE`, in the main checkout, as a `line` row of
-    the supervisor ledger (434 R1): `names` (change numbers or seed ids, comma-separated), `until`
-    (`lands:<NNN>`, an open change, or `said`) and `points` (each found where it says, R4), then
-    remove the words file; its output gives the `id` and the `words`. Refused, writing nothing,
-    inside an agent's session (`AGENT_SESSION_ENV`, R3), with no words, words over more than one
-    line, a name that is no id, a condition it can't read or a pointer it can't find (R2). The
-    person's own write: it holds, starts and commits nothing (R12)."""
+    the supervisor ledger (434 R1, 485 R1): words of any length, stripped at both ends and kept
+    byte for byte otherwise; `names` (change numbers or seed ids, comma-separated, or none);
+    `rank` (a whole number of at least 1, or none); and the how-to-check words from
+    `INSTRUCTION_CHECK_FILE` when it holds any, stored as given and never read for what they name
+    (485 R4). Then remove both files; its output gives the `id`, `words`, `rank`, `check` and
+    `names`. Refused, writing nothing and leaving both files, inside an agent's session
+    (`AGENT_SESSION_ENV`), with no words, a name that is no id or a rank that is none (485 R3).
+    The person's own write: it holds, starts and commits nothing."""
     if why := _agent_refusal("instruct"):
         return emit({"refusals": [why]}, 1)
-    words_path = main_checkout(root) / INSTRUCTION_FILE
     shown = INSTRUCTION_FILE.as_posix()
-    try:
-        words = words_path.read_text(encoding="utf-8").strip()
-    except OSError:
-        return emit({"refusals": [f"there is no {shown} to read"]}, 1)
+    words, why = _instruction_text(root, INSTRUCTION_FILE)
+    if why or words is None:
+        return emit({"refusals": [why or f"there is no {shown} to read"]}, 1)
     if not words:
         return emit({"refusals": [f"{shown} is empty"]}, 1)
-    if "\n" in words:
-        return emit({"refusals": [f"{shown} runs over more than one line: give it as one"]}, 1)
-    named = [n.strip() for n in names.split(",") if n.strip()]
-    bad = [n for n in named if not (n.isdigit() or ENTRY_ID_RE.match(n))]
-    if not named or bad:
-        why = f"--names takes change numbers or seed ids: {', '.join(bad) or 'none given'}"
+    named = [n.strip() for n in (names or "").split(",") if n.strip()]
+    if bad := [n for n in named if not (n.isdigit() or ENTRY_ID_RE.match(n))]:
+        why = f"--names takes change numbers or seed ids: {', '.join(bad)}"
         return emit({"refusals": [why]}, 1)
-    m = INSTRUCTION_UNTIL_RE.match(until)
-    if not m:
-        return emit({"refusals": [f"--until is lands:<NNN> or said, not {until!r}"]}, 1)
-    if m.group(1):
-        base = _base(root)
-        state = holding.dep_states(root, base, [m.group(1)])[0][1] if base else "unknown"
-        if state != "waits":
-            why = f"--until {until}: {m.group(1)} is {state}, not an open change"
-            return emit({"refusals": [why]}, 1)
-    refusals = [why for p in points if (why := _point_refusal(root, p))]
-    if refusals:
-        return emit({"refusals": refusals}, 1)
-    row = {"by": "person", "words": words, "names": named, "until": until, "points": points}
+    ranked, why = _rank_refusal(rank)
+    if why:
+        return emit({"refusals": [why]}, 1)
+    check, why = _instruction_text(root, INSTRUCTION_CHECK_FILE)
+    if why:
+        return emit({"refusals": [why]}, 1)
+    row = {"by": "person", "words": words, "names": named, "until": None, "points": [],
+           "rank": ranked, "check": check or None}  # fmt: skip
     try:
         row = append_instruction(root, {"kind": "line", **row})
     except OSError as e:
         return emit({"refusals": [f"the supervisor ledger couldn't take the line: {e}"]}, 1)
-    with suppress(OSError):  # written: a file left behind is no reason to send it twice (438)
-        words_path.unlink()
-    return emit({"id": row["id"], "words": words, "names": named, "until": until,
-                 "points": points, "refusals": []})  # fmt: skip
+    _remove_read(root, INSTRUCTION_FILE, INSTRUCTION_CHECK_FILE)
+    return emit({"id": row["id"], "words": words, "rank": ranked, "check": check or None,
+                 "names": named, "refusals": []})  # fmt: skip
+
+
+@memo_call
+def cmd_instruct_set(root: Path, ident: str, rank: str | None) -> int:
+    """`instruct --set S<n>` (485 R5): append a `set` row holding only what was given, `--rank
+    <n>` or `--rank none`, the how-to-check words from `INSTRUCTION_CHECK_FILE`, or both, then
+    remove the check file; the latest `set` row wins per field and nothing earlier is rewritten.
+    Refused, writing nothing, in an agent's session, with nothing to set or a bad rank, and,
+    under the ledger's lock, for an id with no line or a closed one."""
+    if why := _agent_refusal("instruct --set"):
+        return emit({"refusals": [why]}, 1)
+    ranked, why = _rank_refusal(rank, clear=True)
+    if why:
+        return emit({"refusals": [why]}, 1)
+    check, why = _instruction_text(root, INSTRUCTION_CHECK_FILE)
+    if why:
+        return emit({"refusals": [why]}, 1)
+    given = ({"rank": ranked} if rank is not None else {}) | ({"check": check} if check else {})
+    if not given:
+        why = f"nothing to set: give --rank, or write {INSTRUCTION_CHECK_FILE.as_posix()}"
+        return emit({"refusals": [why]}, 1)
+
+    def refuse(rows: list[dict]) -> str | None:
+        state = next((s for s in instruction_state(rows, []) if s["id"] == ident), None)
+        if state is None:
+            return f"{ident} is no line in the supervisor ledger"
+        return None if state["open"] else f"{ident} is closed"
+
+    try:
+        append_instruction(root, {"kind": "set", "id": ident, "by": "person", **given}, refuse)
+    except ValueError as e:
+        return emit({"refusals": [str(e)]}, 1)
+    except OSError as e:
+        return emit({"refusals": [f"the supervisor ledger couldn't take the set: {e}"]}, 1)
+    if "check" in given:
+        _remove_read(root, INSTRUCTION_CHECK_FILE)
+    return emit({"set": ident, **given, "refusals": []})
+
+
+@memo_call
+def cmd_instruct_hook(root: Path) -> int:
+    """`instruct --hook` (485 R12), the factory's `SessionStart` hook after a context summary:
+    plain text, never JSON, for the session's context. In an agent's session
+    (`AGENT_SESSION_ENV`) nothing. Else a line telling the session to read `orienting.md` again,
+    by its path in the running plugin; then, inside git, the open lines in rank order, or that
+    none is open, and any problem reading the ledger. Writes nothing, opens no lock, and exits 0
+    whatever it meets."""
+    if os.environ.get(AGENT_SESSION_ENV):
+        return 0
+    out = [f"After a context summary, read {(PROMPTS_DIR / 'orienting.md').as_posix()} again."]
+    try:
+        if _slot_dir(root) is not None:
+            lines, problems = open_instructions(root)
+            out.append("Your open instructions, ranked first:" if lines else
+                       "No open instructions.")  # fmt: skip
+            for line in lines:
+                rank = f" #{line['rank']}" if line["rank"] is not None else ""
+                out.append(f"- {line['id']}{rank}: {line['words']}")
+            out += [f"- problem: {p}" for p in problems]
+    except Exception as e:  # noqa: BLE001 - a hook never fails the session it starts
+        out.append(f"- problem: couldn't read the supervisor ledger: {e}")
+    with suppress(OSError, ValueError):
+        print("\n".join(out))
+    return 0
 
 
 @memo_call
@@ -9137,23 +9225,31 @@ def cmd_instruct_list(root: Path) -> int:
     "instruct",
     "record the person's instruction about the queue, from .sdlc/reports/instruction.md",
     exclusive(
-        arg("--names", help="the change numbers or seed ids it names, comma-separated"),
         arg("--close", metavar="S<n>", help="close an open line, as the person says"),
         arg("--list", action="store_true", help="print the open lines, writing nothing"),
-        required=True,
+        arg("--set", metavar="S<n>", help="re-rank a line, or give it new how-to-check words"),
+        arg("--hook", action="store_true", help="after a context summary: point the session "
+            "back to prompts/orienting.md and the open lines, writing nothing"),
     ),
-    arg("--until", help="lands:<NNN> or said (with --names)"),
-    arg("--points", action="append", default=[], help="hold:<NNN>, depends_on:<NNN>, "
-        "direction:<NNN>/R<n> or after:<seed id>, repeatable (with --names)"),
+    arg("--names", help="the change numbers or seed ids it names, comma-separated (optional)"),
+    arg("--rank", help="1 at the top; with --set, `none` unranks it"),
 )  # fmt: skip
 def cli_instruct(root: Path, args) -> int:
+    alone = args.list or args.close or args.hook
+    if alone and (args.names is not None or args.rank is not None) or (
+        args.set and args.names is not None
+    ):  # fmt: skip
+        why = "--names and --rank go with a new line; --set takes --rank alone"
+        return emit({"refusals": [why]}, 1)
+    if args.hook:
+        return cmd_instruct_hook(root)
     if args.list:
         return cmd_instruct_list(root)
     if args.close:
         return cmd_instruct_close(root, args.close)
-    if not args.until:
-        return emit({"refusals": ["--names needs --until: lands:<NNN> or said"]}, 1)
-    return cmd_instruct(root, args.names, args.until, args.points)
+    if args.set:
+        return cmd_instruct_set(root, args.set, args.rank)
+    return cmd_instruct(root, args.names, args.rank)
 
 
 @memo_call
@@ -10091,6 +10187,10 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
         "autopilot": {"wave": "brief", "intent": "brief seed template"},
     }.items()
 }  # fmt: skip
+# The prompts a session reads itself, never sent to an agent and never parsed into parts: the
+# supervisor's own (485), which the build and land skills name and `instruct --hook` points back to
+# after a context summary. A file of `PROMPTS_DIR` is one of these or a key of `PROMPT_PARTS`.
+SESSION_PROMPTS = ("orienting",)
 # The files each task's prompt reads beyond `common`: a mend reads a review's opening, a landing's
 # mend the landing review's.
 TASK_PROMPTS = {

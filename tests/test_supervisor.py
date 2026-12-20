@@ -45,8 +45,30 @@ def _bytes(root: Path) -> bytes | None:
     return path.read_bytes() if path.exists() else None
 
 
-def _instruct(capsys, tree: Path, names: str = "288", until: str = "said", points=()) -> tuple:
-    return _run(capsys, factory.cmd_instruct, tree, names, until, list(points))
+def _check(root: Path, text: str) -> Path:
+    path = factory.main_checkout(root) / factory.INSTRUCTION_CHECK_FILE
+    _write(path, text)
+    return path
+
+
+def _instruct(capsys, tree: Path, names: str | None = "288", rank: str | None = None) -> tuple:
+    return _run(capsys, factory.cmd_instruct, tree, names, rank)
+
+
+def _set(capsys, tree: Path, ident: str, rank: str | None = None) -> tuple:
+    return _run(capsys, factory.cmd_instruct_set, tree, ident, rank)
+
+
+def _old_line(root: Path, ident: str, words: str, names: list[str], until: str,
+              points: list[str] = ()) -> None:  # fmt: skip
+    """A `line` row as `instruct` wrote it before 485: `until` and `points`, no `rank` or
+    `check`; `instruct` no longer writes one."""
+    row = {"kind": "line", "id": ident, "at": "2026-12-18T01:00:00Z", "by": "person",
+           "words": words, "names": names, "until": until, "points": list(points)}  # fmt: skip
+    path = _ledger(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps(row) + "\n")
 
 
 def _scene(tmp_path: Path) -> tuple[Path, Path]:
@@ -61,21 +83,54 @@ def _scene(tmp_path: Path) -> tuple[Path, Path]:
 
 
 def test_instruct_writes_a_line_from_the_words_file(tmp_path, capsys) -> None:
-    """R1: one `line` row, its fields as given, the words from the file byte for byte, stripped,
-    and the file removed; ids count on from the highest."""
+    """R1: one `line` row, its fields as given, the words from the file, stripped, and the file
+    removed; ids count on from the highest."""
     root, tree = _scene(tmp_path)
     path = _words(root, f"  {WORDS}  \n")
-    code, out = _instruct(capsys, tree, "288,2026-12-18-3", "lands:290")
+    code, out = _instruct(capsys, tree, "288,2026-12-18-3")
     assert code == 0 and out["id"] == "S1" and out["words"] == WORDS, out
     assert not path.exists(), "the words file is removed"
     (row,) = _rows(root)
     assert row["kind"] == "line" and row["id"] == "S1" and row["by"] == "person", row
     assert row["words"] == WORDS and row["names"] == ["288", "2026-12-18-3"], row
-    assert row["until"] == "lands:290" and row["points"] == [], row
+    assert row["until"] is None and row["points"] == [], row
     assert row["at"].endswith("Z") and len(row["at"]) == 20, row
     _words(root, "and another")
     code, out = _instruct(capsys, tree)
     assert code == 0 and out["id"] == "S2" and out["words"] == "and another", out
+
+
+def test_instruct_takes_words_of_any_length_with_no_names(tmp_path, capsys) -> None:
+    """485 R1: words over several lines, and a call with no `--names`, are taken; the words are
+    stripped at both ends and kept byte for byte otherwise, and a line with no names gets
+    `names: []`."""
+    root, tree = _scene(tmp_path)
+    words = "refactor the deploy handling\r\n  first the admin step,\n\nthen the rest\t"
+    path = factory.main_checkout(root) / factory.INSTRUCTION_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(f"\n  {words}  \n\n".encode())
+    code, out = _instruct(capsys, tree, None)
+    assert code == 0 and out["words"] == words.strip() and out["names"] == [], out
+    (row,) = _rows(root)
+    assert row["words"] == words.strip() and row["names"] == [], row
+    assert not path.exists()
+
+
+def test_a_new_line_reads_under_the_old_keys(tmp_path, capsys) -> None:
+    """485 R2: a line written now carries every key the earlier reader required, of its type, and
+    `rank` and `check`; `read_instructions()` reports no problem."""
+    root, tree = _scene(tmp_path)
+    _words(root)
+    assert _instruct(capsys, tree, None, "2")[0] == 0
+    (row,) = _rows(root)
+    assert set(factory.INSTRUCTION_LINE_KEYS) <= set(row), row
+    assert isinstance(row["names"], list) and row["until"] is None and row["points"] == [], row
+    assert row["rank"] == 2 and type(row["rank"]) is int and row["check"] is None, row
+    rows, problems = factory.read_instructions(_ledger(root).read_text(encoding="utf-8"))
+    assert problems == [] and [r["id"] for r in rows] == ["S1"]
+    _words(root)
+    assert _instruct(capsys, tree)[0] == 0
+    assert _rows(root)[1]["rank"] is None
 
 
 def test_instruct_keeps_its_line_when_the_words_file_cannot_be_removed(
@@ -99,48 +154,64 @@ def test_instruct_keeps_its_line_when_the_words_file_cannot_be_removed(
 
 
 def test_no_flag_takes_the_persons_words() -> None:
-    """R2: the parser has no option that takes the words: only ids, a condition, pointers and the
-    list and close forms."""
+    """R2, 485 R6: the parser has no option that takes the words: only ids, a rank, a line's id
+    and the list, close and hook forms. `--until` and `--points` are gone."""
     ap = factory._parser("x", True)
     sub = next(a for a in ap._actions if a.dest == "cmd").choices["instruct"]
     flags = sorted(o for a in sub._actions for o in a.option_strings if o not in ("-h", "--help"))
-    assert flags == ["--close", "--list", "--names", "--points", "--until"], flags
+    assert flags == ["--close", "--hook", "--list", "--names", "--rank", "--set"], flags
+    assert not hasattr(factory, "POINT_RE") and not hasattr(factory, "_point_refusal")
+
+
+@pytest.mark.parametrize("argv", [
+    ["--list", "--names", "8"], ["--close", "S1", "--rank", "1"], ["--hook", "--rank", "1"],
+    ["--set", "S1", "--names", "8"],
+])  # fmt: skip
+def test_the_forms_that_take_no_line_refuse_its_flags(tmp_path, capsys, monkeypatch, argv) -> None:
+    """485 R6: `--names` and `--rank` go with a new line: refused with `--list`, `--close` or
+    `--hook`, and `--names` with `--set`, writing nothing and leaving the words file."""
+    root, tree = _scene(tmp_path)
+    path = _words(root)
+    monkeypatch.chdir(root)
+    monkeypatch.setattr(factory.sys, "argv", ["factory.py", "instruct", *argv])
+    capsys.readouterr()
+    assert factory.main() == 1
+    assert json.loads(capsys.readouterr().out)["refusals"]
+    assert _bytes(root) is None and path.exists()
 
 
 # ---------------------------------------------------------------- R2, R3: refusals
 
 
 @pytest.mark.parametrize("case", [
-    "no file", "empty", "two lines", "bad name", "bad until", "lands closed", "lands unknown",
+    "no file", "empty", "bad name", "rank 0", "rank -1", "rank words", "rank 1.5", "rank none",
     "agent session",
 ])  # fmt: skip
 def test_instruct_refuses_and_writes_nothing(tmp_path, capsys, monkeypatch, case) -> None:
-    """R2, R3: each case refuses, the ledger and the words file unchanged."""
+    """R2, R3, 485 R3: each case refuses, exit 1 with `refusals`, the ledger, the words file and
+    the check file unchanged."""
     root, tree = _scene(tmp_path)
     _words(root, "first")
     assert _instruct(capsys, tree)[0] == 0
-    names, until = "288", "said"
-    text = {"empty": "  \n", "two lines": "one\ntwo\n"}.get(case, WORDS)
+    names, rank = "288", None
+    text = {"empty": "  \n"}.get(case, WORDS)
     path = _words(root, text)
+    check = _check(root, "count the seeds")
     if case == "no file":
         path.unlink()
     elif case == "bad name":
         names = "288,not an id"
-    elif case == "bad until":
-        until = "lands:"
-    elif case == "lands closed":
-        _close(root, "290-open-two")
-        until = "lands:290"
-    elif case == "lands unknown":
-        until = "lands:777"
+    elif case.startswith("rank "):
+        rank = case.split(" ", 1)[1]
     elif case == "agent session":
         monkeypatch.setenv(factory.AGENT_SESSION_ENV, "1")
     before = _bytes(root)
-    code, out = _instruct(capsys, tree, names, until)
+    code, out = _instruct(capsys, tree, names, rank)
     assert code == 1 and out["refusals"], out
     assert _bytes(root) == before, "a refusal writes nothing"
     if case != "no file":
         assert path.read_text(encoding="utf-8") == text, "the words file is left"
+    assert check.read_text(encoding="utf-8") == "count the seeds", "the check file is left"
     if case == "agent session":
         assert factory.AGENT_SESSION_ENV in out["refusals"][0], out
         assert "the person's write, never an agent's" in out["refusals"][0], out
@@ -160,51 +231,72 @@ def test_instruct_refuses_through_an_agents_child_env(tmp_path, capsys, monkeypa
     assert _bytes(root) is None
 
 
-# ---------------------------------------------------------------- R4: pointers
+# ---------------------------------------------------------------- 485 R4: how to check
 
 
-def _pointed(tmp_path: Path, capsys, kind: str, good: bool) -> tuple[int, dict, Path]:
+def test_instruct_keeps_the_how_to_check_words_as_given(tmp_path, capsys) -> None:
+    """485 R4: the check words are read from their file, stripped, kept as given though they name
+    a path outside the repo and a command it doesn't have, and the file removed; with none, or an
+    empty one, `check` is null. The output gives `id`, `words`, `rank`, `check` and `names`."""
     root, tree = _scene(tmp_path)
-    folder = tree / ".sdlc" / "work" / "008-reopen-drafts"
-    if kind == "hold":
-        point = "hold:008"
-        if good:
-            assert _run(capsys, factory.holding.cmd_hold, tree, "008", "288")[0] == 0
-    elif kind == "depends_on":
-        point = "depends_on:008"
-        if good:
-            intent = folder / "intent.md"
-            text = intent.read_text(encoding="utf-8").replace(
-                "depends_on: \n", "depends_on: [288]\n"
-            )
-            intent.write_text(text, encoding="utf-8", newline="\n")
-    elif kind == "direction":
-        point = "direction:008/R1"
-        if good:
-            _write(
-                folder / "decisions.md", "# Decisions\n\n- [x] R1 (person, direction): mock it\n"
-            )
-    else:
-        point = "after:2026-12-18-3" if good else "after:nope"
+    said = "read ../other-repo/plan.md, then run `count-seeds --open` from there"
     _words(root)
-    code, out = _instruct(capsys, tree, "008", "said", [point])
-    return code, out, root
+    path = _check(root, f"\n {said} \n")
+    code, out = _instruct(capsys, tree, "288", "1")
+    assert code == 0, out
+    assert {k: out[k] for k in ("id", "words", "rank", "check", "names")} == {
+        "id": "S1", "words": WORDS, "rank": 1, "check": said, "names": ["288"]}, out  # fmt: skip
+    assert _rows(root)[0]["check"] == said and not path.exists()
+    for text in (None, "  \n"):
+        _words(root)
+        if text is not None:
+            _check(root, text)
+        code, out = _instruct(capsys, tree)
+        assert code == 0 and out["check"] is None and _rows(root)[-1]["check"] is None, out
+    assert not path.exists()
 
 
-@pytest.mark.parametrize("kind", ["hold", "depends_on", "direction", "after"])
-@pytest.mark.parametrize("good", [True, False])
-def test_a_pointer_is_found_or_refused(tmp_path, capsys, kind, good) -> None:
-    """R4: a pointer at a mechanism that holds is recorded; one the script can't find is refused,
-    writing nothing."""
-    code, out, root = _pointed(tmp_path, capsys, kind, good)
-    if good:
-        assert code == 0, out
-        assert _rows(root)[0]["points"] == [{"hold": "hold:008", "depends_on": "depends_on:008",
-                                             "direction": "direction:008/R1",
-                                             "after": "after:2026-12-18-3"}[kind]]  # fmt: skip
-    else:
-        assert code == 1 and out["refusals"], out
-        assert _bytes(root) is None
+# ---------------------------------------------------------------- 485 R5: --set
+
+
+def test_set_reranks_and_never_rewrites(tmp_path, capsys, monkeypatch) -> None:
+    """485 R5: `--set` appends a `set` row holding only what was given, the earlier bytes a prefix
+    of the new file, the latest of each field the one read; each refusal leaves the bytes as they
+    were."""
+    root, tree = _scene(tmp_path)
+    for _ in range(3):
+        _words(root)
+        assert _instruct(capsys, tree, None)[0] == 0
+    first = _bytes(root)
+    code, out = _set(capsys, tree, "S2", "1")
+    assert code == 0, out
+    row = _rows(root)[-1]
+    assert row["kind"] == "set" and row["id"] == "S2" and row["by"] == "person", row
+    assert row["rank"] == 1 and "check" not in row and row["at"].endswith("Z"), row
+    path = _check(root, "count what landed")
+    code, out = _set(capsys, tree, "S3")
+    assert code == 0 and "rank" not in _rows(root)[-1] and not path.exists(), out
+    _check(root, "count it again")
+    assert _set(capsys, tree, "S2", "3")[0] == 0
+    assert _set(capsys, tree, "S3", "2")[0] == 0
+    assert _set(capsys, tree, "S2", "none")[0] == 0
+    assert _bytes(root).startswith(first), "the ledger only grows"
+    code, out = _run(capsys, factory.cmd_instruct_list, tree)
+    got = {i["id"]: (i["rank"], i["check"]) for i in out["instructions"]}
+    assert got == {"S1": (None, None), "S2": (None, "count it again"),
+                   "S3": (2, "count what landed")}, got  # fmt: skip
+    assert [i["id"] for i in out["instructions"]] == ["S3", "S1", "S2"]
+    assert _run(capsys, factory.cmd_instruct_close, tree, "S1")[0] == 0
+    for ident, rank, why in (
+        ("S9", "1", "no line"), ("S1", "1", "closed"), ("S2", None, "nothing"),
+        ("S2", "0", "bad rank"), ("S2", "two", "bad rank"), ("S2", "1", "agent"),
+    ):  # fmt: skip
+        if why == "agent":
+            monkeypatch.setenv(factory.AGENT_SESSION_ENV, "1")
+        before = _bytes(root)
+        code, out = _set(capsys, tree, ident, rank)
+        assert code == 1 and out["refusals"], (why, out)
+        assert _bytes(root) == before, why
 
 
 # ---------------------------------------------------------------- R5: closing by the person
@@ -244,9 +336,8 @@ def test_a_line_closes_when_its_change_lands(tmp_path, capsys) -> None:
     ledger's bytes unchanged; a `lands:` change dropped since reads open and stale."""
     root, tree = _scene(tmp_path)
     _open(root, "291-later-dropped")
-    for until in ("lands:290", "lands:291", "said"):
-        _words(root)
-        assert _instruct(capsys, tree, "008", until)[0] == 0
+    for n, until in enumerate(("lands:290", "lands:291", "said"), 1):
+        _old_line(root, f"S{n}", WORDS, ["008"], until)
     before = _bytes(root)
     _close(root, "290-open-two")
     intent = root / ".claude/worktrees/291-later-dropped/.sdlc/work/291-later-dropped/intent.md"
@@ -278,7 +369,8 @@ def test_a_malformed_row_is_skipped_and_counted() -> None:
 GOOD_ROW = {"kind": "line", "id": "S1", "at": "2026-12-18T00:00:00Z", "by": "person",
             "words": "w", "names": ["8"], "until": "said", "points": ["hold:8"]}  # fmt: skip
 WRONG_TYPES = [{"words": 3}, {"names": "8"}, {"names": [8]}, {"points": None},
-               {"points": ["x", 1]}]  # fmt: skip
+               {"points": ["x", 1]}, {"rank": 0}, {"rank": "1"}, {"rank": False},
+               {"check": 3}]  # fmt: skip
 
 
 def test_a_row_of_the_wrong_types_is_a_problem() -> None:
@@ -288,7 +380,7 @@ def test_a_row_of_the_wrong_types_is_a_problem() -> None:
         text = json.dumps(GOOD_ROW) + "\n" + json.dumps(GOOD_ROW | wrong | {"id": f"S{n}"}) + "\n"
         rows, problems = factory.read_instructions(text)
         assert [r["id"] for r in rows] == ["S1"], (wrong, rows)
-        assert problems == ["line 2: not a line or close row"], (wrong, problems)
+        assert problems == ["line 2: not a line, close or set row"], (wrong, problems)
         assert factory.instruction_state(rows, [], None)[0]["id"] == "S1"
 
 
@@ -296,9 +388,8 @@ def test_list_prints_open_lines_and_writes_nothing(tmp_path, capsys) -> None:
     """R7: `--list` gives each open line's fields, leaves closed ones out, and leaves the ledger's
     bytes and mtime as they were."""
     root, tree = _scene(tmp_path)
-    for _ in range(2):
-        _words(root)
-        assert _instruct(capsys, tree, "288", "said", ["after:2026-12-18-3"])[0] == 0
+    _old_line(root, "S1", WORDS, ["288"], "said", ["after:2026-12-18-3"])
+    _old_line(root, "S2", WORDS, ["288"], "said", ["after:2026-12-18-3"])
     assert _run(capsys, factory.cmd_instruct_close, tree, "S1")[0] == 0
     path = _ledger(root)
     (factory._slot_dir(root) / factory.SUPERVISOR_LOCK).unlink()
@@ -306,7 +397,8 @@ def test_list_prints_open_lines_and_writes_nothing(tmp_path, capsys) -> None:
     code, out = _run(capsys, factory.cmd_instruct_list, tree)
     assert code == 0, out
     (line,) = out["instructions"]
-    assert set(line) == {"id", "at", "words", "names", "until", "points", "stale"}, line
+    assert set(line) == {"id", "at", "words", "names", "until", "points", "stale", "rank",
+                         "check"}, line  # fmt: skip
     assert (
         line["id"] == "S2" and line["words"] == WORDS and line["points"] == ["after:2026-12-18-3"]
     )
@@ -319,6 +411,131 @@ def test_list_with_no_ledger_is_empty(tmp_path, capsys) -> None:
     code, out = _run(capsys, factory.cmd_instruct_list, tree)
     assert code == 0 and out["instructions"] == [], out
     assert _bytes(root) is None
+
+
+# ---------------------------------------------------------------- 485 R7, R8, R9: rank and order
+
+
+def test_an_old_ledger_reads_unranked(tmp_path, capsys) -> None:
+    """485 R7: lines written before 485 read with their words unchanged, `rank: null` and
+    `check: null`, in the order they were written; an old `lands:` line still closes on landing."""
+    root, tree = _scene(tmp_path)
+    _old_line(root, "S1", "land 288 alone first", ["288"], "said", ["hold:008"])
+    _old_line(root, "S2", "wait for 290", ["008"], "lands:290")
+    _old_line(root, "S3", "then the rest", ["2026-12-18-3"], "said")
+    before = _bytes(root)
+    _close(root, "290-open-two")
+    code, out = _run(capsys, factory.cmd_instruct_list, tree)
+    assert code == 0 and out["problems"] == [], out
+    got = [(i["id"], i["words"], i["rank"], i["check"]) for i in out["instructions"]]
+    assert got == [("S1", "land 288 alone first", None, None),
+                   ("S3", "then the rest", None, None)], got  # fmt: skip
+    assert out["instructions"][0]["points"] == ["hold:008"]
+    assert _bytes(root) == before
+
+
+def test_list_puts_ranked_lines_first(tmp_path, capsys) -> None:
+    """485 R8: `--list` gives the ranked lines first, by rank and then by id, the unranked after
+    them by id; two lines of one rank sort by id, and nothing is renumbered."""
+    root, tree = _scene(tmp_path)
+    for rank in (None, "2", None, "1", "2"):
+        _words(root, f"rank {rank}")
+        assert _instruct(capsys, tree, None, rank)[0] == 0
+    code, out = _run(capsys, factory.cmd_instruct_list, tree)
+    assert [(i["id"], i["rank"]) for i in out["instructions"]] == [
+        ("S4", 1), ("S2", 2), ("S5", 2), ("S1", None), ("S3", None)], out  # fmt: skip
+
+
+SET_TEXT = "".join(json.dumps(r) + "\n" for r in [
+    {"kind": "line", "id": "S1", "at": "a", "by": "person", "words": "one\ntwo", "names": [],
+     "until": None, "points": [], "rank": None, "check": None},
+    {"kind": "line", "id": "S2", "at": "a", "by": "person", "words": "x", "names": [],
+     "until": None, "points": [], "rank": 2, "check": "c"},
+    {"kind": "line", "id": "S3", "at": "a", "by": "person", "words": "r", "names": [],
+     "until": None, "points": [], "rank": 0, "check": None},
+    {"kind": "line", "id": "S4", "at": "a", "by": "person", "words": "r", "names": [],
+     "until": None, "points": [], "rank": True, "check": None},
+    {"kind": "line", "id": "S5", "at": "a", "by": "person", "words": "r", "names": [],
+     "until": None, "points": [], "rank": None, "check": 3},
+    {"kind": "set", "id": "S1", "at": "b", "by": "person", "rank": 3},
+    {"kind": "set", "id": "S1", "at": "b", "by": "person", "check": "count"},
+    {"kind": "set", "id": "S2", "at": "b", "by": "person", "rank": "1"},
+    {"kind": "set", "id": "S2", "at": "b", "by": "person", "check": ["x"]},
+    {"kind": "set", "id": "S2", "at": "b", "by": "person"},
+    {"kind": "set", "id": "S2", "by": "person", "rank": 1},
+    {"kind": "set", "id": "S9", "at": "b", "by": "person", "rank": 1},
+    {"kind": "set", "id": "S1", "at": "c", "by": "person", "rank": 1},
+])  # fmt: skip
+
+
+def test_set_rows_apply_and_bad_ones_are_problems() -> None:
+    """485 R9: a `set` row applies, the latest per field winning; one with a rank that isn't a
+    whole number of at least 1 or null, a check that isn't text, nothing to set or a field
+    missing is a problem and skipped, as is a `line` row of such a rank or check; a `set` row
+    naming no line is ignored, no problem."""
+    rows, problems = factory.read_instructions(SET_TEXT)
+    assert problems == [f"line {n}: not a line, close or set row" for n in (3, 4, 5, 8, 9, 10, 11)]
+    states = factory.instruction_state(rows, [], None)
+    assert [(s["id"], s["rank"], s["check"]) for s in states] == [
+        ("S1", 1, "count"), ("S2", 2, "c")], states  # fmt: skip
+    assert states[0]["words"] == "one\ntwo"
+
+
+# ---------------------------------------------------------------- 485 R12: the hook
+
+
+def _hook(capsys, monkeypatch, where: Path) -> tuple[int, str]:
+    monkeypatch.chdir(where)
+    monkeypatch.setattr(factory.sys, "argv", ["factory.py", "instruct", "--hook"])
+    factory._COMMON_DIRS.clear()
+    capsys.readouterr()
+    code = factory.main()
+    return code, capsys.readouterr().out
+
+
+def _common(root: Path) -> dict[str, bytes]:
+    common = factory._slot_dir(root)
+    return {p.name: p.read_bytes() for p in common.iterdir() if p.is_file()}
+
+
+def test_the_hook_points_back_and_is_silent_in_an_agents_session(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """485 R12: outside an agent's session `instruct --hook` prints the path of `orienting.md` in
+    the running plugin, then the open lines in rank order, or that none is open, then any problem;
+    exit 0 with no ledger, an unreadable one and outside git (the pointer alone); inside an
+    agent's session nothing; and it writes nothing to the git common dir, no lock included."""
+    root, tree = _scene(tmp_path)
+    prompt = (factory.PROMPTS_DIR / "orienting.md").as_posix()
+    before = _common(root)
+    code, out = _hook(capsys, monkeypatch, root)
+    assert code == 0 and prompt in out and "No open instructions." in out, out
+    assert _common(root) == before
+    _words(root, "second, unranked\nover two lines")
+    assert _instruct(capsys, tree, None)[0] == 0
+    _words(root, "first, ranked")
+    assert _instruct(capsys, tree, None, "1")[0] == 0
+    (factory._slot_dir(root) / factory.SUPERVISOR_LOCK).unlink()
+    with _ledger(root).open("a", encoding="utf-8", newline="\n") as f:
+        f.write("not json\n")
+    before = _common(root)
+    code, out = _hook(capsys, monkeypatch, root)
+    assert code == 0 and out.startswith(f"After a context summary, read {prompt}"), out
+    assert out.index("S2") < out.index("first, ranked") < out.index("S1"), out
+    assert "#1" in out and "not JSON" in out, out
+    assert _common(root) == before, "the hook writes nothing and opens no lock"
+    monkeypatch.setenv(factory.AGENT_SESSION_ENV, "1")
+    assert _hook(capsys, monkeypatch, root) == (0, "")
+    monkeypatch.delenv(factory.AGENT_SESSION_ENV)
+    _ledger(root).unlink()
+    _ledger(root).mkdir()
+    code, out = _hook(capsys, monkeypatch, root)
+    assert code == 0 and prompt in out and "couldn't read" in out, out
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    code, out = _hook(capsys, monkeypatch, outside)
+    assert code == 0 and out.strip() == f"After a context summary, read {prompt} again.", out
 
 
 # ---------------------------------------------------------------- R10, R12: start
@@ -349,8 +566,9 @@ def test_the_seed_start_names_the_lines_about_the_seed(tmp_path, capsys) -> None
 
 
 def test_a_line_changes_nothing_start_decides(tmp_path, capsys) -> None:
-    """R12: `start --for build` on a held change reads the same with an open line naming it as
-    without, but for `instructions`; `instruct` writes no change folder and makes no commit."""
+    """R12, 485 R15: `start --for build` on a held change reads the same with an open line naming
+    it as without, but for `instructions`, which a ranked line naming nothing never joins;
+    `instruct` writes no change folder and makes no commit."""
     root, tree = _scene(tmp_path)
     folder = tree / ".sdlc" / "work" / "008-reopen-drafts"
     intent = folder / "intent.md"
@@ -363,7 +581,10 @@ def test_a_line_changes_nothing_start_decides(tmp_path, capsys) -> None:
     files = {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
     heads = [_git(t, "rev-parse", "HEAD") for t in (root, tree)]
     _words(root, "keep 008 held until we've read 288")
-    assert _instruct(capsys, tree, "008", "lands:288", ["hold:008"])[0] == 0
+    _check(root, "read 288's design doc")
+    assert _instruct(capsys, tree, "008", "1")[0] == 0
+    _words(root, "ranked first, naming nothing")
+    assert _instruct(capsys, tree, None, "1")[0] == 0
     assert {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()} == files
     assert [_git(t, "rev-parse", "HEAD") for t in (root, tree)] == heads
     with_ = _waits(capsys, tree)
@@ -384,7 +605,7 @@ def test_released_names_the_open_lines_on_the_change(tmp_path, capsys) -> None:
     root, tree = _scene(tmp_path)
     assert _run(capsys, factory.holding.cmd_hold, tree, "008", "288")[0] == 0
     _words(root, "start 008 only after the design read")
-    assert _instruct(capsys, tree, "008", "said", ["hold:008"])[0] == 0
+    assert _instruct(capsys, tree, "008")[0] == 0
     _words(root, "about 290")
     assert _instruct(capsys, tree, "290")[0] == 0
     _close(root, "288-open-one")

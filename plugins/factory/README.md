@@ -861,22 +861,37 @@ numbered requirement comes back to you as a blocking decision; nothing in the ru
 approved spec. Autopilot holds a change at `direct` for you.
 
 **Your instructions about the queue.** What you tell the supervisor about the queue rather than one
-running change (*hold 431 until we've read 430's design*, *land 430 alone first*, *seed X waits
-for Y*) is kept in the supervisor ledger, `sdlc-factory-supervisor.jsonl` in the git common dir,
-beside the train's state, so it never rides a change's branch and outlives the session's context.
-The supervisor writes your words to `.sdlc/reports/instruction.md` in the main checkout, and
-`factory.py instruct --names <ids> --until <lands:NNN|said> [--points <pointer>]` appends a line
-`S<n>`: your words, the change numbers and seed ids it names, the condition that ends it and, where
-a mechanism carries its effect, a pointer at it (`hold:<NNN>`, `depends_on:<NNN>`,
-`direction:<NNN>/R<n>`, `after:<seed id>`), each checked before anything is written. `instruct
---close S<n>` ends a line when you say so, and a `lands:<NNN>` line reads closed once that change's
-`Close` commit is on the base branch: read, never written, so the file only grows. `instruct
---list` prints the open lines, writing nothing. `/sdlc:status` shows them under *Your
-instructions*, the board in a band of its own, `start` the lines naming its change or seed, and
-`land --close`'s `released` the lines naming each change it releases. The ledger records and
-reminds, and never acts: a line that should stop a run does it through `hold` or `depends_on:`.
-`instruct` refuses inside an agent's own session, as `tell` does, and never takes your words on
-its command line.
+running change (*hold 431 until we've read 430's design*, *land 430 alone first*, *refactor the
+deploy handling*) is kept in the supervisor ledger, `sdlc-factory-supervisor.jsonl` in the git
+common dir, beside the train's state, so it never rides a change's branch and outlives the
+session's context. The supervisor writes your words, free form and of any length, to
+`.sdlc/reports/instruction.md` in the main checkout, and the how-to-check words it drafted from
+what the repo has and showed you to `.sdlc/reports/instruction-check.md`; then `factory.py
+instruct [--rank <n>] [--names <ids>]` appends a line `S<n>`: your words, its rank, its
+how-to-check words, stored as given and never run by the script, and the change numbers and seed
+ids it names, if any. A ranked line (1 at the top) is a focus item, which the supervisor's update
+leads with; an unranked one is a standing instruction, applied as written. `instruct --set S<n>
+--rank <n|none>` re-ranks a line, or, with the check file written, gives it new how-to-check words:
+a `set` row, the latest winning, nothing earlier rewritten. `instruct --close S<n>` ends a line
+when you say so, and a line written before ranks whose `until` is `lands:<NNN>` still reads closed
+once that change's `Close` commit is on the base branch: read, never written, so the file only
+grows. `instruct --list` prints the open lines, ranked first, writing nothing. `/sdlc:status`
+shows them under *Your instructions*, the board in a band of its own, `start` the lines naming its
+change or seed, and `land --close`'s `released` the lines naming each change it releases. The
+ledger records and reminds, and never acts: a line that should stop a run does it through `hold`
+or `depends_on:`. `instruct`, `--set` and `--close` refuse inside an agent's own session, as `tell`
+does, and never take your words on their command line.
+
+**The supervisor keeps you oriented.** `plugins/factory/prompts/orienting.md` is the first prompt a
+session reads, not one `factory.py` hands an agent: the build and land skills name it, and it says
+how the supervisor reads where things stand (`status`, `sweep`, `train`, `instruct --list` and each
+instruction's how-to-check words), picks what comes next, weighs one change or several before a
+seed or an intent and landing now or waiting, and gives
+you an update after every turn that did work, in three parts: your ranked instructions, where
+things stand, and what's next for you. A context summary cuts a skill's text, so the one hook in
+the factory's `hooks/hooks.json` runs `factory.py instruct --hook` at a session's start after a summary
+(the `compact` matcher): it prints the file's path and the open instructions, ranked first, into
+the session's context, writes nothing, and prints nothing inside an agent's own session.
 
 **A direction that adds scope becomes a requirement.** At Tier 2, a direction that asks for what no
 numbered requirement covers is something the reviewers can't check. The builder raises it as a
@@ -936,7 +951,8 @@ placeholder, `${round}`, which the script fills (`$$` is a literal `$`). A wordi
 edit there, not in the script. The prompts are read only from the plugin itself, never from a
 host's `.sdlc/`, so every repo's agents read the same text. A file whose parts or placeholders
 don't match what the script fills refuses the step, naming the file and the part, before any
-session starts.
+session starts. One file is the session's own, never sent: `orienting.md`, the supervisor's
+(`SESSION_PROMPTS`, *The supervisor keeps you oriented*).
 
 **The UI and UX reviewers** run only in a repo that declares a front end (`[ui]`, below), and only
 on a round whose diff touches its `paths`; once one round runs them, the later ones do too. They

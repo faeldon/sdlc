@@ -660,7 +660,8 @@ def test_no_prompt_prose_in_the_script() -> None:
 @needs_files
 def test_every_prompt_part_is_rendered(tmp_path, monkeypatch) -> None:
     """164 R4: every part of every file is sent by some golden case, and every file and part on
-    disk is one the script declares."""
+    disk is one the script declares: an agent's (`PROMPT_PARTS`), or one a session reads and the
+    script never sends (`SESSION_PROMPTS`, 485 R14), never both."""
     seen = set()
     real = factory.prompt_part
 
@@ -673,7 +674,10 @@ def test_every_prompt_part_is_rendered(tmp_path, monkeypatch) -> None:
         _render(name, tmp_path, monkeypatch)
     declared = {(f, p) for f, parts in factory.PROMPT_PARTS.items() for p in parts}
     assert declared - seen == set()
-    assert sorted(p.stem for p in PROMPTS.glob("*.md")) == sorted(factory.PROMPT_PARTS)
+    stems = sorted([*factory.PROMPT_PARTS, *factory.SESSION_PROMPTS])
+    assert sorted(p.stem for p in PROMPTS.glob("*.md")) == stems
+    assert "orienting" in factory.SESSION_PROMPTS
+    assert not set(factory.SESSION_PROMPTS) & set(factory.PROMPT_PARTS)
     for name in factory.PROMPT_PARTS:
         assert not isinstance(factory._prompt_file(name), str), name
 

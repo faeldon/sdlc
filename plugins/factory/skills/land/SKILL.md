@@ -53,11 +53,15 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py instruct --li
 ```
 
 `instruct --list` reads the person's open instructions about the queue (*land 430 alone first*),
-from the supervisor ledger in the git common dir: each line's `id`, `words`, the change numbers
-and seed ids it `names`, its `until` and its `points`. Run it again after a context summary, and
-before a step on a change or seed a line names, then act on what it shows: a line naming a change
-in the batch is shown with that change in Step 1, in the person's words. It records and never
-acts: a line that should stop a run does it through a hold, never through the ledger itself.
+from the supervisor ledger in the git common dir, ranked first: each line's `id`, `words`, its
+`rank` (1 at the top; none for a standing instruction), its how-to-check words (`check`) and the
+change numbers and seed ids it `names`. Run it again after a context summary, and before a step on
+a change or seed a line names, then act on what it shows: a line naming a change in the batch is
+shown with that change in Step 1, in the person's words. It records and never acts: a line that
+should stop a run does it through a hold, never through the ledger itself. Whether to land now or
+wait, and the update after the train ends, are the factory's `prompts/orienting.md`
+(`${CLAUDE_PLUGIN_ROOT}/prompts/orienting.md`): `Read` it at this session's first landing and
+again after a context summary.
 
 `config` gives `land` as the base branch holds it: `auto`, whether a batch with no risk signal
 lands without asking, `batch`, the most changes one landing takes, and `land.moves`, the most times

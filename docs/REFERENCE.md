@@ -895,9 +895,11 @@ the change took the issue on, and sends one that left the line back to triage, w
 so, unless another record holds it now.
 
 **Your instructions.** With `sdlc-factory`'s supervisor ledger holding open lines, `sdlc.py
-status` prints `■ Your instructions` after `■ Next up`: each line's id, the person's words, what it
-names, its condition and any pointer, a section of its own, never under *Needs you*
-(`plugins/factory/README.md`, *Your instructions about the queue*).
+status` prints `■ Your instructions` after `■ Next up`, the ranked lines first, by rank: each
+line's id, `#<rank>` when ranked, the person's words (each further line indented beneath), what it
+names, an older line's condition and pointers, each only when present, and its how-to-check words
+on a line of their own, a section of its own, never under *Needs you* (`plugins/factory/README.md`,
+*Your instructions about the queue*).
 
 **What comes next.** `sdlc.py status` ends with a `■ Next up` section: what to start once the open
 changes are done, from the main checkout's `.sdlc/work/inbox.md` and direction doc. A
@@ -2473,18 +2475,24 @@ in the change's `decisions.md`.
 - **Instructions about the queue.** What the person says about the queue rather than one
   running change (*land 430 alone first*, *hold 431 until we've read 430*) is a line of the
   supervisor ledger, `sdlc-factory-supervisor.jsonl` in the git common dir, beside the train's
-  state and the records ledger, never in a tree. The supervisor writes the words to
-  `.sdlc/reports/instruction.md` in the main checkout, and `factory.py instruct --names <ids>
-  --until <lands:NNN|said>` appends `{"kind": "line", "id": "S<n>", "at", "by": "person",
-  "words", "names", "until", "points"}`, under its own lock; `--points` names the hold,
-  `depends_on:`, direction or `After:` line that carries its effect, each checked first. `instruct
-  --close S<n>` appends a `close` row, and a `lands:<NNN>` line reads closed once that change's
-  `Close` commit is on the base branch, never by a rewrite. `instruct --list` prints the open
-  lines. `/sdlc:status` lists them under *Your instructions* (and `status --json` as
-  `instructions`), the board in a band, each read through core's copies in
-  `scripts/factory_records.py` and never written; a `lands:` line whose change was dropped is
-  `stale`. The ledger records and never acts. `instruct` refuses inside an agent's session, as
-  `tell` does.
+  state and the records ledger, never in a tree. The supervisor writes the words, of any length,
+  to `.sdlc/reports/instruction.md` in the main checkout, and any how-to-check words to
+  `.sdlc/reports/instruction-check.md` beside it, and `factory.py instruct [--rank <n>] [--names
+  <ids>]` appends `{"kind": "line", "id": "S<n>", "at", "by": "person", "words", "names", "until":
+  null, "points": [], "rank", "check"}`, under its own lock: `rank` a whole number of at least 1
+  or null, `check` the how-to-check words, stored as given and never run, or null. `instruct --set
+  S<n> --rank <n|none>`, with or without the check file, appends `{"kind": "set", "id", "at",
+  "by": "person"}` with the `rank` or `check` it gives, the latest winning per field. `instruct
+  --close S<n>` appends a `close` row, and a line written before ranks whose `until` is
+  `lands:<NNN>` reads closed once that change's `Close` commit is on the base branch, never by a
+  rewrite. `instruct --list` prints the open lines, ranked first. `/sdlc:status` lists them under
+  *Your instructions* (and `status --json` as `instructions`, each with `rank` and `check`), the
+  board in a band, each read through core's copies in `scripts/factory_records.py` and never
+  written; an old `lands:` line whose change was dropped is `stale`. The ledger records and never
+  acts. `instruct`, `--set` and `--close` refuse inside an agent's session, as `tell` does. The
+  one hook in the factory's `hooks/hooks.json`, `SessionStart` with the `compact` matcher, runs `instruct --hook` after a
+  context summary: it prints the path of `prompts/orienting.md` and the open lines into the
+  session's context, writes nothing, and prints nothing inside an agent's session.
 - **Findings.** What an agent tells the person at once, asking nothing, is a `- FINDING: <text>`
   line in its reply. Any of the builder, a reviewer, the behaviour check or the arbiter may write
   one, and `decisions` files each once by its text (a `- FINDING: none.` line, or an empty one,

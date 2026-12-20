@@ -1474,6 +1474,34 @@ def test_sdlc_loads_nothing_from_plugins() -> None:
     assert "PreToolUse" not in hooks["hooks"]
 
 
+INSTRUCT_HOOK = 'uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py instruct --hook'
+
+
+def test_the_factory_has_one_hook_after_a_summary() -> None:
+    """485 R13: the factory's hooks file holds a description and one hook, at a session's start
+    after a context summary (`compact`), running `instruct --hook`, which points the session back
+    to `prompts/orienting.md` and the open instructions; no hook before a shell call, no other
+    event."""
+    assert {p.name for p in (FACTORY / "hooks").iterdir()} == {"hooks.json"}
+    hooks = json.loads((FACTORY / "hooks" / "hooks.json").read_text(encoding="utf-8"))
+    hook = hooks["hooks"]["SessionStart"][0]["hooks"][0]
+    assert hooks == {
+        "description": hooks.get("description"),
+        "hooks": {
+            "SessionStart": [
+                {
+                    "matcher": "compact",
+                    "hooks": [
+                        {"type": "command", "command": INSTRUCT_HOOK, "timeout": hook["timeout"]}
+                    ],
+                }
+            ],
+        },
+    }
+    assert isinstance(hooks["description"], str) and hooks["description"]
+    assert 0 < hook["timeout"] <= 30
+
+
 def test_the_factory_depends_on_sdlc_and_shares_its_version() -> None:
     factory, sdlc = _manifest(FACTORY), _manifest(ROOT)
     assert factory["name"] == "sdlc-factory" and factory["dependencies"] == ["sdlc"]

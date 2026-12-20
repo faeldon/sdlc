@@ -40,7 +40,8 @@ ranked again (`register()`), and `seed_drafts` each seed group `/sdlc-factory:bu
 is drafting before any change exists, read from its folder under `.sdlc/reports/seeds/` by
 `factory_records.seed_drafts()`: a card the page puts in Designing, never a change, and never a
 file `/file` serves. `instructions` is the person's open instructions about the queue, as `status`
-lists them (`sdlc.instructions()`, 434): the supervisor ledger read, never locked or written.
+lists them (`sdlc.instructions()`, 434), ranked first, each with its `rank` and `check` (485):
+the supervisor ledger read, never locked or written.
 `deploys` is each landed change's open deploy, as `status` lists them (`sdlc.deploys_of()`, 448):
 the deploy record read, never written, each a card the page puts under Needs you, never a change.
 `/state.json` names its repo by `repo_id`, a hash of the main checkout's path, never the path, so
