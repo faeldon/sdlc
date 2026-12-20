@@ -735,7 +735,8 @@ def yours(entry: dict) -> dict | None:
     is counted, ` · N more`. `path` reads a factory run at `test` with a decision and no stopped
     landing, `detour` off the happy path (an ESCALATE, or an answer not built), else `straight`.
     `detail` is every need but the `fix:` ones, each pending decision, each unbuilt answer's line
-    and a stall's; `problems` the card's own, its stop's and a landing track's; `command` its next
+    and a stall's, which says how long it has sat from the entry's `now` (`sdlc.idle_for()`);
+    `problems` the card's own, its stop's and a landing track's; `command` its next
     step, or a stall's own. It reads no file and no clock."""
     column = entry.get("column")
     if column not in WAITING:
@@ -744,6 +745,8 @@ def yours(entry: dict) -> dict | None:
     fixes = [n for n in needs if n.startswith("fix: ")]
     own = [n for n in needs if not n.startswith("fix: ")]
     stall = entry.get("stalled")
+    # How long it has sat (501), from the stall's `since` to the entry's own `now`.
+    idle = sdlc.idle_for(stall["since"], entry.get("now")) if stall else None
     stop = entry.get("land_stop")
     escalation = [
         n for n in own if n.startswith(ESCALATION_NEEDS) or n in ESCALATION_ONLY
@@ -772,7 +775,7 @@ def yours(entry: dict) -> dict | None:
     elif column == "ready" and entry.get("mode") == "factory" and entry.get("decision") == "READY":
         state, icon, words = "approved", "check", "Approved · land it"
     elif column == "stalled" and stall:
-        state, words = "stalled", f"Stalled at {stall['step']} since {stall['since'][11:16]} UTC"
+        state, words = "stalled", f"Stalled at {stall['step']} for {idle}"
     elif column == "ready" and entry.get("mode") == "manual":
         state, words = "ready-by-hand", "Ready · ship it"
     else:
@@ -791,7 +794,7 @@ def yours(entry: dict) -> dict | None:
         *own,
         *(f"{d['id']}: {d['text']}" for d in entry.get("pending") or []),
         *(entry.get("unbuilt_hover") or []),
-        *([f"stalled at {stall['step']} since {stall['since'][11:16]} UTC"] if stall else []),
+        *([f"stalled at {stall['step']} for {idle}"] if stall else []),
     ]
     landing = entry.get("progress") or {}
     problems = [

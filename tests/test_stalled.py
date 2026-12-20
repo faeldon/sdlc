@@ -82,6 +82,19 @@ def test_stalled_of_only_past_the_minutes() -> None:
     assert sdlc.stalled_of(_rec(now=None)) is None
 
 
+@pytest.mark.parametrize(
+    "minutes,words",
+    [(1, "1 minute"), (25, "25 minutes"), (59, "59 minutes"), (60, "1 hour"), (150, "2 hours"),
+     (24 * 60 - 1, "23 hours"), (24 * 60, "1 day"), (3 * 24 * 60 + 600, "3 days")],
+)  # fmt: skip
+def test_idle_for_says_how_long_in_words(minutes, words) -> None:
+    """501: how long a stall has sat, from its `since` to the reading's `now`, in minutes, hours
+    past the hour and days past the day, singular at one; a stamp that won't read is unknown."""
+    assert sdlc.idle_for(_stamp(minutes), NOW) == words
+    assert sdlc.idle_for("garbled", NOW) == "an unknown time"
+    assert sdlc.idle_for(_stamp(5), None) == "an unknown time"
+
+
 # ---------------------------------------------------------------- R10: autopilot's own changes
 
 
@@ -143,7 +156,9 @@ def test_status_prints_a_stalled_section(tmp_path, capsys) -> None:
     section = out.split("■ Stalled: 1", 1)
     assert len(section) == 2, out
     body = section[1].split("\n■ ", 1)[0]
-    assert "reopen-drafts" in body and "stalled at gate since" in body, body
+    # 501: how long it has sat, never a clock time.
+    assert "reopen-drafts" in body and "stalled at gate for 30 minutes:" in body, body
+    assert "UTC" not in body, body
     assert "/sdlc-factory:build 008" in body
     assert "■ Building: 0" in out
 
@@ -166,7 +181,7 @@ def test_board_state_carries_stalled(tmp_path, capsys) -> None:
     assert card["stalled"]["step"] == "gate" and card["column"] == "stalled", card
     # 457 R2, R6, R8: the card says its stall in its one row, its command in the drawer.
     row = card["yours"]
-    assert row["state"] == "stalled" and row["words"].startswith("Stalled at gate since "), row
+    assert row["state"] == "stalled" and row["words"] == "Stalled at gate for 30 minutes", row
     assert row["command"] == card["stalled"]["command"], row
     page = (Path(sdlc.__file__).parent / "board.html").read_text(encoding="utf-8")
     assert '{ key: "stalled", label: "Stalled"' in page

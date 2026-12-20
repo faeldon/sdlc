@@ -1881,7 +1881,7 @@ function paintDeploy() {
   $("d-meta").replaceChildren(...(d ? deployMeta(d) : []));
   $("d-needs").replaceChildren(d ? h("div", {}, d.said) : "");
   $("d-doc").replaceChildren(h("div", { class: "deploy-view" }, d ? deployView(d)
-    : h("p", { class: "empty" }, `No open deploy for ${open.deploy} now: sdlc.py deployed cleared it.`)));
+    : h("p", { class: "empty" }, `No open deploy for ${open.deploy} now.`)));
 }
 
 function closeDrawer() {

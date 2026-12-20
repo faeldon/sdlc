@@ -57,7 +57,7 @@ the shipped or dropped changes waiting on close, each a `→ /sdlc:close NNN` li
 /sdlc-factory:land NNN` for one a stopped train put back), and a factory landing in flight.
 
 **`■ Stalled`, when it shows, sits just above it**: each factory change left idle at a step its
-supervisor owes, with nothing running on it, and under it `stalled at <step> since HH:MM UTC:
+supervisor owes, with nothing running on it, and under it `stalled at <step> for <n> minutes:
 /sdlc-factory:build NNN`, the command that takes the step. Quote it as it is.
 
 **`■ Needs you` is the last section**, the board's last state: each change waiting on the person,

@@ -6182,7 +6182,9 @@ def test_the_deploy_drawer_is_built_by_h() -> None:
         assert "h(" in body.group(1), name
     assert "openDeploy(b.dataset.deploy)" in script
     assert "if (open && open.deploy) paintDeploy();" in script
-    assert "sdlc.py deployed cleared it." in script
+    # 501: its entry gone, the drawer names no cause, since a rerun's exit 0 clears it too.
+    assert "`No open deploy for ${open.deploy} now.`" in script
+    assert "deployed cleared it" not in script
     close = re.search(r"^function closeDrawer\(\) \{(.*?)^\}", script, re.S | re.M).group(1)
     assert "data-deploy" in close
 
@@ -6677,6 +6679,7 @@ LAND_STOP = {"kind": "land", "stopped": True, "after": "gate", "steps": [],
 UNBUILT = [{"id": "D1", "source": "code round 1", "question": "page at 50"}]
 STALL = {"step": "arbitrate", "round": 2, "since": "2026-12-19T09:05:00Z", "by": None,
          "command": "/sdlc-factory:build 060"}  # fmt: skip
+STALL_NOW = "2026-12-19T09:30:00Z"
 STOP = {"way": "rerun", "problems": ["round-1 code.md holds no VERDICT"],
         "next": "fix its cause, then /sdlc-factory:build 060"}  # fmt: skip
 MEND = {"role": "builder", "round": 1, "since": "2026-12-19T09:00:00Z",
@@ -6705,7 +6708,8 @@ ROW_STATES = [
      "flag-check", "Escalated, answered · land it"),
     ("approved", {"stage": "test", "decision": "READY", "assumed": [{"id": "D2"}]},
      "check", "Approved · land it"),
-    ("stalled", {"stalled": STALL}, None, "Stalled at arbitrate since 09:05 UTC"),
+    ("stalled", {"stalled": STALL, "now": STALL_NOW},
+     None, "Stalled at arbitrate for 25 minutes"),
     ("ready-by-hand", {"mode": "manual", "seen": "ready"}, None, "Ready · ship it"),
     ("other", {"mode": "manual", "stage": "plan", "spec_filled": True}, None, "approve its spec"),
     ("other", {"stopped": STOP, "problems": ["intent.md couldn't be read: x",
@@ -6859,8 +6863,8 @@ def test_yours_carries_the_detail_problems_and_command() -> None:
     assert land["yours"]["detail"] == ["landing stopped at gate"]
     unbuilt = _decided(stage="test", decision="READY", unbuilt=UNBUILT)["yours"]
     assert unbuilt["detail"] == ["build answers D1", "D1 (code round 1): page at 50"]
-    stalled = _decided(stalled=STALL)["yours"]
-    assert stalled["detail"] == ["stalled at arbitrate since 09:05 UTC"], stalled["detail"]
+    stalled = _decided(stalled=STALL, now=STALL_NOW)["yours"]
+    assert stalled["detail"] == ["stalled at arbitrate for 25 minutes"], stalled["detail"]
     assert stalled["command"] == "/sdlc-factory:build 060" and stalled["problems"] == []
 
 

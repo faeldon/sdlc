@@ -6925,6 +6925,27 @@ def _ago(seconds: float) -> str:
     return f"{minutes // 60}h" if minutes < 24 * 60 else f"{minutes // (24 * 60)}d"
 
 
+def idle_for(since: str | None, now: str | None) -> str:
+    """How long a stall has sat (501), from its `since` to the reading's `now`, both stamps as
+    `stalled_of()` reads them: `25 minutes`, `2 hours` past the hour, `3 days` past the day,
+    singular at one; `an unknown time` when either won't read. `status`'s Stalled line and the
+    board's `yours()` both say it, so the two read one answer. It reads no clock."""
+    fmt = "%Y-%m-%dT%H:%M:%SZ"
+    try:
+        seconds = (datetime.strptime(now, fmt) - datetime.strptime(since, fmt)).total_seconds()
+    except (TypeError, ValueError):
+        return "an unknown time"
+    minutes = max(int(seconds // 60), 0)
+    count, unit = (
+        (minutes, "minute")
+        if minutes < 60
+        else (minutes // 60, "hour")
+        if minutes < 24 * 60
+        else (minutes // (24 * 60), "day")
+    )
+    return f"{count} {unit}" + ("" if count == 1 else "s")
+
+
 def _gb(size: int, whole: bool = False) -> str:
     """`size` bytes in GB of 2³⁰ to one decimal (464 R10), as the board's `gb()` says it; with
     `whole`, a trailing `.0` dropped, as a memory's has reads (`of 32`)."""
@@ -14205,7 +14226,8 @@ def print_status(a: dict) -> None:
                 print(line)
             st = rec["stalled"]
             print(
-                f"{indent}stalled at {st['step']} since {st['since'][11:16]} UTC: {st['command']}"
+                f"{indent}stalled at {st['step']} for {idle_for(st['since'], a.get('now'))}: "
+                f"{st['command']}"
             )
 
     # Last, so the answer to "what needs me?" is the line the eye ends on: the board's last state.
@@ -14318,6 +14340,8 @@ def cli_status(root: Path, home: Path, args) -> int:
     for rec in a["open"] + a["ready"]:
         rec["behind"] = behind_trunk(home, f"{rec['id']}-{rec['slug']}", a["trunk"])
     now = datetime.now(UTC).timestamp()
+    # The clock every reading below takes as its `now`, and the Stalled lines say a stall from.
+    a["now"] = datetime.fromtimestamp(now, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     # Read once, not per change: each read is a `git show` of the base branch.
     deadline = _park_deadline_at(home, a["trunk"])
     loop_idle = _loop_reading(home)
@@ -14361,7 +14385,7 @@ def cli_status(root: Path, home: Path, args) -> int:
             "land_stop": factory_records.read_land_stop(folder) if rec["stage"] == "test" else None,
             "mode": run_mode(folder),
             "change": f"{rec['id']}-{rec['slug']}",
-            "now": datetime.fromtimestamp(now, UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "now": a["now"],
         }  # fmt: skip
         # A landing in flight, and a record that won't read, as the board reads them.
         reading["in_flight"], problem = factory_records.landing(folder, rec["stage"])

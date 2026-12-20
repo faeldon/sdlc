@@ -1015,7 +1015,8 @@ same.
 
 `■ Stalled`, just above Needs you and printed only when it holds a change, lists each factory
 change at `build` left idle at a step only its supervisor takes: its line, and under it `stalled at
-<step> since HH:MM UTC: /sdlc-factory:build NNN`, the command that reads the run again and takes
+<step> for 25 minutes: /sdlc-factory:build NNN`, how long it has sat (in hours past the hour,
+days past the day) and the command that reads the run again and takes
 the step. A change is stalled when the last factory command to end on it (`runs/owed.md`, which
 each `agent`, `gate`, `check`, `precheck`, `tell`, `move`, `amend`, `upgrade`, `restart`, `park`
 and `verdicts --record` writes as it ends) named a step that is the supervisor's (never a decision,
@@ -1101,7 +1102,7 @@ the colour of the card's stripe, its hover one sentence on why. Its states, the 
 a stopped landing (`Landing stopped at gate · fix it, then land again`), an open escalation
 (`Escalated · answer D2, D3`, with its other needs), answers not built (`Answers not built · build
 it first`), an answered escalation (`Escalated, answered · land it`), an approved READY (`Approved ·
-land it`), a stall (`Stalled at arbitrate since 09:05 UTC`), a Ready built by hand (`Ready · ship
+land it`), a stall (`Stalled at arbitrate for 25 minutes`), a Ready built by hand (`Ready · ship
 it`), and any other need in `/sdlc:status`'s own words, a card's problems counted as one (`fix its
 2 problems`); a need the row's words leave out is counted (`· 1 more`). The badge is a straight
 arrow for a factory run's READY with nothing escalated and every answer built (defaults carried to
