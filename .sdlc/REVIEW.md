@@ -93,6 +93,11 @@
   another from disk: a change's own `sdlc.py` called by the base branch's `landing.py`, or a
   landed edit to `factory.py` run by the next step of the loop that landed it. Look for each
   process that outlives a landing, and what it calls by path afterwards.
+- **A new rule blind to a kind already there.** A reading over the decision ledger, a run's records
+  or a change's stages that handles the kinds its change added and not the ones that already
+  exist: a `Before the slow gate:` line, a patch round done before the first landing, an added
+  requirement's number, a command in another position. Name every kind the reader can meet, and
+  test the rule on each.
 
 ## Pass 2 — Contract
 
