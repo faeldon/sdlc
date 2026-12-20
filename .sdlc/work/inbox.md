@@ -24,11 +24,6 @@ Theme: factory
 Priority: low
 Raised 2026-11-21.
 
-## [2026-12-20-10] [idea] Split the escape rate and rework links by how each change was approved and by plugin version
-
-This window answered faster and spent less at Tier 1 while escapes rose from 0.02 to 0.09 and rework links from 0.04 to 0.08, but Claude Code, the models and the plugin all changed underneath, and every change was factory-built, so nothing says whether lighter approval let escapes through. Give the retrospective's escape and rework figures a split by `Sdlc-Landed` (person, auto, autopilot) and by plugin version at close. Raised by the retrospective of 2026-12-20.
-Theme: retro
-
 ## [2026-12-20-11] [idea] A ready change's wait before its landing starts gets a timed cause of its own
 
 Ready-and-waiting is 29% of a factory change's lead time (n 117), and 92% of it is "rest": no train, dialog, gate, slot or check was timed. It is the largest share of lead time with no cause, larger than the gate's 6%. Time the stretch from `stage: test` to the first landing step as a cause of its own (ready, no landing started), so the next retrospective can say whether it is the person's choice or something the factory could shorten. Raised by the retrospective of 2026-12-20.
