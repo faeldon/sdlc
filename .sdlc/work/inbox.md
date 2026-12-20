@@ -91,24 +91,6 @@ Theme: factory
 Ten test files load code that changed since the change that last touched them, each in 12 or 13 later changes: `tests/test_factory_docs.py`, `tests/test_factory_edits.py`, `tests/test_indicators.py`, `tests/test_output_checks.py`, `tests/test_patch_round.py`, `tests/train_driver.py`, `tests/test_config_resolution.py`, `tests/test_factory_depth.py`, `tests/test_factory_seed.py` and `tests/test_suite_shape.py`, most last touched by 456 or 458. Look again at each (merge, rewrite, move or delete it) in one change, whose review decides. The run times couldn't be read this time: the timed suite ran out its 600 s while three factory runs held the machine. Raised by the retrospective of 2026-12-20.
 Theme: tests
 
-## [2026-12-20-21] [bug] status names /sdlc:close for a change a stopped train put back at stage: shipped
-
-When a landing train stops, it can leave changes committed on their branches at `stage: shipped`, put back to their pre-train commits. `status` (and the board) then list each under Needs you with `→ /sdlc:close NNN` (`_close_line()`), as for a change shipped by hand. Closing it by hand lands it without the train's tip gate. The right step is to land it again with `/sdlc-factory:land NNN`, which stacks and gates it. Seen in another repo: a supervisor had to tell the person to ignore status's advice for two put-back changes. To see it: stop a train after its first `commit` step, then run `sdlc.py status`.
-
-Severity: med
-Paths: scripts/sdlc.py, scripts/board.py
-Theme: factory
-Origin: host
-
-## [2026-12-20-22] [bug] Notices that don't apply repeat: a stale installed version at session start, and the claude-version note on every agent exit
-
-Two notices repeat where they don't apply. The session-start update hook says the installed plugin is 1.15.0 while the session runs 2.0.0 read from a clone. And the note that the running `claude` is newer than the one whose Bash rule matching was last rechecked is printed on every `factory.py agent` exit and in `status`, so a supervisor sees it dozens of times a day and filters it out of what it tells the person. Each should be said once and only where it holds: the version line not at all when the running copy is the one read in place, the claude note once per session or once per version. Seen in another repo.
-
-Severity: low
-Paths: scripts/updates.py, scripts/sdlc.py, plugins/factory/scripts/factory.py, scripts/factory_records.py
-Theme: factory
-Origin: host
-
 ## [2026-12-20-23] [idea] Acceptance checks that compare against the merge base fail once the change is stacked in a train
 
 An acceptance check in `checks.md` written against `git merge-base main HEAD` (say, "no test or figure moved since the change began") passes in the change's worktree. It fails once the train stacks the change on another, because the merge base then includes the change below it. In another repo this cost a patch round. The builder's guidance on writing `checks.md` should say to compare against the change's own starting point (or the stacked commit's parent), not the merge base, and a lint could flag `merge-base` in a check's command.
@@ -144,17 +126,6 @@ A change in a patch round shows no progress on its board card: the round track k
 The card should say `→ now: patching · <step>` (`P<k>` beside the B and L rows), with the patch round's steps as the build round's are shown (build, gate, review, done or stopped), and a short line of what is being patched: the answers and kept lines the round builds, by id (D6), not their full text. Kept concise: one row and one line, as a build round's.
 Theme: factory
 Raised 2026-12-20.
-
-## [2026-12-20-28] [nit] remeasure STEP_GIT_BOUND and restate its comment
-
-Left undone by 484-landing-reuses-a-green-build-gate, filed as a nit when it landed: `STEP_GIT_BOUND` (`tests/test_train.py`) says it was measured at 142 plus 10%. The base commit already measures 156, exactly at the bound, so any later change that adds one git call to `land`, `gate --land` or `land --close` fails it. Measure again and restate the bound and its comment.
-See .sdlc/work/484-landing-reuses-a-green-build-gate/notes.md in its commit.
-
-Theme: tests
-Paths: tests/test_train.py
-Cost: S
-Value: med
-Raised by: 484-landing-reuses-a-green-build-gate
 
 ## [2026-12-20-29] [idea] Fold factory._unseen_paths() and landing._all_untracked_outside() into one reader. They are copies in two modules, so this needs a pinned-copy decision.
 
