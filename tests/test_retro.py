@@ -7918,11 +7918,55 @@ def test_evidence_runs_with_no_memo_open(tmp_path: Path, monkeypatch) -> None:
         assert sdlc._GIT_MEMO is outer and outer == {}, "put back, emptied"
 
 
-def test_retro_commit_never_opens_the_memo() -> None:
-    """429 R12: retro-commit writes, so nothing it reads is kept."""
-    import inspect
+def _memo_at_writes(root: Path, monkeypatch, outer: bool) -> tuple[list[tuple[str, bool]], bool]:
+    """`cmd_retro_commit` run on `root`, inside an outer `git_memo()` when `outer`: whether the
+    memo was held at each `git add` and `git commit` it ran, in order, and whether any of its git
+    reads ran with the memo open."""
+    writes: list[tuple[str, bool]] = []
+    reads: list[bool] = []
+    real_run, real_git = subprocess.run, sdlc._git
 
-    assert "git_memo" not in inspect.getsource(sdlc.retro.cmd_retro_commit)
+    def run(args, *a, **k):
+        mine = isinstance(args, list) and args[:3] == ["git", "-C", str(root)]
+        if mine and len(args) > 3 and args[3] in ("add", "commit"):
+            writes.append((args[3], sdlc._GIT_MEMO is not None))
+        return real_run(args, *a, **k)
+
+    def git(*a, **k):
+        reads.append(sdlc._GIT_MEMO is not None)
+        return real_git(*a, **k)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(subprocess, "run", run)
+        patched.setattr(sdlc, "_git", git)
+        if outer:
+            with sdlc.git_memo():
+                code = sdlc.retro.cmd_retro_commit(root, date(2026, 10, 24))
+        else:
+            code = sdlc.retro.cmd_retro_commit(root, date(2026, 10, 24))
+    assert code == 0
+    return writes, any(reads)
+
+
+def test_retro_commit_never_holds_the_memo_across_its_writes(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """429 R12, as narrowed by 502 R17: retro-commit writes, so the memo is never open across its
+    writes (the report, `git add`, `git commit` and what is read after them), though the report it
+    builds reads history through the memo (429 R11). The control, the same run inside a memo held
+    from outside, shows the recorder sees a memo held at the commit."""
+    (tmp_path / "plain").mkdir()
+    (tmp_path / "control").mkdir()
+    root = _repo(tmp_path / "plain")
+    _direction(root)
+    writes, memo_read = _memo_at_writes(root, monkeypatch, outer=False)
+    assert writes == [("add", False), ("commit", False)], writes
+    assert memo_read, "the report was built with the memo open"
+    control = _repo(tmp_path / "control")
+    _direction(control)
+    writes, _ = _memo_at_writes(control, monkeypatch, outer=True)
+    assert writes == [("add", True), ("commit", True)], "the control: a held memo is seen"
+    capsys.readouterr()
 
 
 def test_the_memo_changes_no_figure(tmp_path: Path, monkeypatch) -> None:

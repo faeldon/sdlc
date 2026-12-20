@@ -4391,15 +4391,21 @@ def test_a_failed_pid_write_leaves_the_busy_lock_held(tmp_path, monkeypatch) -> 
     monkeypatch.setattr(factory.os, "write", real)
 
 
-def test_both_take_holds_write_a_pid_token() -> None:
-    """468 R3: `factory.py`'s and `sdlc.py`'s `_take_hold()` each name a hold `<pid>-<hex>`."""
-    import inspect
-
-    for source in (
-        inspect.getsource(factory.machine_pool._take_hold),
-        inspect.getsource(SDLC._take_hold),
-    ):
-        assert 'token = f"{os.getpid()}-{os.urandom(4).hex()}"' in source, source
+def test_both_take_holds_write_a_pid_token(tmp_path) -> None:
+    """468 R3: `factory.py`'s and `sdlc.py`'s `_take_hold()` each name a hold `<pid>-<hex>`, this
+    process's pid first, run rather than read (502 R11)."""
+    for name, take in (("factory", factory.machine_pool._take_hold), ("sdlc", SDLC._take_hold)):
+        where = tmp_path / name
+        where.mkdir()
+        token, fd = take(where, {"change": "008-x", "kind": "gate"})
+        try:
+            assert token and fd is not None, name
+            pid, hexed = token.split("-")
+            assert pid == str(os.getpid()), (name, token)
+            assert len(hexed) == 8 and set(hexed) <= set("0123456789abcdef"), (name, token)
+            assert (where / factory.HOLD_NAME.format(token)).is_file(), name
+        finally:
+            os.close(fd)
 
 
 def _pressured(monkeypatch, pressure, procs) -> list[int]:

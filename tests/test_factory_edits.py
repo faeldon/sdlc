@@ -7,6 +7,7 @@ Windows can't run (214). `factory.py` is loaded by path, once, in `factory_helpe
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -83,9 +84,11 @@ def test_a_reviewer_is_not_watched(tmp_path, capsys, monkeypatch):
     _round(root, 1, code="PASS")
     (folder / "reviews" / "round-1" / "code.md").unlink()
     edit = lambda: (folder / "decisions.md").write_text(LEDGER, encoding="utf-8")  # noqa: E731
-    _session(monkeypatch, edit, "VERDICT: PASS\n")
+    calls = _session(monkeypatch, edit, "VERDICT: PASS\n")
     code, out = _run(capsys, factory.cmd_agent, root, "008", "review", "code", None)
     assert code == 0 and "problem" not in out, out
+    assert len(calls) == 1, "the reviewer's session ran, and edited the ledger in it"
+    assert (folder / "decisions.md").read_text(encoding="utf-8") == LEDGER
     assert not (folder / factory.EDITED).exists()
 
 
@@ -233,6 +236,7 @@ def test_tell_keeps_its_row_when_the_words_file_cannot_be_removed(tmp_path, caps
     _tell(root, capsys, "Keep the screen.")
     text = (_folder(root) / "decisions.md").read_text(encoding="utf-8")
     assert "R1 (person, direction): Keep the screen." in text
+    assert (_folder(root) / "runs" / "tell.md").is_file(), "the words file is left behind"
 
 
 @pytest.mark.usefixtures("as_the_person")
@@ -248,7 +252,8 @@ def test_a_persons_write_row_vouches_no_record(tmp_path, capsys):
     [row] = [r for r in rows if r.get("record") == "decisions.md"]
     text = (folder / "decisions.md").read_text(encoding="utf-8")
     assert row == {"change": NAME, "record": "decisions.md", "from": "missing",
-                   "sha256": factory._record_digest(text), "id": "R1"}  # fmt: skip
+                   "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                   "id": "R1"}  # fmt: skip
     assert not factory.vouched(root, folder, folder / "decisions.md")
     assert not factory.vouched_text(root, folder, "decisions.md", text)
     assert factory.recorded_closes(folder) == []

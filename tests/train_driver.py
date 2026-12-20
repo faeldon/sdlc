@@ -79,7 +79,8 @@ def drive_train(
 ) -> list[dict]:
     """Run the train as the land skill did, step by step, in process. With `begin`, first begin
     one over those worktrees' changes `by` auto or person, unless one is under way.
-    `resolve(tree, files)` writes a resolution, unless the reading says it was `replayed`;
+    `resolve(tree, files)` writes a resolution, unless the reading says it was `replayed` or
+    `retried`;
     `review(folder, n, role)` a verdict (PASS by default); `arbitrate(folder, verdict)` the
     arbiter's answer (every change dropped by default);
     `mend(folder, n, role)` the role's reply again (a passing one by default), recorded in
@@ -124,8 +125,10 @@ def drive_train(
             states = ("current", "stacked") if strict else ("current", "stacked", "conflict")
             assert code == 0 and done["state"] in states, done
         elif nxt == "resolve":
-            # A replayed resolution (289 R6) is already written: only `--continue` runs.
-            if not out.get("replayed"):
+            # A replayed resolution (289 R6) is already written, and a retried `--continue` (400
+            # R8) has its cause removed in the same rebase: only `--continue` runs, as the loop
+            # skips the resolver for both (`landing.py`'s `_run_plan()`, 502 R18).
+            if not (out.get("replayed") or out.get("retried")):
                 assert resolve is not None, out
                 resolve(tree, out["files"])
             code, done = _run(capsys, factory.train.cmd_resolve, tree, num, True)

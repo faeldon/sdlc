@@ -3,8 +3,8 @@ audits them, `retro` counts them by theme and age, and release, publish and meas
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
-import inspect
 import json
 import re
 import subprocess
@@ -204,17 +204,127 @@ def test_this_repos_register_reads_clean() -> None:
     assert all(n["by"] and n["raised"] for n in nits)
 
 
-def test_release_publish_and_measuring_never_read_the_register() -> None:
+SHIPPED = (
+    INTENT.replace("id: 001\nslug: reopen-drafts", "id: 002\nslug: trim-output")
+    .replace("stage: plan", "stage: shipped")
+    .replace("impact:\n", "impact: patch\n")
+)
+
+
+def _releasable(tmp_path: Path) -> Path:
+    """A repo with a tagged version, a register holding entries, one change closed since the tag
+    and one still open on its own branch: something to release, and a register to leave alone."""
+    root = _repo(tmp_path, GOOD)
+    (root / "pkg.json").write_text('{\n  "version": "0.4.2"\n}\n', encoding="utf-8")
+    (root / ".sdlc" / "config.toml").write_text(
+        '[release]\nversion_files = ["pkg.json"]\n', encoding="utf-8"
+    )
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "version")
+    _git(root, "tag", "-a", "v0.4.2", "-m", "v0.4.2")
+    done = root / ".sdlc" / "work" / "002-trim-output"
+    done.mkdir()
+    (done / "intent.md").write_text(SHIPPED, encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "ship 002-trim-output")
+    _git(root, "rm", "-r", "-q", ".sdlc/work/002-trim-output")
+    _git(root, "commit", "-q", "-m", "Close 002-trim-output")
+    _git(root, "checkout", "-q", "-b", "001-reopen-drafts")
+    folder = root / ".sdlc" / "work" / "001-reopen-drafts"
+    folder.mkdir()
+    (folder / "intent.md").write_text(INTENT, encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "open 001-reopen-drafts")
+    _git(root, "checkout", "-q", "main")
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "intent.md").write_text(INTENT, encoding="utf-8")
+    return root
+
+
+def _register_guarded(monkeypatch, root: Path) -> list[str]:
+    """Stand-ins that raise for the register's three readers, and a guard that raises on any
+    open of the register's file; each read also noted in the list returned, so a caller that
+    swallows the error is still caught."""
+    import builtins
+    import os
+
+    reads: list[str] = []
+    register = (root / ".sdlc" / "work" / "inbox.md").resolve()
+
+    def refuse(what: str):
+        reads.append(what)
+        raise AssertionError(f"read the register: {what}")
+
+    for name in ("inbox_entries", "nit_entries", "bug_entries"):
+        monkeypatch.setattr(sdlc, name, lambda *a, _n=name, **k: refuse(_n))
+    real_open, real_read = builtins.open, Path.read_text
+
+    def guarded_open(file, *a, **k):
+        if isinstance(file, (str, os.PathLike)) and Path(file).resolve() == register:
+            refuse(f"open {file}")
+        return real_open(file, *a, **k)
+
+    def guarded_read(self, *a, **k):
+        if self.resolve() == register:
+            refuse(f"read_text {self}")
+        return real_read(self, *a, **k)
+
+    monkeypatch.setattr(builtins, "open", guarded_open)
+    monkeypatch.setattr(Path, "read_text", guarded_read)
+    return reads
+
+
+def test_release_publish_and_measuring_never_read_the_register(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
     """The release cycle is for shipping: the in-change and retro loops pay nits down, and a
-    change's cost is its own, whatever the inbox holds."""
+    change's cost is its own, whatever the inbox holds. Run, not read (502 R15): on a repo whose
+    register holds entries and whose history holds a change to release, `unreleased`, a release
+    and a publish checked, and a change measured, each runs under readers of the register that
+    raise; `analyze()`, which does read it, is the control that shows the stand-ins bite."""
     for skill in ("release", "publish"):
         text = (ROOT / "skills" / skill / "SKILL.md").read_text(encoding="utf-8")
         # From a word's start: release `units` are no nits (437).
         assert not re.search(r"\b(nits|inbox)", text), skill
-    for fn in (sdlc.cmd_release, sdlc.cmd_publish, sdlc.closing.measure_change):
-        source = inspect.getsource(fn)
-        for word in ("nits", "nit_", "inbox", "INBOX", "register_path"):
-            assert not re.search(rf"\b{word}", source), (fn.__name__, word)
+    root = _releasable(tmp_path)
+    cfg = sdlc.load_config(root)[0]
+    listed = sdlc.unreleased(root, cfg)
+    assert [c["id"] for c in listed["changes"]] == ["002"], "something to release"
+    assert listed["open"] == ["001-reopen-drafts"], listed["open"]
+    reads = _register_guarded(monkeypatch, root)
+    assert sdlc.cmd_unreleased(root) == 0
+    assert sdlc.cmd_release(root, check_only=True) == 0
+    sdlc.cmd_publish(root, check_only=True)
+    sdlc.closing.measure_change(root, "001-reopen-drafts", cfg)
+    capsys.readouterr()
+    assert reads == [], reads
+    with contextlib.suppress(AssertionError):
+        sdlc.analyze(root)
+    assert reads, "the control: analyze() reads the register, and the stand-ins catch it"
+
+
+def test_release_reads_the_open_changes_as_analyze_does(tmp_path: Path) -> None:
+    """502 R16: given no `open_ids`, release takes the open changes from the change folders alone,
+    by `analyze()`'s rule: a shipped or dropped folder is not open, and one whose stage can't be
+    read is."""
+    root = _repo(tmp_path, GOOD)
+    work = root / ".sdlc" / "work"
+    stages = {
+        "001-reopen-drafts": INTENT,
+        "002-trim-output": SHIPPED,
+        "003-old-idea": INTENT.replace("stage: plan", "stage: dropped"),
+        "004-no-stage": INTENT.replace("stage: plan\n", ""),
+        "005-not-yaml": "---\nid: [005\nstage: shipped\n---\n# 005\n",
+        "006-no-intent": None,
+    }
+    for name, text in stages.items():
+        (work / name).mkdir()
+        if text is not None:
+            (work / name / "intent.md").write_text(text, encoding="utf-8")
+    want = [f"{r['id']}-{r['slug']}" for r in sdlc.analyze(root)["open"]]
+    assert want == ["001-reopen-drafts", "004-no-stage", "005-not-yaml", "006-no-intent"], want
+    assert sdlc._open_change_names(root) == want
+    assert sdlc.unreleased(root, sdlc.load_config(root)[0])["open"] == want
 
 
 def test_nits_names_the_change_that_takes_each(tmp_path: Path, capsys) -> None:

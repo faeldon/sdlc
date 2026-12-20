@@ -457,7 +457,7 @@ def test_with_no_main_and_no_origin_the_base_is_unset(tmp_path: Path, capsys):
     assert any(w.startswith("git.base: no base branch") for w in out["warnings"])
 
 
-def test_status_reports_a_missing_base_and_check_doesnt(tmp_path: Path, capsys, monkeypatch):
+def test_status_reports_a_missing_base_and_vet_doesnt(tmp_path: Path, capsys, monkeypatch):
     """Status says so, since every change would refuse to start; `vet --strict` counts no
     problem for a repo that simply has no commit on `main` yet."""
     import sys

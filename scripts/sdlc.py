@@ -8901,11 +8901,30 @@ def _unit_plan(out: dict, changes: list[dict], rel: dict, shims: list[dict]) -> 
     out["deprecations"] = {"overdue": overdue, "due": due, "unversioned": unversioned}
 
 
+def _open_change_names(home: Path) -> list[str]:
+    """The folder names of the open changes, `analyze()`'s `open` by its rule (502 R16): every
+    change folder (`change_dirs()`) but one whose `intent.md` says `stage: shipped` or `dropped`,
+    so a stage that can't be read (no intent, frontmatter that won't parse, no or an unknown
+    stage) counts as open. Read from the folders alone, never the register, which release never
+    reads. The frontmatter is parsed as `load_change()` parses it, so the two can't part."""
+    names = []
+    for path in change_dirs(home):
+        try:
+            stage = str(frontmatter.load(path / "intent.md").get("stage") or "")
+        except Exception:  # no intent, or frontmatter that won't parse: no stage read
+            stage = ""
+        if stage not in ("shipped", "dropped"):
+            names.append(path.name)
+    return names
+
+
 def unreleased(home: Path, cfg: dict, open_ids: list[str] | None = None, read: bool = True) -> dict:
     """Every change landed on main since the current version's tag, from history, with the bump
     they add up to. Read-only. `next` is set only when nothing stands in the way of a release.
-    `open_ids`, when the caller has them, saves analyzing the changes twice; `read=False` lists
-    without reading intents, which is all `status` needs while nothing is configured.
+    `open_ids`, when the caller has them (`status`), saves reading the changes twice; without
+    them, the open changes come from the change folders alone (`_open_change_names()`), never
+    through `analyze()`, which reads the register; `read=False` lists without reading intents,
+    which is all `status` needs while nothing is configured.
 
     In a repo with `[[release.unit]]`, the same for each unit under `units`, from the changes
     whose diff touches its paths since its own tag, and the changes that touch none under
@@ -8927,7 +8946,7 @@ def unreleased(home: Path, cfg: dict, open_ids: list[str] | None = None, read: b
     }
     trunk = cfg["git"]["base"]
     if open_ids is None:
-        open_ids = [f"{r['id']}-{r['slug']}" for r in analyze(home)["open"]]
+        open_ids = _open_change_names(home)
     # A bad registry blocks the bump the way a bad intent does: release can't tell what is due.
     reg = deprecations(home, cfg)
     units = named_units(cfg)

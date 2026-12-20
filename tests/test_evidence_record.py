@@ -2259,14 +2259,19 @@ UNSPLIT = (
 @pytest.mark.portable
 def test_a_call_kept_whole_names_why() -> None:
     """473: `_split()` gives the reason `command_parts()` kept a call whole, one per shape, and
-    none for a call it split or a lone command; `command_parts()` returns what it always did."""
+    none for a call it split or a lone command, whose parts are the ones written here (502 R1);
+    `command_parts()` returns what it always did."""
     ev = factory.evidence
     for whole, reason in UNSPLIT:
         assert ev._split(whole) == ([("", whole.strip())], getattr(ev, reason)), whole
         assert ev.command_parts(whole) == [("", whole.strip())], whole
-    for split in (f"{PYTEST} 2>&1 | tail -5; ls", PYTEST, "a && b || c"):
-        parts, reason = ev._split(split)
-        assert reason is None and parts == ev.command_parts(split), split
+    for split, want in (
+        (f"{PYTEST} 2>&1 | tail -5; ls", [("", f"{PYTEST} 2>&1"), ("|", "tail -5"), (";", "ls")]),
+        (PYTEST, [("", PYTEST)]),
+        ("a && b || c", [("", "a"), ("&&", "b"), ("||", "c")]),
+    ):
+        assert ev._split(split) == (want, None), split
+        assert ev.command_parts(split) == want, split
 
 
 def test_a_citation_inside_a_call_kept_whole_says_so(tmp_path) -> None:

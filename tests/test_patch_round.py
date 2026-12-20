@@ -165,9 +165,9 @@ def test_patch_records_what_the_round_is_sent_and_nothing_else(
     """R10: `patch` writes `build/patch-<k>.ask.md` alone, vouched: each unbuilt answer, each kept
     landing line, the person's words, the worktree's tree as the round opens (which the round's
     diff is read against) and each untracked path outside the folder. Refused, writing nothing,
-    in an agent's session, under autopilot, with words that aren't a ticked `(person, patch)`
-    line, without words when there is nothing to build, while a round runs, and where `start`
-    offers none."""
+    in an agent's session, with words that aren't a ticked `(person, patch)` line, without words
+    when there is nothing to build, while a round runs, and where `start` offers none. Under
+    autopilot it is `test_autopilot.py::test_autopilot_never_runs_a_patch_round`'s (502 R18)."""
     root = _ready(tmp_path, LEDGER + WORDS)
     folder = _folder(root)
     kept = folder / "reviews" / "land-1"
@@ -178,12 +178,9 @@ def test_patch_records_what_the_round_is_sent_and_nothing_else(
     before = _files(folder)
 
     monkeypatch.setenv(factory.AGENT_SESSION_ENV, "s-1")
-    assert _patch(root, capsys, "R1")[0] == 1
-    monkeypatch.delenv(factory.AGENT_SESSION_ENV)
-    monkeypatch.setattr(factory, "autopilot_running", lambda r: True)
     code, out = _patch(root, capsys, "R1")
-    assert code == 1 and out["refusals"] == [factory.NO_PATCH_AUTOPILOT]
-    monkeypatch.setattr(factory, "autopilot_running", lambda r: False)
+    assert code == 1 and factory.AGENT_SESSION_ENV in out["refusals"][0], out
+    monkeypatch.delenv(factory.AGENT_SESSION_ENV)
     code, out = _patch(root, capsys, "R9")
     assert code == 1 and "R9 isn't" in out["refusals"][0], out
     assert _files(folder) == before, "every refusal writes nothing"
@@ -231,12 +228,11 @@ def test_patch_records_what_the_round_is_sent_and_nothing_else(
 # ---------------------------------------------------------------- R11: the tasks
 
 
-def test_patch_tasks_run_only_in_turn_and_never_under_autopilot(
-    tmp_path, capsys, monkeypatch
-) -> None:
+def test_patch_tasks_run_only_in_turn(tmp_path, capsys) -> None:
     """R11: each patch task runs only at the step `patch-verdicts` names, the builder's prompt
     naming each answer with its words, the kept lines and the direction's words, and asking for a
-    `BUILT` line; each is refused under autopilot; their purposes are the existing ones."""
+    `BUILT` line; their purposes are the existing ones. That each is refused under autopilot is
+    `test_autopilot.py::test_autopilot_never_runs_a_patch_round`'s (502 R18)."""
     root = _ready(tmp_path, LEDGER + WORDS)
     folder = _folder(root)
     assert _patch(root, capsys, "R1")[0] == 0
@@ -250,14 +246,6 @@ def test_patch_tasks_run_only_in_turn_and_never_under_autopilot(
                        ("patch-mend", "builder")):  # fmt: skip
         told = factory._task(root, folder, {"round": None}, task, role, None)
         assert isinstance(told, str) and "patch-verdicts says 'build'" in told, told
-
-    monkeypatch.setattr(factory, "autopilot_running", lambda r: True)
-    for task in factory.PATCH_TASKS:
-        code, out = _run(
-            capsys, factory.cmd_agent, root, "008", task,
-            "code" if task.endswith(("review", "mend")) else None, None,
-        )  # fmt: skip
-        assert code == 1 and out["refusals"] == [factory.NO_PATCH_AUTOPILOT], (task, out)
     purposes = {t: factory.purpose_of(t, "builder", None, 1, None, []) for t in factory.PATCH_TASKS}
     assert purposes == {"patch": "rework", "patch-fix": "gate-fix", "patch-review": "rework",
                         "patch-mend": "mend"}  # fmt: skip

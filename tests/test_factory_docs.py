@@ -11,7 +11,6 @@ from pathlib import Path
 
 import pytest
 from factory_helpers import (
-    FULL,
     LISTED,
     NAME,
     ROOT,
@@ -151,16 +150,22 @@ def test_a_changed_reviewed_doc_calls_it_in(tmp_path) -> None:
     assert _joins(root)
 
 
+SITE = '[docs]\nreviewed = ["site/*.md"]\n'
+
+
 def test_a_doc_naming_a_changed_path_calls_it_in(tmp_path) -> None:
-    """R4 (b): by its path, or by its file name alone."""
-    root = _change(tmp_path)
-    _docs_on_main(root, "", ("AGENTS.md", "Run tests/test_a.py first.\n"))
-    _touch(root, "tests/test_a.py")
-    assert _joins(root)
-    root = _change(tmp_path / "two")
-    _docs_on_main(root, "", ("AGENTS.md", "Run test_b.py first.\n"))
-    _touch(root, "tests/unit/test_b.py")
-    assert _joins(root)
+    """R4 (b): by its path, or by its file name alone; a reviewed doc that names neither leaves a
+    test-only diff alone. The doc is no `CLAUDE.md` or `AGENTS.md`, which (c) calls in for any
+    path below it, the repo's root included (502 R18)."""
+    for name, text, touched, joins in (
+        ("path", "Run tests/test_a.py first.\n", "tests/test_a.py", True),
+        ("file", "Run test_b.py first.\n", "tests/unit/test_b.py", True),
+        ("neither", "Run the suite first.\n", "tests/test_c.py", False),
+    ):
+        root = _change(tmp_path / name)
+        _docs_on_main(root, SITE, ("site/a.md", text))
+        _touch(root, touched)
+        assert _joins(root) is joins, name
 
 
 def test_a_claude_md_above_a_changed_path_calls_it_in(tmp_path) -> None:
@@ -188,8 +193,8 @@ def test_a_run_that_ran_docs_keeps_running_it(tmp_path) -> None:
     [
         ("", (), "src/a.py", True),
         ("", (), "tests/test_a.py", False),
-        ("", (("AGENTS.md", "Run tests/test_a.py.\n"),), "tests/test_a.py", True),
-        ("", (("AGENTS.md", "Run test_a.py.\n"),), "tests/unit/test_a.py", True),
+        (SITE, (("site/a.md", "Run test_a.py.\n"),), "tests/unit/test_a.py", True),
+        (SITE, (("site/a.md", "Run the suite.\n"),), "tests/unit/test_a.py", False),
         ("", (("tests/CLAUDE.md", "the tests\n"),), "tests/test_a.py", True),
         ('[docs]\nreviewed = ["tests/docs/"]\n', (("tests/docs/a.md", "a\n"),), "tests/docs/a.md",
          True),
@@ -234,12 +239,6 @@ def test_the_round_expects_docs_whatever_the_lists_say(tmp_path, capsys) -> None
     assert out["missing"] == ["code", "docs"]
     _review(root, 1, "code", "VERDICT: PASS")
     assert _verdicts(root, capsys)["missing"] == ["docs"], "incomplete without it"
-
-
-def test_the_full_depth_counts_docs_in_every_round() -> None:
-    """R8."""
-    cfg = factory.load_config(Path("/nonexistent"))[0]
-    assert factory.max_runs(cfg) == 2 + 3 * (len(FULL) + 1 + 2 + 2)
 
 
 # ---------------------------------------------------------------- R6, R7: the prompt

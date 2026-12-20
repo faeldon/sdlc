@@ -1,14 +1,16 @@
-"""The factory's agent prompts: every task's prompt, on fixtures, is the text the script sent before
-its prompts moved into `plugins/factory/prompts/` (164), and a prompt file that doesn't match what
-the script fills is refused before any session starts.
+"""The factory's agent prompts: every task's prompt, on fixtures, is the text in its recorded copy,
+the text the script sent when its prompts moved into `plugins/factory/prompts/` (164) as each
+change since has re-recorded it, and a prompt file that doesn't match what the script fills is
+refused before any session starts.
 
-The recorded copies in `tests/prompts/` were written by the script as it was before the move
-(`SDLC_RECORD_PROMPTS=1`), and the golden test runs against any copy of the script named by
-`SDLC_FACTORY_UNDER_TEST`, so it can be rerun against the base branch's own: a copy recorded from
-the refactored code that differed from the old output would fail there. Each case calls `_task()`
-or `_land_task()` on a change folder with a crafted loop state, the git and train boundaries fixed,
-so the only values that vary by run are the temp root and the script's own path, each replaced by
-a mark before comparing.
+The recorded copies in `tests/prompts/` are snapshots: re-recorded (`SDLC_RECORD_PROMPTS=1`)
+whenever a prompt is meant to change, and reviewed in the diff, since a recorded run fails after
+writing them, never passing for a checked one (502 R14). The golden test runs against any copy of
+the script named by `SDLC_FACTORY_UNDER_TEST`, so it can be rerun against the base branch's own: a
+copy recorded from changed code that differs from the base's output fails there. Each case calls
+`_task()` or `_land_task()` on a change folder with a crafted loop state, the git and train
+boundaries fixed, so the only values that vary by run are the temp root and the script's own
+path, each replaced by a mark before comparing.
 """
 
 from __future__ import annotations
@@ -594,15 +596,35 @@ def _render(name: str, tmp_path: Path, monkeypatch) -> str:
     return _marked(CASES[name](case), case.root)
 
 
+def _check_recorded(told: str, path: Path, record: bool) -> None:
+    """`told` against its recorded copy at `path`; with `record`, the copy written from `told`
+    first and the test failed, so a recorded run never reads as a passing one: the new copy is
+    reviewed in the diff, then the suite run again without it (502 R14)."""
+    if record:
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(told, encoding="utf-8", newline="\n")
+        pytest.fail(f"recorded {path.name}: review it in the diff, then run again unrecorded")
+    assert told == path.read_text(encoding="utf-8")
+
+
 @pytest.mark.parametrize("name", sorted(CASES))
 def test_every_prompt_matches_its_recorded_copy(name, tmp_path, monkeypatch) -> None:
     """164 R2, R3: each task's prompt, and each branch of it, byte for byte the recorded copy."""
     told = _render(name, tmp_path, monkeypatch)
-    path = RECORDED / f"{name}.txt"
-    if os.environ.get("SDLC_RECORD_PROMPTS"):
-        path.parent.mkdir(exist_ok=True)
-        path.write_text(told, encoding="utf-8", newline="\n")
-    assert told == path.read_text(encoding="utf-8")
+    record = bool(os.environ.get("SDLC_RECORD_PROMPTS"))
+    _check_recorded(told, RECORDED / f"{name}.txt", record)
+
+
+def test_a_recorded_copy_fails_the_run_that_wrote_it(tmp_path) -> None:
+    """502 R14: record mode writes the copy and then fails, saying so; unrecorded, a copy that
+    matches passes and one that differs fails."""
+    path = tmp_path / "prompts" / "case.txt"
+    with pytest.raises(pytest.fail.Exception, match="recorded case.txt: review it in the diff"):
+        _check_recorded("the prompt\n", path, True)
+    assert path.read_text(encoding="utf-8") == "the prompt\n"
+    _check_recorded("the prompt\n", path, False)
+    with pytest.raises(AssertionError):
+        _check_recorded("another prompt\n", path, False)
 
 
 def test_every_recorded_copy_is_a_case() -> None:

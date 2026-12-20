@@ -280,21 +280,25 @@ def test_a_round_attempt_says_its_scope(tmp_path, capsys) -> None:
 
 
 def test_a_round_attempt_records_its_tree_and_changed_paths(tmp_path, capsys) -> None:
-    """484 R1: a round attempt carries `Worktree:`, the tree `worktree_tree()` writes of the
-    checkout it ran on, and a round-scope one `Changed:`, the sha256 of the exact `SDLC_CHANGED`
-    it was told; a full-scope round attempt has no `Changed:`, and a landing attempt neither
-    line. `read_gate_file()` gives `worktree`, `changed` and `reused` (None when absent)."""
+    """484 R1: a round attempt carries `Worktree:`, a tree of the checkout it ran on, its
+    untracked work included (502 R10: read back by `git ls-tree`, never recomputed), and a
+    round-scope one `Changed:`, the sha256 of the exact `SDLC_CHANGED` it was told; a full-scope
+    round attempt has no `Changed:`, and a landing attempt neither line. `read_gate_file()` gives
+    `worktree`, `changed` and `reused` (None when absent)."""
     root = _change(tmp_path)
     seen = tmp_path / "seen"
     _round_config(root, "true", f'printf "%s" "$SDLC_CHANGED" > "{seen.as_posix()}"')
     (root / "new.txt").write_text("new\n", encoding="utf-8")
     folder = root / ".sdlc" / "work" / NAME
     _build_report(root, 1)
-    tree = factory.worktree_tree(root)
+    files = _git(root, "ls-files", "--cached", "--others", "--exclude-standard").splitlines()
+    assert "new.txt" in files
     assert _gate(root, capsys)[0] == 0
     told = seen.read_text(encoding="utf-8")
     [attempt] = factory.read_gate_file(folder / "build" / "round-1.gate.md")["attempts"]
-    assert attempt["worktree"] == tree and tree, attempt
+    tree = attempt["worktree"]
+    assert tree, attempt
+    assert sorted(_git(root, "ls-tree", "-r", "--name-only", tree).splitlines()) == sorted(files)
     assert attempt["changed"] == hashlib.sha256(told.encode("utf-8")).hexdigest(), attempt
     assert attempt["reused"] is None
     assert attempt["untracked"] == 1, "new.txt, untracked as it ran: a landing never reuses it"
@@ -1420,9 +1424,15 @@ def test_a_failed_reading_is_none(monkeypatch) -> None:
 
 
 @pytest.mark.real_memory
+@pytest.mark.skipif(
+    sys.platform != "darwin",
+    reason="only macOS's reading is sure on any machine: a container may have no pressure file",
+)
 def test_this_machine_reads_without_an_error() -> None:
-    """237 R6: whatever this machine is, a reading is True, False or None."""
-    assert factory.machine_pool.memory_pressure() in (True, False, None)
+    """237 R6: on macOS, where every machine that runs the gate has `MACOS_PRESSURE`, the reading
+    is True or False, never None, so a broken command or parsing fails here (502 R2). That a
+    failed reading is None is `test_a_failed_reading_is_none`'s."""
+    assert factory.machine_pool.memory_pressure() in (True, False)
 
 
 @pytest.mark.portable

@@ -29,6 +29,7 @@ from factory_helpers import (
     factory,
     sdlc,
 )
+from test_board import MACHINE, QUEUED, READ_AT, _cpu, _nodes, _run_cards, _text, needs_node
 
 RECORDS_PY = ROOT / "scripts" / "factory_records.py"
 
@@ -972,9 +973,11 @@ HELD = {
 }  # fmt: skip
 
 
+@needs_node
 def test_the_board_counts_holds_by_admission(tmp_path) -> None:
     """366 R13: `machine_use()` gives the slots live holds take by how each was admitted, an
-    older writer's by weight; the board's line says the same split."""
+    older writer's by weight; the board's strip, built from that reading under node (502 R9),
+    says the same split on its meter."""
     root = _change(tmp_path)
     assert sdlc.machine_use(root)["by_admission"] == {"fit": 0, "weight": 0}
     fds = _live_holds(root, HELD)
@@ -984,9 +987,9 @@ def test_the_board_counts_holds_by_admission(tmp_path) -> None:
         for fd in fds:
             os.close(fd)
     assert used["by_admission"] == {"fit": 2, "weight": 1}, used
-    page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
-    line = re.search(r"function machineLine\(m, now\) \{(.*?)\n\}", page, re.S).group(1)
-    assert "by_admission" in line and "slots by measured fit" in line and "by fixed weight" in line
+    strip = _run_cards("machineLine(input, 0)", used)
+    [meter] = [n for n in _nodes(strip, "div") if n["attrs"].get("class") == "meter"]
+    assert meter["attrs"]["title"] == "slots by measured fit 2, by fixed weight 1", meter
 
 
 def test_status_says_how_each_held_step_was_admitted(tmp_path, capsys, monkeypatch) -> None:
@@ -1023,34 +1026,9 @@ def test_the_machine_doc_quotes_what_the_code_prints(tmp_path, capsys, monkeypat
     slots = sdlc.machine_use(root)["slots"]
     line = line.replace(f" of {slots} slots", " of 10 slots")
     assert f"\n{line}\n" in page, line
-    # 455 R30: the board's strip is words at a glance, quoted as the page builds them.
+    # 455 R30: the board's strip is words at a glance, quoted as the page builds them
+    # (`test_the_machine_doc_quotes_the_strip_as_the_board_builds_it`).
     assert "slots in use (agent 1); slots by measured fit 1, by fixed weight 0 · memory" not in page
-    board = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
-    flat_page = " ".join(page.split())
-    # 464 R11: the heading line's ratios and the bar's title, from the pieces the page builds.
-    said = board[board.index("const MACHINE_BAR_SAYS = ") :].split('"')[1]
-    for quoted, built in (
-        ("`Machine cpu 1.2× · mem 1.1×`", ("\"Machine\"", "`cpu ${ratio(cpu)}`",
-                                           '"–" : ratio(mem)}`', 'cpuSpan ? " · " : null',
-                                           "return `${r.toFixed(1)}×`;")),
-        (f"`memory binds at 1.1×: {said}`", ("binds at ${ratio(high)}: ${MACHINE_BAR_SAYS}`",
-                                              '"mem" ? "memory" : "cpu"')),
-        ("`cpu stale · mem stale · 2h 0m ago`", ('"cpu stale"', '"mem stale"',
-                                                  "` · ${dur(age)} ago`")),
-        ("`36.0 GB wanted of 32: 16.5 in use, 19.3 compressed into 10.5, 0.2 swapped`",
-         ("GB wanted of ${gb(r.mem_has, true)}", "`${gb(p.in_use)} in use`",
-          "`${gb(p.compressed)} compressed into ${gb(p.compressor)}`",
-          "`${gb(p.swapped)} swapped`")),
-        ("`42.7 threads runnable on 10 cores`", ("threads runnable on ${r.cores} cores",)),
-        ("`mem –`", ('"–" : ratio(mem)',)),
-        ("`8 of 10 slots used`", ("`${m.used} of ${m.slots} slots used`",)),
-        ("`gate 7`", ("`${k} ${n}`",)),
-        ("`1. 003 gate · memory pressure · waited 2m`",
-         ("`${i + 1}.`", "`waited ${dur(g.waited)}`")),
-    ):  # fmt: skip
-        assert quoted in flat_page, quoted
-        for piece in built:
-            assert piece in board, piece
     # 464 R10: `status`'s line with both figures, as its printer builds it.
     shown = " · cpu 1.2× (11.7 on 10 cores) · mem 1.1× (36.0 GB of 32) · 3m ago"
     assert f"\n{line}{shown}\n" in page, "the status line with its figures"
@@ -1075,6 +1053,66 @@ def test_the_machine_doc_quotes_what_the_code_prints(tmp_path, capsys, monkeypat
     told = (f"NNN-slug: {gate}", f"NNN-slug: {agent}", place, room, f"NNN-slug: {memory}", hand)
     for said in told:
         assert f"`{said}`" in flat, said
+
+
+def _span(tree, cls: str) -> dict:
+    """The one span of `tree` whose class starts `cls`."""
+    [found] = [n for n in _nodes(tree, "span") if n["attrs"].get("class", "").startswith(cls)]
+    return found
+
+
+@needs_node
+def test_the_machine_doc_quotes_the_strip_as_the_board_builds_it() -> None:
+    """443, 455 R30, 464 R11: each piece of the board's Machine strip that
+    `plugins/factory/MACHINE.md` quotes is the text the page builds, rendered from its cards
+    section under node on the doc's own numbers (a pool of 10, 8 used, gate 7), never fragments of
+    its source (502 R9)."""
+    page = " ".join((ROOT / "plugins" / "factory" / "MACHINE.md").read_text("utf-8").split())
+    reading = MACHINE["reading"]
+    states = {
+        "loaded": {**reading, "load": 11.66, "cores": 10, "pressure": True, **MEM},
+        "binds": {**reading, **_cpu(0.5), **MEM},
+        "busy": {**reading, "load": 42.7, "cores": 10},
+        "none": dict(reading),
+    }
+    machines = {k: {**MACHINE, "reading": r} for k, r in states.items()}
+    each = "Object.entries(input.m).map(([k, m]) => [k, machineLine(m, input.at)])"
+    got = _run_cards(
+        f"Object.assign(Object.fromEntries({each}), {{"
+        "stale: machineLine(input.m.loaded, input.old),"
+        " queue: gateQueue(input.q, input.m.none, input.at)})",
+        {"m": machines, "at": READ_AT + 180, "old": READ_AT + 7200, "q": QUEUED},
+    )
+
+    def headline(tree) -> str:
+        [h2] = [n for n in _nodes(tree, "h2") if n["attrs"].get("class") == "m-head"]
+        return f"{_text(h2)} {_text(_span(tree, 'm-figs'))}"
+
+    [bar] = [n for n in _nodes(got["binds"], "div") if n["attrs"].get("class") == "machine-bar"]
+    [meter] = [n for n in _nodes(got["none"], "div") if n["attrs"].get("class") == "meter"]
+    [row] = [n for n in _nodes(got["queue"], "li") if n["attrs"].get("class") == "row"]
+    built = {
+        "Machine cpu 1.2× · mem 1.1×": headline(got["loaded"]),
+        "cpu stale · mem stale · 2h 0m ago": _text(_span(got["stale"], "m-figs")),
+        "mem –": _text(_span(got["none"], "m-mem")),
+        "8 of 10 slots used": meter["attrs"]["aria-label"],
+        "gate 7": _text(_nodes(got["none"], "li")[0]),
+        "1. 003 gate · memory pressure · waited 2m": _text(row),
+    }
+    for quoted, text in built.items():
+        assert text == quoted, (quoted, text)
+        assert f"`{quoted}`" in page, quoted
+    # The hovers the doc quotes, each the start of the title the page builds.
+    titles = (
+        bar["attrs"]["title"],
+        _span(got["loaded"], "m-mem")["attrs"]["title"].split(" · read at ")[0],
+        _span(got["busy"], "m-cpu")["attrs"]["title"].split(" · read at ")[0],
+    )
+    assert titles[0].startswith("memory binds at 1.1×: "), titles[0]
+    assert titles[1] == "36.0 GB wanted of 32: 16.5 in use, 19.3 compressed into 10.5, 0.2 swapped"
+    assert titles[2] == "42.7 threads runnable on 10 cores", titles[2]
+    for title in titles:
+        assert f"`{title}`" in page, title
 
 
 AT = "2026-12-18T12:07:00Z"

@@ -1,0 +1,21 @@
+# Decisions
+
+- [x] R1 (person, revise): drop R21 and nit 2026-12-20-32: 501-stalled-says-how-long takes it
+- [x] D1 (builder round 1, default): R16 reads each intent's `stage:` the way `load_change()` does (`frontmatter.load`), not by `frontmatter_list()` as the spec's Design says. Going ahead with that unless told otherwise. → settled by the approver: R16 requires the new list to equal `analyze()["open"]`, and only the same `frontmatter.load` parse as `load_change()` holds for every folder. The unparsable-YAML case in the equality test pins it, and the code and test reviewers both accepted it in round 1.
+  - OPTION: parse as `load_change()` does — exactly `analyze()`'s rule, so the two can't part; reads YAML, as `load_change()` already does for `stage:`
+  - OPTION: `frontmatter_list()` text read — as the Design worded it; an intent whose YAML won't parse but says `stage: shipped` would be closed to release and open to `analyze()`, and the equality test would have to leave that case out
+  - WHY: R16 says the new list must equal `analyze()["open"]`, and only the same parse makes that hold for every folder
+  - REASON: spec
+- [x] D2 (builder round 1, default): The board half of `test_the_machine_doc_quotes_what_the_code_prints` is now a sibling test, `test_the_machine_doc_quotes_the_strip_as_the_board_builds_it`, marked `needs_node`. Going ahead with the split unless told otherwise. → settled by the approver: The board half of the test became a sibling `needs_node` test, so the `status` and factory halves still run without node. It is a test-structure choice, and the test reviewer accepted it in round 1.
+  - OPTION: a sibling node test — the `status` and factory halves still run where node isn't installed
+  - OPTION: keep one test and mark it `needs_node` — matches the spec's naming literally; the whole test, `status` half included, skips without node
+  - WHY: putting node on the whole test would silently drop the halves that don't need it
+  - REASON: spec
+- [x] D3 (builder round 1, finding): `seed_preview()` in `plugins/factory/scripts/factory.py` calls `build_preview(start, check)` without `sensitive`, while `seed_question()` gets `_sensitive(main, base)`. So a seed's preview never names the docs-only round its question names, and the question and the preview disagree (210). No test catches it. It's outside this change's scope, so it is an unticked line in `notes.md`. → decided: seen
+- [x] D4 (code round 1, default): (D1, builder) `_open_change_names()` parses `stage:` with `frontmatter.load`, as `load_change()` does, and not with `frontmatter_list()` as the spec's Design says. I agree with the default. R16 requires the new list to equal `analyze()["open"]`, and only the same parse guarantees that. The unparsable-YAML test case pins it. → settled by the approver: It is the code reviewer's agreement with D1, answered by the same R16 equality requirement and the pinned unparsable-YAML test case.
+  - OPTION: parse as `load_change()` does — exactly `analyze()`'s rule, so the two can't part
+  - OPTION: `frontmatter_list()` text read — the Design's wording, but an intent whose YAML won't parse and says `stage: shipped` would be closed to release and open to `analyze()`
+  - WHY: R16's equality requirement holds for every folder only with the same parse
+  - REASON: spec
+- [x] D5 (approver round 1, look): `plugins/factory/scripts/factory.py: seed_preview()` — it calls `build_preview(start, check)` without `sensitive`, so a seed's preview never names the docs-only round its question names, and no test catches it. It is outside this change's scope and already sits in `notes.md`. The person decides whether to accept it as built, file it, or send it back. → decided: accepted as built
+  - RISK: low: a seed's preview and its question disagree on whether a docs-only round runs. It misleads the reader, and nothing breaks.

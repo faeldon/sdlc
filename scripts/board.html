@@ -1507,6 +1507,15 @@ function instructionsBand(lines) {
         i.stale ? h("div", {}, "stale: its change is gone") : null,
         i.check ? h("div", { class: "instruction-words" }, `how to check: ${i.check}`) : null))));
 }
+
+// The status line's words from a served state (502 R5), and whether they say the board is stale:
+// `board.py` changed under the server and wouldn't load (`st.reload_error`), so what shows is the
+// code it had; else `live`, with how many changes need the person.
+function statusLine(st) {
+  if (st.reload_error) return { text: `stale · ${st.reload_error}`, stale: true };
+  const need = st.changes.filter((c) => c.column === "needs-you").length;
+  return { text: need ? `live · ${need} need${need === 1 ? "s" : ""} you` : "live", stale: false };
+}
 // ---- end cards
 
 let last = "";
@@ -1710,10 +1719,8 @@ async function poll() {
     if (!res.ok) throw new Error(res.status);
     const st = await res.json();
     render(st);
-    const need = st.changes.filter((c) => c.column === "needs-you").length;
-    // board.py changed under the server and wouldn't load: what shows is the code it had.
-    say(st.reload_error ? `stale · ${st.reload_error}`
-      : need ? `live · ${need} need${need === 1 ? "s" : ""} you` : "live", Boolean(st.reload_error));
+    const line = statusLine(st);
+    say(line.text, line.stale);
     $("polled").textContent = new Date().toLocaleTimeString();
   } catch (e) {
     say("the board isn't answering: is `sdlc.py board` still running?", true);

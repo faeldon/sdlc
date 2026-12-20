@@ -141,7 +141,9 @@ which keeps exactly what `--round` left out for the same `SDLC_CHANGED` (an empt
 since the lint, the format check and the validates passed on that tree in the round.
 `tests/test_round_gate.py` fails when a trigger path no longer exists, or when one of those files
 comes to import or load repo code that is neither its trigger nor in `UNTRIGGERED`, where each is
-named with why a change to it needn't bring the tests back.
+named with why a change to it needn't bring the tests back. It also runs a copy of `check.sh` with
+stand-ins for `uv` and `claude` that log each step: a plain run takes all five steps in order, and
+a red one stops the rest (502).
 
 The tests marked `browser` drive the board's page in Chromium through Playwright, which is in the
 `dev` group and nowhere else: no plugin script declares or imports it, so it never reaches a host.
@@ -180,6 +182,41 @@ refuses before any step runs. The variable is this repo's own gate's, never a ho
   `mkdir -p <path> && export SDLC_SCRATCH=<path>`.
 - **Windows:** a Dev Drive (Settings → System → Storage → Disks & volumes), which Defender scans
   in its performance mode, and `SDLC_SCRATCH` set to a folder on it.
+
+### A test that can fail
+
+A test earns its place only if it can fail. A tautological test is one that still passes when
+the behaviour its name claims is broken: it guards nothing, and a green gate that runs it means
+less than it says. It comes in six shapes:
+
+1. **It asserts on its own stand-in.** The test replaces part of the system, then checks what
+   the stand-in returns, so the real code never runs.
+2. **Its expected value comes from the code under test.** `want = f(x)`, then
+   `assert f(x) == want`: any change to `f` moves both sides.
+3. **Its assertion can't fail.** It is always true (`x in (True, False, None)` after a catch-all),
+   or sits under a branch or in a loop that never runs, or behind an exception it swallows.
+4. **It reads source text where the claim is behaviour.** It greps a function's source and calls
+   that proof of what the function, and everything it calls, does.
+5. **Its fake's output is exactly what it asserts**, with no real logic between the two.
+6. **Its name claims X, but nothing in it would notice X breaking.**
+
+The check, for any test: name the line of real code it protects, imagine that line deleted or
+inverted, and ask whether the test would still pass. If it would, the test is tautological: rewrite
+it to fail there, or delete it, naming the test that already fails when that rule breaks.
+
+To look across many tests, run the cheap syntactic flags first, then read only the hits: an
+assert whose two sides call the same function, an assert reachable only under a branch, a source
+or file read (`inspect.getsource`, a `.py`, `board.html` or `SKILL.md` read) in a test whose name
+claims behaviour, a monkeypatched name that reappears in an assert. For a source-text test, follow
+the callees: a rule is often broken one call below the function the test greps, as release's
+reading of the register was, through `unreleased()` and `analyze()` (502). A substring is no call,
+either: `_untracked_outside(` also matches `_all_untracked_outside(`. When in doubt, a mutation
+check settles it: delete or invert the protected line, run the one test, see it fail on its
+assertion, then put the line back.
+
+The pinned-copy tests are not tautological: they assert two copies of a parsing rule are the
+same (AGENTS.md, *The factory*), and each side is a separate definition in its own file, so a
+change to one copy alone fails them.
 
 ## The skills' cases
 

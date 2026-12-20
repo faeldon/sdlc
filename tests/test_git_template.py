@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import ast
 import os
 import subprocess
 import sys
@@ -44,6 +45,7 @@ def test_an_init_in_a_child_writes_no_sample_hook(tmp_path: Path) -> None:
     _shape(tmp_path / "r" / ".git")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a hook's executable bit means nothing there")
 def test_a_hook_written_into_a_new_repo_runs(tmp_path: Path) -> None:
     root = tmp_path / "r"
     subprocess.run(["git", "init", "-q", str(root)], check=True)
@@ -55,5 +57,23 @@ def test_a_hook_written_into_a_new_repo_runs(tmp_path: Path) -> None:
         capture_output=True,
         encoding="utf-8",
     )
-    if sys.platform != "win32":
-        assert done.returncode == 1 and "refused" in done.stderr
+    assert done.returncode == 1 and "refused" in done.stderr
+
+
+def test_the_hook_test_skips_on_windows_and_asserts_plainly() -> None:
+    """502 R4: the hook test is skipped on Windows, where this `portable` module also runs, never
+    passed there with nothing asserted: its skip names `win32`, and none of its asserts sits under
+    a platform branch."""
+    tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    [test] = [
+        n for n in tree.body
+        if isinstance(n, ast.FunctionDef) and n.name == "test_a_hook_written_into_a_new_repo_runs"
+    ]  # fmt: skip
+    skips = [
+        d for d in test.decorator_list
+        if isinstance(d, ast.Call) and ast.unparse(d.func) == "pytest.mark.skipif"
+    ]  # fmt: skip
+    assert [ast.unparse(d.args[0]) for d in skips] == ["sys.platform == 'win32'"], skips
+    branches = [n for n in ast.walk(test) if isinstance(n, ast.If | ast.IfExp)]
+    assert not [b for b in branches if "platform" in ast.unparse(b.test)], "a platform branch"
+    assert any(isinstance(n, ast.Assert) for n in test.body), "an assert at the test's top level"

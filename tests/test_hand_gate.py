@@ -218,23 +218,29 @@ def _other_branch(root: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("setup", "ident"),
+    ("setup", "ident", "why"),
     [
-        (_no_trunk, "008"),
-        (_no_check, "008"),
-        (_bad_config, "008"),
-        (lambda root: None, "099"),
-        (_ambiguous, "008"),
-        (_factory_run, "008"),
-        (_other_branch, "008"),
+        (_no_trunk, "008", "base branch 'gone' doesn't exist here"),
+        (_no_check, "008", "has no [commands] check"),
+        (_bad_config, "008", "config.toml doesn't parse"),
+        (lambda root: None, "099", "no change matching '099'"),
+        (_ambiguous, "008", "'008' is ambiguous"),
+        (_factory_run, "008", f"{NAME} is a factory run"),
+        (_other_branch, "008", f"is on 'elsewhere', not {NAME}"),
     ],
     ids=["no-base-branch", "no-check", "bad-config", "no-change", "ambiguous", "factory", "branch"],
 )
-def test_gate_refuses_and_writes_nothing(repo, capsys, setup, ident) -> None:
-    """R2: each refusal exits 1 before anything runs or is written."""
+def test_gate_refuses_and_writes_nothing(repo, capsys, setup, ident, why, tmp_path) -> None:
+    """R2: each refusal exits 1, saying its own reason, before anything runs or is written: the
+    base branch's check, which would leave a stamp, never runs (502 R8)."""
+    stamp = tmp_path / "ran"
+    _base_check(repo, f'touch "{stamp.as_posix()}"')
     setup(repo)
-    code, _ = _gate(repo, capsys, ident)
-    assert code == 1
+    code = sdlc.cmd_gate(repo, ident)
+    said = capsys.readouterr()
+    assert code == 1, said
+    assert why in said.out + said.err, said
+    assert not stamp.exists(), "the check ran"
     assert not (_folder(repo) / sdlc.factory_records.HAND_GATE).exists()
     assert not (
         repo / ".sdlc" / "work" / "008-other-thing" / sdlc.factory_records.HAND_GATE
@@ -762,15 +768,13 @@ def test_the_hand_gate_takes_a_gates_weight(repo, capsys, monkeypatch) -> None:
 
 
 def test_the_hand_gate_admits_by_fixed_weight_alone(repo, capsys, monkeypatch) -> None:
-    """366 R14: with a history that measures its gate light and the factory's CPU reading
-    standing in, the hand gate still needs a gate's fixed weight (3 of a pool of 4) and gives up
-    on less; core reads neither the history nor the CPU."""
+    """366 R14: the hand gate admits by a gate's fixed weight alone. The refusal pins that core
+    never admits by the history: with a history that measures the gate light (0.1 cores), and two
+    of a pool of 4 slots held, it still needs 3 and gives up on the 2 free. The source check pins
+    that core reads neither the history nor the CPU (`getloadavg`)."""
     _factory_on(monkeypatch)
     _on_main(repo, "[machine]\nslots = 4\n")
     monkeypatch.setattr(sdlc, "SLOT_WAIT", 0.3)
-    monkeypatch.setattr(
-        factory.machine_pool, "cpu_reading", lambda: {"load": 0.0, "stalled": False}
-    )
     common = _common(repo)
     rows = [{"step": s, "level": "normal", "cores": 0.1, "at": "2026-12-14T00:00:00Z"}
             for s in ("gate", "check") for _ in range(20)]  # fmt: skip
@@ -1286,19 +1290,6 @@ def test_the_hand_gates_reading_follows_the_suites_switch(monkeypatch) -> None:
     assert sdlc.memory_pressure() is True
     monkeypatch.setenv(sdlc.NO_MEMORY_READING, "1")
     assert sdlc.memory_pressure() is None
-
-
-@pytest.mark.portable
-def test_check_sh_takes_the_share() -> None:
-    """237 R13: this repo's check runs pytest across the share a gate gives it, and across every
-    core when run by hand; 387: with worksteal, so no worker sits idle at the end; 445: told
-    `--round` only when `./check.sh --round` runs, a build round's gate."""
-    text = (ROOT / "check.sh").read_text(encoding="utf-8")
-    line = (
-        'uv run --quiet --group dev pytest -q -n "${SDLC_CPUS:-auto}" --dist worksteal'
-        ' ${round[@]+"${round[@]}"}'
-    )
-    assert any(row.strip() == line for row in text.splitlines()), text
 
 
 # A child waiting for one slot as `factory.machine_pool.machine_slots()` does at `argv[3]`'s

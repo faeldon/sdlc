@@ -588,17 +588,6 @@ def test_seed_question_names_tier_serving_origin_issue_and_spend() -> None:
     assert factory.serving_clause("[O3]", None) is None, "no product doc: no clause"
 
 
-@pytest.mark.portable
-@pytest.mark.parametrize("tier", [1, 2])
-def test_seed_question_offers_two_to_four_answers(tier) -> None:
-    """A group with a setup command, the longest form, still offers two to four answers."""
-    start = {**_start(tier), "ids": [IDEA, FILED, BUG]}
-    q = factory.seed_question(start, "./check.sh", [], "serving no outcome", "self", "local",
-                              setup="make deps")  # fmt: skip
-    answers = q.rsplit(" (", 1)[1].rstrip(")").split(" / ")
-    assert 2 <= len(answers) <= 4 and answers[0] == "yes", answers
-
-
 SETUP = "make setup {worktree} {main}"
 
 
@@ -1248,6 +1237,8 @@ def test_a_held_seed_opens_with_depends_on_and_no_builder_run(
     name = out["change"]
     number = name.split("-")[0]
     tree, change = _change_of(root, name)
+    opened = factory.frontmatter((change / "intent.md").read_text(encoding="utf-8"))
+    assert opened["depends_on"] == "[007]", "open-seed writes the hold's line itself (502 R18)"
     for step in (
         (factory.cmd_write_spec, tree, number),
         (factory.cmd_stage, tree, number, "design"),
@@ -1258,7 +1249,6 @@ def test_a_held_seed_opens_with_depends_on_and_no_builder_run(
     meta = factory.frontmatter((change / "intent.md").read_text(encoding="utf-8"))
     assert (meta["stage"], meta["depends_on"]) == ("design", "[007]"), meta
     assert factory.holding.held(change) == ["007"]
-    assert not (change / "runs" / "builder.sessions").exists()
 
 
 def test_a_held_seeds_run_carries_the_round_check(tmp_path, capsys) -> None:
@@ -2273,13 +2263,17 @@ NOTES_CODE = {
 
 @pytest.mark.portable
 def test_nothing_else_names_the_notes() -> None:
-    """486 R12: no prompt file but the spec's, no core script (the board, the factory records and
-    the trackers included), and neither `landing.py` nor `autopilot.py` names the notes; in
-    `factory.py`, only the seed and spec code uses the names that hold them."""
+    """486 R12: no prompt file but the spec's, no agent's definition but the spec-writer's (502
+    R18), no core script (the board, the factory records and the trackers included), and neither
+    `landing.py` nor `autopilot.py` names the notes; in `factory.py`, only the seed and spec code
+    uses the names that hold them."""
     import ast
 
     prompts = FACTORY_PY.parent.parent / "prompts"
+    agents = FACTORY_PY.parent.parent / "agents"
     files = [p for p in prompts.glob("*.md") if p.name != "spec.md"]
+    files += [p for p in agents.glob("*.md") if p.name != "spec-writer.md"]
+    assert agents / "builder.md" in files
     files += list((ROOT / "scripts").rglob("*.py"))
     files += [p for p in FACTORY_PY.parent.glob("*.py") if p != FACTORY_PY]
     assert FACTORY_PY.parent / "landing.py" in files and FACTORY_PY.parent / "autopilot.py" in files

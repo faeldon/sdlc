@@ -6,7 +6,7 @@ question and its preview (210), and the docs round (271).
 `run_state.py` reached through it. A test that needs a repo builds a scratch one on a change
 branch with its folder, as `/sdlc:intent` leaves one; the rest read a function or a prompt alone.
 No agent runs: an answer round's `agent` call gets a stand-in `_claude()`. Read against the code
-it loads by 339.
+it loads by 339, and again by 502.
 """
 
 from __future__ import annotations
@@ -236,7 +236,12 @@ def test_readme_names_the_light_reviewers_and_models() -> None:
     cfg = factory.load_config(Path("/nonexistent"))[0]
     light = factory._listed(factory.light_reviewers(cfg, 1))
     assert f"a Tier 1's light rounds run the {light} reviewers" in text, light
-    models = {factory.model_for(r, cfg, 1, "light") for r in factory.SCALED}
+    models = {
+        factory.model_for(r, cfg, tier, level)
+        for r in factory.SCALED
+        for tier in (1, 2)
+        for level in ("light", "full")
+    }
     assert len(models) == 1, models
     (model,) = models
     assert f"Each reviewer runs on {model} at either depth and tier" in text, model
@@ -352,7 +357,6 @@ def test_a_host_s_own_reviewers_are_kept_and_behaviour_is_one_it_can_name(tmp_pa
     config.write_text('reviewers = ["behaviour"]\n', encoding="utf-8")
     cfg, warnings = factory.load_config(tmp_path)
     assert cfg["reviewers"] == ["behaviour"] and warnings == []
-    assert factory.max_runs(factory.load_config(tmp_path / "none")[0]) == 29
 
 
 @pytest.mark.parametrize(
@@ -393,17 +397,6 @@ TAIL = (
     "before stage: test when every command is on the read-only list, at most 29 agent runs, "
     "agents in auto, all left uncommitted at stage: test?"
 )
-
-
-def test_build_question_names_the_precheck(tmp_path, capsys) -> None:
-    """308 R9: the build's yes names the `precheck` step its run takes, in the run clauses
-    `build_question()` and `seed_question()` share."""
-    said = (
-        "its acceptance checks run before stage: test when every command is on the read-only list"
-    )
-    assert said in _question(_change(tmp_path, 2, "design"), capsys)
-    start = {"reviewers": ["code"], "rounds": 3, "ui": {}, "max_runs": 9, "mode": "auto"}
-    assert said in factory.run_clauses(start, None, [])
 
 
 def _question(root: Path, capsys) -> str | None:

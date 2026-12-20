@@ -1912,12 +1912,6 @@ def test_an_sdlc_py_that_wont_load_keeps_the_old_pair_and_says_restart(repo, tmp
         server.server_close()
 
 
-@pytest.mark.portable
-def test_a_board_that_wont_reload_says_so_on_the_page() -> None:
-    page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
-    assert re.search(r"st\.reload_error\s*\?", page)
-
-
 FIXTURE = ROOT / "tests" / "fixtures" / "board"
 
 
@@ -3644,9 +3638,10 @@ def _placed(out: str) -> dict[str, str]:
     }
 
 
-def test_the_column_rule_is_sdlcs_alone(repo) -> None:
+def test_the_column_rule_is_sdlcs_alone() -> None:
     """151 R1, R2: the column rule and how far a hand-built change has got live in `sdlc.py`; the
-    board calls them, and defines neither again."""
+    board calls them, and defines neither again. Which column each change takes is
+    `test_status_places_each_change_under_its_board_column`'s (502 R6)."""
     source = (ROOT / "scripts" / "board.py").read_text(encoding="utf-8")
     for name in ("column", "_seen", "_touched", "_rebasing"):
         assert f"def {name}(" not in source, name
@@ -3654,10 +3649,6 @@ def test_the_column_rule_is_sdlcs_alone(repo) -> None:
     assert 'entry["column"] = sdlc.column(entry)' in source
     for name in ("column", "seen_stage", "touched_paths", "rebasing_branches", "BY_STAGE"):
         assert hasattr(sdlc, name), name
-    cards = _cards(repo)
-    assert {n: c["column"] for n, c in cards.items()} == {
-        n: sdlc.column(c) for n, c in cards.items()
-    }
 
 
 @pytest.mark.portable
@@ -5412,6 +5403,29 @@ def test_a_cards_findings_never_print_an_object() -> None:
     assert "2 open findings" in texts[0] and "1 open finding" in texts[1], texts[:2]
     assert "finding" not in texts[2] and "finding" not in texts[4], (texts[2], texts[4])
     assert "findings 2 fixed, 1 open" in texts[3], texts[3]
+
+
+@needs_node
+def test_a_board_that_wont_reload_says_so_on_the_page() -> None:
+    """502 R5: the status line, built by `statusLine()` and run under node, says `stale` and the
+    error while `board.py` won't reload, whatever needs the person; else `live`, with how many
+    changes need them. The poll shows what it builds."""
+    need = [{"column": "needs-you"}, {"column": "needs-you"}, {"column": "building"}]
+    states = [
+        {"reload_error": "SyntaxError: board.py line 3", "changes": need},
+        {"reload_error": None, "changes": need},
+        {"reload_error": None, "changes": need[1:]},
+        {"changes": need[2:]},
+    ]
+    assert _run_cards("input.map(statusLine)", states) == [
+        {"text": "stale · SyntaxError: board.py line 3", "stale": True},
+        {"text": "live · 2 need you", "stale": False},
+        {"text": "live · 1 needs you", "stale": False},
+        {"text": "live", "stale": False},
+    ]
+    _, script = _page_parts()
+    poll = re.search(r"^async function poll\(\) \{(.*?)^\}$", script, re.S | re.M).group(1)
+    assert "const line = statusLine(st);" in poll and "say(line.text, line.stale);" in poll
 
 
 MACHINE = {"slots": 10, "used": 8, "by_kind": {"gate": 7, "agent": 1},

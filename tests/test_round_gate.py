@@ -173,8 +173,8 @@ def test_check_rest_runs_pytest_alone(tmp_path: Path) -> None:
 
 
 def test_check_refuses_an_unknown_argument() -> None:
-    """`./check.sh` knows `--round` alone: anything else is refused before a step runs, so a
-    mistyped flag never passes for a gate."""
+    """`./check.sh` knows `--round` and `--rest` alone: anything else is refused before a step
+    runs, so a mistyped flag never passes for a gate."""
     run = subprocess.run(
         ["bash", str(ROOT / "check.sh"), "--rounds"],
         capture_output=True, text=True, encoding="utf-8", timeout=60,
@@ -183,10 +183,17 @@ def test_check_refuses_an_unknown_argument() -> None:
 
 
 # 466: a stand-in `uv` that logs each step's arguments and the temp folder Python gives under the
-# environment the step got, the root pytest's `tmp_path_factory` numbers its folders under.
+# environment the step got, the root pytest's `tmp_path_factory` numbers its folders under; and a
+# stand-in `claude` that logs its arguments (502 R13). Each exits 3, once logged, when its
+# arguments match the shell pattern in `STUB_FAIL`: a red step.
 STUB_UV = """#!/bin/sh
 temp=$("$STUB_PYTHON" -c 'import tempfile; print(tempfile.gettempdir())')
-printf '%s|%s\\n' "$*" "$temp" >> "$STUB_LOG"
+printf 'uv %s|%s\\n' "$*" "$temp" >> "$STUB_LOG"
+case "$*" in $STUB_FAIL) exit 3 ;; esac
+"""
+STUB_CLAUDE = """#!/bin/sh
+printf 'claude %s|\\n' "$*" >> "$STUB_LOG"
+case "$*" in $STUB_FAIL) exit 3 ;; esac
 """
 
 
@@ -194,17 +201,18 @@ def _scratch_run(
     tmp_path: Path, *args: str, **env: str
 ) -> tuple[subprocess.CompletedProcess, list[str]]:
     """`check.sh`, copied into `tmp_path`, run with `args`, with stand-in `uv` and `claude` on
-    `PATH` and `env` over the caller's TMPDIR, `tmp_path / "sys"`; with the steps the stand-in
-    `uv` logged."""
+    `PATH` and `env` over the caller's TMPDIR, `tmp_path / "sys"`, and over no `SDLC_CPUS` of the
+    caller's; with the steps the stand-ins logged, in order."""
     gate, stubs, system = tmp_path / "gate", tmp_path / "bin", tmp_path / "sys"
     for folder in (gate, stubs, system):
         folder.mkdir(parents=True)
     (gate / "check.sh").write_text((ROOT / "check.sh").read_text(encoding="utf-8"), newline="\n")
-    for name, body in (("uv", STUB_UV), ("claude", "#!/bin/sh\n")):
+    for name, body in (("uv", STUB_UV), ("claude", STUB_CLAUDE)):
         (stubs / name).write_text(body, newline="\n")
         (stubs / name).chmod(0o755)
     log = tmp_path / "steps.log"
-    base = {k: v for k, v in os.environ.items() if k not in ("SDLC_SCRATCH", "TMPDIR")}
+    left = ("SDLC_SCRATCH", "TMPDIR", "SDLC_CPUS", "STUB_FAIL")
+    base = {k: v for k, v in os.environ.items() if k not in left}
     base |= {"PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}", "TMPDIR": str(system)}
     base |= {"STUB_PYTHON": sys.executable, "STUB_LOG": str(log)}
     run = subprocess.run(
@@ -218,6 +226,65 @@ def _pytest_temp(steps: list[str]) -> Path:
     """The temp folder the logged pytest step ran under."""
     [line] = [s for s in steps if " pytest " in s]
     return Path(line.rsplit("|", 1)[1]).resolve()
+
+
+UV = "uv run --quiet --group dev "
+# 502 R13: every step a plain `./check.sh` runs, in order, as the stand-ins log them.
+STEPS = [
+    f"{UV}ruff check .",
+    f"{UV}ruff format --check .",
+    f"{UV}pytest -q -n auto --dist worksteal",
+    "claude plugin validate --strict .",
+    "claude plugin validate --strict plugins/factory",
+]
+
+
+def _steps(steps: list[str]) -> list[str]:
+    """The logged steps without the temp folder each `uv` step logs after `|`."""
+    return [s.rsplit("|", 1)[0] for s in steps]
+
+
+def test_check_runs_every_step_in_order(tmp_path: Path) -> None:
+    """502 R13: a plain `./check.sh` runs all five steps, in order, pytest across every core with
+    `worksteal` and never `--round`, and exits 0 when each passes."""
+    run, steps = _scratch_run(tmp_path)
+    assert run.returncode == 0, run
+    assert _steps(steps) == STEPS
+
+
+def test_check_gives_pytest_the_share(tmp_path: Path) -> None:
+    """237 R13, 387: told a gate's share in `SDLC_CPUS`, the pytest step runs that many workers,
+    still with `worksteal`; every other step is as a plain run's."""
+    run, steps = _scratch_run(tmp_path, SDLC_CPUS="3")
+    assert run.returncode == 0, run
+    shared = f"{UV}pytest -q -n 3 --dist worksteal"
+    assert _steps(steps) == [shared if " pytest " in s else s for s in STEPS]
+
+
+def test_check_round_reaches_pytest_alone(tmp_path: Path) -> None:
+    """445: `./check.sh --round` runs the same five steps, `--round` added to pytest's alone."""
+    run, steps = _scratch_run(tmp_path, "--round")
+    assert run.returncode == 0, run
+    assert _steps(steps) == [f"{s} --round" if " pytest " in s else s for s in STEPS]
+
+
+@pytest.mark.parametrize(
+    ("fail", "at"),
+    [
+        ("*ruff check*", 0),
+        ("*format --check*", 1),
+        ("*pytest*", 2),
+        ("*validate --strict .", 3),
+        ("*validate --strict plugins/factory", 4),
+    ],
+    ids=["ruff", "format", "pytest", "validate", "validate-factory"],
+)
+def test_check_stops_at_a_red_step(tmp_path: Path, fail: str, at: int) -> None:
+    """502 R13: a step that fails fails the gate and runs nothing after it, whichever step it is,
+    so a green finish means every step ran and passed."""
+    run, steps = _scratch_run(tmp_path, STUB_FAIL=fail)
+    assert run.returncode != 0, run
+    assert _steps(steps) == STEPS[: at + 1], steps
 
 
 def test_check_puts_the_suite_temp_files_under_sdlc_scratch(tmp_path: Path) -> None:

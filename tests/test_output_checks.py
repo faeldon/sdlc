@@ -1,6 +1,6 @@
-"""The output checks (428): what `sync`, `ship`, `close`, `inbox-commit` and `vet` refuse or
-report in a change's artifacts or the register, whoever wrote them, each gap naming the skill step
-that supplies it."""
+"""The output checks (428): what `sync`, `ship`, `inbox-commit` and `vet` refuse or report in a
+change's artifacts or the register, whoever wrote them, each gap naming the skill step that
+supplies it. Close's refusals of the same gaps are `tests/test_archive.py`'s."""
 
 from __future__ import annotations
 
@@ -244,12 +244,23 @@ def test_a_plan_left_as_the_template_is_a_gap(tmp_path: Path) -> None:
     assert _gaps(folder) == [("plan", "plan.md is still the template")]
 
 
-def test_a_plan_the_factory_is_still_writing_is_no_gap(tmp_path: Path, monkeypatch) -> None:
-    folder = _change(tmp_path, 2)
+@pytest.mark.parametrize(
+    ("stage", "first", "upgraded", "gap"),
+    [("build", True, False, False), ("build", False, True, False), ("test", True, True, True)],
+    ids=["first-build", "upgraded-build", "past-build"],
+)
+def test_a_plan_the_factory_is_still_writing_is_no_gap(
+    tmp_path: Path, monkeypatch, stage, first, upgraded, gap
+) -> None:
+    """A plan still the template is the factory's builder writing it, in a run's first build or
+    an upgraded run's round, at `stage: build` alone; past it, a gap (502 R18)."""
+    folder = _change(tmp_path, 2, stage)
     template = (ROOT / "templates" / "plan.md").read_text(encoding="utf-8")
     (folder / "plan.md").write_text(template, encoding="utf-8")
-    monkeypatch.setattr(sdlc.factory_records, "first_build", lambda folder: True)
-    assert _gaps(folder, "vet") == []
+    monkeypatch.setattr(sdlc.factory_records, "first_build", lambda folder: first)
+    monkeypatch.setattr(sdlc.factory_records, "upgraded_build", lambda folder: upgraded)
+    want = [("plan", "plan.md is still the template")] if gap else []
+    assert _gaps(folder, "vet") == want
 
 
 def test_a_spec_the_spec_writer_drafted_passes(tmp_path: Path) -> None:
@@ -353,10 +364,19 @@ def test_vet_reports_each_gap(tmp_path) -> None:
 
 
 def test_vet_leaves_a_dropped_or_scaffold_change_alone(tmp_path) -> None:
+    """A change still the intent's scaffold, and one dropped with no `origin:`, report no gap: a
+    dropped change owes only its reason (502 R18)."""
     root, folder = _repo(tmp_path)
     template = (ROOT / "templates" / "intent.md").read_text(encoding="utf-8")
-    (folder / "intent.md").write_text(template.replace("stage: plan", "stage: plan"), "utf-8")
+    (folder / "intent.md").write_text(template, "utf-8")
     assert [p for p in sdlc.analyze(root)["problems"] if p["kind"] == "gap"] == []
+    dropped = INTENT.format(tier=1, stage="dropped")
+    dropped = dropped.replace("origin: self\n", "dropped_at: build\n")
+    (folder / "intent.md").write_text(dropped + "\n## Dropped\n\nNo longer needed.\n", "utf-8")
+    assert [p for p in sdlc.analyze(root)["problems"] if p["dir"].endswith(folder.name)] == []
+    (folder / "intent.md").write_text(dropped.replace("stage: dropped", "stage: build"), "utf-8")
+    found = [p["detail"] for p in sdlc.analyze(root)["problems"] if p["kind"] == "gap"]
+    assert any("origin: missing" in d for d in found), "the control: open, it is a gap"
 
 
 # ---------------------------------------------------------------- R6: inbox-commit's entries

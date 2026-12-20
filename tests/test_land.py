@@ -5597,13 +5597,33 @@ def test_conflict_markers_outside_a_train_keep_their_words(tmp_path, capsys) -> 
 
 
 def test_ship_args_and_the_fix_share_one_untracked_list(tmp_path) -> None:
-    """298 R7 (2026-12-04-37): `_ship_args()` takes its untracked list from
-    `_untracked_outside()`, which names the change's folder by its resolved path, so a worktree
-    reached through a symlink still leaves the folder's own files out."""
-    import inspect
-
-    source = inspect.getsource(factory.landing._ship_args)
-    assert "_untracked_outside(" in source and '"??"' not in source, source
+    """298 R7 (2026-12-04-37): `_ship_args()` adds exactly the untracked files
+    `_untracked_outside()` lists, run on a worktree holding one the build wrote, one the base
+    branch ignores and the change folder's own (502 R12); and `_untracked_outside()` names the
+    change's folder by its resolved path, so a worktree reached through a symlink still leaves the
+    folder's own files out."""
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    (tree / ".gitignore").write_text("*.log\n", encoding="utf-8")
+    _git(tree, "init", "-q", "-b", "main")
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-q", "-m", "init")
+    _git(tree, "checkout", "-q", "-b", "008-reopen-drafts")
+    (tree / ".gitignore").write_text("", encoding="utf-8")
+    _git(tree, "commit", "-q", "-am", "the branch's rules ignore no log")
+    folder = tree / ".sdlc" / "work" / "008-reopen-drafts"
+    (folder / "build").mkdir(parents=True)
+    (folder / "build" / "round-1.md").write_text("Built.\n", encoding="utf-8")
+    for name in ("new.txt", "debug.log"):
+        (tree / name).write_text("x\n", encoding="utf-8")
+    factory.snapshot_path(folder, 1).write_text("abc  new.txt\n", encoding="utf-8")
+    entries = factory.landing._status_entries(tree)
+    listed = factory.landing._untracked_outside(entries, folder, tree)
+    assert listed == ["new.txt"], listed
+    args, why, _ = factory.landing._ship_args(tree, folder)
+    assert why is None, why
+    assert [a for a in args if a.startswith("--add=")] == [f"--add={p}" for p in listed], args
+    assert "--leave=debug.log" in args, args
     real = tmp_path / "real"
     (real / ".sdlc" / "work" / "001-x").mkdir(parents=True)
     link = tmp_path / "link"
