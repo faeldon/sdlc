@@ -247,6 +247,10 @@ def _wait_section(name: str) -> str:
 # A gate's literal question: backticked, its `?` (a short note may follow: "This can't be taken
 # back."), then the answers it offers in parentheses.
 GATE_QUESTION_RE = re.compile(r"`([^`]*\?[^`?()]*) \(([^()`]*)\)`")
+# The factory skills' quotes of a question's details (499 R8): the full terms `show the details`
+# prints, which no dialog asks, so they carry no answers.
+DETAILS_QUOTES = ("Run the factory on NNN-<slug>", "Patch NNN-<slug> in patch round",
+                  "Land <n> changes in this order")  # fmt: skip
 
 
 # What a WAIT's yes options carry as their `preview`: the clause naming it (210 R1).
@@ -429,7 +433,7 @@ def test_every_gate_offers_two_to_four_answers(name: str) -> None:
     option, so none is dropped or folded away; a question without its answers has no options."""
     wait = _wait_section(name)
     # A `…` clause changes part of a question, and keeps its answers.
-    asked = re.findall(r"`([^`…]+\?)`", wait)
+    asked = [q for q in re.findall(r"`([^`…]+\?)`", wait) if not q.startswith(DETAILS_QUOTES)]
     assert not asked, f"{name}: a question without its answers: {asked}"
     found = GATE_QUESTION_RE.findall(wait)
     assert found, f"{name}: no question with its answers"
@@ -1740,8 +1744,9 @@ def test_the_build_verifies_before_rework_and_states_its_depths() -> None:
 
 def test_the_script_gates_each_build_before_any_reviewer() -> None:
     """073: `verdicts` names `gate` before `review`; the script runs it, a red one is the builder's
-    `fix`, and the one question names the gate the person's yes lets run, or that there is none.
-    The behaviour check reads the gate's record and never runs it again."""
+    `fix`, and the question's details name the gate the person's yes lets run, its short form
+    only that there is none (499 R8). The behaviour check reads the gate's record and never runs
+    it again."""
     build = frontmatter.load(BY_ID["sdlc-factory:build"])
     rule = 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py gate *)'
     assert rule in build["allowed-tools"]
@@ -1754,7 +1759,7 @@ def test_the_script_gates_each_build_before_any_reviewer() -> None:
         "the builder plans and builds it, the base branch's gate <command> runs on each build "
         "before any reviewer (up to 2 fixes a round), <reviewers> review it"
     )
-    assert clause in wait, "the question's fullest form names the gate"
+    assert clause in wait, "the details' fullest form names the gate"
     # The script words the question, the no-gate form included (`build_question()`).
     assert ", with no gate configured" in (FACTORY / "scripts" / "factory.py").read_text("utf-8")
     behaviour = (FACTORY / "agents" / "reviewer-behaviour.md").read_text(encoding="utf-8")
@@ -2097,8 +2102,8 @@ def test_the_build_skill_runs_the_patch_round() -> None:
         "factory.py patch <NNN> --words <R1>", "factory.py patch-verdicts <NNN>",
         "patch-verdicts <NNN> --record", "gate <NNN> --patch", "--task patch`",
         "--task patch-fix", "--task patch-review --role <role>",
-        "--task patch-mend --role <role>", "(yes / yes, <words> / no)",
-        "(yes, <words> / no)", "Autopilot never opens or steps a patch round",
+        "--task patch-mend --role <role>", "(yes / yes, <words> / show the details / no)",
+        "(yes, <words> / show the details / no)", "Autopilot never opens or steps a patch round",
     )  # fmt: skip
     assert [s for s in said if s not in patch] == [], patch
     step2 = build.content.split("## Step 2")[1].split("\n## ")[0]

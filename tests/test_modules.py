@@ -275,7 +275,7 @@ HOLDING_NAMES = {
     "named_paths", "named_symbols", "symbol_spans", "_md_spans", "_string_after", "_code_spans",
     "_hunks", "overlap_of", "_names_span", "_tracked",
     "held", "held_record", "held_approves", "held_question", "wait_text", "_measure_text",
-    "wait_lines",
+    "wait_lines", "held_lines",
     "release_state", "spend_hold", "hold_release", "_pause", "hold_wait", "cmd_hold",
     "set_depends", "_id_key",
 }  # fmt: skip

@@ -1968,10 +1968,10 @@ def test_start_names_a_reask_in_its_question(tmp_path, capsys) -> None:
         f.write("code 1\n")
     code, out = _run(capsys, factory.cmd_start, root, "008", "build")
     assert code == 0 and out["reask"] == {"round": 1, "roles": ["behaviour", "code"]}, out
-    for text in (out["question"], out["preview"]):
+    for text in (out["question"], out["details"], out["preview"]):
         assert "the behaviour reviewer" in text and "the code reviewer" in text, text
         assert "fresh" in text and "paid" in text, text
-    assert out["question"].startswith(plain["question"].split(":")[0]), out["question"]
+    assert out["details"].startswith(plain["details"].split(":")[0]), out["details"]
 
 
 def test_start_says_it_cannot_tell_the_shell_on_windows(tmp_path, capsys, monkeypatch) -> None:

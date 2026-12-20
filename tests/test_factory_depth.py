@@ -405,8 +405,10 @@ def test_build_question_names_the_precheck(tmp_path, capsys) -> None:
 
 
 def _question(root: Path, capsys) -> str | None:
+    """The build gate's question as its details give it (499 R1): today's text up to its
+    answers, which `tests/test_short_questions.py` pins per form."""
     _, out = _run(capsys, factory.cmd_start, root, "008", "build")
-    return out["question"]
+    return out["details"]
 
 
 def test_start_words_the_build_question_without_a_spec(tmp_path, capsys) -> None:
@@ -414,9 +416,7 @@ def test_start_words_the_build_question_without_a_spec(tmp_path, capsys) -> None
     root = _change(tmp_path, 1, "plan")
     assert _question(root, capsys) == (
         f"Run the factory on {NAME}: the builder plans and builds it, with no gate configured, "
-        "code, security, test and behaviour review it in up to 3 rounds, "
-        + TAIL
-        + " (yes / change the reviewers or rounds / no)"
+        "code, security, test and behaviour review it in up to 3 rounds, " + TAIL
     )
 
 
@@ -429,7 +429,7 @@ def test_the_build_question_names_the_base_branch_s_gate_and_light_depth(tmp_pat
         "./check.sh runs on each build before any reviewer (up to 2 fixes a round), code, "
         "security, test and behaviour review it in up to 3 rounds (or code and behaviour in up "
         "to 2 rounds, plus one docs-only round when the last keeps only doc changes, when the "
-        "diff touches no sensitive path), " + TAIL + " (yes / change the reviewers or rounds / no)"
+        "diff touches no sensitive path), " + TAIL
     )
     (root / ".sdlc" / "config.toml").write_text('[commands]\ncheck = "true"\n', encoding="utf-8")
     assert "gate ./check.sh runs" in _question(root, capsys), "the change's own copy never counts"
@@ -459,9 +459,7 @@ def test_the_build_question_asks_to_write_a_spec_draft(tmp_path, capsys) -> None
     root = _change(tmp_path, 2, "plan")
     assert _question(root, capsys) == (
         f"Write this spec and run the factory on {NAME}: the builder plans and builds it, with no "
-        "gate configured, code, security, test and behaviour review it in up to 3 rounds, "
-        + TAIL
-        + " (yes / revise a requirement / change the reviewers or rounds / no)"
+        "gate configured, code, security, test and behaviour review it in up to 3 rounds, " + TAIL
     )
 
 
@@ -477,7 +475,7 @@ def test_the_build_question_sends_an_escalated_change_back(tmp_path, capsys) -> 
         "uncommitted at stage: test? Recommended: yes, on Fable, the builder on Fable, since the "
         "approver wrote ## Reconsider the approach and the run's rounds ran out (Fable draws on "
         "your plan's Fable share, then on usage credits, which a headless session spends without "
-        "asking). (yes, on Fable / yes / change the reviewers or rounds / no)"
+        "asking)."
     )
 
 
@@ -492,8 +490,7 @@ def test_the_build_question_carries_on_an_upgraded_run(tmp_path, capsys) -> None
         "diff touches no sensitive path), an arbiter weighs each round's "
         "findings, the approver decides, its acceptance checks run before stage: test when "
         "every command is on the read-only list, at most 29 more agent runs, agents in auto, all "
-        "left uncommitted at stage: test? (yes / revise a requirement / change the reviewers or "
-        "rounds / no)"
+        "left uncommitted at stage: test?"
     )
 
 
@@ -592,8 +589,11 @@ def test_the_build_question_names_fable_and_what_it_spends(tmp_path, capsys) -> 
     out = _preview(root, capsys)
     assert "Fable" not in out["question"]
     _, out = _run(capsys, factory.cmd_start, root, "008", "build", "fable")
-    assert f", the builder on Fable ({factory.FABLE_SPEND})," in out["question"], out["question"]
-    assert out["question"].endswith("(yes / change the reviewers or rounds / no)")
+    assert f", the builder on Fable ({factory.FABLE_SPEND})," in out["details"], out["details"]
+    assert f"the builder on Fable ({factory.FABLE_SPEND})." in out["question"], "499 R4"
+    assert out["question"].endswith(
+        "(yes / show the details / change the reviewers or rounds / no)"
+    )
     seed = {**out, "seed": "2026-12-19-1", "slug": "reopen-drafts", "ids": None}
     asked = factory.seed_question(seed, None, [], None, "self", None)
     assert f"the builder on Fable ({factory.FABLE_SPEND})" in asked
@@ -602,8 +602,8 @@ def test_the_build_question_names_fable_and_what_it_spends(tmp_path, capsys) -> 
 
 
 PLAIN_ESCALATE = "DECISION: ESCALATE\n\nThe export kept failing review.\n"
-OFFERED = "(yes / yes, on Fable / change the reviewers or rounds / no)"
-RECOMMENDED = "(yes, on Fable / yes / change the reviewers or rounds / no)"
+OFFERED = "(yes / yes, on Fable / show the details / change the reviewers or rounds)"
+RECOMMENDED = "(yes, on Fable / yes / show the details / change the reviewers or rounds)"
 
 
 def _kept_twice(root: Path) -> None:
@@ -665,15 +665,19 @@ def test_a_restart_recommends_fable_only_for_its_reasons(tmp_path, capsys, reaso
     assert "builder fable high" in fable["preview"] and "builder opus" in out["preview"]
     if why:
         assert fable["recommended"] and why in fable["why"], fable
-        assert why in out["question"] and out["question"].endswith(RECOMMENDED), out["question"]
+        assert why in out["details"] and out["details"].endswith("asking)."), out["details"]
+        assert f"Recommended: yes, on Fable, the builder on Fable, since {why}" in out["question"]
+        assert out["question"].endswith(RECOMMENDED), out["question"]
     else:
         assert not fable["recommended"] and fable["why"] == [], fable
         assert out["question"].endswith(OFFERED), out["question"]
-    assert factory.FABLE_SPEND in out["question"]
+        assert "Or yes, on Fable: the builder on Fable" in out["question"], "499 R4"
+    assert factory.FABLE_SPEND in out["question"] and factory.FABLE_SPEND in out["details"]
 
     _on_main(root, '[models]\nbuilder = "fable"\n')
     _, out = _run(capsys, factory.cmd_start, root, "008", "build")
     assert out["fable"]["offered"] is False and "yes, on Fable" not in out["question"]
+    assert "yes, on Fable" not in out["details"]
 
 
 def test_start_previews_a_restart(tmp_path, capsys) -> None:
@@ -932,10 +936,10 @@ def test_the_build_question_omits_the_docs_round_when_light_rounds_equal_full(tm
     root = _change(tmp_path / "equal", 1, "plan", config=config)
     _on_base(root, "rounds = 2\n")
     out = _preview(root, capsys)
-    assert "(or code and behaviour in up to 2 rounds when the diff touches no" in out["question"]
-    assert "docs-only" not in out["question"] and "docs-only" not in out["preview"]
+    assert "(or code and behaviour in up to 2 rounds when the diff touches no" in out["details"]
+    assert "docs-only" not in out["details"] and "docs-only" not in out["preview"]
     out = _preview(_change(tmp_path / "unlisted", 1, "plan"), capsys)
-    assert "docs-only" not in out["question"] and "docs-only" not in out["preview"]
+    assert "docs-only" not in out["details"] and "docs-only" not in out["preview"]
 
 
 def test_readme_names_the_docs_round() -> None:

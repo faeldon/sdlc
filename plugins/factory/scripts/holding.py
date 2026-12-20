@@ -203,6 +203,34 @@ def held_question(
     return f"{clause} Or {body[:1].lower()}{body[1:]} ({' / '.join(shown[:4])})", hold
 
 
+def held_lines(waits: list[dict], hold: dict) -> list[str]:
+    """The hold's `⚠ ` lines for the short question (499 R4), from what `held_question()` reads:
+    each wait that holds, by `wait_text()`, and that `hold.answer` starts the run (or drafts the
+    spec, for `hold.approves` `spec`) once they all close; then each overlap, in the same code as
+    the open change's symbols (`same_code()`) or not in the same code, absorbed by the train."""
+    spec_on_release = hold["approves"] == "spec"
+    holding = [w for w in waits if w.get("hold", True)] or (waits if spec_on_release else [])
+    lines = [f"Waits on {w['change']} ({wait_text(w)}), not yet closed." for w in holding]
+    if holding:
+        what = (
+            "drafts the spec once they all close, its draft still asked"
+            if spec_on_release
+            else "starts this run once they all close, with no second question"
+        )
+        lines.append(f"`{hold['answer']}` sets depends_on: and {what}.")
+    for w in (w for w in waits if w not in holding):
+        code = same_code(w)
+        where = (
+            f"in the same code as {w['change']}'s {factory._listed(code)}"
+            if code
+            else "not in the same code"
+        )
+        lines.append(
+            f"Overlaps {w['change']} ({wait_text(w)}), {where}: the landing train absorbs it."
+        )
+    return lines
+
+
 def held(folder: Path) -> list[str] | None:
     """The ids `runs/held.md` says the change was held on, or None without a readable record."""
     try:

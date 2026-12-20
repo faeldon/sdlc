@@ -653,6 +653,21 @@ def test_seed_start_takes_model_fable_as_start_does(tmp_path, capsys, monkeypatc
 
 
 @needs_uv
+def test_the_seeds_shown_names_its_inputs_never_its_question(tmp_path, capsys) -> None:
+    """499 R7: `shown` keys exactly what the yes binds, by its inputs: the drafts, the ids, the
+    setup command, `hold_only` and the notes, never the question's short form or its details."""
+    root, folder = _seeded(tmp_path, capsys)
+    (folder / "runs").mkdir()
+    (folder / "runs" / "spec-draft.md").write_text(DRAFTED_SPEC, encoding="utf-8", newline="\n")
+    code, out = _run(capsys, factory.cmd_seed_start, root, IDEA, "build")
+    assert code == 0 and out["question"] and out["details"], out
+    shown = json.loads((folder / "shown").read_text(encoding="utf-8"))
+    assert sorted(shown) == ["hold_only", "ids", "intent", "notes", "setup", "spec"], shown
+    texts = {hashlib.sha256(out[k].encode("utf-8")).hexdigest() for k in ("question", "details")}
+    assert not texts & set(map(str, shown.values())), "no text of the question is hashed"
+
+
+@needs_uv
 def test_seed_start_writes_only_shown(tmp_path, capsys) -> None:
     """R5: `start` in the seed form writes only `shown`, the hashes of what it showed; R4: its
     JSON holds the run's fields, the seed's, and the question and preview the script words."""
@@ -682,7 +697,8 @@ def test_seed_start_writes_only_shown(tmp_path, capsys) -> None:
     for key in ("reviewers", "rounds", "light", "models_at", "max_runs", "mode", "ui", "base"):
         assert key in out, key
     assert "change" not in out or out["change"] is None
-    assert out["question"] == factory.seed_question(out, None, [], None, "self", "local")
+    asked = factory.seed_question(out, None, [], None, "self", "local")
+    assert out["details"] == asked.rpartition(" (")[0], "499 R1: the details are today's text"
     preview = out["preview"]
     assert preview.startswith("id: NNN\nslug: keep-drafts\ntier: 2\n"), preview
     for part in (
@@ -736,7 +752,8 @@ def test_seed_start_refuses_a_nit_not_taken_in(tmp_path, capsys, tier) -> None:
     code, out = _run(capsys, factory.cmd_seed_start, root, IDEA, "build")
     assert code == 0 and out["ids"] == [IDEA, NIT, NIT_2], out
     assert json.loads((folder / "shown").read_text(encoding="utf-8"))["ids"] == [IDEA, NIT, NIT_2]
-    assert out["question"].startswith(f"Open {IDEA}, {NIT} and {NIT_2} as Tier {tier}")
+    assert out["details"].startswith(f"Open {IDEA}, {NIT} and {NIT_2} as Tier {tier}")
+    assert out["question"].startswith(f"Yes opens {IDEA}, {NIT} and {NIT_2} as Tier {tier}")
 
 
 def test_start_routes_a_seed_to_its_form(tmp_path, monkeypatch) -> None:
@@ -756,8 +773,8 @@ def test_start_by_number_has_no_seed_clause(tmp_path, capsys) -> None:
     root = _change(tmp_path, tier=2, stage="design")
     code, out = _run(capsys, factory.cmd_start, root, "008", "build")
     assert code == 0 and "seed" not in out, out
-    assert out["question"] == factory.build_question(out, None, [])
-    assert out["question"].startswith("Run the factory on 008-reopen-drafts: the builder plans")
+    assert out["details"] == factory.build_question(out, None, []).rpartition(" (")[0]
+    assert out["details"].startswith("Run the factory on 008-reopen-drafts: the builder plans")
 
 
 # ---------------------------------------------------------------- R7 to R11: open-seed
@@ -1222,7 +1239,8 @@ def test_a_held_seed_opens_with_depends_on_and_no_builder_run(
     assert [(w["change"], w["why"]) for w in out["waits_on"]] == [
         ("007-other-drafts", "depends_on")
     ], out["waits_on"]
-    assert out["question"].startswith("NNN-keep-drafts waits on 007-other-drafts (depends_on)")
+    assert out["details"].startswith("NNN-keep-drafts waits on 007-other-drafts (depends_on)")
+    assert "\n⚠ Waits on 007-other-drafts (depends_on), not yet closed.\n" in out["question"]
     assert out["preview"].startswith("Waits on: 007-other-drafts (depends_on)\n")
 
     code, out = _run(capsys, factory.cmd_open_seed, root, IDEA)
@@ -1288,7 +1306,8 @@ def test_nothing_public_before_the_yes(tmp_path, capsys, monkeypatch, gh) -> Non
     code, out = _run(capsys, factory.cmd_seed_spec, root, IDEA, None, False)
     assert code == 0, out
     code, out = _run(capsys, factory.cmd_seed_start, root, IDEA, "build")
-    assert code == 0 and "opening its GitHub issue with this title and intent" in out["question"]
+    assert code == 0 and "opening its GitHub issue with this title and intent" in out["details"]
+    assert "NNN-keep-drafts and its GitHub issue" in out["question"], "499 R4"
     assert gh()["calls"] == [], "no gh before the yes"
     assert _git_state(root) == git
     assert not (root / ".sdlc" / "last-id").exists()
@@ -1606,14 +1625,18 @@ def test_seed_start_offers_the_hold_alone_to_a_tier_2_with_no_spec(tmp_path, cap
     assert code == 0 and out["refusals"] == [] and out["hold_only"] is True, out
     assert out["hold"]["on"] == ["009"] and out["hold"]["approves"] == "spec", out["hold"]
     assert out["hold"]["typed"] == ["hold until 009 land, then ask me"], out["hold"]
-    q = out["question"]
+    q = out["details"]
     assert q.startswith("NNN-sync-drafts waits on 009-keep-drafts (depends_on)"), q
     assert "with no spec, held at stage: plan, its spec drafted when the hold is released" in q, q
-    assert q.endswith(
-        "(yes, draft the spec once 009 land / draft the spec now / edit the intent / change the "
-        "tier)"
-    ), q
     assert "write this spec" not in q and "revise a requirement" not in q
+    # 499 R5: the hold's one yes first, then the details; `change the tier` typed, with the plain
+    # hold as `hold.typed` keeps it.
+    assert out["question"].endswith(
+        "(yes, draft the spec once 009 land / show the details / draft the spec now / edit the "
+        "intent)"
+    ), out["question"]
+    assert out["typed"] == ["change the tier", "hold until 009 land, then ask me"]
+    assert "with no spec yet" in out["question"] and "revise" not in out["question"]
     assert out["preview"].startswith("Waits on: 009-keep-drafts (depends_on)\n")
     assert "## Requirements" not in out["preview"]
     shown = json.loads((folder / "shown").read_text(encoding="utf-8"))
@@ -1857,7 +1880,8 @@ def test_seed_question_names_the_nits_taken_in_beyond_the_group(tmp_path, capsys
     code, out = _run(capsys, factory.cmd_seed_start, root, O_IDEA, "build")
     assert code == 0, out
     extra = f"nits {N_HOLDING} and {N_UNDER}" if tier == 1 else f"nit {N_HOLDING}"
-    assert f", taking in {extra} from the register" in out["question"], out["question"]
+    assert f", taking in {extra} from the register" in out["details"], out["details"]
+    assert f"⚠ Takes nit {N_HOLDING} in from the register." in out["question"], "499 R4"
     taken = (
         f"Nits taken in: {N_FILE}, {N_HOLDING}, {N_UNDER}." if tier == 1
         else f"Nits taken in: {N_FILE}, {N_HOLDING}."

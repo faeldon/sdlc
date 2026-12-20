@@ -851,7 +851,7 @@ def test_land_check_shows_each_changes_checks_cases_notes_decisions_and_recovery
         assert said in batch["shown"], batch["shown"]
     # The stand-in gives every change a scope; the plain one's other parts are empty.
     assert [by[plain.name][k] for k in ("checks", "undone", "assumed", "recover")] == [[]] * 4
-    assert "(at most $10)" in batch["question"], "two changes with cases, $5 each"
+    assert "(at most $10)" in batch["details"], "two changes with cases, $5 each"
 
 
 SETTLED_LEDGER = (
@@ -946,7 +946,7 @@ def test_carried_defaults_keep_the_gate_the_persons(tmp_path, capsys) -> None:
     code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
     assert batch["clear"] is False, batch
     assert "assumed decisions to confirm: D1" in batch["batch"][0]["signals"], batch
-    assert "its assumed decisions confirmed as shown" in batch["question"], batch["question"]
+    assert "its assumed decisions confirmed as shown" in batch["details"], batch["details"]
     code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
     assert code == 1 and "the gate is the person's" in out["refusals"][0], out
     assert "Sdlc-Landed: by=auto" not in _git(tree, "log", "-1", "--format=%B")
@@ -1026,7 +1026,7 @@ def test_shown_notes_are_asked_shown_and_committed(tmp_path, capsys) -> None:
     [entry] = batch["batch"]
     assert entry["shown"] == notes, entry
     assert f"  Shown at landing:\n  - {notes[0]}\n  - {notes[1]}" in batch["shown"], batch["shown"]
-    assert "its approver's notes seen as shown" in batch["question"], batch["question"]
+    assert "its approver's notes seen as shown" in batch["details"], batch["details"]
     assert (entry["signal_kinds"], entry["signals"]) == (
         ["shown"],
         ["notes to see at landing: 2"],
@@ -1107,7 +1107,7 @@ def test_findings_are_listed_and_named_in_the_question(tmp_path, capsys) -> None
     assert listed in batch["shown"], batch["shown"]
     assert batch["shown"].index("Shown at landing:") < batch["shown"].index("Findings to read:")
     clauses = "its approver's notes seen as shown, its agents' findings read as shown"
-    assert clauses in batch["question"], batch["question"]
+    assert clauses in batch["details"], batch["details"]
     # The order among the blocks, on the pure function: before `Looks filed:`.
     shown = factory.landing.land_shown([_entry(
         "001-a", shown=["a note"], findings=OPEN_FOUND[:1],
@@ -1261,7 +1261,7 @@ def test_a_look_answered_file_is_held_for_close_once(tmp_path, capsys) -> None:
         "  - D2: an open Medium finding → filed as a bug, med: The second line is never read "
         "(README.md, docs/a.md)\n  - D4: an older look → seed: Keep the old one"
     ) in batch["shown"], batch["shown"]
-    assert "its looks filed as shown" in batch["question"], batch["question"]
+    assert "its looks filed as shown" in batch["details"], batch["details"]
     register = root / ".sdlc" / "work" / "inbox.md"
     before = register.read_text(encoding="utf-8") if register.is_file() else None
     code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
@@ -1527,7 +1527,7 @@ def test_a_person_step_is_never_an_acceptance_check(tmp_path, capsys) -> None:
     assert entry["checks"] == [] and entry["person"] == [STEP]
     assert not any("acceptance checks" in s for s in entry["signals"]), entry["signals"]
     assert factory.landing._checks_now(folder, tree)[0] == []
-    assert "Acceptance checks" not in batch["shown"] and "acceptance" not in batch["question"]
+    assert "Acceptance checks" not in batch["shown"] and "acceptance" not in batch["details"]
     assert set(factory.landing.RUN_STEPS) == {
         "commit", "stack", "resolve", "gate", "build", "eject", "accept", "checks", "review",
         "arbitrate", "mend", "close",
@@ -1548,12 +1548,12 @@ def test_land_check_words_an_ungated_question(tmp_path, capsys, check) -> None:
         (tree / ".sdlc").mkdir(exist_ok=True)
         (tree / ".sdlc" / "config.toml").write_text('[commands]\ncheck = "true"\n', "utf-8")
     code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
-    assert code == 0 and batch["question"], batch
+    assert code == 0 and batch["details"], batch
     if check:
-        assert "gated once at the tip" in batch["question"], batch["question"]
+        assert "gated once at the tip" in batch["details"], batch["details"]
     else:
-        assert "not gated, since main names no [commands] check" in batch["question"]
-        assert "gated once at the tip" not in batch["question"]
+        assert "not gated, since main names no [commands] check" in batch["details"]
+        assert "gated once at the tip" not in batch["details"]
 
 
 @pytest.mark.portable
@@ -1811,15 +1811,21 @@ LAND_SKILL = ROOT / "plugins" / "factory" / "skills" / "land" / "SKILL.md"
 
 def test_the_land_skill_passes_a_changed_impact_by_value() -> None:
     """275 R8: the skill passes each impact the person gave as `--impact <NNN>=<part>`, one of the
-    four values, never their words, and its quoted question ends with the script's answers."""
+    four values, never their words; its quote of the details ends as the script's details do
+    (499 R8), and its quote of the short form ends with the script's dialog answers."""
     text = LAND_SKILL.read_text(encoding="utf-8")
     flat = " ".join(text.split())
     assert "--impact <NNN>=<part>" in flat
     assert all(f"`{part}`" in flat for part in factory.IMPACTS), "names the four values"
-    answers = factory.landing.land_question([_entry("001-a")], "main").rsplit(" (", 1)[1]
+    long = factory.landing.land_question([_entry("001-a")], "main")
+    details = long.rsplit(" (", 1)[0]
     quoted = [ln for ln in text.splitlines() if ln.startswith("> `Land <n> changes")]
-    assert len(quoted) == 1 and quoted[0].endswith(f"({answers}`"), quoted
-    assert "yes, with a change" in answers
+    assert len(quoted) == 1 and quoted[0].endswith(f"{details[-30:]}`"), quoted
+    batch = [_entry("001-a", signals=[])]
+    short = factory.ask_fields(long, *factory.landing.land_short(batch, "main"))
+    ask = short["question"].splitlines()[-1]
+    assert f"> `{ask}`" in text.splitlines(), ask
+    assert "yes, with a change" in ask
     description = " ".join(text.split("description:", 1)[1].split("\n", 1)[0].split())
     assert "or the one the person gives" in description, description
 
@@ -3390,7 +3396,7 @@ def test_a_failed_case_is_a_signal_not_a_refusal(tmp_path, capsys, monkeypatch) 
                                 "graders": ["asks-the-question", "never-writes"]}],
                     "environment": ["ship-risky"], "skipped": None, "run": run,
                     "inconclusive": False}  # fmt: skip
-    assert "its failed or skipped skills' cases approved as shown" in batch["question"]
+    assert "its failed or skipped skills' cases approved as shown" in batch["details"]
     assert (
         f"  - failed: ship-basic (asks-the-question, never-writes), trace in {run}/traces"
         in (batch["shown"])
@@ -3974,7 +3980,7 @@ def test_land_check_shows_an_undone_nit_and_the_question_names_it(tmp_path, caps
     shown = "filed as a nit, [nit] Say what the flag is (docs, S, med; README.md, docs/a.md)"
     assert part["shown"] == shown
     assert f"  Undone notes:\n  - {NIT_NOTE} → {shown}" in batch["shown"], batch["shown"]
-    assert "its undone notes carried, filed as nits or dropped as shown" in batch["question"]
+    assert "its undone notes carried, filed as nits or dropped as shown" in batch["details"]
     both = factory.landing.land_question(
         [_entry("001-a", undone=[part]),
          _entry("002-b", undone=[{"line": 1, "text": PRE, "bug": {}, "shown": "x"}])], "main",
@@ -4068,7 +4074,7 @@ def test_a_landing_files_each_approved_bug_once(tmp_path, capsys) -> None:
     code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
     [entry] = batch["batch"]
     assert entry["undone"][0]["shown"].startswith("filed as a bug, med: The second line")
-    assert "filed as bugs" in batch["question"]
+    assert "filed as bugs" in batch["details"]
     assert f"- {PRE} → filed as a bug, med: The second line" in batch["shown"], batch["shown"]
 
     (folder / "findings.md").write_text(OPEN_FINDING, encoding="utf-8")
@@ -4131,7 +4137,7 @@ def test_land_check_shows_the_nits_it_would_file(tmp_path, capsys) -> None:
     [entry] = batch["batch"]
     assert entry["nits"] == [TERSE_FILED]
     assert "nits to file: 1" in entry["signals"]
-    assert "its agents' nits filed as shown" in batch["question"]
+    assert "its agents' nits filed as shown" in batch["details"]
     rounds = factory._rounds_at_depth(tree, folder, factory.load_config(tree)[0])[0]
     carried = [i["file"] for i in factory.agent_findings(rounds) if i["file"]]
     assert [{k: v for k, v in n.items() if k != "shown"} for n in entry["nits"]] == carried
@@ -4398,7 +4404,7 @@ def test_a_batch_with_checks_a_note_and_an_irreversible_path_lands_through_facto
     assert [c["change"] for c in batch["batch"]] == [checked.name, deployed.name]
     assert batch["excluded"] == [] and batch["clear"] is False
     assert [c["build"] for c in batch["batch"]] == [False] * 2, "185 R10: no build on the base"
-    question = batch["question"]
+    question = batch["details"]
     for clause in ("its acceptance checks run as shown", "undone notes carried or dropped",
                    "with how to recover shown"):  # fmt: skip
         assert clause in question, question
@@ -5012,7 +5018,7 @@ def test_a_far_behind_change_is_brought_up_to_date_before_its_first_stack(tmp_pa
     _behind_by(root, 25)
     code, batch = _run(capsys, L.cmd_land_check, root, [])
     assert code == 0 and batch["batch"][0]["behind"] is True, batch
-    question = batch["question"]
+    question = batch["details"]
     assert "its far-behind changes brought up to date on main before its first stack" in question
     code, out = _run(capsys, L.cmd_train, root, begin=["001"], by="person")
     assert code == 0 and out["state"] == "begun" and out["left_out"] == [], out
@@ -6184,7 +6190,7 @@ def test_a_hosts_cases_show_its_cap_and_an_unread_scope_is_due(
     # 313 F6: an unread scope's cap is unknown, shown so, and left out of the question's total.
     assert by[unread.name]["cases"]["cap_usd"] is None
     assert "Skills' cases (cap unknown: scope unread): " in batch["shown"]
-    assert "(at most $2, not counting an unread scope's unknown cap)" in batch["question"]
+    assert "(at most $2, not counting an unread scope's unknown cap)" in batch["details"]
     assert factory.landing._land_readiness(unread, _folder(unread), "person")["before"] == ["cases"]
     code, out = _run(capsys, factory.landing.cmd_land, unread, "002", "auto")
     assert code == 1 and "the gate is the person's" in out["refusals"][0], out
@@ -6870,8 +6876,8 @@ def test_an_unset_probe_runs_nothing_and_land_check_reads_as_before(
         _, unset = _run(capsys, factory.landing.cmd_land_check, root, [])
     entry = unset["batch"][0]
     assert "probe" not in entry and "probe" not in entry["signal_kinds"], entry
-    assert sorted(unset) == ["auto", "batch", "clear", "excluded", "limit", "over_limit",
-                             "question", "shown", "warnings"]  # fmt: skip
+    assert sorted(unset) == ["auto", "batch", "clear", "details", "excluded", "limit",
+                             "over_limit", "question", "shown", "typed", "warnings"]  # fmt: skip
     monkeypatch.setenv("PROBE_LOG", str(tmp_path / "probe.log"))
     _probe_main(root, f"[land]\nbatch = 5\nprobe = '{SPLIT_PROBE}'\n")
     _, passed = _run(capsys, factory.landing.cmd_land_check, root, [])
@@ -6919,7 +6925,7 @@ def test_a_probe_refusal_is_a_signal_only(tmp_path, capsys, monkeypatch) -> None
     plain = next(c for c in out["batch"] if c["change"].endswith("plain"))
     assert "probe" not in plain and "probe" not in plain["signal_kinds"], plain
     assert "Host's probe: the host's probe refuses it" in out["shown"]
-    assert "its host probe's refusals approved as shown" in out["question"]
+    assert "its host probe's refusals approved as shown" in out["details"]
     assert factory.landing.SIGNAL_KINDS.index("probe") == (
         factory.landing.SIGNAL_KINDS.index("cases") + 1
     )
@@ -7094,7 +7100,7 @@ def test_a_deploy_is_a_signal_on_every_change_and_the_question_names_it(tmp_path
     _deploy_main(root, None)
     _, unset = _run(capsys, factory.landing.cmd_land_check, root, [])
     assert all("deploy" not in c["signal_kinds"] and "deploy" not in c for c in unset["batch"])
-    assert "deploy" not in unset["question"] and "Deploy" not in unset["shown"]
+    assert "deploy" not in unset["details"] and "Deploy" not in unset["shown"]
     _deploy_main(root, "! make deploy {id}")
     _, out = _run(capsys, factory.landing.cmd_land_check, root, [])
     assert out["clear"] is False
@@ -7108,8 +7114,8 @@ def test_a_deploy_is_a_signal_on_every_change_and_the_question_names_it(tmp_path
         "each change's deploy (make deploy {id}) run from the main checkout after its close, "
         "in order, stopping at the first deploy that stops"
     )
-    assert clause in out["question"], out["question"]
-    assert out["question"].replace(f", {clause}", "") == unset["question"]
+    assert clause in out["details"], out["details"]
+    assert out["details"].replace(f", {clause}", "") == unset["details"]
 
 
 # ---------------------------------------------------------------- what a close runs (452)
@@ -7184,7 +7190,7 @@ def test_a_change_that_sets_a_close_key_carries_a_signal(tmp_path, capsys) -> No
         '  - git.push: unset → ["close"]'
     ) in block, out["shown"]
     assert out["shown"].count("What a close runs") == 1
-    assert SETS_CLAUSE in out["question"], out["question"]
+    assert SETS_CLAUSE in out["details"], out["details"]
 
 
 @needs_uv
@@ -7209,7 +7215,7 @@ def test_a_key_only_the_base_changed_is_never_the_changes(tmp_path, capsys, case
     _, out = _run(capsys, factory.landing.cmd_land_check, root, [])
     [entry] = out["batch"]
     assert "commands" not in entry["signal_kinds"] and "commands" not in entry, entry
-    assert SETS_CLAUSE not in out["question"]
+    assert SETS_CLAUSE not in out["details"]
     if case != "other keys":
         assert "deploy" in entry["signal_kinds"], entry
 
@@ -7230,7 +7236,7 @@ def test_an_unparsable_config_is_a_commands_signal(tmp_path, capsys) -> None:
     )
     assert entry["signal_kinds"][entry["signals"].index(said)] == "commands", entry
     assert entry["commands"] == [], "a signal, with nothing to list"
-    assert SETS_CLAUSE not in out["question"] and "What a close runs" not in out["shown"]
+    assert SETS_CLAUSE not in out["details"] and "What a close runs" not in out["shown"]
     _config(root, "[commands\n")
     _sets(tree, "[commands]\nland_deploy = 'x'\n")
     _, out = _run(capsys, factory.landing.cmd_land_check, root, [])
@@ -7289,8 +7295,8 @@ def test_the_bases_cleanup_is_named_only_when_close_runs_it(tmp_path, capsys) ->
         head + f'close_cleanup = "! {cleanup}"\n',
     ):
         out = check(text)
-        assert (out["question"], out["shown"], out["batch"]) == (
-            plain["question"],
+        assert (out["details"], out["shown"], out["batch"]) == (
+            plain["details"],
             plain["shown"],
             plain["batch"],
         ), text
@@ -7309,8 +7315,8 @@ def test_the_bases_cleanup_is_named_only_when_close_runs_it(tmp_path, capsys) ->
     clause = (
         f", each change's cleanup ({cleanup}) run from the main checkout as its close's last step"
     )
-    assert "stopping at the first deploy that stops" + clause in out["question"], out["question"]
-    assert out["question"].replace(clause, "") == plain["question"]
+    assert "stopping at the first deploy that stops" + clause in out["details"], out["details"]
+    assert out["details"].replace(clause, "") == plain["details"]
     assert not (tmp_path / "deployed").exists() and not (tmp_path / "cleaned").exists()
 
 

@@ -90,13 +90,15 @@ def test_start_offers_a_patch_round_where_the_build_is_behind_an_answer(
     assert code == 0 and "restart" not in out, out
     assert [u["id"] for u in patch["answers"]] == ["D1"] and patch["answers"][0]["answer"] == "100"
     assert (patch["round"], patch["running"], patch["words_required"]) == (1, False, False)
-    assert out["question"].startswith(f"Patch {NAME} in patch round 1: the builder, resumed, ")
-    assert out["question"].endswith("(yes / yes, <words> / no)"), out["question"]
+    assert out["details"].startswith(f"Patch {NAME} in patch round 1: the builder, resumed, ")
+    assert out["question"].endswith("(yes / yes, <words> / show the details / no)"), out
+    assert "patch round 1" in out["question"] and "the answers D1" in out["question"], "499 R4"
     assert "D1 (code round 1): Page at 50? → 100" in out["preview"], out["preview"]
 
     (_folder(root) / "decisions.md").write_text("# Decisions\n", encoding="utf-8")
     code, out = _start(root, capsys)
-    assert out["patch"]["words_required"] and out["question"].endswith("(yes, <words> / no)")
+    assert out["patch"]["words_required"]
+    assert out["question"].endswith("(yes, <words> / show the details / no)"), out["question"]
 
     code, out = _start(root, capsys, "fable")
     assert code == 1 and any("Fable starts only with a new session" in r
@@ -518,7 +520,7 @@ def test_a_carried_fix_is_offered_as_a_patch(tmp_path, capsys, no_evidence_check
     assert factory.landing._carry_fix(root, folder, {"ask": "R1"}) is None
     code, out = _start(root, capsys)
     assert out["patch"]["carried"] == {"ask": "R1", "words": "say it louder"}, out["patch"]
-    assert not out["patch"]["words_required"] and "the carried fix R1" in out["question"]
+    assert not out["patch"]["words_required"] and "the carried fix R1" in out["details"]
     signals = factory.landing.unbuilt_signals(root, folder)
     assert any("a fix asked at an earlier landing is carried, R1" in s for s in signals), signals
     assert _patch(root, capsys)[0] == 0

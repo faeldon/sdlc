@@ -1646,6 +1646,28 @@ def land_question(
     )
 
 
+def land_short(batch: list[dict], base: str, gated: bool = True) -> tuple[str, list[str]]:
+    """The batch's short form (499 R4), from the batch `land_question()` reads: the opening line
+    naming each change in order, then a `⚠ ` line for each change's signals, joined by `; ` and
+    led by its name, `not gated` and why without a `[commands] check`, and the skills' cases'
+    total ceiling when any change has cases."""
+    n = len(batch)
+    names = ", ".join(c["change"] for c in batch)
+    gate = "gated once at the tip, " if gated else ""
+    opening = (
+        f"Yes lands {n} change{'s' if n != 1 else ''} in this order, {names}: each committed, "
+        f"stacked on {base}, {gate}and closed in order."
+    )
+    eye = [f"{c['change']}: {'; '.join(c['signals'])}." for c in batch if c["signals"]]
+    if not gated:
+        eye.append(f"Not gated, since {base} names no [commands] check.")
+    if caps := [c["cases"].get("cap_usd") for c in batch if c["cases"]]:
+        ceiling = sum(cap for cap in caps if cap is not None)
+        unknown = ", not counting an unread scope's unknown cap" if None in caps else ""
+        eye.append(f"A paid run: the skills' cases run, at most ${_usd(ceiling)}{unknown}.")
+    return opening, eye
+
+
 def _behind_base(worktree: Path, base: str) -> tuple[int, list[str]]:
     """How many commits the base branch has that the change's branch lacks, and the paths both
     the change (`factory._changed_paths()`) and the base changed since their merge base, each
@@ -1733,12 +1755,14 @@ def cmd_land_check(root: Path, idents: list[str]) -> int:
     base = trunk or "the base branch"
     gated = bool(trunk) and factory._base_check(root, trunk) is not None
     deploy, cleanup = base_deploy(root), base_cleanup(root)
-    question = (
-        land_question(batch, base, cfg["land"]["moves"], gated, deploy, cleanup) if batch else None
-    )
+    # The question in its two texts (499 R1): the short form and the details, from one batch.
+    asked = {"question": None, "details": None, "typed": None}
+    if batch:
+        long = land_question(batch, base, cfg["land"]["moves"], gated, deploy, cleanup)
+        asked = factory.ask_fields(long, *land_short(batch, base, gated))
     return factory.emit({
         "batch": batch, "excluded": left_out, "over_limit": over, "clear": clear,
-        "question": question, "shown": land_shown(batch) if batch else None,
+        **asked, "shown": land_shown(batch) if batch else None,
         "auto": cfg["land"]["auto"], "limit": cfg["land"]["batch"],
         "warnings": warnings,
     })  # fmt: skip

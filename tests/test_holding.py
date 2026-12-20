@@ -130,11 +130,11 @@ def test_start_offers_the_build_once_what_it_waits_on_closed(tmp_path, capsys) -
     _open(root, "288-open-one")
     tree = _open(root, "008-reopen-drafts", "design", 2, depends="[288]")
     out = _waits(capsys, tree)
-    assert out["hold"]["on"] == ["288"] and out["question"].startswith("008-reopen-drafts waits")
+    assert out["hold"]["on"] == ["288"] and out["details"].startswith("008-reopen-drafts waits")
     _close(root, "288-open-one")
     out = _waits(capsys, tree)
     assert out["waits_on"] == [] and out.get("hold") is None
-    assert out["question"] == factory.build_question(out, None, [])
+    assert out["details"] == _upto(factory.build_question(out, None, []))
 
 
 # ---------------------------------------------------------------- R2: proposed by overlap
@@ -203,6 +203,11 @@ def _answers(question: str) -> list[str]:
     return question.rpartition(" (")[2].rstrip(")").split(" / ")
 
 
+def _upto(question: str) -> str:
+    """A long question up to its answers: what `start`'s `details` holds (499 R1)."""
+    return question.rpartition(" (")[0]
+
+
 def _seed_start(tier: int) -> dict:
     """`start`'s run fields as the seed form gives them, without a repo."""
     cfg, _ = factory.load_config(Path("/nonexistent"))
@@ -240,14 +245,19 @@ def test_a_held_question_approves_the_run(tmp_path, capsys) -> None:
                     "plain": "hold until 288 land, then ask me",
                     "typed": ["hold until 288 land, then ask me"], "first": True,
                     "approves": "build", "run": run}, hold  # fmt: skip
-    assert out["question"].startswith(
+    assert out["details"].startswith(
         "008-reopen-drafts waits on 288-open-one (depends_on), not yet closed: the hold sets 288 "
         "on its depends_on:; " + APPROVES.format(what="this run") + " Or run the factory on "
         "008-reopen-drafts: the builder plans and builds it"
-    ), out["question"]
-    assert OLD_HOLD not in out["question"]
+    ), out["details"]
+    assert OLD_HOLD not in out["details"]
     assert _answers(out["question"]) == [
-        "yes, build once 288 land", "yes", "change the reviewers or rounds", "no"]  # fmt: skip
+        "yes, build once 288 land",
+        "yes",
+        "show the details",
+        "change the reviewers or rounds",
+    ]
+    assert out["typed"] == ["no", "hold until 288 land, then ask me"], out["typed"]
 
     root = _host(tmp_path / "spec")
     _open(root, "288-open-one")
@@ -256,15 +266,18 @@ def test_a_held_question_approves_the_run(tmp_path, capsys) -> None:
     _write(folder / "spec.md", "# spec\n\n<Numbered requirements.>\n<Design.>\n")
     _write(folder / "runs" / "spec-draft.md", SPEC)
     out = _waits(capsys, tree)
-    assert out["spec"] and out["question"].startswith("008-reopen-drafts waits on 288"), out
-    assert "Or write this spec and run the factory on 008-reopen-drafts" in out["question"]
-    assert OLD_HOLD not in out["question"]
+    assert out["spec"] and out["details"].startswith("008-reopen-drafts waits on 288"), out
+    assert "Or write this spec and run the factory on 008-reopen-drafts" in out["details"]
+    assert OLD_HOLD not in out["details"]
     assert _answers(out["question"]) == [
         "yes, build once 288 land",
         "yes",
+        "show the details",
         "revise a requirement",
-        "change the reviewers or rounds",
     ]
+    assert out["typed"] == [
+        "change the reviewers or rounds", "no", "hold until 288 land, then ask me"
+    ]  # fmt: skip
     # The spec is written before the hold, so the hold approves the build.
     assert out["hold"]["typed"] == ["no", "hold until 288 land, then ask me"], out["hold"]
     assert out["hold"]["approves"] == "build"
@@ -373,7 +386,7 @@ def test_nothing_waiting_leaves_the_question_as_it_was(tmp_path, capsys, monkeyp
     tree = _open(root, "008-reopen-drafts", "design", 2)
     out = _waits(capsys, tree)
     assert out["waits_on"] == [] and out["hold"] is None
-    assert out["question"] == factory.build_question(out, None, [])
+    assert out["details"] == _upto(factory.build_question(out, None, []))
     assert out["preview"] == factory.build_preview(out, None, None, [])
 
     intent = tree / ".sdlc" / "work" / "008-reopen-drafts" / "intent.md"
@@ -381,7 +394,7 @@ def test_nothing_waiting_leaves_the_question_as_it_was(tmp_path, capsys, monkeyp
     intent.write_text(text.replace("stage: design", "stage: build"), encoding="utf-8")
     out = _waits(capsys, tree)
     assert out["waits_on"] and out["hold"] is None, out
-    assert out["question"] == factory.build_question(out, None, [])
+    assert out["details"] == _upto(factory.build_question(out, None, []))
     assert out["preview"] == factory.build_preview(out, None, None, [])
 
     intent.write_text(text.replace("stage: design", "stage: plan"), encoding="utf-8")
@@ -389,7 +402,7 @@ def test_nothing_waiting_leaves_the_question_as_it_was(tmp_path, capsys, monkeyp
     monkeypatch.setattr(factory, "read_upgrade", lambda folder: (upgrade, None))
     out = _waits(capsys, tree)
     assert out["upgraded"] and out["waits_on"] and out["hold"] is None, out
-    assert out["question"] == factory.build_question(out, None, [])
+    assert out["details"] == _upto(factory.build_question(out, None, []))
     monkeypatch.undo()
 
     intent.write_text(text.replace("stage: design", "stage: test"), encoding="utf-8")
@@ -397,7 +410,7 @@ def test_nothing_waiting_leaves_the_question_as_it_was(tmp_path, capsys, monkeyp
     monkeypatch.setattr(factory, "restart_state", lambda folder: (restart, None))
     out = _waits(capsys, tree)
     assert out["restart"] and out["waits_on"] and out["hold"] is None, out
-    assert out["question"] == factory.build_question(out, None, [])
+    assert out["details"] == _upto(factory.build_question(out, None, []))
     assert out["preview"] == factory.build_preview(out, None, None, [])
 
 
@@ -578,11 +591,11 @@ def test_a_hold_from_before_asks_again(tmp_path, capsys) -> None:
     _write(folder / "runs" / "held.md", "HELD: 288\nSINCE: 2026-12-07T05:00:00Z\n")
     out = _waits(capsys, tree)
     assert out["released"] is None and out["hold"]["on"] == ["288"], out
-    assert out["question"].startswith("008-reopen-drafts waits on 288-open-one"), out["question"]
+    assert out["details"].startswith("008-reopen-drafts waits on 288-open-one"), out["details"]
     _close(tmp_path / "host", "288-open-one")
     out = _waits(capsys, tree)
     assert out["released"] is None and out["hold"] is None, out
-    assert out["question"] == factory.build_question(out, None, [])
+    assert out["details"] == _upto(factory.build_question(out, None, []))
 
 
 # ---------------------------------------------------------------- 302: a hold by overlap's degree
@@ -911,16 +924,19 @@ def test_a_same_code_overlap_asks_yes_first_and_says_so(tmp_path, capsys) -> Non
     assert hold["first"] is False and hold["on"] == ["288"], hold
     assert hold["typed"][-2:] == [hold["answer"], hold["plain"]], hold
     plain = factory.build_question(out, None, [])
-    assert _answers(out["question"]) == _answers(plain) and _answers(plain)[0] == "yes"
+    assert _answers(plain)[0] == "yes"
+    assert _answers(out["question"]) == factory.dialog_answers(_answers(plain))[0]
+    assert out["typed"][-2:] == [hold["answer"], hold["plain"]], "499 R5: the hold stays typed"
     measure = factory.holding.wait_text(wait)
     assert "same code: named_fn" in measure, measure
     approves = APPROVES.format(what="this run")
-    assert out["question"].startswith(
+    assert out["details"].startswith(
         f"008-reopen-drafts overlaps 288-open-one ({measure}), not yet closed, in the same code "
         "as 288-open-one's named_fn: the landing train absorbs that. Typed, `yes, build once 288 "
         f"land` holds it instead: the hold sets 288 on its depends_on:; {approves} "
-    ), out["question"]
-    assert "not in the same code" not in out["question"], out["question"]
+    ), out["details"]
+    assert "not in the same code" not in out["details"], out["details"]
+    assert "in the same code as 288-open-one's named_fn" in out["question"], "499 R4"
     assert out["preview"].startswith(f"Waits on: 288-open-one ({measure})\n"), out["preview"]
 
     seed_plain = factory.seed_question(_seed_start(1), None, [], None, "self", "local")
@@ -949,7 +965,7 @@ def test_a_mixed_wait_holds_only_on_depends_on(tmp_path, capsys) -> None:
     hold = out["hold"]
     assert hold["on"] == ["288"] and hold["first"] is True, hold
     assert _answers(out["question"])[:2] == ["yes, build once 288 land", "yes"], out["question"]
-    clause = out["question"].partition(" Or ")[0]
+    clause = out["details"].partition(" Or ")[0]
     assert clause.startswith("008-reopen-drafts waits on 288-open-one (depends_on)"), clause
     measure = factory.holding.wait_text(out["waits_on"][1])
     assert clause.endswith(
@@ -961,7 +977,7 @@ def test_a_mixed_wait_holds_only_on_depends_on(tmp_path, capsys) -> None:
     _write(_open(root, "290-open-three") / "src" / "evidence.py", heat)
     out = _waits(capsys, tree)
     assert out["hold"]["on"] == ["288"] and out["hold"]["first"] is True, out["hold"]
-    clause = out["question"].partition(" Or ")[0]
+    clause = out["details"].partition(" Or ")[0]
     assert clause.endswith(
         f" It also overlaps 289-open-two ({measure}), in the same code as 289-open-two's "
         "named_fn, and 290-open-three (edits src/evidence.py: src/evidence.py +1 -1 of 7 lines, "
@@ -984,14 +1000,15 @@ def test_a_small_overlap_asks_yes_first_and_takes_the_hold_typed(tmp_path, capsy
                     "typed": ["yes, build once 288 land", plain_hold], "first": False,
                     "approves": "build", "run": run}, hold  # fmt: skip
     plain = factory.build_question(out, None, [])
-    assert _answers(out["question"]) == _answers(plain) and _answers(plain)[0] == "yes"
-    assert out["question"].endswith(plain), out["question"]
+    assert _answers(plain)[0] == "yes"
+    assert _answers(out["question"]) == factory.dialog_answers(_answers(plain))[0]
+    assert out["details"].endswith(_upto(plain)), out["details"]
     measure = factory.holding.wait_text(wait)
-    assert out["question"].startswith(
+    assert out["details"].startswith(
         f"008-reopen-drafts overlaps 288-open-one ({measure}), not yet closed, but not in the "
         "same code: the landing train absorbs that. Typed, `yes, build once 288 land` holds it "
         "instead: the hold sets 288 on its depends_on:; " + APPROVES.format(what="this run") + " "
-    ), out["question"]
+    ), out["details"]
     assert out["preview"].startswith(f"Waits on: 288-open-one ({measure})\n"), out["preview"]
 
     seed_plain = factory.seed_question(_seed_start(1), None, [], None, "self", "local")

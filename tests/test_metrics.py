@@ -559,6 +559,22 @@ def test_a_revise_of_the_supervisors_spec_draft_is_a_question_and_the_yes_the_ga
     ]  # fmt: skip
 
 
+@pytest.mark.parametrize("skill", ["sdlc-factory:build", "sdlc-factory:land"])
+def test_show_the_details_is_never_the_approval(tmp_path, skill) -> None:
+    """499 R6: `show the details` asks the same dialog again; it reads as no approval, so the
+    `yes` after it is the gate and it is a question, in a build's span and a landing's."""
+    assert metrics._reply("show the details") != "approve"
+    events = _events(tmp_path, [
+        cmd(0, skill, "12"),
+        asst(1, "m1", [tool("AskUserQuestion", "q1")]), chose(2, "q1", "show the details"),
+        asst(3, "m2", [tool("AskUserQuestion", "q2")]), chose(4, "q2", "yes"),  # the WAIT
+    ])  # fmt: skip
+    stops = _summary(events, way="factory")["stops"]
+    assert [(s["kind"], s["reply"]) for s in stops] == [
+        ("question", "other"), ("gate", "approve"),
+    ]  # fmt: skip
+
+
 def test_a_close_on_main_is_found_in_a_session_read_after_a_tool_result(tmp_path) -> None:
     """`read_events` once reused its `ident` for a tool result's id, so every session read after
     the first tool result lost the change's number, and its typed close with it."""

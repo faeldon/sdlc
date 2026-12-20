@@ -2417,6 +2417,117 @@ def spec_question(root: Path, change: str) -> str:
     )
 
 
+# ---------------------------------------------------------------- the short question (499)
+# A build's, a seed's and a landing's question come in two texts from the one output: `question`,
+# the short form a person reads, and `details`, the long builder's text up to its answers, which
+# `show the details` prints and the yes approves whether or not it was opened; `typed` holds the
+# answers left out of the dialog, still taken when typed.
+DETAILS_ANSWER = "show the details"
+SHORT_ASK = "Approve, on the full terms show the details prints?"
+# What opens each `⚠ ` line: a fact on this run that needs the person's eye (R4).
+EYE = "⚠ "
+TYPED_LEAD = "Also, typed: "
+DIALOG_MAX = 4
+
+
+def dialog_answers(answers: list[str], typed_only: list[str] = ()) -> tuple[list[str], list[str]]:
+    """The dialog's answers and the typed ones (499 R5): the answers starting `yes` first, in
+    their order, then `DETAILS_ANSWER`, then the rest in their order, the first `DIALOG_MAX` the
+    dialog's and the rest typed, then each of `typed_only` (a hold's answers the long question
+    already leaves to typing), which never enter the dialog."""
+    kept = [a for a in answers if a not in typed_only]
+    yes = [a for a in kept if a.startswith("yes")]
+    ordered = [*yes, DETAILS_ANSWER, *(a for a in kept if not a.startswith("yes"))]
+    typed = ordered[DIALOG_MAX:] + [a for a in typed_only if a not in ordered]
+    return ordered[:DIALOG_MAX], typed
+
+
+def short_question(opening: str, eye: list[str], dialog: list[str], typed: list[str]) -> str:
+    """The short form (499 R2): the `opening` line, a `⚠ ` line for each of `eye`, one
+    `Also, typed:` line naming each of `typed` but `no` when there is one, and `SHORT_ASK` with
+    the `dialog`'s answers in parentheses."""
+    lines = [opening, *(f"{EYE}{e}" for e in eye)]
+    if named := [f"`{t}`" for t in typed if t != "no"]:
+        lines.append(f"{TYPED_LEAD}{', '.join(named)}.")
+    lines.append(f"{SHORT_ASK} ({' / '.join(dialog)})")
+    return "\n".join(lines)
+
+
+def ask_fields(long: str, opening: str, eye: list[str], hold: dict | None = None) -> dict:
+    """`question`, `details` and `typed` from a long builder's `long` question and the short
+    form's `opening` and `eye` lines (499 R1): `details` is `long` up to its closing
+    ` (<answers>)`, byte for byte. Its answers, then the long question's overflow on a `hold`'s
+    `typed`, are cut by `dialog_answers()`; the hold's own `answer` and `plain`, where its
+    `typed` holds them, stay typed, as the long question leaves them."""
+    details, _, answers = long.rpartition(" (")
+    shown = answers.removesuffix(")").split(" / ")
+    held = (hold or {}).get("typed") or []
+    own = [t for t in held if t in ((hold or {}).get("answer"), (hold or {}).get("plain"))]
+    pool = [*shown, *(t for t in held if t not in own)]
+    dialog, typed = dialog_answers(pool, own)
+    return {"details": details, "question": short_question(opening, eye, dialog, typed),
+            "typed": typed}  # fmt: skip
+
+
+NO_GATE_EYE = "No gate configured: nothing checks a build before its reviewers read it."
+
+
+def run_eye(start: dict, check: str | None) -> list[str]:
+    """The `⚠ ` lines a build's or a seed's run gives (499 R4): no gate configured, then each
+    role on Fable with what Fable spends."""
+    eye = [] if check else [NO_GATE_EYE]
+    if on := on_fable(start):
+        eye.append(f"{_listed([role_name(r) for r in on])} on Fable ({FABLE_SPEND}).")
+    return eye
+
+
+def build_short(start: dict, check: str | None) -> tuple[str, list[str]]:
+    """The build gate's short form (499 R2, R4), from the `start` output `build_question()` reads:
+    the opening line in the form the run takes (a reask, a restart's archive and round, an
+    upgraded run's round, a spec draft's write, or the plain build), and the `⚠ ` lines: no gate,
+    each role on Fable, a reask's roles as a paid run, and a restart's Fable offer, with
+    `Recommended:` and its reasons when recommended. The hold's are `holding.held_lines()`'s."""
+    change, restart, upgraded = start["change"], start.get("restart"), start.get("upgraded")
+    reask = start.get(REASK)
+    if reask:
+        opening = f"Yes runs the factory on {change} again, from round {reask['round']}."
+    elif restart:
+        opening = (
+            f"Yes sends {change} back to the factory: decision.md kept as {restart['archive']}, "
+            f"the builder rebuilds from round {restart['round']}."
+        )
+    elif upgraded:
+        opening = (
+            f"Yes writes this spec and carries on {change} as Tier 2: the builder rewrites "
+            f"plan.md against it and builds round {upgraded['round']}."
+        )
+    elif start.get("spec"):
+        opening = (
+            f"Yes writes this spec for {change} and builds it in the factory, reviewed and left "
+            "uncommitted for you to land."
+        )
+    else:
+        opening = (
+            f"Yes builds {change} in the factory: the builder plans and builds it, reviewers "
+            "check it, and it is left uncommitted for you to land."
+        )
+    eye = run_eye(start, check)
+    if reask:
+        eye.append(
+            f"A paid run: {_listed(reask_roles(reask))} asked afresh for round {reask['round']}'s "
+            "reply, one fresh session each."
+        )
+    offer = start.get("fable") or {}
+    if restart and offer.get("offered"):
+        eye.append(
+            f"Recommended: yes, on Fable, the builder on Fable, since {_listed(offer['why'])} "
+            f"({FABLE_SPEND})."
+            if offer["recommended"]
+            else f"Or yes, on Fable: the builder on Fable ({FABLE_SPEND})."
+        )
+    return opening, eye
+
+
 # ---------------------------------------------------------------- what a build waits on (291)
 # The code is `holding.py`'s, its docstring the rules; its constants stay here, for the pins.
 
@@ -2545,6 +2656,7 @@ def _start_out(
     out: dict = {"change": None, "folder": None, "for": purpose, "tier": None, "stage": None}
     out.update(head=_git(root, "rev-parse", "--short", "HEAD"), **cfg, max_runs=max_runs(cfg))
     out.update(behind_base(root), warnings=warnings, refusals=[], question=None, preview=None)
+    out.update(details=None, typed=None)
     out["instructions"] = []
     out["fable"] = None
     out["patch"] = None
@@ -2632,7 +2744,10 @@ def _start_out(
     if purpose == "build" and not out["refusals"] and out["patch"]:
         base = out["base"]
         check = _base_command(root, base, "round_check") or _base_check(root, base)
-        out["question"] = patch_question(folder.name, out["patch"], check)
+        out.update(ask_fields(
+            patch_question(folder.name, out["patch"], check),
+            *patch_short(folder.name, out["patch"], check),
+        ))  # fmt: skip
         out["preview"] = patch_preview(folder.name, out["patch"], check)
     elif purpose == "build" and not out["refusals"]:
         base = out["base"]
@@ -2643,15 +2758,18 @@ def _start_out(
         )
         out["warnings"] += warned
         fresh = (tier, stage) in HOLDS and not (out.get("restart") or out["upgraded"])
-        out["question"] = build_question(out, check, _sensitive(root, base))
+        long = build_question(out, check, _sensitive(root, base))
+        opening, eye = build_short(out, check)
         if out["waits_on"] and fresh and not out.get(REASK):
             run = run_digest(
                 _run_fields(root, tier, folder, fable), check, _sensitive(root, base),
                 _base_command(root, base, "round_check"),
             )  # fmt: skip
-            out["question"], out["hold"] = holding.held_question(
-                out["question"], out["waits_on"], folder.name, seed=False, run=run
+            long, out["hold"] = holding.held_question(
+                long, out["waits_on"], folder.name, seed=False, run=run
             )
+            eye += holding.held_lines(out["waits_on"], out["hold"])
+        out.update(ask_fields(long, opening, eye, out["hold"]))
         waits = out["waits_on"] if out["hold"] else None
         spec = _upgraded_spec(root, folder) if out["upgraded"] else None
         note = shell_note(sys.platform)
@@ -8440,15 +8558,7 @@ def patch_question(name: str, patch: dict, check: str | None) -> str:
     if patch["running"]:
         return (f"Go on with patch round {patch['round']} on {name}, where its steps stopped? "
                 "(yes / no)")  # fmt: skip
-    built = [u["id"] for u in patch["answers"]]
-    what = []
-    if built:
-        what.append(f"the answers {', '.join(built)}")
-    if patch["kept"]:
-        what.append(f"{len(patch['kept'])} kept change(s)")
-    if patch["carried"]:
-        what.append(f"the carried fix {patch['carried']['ask']}")
-    builds = " and ".join(what) or "your words"
+    builds = patch_builds(patch)
     gate = f"the base branch's round check ({check})" if check else "no gate"
     review = (
         "reviewed at full depth"
@@ -8461,6 +8571,31 @@ def patch_question(name: str, patch: dict, check: str | None) -> str:
         f"{gate} gates it (up to {PATCH_FIXES} fixes), {review}, the decision and the stage "
         f"stand, all left uncommitted? {answers}"
     )
+
+
+def patch_builds(patch: dict) -> str:
+    """What a patch round builds, as its question names it: its answers' ids, its kept changes
+    and its carried fix, or `your words`."""
+    what = []
+    if built := [u["id"] for u in patch["answers"]]:
+        what.append(f"the answers {', '.join(built)}")
+    if patch["kept"]:
+        what.append(f"{len(patch['kept'])} kept change(s)")
+    if patch["carried"]:
+        what.append(f"the carried fix {patch['carried']['ask']}")
+    return " and ".join(what) or "your words"
+
+
+def patch_short(name: str, patch: dict, check: str | None) -> tuple[str, list[str]]:
+    """A patch round's short form (499 R4): the opening line naming the round and what it builds,
+    its answer ids among them, and `⚠ ` no gate when the base names no round check."""
+    if patch["running"]:
+        return f"Yes goes on with patch round {patch['round']} on {name}, where it stopped.", []
+    opening = (
+        f"Yes opens patch round {patch['round']} on {name}: the builder, resumed, builds "
+        f"{patch_builds(patch)}, left uncommitted with the decision and stage as they stand."
+    )
+    return opening, [] if check else [NO_GATE_EYE]
 
 
 def patch_preview(name: str, patch: dict, check: str | None) -> str:
@@ -13286,6 +13421,30 @@ def seed_question(
     return f"{question} ({answers})"
 
 
+def seed_short(
+    start: dict, check: str | None, ids_from: str | None, setup: str | None
+) -> tuple[str, list[str]]:
+    """The seed gate's short form (499 R4), from the `start` output `seed_question()` reads: the
+    opening line naming every id, its tier, the GitHub issue a yes opens with `ids_from: github`,
+    the new worktree and branch off the base, and a Tier 2's spec; then the run's `⚠ ` lines
+    (`run_eye()`), each nit taken in beyond the group, and the `setup` command its yes runs."""
+    seeds = _listed(start.get("ids") or [start["seed"]])
+    issue = " and its GitHub issue" if ids_from == "github" else ""
+    where = f"in a new worktree and branch off {start['base']}"
+    if start["tier"] == 2 and start.get("hold_only"):
+        does = f"{where}, with no spec yet"
+    elif start["tier"] == 2:
+        does = f"{where}, writes this spec and builds it"
+    else:
+        does = f"{where}, and builds it"
+    opening = f"Yes opens {seeds} as Tier {start['tier']} change NNN-{start['slug']}{issue} {does}."
+    eye = run_eye(start, check)
+    eye += [f"Takes nit {n} in from the register." for n in start.get("nits_beyond") or []]
+    if setup:
+        eye.append(f"Runs `{setup}` from the main checkout to set up its worktree.")
+    return opening, eye
+
+
 def _frontmatter_lines(text: str) -> list[str]:
     """The lines inside `text`'s `---` block, as written."""
     lines = text.splitlines()
@@ -13442,6 +13601,7 @@ def cmd_seed_start(root: Path, seed: str, purpose: str, model: str | None = None
     out.update(**cfg, max_runs=max_runs(cfg), base=_base(main), warnings=warnings)
     # A seed has no patch round (456 R9): `patch` is `start`'s offer, never the `[patch]` config.
     out.update(refusals=[], question=None, preview=None, waits_on=[], hold=None, patch=None)
+    out.update(details=None, typed=None)
     # The person's open instructions naming the seed (434 R10): read, and never acted on.
     lines, problems = open_instructions(main, out["base"])
     out["instructions"] = instructions_naming(lines, None, [seed])
@@ -13509,19 +13669,22 @@ def cmd_seed_start(root: Path, seed: str, purpose: str, model: str | None = None
     serving = serving_clause(meta.get("serves") or "", _outcome_names(config, open_ids))
     ids_from = (config.get("archive") or {}).get("ids_from")
     setup = out["worktree_setup"] = _base_setup(main)
-    out["question"] = seed_question(
+    long = seed_question(
         out, check, _sensitive(main, base), serving, meta.get("origin") or "self", ids_from,
         setup=setup,
     )  # fmt: skip
+    opening, eye = seed_short(out, check, ids_from, setup)
     out["waits_on"] = waits
     out["warnings"] += warned
     if out["waits_on"]:
         run = run_digest(_run_fields(main, tier, folder, fable), check, _sensitive(main, base),
                          _base_command(main, base, "round_check"))  # fmt: skip
-        out["question"], out["hold"] = holding.held_question(
-            out["question"], out["waits_on"], f"NNN-{out['slug']}", seed=True,
+        long, out["hold"] = holding.held_question(
+            long, out["waits_on"], f"NNN-{out['slug']}", seed=True,
             spec_on_release=hold_only, run=run,
         )  # fmt: skip
+        eye += holding.held_lines(out["waits_on"], out["hold"])
+    out.update(ask_fields(long, opening, eye, out["hold"]))
     out["preview"] = seed_preview(
         text, spec, out, check, setup=setup, waits=waits or None, notes=out["notes"]
     )

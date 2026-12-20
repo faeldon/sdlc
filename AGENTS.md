@@ -546,10 +546,12 @@ Changing a skill or the script usually means satisfying these, so know them befo
   the script's own text where a script renders it, as `preflight --preview`, `start`'s and
   `agent`'s `preview` and `land-check`'s `shown`), and as text, right after the preview's text,
   where none can be shown (`test_every_wait_asks_in_a_dialog`,
-  `test_every_wait_names_its_preview`); metrics read a dialog's answer in the WAIT's span as the
-  approval. A skill's side files (any other `*.md` in its folder) are part of it: `SKILL.md` names
-  each, none holds frontmatter, a WAIT, a commit or `sdlc.py ship`, and the rules below cover
-  their commands too. Every call to a script is literally
+  `test_every_wait_names_its_preview`); where the script gives `details` beside its `question`,
+  the dialog offers `show the details`, which prints them and asks again, approving nothing;
+  metrics read a dialog's answer in the WAIT's span as the approval. A skill's side files (any
+  other `*.md` in its folder) are part of it: `SKILL.md` names each, none holds frontmatter, a
+  WAIT, a commit or `sdlc.py ship`, and the rules below cover their commands too. Every call to a
+  script is literally
   `uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/<script>`, never a host interpreter,
   where `<script>` is the plugin's own: `sdlc.py`, or `factory.py` for `sdlc-factory`. Each skill
   must run its script's `config` and name the config keys listed in `READS_CONFIG`.

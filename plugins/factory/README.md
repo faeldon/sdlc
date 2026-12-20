@@ -27,6 +27,16 @@ starts it. It starts no run: the supervisor's own WAIT does. A batch (`/sdlc:int
 groups separated by `;`) always does the same, and its report gives each change's
 `/sdlc-factory:build NNN`.
 
+**Short questions, the full terms one answer away.** `start --for build` and `land-check` give
+their question as two texts from the one output, both the script's. `question` is the short form
+the supervisor asks: one line saying what the yes does, a `⚠ ` line for each fact on this run that
+needs your eye (no gate, a role on Fable, a paid reask, each wait and overlap, a nit taken in, a
+seed's setup command, each change's signals, an ungated tip, the skills' cases' ceiling), then the
+ask. `details` is the long question as the script has always worded it: the gate, every reviewer,
+the rounds and the rest. The dialog offers `show the details`, which prints them and asks the same
+question again, writing nothing and approving nothing; an answer past the dialog's four is on
+`typed`, and still taken when typed. Your yes approves the details whether or not you opened them.
+
 Or skip `/sdlc:intent`: `/sdlc-factory:build <register id> …` opens one seed, or a group of them
 (ideas, bugs and a theme's nits) as one change, as `/sdlc:intent <id> <id>` does, and builds it
 behind the supervisor's one question. `seed` prepares a private folder for it, named by its first
@@ -53,7 +63,7 @@ only for a `depends_on:` wait (or a path git couldn't read; the rule is `waits_o
 An overlap, the same code included, is shown with its measure, but `yes` comes first: the
 landing train absorbs it, and the hold is taken only when typed. The question says when an
 overlap is in the same code, so a real clash (two changes giving one function different
-meanings) can still be held by typing the hold. That answer approves the run the question names (the
+meanings) can still be held by typing the hold. That answer approves the run the question's details name (the
 gate, each depth's reviewers and rounds, every role's model, `max_runs`, the mode), to start once
 those changes land, with no second question. It opens the change, for a seed through `open-seed`
 and for a Tier 2 through `write-spec` and `stage design`. It then runs `hold <NNN> --on <numbers>
@@ -201,13 +211,13 @@ reviewing, and deciding whether to escalate.
   both cleared, a refused push, a deploy that stopped, a command or agent that fails), naming
   why and the way on. When the base branch names `[commands] land_deploy`, each change's
   `sdlc.py close` runs its deploy after its close (the factory runs none of its own), every
-  change carries a `deploy` signal so the batch never passes itself, and the question names the
-  command. A deploy that stopped (any exit but 0, a timeout, or one that never ran) stops the
+  change carries a `deploy` signal so the batch never passes itself, and the question's details name
+  the command. A deploy that stopped (any exit but 0, a timeout, or one that never ran) stops the
   train with that change landed, never an ejection or an undo: the stop names how it ended and
   its own last line, `sdlc.py status` shows its kept lines, and nothing is read into them. Do
   what its output says, then `sdlc.py deployed <NNN>`, then `/sdlc-factory:land` again. Autopilot
   ends its run there. With the base
-  branch's `close_cleanup_runs` true, the question and what it shows name the cleanup each close
+  branch's `close_cleanup_runs` true, the question's details and what it shows name the cleanup each close
   runs as its last step too (`Cleanup after its close:`), beside the deploy and never a signal.
   Since a close reads what it runs from the config an earlier change in the batch already landed,
   a change whose own `.sdlc/config.toml` sets, changes or removes `land_deploy`, `close_cleanup`,
@@ -657,7 +667,7 @@ spec.
   changes and rounds left reworks, `verdicts` lists the run's steps as `person` (its builder
   reports since its restart or upgrade, each once), and the approver is told of them. `land-check`
   shows each change's steps as `person`, under `Person's steps` right after its acceptance checks,
-  and the question adds `its person's steps run or confirmed by you as shown`: you run or confirm
+  and the question's details add `its person's steps run or confirmed by you as shown`: you run or confirm
   each before answering, and `leave one out` covers one you couldn't. A step is a signal, so the
   batch never passes itself over it, autopilot holds the change for you, and no agent, `accept` or
   the train loop ever runs one. A Tier 2's first-round `move`/`keep` question still comes first.

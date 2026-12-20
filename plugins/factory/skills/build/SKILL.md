@@ -198,8 +198,9 @@ too a change at `stage: shipped` a train put back. **A run upgraded to Tier 2 pa
 first), the `decision` that upgraded it and the person's `answer`; null otherwise. **If there are
 refusals, show them and stop.** Show each of `start`'s `warnings`, one line each. `start` also
 gives `base`, the branch the change lands on, and
-`behind`, how many of its commits the change lacks, and `question`, Step 2's question, and
-`preview`, the run it approves (the gate, each depth's rounds, every role's model, a `restart`'s
+`behind`, how many of its commits the change lacks, and `question`, Step 2's question in its
+short form, `details`, the full terms its yes approves, `typed`, the answers the dialog leaves
+out, and `preview`, the run it approves (the gate, each depth's rounds, every role's model, a `restart`'s
 archive or an `upgraded` run's spec), each worded by the script in the form
 this run takes (a spec draft, none, a `restart` or `upgraded`), with the base branch's gate, its
 `[review] sensitive` list and its `[ui]` already read into it.
@@ -453,7 +454,7 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py start <id> --
 
 `start` gives what it gives for a change (the run's reviewers, rounds, light depth, `models_at` for
 the draft's tier, `max_runs`, mode, `ui`, `base`), with `seed` (the lead), `ids`, `tier`, `slug`
-and `spec` (true for a Tier 2), `question` and `preview` in the seed's form (naming every id, and
+and `spec` (true for a Tier 2), `question`, `details`, `typed` and `preview` in the seed's form (naming every id, and
 the repo's setup command when it has one, which the yes then runs), `hold_only` (true for a
 Tier 2 asked with no spec draft, whose question offers the hold alone), and refusals (no draft, a
 Tier 2 with no spec draft and no `depends_on:` wait, or with a nit in its group, a nit of the
@@ -508,12 +509,18 @@ fable` on it is refused: its builder is resumed.
 Show the change's title, then each answer, kept line and carried fix as `start`'s `preview` words
 it, then ask Step 2's question, `start`'s `question` as printed, in its patch form:
 
+> `Yes opens patch round <k> on NNN-<slug>: the builder, resumed, builds the answers D4, D6, left
+> uncommitted with the decision and stage as they stand.`
+> `Approve, on the full terms show the details prints? (yes / yes, <words> / show the details / no)`
+
+Its details:
+
 > `Patch NNN-<slug> in patch round <k>: the builder, resumed, builds the answers D4, D6, the base
 > branch's round check (<command>) gates it (up to 2 fixes), reviewed only past <lines> lines or on
-> a sensitive path, the decision and the stage stand, all left uncommitted?
-> (yes / yes, <words> / no)`
+> a sensitive path, the decision and the stage stand, all left uncommitted?`
 
-With `words_required` its answers are `(yes, <words> / no)`: a plain yes builds nothing. After a
+With `words_required` its answers are `(yes, <words> / show the details / no)`: a plain yes builds
+nothing. After a
 yes with words, write them at the end of `decisions.md` (`Write` it with a `# Decisions` heading
 first when it doesn't exist) as `- [x] R<n> (person, patch): <their words, as they gave them>`,
 `<n>` one past the highest `R` there, and pass `--words R<n>`; without words, leave it out. The
@@ -565,9 +572,21 @@ landing commit when it lands again. Autopilot never opens or steps a patch round
 
 Ask `start`'s `question` literally, as printed; never word your own. The script words it in the
 form this run takes (a spec draft, none, a `restart`, `upgraded`, a `patch` round), so what the
-yes approves is what the run does. Its fullest form without a spec draft, each clause there only when the base
-branch's config names what it says (a `[commands] check`, `[review] sensitive` paths, a `[ui]`
-with `serve`, `shoot` and `paths`):
+yes approves is what the run does. It is the short form: one line saying what the yes does, a `⚠ `
+line for each fact on this run that needs the person's eye (no gate, a role on Fable, a reask's
+paid run, a restart's Fable offer, each wait and overlap, a nit taken in beyond the group, the
+setup command a seed's yes runs), an `Also, typed:` line naming the answers in `typed`, then the
+ask and the dialog's answers:
+
+> `Yes builds NNN-<slug> in the factory: the builder plans and builds it, reviewers check it, and
+> it is left uncommitted for you to land.`
+> `⚠ No gate configured: nothing checks a build before its reviewers read it.`
+> `Approve, on the full terms show the details prints? (yes / show the details / change the reviewers or rounds / no)`
+
+`start`'s `details` are the full terms the yes approves, whether or not the person opens them:
+the long question, worded by the script as before, up to its answers. Its fullest form without a
+spec draft, each clause there only when the base branch's config names what it says (a
+`[commands] check`, `[review] sensitive` paths, a `[ui]` with `serve`, `shoot` and `paths`):
 
 > `Run the factory on NNN-<slug>: the builder plans and builds it, the base branch's gate <command>
 > runs on each build before any reviewer (up to 2 fixes a round), <reviewers> review it in up to
@@ -576,22 +595,31 @@ with `serve`, `shoot` and `paths`):
 > paths>, the ui and ux reviewers, which start <serve>, an arbiter weighs each round's findings, the
 > approver decides, its acceptance checks run before stage: test when every command is on the
 > read-only list, at most <max_runs> agent runs, agents in <mode>, all left uncommitted at stage:
-> test? (yes / change the reviewers or rounds / no)`
+> test?`
 
 With a spec draft, or `upgraded`, it opens by asking to write the spec and offers `revise a
 requirement` too; with a `restart`, it sends the change back and names the archive and the round.
 For a seed group it opens the change first, every id, its tier, what it serves and where it came
 from, the GitHub issue a yes opens with `ids_from: github`, the worktree and the repo's
-`worktree_setup` command that runs on it, and a Tier 2's spec, then asks the same run:
+`worktree_setup` command that runs on it, and a Tier 2's spec, then names the same run; its
+details:
 
 > `Open <id>, <id> and <id> as Tier <t> change NNN-<slug> (NNN if still free when created), serving
 > <O3 (Few stops)>, found here, opening its GitHub issue with this title and intent, in a new
 > worktree and branch off <base>, set up by running <command> from the main checkout, write this
 > spec (the spec-writer's draft run already spent), and run the factory on it: the builder plans and
-> builds it, <the run, as above> (yes / edit the intent / revise a requirement / change the tier)`
+> builds it, <the run, as above>`
 
-A Tier 1 seed's ends `(yes / edit the intent / change the tier / no)`; a Tier 2's leaves its no to
-a dismissed dialog or a typed no. Its answers are *The seed's answers*, above.
+A Tier 1 seed's dialog is `(yes / show the details / edit the intent / change the tier)`, its
+`no` typed; a Tier 2's `(yes / show the details / edit the intent / revise a requirement)`, its
+`change the tier` typed, and its no a dismissed dialog or a typed no. Its answers are *The seed's
+answers*, above.
+
+**`show the details`**, chosen or typed (in Other or in the text fallback), prints `start`'s
+`details` whole, exactly as printed, then asks the same dialog again from the same `start`
+output, never running `start` again. It writes nothing and approves nothing. An answer in `typed`
+(the answers past the dialog's four, a hold's typed answers among them), typed, is taken as that
+answer.
 
 On a spec draft, a no leaves the change a Tier 2 at `stage: plan`, which `sdlc.py vet` reads as
 sound; the person comes back to it with `/sdlc-factory:build`, `/sdlc-factory:spec` or
@@ -624,8 +652,9 @@ typed in Other. `hold.answer`, when offered, is a yes option and carries the sam
 has no plain `yes`: its answers are `hold.answer`, `draft the spec now`, `edit the intent` and
 `change the tier`, and `hold.answer`, its one yes, carries `start`'s `preview`.
 
-Ask it with `AskUserQuestion`: the text before its parentheses as the question, each answer in them
-an option in that order, labelled as written, `header` the skill's name, and `agent`'s `preview`
+Ask it with `AskUserQuestion`: the text before its last line's parentheses as the question, each
+answer in them an option in that order, labelled as written, `header` the skill's name, and
+`agent`'s `preview`
 then `start`'s `preview` with a spec draft, or `start`'s `preview` alone without one or for a seed
 (whose own holds the intent and the spec's Requirements), each exactly as printed, as the
 `preview` of each yes option. A preview past 40 lines keeps its approving part

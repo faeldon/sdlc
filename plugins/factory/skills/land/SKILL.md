@@ -90,8 +90,9 @@ change, with its `title`, `text`, `theme`, `paths`, `cost`, `value`, `pass`, `ro
 when it has one; `excluded`, the changes only
 `/sdlc:ship` can land, and why (an irreversible path with no `- RECOVER:` line in `decision.md`,
 or a bug proposed on a severity that isn't the process doc's, with no paths, or on an item that
-isn't `pre-existing:`); `over_limit`, those past `batch`; `question`, the batch's question, worded
-by the script; `shown`, what that question calls `as shown`, rendered by the script for the dialog
+isn't `pre-existing:`); `over_limit`, those past `batch`; `question`, the batch's question in its
+short form, worded by the script, `details`, the full terms its yes approves, and `typed`, the
+answers the dialog leaves out; `shown`, what that question calls `as shown`, rendered by the script for the dialog
 (each change by its title, then its acceptance checks, `Person's steps`, cases, undone notes with their dispositions, assumed
 decisions, `How to recover:` lines, agents' nits to file, `Shown at landing:`, the approver's
 `- SHOWN:` notes, information it gives the person to see, which the yes records as seen and the
@@ -176,15 +177,31 @@ report them as it words them.
 ## Step 2 — WAIT for explicit approval
 
 Only when the batch isn't clear. Ask `land-check`'s `question` literally, as printed; never word
-your own. Its fullest form, each clause there only when some change in the batch has what it
-names:
+your own. It is the short form: one line saying what the yes does, a `⚠ ` line for each fact on
+this batch that needs the person's eye (each change's signals, led by its name, `not gated` and
+why, the skills' cases' total ceiling), an `Also, typed:` line naming the answers in `typed`, then
+the ask and the dialog's answers:
 
-> `Land <n> changes in this order, <NNN-slug, NNN-slug>, each shipped with its approver's impact as shown, or the one you give, its acceptance checks run as shown, and again as stacked (or passed as shown, and run again as stacked, when every change with checks has them passed), its person's steps run or confirmed by you as shown, its skills' cases run as shown (at most $<total>), its slow gate run once at the tip, its failed, inconclusive or skipped skills' cases approved as shown, its host probe's refusals approved as shown, its undone notes carried, filed as bugs or dropped and its assumed decisions confirmed as shown, its agents' nits filed as shown, its looks filed as shown, its approver's notes seen as shown, its agents' findings read as shown, with how to recover shown, each change's deploy (<command>) run from the main checkout after its close, in order, stopping at the first deploy that stops, each change's cleanup (<command>) run from the main checkout as its close's last step, what its changes set for a close to run taking effect as shown, committed, stacked in this order on <base>, gated once at the tip (a change alone on the base reusing its round gate where that passed on the tree that lands, running only what a round check left out; a red tip bisected, the change at fault left out with why and the rest landed; a conflict resolved by one landing agent and reviewed again), brought up to date as often as <base> moves while landing, up to <moves> times (a move that touches only the register rebased as each change closes, never gated or reviewed again), and closed in order, pushed as git.push says? (yes / yes, with a change / leave one out / no)`
+> `Yes lands <n> changes in this order, <NNN-slug, NNN-slug>: each committed, stacked on <base>, gated once at the tip, and closed in order.`
+> `⚠ <NNN-slug>: <signal>; <signal>.`
+> `Approve, on the full terms show the details prints? (yes / yes, with a change / show the details / leave one out)`
+
+`no` is typed, or a dismissed dialog. `land-check`'s `details` are the full terms the yes
+approves, whether or not the person opens them: the long question, worded by the script as
+before, up to its answers. Their fullest form, each clause there only when some change in the
+batch has what it names:
+
+> `Land <n> changes in this order, <NNN-slug, NNN-slug>, each shipped with its approver's impact as shown, or the one you give, its acceptance checks run as shown, and again as stacked (or passed as shown, and run again as stacked, when every change with checks has them passed), its person's steps run or confirmed by you as shown, its skills' cases run as shown (at most $<total>), its slow gate run once at the tip, its failed, inconclusive or skipped skills' cases approved as shown, its host probe's refusals approved as shown, its undone notes carried, filed as bugs or dropped and its assumed decisions confirmed as shown, its agents' nits filed as shown, its looks filed as shown, its approver's notes seen as shown, its agents' findings read as shown, with how to recover shown, each change's deploy (<command>) run from the main checkout after its close, in order, stopping at the first deploy that stops, each change's cleanup (<command>) run from the main checkout as its close's last step, what its changes set for a close to run taking effect as shown, committed, stacked in this order on <base>, gated once at the tip (a change alone on the base reusing its round gate where that passed on the tree that lands, running only what a round check left out; a red tip bisected, the change at fault left out with why and the rest landed; a conflict resolved by one landing agent and reviewed again), brought up to date as often as <base> moves while landing, up to <moves> times (a move that touches only the register rebased as each change closes, never gated or reviewed again), and closed in order, pushed as git.push says?`
 
 `<moves>` is `config`'s `land.moves`.
 
-Ask it with `AskUserQuestion`: the text before its parentheses as the question, each answer in them
-an option in that order, labelled as written, `header` the skill's name, and `land-check`'s `shown`,
+**`show the details`**, chosen or typed (in Other or in the text fallback), prints `land-check`'s
+`details` whole, exactly as printed, then asks the same dialog again from the same `land-check`
+output, never running `land-check` again. It writes nothing and approves nothing. An answer in
+`typed`, typed, is taken as that answer.
+
+Ask it with `AskUserQuestion`: the text before its last line's parentheses as the question, each
+answer in them an option in that order, labelled as written, `header` the skill's name, and `land-check`'s `shown`,
 exactly as printed, as the `preview` of each yes option, so what the yes files and confirms is in
 the dialog itself, not only above it. A preview past 40 lines keeps its approving part and ends
 "… <k> more lines in <path>", or "… <k> more lines, shown above" when no file holds them yet. Only a
