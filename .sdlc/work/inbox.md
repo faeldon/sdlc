@@ -112,23 +112,6 @@ Cost: S
 Value: low
 Raised by: 488-deploy-reports-facts-only
 
-## [2026-12-20-36] [idea] The supervisor may word a direction more clearly, for the person to approve
-
-Today a direction to a running change is recorded only in the person's exact words, or in words
-the supervisor drafted and the person approved exactly as shown (the build skill's Words for a
-running change, and tell). A spoken direction is often loose: it points at a rendering the
-builder never saw ("the tighter version"), or undoes an earlier direction without saying which.
-The supervisor should be able to clarify it before it is recorded: restate it in plain,
-self-contained words, name what it replaces, and show that text to the person, who approves it or
-corrects it. The approved text is what the builder gets, recorded as drafted by the supervisor
-and approved by the person, with the person's own words kept beside it so neither is mistaken
-for the other. The same goes for answers to findings and decisions that need a sentence of
-context. The person's words were "I think it's okay if you, as the supervisor, clarify the
-direction, not necessarily word for word. I will still need to approve it, anyways, so better if
-it's clearer before we gave the instructions."
-Theme: factory
-Raised 2026-12-20.
-
 ## [2026-12-20-37] [idea] Approval questions are short and plain, with the full terms one answer away
 
 Every skill's approval question is worded by the script, and they have grown long and cryptic:
@@ -177,3 +160,14 @@ Paths: plugins/factory/scripts/factory.py
 Cost: S
 Value: low
 Raised by: 494-instruction-names-and-panel
+
+## [2026-12-20-42] [nit] Narrow `tell`'s next-id clash check to the start of a line
+
+Left undone by 497-clarified-directions, filed as a nit when it landed: `cmd_tell()`'s clash check (`re.search(rf"\b{ident_r} \(", was)`) searches the whole ledger, so words that name the next id followed by ` (` (for example "R6 (the dashes)") make the next `tell --to direction` refuse. This was already true of a direction's own text. A `CLARIFIED FROM:` line holding the person's loose words makes it a little likelier. A narrower check would match only the start of a line. Left alone: it is outside this change's requirements.
+See .sdlc/work/497-clarified-directions/notes.md in its commit.
+
+Theme: factory
+Paths: plugins/factory/scripts/factory.py
+Cost: S
+Value: med
+Raised by: 497-clarified-directions
