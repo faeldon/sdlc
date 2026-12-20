@@ -159,3 +159,20 @@ Severity: high
 Paths: tests/test_deploy.py
 Introduced by: 488-deploy-reports-facts-only
 Theme: tests
+
+## [2026-12-20-36] [idea] The supervisor may word a direction more clearly, for the person to approve
+
+Today a direction to a running change is recorded only in the person's exact words, or in words
+the supervisor drafted and the person approved exactly as shown (the build skill's Words for a
+running change, and tell). A spoken direction is often loose: it points at a rendering the
+builder never saw ("the tighter version"), or undoes an earlier direction without saying which.
+The supervisor should be able to clarify it before it is recorded: restate it in plain,
+self-contained words, name what it replaces, and show that text to the person, who approves it or
+corrects it. The approved text is what the builder gets, recorded as drafted by the supervisor
+and approved by the person, with the person's own words kept beside it so neither is mistaken
+for the other. The same goes for answers to findings and decisions that need a sentence of
+context. The person's words were "I think it's okay if you, as the supervisor, clarify the
+direction, not necessarily word for word. I will still need to approve it, anyways, so better if
+it's clearer before we gave the instructions."
+Theme: factory
+Raised 2026-12-20.
