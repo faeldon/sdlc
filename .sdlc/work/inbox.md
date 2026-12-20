@@ -105,20 +105,6 @@ Theme: factory
 Origin: host
 Raised 2026-12-20.
 
-## [2026-12-20-25] [idea] The landing's deploy reports facts only: deploying, or stopped with its exit and last lines
-
-Close runs a host's `land_deploy` once after its push and reads meaning into it: an `SDLC-OWED: <command>` marker makes it `owed` with `steps`, any other non-zero exit is `failed`, and the record written at the `Close` commit is `pending`. Each reading is an assumption about the host's deploy, and each misleads where it's wrong. A host deploy that hands over to the person with its own lines (exit 77 and a JSON line naming the person's command) reads as `failed`, and its card says to fix it and run it by hand when nothing needed fixing, plus a hint paragraph meant for the deploy's author. And `pending` says the close stopped before its deploy ran, advising a rerun or a run by hand, while the deploy is still running: following it starts a second deploy beside the first.
-
-Keep the record written at the `Close` commit, since it is what makes a crashed close visible and a rerun never deploy twice, and what holds the train behind an unfinished deploy. Drop every interpretation. Two states:
-- deploying: from the `Close` commit until the command returns, shown with its command and since when. Close holds a lock in the git common dir for the deploy's life, which `status` and the board try read-only (as `train_run_held()` does): held is deploying; free with no outcome recorded says close stopped before the deploy finished, rerun `/sdlc:close NNN`. No clock decides it. A deploy past `DEPLOY_TIMEOUT` is killed with its whole process group, never its shell alone, and is stopped.
-- stopped: a non-zero exit, a timeout, or never run (a refused push, with why), shown with its exit and its last lines verbatim, then `sdlc.py deployed NNN` once the person has done what it says.
-
-Exit 0 removes the record, as now. A stop stops the train, as owed and failed both do now. Remove the `SDLC-OWED:` marker and its parsing (`deploy_outcome()`), `steps` and `deploy_steps()`, the `owed` and `failed` states, the board's `OWED_HINT` and guessed advice. The host decides what its exits mean and words its own next step in its output. No host is known to print the marker; it still lands in `.sdlc/deprecations.toml` and the release note, and its lines still show verbatim on a stopped card. Seen in another repo, where an exit-77 handoff read as failed and the pending card was briefly shown while the deploy ran. A host whose deploy may wait on a held resource keeps its own wait under `DEPLOY_TIMEOUT`.
-Paths: scripts/closing.py, scripts/sdlc.py, scripts/board.html, plugins/factory/scripts/landing.py, docs/REFERENCE.md, plugins/factory/skills/land/SKILL.md
-Theme: factory
-Origin: host
-Raised 2026-12-20.
-
 ## [2026-12-20-30] [idea] The board's card shows a patch round in progress
 
 A change in a patch round shows no progress on its board card: the round track knows build rounds (B<n>) and landing rounds (L<n>) only, so while the builder, gate and reviewers work on a patch, the card has no `→ now:` line, and the only sign is the next-step text ("the factory is patching it, in patch round 1"). Seen on 484's patch round 1, which built D6, was gated and reviewed by four reviewers, with nothing on its card saying so.
@@ -141,3 +127,14 @@ Severity: low
 Paths: scripts/board.py, scripts/board.html
 Introduced by: 457-one-action-row-and-drawer-head
 Theme: board
+
+## [2026-12-20-32] [nit] make the drawer's "no open deploy" sentence neutral
+
+Left undone by 488-deploy-reports-facts-only, filed as a nit when it landed: The board's deploy drawer, once its entry is gone, says `No open deploy for <change> now: sdlc.py deployed cleared it.` An entry also goes when a rerun's deploy exits 0, so the sentence can name the wrong cause. `test_the_deploy_drawer_is_built_by_h` pins the wording, which this change kept; a neutral `No open deploy for <change> now.` would need that pin moved.
+See .sdlc/work/488-deploy-reports-facts-only/notes.md in its commit.
+
+Theme: ux
+Paths: scripts/board.html, tests/test_board.py
+Cost: S
+Value: low
+Raised by: 488-deploy-reports-facts-only
