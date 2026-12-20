@@ -4123,7 +4123,7 @@ class MemoryTimeout(SlotTimeout):
 def _machine_at(home: Path, trunk: str) -> dict:
     """The machine's budget as the base branch's `factory.toml` holds it, never the checkout's, as
     `factory.py`'s `_machine()` reads it (355 R14): `slots`, `[machine] slots` else the usable
-    cores; `gate_jobs`, the gates' turns, which no config sets (475), so 1; and `gate_weight`. A
+    cores, and `gate_weight`; the gates' turns are one, which no config sets (475, 481). A
     change can't give its own gate more room. Anything the factory would refuse, a missing file or
     one that won't parse is the default; `factory.py config` is what warns of a bad value."""
     text = _git(home, "show", f"refs/heads/{trunk}:{FACTORY_CONFIG.as_posix()}") or ""
@@ -4136,8 +4136,8 @@ def _machine_at(home: Path, trunk: str) -> dict:
     if not isinstance(slots, int) or isinstance(slots, bool) or slots < 1:
         slots = usable_cores()
     slots = max(1, slots)
-    weight = factory_records.step_weight("gate", slots, 1)
-    return {"slots": slots, "gate_jobs": 1, "gate_weight": weight}
+    weight = factory_records.step_weight("gate", slots)
+    return {"slots": slots, "gate_weight": weight}
 
 
 # The minutes a park may last, as `parking.py`'s `_park()` takes `[park] deadline`: its default and
@@ -4622,7 +4622,7 @@ def _take_place(
     """`factory.py`'s `_take_place()`: the slots `factory_records.take_plan()` gives ticket `mine`
     now, held, and every slot found free; the rest let go."""
     free = [k for k, fd in enumerate(fds) if _try_lock(fd)]
-    plan = factory_records.take_plan(queue, mine, set(free), machine["slots"], machine["gate_jobs"])
+    plan = factory_records.take_plan(queue, mine, set(free), machine["slots"])
     for k in free:
         if k not in (plan or []):
             _slot_unlock(fds[k])
@@ -4678,7 +4678,7 @@ def _hand_slot(
                 continue
             # Behind the head, a free slot it could take means memory is read too (317, 355 R10),
             # as `machine_slots()`.
-            mine = factory_records.slot_pick("gate", need, set(free), slots, machine["gate_jobs"])
+            mine = factory_records.slot_pick("gate", need, set(free), slots)
             if (taken is not None or mine) and _short_of_memory():
                 for k in taken or []:
                     _slot_unlock(fds[k])

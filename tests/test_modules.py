@@ -1006,8 +1006,8 @@ def _git_call(call: ast.Call) -> bool:
 def test_every_host_command_gets_child_env() -> None:
     """293 R9, R10: every child the factory starts is git's, one of `OWN_ENV`'s, or given
     `child_env()`; and each host command and `claude` takes `child_env()`, so a fifth host
-    command added without it fails here. The check, the build and `claude` pass it the share of
-    `gate_jobs`, one argument; the setup and the UI commands pass none, so they are never given an
+    command added without it fails here. The check, the build and `claude` pass it the share, one
+    argument; the setup and the UI commands pass none, so they are never given an
     `SDLC_CPUS` of the script's."""
     wrong, given, shares = [], set(), {}
     for path in FACTORY_SCRIPTS:

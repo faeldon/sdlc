@@ -361,8 +361,23 @@ def evidence_record(folder: Path, target: Path) -> Path | None:
     return folder / "build" / f"{m.group(2)}-{m.group(3)}{role}.evidence.md"
 
 
+# The line breaks a record and a reply are read at (481): `\n`, and `\r\n` and `\r`, which a
+# text read's universal newlines make `\n` anyway, but none of the other characters
+# `str.splitlines()` breaks at (U+2028, U+2029, U+0085, U+001C to U+001E, `\v`, `\f`), which the
+# shell reads inside its line.
+LINE_BREAK_RE = re.compile(r"\r\n|\r|\n")
+
+
+def _lines(text: str) -> list[str]:
+    """`text`'s lines as the shell sees them (481): `str.splitlines()`'s, a break ending the text
+    opening no line, but broken only at `LINE_BREAK_RE`, so a text holding none of the other
+    characters it breaks at gives exactly its lines."""
+    lines = LINE_BREAK_RE.split(text)
+    return lines[:-1] if lines[-1] == "" else lines
+
+
 def _indented(text: str) -> list[str]:
-    return [EVIDENCE_INDENT + line if line else "" for line in text.splitlines()]
+    return [EVIDENCE_INDENT + line if line else "" for line in _lines(text)]
 
 
 def evidence_run_text(
@@ -381,7 +396,7 @@ def evidence_run_text(
             exit_line = f"Exit: none ({(call['why'] or 'no exit')[:EVIDENCE_WIDTH]})"
         else:
             exit_line = f"Exit: {call['exit']}"
-        output = call["output"].rstrip("\n").splitlines()[-EVIDENCE_TAIL:]
+        output = _lines(call["output"].rstrip("\n"))[-EVIDENCE_TAIL:]
         output = [line[:EVIDENCE_WIDTH].rstrip() for line in output]
         while output and not output[0]:
             output.pop(0)
@@ -395,7 +410,7 @@ def read_evidence_record(text: str) -> list[dict]:
     "output"}`: the record `evidence_run_text()` writes, read back."""
     calls: list[dict] = []
     run, field, call = 0, None, None
-    for line in text.splitlines():
+    for line in _lines(text):
         if line.startswith("## Run "):
             run, call, field = run + 1, None, None
         elif line.startswith("### Call "):
@@ -433,7 +448,7 @@ def record_runs(text: str) -> list[dict]:
     when it has no `Replaced:` line."""
     runs: list[dict] = []
     header = False
-    for line in text.splitlines():
+    for line in _lines(text):
         if line.startswith("## Run "):
             runs.append({"run": len(runs) + 1, "session": None, "task": None, "replaced": None})
             header = True
@@ -746,13 +761,18 @@ def _home_run(
 
 
 HEREDOC_RE = re.compile(r"<<(-?)\s*(['\"]?)([A-Za-z_][\w.-]*)\2")
+# What opens an ANSI-C quote outside any other (481): inside it, as `_quoted_words()` reads it
+# (477), a `\\` escapes the character after it and a `'` alone closes it. `_split()` and
+# `_still_open()` keep it as their quote `$`.
+ANSI_C_OPEN = "$'"
 
 
 def _still_open(command: str) -> bool:
     """Whether `command`, read so far, goes on past its last line, as the shell would read it
-    (263): a `\\` ending it, a `'` or `"` quote not yet closed, by the quote rules
-    `command_parts()` applies, or an unquoted `<<WORD` heredoc whose body no line `WORD` has
-    ended yet (any indentation of that line allowed, since a reply may indent its citation)."""
+    (263): a `\\` ending it, a `'`, `"` or `$'` quote not yet closed, by the quote rules
+    `command_parts()` applies (`$'…'` by ANSI-C's, 481), or an unquoted `<<WORD` heredoc whose
+    body no line `WORD` has ended yet (any indentation of that line allowed, since a reply may
+    indent its citation)."""
     quote, ends = "", []
     for line in command.split("\n"):
         if ends:
@@ -766,10 +786,14 @@ def _still_open(command: str) -> bool:
                 quote = "" if ch == "'" else quote
             elif ch == "\\":
                 i += 1
+            elif quote == "$":
+                quote = "" if ch == "'" else quote
             elif quote == '"':
                 quote = "" if ch == '"' else quote
             elif ch in "'\"":
                 quote = ch
+            elif line.startswith(ANSI_C_OPEN, i):
+                quote, i = "$", i + 1
             elif line.startswith("<<<", i):
                 i += 2
             elif m := HEREDOC_RE.match(line, i):
@@ -786,7 +810,7 @@ def cited_commands(text: str) -> list[str] | None:
     from the heading to the next `## ` heading outside a fence, or the reply's end, read on
     through the lines after it while it is still open (`_still_open()`: a `\\` at its end, a
     quote or a heredoc not yet closed, 263). None when the reply has no `## Evidence`."""
-    lines = text.splitlines()
+    lines = _lines(text)
     stripped = [line.strip() for line in lines]
     if EVIDENCE not in stripped:
         return None
@@ -857,7 +881,8 @@ UNSPLIT_EMPTY = "it holds an empty command between its separators"
 def command_parts(command: str) -> list[tuple[str, str]]:
     """A call's parts (249), each as `(separator before it, text)`, the first's separator `""`:
     its pipeline stages and chained commands, split at an unquoted `|`, `&&`, `||`, `;` or
-    newline, an escaped or quoted one no split. A comment, from an unquoted `#` at a part's start
+    newline, an escaped or quoted one no split (a `$'…'` word by ANSI-C quoting, where `\\'`
+    closes nothing, 481). A comment, from an unquoted `#` at a part's start
     or after whitespace, ends at its newline (356): its text is no part, a line holding only a
     comment adds none, and the lines after it split as they would without it. A line holding only
     whitespace (414) is no part either: it ends one as the newline before it does. A heredoc
@@ -894,12 +919,16 @@ def _split(command: str) -> tuple[list[tuple[str, str]], str | None]:
             quote = "" if ch == "'" else quote
         elif ch == "\\":
             i += 1
+        elif quote == "$":
+            quote = "" if ch == "'" else quote
         elif ch == "`" or (ch == "$" and ahead == "("):
             return whole, UNSPLIT_SUBSTITUTION
         elif quote == '"':
             quote = "" if ch == '"' else quote
         elif ch in "'\"":
             quote = ch
+        elif command.startswith(ANSI_C_OPEN, i):
+            quote, i = "$", i + 1
         elif ch in "()":
             return whole, UNSPLIT_SUBSHELL
         elif command.startswith("<<<", i):
@@ -1279,7 +1308,7 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
         return [f"{where} {EVIDENCE_NO_SECTION}: each command your claims rest on, as "
                 "`$ <command>`"]  # fmt: skip
     cited = [_redacted(command, shapes) for command in cited]
-    printed = {_command_key(line) for call in recorded for line in call["output"].splitlines()}
+    printed = {_command_key(line) for call in recorded for line in _lines(call["output"])}
     last = {_command_key(call["command"]): call for call in calls}
     own = _own_checkout(root)
     problems, citing, cited_home = [], 0, {own, BARE_CLONE}
@@ -1392,7 +1421,7 @@ def write_evidence_record(
     if not before:
         name = target.relative_to(folder).as_posix()
         before = f"# Evidence: {name}\n\n{EVIDENCE_NOTE}\n\n"
-    k = sum(1 for line in before.splitlines() if line.startswith("## Run ")) + 1
+    k = sum(1 for line in _lines(before) if line.startswith("## Run ")) + 1
     shapes = factory.evidence_redact(root)
     told = evidence_run_text(k, session, task, redacted_calls(calls, shapes), replaced)
     run = factory._placeholders(factory._own_folder(told, folder.name), root)

@@ -1273,30 +1273,28 @@ def _removed_warnings(root: Path, data: dict | None, text: str) -> list[str]:
     return warnings
 
 
-def machine_of(slots: int, gate_jobs: int = 1) -> dict:
-    """The machine's budget a step reads: `slots`, `gate_jobs` and a gate's weight in the pool.
-    No config sets `gate_jobs` (475): it is one but where a pure test passes its own."""
+def machine_of(slots: int) -> dict:
+    """The machine's budget a step reads: `slots` and a gate's weight in the pool. The gates'
+    turns are one, which no config sets (475), so no key holds them (481)."""
     slots = max(1, slots)
-    return {"slots": slots, "gate_jobs": gate_jobs,
-            "gate_weight": step_weight("gate", slots, gate_jobs)}  # fmt: skip
+    return {"slots": slots, "gate_weight": step_weight("gate", slots)}
 
 
-# What a gate (or an accept) weighs: three quarters of the pool (355 R2), shared by `gate_jobs`,
-# which no config sets: one (475).
+# What a gate (or an accept) weighs: three quarters of the pool (355 R2).
 GATE_SHARE = (3, 4)
 STEP_KINDS = ("gate", "accept", "agent", "ui-agent")
 
 
-def step_weight(kind: str, slots: int, gate_jobs: int) -> int:
+def step_weight(kind: str, slots: int) -> int:
     """The slots a step of `kind` takes from a pool of `slots` (355 R3): a gate and an accept the
-    pool's `GATE_SHARE` divided by `gate_jobs` (one, since no config sets it, 475), an agent 1,
+    pool's `GATE_SHARE`, an agent 1,
     taken by each command its session runs (`command-run`, 363) or, under the fallback, by the
     whole session, a UI reviewer's (whose hold covers its screenshots) 2; each between 1 and
     `slots`. The plugin's alone: no host key sets one. The fixed weight: a step admitted by
     measured fit takes `fit_weight()`, never more than this, and falls back to this with no
     history or CPU reading (366). Pure; `factory_records.py` keeps a copy, pinned."""
     if kind in ("gate", "accept"):
-        weight = max(1, (slots * GATE_SHARE[0] // GATE_SHARE[1]) // max(1, gate_jobs))
+        weight = max(1, slots * GATE_SHARE[0] // GATE_SHARE[1])
     elif kind == "agent":
         weight = 1
     elif kind == "ui-agent":
@@ -6461,26 +6459,26 @@ def queue_order(tickets: list[dict], urgent: set[str], now: float) -> list[dict]
     )  # fmt: skip
 
 
-def gate_turns(slots: int, gate_jobs: int) -> range:
-    """The gates' turns (355 R2): the first `gate_jobs` slots, one of which every gate on its fixed
-    weight holds, so one such gate more than `gate_jobs` never starts; no config sets it, so the
-    factory's is one turn, slot 0 (475). A gate admitted by fit takes no turn (370): its cores
-    already bound it. Pure; `factory_records.py` keeps a copy, pinned."""
-    return range(0, min(slots, max(1, gate_jobs)))
+def gate_turns(slots: int) -> range:
+    """The gates' turn (355 R2): slot 0, which every gate on its fixed weight holds, so a second
+    such gate never starts beside it; one turn, which no config sets (475, 481). A gate admitted by
+    fit takes no turn (370): its cores already bound it. Pure; `factory_records.py` keeps a copy,
+    pinned."""
+    return range(0, min(slots, 1))
 
 
-def slot_range(kind: str, slots: int, gate_jobs: int) -> range:
+def slot_range(kind: str, slots: int) -> range:
     """The slots a ticket of `kind` may lock in a pool of `slots` (355 R6): an agent only the top
     `slots - gate_weight + 1`, so a check inside one always finds the rest; a gate or an accept
     any, a gate's turn among them (`gate_turns()`). Pure; `factory_records.py` keeps a copy,
     pinned."""
     if kind == "agent":
-        return range(step_weight("gate", slots, gate_jobs) - 1, slots)
+        return range(step_weight("gate", slots) - 1, slots)
     return range(0, slots)
 
 
 def slot_pick(
-    kind: str, weight: int, left: set[int], slots: int, gate_jobs: int, *, turn: bool = True
+    kind: str, weight: int, left: set[int], slots: int, *, turn: bool = True
 ) -> list[int]:
     """The slots of `left` a ticket of `kind` would take, at most `weight`, best first: an agent
     the highest of its range; a gate the lowest free turn, none without one, and then the lowest
@@ -6488,8 +6486,8 @@ def slot_pick(
     its own, and so a gate with `turn` False, admitted by fit, which takes no turn (370 R2). Pure;
     `factory_records.py` keeps a copy, pinned."""
     if kind == "agent":
-        return [k for k in reversed(slot_range(kind, slots, gate_jobs)) if k in left][:weight]
-    turns = gate_turns(slots, gate_jobs)
+        return [k for k in reversed(slot_range(kind, slots)) if k in left][:weight]
+    turns = gate_turns(slots)
     first = []
     if kind == "gate" and turn:
         first = [k for k in turns if k in left][:1]
@@ -6501,7 +6499,7 @@ def slot_pick(
 
 
 def take_plan(
-    queue: list[dict], mine: str, free: set[int], slots: int, gate_jobs: int, strict: bool = False
+    queue: list[dict], mine: str, free: set[int], slots: int, strict: bool = False
 ) -> list[int] | None:
     """The slots ticket `mine` takes now, or None while it waits (355 R5): `queue` in
     `queue_order()`'s order, each ticket with its `kind`, `weight` and `turn` (True when absent,
@@ -6518,14 +6516,14 @@ def take_plan(
     left = set(free)
     for ticket in queue:
         turn = ticket.get("turn", True)
-        avail = slot_pick(ticket["kind"], ticket["weight"], left, slots, gate_jobs, turn=turn)
+        avail = slot_pick(ticket["kind"], ticket["weight"], left, slots, turn=turn)
         if ticket["token"] == mine:
             return avail if len(avail) >= ticket["weight"] else None
         if strict and (len(avail) < ticket["weight"] or ticket.get("cause") == "cpu"):
             continue
         left -= set(avail)
         if ticket["kind"] == "gate" and not turn and ticket.get("cause") == "cpu":
-            left -= set(slot_pick("gate", 1, left, slots, gate_jobs))
+            left -= set(slot_pick("gate", 1, left, slots))
     return None
 
 
@@ -7114,12 +7112,12 @@ def _slots_text(kind: str, need: int) -> str:
     return f"{need} {kind} slots"
 
 
-def _use_text(kind: str, free: list[int], slots: int, gate_jobs: int) -> str:
+def _use_text(kind: str, free: list[int], slots: int) -> str:
     """How full the pool is, for a waiting step of `kind`: an agent's own room told first, since
     its room can be full with the pool half free."""
     if kind != "agent":
         return f"{slots - len(free)} of {slots} in use"
-    room = slot_range(kind, slots, gate_jobs)
+    room = slot_range(kind, slots)
     busy = sum(k not in free for k in room)
     pool = f"{slots - len(free)} of {slots} in the pool"
     return f"{busy} of the {len(room)} slots agents may hold in use; {pool}"
@@ -7134,13 +7132,13 @@ def _place_line(change: str, place: int, ticket: dict, waited: float, what: str)
 
 
 def _take_place(
-    fds: list[int], queue: list[dict], mine: str, slots: int, gate_jobs: int, strict: bool
+    fds: list[int], queue: list[dict], mine: str, slots: int, strict: bool
 ) -> tuple[list[int] | None, list[int]]:
     """The slots `take_plan()` gives ticket `mine` now, held, and every slot found free: each slot
     is tried in turn, the free ones held for a moment while the plan is made, then all but the
     plan's let go. None while it waits: a ticket ahead of this one is owed them."""
     free = [k for k, fd in enumerate(fds) if _try_lock(fd)]
-    plan = take_plan(queue, mine, set(free), slots, gate_jobs, strict)
+    plan = take_plan(queue, mine, set(free), slots, strict)
     for k in free:
         if k not in (plan or []):
             _unlock(fds[k])
@@ -7195,8 +7193,8 @@ def machine_slots(
     to the fixed weight, which takes one again (370 R1, R5)."""
     where = _slot_dir(root)
     limit = SLOT_WAIT if wait is None else wait
-    slots, jobs = machine["slots"], machine["gate_jobs"]
-    weight = step_weight(kind, slots, jobs)
+    slots = machine["slots"]
+    weight = step_weight(kind, slots)
     need = max(0, weight - held)
     used = {
         "step": step or ("agent" if kind == "ui-agent" else kind),
@@ -7261,7 +7259,7 @@ def machine_slots(
         while taken is None:
             queue = gate_queue_at(where, token)
             place = next(i for i, t in enumerate(queue) if t["token"] == token)
-            taken, free = _take_place(fds, queue, token, slots, jobs, held > 0)
+            taken, free = _take_place(fds, queue, token, slots, held > 0)
             if taken is None and not said and time.monotonic() - start < SLOT_GRACE:
                 time.sleep(SLOT_GRACE_POLL)
                 _git_forget()
@@ -7269,7 +7267,7 @@ def machine_slots(
             # A step behind the head reads memory too while it could take a free slot (317, 355
             # R10): under pressure the head lets its slots go, and the true reason to wait is
             # memory. A gate with no turn free could take none, so it waits on the slot.
-            mine = slot_pick(kind, need, set(free), slots, jobs, turn=turn)
+            mine = slot_pick(kind, need, set(free), slots, turn=turn)
             if (taken is not None or mine) and _read_memory(where, seen):
                 for k in taken or []:
                     _unlock(fds[k])
@@ -7341,7 +7339,7 @@ def machine_slots(
             if taken is None:
                 charge("slots")
                 if not said:
-                    print(f"{change}: waiting for {what} ({_use_text(kind, free, slots, jobs)})",
+                    print(f"{change}: waiting for {what} ({_use_text(kind, free, slots)})",
                           file=sys.stderr, flush=True)  # fmt: skip
                     said = True
                 if (place, queue[place]["effective"]) != told:
@@ -10917,7 +10915,7 @@ def agent_hold(
     weight in `AGENT_HOLD` for the block. `whole` takes the fallback whatever `command_slots()`
     would say (419 R11): the session waits its turn for its weight and holds it while it runs,
     and its commands, run with no wrapper, can't be refused for room."""
-    weight = step_weight(kind, machine["slots"], machine["gate_jobs"])
+    weight = step_weight(kind, machine["slots"])
     plan = None if whole else command_slots(root, change, level, record)
     held = weight if plan is not None else 0
     with machine_slots(
@@ -11009,7 +11007,7 @@ def cmd_command_run(
         with suppress(OSError), log.open("a", encoding="utf-8", newline="\n") as f:
             f.write(f"{_utc_now()}\n")
     machine = load_config(root)[0]["machine"]
-    weight = step_weight("agent", machine["slots"], machine["gate_jobs"])
+    weight = step_weight("agent", machine["slots"])
     try:
         with ExitStack() as stack:
             with redirect_stderr(open(os.devnull, "w", encoding="utf-8", newline="\n")) as sink:
@@ -12959,7 +12957,7 @@ def cli_accept(root: Path, args) -> int:
 
 def accept_share(machine: dict) -> int:
     """An accept's share of the machine, for its acceptance checks' `SDLC_CPUS` (355 R11)."""
-    weight = step_weight("accept", machine["slots"], machine["gate_jobs"])
+    weight = step_weight("accept", machine["slots"])
     return machine_share(weight, machine["slots"])
 
 

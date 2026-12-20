@@ -2370,3 +2370,71 @@ def test_a_citation_with_an_ansi_c_escape_matches_its_call(tmp_path) -> None:
     assert "`n=$(grep -c 'a\\u00a0b' f)`" in found[0], found
     shown = _parted(tmp_path, f"grep -c 'x{NBSP}y' f", [_call("ls", 0)])
     assert shown == [f"build/round-1.md: `grep -c 'x\\u00a0y' f`: {ev.CITED_NEVER_RAN}"], shown
+
+
+# ---------------------------------------------------------------- 481: `$'…'` split, and its record
+
+
+@pytest.mark.portable
+def test_an_ansi_c_word_splits_where_the_shell_does() -> None:
+    """481: `_split()` and `_still_open()` read a `$'…'` word by ANSI-C quoting, where a `\\`
+    escapes the next character, so `\\'` closes nothing; a `$'` inside `"…"` or after a `\\` opens
+    no such word; and a citation of it is read to its line's end, not on past it."""
+    ev = factory.evidence
+    call = "echo $'it\\'s' && true"
+    assert ev._split(call) == ([("", "echo $'it\\'s'"), ("&&", "true")], None)
+    assert not ev._still_open("echo $'it\\'s'")
+    assert ev._still_open("echo $'it\\'s")
+    assert ev._split("printf $'a\\\\' ; ls") == ([("", "printf $'a\\\\'"), (";", "ls")], None)
+    assert ev._split("echo $'(x) `y` # z' | wc -c") == (
+        [("", "echo $'(x) `y` # z'"), ("|", "wc -c")], None
+    )  # fmt: skip
+    assert ev._split('echo "$\'" && true') == ([("", 'echo "$\'"'), ("&&", "true")], None)
+    assert ev._split("echo \\$'a\\' && true") == ([("", "echo \\$'a\\'"), ("&&", "true")], None)
+    assert not ev._still_open("echo \\$'a\\'")
+    reply = f"Done.\n\n## Evidence\n\n$ {call}\n$ ls\n"
+    assert ev.cited_commands(reply) == [call, "ls"]
+
+
+# The characters `str.splitlines()` breaks a line at that the shell doesn't (481), but for `\r`,
+# which every reader's universal newlines turn into `\n` anyway.
+INLINE_BREAKS = ["\u2028", "\u2029", "\x85", "\x1c", "\x1d", "\x1e", "\x0b", "\x0c"]
+
+
+@pytest.mark.portable
+def test_a_line_break_inside_a_call_stays_in_its_line() -> None:
+    """481: a recorded call holding a character `splitlines()` breaks at but the shell doesn't is
+    written on the lines the shell sees, and read back as it ran, its output too; a record holding
+    none of them, each fixture included, reads and is written as `splitlines()` had it."""
+    ev = factory.evidence
+    calls = [
+        _call(f"printf '%s' 'a{ch}b' && echo $'{ch}'", 0, f"out{ch}put\nnext")
+        for ch in INLINE_BREAKS
+    ]
+    text = ev.evidence_run_text(1, "s-1", "build", calls)
+    got = ev.read_evidence_record(text)
+    assert [c["command"] for c in got] == [c["command"] for c in calls]
+    assert [c["output"] for c in got] == [c["output"] for c in calls]
+    assert ev.record_runs(text) == [{"run": 1, "session": "s-1", "task": "build", "replaced": None}]
+    plain = [_call("cat <<'EOF'\na\r\nb\rc\n\nEOF", 0, "x\r\ny\n\n"), _call("ls", 1)]
+    old = ev.evidence_run_text(1, "s-1", "build", plain)
+    for record in [old, *(FIXTURES.glob("*.evidence.md"))]:
+        record = record if isinstance(record, str) else record.read_text(encoding="utf-8")
+        assert ev._lines(record) == record.splitlines()
+    for text in ("", "a", "a\n", "a\n\n", "a\r\nb\rc", "\n"):
+        assert ev._lines(text) == text.splitlines(), text
+
+
+def test_a_citation_of_a_line_separator_matches_its_call(tmp_path) -> None:
+    """481: a call the session recorded with a U+2028 (or any of `INLINE_BREAKS`) in it, decoded
+    from a `$'…'` word, is matched by a citation of its escape and by one of the character
+    itself, whole or as a part; a near miss is still never run."""
+    ev = factory.evidence
+    for ch in INLINE_BREAKS:
+        escaped = f"printf '%s' $'\\u{ord(ch):04x}' | od -c"
+        decoded = f"printf '%s' $'{ch}' | od -c"
+        assert _parted(tmp_path, escaped, [_call(decoded, 0)], "behaviour") == [], repr(ch)
+        assert _parted(tmp_path, decoded, [_call(decoded, 0)], "behaviour") == [], repr(ch)
+        assert _parted(tmp_path, f"grep -c '{ch}' f", [_call(f"ls && grep -c '{ch}' f", 0)]) == []
+    found = _parted(tmp_path, "printf $'\\u2029'", [_call("printf $'\u2028'", 0)])
+    assert len(found) == 1 and ev.CITED_NEVER_RAN in found[0], found

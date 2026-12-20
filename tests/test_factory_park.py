@@ -36,7 +36,7 @@ PARK = "[park]\nexit = 75\n"
 @pytest.fixture(autouse=True)
 def _one_slot(monkeypatch) -> None:
     """A pool of one slot unless a test sets `[machine] slots` (355): every gate here weighs 1, as
-    under `gate_jobs = 1` before the machine's budget, whatever this machine's cores."""
+    before the machine's budget, whatever this machine's cores."""
     monkeypatch.setattr(factory, "usable_cores", lambda: 1)
 
 
@@ -390,15 +390,15 @@ def test_a_gate_slot_wait_ends(tmp_path, monkeypatch) -> None:
     root = _change(tmp_path)
     monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
     start = time.monotonic()
-    with factory.machine_slots(root, factory.machine_of(1, 1), "009-other") as (slot, _):
+    with factory.machine_slots(root, factory.machine_of(1), "009-other") as (slot, _):
         assert slot == 0
         with (
             pytest.raises(factory.SlotWaitExpired) as e,
-            factory.machine_slots(root, factory.machine_of(1, 1), NAME),
+            factory.machine_slots(root, factory.machine_of(1), NAME),
         ):
             raise AssertionError("no slot was free")
     assert e.value.waited >= 0.3 and time.monotonic() - start < 5
-    with factory.machine_slots(root, factory.machine_of(1, 1), NAME) as (slot, _):
+    with factory.machine_slots(root, factory.machine_of(1), NAME) as (slot, _):
         assert slot == 0, "the slot it gave up on is free once its holder is done"
 
 
@@ -408,7 +408,7 @@ def test_a_gate_past_the_slot_wait_parks_and_a_check_exits_1(tmp_path, capfd, mo
     root = _busy_change(tmp_path, "true", park="")
     monkeypatch.setattr(factory, "SLOT_WAIT", 0.2)
     _at(monkeypatch, T0)
-    with factory.machine_slots(root, factory.machine_of(1, 1), "009-other"):
+    with factory.machine_slots(root, factory.machine_of(1), "009-other"):
         capfd.readouterr()
         code = factory.cmd_gate(root, "008")
         out = json.loads(capfd.readouterr().out)
@@ -554,7 +554,7 @@ def test_no_memory_reading_never_waits(tmp_path, capfd, monkeypatch, reading) ->
     memory, and waited nothing."""
     root = _change(tmp_path)
     _readings(monkeypatch, reading)
-    with factory.machine_slots(root, factory.machine_of(1, 1), NAME) as (slot, waited):
+    with factory.machine_slots(root, factory.machine_of(1), NAME) as (slot, waited):
         assert (slot, waited) == (0, 0.0)
     assert "memory" not in capfd.readouterr().err
 
@@ -578,7 +578,7 @@ def test_a_gate_waits_while_memory_is_short(tmp_path, capfd, monkeypatch) -> Non
     assert len(taken) == 4 and float(started.read_text()) >= taken[-1]
     assert out["waited"] >= 0.5, out
     assert "Waited: " in _gate_file(root).read_text(encoding="utf-8")
-    with factory.machine_slots(root, factory.machine_of(1, 1), "009-other") as (slot, _):
+    with factory.machine_slots(root, factory.machine_of(1), "009-other") as (slot, _):
         assert slot == 0, "the slot was let go after the gate"
 
 
@@ -593,7 +593,7 @@ def test_a_memory_wait_past_its_bound_parks_on_memory(tmp_path, capfd, monkeypat
     _at(monkeypatch, T0)
     with (
         pytest.raises(factory.SlotWaitExpired) as e,
-        factory.machine_slots(root, factory.machine_of(1, 1), NAME),
+        factory.machine_slots(root, factory.machine_of(1), NAME),
     ):
         raise AssertionError("memory stayed short")
     assert isinstance(e.value, factory.MemoryWaitExpired) and e.value.waited >= 0.3
@@ -609,7 +609,7 @@ def test_a_memory_wait_past_its_bound_parks_on_memory(tmp_path, capfd, monkeypat
     err = capfd.readouterr().err
     assert "no memory came free in" in err and "so the check didn't run" in err, err
     _readings(monkeypatch, False)
-    with factory.machine_slots(root, factory.machine_of(1, 1), "009-other") as (slot, _):
+    with factory.machine_slots(root, factory.machine_of(1), "009-other") as (slot, _):
         assert slot == 0, "a gate that gave up holds no slot"
 
 

@@ -5,6 +5,7 @@ from it, through the gate queue, and is told its share of the machine in `SDLC_C
 from __future__ import annotations
 
 import importlib.util
+import inspect
 import json
 import os
 import re
@@ -97,10 +98,10 @@ def test_a_set_gate_jobs_changes_no_budget(tmp_path, capsys, monkeypatch, base) 
         _on_main(root, base)
     (root / ".sdlc" / "factory.toml").write_text("gate_jobs = 8\n", encoding="utf-8")
     cfg, _ = factory.load_config(root)
-    assert cfg["machine"] == {"slots": 12, "gate_jobs": 1, "gate_weight": 9}, base
+    assert cfg["machine"] == {"slots": 12, "gate_weight": 9}, base
     assert "gate_jobs" not in cfg, "the factory reads no top-level gate_jobs"
     code, out = _run(capsys, factory.cmd_start, root, "008", "build")
-    assert "gate_jobs" not in out and out["machine"]["gate_jobs"] == 1, out
+    assert "gate_jobs" not in out and "gate_jobs" not in out["machine"], out
 
 
 REMOVED = "gate_jobs is no longer read"
@@ -170,30 +171,43 @@ def test_key_line_copies_agree(text, line) -> None:
     assert SDLC.key_line(text, "gate_jobs") == line
 
 
+SLOT_FUNCTIONS = ("step_weight", "gate_turns", "slot_range", "slot_pick", "take_plan")
+
+
+@pytest.mark.portable
+def test_no_slot_function_takes_gate_jobs() -> None:
+    """481: the gates' turn count, one since no config sets it (475), is no parameter of any slot
+    function, the factory's or core's pinned copy, and no key of the `machine` dict, the
+    factory's or the hand gate's."""
+    for mod in (factory, RECORDS):
+        for name in SLOT_FUNCTIONS:
+            assert "gate_jobs" not in inspect.signature(getattr(mod, name)).parameters, name
+    for name in ("_use_text", "_take_place", "machine_of"):
+        assert "gate_jobs" not in inspect.signature(getattr(factory, name)).parameters, name
+    assert factory.machine_of(12) == {"slots": 12, "gate_weight": 9}
+    assert list(factory.gate_turns(12)) == [0] and list(factory.gate_turns(1)) == [0]
+
+
 # ---------------------------------------------------------------- R3: the weights
 
-# Each pool size, with `gate_jobs` 1 and 2: the gate (and accept), agent and UI agent weights.
+# Each pool size: the gate (and accept), agent and UI agent weights.
 WEIGHTS = [
-    (1, 1, 1, 1, 1),
-    (1, 2, 1, 1, 1),
-    (2, 1, 1, 1, 2),
-    (2, 2, 1, 1, 2),
-    (10, 1, 7, 1, 2),
-    (10, 2, 3, 1, 2),
-    (64, 1, 48, 1, 2),
-    (64, 2, 24, 1, 2),
+    (1, 1, 1, 1),
+    (2, 1, 1, 2),
+    (10, 7, 1, 2),
+    (64, 48, 1, 2),
 ]
 
 
 @pytest.mark.portable
-@pytest.mark.parametrize(("slots", "jobs", "gate", "agent", "ui"), WEIGHTS)
-def test_step_weights_are_the_plugins(slots, jobs, gate, agent, ui) -> None:
-    """R3: a pure function of the pool and `gate_jobs`, each weight between 1 and the pool."""
+@pytest.mark.parametrize(("slots", "gate", "agent", "ui"), WEIGHTS)
+def test_step_weights_are_the_plugins(slots, gate, agent, ui) -> None:
+    """R3: a pure function of the pool, each weight between 1 and the pool."""
     w = factory.step_weight
-    assert w("gate", slots, jobs) == w("accept", slots, jobs) == gate
-    assert w("agent", slots, jobs) == agent and w("ui-agent", slots, jobs) == ui
+    assert w("gate", slots) == w("accept", slots) == gate
+    assert w("agent", slots) == agent and w("ui-agent", slots) == ui
     with pytest.raises(ValueError):
-        w("build", slots, jobs)
+        w("build", slots)
 
 
 # ---------------------------------------------------------------- R13: the ticket's two fields
@@ -241,21 +255,21 @@ def test_a_heavy_step_is_not_starved_by_light_ones(mod) -> None:
     # A pool of 10, a gate weighing 7 with its turn on slot 0, the agents' room 6 to 9.
     queue = [_t("g", "gate", 7), _t("a", "agent", 1)]
     free = {0, 8, 9}
-    assert mod.take_plan(queue, "a", free, 10, 1) is None, "slots 8 and 9 are the gate's, ahead"
-    assert mod.take_plan(queue, "g", free, 10, 1) is None
-    assert mod.take_plan(queue[1:], "a", free, 10, 1) == [9]
-    assert mod.take_plan(queue, "g", set(range(10)), 10, 1) == list(range(7))
+    assert mod.take_plan(queue, "a", free, 10) is None, "slots 8 and 9 are the gate's, ahead"
+    assert mod.take_plan(queue, "g", free, 10) is None
+    assert mod.take_plan(queue[1:], "a", free, 10) == [9]
+    assert mod.take_plan(queue, "g", set(range(10)), 10) == list(range(7))
     # An accept may take any slot, so it holds back agents anywhere in the pool.
     queue = [_t("c", "accept", 7), _t("a", "agent", 1)]
-    assert mod.take_plan(queue, "a", {7, 8, 9}, 10, 1) is None
-    assert mod.take_plan(queue[1:], "a", {7, 8, 9}, 10, 1) == [9], "agents take from the top"
+    assert mod.take_plan(queue, "a", {7, 8, 9}, 10) is None
+    assert mod.take_plan(queue[1:], "a", {7, 8, 9}, 10) == [9], "agents take from the top"
     # A gate ahead with no turn free (another gate holds slot 0) claims nothing: an agent behind
     # it starts, and so does an accept.
     free = set(range(1, 10))
     for step in (_t("a", "agent", 1), _t("c", "accept", 2)):
         queue = [_t("g", "gate", 7), step]
-        assert mod.take_plan(queue, "g", free, 10, 1) is None
-        assert mod.take_plan(queue, step["token"], free, 10, 1), step
+        assert mod.take_plan(queue, "g", free, 10) is None
+        assert mod.take_plan(queue, step["token"], free, 10), step
 
 
 @pytest.mark.portable
@@ -266,10 +280,10 @@ def test_a_step_does_not_wait_behind_one_that_cannot_start(mod) -> None:
     # A pool of 10: the gate weighs 7, the agents' room is slots 6 to 9. With slot 6 free, the
     # agent ahead could start on it, so a gate behind waits its turn.
     queue = [_t("a", "agent", 1), _t("g", "gate", 7)]
-    assert mod.take_plan(queue, "g", set(range(7)), 10, 1) is None, "slot 6 is the agent's"
+    assert mod.take_plan(queue, "g", set(range(7)), 10) is None, "slot 6 is the agent's"
     # With the room full, the agent ahead can't start, so a step of 6 behind it starts below.
     queue = [_t("a", "agent", 1), _t("g", "gate", 6)]
-    assert mod.take_plan(queue, "g", set(range(6)), 10, 1) == list(range(6))
+    assert mod.take_plan(queue, "g", set(range(6)), 10) == list(range(6))
 
 
 @pytest.mark.portable
@@ -279,72 +293,70 @@ def test_a_nested_check_counts_only_what_could_start(mod) -> None:
     now: never a deadlock behind a gate that waits on the agent running it."""
     queue = [_t("g", "gate", 7), _t("c", "gate", 6)]
     free = set(range(6))
-    assert mod.take_plan(queue, "c", free, 10, 1) is None
-    assert mod.take_plan(queue, "c", free, 10, 1, strict=True) == list(range(6))
+    assert mod.take_plan(queue, "c", free, 10) is None
+    assert mod.take_plan(queue, "c", free, 10, strict=True) == list(range(6))
 
 
 @pytest.mark.portable
 @pytest.mark.parametrize("mod", [factory, RECORDS], ids=["factory", "records"])
-@pytest.mark.parametrize(("slots", "jobs"), [(10, 1), (10, 2), (16, 3)])
-def test_one_agent_on_the_lowest_agent_slot_never_holds_a_gate_back(mod, slots, jobs) -> None:
+@pytest.mark.parametrize("slots", [10, 16])
+def test_one_agent_on_the_lowest_agent_slot_never_holds_a_gate_back(mod, slots) -> None:
     """R2, R6: a gate may lock any slot, so one agent left on the lowest slot of the agents' room
     (the gate's weight less one) never keeps a gate from the rest of the pool."""
-    gate = mod.step_weight("gate", slots, jobs)
+    gate = mod.step_weight("gate", slots)
     free = set(range(slots)) - {gate - 1}
-    plan = mod.take_plan([_t("g", "gate", gate)], "g", free, slots, jobs)
+    plan = mod.take_plan([_t("g", "gate", gate)], "g", free, slots)
     assert plan is not None and len(plan) == gate and gate - 1 not in plan, plan
 
 
 @pytest.mark.portable
 @pytest.mark.parametrize("mod", [factory, RECORDS], ids=["factory", "records"])
-@pytest.mark.parametrize(("slots", "jobs"), [(4, 1), (10, 1), (10, 2), (10, 3), (64, 3)])
-def test_gate_jobs_gates_fit_and_one_more_waits(mod, slots, jobs) -> None:
-    """R2: each gate holds one of the first `gate_jobs` slots, its turn, so `gate_jobs` gates
-    start side by side in a pool with room for more, and one more waits; an accept, with no turn
-    of its own, still starts."""
-    gate, free = mod.step_weight("gate", slots, jobs), set(range(slots))
-    for n in range(jobs):
-        plan = mod.take_plan([_t(f"g{n}", "gate", gate)], f"g{n}", free, slots, jobs)
-        assert plan is not None and plan[0] == n, plan
-        free -= set(plan)
+@pytest.mark.parametrize("slots", [4, 10, 64])
+def test_one_gate_fits_and_one_more_waits(mod, slots) -> None:
+    """R2, 481: a gate on its fixed weight holds the one turn, slot 0, so a second waits in a pool
+    with room for more; an accept, with no turn of its own, still starts."""
+    gate, free = mod.step_weight("gate", slots), set(range(slots))
+    plan = mod.take_plan([_t("g0", "gate", gate)], "g0", free, slots)
+    assert plan is not None and plan[0] == 0, plan
+    free -= set(plan)
     assert len(free) >= 1
-    assert mod.take_plan([_t("x", "gate", 1)], "x", free, slots, jobs) is None
-    assert mod.take_plan([_t("c", "accept", 1)], "c", free, slots, jobs) is not None
+    assert mod.take_plan([_t("x", "gate", 1)], "x", free, slots) is None
+    assert mod.take_plan([_t("c", "accept", 1)], "c", free, slots) is not None
 
 
 @pytest.mark.portable
-@pytest.mark.parametrize(("slots", "jobs"), [(1, 1), (2, 1), (4, 1), (10, 1), (10, 2), (64, 3)])
-def test_the_slot_ranges_keep_room_for_a_check(slots, jobs) -> None:
+@pytest.mark.parametrize("slots", [1, 2, 4, 10, 64])
+def test_the_slot_ranges_keep_room_for_a_check(slots) -> None:
     """R6: agents lock only the top `slots - gate_weight + 1`, a gate or an accept any slot; so
     with every agent's slot held and no gate, a check inside one (needing the gate's weight less
     the one its agent holds) still finds its slots and its turn below them."""
-    gate = factory.step_weight("gate", slots, jobs)
-    agents = factory.slot_range("agent", slots, jobs)
+    gate = factory.step_weight("gate", slots)
+    agents = factory.slot_range("agent", slots)
     assert len(agents) == slots - gate + 1 and agents.stop == slots
     for kind in ("gate", "accept"):
-        assert factory.slot_range(kind, slots, jobs) == range(slots)
+        assert factory.slot_range(kind, slots) == range(slots)
     free = set(range(slots)) - set(agents)
     need = gate - 1
     if need:
-        assert factory.take_plan([_t("c", "gate", need)], "c", free, slots, jobs, strict=True)
+        assert factory.take_plan([_t("c", "gate", need)], "c", free, slots, strict=True)
 
 
 @pytest.mark.portable
-@pytest.mark.parametrize(("slots", "jobs"), [(1, 1), (3, 1), (10, 1), (10, 2), (64, 3)])
-def test_the_weight_copies_are_the_factorys(slots, jobs) -> None:
+@pytest.mark.parametrize("slots", [1, 3, 10, 64])
+def test_the_weight_copies_are_the_factorys(slots) -> None:
     """R3, R13: core's copies of the weights and the ranges are the factory's."""
     for name in ("TICKET_KINDS", "GATE_SHARE", "STEP_KINDS"):
         assert getattr(RECORDS, name) == getattr(factory, name), name
     for kind in factory.STEP_KINDS:
-        assert RECORDS.step_weight(kind, slots, jobs) == factory.step_weight(kind, slots, jobs)
-    assert RECORDS.gate_turns(slots, jobs) == factory.gate_turns(slots, jobs)
+        assert RECORDS.step_weight(kind, slots) == factory.step_weight(kind, slots)
+    assert RECORDS.gate_turns(slots) == factory.gate_turns(slots)
     for kind in factory.TICKET_KINDS:
-        assert RECORDS.slot_range(kind, slots, jobs) == factory.slot_range(kind, slots, jobs)
+        assert RECORDS.slot_range(kind, slots) == factory.slot_range(kind, slots)
         for left in (set(range(slots)), set(range(1, slots)), set(range(0, slots, 2))):
             for weight in (1, slots):
                 for turn in (True, False):
-                    got = RECORDS.slot_pick(kind, weight, left, slots, jobs, turn=turn)
-                    want = factory.slot_pick(kind, weight, left, slots, jobs, turn=turn)
+                    got = RECORDS.slot_pick(kind, weight, left, slots, turn=turn)
+                    want = factory.slot_pick(kind, weight, left, slots, turn=turn)
                     assert got == want, (kind, left, turn)
 
 
@@ -357,23 +369,23 @@ def _tt(token: str, kind: str, weight: int, turn: bool) -> dict:
 
 @pytest.mark.portable
 @pytest.mark.parametrize("mod", [factory, RECORDS], ids=["factory", "records"])
-@pytest.mark.parametrize(("slots", "jobs"), [(10, 1), (10, 2), (16, 3)])
-def test_a_gate_with_no_turn_takes_slots_past_the_turns(mod, slots, jobs) -> None:
+@pytest.mark.parametrize("slots", [10, 16])
+def test_a_gate_with_no_turn_takes_slots_past_the_turns(mod, slots) -> None:
     """370 R2: with every turn held and room past them, a gate with no turn gets its whole plan,
     none of it a turn, while a gate needing one gets nothing; with no room past the turns it takes
     a free turn last, as an accept does."""
-    turns = set(mod.gate_turns(slots, jobs))
+    turns = set(mod.gate_turns(slots))
     free = set(range(slots)) - turns
     need = 3
-    plan = mod.take_plan([_tt("f", "gate", need, False)], "f", free, slots, jobs)
+    plan = mod.take_plan([_tt("f", "gate", need, False)], "f", free, slots)
     assert plan is not None and len(plan) == need and not set(plan) & turns, plan
-    assert mod.take_plan([_tt("g", "gate", need, True)], "g", free, slots, jobs) is None
-    assert mod.take_plan([_t("g", "gate", need)], "g", free, slots, jobs) is None, "no turn field"
+    assert mod.take_plan([_tt("g", "gate", need, True)], "g", free, slots) is None
+    assert mod.take_plan([_t("g", "gate", need)], "g", free, slots) is None, "no turn field"
     for kind in ("gate", "accept"):
-        got = mod.slot_pick(kind, slots, set(range(slots)), slots, jobs, turn=False)
-        assert got == mod.slot_pick("accept", slots, set(range(slots)), slots, jobs), kind
+        got = mod.slot_pick(kind, slots, set(range(slots)), slots, turn=False)
+        assert got == mod.slot_pick("accept", slots, set(range(slots)), slots), kind
     # Only the turns free: it takes one of them rather than never start.
-    assert mod.slot_pick("gate", 1, turns, slots, jobs, turn=False) == [min(turns)]
+    assert mod.slot_pick("gate", 1, turns, slots, turn=False) == [min(turns)]
 
 
 @pytest.mark.portable
@@ -386,16 +398,16 @@ def test_a_fit_gate_never_takes_what_a_ticket_ahead_claims(mod) -> None:
     # A fixed gate of 7 with its turn free claims 0 to 3 though it can't start; the fit gate
     # behind gets nothing, and with the gate gone it takes 1 and 2, never the turn.
     for ahead in (_tt("g", "gate", 7, True), _t("c", "accept", 7)):
-        assert mod.take_plan([ahead, fit], "f", {0, 1, 2, 3}, 10, 1) is None, ahead
-    assert mod.take_plan([fit], "f", {0, 1, 2, 3}, 10, 1) == [1, 2]
+        assert mod.take_plan([ahead, fit], "f", {0, 1, 2, 3}, 10) is None, ahead
+    assert mod.take_plan([fit], "f", {0, 1, 2, 3}, 10) == [1, 2]
     # An agent ahead claims the top of its room; the fit gate takes from below it.
-    assert mod.take_plan([_t("a", "agent", 1), fit], "f", {8, 9}, 10, 1) is None
-    assert mod.take_plan([_t("a", "agent", 1), fit], "f", {7, 8, 9}, 10, 1) == [7, 8]
+    assert mod.take_plan([_t("a", "agent", 1), fit], "f", {8, 9}, 10) is None
+    assert mod.take_plan([_t("a", "agent", 1), fit], "f", {7, 8, 9}, 10) == [7, 8]
     # The turn a fit gate held frees beside two slots past it: the fixed gate ahead claims all
     # three, and a fit gate behind it gets none.
     queue = [_tt("g", "gate", 3, True), fit]
-    assert mod.take_plan(queue, "g", {0, 8, 9}, 10, 1) == [0, 8, 9]
-    assert mod.take_plan(queue, "f", {0, 8, 9}, 10, 1) is None
+    assert mod.take_plan(queue, "g", {0, 8, 9}, 10) == [0, 8, 9]
+    assert mod.take_plan(queue, "f", {0, 8, 9}, 10) is None
 
 
 # ---------------------------------------------------------------- the pool, held (R2, R6, R10)
@@ -414,32 +426,29 @@ def _full(root: Path, machine: dict, kind: str, change: str) -> None:
         raise AssertionError(f"a {kind} found room")
 
 
-@pytest.mark.parametrize(("slots", "jobs"), [(4, 1), (8, 2), (10, 3)])
-def test_gate_jobs_still_bounds_the_gates_at_once(tmp_path, monkeypatch, slots, jobs) -> None:
-    """R2: `gate_jobs` gates run side by side in the pool, each on its turn, and one more waits,
-    though the pool has slots to spare."""
+@pytest.mark.parametrize("slots", [4, 8, 10])
+def test_one_turn_bounds_the_gates_at_once(tmp_path, monkeypatch, slots) -> None:
+    """R2, 481: one gate on its fixed weight runs on the one turn, and one more waits, though the
+    pool has slots to spare."""
     root = _repo(tmp_path)
     monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
-    machine = factory.machine_of(slots, jobs)
+    machine = factory.machine_of(slots)
     with ExitStack() as stack:
-        for n in range(jobs):
-            slot, waited = stack.enter_context(
-                factory.machine_slots(root, machine, f"00{n}-gate", "gate")
-            )
-            assert waited == 0.0 and slot == n, "a gate's first slot is its turn"
+        slot, waited = stack.enter_context(factory.machine_slots(root, machine, "000-gate", "gate"))
+        assert waited == 0.0 and slot == 0, "a gate's first slot is its turn"
         _full(root, machine, "gate", "009-one-more")
         # An agent still finds room: the gates never fill the whole pool.
         with factory.machine_slots(root, machine, "010-agent", "agent") as (slot, waited):
             assert waited == 0.0 and slot == slots - 1
 
 
-@pytest.mark.parametrize(("slots", "jobs"), [(1, 1), (4, 1), (10, 1), (10, 2), (16, 1)])
-def test_agents_never_fill_the_room_a_check_needs(tmp_path, monkeypatch, slots, jobs) -> None:
+@pytest.mark.parametrize("slots", [1, 4, 10, 16])
+def test_agents_never_fill_the_room_a_check_needs(tmp_path, monkeypatch, slots) -> None:
     """R6, R7: agent sessions together hold at most `slots - gate_weight + 1` slots; with them
     all held and no gate, a check inside one of them starts at once."""
     root = _repo(tmp_path)
     monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
-    machine = factory.machine_of(slots, jobs)
+    machine = factory.machine_of(slots)
     room = slots - machine["gate_weight"] + 1
     with ExitStack() as stack:
         for n in range(room):
@@ -871,8 +880,8 @@ def test_a_check_inside_an_agent_starts_past_a_gate_that_cannot(tmp_path, capfd,
 def _not_strict(real):
     """`_take_place()` as a check outside any agent asks it, whatever it is told."""
 
-    def place(fds, queue, mine, slots, gate_jobs, strict):
-        return real(fds, queue, mine, slots, gate_jobs, False)
+    def place(fds, queue, mine, slots, strict):
+        return real(fds, queue, mine, slots, False)
 
     return place
 
@@ -2192,7 +2201,7 @@ def test_command_slots_fall_back_to_the_whole_session_hold(
     code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
     assert code == 0, out
     [s] = seen
-    assert s["weight"] == factory.step_weight("agent", 4, 1) and s["commands"] is None
+    assert s["weight"] == factory.step_weight("agent", 4) and s["commands"] is None
     if why != "no pool":
         assert [(h["change"], h["step"], h["weight"]) for h in s["holds"]] == [(NAME, "agent", 1)]
 
@@ -3707,7 +3716,7 @@ def test_a_step_waiting_for_cores_puts_them_in_its_ticket(tmp_path, monkeypatch)
 
 
 def test_two_gates_admitted_by_fit_run_at_once(tmp_path, monkeypatch, capsys) -> None:
-    """370 R3: under `gate_jobs = 1`, two gates admitted by fit whose cores fit together both
+    """370 R3: under the one turn, two gates admitted by fit whose cores fit together both
     start at once, neither waiting nor holding the turn, each held `fit`."""
     root, machine = _fit_pool(tmp_path, monkeypatch)
     _seed(root, "gate", "normal", 2.0)
@@ -3724,30 +3733,33 @@ def test_two_gates_admitted_by_fit_run_at_once(tmp_path, monkeypatch, capsys) ->
 
 
 def test_a_gate_on_its_fixed_weight_still_waits_for_a_turn(tmp_path, monkeypatch, capsys) -> None:
-    """370 R4: in a pool of 10 under `gate_jobs = 3` (turns 0 to 2, a fixed gate 2 slots), a
-    fixed gate, a fit gate and two more fixed gates all start, the fit gate on no turn; a fourth
-    gate on its fixed weight (no history at its level) waits for a turn though three slots are
-    free."""
+    """370 R4, 481: in a pool of 10 (one turn, a fixed gate 7 slots), a fixed gate and a fit gate
+    both start, the fixed gate on the turn and the fit gate on none; with the turn held and nine
+    slots free, a second gate on its fixed weight (no history at its level) waits for it."""
     root, _ = _fit_pool(tmp_path, monkeypatch)
     monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
-    machine = factory.machine_of(10, 3)
+    machine = factory.machine_of(10)
     _seed(root, "gate", "normal", 0.5)
     _readings(monkeypatch, 0.0)
     with ExitStack() as stack:
-        for change, level in (("001-a", "land"), ("002-f", "normal"), ("003-b", "land"),
-                              ("004-c", "land")):  # fmt: skip
+        for change, level in (("001-a", "land"), ("002-f", "normal")):
             _, waited = stack.enter_context(
                 factory.machine_slots(root, machine, change, "gate", level)
             )
             assert waited == 0.0, change
-        assert _mine(root, "002-f")["slots"] == [4] and _mine(root, "002-f")["admitted"] == "fit"
-        assert len(_holds(root)) == 4
+        assert 0 in _mine(root, "001-a")["slots"] and len(_mine(root, "001-a")["slots"]) == 7
+        fit = _mine(root, "002-f")
+        assert fit["admitted"] == "fit" and 0 not in fit["slots"], fit
+    with ExitStack() as stack:
+        fd = os.open(_common(root) / factory.SLOT_NAME.format(0), os.O_RDWR | os.O_CREAT)
+        stack.callback(os.close, fd)
+        assert factory._try_lock(fd)
         with (
             pytest.raises(factory.SlotWaitExpired),
             factory.machine_slots(root, machine, "009-d", "gate", "land"),
         ):
-            raise AssertionError("a fourth gate on its fixed weight ran with no turn free")
-    assert "009-d: waiting for 2 gate slots (7 of 10 in use)" in capsys.readouterr().err
+            raise AssertionError("a second gate on its fixed weight ran with no turn free")
+    assert "009-d: waiting for 7 gate slots (1 of 10 in use)" in capsys.readouterr().err
 
 
 def test_a_fit_gate_that_falls_back_needs_a_turn_again(tmp_path, monkeypatch, capsys) -> None:
@@ -3888,15 +3900,15 @@ def test_a_fit_gate_waiting_on_cores_keeps_the_turn_from_those_behind(mod) -> No
     every = set(range(10))
     for cause, starts in (("cpu", False), ("slots", True), (None, True)):
         ahead = {**_tt("f", "gate", 2, False), "cause": cause}
-        plan = mod.take_plan([ahead, fixed], "g", every, 10, 1)
+        plan = mod.take_plan([ahead, fixed], "g", every, 10)
         assert (plan is not None) is starts, (cause, plan)
     ahead = {**_tt("f", "gate", 2, False), "cause": "cpu"}
     # An accept behind can't take the turn either; it takes from the rest.
-    assert mod.take_plan([ahead, _t("c", "accept", 7)], "c", every, 10, 1) == list(range(3, 10))
-    assert mod.take_plan([ahead, _t("c", "accept", 8)], "c", every, 10, 1) is None
+    assert mod.take_plan([ahead, _t("c", "accept", 7)], "c", every, 10) == list(range(3, 10))
+    assert mod.take_plan([ahead, _t("c", "accept", 8)], "c", every, 10) is None
     # A gate needing a turn ahead of it is untouched: it already holds the turn back.
     held = {**_tt("h", "gate", 2, True), "cause": "cpu"}
-    assert mod.take_plan([held, _t("c", "accept", 8)], "c", every, 10, 1) == list(range(2, 10))
+    assert mod.take_plan([held, _t("c", "accept", 8)], "c", every, 10) == list(range(2, 10))
 
 
 @pytest.mark.portable
@@ -3910,19 +3922,19 @@ def test_a_nested_check_passes_a_gate_waiting_on_cores(mod) -> None:
     free = set(range(9))
     ahead = {**_tt("f", "gate", 6, False), "cause": "cpu"}
     check = _t("c", "gate", 6)
-    assert mod.take_plan([ahead, check], "c", free, 10, 1, strict=True) == list(range(6))
-    assert mod.take_plan([ahead, check], "c", free, 10, 1) is None, "370 D1, not nested"
+    assert mod.take_plan([ahead, check], "c", free, 10, strict=True) == list(range(6))
+    assert mod.take_plan([ahead, check], "c", free, 10) is None, "370 D1, not nested"
     # Waiting on slots or memory, or not waiting yet, the fit gate still claims what fits now.
     for cause in ("slots", "memory", None):
         waiting = {**ahead, "cause": cause}
-        assert mod.take_plan([waiting, check], "c", free, 10, 1, strict=True) is None, cause
+        assert mod.take_plan([waiting, check], "c", free, 10, strict=True) is None, cause
     # D5: any ticket waiting on cores, an agent command among them, claims nothing from it.
     free = {0, 1, 2, 3, 4, 9}
     agent = {**_t("a", "agent", 1), "cause": "cpu"}
-    plan = mod.take_plan([agent, check], "c", free, 10, 1, strict=True)
+    plan = mod.take_plan([agent, check], "c", free, 10, strict=True)
     assert plan == [0, 1, 2, 3, 4, 9], plan
-    assert mod.take_plan([agent, check], "c", free, 10, 1) is None, "not nested"
-    assert mod.take_plan([{**agent, "cause": None}, check], "c", free, 10, 1, strict=True) is None
+    assert mod.take_plan([agent, check], "c", free, 10) is None, "not nested"
+    assert mod.take_plan([{**agent, "cause": None}, check], "c", free, 10, strict=True) is None
 
 
 def test_the_nested_check_deadlock_of_2026_12_19_clears(tmp_path, monkeypatch) -> None:

@@ -913,7 +913,7 @@ from pathlib import Path
 spec = importlib.util.spec_from_file_location("factory_child", sys.argv[1])
 factory = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(factory)
-one = factory.machine_of(1, 1)
+one = factory.machine_of(1)
 with factory.machine_slots(Path(sys.argv[2]), one, "008-reopen-drafts") as (slot, waited):
     print(f"held {slot}", flush=True)
     time.sleep(60)
@@ -946,7 +946,7 @@ def test_a_killed_gate_frees_its_slot(tmp_path) -> None:
     import time
 
     start = time.monotonic()
-    with factory.machine_slots(root, factory.machine_of(1, 1), NAME) as (slot, waited):
+    with factory.machine_slots(root, factory.machine_of(1), NAME) as (slot, waited):
         assert slot == 0
     assert time.monotonic() - start < 2, "the slot outlived its gate"
     assert lock.is_file(), "the file stays; only the lock goes"
@@ -959,7 +959,7 @@ from pathlib import Path
 spec = importlib.util.spec_from_file_location("sdlc_child", sys.argv[1])
 sdlc = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sdlc)
-one = {"slots": 1, "gate_jobs": 1, "gate_weight": 1}
+one = {"slots": 1, "gate_weight": 1}
 with sdlc._hand_slot(Path(sys.argv[2]), one, "009-other", 60) as (slot, waited):
     print(f"held {slot}", flush=True)
     time.sleep(60)
@@ -1109,7 +1109,7 @@ def test_a_killed_check_frees_its_slot(tmp_path) -> None:
         check.kill()
         check.wait()
         start = time.monotonic()
-        with factory.machine_slots(root, factory.machine_of(1, 1), NAME) as (slot, _):
+        with factory.machine_slots(root, factory.machine_of(1), NAME) as (slot, _):
             assert slot == 0
         assert time.monotonic() - start < 2, "the slot outlived its check"
     finally:
@@ -1161,7 +1161,7 @@ def test_a_timed_out_gate_records_its_tail_and_frees_its_slots(tmp_path, capsys,
     orphans.assert_gone(pid)
     record = (root / ".sdlc" / "work" / NAME / "build" / "round-1.gate.md").read_text("utf-8")
     assert "started" in record and "timed out after 0.5s" in record, record
-    with factory.machine_slots(root, factory.machine_of(1, 1), NAME) as (slot, _):
+    with factory.machine_slots(root, factory.machine_of(1), NAME) as (slot, _):
         assert slot == 0
 
 

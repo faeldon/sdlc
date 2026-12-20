@@ -2666,10 +2666,10 @@ def read_ticket(text: str) -> dict | None:
     }
 
 
-def step_weight(kind: str, slots: int, gate_jobs: int) -> int:
+def step_weight(kind: str, slots: int) -> int:
     """`factory.py`'s `step_weight()`: the slots a step of `kind` takes from a pool of `slots`."""
     if kind in ("gate", "accept"):
-        weight = max(1, (slots * GATE_SHARE[0] // GATE_SHARE[1]) // max(1, gate_jobs))
+        weight = max(1, slots * GATE_SHARE[0] // GATE_SHARE[1])
     elif kind == "agent":
         weight = 1
     elif kind == "ui-agent":
@@ -2679,27 +2679,27 @@ def step_weight(kind: str, slots: int, gate_jobs: int) -> int:
     return max(1, min(weight, slots))
 
 
-def gate_turns(slots: int, gate_jobs: int) -> range:
-    """`factory.py`'s `gate_turns()`: the slots one of which every gate on its fixed weight
-    holds; a gate admitted by fit takes no turn."""
-    return range(0, min(slots, max(1, gate_jobs)))
+def gate_turns(slots: int) -> range:
+    """`factory.py`'s `gate_turns()`: the one slot every gate on its fixed weight holds; a gate
+    admitted by fit takes no turn."""
+    return range(0, min(slots, 1))
 
 
-def slot_range(kind: str, slots: int, gate_jobs: int) -> range:
+def slot_range(kind: str, slots: int) -> range:
     """`factory.py`'s `slot_range()`: the slots a ticket of `kind` may lock."""
     if kind == "agent":
-        return range(step_weight("gate", slots, gate_jobs) - 1, slots)
+        return range(step_weight("gate", slots) - 1, slots)
     return range(0, slots)
 
 
 def slot_pick(
-    kind: str, weight: int, left: set[int], slots: int, gate_jobs: int, *, turn: bool = True
+    kind: str, weight: int, left: set[int], slots: int, *, turn: bool = True
 ) -> list[int]:
     """`factory.py`'s `slot_pick()`: the slots of `left` a ticket of `kind` would take; a gate
     with `turn` False, admitted by fit, takes no turn first, as an accept."""
     if kind == "agent":
-        return [k for k in reversed(slot_range(kind, slots, gate_jobs)) if k in left][:weight]
-    turns = gate_turns(slots, gate_jobs)
+        return [k for k in reversed(slot_range(kind, slots)) if k in left][:weight]
+    turns = gate_turns(slots)
     first = []
     if kind == "gate" and turn:
         first = [k for k in turns if k in left][:1]
@@ -2711,7 +2711,7 @@ def slot_pick(
 
 
 def take_plan(
-    queue: list[dict], mine: str, free: set[int], slots: int, gate_jobs: int, strict: bool = False
+    queue: list[dict], mine: str, free: set[int], slots: int, strict: bool = False
 ) -> list[int] | None:
     """`factory.py`'s `take_plan()`: the slots ticket `mine` takes now, or None while it waits;
     a fit gate ahead waiting for cores keeps a free turn from those behind it, but from no check
@@ -2719,14 +2719,14 @@ def take_plan(
     left = set(free)
     for ticket in queue:
         turn = ticket.get("turn", True)
-        avail = slot_pick(ticket["kind"], ticket["weight"], left, slots, gate_jobs, turn=turn)
+        avail = slot_pick(ticket["kind"], ticket["weight"], left, slots, turn=turn)
         if ticket["token"] == mine:
             return avail if len(avail) >= ticket["weight"] else None
         if strict and (len(avail) < ticket["weight"] or ticket.get("cause") == "cpu"):
             continue
         left -= set(avail)
         if ticket["kind"] == "gate" and not turn and ticket.get("cause") == "cpu":
-            left -= set(slot_pick("gate", 1, left, slots, gate_jobs))
+            left -= set(slot_pick("gate", 1, left, slots))
     return None
 
 
