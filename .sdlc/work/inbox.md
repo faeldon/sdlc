@@ -29,12 +29,6 @@ Raised 2026-11-21.
 Ready-and-waiting is 29% of a factory change's lead time (n 117), and 92% of it is "rest": no train, dialog, gate, slot or check was timed. It is the largest share of lead time with no cause, larger than the gate's 6%. Time the stretch from `stage: test` to the first landing step as a cause of its own (ready, no landing started), so the next retrospective can say whether it is the person's choice or something the factory could shorten. Raised by the retrospective of 2026-12-20.
 Theme: retro
 
-## [2026-12-20-13] [idea] Split `landing.py`'s train and patch-round code into modules of their own
-
-`plugins/factory/scripts/landing.py` (5,385 lines, up 1,075) is in 3 of the 9 changes with an attributed escape (104, 139, 456) and 27 of the window's changes touched it. Its train loop and its patch-round handling move into modules loaded and bound as `landing.py` is, its tests along the same seam. Raised by the retrospective of 2026-12-20.
-After: 2026-12-20-12
-Theme: factory
-
 ## [2026-12-20-14] [idea] Rethink `scripts/factory_records.py`: one reader of a run's records, not pinned copies
 
 `scripts/factory_records.py` was touched by 26 of the window's 117 changes, 12 of the last 30, and grew to 3,236 lines, because each record `factory.py` adds or changes needs its parsing copied there and pinned by `tests/test_modules.py`. Two copies of one rule drift (2026-12-20-6 was the same rule missing in both). Weigh a pure module of the record readers both scripts load by path, `factory.py` still never importing `sdlc.py`, against keeping the copies. Raised by the retrospective of 2026-12-20.
