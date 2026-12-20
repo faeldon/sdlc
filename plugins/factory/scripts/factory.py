@@ -10631,7 +10631,7 @@ def _claude(
     finally:
         if log is not None and prefix is not None:
             # A newer `claude`'s rule matching (425), then the audit's finding: one line.
-            notes = (rules_note(plan["version"]), command_audit(plan, log, done))
+            notes = (rules_told(plan["where"], plan["version"]), command_audit(plan, log, done))
             AGENT_HOLD["note"] = "; ".join(n for n in notes if n) or None
             with suppress(OSError):
                 prefix.unlink(missing_ok=True)
@@ -10680,7 +10680,8 @@ RULES_MATCH_FROM = (2, 1, 346)
 # pinned by `tests/test_modules.py`, for `status`.
 RULES_MATCH_CONFIRMED = (2, 1, 346)
 # The `claude` version the newest per-command session ran under, in the git common dir: written by
-# `command_slots()` from the version it already read, read by `start` and `status`.
+# `command_slots()` from the version it already read, read by `start` and `status`; and `told`,
+# the version an agent's exit last said the note for (`rules_told()`, 487).
 CLAUDE_SEEN = "sdlc-factory-claude-seen.json"
 
 
@@ -10708,6 +10709,27 @@ def seen_note(text: str) -> str | None:
     except ValueError:
         return None
     return rules_note(data.get("version")) if isinstance(data, dict) else None
+
+
+def rules_told(where: Path, version: str) -> str | None:
+    """`rules_note()` for an agent's exit, said once a version (487): the note the first exit
+    under `version` meets, recorded as `CLAUDE_SEEN`'s `told`, and None at a later exit whose
+    `told` already names it. `start` and `status` read `version` alone and say it as before. A
+    record that won't read or write leaves the note said, never dropped."""
+    note = rules_note(version)
+    if note is None:
+        return None
+    path = where / CLAUDE_SEEN
+    try:
+        seen = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        seen = None
+    seen = seen if isinstance(seen, dict) else {"version": version}
+    if seen.get("told") == version:
+        return None
+    with suppress(OSError):
+        _record_write(path, json.dumps({**seen, "told": version}) + "\n")
+    return note
 
 
 # Written only by the audit (`command_audit()`, R11) when a session's command ran unheld: the
@@ -10961,6 +10983,10 @@ def command_slots(root: Path, change: str, level: str, record: Path | None) -> d
             return None
     with suppress(OSError):
         seen = {"version": _version_text(version), "at": _utc_now()}
+        # The version an agent's exit last told (`rules_told()`, 487), kept across sessions.
+        with suppress(OSError, ValueError, AttributeError):
+            told = json.loads((where / CLAUDE_SEEN).read_text(encoding="utf-8")).get("told")
+            seen |= {"told": told} if isinstance(told, str) else {}
         _record_write(where / CLAUDE_SEEN, json.dumps(seen) + "\n")
     return {"root": root, "change": change, "level": level, "record": record, "where": where,
             "version": _version_text(version)}  # fmt: skip
@@ -12753,6 +12779,7 @@ IMPACTS = ("major", "minor", "patch", "none")
 IMPACT_RE = re.compile(r"^\s*- IMPACT:\s*(major|minor|patch|none)\b")
 # Who passed the batch's gate, on each landed change's commit: the person, or no one (`auto`).
 LANDED = "Sdlc-Landed"
+
 FRESH_SKIPPED = "Fresh review: skipped, the factory's rounds stand in"
 # What the approver proposes for each undone notes.md item, and for each irreversible path the
 # diff touches: read by land-check, which shows them, and by land, which writes them. A

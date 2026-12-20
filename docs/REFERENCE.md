@@ -997,7 +997,10 @@ machine short of memory because of a process outside the factory parks the same 
 (`column()` in `sdlc.py`, which the board calls): `■ Planned`, `■ Designing`, `■ Building`, `■
 Ready` and `■ Landing`, each with its count, and one with nothing under it printed alone. `Landing`
 lists each shipped or dropped change waiting on close, a stopped rebase's included, on a `→
-/sdlc:close NNN` line, and a factory landing in flight on its change's line.
+/sdlc:close NNN` line, but `→ /sdlc-factory:land NNN` for one a stopped train put back (its
+landing commit on its branch, no `Close` commit for it on the base), which lands again through the
+train's gate, and a factory landing in flight on its change's line. The board's next step says the
+same.
 
 `■ Stalled`, just above Needs you and printed only when it holds a change, lists each factory
 change at `build` left idle at a step only its supervisor takes: its line, and under it `stalled at

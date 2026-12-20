@@ -3770,6 +3770,30 @@ def test_status_lists_a_change_closing_or_rebasing_under_landing(repo, monkeypat
 
 
 @pytest.mark.portable
+def test_a_put_back_change_names_the_factory_s_landing(repo, monkeypatch, capsys) -> None:
+    """487: a shipped change a stopped train put back (its landing commit, `Sdlc-Landed:` on it, at
+    its branch's tip, and no `Close` commit for it on the base) names `/sdlc-factory:land NNN` in
+    `status` and on the board, as the factory's `_unlanded_shipped()` reads it; one shipped by hand
+    still names `/sdlc:close NNN`, and so does the put-back one once its `Close` commit is on the
+    base."""
+    folder = _worktree(repo, "033-draft-back", 1, "shipped", commit=["src/back.py"], factory=True)
+    tree = sdlc.checkout_of(folder)
+    _git(tree, "commit", "-q", "--allow-empty", "-m", "Draft back",
+         "-m", f"{factory.LANDED}: by=person")  # fmt: skip
+    hand = _hand_at_state(repo, "landing")
+    out, _ = _status(repo, monkeypatch, capsys)
+    assert f"033  {'draft-back':<28} → /sdlc-factory:land 033\n" in out, out
+    assert f"067  {'hand-landing':<28} → /sdlc:close 067\n" in out, out
+    cards = _cards(repo)
+    assert cards["033-draft-back"]["next"] == "/sdlc-factory:land 033"
+    assert cards[hand]["next"] == "/sdlc:close 067"
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "Close 033-draft-back")
+    out, _ = _status(repo, monkeypatch, capsys)
+    assert f"033  {'draft-back':<28} → /sdlc:close 033" in out, out
+    assert _cards(repo)["033-draft-back"]["next"] == "/sdlc:close 033"
+
+
+@pytest.mark.portable
 def test_status_places_each_change_under_its_board_column(repo, monkeypatch, capsys) -> None:
     """151 R9: one change built by hand and one by the factory at each of the six states, each
     under the `status` heading that is its board column's label."""

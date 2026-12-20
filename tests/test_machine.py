@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import threading
@@ -2977,6 +2978,35 @@ def test_agent_says_a_newer_claude_in_its_note(
         assert out["note"].startswith(said + "; ") and "per-command holds are off" in out["note"]
     else:
         assert out["note"] == said, out
+
+
+def test_agent_says_a_newer_claude_once_per_version(
+    tmp_path, capsys, monkeypatch, slots_on
+) -> None:
+    """487: `agent` says a newer `claude` at the first exit that meets its version, recorded as
+    `told` in `CLAUDE_SEEN`, and not at a later exit under the same version; a version newer
+    still is said again, once; `status` and `start` read `version` as before."""
+    root = _pool(tmp_path, monkeypatch)
+    seen = _common(root) / factory.CLAUDE_SEEN
+    folder = root / ".sdlc" / "work" / NAME
+    fresh = tmp_path / "fresh"
+    shutil.copytree(folder, fresh)
+
+    def exit_note() -> str | None:
+        # Each exit a fresh round-1 build of the same change, its folder as it began.
+        shutil.rmtree(folder)
+        shutil.copytree(fresh, folder)
+        return _audited(root, capsys, monkeypatch, 0).get("note")
+
+    monkeypatch.setattr(factory, "_claude_version", lambda: NEWER)
+    said = factory.rules_note(factory._version_text(NEWER))
+    assert exit_note() == said
+    assert exit_note() is None, "said once for this version"
+    assert factory.seen_note(seen.read_text(encoding="utf-8")) == said, "status still reads it"
+    later = (*NEWER[:-1], NEWER[-1] + 1)
+    monkeypatch.setattr(factory, "_claude_version", lambda: later)
+    assert exit_note() == factory.rules_note(factory._version_text(later))
+    assert exit_note() is None
 
 
 def test_a_failed_session_still_removes_its_log_and_wrapper(

@@ -53,8 +53,8 @@ under its title: it is neither in flight nor merely quiet, but waiting on the pe
 **The open changes come under the board's states**, in its order: `■ Planned`, `■ Designing`,
 `■ Building`, `■ Ready` and `■ Landing`, each with its count, an empty one alone. They are the
 board's columns by the same rule, so a change is under the heading its card is in. `Landing` holds
-the shipped or dropped changes waiting on close, each a `→ /sdlc:close NNN` line, and a factory
-landing in flight.
+the shipped or dropped changes waiting on close, each a `→ /sdlc:close NNN` line (`→
+/sdlc-factory:land NNN` for one a stopped train put back), and a factory landing in flight.
 
 **`■ Stalled`, when it shows, sits just above it**: each factory change left idle at a step its
 supervisor owes, with nothing running on it, and under it `stalled at <step> since HH:MM UTC:
@@ -181,7 +181,8 @@ change in flight (marked neither `quiet` nor `stopped`) is never picked: say it'
 shape line.
 
 1. Anything `vet --strict` flags as broken — fix the pipeline before extending it.
-2. A `→ /sdlc:close NNN` line under `Landing` — `/sdlc:close NNN` lands it.
+2. A `→ /sdlc:close NNN` line under `Landing` — `/sdlc:close NNN` lands it; a `→
+   /sdlc-factory:land NNN` line, a change a stopped train put back, lands through the factory.
 3. A `stopped` change, or a quiet one already at `stage: build` or later — finish what's started
    before opening more. A stopped one's command is its own `→` line, and its `⚠` lines are the why.
 4. A quiet change others are declared to depend on: nothing that reads a thing can be built, or

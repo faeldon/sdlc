@@ -514,6 +514,11 @@ def _entry(
         # Opened with no person's yes (216): the page marks autopilot's.
         "opened_by": rec.get("opened_by"),
     }  # fmt: skip
+    # A shipped change a stopped train put back (487), as `status` reads it: landed again through
+    # the factory, never closed by hand.
+    entry["put_back"] = rec["stage"] == "shipped" and read(
+        "its branch", lambda: sdlc.put_back(home, name, trunk), False
+    )
     # When it was opened (455 R9), for its foot and its wait.
     entry["opened"], opened = read("intent.md", lambda: _opened(folder, rec), (None, None))
     entry["opened_ago"] = None if opened is None else round(now - opened)
@@ -1314,7 +1319,11 @@ def next_action(entry: dict) -> str:
             f"/sdlc-factory:land {entry['id']} if its session ended"
         )
     if stage in CLOSED:
-        return f"/sdlc:close {entry['id']}"
+        return (
+            f"/sdlc-factory:land {entry['id']}"
+            if entry.get("put_back")
+            else f"/sdlc:close {entry['id']}"
+        )
     if entry.get("stopped"):
         if mend := sdlc.mend_running(entry):
             # A stop its supervisor is mending (233): the person waits, unless its session ended.

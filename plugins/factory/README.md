@@ -436,8 +436,9 @@ spec.
   otherwise. Nothing checks the reading on a newer `claude` by itself, so the factory says so:
   each per-command session records the `claude` it ran under in
   `sdlc-factory-claude-seen.json` in the git common dir, from the version it already read, and
-  while that is newer than the newest one rechecked (`RULES_MATCH_CONFIRMED`, 2.1.346), `agent`'s
-  `note`, `start`'s `warnings` and `status`, under `■ Machine`, each say so in one line. The holds
+  while that is newer than the newest one rechecked (`RULES_MATCH_CONFIRMED`, 2.1.346), `start`'s
+  `warnings` and `status`, under `■ Machine`, each say so in one line, and `agent`'s `note` says it
+  once a version, at the first exit under it (the file's `told`). The holds
   behave as before and nothing is refused. Rechecking is a person's step: in an empty scratch
   folder, run a nested `claude -p --output-format stream-json --verbose --setting-sources ''
   --strict-mcp-config --permission-prompts none --permission-mode <mode>` session, once under

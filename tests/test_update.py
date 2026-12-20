@@ -372,6 +372,27 @@ def test_in_place_is_never_told(
     assert _network(argvs) == []
 
 
+def test_a_clone_beside_an_older_install_is_never_told(
+    tmp_path: Path, host: Path, plugin: Path, claude: dict, argvs: list, capsys, monkeypatch
+) -> None:
+    """487: a session running a clone read in place, newer than the release, with an older
+    marketplace install beside it that applies here (the recorded rows' 1.10.0) and the day's check
+    that install's copy left in the shared cache: the clone's hook prints no version line, and its
+    `status` none either, so the older install's version is never said against the running one."""
+    assert _hook(host, capsys), "the cached copy's own check says its line"
+    clone = tmp_path / "clone"
+    _manifest(clone, "1.12.0", sdlc.release_source())
+    (clone / ".git").mkdir()
+    monkeypatch.setattr(sdlc, "PLUGIN_DIR", clone)
+    argvs.clear()
+    assert _hook(host, capsys) == ""
+    assert sdlc.updates.update_nudge(host) is None
+    assert sdlc.cli_status(host, host, argparse.Namespace(all=False)) == 0
+    out = capsys.readouterr().out
+    assert "■ Update" not in out and "1.10.0" not in out, out
+    assert _network(argvs) == []
+
+
 def test_an_unreadable_git_is_read_in_place(tmp_path: Path, monkeypatch) -> None:
     """267: a sandbox that refuses a read of the running copy's `.git` (the skills' cases) gets
     an answer, never a traceback, and the answer is in place: nothing is checked or told."""

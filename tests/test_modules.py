@@ -2280,6 +2280,28 @@ def test_preview_cut_is_a_pinned_copy() -> None:
         assert _source_of(SDLC_PY, name) == _source_of(FACTORY_PY, name), name
 
 
+def test_landed_tip_is_the_factorys() -> None:
+    """487: core reads a change a stopped train put back by the factory's own rule, a pinned copy
+    of `landing.py`'s `landed_tip()`, the factory's names in it read bare, and of `factory.py`'s
+    `frontmatter()` it reads with, under `LANDED`'s value (which
+    `test_every_shared_name_is_the_factorys` compares); and it judges a tip as the factory does."""
+    theirs = _source_of(LANDING_PY, "landed_tip").replace("factory.", "")
+    assert _source_of(RECORDS_PY, "landed_tip") == theirs
+    assert _source_of(RECORDS_PY, "frontmatter") == _source_of(FACTORY_PY, "frontmatter")
+    records = _load("factory_records_landed", RECORDS_PY)
+    factory = _load("factory_landed_theirs", FACTORY_PY)
+    assert records.LANDED == factory.LANDED
+    shipped, built = "---\nid: 033\nstage: shipped\n---\n", "---\nstage: build\n---\n"
+    for body, intent, want in [
+        (f"Draft back\n\n{factory.LANDED}: by=person\n", shipped, True),
+        (f"Draft back\n\n{factory.LANDED}: by=auto", shipped, True),
+        ("Draft back\n\nSdlc-Findings: 0\n", shipped, False),  # shipped by hand
+        (f"Draft back\n\n{factory.LANDED}: by=person\n", built, False),
+        (f"Draft back\n\n{factory.LANDED}: by=person\n", "", False),  # no intent at the tip
+    ]:
+        assert records.landed_tip(body, intent) is factory.landing.landed_tip(body, intent) is want
+
+
 @pytest.mark.parametrize("script", [SDLC_PY, FACTORY_PY], ids=["sdlc", "factory"])
 def test_preview_cut_keeps_forty_lines(script: Path) -> None:
     """210 R4: past 40 lines a preview keeps the first 40 and names how many more there are, and

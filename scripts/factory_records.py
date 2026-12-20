@@ -612,6 +612,39 @@ def landing(folder: Path, stage: str | None) -> tuple[bool, str | None]:
     return name in LAND_STEPS and name not in LAND_STOPS, None
 
 
+# A change a stopped train put back (487): its branch's tip is the landing's commit, which names
+# who passed the batch's gate on this trailer, and no `Close` commit for it is on the base. The
+# caller runs git (`sdlc.put_back()`); these copies of `factory.py`'s and `landing.py`'s judge what
+# it read.
+LANDED = "Sdlc-Landed"
+
+
+def frontmatter(text: str) -> dict[str, str]:
+    """The `key: value` lines of a `---` block, as text. Enough for `tier` and `stage`."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}
+    out: dict[str, str] = {}
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        key, sep, value = line.partition(":")
+        if sep:
+            out[key.strip()] = value.strip()
+    return out
+
+
+def landed_tip(body: str, intent: str) -> bool:
+    """Whether a branch tip is a landing's commit, from its message and its `intent.md` there:
+    `Sdlc-Landed:` on a line of the message, and the intent at `stage: shipped`. A tip with no
+    intent is "" and never one. `_landing_commit()` reads a tip by it, and `sdlc`'s status and
+    board a change a train put back (487); `factory_records.py` holds the same source, reading
+    the factory's names as its own. Pure."""
+    if f"\n{LANDED}: " not in "\n" + body.strip():
+        return False
+    return frontmatter(intent.strip()).get("stage") == "shipped"
+
+
 def in_train(folder: Path, stage: str | None) -> bool:
     """Whether a factory landing in flight in `folder` (`landing()`) has a place in a train
     (`TRAIN: k of n`), so a `train --run` takes its steps, and the train's run lock

@@ -3564,6 +3564,17 @@ def _write_train_record(root: Path, folder: Path, state: dict, name: str) -> Non
     (folder / factory.LAND_TRAIN).write_text(text, encoding="utf-8", newline="\n")
 
 
+def landed_tip(body: str, intent: str) -> bool:
+    """Whether a branch tip is a landing's commit, from its message and its `intent.md` there:
+    `Sdlc-Landed:` on a line of the message, and the intent at `stage: shipped`. A tip with no
+    intent is "" and never one. `_landing_commit()` reads a tip by it, and `sdlc`'s status and
+    board a change a train put back (487); `factory_records.py` holds the same source, reading
+    the factory's names as its own. Pure."""
+    if f"\n{factory.LANDED}: " not in "\n" + body.strip():
+        return False
+    return factory.frontmatter(intent.strip()).get("stage") == "shipped"
+
+
 def _landing_commit(tree: Path, name: str) -> str | None:
     """The branch's tip when it is the landing's commit (`Sdlc-Landed:` on it, its intent
     shipped), else None. The tip's message and its intent come from one `git show` (407), split
@@ -3576,9 +3587,7 @@ def _landing_commit(tree: Path, name: str) -> str | None:
     if code != 0:
         return None
     body, _, intent = out.partition("\0")
-    if f"\n{factory.LANDED}: " not in "\n" + body.strip():
-        return None
-    return head if factory.frontmatter(intent.strip()).get("stage") == "shipped" else None
+    return head if landed_tip(body, intent) else None
 
 
 def _put_back(tree: Path, folder: Path, mine: dict) -> tuple[str | None, str | None]:

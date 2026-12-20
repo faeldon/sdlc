@@ -5692,9 +5692,11 @@ def test_the_step_memos_change_no_step(tmp_path, capsys, monkeypatch) -> None:
 # The git calls the steps a driven train of three takes (`land`, `gate --land`, `land --close`)
 # start in this process, at most: measured at 149 with the step memos (326 R6, notes.md), and at
 # 395 with `git_memo` stood out; 146 on the base branch before 388, 142 with every command's memo
-# and the base's `factory.toml` read once a commit (388 R9, its notes.md), the bound that plus 10%.
-# Still 142 with 407's cuts to the readings, so left as it was (407's notes.md, `## Bounds`).
-STEP_GIT_BOUND = 156
+# and the base's `factory.toml` read once a commit (388 R9, its notes.md), and 142 still with 407's
+# cuts to the readings. Measured again at 156 on 2026-12-20 (487), on the base after 484 landed,
+# whose calls had grown to meet the old bound exactly: the bound is that plus 10%, so the next
+# change that adds a git call to a landing step has room.
+STEP_GIT_BOUND = 171
 
 
 # ---------------------------------------------------------------- a kept change at landing (311)

@@ -6797,6 +6797,28 @@ def held_by_rebase(root: Path) -> list[dict]:
     return out
 
 
+def put_back(home: Path, branch: str, trunk: str | None) -> bool:
+    """Whether a shipped change is one a stopped train put back (487), as the factory's
+    `_unlanded_shipped()` reads it: no `Close <branch>` commit on the base branch's first-parent
+    line, and its branch's tip the landing's commit (`factory_records.landed_tip()` of the tip's
+    message and its `intent.md`). Its next step is the factory's landing, never close by hand.
+    False with no base branch. Read-only: two git reads."""
+    if not trunk:
+        return False
+    closed = _git(home, "log", f"refs/heads/{trunk}", "--first-parent", "--format=%s",
+                  f"--grep=^{CLOSE_PREFIX}{branch}$")  # fmt: skip
+    if closed is None or closed:
+        return False
+    tip = f"refs/heads/{branch}"
+    out = _git(
+        home, "show", "-s", "--format=%B%x00", tip, f"{tip}:{work_rel(home)}/{branch}/intent.md"
+    )
+    if out is None:
+        return False
+    body, _, intent = out.partition("\0")
+    return factory_records.landed_tip(body, intent)
+
+
 def behind_trunk(main: Path, branch: str, trunk: str | None) -> int | None:
     """How many of the base branch's commits `branch` lacks; None when either isn't a local
     branch. 0 is close's precondition, the base an ancestor of the branch, so a fast-forward is
@@ -13896,12 +13918,14 @@ def culprit_line(reading: dict) -> str | None:
 
 
 def _close_line(rec: dict, a: dict) -> str:
-    """A shipped or dropped change's line, naming `/sdlc:close`: marked dropped, or behind the base
-    branch while its landing hasn't stopped (a stopped one says so on its `needs you:` line)."""
+    """A shipped or dropped change's line, naming `/sdlc:close`, or `/sdlc-factory:land` for one a
+    stopped train put back (`put_back()`, 487): marked dropped, or behind the base branch while its
+    landing hasn't stopped (a stopped one says so on its `needs you:` line)."""
     mark = "  (dropped)" if rec.get("kind") == "dropped" else ""
     if not mark and rec.get("behind") and not rec.get("needs"):
         mark = f"  (behind {a.get('trunk')} by {rec['behind']}: rebase and ship again)"
-    return f"    {rec['id']}  {rec['slug']:<28} → /sdlc:close {rec['id']}{mark}"
+    step = "/sdlc-factory:land" if rec.get("put_back") else "/sdlc:close"
+    return f"    {rec['id']}  {rec['slug']:<28} → {step} {rec['id']}{mark}"
 
 
 def print_status(a: dict) -> None:
@@ -14299,6 +14323,8 @@ def cli_status(root: Path, home: Path, args) -> int:
         }
         rec["needs"] = needs_of(reading)
         rec["column"] = column(reading | {"needs": rec["needs"], "mode": None})
+        # A shipped change a stopped train put back lands again through the factory (487).
+        rec["put_back"] = rec["kind"] == "shipped" and put_back(home, rec["branch"], a["trunk"])
     # What each open change waits on to land (291), by the one rule the board reads too, and
     # whether a hold recorded it.
     alive = _alive(a, a["ready"])
