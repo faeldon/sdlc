@@ -183,8 +183,9 @@ Close writes `started` just before it starts the command, and a rerun runs the d
 it takes the lock itself and finds the entry `deploying` with no `started`. An entry with
 `started` and its lock free is a close that ended mid-deploy: the rerun records it as stopped,
 with why, and runs nothing, since it may have run. A rerun beside a close still running it runs
-nothing and writes nothing. An entry an earlier plugin wrote reads as one of the two states, an
-unfinished one as already started.
+nothing and writes nothing. An entry in any other state, which only an earlier plugin wrote, is
+read as it was written: close never runs it, it refuses every other close as either state does,
+`status` and the board show it among what needs you, and `sdlc.py deployed <NNN>` removes it.
 
 While any entry is there for another change, in either state, a running one included, close
 refuses the next change (and `--check` says so), with the entry's line, which says only what

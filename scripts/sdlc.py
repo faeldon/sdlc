@@ -4764,7 +4764,7 @@ def _ledger_dir(root: Path) -> Path | None:
 # tree. `state` is `deploying` or `stopped`, facts alone: close writes `deploying` under
 # `_main_lock()` with its `Close` commit, `started` just before it starts the command, and
 # `stopped` (or nothing, for a done deploy) once it ends; the person's `deployed` removes it. An
-# entry an older plugin wrote is read through `older_deploy()`.
+# entry in any other state, which only an earlier plugin wrote, is read as written (503).
 DEPLOY_RECORD = "sdlc-deploy.json"
 # Close's lock for one change's deploy, held from its `Close` commit until the deploy's outcome
 # is written (488 R5), in the git common dir; whether a `deploying` entry still runs is read from
@@ -4780,8 +4780,8 @@ def deploy_running(home: Path, change: str) -> bool:
 
 
 def deploy_record(home: Path) -> dict[str, dict]:
-    """Every open deploy, by change folder name, each read through `older_deploy()`; {} when
-    there is none or it won't read. Writes nothing, so `status` and the board read it freely."""
+    """Every open deploy, by change folder name, each entry as it is written; {} when there is
+    none or it won't read. Writes nothing, so `status` and the board read it freely."""
     where = git_common_dir(home)
     try:
         data = json.loads((where / DEPLOY_RECORD).read_text(encoding="utf-8")) if where else {}
@@ -4789,38 +4789,7 @@ def deploy_record(home: Path) -> dict[str, dict]:
         return {}
     if not isinstance(data, dict):
         return {}
-    return {
-        k: older_deploy(v) for k, v in data.items() if isinstance(v, dict) and isinstance(k, str)
-    }
-
-
-def older_deploy(entry: dict) -> dict:
-    """An entry an earlier plugin wrote, read as one of the two states (488 R15), a shim
-    (`.sdlc/deprecations.toml`): `pending` is `deploying`, started at its `at`, since its start
-    can't be known and a rerun must never run it; `owed` and `failed` are `stopped`, their command
-    the `deploy_command` that ran, else `command`, keeping `exit`, `line`, `tail` and `why`. An
-    owed one that never ran (its `why`) printed nothing; another kept no tail, and shows its
-    steps as its stdout lines, `line` read from the tail as `closing._stopped()` reads it. A
-    `deploying` or `stopped` entry, or one it doesn't know, is itself."""
-    state = entry.get("state")
-    if state == "pending":
-        return {**entry, "state": "deploying", "started": entry.get("at")}
-    if state not in ("owed", "failed"):
-        return entry
-    out = {"state": "stopped", "command": entry.get("deploy_command") or entry.get("command"),
-           "exit": entry.get("exit")}  # fmt: skip
-    out |= {k: entry[k] for k in ("line", "tail", "why") if entry.get(k) is not None}
-    steps = entry.get("steps")
-    if "tail" not in out and "why" not in out and isinstance(steps, list) and steps:
-        out["tail"] = {"stdout": [str(s) for s in steps], "stderr": []}
-    tail = out.get("tail")
-    if "line" not in out and isinstance(tail, dict):
-        said = (tail.get("stderr") or []) or (tail.get("stdout") or [])
-        if said:
-            out["line"] = str(said[-1])
-    if "at" in entry:
-        out["at"] = entry["at"]
-    return out
+    return {k: v for k, v in data.items() if isinstance(v, dict) and isinstance(k, str)}
 
 
 def _write_deploy_record(home: Path, change: str, entry: dict | None) -> str | None:

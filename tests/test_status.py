@@ -300,6 +300,31 @@ def test_a_running_deploy_is_landing_not_needs_you(tmp_path, capsys, monkeypatch
     assert needs[0] == "■ Needs you: 3" and f"  ⧗ {crashed}" in needs, needs
 
 
+def test_an_entry_in_a_state_status_never_writes_is_needs_you(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """503 R4: an entry only an earlier plugin wrote (`pending`, with its `steps` and
+    `deploy_command`) is in `--json`'s `deploys` as `deploys_of()` gives it, and printed by its
+    stopped line under Needs you, counted there and never under Landing; status writes nothing."""
+    root = _repo(tmp_path)
+    entry = {"state": "pending", "command": "make deploy 293", "steps": ["make deploy 293"],
+             "deploy_command": "make deploy 293", "at": AT}  # fmt: skip
+    path = root / ".git" / sdlc.DEPLOY_RECORD
+    path.write_text(json.dumps({"293-open-five": entry}), encoding="utf-8", newline="\n")
+    before = _common(root)
+    data = json.loads(_status(root, capsys, monkeypatch, "--json"))
+    out = _status(root, capsys, monkeypatch)
+    assert _common(root) == before, "status writes nothing to the git common dir"
+    assert data["deploys"] == sdlc.deploys_of(root)
+    said = ("293-open-five's deploy stopped (no exit); once you've done what it says, "
+            "sdlc.py deployed 293")  # fmt: skip
+    [d] = data["deploys"]
+    assert (d["state"], d["running"], d["said"]) == ("pending", False, said), d
+    landing, needs = _section(out, "Landing"), _section(out, "Needs you")
+    assert landing[0] == "■ Landing: 0" and not any("293-open-five" in ln for ln in landing)
+    assert needs[0] == "■ Needs you: 1" and f"  ⧗ {said}" in needs, needs
+
+
 def test_a_stopped_deploy_shows_its_last_lines(tmp_path, capsys, monkeypatch) -> None:
     """488 R9: a stopped deploy is a Needs you line followed by its kept tail, indented and
     exactly as kept, stdout's then stderr's, each under its stream's name; one that never ran

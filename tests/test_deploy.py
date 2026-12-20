@@ -544,13 +544,21 @@ def test_a_rerun_beside_a_running_deploy_runs_nothing(tmp_path, capsys, monkeypa
     assert _record(root) == before and _log(tmp_path) == []
 
 
-@pytest.mark.parametrize("entry", [None, {"state": "stopped", "exit": 4, "line": "x", "at": "t"}])
+@pytest.mark.parametrize(
+    "entry",
+    [
+        None,
+        {"state": "stopped", "exit": 4, "line": "x", "at": "t"},
+        # 503 R5: an earlier plugin's unfinished entry, in a state close never writes.
+        {"state": "pending", "command": "make deploy 1", "at": "t"},
+    ],
+)
 def test_a_rerun_with_no_deploying_entry_reports_it_and_runs_nothing(
     tmp_path, capsys, monkeypatch, entry
 ) -> None:
     """452 R14 (nit 2026-12-18-23): a close that stopped before its deploy left it `deploying`;
-    with that entry since removed or stopped, the rerun reports `ran: false` with why, and runs
-    nothing."""
+    with that entry since removed or stopped, or in a state close never writes (503 R5), the
+    rerun reports `ran: false` with why, runs nothing, and leaves the entry as written."""
     root = _repo(tmp_path, _script(tmp_path, ""))
     tree, branch = _shipped(root)
     code, out = _close(tree, capsys, monkeypatch)
@@ -564,6 +572,7 @@ def test_a_rerun_with_no_deploying_entry_reports_it_and_runs_nothing(
         "why": "its record holds no deploy to run",
     }
     assert "deploy" not in out["done"] and _log(tmp_path) == []
+    assert _record(root).get(branch) == entry
 
 
 def test_a_dropped_change_runs_no_deploy_and_is_never_refused(
@@ -591,6 +600,11 @@ STOPPED = {
     "tail": {"stdout": ["set up", '{"run": "./admin.sh 9"}'], "stderr": []}, "at": AT,
 }  # fmt: skip
 WAY = "once you've done what it says, sdlc.py deployed 009"
+# Entries in the shapes an earlier plugin wrote, in states no reader writes now (503).
+PENDING = {"state": "pending", "command": "make deploy 9", "steps": ["make deploy 9"],
+           "deploy_command": "make deploy 9", "at": AT}  # fmt: skip
+OWED = {"state": "owed", "steps": ["./a 9", "./b"], "command": "./a 9", "exit": 77,
+        "deploy_command": "make deploy 9", "at": AT}  # fmt: skip
 
 
 @pytest.mark.portable
@@ -658,67 +672,37 @@ def test_deploys_of_tries_the_lock_and_never_makes_one(tmp_path) -> None:
         assert "steps" not in d and "deploy_command" not in d, d
 
 
-def test_a_deploy_record_from_before_reads_as_deploying_or_stopped(
-    tmp_path, capsys, monkeypatch
-) -> None:
-    """488 R15: an entry an earlier plugin wrote reads, through `older_deploy()`, as `pending` →
-    `deploying`, started at its `at`, and `owed` or `failed` → `stopped`, its command from
-    `deploy_command`, else `command`, an owed one's steps its stdout lines when it kept no tail;
-    and a rerun never runs an older `pending`."""
-    tail = {"stdout": ["ran"], "stderr": ["warned"]}
-    older = {
-        "pending": {"state": "pending", "command": "make deploy 9", "at": "t"},
-        "owed": {"state": "owed", "steps": ["./a 9", "./b"], "command": "./a 9", "exit": 77,
-                 "deploy_command": "make deploy 9", "at": "t"},
-        "owed with a tail": {"state": "owed", "steps": ["./a 9"], "command": "./a 9", "exit": 0,
-                             "tail": tail, "deploy_command": "make deploy 9", "at": "t"},
-        "refused": {"state": "owed", "command": "make deploy 9", "steps": ["make deploy 9"],
-                    "why": "the push was refused", "deploy_command": "make deploy 9", "at": "t"},
-        "failed": {"state": "failed", "exit": 4, "line": "it broke", "tail": tail,
-                   "deploy_command": "make deploy 9", "at": "t"},
-        "oldest": {"state": "owed", "command": "./admin.sh 9", "at": "t"},
-    }  # fmt: skip
-    read = {k: sdlc.older_deploy(v) for k, v in older.items()}
-    assert read["pending"] == {"state": "deploying", "command": "make deploy 9", "at": "t",
-                               "started": "t"}  # fmt: skip
-    assert read["owed"] == {"state": "stopped", "command": "make deploy 9", "exit": 77,
-                            "line": "./b", "tail": {"stdout": ["./a 9", "./b"], "stderr": []},
-                            "at": "t"}  # fmt: skip
-    assert read["owed with a tail"]["tail"] == tail and read["owed with a tail"]["line"] == "warned"
-    # One that never ran printed nothing: its why, and no tail.
-    assert read["refused"] == {"state": "stopped", "command": "make deploy 9", "exit": None,
-                               "why": "the push was refused", "at": "t"}  # fmt: skip
-    assert read["failed"] == {"state": "stopped", "command": "make deploy 9", "exit": 4,
-                              "line": "it broke", "tail": tail, "at": "t"}  # fmt: skip
-    assert read["oldest"]["state"] == "stopped" and read["oldest"]["command"] == "./admin.sh 9"
-    for now in (DEPLOYING, STOPPED):
-        assert sdlc.older_deploy(now) == now
-    root = _repo(tmp_path, _script(tmp_path, ""))
-    for name, entry in older.items():
-        _owe(root, f"009-{name.replace(' ', '-')}", entry)
-    shown = sdlc.deploys_of(root)
-    assert {d["state"] for d in shown} == {"deploying", "stopped"}, shown
-    assert all("steps" not in d and isinstance(d["said"], str) for d in shown)
-    for name in older:
-        _owe(root, f"009-{name.replace(' ', '-')}", None)
-    # A rerun takes an older `pending` as started: never run.
-    tree, branch = _shipped(root)
-    code, out = _close(tree, capsys, monkeypatch)
-    assert code == 3, out
-    _owe(root, branch, {"state": "pending", "command": f'sh "{tmp_path}/deploy.sh" 001',
-                        "at": AT})  # fmt: skip
-    code, out = _close(root, capsys, monkeypatch)
-    assert code == 0 and out["deploy"]["state"] == "stopped", out
-    assert _log(tmp_path) == [] and _record(root)[branch]["state"] == "stopped"
+def test_an_entry_in_a_state_no_reader_knows_is_shown_as_written(tmp_path) -> None:
+    """503 R3: an entry in a state the plugin doesn't write is read as written: `deploy_record()`
+    returns it unchanged, and `deploys_of()` shows it in its own state and `command`, never
+    running, with no `steps` or `deploy_command`, its line `deploy_line()`'s stopped one; nothing
+    raises and nothing is written."""
+    root = _repo(tmp_path, "")
+    old = {"009-owed": OWED, "009-pending": PENDING}
+    path = sdlc.git_common_dir(root) / sdlc.DEPLOY_RECORD
+    path.write_text(json.dumps(old), encoding="utf-8", newline="\n")
+    before = path.read_bytes()
+    assert sdlc.deploy_record(root) == old
+    shown = {d["change"]: d for d in sdlc.deploys_of(root)}
+    assert list(shown) == ["009-owed", "009-pending"], shown
+    for name, entry in old.items():
+        d = shown[name]
+        assert (d["state"], d["command"], d["running"]) == (entry["state"], entry["command"], False)
+        assert "steps" not in d and "deploy_command" not in d, d
+        assert d["said"] == sdlc.deploy_line(name, entry), d
+    assert shown["009-owed"]["said"] == f"009-owed's deploy stopped (exit 77); {WAY}"
+    assert shown["009-pending"]["said"] == f"009-pending's deploy stopped (no exit); {WAY}"
+    assert path.read_bytes() == before
 
 
-@pytest.mark.parametrize("kind", ["running", "crashed", "stopped"])
+@pytest.mark.parametrize("kind", ["running", "crashed", "stopped", "old"])
 def test_close_refuses_while_another_deploy_is_open(tmp_path, capsys, monkeypatch, kind) -> None:
     """488 R11: another change's open deploy, in either state, running included, refuses the
     close, in `--check` and in the close, with `deploy_line()`'s line and `; no other change
-    closes until then`, before anything is written."""
+    closes until then`, before anything is written; so does an earlier plugin's `owed` entry, read
+    as written (503 R6)."""
     root = _repo(tmp_path, _script(tmp_path, ""))
-    entry = STOPPED if kind == "stopped" else DEPLOYING
+    entry = {"stopped": STOPPED, "old": OWED}.get(kind, DEPLOYING)
     _owe(root, "009-other", entry)
     fd = _held(root, "009-other") if kind == "running" else None
     _shipped(root)
@@ -755,19 +739,23 @@ def test_the_merge_checks_again_under_the_lock(tmp_path, capsys, monkeypatch) ->
 
 
 def test_deployed_removes_the_entry_and_refuses_none(tmp_path, capsys, monkeypatch) -> None:
-    """448 R10, 488 R12: `deployed <NNN>` removes that change's entry, in either state, matched
-    as a person types it; with none it refuses and writes nothing. It writes, so it is in neither
-    read-only list."""
+    """448 R10, 488 R12: `deployed <NNN>` removes that change's entry, in either state, or in one
+    only an earlier plugin wrote (503 R7), matched as a person types it; with none it refuses and
+    writes nothing. It writes, so it is in neither read-only list."""
     root = _repo(tmp_path, "")
     _owe(root, "009-other", STOPPED)
     _owe(root, "010-more", DEPLOYING)
     _owe(root, "011-last", STOPPED)
+    _owe(root, "012-old", PENDING)
     monkeypatch.chdir(root)
     capsys.readouterr()
     assert sdlc.cmd_deployed(root, "9") == 0
     assert json.loads(capsys.readouterr().out)["removed"] == "009-other"
     assert sdlc.cmd_deployed(root, "010") == 0
     assert json.loads(capsys.readouterr().out)["removed"] == "010-more"
+    assert sdlc.cmd_deployed(root, "12") == 0
+    out = json.loads(capsys.readouterr().out)
+    assert (out["removed"], out["was"]) == ("012-old", PENDING), out
     assert list(_record(root)) == ["011-last"]
     before = (sdlc.git_common_dir(root) / sdlc.DEPLOY_RECORD).read_bytes()
     assert sdlc.cmd_deployed(root, "009") == 1

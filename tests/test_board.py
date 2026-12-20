@@ -5167,10 +5167,17 @@ def test_the_state_and_page_carry_each_open_deploy(repo: Path) -> None:
     record = repo / ".git" / sdlc.DEPLOY_RECORD
     entry = {"state": "stopped", "command": "make deploy 290", "exit": 77, "line": "x",
              "tail": {"stdout": ["x"], "stderr": []}, "at": "t"}  # fmt: skip
-    record.write_text(json.dumps({"290-open-two": entry}), encoding="utf-8")
+    # 503 R4: an entry only an earlier plugin wrote is carried as written.
+    old = {"state": "pending", "command": "make deploy 291", "steps": ["make deploy 291"],
+           "deploy_command": "make deploy 291", "at": "t"}  # fmt: skip
+    record.write_text(json.dumps({"290-open-two": entry, "291-open-old": old}), encoding="utf-8")
     before = record.read_bytes()
     st = board.state(repo)
-    [d] = st["deploys"]
+    d, o = st["deploys"]
+    assert (o["change"], o["state"], o["command"], o["running"]) == (
+        "291-open-old", "pending", "make deploy 291", False
+    )  # fmt: skip
+    assert o["said"] == sdlc.deploy_line("291-open-old", old) and "steps" not in o
     assert (d["change"], d["state"], d["command"]) == ("290-open-two", "stopped", "make deploy 290")
     assert "sdlc.py deployed 290" in d["said"]
     # 488 R7: the fields the drawer reads.
