@@ -1,7 +1,0 @@
-docs/REFERENCE.md
-plugins/factory/README.md
-plugins/factory/scripts/factory.py
-plugins/factory/scripts/landing.py
-plugins/factory/skills/land/SKILL.md
-tests/test_modules.py
-tests/test_train.py

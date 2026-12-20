@@ -91,12 +91,6 @@ Theme: factory
 Ten test files load code that changed since the change that last touched them, each in 12 or 13 later changes: `tests/test_factory_docs.py`, `tests/test_factory_edits.py`, `tests/test_indicators.py`, `tests/test_output_checks.py`, `tests/test_patch_round.py`, `tests/train_driver.py`, `tests/test_config_resolution.py`, `tests/test_factory_depth.py`, `tests/test_factory_seed.py` and `tests/test_suite_shape.py`, most last touched by 456 or 458. Look again at each (merge, rewrite, move or delete it) in one change, whose review decides. The run times couldn't be read this time: the timed suite ran out its 600 s while three factory runs held the machine. Raised by the retrospective of 2026-12-20.
 Theme: tests
 
-## [2026-12-20-19] [idea] A landing reuses a change's green build gate when the base moved by the register alone
-
-A lone change, or a train's tip, skips the landing gate when its last build gate passed on its tree as it stands, the base moved since that gate by the register alone (the `register_only()` rule the train already uses between closes), no conflict was resolved while stacking, and no `[commands] build` is due. When that gate ran `[commands] round_check` rather than `check`, the landing runs only what the round check left out (about 160 s of this repo's 400 s suite), so nothing lands less checked; with no `round_check`, the gate is skipped. The commit and the train's JSON say the gate was reused and cite the vouched record it rests on. Over the 124 changes closed from 2026-12-11 to 2026-12-20, 46 waited for train mates so a batch could share one gate (a median 36 minutes each, up to 12% of all lead time); landing each alone without reuse would cost about 30% more gate time, and 40 of the 124 would have qualified for reuse had each landed when ready. It makes landing one change about as cheap as landing a batch; it doesn't cut machine contention overall, where build-round gates cause about five times the slot waiting landing gates do.
-Theme: factory
-Raised 2026-12-20.
-
 ## [2026-12-20-21] [bug] status names /sdlc:close for a change a stopped train put back at stage: shipped
 
 When a landing train stops, it can leave changes committed on their branches at `stage: shipped`, put back to their pre-train commits. `status` (and the board) then list each under Needs you with `→ /sdlc:close NNN` (`_close_line()`), as for a change shipped by hand. Closing it by hand lands it without the train's tip gate. The right step is to land it again with `/sdlc-factory:land NNN`, which stacks and gates it. Seen in another repo: a supervisor had to tell the person to ignore status's advice for two put-back changes. To see it: stop a train after its first `commit` step, then run `sdlc.py status`.
@@ -180,4 +174,21 @@ A change in a patch round shows no progress on its board card: the round track k
 
 The card should say `→ now: patching · <step>` (`P<k>` beside the B and L rows), with the patch round's steps as the build round's are shown (build, gate, review, done or stopped), and a short line of what is being patched: the answers and kept lines the round builds, by id (D6), not their full text. Kept concise: one row and one line, as a build round's.
 Theme: factory
+Raised 2026-12-20.
+
+## [2026-12-20-28] [nit] remeasure STEP_GIT_BOUND and restate its comment
+
+Left undone by 484-landing-reuses-a-green-build-gate, filed as a nit when it landed: `STEP_GIT_BOUND` (`tests/test_train.py`) says it was measured at 142 plus 10%. The base commit already measures 156, exactly at the bound, so any later change that adds one git call to `land`, `gate --land` or `land --close` fails it. Measure again and restate the bound and its comment.
+See .sdlc/work/484-landing-reuses-a-green-build-gate/notes.md in its commit.
+
+Theme: tests
+Paths: tests/test_train.py
+Cost: S
+Value: med
+Raised by: 484-landing-reuses-a-green-build-gate
+
+## [2026-12-20-29] [idea] Fold factory._unseen_paths() and landing._all_untracked_outside() into one reader. They are copies in two modules, so this needs a pinned-copy decision.
+
+Left undone by 484-landing-reuses-a-green-build-gate, carried forward when it landed: `factory._unseen_paths()` (484) and `landing._all_untracked_outside()` both list untracked paths outside a change, each with its own exemptions. Folding them into one would keep their rules in step.
+See .sdlc/work/484-landing-reuses-a-green-build-gate/notes.md in its commit.
 Raised 2026-12-20.
