@@ -127,24 +127,6 @@ only as shown; the person may change it later through instruct --set.
 Theme: board
 Raised 2026-12-20.
 
-## [2026-12-20-35] [bug] The Windows CI job fails on a deploy test that reaches signal.SIGKILL
-
-`tests/test_deploy.py::test_the_deploy_starts_in_a_group_of_its_own[posix]` patches `os.name`
-to `posix` and then runs `closing._run_deploy()`, whose timeout path calls `_kill_group()`
-(`scripts/sdlc.py:5666`), which reads `signal.SIGKILL`. Windows has no `SIGKILL`, so on CI's
-Windows job (`pytest -m portable`) the test raises `AttributeError: module 'signal' has no
-attribute 'SIGKILL'`, and the job has been red on main since 6de9fb2 (1 failed, 2248 passed).
-The deploy code itself is right on Windows, which takes the `taskkill` path; only the test is
-wrong. While it stays red, every landing shows "CI on main is red" as a signal. The test should
-pass on every platform, for example by patching `signal.SIGKILL` (with `raising=False`) beside
-`killpg`, or by skipping the posix case off POSIX. To see it, open the Windows job of any CI run
-on main since 6de9fb2, such as run 50605182056.
-
-Severity: high
-Paths: tests/test_deploy.py
-Introduced by: 488-deploy-reports-facts-only
-Theme: tests
-
 ## [2026-12-20-36] [idea] The supervisor may word a direction more clearly, for the person to approve
 
 Today a direction to a running change is recorded only in the person's exact words, or in words
