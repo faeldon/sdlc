@@ -103,3 +103,35 @@ When a change is ready, the person decides whether to land it alone or wait for 
 After: 2026-12-20-19
 Theme: factory
 Raised 2026-12-20.
+
+## [2026-12-20-21] [bug] status names /sdlc:close for a change a stopped train put back at stage: shipped
+
+When a landing train stops, it can leave changes committed on their branches at `stage: shipped`, put back to their pre-train commits. `status` (and the board) then list each under Needs you with `→ /sdlc:close NNN` (`_close_line()`), as for a change shipped by hand. Closing it by hand lands it without the train's tip gate. The right step is to land it again with `/sdlc-factory:land NNN`, which stacks and gates it. Seen in another repo: a supervisor had to tell the person to ignore status's advice for two put-back changes. To see it: stop a train after its first `commit` step, then run `sdlc.py status`.
+
+Severity: med
+Paths: scripts/sdlc.py, scripts/board.py
+Theme: factory
+Origin: host
+
+## [2026-12-20-22] [bug] Notices that don't apply repeat: a stale installed version at session start, and the claude-version note on every agent exit
+
+Two notices repeat where they don't apply. The session-start update hook says the installed plugin is 1.15.0 while the session runs 2.0.0 read from a clone. And the note that the running `claude` is newer than the one whose Bash rule matching was last rechecked is printed on every `factory.py agent` exit and in `status`, so a supervisor sees it dozens of times a day and filters it out of what it tells the person. Each should be said once and only where it holds: the version line not at all when the running copy is the one read in place, the claude note once per session or once per version. Seen in another repo.
+
+Severity: low
+Paths: scripts/updates.py, scripts/sdlc.py, plugins/factory/scripts/factory.py, scripts/factory_records.py
+Theme: factory
+Origin: host
+
+## [2026-12-20-23] [idea] Acceptance checks that compare against the merge base fail once the change is stacked in a train
+
+An acceptance check in `checks.md` written against `git merge-base main HEAD` (say, "no test or figure moved since the change began") passes in the change's worktree. It fails once the train stacks the change on another, because the merge base then includes the change below it. In another repo this cost a patch round. The builder's guidance on writing `checks.md` should say to compare against the change's own starting point (or the stacked commit's parent), not the merge base, and a lint could flag `merge-base` in a check's command.
+Theme: factory
+Origin: host
+Raised 2026-12-20.
+
+## [2026-12-20-24] [idea] The landing question's preview shows what changed since the last yes, not 150 lines again
+
+`land-check`'s `shown`, the preview of the landing's yes, runs past 150 lines for a batch with notes, checks and decisions. When the question is asked again (after a patch round, an ejection or a put-back), the person rereads everything to find what changed. A supervisor in another repo now summarizes what changed since the last question and points to the full text. The preview could lead with what differs from the last one shown for the same batch, with the full text in a file.
+Theme: factory
+Origin: host
+Raised 2026-12-20.
