@@ -34,13 +34,6 @@ Theme: factory
 Test and docs causes are more than half the window's rework: test $36.63 over 23 rounds and docs $21.94 over 25 rounds, 437 minutes, each paid as another Opus builder round. The test review's 74 important findings across 59 changes mostly say a requirement "has no test that would fail without it", and the docs review's mostly name a count or list the docs restate that the code changed (359 F14, F15). Have the builder break the code each new requirement's test covers and see the test fail, and compare each count or list its diff changes against the docs that restate it, before its report. Raised by the retrospective of 2026-12-20.
 Theme: factory
 
-## [2026-12-20-9] [idea] The review names a new rule that misses an existing kind of line or state it reads
-
-Escapes rose from 0.02 to 0.09 per change (11 of 117, all Tier 2 factory changes; 0.06 against 0.04 counted by close), and no finding in any escaping change's review names its bug. Most share one shape: a new rule over the ledger, a run's records or a change's stages, written for the kinds its change added and blind to one already there. 456 missed a patch round finished before the first landing (2026-12-20-4) and a `Before the slow gate:` line (2026-12-20-6); 378 numbered an added requirement over an existing one (2026-12-19-19); 377 read a command only in one position (2026-12-15-17). Add this bullet to `.sdlc/REVIEW.md`'s "The ways this repo's code fails":
-- **A new rule blind to a kind already there.** A reading over the decision ledger, a run's records or a change's stages that handles the kinds its change added and not the ones that already exist: a `Before the slow gate:` line, a patch round done before the first landing, an added requirement's number, a command in another position. Name every kind the reader can meet, and test the rule on each.
-Raised by the retrospective of 2026-12-20.
-Theme: review
-
 ## [2026-12-20-10] [idea] Split the escape rate and rework links by how each change was approved and by plugin version
 
 This window answered faster and spent less at Tier 1 while escapes rose from 0.02 to 0.09 and rework links from 0.04 to 0.08, but Claude Code, the models and the plugin all changed underneath, and every change was factory-built, so nothing says whether lighter approval let escapes through. Give the retrospective's escape and rework figures a split by `Sdlc-Landed` (person, auto, autopilot) and by plugin version at close. Raised by the retrospective of 2026-12-20.
