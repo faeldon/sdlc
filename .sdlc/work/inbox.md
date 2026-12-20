@@ -29,11 +29,6 @@ Raised 2026-11-21.
 Ready-and-waiting is 29% of a factory change's lead time (n 117), and 92% of it is "rest": no train, dialog, gate, slot or check was timed. It is the largest share of lead time with no cause, larger than the gate's 6%. Time the stretch from `stage: test` to the first landing step as a cause of its own (ready, no landing started), so the next retrospective can say whether it is the person's choice or something the factory could shorten. Raised by the retrospective of 2026-12-20.
 Theme: retro
 
-## [2026-12-20-12] [idea] Move the factory's machine slot and admission code into its own module
-
-`plugins/factory/scripts/factory.py` grew from 10,784 to 15,285 lines this window, touched by 14 of the last 30 changes, and blame puts 18 later changes on 355-machine-budget's lines and 15 on 359-board-machine-waits'. The machine admission, slot, weight and reading code (the 355 to 475 chain) moves out into a module loaded and bound as `parking.py` and `holding.py` are, its tests along the same seam. Raised by the retrospective of 2026-12-20.
-Theme: factory
-
 ## [2026-12-20-13] [idea] Split `landing.py`'s train and patch-round code into modules of their own
 
 `plugins/factory/scripts/landing.py` (5,385 lines, up 1,075) is in 3 of the 9 changes with an attributed escape (104, 139, 456) and 27 of the window's changes touched it. Its train loop and its patch-round handling move into modules loaded and bound as `landing.py` is, its tests along the same seam. Raised by the retrospective of 2026-12-20.
