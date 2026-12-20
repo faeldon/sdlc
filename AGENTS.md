@@ -125,13 +125,15 @@ input file for a bug in the plugin, `UPSTREAM_INPUT` in the git common dir, whic
 --render` turns into the exact body the WAIT shows, and which decides nothing and dirties no
 checkout. Its record, `UPSTREAM_RECORD`, is written only after the yes, and an upstream number never
 enters the host's issue records (`upstream_send()`). And the factory's seed path,
-`/sdlc-factory:build <register id> …`, which drafts a seed group's intent, a Tier 2's spec (the
+`/sdlc-factory:build <register id> …`, which drafts a seed group's intent, the supervisor's
+design notes of the discussion it was designed in (`notes.md`, never committed: `open-seed` moves
+them to the worktree's ignored `.sdlc/reports/notes.md`, 486), a Tier 2's spec (the
 spec-writer's run) and the hashes of what its question shows in `.sdlc/reports/seeds/<lead>/`,
 which ignores itself, and makes no branch, worktree, issue, commit or number and runs no host
-command until `open-seed` runs after the yes, refusing a draft, group or setup command that
-changed since it was shown (`cmd_seed()`, `cmd_open_seed()`). And the factory's `start --for build`
-on an approving hold that doesn't start for a reason other than still waiting on its changes
-(`only_waiting()`), which adds `RELEASED:` to the change's `runs/held.md`,
+command until `open-seed` runs after the yes, refusing a draft, the notes, group or setup command
+that changed since it was shown (`cmd_seed()`, `cmd_open_seed()`). And the factory's
+`start --for build` on an approving hold that doesn't start for a reason other than still waiting
+on its changes (`only_waiting()`), which adds `RELEASED:` to the change's `runs/held.md`,
 vouched, before the build question: it only takes the earlier yes away, and never under autopilot
 (`cmd_start()`, `spend_hold()`). Never a stash (the stack is shared
 across worktrees), and never a merge of `main` into the branch, which close would put on `main`'s

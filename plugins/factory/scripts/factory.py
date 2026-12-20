@@ -2554,7 +2554,10 @@ def cmd_start(root: Path, ident: str, purpose: str, model: str | None = None) ->
     reason is that it still waits on its changes (`only_waiting()`) is left unspent, so
     it still starts by itself once they land (421). Never under autopilot, which asks nothing.
     `model` `fable` shows the run with the builder on Fable (454 R8), recorded by `fable` after the
-    yes, never here."""
+    yes, never here. A spec or a build that may start gives `notes`, the design notes' absolute
+    path in this checkout (`CHANGE_NOTES`), whether they exist and their lines, having made
+    `.sdlc/reports/` ignore itself first, so notes the supervisor writes there are never
+    committed (486 R7); null otherwise."""
     out, folder = _start_out(root, ident, purpose, fable=model == FABLE)
     released = out.get("released")
     asks = released and not released["starts"] and not only_waiting(released["why"])
@@ -2571,6 +2574,11 @@ def cmd_start(root: Path, ident: str, purpose: str, model: str | None = None) ->
             record_closes(root, folder)
         except OSError as e:
             out["refusals"].append(f"couldn't record the intent's closes: in the ledger: {e}")
+    # Where the supervisor may write the design notes, ignored by git before they exist (486 R7).
+    out["notes"] = None
+    if purpose in ("spec", "build") and not out["refusals"]:
+        _reports(root)
+        out["notes"] = _notes(root / CHANGE_NOTES, str(root.resolve() / CHANGE_NOTES))
     return emit(out, 1 if out["refusals"] else 0)
 
 
@@ -10045,7 +10053,7 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
                    "versions": "versions"},
         "spec": {"draft": "", "upgraded": "round decision question answer before",
                  "revise": "words", "recheck": "", "autopilot": "policy", "seed": "",
-                 "nits": "nits"},
+                 "nits": "nits", "notes": "path"},
         "build": {"first": "", "restart": "before rel archive round", "restart-words": "words",
                   "upgraded": "decision answer round rel", "autopilot": "policy"},
         "fix": {"main": "round rel"},
@@ -11441,11 +11449,14 @@ def _task_prompt(
         return _patch_task(root, folder, task, role)
     if task == REASK:
         return _reask_prompt(root, folder, state, role, head, rel)
+    # The design notes in the change's checkout (486 R4): a draft and a revision end with them,
+    # never a recheck.
+    notes = notes_part(root / CHANGE_NOTES, CHANGE_NOTES.as_posix()) if task == "spec" else ""
     if task == "spec" and revise:
         words = read_revision(folder, revise)
         if words is None:
             return f"{revise} isn't a `- [x] {revise} (person, revise): …` line in decisions.md"
-        return prompt_part("spec", "revise", words=words), folder / SPEC_DRAFT, False
+        return prompt_part("spec", "revise", words=words) + notes, folder / SPEC_DRAFT, False
     if task == "spec" and recheck:
         return prompt_part("spec", "recheck"), folder / SPEC_DRAFT, False
     upgrade = state.get("upgraded")
@@ -11460,7 +11471,7 @@ def _task_prompt(
         # The open nits on the intent's paths, but those it already names (371 R10).
         intent = (folder / "intent.md").read_text(encoding="utf-8")
         named = TAKEN_ID_RE.findall(taken_lines(intent) + "\n" + _section(intent, "## Problem"))
-        prompt += offer_part(main_checkout(root), _base(root), [intent], named)
+        prompt += offer_part(main_checkout(root), _base(root), [intent], named) + notes
         return prompt, folder / SPEC_DRAFT, False
     restart = state.get("restart")
     if task == "build" and restart and rnd == restart["round"]:
@@ -12109,6 +12120,9 @@ def cmd_agent(
         return emit({"refusals": ["decided needs --decision D<n>"]}, 1)
     if (revise or recheck) and task != "spec":
         return emit({"refusals": ["--revise and --recheck are for --task spec"]}, 1)
+    # Design notes git doesn't ignore never reach a session, which a commit could then take (486).
+    if task == "spec" and (why := notes_refusal(root, root / CHANGE_NOTES)):
+        return emit({"refusals": [why]}, 1)
     planned = _task(root, folder, state, task, role, decided, revise, recheck)
     if isinstance(planned, str):
         return emit({"refusals": [planned]}, 1)
@@ -12319,6 +12333,10 @@ def cmd_agent(
     out = {"change": folder.name, "task": task, "role": role, "model": model, "session": session}
     out["effort"] = effort if effort_args(effort) else None
     out.update(to=target.relative_to(root).as_posix() if target else None, exit=code)
+    if task == "spec":
+        # The notes the prompt named, if any (486 R5): never on a recheck.
+        sent = (root / CHANGE_NOTES).is_file() and (bool(revise) or not recheck)
+        out["notes"] = CHANGE_NOTES.as_posix() if sent else None
     if note:
         out["note"] = note
     if problem:
@@ -13558,6 +13576,45 @@ SEED_MOVES = (
     Path("decisions.md"),
     SESSION_STARTS,
 )
+# The supervisor's design notes of the discussion a change was designed in (486), never
+# committed: a seed's in its folder, then a change's in its worktree's `.sdlc/reports/`, where its
+# spec-writer runs, which ignores itself. Read by the spec-writer alone; the script only counts
+# their lines, hashes them for `shown` and moves them, never reading what they say.
+SEED_NOTES = "notes.md"
+CHANGE_NOTES = REPORTS / "notes.md"
+
+
+def _notes(path: Path, shown: str) -> dict:
+    """The notes at `path`, as `start` gives them: `path` as `shown`, whether they `exist`, and
+    their `lines`, null with none."""
+    if not path.is_file():
+        return {"path": shown, "exists": False, "lines": None}
+    text = path.read_text(encoding="utf-8", errors="replace")
+    return {"path": shown, "exists": True, "lines": len(text.splitlines())}
+
+
+def notes_part(path: Path, rel: str) -> str:
+    """The spec prompt's `notes` part naming `rel`, with a space before it, when the notes at
+    `path` exist; else nothing, so a run with none sends the prompt it always did."""
+    return " " + prompt_part("spec", "notes", path=rel) if path.is_file() else ""
+
+
+def notes_refusal(checkout: Path, path: Path) -> str | None:
+    """Why a spec run can't read the notes at `path`: they exist and git doesn't ignore them,
+    tracked or under no ignore, so a commit could take them. `.sdlc/reports/` is made to ignore
+    itself in `checkout` first (`_reports()`)."""
+    _reports(checkout)
+    if not path.is_file():
+        return None
+    rel = path.relative_to(checkout).as_posix()
+    if _git(checkout, "check-ignore", "-q", rel) is not None:
+        return None
+    return (
+        f"the design notes {rel} aren't ignored by git, so a commit could take them: remove it "
+        f"from git (git rm --cached {rel}), then run it again"
+    )
+
+
 # The line `sdlc.py new` ends with, naming the change it made, and the one naming the issue it
 # opened. `CREATED_RE` is a copy of autopilot's, pinned by a test.
 CREATED_RE = re.compile(r"^■ (\d{3,}-[a-z0-9][a-z0-9-]*) — tier")
@@ -14026,9 +14083,12 @@ def seed_spec_prompt(main: Path, folder: Path, words: str | None, recheck: bool)
     """The seed's spec-writer prompt: a revision's or a recheck's part to the session resumed,
     else `common.head` naming the seed folder and the main checkout, `spec.draft`, and
     `spec.seed`, which says the change isn't opened and its scaffold's `NNN` stays, then the open
-    nits on the draft intent's paths, the group's own left out (`offer_part()`, 371 R11)."""
+    nits on the draft intent's paths, the group's own left out (`offer_part()`, 371 R11). A first
+    draft and a revision end with the seed's design notes, when it has them (`notes_part()`, 486
+    R3); a recheck, about the draft's form, never does."""
+    notes = notes_part(folder / SEED_NOTES, (folder / SEED_NOTES).relative_to(main).as_posix())
     if words is not None:
-        return prompt_part("spec", "revise", words=words)
+        return prompt_part("spec", "revise", words=words) + notes
     if recheck:
         return prompt_part("spec", "recheck")
     rel = folder.relative_to(main).as_posix()
@@ -14036,7 +14096,7 @@ def seed_spec_prompt(main: Path, folder: Path, words: str | None, recheck: bool)
     intent = folder / "intent.md"
     texts = [intent.read_text(encoding="utf-8")] if intent.is_file() else []
     offer = offer_part(main, _base(main), texts, seed_ids(folder) or [])
-    return f"{head} {prompt_part('spec', 'draft')} {prompt_part('spec', 'seed')}{offer}"
+    return f"{head} {prompt_part('spec', 'draft')} {prompt_part('spec', 'seed')}{offer}{notes}"
 
 
 @memo_call
@@ -14073,6 +14133,9 @@ def cmd_seed_spec(root: Path, seed: str, revise: str | None, recheck: bool) -> i
     scaffold = None if refusals or resumed else seed_scaffold(main, meta.get("slug") or "", title)
     if not refusals and not resumed and scaffold is None:
         refusals.append("no spec.md template: install sdlc beside the factory")
+    # Design notes git doesn't ignore never reach a session, which a commit could then take (486).
+    if not refusals and (why := notes_refusal(main, folder / SEED_NOTES)):
+        refusals.append(why)
     if refusals:
         return emit({"seed": seed, "refusals": refusals}, 1)
     cfg, _ = load_config(main)
@@ -14122,6 +14185,9 @@ def cmd_seed_spec(root: Path, seed: str, revise: str | None, recheck: bool) -> i
                     effort=effort, model_from=model_from)  # fmt: skip
     out = {"seed": seed, "task": "spec", "role": role, "model": model, "session": session,
            "to": (folder / SPEC_DRAFT).relative_to(main).as_posix(), "exit": code}  # fmt: skip
+    # The notes the prompt named, if any (486 R5): never on a recheck.
+    sent = (folder / SEED_NOTES).is_file() and (bool(revise) or not recheck)
+    out["notes"] = (folder / SEED_NOTES).relative_to(main).as_posix() if sent else None
     if note:
         out["note"] = note
     if problem:
@@ -14199,13 +14265,14 @@ def _frontmatter_lines(text: str) -> list[str]:
 
 def seed_preview(
     intent: str, spec: str | None, start: dict, check: str | None, *, setup: str | None = None,
-    waits: list[dict] | None = None,
+    waits: list[dict] | None = None, notes: dict | None = None,
 ) -> str:  # fmt: skip
     """The seed gate's dialog preview: with a hold, a `Waits on:` line for each of `waits`; the
     draft intent's frontmatter, `## Problem` and `## Outcome`, a Tier 2's spec draft's
     `## Requirements`, a Tier 1's `Nits taken in:` line from its Approach (371 R13), the
-    worktree's `setup` command, then `build_preview()`'s run, cut to
-    `PREVIEW_LINES`; the skill shows all of it above."""
+    worktree's `setup` command, the design notes' one line when they exist (`_notes()`, 486 R8),
+    then `build_preview()`'s run, cut to `PREVIEW_LINES`; the skill shows all of it above, the
+    notes whole."""
     lines = [*holding.wait_lines(waits), *_frontmatter_lines(intent)]
     for text, heading in (
         (intent, "## Problem"),
@@ -14220,6 +14287,9 @@ def seed_preview(
         lines += ["", f"Nits taken in: {' '.join(taken.split())}"]
     if setup:
         lines += ["", f"Worktree setup: {setup}"]
+    if notes and notes["exists"]:
+        lines += ["", f"Design notes: {notes['path']} ({notes['lines']} lines), read by the "
+                      "spec-writer and kept, ignored, in the change's worktree"]  # fmt: skip
     lines += ["", build_preview(start, check)]
     return _preview_cut("\n".join(lines), None)
 
@@ -14316,7 +14386,8 @@ def cmd_seed_start(root: Path, seed: str, purpose: str, model: str | None = None
     preview the script words (`seed_question()`, `seed_preview()`), for the group `entry.md` holds
     (`ids`) and the base branch's `commands.worktree_setup`. Its one write is `shown`, in the seed
     folder: the hashes of the draft intent and a Tier 2's spec draft, the ids and the setup
-    command, which `open-seed` checks before it makes the change. Refused, writing nothing, for
+    command, and the design notes' hash or null, which `open-seed` checks before it makes the
+    change. Refused, writing nothing, for
     any purpose but a build, with no `entry.md` or no draft, a tier that isn't 1 or 2, no slug, a
     Tier 2 with no spec draft, a nit of the group missing from the drafts' `Nits taken in:` line
     (`missing_nits()`), a `depends_on:` that leaves out a change the group's `After:` seeds wait
@@ -14324,7 +14395,9 @@ def cmd_seed_start(root: Path, seed: str, purpose: str, model: str | None = None
     `depends_on:` wait is asked the hold alone (`hold_only`, 294 R9): it opens with no spec,
     held at `stage: plan`, and its spec is drafted when the hold is released. `model` `fable`
     shows the run with its builder on Fable, as `start` does for a change (454 R8), refused under
-    autopilot."""
+    autopilot. It always gives `notes`, the seed's design notes (`SEED_NOTES`), relative to the
+    main checkout, whether they exist and their lines; with them, the preview names them in one
+    line and `shown` holds their hash (486 R8, R9)."""
     main = main_checkout(root)
     fable = model == FABLE
     folder = seed_folder(main, seed)
@@ -14342,6 +14415,9 @@ def cmd_seed_start(root: Path, seed: str, purpose: str, model: str | None = None
     out["instructions"] = instructions_naming(lines, None, [seed])
     out["warnings"] += problems
     refusals = out["refusals"]
+    # The supervisor's design notes, shown beside the drafts and hashed with them (486 R8, R9).
+    notes = folder / SEED_NOTES
+    out["notes"] = _notes(notes, notes.relative_to(main).as_posix())
     spec_draft = folder / SPEC_DRAFT
     no_spec = f"no spec draft yet: run agent {seed} --task spec first"
     if purpose != "build":
@@ -14414,11 +14490,14 @@ def cmd_seed_start(root: Path, seed: str, purpose: str, model: str | None = None
             out["question"], out["waits_on"], f"NNN-{out['slug']}", seed=True,
             spec_on_release=hold_only, run=run,
         )  # fmt: skip
-    out["preview"] = seed_preview(text, spec, out, check, setup=setup, waits=waits or None)
+    out["preview"] = seed_preview(
+        text, spec, out, check, setup=setup, waits=waits or None, notes=out["notes"]
+    )
     if out["fable"]:
         out["fable"]["preview"] = out["preview"]
     shown = {"intent": _sha(folder / "intent.md"), "spec": _sha(spec_draft) if spec else None,
-             "ids": ids, "setup": setup, "hold_only": hold_only}  # fmt: skip
+             "ids": ids, "setup": setup, "hold_only": hold_only,
+             "notes": _sha(notes) if notes.is_file() else None}  # fmt: skip
     (folder / SEED_SHOWN).write_text(json.dumps(shown) + "\n", encoding="utf-8", newline="\n")
     return emit(out)
 
@@ -14473,7 +14552,8 @@ def seeded_spec(scaffold: str, draft: str, number: str) -> str:
 
 def _shown_refusals(main: Path, folder: Path, seed: str, tier: str | None) -> list[str]:
     """Why the drafts aren't the ones `start` showed: never shown, or changed since, the group
-    `entry.md` holds and the base branch's `commands.worktree_setup` included."""
+    `entry.md` holds, the base branch's `commands.worktree_setup` and the design notes (added,
+    edited or removed, 486 R9) included."""
     try:
         shown = json.loads((folder / SEED_SHOWN).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -14497,6 +14577,11 @@ def _shown_refusals(main: Path, folder: Path, seed: str, tier: str | None) -> li
     intent = folder / "intent.md"
     if not intent.is_file() or shown.get("intent") != _sha(intent):
         found.append(f"the draft intent.md changed since start showed it: run start {seed} again")
+    # The design notes, added, edited or removed since (486 R9); a `shown` from before them has
+    # no `notes`, read as none.
+    notes = folder / SEED_NOTES
+    if shown.get("notes") != (_sha(notes) if notes.is_file() else None):
+        found.append(f"the design notes changed since start showed them: run start {seed} again")
     return found
 
 
@@ -14590,8 +14675,10 @@ def cmd_open_seed(root: Path, seed: str) -> int:
     runs it again; a failure reported, never a stop), the approved intent written
     (`seeded_intent()`, the group on `idea:`, `fixes:` and `closes:`), a Tier 2's spec draft moved
     into the change's `runs/` (`seeded_spec()`), the spec-writer's run records and the revisions'
-    words moved (`SEED_MOVES`), the closes recorded in the ledger, `sdlc.py sync` run (a failure
-    reported, never a refusal), and the seed folder removed last."""
+    words moved (`SEED_MOVES`), the design notes moved to the worktree's ignored
+    `.sdlc/reports/notes.md` (`CHANGE_NOTES`, never the change's folder, 486 R10), the closes
+    recorded in the ledger, `sdlc.py sync` run (a failure reported, never a refusal), and the
+    seed folder removed last. A change to the notes since `start` refuses, as a draft's does."""
     main = main_checkout(root)
     folder = seed_folder(main, seed)
     out: dict = {"seed": seed, "change": None, "worktree": None, "head": None, "issue": None,
@@ -14676,6 +14763,15 @@ def cmd_open_seed(root: Path, seed: str) -> int:
     if trusted is not None:
         with suppress(OSError):
             _vouch(main, change, change / SESSION_STARTS, trusted)
+    # The design notes go to the worktree's ignored `.sdlc/reports/`, where the change's later
+    # spec runs read them, never into its folder, which is committed (486 R10). A rerun finds
+    # them moved.
+    notes = folder / SEED_NOTES
+    if notes.is_file():
+        target = tree / CHANGE_NOTES
+        _reports(tree)
+        target.unlink(missing_ok=True)
+        shutil.move(notes, target)
     try:
         record_closes(main, change)
     except OSError as e:

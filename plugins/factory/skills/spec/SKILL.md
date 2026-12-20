@@ -38,7 +38,8 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py start <NNN> -
 not this change's worktree, a Tier 1 change, a stage past `plan`. **If there are refusals, show
 them and stop.** For a Tier 1 change, say its intent's Approach stands in for a spec, and that
 `/sdlc-factory:build` can start from it. `start` also gives `base`, the branch the change lands
-on, `behind`, how many of its commits the change lacks, and `question`, Step 2's question.
+on, `behind`, how many of its commits the change lacks, `question`, Step 2's question, and
+`notes`, where Step 1's design notes go: `path`, `exists` and `lines`.
 
 With no refusals, bring the change up to date before the spec-writer reads it, with the call
 `/sdlc-factory:build` makes:
@@ -59,6 +60,18 @@ person resolves it with `/sdlc:ship` from the worktree, or `sdlc.py resolve`, ne
 
 ## Step 1 — Draft it
 
+**The design notes.** When the change was designed in discussion with the person beyond what its
+intent says, `Write` the notes to `start`'s `notes.path` (`.sdlc/reports/notes.md` in the change's
+worktree, which `start` made ignore itself) after `fresh` and before the spec-writer starts, in
+prose: the decisions and why, the options turned down and why, examples, and the person's words
+where they matter. Show them in the same turn, named as the supervisor's reading of the talk, not
+the person's words. They are kept, ignored, in the change's worktree for its later spec runs (a
+revision, a restart, an upgrade, a released hold), never committed, and close removes them with
+the worktree. With `notes.exists`, they are there already: show them, and correct them only as
+the person says. Writing them is a named write before this skill's WAIT, by a named exception to
+confirm-before-writing, as the `decisions.md` revise line is: an ignored file in the change's own
+worktree that decides nothing. A change with nothing discussed has none.
+
 Start the spec-writer as a session of its own in the change's worktree, with `run_in_background`:
 
 ```bash
@@ -69,7 +82,9 @@ Say `NNN-slug: spec-writer started`, and end the turn. When it exits, read its J
 draft, `.sdlc/work/NNN-slug/runs/spec-draft.md`; `questions`, the open questions it resolved and
 left, `.sdlc/work/NNN-slug/runs/spec-questions.md` (null when it gave none); `preamble`, anything
 it wrote before the draft, which is no part of it; `preview`, the draft's `## Requirements`, cut to
-40 lines, for the WAIT's dialog; or `problem`, a stop to report. Read both files.
+40 lines, for the WAIT's dialog; `notes`, the design notes' path when the prompt named them, else
+null: when it is set, show the notes' path and line count beside the draft at the WAIT; or
+`problem`, a stop to report. Read both files.
 Check the draft against `intent.md` before showing it: every `<...>` prompt replaced, requirements
 numbered and each checkable, a **Contracts touched** line for each invariant the change comes near,
 and no requirement whose only check is one only a person runs (a paid run, a deploy, a manual

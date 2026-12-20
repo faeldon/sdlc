@@ -1393,7 +1393,10 @@ def test_start_takes_back_an_escalated_change(tmp_path, capsys, tier) -> None:
     shown = (restart["archive"], restart["round"], restart["reconsider"])
     assert shown == ("decision-1.md", 4, True)
     assert restart["reasons"] == RECONSIDERED and out["spec"] is False
-    assert _tree(root) == before, "start writes nothing"
+    # Nothing but the ignore that keeps design notes out of git (486 R7), itself ignored.
+    after = _tree(root)
+    assert after.pop(".sdlc/reports/.gitignore") == b"*\n"
+    assert after == before, "start writes nothing"
 
 
 def test_start_refuses_a_ready_or_unreadable_test_change(tmp_path, capsys) -> None:

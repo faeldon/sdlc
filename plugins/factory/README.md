@@ -1138,6 +1138,9 @@ git, and `open-seed` moves what the change keeps into it:
 .sdlc/reports/seeds/<id>/
   entry.md                      the register entry, as seed read it
   intent.md                     the supervisor's draft intent, NNN for its number
+  notes.md                      the supervisor's design notes of the discussion, when there was
+                                one, read by the spec-writer; open-seed moves them to the
+                                worktree's ignored .sdlc/reports/notes.md, never committed
   decisions.md                  - [x] R<n> (person, revise): lines, the words of a revision
   spec.md                       the spec template's scaffold, NNN kept, which the spec-writer fills
   runs/spec-draft.md            the spec-writer's draft; moved into the change's runs/ with the

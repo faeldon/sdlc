@@ -447,6 +447,14 @@ def _spec_nits(c: Case) -> str:
     return c.task(_state(next="spec"), "spec", "spec-writer")
 
 
+def _spec_notes(c: Case) -> str:
+    """486 R2, R4: a first spec draft told the design notes in the change's checkout."""
+    notes = c.root / ".sdlc" / "reports" / "notes.md"
+    notes.parent.mkdir(parents=True)
+    notes.write_text("# Design notes\n\nOne table.\n", encoding="utf-8", newline="\n")
+    return c.task(_state(next="spec"), "spec", "spec-writer")
+
+
 def _autopilot(c: Case, task: str, state: dict, role: str) -> str:
     """`task`'s prompt as `agent` sends it under autopilot: its own, then the autopilot part."""
     return c.task(state, task, role) + "\n\n" + factory.autopilot_part(task, ".sdlc/SDLC.md")
@@ -457,6 +465,7 @@ CASES: dict[str, Callable[[Case], str]] = {
     "spec-upgraded": lambda c: c.task(_state(next="spec", upgraded=UPGRADE), "spec", "spec-writer"),
     "spec-revise": _spec_revise,
     "spec-nits": _spec_nits,
+    "spec-notes": _spec_notes,
     "spec-recheck": lambda c: c.task(_state(next="spec"), "spec", "spec-writer", recheck=True),
     "spec-seed": lambda c: factory.seed_spec_prompt(
         c.root, c.root / ".sdlc" / "reports" / "seeds" / "2026-12-04-34", None, False
@@ -637,6 +646,7 @@ PROSE = (
     "build from that version, and name it",
     "don't name the version the person approved",
     "so you are asked once more, in a fresh session",
+    "the supervisor's reading of that talk",
 )
 
 

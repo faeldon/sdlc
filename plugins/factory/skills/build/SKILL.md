@@ -280,6 +280,18 @@ Tier 1 its `## Approach` too, which is the spec its builder builds to. With a `r
 `upgraded`, show the title alone, since the approver's reasons or the spec draft that follow say
 what it is for. The machinery comes after it, so a run is approved for its purpose.
 
+**The design notes.** When the change was designed in discussion with the person beyond what its
+intent says, `Write` the notes to `start`'s `notes.path` (`.sdlc/reports/notes.md` in the change's
+worktree, which `start` made ignore itself) after `fresh` and before the spec-writer starts, in
+prose: the decisions and why, the options turned down and why, examples, and the person's words
+where they matter. Show them in the same turn, named as the supervisor's reading of the talk, not
+the person's words. They are kept, ignored, in the change's worktree for its later spec runs (a
+revision, a restart, an upgrade, a released hold), never committed, and close removes them with
+the worktree. With `notes.exists`, they are there already: show them, and correct them only as
+the person says. Writing them is a named write before this skill's WAIT, by a named exception to
+confirm-before-writing, as the `decisions.md` revise line is: an ignored file in the change's own
+worktree that decides nothing. A change with nothing discussed has none.
+
 With `spec` true, first draft the spec, in the background:
 
 ```bash
@@ -290,7 +302,9 @@ Say `NNN-slug: spec-writer started`, and end the turn. When it exits, read its J
 complete draft, `.sdlc/work/NNN-slug/runs/spec-draft.md`; `questions`, the open questions it
 resolved and left, `.sdlc/work/NNN-slug/runs/spec-questions.md` (null when it gave none);
 `preamble`, anything written before the draft, no part of it; `preview`, the draft's
-`## Requirements`, cut to 40 lines, for Step 2's dialog. Read both files. Check the draft
+`## Requirements`, cut to 40 lines, for Step 2's dialog; `notes`, the design notes' path when the
+prompt named them, else null: when it is set, show the notes' path and line count beside the
+draft at the WAIT. Read both files. Check the draft
 against `intent.md` before showing it: every `<...>` prompt replaced, requirements numbered and
 each checkable, a **Contracts touched** line for each invariant the change comes near, and no
 requirement whose only check is one only a person runs (a paid run, a deploy, a manual pass,
@@ -399,6 +413,15 @@ one, and a Tier 2's Problem names each nit id, so the spec-writer puts them on i
 `Nits taken in:` line: `start` refuses drafts that drop one. Keep `NNN` as it is: the number
 exists only once `new` claims it.
 
+**The design notes.** When the seed was designed in discussion with the person beyond what its
+register entry says, also `Write` `<folder>/notes.md`, before S3 and S4, in prose: the decisions
+and why, the options turned down and why, examples (a rendered output, a sample), and the
+person's words where they matter. The intent holds the conclusions; the notes hold the reasoning
+and the examples the spec-writer would otherwise never see, and it reads them, told so by its
+prompt. A seed with nothing discussed has none. They are never committed: `open-seed` moves them
+to the change's worktree's ignored `.sdlc/reports/notes.md`, never into its folder, where its later
+spec runs read them.
+
 **S3. For a Tier 2, draft the spec**, in the background, and end the turn
 (`<id>: spec-writer started`):
 
@@ -430,12 +453,16 @@ Tier 2 asked with no spec draft, whose question offers the hold alone), and refu
 Tier 2 with no spec draft and no `depends_on:` wait, or with a nit in its group, a nit of the
 group missing from the drafts' `Nits taken in:` line, a `depends_on:` that leaves out a number
 `seed` gave, no base): show them and stop. Its one write is `<folder>/shown`, the hashes of the
-drafts it showed with the ids and the setup command: `open-seed` refuses when any changed after it.
+drafts it showed with the ids, the setup command and the design notes: `open-seed` refuses when any
+changed after it.
 Then show, naming the seeds:
 the draft intent, its `serves:` and `origin:` lines each with where it came from in a comment,
 as `/sdlc:intent`'s Step 3 shows them (`serves: [O3]  # proposed from <id>: O3 (Few stops)`,
-`origin: self  # proposed from <id>` or `# inferred`); for a Tier 2 with a spec draft, the spec
-draft and its questions; then the run, as Step 1 shows it for a change. Say that the only spend so
+`origin: self  # proposed from <id>` or `# inferred`); with `start`'s `notes.exists`, the design
+notes shown whole, beside the draft intent, named as the supervisor's reading of the talk and not
+the person's words (the preview names them in one line, `notes.path` and `notes.lines`); for a
+Tier 2 with a spec draft, the spec draft and its questions; then the run, as Step 1 shows it for a
+change. Say that the only spend so
 far is the spec-writer's run (with `hold_only`, there has been no spend: no spec-writer ran, and
 the spec is drafted once the hold is released), and that nothing exists yet but the seed folder.
 Then ask Step 2's question.
@@ -443,14 +470,16 @@ Then ask Step 2's question.
 **The seed's answers.** `edit the intent`: take the person's words, rewrite `<folder>/intent.md`,
 and for a Tier 2 with a spec draft also send the spec-writer the change, as a revision, with the
 words `the intent was edited: <their words>` (one more run, which the question says again); then
-run S4 again. With `hold_only` there is no spec draft to revise: rewrite the intent and run S4
+run S4 again. `edit the intent` may correct the notes too: rewrite `<folder>/notes.md` as the
+person says, and when the notes changed, the revision's words say so (`the intent was edited:
+<their words>; the design notes were corrected: <what changed>`). With `hold_only` there is no spec draft to revise: rewrite the intent and run S4
 again, and no spec-writer runs.
 `revise a requirement`: as Step 2 says, with the line in `<folder>/decisions.md`. `change the
 tier`: edit `tier:`, adding or removing the Approach; going to Tier 2 runs S3, going to Tier 1
 leaves the spec draft unused; then S4 again. `draft the spec now` (offered when `hold_only`):
 run S3, then S4 again, which asks the ordinary question with the spec and the hold. The draft
-`intent.md` and `<folder>/decisions.md` are the only files this session writes before the yes, both
-in the seed folder, both deciding nothing. **A no** (a dismissed dialog, a typed no, or `no` on a
+`intent.md`, `<folder>/notes.md` and `<folder>/decisions.md` are the only files this session writes
+before the yes, all in the seed folder, each deciding nothing. **A no** (a dismissed dialog, a typed no, or `no` on a
 Tier 1) removes the seed folder and nothing else; the seed stays in the register:
 
 ```bash

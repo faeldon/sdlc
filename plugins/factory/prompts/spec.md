@@ -32,3 +32,7 @@ Your draft is missing one of these: every <...> prompt replaced, the requirement
 ## autopilot
 
 This run is autopilot's, while the person is away: no one reads it before it lands. If the change can only be built by breaking a contract, a hard rule or a guard (in ${policy}, AGENTS.md or the invariant tests), say so on its own line, `- CONTRACT: <invariant>: <why>`; if it would be far simpler with one relaxed, `- RELAX: <invariant>: <why>`. Either holds the change for the person: never break or relax one yourself.
+
+## notes
+
+Design notes from the person's discussion with the supervisor are at ${path}: the supervisor's reading of that talk, which the person was shown. Read them as they stand now, after the intent. Each decision in them becomes a requirement, goes under Alternatives rejected, or is named in your questions as not taken, with why. Where the notes and the intent disagree, the intent wins: name the disagreement in your questions. Never copy into the spec a path outside the repo, another repo's name or a pasted document: the spec is committed and public, and the notes never are. Name in your questions, as unread, any image or file they name that you can't read.

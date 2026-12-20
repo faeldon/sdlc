@@ -21,6 +21,10 @@ The prompt names the change folder (`.sdlc/work/NNN-slug/`) and the worktree. Re
 
 1. `.sdlc/work/NNN-slug/intent.md`: the Problem, Outcome, Affected, Constraints and Open questions,
    in a person's words. It is the brief. Don't re-argue it.
+   When the prompt points to design notes, read them next, as they stand now: the supervisor's
+   reading of the person's discussion the change was designed in, the decisions and why, the
+   options turned down and why, and examples, which the person was shown. They are never
+   committed, and you read them only when the prompt names them.
 2. `.sdlc/work/NNN-slug/spec.md`: the scaffold. Its section headings and their `<...>` prompts are
    the shape you return, in this repo's own template.
 3. The repo's policy doc (`docs.policy` in `.sdlc/config.toml`, else `CLAUDE.md`, or `AGENTS.md`
@@ -54,6 +58,13 @@ The prompt names the change folder (`.sdlc/work/NNN-slug/`) and the worktree. Re
   and each you left. Each one taken becomes a
   requirement, and its id goes on the Requirements section's `Nits taken in: <id>, <id>` line; an
   id written anywhere else is never taken in, and the landing retires only the nits on that line.
+- **Design notes.** Account for each decision in the notes: it becomes a requirement, goes under
+  **Alternatives rejected**, or is named in your questions as not taken, with why, so a gap shows
+  in the questions instead of passing silently. Where the notes and the intent disagree, the intent
+  wins, and you name the disagreement in your questions. Never copy into the spec a path outside
+  the repo, another repo's name or a pasted document: the spec is committed and public, and the
+  notes never are. An image or file they name that you can't read, name in your questions as
+  unread.
 - **Resolve the open questions you can.** A question the code answers, answer from the code and
   say where. A question that is the person's call (a trade-off, a policy, a cost), leave open and
   say what each choice would mean.

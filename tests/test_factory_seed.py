@@ -23,7 +23,9 @@ import orphans
 import pytest
 from factory_helpers import (
     FACTORY_PY,
+    NAME,
     ROOT,
+    _change,
     _git,
     _run,
     factory,
@@ -674,6 +676,7 @@ def test_seed_start_writes_only_shown(tmp_path, capsys) -> None:
         "ids": [IDEA],
         "setup": None,
         "hold_only": False,
+        "notes": None,
     }
     assert (out["seed"], out["tier"], out["slug"], out["spec"]) == (IDEA, 2, "keep-drafts", True)
     for key in ("reviewers", "rounds", "light", "models_at", "max_runs", "mode", "ui", "base"):
@@ -1924,3 +1927,347 @@ def test_nits_beyond_reads_a_tier_2_intents_approach_too(tmp_path) -> None:
     )
     assert factory.nits_beyond(folder, 2) == [N_FILE, N_UNDER]
     assert factory.nits_beyond(folder, 1) == [N_UNDER]
+
+
+# ---------------------------------------------------------------- 486: the design notes
+#
+# The supervisor's notes of a seed's or a change's discussion: `notes.md` in the seed folder,
+# then `.sdlc/reports/notes.md` in the change's worktree, ignored by git in both places, read by
+# the spec-writer alone, shown at the seed's question and moved by `open-seed`.
+
+NOTES = "# Design notes\n\nKeep one table: a cache was turned down, as it goes stale.\n"
+SEED_NOTES = f"{SEEDS}/{IDEA}/notes.md"
+
+
+def _with_notes(folder: Path, text: str = NOTES) -> Path:
+    path = folder / "notes.md"
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return path
+
+
+def test_discard_removes_a_seeds_notes(tmp_path, capsys) -> None:
+    """486 R1: the seed's notes are its folder's `notes.md`, by one constant, and `--discard`
+    removes them with the folder and nothing else."""
+    assert factory.SEED_NOTES == "notes.md"
+    root = _host(tmp_path)
+    _run(capsys, factory.cmd_seed, root, IDEA)
+    _with_notes(root / SEEDS / IDEA)
+    files = _tree(root)
+    code, out = _run(capsys, factory.cmd_seed, root, IDEA, True)
+    assert code == 0 and out["discarded"] is True, out
+    after = _tree(root)
+    assert SEED_NOTES not in after
+    assert {k for k in files if k not in after} == {f"{SEEDS}/{IDEA}/entry.md", SEED_NOTES}
+    assert {k: v for k, v in files.items() if k in after} == after, "nothing else changed"
+
+
+@needs_uv
+def test_a_seed_spec_run_reads_the_notes(tmp_path, capsys, monkeypatch) -> None:
+    """486 R2, R3, R5: with the seed's notes, a first draft and a revision are told their path,
+    relative to the main checkout, after the parts they sent before, and `agent` names it; a
+    recheck never is; with none, the prompt is the parts it always was, and `notes` is null."""
+    assert factory.prompt_refusal("spec") is None
+    root, folder = _seeded(tmp_path, capsys)
+    session = Session()
+    monkeypatch.setattr(factory, "_claude", session)
+    head = factory.prompt_part("common", "head", rel=f"{SEEDS}/{IDEA}", root=root)
+    today = f"{head} {factory.prompt_part('spec', 'draft')} {factory.prompt_part('spec', 'seed')}"
+    assert factory.seed_spec_prompt(root, folder, None, False) == today
+    code, out = _run(capsys, factory.cmd_seed_spec, root, IDEA, None, False)
+    assert code == 0 and out["notes"] is None and session.calls[-1]["argv"][2] == today, out
+
+    _with_notes(folder)
+    part = factory.prompt_part("spec", "notes", path=SEED_NOTES)
+    assert "Design notes" in part and SEED_NOTES in part and NOTES not in part
+    code, out = _run(capsys, factory.cmd_seed_spec, root, IDEA, None, False)
+    assert code == 0 and out["notes"] == SEED_NOTES, out
+    assert session.calls[-1]["argv"][2] == f"{today} {part}"
+    (folder / "decisions.md").write_text(
+        "# Decisions\n\n- [x] R1 (person, revise): drop the table\n", encoding="utf-8"
+    )
+    code, out = _run(capsys, factory.cmd_seed_spec, root, IDEA, "R1", False)
+    revise = factory.prompt_part("spec", "revise", words="drop the table")
+    assert code == 0 and out["notes"] == SEED_NOTES, out
+    assert session.calls[-1]["argv"][2] == f"{revise} {part}"
+    code, out = _run(capsys, factory.cmd_seed_spec, root, IDEA, None, True)
+    assert code == 0 and out["notes"] is None, out
+    assert session.calls[-1]["argv"][2] == factory.prompt_part("spec", "recheck")
+
+
+@needs_uv
+def test_a_seed_spec_run_refuses_notes_git_doesnt_ignore(tmp_path, capsys, monkeypatch) -> None:
+    """486 R6: a seed's notes git tracks refuse its spec run, naming them, before any session
+    or run record."""
+    root, folder = _seeded(tmp_path, capsys)
+    session = Session()
+    monkeypatch.setattr(factory, "_claude", session)
+    _with_notes(folder)
+    _git(root, "add", "-f", SEED_NOTES)
+    code, out = _run(capsys, factory.cmd_seed_spec, root, IDEA, None, False)
+    assert code == 1 and SEED_NOTES in out["refusals"][0], out
+    assert "remove it from git" in out["refusals"][0]
+    assert (
+        session.calls == [] and not (folder / "runs").exists() and not (folder / "spec.md").exists()
+    )
+
+
+CHANGE_NOTES = ".sdlc/reports/notes.md"
+UPGRADED = {"round": 2, "decision": "D3", "question": "Upgrade to Tier 2?",
+            "answer": "upgrade to Tier 2: drafts need a retention policy"}  # fmt: skip
+
+
+def test_a_change_spec_run_reads_the_notes(tmp_path, capsys, claude) -> None:
+    """486 R4, R5: with `.sdlc/reports/notes.md` in the change's checkout, a first draft, an
+    upgraded draft and a revision are told its path, relative to the checkout, after the parts
+    they sent before, and `agent` names it; a recheck never is; with none, nothing is added and
+    `notes` is null."""
+    root = _change(tmp_path, tier=2, stage="plan")
+    folder = root / ".sdlc" / "work" / NAME
+    assert factory.CHANGE_NOTES.as_posix() == CHANGE_NOTES
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "spec", None, None)
+    assert code == 0 and out["notes"] is None, out
+    today = claude()[-1]["argv"][1]
+    assert "Design notes" not in today
+
+    (root / CHANGE_NOTES).write_text(NOTES, encoding="utf-8", newline="\n")
+    part = factory.prompt_part("spec", "notes", path=CHANGE_NOTES)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "spec", None, None)
+    assert code == 0 and out["notes"] == CHANGE_NOTES, out
+    assert claude()[-1]["argv"][1] == f"{today} {part}"
+    state = {"next": "spec", "round": 2, "upgraded": UPGRADED}
+    prompt, _, _ = factory._task(root, folder, state, "spec", "spec-writer", None)
+    assert factory.prompt_part("spec", "upgraded", round=2, decision="D3",
+                               question="Upgrade to Tier 2?", answer=UPGRADED["answer"],
+                               before=1) in prompt  # fmt: skip
+    assert prompt.endswith(f" {part}"), prompt
+    (folder / "decisions.md").write_text(
+        "# Decisions\n\n- [x] R1 (person, revise): drop R3\n", encoding="utf-8"
+    )
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "spec", None, None, "R1")
+    assert code == 0 and out["notes"] == CHANGE_NOTES, out
+    revise = factory.prompt_part("spec", "revise", words="drop R3")
+    assert claude()[-1]["argv"][1] == f"{revise} {part}"
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "spec", None, None, None, True)
+    assert code == 0 and out["notes"] is None, out
+    assert claude()[-1]["argv"][1] == factory.prompt_part("spec", "recheck")
+
+
+def test_a_change_spec_run_refuses_notes_git_doesnt_ignore(tmp_path, capsys, claude) -> None:
+    """486 R6: `agent --task spec` makes `.sdlc/reports/` ignore itself, then refuses notes git
+    tracks, naming them, before any session or run record."""
+    root = _change(tmp_path, tier=2, stage="plan")
+    folder = root / ".sdlc" / "work" / NAME
+    (root / ".sdlc" / "reports").mkdir(parents=True)
+    (root / CHANGE_NOTES).write_text(NOTES, encoding="utf-8", newline="\n")
+    _git(root, "add", "-f", CHANGE_NOTES)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "spec", None, None)
+    assert code == 1 and CHANGE_NOTES in out["refusals"][0], out
+    assert "remove it from git" in out["refusals"][0]
+    assert claude() == [] and not (folder / "runs").exists()
+    assert (root / ".sdlc" / "reports" / ".gitignore").read_text(encoding="utf-8") == "*\n"
+    _git(root, "rm", "-q", "--cached", CHANGE_NOTES)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "spec", None, None)
+    assert code == 0 and out["notes"] == CHANGE_NOTES, "ignored again, it is read"
+
+
+@pytest.mark.parametrize("purpose", ["spec", "build"])
+def test_start_gives_a_change_the_notes_path(tmp_path, capsys, purpose) -> None:
+    """486 R7: `start --for spec|build` makes the change's checkout's `.sdlc/reports/` ignore
+    itself, writing nothing else, and gives `notes`: the absolute path to write, whether they
+    exist, their line count; a notes file written there is never in `git status`. A refused
+    start writes nothing and gives none."""
+    refused = _change(tmp_path / "t1", tier=1, stage="plan")
+    if purpose == "spec":
+        code, out = _run(capsys, factory.cmd_start, refused, "008", purpose)
+        assert code == 1 and out["notes"] is None, out
+        assert not (refused / ".sdlc" / "reports").exists()
+    root = _change(tmp_path, tier=2, stage="plan")
+    files, status = _tree(root), _git(root, "status", "--porcelain", "--untracked-files=all")
+    code, out = _run(capsys, factory.cmd_start, root, "008", purpose)
+    assert code == 0 and out["refusals"] == [], out
+    notes = out["notes"]
+    assert Path(notes["path"]).is_absolute(), notes
+    assert Path(notes["path"]).resolve() == (root / CHANGE_NOTES).resolve()
+    assert (notes["exists"], notes["lines"]) == (False, None)
+    after = _tree(root)
+    assert {k for k in after if files.get(k) != after[k]} == {REPORTS_IGNORE}
+    Path(notes["path"]).write_text(NOTES, encoding="utf-8", newline="\n")
+    assert _git(root, "status", "--porcelain", "--untracked-files=all") == status
+    code, out = _run(capsys, factory.cmd_start, root, "008", purpose)
+    assert code == 0 and (out["notes"]["exists"], out["notes"]["lines"]) == (True, 3), out
+
+
+def _notes_line(rel: str, lines: int) -> str:
+    return (
+        f"Design notes: {rel} ({lines} lines), read by the spec-writer and kept, ignored, in the "
+        "change's worktree"
+    )
+
+
+@pytest.mark.portable
+def test_the_seed_preview_places_the_notes_after_the_setup() -> None:
+    """486 R8: the notes' one line comes after the worktree's setup line, before the run."""
+    models = {r: "opus" for r in factory.ROLES}
+    one = {**_start(1), "models_at": {"light": models, "full": models}}
+    notes = {"path": SEED_NOTES, "exists": True, "lines": 3}
+    preview = factory.seed_preview(_draft(1), None, one, None, setup="make", notes=notes)
+    setup = preview.index("Worktree setup: make")
+    line = preview.index(_notes_line(SEED_NOTES, 3))
+    assert setup < line < preview.index("Gate:"), preview
+    without = factory.seed_preview(_draft(1), None, one, None, setup="make")
+    assert preview.replace("\n\n" + _notes_line(SEED_NOTES, 3), "") == without
+    absent = {"path": SEED_NOTES, "exists": False, "lines": None}
+    assert factory.seed_preview(_draft(1), None, one, None, notes=absent) == (
+        factory.seed_preview(_draft(1), None, one, None)
+    )
+
+
+@needs_uv
+def test_the_seed_question_shows_the_notes(tmp_path, capsys) -> None:
+    """486 R8, R9: `start <lead>` always gives `notes` (path relative to the main checkout,
+    whether they exist, their lines); with notes, its preview gains their one line and `shown`
+    their hash, the question unchanged; with none, `shown`'s `notes` is null."""
+    root, folder = _seeded(tmp_path, capsys, 1)
+    code, out = _run(capsys, factory.cmd_seed_start, root, IDEA, "spec")
+    assert code == 1 and out["notes"] == {"path": SEED_NOTES, "exists": False, "lines": None}
+    code, out = _run(capsys, factory.cmd_seed_start, root, IDEA, "build")
+    assert code == 0 and out["notes"] == {"path": SEED_NOTES, "exists": False, "lines": None}
+    question, preview = out["question"], out["preview"]
+    assert "Design notes" not in preview
+    assert json.loads((folder / "shown").read_text(encoding="utf-8"))["notes"] is None
+    path = _with_notes(folder)
+    code, out = _run(capsys, factory.cmd_seed_start, root, IDEA, "build")
+    assert code == 0 and out["notes"] == {"path": SEED_NOTES, "exists": True, "lines": 3}, out
+    assert out["question"] == question
+    assert out["preview"].replace("\n\n" + _notes_line(SEED_NOTES, 3), "") == preview
+    assert _notes_line(SEED_NOTES, 3) in out["preview"]
+    shown = json.loads((folder / "shown").read_text(encoding="utf-8"))
+    assert shown["notes"] == hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+@needs_uv
+@pytest.mark.parametrize("case", ["added", "edited", "removed"])
+def test_open_seed_refuses_notes_changed_since_shown(tmp_path, capsys, case) -> None:
+    """486 R9: notes added, edited or removed after `start` showed the seed refuse `open-seed`,
+    running no `new`, naming the notes and `start`."""
+    root, folder = _seeded(tmp_path, capsys, 1)
+    if case != "added":
+        _with_notes(folder)
+    code, out = _run(capsys, factory.cmd_seed_start, root, IDEA, "build")
+    assert code == 0, out
+    git = _git_state(root)
+    if case == "added":
+        _with_notes(folder)
+    elif case == "edited":
+        _with_notes(folder, NOTES + "\nA cache after all.\n")
+    else:
+        (folder / "notes.md").unlink()
+    code, out = _run(capsys, factory.cmd_open_seed, root, IDEA)
+    assert code == 1 and out["refusals"] == [
+        f"the design notes changed since start showed them: run start {IDEA} again"
+    ], out
+    assert _git_state(root) == git and not (folder / "opened").exists()
+
+
+@needs_uv
+def test_an_old_shown_with_no_notes_still_opens(tmp_path, capsys, monkeypatch) -> None:
+    """486 R9: a `shown` written before the notes were hashed has no `notes` key, read as none,
+    so a seed with no notes opens."""
+    root, folder = _opened(tmp_path, capsys, monkeypatch, 1)
+    shown = json.loads((folder / "shown").read_text(encoding="utf-8"))
+    del shown["notes"]
+    (folder / "shown").write_text(json.dumps(shown) + "\n", encoding="utf-8", newline="\n")
+    code, out = _run(capsys, factory.cmd_open_seed, root, IDEA)
+    assert code == 0 and out["refusals"] == [], out
+
+
+@needs_uv
+def test_open_seed_moves_the_notes_to_the_worktree(tmp_path, capsys, monkeypatch) -> None:
+    """486 R10: `open-seed` moves the seed's notes to the change's worktree's
+    `.sdlc/reports/notes.md`, ignored by git, never into the change's folder; a rerun after a
+    stop between the move and the seed folder's removal finishes the opening."""
+    root, folder = _seeded(tmp_path, capsys, 1)
+    _with_notes(folder)
+    code, out = _run(capsys, factory.cmd_seed_start, root, IDEA, "build")
+    assert code == 0, out
+    real = factory.record_closes
+
+    def stop(*a, **k):
+        raise OSError("stopped after the move")
+
+    monkeypatch.setattr(factory, "record_closes", stop)
+    code, out = _run(capsys, factory.cmd_open_seed, root, IDEA)
+    assert code == 1 and "stopped after the move" in out["refusals"][0], out
+    name = (folder / "opened").read_text(encoding="utf-8").split()[0]
+    tree, change = _change_of(root, name)
+    assert (tree / CHANGE_NOTES).read_text(encoding="utf-8") == NOTES
+    assert not (folder / "notes.md").exists() and folder.is_dir()
+    monkeypatch.setattr(factory, "record_closes", real)
+    code, out = _run(capsys, factory.cmd_open_seed, root, IDEA)
+    assert code == 0 and out["refusals"] == [], out
+    assert (tree / CHANGE_NOTES).read_text(encoding="utf-8") == NOTES and not folder.exists()
+    status = _git(tree, "status", "--porcelain", "--untracked-files=all")
+    assert ".sdlc/reports" not in status, status
+    held = [p for p in change.rglob("*") if p.is_file() and "a cache was turned down" in
+            p.read_text(encoding="utf-8", errors="replace")]  # fmt: skip
+    assert held == [], "the notes never enter the change's folder"
+
+
+def test_a_worktree_with_notes_is_removed_by_a_plain_remove(tmp_path) -> None:
+    """486 R11: a worktree holding the notes under its self-ignoring `.sdlc/reports/` is removed
+    by the plain `git worktree remove` close and drop make; an untracked file it doesn't ignore
+    is refused, so the call is one that would."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "commit", "-q", "--allow-empty", "-m", "init")
+    for name, ignored in (("kept", True), ("loose", False)):
+        tree = tmp_path / name
+        _git(root, "worktree", "add", "-q", "-b", name, str(tree))
+        if ignored:
+            factory._reports(tree)
+            (tree / CHANGE_NOTES).write_text(NOTES, encoding="utf-8", newline="\n")
+        else:
+            (tree / "notes.md").write_text(NOTES, encoding="utf-8", newline="\n")
+        removed = subprocess.run(
+            ["git", "-C", str(root), "worktree", "remove", str(tree)],
+            capture_output=True, encoding="utf-8",
+        )  # fmt: skip
+        assert (removed.returncode == 0) is ignored, removed.stderr
+        assert tree.exists() is not ignored
+
+
+NOTES_RE = re.compile(
+    r"CHANGE_NOTES|SEED_NOTES|reports/notes|notes_part|notes_refusal|(?i:design notes)"
+)
+# The code that may name the notes (486 R12): the seed and spec code, and its three helpers.
+NOTES_CODE = {
+    "seed_spec_prompt", "cmd_seed_spec", "_task_prompt", "cmd_agent", "cmd_seed_start",
+    "cmd_start", "_shown_refusals", "cmd_open_seed", "_notes", "notes_part", "notes_refusal",
+}  # fmt: skip
+
+
+@pytest.mark.portable
+def test_nothing_else_names_the_notes() -> None:
+    """486 R12: no prompt file but the spec's, no core script (the board, the factory records and
+    the trackers included), and neither `landing.py` nor `autopilot.py` names the notes; in
+    `factory.py`, only the seed and spec code uses the names that hold them."""
+    import ast
+
+    prompts = FACTORY_PY.parent.parent / "prompts"
+    files = [p for p in prompts.glob("*.md") if p.name != "spec.md"]
+    files += list((ROOT / "scripts").rglob("*.py"))
+    files += [p for p in FACTORY_PY.parent.glob("*.py") if p != FACTORY_PY]
+    assert FACTORY_PY.parent / "landing.py" in files and FACTORY_PY.parent / "autopilot.py" in files
+    assert ROOT / "scripts" / "board.py" in files
+    named = [p.name for p in files if NOTES_RE.search(p.read_text(encoding="utf-8"))]
+    assert named == []
+    helpers = {"CHANGE_NOTES", "SEED_NOTES", "_notes", "notes_part", "notes_refusal"}
+    tree = ast.parse(FACTORY_PY.read_text(encoding="utf-8"))
+    users = {
+        node.name
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef)
+        and any(isinstance(n, ast.Name) and n.id in helpers for n in ast.walk(node))
+    }
+    assert users and users <= NOTES_CODE, users - NOTES_CODE
