@@ -1270,6 +1270,44 @@ def test_a_built_line_after_the_raise_in_its_own_round_counts(tmp_path) -> None:
     ], got
 
 
+SLOW_GATE_STEPS = (
+    "- DECISION: [blocking] Run the deploy first?\n",
+    "- PERSON: [before build] R4: create the tables, the admin\n",
+    "- PERSON: [before build] load the seed rows, the admin\n",
+    "- PERSON: [before build] warm the cache, the admin\n",
+)
+
+
+def _slow_gate_fixture(tmp_path: Path, capsys) -> tuple[Path, Path]:
+    """483's cases, at `stage: test`, as `decisions` files them from round 1: D1 is a plain
+    blocking line answered `done`; D2 to D4 are slow-gate steps (`BEFORE_BUILD_TEXT`), answered
+    `done`, `Not needed @ v1` and in the person's own words."""
+    root = _change(tmp_path, stage="test")
+    folder = root / ".sdlc" / "work" / NAME
+    _build_report(root, 1, *SLOW_GATE_STEPS)
+    assert _run(capsys, factory.cmd_decisions, root, "008")[1]["added"] == ["D1", "D2", "D3", "D4"]
+    for ident, answer in (("D1", "done"), ("D2", "done"), ("D3", "Not needed @ v1"),
+                          ("D4", "done once the seed rows are in")):  # fmt: skip
+        _answer(root, ident, answer)
+    return root, folder
+
+
+def test_a_slow_gate_step_answered_done_is_never_unbuilt(tmp_path, capsys) -> None:
+    """483: a `Before the slow gate:` line answered `done` or `not needed` (any case, a version
+    dropped) is no answer the build doesn't follow: `ask --answered` on those alone says `ship`.
+    One answered in the person's own words, and a plain blocking line answered `done`, still are,
+    until a `- BUILT:` line clears them."""
+    root, folder = _slow_gate_fixture(tmp_path, capsys)
+    texts = {d["id"]: d["text"] for d in factory.read_ledger(folder)}
+    assert all(texts[i].startswith(factory.BEFORE_BUILD_TEXT) for i in ("D2", "D3", "D4")), texts
+    got = [(u["id"], u["why"]) for u in factory.unbuilt_answers(root, folder)]
+    assert got == [("D1", "changed"), ("D4", "changed")], got
+    _build_report(root, 2, "- BUILT: D1: deployed first\n- BUILT: D4: waited on the seed rows\n")
+    assert factory.unbuilt_answers(root, folder) == []
+    code, out = _run(capsys, factory.cmd_ask, root, "008", "D2,D3")
+    assert code == 0 and (out["next"], out["unbuilt"]) == ("ship", []), out
+
+
 def test_a_run_from_before_built_lines_reads_its_loop_answers_built(
     tmp_path, capsys, monkeypatch
 ) -> None:

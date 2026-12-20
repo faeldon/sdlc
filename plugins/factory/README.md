@@ -626,7 +626,9 @@ spec.
   is marked `- PERSON: [before build] <step>`: `decisions` files it as a blocking line,
   `Before the slow gate: <step>`, its options `done` and `not needed`, so the build stops at
   `decide` and asks you then, not the train at its tip; autopilot never answers it, and a step you
-  answer `done` or `not needed` leaves the landing's list. Any other step stops nothing: a round with kept
+  answer `done` or `not needed` leaves the landing's list and is never an answer the build
+  doesn't follow, so it asks for no patch round; one answered in your own words is built as a
+  direction. Any other step stops nothing: a round with kept
   changes and rounds left reworks, `verdicts` lists the run's steps as `person` (its builder
   reports since its restart or upgrade, each once), and the approver is told of them. `land-check`
   shows each change's steps as `person`, under `Person's steps` right after its acceptance checks,

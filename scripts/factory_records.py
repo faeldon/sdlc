@@ -131,6 +131,10 @@ SUPERSEDED = " → superseded by "
 KEPT_ANSWER = "the assumed default, confirmed"
 CONFIRMED = "the assumed default, confirmed when landing"
 LOOK_SEEN = "seen"
+# A before-build step's ledger line opens with this, and the options it is filed with are these
+# words: one answered either, trimmed and any case, asks the build for nothing (483).
+BEFORE_BUILD_TEXT = "Before the slow gate: "
+BEFORE_BUILD_ANSWERS = ("done", "not needed")
 KEPT_RE = re.compile(r"^\s*- KEPT:\s*([a-z]+):\s*(.+?)\s*$")
 DROPPED_RE = re.compile(r"^\s*- DROPPED:\s*([a-z]+):\s*(.+?)\s*$")
 VERIFIED = "verified.md"
@@ -1022,8 +1026,9 @@ def unbuilt(folder: Path, ledger: Path | None = None) -> list[dict]:
     `unbuilt_answers()` (456 R4), pinned by `tests/test_modules.py` over the same fixtures, but
     that its directed and answered records, and a patch round's ask and done records, count only
     while `ledger` vouches for them, and none with no ledger. A current look answered `fix:` is a
-    changed answer (465 R8); the reconsider line never is (R9). Each `{id, source, question,
-    why}`."""
+    changed answer (465 R8); the reconsider line never is (R9), nor a before-build step answered
+    with one of its options (483, `factory.py`'s `slow_gate_settled()`). Each `{id, source,
+    question, why}`."""
     try:
         text = _text_or_empty(folder / LEDGER_FILE)
     except OSError:
@@ -1079,6 +1084,9 @@ def unbuilt(folder: Path, ledger: Path | None = None) -> list[dict]:
         if v := VERSION_RE.match(words):
             words = v.group(1)
         source = m.group(3)
+        if (m.group(4) == "blocking" and rest.strip().startswith(BEFORE_BUILD_TEXT)
+                and words.lower() in BEFORE_BUILD_ANSWERS):  # fmt: skip
+            continue  # a slow-gate step done or not needed: nothing to build (483)
         if look or words not in (KEPT_ANSWER, CONFIRMED):
             why = "changed"
         elif m.group(4) == "default" and not source.startswith("builder"):

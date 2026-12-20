@@ -384,6 +384,13 @@ PERSON_RE = re.compile(r"^\s*- PERSON:\s*(?!\s*(?i:none|n/?a)\.?\s*$)(.+?)\s*$")
 # blocking ledger line, `BEFORE_BUILD_TEXT` and the step, that autopilot never answers (R16, R17).
 BEFORE_BUILD_RE = re.compile(r"^`?\[\s*before\s+build\s*\]`?\s*", re.I)
 BEFORE_BUILD_TEXT = "Before the slow gate: "
+# The options `decisions` files a before-build line with (448 R16), and their words: a line
+# answered one of them, trimmed and any case, asks the build for nothing (483).
+BEFORE_BUILD_OPTIONS = (
+    ("done", "you did it: the build goes on to its slow gate"),
+    ("not needed", "the slow gate doesn't need it: the build goes on"),
+)
+BEFORE_BUILD_ANSWERS = tuple(option for option, _ in BEFORE_BUILD_OPTIONS)
 # The person's answers that take a before-build step off the landing's list (R18).
 BEFORE_BUILD_SETTLED_RE = re.compile(r"^\s*(done|not needed)\b", re.I)
 DROPPED_RE = re.compile(r"^\s*- DROPPED:\s*([a-z]+):\s*(.+?)\s*$")
@@ -3203,10 +3210,7 @@ def before_build_raises(
     `raised_decisions()`'s shape: a blocking line, `BEFORE_BUILD_TEXT` and the step, from the
     builder's round that first names it, its options `done` and `not needed`. Its why names the
     step, so no two steps read as one raise (`reraise_of()`, `cmd_decisions()`'s `by_alts`)."""
-    options = [
-        {"option": "done", "notes": "you did it: the build goes on to its slow gate"},
-        {"option": "not needed", "notes": "the slow gate doesn't need it: the build goes on"},
-    ]
+    options = [{"option": option, "notes": notes} for option, notes in BEFORE_BUILD_OPTIONS]
     found = []
     for n, step, before in person_lines(folder):
         if before:
@@ -4328,6 +4332,18 @@ def built_after_raise(folder: Path, d: dict) -> bool:
     return False
 
 
+def slow_gate_settled(kind: str, text: str, words: str) -> bool:
+    """Whether a decided line is a before-build step (`BEFORE_BUILD_TEXT`) the person answered with
+    one of its options, `words` its answer with any version dropped, trimmed and in any case
+    (`BEFORE_BUILD_ANSWERS`): the step was done, or is needed by nothing, so the build has nothing
+    to follow (483). An answer in the person's own words is still a changed answer."""
+    return (
+        kind == "blocking"
+        and text.startswith(BEFORE_BUILD_TEXT)
+        and words.strip().lower() in BEFORE_BUILD_ANSWERS
+    )
+
+
 def unbuilt_answers(root: Path, folder: Path) -> list[dict]:
     """The decided lines whose answer the build doesn't follow (456 R1), read from disk alone: a
     blocking or default line the person or autopilot decided that is a *changed answer* (its words,
@@ -4340,7 +4356,8 @@ def unbuilt_answers(root: Path, folder: Path) -> list[dict]:
     (`record_answer()`, which a first `agent --task decided` writes in its place, 456 R2): the
     answer a builder was sent in the loop, which is how a run from before the `BUILT` rule reads
     its loop answers built (R2). Settled, superseded and finding lines never are, nor the
-    reconsider line, whose answer is a restart or none (465 R9); a look only while current and
+    reconsider line, whose answer is a restart or none (465 R9), nor a before-build step answered
+    with one of its options (`slow_gate_settled()`, 483); a look only while current and
     answered `fix: <words>` (`LOOK_FIX_RE`, R8), as a changed answer, a restart making it history.
     Each as `{id, source, question, why}`, `why` `changed` or `kept`, in id order."""
     rounds, patched = built_lines(folder, done_patches(root, folder))
@@ -4357,6 +4374,8 @@ def unbuilt_answers(root: Path, folder: Path) -> list[dict]:
         if d["kind"] not in ("blocking", "default") and not fix:
             continue
         words = answer_version(d["answer"] or "")[0]
+        if slow_gate_settled(d["kind"], d["text"], words):
+            continue
         if fix or words not in (KEPT_ANSWER, CONFIRMED):
             why = "changed"
         elif d["kind"] == "default" and not d["source"].startswith("builder"):

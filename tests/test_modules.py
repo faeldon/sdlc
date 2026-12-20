@@ -2617,6 +2617,23 @@ def test_unbuilt_copies_agree_on_a_look_fix(tmp_path, capsys) -> None:
     assert records.unbuilt(folder, ledger) == factory.unbuilt_answers(root, folder) == []
 
 
+def test_core_reads_a_slow_gate_step_as_the_factory_does(tmp_path, capsys) -> None:
+    """483: core's `unbuilt()` reads a `Before the slow gate:` line answered `done` or `not needed`
+    as no answer the build doesn't follow, as `factory.py`'s `unbuilt_answers()` does, and one in
+    the person's own words as changed, with the records ledger and without; the prefix and the
+    options are copies pinned to the factory's by name."""
+    import test_factory_decisions as decisions
+    from factory_helpers import factory
+
+    records = _load("factory_records_slow_gate_pin", RECORDS_PY)
+    root, folder = decisions._slow_gate_fixture(tmp_path, capsys)
+    ledger = Path(factory._slot_dir(root)) / factory.RECORDS_LEDGER
+    assert records.unbuilt(folder, ledger) == factory.unbuilt_answers(root, folder)
+    assert [u["id"] for u in records.unbuilt(folder)] == ["D1", "D4"]
+    assert records.BEFORE_BUILD_TEXT == factory.BEFORE_BUILD_TEXT
+    assert records.BEFORE_BUILD_ANSWERS == factory.BEFORE_BUILD_ANSWERS
+
+
 def test_answer_tasks_are_the_factorys() -> None:
     """343 R3: every task core reads as a run started by an answer is one of `factory.py`'s."""
     records = _load("factory_records_answer_tasks", RECORDS_PY)
