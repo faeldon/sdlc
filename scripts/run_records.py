@@ -1,26 +1,33 @@
-"""factory_records — the core's one reader of the files a factory run leaves in a change's folder.
+"""run_records — the one reader of the files a factory run leaves in a change's folder.
 
-`sdlc-factory` is optional, and the core never imports or runs `factory.py`: it reads only the
-files a run leaves (its decision, ledger, rounds, gate records, step and landing records, costs and
-sessions) and parses them with copies of `factory.py`'s own parsing. Every such copy the core holds
-lives here, and so does the reader of a seed group's private folder, `.sdlc/reports/seeds/<lead>/`,
-which the board shows before any change exists; nothing else in core opens one of those files its
-own way or spells its name
-(`tests/test_modules.py`, which also pins the copies). `status`, the hand gate and `vet` read
-through it in `sdlc.py`, and the board, close's measure step and the retrospective's `autonomy`
-and `spec` through `sdlc`'s binding, as `sdlc.factory_records.<name>`.
+`sdlc-factory` is optional: the core never imports or runs `factory.py`, and the factory never
+imports `sdlc.py`. Both read a run's records (its decision, ledger, rounds, gate records, step and
+landing records, costs and sessions) through this one module, which ships in `sdlc` (495).
+`sdlc.py` loads it from beside itself, and `factory.py` from beside the `sdlc.py` of its own
+version that `sdlc_path()` names, so a record is parsed in one place, by one version's rules. It
+holds no copy: a record the factory adds or changes is read here alone, under one name, and
+`tests/test_modules.py` refuses a second definition of any of its names in the factory's scripts.
+The reader of a seed group's private folder, `.sdlc/reports/seeds/<lead>/`, which the board shows
+before any change exists, lives here too; nothing else in core opens one of those files its own
+way or spells its name (`tests/test_modules.py`). `status`, the hand gate and `vet` read through
+it in `sdlc.py`, and the board, close's measure step and the retrospective's `autonomy` and `spec`
+through `sdlc`'s binding, as `sdlc.run_records.<name>`; `factory.py` reads it as
+`run_records.<name>`, and the modules bound to it as `factory.run_records.<name>`.
 
-What moves here: a constant, regex or path copied from `factory.py`, under the name `factory.py`
-gives it, so one test pins every name the two share (`test_every_shared_name_is_the_factorys`);
-and a function that turns a record's text, or a change folder's record files, into fields. What
-stays in `sdlc.py`: core's own rules over those fields (`needs_of()`, `column()`, `seen_stage()`,
+What lives here: each constant, regex and path that names or reads a record, and each function
+that turns a record's text, or a change folder's record files, into fields, beside core's own
+readers over them (`reading()`, `card_reading()`, `run_counts()` and the rest). What stays in
+`sdlc.py`: core's own rules over those fields (`needs_of()`, `column()`, `seen_stage()`,
 `answered()`, `decide_step()`, `FACTORY_STOP_NEEDS`), the hand gate's runner and writer, and the
-copies of what isn't a run's record (`factory.toml`'s slots and `[ui]`).
+copies of what isn't a run's record (`factory.toml`'s slots and `[ui]`). A few names are defined
+both here and in a factory script for different things, or with other parameters (`_terms()`,
+`capped_park()`, `shown_items()` and the rest): `tests/test_modules.py` lists each pair in
+`KEPT_APART`, with how the two differ, and they stay apart until a change means to merge them.
 
-Pure, like `metrics.py`: loaded by path once, by `sdlc.py`, with no `sdlc` bound into it, no
-subprocess and nothing done at load but defining names. It reads files on disk in a change folder.
-A record that must come from git history (close's measure step reads the branch, the
-retrospective a closed change's own commit) comes in through the caller's callables:
+Pure, like `metrics.py`: loaded by path, once by `sdlc.py` and once by `factory.py`, with nothing
+bound into it, no subprocess and nothing done at load but defining names. It reads files on disk
+in a change folder. A record that must come from git history (close's measure step reads the
+branch, the retrospective a closed change's own commit) comes in through the caller's callables:
 `show(rel) -> str | None` reads `<folder>/<rel>`, and `listing(rel) -> str` lists every path under
 `<folder>/<rel>`, one a line, relative to the folder. The module never runs git.
 
@@ -83,40 +90,56 @@ SESSIONS = ".sessions"
 # A Tier 2's spec-writer: its sessions, one id a line, each added as it starts, and the draft it
 # returns, which waits there for the person's yes (`factory.py`'s `agent --task spec`).
 SPEC_SESSIONS = Path("runs") / "spec-writer.sessions"
+# Where a spec-writer's reply is filed: the draft, cut from its questions, each whole.
 SPEC_DRAFT = Path("runs") / "spec-draft.md"
 
+# First lines the loop reads, and each required change a reviewer lists below its verdict.
 VERDICT_RE = re.compile(r"^VERDICT: (PASS|CHANGES)\s*$")
 DECISION_RE = re.compile(r"^DECISION: (READY|ESCALATE)\s*$")
 CHANGE_RE = re.compile(r"^\s*- CHANGE:\s*(.+?)\s*$")
+# The ledger, `decisions.md`: one line each, ticked once a person has decided it.
+# A third kind, `look`, is an approver's reason only the person can clear by acknowledging it
+# (`escalation_reasons()`), filed by `decisions`, never raised by an agent. A fourth, `finding`,
+# is what an agent tells the person at once and asks nothing of them (378 R6, R7): never pending,
+# assumed or a reason, so it stops nothing; open until the person ticks it.
 LEDGER_RE = re.compile(
     r"^- \[( |x)\] (D\d+) \(([^,)]+), (blocking|default|look|finding)\): (.+?)\s*$"
 )
-# Why a ledger line's question was asked (442): the indented `- REASON:` line under it, one of
-# `QUESTION_REASONS` or `other`, for the retrospective alone. Copies of `factory.py`'s, pinned.
+# The reasons a question can give (442 R2): a gap in the spec, a policy call, the change's scope,
+# a version to approve. Any other word is filed as `other`. For the retrospective alone: no stop,
+# hold, depth or signal reads one. Filed as an indented `- REASON:` line, the last under its
+# ledger line, which no reader of the ledger's lines matches.
 QUESTION_REASONS = ("spec", "policy", "scope", "version")
 QUESTION_REASON_RE = re.compile(r"^\s+- REASON:\s*(\S+)\s*$")
 # The approver's reasons beyond the ledger, `- ESCALATED: gate: …` or `look: …` (any other word
 # but `D<n>` a look), and the source `decisions` files a look line under; with the factory's
 # `newest_round()`, what tells a current look line from history.
 REASON_RE = re.compile(r"^\s*- ESCALATED:\s*([^\s:]+):\s*(.+?)\s*$")
-# A reason line in one pair of backticks, read as the line unwrapped (246): `factory.py`'s
-# `WRAPPED_RE`, pinned by a test.
+# A line in one pair of backticks, round all of it past its indent or round what follows its
+# bullet: an approver that wraps its `- ESCALATED:` line still gives it (246). Nothing else
+# before the bullet is read, so a quoted example in prose is never a reason.
 WRAPPED_RE = re.compile(r"^(\s*)(?:`(- .*)`|(- )`(.*)`)\s*$")
 REASON_KINDS = ("gate", "look")
 LOOK_SOURCE_RE = re.compile(r"^approver round (\d+)$")
-# A look's risk line, under it in `decision.md` and its ledger line (465 R5); the approver's notes
-# shown at the landing (R1); a look's answers (R6), any other reading as accepted; and the
-# reconsider line's answer that keeps the build (R9). Copies of `factory.py`'s, pinned.
+# A look's risk (465 R5): the line indented under its `- ESCALATED: look:` line, `- RISK: <word>:
+# <what breaks if it is wrong>`, the word one of `RISK_WORDS` in any case; filed under the look's
+# ledger line as `  - RISK: <word>: <breaks>`, which no reader of the ledger's lines matches.
 RISK_RE = re.compile(r"^\s*- RISK:\s*([A-Za-z]+)\s*:\s*(.+?)\s*$")
 RISK_WORDS = ("critical", "high", "medium", "low")
+# What the approver shows the person at the landing, on either decision (465 R1): `- SHOWN: <what>
+# — <why>`, read from the current `decision.md` alone (`landing.shown_items()`), never a reason,
+# never a ledger line; the landing's yes records it as seen.
 SHOWN_RE = re.compile(r"^\s*- SHOWN:\s*(.+?)\s*$")
+# A look's answers, as `/sdlc-factory:decide` writes them (465 R6): accepted as built, filed in the
+# register (held in `entries.md` at the landing, R7), or sent back for a fix a patch round builds
+# (R8). Any other answer, `seen` or the person's own words from before, reads as accepted.
 LOOK_ACCEPTED = "accepted as built"
 LOOK_FILE_RE = re.compile(r"^file as (seed|bug):\s*(.+?)\s*$")
 LOOK_FIX_RE = re.compile(r"^fix:\s*(.+?)\s*$")
 RECONSIDER_KEEP = "keep as built"
 DECIDED = " → decided: "
-# A line autopilot answered (216): ticked, never the person's answer, so every count keeps it
-# apart, as `autopilot`. A copy of `factory.py`'s, pinned by a test.
+# A line autopilot answered (216 R5): ticked, so the run goes on, but never the person's word.
+# `answer --by autopilot` alone writes it, and every reader keeps it apart from `DECIDED`.
 DECIDED_AUTOPILOT = " → decided by autopilot: "
 # Autopilot's log of what it did in a change, committed with it, and one call's line in it (307):
 # copies of `autopilot.py`'s `note()` path and the line `record_calls()` writes through it,
@@ -132,6 +155,7 @@ SETTLED = " → settled by the approver: "
 # acknowledged as it stood, as the decide skill worded it before 465, which the retrospective
 # still counts (core's own name: `factory.py` has none).
 SUPERSEDED = " → superseded by "
+# The answer `/sdlc-factory:decide` writes when the person keeps the default the build assumed.
 KEPT_ANSWER = "the assumed default, confirmed"
 CONFIRMED = "the assumed default, confirmed when landing"
 LOOK_SEEN = "seen"
@@ -141,13 +165,18 @@ BEFORE_BUILD_TEXT = "Before the slow gate: "
 BEFORE_BUILD_ANSWERS = ("done", "not needed")
 KEPT_RE = re.compile(r"^\s*- KEPT:\s*([a-z]+):\s*(.+?)\s*$")
 DROPPED_RE = re.compile(r"^\s*- DROPPED:\s*([a-z]+):\s*(.+?)\s*$")
+# The arbiter's answer to each `CHANGE:` of a round, in `reviews/round-<N>/verified.md`: kept for
+# the builder, or dropped with why (after the last ` — `).
 VERIFIED = "verified.md"
 # The heading an escalation a run's rounds ran out on holds, in `decision.md`.
 RECONSIDER = "## Reconsider the approach"
-# A decision's alternatives, the default first, and why it was chosen: the indented lines under its
-# ledger line (`sub_lines()`). Copies of `factory.py`'s, pinned by a test.
+# A decision's alternatives, the default first, and why it was chosen: indented lines straight
+# after its `- DECISION:` line in a reply (or an approver's `- ESCALATED:` line), and after its line
+# in the ledger, where `decisions` files them. No reader of the ledger's lines ever matches one.
 OPTION_RE = re.compile(r"^\s+- OPTION:\s*(.+?)\s+—\s+(.+?)\s*$")
 WHY_RE = re.compile(r"^\s+- WHY:\s*(.+?)\s*$")
+# The text that opens the line a `RECONSIDER` section is filed as (`reconsider_look()`): a blocking
+# line since 465 R9, a look line on a ledger from before.
 RECONSIDER_LOOK = "reconsider the approach"
 # An open box the ledger can't read: a problem, never an answered decision.
 OPEN_BOX = "- [ ]"
@@ -164,6 +193,8 @@ REVIEWERS = ("code", "security", "test", "behaviour", "ui", "ux", "docs")
 GATE_FAIL_RE = re.compile(r"^Verdict: FAIL\s*$")
 # A stopped run's record, which `factory.py verdicts --record` writes and removes.
 STOPPED = Path("runs") / "stopped.md"
+# A stopped run's record, written and removed only by `verdicts --record`, read by the board and
+# `sdlc.py status`, never by the loop.
 STOPPED_RE = re.compile(r"^STOPPED: (mend|rerun|ship|parked|reask|hand)\s*$")
 NEXT_RE = re.compile(r"^NEXT: (.+?)\s*$")
 PROBLEM_RE = re.compile(r"^- PROBLEM: (.+?)\s*$")
@@ -171,7 +202,12 @@ PROBLEM_RE = re.compile(r"^- PROBLEM: (.+?)\s*$")
 # `first_build()` reads to tell a builder writing `plan.md` right now from a stale run.
 STEP = Path("runs") / "step.md"
 STEP_RE = re.compile(r"^STEP: ([a-z]+)\s*$")
+# A run stopped early (`early_stop()`): each `- STUCK:` line a change kept two rounds running;
+# its `- UNTESTABLE:` lines read with `UNTESTABLE_RE`, the builder report's own shape.
 STUCK_RE = re.compile(r"^- STUCK: (.+?)\s*$")
+# A builder report's requirement no test the repo can run could show, `<requirement>: <why>`: once
+# its round is reviewed and verified, the run goes to the approver, never to another rework. An
+# empty answer (`none`, `n/a`, any case, a period or not) is no requirement, so it never matches.
 UNTESTABLE_RE = re.compile(r"^\s*- UNTESTABLE:\s*(?!\s*(?i:none|n/?a)\.?\s*$)(.+?)\s*$")
 ROUND_RE = re.compile(r"^ROUND: ?(\d*)\s*$")
 LIMIT_RE = re.compile(r"^LIMIT: ?(\d*)\s*$")
@@ -184,10 +220,14 @@ AFTER_RE = re.compile(r"^AFTER: ([a-z]+)\s*$")
 # The role a `mend` step answers for, which `factory.py agent --task mend` writes as it starts.
 ROLE_RE = re.compile(r"^ROLE: ([a-z-]+)\s*$")
 AGENT_TIMEOUT = 3 * 3600
-# A change parked on a host resource (222): `runs/parked.md`, which only `factory.py gate` writes,
-# its key lines then `- NOTE:` lines. Copies of `factory.py`'s, pinned by name and over a table of
-# cases (`tests/test_modules.py`): `status` and the board show it, and never vouch for it.
+# A change parked on a host resource (222): `runs/parked.md`, written only by `gate` (vouched
+# first, as a gate record is), on a build round's busy answer or a slot wait past `SLOT_WAIT`, and
+# removed by the next attempt that isn't busy, by `verdicts --record` once it is stale, and by
+# `park --clear` once past its deadline. Key lines, then `- NOTE:` lines, as `runs/stopped.md`;
+# The park's rules are `parking.py`'s docstring.
 PARKED = Path("runs") / "parked.md"
+# The step a park stands in front of: a gate's, or an agent session's under memory pressure from
+# outside the factory (468), which `agent` writes (`parking._agent_busy()`).
 PARKED_RE = re.compile(r"^PARKED: (gate|agent)\s*$")
 RESOURCE_RE = re.compile(r"^RESOURCE: (.+?)\s*$")
 HOLDER_RE = re.compile(r"^HOLDER: (.+?)\s*$")
@@ -197,18 +237,22 @@ ATTEMPTS_RE = re.compile(r"^ATTEMPTS: (\d+)\s*$")
 NOTE_RE = re.compile(r"^- NOTE: (.+?)\s*$")
 # What `read_park()` drops from a park's resource and holder: every C0 and C1 control character.
 CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
-# A change held until what it waits on lands (291): `runs/held.md`, which only `factory.py hold`
-# writes, its ids on a `HELD:` line. Copies of `factory.py`'s, pinned (`tests/test_modules.py`).
+# The hold's record: the ids the change waits on, and when it was held.
 HELD = Path("runs") / "held.md"
 HELD_RE = re.compile(r"^HELD: (.+?)\s*$")
 # An approving hold (303): what its yes approves, until `hold --release` spends it.
 APPROVES_RE = re.compile(r"^APPROVES: (build|spec)\s*$")
 RELEASED_RE = re.compile(r"^RELEASED: (\S+)\s*$")
 # The note of each reviewer reply whose session couldn't run its commands for the machine's room
-# (419), vouched in the records ledger, and what a note it doesn't vouch for is (421): copies of
-# `factory.py`'s, pinned (`tests/test_modules.py`), read by `card_reading()`.
+# (419 R7): `<reply path from the folder>: <k> of <n> commands refused for room` a line, written by
+# `agent` alone from the session's stream (`unrun_reply()`, `_note_unrun()`), vouched in the
+# records ledger, and read by `verdicts` and `land-verdicts` (`unrun_replies()`).
 UNRUN = Path("runs") / "unrun"
+# Why every reply stops when `UNRUN` is there and the records ledger doesn't vouch for it (R9).
 UNRUN_FORGED = f"{UNRUN.as_posix()} isn't a record the script wrote: remove it, then rerun"
+# Why every reply stops when the ledger once vouched for `UNRUN` and it is now edited or gone
+# (421): removing it can't clear that, so the way out is the version the script wrote, kept as the
+# copy `runs/edited.md` names when a session changed it, or the landing by hand.
 UNRUN_CHANGED = (
     f"{UNRUN.as_posix()} was changed or removed after the script wrote it: restore the version "
     f"the script wrote (the {UNRUN.as_posix()}.<session>.before copy runs/edited.md names), then "
@@ -225,15 +269,22 @@ UPGRADED_FILE_RE = re.compile(r"^round-(\d+)\.upgraded\.md$")
 # board's track places (its `LAND_AT`), which are `factory.py`'s.
 LAND_STEP = Path("runs") / "land-step.md"
 LAND_STOPS = ("stop", "eject")
+# The steps a landing records: `checks` and `cases` (its acceptance checks and skills' cases,
+# before its commit; after a rebase the checks run inside the gate's step), `ship` (its commit),
+# `rebase` (a landing again), `stack` (the train stacking it), `wait` (a train's change waiting its
+# turn), `resolve` (an agent on a conflict), `gate`, `build` (the slow gate, `gate --land --build`),
+# `recheck` (the acceptance checks again, after the commit), `review`, `mend`, `arbitrate`, `close`,
+# `eject` (the train put it back, a stop with its reason) and `stop`. In a train, the changes under
+# the one gated or built record its `gate` or `build` too (`landing.train_gating()`, 470).
 LAND_STEPS = (
     "checks", "cases", "ship", "rebase", "stack", "wait", "resolve", "gate", "build", "recheck",
     "review", "mend", "arbitrate", "close", "eject",
 )  # fmt: skip
-# The lock a `train --run` holds in the git common dir for its whole life (`train.py`'s, pinned
-# by a test): held by another process, a train in flight is being landed; free, no loop runs it.
+# The lock a `train --run` (`train.py`) holds in the git common dir for its whole life: held by
+# another process, a train in flight is being landed; free, no loop runs it.
 TRAIN_RUN_LOCK = "sdlc-factory-train-run.lock"
-# The train under way, in the git common dir (`train.py`'s, pinned by a test): core reads only
-# whether its `order` names a change, for a landed change's deploy's way on (463).
+# The train under way, in the git common dir, which `train.py` writes: core reads only whether
+# its `order` names a change, for a landed change's deploy's way on (463).
 TRAIN_STATE = "sdlc-factory-train.json"
 # What the supervisor owes a change at `stage: build`, and since when (435): `runs/owed.md`, which
 # each factory command writes as it ends (`factory.py`'s `_record_owed()`), never read by the loop;
@@ -244,15 +295,29 @@ OWED = Path("runs") / "owed.md"
 OWED_RE = re.compile(r"^OWED: (supervisor|person|wait)\s*$")
 OWED_BY_RE = re.compile(r"^BY: (.+?)\s*$")
 OWED_AT_RE = re.compile(r"^AT: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\s*$")
+# Whether anything the factory started is running on a change (435 R1): each `agent` about a
+# change, `gate`, `check` and `precheck` (`BUSY_STEPS`) holds a lock of its own, named for the
+# change and a token, in the git common dir for its whole life, on an open descriptor the OS frees
+# however the process ends, taken before any wait for slots. The dot keeps one change's glob from
+# matching another's longer slug (a slug holds no dot). `sweep` and `sdlc.py` (`busy_held()`,
+# through this module) try each read-only and never remove one; a holder
+# removes its own file on its way out, and a dead one of its change older than `BUSY_STALE`.
 BUSY_NAME = "sdlc-factory-busy-{}.{}.lock"
 BUSY_GLOB = "sdlc-factory-busy-{}.*.lock"
+# Minutes a step the supervisor owes may sit with nothing running before `sweep`, `status` and
+# the board call the change stalled (R5): fixed, as `sdlc.py`'s `QUIET_HOURS` is.
 STALL_MINUTES = 10
 # A name a record from before the verifier became the arbiter holds, read as its name now: a role
 # (`costs.jsonl`'s `role`, `runs/<role>.sessions`), a build step or a landing step. `factory.py`'s.
 RENAMED = {"verifier": "arbiter", "verify": "arbitrate", "land-verify": "land-arbitrate"}
 MOVES_RE = re.compile(r"^MOVES: ?(\d*)\s*$")
+# The change's place in a landing train, `TRAIN: <k> of <n>`, on a record of a change a train names.
 TRAIN_RE = re.compile(r"^TRAIN: (\d+) of (\d+)\s*$")
+# What a change in a train waits on, `WAITS: stack on <change>` or `WAITS: close after <change>`,
+# on its `wait` record: the live change before it.
 WAITS_RE = re.compile(r"^WAITS: (.+?)\s*$")
+# Each landing step's time, a row as the next step replaces it (`_record_land()`), amended into the
+# change's commit with the rest of its records: what the board's typical landing times read.
 LAND_TIMES = Path("runs") / "land-times.jsonl"
 # What a ready change waited on, for close's split of `ready_wait` (308): `precheck`'s rows in the
 # change's folder, and every train's span in the git common dir.
@@ -263,6 +328,7 @@ PRECHECK_BY = "By: precheck"
 # The lines of an attempt a loop's `accept` ran unasked (316): the train loop's and autopilot's.
 TRAIN_BY = "By: train"
 AUTOPILOT_BY = "By: autopilot"
+# Each agent run's figures, one JSON object a line, beside the `.sessions` files measuring reads.
 COSTS = Path("runs") / "costs.jsonl"
 # What each row of `COSTS` was for, the parts that bought nothing, and the record of a train's
 # ejection or stop: `factory.py`'s, read by `spend_rows()`.
@@ -291,8 +357,7 @@ REWORK_CAUSES = (*REVIEWERS, "answer", "direction", "other", "unattributed")
 
 
 def opening(lines: list[str], regex: re.Pattern) -> tuple[int, re.Match] | None:
-    """A factory reply's answer line, `(index, match)`, or None: a copy of `factory.py`'s
-    `opening()`, pinned to it over a shared table of cases."""
+    """A factory reply's answer line, `(index, match)`, or None."""
     if lines and (m := regex.match(lines[0])):
         return 0, m
     found = [(i, m) for i, line in enumerate(lines) if (m := regex.match(line))]
@@ -334,7 +399,7 @@ def read_park(text: str) -> dict | None:
     """`runs/parked.md`'s fields, or None when it doesn't open with `PARKED:` or lacks any key
     line: `step`, `round`, `resource`, `holder`, `since`, `retry`, `deadline` (stamps, as text),
     `attempts` and its `notes`, its resource, holder and notes with every C0 and C1 control
-    character dropped (299, 318). A copy of `parking.py`'s `read_park()`, pinned to it."""
+    character dropped (299, 318)."""
     lines = text.splitlines()
     step = PARKED_RE.match(lines[0]) if lines else None
     if not step:
@@ -388,8 +453,8 @@ def park(folder: Path, minutes: int) -> dict | None:
 
 
 def held(folder: Path) -> list[str] | None:
-    """The ids `runs/held.md` says the change was held on, or None without a readable record. A
-    copy of `factory.py`'s, pinned. Never raises."""
+    """The ids `runs/held.md` says the change was held on, or None without a readable record.
+    Never raises."""
     try:
         text = (folder / HELD).read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -416,8 +481,8 @@ def held_since(folder: Path) -> str | None:
 
 def held_approves(folder: Path) -> str | None:
     """What an unspent hold approves (303 R9): `build` or `spec`, from its `APPROVES:` line, or
-    None for a plain hold, one with no `HELD:` line, or one `hold --release` spent. A copy of
-    `factory.py`'s, pinned. Never raises."""
+    None for a plain hold, one with no `HELD:` line, or one `hold --release` spent. Never
+    raises."""
     try:
         text = (folder / HELD).read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -430,8 +495,18 @@ def held_approves(folder: Path) -> str | None:
 
 # ---------------------------------------------------------------- the supervisor ledger (434)
 #
-# The person's instructions about the factory's queue, append-only JSON lines in the git common
-# dir: `status` and the board read the open ones. Copies of `factory.py`'s, pinned.
+# The person's instructions about the queue, across changes or before a change exists (`hold B
+# until we've read A`, `land A alone first`, `refactor the deploy handling`): one append-only JSON
+# line a row, in the git common dir beside the train's state, so it never rides a change's branch.
+# A `line` row holds the person's words, of any length, read from `INSTRUCTION_FILE` alone, the
+# ids it names (none, maybe), an optional `rank` (1 at the top: a focus item; none: a standing
+# instruction) and optional how-to-check words (`check`, from `INSTRUCTION_CHECK_FILE`, stored
+# unread). It still carries the keys an older reader needs: `until` (null now; a row from before
+# 485 holds `lands:<NNN>` or `said`, and an old `lands:` line still closes on landing) and
+# `points` (empty now). A `set` row gives a line a new rank or check, the latest winning per
+# field; a `close` row ends one when the person says so. A line's state is read, never stored
+# (`instruction_state()`), and nothing is rewritten. It records and reminds, and never acts:
+# `start`, the hold and the landing decide the same whatever it holds.
 SUPERVISOR_LEDGER = "sdlc-factory-supervisor.jsonl"
 INSTRUCTION_UNTIL_RE = re.compile(r"^(?:lands:(\d+)|said)$")
 INSTRUCTION_LINE_KEYS = ("id", "at", "by", "words", "names", "until", "points")
@@ -444,8 +519,7 @@ def read_instructions(text: str) -> tuple[list[dict], list[str]]:
     `words` isn't text or whose `names` or `points` isn't a list of text (442 R13), a `set` row
     setting nothing, or a `line` or `set` row whose `rank` is neither a whole number of at least 1
     nor null, or whose `check` or `name` is neither text nor null (485 R9, 494), or a `line` row
-    whose `clarified_from` is neither text, null nor absent (497 R7). A copy of `factory.py`'s,
-    pinned."""
+    whose `clarified_from` is neither text, null nor absent (497 R7)."""
     rows, problems = [], []
     for n, raw in enumerate(text.splitlines(), 1):
         if not raw.strip():
@@ -497,7 +571,7 @@ def instruction_state(
     open `lands:` line whose change is neither closed nor among `open_names` (with `open_names`
     given).
     The ranked lines first, by rank then by the number of `S<n>`, then the unranked by `S<n>` (485
-    R8). A copy of `factory.py`'s, pinned: the caller reads the closed and open changes."""
+    R8). The caller reads the closed and open changes."""
     closes, sets = {}, {}
     for row in rows:
         if row["kind"] == "close":
@@ -553,8 +627,8 @@ def mending(folder: Path) -> dict | None:
 
 
 def read_owed(text: str) -> dict | None:
-    """`runs/owed.md`'s fields, or None unless it opens with `NEXT:` and holds `OWED:` and `AT:`:
-    `factory.py`'s `read_owed()`, pinned."""
+    """`runs/owed.md`'s fields, or None unless it opens with `NEXT:` and holds `OWED:` and
+    `AT:`."""
     lines = text.splitlines()
     step = NEXT_RE.match(lines[0]) if lines else None
 
@@ -621,10 +695,7 @@ def landing(folder: Path, stage: str | None) -> tuple[bool, str | None]:
     return name in LAND_STEPS and name not in LAND_STOPS, None
 
 
-# A change a stopped train put back (487): its branch's tip is the landing's commit, which names
-# who passed the batch's gate on this trailer, and no `Close` commit for it is on the base. The
-# caller runs git (`sdlc.put_back()`); these copies of `factory.py`'s and `train.py`'s judge what
-# it read.
+# Who passed the batch's gate, on each landed change's commit: the person, or no one (`auto`).
 LANDED = "Sdlc-Landed"
 
 
@@ -646,9 +717,8 @@ def frontmatter(text: str) -> dict[str, str]:
 def landed_tip(body: str, intent: str) -> bool:
     """Whether a branch tip is a landing's commit, from its message and its `intent.md` there:
     `Sdlc-Landed:` on a line of the message, and the intent at `stage: shipped`. A tip with no
-    intent is "" and never one. `_landing_commit()` reads a tip by it, and `sdlc`'s status and
-    board a change a train put back (487); `factory_records.py` holds the same source, reading
-    the factory's names as its own. Pure."""
+    intent is "" and never one. `train.py`'s `_landing_commit()` reads a tip by it, and `sdlc`'s
+    status and board a change a train put back (487). Pure."""
     if f"\n{LANDED}: " not in "\n" + body.strip():
         return False
     return frontmatter(intent.strip()).get("stage") == "shipped"
@@ -806,8 +876,8 @@ def spec_running(folder: Path, now: float) -> float | None:
 
 
 def newest_round(folder: Path) -> int:
-    """The newest round built or reviewed: a copy of `factory.py`'s `newest_round()` (and its
-    `build_round()`), pinned to it by a test."""
+    """The newest round built or reviewed: one past it is the round a restart or an upgrade
+    starts."""
     names = [p.stem[6:] for p in (folder / "build").glob("round-*.md")]
     built = max((int(n) for n in names if n.isdigit()), default=0)
     reviewed = [
@@ -860,7 +930,7 @@ def ledger_refs(lines: list[str]) -> list[str]:
 
 
 def look_risk(line: str, rest: list[str]) -> dict | None:
-    """A look's risk, `{"severity", "breaks"}`, or None: a copy of `factory.py`'s, pinned."""
+    """A look's risk, `{"severity", "breaks"}`, or None."""
     indent = len(line) - len(line.lstrip())
     for i, text in enumerate(rest):
         if not text.strip():
@@ -877,8 +947,7 @@ def look_risk(line: str, rest: list[str]) -> dict | None:
 
 
 def question_lines(line: str, lines: list[str]) -> tuple[list[str], int]:
-    """The lines `line` continues in, from `lines`, and how many it takes: a copy of
-    `factory.py`'s, pinned."""
+    """The lines `line` continues in, from `lines`, and how many it takes."""
     indent = len(line) - len(line.lstrip())
     found, taken = [], 0
     for i, text in enumerate(lines):
@@ -1014,16 +1083,37 @@ def reading(folder: Path, ledger: Path | None = None) -> dict:
     return found
 
 
-# Which answers the build doesn't follow (456 R4): copies of `factory.py`'s names, pinned by
-# `tests/test_modules.py`, read by `unbuilt()` and `patch_reading()`.
+# A builder report's line saying it built a default another role raised (218): `- BUILT: D8: ...`.
 BUILT_RE = re.compile(r"^\s*- BUILT:\s*(D\d+)\b")
+# A decision an agent can't make: a person's call. `blocking` stops the run until they answer;
+# `default` goes ahead on the agent's stated default, recorded as assumed until they confirm it.
+# Its reason, why it asks (442), is optional inside the brackets, `[blocking: spec]`: group 2, the
+# text before any `]`, so no shape of reason loses the question, which is group 3.
 RAISED_RE = re.compile(r"^\s*- DECISION:\s*\[(blocking|default)(?:\s*:\s*([^\]]*))?\]\s*(.+?)\s*$")
+# A later default naming the one it replaces, `- DECISION: [default] (supersedes D2) …`; `decisions`
+# ticks the named line with SUPERSEDED, which every reader of an unticked line then passes over.
 SUPERSEDES_RE = re.compile(r"^\(supersedes (D\d+)\)\s*(.+)$")
+# A round a person's direction, or a decided line's answer, was sent to (273 R3):
+# `build/round-<N>.directed.md`, one `DIRECTED: <id>` line for each, `R<k>` or `D<k>`, `N` the
+# round of the report the builder's reply went to. Written by `agent` after the reply is filed,
+# vouched by the records ledger before it is written; it proves only that the prompt was sent.
 DIRECTED_RE = re.compile(r"^DIRECTED: ([RD]\d+)\s*$")
+# A round only answers wrote (257): `build/round-<N>.answered.md`, each answer's id on an
+# `ANSWERED:` line, then the hash of the report as the last answer left it. Written by
+# `agent --task decided` alone, vouched by the records ledger before it is written.
 ANSWERED_RE = re.compile(r"^ANSWERED: (D\d+)\s*$")
 ANSWER_REPORT_RE = re.compile(r"^REPORT: ([0-9a-f]{64})\s*$")
+# The version of an artifact a person approved, one token at the end of their answer (274):
+# `→ decided: approved @ fig-v12`. What a version is stays the host's: it is carried as text.
 VERSION_RE = re.compile(r"^(.*\S) @ (\S+)$")
+# A fence's opening or closing line, as CommonMark reads one: its character and its length.
 FENCE_MARK_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+# A patch round (456): another build round at `stage: test`, or on a change a train put back,
+# started only from the person's words, its files named apart from the loop's rounds
+# (`build/patch-<k>.*`, `reviews/patch-<k>/`), so `verdicts`, `newest_round()` and the round counts
+# never read one. Its ask record opens it (`cmd_patch()`), and a done or a stop record ends it
+# (`patch-verdicts --record`), each vouched before it is written; its builder report is
+# `build/patch-<k>.md`.
 PATCH_REPORT_RE = re.compile(r"^patch-(\d+)\.md$")
 PATCH_ASK_RE = re.compile(r"^patch-(\d+)\.ask\.md$")
 PATCH_WHY_RE = re.compile(r"^WHY: (.+?)\s*$")
@@ -1037,7 +1127,7 @@ PATCH_RECORDS = {
 
 
 def unfenced_lines(text: str) -> Iterator[str]:
-    """Each line of `text` outside a fenced code block: a copy of `factory.py`'s, pinned."""
+    """Each line of `text` outside a fenced code block."""
     fence = None
     for line in text.splitlines():
         m = FENCE_MARK_RE.match(line)
@@ -1230,7 +1320,7 @@ def patch_reading(folder: Path, ledger: Path | None = None) -> dict | None:
 
 def sub_lines(lines: list[str]) -> tuple[list[dict], str | None]:
     """The run of `OPTION_RE` and `WHY_RE` lines `lines` starts with, as options in their order
-    and the first why; the first line that is neither ends it. A copy of `factory.py`'s."""
+    and the first why; the first line that is neither ends it."""
     options, why = [], None
     for line in lines:
         if m := OPTION_RE.match(line):
@@ -1300,8 +1390,7 @@ def confirmed_defaults(folder: Path) -> set[str]:
 
 
 def read_unrun(text: str) -> dict[str, str]:
-    """`UNRUN`'s text as `{reply path from the folder: why}`: a copy of `factory.py`'s
-    `read_unrun()`, pinned to it by a test."""
+    """`UNRUN`'s text as `{reply path from the folder: why}`."""
     found = {}
     for line in text.splitlines():
         rel, sep, why = line.partition(": ")
@@ -1974,7 +2063,7 @@ def _autopilot_calls(notes: str, by_id: dict) -> dict:
 
 def reconsider_section(text: str) -> str | None:
     """A decision's `## Reconsider the approach` section, its heading and lines up to the next
-    `## ` heading, word for word; None when it has none. A copy of `factory.py`'s, pinned."""
+    `## ` heading, word for word; None when it has none."""
     lines = text.splitlines()
     if RECONSIDER not in [line.strip() for line in lines]:
         return None
@@ -1986,7 +2075,7 @@ def reconsider_section(text: str) -> str | None:
 def reconsider_look(text: str) -> str | None:
     """The `look` reason a decision's `## Reconsider the approach` section stands for (262):
     `reconsider the approach — <its first sentence>`, or the prefix alone for an empty section;
-    None when it has none. A copy of `factory.py`'s, pinned."""
+    None when it has none."""
     section = reconsider_section(text)
     if section is None:
         return None
@@ -2165,8 +2254,9 @@ def session_models(show) -> dict[str, str]:
     return models
 
 
-# What each session the factory starts started with (454 R5): one JSON row a session, its
-# `session`, `role`, `model` and `effort`, written as it starts. `factory.py`'s name, pinned.
+# What each session the factory starts started with (454 R5): one JSON row a new session, its
+# `session`, `role`, `model`, `effort` and `model_from`, appended before `claude` runs and vouched
+# whole at each append, so a `--resume` keeps its model and effort whatever the config says now.
 SESSION_STARTS = Path("runs") / "session-start.jsonl"
 
 
@@ -2496,6 +2586,7 @@ TMP_MARK = "<tmp>"
 USER_MARK = "<user>"
 ATTEMPT_VERDICT_RE = re.compile(r"^Verdict: (PASS|FAIL)\s*$")
 BUILD_RE = re.compile(r"^Build: ([0-9a-f]+)\s*$")
+# How long an attempt ran, which the board reads from a closed change's history for its estimates.
 SECONDS_RE = re.compile(r"^Seconds: (\d+(?:\.\d+)?)\s*$")
 # The slot wait before the attempt, from 175 on: an attempt without it has no wait, never 0.
 WAITED_RE = re.compile(r"^Waited: (\d+(?:\.\d+)?)\s*$")
@@ -2523,12 +2614,14 @@ RECORD_PROBES = (
 )
 
 
-# The factory's records ledger, in the git common dir: one line for each version of a gate,
-# build or accept record a script wrote, the factory reading a record as a verdict only while a
-# line vouches for it (199). `sdlc.py gate` appends the hand gate's line through these copies of
-# `factory.py`'s `RECORDS_LEDGER`, `RECORDS_LOCK`, `_record_digest()` and `_ledger_line()`,
-# pinned by `tests/test_records_ledger.py`; core never reads the ledger to decide anything but
-# whether the hand gate may append to its own record.
+# The records ledger: one JSON line for each version of a gate, build or accept record the script
+# wrote, and of the lists a landing reads as one, `build/land-<k>.untracked`, `runs/unrecorded`
+# and `runs/unrun` (`_vouch()`, 298 R3, R4, 421), in the git common dir beside the train's state
+# and the gate slots, outside every worktree, so an agent editing the change's folder can't vouch
+# for a record it wrote itself. A record is read as a verdict only while `vouched()`. Lines are
+# never rewritten: a `train --eject`'s `reset --keep` back to an older version still reads.
+# `sdlc.py gate` appends the hand gate's line through `ledger_line()`, as the factory does. It
+# guards against a write in a worktree, never one into the git common dir itself.
 RECORDS_LEDGER = "sdlc-factory-records.jsonl"
 RECORDS_LOCK = "sdlc-factory-records.lock"
 
@@ -2612,8 +2705,7 @@ def read_gate_attempts(text: str) -> list[dict]:
 
 
 def _login() -> str | None:
-    """The login name, as pytest names its temp folder by it; None when the platform can't say.
-    A copy of `factory.py`'s `_login()`."""
+    """The login name, as pytest names its temp folder by it; None when the platform can't say."""
     try:
         return getpass.getuser() or None
     except (OSError, KeyError, ImportError):
@@ -2650,7 +2742,7 @@ def placeholders(text: str, root: Path, main: Path) -> str:
 
 def _marked(text: str, path: Path, mark: str) -> str:
     """`text` with `path` written as `mark`, as given and resolved, in its POSIX form too, only as
-    a whole path: never inside a longer one. A copy of `factory.py`'s."""
+    a whole path: never inside a longer one."""
     forms = {str(path), path.as_posix(), str(path.resolve()), path.resolve().as_posix()}
     for form in sorted(forms - {"", "/", "."}, key=len, reverse=True):
         text = re.sub(rf"(?<![\w.-]){re.escape(form)}(?![\w-])", mark, text)
@@ -2658,7 +2750,6 @@ def _marked(text: str, path: Path, mark: str) -> str:
 
 
 # An absolute path in a text, not one a mark already begins: what `_through_links()` resolves.
-# A copy of `factory.py`'s, pinned by `tests/test_hand_gate.py`.
 PATH_TOKEN_RE = re.compile(r"(?<![\w.<>~-])/[^\s'\"`,;:()<>|&*]+")
 
 
@@ -2669,8 +2760,7 @@ def _through_links(text: str, main: Path) -> str:
     shortest that reaches the checkout or a place under it, past which no `..` is written, and the
     rest is kept as written, so a link inside the checkout that points out of it (`.venv/bin/
     python`) reads as a direct citation of it does (318). One that resolves elsewhere, or can't be
-    resolved, is left.
-    A copy of `factory.py`'s."""
+    resolved, is left."""
     try:
         home = main.resolve()
     except (OSError, RuntimeError):
@@ -2711,8 +2801,10 @@ def _terms(home: Path) -> list[str]:
     return terms
 
 
-# The shapes the repo's own scan refuses, each with the placeholder a filed record writes
-# instead. A copy of `factory.py`'s `DEFUSE`, pinned to it by `tests/test_hand_gate.py`.
+# The shapes `tests/test_nothing_local.py` refuses anywhere in the repo (its `PATTERNS`, pinned
+# to them by a test), each with the form a filed record writes instead: a change cited by a bare
+# number as that number in `<` and `>`, and another machine's home as its placeholder. A record
+# quotes test output, and the tests' fixtures hold these shapes on purpose.
 DEFUSE = (
     (r"\bwork/\d{3,}\b(?!-)", lambda m: f"{m[0][:5]}<{m[0][5:]}>"),
     (r"/Users/[\w.-]+/", "/Users/<name>/"),
@@ -2725,32 +2817,40 @@ TERMS_FILE = Path(".sdlc", "terms.local")
 TERM_MARK = "<term>"
 
 
-# ---------------------------------------------------------------- the gate queue (309)
-#
-# A waiting gate's ticket and the person's urgent marks, in the git common dir beside the slot
-# locks, under `factory.py`'s names; `read_ticket()`, `read_urgent()` and `queue_order()` are
-# copies of its own, pinned by `tests/test_gate_queue.py`, and `step_weight()`, `slot_range()` and
-# `take_plan()`, which slots a step takes from the machine's pool (355), by
-# `tests/test_machine.py`. `sdlc.py` tries the ticket locks itself (`gate_queue()`,
-# `_hand_slot()`), so this module still opens no lock and runs no process.
+# The queue for the slots (309). A step that waits leaves a ticket beside the slot locks: its
+# content in `TICKET_NAME` (change, level, dependents, pid, since, and its `kind` and `weight`, the
+# slots it waits to take, 355 R13) and its liveness in
+# `TICKET_LOCK`, a lock held on an open descriptor as a slot is, taken before the content is
+# written, so a ticket whose lock no process holds is a gate gone. A freed slot goes to the best
+# live ticket by `queue_order()`: level (`QUEUE_LEVELS`), then dependents, then the longest wait.
+# `urgent` is the person's alone, in `URGENT_FILE`, which only `factory.py urgent` writes; a
+# `normal` ticket waiting `URGENT_AFTER` counts as urgent. `sdlc.py`'s hand gate, `status` and the
+# board read through this module.
 TICKET_NAME = "sdlc-factory-gate-ticket-{}.json"
 TICKET_LOCK = "sdlc-factory-gate-ticket-{}.lock"
 TICKET_GLOB = "sdlc-factory-gate-ticket-*.json"
 URGENT_FILE = "sdlc-factory-gate-urgent.json"
 URGENT_AFTER = 30 * 60
 QUEUE_LEVELS = ("land", "urgent", "normal")
+# What a ticket waits for: a UI reviewer's is an `agent` ticket, its weight 2.
 TICKET_KINDS = ("gate", "accept", "agent")
 # Why a waiting step waits (359 R2): its slots not free, free with the machine short of memory,
 # or free with its cores not fitting (366 R6).
 TICKET_CAUSES = ("slots", "memory", "cpu")
+# What a gate (or an accept) weighs: three quarters of the pool (355 R2).
 GATE_SHARE = (3, 4)
 STEP_KINDS = ("gate", "accept", "agent", "ui-agent")
 
 
 def read_ticket(text: str) -> dict | None:
-    """`machine_pool.py`'s `read_ticket()`: a ticket's fields, or None for one that won't read; one
-    without `kind` and `weight` is one gate slot, its `cause` None unless `TICKET_CAUSES`, and
-    its `turn` True unless it holds `false`."""
+    """A ticket's fields from its JSON, or None for one that won't read: `change` a string,
+    `level` `land` or `normal`, `dependents` and `pid` whole numbers, `dependents` never below 0,
+    `since` a number of seconds, `kind` one of `TICKET_KINDS` and `weight` a whole number of 1 or
+    more; a ticket without the last two, an older writer's, is `kind: gate` with `weight: 1`.
+    `cause`, why it waits (359 R1), is one of `TICKET_CAUSES` as written, else None: a cause
+    never takes a ticket out of the queue. `turn`, whether it needs a gate's turn (370 R1), is
+    False only for the JSON boolean `false`, so an older writer's ticket and the hand gate's need
+    one."""
     try:
         data = json.loads(text)
     except ValueError:
@@ -2780,8 +2880,13 @@ def read_ticket(text: str) -> dict | None:
 
 
 def step_weight(kind: str, slots: int) -> int:
-    """`machine_pool.py`'s `step_weight()`: the slots a step of `kind` takes from a pool of
-    `slots`."""
+    """The slots a step of `kind` takes from a pool of `slots` (355 R3): a gate and an accept the
+    pool's `GATE_SHARE`, an agent 1,
+    taken by each command its session runs (`command-run`, 363) or, under the fallback, by the
+    whole session, a UI reviewer's (whose hold covers its screenshots) 2; each between 1 and
+    `slots`. The plugin's alone: no host key sets one. The fixed weight: a step admitted by
+    measured fit takes `fit_weight()`, never more than this, and falls back to this with no
+    history or CPU reading (366). Pure."""
     if kind in ("gate", "accept"):
         weight = max(1, slots * GATE_SHARE[0] // GATE_SHARE[1])
     elif kind == "agent":
@@ -2794,13 +2899,16 @@ def step_weight(kind: str, slots: int) -> int:
 
 
 def gate_turns(slots: int) -> range:
-    """`machine_pool.py`'s `gate_turns()`: the one slot every gate on its fixed weight holds; a gate
-    admitted by fit takes no turn."""
+    """The gates' turn (355 R2): slot 0, which every gate on its fixed weight holds, so a second
+    such gate never starts beside it; one turn, which no config sets (475, 481). A gate admitted by
+    fit takes no turn (370): its cores already bound it. Pure."""
     return range(0, min(slots, 1))
 
 
 def slot_range(kind: str, slots: int) -> range:
-    """`machine_pool.py`'s `slot_range()`: the slots a ticket of `kind` may lock."""
+    """The slots a ticket of `kind` may lock in a pool of `slots` (355 R6): an agent only the top
+    `slots - gate_weight + 1`, so a check inside one always finds the rest; a gate or an accept
+    any, a gate's turn among them (`gate_turns()`). Pure."""
     if kind == "agent":
         return range(step_weight("gate", slots) - 1, slots)
     return range(0, slots)
@@ -2809,8 +2917,11 @@ def slot_range(kind: str, slots: int) -> range:
 def slot_pick(
     kind: str, weight: int, left: set[int], slots: int, *, turn: bool = True
 ) -> list[int]:
-    """`machine_pool.py`'s `slot_pick()`: the slots of `left` a ticket of `kind` would take; a gate
-    with `turn` False, admitted by fit, takes no turn first, as an accept."""
+    """The slots of `left` a ticket of `kind` would take, at most `weight`, best first: an agent
+    the highest of its range; a gate the lowest free turn, none without one, and then the lowest
+    slots that are no turn before another gate's turn; an accept the same order, with no turn of
+    its own, and so a gate with `turn` False, admitted by fit, which takes no turn (370 R2).
+    Pure."""
     if kind == "agent":
         return [k for k in reversed(slot_range(kind, slots)) if k in left][:weight]
     turns = gate_turns(slots)
@@ -2827,9 +2938,18 @@ def slot_pick(
 def take_plan(
     queue: list[dict], mine: str, free: set[int], slots: int, strict: bool = False
 ) -> list[int] | None:
-    """`machine_pool.py`'s `take_plan()`: the slots ticket `mine` takes now, or None while it waits;
-    a fit gate ahead waiting for cores keeps a free turn from those behind it, but from no check
-    inside an agent's session (`strict`), which no ticket waiting for cores holds back."""
+    """The slots ticket `mine` takes now, or None while it waits (355 R5): `queue` in
+    `queue_order()`'s order, each ticket with its `kind`, `weight` and `turn` (True when absent,
+    370 R2); `free`, the slots free now.
+    Each ticket ahead claims, of the free slots, those `slot_pick()` gives it, up to its weight,
+    so a light step behind never starves a heavy one; one that may take none of them (an agent
+    with its room full, a gate with no turn free) claims nothing, so no step waits behind one
+    that couldn't start. With `strict`, a check inside an agent's session, a ticket ahead claims
+    only when its whole weight fits now: the agent waiting on the check holds slots a gate ahead
+    may wait for; nor does one waiting for cores (`cause` `cpu`), which that agent's held cores
+    may keep from starting before the check (476). A fit gate ahead waiting for cores (`turn`
+    False, `cause` `cpu`) also keeps a free turn from those behind it, as it did when it took one
+    (370 D1). Pure."""
     left = set(free)
     for ticket in queue:
         turn = ticket.get("turn", True)
@@ -2845,7 +2965,8 @@ def take_plan(
 
 
 def read_urgent(text: str) -> set[str]:
-    """`machine_pool.py`'s `read_urgent()`: the changes marked urgent; none when it won't read."""
+    """The changes `URGENT_FILE` marks urgent: the keys of its `changes` object. A file that
+    won't read marks none: never an error a gate stops on."""
     try:
         data = json.loads(text)
     except ValueError:
@@ -2855,8 +2976,10 @@ def read_urgent(text: str) -> set[str]:
 
 
 def queue_order(tickets: list[dict], urgent: set[str], now: float) -> list[dict]:
-    """`machine_pool.py`'s `queue_order()`: the tickets in the order a freed slot goes to them,
-    each a copy with `effective`, the level it ranks at."""
+    """The tickets in the order a freed slot goes to them, each a copy with `effective`, the level
+    it ranks at: `land` as asked; else `urgent` when its change is marked or it has waited
+    `URGENT_AFTER`; else `normal`. Then the more `dependents`, the earlier `since`, and the token,
+    so two readers always agree. Pure."""
 
     def effective(t: dict) -> str:
         if t["level"] == "land":
@@ -2873,16 +2996,19 @@ def queue_order(tickets: list[dict], urgent: set[str], now: float) -> list[dict]
     )  # fmt: skip
 
 
-# ---------------------------------------------------------------- the machine's pool (359)
-#
-# What a step in the machine's pool publishes, under `factory.py`'s names, pinned by
-# `tests/test_modules.py`: a hold in the git common dir for as long as it holds its slots (its
-# content in `HOLD_NAME`, its liveness in `HOLD_LOCK`, which `sdlc.py`'s `machine_use()` tries as
-# `gate_queue()` tries a ticket's, never removing one), the last memory reading
-# (`MACHINE_READING`), and each wait a change's steps made, in its folder (`MACHINE_WAITS`), with
-# what each step used once it held its slots (`MACHINE_USE`, 360). A park on the machine is a park
-# on `SLOT_BUSY` or `MEMORY_BUSY`, and an agent step's park under memory pressure from outside the
-# factory a park on `OUTSIDE_BUSY` (468).
+# What the machine's pool shows the board (359): each recording write goes through
+# `_record_write()`, and an `OSError` from any of them is dropped, so recording never stops a step
+# nor changes when it starts (R3). A step holding its slots keeps a hold beside them, its content
+# in `HOLD_NAME` (change, kind, step, weight, the slots held, since) and its liveness in
+# `HOLD_LOCK`, held on an open descriptor and taken before the content is written, as a ticket's
+# is (R4); only `machine_slots()` removes a dead one (`_clear_dead_holds()`). Each memory reading
+# is kept in `MACHINE_READING` (R5), under pressure with whose memory it is (468): the bytes the
+# factory's own steps hold (`mem_own`) and the largest process outside the factory by name
+# (`mem_outside`), a name that stays in the git common dir, never in a tree. `outside_pressure()`
+# reads it before an agent session starts, which parks rather than start into pressure it can't
+# free (`PARKED: agent`). A step that waited appends its wait to its change's
+# `MACHINE_WAITS` (R10), and, once it held its block, what it used in `MACHINE_USE` (360 R1).
+# `sdlc.py`'s `machine_use()` reads them for the board.
 HOLD_NAME = "sdlc-factory-gate-hold-{}.json"
 HOLD_LOCK = "sdlc-factory-gate-hold-{}.lock"
 HOLD_GLOB = "sdlc-factory-gate-hold-*.json"
@@ -2891,8 +3017,15 @@ MACHINE_WAITS = Path("runs") / "machine-waits.jsonl"
 MACHINE_USE = Path("runs") / "machine-use.jsonl"
 # How a hold was admitted (366 R12): by its measured fit, or by its fixed weight.
 ADMISSIONS = ("fit", "weight")
+# What a slot wait past `SLOT_WAIT` parks on, with or without `[park] exit` (R12).
 SLOT_BUSY = {"resource": "gate slot", "holder": "another gate", "until": None}
+# What a memory wait past `SLOT_WAIT` parks on, which a landing's gate names in its `problem`
+# (237 R9). A gate parks on it after its wait, whoever holds the memory; an agent session doesn't
+# start into pressure from outside the factory, and parks on `OUTSIDE_BUSY` instead (468).
 MEMORY_BUSY = {"resource": "memory", "holder": "other processes", "until": None}
+# What an agent step parks on when `outside_pressure()` reads its one reading as pressure from
+# outside the factory (468 R6): fixed words, since `runs/parked.md` reaches history with the
+# change, so the process's own name stays in the reading, `status` and the board.
 OUTSIDE_BUSY = {"resource": "memory", "holder": "a process outside the factory", "until": None}
 # Why a wait went on, as `machine_waits()` gives a row's seconds: the pool's slots, memory, or a
 # row that names neither.
@@ -2908,8 +3041,7 @@ def read_hold(text: str) -> dict | None:
     strings, `kind` one of `TICKET_KINDS`, `weight` a whole number of 1 or more, `slots` a list
     of whole numbers and `since` a number of seconds. And how it was admitted (366 R12):
     `admitted`, one of `ADMISSIONS` as written, else `weight`, and `cores`, a finite number of 0
-    or more as written, else None, which an older writer's hold is. `machine_pool.py` and
-    `factory_records.py` hold the same source, pinned by `tests/test_modules.py`."""
+    or more as written, else None, which an older writer's hold is."""
     try:
         data = json.loads(text)
     except ValueError:
@@ -3004,13 +3136,16 @@ MEMORY_PARTS = ("in_use", "compressed", "compressor", "swapped")
 # The newest Claude Code release whose Bash rule matching was rechecked, and the record of the
 # `claude` the newest per-command session ran under, in the git common dir (425), for `status`.
 RULES_MATCH_CONFIRMED = (2, 1, 346)
+# The `claude` version the newest per-command session ran under, in the git common dir: written by
+# `command_slots()` from the version it already read, read by `start` and `status`; and `told`,
+# the version an agent's exit last said the note for (`rules_told()`, 487).
 CLAUDE_SEEN = "sdlc-factory-claude-seen.json"
 
 
 def rules_note(version: object) -> str | None:
     """The one line saying a `claude` version, as dotted text, is newer than
     `RULES_MATCH_CONFIRMED`, with the person's recheck; None for one no newer, or that won't read.
-    `factory.py` and `factory_records.py` hold the same source. Pure."""
+    `factory.py` and `run_records.py` hold the same source. Pure."""
     if not isinstance(version, str) or not re.fullmatch(r"\d+(?:\.\d+)+", version):
         return None
     if tuple(int(n) for n in version.split(".")) <= RULES_MATCH_CONFIRMED:
@@ -3025,7 +3160,7 @@ def rules_note(version: object) -> str | None:
 
 def seen_note(text: str) -> str | None:
     """`rules_note()` for `CLAUDE_SEEN`'s JSON text, or None for one that won't read. `factory.py`
-    and `factory_records.py` hold the same source. Pure."""
+    and `run_records.py` hold the same source. Pure."""
     try:
         data = json.loads(text)
     except ValueError:
@@ -3135,14 +3270,17 @@ def machine_spans(rows: list[dict]) -> dict[str, list[tuple[datetime, datetime]]
     return out
 
 
-# ---------------------------------------------------------------- an autopilot run (245)
-#
-# The board's band reads autopilot's state in the git common dir (`AUTOPILOT_STATE`), tries its
-# run lock there (`AUTOPILOT_RUN_LOCK`) and sums the run's costs from its report folder
-# (`REPORTS`/autopilot/<id>), all under `factory.py`'s names, pinned. Its budgets are copies of
-# `autopilot.py`'s `review_debt()` and `change_risk()`, pinned by `tests/test_modules.py`.
+# Autopilot's run lock (216 R1), in the git common dir, held by `autopilot --run` for its whole
+# life on an open descriptor, as `train --run` holds its own; its children are told by
+# `AUTOPILOT_RUN_ENV`, which names the lock file. `--by autopilot` is accepted only while that env
+# names this repo's lock and another process holds it (`autopilot_running()`, R2), so no skill, no
+# person and no other loop can record a call as autopilot's.
 AUTOPILOT_RUN_LOCK = "sdlc-factory-autopilot-run.lock"
+# The run's state, beside `TRAIN_STATE` in the git common dir, never in a tree: the bounds as
+# approved, the base branch's `[autopilot]` fixed at `--begin`, and every change and call.
 AUTOPILOT_STATE = "sdlc-factory-autopilot.json"
+# Where the eval and the review write, uncommitted: a folder that ignores itself, so a run never
+# dirties a checkout and needs nothing of setup.
 REPORTS = Path(".sdlc") / "reports"
 # The two files of a run's report folder the board serves, by the names its route takes.
 AUTOPILOT_FILES = ("escalations", "summary")
@@ -3152,8 +3290,8 @@ AUTOPILOT_TIME = "%Y-%m-%dT%H:%M:%SZ"
 
 
 def review_debt(state: dict) -> dict:
-    """`autopilot.py`'s `review_debt()`: the run's review debt, the sum over its calls of each
-    kind's weight, every call counted once by its kind, change and id."""
+    """The run's review debt (245), the sum over its calls of each kind's weight, every call
+    counted once by its kind, change and id."""
     weights = state["config"]["debt_weights"]
     seen, by_kind = set(), {}
     for call in state.get("calls") or []:
@@ -3166,9 +3304,9 @@ def review_debt(state: dict) -> dict:
 
 
 def change_risk(state: dict) -> dict:
-    """`autopilot.py`'s `change_risk()`: the run's change risk over the changes it landed, each
-    one's signal kinds' weights summed, each kind once (`impact` at its weight only for a major
-    impact), times `pushed` when its close pushed and `stacked` when its train held more."""
+    """The run's change risk (245) over the changes it landed, each one's signal kinds' weights
+    summed, each kind once (`impact` at its weight only for a major impact), times `pushed` when
+    its close pushed and `stacked` when its train held more."""
     weights = state["config"]["risk_weights"]
     by_change = {}
     for name, mine in (state.get("changes") or {}).items():
@@ -3253,10 +3391,12 @@ def autopilot_state(text: str) -> tuple[dict | None, str | None]:
 # main checkout before any change exists: `entry.md` (the group's entries, in order), the draft
 # `intent.md`, and for a Tier 2 the spec-writer's `runs/` records. `open-seed` writes `opened` the
 # moment the change is made, then removes the folder. The board shows each folder as a card until
-# then, read here under `factory.py`'s names, pinned by `tests/test_modules.py`.
+# then.
 SEEDS = REPORTS / "seeds"
 SEED_ENTRY = "entry.md"
 SEED_OPENED = "opened"
+# A register entry's heading, `## [<id>] [<tag>] <title>`, by its id; a heading at level one or
+# two ends it, a deeper one is its own.
 ENTRY_RE = re.compile(r"^##\s*\[(\d{4}-\d{2}-\d{2}-\d+)\]\s*\[[^\]]+\]")
 DRAFT_TITLE_RE = re.compile(r"^# NNN — (.+?)\s*$", re.M)
 ENTRY_TITLE_RE = re.compile(r"^##\s*\[[^\]]+\]\s*\[[^\]]+\]\s*(.*?)\s*$", re.M)
@@ -3264,8 +3404,7 @@ SEED_STATES = ("intent", "specifying", "waits", "undrafted")
 
 
 def seed_entries(text: str) -> list[tuple[str, str]]:
-    """A seed folder's `entry.md` as `(id, text)` pairs, in order: a copy of `factory.py`'s
-    `seed_entries()`, pinned by a test."""
+    """A seed folder's `entry.md` as `(id, text)` pairs, in order."""
     found: list[tuple[str, list[str]]] = []
     for line in text.splitlines():
         if m := ENTRY_RE.match(line):

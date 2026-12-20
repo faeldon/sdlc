@@ -2,7 +2,7 @@
 vouches for each record it writes, so a record an agent wrote in the change's folder is never
 read as a verdict. These tests take the gate's record, the first; `RECORD_GLOBS` in `factory.py`
 names the rest (evidence, answered and directed rounds, parks, edits, `runs/unrecorded`), each
-tested where it is written. Its writers are pinned here to core's copies in `factory_records.py`
+tested where it is written. Its writers are pinned here to core's copies in `run_records.py`
 and `sdlc.py`'s hand gate (read against them by 339).
 
 The landing's and the train's refusals are tested beside them, in `test_land.py` and
@@ -31,7 +31,7 @@ from factory_helpers import (
 
 def _ledger(root: Path) -> Path:
     return Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")) / (
-        factory.RECORDS_LEDGER
+        factory.run_records.RECORDS_LEDGER
     )
 
 
@@ -241,11 +241,9 @@ def test_the_ledger_writer_is_pinned_to_core(tmp_path) -> None:
     record = folder / "build" / "gate.md"
     record.parent.mkdir(exist_ok=True)
     text = "GATE: PASS\r\n\n## Attempt 1\n\nVerdict: PASS\nBuild: abc\n"
-    assert sdlc.factory_records.RECORDS_LEDGER == factory.RECORDS_LEDGER
-    assert sdlc.factory_records.RECORDS_LOCK == factory.RECORDS_LOCK
     assert sdlc.LEDGER_LOCK_WAIT == factory.RECORDS_LOCK_WAIT
-    assert sdlc.factory_records.record_digest(text) == factory._record_digest(text)
-    assert sdlc.factory_records.ledger_line(NAME, "build/gate.md", text) == factory._ledger_line(
+    assert sdlc.run_records.record_digest(text) == factory._record_digest(text)
+    assert sdlc.run_records.ledger_line(NAME, "build/gate.md", text) == factory._ledger_line(
         NAME, "build/gate.md", text
     )
     sdlc._vouch(root, folder, record, text)

@@ -1334,30 +1334,6 @@ def test_the_new_lines_read_back_and_leave_012s_lines_as_they_were() -> None:
     assert back["spike"]["edits"] == 1 and back["stages"]["design"]["segments"] == 1
 
 
-def test_sdlcs_copies_of_the_factorys_patterns_match_its_own() -> None:
-    def load(path: Path, name: str):
-        spec = importlib.util.spec_from_file_location(name, path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        return module
-
-    sdlc = load(ROOT / "scripts" / "sdlc.py", "sdlc_for_patterns")
-    factory = load(ROOT / "plugins" / "factory" / "scripts" / "factory.py", "factory_patterns")
-    names = ("VERDICT_RE", "DECISION_RE", "CHANGE_RE", "LEDGER_RE", "KEPT_RE", "DROPPED_RE")
-    for name in (*names, "STOPPED_RE", "NEXT_RE", "PROBLEM_RE", "STEP_RE", "ROUND_RE"):
-        assert getattr(sdlc.factory_records, name).pattern == getattr(factory, name).pattern, name
-    assert sdlc.factory_records.STOPPED == factory.STOPPED
-    assert sdlc.factory_records.STEP == factory.STEP
-    assert sdlc.factory_records.AGENT_TIMEOUT == factory.AGENT_TIMEOUT
-    assert sdlc.factory_records.RECONSIDER == factory.RECONSIDER
-    assert sdlc.factory_records.SETTLED == factory.SETTLED
-    # 145: the approver's reasons, and what tells a current look line from history.
-    for name in ("REASON_RE", "LOOK_SOURCE_RE"):
-        assert getattr(sdlc.factory_records, name).pattern == getattr(factory, name).pattern, name
-    assert sdlc.factory_records.REASON_KINDS == factory.REASON_KINDS
-    assert sdlc.factory_records.DECIDED == factory.DECIDED
-
-
 SUPERSEDED_LEDGER = """\
 # Decisions
 
@@ -1614,15 +1590,15 @@ def test_sdlcs_reasons_and_newest_round_are_the_factorys(tmp_path: Path) -> None
         "\n## Reconsider the approach\n\nSplit it. Then retry.\n"
     )
     (folder / "decision.md").write_text(text, encoding="utf-8")
-    assert sdlc.factory_records.reasons(text.splitlines()) == factory.escalation_reasons(folder)
+    assert sdlc.run_records.reasons(text.splitlines()) == factory.escalation_reasons(folder)
     assert len(factory.escalation_reasons(folder)) == 7
-    assert sdlc.factory_records.WRAPPED_RE.pattern == factory.WRAPPED_RE.pattern
-    for files in ([], ["build/round-1.md"], ["reviews/round-2/code.md", "build/round-1.md"],
-                  ["build/round-3.restart.md", "build/round-3.gate.md"]):  # fmt: skip
+    for files, want in (([], 0), (["build/round-1.md"], 1),
+                        (["reviews/round-2/code.md", "build/round-1.md"], 2),
+                        (["build/round-3.restart.md", "build/round-3.gate.md"], 2)):  # fmt: skip
         for rel in files:
             (folder / rel).parent.mkdir(parents=True, exist_ok=True)
             (folder / rel).write_text("x\n", encoding="utf-8")
-        assert sdlc.factory_records.newest_round(folder) == factory.newest_round(folder)
+        assert sdlc.run_records.newest_round(folder) == want, files
 
 
 # ---------------------------------------------------------------- how an agent worked
@@ -2556,7 +2532,7 @@ def test_a_wait_recorded_twice_counts_once() -> None:
     `runs/machine-waits.jsonl`; with it, the gate's wait is the rows' `pool` and `memory`, never
     both."""
     spec = importlib.util.spec_from_file_location(
-        "factory_records_twice", ROOT / "scripts" / "factory_records.py"
+        "run_records_twice", ROOT / "scripts" / "run_records.py"
     )
     records = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(records)
@@ -2598,7 +2574,7 @@ def test_a_wait_recorded_twice_counts_once() -> None:
 # ---------------------------------------------------------------- 360: what each step used
 
 _records_spec = importlib.util.spec_from_file_location(
-    "factory_records_use", ROOT / "scripts" / "factory_records.py"
+    "run_records_use", ROOT / "scripts" / "run_records.py"
 )
 records = importlib.util.module_from_spec(_records_spec)
 _records_spec.loader.exec_module(records)
@@ -2792,7 +2768,7 @@ def test_close_writes_use_lines_or_says_it_failed(tmp_path: Path, monkeypatch) -
     def raising(rows):
         raise RuntimeError("a bad sum")
 
-    monkeypatch.setattr(sdlc.factory_records, "use_by_step", raising)
+    monkeypatch.setattr(sdlc.run_records, "use_by_step", raising)
     failed = measured("failed", {**built, "runs/machine-use.jsonl": USE_ROWS})
     assert not [ln for ln in failed if ln.startswith("Sdlc-Use:")]
     [coverage] = [ln for ln in failed if ln.startswith("Sdlc-Coverage:")]
@@ -2972,7 +2948,7 @@ def test_an_outside_rerun_line_counts_as_no_mend_or_reask() -> None:
     """468 R13: `<role> <round> outside` in `runs/mended` is neither a mend nor a reask to the
     retrospective's counts."""
     sdlc = _sdlc_module("sdlc_outside_counts")
-    records = sdlc.factory_records
+    records = sdlc.run_records
     files = {
         records.DECISION_FILE: "DECISION: READY\n",
         records.MENDED.as_posix(): "code 1 outside\ncode 1\nbuilder 2 reask\n",
@@ -3005,14 +2981,16 @@ def test_process_names_stay_out_of_the_commit(tmp_path: Path, monkeypatch, capsy
     monkeypatch.setattr(factory.machine_pool, "_factory_roots", lambda where: {400})
     code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
     assert code == 0 and out["parked"]["step"] == "agent", out
-    reading = (factory._slot_dir(root) / factory.MACHINE_READING).read_text(encoding="utf-8")
+    reading = (factory._slot_dir(root) / factory.run_records.MACHINE_READING).read_text(
+        encoding="utf-8"
+    )
     assert name in reading, "the reading names it, outside the tree"
     target = folder / "reviews" / "round-1" / "code.md"
     target.parent.mkdir(parents=True)
     target.write_text("UNRUN: tests\n", encoding="utf-8")
     factory._note_unrun(root, folder, target,
                         f"1 of 1 commands refused for room, {factory.OUTSIDE_MARK}")  # fmt: skip
-    (folder / factory.MENDED).write_text("code 1 outside\n", encoding="utf-8")
+    (folder / factory.run_records.MENDED).write_text("code 1 outside\n", encoding="utf-8")
     (folder / "decision.md").write_text("DECISION: READY\n", encoding="utf-8")
     for path in folder.rglob("*"):
         if path.is_file():

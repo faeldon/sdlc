@@ -643,7 +643,7 @@ def test_a_busy_landing_gate_is_a_problem_never_an_eject(tmp_path, capsys) -> No
     assert "staging db held by 219-other until unknown" in out["problem"], out
     folder = _folder(tree)
     assert not factory.land_gate_path(folder, 1).exists()
-    assert not (folder / factory.PARKED).exists()
+    assert not (folder / factory.run_records.PARKED).exists()
     code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
     assert out["next"] == "gate", out
 
@@ -984,7 +984,7 @@ def test_the_landing_yes_confirms_carried_defaults(tmp_path, capsys) -> None:
     (folder / "decisions.md").write_text(ledger, encoding="utf-8")
     code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
     assert (code, out["state"]) == (0, "committed"), out
-    confirmed = factory.DECIDED + factory.CONFIRMED
+    confirmed = factory.run_records.DECIDED + factory.run_records.CONFIRMED
     d1, d2 = "Page at 50? Going with 50.", "Log the draft id?"
     want = (
         ledger.replace(f"- [ ] D1 (builder round 1, default): {d1}\n",
@@ -1716,7 +1716,7 @@ def _given(root: Path, capsys, tree: Path, *impacts: str) -> dict:
 
 def _landed_impact(tree: Path) -> str:
     rel = f".sdlc/work/{tree.name}/intent.md"
-    return factory.frontmatter(_git(tree, "show", f"HEAD:{rel}")).get("impact")
+    return factory.run_records.frontmatter(_git(tree, "show", f"HEAD:{rel}")).get("impact")
 
 
 @needs_uv
@@ -2025,7 +2025,7 @@ def _patched_at_test(root: Path, capsys, monkeypatch, slug: str) -> Path:
 def _ledger_lines(root: Path, name: str) -> list[str]:
     """The records ledger's lines for change `name`."""
     where = Path(_git(root, "rev-parse", "--git-common-dir"))
-    ledger = (where if where.is_absolute() else root / where) / factory.RECORDS_LEDGER
+    ledger = (where if where.is_absolute() else root / where) / factory.run_records.RECORDS_LEDGER
     return [ln for ln in ledger.read_text(encoding="utf-8").splitlines() if name in ln]
 
 
@@ -2114,7 +2114,9 @@ def test_a_landing_that_met_gits_lock_names_it_and_isnt_ejected(
     assert code == 1 and "index.lock" in out["refusals"][0], out
     assert lock.is_file(), "the landing never removes git's lock"
     assert told == [], "a lock is no fault of the change's: the train never ejects it for one"
-    step = factory.read_land_step((_folder(tree) / factory.LAND_STEP).read_text(encoding="utf-8"))
+    step = factory.run_records.read_land_step(
+        (_folder(tree) / factory.run_records.LAND_STEP).read_text(encoding="utf-8")
+    )
     assert step["step"] == "stop" and factory.landing.LOCK_PLAIN in step["problems"][0], step
     assert _git(tree, "rev-parse", "HEAD") == before
     lock.unlink()
@@ -2830,8 +2832,14 @@ def test_precheck_runs_read_only_checks_and_marks_no_landing(tmp_path, capsys) -
     assert [a["verdict"] for a in attempts] == ["FAIL", "PASS"]
     assert attempts[-1]["build"] == factory.accept_build(tree, folder)
     assert factory.vouched(tree, folder, record)
-    assert not (folder / factory.LAND_STEP).exists() and not (folder / factory.LAND_TIMES).exists()
-    rows = [json.loads(line) for line in (folder / factory.READY_WAITS).read_text().splitlines()]
+    assert (
+        not (folder / factory.run_records.LAND_STEP).exists()
+        and not (folder / factory.run_records.LAND_TIMES).exists()
+    )
+    rows = [
+        json.loads(line)
+        for line in (folder / factory.run_records.READY_WAITS).read_text().splitlines()
+    ]
     assert len(rows) == 2 and {r["cause"] for r in rows} == {"checks"}
     assert all(r["since"] <= r["until"] for r in rows)
 
@@ -2851,11 +2859,11 @@ def test_precheck_holds_a_check_off_the_list(tmp_path, capsys) -> None:
     assert "touch" in text and factory.vouched(tree, folder, record)
     [attempt] = factory.read_gate_file(record)["attempts"]
     assert attempt["verdict"] is None and attempt["build"] == factory.accept_build(tree, folder)
-    [core] = sdlc.factory_records.gate_attempts(record)
+    [core] = sdlc.run_records.gate_attempts(record)
     assert core["verdict"] is None
     assert factory.landing._accept_state(tree, folder) is None
-    assert not (folder / factory.READY_WAITS).exists()
-    assert not (folder / factory.LAND_STEP).exists()
+    assert not (folder / factory.run_records.READY_WAITS).exists()
+    assert not (folder / factory.run_records.LAND_STEP).exists()
 
 
 @needs_uv
@@ -2870,7 +2878,7 @@ def test_precheck_holds_every_check_not_just_the_first(tmp_path, capsys) -> None
     assert code == 0 and out["verdict"] is None, out
     assert out["held"].startswith("It writes:") and "touch" in out["held"], out
     assert not marker.exists(), "nothing ran"
-    assert not (folder / factory.READY_WAITS).exists()
+    assert not (folder / factory.run_records.READY_WAITS).exists()
 
 
 @needs_uv
@@ -2888,7 +2896,7 @@ def test_precheck_holds_checks_it_cant_read(tmp_path, capsys) -> None:
     assert " ".join(problems[0].split())[:30] in out["held"], (problems, out["held"])
     [attempt] = factory.read_gate_file(folder / "build" / "land-accept.md")["attempts"]
     assert attempt["verdict"] is None
-    assert not (folder / factory.READY_WAITS).exists()
+    assert not (folder / factory.run_records.READY_WAITS).exists()
 
 
 @needs_uv
@@ -2919,7 +2927,7 @@ def test_precheck_refuses_outside_stage_build(tmp_path, capsys) -> None:
     code, out = _run(capsys, factory.landing.cmd_precheck, tree, "001")
     assert code == 1 and "isn't a record the script wrote" in out["refusals"][0], out
     assert record.read_text(encoding="utf-8") == forged, "never appended to"
-    assert not (folder / factory.READY_WAITS).exists()
+    assert not (folder / factory.run_records.READY_WAITS).exists()
 
 
 @needs_uv
@@ -2942,13 +2950,13 @@ def test_a_precheck_attempt_is_no_accept_stop(tmp_path, capsys, checks) -> None:
             p.relative_to(folder).as_posix() for p in (folder / rel).rglob("*") if p.is_file()
         )
 
-    assert factory.PRECHECK_BY in record.read_text(encoding="utf-8").splitlines()
-    assert sdlc.factory_records.pipeline_counts(show, listing)["accepts"] == 0
+    assert factory.run_records.PRECHECK_BY in record.read_text(encoding="utf-8").splitlines()
+    assert sdlc.run_records.pipeline_counts(show, listing)["accepts"] == 0
     _staged(folder, "test")
     (folder / "checks.md").write_text(CHECKS, encoding="utf-8")
     assert _run(capsys, factory.cmd_accept, tree, "001")[0] == 0
     assert len(factory.read_gate_file(record)["attempts"]) == 2
-    assert sdlc.factory_records.pipeline_counts(show, listing)["accepts"] == 1
+    assert sdlc.run_records.pipeline_counts(show, listing)["accepts"] == 1
 
 
 @needs_uv
@@ -2968,7 +2976,12 @@ def test_only_a_persons_accept_is_a_stop(tmp_path, capsys, monkeypatch) -> None:
     record = folder / "build" / "land-accept.md"
     sections = record.read_text(encoding="utf-8").split("## Attempt ")[1:]
     bys = [[ln for ln in s.splitlines() if ln.startswith("By: ")] for s in sections]
-    assert bys == [[factory.PRECHECK_BY], [factory.TRAIN_BY], [factory.AUTOPILOT_BY], []], bys
+    assert bys == [
+        [factory.run_records.PRECHECK_BY],
+        [factory.run_records.TRAIN_BY],
+        [factory.run_records.AUTOPILOT_BY],
+        [],
+    ], bys
 
     def show(rel: str) -> str | None:
         path = folder / rel
@@ -2979,7 +2992,7 @@ def test_only_a_persons_accept_is_a_stop(tmp_path, capsys, monkeypatch) -> None:
             p.relative_to(folder).as_posix() for p in (folder / rel).rglob("*") if p.is_file()
         )
 
-    assert sdlc.factory_records.pipeline_counts(show, listing)["accepts"] == 1
+    assert sdlc.run_records.pipeline_counts(show, listing)["accepts"] == 1
 
 
 def test_the_land_skill_runs_accept_only_for_checks_not_passed() -> None:
@@ -3194,7 +3207,7 @@ def test_a_failed_held_or_stale_precheck_lands_as_today(tmp_path, capsys, how) -
 
 def _ledger_rows(tree: Path) -> list[dict]:
     common = Path(_git(tree, "rev-parse", "--path-format=absolute", "--git-common-dir"))
-    path = common / factory.RECORDS_LEDGER
+    path = common / factory.run_records.RECORDS_LEDGER
     lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
     return [json.loads(line) for line in lines]
 
@@ -3441,7 +3454,7 @@ def test_accept_and_cases_record_their_landing_step(tmp_path, capsys, monkeypatc
     assert (code, out["verdict"]) == (0, "PASS"), out
     step = _land_step(folder)
     assert (step["step"], step["round"], step["moves"]) == ("checks", None, 0), step
-    assert "checks" in factory.LAND_STEPS and "cases" in factory.LAND_STEPS
+    assert "checks" in factory.run_records.LAND_STEPS and "cases" in factory.run_records.LAND_STEPS
     reply["data"] = {"skipped": "plugin eval is unavailable: early access"}
     code, out = _run(capsys, factory.cmd_cases, tree, "001")
     assert code == 0 and _land_step(folder)["step"] == "cases"
@@ -3453,7 +3466,7 @@ def test_accept_and_cases_record_their_landing_step(tmp_path, capsys, monkeypatc
     reply["data"] = {"passed": True, "checks": [], "problems": []}
     assert _run(capsys, factory.cmd_accept, tree, "001")[0] == 0
     assert _land_step(folder)["step"] == "recheck", "145 R26: its own step after the gate"
-    assert "recheck" in factory.LAND_STEPS
+    assert "recheck" in factory.run_records.LAND_STEPS
 
 
 @needs_uv
@@ -3881,7 +3894,7 @@ def test_a_wrapped_undone_item_reads_as_its_one_line_twin(tmp_path, item, wrappe
     """368 (2026-12-12-1): an `- UNDONE:` item wrapped onto indented lines, blank ones between them
     skipped, reads as the same item on one line: its text, joined with single spaces, and its
     disposition, a bug's severity, paths and title included; and a line in one pair of backticks
-    reads as the bare one (`factory.unwrapped()`)."""
+    reads as the bare one (`run_records.unwrapped()`)."""
     folder = tmp_path / "001-wrapped"
     folder.mkdir()
     decision = folder / "decision.md"
@@ -4468,7 +4481,7 @@ def _resolving(tmp_path: Path, capsys, edit: tuple[str, str]) -> tuple[Path, Pat
     text = intent.read_text(encoding="utf-8").replace("idea:", "idea: 2026-11-17-6", 1)
     text = text.replace("---\n", "---\nfixes: [2026-11-17-7]\n", 1)
     intent.write_text(text + "\nNits taken in: 2026-11-17-5.\n", encoding="utf-8")
-    assert factory.frontmatter(text).get("idea") == "2026-11-17-6", text
+    assert factory.run_records.frontmatter(text).get("idea") == "2026-11-17-6", text
     code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
     assert (code, out["state"]) == (0, "committed"), out
     # A branch landed before 134, whose commit deleted what it took from the register itself.
@@ -4844,7 +4857,7 @@ def test_a_landing_mend_records_its_cause_beside_its_line(tmp_path, capsys, monk
     _replies(monkeypatch, NO_EXIT, ran="")
     code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-mend", "behaviour", None)
     assert code == 0, out
-    causes, mended = folder / factory.MEND_CAUSES, folder / factory.MENDED
+    causes, mended = folder / factory.run_records.MEND_CAUSES, folder / factory.run_records.MENDED
     assert causes.read_text(encoding="utf-8") == "behaviour land-1 no-record\n"
     code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
     assert out["next"] == "reask", out
@@ -4937,7 +4950,9 @@ def test_a_landing_round_reasks_once_then_stops(tmp_path, capsys, monkeypatch) -
     [argv] = calls
     assert "--session-id" in argv and "--resume" not in argv
     assert "Review landing round 1" in argv[argv.index("-p") + 1]
-    step = factory.read_land_step((folder / factory.LAND_STEP).read_text(encoding="utf-8"))
+    step = factory.run_records.read_land_step(
+        (folder / factory.run_records.LAND_STEP).read_text(encoding="utf-8")
+    )
     assert step["step"] == "mend", step
     assert mended.read_text(encoding="utf-8").splitlines()[-1] == "behaviour land-1 reask"
     assert (sessions.read_text(encoding="utf-8") if sessions.is_file() else None) == before
@@ -5226,7 +5241,7 @@ def _pass_behaviour(folder: Path, n: int) -> None:
 def _agents_sections(text: str) -> list[str]:
     """findings.md's sections a factory role raised, as written."""
     sections = ["## " + s for s in text.split("\n## ")[1:]]
-    return [s for s in sections if any(f"\nBy: {r}" in s for r in factory.REVIEWERS)]
+    return [s for s in sections if any(f"\nBy: {r}" in s for r in factory.run_records.REVIEWERS)]
 
 
 @needs_uv
@@ -5329,8 +5344,10 @@ def test_a_move_racing_close_reads_as_moved(tmp_path, capsys, monkeypatch) -> No
     monkeypatch.setattr(factory, "_sdlc", racing)
     code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
     assert (code, out.get("state"), out.get("moves")) == (0, "moved", 1), out
-    step = factory.read_land_step(
-        _git(tree, "show", f"HEAD:.sdlc/work/{tree.name}/{factory.LAND_STEP.as_posix()}")
+    step = factory.run_records.read_land_step(
+        _git(
+            tree, "show", f"HEAD:.sdlc/work/{tree.name}/{factory.run_records.LAND_STEP.as_posix()}"
+        )
     )
     assert (step["step"], step["moves"]) == ("stack", 1), "back to its stack, the move counted"
     monkeypatch.setattr(factory, "_sdlc", real)
@@ -5560,7 +5577,7 @@ def test_an_agent_refused_on_its_closes_leaves_nothing_recorded(
     intent = folder / "intent.md"
     intent.write_text(intent.read_text(encoding="utf-8").replace("\nid:", "\ncloses: [12]\nid:"))
     (folder / "runs" / "builder.sessions").write_text("a-builder-session\n", encoding="utf-8")
-    step, sessions = folder / factory.LAND_STEP, folder / "runs" / "builder.sessions"
+    step, sessions = folder / factory.run_records.LAND_STEP, folder / "runs" / "builder.sessions"
     before = {p: p.read_bytes() if p.is_file() else None for p in (step, sessions)}
 
     def refuse(root: Path, line: str) -> None:
@@ -5590,7 +5607,9 @@ def test_conflict_markers_outside_a_train_keep_their_words(tmp_path, capsys) -> 
     assert out["state"] == "conflict" and "README.md" in out["conflicted"], out
     code, out = _run(capsys, factory.train.cmd_resolve, tree, "001", True)
     assert code == 1 and "conflict markers left" in out["refusals"][0], out
-    step = factory.read_land_step((_folder(tree) / factory.LAND_STEP).read_text(encoding="utf-8"))
+    step = factory.run_records.read_land_step(
+        (_folder(tree) / factory.run_records.LAND_STEP).read_text(encoding="utf-8")
+    )
     plain = step["problems"][0]
     assert "sdlc.py resolve 001 --continue" in plain and "--abort" in plain, plain
     assert "eject" not in plain and "factory.py resolve" not in plain, plain
@@ -5656,13 +5675,17 @@ def test_a_conflict_marker_is_matched_only_as_a_whole_line() -> None:
 
 
 def _land_step(folder: Path) -> dict | None:
-    path = folder / factory.LAND_STEP
-    return factory.read_land_step(path.read_text(encoding="utf-8")) if path.is_file() else None
+    path = folder / factory.run_records.LAND_STEP
+    return (
+        factory.run_records.read_land_step(path.read_text(encoding="utf-8"))
+        if path.is_file()
+        else None
+    )
 
 
 def _committed_step(tree: Path, folder: Path, rev: str = "HEAD") -> dict | None:
-    rel = (folder / factory.LAND_STEP).relative_to(tree).as_posix()
-    return factory.read_land_step(_git(tree, "show", f"{rev}:{rel}"))
+    rel = (folder / factory.run_records.LAND_STEP).relative_to(tree).as_posix()
+    return factory.run_records.read_land_step(_git(tree, "show", f"{rev}:{rel}"))
 
 
 @pytest.mark.portable
@@ -5761,8 +5784,8 @@ def test_a_landing_records_each_step_it_takes(tmp_path, capsys, monkeypatch) -> 
     _pass_behaviour(folder, 2)
     code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
     assert code == 0 and "merge" in out["done"], out
-    rel = f".sdlc/work/{tree.name}/{factory.LAND_STEP.as_posix()}"
-    landed = factory.read_land_step(_git(root, "show", f"main~1:{rel}"))
+    rel = f".sdlc/work/{tree.name}/{factory.run_records.LAND_STEP.as_posix()}"
+    landed = factory.run_records.read_land_step(_git(root, "show", f"main~1:{rel}"))
     assert (landed["step"], landed["round"]) == ("close", 2), landed
 
 
@@ -5801,10 +5824,11 @@ def test_a_stopped_landing_records_why(tmp_path, capsys) -> None:
     (tree / "broken.txt").write_text("", encoding="utf-8")
     code, out = _run(capsys, factory.cmd_gate, tree, "001", True)
     assert out["verdict"] == "FAIL", out
-    before = (folder / factory.LAND_STEP).read_text(encoding="utf-8")
+    before = (folder / factory.run_records.LAND_STEP).read_text(encoding="utf-8")
     code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
     assert (
-        out["next"] == "stop" and (folder / factory.LAND_STEP).read_text(encoding="utf-8") == before
+        out["next"] == "stop"
+        and (folder / factory.run_records.LAND_STEP).read_text(encoding="utf-8") == before
     ), "a reading alone writes nothing"
     code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001", True)
     stop = _land_step(folder)
@@ -5816,17 +5840,17 @@ def test_a_stopped_landing_records_why(tmp_path, capsys) -> None:
 def test_the_landing_step_record_reads_back_what_it_writes() -> None:
     out = {"step": "review", "round": 2, "moves": 1, "limit": 3}
     text = factory.land_step_text(out, "2026-11-18T10:00:00Z")
-    assert factory.read_land_step(text) == {
+    assert factory.run_records.read_land_step(text) == {
         "step": "review", "round": 2, "moves": 1, "limit": 3,
         "since": "2026-11-18T10:00:00Z", "after": None, "problems": [], "train": None,
         "waits": None,
     }  # fmt: skip
     stop = {"step": "stop", "round": None, "moves": 0, "limit": 3}
     text = factory.land_step_text(stop, "2026-11-18T10:00:00Z", "ship", ["it broke\nbadly"])
-    read = factory.read_land_step(text)
+    read = factory.run_records.read_land_step(text)
     assert (read["round"], read["after"], read["problems"]) == (None, "ship", ["it broke badly"])
-    assert factory.read_land_step("STEP: review\n") is not None
-    assert factory.read_land_step("landing, probably\n") is None
+    assert factory.run_records.read_land_step("STEP: review\n") is not None
+    assert factory.run_records.read_land_step("landing, probably\n") is None
 
 
 @needs_uv
@@ -6019,9 +6043,9 @@ def test_each_landing_step_change_writes_a_times_row(tmp_path, monkeypatch) -> N
     factory._record_land(root, folder, "ship")
     factory._record_land(root, folder, "ship")
     factory._record_land(root, folder, "gate")
-    raw = (folder / factory.LAND_TIMES).read_bytes()
+    raw = (folder / factory.run_records.LAND_TIMES).read_bytes()
     assert b"\r" not in raw
-    rows = factory.read_land_times(raw.decode("utf-8"))
+    rows = factory.run_records.read_land_times(raw.decode("utf-8"))
     assert rows == [
         {"step": "checks", "round": None, "seconds": 30.0},
         {"step": "ship", "round": None, "seconds": 90.0},
@@ -6046,13 +6070,13 @@ def test_a_stop_record_holds_no_path_of_this_machine(tmp_path) -> None:
         f"see {home}/notes/why.md",
     ]
     factory._record_land(root, folder, "stop", problems)
-    text = (folder / factory.LAND_STEP).read_text(encoding="utf-8")
+    text = (folder / factory.run_records.LAND_STEP).read_text(encoding="utf-8")
     assert root.as_posix() not in text and f"{home}/" not in text, text
     assert "- PROBLEM: ran the change's own code: <path-to-clone>/scripts/sdlc.py" in text, text
     assert "- PROBLEM: see <home>/notes/why.md" in text, text
     scan = _load("nothing_local_for_land", ROOT / "tests" / "test_nothing_local.py")
     assert scan.forbidden(root) == []
-    assert factory.read_land_step(text)["problems"] == [
+    assert factory.run_records.read_land_step(text)["problems"] == [
         "ran the change's own code: <path-to-clone>/scripts/sdlc.py",
         "see <home>/notes/why.md",
     ]
@@ -6305,7 +6329,7 @@ def _land_round(
     (path / "code.md").write_text(_verdict("code"), encoding="utf-8", newline="\n")
     if kept or dropped:
         lines = [f"- KEPT: {c}" for c in kept] + [f"- DROPPED: {c} — not so" for c in dropped]
-        (path / factory.VERIFIED).write_text(
+        (path / factory.run_records.VERIFIED).write_text(
             "\n".join(lines) + "\n", encoding="utf-8", newline="\n"
         )
     if ask is not None:
@@ -7090,14 +7114,14 @@ def test_land_close_reports_released_whatever_the_supervisor_ledger(
     tree = _ready(root, "told", "told's one")
     common = Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
     if ledger == "unreadable":
-        (common / factory.SUPERVISOR_LEDGER).mkdir()
+        (common / factory.run_records.SUPERVISOR_LEDGER).mkdir()
     _stack(root, tree, capsys, "person")
     code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
     assert code == 0 and out["released"] == [], out
     if ledger == "missing":
         assert "released_problem" not in out, out
     else:
-        assert factory.SUPERVISOR_LEDGER in out["released_problem"], out
+        assert factory.run_records.SUPERVISOR_LEDGER in out["released_problem"], out
 
 
 # ---------------------------------------------------------------- the host's deploy (448)

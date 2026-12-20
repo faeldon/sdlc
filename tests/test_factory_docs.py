@@ -54,9 +54,12 @@ def _joins(root: Path) -> bool:
 
 def test_docs_is_a_reviewer_on_sonnet() -> None:
     """R1: in every copy of the roster, on sonnet unless `models` says otherwise."""
-    assert "docs" in factory.REVIEWERS and "docs" in factory.ROLES and "docs" in factory.SCALED
-    assert sdlc.AGENT_ROLES == factory.REVIEWERS
-    assert sdlc.factory_records.REVIEWERS == factory.REVIEWERS
+    assert (
+        "docs" in factory.run_records.REVIEWERS
+        and "docs" in factory.ROLES
+        and "docs" in factory.SCALED
+    )
+    assert sdlc.AGENT_ROLES == factory.run_records.REVIEWERS
     cfg = factory.load_config(Path("/nonexistent"))[0]
     assert factory.model_for("docs", cfg, 2, "full") == "sonnet"
     assert factory.model_for("docs", {**cfg, "models": {"docs": "opus"}}, 2, "full") == "opus"
@@ -298,7 +301,7 @@ def test_the_factory_readme_has_a_row_for_every_reviewer() -> None:
         for line in (ROOT / "plugins" / "factory" / "README.md").read_text("utf-8").splitlines()
         if line.startswith("| `")
     }
-    assert [r for r in factory.REVIEWERS if f"`reviewer-{r}`" not in rows] == []
+    assert [r for r in factory.run_records.REVIEWERS if f"`reviewer-{r}`" not in rows] == []
     docs = rows["`reviewer-docs`"]
     assert "sonnet" in docs and "joins on its own" in docs, docs
     assert "context docs" not in rows["`reviewer-code`"], "the code reviewer reads no docs now"

@@ -224,7 +224,7 @@ CITES = "Built slice 1.\n\n## Evidence\n\n$ ./check.sh\n"
 
 def _rows(root: Path) -> list[dict]:
     common = Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
-    path = common / factory.RECORDS_LEDGER
+    path = common / factory.run_records.RECORDS_LEDGER
     lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
     return [json.loads(line) for line in lines]
 
@@ -618,18 +618,18 @@ def test_evidence_records_are_no_round_report_or_review(tmp_path) -> None:
     review = "VERDICT: PASS\n\n## Evidence\n\n$ true\n"
     (folder / "reviews" / "round-1" / "behaviour.md").write_text(review, encoding="utf-8")
     (folder / "reviews" / "land-1" / "behaviour.md").write_text(review, encoding="utf-8")
-    records = factory_records_of(folder)
+    records = run_records_of(folder)
 
     def readings() -> list:
         problems: list[str] = []
-        card = sdlc.factory_records.card_reading(folder, problems)
+        card = sdlc.run_records.card_reading(folder, problems)
         return [
             factory.build_round(folder),
             factory.land_round(folder),
-            factory.newest_round(folder),
+            factory.run_records.newest_round(folder),
             factory.raised_decisions(folder),
             factory.read_restarts(folder),
-            sdlc.factory_records.newest_round(folder),
+            sdlc.run_records.newest_round(folder),
             {k: v for k, v in card.items() if k != "cost"},
             problems,
             factory.holds("builder", (folder / "build" / "round-1.md").read_text("utf-8")),
@@ -646,10 +646,10 @@ def test_evidence_records_are_no_round_report_or_review(tmp_path) -> None:
             factory.evidence.evidence_run_text(1, "s", "build", calls), encoding="utf-8"
         )
     assert readings() == before
-    assert [sdlc.factory_records.gate_kind(p.name) for p in records] == [None] * len(records)
+    assert [sdlc.run_records.gate_kind(p.name) for p in records] == [None] * len(records)
 
 
-def factory_records_of(folder: Path) -> list[Path]:
+def run_records_of(folder: Path) -> list[Path]:
     """Every record R4 writes for a change at round 1 and landing round 1."""
     return [
         factory.evidence.evidence_record(folder, folder / rel)
@@ -2560,8 +2560,15 @@ def test_the_shapes_are_the_factory_s() -> None:
     ev = factory.evidence
     named = (ev.SHAPE_INSIDE, ev.SHAPE_PIPE, ev.SHAPE_CHAIN, ev.SHAPE_CD, ev.SHAPE_ALIKE,
              ev.SHAPE_UNSEEN)  # fmt: skip
-    assert named == factory.NEVER_RAN_SHAPES
-    assert factory.NEVER_RAN_SHAPES == ("inside", "pipe", "chain", "cd", "alike", "unseen")
+    assert named == factory.run_records.NEVER_RAN_SHAPES
+    assert factory.run_records.NEVER_RAN_SHAPES == (
+        "inside",
+        "pipe",
+        "chain",
+        "cd",
+        "alike",
+        "unseen",
+    )
 
 
 # ------------------------------------------------------- 490 R8-R10: a cited `&&` chain's parts

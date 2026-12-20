@@ -9,7 +9,7 @@ change's own commit on main is the copy either way.
 
 Beside the archive, close's other steps (`scripts/closing.py`): the handoff to the change's own
 script, drop, `sync`, intake and triage, and the trailers `measure` writes (`Sdlc-Base`, the lead
-time and its ready-wait split, `Sdlc-Runtime`, `Sdlc-Spec`), read through `factory_records.py`
+time and its ready-wait split, `Sdlc-Runtime`, `Sdlc-Spec`), read through `run_records.py`
 where a factory run left its rows.
 
 GitHub is a fake `gh` on PATH that keeps its issues in a JSON file, so these run offline and can
@@ -96,7 +96,7 @@ def _ship_all(root: Path, ident: str) -> int:
     tests are about close, and each such file is the change's own."""
     folder = sdlc._one_change(root, ident)
     tree = Path(sdlc._git(folder, "rev-parse", "--show-toplevel"))
-    confirmed = [d["id"] for d in sdlc.factory_records.open_ledger(folder)["assumed"]]
+    confirmed = [d["id"] for d in sdlc.run_records.open_ledger(folder)["assumed"]]
     return sdlc.cmd_ship(root, ident, add=sdlc._own_untracked(tree, folder)[1], confirmed=confirmed)
 
 
@@ -2607,7 +2607,7 @@ def _split_shipped(root: Path, monkeypatch) -> tuple[str, str, str]:
              "runs/ready-waits.jsonl": READY_WAITS, "build/gate.md": HAND_GATE}  # fmt: skip
     name = _lead_shipped(root, monkeypatch, "2026-10-01T09:00Z", files)
     common = _git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    (Path(common) / sdlc.factory_records.TRAIN_LOG).write_text(TRAINS, encoding="utf-8")
+    (Path(common) / sdlc.run_records.TRAIN_LOG).write_text(TRAINS, encoding="utf-8")
     folder = f".sdlc/work/{name}"
     return name, folder, _git(root, "show", f"{name}:{folder}/intent.md")
 
@@ -2802,7 +2802,7 @@ def test_a_failed_idle_split_keeps_the_lead_line(tmp_path, gh, monkeypatch) -> N
     def boom(*_):
         raise RuntimeError("no records")
 
-    monkeypatch.setattr(sdlc.factory_records, "idle_waits", boom)
+    monkeypatch.setattr(sdlc.run_records, "idle_waits", boom)
     errors: list[str] = []
     line, missing = sdlc.closing._lead_line(root, name, folder, text, True, events, errors)
     assert missing == "idle_split=failed" and errors == ["lead: RuntimeError: no records"]
@@ -3055,7 +3055,7 @@ def test_a_failed_runtime_read_never_stops_a_close(tmp_path, gh, capsys, monkeyp
 
 
 def test_close_reads_the_run_rows_the_factory_writes(tmp_path, monkeypatch) -> None:
-    """162 R9: the readers close calls, `factory_records.timed_rows()` and `land_sinces()`, are
+    """162 R9: the readers close calls, `run_records.timed_rows()` and `land_sinces()`, are
     pinned to rows `record_cost()` and `_record_land()` wrote."""
     spec = importlib.util.spec_from_file_location(
         "factory_lead_pin", ROOT / "plugins" / "factory" / "scripts" / "factory.py"
@@ -3070,14 +3070,14 @@ def test_close_reads_the_run_rows_the_factory_writes(tmp_path, monkeypatch) -> N
                         "2026-10-01T11:30:00Z", "2026-10-01T11:40:00Z")  # fmt: skip
     factory.record_cost(folder, "s-2", "builder", "m", {"duration_ms": 5})
     at = lambda t: datetime.fromisoformat(f"2026-10-01T{t}+00:00")  # noqa: E731
-    costs = (folder / factory.COSTS).read_text(encoding="utf-8")
-    assert sdlc.factory_records.timed_rows(costs) == [(at("11:30:00"), at("11:40:00"), "approver")]
+    costs = (folder / factory.run_records.COSTS).read_text(encoding="utf-8")
+    assert sdlc.run_records.timed_rows(costs) == [(at("11:30:00"), at("11:40:00"), "approver")]
     clock = iter(["2026-10-01T12:00:00Z", "2026-10-01T12:05:00Z"])
     monkeypatch.setattr(factory, "_utc_now", lambda: next(clock))
     factory._record_land(root, folder, "checks")
     factory._record_land(root, folder, "ship")
-    times = (folder / factory.LAND_TIMES).read_text(encoding="utf-8")
-    assert sdlc.factory_records.land_sinces(times) == [at("12:00:00")]
+    times = (folder / factory.run_records.LAND_TIMES).read_text(encoding="utf-8")
+    assert sdlc.run_records.land_sinces(times) == [at("12:00:00")]
 
 
 # ---------------------------------------------------------------- close's output, pinned (172)
@@ -3339,7 +3339,7 @@ def test_a_spec_line_that_fails_never_stops_close(tmp_path, gh, capsys, monkeypa
     def broken(*_):
         raise RuntimeError("a record shape nobody planned for")
 
-    monkeypatch.setattr(sdlc.factory_records, "spec_counts", broken)
+    monkeypatch.setattr(sdlc.run_records, "spec_counts", broken)
     code, out = _close(root, capsys, "001")
     assert code == 0 and not _on_main(root, name), out
     body = _git(root, "log", "-1", "--format=%B", "main")

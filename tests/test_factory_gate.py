@@ -276,7 +276,7 @@ def test_a_round_attempt_says_its_scope(tmp_path, capsys) -> None:
     for name, scope in (("round-1.gate.md", "round"), ("land-1.gate.md", "full")):
         path = folder / "build" / name
         assert [a["scope"] for a in factory.read_gate_file(path)["attempts"]] == [scope]
-        assert [a["scope"] for a in sdlc.factory_records.gate_attempts(path)] == [scope]
+        assert [a["scope"] for a in sdlc.run_records.gate_attempts(path)] == [scope]
 
 
 def test_a_round_attempt_records_its_tree_and_changed_paths(tmp_path, capsys) -> None:
@@ -345,10 +345,10 @@ def test_every_gate_attempt_records_its_slot_wait(tmp_path, capsys) -> None:
     assert _gate(root, capsys)[0] == 0
     assert _gate(root, capsys)[0] == 0
     lines = (folder / "build" / "round-1.gate.md").read_text(encoding="utf-8").splitlines()
-    seconds = [i for i, line in enumerate(lines) if factory.SECONDS_RE.match(line)]
+    seconds = [i for i, line in enumerate(lines) if factory.run_records.SECONDS_RE.match(line)]
     assert len(seconds) == 2, lines
-    assert all(factory.WAITED_RE.match(lines[i + 1]) for i in seconds), lines
-    assert sum(bool(factory.WAITED_RE.match(line)) for line in lines) == 2
+    assert all(factory.run_records.WAITED_RE.match(lines[i + 1]) for i in seconds), lines
+    assert sum(bool(factory.run_records.WAITED_RE.match(line)) for line in lines) == 2
     assert lines[seconds[0] + 1] == "Waited: 0.0"
 
 
@@ -423,7 +423,7 @@ def test_a_path_under_home_is_filed_in_a_form_the_scan_accepts(tmp_path, monkeyp
     )
     filed = factory._placeholders(text, root)
     assert str(tmp_path) not in filed and str(tmp_path.resolve()) not in filed
-    assert f"{factory.HOME_MARK}/projects/other/x.py" in filed
+    assert f"{factory.run_records.HOME_MARK}/projects/other/x.py" in filed
     assert _forbidden_shapes().search(filed) is None, filed
 
 
@@ -468,7 +468,7 @@ def test_every_reply_is_filed_without_this_machine_s_paths(
             assert path not in filed, path
         assert "<path-to-clone>  abc123 [main]\n" in filed
         assert f"<path-to-clone>  def456 [{NAME}]\n" in filed
-        assert f"{factory.HOME_MARK}/.nvm/bin/node\n" in filed
+        assert f"{factory.run_records.HOME_MARK}/.nvm/bin/node\n" in filed
         assert "- CHANGE: scripts/x.py: keep it\n" in filed
         assert _forbidden_shapes().search(filed) is None, filed
 
@@ -510,7 +510,7 @@ def test_the_shapes_the_factory_defuses_are_the_scan_s() -> None:
     """`DEFUSE` holds `tests/test_nothing_local.py`'s `PATTERNS`, in order: a shape the scan
     gains is one the factory writes as a placeholder too."""
     scan = _load("nothing_local_for_defuse", ROOT / "tests" / "test_nothing_local.py")
-    assert [shape for shape, _ in factory.DEFUSE] == scan.PATTERNS
+    assert [shape for shape, _ in factory.run_records.DEFUSE] == scan.PATTERNS
 
 
 def test_a_record_quoting_the_tests_fixtures_is_filed_in_a_form_the_scan_accepts(
@@ -778,7 +778,7 @@ def test_ready_leaves_a_stopped_run_out(tmp_path, capsys) -> None:
     (folder / "intent.md").write_text(INTENT.format(tier=2, stage="build"), encoding="utf-8")
     (folder / "decision.md").write_text("DECISION: READY\n", encoding="utf-8")
     (folder / "runs").mkdir()
-    (folder / factory.STOPPED).write_text(
+    (folder / factory.run_records.STOPPED).write_text(
         factory.stop_text(NAME, "rerun", ["a problem"]), encoding="utf-8"
     )
     code, out = _run(capsys, factory.parking.cmd_ready, root)

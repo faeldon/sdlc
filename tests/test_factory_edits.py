@@ -247,7 +247,7 @@ def test_a_persons_write_row_vouches_no_record(tmp_path, capsys):
     root = _change(tmp_path, stage="build")
     folder = _folder(root)
     _tell(root, capsys, "Keep the screen.")
-    ledger = factory._slot_dir(root) / factory.RECORDS_LEDGER
+    ledger = factory._slot_dir(root) / factory.run_records.RECORDS_LEDGER
     rows = [factory.json.loads(x) for x in ledger.read_text(encoding="utf-8").splitlines()]
     [row] = [r for r in rows if r.get("record") == "decisions.md"]
     text = (folder / "decisions.md").read_text(encoding="utf-8")

@@ -320,7 +320,7 @@ def test_the_template_plan_shows_once_the_first_build_is_not_live(tmp_path, case
     d = _first_build(tmp_path, **files)
     sessions = d / "runs" / "builder.sessions"
     if case == "stale":
-        old = time.time() - sdlc.factory_records.AGENT_TIMEOUT - 60
+        old = time.time() - sdlc.run_records.AGENT_TIMEOUT - 60
         os.utime(sessions, (old, old))
     if case == "no-sessions":
         sessions.unlink()
@@ -345,7 +345,7 @@ def _upgraded_build(root: Path, **files: str) -> Path:
         path = d / rel.replace("__", "/")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8", newline="\n")
-    old = time.time() - sdlc.factory_records.AGENT_TIMEOUT - 60
+    old = time.time() - sdlc.run_records.AGENT_TIMEOUT - 60
     os.utime(d / "runs" / "builder.sessions", (old, old))  # the session began in round 1
     return d
 
@@ -379,7 +379,7 @@ def test_the_template_plan_shows_once_the_upgraded_build_is_not_live(tmp_path, c
     }.get(case, {})
     d = _upgraded_build(tmp_path, **files)
     if case == "stale":
-        old = time.time() - sdlc.factory_records.AGENT_TIMEOUT - 60
+        old = time.time() - sdlc.run_records.AGENT_TIMEOUT - 60
         os.utime(d / "runs" / "step.md", (old, old))
     if case == "no-record":
         (d / "build" / "round-2.upgraded.md").unlink()
@@ -3110,7 +3110,7 @@ def test_a_ledger_with_alternatives_is_not_garbled(tmp_path) -> None:
     weighed = tmp_path / "weighed"
     weighed.mkdir()
     (weighed / "decisions.md").write_text(WEIGHED, encoding="utf-8")
-    a, b = sdlc.factory_records.reading(plain), sdlc.factory_records.reading(weighed)
+    a, b = sdlc.run_records.reading(plain), sdlc.run_records.reading(weighed)
     assert (b["pending"], b["assumed"], b["problems"]) == (a["pending"], a["assumed"], [])
     assert [d["id"] for d in b["assumed"]] == ["D2"]
 
@@ -3121,12 +3121,12 @@ def test_an_escalation_with_only_settled_defaults_is_not_answered(tmp_path) -> N
     lines leaves the escalation to be read."""
     (tmp_path / "decision.md").write_text("DECISION: ESCALATE\n\nWhy.\n", encoding="utf-8")
     (tmp_path / "decisions.md").write_text(WEIGHED.split("- [ ] D2")[0], encoding="utf-8")
-    found = sdlc.factory_records.reading(tmp_path)
+    found = sdlc.run_records.reading(tmp_path)
     assert found["ledger_lines"] == 0 and found["problems"] == [], found
     rec = _rec(stage="test", **{k: found[k] for k in ("decision", "assumed", "ledger_lines")})
     assert sdlc.needs_of(rec) == ["read the escalation"] and sdlc.answered(rec) is False
     (tmp_path / "decisions.md").write_text(WEIGHED, encoding="utf-8")
-    found = sdlc.factory_records.reading(tmp_path)
+    found = sdlc.run_records.reading(tmp_path)
     rec = _rec(stage="test", **{k: found[k] for k in ("decision", "assumed", "ledger_lines")})
     assert sdlc.needs_of(rec) == ["confirm 1 default"], "only the open default"
 
@@ -3139,7 +3139,7 @@ def test_ready_with_assumed_defaults_is_ready(tmp_path) -> None:
         "DECISION: READY\n\nWhy.\n\n- CONFIRM: D2: 50 a page\n", encoding="utf-8"
     )
     (tmp_path / "decisions.md").write_text(WEIGHED, encoding="utf-8")
-    found = sdlc.factory_records.reading(tmp_path)
+    found = sdlc.run_records.reading(tmp_path)
     assert [d["id"] for d in found["assumed"]] == ["D2"], found
     rec = _rec(stage="test", **{k: found[k] for k in ("decision", "assumed", "ledger_lines")})
     rec |= {"id": "008", "mode": "factory"}
@@ -3821,7 +3821,7 @@ def _machine_reading(root: Path, **fields) -> None:
     common = Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
     at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 60))
     reading = {"pressure": True, "at": at, "mem_wanted": 18 * GIB, "mem_has": 16 * GIB, **fields}
-    path = common / sdlc.factory_records.MACHINE_READING
+    path = common / sdlc.run_records.MACHINE_READING
     path.write_text(json.dumps(reading), encoding="utf-8")
 
 
@@ -3829,7 +3829,7 @@ def _machine_reading(root: Path, **fields) -> None:
 def test_read_reading_keeps_the_factorys_own_and_the_culprit() -> None:
     """468 R14: `mem_own` a whole number of 0 or more, `mem_outside` a cleaned, cut name and a
     whole number of bytes; anything else None."""
-    read = sdlc.factory_records.read_reading
+    read = sdlc.run_records.read_reading
     base = {"pressure": True, "at": "2026-12-19T10:00:00Z"}
     got = read(json.dumps({**base, "mem_own": GIB, "mem_outside": CULPRIT}))
     assert (got["mem_own"], got["mem_outside"]) == (GIB, CULPRIT), got

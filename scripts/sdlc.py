@@ -1748,7 +1748,7 @@ def artifact_gaps(path: Path, home: Path, at: str) -> list[dict]:
                 gaps.append(_gap("spec.md", "requirements", detail))
     if at == "ship" or stage in PLAN_REQUIRED_FROM:
         plan = path / "plan.md"
-        writing = factory_records.first_build(path) or factory_records.upgraded_build(path)
+        writing = run_records.first_build(path) or run_records.upgraded_build(path)
         if not plan.is_file():
             gaps.append(_gap("plan.md", "plan", "no plan.md"))
         elif is_unfilled(plan) and not (stage == "build" and writing):
@@ -2051,7 +2051,7 @@ def conflicts_resolved(path: Path) -> list[str]:
     """Every file the change's `conflicts.md` says a resolution merged, each once, in order: what
     `sdlc.py resolve` wrote as each one finished, and ship's question names."""
     record = path / CONFLICTS
-    return factory_records.resolved_files(
+    return run_records.resolved_files(
         record.read_text(encoding="utf-8") if record.is_file() else ""
     )
 
@@ -2631,7 +2631,7 @@ def analyze(root: Path, today: date | None = None) -> dict:
                 # not one left behind.
                 name == "plan.md"
                 and stage == "build"
-                and (factory_records.first_build(folder) or factory_records.upgraded_build(folder))
+                and (run_records.first_build(folder) or run_records.upgraded_build(folder))
             ):
                 problems.append(
                     {
@@ -3204,7 +3204,7 @@ def hand_spec_counts(home: Path, ref: str, folder: str) -> dict | None:
 
 
 def with_hand_spec(counts: dict | None, home: Path, ref: str, folder: str) -> dict | None:
-    """`factory_records.spec_counts()`' result with a hand spec's drift added (307 R8, D1):
+    """`run_records.spec_counts()`' result with a hand spec's drift added (307 R8, D1):
     whenever it has no spec-writer (None, or a run's counts with `writer` false), the
     `hand_spec_counts()` draft is merged in, so a spec written with `/sdlc:spec` that the factory
     then built keeps the run's escalation and restart fields and gains drift. A spec-writer's
@@ -3911,7 +3911,7 @@ def cli_accept(root: Path, home: Path, args) -> int:
 # attempt in its folder's `build/gate.md`, in the shape `factory.py gate` writes
 # `build/round-<N>.gate.md`, so the board and status read both alike. The constants below are
 # `factory.py`'s, copied (each plugin is cached on its own) and pinned to it by a test; the record's
-# own copies (its path, regexes, reader and placeholders) are `factory_records`'.
+# own copies (its path, regexes, reader and placeholders) are `run_records`'.
 GATE_TIMEOUT = 30 * 60
 GATE_TAIL = 80
 # How long the hand gate waits for the records ledger's lock: `factory.py`'s `RECORDS_LOCK_WAIT`.
@@ -3973,7 +3973,7 @@ def hand_build(checkout: Path, trunk: str) -> str:
 
 def _hand_main(root: Path) -> Path:
     """The main checkout, the first worktree `git worktree list` names, else `root`: what
-    `factory_records.placeholders()` writes as the clone's root and reads the terms file from."""
+    `run_records.placeholders()` writes as the clone's root and reads the terms file from."""
     listed = _git(root, "worktree", "list", "--porcelain") or ""
     checkouts = [Path(line[len("worktree ") :]) for line in listed.splitlines()
                  if line.startswith("worktree ")]  # fmt: skip
@@ -3986,11 +3986,11 @@ def _hand_main(root: Path) -> Path:
 # (`SLOT_NAME`, `SLOT_POLL`, `SLOT_GRACE`, `CONFIG_FILE`, `_try_lock()`, `_machine()`,
 # `machine_slots()`, and for the machine's share `SDLC_CPUS`, `usable_cores()` and
 # `machine_share()`), pinned to it by `tests/test_hand_gate.py`, the lock
-# functions by behaviour; the weights and which slots a step takes are `factory_records`' copies
-# (`step_weight()`, `slot_range()`, `take_plan()`). The wait's limit is the hand gate's own: the
-# factory waits for as long as it takes. The hand gate waits its turn in the factory's gate queue
-# (309) as a `normal` ticket, through `factory_records`' copies of its names, parser and order
-# (`tests/test_gate_queue.py`), and `gate_queue()` shows that queue to `status` and the board.
+# functions by behaviour; the weights and which slots a step takes are `run_records`', the one
+# reader the factory's pool reads too (`step_weight()`, `slot_range()`, `take_plan()`, 495). The
+# wait's limit is the hand gate's own: the factory waits for as long as it takes. The hand gate
+# waits its turn in the factory's gate queue (309) as a `normal` ticket, through `run_records`'
+# names, parser and order, and `gate_queue()` shows that queue to `status` and the board.
 SLOT_NAME = "sdlc-factory-gate-{}.lock"
 SLOT_POLL = 0.25
 SLOT_GRACE = 0.25
@@ -4139,7 +4139,7 @@ def _machine_at(home: Path, trunk: str) -> dict:
     if not isinstance(slots, int) or isinstance(slots, bool) or slots < 1:
         slots = usable_cores()
     slots = max(1, slots)
-    weight = factory_records.step_weight("gate", slots)
+    weight = run_records.step_weight("gate", slots)
     return {"slots": slots, "gate_weight": weight}
 
 
@@ -4311,22 +4311,22 @@ def _ticket_alive(lock: Path) -> bool:
 
 
 def train_run_held(home: Path) -> bool:
-    """Whether another process holds the train's run lock now (`factory_records.TRAIN_RUN_LOCK`
+    """Whether another process holds the train's run lock now (`run_records.TRAIN_RUN_LOCK`
     in the git common dir, a `train --run`'s for its whole life), tried as `_ticket_alive()`
     tries a lock: opened read-only, never created, a free one let go at once. The board and
     `status` both ask it, once a reading and only with a train landing in flight (401)."""
     common = git_common_dir(home)
-    return common is not None and _ticket_alive(common / factory_records.TRAIN_RUN_LOCK)
+    return common is not None and _ticket_alive(common / run_records.TRAIN_RUN_LOCK)
 
 
 def _loop_reading(home: Path):
     """`(folder, stage) -> bool` for one reading of `status`: whether the change in `folder` is
-    a train landing in flight (`factory_records.in_train()`) that no loop runs, the train's run
+    a train landing in flight (`run_records.in_train()`) that no loop runs, the train's run
     lock tried once, when the first such change is met, and never with none (401)."""
     held: list[bool] = []
 
     def idle(folder: Path, stage: str | None) -> bool:
-        if not factory_records.in_train(folder, stage):
+        if not run_records.in_train(folder, stage):
             return False
         if not held:
             held.append(train_run_held(home))
@@ -4337,25 +4337,25 @@ def _loop_reading(home: Path):
 
 def busy_held(home: Path, change: str) -> bool | None:
     """Whether another process holds a busy lock for `change` now (435 R9): each
-    `factory_records.BUSY_GLOB` match in the git common dir, an `agent`, `gate`, `check` or
+    `run_records.BUSY_GLOB` match in the git common dir, an `agent`, `gate`, `check` or
     `precheck` running on it, tried as `_ticket_alive()` tries a lock: opened read-only, never
     created or removed. None outside git, where none can be tried."""
     common = git_common_dir(home)
     if common is None:
         return None
-    return any(_ticket_alive(p) for p in common.glob(factory_records.BUSY_GLOB.format(change)))
+    return any(_ticket_alive(p) for p in common.glob(run_records.BUSY_GLOB.format(change)))
 
 
 def autopilot_run_held(home: Path) -> bool:
-    """Whether another process holds autopilot's run lock now (`factory_records.AUTOPILOT_RUN_LOCK`,
+    """Whether another process holds autopilot's run lock now (`run_records.AUTOPILOT_RUN_LOCK`,
     an `autopilot --run`'s for its whole life), tried as `train_run_held()` tries the train's."""
     common = git_common_dir(home)
-    return common is not None and _ticket_alive(common / factory_records.AUTOPILOT_RUN_LOCK)
+    return common is not None and _ticket_alive(common / run_records.AUTOPILOT_RUN_LOCK)
 
 
 def _stall_reading(home: Path):
     """`(folder, reading) -> dict` for one reading of `status` or the board (435 R9, R10): the
-    fields `stalled_of()` reads, `owed` (`factory_records.owed()`, only for a factory run at
+    fields `stalled_of()` reads, `owed` (`run_records.owed()`, only for a factory run at
     `build`), `live` (`busy_held()`, tried only when the record says the step is the
     supervisor's) and `autopilot_held` (autopilot's run lock, tried once a reading, when the first
     change autopilot opened is met)."""
@@ -4365,7 +4365,7 @@ def _stall_reading(home: Path):
         out = {"owed": None, "live": None, "autopilot_held": False}
         if reading.get("stage") != "build" or reading.get("mode") != "factory":
             return out
-        out["owed"] = factory_records.owed(folder)
+        out["owed"] = run_records.owed(folder)
         if not out["owed"] or out["owed"]["owed"] != "supervisor":
             return out
         out["live"] = busy_held(home, reading["change"])
@@ -4397,16 +4397,16 @@ def _drop_pair(content: Path, lock: Path, fd: int | None) -> None:
 def _drop_ticket(common: Path, token: str, fd: int | None) -> None:
     """`machine_pool.py`'s `_drop_ticket()`: the ticket's content first, then its lock let go
     and its file removed; `fd` None for a dead ticket's."""
-    records = factory_records
+    records = run_records
     _drop_pair(common / records.TICKET_NAME.format(token),
                common / records.TICKET_LOCK.format(token), fd)  # fmt: skip
 
 
 def _queue_tickets(common: Path, mine: str | None = None, clear: bool = False) -> list[dict]:
     """Every live gate ticket in the git common dir, each with its `token`, read through
-    `factory_records`' parser. A dead one is left out, and removed only with `clear`, which a
+    `run_records`' parser. A dead one is left out, and removed only with `clear`, which a
     waiting hand gate passes and `status` and the board never do (309 R9)."""
-    records = factory_records
+    records = run_records
     head, tail = records.TICKET_NAME.split("{}")
     out = []
     for path in sorted(common.glob(records.TICKET_GLOB)):
@@ -4425,13 +4425,13 @@ def _queue_tickets(common: Path, mine: str | None = None, clear: bool = False) -
 
 
 def _queue_at(common: Path, mine: str | None = None, clear: bool = False) -> list[dict]:
-    """The gate queue now, in `factory_records.queue_order()`'s order, with the urgent marks."""
+    """The gate queue now, in `run_records.queue_order()`'s order, with the urgent marks."""
     try:
-        text = (common / factory_records.URGENT_FILE).read_text(encoding="utf-8")
+        text = (common / run_records.URGENT_FILE).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         text = ""
-    urgent = factory_records.read_urgent(text)
-    return factory_records.queue_order(_queue_tickets(common, mine, clear), urgent, time.time())
+    urgent = run_records.read_urgent(text)
+    return run_records.queue_order(_queue_tickets(common, mine, clear), urgent, time.time())
 
 
 def gate_queue(home: Path) -> list[dict]:
@@ -4460,24 +4460,24 @@ def instructions(
     `at`, `words`, `names`, `until`, `points`, `stale` (a `lands:` change neither among
     `open_names` nor closed on `trunk`), `rank` and `check` (485), `name` (494) and
     `clarified_from`, the person's own words a clarified line restates or null (497), ranked lines
-    first, read through `factory_records.py`'s copies; and the problems of reading it. Read-only:
-    no lock is opened and nothing is written. Empty outside git or with no ledger."""
+    first, read through `run_records.py`; and the problems of reading it. Read-only: no lock is
+    opened and nothing is written. Empty outside git or with no ledger."""
     common = git_common_dir(home)
     if not common:
         return [], []
     try:
-        text = (common / factory_records.SUPERVISOR_LEDGER).read_text(encoding="utf-8")
+        text = (common / run_records.SUPERVISOR_LEDGER).read_text(encoding="utf-8")
     except FileNotFoundError:
         return [], []
     except (OSError, UnicodeDecodeError) as e:
         return [], [f"couldn't read the supervisor ledger: {e}"]
-    rows, problems = factory_records.read_instructions(text)
+    rows, problems = run_records.read_instructions(text)
     closed = [r["name"] for r in closed_changes(home, None, trunk, read=False)]
     keys = ("id", "at", "words", "names", "until", "points", "stale", "rank", "check", "name",
             "clarified_from")  # fmt: skip
     lines = [
         {k: s[k] for k in keys}
-        for s in factory_records.instruction_state(rows, closed, open_names)
+        for s in run_records.instruction_state(rows, closed, open_names)
         if s["open"]
     ]
     return lines, [f"the supervisor ledger: {p}" for p in problems]
@@ -4512,12 +4512,12 @@ def machine_use(home: Path, trunk: str | None = None) -> dict:
     or `weight`, 366 R13; a hold with no `admitted` is an older writer's, by weight); and
     `reading`, the last memory reading, with the CPU figures read beside it (449) and memory
     wanted and has, its parts and whether the kernel said critical (464)
-    (`factory_records.read_reading()`), or None; and `rules`, the note for a `claude` newer than
+    (`run_records.read_reading()`), or None; and `rules`, the note for a `claude` newer than
     the one whose Bash rule matching was rechecked, as the newest per-command session recorded it
-    (`factory_records.seen_note()`, 425), or None. Read-only: each hold's lock is opened read-only
+    (`run_records.seen_note()`, 425), or None. Read-only: each hold's lock is opened read-only
     and never created, as `gate_queue()` tries a ticket's; no slot lock is opened, and no file is
     removed or written. A dead hold is left for the factory to clear, and not counted."""
-    records = factory_records
+    records = run_records
     if trunk is None:
         trunk = load_config(home)[0]["git"]["base"]
     out = {"slots": _machine_at(home, trunk)["slots"], "used": 0, "by_kind": {},
@@ -4559,7 +4559,7 @@ def _hand_dependents(home: Path, change: str) -> int:
             text = (folder / "intent.md").read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-        ids = [*depends_on(text), *(factory_records.held(folder) or [])]
+        ids = [*depends_on(text), *(run_records.held(folder) or [])]
         count += any(names_change(change, i) for i in ids)
     return count
 
@@ -4581,7 +4581,7 @@ def _take_ticket(common: Path, change: str, dependents: int, weight: int) -> tup
     """`machine_pool.py`'s `_take_ticket()` at `normal`, a gate's of `weight`: the lock taken first,
     then the content written by temp file and `os.replace()`. Returns the token and the lock's
     descriptor."""
-    records = factory_records
+    records = run_records
     token = f"{os.getpid()}-{os.urandom(4).hex()}"
     lock = common / records.TICKET_LOCK.format(token)
     fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
@@ -4602,7 +4602,7 @@ def _note_cause(common: Path, token: str, cause: str) -> None:
     """`machine_pool.py`'s `_note_cause()`: rewrite ticket `token` with why it waits (`slots` or
     `memory`, 374 R15), every other field as written; an `OSError` or a ticket that won't read
     is dropped, so noting never stops the gate. Pinned by `tests/test_hand_gate.py`."""
-    path = common / factory_records.TICKET_NAME.format(token)
+    path = common / run_records.TICKET_NAME.format(token)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(data, dict):
@@ -4618,7 +4618,7 @@ def _take_hold(common: Path, hold: dict) -> tuple[str | None, int | None]:
     having removed what it made, when it couldn't be kept: no hold is never a failed gate. Only
     the hand gate removes its own; a dead one, of a killed gate, the factory clears. Pinned by
     `tests/test_hand_gate.py`."""
-    records = factory_records
+    records = run_records
     token = f"{os.getpid()}-{os.urandom(4).hex()}"
     lock = common / records.HOLD_LOCK.format(token)
     try:
@@ -4637,10 +4637,10 @@ def _take_hold(common: Path, hold: dict) -> tuple[str | None, int | None]:
 def _take_place(
     fds: list[int], queue: list[dict], mine: str, machine: dict
 ) -> tuple[list[int] | None, list[int]]:
-    """`machine_pool.py`'s `_take_place()`: the slots `factory_records.take_plan()` gives ticket
+    """`machine_pool.py`'s `_take_place()`: the slots `run_records.take_plan()` gives ticket
     `mine` now, held, and every slot found free; the rest let go."""
     free = [k for k, fd in enumerate(fds) if _try_lock(fd)]
-    plan = factory_records.take_plan(queue, mine, set(free), machine["slots"])
+    plan = run_records.take_plan(queue, mine, set(free), machine["slots"])
     for k in free:
         if k not in (plan or []):
             _slot_unlock(fds[k])
@@ -4655,7 +4655,7 @@ def _hand_slot(
     block, as `machine_pool.py`'s `machine_slots()` does for a gate, and yield the first slot held
     (`k`) and the seconds waited (0.0 for none). It waits its turn in the gate queue (309 R14): a
     `normal` gate ticket of its weight with its dependents (`_hand_dependents()`), its slots taken
-    only when `factory_records.take_plan()` gives them, its ticket gone once it holds them and on
+    only when `run_records.take_plan()` gives them, its ticket gone once it holds them and on
     every other way out, and a dead ticket ahead removed. Slots found free while the machine
     reports memory pressure are let go and memory read again every `MEMORY_POLL`, behind the head
     as at it (317); with none of its slots free, memory is not read. Each wait says so once on
@@ -4696,7 +4696,7 @@ def _hand_slot(
                 continue
             # Behind the head, a free slot it could take means memory is read too (317, 355 R10),
             # as `machine_slots()`.
-            mine = factory_records.slot_pick("gate", need, set(free), slots)
+            mine = run_records.slot_pick("gate", need, set(free), slots)
             if (taken is not None or mine) and _short_of_memory():
                 for k in taken or []:
                     _slot_unlock(fds[k])
@@ -4737,7 +4737,7 @@ def _hand_slot(
             yield taken[0], waited
         finally:
             if hold_token is not None:
-                records = factory_records
+                records = run_records
                 _drop_pair(where / records.HOLD_NAME.format(hold_token),
                            where / records.HOLD_LOCK.format(hold_token), hold_fd)  # fmt: skip
             for k in taken:
@@ -4882,15 +4882,15 @@ def deploy_line(change: str, entry: dict, train: bool = False, running: bool = F
 
 
 def _train_order(home: Path) -> list | None:
-    """The factory's train under way, its `order`, read from `factory_records.TRAIN_STATE` in the
+    """The factory's train under way, its `order`, read from `run_records.TRAIN_STATE` in the
     git common dir as `read_train()` reads it, or None with none or one that won't read. Read
     only: core never writes the train state nor acts on it (463 R8)."""
     common = git_common_dir(home)
     try:
-        text = (common / factory_records.TRAIN_STATE).read_text(encoding="utf-8") if common else ""
+        text = (common / run_records.TRAIN_STATE).read_text(encoding="utf-8") if common else ""
     except OSError:
         return None
-    return factory_records.train_order(text)
+    return run_records.train_order(text)
 
 
 def deploys_of(home: Path) -> list[dict]:
@@ -4963,8 +4963,8 @@ def _vouch(root: Path, folder: Path, path: Path, text: str) -> None:
     where = _ledger_dir(root)
     if where is None:
         raise OSError("no git common dir to keep the records ledger in")
-    line = factory_records.ledger_line(folder.name, path.relative_to(folder).as_posix(), text)
-    fd = os.open(where / factory_records.RECORDS_LOCK, os.O_RDWR | os.O_CREAT, 0o644)
+    line = run_records.ledger_line(folder.name, path.relative_to(folder).as_posix(), text)
+    fd = os.open(where / run_records.RECORDS_LOCK, os.O_RDWR | os.O_CREAT, 0o644)
     try:
         start = time.monotonic()
         # A split pair: `closing.py` keeps only the blocking `_lock()` close's lock needs, so the
@@ -4975,7 +4975,7 @@ def _vouch(root: Path, folder: Path, path: Path, text: str) -> None:
                 raise OSError(f"the records ledger stayed locked for {LEDGER_LOCK_WAIT:g}s")
             time.sleep(0.05)
         try:
-            ledger = where / factory_records.RECORDS_LEDGER
+            ledger = where / run_records.RECORDS_LEDGER
             with open(ledger, "a", encoding="utf-8", newline="\n") as f:
                 f.write(line)
         finally:
@@ -4986,15 +4986,15 @@ def _vouch(root: Path, folder: Path, path: Path, text: str) -> None:
 
 def _hand_vouched(root: Path, folder: Path, path: Path) -> bool:
     """Whether the hand gate's record at `path` is one a script wrote, by the factory's ledger
-    (`factory_records.vouched_in()`)."""
+    (`run_records.vouched_in()`)."""
     where = _ledger_dir(root)
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return False
     rel = path.relative_to(folder).as_posix()
-    return where is not None and factory_records.vouched_in(
-        where / factory_records.RECORDS_LEDGER, folder.name, rel, text
+    return where is not None and run_records.vouched_in(
+        where / run_records.RECORDS_LEDGER, folder.name, rel, text
     )
 
 
@@ -5030,10 +5030,10 @@ def cmd_gate(root: Path, ident: str) -> int:
             "must judge the change's own branch"
         )
     # Never appended to a record no script wrote (199): its forged attempts would be vouched too.
-    path = folder / factory_records.HAND_GATE
+    path = folder / run_records.HAND_GATE
     if path.is_file() and not _hand_vouched(checkout, folder, path):
         return _refused(
-            f"{factory_records.HAND_GATE.as_posix()} isn't a record the script wrote: remove it, "
+            f"{run_records.HAND_GATE.as_posix()} isn't a record the script wrote: remove it, "
             "then run this again; nothing was run"
         )
     # With the factory, the hand gate takes a gate's weight in its pool (355 R14); without it,
@@ -5088,13 +5088,13 @@ def cmd_gate(root: Path, ident: str) -> int:
     # rewritten by hand meanwhile would be vouched along with this attempt.
     if path.is_file() and not _hand_vouched(checkout, folder, path):
         return _refused(
-            f"{factory_records.HAND_GATE.as_posix()} isn't a record the script wrote: remove it, "
+            f"{run_records.HAND_GATE.as_posix()} isn't a record the script wrote: remove it, "
             "then run this again; this attempt was not recorded"
         )
-    attempt = len(factory_records.gate_attempts(path)) + 1
-    output = factory_records.placeholders(output, checkout, _hand_main(checkout))
+    attempt = len(run_records.gate_attempts(path)) + 1
+    output = run_records.placeholders(output, checkout, _hand_main(checkout))
     # The `python` the check's `PATH` finds first, as `factory.py gate` records it (332).
-    python = factory_records.placeholders(python_found(host_env()), checkout, _hand_main(checkout))
+    python = run_records.placeholders(python_found(host_env()), checkout, _hand_main(checkout))
     tail = "".join(f"    {line}\n" for line in output.rstrip().splitlines()[-GATE_TAIL:])
     tail = tail or "    (no output)\n"
     tree = f"changed: {', '.join(changed)}" if changed else "unchanged"
@@ -5114,7 +5114,7 @@ def cmd_gate(root: Path, ident: str) -> int:
     try:
         _vouch(checkout, folder, path, text)
     except OSError as e:
-        return _refused(f"couldn't vouch for {factory_records.HAND_GATE.as_posix()}, so wrote "
+        return _refused(f"couldn't vouch for {run_records.HAND_GATE.as_posix()}, so wrote "
                         f"nothing: {e}")  # fmt: skip
     path.write_text(text, encoding="utf-8", newline="\n")
     out = {"change": folder.name, "attempt": attempt, "verdict": verdict, "exit": exit_text}
@@ -5156,13 +5156,13 @@ def hand_gate(folder: Path, home: Path, trunk: str | None) -> dict | None:
     `path`, and whether it is `current`: that attempt judged the build as it stands now
     (`hand_build()`), on the change's own branch. A record that won't read is `current: false`
     with a `problems` line, never an exception: it stands for nothing judged."""
-    path = folder / factory_records.HAND_GATE
+    path = folder / run_records.HAND_GATE
     if not path.is_file():
         return None
     checkout = checkout_of(folder)
     rel = path.relative_to(checkout).as_posix()
     try:
-        attempts = factory_records.gate_attempts(path)
+        attempts = run_records.gate_attempts(path)
     except OSError as e:
         attempts, why = [], f"{rel} couldn't be read: {e}"
     else:
@@ -6133,11 +6133,11 @@ def _ledger_refusal(path: Path, ledger: dict, confirmed: list[str]) -> bool:
     saying why: a `confirmed` id that is neither an open default nor one the landing's tick
     confirmed already, then any open default or blocking line `confirmed` doesn't name, or an
     open box that won't read. A look line never refuses."""
-    name = factory_records.LEDGER_FILE
+    name = run_records.LEDGER_FILE
     open_ids = [d["id"] for d in ledger["assumed"]]
     bad = [
         d for d in dict.fromkeys(confirmed)
-        if d not in open_ids and d not in factory_records.confirmed_defaults(path)
+        if d not in open_ids and d not in run_records.confirmed_defaults(path)
     ]  # fmt: skip
     if bad:
         print(
@@ -6148,14 +6148,14 @@ def _ledger_refusal(path: Path, ledger: dict, confirmed: list[str]) -> bool:
         )
         return True
     left = [d for d in ledger["assumed"] if d["id"] not in confirmed] + ledger["blocking"]
-    garbled = factory_records.GARBLED_LEDGER in ledger["problems"]
+    garbled = run_records.GARBLED_LEDGER in ledger["problems"]
     if not left and not garbled:
         return False
     print(
         f"⚠  {path.name}/{name} has {len(left) + garbled} line(s) still open:\n"
         + "".join(f"     {name}:{d['line']}  {d['id']} ({d['by']}): {d['text']}\n"
                   for d in sorted(left, key=lambda d: d["line"]))
-        + (f"     {factory_records.GARBLED_LEDGER}\n" if garbled else "")
+        + (f"     {run_records.GARBLED_LEDGER}\n" if garbled else "")
         + "   Answer each: a default the yes confirmed as shown goes in --confirmed; one the "
         "person changed, and a blocking line they answered, is ticked with their answer, "
         "`- [x] … → decided: <their words>`. Then re-run. Not stamping.",
@@ -6171,12 +6171,12 @@ def _tick_confirmed(path: Path, ledger: dict, confirmed: list[str]) -> None:
     at = {d["line"] - 1 for d in ledger["assumed"] if d["id"] in confirmed}
     if not at:
         return
-    ledger_path = path / factory_records.LEDGER_FILE
+    ledger_path = path / run_records.LEDGER_FILE
     lines = ledger_path.read_bytes().decode("utf-8").splitlines(keepends=True)
     for i in at:
         line = lines[i]
         end = line[len(line.rstrip("\r\n")) :]
-        tick = factory_records.DECIDED + factory_records.CONFIRMED
+        tick = run_records.DECIDED + run_records.CONFIRMED
         lines[i] = "- [x]" + line.rstrip()[5:] + tick + end
     ledger_path.write_text("".join(lines), encoding="utf-8", newline="\n")
 
@@ -6308,7 +6308,7 @@ def cmd_ship(
 
     # Nor does a call an agent assumed, unseen: each open default is confirmed by the yes that
     # showed it, or ticked with the person's answer (254).
-    ledger = factory_records.open_ledger(path)
+    ledger = run_records.open_ledger(path)
     if _ledger_refusal(path, ledger, list(confirmed)):
         return 1
 
@@ -6859,7 +6859,7 @@ def held_by_rebase(root: Path) -> list[dict]:
 def put_back(home: Path, branch: str, trunk: str | None) -> bool:
     """Whether a shipped change is one a stopped train put back (487), as the factory's
     `_unlanded_shipped()` reads it: no `Close <branch>` commit on the base branch's first-parent
-    line, and its branch's tip the landing's commit (`factory_records.landed_tip()` of the tip's
+    line, and its branch's tip the landing's commit (`run_records.landed_tip()` of the tip's
     message and its `intent.md`). Its next step is the factory's landing, never close by hand.
     False with no base branch. Read-only: two git reads."""
     if not trunk:
@@ -6875,7 +6875,7 @@ def put_back(home: Path, branch: str, trunk: str | None) -> bool:
     if out is None:
         return False
     body, _, intent = out.partition("\0")
-    return factory_records.landed_tip(body, intent)
+    return run_records.landed_tip(body, intent)
 
 
 def behind_trunk(main: Path, branch: str, trunk: str | None) -> int | None:
@@ -7438,15 +7438,15 @@ CAUSE_WORDS = {"slots": "slots full", "memory": "memory pressure", "cpu": "cores
 def park_line(park: dict) -> str:
     """A parked run's one line (222 R16), the same on the board's card and in `status`: what is
     held, by whom, the next retry and the deadline. A gate parked past its wait on the machine
-    (`factory_records.SLOT_BUSY` or `MEMORY_BUSY`) says so in its own words (359 R9), so it never
+    (`run_records.SLOT_BUSY` or `MEMORY_BUSY`) says so in its own words (359 R9), so it never
     reads as a host's resource. An agent step parked under memory pressure from outside the
     factory (`OUTSIDE_BUSY`, 468 R10) says that, never a gate's wait."""
     when = f"retry {park['retry']}, deadline {park['deadline']}"
-    outside = factory_records.OUTSIDE_BUSY
+    outside = run_records.OUTSIDE_BUSY
     if (park.get("resource"), park.get("holder")) == (outside["resource"], outside["holder"]):
         return f"memory held outside the factory; {when}"
-    for what, busy in (("slots", factory_records.SLOT_BUSY),
-                       ("memory", factory_records.MEMORY_BUSY)):  # fmt: skip
+    for what, busy in (("slots", run_records.SLOT_BUSY),
+                       ("memory", run_records.MEMORY_BUSY)):  # fmt: skip
         if (park.get("resource"), park.get("holder")) == (busy["resource"], busy["holder"]):
             return f"waited past the limit for the machine: {what}; {when}"
     return f"parked on {park['resource']}, held by {park['holder']}; {when}"
@@ -7737,7 +7737,7 @@ def question_rounds(rounds: list[dict], entries: list[dict]) -> dict | None:
 
 def mend_running(rec: dict) -> dict | None:
     """The mend a stopped run is under (233): the record's `mending`
-    (`factory_records.mending()`) while its stop's way is `mend`, or `reask` (264), whose fresh
+    (`run_records.mending()`) while its stop's way is `mend`, or `reask` (264), whose fresh
     session records its step as a mend, and `now` is before the mend's deadline, else None. Only
     files and their times decide: a `mend` the step record names was written after the stop beside
     it, since every reading writes that record over."""
@@ -7750,7 +7750,7 @@ def mend_running(rec: dict) -> dict | None:
 
 def needs_of(rec: dict) -> list[str]:
     """What a change needs from the person, as short texts, from fields already read: `stage`,
-    `id`, `tier`, `problems`, `stopped`, `mending` (`factory_records.mending()`), `parked` and
+    `id`, `tier`, `problems`, `stopped`, `mending` (`run_records.mending()`), `parked` and
     `now` (a park and the caller's clock, as stamps), `land_stop`, `decision`, `reconsider`,
     `pending`, `assumed`, `ledger_lines`, `reasons`, `refs`, `looks`, `gate` (the hand gate's
     record), `spec_filled`, `shipping` (`shipping_of()`) and `loop_idle` (a train landing in
@@ -7760,7 +7760,7 @@ def needs_of(rec: dict) -> list[str]:
     Every problem first, at any stage; then, while a ship by hand is under way (245), nothing
     more but at its question, `answer ship's question`; at `test` or `shipped`, the landing's
     stages, a stopped
-    landing (`land_stop`, `factory_records.read_land_stop()`), naming the step it stopped after,
+    landing (`land_stop`, `run_records.read_land_stop()`), naming the step it stopped after,
     or else a train landing whose loop isn't running (`loop_idle`), naming the landing to rerun;
     a closed change nothing more; at `build` a stop (nothing for a `mend` stop being mended within
     the agent's timeout, `mend_running()`, and past it the mend left unanswered), or with none a
@@ -7771,10 +7771,10 @@ def needs_of(rec: dict) -> list[str]:
     current `look` to decide, `decide D<n>` as a blocking line is (465 R9, R11), and
     `gate it green` while a `gate` reason has no current green hand gate), or, with no reason and
     no ledger line at all, or a look reason not yet filed, the escalation itself, never when every
-    `D<n>` its reasons name (`refs`, `factory_records.reading()`) is ticked (471); a Tier 2 at
+    `D<n>` its reasons name (`refs`, `run_records.reading()`) is ticked (471); a Tier 2 at
     `plan` whose `spec.md` is written but whose stage never moved, its approval; and last, at
     `test` for either decision (456 R5): a stopped patch round (`patch`,
-    `factory_records.patch_reading()`), `patch round <k> stopped: <why>`, and, while no patch round
+    `run_records.patch_reading()`), `patch round <k> stopped: <why>`, and, while no patch round
     runs, the answers the build doesn't follow (`unbuilt`), `build answers D<n>, …`. An open
     finding is never a need (479 R1): it asks nothing, and the landing lists it for the yes."""
     needs = [f"fix: {p}" for p in rec.get("problems") or []]
@@ -7801,7 +7801,7 @@ def needs_of(rec: dict) -> list[str]:
             )
         elif stop:
             way = FACTORY_STOP_NEEDS.get(stop.get("way") or "")
-            needs.append(f"stopped: {way or f'read {factory_records.STOPPED.as_posix()}'}")
+            needs.append(f"stopped: {way or f'read {run_records.STOPPED.as_posix()}'}")
         elif (park := rec.get("parked")) and rec.get("now") and rec["now"] >= park["deadline"]:
             # Stamps in one fixed UTC form compare as text.
             needs.append(f"parked past its deadline: free {park['resource']}")
@@ -7850,7 +7850,7 @@ def run_mode(folder: Path) -> str:
 
 def stalled_of(rec: dict) -> dict | None:
     """A factory change left idle at a step only its supervisor takes (435 R9), from fields
-    already read: `stage`, `mode`, `id`, `owed` (`factory_records.owed()`), `live`
+    already read: `stage`, `mode`, `id`, `owed` (`run_records.owed()`), `live`
     (`busy_held()`), `opened_by`, `autopilot_held` and `now` (the caller's clock, as a stamp).
     `{step, round, since, by, command}` only at `build`, for a factory run whose owed record says
     the step is the supervisor's, with nothing running on it (`live` false, never unknown), past
@@ -7868,7 +7868,7 @@ def stalled_of(rec: dict) -> dict | None:
         idle = datetime.strptime(rec["now"], fmt) - datetime.strptime(owed["at"], fmt)
     except (KeyError, TypeError, ValueError):
         return None
-    if idle.total_seconds() <= factory_records.STALL_MINUTES * 60:
+    if idle.total_seconds() <= run_records.STALL_MINUTES * 60:
         return None
     return {"step": owed["next"], "round": owed.get("round"), "since": owed["at"],
             "by": owed.get("by"), "command": f"/sdlc-factory:build {rec.get('id')}"}  # fmt: skip
@@ -7944,13 +7944,13 @@ def column(entry: dict) -> str:
     for a factory change idle at a step its supervisor owes (`stalled`, `stalled_of()`, 435);
     Landing for a change committed and on its way (shipped or dropped and waiting on close,
     whatever the factory's files still say, or a factory landing in flight at `test`, `in_flight`
-    from `factory_records.landing()`), or being shipped by hand (`shipping`, `shipping_of()`); Ready
+    from `run_records.landing()`), or being shipped by hand (`shipping`, `shipping_of()`); Ready
     for a factory change at `test` the approver called READY, or whose escalation is answered,
     and a change built by hand whose review is written or whose gate is green (`seen_stage()`);
     else by how far it has got: Planned, Designing or Building (a
     factory change at `test` with no decision, a restart cut short, or a patch round running, 456,
     too; a factory change at
-    `plan` whose spec is under way, `specifying` from `factory_records.specifying()`, is
+    `plan` whose spec is under way, `specifying` from `run_records.specifying()`, is
     Designing, its `stage:` line untouched). The one rule: the board and `status` both call it."""
     stage = entry["stage"]
     if entry["problems"] or entry.get("needs"):
@@ -9897,19 +9897,20 @@ def _load_metrics():
 metrics = _load_metrics()
 
 
-def _load_factory_records():
-    """`scripts/factory_records.py`, the one reader of a factory run's files, by path like
+def _load_run_records():
+    """`scripts/run_records.py`, the one reader of a factory run's files, by path like
     `metrics.py`, and pure like it: nothing is bound into it. The board and close read it through
-    their binding, as `sdlc.factory_records`, so a test's stand-in here reaches them too."""
+    their binding, as `sdlc.run_records`, so a test's stand-in here reaches them too.
+    `factory.py` loads the same file for itself, through `sdlc_path()` (495)."""
     spec = importlib.util.spec_from_file_location(
-        "sdlc_factory_records", PLUGIN_DIR / "scripts" / "factory_records.py"
+        "sdlc_run_records", PLUGIN_DIR / "scripts" / "run_records.py"
     )
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
 
 
-factory_records = _load_factory_records()
+run_records = _load_run_records()
 # What `folder_ignores()` asks git about, relative to a change's folder, `/`-separated (335): the
 # files core writes there and a factory run's records, so a host's rule on any part of a folder is
 # named before a change opens. Its top-level names and its folders are a plugin file's (`_ours()`).
@@ -9919,7 +9920,7 @@ PROBE_PATHS = (
     FINDINGS,
     ENTRIES,
     CHECKS,
-    *factory_records.RECORD_PROBES,
+    *run_records.RECORD_PROBES,
 )
 # Bound here so `retro` reads them, and its tests can stand in for them, by these names.
 _project_dirs = metrics._project_dirs
@@ -10532,7 +10533,7 @@ def seed_command(
     and build's seed path takes them, else `/sdlc:intent <id…>`. A group neither path can open
     names its fix instead: `/sdlc:setup` while `.sdlc/work/` is ignored, and the entry to fix
     while its `Issue:` line isn't `#N`. `drafts` is each seed draft folder's lead to the ids it
-    holds (`factory_records.seed_drafts()`): a seed another lead's draft holds names that draft,
+    holds (`run_records.seed_drafts()`): a seed another lead's draft holds names that draft,
     never a command, and a lone lead whose draft holds a group names build for the whole group,
     the one call `seed` takes again (306). This is a copy of `factory.py`'s `cmd_seed()` refusals
     that hang on a seed alone and `_other_folders()`, pinned by `tests/test_factory_seed.py`;
@@ -10616,7 +10617,7 @@ def next_up(home: Path, cfg: dict, open_changes: list[dict], today: date) -> dic
     ignored = work_ignored(home) or bool(folder_ignores(home))
     # Each seed draft's lead to the ids it holds, and the ids no theme's group may take: a draft's
     # and a nit an open change takes in (306).
-    drafts = {d["seed"]: d["ids"] for d in factory_records.seed_drafts(home, time.time())}
+    drafts = {d["seed"]: d["ids"] for d in run_records.seed_drafts(home, time.time())}
     claimed = _nit_claims(home, [n["id"] for n in nits]) if nits else {}
     taken_ids = {i for ids in drafts.values() for i in ids} | set(claimed)
     taken_ids |= {
@@ -11497,7 +11498,7 @@ def _passes_report(root: Path, path: Path, risk: dict | None) -> dict:
         return {"applies": False, "why": why}
 
     yes = {"applies": True, "why": None}
-    if (path / factory_records.DECISION_FILE).exists():
+    if (path / run_records.DECISION_FILE).exists():
         return {name: no("a factory run: its own reviewers ran") for name in PASS_NAMES}
     out: dict = {}
     if risk is None:
@@ -11579,7 +11580,7 @@ def _pass_applies(parts: dict, name: str) -> bool:
 # when it applies, from preflight's parts and the change's folder. Ship reads only the files this
 # names, so whether a branch applies is the script's call, never the skill's.
 SHIP_BRANCHES = {
-    "factory.md": lambda parts, path: (path / factory_records.DECISION_FILE).exists(),
+    "factory.md": lambda parts, path: (path / run_records.DECISION_FILE).exists(),
     # A run's open ledger lines, whether or not it reached its approver (254).
     "assumed.md": lambda parts, path: bool(
         parts["decisions"]["assumed"] or parts["decisions"]["blocking"]
@@ -11611,7 +11612,7 @@ def cmd_preflight(root: Path, ident: str) -> int:
     items, the nits its diff touches, the issues it would close, its acceptance checks, the
     findings an earlier run of its review left, the sensitive and irreversible paths it touches,
     the context docs its diff could have made wrong, each part as its own command gives it, and
-    `decisions`, a factory run's open ledger lines (`factory_records.open_ledger()`, 254),
+    `decisions`, a factory run's open ledger lines (`run_records.open_ledger()`, 254),
     then `branches`, the files beside ship's skill that these call for, `untracked`, the untracked
     paths outside the change's own files (`_own_untracked()`), for Step 0 to ask about, and `ci`,
     CI on the base branch's tip (`base_ci()`, with `CI_FRESH`, so a landing's preflights share one
@@ -11635,7 +11636,7 @@ def cmd_preflight(root: Path, ident: str) -> int:
         "risk": _risk_report(root, path),
         "context": _context_report(checkout, trunk),
         "cases": _cases_report(root, path),
-        "decisions": factory_records.open_ledger(path),
+        "decisions": run_records.open_ledger(path),
     }
     parts["passes"] = _passes_report(root, path, parts["risk"])
     parts["branches"] = ship_branches(parts, path)
@@ -11842,7 +11843,7 @@ def cmd_ship_question(root: Path, ident: str, context: bool, nits: bool,
     """Print ship's WAIT question for a change, from what its Step 4 decided, its findings.md, and
     what its diff touches, CI on the base's tip (`base_ci()`), the review rounds in its ship
     marker (`review_rounds_of()`) and a factory run's open defaults
-    (`factory_records.open_ledger()`), which the script reads itself so the skill can't leave a
+    (`run_records.open_ledger()`), which the script reads itself so the skill can't leave a
     sensitive path, a red base, a recommended fix, a round or an assumed decision out; `changed`
     names the defaults the person changed. Writes no artifact, only the CI cache."""
     path = _one_change(root, ident)
@@ -11864,7 +11865,7 @@ def cmd_ship_question(root: Path, ident: str, context: bool, nits: bool,
         found["cases"], conflicts_resolved(path), passes,
         ci_reading.base_ci(home, cfg, ci_reading.CI_FRESH),
         question_rounds(review_rounds_of(root, path.name), found["entries"]),
-        [d["id"] for d in factory_records.open_ledger(path)["assumed"]], changed,
+        [d["id"] for d in run_records.open_ledger(path)["assumed"]], changed,
     )  # fmt: skip
     if question is None:
         print(f"⚠  {path.name}: {why}. Not asking.", file=sys.stderr)
@@ -11924,7 +11925,7 @@ def cmd_ship_preview(root: Path, ident: str, changed: list[str] | None = None) -
     found = _readable_findings(path)
     if found is None:
         return 1
-    assumed = factory_records.open_ledger(path)["assumed"]
+    assumed = run_records.open_ledger(path)["assumed"]
     stray = [d for d in dict.fromkeys(changed or []) if d not in [a["id"] for a in assumed]]
     if stray:
         print(
@@ -14005,7 +14006,7 @@ def _change_lines(rec: dict, a: dict) -> list[str]:
 def culprit_line(reading: dict) -> str | None:
     """Who holds the memory, from the factory's last reading (468 R14): `memory held by <name>,
     <x> GB; the factory's own steps hold <y> GB` while it says pressure and names `mem_outside`
-    (`factory_records.read_reading()`'s, its name cleaned), the factory's share left out when it
+    (`run_records.read_reading()`'s, its name cleaned), the factory's share left out when it
     wasn't read; else None. The board's strip says the same words (`machineLine()`)."""
     outside = reading.get("mem_outside")
     if reading.get("pressure") is not True or not outside:
@@ -14084,7 +14085,7 @@ def print_status(a: dict) -> None:
             note = ", critical" if r.get("mem_critical") else note
             cpu += f" · mem {wanted / has:.1f}× ({_gb(wanted)} GB of {_gb(has, True)}{note})"
         # The culprit's line too is dated by it, so an old one never reads as current (468).
-        if (cpu or culprit) and (taken := factory_records._run_time(r.get("at"))):
+        if (cpu or culprit) and (taken := run_records._run_time(r.get("at"))):
             cpu += f" · {_ago(time.time() - taken.timestamp())} ago"
         print(
             f"\n■ Machine: {m['used']} of {m['slots']} slots in use ({kinds}); "
@@ -14371,16 +14372,14 @@ def cli_status(root: Path, home: Path, args) -> int:
         rec["quiet"] = touched is None or now - touched > QUIET_HOURS * 3600
         # A factory run its supervisor recorded as stopped waits on the person, never quiet.
         rec["stopped"] = (
-            factory_records.read_stop(Path(root, rec["dir"])) if rec["stage"] == "build" else None
+            run_records.read_stop(Path(root, rec["dir"])) if rec["stage"] == "build" else None
         )
         # The mend its supervisor started on that stop (233), read as the board reads it.
-        rec["mending"] = factory_records.mending(Path(root, rec["dir"])) if rec["stopped"] else None
+        rec["mending"] = run_records.mending(Path(root, rec["dir"])) if rec["stopped"] else None
         # A park the run left at `build` (222 R16), shown under its line and, past its deadline,
         # a need.
         rec["parked"] = (
-            factory_records.park(Path(root, rec["dir"]), deadline)
-            if rec["stage"] == "build"
-            else None
+            run_records.park(Path(root, rec["dir"]), deadline) if rec["stage"] == "build" else None
         )
         # A gate run by hand (`gate`) says whether the build as it stands is green; a factory
         # run's gate is its own while it builds, and at `test` the hand gate clears a `gate` reason.
@@ -14391,23 +14390,21 @@ def cli_status(root: Path, home: Path, args) -> int:
         # run's decision and ledger only where it ran, and nothing but the two answers kept.
         # The records ledger vouches for what the build was sent and a patch round (456 R4).
         where = _ledger_dir(home)
-        ledger = where / factory_records.RECORDS_LEDGER if where else None
+        ledger = where / run_records.RECORDS_LEDGER if where else None
         seen = (
-            factory_records.reading(folder, ledger)
-            if (folder / "runs").is_dir()
-            else {"problems": []}
+            run_records.reading(folder, ledger) if (folder / "runs").is_dir() else {"problems": []}
         )
         reading = rec | seen | {
             "problems": rec["errors"] + seen["problems"],
             "spec_filled": "spec.md" in rec["artifacts"] and "spec.md" not in rec["unfilled"],
             # A landing stopped before its commit; one stopped after is in the ready list.
-            "land_stop": factory_records.read_land_stop(folder) if rec["stage"] == "test" else None,
+            "land_stop": run_records.read_land_stop(folder) if rec["stage"] == "test" else None,
             "mode": run_mode(folder),
             "change": f"{rec['id']}-{rec['slug']}",
             "now": a["now"],
         }  # fmt: skip
         # A landing in flight, and a record that won't read, as the board reads them.
-        reading["in_flight"], problem = factory_records.landing(folder, rec["stage"])
+        reading["in_flight"], problem = run_records.landing(folder, rec["stage"])
         reading["problems"] += [problem] if problem else []
         # A train landing whose loop isn't running (401), as the board reads it.
         reading["loop_idle"] = loop_idle(folder, rec["stage"])
@@ -14433,7 +14430,7 @@ def cli_status(root: Path, home: Path, args) -> int:
             "stage": rec["kind"],
             "id": rec["id"],
             "problems": [],
-            "land_stop": factory_records.read_land_stop(folder),
+            "land_stop": run_records.read_land_stop(folder),
             "loop_idle": loop_idle(folder, rec["kind"]),
         }
         rec["needs"] = needs_of(reading)
@@ -14446,9 +14443,9 @@ def cli_status(root: Path, home: Path, args) -> int:
     for rec in a["open"]:
         rec["waits_on"] = waiting_on(rec, alive)
         holding = rec["stage"] in ("plan", "design")
-        rec["held"] = factory_records.held(Path(root, rec["dir"])) if holding else None
+        rec["held"] = run_records.held(Path(root, rec["dir"])) if holding else None
         rec["held_approves"] = (
-            factory_records.held_approves(Path(root, rec["dir"])) if rec["held"] else None
+            run_records.held_approves(Path(root, rec["dir"])) if rec["held"] else None
         )
     a["all"] = getattr(args, "all", False)
     open_ids = [f"{r['id']}-{r['slug']}" for r in a["open"]]

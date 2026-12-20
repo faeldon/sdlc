@@ -1,6 +1,6 @@
 """`/sdlc:status` and `status --json` show the person's open instructions about the factory's
 queue (434 R8), read from the supervisor ledger in the git common dir through
-`factory_records.py`'s copies, writing nothing.
+`run_records.py`'s copies, writing nothing.
 """
 
 from __future__ import annotations
@@ -326,7 +326,7 @@ def test_status_names_the_landing_when_a_train_holds_the_deploy(
     on ends with `/sdlc-factory:land`; a state that won't read names no train."""
     root = _repo(tmp_path)
     _deploys(root)
-    state = root / ".git" / sdlc.factory_records.TRAIN_STATE
+    state = root / ".git" / sdlc.run_records.TRAIN_STATE
     state.write_text(json.dumps({"order": ["292-open-four"], "changes": {}}), encoding="utf-8")
     before = _common(root)
     data = json.loads(_status(root, capsys, monkeypatch, "--json"))

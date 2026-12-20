@@ -343,7 +343,7 @@ def test_the_cost_is_summed_as_the_factory_sums_it(repo) -> None:
         row("s-3", "test", "haiku", 500),
     ]
     _write(folder / "runs" / "costs.jsonl", "".join(json.dumps(r) + "\n" for r in rows) + "{bad\n")
-    mine, theirs = sdlc.factory_records.cost(folder), factory.run_cost(folder)
+    mine, theirs = sdlc.run_records.cost(folder), factory.run_cost(folder)
     for key in ("usd", "by_role", "by_model", "runs", "unknown"):
         assert mine[key] == theirs[key], key
     assert mine["usd"] == 0.85 and mine["duration_ms"] == 91500
@@ -359,7 +359,7 @@ def test_a_cost_file_with_a_byte_that_wont_decode_reads(repo) -> None:
     path = folder / "runs" / "costs.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(good + b"\n" + bad + b"\n")
-    mine, theirs = sdlc.factory_records.cost(folder), factory.run_cost(folder)
+    mine, theirs = sdlc.run_records.cost(folder), factory.run_cost(folder)
     for key in ("usd", "by_role", "by_model", "runs", "unknown"):
         assert mine[key] == theirs[key], key
     assert mine["usd"] == 0.5 and mine["runs"] == 1 and mine["unknown"] == 1, mine
@@ -403,7 +403,7 @@ def _stopped_run(root: Path, name: str = "013-draft-escapes", stage: str = "buil
            f"VERDICT: CHANGES\n\n- CHANGE: {STOP_CHANGE}\n\n## Notes\n\n- Fine.\n")  # fmt: skip
     _write(folder / "reviews" / "round-1" / "verified.md",
            f"- DROPPED: code: {STOP_DROPPED} — The attribution matches the history.\n")  # fmt: skip
-    _write(folder / factory.STOPPED, factory.stop_text(name, "rerun", STOP_PROBLEMS))
+    _write(folder / factory.run_records.STOPPED, factory.stop_text(name, "rerun", STOP_PROBLEMS))
     return folder
 
 
@@ -425,9 +425,9 @@ def test_an_unreadable_stop_record_is_a_stop_as_in_status(repo) -> None:
     """R7, as 110 (2026-11-17-69) aligned it on `status`: a record that won't read is still a
     stop, whose way on is to read it, so the card and `/sdlc:status` say the same thing."""
     folder = _stopped_run(repo)
-    _write(folder / factory.STOPPED, "stopped, somehow\n")
+    _write(folder / factory.run_records.STOPPED, "stopped, somehow\n")
     card = _cards(repo)["013-draft-escapes"]
-    assert card["stopped"] == sdlc.factory_records.read_stop(folder), "the reading status shows"
+    assert card["stopped"] == sdlc.run_records.read_stop(folder), "the reading status shows"
     assert card["stopped"]["next"] == "read runs/stopped.md"
     assert card["column"] == "needs-you" and card["problems"] == []
     assert card["needs"] == ["stopped: read runs/stopped.md"]
@@ -444,10 +444,14 @@ def test_the_stop_record_says_why_and_reads_as_before(tmp_path) -> None:
         words = {"id": "013", "resource": "the resource", "holder": "unknown"}
         why = factory.WAYS_WHY[way].format(**words)
         assert why in text.splitlines(), way
-        for regex in (factory.STOPPED_RE, factory.NEXT_RE, factory.PROBLEM_RE):
+        for regex in (
+            factory.run_records.STOPPED_RE,
+            factory.run_records.NEXT_RE,
+            factory.run_records.PROBLEM_RE,
+        ):
             assert not regex.match(why), (way, regex.pattern)
-        _write(tmp_path / factory.STOPPED, text)
-        assert sdlc.factory_records.read_stop(tmp_path) == {
+        _write(tmp_path / factory.run_records.STOPPED, text)
+        assert sdlc.run_records.read_stop(tmp_path) == {
             "way": way, "next": factory.WAYS[way].format(**words), "problems": ["it broke"]
         }  # fmt: skip
 
@@ -474,7 +478,9 @@ def test_a_stop_hides_the_step_track_as_it_always_has(repo) -> None:
     assert track("build", None) is not None
     assert track("build", {"way": "rerun"}) is None
     assert track("test", {"way": "rerun"}) is None
-    _write(folder / factory.STOPPED, factory.stop_text(folder.name, "rerun", ["it broke"]))
+    _write(
+        folder / factory.run_records.STOPPED, factory.stop_text(folder.name, "rerun", ["it broke"])
+    )
     assert track("build", None) is None
     assert track("test", None) is not None, "a record left at another stage is no stop"
 
@@ -493,7 +499,7 @@ def test_a_stop_record_counts_only_at_build(repo) -> None:
         None,
     )
     shipped = _worktree(repo, "015-draft-shipped", 1, "shipped", commit=["src/x.py"], factory=True)
-    _write(shipped / factory.STOPPED, "not even readable\n")
+    _write(shipped / factory.run_records.STOPPED, "not even readable\n")
     card = _cards(repo)["015-draft-shipped"]
     assert (card["column"], card["problems"]) == ("landing", [])
 
@@ -502,40 +508,22 @@ def test_a_stop_record_counts_only_at_build(repo) -> None:
 def test_a_resumed_run_goes_back_to_build(repo) -> None:
     """R9: a reading that finds the cause gone removes the record, and the card is a run again."""
     folder = _stopped_run(repo)
-    (folder / factory.STOPPED).unlink()
+    (folder / factory.run_records.STOPPED).unlink()
     card = _cards(repo)["013-draft-escapes"]
     assert (card["column"], card["stopped"]) == ("building", None)
     assert card["next"] == "the factory is building it: wait for its decision"
 
 
 @pytest.mark.portable
-def test_the_factory_parsing_is_a_pinned_copy() -> None:
-    names = ("VERDICT_RE", "DECISION_RE", "CHANGE_RE", "KEPT_RE", "DROPPED_RE", "LEDGER_RE")
-    for name in names:
-        assert getattr(sdlc.factory_records, name).pattern == getattr(factory, name).pattern, name
-    assert (
-        sdlc.factory_records.VERIFIED == factory.VERIFIED
-        and sdlc.factory_records.COSTS == factory.COSTS
-    )
-    assert sdlc.factory_records.RECONSIDER == factory.RECONSIDER
-    assert sdlc.factory_records.STOPPED == factory.STOPPED
-    assert sdlc.factory_records.SETTLED == factory.SETTLED
-
-
-@pytest.mark.portable
 def test_the_boards_opening_is_a_pinned_copy() -> None:
-    """140 R8, 163 R7: the board, `status` and the metrics read a round's verdicts and the
-    decision through `factory_records.opening()`, as `factory.opening()` does, case for case over
-    the shared table."""
+    """140 R8, 163 R7: the board, `status`, the metrics and the factory read a round's verdicts
+    and the decision through `run_records.opening()`, case for case over the shared table."""
     cases = json.loads((ROOT / "tests" / "fixtures" / "opening-cases.json").read_text("utf-8"))
+    records = sdlc.run_records
     for case in cases:
-        regex = {"verdict": factory.VERDICT_RE, "decision": factory.DECISION_RE}[case["kind"]]
-        mine, theirs = (
-            sdlc.factory_records.opening(case["lines"], regex),
-            factory.opening(case["lines"], regex),
-        )
-        got = [mine[0], mine[1].group(1)] if mine else None
-        assert got == ([theirs[0], theirs[1].group(1)] if theirs else None) == case["answer"], case
+        regex = {"verdict": records.VERDICT_RE, "decision": records.DECISION_RE}[case["kind"]]
+        mine = records.opening(case["lines"], regex)
+        assert ([mine[0], mine[1].group(1)] if mine else None) == case["answer"], case
 
 
 @pytest.mark.portable
@@ -554,11 +542,11 @@ def test_the_board_reads_a_verdict_and_a_decision_after_prose(tmp_path) -> None:
     )
     (folder / "decision.md").write_text("I read every round.\n\nDECISION: READY\n", "utf-8")
     problems: list[str] = []
-    found = sdlc.factory_records.card_reading(folder, problems)
+    found = sdlc.run_records.card_reading(folder, problems)
     assert found["rounds"][0]["reviews"]["code"] == {"verdict": "CHANGES", "changes": 1}
     assert found["decision"] == "READY"
     assert problems == [factory._no_verdict(1, "test")], problems
-    assert sdlc.factory_records.reviewed(folder, 1) == 1
+    assert sdlc.run_records.reviewed(folder, 1) == 1
 
 
 @pytest.mark.portable
@@ -835,7 +823,7 @@ def _run_at(
     _write(folder / "runs" / "builder.sessions", "s-1\n")
     if step is not None:
         out = {"next": step, "round": rnd, "limit": 3, "reviewers": FULL}
-        _write(folder / factory.STEP, factory.step_text(out, since, after))
+        _write(folder / factory.run_records.STEP, factory.step_text(out, since, after))
     return folder
 
 
@@ -878,7 +866,6 @@ def test_a_factory_card_shows_its_step_track(repo, step) -> None:
 def test_an_upgrade_pauses_the_step_track(repo, step) -> None:
     """112 R13: an upgrade and its spec pause the track where the run was, as a decide does, from
     the board's pinned copy of the paused steps."""
-    assert sdlc.factory_records.PAUSES == factory.PAUSES
     _run_at(repo, step, 2, after="review")
     progress = _cards(repo)["016-draft-tags"]["progress"]
     assert progress is not None, "the track is kept, not dropped"
@@ -898,14 +885,14 @@ def test_an_early_stop_shows_on_the_card(repo) -> None:
     assert card["progress"]["steps"][-1]["label"] == "approve"
     out = {"next": "approve", "round": 2, "limit": 3, "reviewers": FULL, "stuck": [stuck],
            "untestable": [line]}  # fmt: skip
-    _write(folder / factory.STEP, factory.step_text(out, "2026-11-17T10:00:00Z"))
+    _write(folder / factory.run_records.STEP, factory.step_text(out, "2026-11-17T10:00:00Z"))
     card = _cards(repo)["016-draft-tags"]
     progress = card["progress"]
     assert progress["early"] == {"stuck": [stuck], "untestable": [line]}
     assert _states(card) == TRACKS["approve"] and progress["step"] == "approve"
     assert progress["steps"][-1]["label"] == "approve (stuck, untestable)"
     out["untestable"] = []
-    _write(folder / factory.STEP, factory.step_text(out, "2026-11-17T10:00:00Z"))
+    _write(folder / factory.run_records.STEP, factory.step_text(out, "2026-11-17T10:00:00Z"))
     assert _cards(repo)["016-draft-tags"]["progress"]["steps"][-1]["label"] == "approve (stuck)"
     assert card["column"] == "building" and card["needs"] == [], "the approver is still to decide"
     script = _page_parts()[1]
@@ -922,7 +909,7 @@ def test_the_step_record_drops_an_empty_untestable_answer() -> None:
     """166: core's `read_step()` reads `- UNTESTABLE: none.` as no untestable requirement, as
     `factory.py`'s does, and a real one as one."""
     head = "STEP: approve\nROUND: 1\nLIMIT: 3\nREVIEWERS: code\nSINCE: 2026-11-17T10:00:00Z\n"
-    for read in (sdlc.factory_records.read_step, factory.read_step):
+    for read in (sdlc.run_records.read_step, factory.run_records.read_step):
         assert read(head + "- UNTESTABLE: none.\n- UNTESTABLE: N/A\n")["untestable"] == []
         real = read(head + "- UNTESTABLE: R3 needs a live GitHub\n")["untestable"]
         assert real == ["R3 needs a live GitHub"]
@@ -947,7 +934,10 @@ def test_a_decision_or_a_stop_overrides_the_record(repo) -> None:
                       encoding="utf-8", newline="\n")  # fmt: skip
     assert _states(_cards(repo)["016-draft-tags"]) == ["done"] * 6
     stopped = _run_at(repo, "stop", None, name="017-draft-stop")
-    _write(stopped / factory.STOPPED, factory.stop_text("017-draft-stop", "rerun", ["it broke"]))
+    _write(
+        stopped / factory.run_records.STOPPED,
+        factory.stop_text("017-draft-stop", "rerun", ["it broke"]),
+    )
     assert _cards(repo)["017-draft-stop"]["progress"] is None
     assert _cards(repo)["003-draft-export"]["progress"]["steps"][-1]["state"] == "done", "READY"
 
@@ -1028,11 +1018,11 @@ def test_a_designing_card_shows_its_spec_step(repo) -> None:
     stale = at("028-spec-revise-stale", files={"runs/costs.jsonl": returned,
                                                "runs/spec-draft.md": "# d\n"})  # fmt: skip
     _write(stale / "decisions.md", "# Decisions\n\n- [x] R1 (person, revise): name R2 first\n")
-    gone = time.time() - sdlc.factory_records.AGENT_TIMEOUT - 60
+    gone = time.time() - sdlc.run_records.AGENT_TIMEOUT - 60
     os.utime(stale / "runs" / "spec-draft.md", (gone - 60, gone - 60))
     os.utime(stale / "decisions.md", (gone, gone))
     at("023-spec-returned", files={"runs/costs.jsonl": returned})
-    at("024-spec-stale", ago=sdlc.factory_records.AGENT_TIMEOUT + 60)
+    at("024-spec-stale", ago=sdlc.run_records.AGENT_TIMEOUT + 60)
     filled = at("025-spec-written", "design")
     _write(filled / "spec.md", "# spec\n\n## Requirements\n\n- R1. Written.\n")
     at("026-spec-built", "build")
@@ -1080,7 +1070,9 @@ def test_an_upgraded_runs_spec_keeps_its_paused_track(repo, drafted) -> None:
     _write(folder / "spec.md", "# spec\n\n<Numbered requirements.>\n<Design.>\n")
     _write(folder / "runs" / "builder.sessions", "s-0\n")
     out = {"next": "spec", "round": 2, "limit": 3, "reviewers": FULL}
-    _write(folder / factory.STEP, factory.step_text(out, "2026-11-17T10:00:00Z", "review"))
+    _write(
+        folder / factory.run_records.STEP, factory.step_text(out, "2026-11-17T10:00:00Z", "review")
+    )
     before = _cards(repo)["029-spec-upgraded"]["progress"]
     assert before["kind"] == "build" and before["step"] == "spec" and before["paused"]
     assert before["round"] == 2 and [s["state"] for s in before["steps"]] == TRACKS["decide"]
@@ -1108,7 +1100,10 @@ def test_an_upgraded_run_at_plan_names_the_factory_build(repo, step) -> None:
     _write(folder / "build" / "round-1.md", "Built.\n")
     if step:
         out = {"next": step, "round": 2, "limit": 3, "reviewers": FULL}
-        _write(folder / factory.STEP, factory.step_text(out, "2026-11-17T10:00:00Z", "review"))
+        _write(
+            folder / factory.run_records.STEP,
+            factory.step_text(out, "2026-11-17T10:00:00Z", "review"),
+        )
     assert _cards(repo)["029-spec-upgraded"]["next"] == "/sdlc:spec", "not upgraded yet"
     _write(folder / "build" / "round-2.upgraded.md", "Upgraded by D1.\n")
     assert _cards(repo)["029-spec-upgraded"]["next"] == UPGRADED_NEXT
@@ -1117,7 +1112,7 @@ def test_an_upgraded_run_at_plan_names_the_factory_build(repo, step) -> None:
 @pytest.mark.portable
 def test_a_garbled_step_record_is_a_problem(repo) -> None:
     folder = _run_at(repo, "review")
-    _write(folder / factory.STEP, "running, probably\n")
+    _write(folder / factory.run_records.STEP, "running, probably\n")
     card = _cards(repo)["016-draft-tags"]
     assert card["progress"] is None
     assert any("runs/step.md" in p for p in card["problems"]), card["problems"]
@@ -1125,16 +1120,9 @@ def test_a_garbled_step_record_is_a_problem(repo) -> None:
 
 @pytest.mark.portable
 def test_the_step_record_is_a_pinned_copy() -> None:
-    """R7: the board's copies are `factory.py`'s, and its writer reads back through the board."""
-    for name in ("STEP_RE", "ROUND_RE", "LIMIT_RE", "REVIEWERS_RE", "SINCE_RE", "AFTER_RE",
-                 "SECONDS_RE", "STUCK_RE", "UNTESTABLE_RE", "ROLE_RE"):  # fmt: skip
-        assert getattr(sdlc.factory_records, name).pattern == getattr(factory, name).pattern, name
-    assert (
-        sdlc.factory_records.STEP == factory.STEP
-        and sdlc.factory_records.REVIEWERS == factory.REVIEWERS
-    )
+    """R7: the factory's step writer reads back through the one reader the board reads."""
     gate = (ROOT / "plugins" / "factory" / "scripts" / "factory.py").read_text(encoding="utf-8")
-    assert "Seconds: {seconds}" in gate and sdlc.factory_records.SECONDS_RE.match("Seconds: 12.5")
+    assert "Seconds: {seconds}" in gate and sdlc.run_records.SECONDS_RE.match("Seconds: 12.5")
     for out in (
         {"next": "review", "round": 2, "limit": 3, "reviewers": [*FULL, "ui"], "depth": "full"},
         {"next": "decide", "round": None, "limit": 2, "reviewers": ["code"], "depth": "light"},
@@ -1149,11 +1137,10 @@ def test_the_step_record_is_a_pinned_copy() -> None:
         },
     ):
         text = factory.step_text(out, "2026-11-17T10:00:00Z", "rework")
-        assert factory.read_step(text)["role"] == out.get("role")
-        assert sdlc.factory_records.read_step(text) == factory.read_step(text)
-        assert sdlc.factory_records.read_step(text)["reviewers"] == out["reviewers"]
-        assert sdlc.factory_records.read_step(text)["depth"] == out.get("depth")
-    assert sdlc.factory_records.read_step(text)["stuck"] == ["code: a"], (
+        assert sdlc.run_records.read_step(text)["role"] == out.get("role")
+        assert sdlc.run_records.read_step(text)["reviewers"] == out["reviewers"]
+        assert sdlc.run_records.read_step(text)["depth"] == out.get("depth")
+    assert sdlc.run_records.read_step(text)["stuck"] == ["code: a"], (
         "the early stop's reason reads back"
     )
 
@@ -1162,19 +1149,19 @@ def test_the_step_record_is_a_pinned_copy() -> None:
 def test_a_mend_step_reads_with_its_deadline(tmp_path) -> None:
     """233: `mending()` reads the mend `agent --task mend` recorded, its deadline the agent's own
     timeout past its start; any other step, a record without a start, or none, is no mend."""
-    path = tmp_path / factory.STEP
+    path = tmp_path / factory.run_records.STEP
     out = {"next": "mend", "round": 2, "limit": 3, "reviewers": FULL, "role": "code"}
     _write(path, factory.step_text(out, "2026-11-22T14:02:00Z"))
-    assert sdlc.factory_records.mending(tmp_path) == {
+    assert sdlc.run_records.mending(tmp_path) == {
         "role": "code", "round": 2, "since": "2026-11-22T14:02:00Z",
         "deadline": "2026-11-22T17:02:00Z",
     }  # fmt: skip
     _write(path, factory.step_text({**out, "next": "stop"}, "2026-11-22T14:02:00Z"))
-    assert sdlc.factory_records.mending(tmp_path) is None
+    assert sdlc.run_records.mending(tmp_path) is None
     _write(path, "STEP: mend\nROLE: code\n")
-    assert sdlc.factory_records.mending(tmp_path) is None
+    assert sdlc.run_records.mending(tmp_path) is None
     path.unlink()
-    assert sdlc.factory_records.mending(tmp_path) is None
+    assert sdlc.run_records.mending(tmp_path) is None
 
 
 def _row(role: str, seconds: float | None) -> tuple[str, dict]:
@@ -1454,7 +1441,7 @@ def test_each_factory_signal_counts_only_at_its_stage(repo) -> None:
     _escalated(repo, "022-esc-by-hand", "test", commit=["src/b.py"])
     _escalated(repo, "023-esc-back", "build")
     stopped = _worktree(repo, "024-stop-shipped", 1, "shipped", commit=["src/c.py"], factory=True)
-    _write(stopped / factory.STOPPED, factory.stop_text("024", "rerun", STOP_PROBLEMS))
+    _write(stopped / factory.run_records.STOPPED, factory.stop_text("024", "rerun", STOP_PROBLEMS))
     pending = _worktree(repo, "025-pend-shipped", 1, "shipped", commit=["src/d.py"], factory=True)
     _write(pending / "decisions.md", "- [ ] D1 (code round 1, blocking): purge after 30 days?\n")
     at_test = _worktree(repo, "027-pend-test", 1, "test", commit=["src/f.py"], factory=True)
@@ -1919,11 +1906,11 @@ FIXTURE = ROOT / "tests" / "fixtures" / "board"
 def test_the_board_fixture_stops_as_the_factory_writes() -> None:
     """120 (decision-1): the shots are rendered from the fixture, so each stop record in it is
     exactly what `stop_text()` writes now for its way and problems, never an older wording."""
-    records = sorted((FIXTURE / "changes").glob(f"*/{factory.STOPPED}"))
+    records = sorted((FIXTURE / "changes").glob(f"*/{factory.run_records.STOPPED}"))
     assert records, "the fixture holds a stopped run"
     for record in records:
         folder = record.parent.parent
-        stop = sdlc.factory_records.read_stop(folder)
+        stop = sdlc.run_records.read_stop(folder)
         assert stop, record
         want = factory.stop_text(folder.name, stop["way"], stop["problems"])
         assert record.read_text(encoding="utf-8") == want, folder.name
@@ -1932,11 +1919,11 @@ def test_the_board_fixture_stops_as_the_factory_writes() -> None:
 @pytest.mark.portable
 def test_the_board_fixture_lands_as_the_factory_writes() -> None:
     """133: each landing record in the fixture is what `land_step_text()` writes for its fields."""
-    records = sorted((FIXTURE / "changes").glob(f"*/{factory.LAND_STEP}"))
+    records = sorted((FIXTURE / "changes").glob(f"*/{factory.run_records.LAND_STEP}"))
     assert records, "the fixture holds a landing"
     for record in records:
         text = record.read_text(encoding="utf-8")
-        rec = factory.read_land_step(text)
+        rec = factory.run_records.read_land_step(text)
         assert rec, record
         want = factory.land_step_text(rec, rec["since"] or "", rec["after"], rec["problems"])
         assert text == want, record
@@ -2693,7 +2680,10 @@ def _landing_at(
     _write(folder / "reviews" / "round-1" / "code.md", "VERDICT: PASS\n")
     _write(folder / "decision.md", "DECISION: READY\n\nIt does what it says.\n")
     out = {"step": step, "round": rnd, "moves": moves, "limit": 3}
-    _write(folder / factory.LAND_STEP, factory.land_step_text(out, since, after, list(problems)))
+    _write(
+        folder / factory.run_records.LAND_STEP,
+        factory.land_step_text(out, since, after, list(problems)),
+    )
     return folder
 
 
@@ -2731,7 +2721,7 @@ STOPS = ("eject",)
 def test_a_landing_card_shows_its_landing_track(repo, step) -> None:
     """133: a change landing shows the landing's track, its step current, with its round and the
     moves followed out of the bound, where it sits: Landing once committed."""
-    assert set(LANDS) == set(factory.LAND_STEPS), "every step the factory records"
+    assert set(LANDS) == set(factory.run_records.LAND_STEPS), "every step the factory records"
     _landing_at(repo, step)
     card = _cards(repo)["030-draft-land"]
     progress = card["progress"]
@@ -2782,24 +2772,26 @@ def test_a_landing_record_counts_only_at_a_landing_stage(repo) -> None:
     `test` is every step of the build done, as before; a garbled one is a problem."""
     folder = _run_at(repo, "review")
     out = {"step": "close", "round": 1, "moves": 0, "limit": 3}
-    _write(folder / factory.LAND_STEP, factory.land_step_text(out, "2026-11-18T10:00:00Z"))
+    _write(
+        folder / factory.run_records.LAND_STEP, factory.land_step_text(out, "2026-11-18T10:00:00Z")
+    )
     assert _cards(repo)["016-draft-tags"]["progress"]["kind"] == "build"
     assert _states(_cards(repo)["016-draft-tags"]) == TRACKS["review"]
     assert _states(_cards(repo)["003-draft-export"]) == ["done"] * 6
     landing = _landing_at(repo, "gate")
-    _write(landing / factory.LAND_STEP, "landing, probably\n")
+    _write(landing / factory.run_records.LAND_STEP, "landing, probably\n")
     card = _cards(repo)["030-draft-land"]
     assert card["progress"] is None
-    assert any(factory.LAND_STEP.as_posix() in p for p in card["problems"]), card["problems"]
+    assert any(factory.run_records.LAND_STEP.as_posix() in p for p in card["problems"]), card[
+        "problems"
+    ]
 
 
 @pytest.mark.portable
 def test_the_landing_step_record_is_a_pinned_copy() -> None:
-    """133: the board's copies are `factory.py`'s, and its writer reads back through the board."""
-    for name in ("MOVES_RE", "PROBLEM_RE", "TRAIN_RE"):
-        assert getattr(sdlc.factory_records, name).pattern == getattr(factory, name).pattern, name
-    assert sdlc.factory_records.LAND_STEP == factory.LAND_STEP
-    assert set(board.LAND_AT) == set(factory.LAND_STEPS)
+    """133: the board places each landing step, and the factory's writer reads back through the
+    one reader."""
+    assert set(board.LAND_AT) == set(sdlc.run_records.LAND_STEPS)
     for out, after, problems in (
         ({"step": "review", "round": 2, "moves": 1, "limit": 3}, None, []),
         ({"step": "stop", "round": None, "moves": 0, "limit": 2}, "ship", ["it broke"]),
@@ -2809,8 +2801,10 @@ def test_the_landing_step_record_is_a_pinned_copy() -> None:
          ["ejected from the train: the gate failed"]),
     ):  # fmt: skip
         text = factory.land_step_text(out, "2026-11-18T10:00:00Z", after, problems)
-        assert sdlc.factory_records.read_land_step(text) == factory.read_land_step(text)
-        assert sdlc.factory_records.read_land_step(text)["train"] == out.get("train")
+        got = sdlc.run_records.read_land_step(text)
+        assert (got["step"], got["round"], got["train"]) == (
+            out["step"], out["round"], out.get("train"),
+        ), got  # fmt: skip
 
 
 @pytest.mark.portable
@@ -2819,14 +2813,16 @@ def test_a_train_member_shows_its_place_and_an_ejection(repo) -> None:
     stacking, and `eject` as a stop at the step it stopped after, with its reason."""
     folder = _landing_at(repo, "stack")
     out = {"step": "stack", "round": 1, "moves": 0, "limit": 3, "train": {"k": 2, "n": 3}}
-    _write(folder / factory.LAND_STEP, factory.land_step_text(out, "2000-01-01T00:00:00Z"))
+    _write(
+        folder / factory.run_records.LAND_STEP, factory.land_step_text(out, "2000-01-01T00:00:00Z")
+    )
     progress = _cards(repo)["030-draft-land"]["progress"]
     assert progress["train"] == "2 of 3" and progress["stopped"] is False
     assert [s["state"] for s in progress["steps"]] == LANDS["stack"]
     assert {s["name"]: s["label"] for s in progress["steps"]}["rebase"] == "stacking"
     why = "ejected from the train: the gate failed on the stack up to 030-draft-land (exit 1)"
     out = {"step": "eject", "round": 1, "moves": 0, "limit": 3, "train": {"k": 2, "n": 3}}
-    _write(folder / factory.LAND_STEP,
+    _write(folder / factory.run_records.LAND_STEP,
            factory.land_step_text(out, "2000-01-01T00:00:00Z", "gate", [why]))  # fmt: skip
     card = _cards(repo)["030-draft-land"]
     progress = card["progress"]
@@ -2835,7 +2831,7 @@ def test_a_train_member_shows_its_place_and_an_ejection(repo) -> None:
     assert progress["problems"] == [why] and progress["train"] == "2 of 3"
     assert "the landing stopped at gate" in card["next"], card["next"]
     # `status` reads the eject as the board does, so the two never disagree on it.
-    stop = sdlc.factory_records.read_land_stop(folder)
+    stop = sdlc.run_records.read_land_stop(folder)
     assert stop == card["land_stop"] == {"after": "gate", "problems": [why]}, "as status reads it"
     assert (
         "landing stopped at gate"
@@ -2853,7 +2849,7 @@ def test_a_train_member_shows_its_place_and_an_ejection(repo) -> None:
 
 def _run_lock_path(root: Path) -> Path:
     return Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")) / (
-        factory.train.TRAIN_RUN_LOCK
+        factory.run_records.TRAIN_RUN_LOCK
     )
 
 
@@ -2873,23 +2869,25 @@ def _in_train(root: Path, step: str, k: int, name: str, after: str | None = None
     folder = _landing_at(root, step, name=name)
     out = {"step": step, "round": 1, "moves": 0, "limit": 3, "train": {"k": k, "n": 3}}
     why = ["ejected from the train: the gate failed"] if after else []
-    _write(folder / factory.LAND_STEP,
+    _write(folder / factory.run_records.LAND_STEP,
            factory.land_step_text(out, "2000-01-01T00:00:00Z", after, why))  # fmt: skip
     return folder
 
 
 @pytest.mark.portable
 def test_the_run_lock_name_is_a_pinned_copy() -> None:
-    """167 R12: core's copy of the run lock's name, which the board and `status` try (401), is
-    `train.py`'s (500 R10)."""
-    assert sdlc.factory_records.TRAIN_RUN_LOCK == factory.train.TRAIN_RUN_LOCK
+    """167 R12: the run lock's name, which the board and `status` try (401), is
+    `run_records.py`'s alone, which `train.py` reads (500 R10, 495)."""
+    assert not hasattr(factory.train, "TRAIN_RUN_LOCK")
+    assert sdlc.run_records.TRAIN_RUN_LOCK == factory.run_records.TRAIN_RUN_LOCK
 
 
 @pytest.mark.portable
 def test_the_train_state_name_is_a_pinned_copy() -> None:
-    """463 R10: core's copy of the train state's name, which a deploy's way on reads, is
-    `train.py`'s (500 R10)."""
-    assert sdlc.factory_records.TRAIN_STATE == factory.train.TRAIN_STATE
+    """463 R10: the train state's name, which a deploy's way on reads, is
+    `run_records.py`'s alone, which `train.py` reads (500 R10, 495)."""
+    assert not hasattr(factory.train, "TRAIN_STATE")
+    assert sdlc.run_records.TRAIN_STATE == factory.run_records.TRAIN_STATE
 
 
 @pytest.mark.portable
@@ -2910,11 +2908,11 @@ def test_the_train_state_name_is_a_pinned_copy() -> None:
 def test_train_order_reads_as_read_train(tmp_path: Path, monkeypatch, text: str) -> None:
     """463 R10: `train_order()` gives the `order` exactly when `factory.read_train()` accepts the
     same text, and None otherwise."""
-    path = tmp_path / factory.train.TRAIN_STATE
+    path = tmp_path / factory.run_records.TRAIN_STATE
     path.write_text(text, encoding="utf-8")
     monkeypatch.setattr(factory.train, "train_path", lambda root: path)
     theirs = factory.read_train(tmp_path)
-    assert sdlc.factory_records.train_order(text) == (theirs["order"] if theirs else None)
+    assert sdlc.run_records.train_order(text) == (theirs["order"] if theirs else None)
 
 
 @pytest.mark.portable
@@ -2993,7 +2991,9 @@ def test_a_train_with_no_loop_running_needs_you(repo, monkeypatch, capsys, stage
     `status`; with the lock held it stays under Landing, unattended. A stop reads as before."""
     folder = _landing_at(repo, "gate", stage=stage, name="030-draft-land")
     out = {"step": "gate", "round": 1, "moves": 0, "limit": 3, "train": {"k": 1, "n": 2}}
-    _write(folder / factory.LAND_STEP, factory.land_step_text(out, "2000-01-01T00:00:00Z"))
+    _write(
+        folder / factory.run_records.LAND_STEP, factory.land_step_text(out, "2000-01-01T00:00:00Z")
+    )
     card = _cards(repo)["030-draft-land"]
     assert card["column"] == "needs-you", card
     assert card["needs"] == ["landing loop not running: rerun /sdlc-factory:land 030"]
@@ -3009,7 +3009,7 @@ def test_a_train_with_no_loop_running_needs_you(repo, monkeypatch, capsys, stage
     assert card["needs"] == [] and placed["030"] == LABEL["landing"]
     # A stop the loop recorded reads as it does today, lock or none.
     out["step"] = "eject"
-    _write(folder / factory.LAND_STEP,
+    _write(folder / factory.run_records.LAND_STEP,
            factory.land_step_text(out, "2000-01-01T00:00:00Z", "gate", ["red"]))  # fmt: skip
     card = _cards(repo)["030-draft-land"]
     assert card["needs"] == ["landing stopped at gate"], card["needs"]
@@ -3091,14 +3091,14 @@ def test_a_landing_card_names_the_landing_not_close(repo) -> None:
     )
     why = "its commit failed: the landing's output gives git's words; rerun it once fixed"
     out = {"step": "stop", "round": 1, "moves": 0, "limit": 3}
-    _write(folder / factory.LAND_STEP, factory.land_step_text(out, "", "ship", [why]))
+    _write(folder / factory.run_records.LAND_STEP, factory.land_step_text(out, "", "ship", [why]))
     card = _cards(repo)["030-draft-land"]
     assert card["progress"]["after"] == "ship" and card["progress"]["problems"] == [why]
     assert card["next"] == (
         "the landing stopped at ship: fix what it names, then /sdlc-factory:land 030, or "
         "/sdlc:close 030 by hand"
     ), "a shipped change is closed by hand, never shipped again"
-    (folder / factory.LAND_STEP).unlink()
+    (folder / factory.run_records.LAND_STEP).unlink()
     assert _cards(repo)["030-draft-land"]["next"] == "/sdlc:close 030"
 
 
@@ -3117,7 +3117,7 @@ def test_a_stopped_landing_is_in_needs_you(repo) -> None:
         "the landing stopped at close: fix what it names, then /sdlc-factory:land 030, or "
         "/sdlc:close 030 by hand"
     )
-    assert sdlc.factory_records.read_land_stop(folder) == card["land_stop"], "as status reads it"
+    assert sdlc.run_records.read_land_stop(folder) == card["land_stop"], "as status reads it"
     _landing_at(repo, "stop", stage="test", after="ship", problems=("it broke",),
                 name="031-draft-early")  # fmt: skip
     card = _cards(repo)["031-draft-early"]
@@ -3139,19 +3139,19 @@ def test_a_stopped_landing_is_in_needs_you(repo) -> None:
 def test_the_landing_stop_is_read_as_status_reads_it(repo) -> None:
     """141: `sdlc.py`'s reading of a stop in `runs/land-step.md` is a pinned copy of the factory's,
     None for a landing under way or no record, and never raises on one that won't read."""
-    assert sdlc.factory_records.LAND_STEP == factory.LAND_STEP
-    assert sdlc.factory_records.AFTER_RE.pattern == factory.AFTER_RE.pattern
     folder = _landing_at(repo, "stop", after="gate", problems=("the gate failed", "exit 1"))
-    assert sdlc.factory_records.read_land_stop(folder) == {"after": "gate",
+    assert sdlc.run_records.read_land_stop(folder) == {"after": "gate",
                                                            "problems": ["the gate failed",
                                                                         "exit 1"]}  # fmt: skip
     out = {"step": "arbitrate", "round": 1, "moves": 0, "limit": 3}
-    _write(folder / factory.LAND_STEP, factory.land_step_text(out, "2026-11-18T10:00:00Z"))
-    assert sdlc.factory_records.read_land_stop(folder) is None
-    _write(folder / factory.LAND_STEP, "landing, probably\n")
-    assert sdlc.factory_records.read_land_stop(folder) is None
-    (folder / factory.LAND_STEP).unlink()
-    assert sdlc.factory_records.read_land_stop(folder) is None
+    _write(
+        folder / factory.run_records.LAND_STEP, factory.land_step_text(out, "2026-11-18T10:00:00Z")
+    )
+    assert sdlc.run_records.read_land_stop(folder) is None
+    _write(folder / factory.run_records.LAND_STEP, "landing, probably\n")
+    assert sdlc.run_records.read_land_stop(folder) is None
+    (folder / factory.run_records.LAND_STEP).unlink()
+    assert sdlc.run_records.read_land_stop(folder) is None
 
 
 @pytest.mark.portable
@@ -3325,7 +3325,7 @@ def test_a_ready_with_shown_notes_is_ready(repo, monkeypatch, capsys) -> None:
     assert (card["column"], card["needs"]) == ("ready", []), card
     assert len(card["shown"]) == 2
     rec = {"stage": "test", "id": "042", "problems": [], "mode": "factory",
-           **sdlc.factory_records.reading(folder)}  # fmt: skip
+           **sdlc.run_records.reading(folder)}  # fmt: skip
     assert sdlc.needs_of(rec) == [] and sdlc.column(rec | {"needs": []}) == "ready"
     assert "042" not in _status(repo, monkeypatch, capsys)[0].split("■ Needs you")[1]
 
@@ -3455,15 +3455,12 @@ def test_the_columns_name_the_state_of_the_work() -> None:
 def test_the_boards_problem_words_are_the_factorys(tmp_path) -> None:
     """145 R27: a reply or a decision with no answer the script reads is worded on the card as
     the factory words it: the board's copies, pinned."""
-    assert sdlc.factory_records.NO_DECISION == factory.NO_DECISION
-    assert sdlc.factory_records.no_verdict(2, "code") == factory._no_verdict(2, "code")
-    assert sdlc.factory_records.no_verdict(1, "test", "land") == factory._no_verdict(
-        1, "test", "land"
-    )
+    assert sdlc.run_records.no_verdict(2, "code") == factory._no_verdict(2, "code")
+    assert sdlc.run_records.no_verdict(1, "test", "land") == factory._no_verdict(1, "test", "land")
     assert "holds no VERDICT: PASS or VERDICT: CHANGES the script reads" in factory._no_verdict(
         1, "code"
     )
-    assert factory.NO_DECISION == (
+    assert factory.run_records.NO_DECISION == (
         "decision.md holds no DECISION: READY or DECISION: ESCALATE the script reads (first, or "
         "the only answer it gives)"
     )
@@ -3471,8 +3468,8 @@ def test_the_boards_problem_words_are_the_factorys(tmp_path) -> None:
     _write(folder / "reviews" / "round-1" / "code.md", "Looks fine.\n")
     _write(folder / "decision.md", "Ship it, I think.\n")
     problems: list[str] = []
-    sdlc.factory_records.card_reading(folder, problems)
-    assert problems == [factory._no_verdict(1, "code"), factory.NO_DECISION], problems
+    sdlc.run_records.card_reading(folder, problems)
+    assert problems == [factory._no_verdict(1, "code"), factory.run_records.NO_DECISION], problems
 
 
 # ---------------------------------------------------------------- a landing's progress (145)
@@ -3504,13 +3501,18 @@ def test_an_open_ended_step_never_shows_a_fraction(repo) -> None:
     """145 R21: with history for every step, an open-ended step shows its elapsed time and that
     it is running, never a fraction or a typical time; a timed step with no history the same."""
     folder = _landing_at(repo, "gate")
-    history = {f"land-{step}/1": {"seconds": 60, "samples": 3} for step in factory.LAND_STEPS}
+    history = {
+        f"land-{step}/1": {"seconds": 60, "samples": 3} for step in factory.run_records.LAND_STEPS
+    }
     entry = {"stage": "shipped", "tier": 1}
-    for step in factory.LAND_STEPS:
-        if step in sdlc.factory_records.LAND_STOPS:
+    for step in factory.run_records.LAND_STEPS:
+        if step in sdlc.run_records.LAND_STOPS:
             continue
         out = {"step": step, "round": 1, "moves": 0, "limit": 3}
-        _write(folder / factory.LAND_STEP, factory.land_step_text(out, "2000-01-01T00:00:00Z"))
+        _write(
+            folder / factory.run_records.LAND_STEP,
+            factory.land_step_text(out, "2000-01-01T00:00:00Z"),
+        )
         found = board._land_progress(entry, folder, [], history, 1e9)
         if step in board.LAND_OPEN:
             assert (found["fraction"], found["typical"], found["running"]) == (None, None, True)
@@ -3529,9 +3531,11 @@ def test_a_landing_record_naming_fix_is_not_in_flight(tmp_path, stage) -> None:
     longer takes, reads as no landing in flight, with no problem, for the board and `status`."""
     folder = tmp_path / "030-draft-land"
     out = {"step": "fix", "round": 1, "moves": 0, "limit": 3}
-    _write(folder / factory.LAND_STEP, factory.land_step_text(out, "2000-01-01T00:00:00Z"))
-    assert "fix" not in factory.LAND_STEPS and "fix" not in sdlc.factory_records.LAND_STEPS
-    assert sdlc.factory_records.landing(folder, stage) == (False, None)
+    _write(
+        folder / factory.run_records.LAND_STEP, factory.land_step_text(out, "2000-01-01T00:00:00Z")
+    )
+    assert "fix" not in factory.run_records.LAND_STEPS and "fix" not in sdlc.run_records.LAND_STEPS
+    assert sdlc.run_records.landing(folder, stage) == (False, None)
 
 
 @pytest.mark.portable
@@ -3547,7 +3551,10 @@ def test_a_train_of_three_shows_its_step_place_and_wait(repo) -> None:
     for name, rec in zip(names, records, strict=True):
         folder = _landing_at(repo, "ship", name=name)
         out = {"round": 1, "moves": 0, "limit": 3, **rec}
-        _write(folder / factory.LAND_STEP, factory.land_step_text(out, "2000-01-01T00:00:00Z"))
+        _write(
+            folder / factory.run_records.LAND_STEP,
+            factory.land_step_text(out, "2000-01-01T00:00:00Z"),
+        )
     # A loop runs the train (401: with none, each card is under Needs you).
     fd = _hold_run_lock(repo)
     try:
@@ -3575,24 +3582,19 @@ def test_a_train_of_three_shows_its_step_place_and_wait(repo) -> None:
 
 @pytest.mark.portable
 def test_the_land_record_readers_are_pinned_copies() -> None:
-    """145 R24: the board reads `WAITS:` and the times rows as `factory.py` does, case for case
-    over the shared table."""
+    """145 R24: the board reads `WAITS:` and the times rows through the one reader the factory
+    reads them with, over the shared table."""
     cases = json.loads((ROOT / "tests" / "fixtures" / "land-record-cases.json").read_text("utf-8"))
     for out in cases["steps"]:
         text = factory.land_step_text(
             out, "2026-11-18T10:00:00Z", out.get("after"), out.get("problems", [])
         )
-        assert sdlc.factory_records.read_land_step(text) == factory.read_land_step(text), out
-        assert factory.read_land_step(text)["waits"] == out.get("waits"), out
-    for text in cases["times"]:
-        assert sdlc.factory_records.read_land_times(text) == factory.read_land_times(text), text
-    assert factory.read_land_times(cases["times"][0]) == [
+        assert factory.run_records.read_land_step(text)["waits"] == out.get("waits"), out
+    assert factory.run_records.read_land_times(cases["times"][0]) == [
         {"step": "ship", "round": None, "seconds": 12.5},
         {"step": "gate", "round": 1, "seconds": 40.0},
     ]
-    assert sdlc.factory_records.WAITS_RE.pattern == factory.WAITS_RE.pattern
-    assert sdlc.factory_records.LAND_TIMES == factory.LAND_TIMES
-    assert set(board.LAND_AT) == set(factory.LAND_STEPS)
+    assert set(board.LAND_AT) == set(factory.run_records.LAND_STEPS)
 
 
 @pytest.mark.portable
@@ -3654,8 +3656,8 @@ def test_the_column_rule_is_sdlcs_alone() -> None:
 @pytest.mark.portable
 def test_factory_land_steps_match_the_boards_track() -> None:
     """151 R3: the steps `status` reads as a landing in flight are the board's track's."""
-    assert set(sdlc.factory_records.LAND_STEPS) == set(board.LAND_AT)
-    assert set(sdlc.factory_records.LAND_STOPS) <= set(sdlc.factory_records.LAND_STEPS) | {"stop"}
+    assert set(sdlc.run_records.LAND_STEPS) == set(board.LAND_AT)
+    assert set(sdlc.run_records.LAND_STOPS) <= set(sdlc.run_records.LAND_STEPS) | {"stop"}
 
 
 def _land_steps_written(path: Path) -> set[str]:
@@ -3681,8 +3683,8 @@ def test_the_stops_status_reads_are_the_ones_the_factory_writes() -> None:
     # 500: the train and the patch round left `landing.py` and `factory.py` with their records.
     files = ("factory.py", "landing.py", "train.py", "patch_round.py")
     written = set().union(*(_land_steps_written(scripts / name) for name in files))
-    stops = set(sdlc.factory_records.LAND_STOPS)
-    assert written - set(factory.LAND_STEPS) <= stops, written
+    stops = set(sdlc.run_records.LAND_STOPS)
+    assert written - set(factory.run_records.LAND_STEPS) <= stops, written
     assert stops <= written, written
 
 
@@ -3698,13 +3700,11 @@ def test_the_board_and_status_read_a_landing_in_flight_alike(repo, monkeypatch, 
                     name=name)  # fmt: skip
         names[name[:3]] = name
     garbled = _landing_at(repo, "gate", stage="test", name="079-land-garbled")
-    _write(garbled / factory.LAND_STEP, "landing, probably\n")
+    _write(garbled / factory.run_records.LAND_STEP, "landing, probably\n")
     names["079"] = "079-land-garbled"
     problem = "runs/land-step.md doesn't open with STEP:"
-    assert sdlc.factory_records.landing(garbled, "test") == (False, problem)
-    assert sdlc.factory_records.landing(garbled, "build") == (False, None), (
-        "only at a landing's stages"
-    )
+    assert sdlc.run_records.landing(garbled, "test") == (False, problem)
+    assert sdlc.run_records.landing(garbled, "build") == (False, None), "only at a landing's stages"
     cards = _cards(repo)
     out, a = _status(repo, monkeypatch, capsys)
     placed = _placed(out)
@@ -3770,7 +3770,7 @@ def test_a_put_back_change_names_the_factory_s_landing(repo, monkeypatch, capsys
     folder = _worktree(repo, "033-draft-back", 1, "shipped", commit=["src/back.py"], factory=True)
     tree = sdlc.checkout_of(folder)
     _git(tree, "commit", "-q", "--allow-empty", "-m", "Draft back",
-         "-m", f"{factory.LANDED}: by=person")  # fmt: skip
+         "-m", f"{factory.run_records.LANDED}: by=person")  # fmt: skip
     hand = _hand_at_state(repo, "landing")
     out, _ = _status(repo, monkeypatch, capsys)
     assert f"033  {'draft-back':<28} → /sdlc-factory:land 033\n" in out, out
@@ -4005,7 +4005,7 @@ def _parked_at(root: Path, deadline: str, since: str = PARK_SINCE) -> Path:
     fields = {"step": "gate", "round": 1, "resource": "staging db", "holder": "219-other",
               "since": since, "retry": "2998-12-31T23:35:00Z",
               "deadline": deadline, "attempts": 2}  # fmt: skip
-    _write(folder / factory.PARKED, factory.parking.park_text(fields, []))
+    _write(folder / factory.run_records.PARKED, factory.parking.park_text(fields, []))
     return folder
 
 
@@ -4029,7 +4029,7 @@ def test_a_parked_card_sits_at_the_gate_and_moves_to_needs_you_past_its_deadline
     words = re.search(r"const STEP_WORDS = \{(.*?)\};", page).group(1)
     assert re.search(r'\bparked: "[^"]+"', words), words
     past = "2020-01-01T01:00:00Z"
-    _write(repo / ".sdlc" / "work" / "016-draft-tags" / factory.PARKED,
+    _write(repo / ".sdlc" / "work" / "016-draft-tags" / factory.run_records.PARKED,
            factory.parking.park_text({**card["parked"], "deadline": past}, []))  # fmt: skip
     card = _cards(repo)["016-draft-tags"]
     assert card["column"] == "needs-you"
@@ -4060,8 +4060,8 @@ def test_status_shows_a_parked_change_under_building(repo, monkeypatch, capsys) 
     held, _, when = PARK_LINE.format(deadline=later).partition("; ")
     assert "016" in building and f"⏸ {held};\n" in building and f"  {when}\n" in building, building
     folder = repo / ".sdlc" / "work" / "016-draft-tags"
-    park = sdlc.factory_records.park(folder, 60)
-    _write(folder / factory.PARKED,
+    park = sdlc.run_records.park(folder, 60)
+    _write(folder / factory.run_records.PARKED,
            factory.parking.park_text({**park, "deadline": "2020-01-01T01:00:00Z"}, []))  # fmt: skip
     out, _ = _status(repo, monkeypatch, capsys)
     assert "016" in "\n".join(_sections(out)["Needs you"])
@@ -4072,10 +4072,13 @@ def _mending_run(root: Path, way: str, ago: int) -> Path:
     """A run stopped for a `mend` (or `way`) whose builder mend started `ago` seconds ago, its
     records as `verdicts --record` and `agent --task mend` write them."""
     folder = _stopped_run(root)
-    _write(folder / factory.STOPPED, factory.stop_text(folder.name, way, ["no ## Evidence"]))
+    _write(
+        folder / factory.run_records.STOPPED,
+        factory.stop_text(folder.name, way, ["no ## Evidence"]),
+    )
     since = datetime.fromtimestamp(time.time() - ago, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     out = {"next": "mend", "round": 1, "limit": 3, "reviewers": FULL, "role": "builder"}
-    _write(folder / factory.STEP, factory.step_text(out, since))
+    _write(folder / factory.run_records.STEP, factory.step_text(out, since))
     return folder
 
 
@@ -4099,7 +4102,7 @@ def test_a_card_being_mended_is_building_with_a_mending_step(repo) -> None:
     card = _cards(repo)["013-draft-escapes"]
     assert card["column"] == "needs-you" and card["progress"] is None
     assert card["needs"] == ["stopped: fix its cause and rerun"]
-    _mending_run(repo, "mend", sdlc.factory_records.AGENT_TIMEOUT + 60)
+    _mending_run(repo, "mend", sdlc.run_records.AGENT_TIMEOUT + 60)
     card = _cards(repo)["013-draft-escapes"]
     assert card["column"] == "needs-you" and card["progress"] is None
     [need] = card["needs"]
@@ -4118,7 +4121,7 @@ def test_a_card_being_reasked_is_building_and_a_hand_stop_needs_you(repo) -> Non
     assert card["column"] == "building" and card["needs"] == [], card["needs"]
     assert card["progress"]["steps"][0]["label"] == "mending builder"
     folder = _mending_run(repo, "reask", 60)
-    (folder / factory.STEP).unlink()
+    (folder / factory.run_records.STEP).unlink()
     card = _cards(repo)["013-draft-escapes"]
     assert card["needs"] == ["stopped: rerun to ask an agent afresh"], card["needs"]
     assert card["next"] == factory.WAYS["reask"].format(id="013"), card["next"]
@@ -4138,7 +4141,7 @@ def test_status_lists_a_change_being_mended_under_building(repo, monkeypatch, ca
     assert "013" in building and "mending, " in building, out
     assert "→ the factory is mending the builder: wait for it" in building, building
     assert "013" not in "\n".join(_sections(out).get("Needs you", []))
-    _mending_run(repo, "mend", sdlc.factory_records.AGENT_TIMEOUT + 60)
+    _mending_run(repo, "mend", sdlc.run_records.AGENT_TIMEOUT + 60)
     out, _ = _status(repo, monkeypatch, capsys)
     assert "013" in "\n".join(_sections(out)["Needs you"]), out
     assert "013" not in "\n".join(_sections(out).get("Building", []))
@@ -4289,12 +4292,14 @@ def _autopilot_state(root: Path, **over) -> dict:
                   {"kind": "intent", "change": "043-ap-building", "id": None}],
     }  # fmt: skip
     state.update(over)
-    _write(_common(root) / factory.AUTOPILOT_STATE, json.dumps(state))
+    _write(_common(root) / factory.run_records.AUTOPILOT_STATE, json.dumps(state))
     return state
 
 
 def _hold_autopilot(root: Path) -> int:
-    fd = os.open(_common(root) / factory.AUTOPILOT_RUN_LOCK, os.O_RDWR | os.O_CREAT, 0o644)
+    fd = os.open(
+        _common(root) / factory.run_records.AUTOPILOT_RUN_LOCK, os.O_RDWR | os.O_CREAT, 0o644
+    )
     assert factory._try_lock(fd), "the lock was free"
     return fd
 
@@ -4324,9 +4329,9 @@ def test_the_boards_release_lets_go_with_the_descriptor_still_open(tmp_path) -> 
 def test_reading_autopilot_creates_nothing_and_holds_nothing(repo) -> None:
     """245 R11: with no state file the band is None and nothing is made; with one, the run lock
     is opened read-only, never created, and left free."""
-    lock = _common(repo) / factory.AUTOPILOT_RUN_LOCK
+    lock = _common(repo) / factory.run_records.AUTOPILOT_RUN_LOCK
     assert board.state(repo)["autopilot"] is None
-    assert not (_common(repo) / factory.AUTOPILOT_STATE).exists()
+    assert not (_common(repo) / factory.run_records.AUTOPILOT_STATE).exists()
     _autopilot_state(repo)
     board.state(repo)
     assert not lock.exists(), "the board created the run lock"
@@ -4352,7 +4357,7 @@ def test_no_autopilot_state_no_lock_probe(repo, monkeypatch) -> None:
     assert calls == [], "the lock was tried with no state"
     _autopilot_state(repo)
     board.state(repo)
-    assert calls == [factory.AUTOPILOT_RUN_LOCK], calls
+    assert calls == [factory.run_records.AUTOPILOT_RUN_LOCK], calls
 
 
 @pytest.mark.portable
@@ -4417,7 +4422,7 @@ BAD_STATES = {
 def test_an_unreadable_autopilot_state_is_the_bands_problem(repo, case) -> None:
     """245 R15: a state that won't parse, or lacks a field the band reads, is the band's problem,
     never a crash and never a card's."""
-    path = _common(repo) / factory.AUTOPILOT_STATE
+    path = _common(repo) / factory.run_records.AUTOPILOT_STATE
     good = _autopilot_state(repo)
     broken = {
         "bad started": {**good, "started": "yesterday"},
@@ -4450,7 +4455,7 @@ def test_a_figure_that_raises_is_the_bands_problem(repo, monkeypatch) -> None:
     def boom(state):
         raise KeyError("pushed")
 
-    monkeypatch.setattr(sdlc.factory_records, "change_risk", boom)
+    monkeypatch.setattr(sdlc.run_records, "change_risk", boom)
     fd = _hold_autopilot(repo)
     try:
         band = board.state(repo)["autopilot"]
@@ -4705,7 +4710,7 @@ def test_a_seed_card_says_whether_its_spec_writer_runs_or_its_draft_waits(repo) 
     spec-writer session has no costs row and is younger than AGENT_TIMEOUT (`since` its sessions
     file's mtime), `waits` for a Tier 1's draft or a Tier 2's spec draft, else `undrafted`; a file
     that won't read is a problem line, never a failure."""
-    records = sdlc.factory_records
+    records = sdlc.run_records
     _seed_folder(repo, "2026-11-10-1")
     running = _seed_folder(repo, "2026-11-11-1", "2")
     _write(running / "runs" / "spec-writer.sessions", "s-1\n")
@@ -4828,7 +4833,10 @@ def test_the_board_shows_the_gate_queue(repo) -> None:
     `h()`, which sets `textContent`."""
     assert board.state(repo)["gate_queue"] == []
     common = _common(repo)
-    dead = [common / name.format("1-dead") for name in (factory.TICKET_NAME, factory.TICKET_LOCK)]
+    dead = [
+        common / name.format("1-dead")
+        for name in (factory.run_records.TICKET_NAME, factory.run_records.TICKET_LOCK)
+    ]
     dead[0].write_text(json.dumps({"change": "009-gone", "level": "land", "dependents": 0,
                                    "pid": 1, "since": 1.0}), encoding="utf-8")  # fmt: skip
     dead[1].write_text("", encoding="utf-8")
@@ -4915,8 +4923,8 @@ def test_reading_the_machine_writes_nothing(repo) -> None:
     machine = _pool_of(repo, 4)
     common = _common(repo)
     dead = [
-        common / factory.HOLD_NAME.format("1-dead"),
-        common / factory.HOLD_LOCK.format("1-dead"),
+        common / factory.run_records.HOLD_NAME.format("1-dead"),
+        common / factory.run_records.HOLD_LOCK.format("1-dead"),
     ]
     with factory.machine_pool.machine_slots(
         repo, machine, "003-draft-export", "agent", step="agent"
@@ -5035,7 +5043,7 @@ def test_the_strip_says_the_cpu_reading_beside_memory(repo, figures, said) -> No
         repo, machine, "001-reopen-drafts", "agent", step="agent"
     ):
         # Written once the step holds its slots: taking them keeps a reading of its own.
-        path = _common(repo) / factory.MACHINE_READING
+        path = _common(repo) / factory.run_records.MACHINE_READING
         path.write_text(json.dumps(reading), encoding="utf-8")
         st = board.state(repo)
     # 455 R4: the heading line says the cpu reading, then the memory figure, then the legend;
@@ -5050,8 +5058,8 @@ def test_a_park_on_the_machine_reads_apart_from_a_host_park(repo) -> None:
     """359 R9: a gate parked past its wait on the machine's slots or on memory says so in its own
     words; a park on a host resource keeps its words. The card and `status` share the line."""
     when = {"retry": "2998-12-31T23:35:00Z", "deadline": "2999-01-01T00:00:00Z"}
-    slots = {**sdlc.factory_records.SLOT_BUSY, **when}
-    memory = {**sdlc.factory_records.MEMORY_BUSY, **when}
+    slots = {**sdlc.run_records.SLOT_BUSY, **when}
+    memory = {**sdlc.run_records.MEMORY_BUSY, **when}
     tail = "; retry 2998-12-31T23:35:00Z, deadline 2999-01-01T00:00:00Z"
     assert sdlc.park_line(slots) == "waited past the limit for the machine: slots" + tail
     assert sdlc.park_line(memory) == "waited past the limit for the machine: memory" + tail
@@ -5060,7 +5068,7 @@ def test_a_park_on_the_machine_reads_apart_from_a_host_park(repo) -> None:
     folder = _run_at(repo, "parked")
     fields = {"step": "gate", "round": 1, "since": PARK_SINCE, "attempts": 1,
               "resource": "gate slot", "holder": "another gate", **when}  # fmt: skip
-    _write(folder / factory.PARKED, factory.parking.park_text(fields, []))
+    _write(folder / factory.run_records.PARKED, factory.parking.park_text(fields, []))
     gate = _cards(repo)["016-draft-tags"]["progress"]["steps"][board.TRACK.index("gate")]
     assert gate["label"].startswith("waited past the limit for the machine: slots;"), gate
 
@@ -5078,7 +5086,7 @@ def test_a_finding_is_neither_pending_nor_assumed_in_any_reader(tmp_path) -> Non
         "- [x] D2 (code round 1, finding): R4 names no table. → decided: seen\n",
         encoding="utf-8",
     )
-    records = sdlc.factory_records
+    records = sdlc.run_records
     want = [{"id": "D1", "by": "builder round 1", "text": "The scope is wrong."}]
     problems: list[str] = []
     for found in (records.reading(folder), records.card_reading(folder, problems)):
@@ -5199,7 +5207,7 @@ def test_a_factory_card_times_its_run(repo) -> None:
     first session; ends, once decided at `test`, at the last approver row that began before the
     landing did; and counts `elapsed` to the end, or to the state's clock while it runs. A card
     built by hand, and a run with neither source, has none."""
-    records = sdlc.factory_records
+    records = sdlc.run_records
     folder = repo / ".sdlc" / "work" / "003-draft-export"
     bare = repo / "bare"
     bare.mkdir()
@@ -5247,7 +5255,7 @@ def test_each_file_gets_its_note(repo) -> None:
     a reply its verdict, the arbiter's file its counts, the decision its word, the ledger its
     open lines, a gate or acceptance record its attempts while the records ledger vouches for it,
     `notes.md` its undone items and `findings.md` its dispositions; any other file none."""
-    records = sdlc.factory_records
+    records = sdlc.run_records
     folder = repo / ".sdlc" / "work" / "003-draft-export"
     _write(folder / "reviews" / "round-2" / "test.md", "VERDICT: PASS\n")
     _write(folder / "reviews" / "round-2" / "ui.md", "It reads well.\n")
@@ -5795,7 +5803,7 @@ def _gate_file(folder: Path, rel: str, verdicts: list[str], vouched: list[str] |
     )
     _write(folder / rel, text)
     if vouched is not None:
-        vouched.append(sdlc.factory_records.ledger_line(folder.name, rel, text))
+        vouched.append(sdlc.run_records.ledger_line(folder.name, rel, text))
 
 
 @pytest.mark.portable
@@ -5803,7 +5811,7 @@ def test_card_reading_reads_each_rounds_gate_and_the_landing_rounds(repo) -> Non
     """455 R19: each round carries `gate`, its record's last verdict while the records ledger
     vouches for it, else None, never green; `land_rounds` reads `reviews/land-<n>/` and
     `build/land-<n>.gate.md` in the rounds' shape."""
-    records = sdlc.factory_records
+    records = sdlc.run_records
     folder = repo / ".sdlc" / "work" / "003-draft-export"
     vouched: list[str] = []
     _gate_file(folder, "build/round-1.gate.md", ["FAIL", "PASS"], vouched)
@@ -5892,7 +5900,7 @@ def test_a_cards_size_reads_its_records(repo) -> None:
         "006-draft-trim": {"tier": 1, "requirements": None, "depth": None, "model": None,
                            "effort": None},
     }, size  # fmt: skip
-    assert sdlc.factory_records.SESSION_STARTS.as_posix() == "runs/session-start.jsonl"
+    assert sdlc.run_records.SESSION_STARTS.as_posix() == "runs/session-start.jsonl"
 
 
 @pytest.mark.portable
@@ -5976,7 +5984,7 @@ def test_a_card_times_its_step_by_its_depth(repo) -> None:
     assert (bare["typical"], bare["basis"]) == (
         600, {"samples": 7, "tier": 2, "depth": None, "window": board.WINDOW}
     )  # fmt: skip
-    step = folder / sdlc.factory_records.STEP
+    step = folder / sdlc.run_records.STEP
     _write(step, step.read_text(encoding="utf-8") + "DEPTH: light\n")
     deep = board._progress(entry, folder, [], history, start + 60)
     assert (deep["typical"], deep["basis"]["depth"], deep["basis"]["samples"]) == (300, "light", 3)
@@ -6588,7 +6596,7 @@ def test_the_new_colours_meet_contrast() -> None:
 
 def _vouch(repo: Path, folder: Path, rel: str, text: str) -> None:
     """Record `rel` written in change `folder`, vouched in the records ledger as the script does."""
-    records = sdlc.factory_records
+    records = sdlc.run_records
     _write(folder / rel, text)
     with (repo / ".git" / records.RECORDS_LEDGER).open("a", encoding="utf-8", newline="\n") as f:
         f.write(records.ledger_line(folder.name, rel, text))
@@ -7057,15 +7065,15 @@ def test_an_agent_park_reads_as_memory_held_outside(repo) -> None:
     """468 R10: an agent's park says `memory held outside the factory` on the card and in
     `status`, never a host's resource nor a gate's wait."""
     when = {"retry": "2998-12-31T23:35:00Z", "deadline": "2999-01-01T00:00:00Z"}
-    outside = {**sdlc.factory_records.OUTSIDE_BUSY, **when}
+    outside = {**sdlc.run_records.OUTSIDE_BUSY, **when}
     assert sdlc.park_line(outside) == (
         "memory held outside the factory; retry 2998-12-31T23:35:00Z, deadline 2999-01-01T00:00:00Z"
     )
-    assert sdlc.factory_records.PARKED_RE.match("PARKED: agent")
+    assert sdlc.run_records.PARKED_RE.match("PARKED: agent")
     folder = _run_at(repo, "parked")
     fields = {"step": "agent", "round": 1, "since": PARK_SINCE, "attempts": 1,
               "resource": "memory", "holder": "a process outside the factory", **when}  # fmt: skip
-    _write(folder / factory.PARKED, factory.parking.park_text(fields, []))
+    _write(folder / factory.run_records.PARKED, factory.parking.park_text(fields, []))
     card = _cards(repo)["016-draft-tags"]
     labels = [s.get("label") or "" for s in card["progress"]["steps"]]
     assert any(lb.startswith("memory held outside the factory;") for lb in labels), labels

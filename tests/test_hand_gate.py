@@ -176,7 +176,7 @@ def _gate(root: Path, capsys, ident: str = "008") -> tuple[int, dict | None]:
 
 
 def _record(root: Path) -> str:
-    return (_folder(root) / sdlc.factory_records.HAND_GATE).read_text(encoding="utf-8")
+    return (_folder(root) / sdlc.run_records.HAND_GATE).read_text(encoding="utf-8")
 
 
 def test_the_gate_runs_the_base_branchs_check_never_the_checkouts(repo, capsys) -> None:
@@ -241,10 +241,8 @@ def test_gate_refuses_and_writes_nothing(repo, capsys, setup, ident, why, tmp_pa
     assert code == 1, said
     assert why in said.out + said.err, said
     assert not stamp.exists(), "the check ran"
-    assert not (_folder(repo) / sdlc.factory_records.HAND_GATE).exists()
-    assert not (
-        repo / ".sdlc" / "work" / "008-other-thing" / sdlc.factory_records.HAND_GATE
-    ).exists()
+    assert not (_folder(repo) / sdlc.run_records.HAND_GATE).exists()
+    assert not (repo / ".sdlc" / "work" / "008-other-thing" / sdlc.run_records.HAND_GATE).exists()
 
 
 def _masked(text: str) -> list[str]:
@@ -252,9 +250,9 @@ def _masked(text: str) -> list[str]:
     tree a landing may reuse it on (484 R1), left out, since the hand gate's record is never one
     a landing reuses and records no tree."""
     return [
-        "Build: *" if sdlc.factory_records.BUILD_RE.match(line)
-        else "Seconds: *" if sdlc.factory_records.SECONDS_RE.match(line)
-        else "Waited: *" if sdlc.factory_records.WAITED_RE.match(line)
+        "Build: *" if sdlc.run_records.BUILD_RE.match(line)
+        else "Seconds: *" if sdlc.run_records.SECONDS_RE.match(line)
+        else "Waited: *" if sdlc.run_records.WAITED_RE.match(line)
         else line
         for line in text.splitlines()
         if not line.startswith("Worktree: ")
@@ -352,13 +350,10 @@ def test_check_and_the_hand_gate_stay_full(repo, capsys, tmp_path) -> None:
 
 @pytest.mark.portable
 def test_the_copies_are_the_factorys() -> None:
-    """R3: the record's regexes and figures are `factory.py`'s."""
-    for name in ("ATTEMPT_VERDICT_RE", "BUILD_RE", "SECONDS_RE", "PATH_TOKEN_RE", "SCOPE_RE"):
-        assert getattr(sdlc.factory_records, name).pattern == getattr(factory, name).pattern, name
+    """R3: the hand gate's own figures are `factory.py`'s; the record's regexes and marks are
+    `run_records.py`'s alone, which both read (495)."""
     for name in ("GATE_TAIL", "GATE_TIMEOUT"):
         assert getattr(sdlc, name) == getattr(factory, name), name
-    for name in ("CLONE_MARK", "HOME_MARK", "TMP_MARK", "USER_MARK"):
-        assert getattr(sdlc.factory_records, name) == getattr(factory, name), name
 
 
 def test_a_main_checkout_through_a_symlink_is_marked(repo, monkeypatch) -> None:
@@ -383,7 +378,7 @@ def test_a_main_checkout_through_a_symlink_is_marked(repo, monkeypatch) -> None:
     for root in (factory.repo_root(), via):
         ours = factory._placeholders(text, root)
         assert ours.startswith(want) and ours.endswith(f"/link/{repo.name}-other/w\n"), ours
-        assert sdlc.factory_records.placeholders(text, root, sdlc._hand_main(root)) == ours
+        assert sdlc.run_records.placeholders(text, root, sdlc._hand_main(root)) == ours
     # A linked path reads as the direct one does, a `/` before a glob or at its end kept.
     shapes = "ls {}/*.py && ls {}/src/ && cd {}/ && cd {}"
     direct = factory._placeholders(shapes.format(main, main, main, main), tree)
@@ -391,7 +386,7 @@ def test_a_main_checkout_through_a_symlink_is_marked(repo, monkeypatch) -> None:
     assert direct == shapes.format(clone, clone, clone, clone), direct
     linked_text = shapes.format(linked, linked, linked, linked)
     assert factory._placeholders(linked_text, tree) == direct
-    assert sdlc.factory_records.placeholders(linked_text, tree, sdlc._hand_main(tree)) == direct
+    assert sdlc.run_records.placeholders(linked_text, tree, sdlc._hand_main(tree)) == direct
 
 
 def test_a_linked_path_to_an_in_checkout_symlink_is_marked(repo, monkeypatch) -> None:
@@ -415,7 +410,7 @@ def test_a_linked_path_to_an_in_checkout_symlink_is_marked(repo, monkeypatch) ->
     ours = factory._placeholders(linked_text, repo)
     assert ours.startswith(direct.split(" && ls <path-to-clone>/..")[0]), ours
     assert ours.endswith("/venv-real/bin") and "<path-to-clone>/.." not in ours, ours
-    assert sdlc.factory_records.placeholders(linked_text, repo, sdlc._hand_main(repo)) == ours
+    assert sdlc.run_records.placeholders(linked_text, repo, sdlc._hand_main(repo)) == ours
 
 
 def test_the_placeholders_are_the_factorys(repo, monkeypatch) -> None:
@@ -444,15 +439,12 @@ def test_the_placeholders_are_the_factorys(repo, monkeypatch) -> None:
     )
     (repo / ".sdlc").mkdir(exist_ok=True)
     (repo / ".sdlc" / "terms.local").write_text("# kept out\n\\bstale widgets\\b\n")
-    ours = sdlc.factory_records.placeholders(text, tree, sdlc._hand_main(tree))
+    ours = sdlc.run_records.placeholders(text, tree, sdlc._hand_main(tree))
     assert ours == factory._placeholders(text, tree)
-    assert str(repo) not in ours and f"{sdlc.factory_records.HOME_MARK}/cache/venv" in ours
+    assert str(repo) not in ours and f"{sdlc.run_records.HOME_MARK}/cache/venv" in ours
     assert "pytest-of-drafter" not in ours and "as drafter said" in ours
     assert "work/<046>*, /Users/<name>/x, /home/<name>/x and ~/<dir>/x" in ours
-    assert "built for <term>\n" in ours and sdlc.factory_records.TERM_MARK == factory.TERM_MARK
-    assert sdlc.factory_records.TERMS_FILE == factory.TERMS_FILE
-    shapes = [shape for shape, _ in sdlc.factory_records.DEFUSE]
-    assert shapes == [shape for shape, _ in factory.DEFUSE]
+    assert "built for <term>\n" in ours
 
 
 @pytest.mark.parametrize(
@@ -509,7 +501,7 @@ def test_the_record_is_written_with_unix_newlines(repo, capsys) -> None:
     """R14."""
     _gate(repo, capsys)
     _gate(repo, capsys)
-    raw = (_folder(repo) / sdlc.factory_records.HAND_GATE).read_bytes()
+    raw = (_folder(repo) / sdlc.run_records.HAND_GATE).read_bytes()
     assert b"\r" not in raw and raw.decode("utf-8").count("## Attempt ") == 2
 
 
@@ -565,7 +557,7 @@ def test_hand_gate_reads_none_current_and_stale(repo, capsys, monkeypatch) -> No
 )
 def test_a_malformed_record_is_a_problem_never_current(repo, text) -> None:
     """R7: never raises."""
-    _write(_folder(repo) / sdlc.factory_records.HAND_GATE, text)
+    _write(_folder(repo) / sdlc.run_records.HAND_GATE, text)
     got = sdlc.hand_gate(_folder(repo), repo, "main")
     assert got["current"] is False and got["problems"], got
     assert "build/gate.md" in got["problems"][0]
@@ -732,14 +724,14 @@ def test_the_slot_copies_are_the_factorys() -> None:
 @pytest.mark.portable
 def test_the_machine_copies_are_the_factorys(monkeypatch) -> None:
     """355 R14: the hand gate's reading of the machine has the factory's keys and default, and
-    the weight it takes is `factory_records`' copy of `step_weight()`, pinned to the factory's in
-    `tests/test_machine.py`."""
+    the weight it takes is `run_records.py`'s `step_weight()`, the one the factory's
+    `machine_of()` reads too (495)."""
     monkeypatch.setattr(factory.machine_pool, "usable_cores", lambda: 10)
     assert set(sdlc._machine_at(ROOT, "no-such-branch")) == set(factory.machine_pool.machine_of(10))
     assert factory.DEFAULTS["machine"] == {"slots": None}
     for slots in (1, 10, 64):
         theirs = factory.machine_pool.machine_of(slots)["gate_weight"]
-        assert sdlc.factory_records.step_weight("gate", slots) == theirs
+        assert sdlc.run_records.step_weight("gate", slots) == theirs
 
 
 def test_the_hand_gate_takes_a_gates_weight(repo, capsys, monkeypatch) -> None:
@@ -788,7 +780,7 @@ def test_the_hand_gate_admits_by_fixed_weight_alone(repo, capsys, monkeypatch) -
     finally:
         for fd in fds:
             os.close(fd)
-    for path in (ROOT / "scripts" / "sdlc.py", ROOT / "scripts" / "factory_records.py"):
+    for path in (ROOT / "scripts" / "sdlc.py", ROOT / "scripts" / "run_records.py"):
         text = path.read_text(encoding="utf-8")
         assert factory.MACHINE_HISTORY not in text and "getloadavg" not in text, path.name
 
@@ -872,7 +864,7 @@ def test_a_hand_gate_gives_up_after_its_wait_and_records_nothing(
     _factory_on(monkeypatch)
     _on_main(repo, "[machine]\nslots = 1\n")
     _gate(repo, capsys)
-    before = (_folder(repo) / sdlc.factory_records.HAND_GATE).read_bytes()
+    before = (_folder(repo) / sdlc.run_records.HAND_GATE).read_bytes()
     monkeypatch.setattr(sdlc, "SLOT_WAIT", 0.5)
     child = _hold(HOLD_FACTORY, str(FACTORY_PY), str(repo), "60", str(tmp_path / "released"))
     try:
@@ -886,7 +878,7 @@ def test_a_hand_gate_gives_up_after_its_wait_and_records_nothing(
         "no gate slot came free in 0.5 seconds (a pool of 1): nothing was judged, run it again"
     ]
     assert "up to 0.5 seconds" in got.err
-    assert (_folder(repo) / sdlc.factory_records.HAND_GATE).read_bytes() == before
+    assert (_folder(repo) / sdlc.run_records.HAND_GATE).read_bytes() == before
     assert sdlc._wait_text(sdlc.GATE_TIMEOUT) == "30 minutes"
 
 
@@ -986,7 +978,7 @@ def test_the_hand_gate_gates_a_factory_run_at_test_alone(repo, capsys) -> None:
         code = sdlc.cmd_gate(repo, "008")
         out = json.loads(capsys.readouterr().out)
         assert code == 1 and "factory.py gate" in out["refusals"][0], out
-        assert not (_folder(repo) / sdlc.factory_records.HAND_GATE).exists()
+        assert not (_folder(repo) / sdlc.run_records.HAND_GATE).exists()
     _factory_at(repo, "test")
     code, out = _gate(repo, capsys)
     assert code == 0 and out["verdict"] == "PASS", out
@@ -1012,7 +1004,6 @@ def test_a_hand_gate_on_a_factory_run_is_counted_in_no_factory_figure(repo, caps
 def test_the_factorys_hand_build_is_sdlcs(repo) -> None:
     """145: the factory clears a `gate` reason by its copy of the hand gate's build, pinned to
     `sdlc.py`'s on one tree, its folder, counter, untracked files and deletions included."""
-    assert factory.HAND_GATE == sdlc.factory_records.HAND_GATE
     assert factory.hand_build(repo, "main") == sdlc.hand_build(repo, "main")
     _write(_folder(repo) / "notes.md", "# Notes\n")
     _write(repo / ".sdlc" / "last-id", "8\n")
@@ -1077,7 +1068,7 @@ def test_a_failed_hash_object_falls_back_to_the_bytes(tmp_path: Path, monkeypatc
 
 
 def _ledger_rows(root: Path) -> list[dict]:
-    path = _common(root) / factory.RECORDS_LEDGER
+    path = _common(root) / factory.run_records.RECORDS_LEDGER
     lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
     return [json.loads(line) for line in lines]
 
@@ -1086,7 +1077,7 @@ def test_the_hand_gate_vouches_for_its_record(repo, capsys) -> None:
     """199 R1: `sdlc.py gate` puts each version of `build/gate.md` in the factory's ledger before
     it writes it, so the factory reads it as one the script wrote."""
     assert _gate(repo, capsys)[0] == 0
-    record = _folder(repo) / sdlc.factory_records.HAND_GATE
+    record = _folder(repo) / sdlc.run_records.HAND_GATE
     want = factory._record_digest(record.read_text(encoding="utf-8"))
     assert _ledger_rows(repo) == [{"change": NAME, "record": "build/gate.md", "sha256": want}]
     assert factory.vouched(repo, _folder(repo), record)
@@ -1099,7 +1090,7 @@ def test_the_hand_gate_refuses_an_unvouched_record(repo, capsys, tmp_path) -> No
     the file unchanged and the check never run."""
     marker = tmp_path / "ran"
     _base_check(repo, f"touch {marker}")
-    record = _folder(repo) / sdlc.factory_records.HAND_GATE
+    record = _folder(repo) / sdlc.run_records.HAND_GATE
     forged = "GATE: PASS\n\n## Attempt 1\n\nVerdict: PASS\nBuild: abc\nExit: 0\n"
     _write(record, forged)
     code, out = _gate(repo, capsys)
@@ -1116,7 +1107,7 @@ def test_a_hand_written_hand_gate_clears_nothing(repo, capsys) -> None:
     _factory_at(repo, "test")
     folder = _folder(repo)
     _write(folder / "decision.md", "DECISION: ESCALATE\n\n- ESCALATED: gate: red on round 1\n")
-    record = folder / sdlc.factory_records.HAND_GATE
+    record = folder / sdlc.run_records.HAND_GATE
     build = factory.hand_build(repo, "main")
     _write(record, f"GATE: PASS\n\n## Attempt 1\n\nVerdict: PASS\nBuild: {build}\nExit: 0\n")
     assert factory.read_gate_file(record)["attempts"][-1]["build"] == build, "well formed"
@@ -1134,7 +1125,7 @@ def test_a_hand_gate_record_forged_while_it_ran_is_never_appended_to(repo, capsy
     it: one rewritten by hand while the gate waited or ran is refused and gets no line."""
     assert _gate(repo, capsys)[0] == 0
     rows = _ledger_rows(repo)
-    record = _folder(repo) / sdlc.factory_records.HAND_GATE
+    record = _folder(repo) / sdlc.run_records.HAND_GATE
     forged = "GATE: PASS\n\n## Attempt 1\n\nVerdict: PASS\nBuild: abc\nExit: 0\n"
     source = tmp_path / "forged.md"
     _write(source, forged)
@@ -1249,7 +1240,7 @@ def test_a_hand_gate_past_its_memory_wait_refuses(repo, capsys, monkeypatch, tmp
     why = out["refusals"][0]
     assert why.startswith("the machine stayed short of memory for 0.3 seconds"), why
     assert why.endswith("nothing was judged, run it again"), why
-    assert not stamp.exists() and not (_folder(repo) / sdlc.factory_records.HAND_GATE).exists()
+    assert not stamp.exists() and not (_folder(repo) / sdlc.run_records.HAND_GATE).exists()
     assert issubclass(sdlc.MemoryTimeout, sdlc.SlotTimeout)
 
 
@@ -1314,7 +1305,7 @@ with slot:
 
 
 def _tickets_in(root: Path) -> int:
-    return len(list(_common(root).glob(sdlc.factory_records.TICKET_GLOB)))
+    return len(list(_common(root).glob(sdlc.run_records.TICKET_GLOB)))
 
 
 def _until(what) -> None:
@@ -1338,8 +1329,8 @@ def test_the_hand_gate_waits_its_turn(repo, tmp_path) -> None:
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
         ))  # fmt: skip
         _until(lambda: _tickets_in(repo) == 1)
-        (path,) = _common(repo).glob(sdlc.factory_records.TICKET_GLOB)
-        ticket = sdlc.factory_records.read_ticket(path.read_text(encoding="utf-8"))
+        (path,) = _common(repo).glob(sdlc.run_records.TICKET_GLOB)
+        ticket = sdlc.run_records.read_ticket(path.read_text(encoding="utf-8"))
         assert (ticket["change"], ticket["level"], ticket["dependents"]) == (NAME, "normal", 1)
         assert ticket["turn"] is True, "370 R9: the hand gate's ticket needs a turn"
         # Past its `SLOT_GRACE`, so it has said its place before the landing comes.
@@ -1399,7 +1390,7 @@ def test_the_hand_gate_honours_the_urgent_file(repo) -> None:
     mine = sdlc._take_ticket(common, NAME, 0, 1)
     try:
         assert [q["change"] for q in sdlc.gate_queue(repo)] == ["009-older", NAME]
-        (common / sdlc.factory_records.URGENT_FILE).write_text(
+        (common / sdlc.run_records.URGENT_FILE).write_text(
             json.dumps({"changes": {NAME: "2026-12-08T10:00:00Z"}}), encoding="utf-8"
         )
         queue = sdlc.gate_queue(repo)
@@ -1414,7 +1405,7 @@ def test_the_hand_gate_honours_the_urgent_file(repo) -> None:
 def _dead_ahead(repo: Path) -> None:
     """A `land` ticket whose lock no process holds, as a gate killed mid-wait leaves it."""
     common = _common(repo)
-    records = sdlc.factory_records
+    records = sdlc.run_records
     (common / records.TICKET_NAME.format("1-dead")).write_text(
         json.dumps({"change": "009-gone", "level": "land", "dependents": 0, "pid": 1,
                     "since": 1.0}), encoding="utf-8",
@@ -1539,8 +1530,8 @@ def test_the_hand_gates_slots_count_as_used(repo, monkeypatch) -> None:
         use = sdlc.machine_use(repo)
         assert (use["used"], use["by_kind"]) == (3, {"gate": 3}), use
         assert use["by_admission"] == {"fit": 0, "weight": 3}, use
-        [path] = _common(repo).glob(sdlc.factory_records.HOLD_GLOB)
-        hold = factory.machine_pool.read_hold(path.read_text(encoding="utf-8"))
+        [path] = _common(repo).glob(sdlc.run_records.HOLD_GLOB)
+        hold = factory.run_records.read_hold(path.read_text(encoding="utf-8"))
         assert (hold["change"], hold["kind"], hold["step"], hold["weight"]) == (
             NAME, "gate", "gate", 3
         ), hold  # fmt: skip
@@ -1602,40 +1593,46 @@ def test_the_hand_gates_wait_shows_its_cause(repo, monkeypatch) -> None:
 
 @pytest.mark.portable
 def test_the_hold_copies_are_the_factorys(repo) -> None:
-    """374 R16: a hold core writes reads through `factory.machine_pool.read_hold()` as one
+    """374 R16: a hold core writes reads through `factory.run_records.read_hold()` as one
     `machine_slots()` writes for a gate does, the same fields; the factory's `_clear_dead_holds()`
     leaves a live one and removes one whose lock is let go; a ticket core notes with a cause reads
-    through `factory.machine_pool.read_ticket()` with that cause, every other field kept."""
+    through `factory.run_records.read_ticket()` with that cause, every other field kept."""
     common = _common(repo)
     with factory.machine_pool.machine_slots(
         repo, factory.machine_pool.machine_of(4), "009-other", "gate"
     ):
-        [path] = common.glob(factory.HOLD_GLOB)
+        [path] = common.glob(factory.run_records.HOLD_GLOB)
         theirs = json.loads(path.read_text(encoding="utf-8"))
     with sdlc._hand_slot(repo, HAND_FOUR, NAME, 60):
-        [path] = common.glob(factory.HOLD_GLOB)
+        [path] = common.glob(factory.run_records.HOLD_GLOB)
         hold = json.loads(path.read_text(encoding="utf-8"))
     assert set(hold) == set(theirs), "the hand gate's hold has the factory's fields"
     token, fd = sdlc._take_hold(common, hold)
     assert token is not None
-    read = factory.machine_pool.read_hold(
-        (common / factory.HOLD_NAME.format(token)).read_text("utf-8")
+    read = factory.run_records.read_hold(
+        (common / factory.run_records.HOLD_NAME.format(token)).read_text("utf-8")
     )
-    assert read == sdlc.factory_records.read_hold(json.dumps(hold)) and read["weight"] == 3
+    assert read == sdlc.run_records.read_hold(json.dumps(hold)) and read["weight"] == 3
     assert (read["kind"], read["step"], read["admitted"]) == ("gate", "gate", "weight")
     factory.machine_pool._clear_dead_holds(common)
-    assert (common / factory.HOLD_NAME.format(token)).exists(), "a live hold was cleared"
+    assert (common / factory.run_records.HOLD_NAME.format(token)).exists(), (
+        "a live hold was cleared"
+    )
     sdlc._slot_unlock(fd)
     os.close(fd)
     factory.machine_pool._clear_dead_holds(common)
     assert not list(common.glob("sdlc-factory-gate-hold-*")), "a dead hold stayed"
     ticket, ticket_fd = sdlc._take_ticket(common, NAME, 2, 3)
     try:
-        before = json.loads((common / factory.TICKET_NAME.format(ticket)).read_text("utf-8"))
-        for cause in factory.TICKET_CAUSES:
+        before = json.loads(
+            (common / factory.run_records.TICKET_NAME.format(ticket)).read_text("utf-8")
+        )
+        for cause in factory.run_records.TICKET_CAUSES:
             sdlc._note_cause(common, ticket, cause)
-            text = (common / factory.TICKET_NAME.format(ticket)).read_text(encoding="utf-8")
-            assert factory.machine_pool.read_ticket(text)["cause"] == cause
+            text = (common / factory.run_records.TICKET_NAME.format(ticket)).read_text(
+                encoding="utf-8"
+            )
+            assert factory.run_records.read_ticket(text)["cause"] == cause
             assert json.loads(text) == {**before, "cause": cause}
     finally:
         sdlc._drop_ticket(common, ticket, ticket_fd)
@@ -1664,9 +1661,9 @@ def test_a_cause_for_a_ticket_gone_or_unread_is_dropped(repo) -> None:
     nothing and writes nothing."""
     common = _common(repo)
     sdlc._note_cause(common, "1-gone", "slots")
-    assert not (common / factory.TICKET_NAME.format("1-gone")).exists()
+    assert not (common / factory.run_records.TICKET_NAME.format("1-gone")).exists()
     for text in ("{not json", "[1]"):
-        path = common / factory.TICKET_NAME.format("1-odd")
+        path = common / factory.run_records.TICKET_NAME.format("1-odd")
         path.write_text(text, encoding="utf-8")
         sdlc._note_cause(common, "1-odd", "memory")
         assert path.read_text(encoding="utf-8") == text

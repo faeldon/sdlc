@@ -443,7 +443,7 @@ def test_head_moving_stops_the_run(tmp_path, capsys) -> None:
 
 
 def _stopped(root: Path) -> Path:
-    return root / ".sdlc" / "work" / NAME / factory.STOPPED
+    return root / ".sdlc" / "work" / NAME / factory.run_records.STOPPED
 
 
 @pytest.mark.portable
@@ -474,7 +474,7 @@ def test_the_record_is_verdicts_own_reading(tmp_path, capsys) -> None:
     assert len(out["problems"]) == 3, out["problems"]
     lines = _stopped(root).read_text(encoding="utf-8").splitlines()
     assert lines[0] == f"STOPPED: {out['way']}"
-    found = [m.group(1) for m in map(factory.PROBLEM_RE.match, lines) if m]
+    found = [m.group(1) for m in map(factory.run_records.PROBLEM_RE.match, lines) if m]
     assert found == out["problems"]
     assert _stopped(root).read_text(encoding="utf-8") == factory.stop_text(
         NAME, out["way"], out["problems"]
@@ -484,12 +484,14 @@ def test_the_record_is_verdicts_own_reading(tmp_path, capsys) -> None:
 @pytest.mark.portable
 def test_a_problem_spanning_lines_is_one_line_of_the_record() -> None:
     text = factory.stop_text(NAME, "rerun", ["one\nproblem", "two"])
-    assert [m.group(1) for m in map(factory.PROBLEM_RE.match, text.splitlines()) if m] == [
+    assert [
+        m.group(1) for m in map(factory.run_records.PROBLEM_RE.match, text.splitlines()) if m
+    ] == [
         "one problem",
         "two",
     ]
-    assert factory.STOPPED_RE.match(text.splitlines()[0]).group(1) == "rerun"
-    nxt = [m.group(1) for m in map(factory.NEXT_RE.match, text.splitlines()) if m]
+    assert factory.run_records.STOPPED_RE.match(text.splitlines()[0]).group(1) == "rerun"
+    nxt = [m.group(1) for m in map(factory.run_records.NEXT_RE.match, text.splitlines()) if m]
     assert nxt == [factory.WAYS["rerun"].format(id="008")]
 
 
@@ -523,8 +525,8 @@ def test_stop_text_writes_every_way() -> None:
     for way in factory.WAYS:
         text = factory.stop_text(NAME, way, ["it broke"])
         lines = text.splitlines()
-        assert factory.STOPPED_RE.match(lines[0]).group(1) == way, way
-        assert sdlc.factory_records.STOPPED_RE.match(lines[0]).group(1) == way, way
+        assert factory.run_records.STOPPED_RE.match(lines[0]).group(1) == way, way
+        assert sdlc.run_records.STOPPED_RE.match(lines[0]).group(1) == way, way
         words = {"id": "008", "resource": "the resource", "holder": "unknown"}
         assert lines[1] == f"NEXT: {factory.WAYS[way].format(**words)}", way
         assert factory.WAYS_WHY[way].split()[0] in text, way
@@ -532,7 +534,7 @@ def test_stop_text_writes_every_way() -> None:
     assert "/sdlc-factory:build" not in hand and "/sdlc:ship 008" in hand
     assert "/sdlc-factory:build 008" in factory.WAYS["reask"].format(id="008")
     old = "STOPPED: rerun\nNEXT: fix it\n\n- PROBLEM: it broke\n"
-    assert sdlc.factory_records.STOPPED_RE.match(old.splitlines()[0]).group(1) == "rerun"
+    assert sdlc.run_records.STOPPED_RE.match(old.splitlines()[0]).group(1) == "rerun"
 
 
 @pytest.mark.portable
@@ -872,7 +874,7 @@ def test_a_finding_takes_its_tagged_pass_else_its_roles(role, text, found) -> No
     assert factory.finding_pass(role, text) == found
     if not text.startswith("[style]"):
         assert factory._change_path(text) == found[1].split(":", 1)[0], "a tag is no path"
-    assert factory.CHANGE_RE.pattern == r"^\s*- CHANGE:\s*(.+?)\s*$", "unchanged"
+    assert factory.run_records.CHANGE_RE.pattern == r"^\s*- CHANGE:\s*(.+?)\s*$", "unchanged"
 
 
 def test_nits_are_read_and_never_verified(tmp_path) -> None:
@@ -1464,7 +1466,9 @@ def test_an_empty_untestable_answer_is_no_requirement(tmp_path, capsys) -> None:
     assert (out["next"], out["exhausted"]) == ("approve", True), out
     assert out["untestable"] == ["R3 needs a live GitHub"]
     for word in ("nonetheless", "none of R3 can run here", "n/a: R2 needs a live service"):
-        assert factory.UNTESTABLE_RE.match(f"- UNTESTABLE: {word}"), "only an empty answer"
+        assert factory.run_records.UNTESTABLE_RE.match(f"- UNTESTABLE: {word}"), (
+            "only an empty answer"
+        )
 
 
 NEXT_STEP = (
@@ -1528,7 +1532,7 @@ def test_the_review_prompt_asks_for_an_undone_kept_change_word_for_word(tmp_path
         " Raise again, word for word, any change kept last round that the rework didn't make."
         in prompt
     ), prompt
-    for role in factory.REVIEWERS:
+    for role in factory.run_records.REVIEWERS:
         text = (ROOT / "plugins" / "factory" / "agents" / f"reviewer-{role}.md").read_text("utf-8")
         assert REASK in " ".join(text.split()).split("## Later rounds")[1], role
 
@@ -1644,7 +1648,7 @@ def test_record_writes_the_runs_depth(tmp_path, capsys) -> None:
     text = _step(root).read_text(encoding="utf-8")
     assert f"DEPTH: {out['depth']}" in text.splitlines()
     assert _fields(root)["depth"] == out["depth"]
-    assert factory.read_step("STEP: build\nROUND: 1\n")["depth"] is None
+    assert factory.run_records.read_step("STEP: build\nROUND: 1\n")["depth"] is None
     assert "DEPTH" not in factory.step_text({"next": "build", "round": 1}, "2026-11-19T10:00:00Z")
 
 
@@ -1658,9 +1662,9 @@ def test_record_writes_an_early_stops_reason(tmp_path, capsys) -> None:
     _kept_again(_change(tmp_path))
     _, out = _record(root, capsys, _head(root))
     assert (out["next"], out["stuck"]) == ("approve", ["code: src/a.py:1: rename a"])
-    text = (root / ".sdlc" / "work" / NAME / factory.STEP).read_text(encoding="utf-8")
+    text = (root / ".sdlc" / "work" / NAME / factory.run_records.STEP).read_text(encoding="utf-8")
     assert "\n- STUCK: code: src/a.py:1: rename a\n" in text, text
-    got = factory.read_step(text)
+    got = factory.run_records.read_step(text)
     assert (got["stuck"], got["untestable"]) == (["code: src/a.py:1: rename a"], [])
     line = "R4: the drawer reads well: judged by eye, no test can show it"
     root = _change(tmp_path / "untestable")
@@ -1825,7 +1829,7 @@ def test_a_decided_move_names_the_move_step(tmp_path, capsys) -> None:
     root = _move_run(tmp_path)
     out = _verdicts(root, capsys)
     assert (out["next"], out["moving"]) == ("move", {"decision": "D1", "requirement": "R2"}), out
-    assert "move" in factory.STEPS and "move" in factory.PAUSES
+    assert "move" in factory.STEPS and "move" in factory.run_records.PAUSES
     spec = root / ".sdlc" / "work" / NAME / "spec.md"
     spec.write_text(MOVED_SPEC, encoding="utf-8")
     out = _verdicts(root, capsys)
@@ -2075,8 +2079,8 @@ def test_an_escalate_with_no_reason_it_reads_is_a_stop(tmp_path, capsys) -> None
     out = _verdicts(root, capsys)
     assert (out["next"], out["way"], out["mend"]) == ("stop", "mend", ["approver"]), out
     assert factory.NO_REASON in out["problems"], out["problems"]
-    (folder / factory.MENDED).parent.mkdir(parents=True, exist_ok=True)
-    (folder / factory.MENDED).write_text("approver 1\n", encoding="utf-8")
+    (folder / factory.run_records.MENDED).parent.mkdir(parents=True, exist_ok=True)
+    (folder / factory.run_records.MENDED).write_text("approver 1\n", encoding="utf-8")
     out = _verdicts(root, capsys)
     assert (out["next"], out["way"], out["reask"]) == ("stop", "reask", ["approver"]), out
 
@@ -2602,7 +2606,7 @@ def test_a_decided_amendment_names_the_amend_step(tmp_path, capsys) -> None:
     root = _amend_run(tmp_path)
     out = _verdicts(root, capsys)
     assert (out["next"], out["amending"]) == ("amend", {"decision": "D1", "words": AMEND_WORDS})
-    assert "amend" in factory.STEPS and "amend" in factory.PAUSES
+    assert "amend" in factory.STEPS and "amend" in factory.run_records.PAUSES
     spec = root / ".sdlc" / "work" / NAME / "spec.md"
     spec.write_text(AMENDED_SPEC, encoding="utf-8")
     out = _verdicts(root, capsys)
@@ -2793,7 +2797,7 @@ def test_a_decided_before_build_step_leaves_the_persons_steps(tmp_path, capsys, 
             "the admin"
         )
         assert line in text, text
-        ticked = line.replace("- [ ]", "- [x]") + f"{factory.DECIDED}{answer}"
+        ticked = line.replace("- [ ]", "- [x]") + f"{factory.run_records.DECIDED}{answer}"
         path.write_text(text.replace(line, ticked), encoding="utf-8")
     want = ["R4: create the tables, the admin"] if listed else []
     assert factory.person_steps(folder) == want

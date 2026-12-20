@@ -24,7 +24,7 @@ pytestmark = pytest.mark.usefixtures("as_the_person")
 
 
 def _ledger(root: Path) -> Path:
-    return factory._slot_dir(root) / factory.SUPERVISOR_LEDGER
+    return factory._slot_dir(root) / factory.run_records.SUPERVISOR_LEDGER
 
 
 def _words(root: Path, text: str = WORDS) -> Path:
@@ -131,10 +131,12 @@ def test_a_new_line_reads_under_the_old_keys(tmp_path, capsys) -> None:
     _words(root)
     assert _instruct(capsys, tree, None, "2")[0] == 0
     (row,) = _rows(root)
-    assert set(factory.INSTRUCTION_LINE_KEYS) <= set(row), row
+    assert set(factory.run_records.INSTRUCTION_LINE_KEYS) <= set(row), row
     assert isinstance(row["names"], list) and row["until"] is None and row["points"] == [], row
     assert row["rank"] == 2 and type(row["rank"]) is int and row["check"] is None, row
-    rows, problems = factory.read_instructions(_ledger(root).read_text(encoding="utf-8"))
+    rows, problems = factory.run_records.read_instructions(
+        _ledger(root).read_text(encoding="utf-8")
+    )
     assert problems == [] and [r["id"] for r in rows] == ["S1"]
     _words(root)
     assert _instruct(capsys, tree)[0] == 0
@@ -329,11 +331,11 @@ def test_set_gives_a_line_a_new_name(tmp_path, capsys) -> None:
 def test_a_line_with_no_name_reads_as_before() -> None:
     """494: a row written before names reads `name: null`; a `name` that is neither text nor
     null, on a `line` or `set` row, is a problem and no row."""
-    rows, problems = factory.read_instructions(json.dumps(GOOD_ROW) + "\n")
-    assert problems == [] and factory.instruction_state(rows, [])[0]["name"] is None
+    rows, problems = factory.run_records.read_instructions(json.dumps(GOOD_ROW) + "\n")
+    assert problems == [] and factory.run_records.instruction_state(rows, [])[0]["name"] is None
     for bad in (GOOD_ROW | {"name": 3}, {"kind": "set", "id": "S1", "at": "b", "by": "person",
                                          "name": ["x"]}):  # fmt: skip
-        rows, problems = factory.read_instructions(json.dumps(bad) + "\n")
+        rows, problems = factory.run_records.read_instructions(json.dumps(bad) + "\n")
         assert rows == [] and problems == ["line 1: not a line, close or set row"], bad
 
 
@@ -356,7 +358,9 @@ def test_instruct_records_a_clarified_line_with_the_persons_words(tmp_path, caps
     (row,) = _rows(root)
     assert (row["words"], row["clarified_from"], row["check"]) == (
         WORDS, said, "count the open seeds"), row  # fmt: skip
-    rows, problems = factory.read_instructions(_ledger(root).read_text(encoding="utf-8"))
+    rows, problems = factory.run_records.read_instructions(
+        _ledger(root).read_text(encoding="utf-8")
+    )
     assert problems == [] and rows == [row]
     _, listed = _run(capsys, factory.cmd_instruct_list, tree)
     assert [i["clarified_from"] for i in listed["instructions"]] == [said], listed
@@ -454,10 +458,14 @@ def test_a_line_closes_when_its_change_lands(tmp_path, capsys) -> None:
     intent = root / ".claude/worktrees/291-later-dropped/.sdlc/work/291-later-dropped/intent.md"
     intent.write_text(intent.read_text(encoding="utf-8").replace("stage: build", "stage: dropped"),
                       encoding="utf-8", newline="\n")  # fmt: skip
-    rows, problems = factory.read_instructions(_ledger(root).read_text(encoding="utf-8"))
+    rows, problems = factory.run_records.read_instructions(
+        _ledger(root).read_text(encoding="utf-8")
+    )
     assert problems == []
     closed = list(factory.closes(root, "main")[0])
-    states = {s["id"]: s for s in factory.instruction_state(rows, closed, ["288-open-one"])}
+    states = {
+        s["id"]: s for s in factory.run_records.instruction_state(rows, closed, ["288-open-one"])
+    }
     assert states["S1"]["open"] is False and states["S1"]["why"] == "landed", states
     assert states["S2"]["open"] is True and states["S2"]["stale"] is True, states
     assert states["S3"]["open"] is True and states["S3"]["stale"] is False, states
@@ -472,7 +480,7 @@ def test_a_malformed_row_is_skipped_and_counted() -> None:
     text = 'not json\n{"kind": "line", "id": "S1"}\n' + json.dumps(
         {"kind": "line", "id": "S2", "at": "2026-12-18T00:00:00Z", "by": "person", "words": "w",
          "names": ["8"], "until": "said", "points": []}) + "\n"  # fmt: skip
-    rows, problems = factory.read_instructions(text)
+    rows, problems = factory.run_records.read_instructions(text)
     assert [r["id"] for r in rows] == ["S2"] and len(problems) == 2, (rows, problems)
 
 
@@ -489,10 +497,10 @@ def test_a_row_of_the_wrong_types_is_a_problem() -> None:
     text, is a problem and no row, so nothing that reads the rows meets it."""
     for n, wrong in enumerate(WRONG_TYPES, 2):
         text = json.dumps(GOOD_ROW) + "\n" + json.dumps(GOOD_ROW | wrong | {"id": f"S{n}"}) + "\n"
-        rows, problems = factory.read_instructions(text)
+        rows, problems = factory.run_records.read_instructions(text)
         assert [r["id"] for r in rows] == ["S1"], (wrong, rows)
         assert problems == ["line 2: not a line, close or set row"], (wrong, problems)
-        assert factory.instruction_state(rows, [], None)[0]["id"] == "S1"
+        assert factory.run_records.instruction_state(rows, [], None)[0]["id"] == "S1"
 
 
 def test_list_prints_open_lines_and_writes_nothing(tmp_path, capsys) -> None:
@@ -584,9 +592,9 @@ def test_set_rows_apply_and_bad_ones_are_problems() -> None:
     whole number of at least 1 or null, a check that isn't text, nothing to set or a field
     missing is a problem and skipped, as is a `line` row of such a rank or check; a `set` row
     naming no line is ignored, no problem."""
-    rows, problems = factory.read_instructions(SET_TEXT)
+    rows, problems = factory.run_records.read_instructions(SET_TEXT)
     assert problems == [f"line {n}: not a line, close or set row" for n in (3, 4, 5, 8, 9, 10, 11)]
-    states = factory.instruction_state(rows, [], None)
+    states = factory.run_records.instruction_state(rows, [], None)
     assert [(s["id"], s["rank"], s["check"]) for s in states] == [
         ("S1", 1, "count"), ("S2", 2, "c")], states  # fmt: skip
     assert states[0]["words"] == "one\ntwo"

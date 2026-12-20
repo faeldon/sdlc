@@ -970,7 +970,7 @@ def _extra_report(captured: list[dict]) -> dict:
 
 def _records_at(home: Path, rec: dict):
     """`show` and `listing` over a closed change's folder at its own commit, as
-    `factory_records` takes them: `show(rel)` the file `<folder>/<rel>`, or None; `listing(rel)`
+    `run_records` takes them: `show(rel)` the file `<folder>/<rel>`, or None; `listing(rel)`
     every path under `<folder>/<rel>`, one a line, relative to the folder."""
     sha, folder = rec["sha"], f"{sdlc.work_rel(home)}/{rec['name']}"
 
@@ -1045,13 +1045,13 @@ def _version_order(version: str) -> tuple:
 
 def _rework_causes(weighed: list[dict]) -> dict:
     """`cost.waste.rework_causes` (344 R7): over the `weighed` changes with a rework run, each
-    cause's (`factory_records.REWORK_CAUSES`, in its order) dollars, minutes, runs, `rounds` (the
+    cause's (`run_records.REWORK_CAUSES`, in its order) dollars, minutes, runs, `rounds` (the
     distinct change and round sent back that gave it a share; a share sent back by no round
     counts in none) and changes, its dollars to six places as each share is, from
-    `factory_records.rework_causes()`'s shares; with `n` and coverage, a change measured when none
+    `run_records.rework_causes()`'s shares; with `n` and coverage, a change measured when none
     of its rework is `unattributed`, else missing under the first of `REWORK_MISSING` its runs
     give."""
-    fr = sdlc.factory_records
+    fr = sdlc.run_records
     reworked = [c for c in weighed if any(c["causes"])]
     causes: dict[str, dict] = {}
     for cause in fr.REWORK_CAUSES:
@@ -1084,7 +1084,7 @@ def _rework_causes(weighed: list[dict]) -> dict:
 
 def _cost(home: Path, changes: list[dict], dropped: list[dict]) -> dict:
     """The Cost pillar's figures (174 R7–R9), from each closed change's own commit and each
-    dropped change's tip, through `factory_records.spend_rows()` alone: dollars and agent-minutes
+    dropped change's tip, through `run_records.spend_rows()` alone: dollars and agent-minutes
     per landed change by tier, over the landed changes with dollars, and by tier and the plugin
     version each was closed with (`per_version`, `_plugin_version()`); the waste share and its
     parts, over the changes (landed and dropped) with dollars and no row from before purposes;
@@ -1094,7 +1094,7 @@ def _cost(home: Path, changes: list[dict], dropped: list[dict]) -> dict:
     `--metrics`. Each figure carries its `n` and coverage, and is null, never 0, with nothing to
     divide by. `_landed` is each landed change's read (`rec`, `usd`, `rows`), which `by_way()`
     weighs and its callers pop. Read-only."""
-    fr = sdlc.factory_records
+    fr = sdlc.run_records
     read = []
     for rec, gone in [*((c, False) for c in changes), *((d, True) for d in dropped)]:
         show = _records_at(home, rec)[0]
@@ -1197,13 +1197,13 @@ def _stop_order(counts: Counter, names: tuple[str, ...] = ()) -> dict:
 
 def _autonomy(home: Path, changes: list[dict]) -> tuple[dict, list[str]]:
     """How often the window's factory changes needed the person, from the records each run left
-    in its change's commit (`factory_records.autonomy_counts()`), and a problem for each decision
+    in its change's commit (`run_records.autonomy_counts()`), and a problem for each decision
     file no answer reads. A change built by hand counts only in `by_hand`: every figure is over
     the factory changes, carries its `n`, and is null, never 0, when `n` is 0."""
     problems: list[str] = []
     found = []
     for rec in changes:
-        counts = sdlc.factory_records.autonomy_counts(*_records_at(home, rec))
+        counts = sdlc.run_records.autonomy_counts(*_records_at(home, rec))
         if counts is not None:
             found.append((rec, counts))
         for rel in (counts or {}).get("unread") or []:
@@ -1220,7 +1220,7 @@ def _autonomy(home: Path, changes: list[dict]) -> tuple[dict, list[str]]:
 
     # Every look mark the person gave (465 R13): `seen` and `checked` before 465, `accepted`,
     # `filed` and `fixed` since.
-    looked = sum(get("looks", k) for k in sdlc.factory_records.LOOK_ASKED)
+    looked = sum(get("looks", k) for k in sdlc.run_records.LOOK_ASKED)
     asked = get("blocking", "answered") + get("defaults", "kept") + get("defaults", "changed")
     asked += looked
     ruled = get("defaults", "kept") + get("defaults", "changed")
@@ -1242,7 +1242,7 @@ def _autonomy(home: Path, changes: list[dict]) -> tuple[dict, list[str]]:
         unshaped += never.get("unshaped") or 0
         for split, counts in asked_by.items():
             counts.update(c.get(f"asked_{split}") or {})
-    reasons = (*sdlc.factory_records.QUESTION_REASONS, "other", "look")
+    reasons = (*sdlc.run_records.QUESTION_REASONS, "other", "look")
     return {
         "factory": n,
         "by_hand": len(changes) - n,
@@ -1298,17 +1298,17 @@ def _autonomy(home: Path, changes: list[dict]) -> tuple[dict, list[str]]:
             "per_change": _share(mends, n),
             "n": n,
             # Each mend under every cause its record names (290): `unknown` before it was kept.
-            "by_cause": _stop_order(causes, sdlc.factory_records.MEND_CAUSE_NAMES),
+            "by_cause": _stop_order(causes, sdlc.run_records.MEND_CAUSE_NAMES),
             "by_role": _stop_order(roles),
             "never_ran": {
                 "mends": sum(never_roles.values()),
                 "by_role": _stop_order(never_roles),
-                "by_shape": _stop_order(never_shapes, sdlc.factory_records.NEVER_RAN_SHAPES),
+                "by_shape": _stop_order(never_shapes, sdlc.run_records.NEVER_RAN_SHAPES),
                 "unshaped": unshaped,
             },
         },
         "looks": {
-            **{k: get("looks", k) for k in sdlc.factory_records.LOOK_ASKED},
+            **{k: get("looks", k) for k in sdlc.run_records.LOOK_ASKED},
             "open": get("looks", "open"),
             "seen_share": _share(get("looks", "seen"), looked),
             "n": looked,
@@ -1369,7 +1369,7 @@ def spec_view(home: Path, changes: list[dict]) -> dict:
             source = "history"
             try:
                 show, listing = _records_at(home, rec)
-                counts = sdlc.factory_records.spec_counts(show, listing)
+                counts = sdlc.run_records.spec_counts(show, listing)
                 folder = f"{sdlc.work_rel(home)}/{rec['name']}"
                 counts = sdlc.with_hand_spec(counts, home, rec["sha"], folder)
                 line = sdlc.metrics.spec_line(show("spec.md"), counts, 2)
@@ -1651,13 +1651,13 @@ def _use_figures(sums: dict) -> dict:
 
 def _machine_use(found: list[dict], recs: list[dict] | None = None) -> dict:
     """What the factory changes' heavy steps used of the machine (360 R13), from the rows each
-    committed (`pipeline_counts()`' `machine_use`), summed by `factory_records.use_by_step()`:
+    committed (`pipeline_counts()`' `machine_use`), summed by `run_records.use_by_step()`:
     `steps`, per step that ran, `_use_figures()` with `changes`, the changes it ran in, of `n`,
     the factory changes; and `changes`, those with any row. A change with no rows is unmeasured,
     never a use of 0. Steps are never summed into one another, so there is no total. With
     `recs`, each change's record, a step run on two or more machine groups gains `by_class`, the
     same figures per group (372 R10)."""
-    records = sdlc.factory_records
+    records = sdlc.run_records
     recs = recs if recs is not None else [None] * len(found)
     rows = [r for c in found for r in c["machine_use"]]
     sums = records.use_by_step(rows)
@@ -1735,7 +1735,7 @@ def _gated(window: list[dict], landings: list[dict]) -> dict:
 
 def _pipeline(home: Path, changes: list[dict], previous: list[dict] | None) -> dict:
     """Where the pipeline spends time and takes risks (175), from the records each factory run
-    left in its change's commit (`factory_records.pipeline_counts()`) and its `Sdlc-Landed`: the
+    left in its change's commit (`run_records.pipeline_counts()`) and its `Sdlc-Landed`: the
     gates' seconds and slot waits, this window and the one before (`previous`, None with no
     retrospective before it); the red-gate rate per build; the landing's gates, ejections,
     bisections, base moves, accept stops and conflicts, over the changes a factory landing made;
@@ -1750,7 +1750,7 @@ def _pipeline(home: Path, changes: list[dict], previous: list[dict] | None) -> d
     `Sdlc-Machine` class (372): `classes` lists them, `unknown` counts the changes with none, the
     duration figures split by class only when mixed, and `gates.mix` notes a trend the machine
     mix may have made (`_mix_notes()`). Read-only."""
-    counts = sdlc.factory_records.pipeline_counts
+    counts = sdlc.run_records.pipeline_counts
     window = [{"rec": rec, "counts": counts(*_records_at(home, rec))} for rec in changes]
     found = [c["counts"] for c in window if c["counts"] is not None]
     recs = [c["rec"] for c in window if c["counts"] is not None]
@@ -1885,7 +1885,7 @@ def _pipeline(home: Path, changes: list[dict], previous: list[dict] | None) -> d
                 ),  # fmt: skip
                 "use": {
                     step: _use_figures(sums)
-                    for step, sums in sdlc.factory_records.use_by_step(
+                    for step, sums in sdlc.run_records.use_by_step(
                         c["counts"]["machine_use"]
                     ).items()
                 },
@@ -4837,7 +4837,7 @@ def _overrides(home: Path, changes: list[dict], dropped: list[dict]) -> dict:
     tip, over the changes a factory run built (a `decision.md`): the train's ejections by cause
     and its stops by train, from `runs/ejections.jsonl` (a stop row from before it named its
     train counts once per change), and the fixes the person asked for at landing. Null over 0."""
-    fr = sdlc.factory_records
+    fr = sdlc.run_records
     n, fixes = 0, 0
     causes: Counter = Counter()
     trains: set = set()
@@ -5265,13 +5265,13 @@ def _agents(changes: list[dict]) -> dict:
     """How the window's factory agents worked, from each `Close` commit's `Sdlc-Role` lines:
     grouped by role and model (`unknown` with no `model=`), each group's changes, runs, and the
     per-change median of each count in `metrics.BEHAVIOURS`, a role from before read as its name
-    now (`factory_records.RENAMED`: the verifier is the arbiter). A role line without `edits=` was
+    now (`run_records.RENAMED`: the verifier is the arbiter). A role line without `edits=` was
     closed before they were counted: `unrecorded`, in no group. `changes` holds each change's
     own rows, in close order: `cmd_retro()` prints them only with `--metrics`."""
     counts = sdlc.metrics.BEHAVIOURS
     rows: list[dict] = []
     unrecorded = 0
-    renamed = sdlc.factory_records.RENAMED
+    renamed = sdlc.run_records.RENAMED
     for rec in changes:
         for role, fields in sorted(((rec.get("metrics") or {}).get("roles") or {}).items()):
             role = renamed.get(role, role)

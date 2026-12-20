@@ -33,8 +33,9 @@ whose yes still stands (`factory.only_waiting()`, 421).
 The line between here and `factory.py` is a rule `tests/test_modules.py` holds: a function lives
 here when it is one of the hold's named entries or only code here calls it; anything `factory.py`
 or another of its modules also calls stays there. So `factory.py` keeps every constant, regex and
-path this code reads (`factory_records.py`'s copies of `HELD` and its regexes are pinned against
-`factory.py`'s globals), `depends_ids()`, which the gate queue and the seed path read too, and the
+path this code reads but the hold record's own names and readers, which are `run_records.py`'s
+(`HELD` and its regexes, `held()`, `held_approves()`), read as `factory.run_records.<name>`,
+`depends_ids()`, which the gate queue and the seed path read too, and the
 `hold` command's adapter in its registry.
 
 `factory.py` loads this file by path and binds `factory` here to a live view of its own names right
@@ -231,52 +232,26 @@ def held_lines(waits: list[dict], hold: dict) -> list[str]:
     return lines
 
 
-def held(folder: Path) -> list[str] | None:
-    """The ids `runs/held.md` says the change was held on, or None without a readable record."""
-    try:
-        text = (folder / factory.HELD).read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return None
-    for line in text.splitlines():
-        if m := factory.HELD_RE.match(line):
-            return [i.strip() for i in m.group(1).split(",") if i.strip()]
-    return None
-
-
 def held_record(folder: Path) -> dict | None:
     """`runs/held.md` read whole (303): `on`, the ids it waits on; `since`; `approves`, `build`,
     `spec` or None for a plain hold; `run`, the approved run's digest; `seen`, the ids of the
     overlaps the yes saw beside them (`SEEN:`, empty without one); `released`, the stamp
     `hold --release` wrote, or None; and `text`. None without a record with a `HELD:` line."""
     try:
-        text = (folder / factory.HELD).read_text(encoding="utf-8", errors="replace")
+        text = (folder / factory.run_records.HELD).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None
-    on = held(folder)
+    on = factory.run_records.held(folder)
     if on is None:
         return None
     found: dict = {"on": on, "text": text}
-    for key, regex in (("since", factory.SINCE_RE), ("approves", factory.APPROVES_RE),
-                       ("run", factory.RUN_RE), ("released", factory.RELEASED_RE)):  # fmt: skip
+    for key, regex in (("since", factory.run_records.SINCE_RE),
+                       ("approves", factory.run_records.APPROVES_RE), ("run", factory.RUN_RE),
+                       ("released", factory.run_records.RELEASED_RE)):  # fmt: skip
         found[key] = next((m.group(1) for m in map(regex.match, text.splitlines()) if m), None)
     seen = next((m.group(1) for m in map(factory.SEEN_RE.match, text.splitlines()) if m), "")
     found["seen"] = [i.strip() for i in seen.split(",") if i.strip()]
     return found
-
-
-def held_approves(folder: Path) -> str | None:
-    """What an unspent hold approves (303 R9): `build` or `spec`, from its `APPROVES:` line, or
-    None for a plain hold, one with no `HELD:` line, or one `hold --release` spent."""
-    try:
-        text = (folder / factory.HELD).read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return None
-    lines = text.splitlines()
-    if not any(factory.HELD_RE.match(x) for x in lines) or any(
-        factory.RELEASED_RE.match(x) for x in lines
-    ):
-        return None
-    return next((m.group(1) for m in map(factory.APPROVES_RE.match, lines) if m), None)
 
 
 def _change_trees(root: Path) -> dict[str, dict]:
@@ -287,7 +262,7 @@ def _change_trees(root: Path) -> dict[str, dict]:
         if not factory.DIR_RE.match(branch) or not intent.is_file():
             continue
         text = intent.read_text(encoding="utf-8")
-        found[branch] = {"tree": path, "stage": factory.frontmatter(text).get("stage"),
+        found[branch] = {"tree": path, "stage": factory.run_records.frontmatter(text).get("stage"),
                          "depends_on": factory.depends_ids(text)}  # fmt: skip
     return found
 
@@ -558,8 +533,10 @@ def change_texts(folder: Path) -> list[str]:
     texts = [(folder / "intent.md").read_text(encoding="utf-8")]
     spec = folder / "spec.md"
     text = spec.read_text(encoding="utf-8") if spec.is_file() else ""
-    if (not text or factory._scaffold(text)) and (folder / factory.SPEC_DRAFT).is_file():
-        text = (folder / factory.SPEC_DRAFT).read_text(encoding="utf-8")
+    if (not text or factory._scaffold(text)) and (
+        folder / factory.run_records.SPEC_DRAFT
+    ).is_file():
+        text = (folder / factory.run_records.SPEC_DRAFT).read_text(encoding="utf-8")
     return [*texts, text] if text else texts
 
 
@@ -636,9 +613,9 @@ def release_state(root: Path, folder: Path, start: dict) -> dict | None:
     if record is None or record["approves"] is None:
         return None
     why = []
-    if not factory.vouched(root, folder, folder / factory.HELD):
-        why.append(f"{factory.HELD.as_posix()} isn't one the script wrote: the records ledger "
-                   "doesn't vouch for it")  # fmt: skip
+    if not factory.vouched(root, folder, folder / factory.run_records.HELD):
+        why.append(f"{factory.run_records.HELD.as_posix()} isn't one the script wrote: the "
+                   "records ledger doesn't vouch for it")  # fmt: skip
     if record["released"]:
         why.append(f"its yes was spent: released {record['released']}")
     base = start.get("base") or factory._base(root)
@@ -712,7 +689,7 @@ def spend_hold(root: Path, folder: Path) -> str:
     text = held_record(folder)["text"]
     stamp = factory._stamp_of(factory._clock())
     text = (text if text.endswith("\n") else text + "\n") + f"RELEASED: {stamp}\n"
-    path = folder / factory.HELD
+    path = folder / factory.run_records.HELD
     factory._vouch(root, folder, path, text)
     path.write_text(text, encoding="utf-8", newline="\n")
     return stamp
@@ -728,14 +705,15 @@ def hold_release(root: Path, ident: str) -> int:
     out: dict = {"change": folder.name}
     state = release_state(root, folder, start)
     if state is None:
-        why = f"{factory.HELD.as_posix()} approves no run: a plain hold asks again at start"
+        held = factory.run_records.HELD.as_posix()
+        why = f"{held} approves no run: a plain hold asks again at start"
         return factory.emit({**out, "refusals": [why]}, 1)
     if not state["starts"]:
         return factory.emit({**out, "released": state, "refusals": state["why"]}, 1)
     try:
         stamp = spend_hold(root, folder)
     except OSError as e:
-        why = f"couldn't vouch for {factory.HELD.as_posix()}, so wrote nothing: {e}"
+        why = f"couldn't vouch for {factory.run_records.HELD.as_posix()}, so wrote nothing: {e}"
         return factory.emit({**out, "refusals": [why]}, 1)
     return factory.emit(
         {**out, "approves": state["approves"], "on": state["on"], "released": stamp}
@@ -765,7 +743,9 @@ def hold_wait(root: Path, ident: str) -> int:
         if record is None:
             break
         try:
-            meta = factory.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
+            meta = factory.run_records.frontmatter(
+                (folder / "intent.md").read_text(encoding="utf-8")
+            )
         except (OSError, UnicodeDecodeError):
             break
         tier = int(meta["tier"]) if meta.get("tier", "").isdigit() else None
@@ -821,7 +801,7 @@ def cmd_hold(
         return factory.emit({"refusals": [refusal]}, 1)
     intent = folder / "intent.md"
     text = intent.read_text(encoding="utf-8")
-    meta = factory.frontmatter(text)
+    meta = factory.run_records.frontmatter(text)
     tier = int(meta["tier"]) if meta.get("tier", "").isdigit() else None
     stage = meta.get("stage")
     out: dict = {"change": folder.name, "refusals": []}
@@ -879,7 +859,7 @@ def cmd_hold(
         merged.setdefault(_id_key(each), each)
     ids = [merged[k] for k in sorted(merged)]
     held_text = set_depends(text, ids)
-    record = folder / factory.HELD
+    record = folder / factory.run_records.HELD
     seen = []
     if approves:
         # The overlaps the yes saw beside what it holds on, which the train absorbs (302 R9): every
@@ -903,7 +883,8 @@ def cmd_hold(
             try:
                 factory._vouch(root, folder, record, body)
             except OSError as e:
-                why = f"couldn't vouch for {factory.HELD.as_posix()}, so wrote nothing: {e}"
+                held = factory.run_records.HELD.as_posix()
+                why = f"couldn't vouch for {held}, so wrote nothing: {e}"
                 return factory.emit({**out, "refusals": [why]}, 1)
     if held_text != text:
         intent.write_text(held_text, encoding="utf-8", newline="\n")

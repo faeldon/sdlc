@@ -28,7 +28,7 @@ a Tier 2 spec failed is a line of its own, from git alone:
 `Sdlc-Spec: requirements=<n> model=<m> revisions=<n> drift=<lines> drift_reqs=<n>
 drift_ids=R<a>,R<b> untestable=<n> escalations=<n> escalations_cited=<n> restarts=<n>
 restarts_cited=<n>`, read back as `spec`, from the landed `spec.md` and
-`factory_records.spec_counts()`: `model` is the spec-writer's (`unknown` with none recorded,
+`run_records.spec_counts()`: `model` is the spec-writer's (`unknown` with none recorded,
 `hand` for a spec written by hand, which has `requirements` and `model` alone, the run's own
 fields when the factory built it, and drift when its intent's `spec_hash:` names the blob
 `sdlc.py mark-spec` recorded at its yes, built by the factory or not), drift is the
@@ -213,7 +213,7 @@ What each kind of heavy factory step used of the machine, on lines of their own 
 
     use_trailers(by_step)                         -> [line]    `Sdlc-Use`, one per step
 
-`by_step` is `factory_records.use_by_step()` over the change's `runs/machine-use.jsonl`, the
+`by_step` is `run_records.use_by_step()` over the change's `runs/machine-use.jsonl`, the
 rows `factory.py` writes as each step that held slots ends: its children's CPU and peak memory
 from the operating system's accounting, `getrusage(RUSAGE_CHILDREN)`. `Sdlc-Use: <step> runs=<n>
 wall=<s> cpu=<s> share=<core-s> slots=<slot-s> peak_mb=<n>`, whole numbers, one line a step in
@@ -1801,7 +1801,7 @@ USE_STEPS = ("gate", "build", "check", "precheck", "accept", "agent")
 
 
 def use_trailers(by_step: dict) -> list[str]:
-    """`Sdlc-Use` lines from `factory_records.use_by_step()`' sums (360 R11): one a step, in
+    """`Sdlc-Use` lines from `run_records.use_by_step()`' sums (360 R11): one a step, in
     `USE_STEPS` order then the rest by name, whole numbers, `peak_mb` only when known."""
     order = [*(s for s in USE_STEPS if s in by_step), *sorted(set(by_step) - set(USE_STEPS))]
     lines = []
@@ -2180,7 +2180,7 @@ def _drift(draft: str, spec: str) -> int:
 
 def spec_line(spec: str | None, counts: dict | None, tier: int) -> str | None:
     """The `Sdlc-Spec` line of a Tier 2 change, from its committed `spec.md` and
-    `factory_records.spec_counts()`' result: `requirements=` and `model=` always, every other
+    `run_records.spec_counts()`' result: `requirements=` and `model=` always, every other
     field only when it can be known, never written as 0 in its place. None for any other tier, or
     with no spec. Numbers, model words and `R<n>` ids only: the spec's text and a decision's
     reasons are read only to count."""

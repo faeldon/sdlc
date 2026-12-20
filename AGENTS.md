@@ -66,17 +66,21 @@ answers to the guides, read block by block (`doc_units()`). REFERENCE.md, *The d
 *Templates*.
 
 **Modules loaded by path.** `retro.py`, `board.py`, `closing.py`, `updates.py`, `ci_reading.py`,
-`upstream.py`, `metrics.py`, `indicators.py`, `factory_records.py` and the trackers are loaded by
+`upstream.py`, `metrics.py`, `indicators.py`, `run_records.py` and the trackers are loaded by
 path, never imported: `uv run --script` and the tests put different directories on `sys.path`.
 `retro.py`, `board.py`, `closing.py`, `updates.py` (the update check), `ci_reading.py` (the base
 branch's CI) and `upstream.py` (a bug filed on the plugin's repo) are bound to a live view of
 `sdlc.py`'s globals and call what they share as `sdlc.<name>`, so a test's stand-in reaches them;
 `board.py` loads only when `board` runs. The factory's `landing.py`, `train.py` and
 `patch_round.py` are bound the same way to `factory.py`'s, as `factory.<name>`, and reach each
-other through it (`factory.train.<name>`). `metrics.py`, `indicators.py` and `factory_records.py`
+other through it (`factory.train.<name>`). `metrics.py`, `indicators.py` and `run_records.py`
 are pure: no subprocess and no import of `sdlc.py`; the board, close and retro reach
-`factory_records.py` through their binding, as `sdlc.factory_records`. `closing.py`, `landing.py`
-and `train.py` are apart so `[review] sensitive` can name them: a function lives there when it is
+`run_records.py` through their binding, as `sdlc.run_records`. `run_records.py` is the one reader
+of a factory run's records (495), loaded by both scripts with nothing bound into it: by `sdlc.py`
+from beside it, and by `factory.py` from beside the `sdlc.py` of its own version that
+`sdlc_path()` names. A record is parsed there alone: no factory script defines a name it defines,
+but the pairs `tests/test_modules.py` lists in `KEPT_APART`. `closing.py`, `landing.py` and
+`train.py` are apart so `[review] sensitive` can name them: a function lives there when it is
 close's, the push's, the lock's, the landing's or the train's, or only code there calls it
 (`tests/test_modules.py`). Each module's docstring is its contract.
 
@@ -214,8 +218,8 @@ run at `stage: test`, and only there, where its green record clears the approver
 reasons (`needs_of()`). Its columns name the state of the work, the same for either tool, by
 `column()`, which lives in `sdlc.py` beside `needs_of()` and `seen_stage()`, so `status` prints its
 sections by the same rule without loading the board. It reads a factory run's files through
-`scripts/factory_records.py`, as `status`, the hand gate and close do, its copies of `factory.py`'s
-parsing pinned by `tests/test_modules.py`, and the page builds every node with `textContent`, never
+`scripts/run_records.py`, as `status`, the hand gate, close and the factory itself do, and the
+page builds every node with `textContent`, never
 from a string of HTML. Its register is one `next_up()` call, as `status` makes it, reshaped and
 never ranked again (`register()`), and a seed group the factory drafts before any change exists
 is a card of its own from its folder under `.sdlc/reports/seeds/` (`seed_drafts()`), never a
@@ -355,18 +359,18 @@ files, for the hand gate (`_machine_at()`, `_hand_slot()`), the base branch's `f
 setup's drift of the keys the factory is dropping or has dropped (`FACTORY_KEYS`,
 `_factory_drift()`, pinned to its `REMOVED_KEYS`, and its copy of `key_line()`, pinned), and
 appends the hand gate's line to the factory's records ledger in the git common dir (`_vouch()`,
-its line `factory_records.py`'s copy, pinned), writes the hand gate's ticket in the gate queue
-there while it waits, its cause noted (`_note_cause()`), and the hand gate's hold there while it
-holds its slots (`_take_hold()`, `_hand_slot()`, 309, 374), the three files core
-writes for the factory to read, its copies pinned, and reads the queue's tickets and the person's
-urgent marks, for the hand gate, `status` and the board (`gate_queue()`), and the holds of the
-steps holding slots and the last memory reading (`HOLD_NAME`, `MACHINE_READING`), for the board's
-strip and `status`'s `Machine` line (`machine_use()`, 359, 366), and the `claude` version the
-newest per-command session ran under (`CLAUDE_SEEN`), for `status`'s newer-`claude` note (425),
-and the owed record each factory command leaves as it ends (`runs/owed.md`) and the busy locks
-each `agent`, `gate`, `check` and `precheck` holds there for its life (`BUSY_GLOB`, tried
-read-only), for `status`'s and the board's Stalled (`stalled_of()`, `busy_held()`, 435),
-never removing one but the hand
+its line `run_records.ledger_line()`, the factory's own), writes the hand gate's ticket in the
+gate queue there while it waits, its cause noted (`_note_cause()`), and the hand gate's hold
+there while it holds its slots (`_take_hold()`, `_hand_slot()`, 309, 374), the three files core
+writes for the factory to read, their names and readers `run_records.py`'s, and reads the
+queue's tickets and the person's urgent marks, for the hand gate, `status` and the board
+(`gate_queue()`), and the holds of the steps holding slots and the last memory reading
+(`HOLD_NAME`, `MACHINE_READING`), for the board's strip and `status`'s `Machine` line
+(`machine_use()`, 359, 366), and the `claude` version the newest per-command session ran under
+(`CLAUDE_SEEN`), for `status`'s newer-`claude` note (425), and the owed record each factory command
+leaves as it ends (`runs/owed.md`) and the busy locks each `agent`, `gate`, `check` and `precheck`
+holds there for its life (`BUSY_GLOB`, tried read-only), for `status`'s and the board's Stalled
+(`stalled_of()`, `busy_held()`, 435), never removing one but the hand
 gate's own, and, at ship's yes alone, ticks a run's open
 defaults in `decisions.md` in the landing's own form (`cmd_ship()`'s `--confirmed`, 254), and reads
 the train's run lock, for the board and `status` (`train_run_held()`), the train state
@@ -383,8 +387,10 @@ the base branch's `[ui]` and the screenshot sets under
 `.sdlc/reports/shots/<change>/`, for ship's UI review (`_ui_at()`, `_current_shots()`), and its
 skill folders' names and `factory.py`'s `@command` names, as text, for the retrospective's `surface`
 (`COMMAND_RE`), never running `factory.py`: each reads the other's files with copies of its parsing
-(`risk_paths()` and the regexes included), pinned by tests; core's copies of a run's records live in
-`scripts/factory_records.py` alone, under `factory.py`'s names, and no other core file names a
+(`risk_paths()` and the regexes included), pinned by tests, but for a run's records: those are
+read in `scripts/run_records.py` alone, which both scripts load, the factory through
+`sdlc_path()`, so every factory command, not only `fresh`, `upgrade` and the landing, needs the
+`sdlc` of its own version beside it and runs no command without it; and no other core file names a
 record (`tests/test_modules.py`). Agents that judge have no Write; only the builder and the resolver
 edit (the builder's sub-agents only `Agent(Explore, Plan)`; the resolver, a train conflict's own
 agent, only the files the conflict names, which `resolve --continue` checks), and no agent commits.
@@ -500,7 +506,7 @@ the factory (`outside_pressure()`, the reading's one rule), by the rules
 `plugins/factory/scripts/holding.py`, its docstring their rules, loaded and bound the same way;
 the machine's pool (its slots, weights, queue, holds, readings and pressure) lives in
 `plugins/factory/scripts/machine_pool.py`, its docstring their rules, loaded and bound the same
-way, its constants left in `factory.py` for core's pins (491); the patch round's commands and
+way, the names of its records read in `run_records.py` (491); the patch round's commands and
 their own readers live in `plugins/factory/scripts/patch_round.py`, its docstring their rules,
 loaded and bound the same way, its constants and record readers left in `factory.py` for core's
 pins (500);
@@ -519,7 +525,7 @@ holding verdict or decision lines that disagree, none of them first (`opening()`
 `decision_preamble()`), or none at all (`unanswered()`), a READY decision
 that leaves an open default it may not carry to the landing (`uncarried()`), an ESCALATE with no
 reason the script reads (`NO_REASON`, `unreasoned()`; a `- ESCALATED:` line in one pair of
-backticks is read unwrapped, `unwrapped()`, copied in `factory_records.py` and pinned), or a
+backticks is read unwrapped, `unwrapped()`, in `run_records.py`), or a
 `verified.md` the script can't read, is the one stop a run mends, once a round for each role, a
 landing round counting as its own (`agent --task mend` or
 `--task land-mend`, recorded in `runs/mended`); a reply still unread after its mend is a `reask`

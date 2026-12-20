@@ -15,7 +15,10 @@ It never imports `sdlc.py`. Installed from the marketplace, each plugin is cache
 it reads the change folder itself, the same way: frontmatter by line, edited by line, never
 round-tripped (`sdlc.py`'s `stamp_shipped` rule). For `fresh`, `upgrade` and landing alone it runs
 the `sdlc.py` of its own version, beside it (`sdlc_path()`), so ship, base, resolve, upgrade and
-close keep one implementation.
+close keep one implementation. And every run loads `run_records.py`, the one reader of a run's
+records, from beside that `sdlc.py`, through `sdlc_path()`, as it starts (495): core reads the
+records with the same module, so a record is parsed in one place. Without the `sdlc` of its own
+version beside it, no command runs.
 
     uv run --script factory.py config
     uv run --script factory.py start 008 --for build
@@ -110,7 +113,6 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import functools
-import getpass
 import hashlib
 import importlib.util
 import json
@@ -146,6 +148,59 @@ class _Names:
 
     def __init__(self, names: dict) -> None:
         self.__dict__ = names
+
+
+FACTORY_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _plugin(root: Path) -> dict:
+    try:
+        data = json.loads((root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def sdlc_path(factory: Path = FACTORY_ROOT) -> tuple[Path | None, str | None]:
+    """The `sdlc` plugin's `scripts/sdlc.py` of this factory's own version, or why there is none:
+    the clone's, when the factory is read in place from `plugins/factory/` inside it, else the
+    marketplace cache's, `<cache>/<marketplace>/sdlc/<version>/` beside the factory's
+    `<cache>/<marketplace>/sdlc-factory/<version>/`. A copy of another version is refused: every
+    command reads a run's records with, and landing runs, the code this factory was released
+    with."""
+    mine = _plugin(factory).get("version")
+    candidates = [factory.parents[1], factory.parents[1] / "sdlc" / str(mine)]
+    for root in candidates:
+        found = _plugin(root)
+        if found.get("name") == "sdlc" and (root / "scripts" / "sdlc.py").is_file():
+            if found.get("version") != mine:
+                return None, (
+                    f"sdlc at {root} is version {found.get('version')}, this factory {mine}: "
+                    "update both to one version"
+                )
+            return root / "scripts" / "sdlc.py", None
+    return None, f"no sdlc {mine} beside this factory: install sdlc, which the factory depends on"
+
+
+def _load_run_records():
+    """`run_records.py`, the one reader of a run's records (495), from the `scripts/` of the
+    `sdlc` that `sdlc_path()` names: the module `sdlc.py` reads them with too, so a record is
+    parsed in one place, by the rules of this factory's own version. Loaded by path, never
+    imported, and pure: nothing is bound into it. Without that `sdlc` beside it, no command can
+    read a record, so none runs: one line on stderr says why, and the script exits 1."""
+    path, why = sdlc_path()
+    if path is None:
+        print(f"factory.py can't read a run's records: {why}", file=sys.stderr)
+        raise SystemExit(1)
+    spec = importlib.util.spec_from_file_location(
+        "factory_run_records", path.parent / "run_records.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+run_records = _load_run_records()
 
 
 def _load_evidence():
@@ -247,7 +302,6 @@ ROLES = (
     "spec-writer", "builder", "code", "security", "test", "behaviour", "ui", "ux", "docs",
     "arbiter", "approver", "resolver",
 )  # fmt: skip
-REVIEWERS = ("code", "security", "test", "behaviour", "ui", "ux", "docs")
 # The reviewers that look at the page a change shows, from `factory.py shots`: never chosen in
 # `reviewers`, they join a round once the base branch's `[ui]` is complete and the diff touches its
 # `paths`, at either depth, and never make a run's depth full.
@@ -343,12 +397,8 @@ STARTS = {
     "spec": {(2, "plan")},
     "build": {(2, "plan"), (2, "design"), (2, "build"), (1, "plan"), (1, "build")},
 }
-# First lines the loop reads, and each required change a reviewer lists below its verdict.
-VERDICT_RE = re.compile(r"^VERDICT: (PASS|CHANGES)\s*$")
 # The approver's answer on a `checks.md` changed since the person's yes (`--task land-checks`).
 CHECKS_RE = re.compile(r"^CHECKS: (HARMLESS|ESCALATE)\s*$")
-DECISION_RE = re.compile(r"^DECISION: (READY|ESCALATE)\s*$")
-CHANGE_RE = re.compile(r"^\s*- CHANGE:\s*(.+?)\s*$")
 # A problem in code the change didn't touch: filed for later, never reworked.
 PREEXISTING_RE = re.compile(r"^\s*- PREEXISTING:\s*(.+?)\s*$")
 # A reviewer's nit, under its `## Notes`: recorded in findings.md, never verified or reworked.
@@ -368,14 +418,6 @@ NIT_VALUES = ("med", "low")
 PASSES = ("correctness", "contract", "cost", "context")
 PASS_TAG_RE = re.compile(r"^\[([a-z]+)\]\s*(.*)$")
 ROLE_PASS = {"security": "contract", "docs": "context"}
-# The arbiter's answer to each `CHANGE:` of a round, in `reviews/round-<N>/verified.md`: kept for
-# the builder, or dropped with why (after the last ` — `).
-VERIFIED = "verified.md"
-KEPT_RE = re.compile(r"^\s*- KEPT:\s*([a-z]+):\s*(.+?)\s*$")
-# A builder report's requirement no test the repo can run could show, `<requirement>: <why>`: once
-# its round is reviewed and verified, the run goes to the approver, never to another rework. An
-# empty answer (`none`, `n/a`, any case, a period or not) is no requirement, so it never matches.
-UNTESTABLE_RE = re.compile(r"^\s*- UNTESTABLE:\s*(?!\s*(?i:none|n/?a)\.?\s*$)(.+?)\s*$")
 # A builder report's step for a person at the landing, `<what, who runs it>` (250): it sends the
 # run nowhere, and the landing shows it for the person to run or confirm (`person_steps()`). An
 # empty answer is no step, as for `UNTESTABLE_RE`.
@@ -384,40 +426,35 @@ PERSON_RE = re.compile(r"^\s*- PERSON:\s*(?!\s*(?i:none|n/?a)\.?\s*$)(.+?)\s*$")
 # `- PERSON:`, any case, any run of spaces inside, in one pair of backticks or none. Filed as a
 # blocking ledger line, `BEFORE_BUILD_TEXT` and the step, that autopilot never answers (R16, R17).
 BEFORE_BUILD_RE = re.compile(r"^`?\[\s*before\s+build\s*\]`?\s*", re.I)
-BEFORE_BUILD_TEXT = "Before the slow gate: "
-# The options `decisions` files a before-build line with (448 R16), and their words: a line
-# answered one of them, trimmed and any case, asks the build for nothing (483).
-BEFORE_BUILD_OPTIONS = (
-    ("done", "you did it: the build goes on to its slow gate"),
-    ("not needed", "the slow gate doesn't need it: the build goes on"),
+# The options `decisions` files a before-build line with (448 R16): the words a line answered
+# one of, trimmed and any case, asks the build for nothing (483, `BEFORE_BUILD_ANSWERS`), each
+# with its notes.
+BEFORE_BUILD_OPTIONS = tuple(
+    zip(
+        run_records.BEFORE_BUILD_ANSWERS,
+        (
+            "you did it: the build goes on to its slow gate",
+            "the slow gate doesn't need it: the build goes on",
+        ),
+        strict=True,
+    )
 )
-BEFORE_BUILD_ANSWERS = tuple(option for option, _ in BEFORE_BUILD_OPTIONS)
 # The person's answers that take a before-build step off the landing's list (R18).
 BEFORE_BUILD_SETTLED_RE = re.compile(r"^\s*(done|not needed)\b", re.I)
-DROPPED_RE = re.compile(r"^\s*- DROPPED:\s*([a-z]+):\s*(.+?)\s*$")
 DROP_WHY = " — "
 # An answer may open with its change's id, `C<n>`, as the arbitrate prompt numbers them
 # (`asked_changes()`), then say the change in its own words.
 ID_RE = re.compile(r"^C(\d+):\s*(.*)$")
-# What an approver must write when the rounds ran out with changes still kept.
-RECONSIDER = "## Reconsider the approach"
-# The text that opens the line a `RECONSIDER` section is filed as (`reconsider_look()`): a blocking
-# line since 465 R9, a look line on a ledger from before.
-RECONSIDER_LOOK = "reconsider the approach"
-# An escalated change sent back to the factory: its `decision.md` kept as `decision-<n>.md`, and
-# `build/round-<R>.restart.md`, written by `restart` beside the gate files, marking round R as the
-# new run's first. Its first line names the archive; `WORDS:` the person's own words, when they gave
-# any, as a ticked `R<k> (person, restart)` line in `decisions.md`, which the ledger reads past.
-RESTART_RE = re.compile(r"^RESTART: (decision-(\d+)\.md)\s*$")
+# A restart record's `WORDS:` line (its first is `run_records.RESTART_RE`'s): the person's own
+# words, when they gave any, as a ticked `R<k> (person, restart)` line in `decisions.md`, which
+# the ledger reads past.
 WORDS_RE = re.compile(r"^WORDS: (R\d+)\s*$")
 RESTART_WORDS_RE = re.compile(r"^- \[x\] (R\d+) \(person, restart\): (.+?)\s*$")
-ARCHIVE_RE = re.compile(r"^decision-(\d+)\.md$")
 # A Tier 1 change upgraded to Tier 2 during its run, on the person's answer to a blocking decision,
 # which starts `upgrade to Tier 2` in any case: `upgrade` writes `build/round-<P>.upgraded.md`
 # beside the gate files, naming that decision, then has `sdlc.py upgrade` set the tier. Round P is
 # the upgraded run's first, as a restart's round is. `sdlc.py` keeps a copy of the file's pattern.
 UPGRADED_RE = re.compile(r"^UPGRADED: (D\d+)\s*$")
-UPGRADED_FILE_RE = re.compile(r"^round-(\d+)\.upgraded\.md$")
 UPGRADE_ANSWER_RE = re.compile(r"^upgrade to tier 2\b", re.I)
 # A Tier 2 requirement moved to the spec's Verification (241), on the person's answer to the
 # builder's round-1 blocking decision, which starts `move R<n> to Verification` in any case:
@@ -456,9 +493,6 @@ GATE_FIXES = 2
 ROUND_ENV = ("SDLC_CHANGED", "SDLC_FORK")
 # The most bytes of joined paths a round check is told; past it, the round runs `check`.
 CHANGED_MAX = 16384
-# A round check's attempt says so on the line after `Command:`, as does a landing's run of the
-# base branch's `land_rest` (484 R4); an attempt without it is full.
-SCOPE_RE = re.compile(r"^Scope: (round|land_rest)\s*$")
 # What a build or patch round's attempt ran on (484 R1): `worktree_tree()` of the checkout, taken
 # in the slot before the check ran, and, for a round-scope attempt, the sha256 of the exact
 # `SDLC_CHANGED` it was told. A landing may reuse the attempt on a tree that matches
@@ -474,56 +508,8 @@ REUSED_LINE_RE = re.compile(r"^Reused: (.+?)\s*$")
 # past it, the round's reviewers are the run's whole list again.
 ANSWER_DELTA_PATHS = 5
 GATE_TAIL = 80
-# What the recorded output says in place of the main checkout's root, the home directory, the temp
-# directory and, inside a path one of those begins, the login name (pytest's `pytest-of-<login>`):
-# the record is committed with the change, and a machine's layout never reaches its history.
-CLONE_MARK = "<path-to-clone>"
-HOME_MARK = "<home>"
-TMP_MARK = "<tmp>"
-USER_MARK = "<user>"
-ATTEMPT_VERDICT_RE = re.compile(r"^Verdict: (PASS|FAIL)\s*$")
-BUILD_RE = re.compile(r"^Build: ([0-9a-f]+)\s*$")
-# How long an attempt ran, which the board reads from a closed change's history for its estimates.
-SECONDS_RE = re.compile(r"^Seconds: (\d+(?:\.\d+)?)\s*$")
-# How long it waited for its slots first (`machine_slots()`'s `waited`, 0.0 for none), for the
-# retrospective's gate figures: an attempt from before the line has no wait, never 0.
-WAITED_RE = re.compile(r"^Waited: (\d+(?:\.\d+)?)\s*$")
-# The heading the gate's output tail follows, each of its lines indented by four spaces.
-TAIL_RE = re.compile(r"^Last \d+ lines of its output:\s*$")
-# A decision an agent can't make: a person's call. `blocking` stops the run until they answer;
-# `default` goes ahead on the agent's stated default, recorded as assumed until they confirm it.
-# Its reason, why it asks (442), is optional inside the brackets, `[blocking: spec]`: group 2, the
-# text before any `]`, so no shape of reason loses the question, which is group 3.
-RAISED_RE = re.compile(r"^\s*- DECISION:\s*\[(blocking|default)(?:\s*:\s*([^\]]*))?\]\s*(.+?)\s*$")
-# The reasons a question can give (442 R2): a gap in the spec, a policy call, the change's scope,
-# a version to approve. Any other word is filed as `other`. For the retrospective alone: no stop,
-# hold, depth or signal reads one. Filed as an indented `- REASON:` line, the last under its
-# ledger line, which no reader of the ledger's lines matches.
-QUESTION_REASONS = ("spec", "policy", "scope", "version")
-QUESTION_REASON_RE = re.compile(r"^\s+- REASON:\s*(\S+)\s*$")
-# The ledger, `decisions.md`: one line each, ticked once a person has decided it.
-# A third kind, `look`, is an approver's reason only the person can clear by acknowledging it
-# (`escalation_reasons()`), filed by `decisions`, never raised by an agent. A fourth, `finding`,
-# is what an agent tells the person at once and asks nothing of them (378 R6, R7): never pending,
-# assumed or a reason, so it stops nothing; open until the person ticks it.
-LEDGER_RE = re.compile(
-    r"^- \[( |x)\] (D\d+) \(([^,)]+), (blocking|default|look|finding)\): (.+?)\s*$"
-)
 # A finding in an agent's reply, read where `- DECISION:` lines are (`raised_findings()`).
 FINDING_RE = re.compile(r"^\s*- FINDING:\s*(.+?)\s*$")
-DECIDED = " → decided: "
-# A line autopilot answered (216 R5): ticked, so the run goes on, but never the person's word.
-# `answer --by autopilot` alone writes it, and every reader keeps it apart from `DECIDED`.
-DECIDED_AUTOPILOT = " → decided by autopilot: "
-# A later default naming the one it replaces, `- DECISION: [default] (supersedes D2) …`; `decisions`
-# ticks the named line with SUPERSEDED, which every reader of an unticked line then passes over.
-SUPERSEDES_RE = re.compile(r"^\(supersedes (D\d+)\)\s*(.+)$")
-SUPERSEDED = " → superseded by "
-# A decision's alternatives, the default first, and why it was chosen: indented lines straight
-# after its `- DECISION:` line in a reply (or an approver's `- ESCALATED:` line), and after its line
-# in the ledger, where `decisions` files them. No reader of the ledger's lines ever matches one.
-OPTION_RE = re.compile(r"^\s+- OPTION:\s*(.+?)\s+—\s+(.+?)\s*$")
-WHY_RE = re.compile(r"^\s+- WHY:\s*(.+?)\s*$")
 # The approver's weighing of each open default, in `decision.md`: settled from the spec, the code
 # or a round, which `decisions` ticks with SETTLED (never the person's word); carried to the
 # landing, whose yes confirms it (CONFIRM: the line stays open, so the landing still shows it as
@@ -531,54 +517,19 @@ WHY_RE = re.compile(r"^\s+- WHY:\s*(.+?)\s*$")
 SETTLED_RE = re.compile(r"^\s*- SETTLED:\s*(D\d+):\s*(.+?)\s*$")
 CONFIRM_RE = re.compile(r"^\s*- CONFIRM:\s*(D\d+):\s*(.+?)\s*$")
 ESCALATED_RE = re.compile(r"^\s*- ESCALATED:\s*(D\d+):\s*(.+?)\s*$")
-# Any other reason the approver escalates for, a line each with its kind, which says how it clears:
-# `gate` (a green `[commands] check` on the change would show it fixed: the hand gate's record,
-# `sdlc.py gate`) or `look` (the person decides it in `/sdlc-factory:decide`, 465). A word that is
-# neither, nor `D<n>`, still needs the person: it reads as a look.
-REASON_RE = re.compile(r"^\s*- ESCALATED:\s*([^\s:]+):\s*(.+?)\s*$")
-REASON_KINDS = ("gate", "look")
-# A look's risk (465 R5): the line indented under its `- ESCALATED: look:` line, `- RISK: <word>:
-# <what breaks if it is wrong>`, the word one of `RISK_WORDS` in any case; filed under the look's
-# ledger line as `  - RISK: <word>: <breaks>`, which no reader of the ledger's lines matches.
-RISK_RE = re.compile(r"^\s*- RISK:\s*([A-Za-z]+)\s*:\s*(.+?)\s*$")
-RISK_WORDS = ("critical", "high", "medium", "low")
-# What the approver shows the person at the landing, on either decision (465 R1): `- SHOWN: <what>
-# — <why>`, read from the current `decision.md` alone (`landing.shown_items()`), never a reason,
-# never a ledger line; the landing's yes records it as seen.
-SHOWN_RE = re.compile(r"^\s*- SHOWN:\s*(.+?)\s*$")
-# A look's answers, as `/sdlc-factory:decide` writes them (465 R6): accepted as built, filed in the
-# register (held in `entries.md` at the landing, R7), or sent back for a fix a patch round builds
-# (R8). Any other answer, `seen` or the person's own words from before, reads as accepted.
-LOOK_ACCEPTED = "accepted as built"
-LOOK_FILE_RE = re.compile(r"^file as (seed|bug):\s*(.+?)\s*$")
-LOOK_FIX_RE = re.compile(r"^fix:\s*(.+?)\s*$")
 # A bug filing's words, `<severity>: <path>[, <path>…]: <title>` (R7); its paths may be empty, which
 # the landing holds as a seed saying why.
 LOOK_BUG_RE = re.compile(r"^([^:]+?)\s*:\s*([^:]*?)\s*:\s*(.+?)\s*$")
 # The reconsider section's line (465 R9): a blocking line the approver's round files, its options a
 # restart or the build kept; any answer but the second is a restart.
 RECONSIDER_RESTART = "restart"
-RECONSIDER_KEEP = "keep as built"
 RECONSIDER_OPTIONS = [
     {"option": RECONSIDER_RESTART, "notes": "the decision kept, the run started again from the "
      "spec on another approach; every round is run again"},
-    {"option": RECONSIDER_KEEP, "notes": "the build stands as it is; the approach is never "
-     "reconsidered"},
+    {"option": run_records.RECONSIDER_KEEP,
+     "notes": "the build stands as it is; the approach is never reconsidered"},
 ]  # fmt: skip
 RECONSIDER_WHY = "the approver's `## Reconsider the approach` section in decision.md says why"
-# A line in one pair of backticks, round all of it past its indent or round what follows its
-# bullet: an approver that wraps its `- ESCALATED:` line still gives it (246). Nothing else
-# before the bullet is read, so a quoted example in prose is never a reason.
-WRAPPED_RE = re.compile(r"^(\s*)(?:`(- .*)`|(- )`(.*)`)\s*$")
-LOOK_SOURCE_RE = re.compile(r"^approver round (\d+)$")
-SETTLED = " → settled by the approver: "
-# The answer `/sdlc-factory:decide` writes when the person keeps the default the build assumed.
-KEPT_ANSWER = "the assumed default, confirmed"
-# A builder report's line saying it built a default another role raised (218): `- BUILT: D8: ...`.
-BUILT_RE = re.compile(r"^\s*- BUILT:\s*(D\d+)\b")
-# The version of an artifact a person approved, one token at the end of their answer (274):
-# `→ decided: approved @ fig-v12`. What a version is stays the host's: it is carried as text.
-VERSION_RE = re.compile(r"^(.*\S) @ (\S+)$")
 # A builder report's line naming the version it built a decision from: `- VERSION: D3: fig-v12`.
 VERSION_LINE_RE = re.compile(r"^\s*- VERSION:\s*(D\d+):\s*(.+?)\s*$")
 # How `carry` starts a `notes.md` the change doesn't have yet: a copy of `sdlc`'s
@@ -1271,11 +1222,6 @@ def _removed_warnings(root: Path, data: dict | None, text: str) -> list[str]:
     return warnings
 
 
-# What a gate (or an accept) weighs: three quarters of the pool (355 R2).
-GATE_SHARE = (3, 4)
-STEP_KINDS = ("gate", "accept", "agent", "ui-agent")
-
-
 def _evidence(root: Path) -> tuple[dict, list[str]]:
     """`[evidence]` as the base branch holds it (354): a change can't turn its own records'
     redaction off, or name what its own records hide."""
@@ -1438,7 +1384,7 @@ def _depth_keys(data: dict, into: dict, prefix: str, warnings: list[str]) -> boo
     if not isinstance(reviewers, list) or not all(isinstance(r, str) for r in reviewers):
         warnings.append(f"{prefix}reviewers must be a list of names")
     else:
-        chosen = [r for r in REVIEWERS if r not in JOINING]
+        chosen = [r for r in run_records.REVIEWERS if r not in JOINING]
         unknown = [r for r in reviewers if r not in chosen]
         warnings += [
             f"{r!r} joins on its own when [ui] is set, never in {prefix}reviewers"
@@ -1476,30 +1422,15 @@ def light_reviewers(cfg: dict, tier: int | None) -> list[str]:
         return list(light["reviewers"])
     extra = {"behaviour"} | ({"test"} if tier == 2 else set())
     wanted = {*light["reviewers"], *(extra & set(cfg["reviewers"]))}
-    return [r for r in REVIEWERS if r in wanted]
+    return [r for r in run_records.REVIEWERS if r in wanted]
 
 
 def change_tier(folder: Path) -> int | None:
     """The tier `intent.md` gives, or None when there is none that reads as a number."""
     path = folder / "intent.md"
     text = path.read_text(encoding="utf-8") if path.is_file() else ""
-    tier = frontmatter(text).get("tier", "")
+    tier = run_records.frontmatter(text).get("tier", "")
     return int(tier) if tier.isdigit() else None
-
-
-def frontmatter(text: str) -> dict[str, str]:
-    """The `key: value` lines of a `---` block, as text. Enough for `tier` and `stage`."""
-    lines = text.splitlines()
-    if not lines or lines[0].strip() != "---":
-        return {}
-    out: dict[str, str] = {}
-    for line in lines[1:]:
-        if line.strip() == "---":
-            break
-        key, sep, value = line.partition(":")
-        if sep:
-            out[key.strip()] = value.strip()
-    return out
 
 
 def find_change(root: Path, ident: str) -> tuple[Path | None, str | None]:
@@ -1859,13 +1790,6 @@ def reworked(folder: Path, n: int) -> list[str] | None:
     return sorted(p for p in set(now) | set(before) if now.get(p) != before.get(p))
 
 
-# A round only answers wrote (257): `build/round-<N>.answered.md`, each answer's id on an
-# `ANSWERED:` line, then the hash of the report as the last answer left it. Written by
-# `agent --task decided` alone, vouched by the records ledger before it is written.
-ANSWERED_RE = re.compile(r"^ANSWERED: (D\d+)\s*$")
-ANSWER_REPORT_RE = re.compile(r"^REPORT: ([0-9a-f]{64})\s*$")
-
-
 def answered_path(folder: Path, n: int) -> Path:
     return folder / "build" / f"round-{n}.answered.md"
 
@@ -1884,9 +1808,9 @@ def read_answered(folder: Path, n: int) -> dict | None:
         lines = [x for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
     except (OSError, UnicodeDecodeError):
         return None
-    if not lines or not (last := ANSWER_REPORT_RE.match(lines[-1])):
+    if not lines or not (last := run_records.ANSWER_REPORT_RE.match(lines[-1])):
         return None
-    ids = [m.group(1) if (m := ANSWERED_RE.match(x)) else None for x in lines[:-1]]
+    ids = [m.group(1) if (m := run_records.ANSWERED_RE.match(x)) else None for x in lines[:-1]]
     if not ids or None in ids:
         return None
     return {"decisions": ids, "report": last.group(1)}
@@ -1931,13 +1855,6 @@ def record_answer(root: Path, folder: Path, report: Path, decided: str, before: 
     return True
 
 
-# A round a person's direction, or a decided line's answer, was sent to (273 R3):
-# `build/round-<N>.directed.md`, one `DIRECTED: <id>` line for each, `R<k>` or `D<k>`, `N` the
-# round of the report the builder's reply went to. Written by `agent` after the reply is filed,
-# vouched by the records ledger before it is written; it proves only that the prompt was sent.
-DIRECTED_RE = re.compile(r"^DIRECTED: ([RD]\d+)\s*$")
-
-
 def directed_path(folder: Path, n: int) -> Path:
     return folder / "build" / f"round-{n}.directed.md"
 
@@ -1949,7 +1866,11 @@ def read_directed(folder: Path, n: int) -> list[str] | None:
         text = directed_path(folder, n).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return None
-    ids = [m.group(1) if (m := DIRECTED_RE.match(x)) else None for x in text.splitlines() if x]
+    ids = [
+        m.group(1) if (m := run_records.DIRECTED_RE.match(x)) else None
+        for x in text.splitlines()
+        if x
+    ]
     return ids if ids and None not in ids else None
 
 
@@ -2375,7 +2296,7 @@ def on_fable(start: dict) -> list[str]:
 
 def role_name(role: str) -> str:
     """A role as a question names it: `the code reviewer`, `the builder`."""
-    return f"the {role} reviewer" if role in REVIEWERS else f"the {role}"
+    return f"the {role} reviewer" if role in run_records.REVIEWERS else f"the {role}"
 
 
 def reask_roles(reask: dict) -> list[str]:
@@ -2530,18 +2451,11 @@ def build_short(start: dict, check: str | None) -> tuple[str, list[str]]:
 
 
 # ---------------------------------------------------------------- what a build waits on (291)
-# The code is `holding.py`'s, its docstring the rules; its constants stay here, for the pins.
+# The code is `holding.py`'s, its docstring the rules; the hold record's names and readers are
+# `run_records`' (`HELD`, `HELD_RE`, `APPROVES_RE`, `RELEASED_RE`, `held()`).
 
-# The hold's record: the ids the change waits on, and when it was held. `factory_records.py`
-# holds a copy, pinned.
-HELD = Path("runs") / "held.md"
-HELD_RE = re.compile(r"^HELD: (.+?)\s*$")
-# An approving hold (303): what its yes approves, the digest of the run it approved
-# (`run_digest()`), and when `hold --release` spent it. `factory_records.py` copies the first and
-# the last, pinned. Its `SINCE:` line reads with the step record's `SINCE_RE`, bound below.
-APPROVES_RE = re.compile(r"^APPROVES: (build|spec)\s*$")
+# An approving hold's digest of the run its yes approved (`run_digest()`, 303).
 RUN_RE = re.compile(r"^RUN: ([0-9a-f]{64})\s*$")
-RELEASED_RE = re.compile(r"^RELEASED: (\S+)\s*$")
 # The other open changes the yes saw as overlaps the train absorbs (302 R9): a release never reads
 # them as a new wait.
 SEEN_RE = re.compile(r"^SEEN: (.+?)\s*$")
@@ -2665,14 +2579,18 @@ def _start_out(
     # session found it (425): said once, never a refusal.
     where = _slot_dir(root)
     with suppress(OSError, UnicodeDecodeError):
-        seen = (where / CLAUDE_SEEN).read_text(encoding="utf-8") if where is not None else ""
-        if rules := seen_note(seen):
+        seen = (
+            (where / run_records.CLAUDE_SEEN).read_text(encoding="utf-8")
+            if where is not None
+            else ""
+        )
+        if rules := run_records.seen_note(seen):
             out["warnings"].append(rules)
     folder, refusal = find_change(root, ident)
     if refusal:
         out["refusals"].append(refusal)
         return out, None
-    meta = frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
+    meta = run_records.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
     tier = int(meta["tier"]) if meta.get("tier", "").isdigit() else None
     stage = meta.get("stage") or None
     out.update(change=folder.name, folder=str(folder), worktree=str(root), tier=tier, stage=stage)
@@ -2790,7 +2708,7 @@ def _start_out(
                     _sensitive(root, base), waits=waits, note=note,
                 )  # fmt: skip
         # An approving hold, read only where a hold may stand; a spent one approves nothing.
-        if (tier, stage) in HOLDS and holding.held_approves(folder):
+        if (tier, stage) in HOLDS and run_records.held_approves(folder):
             out["released"] = holding.release_state(root, folder, out)
     return out, folder
 
@@ -2807,20 +2725,6 @@ def cli_start(root: Path, args) -> int:
         # A register id: the seed form, which opens no change before the yes (261 R4).
         return cmd_seed_start(root, args.id, args.purpose, args.model)
     return cmd_start(root, args.id, args.purpose, args.model)
-
-
-def opening(lines: list[str], regex: re.Pattern) -> tuple[int, re.Match] | None:
-    """A reply's answer line, `(index, match)`, or None: its first line when that matches;
-    otherwise the first line that does, when every line that matches names the same answer, the
-    prose before it kept where it stands; otherwise (none, or lines that disagree) no answer. The
-    one reader of a verdict or a decision: `board.py` and `sdlc.py` read with copies, pinned by
-    a shared table of cases (`tests/fixtures/opening-cases.json`)."""
-    if lines and (m := regex.match(lines[0])):
-        return 0, m
-    found = [(i, m) for i, line in enumerate(lines) if (m := regex.match(line))]
-    if found and len({m.group(1) for _, m in found}) == 1:
-        return found[0]
-    return None
 
 
 def read_rounds(
@@ -2842,7 +2746,7 @@ def read_rounds(
     for path in sorted(dirs, key=lambda p: int(p.name[cut:])):
         n = int(path.name[cut:])
         reviews = {}
-        for role in REVIEWERS:
+        for role in run_records.REVIEWERS:
             file = path / f"{role}.md"
             if not file.is_file():
                 continue
@@ -2851,13 +2755,13 @@ def read_rounds(
                 problems.append(unrun_problem(rel, unrun[rel]))
                 continue
             lines = file.read_text(encoding="utf-8").splitlines()
-            answer = opening(lines, VERDICT_RE)
+            answer = run_records.opening(lines, run_records.VERDICT_RE)
             if not answer:
                 problems.append(_no_verdict(n, role, kind))
                 continue
             at, m = answer
             after = lines[at + 1 :]
-            changes = [c.group(1) for c in map(CHANGE_RE.match, after) if c]
+            changes = [c.group(1) for c in map(run_records.CHANGE_RE.match, after) if c]
             if m.group(1) == "CHANGES" and not changes:
                 # Nothing to verify or rework: its reviewer's to give again (419 R1).
                 problems.append(_bare_changes(n, role, kind))
@@ -2867,7 +2771,7 @@ def read_rounds(
             reviews[role] = {"verdict": m.group(1), "changes": changes, "preexisting": preexisting,
                              "nits": nits}  # fmt: skip
         verified, wrong = read_verified(
-            path / VERIFIED, n, reviews, f"reviews/{kind}-{n}/{VERIFIED}"
+            path / run_records.VERIFIED, n, reviews, f"reviews/{kind}-{n}/{run_records.VERIFIED}"
         )
         problems += wrong
         complete = set(reviewers) <= set(reviews)
@@ -2909,10 +2813,10 @@ def bare_changes(path: Path) -> bool:
     if not path.is_file():
         return False
     lines = path.read_text(encoding="utf-8").splitlines()
-    answer = opening(lines, VERDICT_RE)
+    answer = run_records.opening(lines, run_records.VERDICT_RE)
     if not answer or answer[1].group(1) != "CHANGES":
         return False
-    return not any(map(CHANGE_RE.match, lines[answer[0] + 1 :]))
+    return not any(map(run_records.CHANGE_RE.match, lines[answer[0] + 1 :]))
 
 
 def unread_problem(n: int, role: str, kind: str, path: Path) -> str:
@@ -2922,21 +2826,6 @@ def unread_problem(n: int, role: str, kind: str, path: Path) -> str:
     return _bare_changes(n, role, kind) if bare_changes(path) else _no_verdict(n, role, kind)
 
 
-# The note of each reviewer reply whose session couldn't run its commands for the machine's room
-# (419 R7): `<reply path from the folder>: <k> of <n> commands refused for room` a line, written by
-# `agent` alone from the session's stream (`unrun_reply()`, `_note_unrun()`), vouched in the
-# records ledger, and read by `verdicts` and `land-verdicts` (`unrun_replies()`).
-UNRUN = Path("runs") / "unrun"
-# Why every reply stops when `UNRUN` is there and the records ledger doesn't vouch for it (R9).
-UNRUN_FORGED = f"{UNRUN.as_posix()} isn't a record the script wrote: remove it, then rerun"
-# Why every reply stops when the ledger once vouched for `UNRUN` and it is now edited or gone
-# (421): removing it can't clear that, so the way out is the version the script wrote, kept as the
-# copy `runs/edited.md` names when a session changed it, or the landing by hand.
-UNRUN_CHANGED = (
-    f"{UNRUN.as_posix()} was changed or removed after the script wrote it: restore the version "
-    f"the script wrote (the {UNRUN.as_posix()}.<session>.before copy runs/edited.md names), then "
-    "rerun; with no copy, ship it by hand"
-)
 # The words an unrun reply's problem holds, its mend's cause marker (`MEND_MARKERS`) and the sign
 # a mend or reask reads to tell it the `unrun` part (`unrun_told()`).
 UNRUN_MARK = "its commands were refused for the machine's room, so its verdict isn't read"
@@ -2952,17 +2841,6 @@ def unrun_told(problems: list[str], where: str) -> bool:
     return any(p.startswith(f"{where}: ") and UNRUN_MARK in p for p in problems)
 
 
-def read_unrun(text: str) -> dict[str, str]:
-    """`UNRUN`'s text as `{reply path from the folder: why}`, a later line for a reply over an
-    earlier one, a line with no `: ` skipped. Pure; `factory_records.py`'s copy is pinned to it."""
-    found = {}
-    for line in text.splitlines():
-        rel, sep, why = line.partition(": ")
-        if sep:
-            found[rel] = why
-    return found
-
-
 def unrun_replies(root: Path, folder: Path) -> tuple[dict[str, str], str | None]:
     """The replies `UNRUN` lists, `{reply path from the folder: why}`, and a problem when the note
     is there and the records ledger doesn't vouch for it (419 R9), so a line deleted by hand never
@@ -2970,17 +2848,19 @@ def unrun_replies(root: Path, folder: Path) -> tuple[dict[str, str], str | None]
     the script never removes it; else None. The problem is `UNRUN_CHANGED` once the ledger ever
     vouched for a version, whose way out is restoring it, else `UNRUN_FORGED`, whose way out is
     removing it. No note ever written, no reply, no problem."""
-    path = folder / UNRUN
-    ever = ever_vouched(root, folder, UNRUN.as_posix())
+    path = folder / run_records.UNRUN
+    ever = ever_vouched(root, folder, run_records.UNRUN.as_posix())
     if not path.exists():
-        return {}, UNRUN_CHANGED if ever else None
+        return {}, run_records.UNRUN_CHANGED if ever else None
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         text = ""
     if vouched(root, folder, path):
-        return read_unrun(text), None
-    return read_unrun(text), UNRUN_CHANGED if ever else UNRUN_FORGED
+        return run_records.read_unrun(text), None
+    return run_records.read_unrun(
+        text
+    ), run_records.UNRUN_CHANGED if ever else run_records.UNRUN_FORGED
 
 
 def _note_unrun(root: Path, folder: Path, target: Path, why: str | None) -> None:
@@ -2990,12 +2870,12 @@ def _note_unrun(root: Path, folder: Path, target: Path, why: str | None) -> None
     note the ledger doesn't vouch for kept unvouched, so the stop it is survives another reply's
     run, as is one written where a vouched note was removed (421), and a note that can't be
     written left."""
-    path = folder / UNRUN
+    path = folder / run_records.UNRUN
     rel = target.relative_to(folder).as_posix()
     try:
         old = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
         lines = [line for line in old if not line.startswith(f"{rel}: ")]
-        fresh = not path.exists() and not ever_vouched(root, folder, UNRUN.as_posix())
+        fresh = not path.exists() and not ever_vouched(root, folder, run_records.UNRUN.as_posix())
         trusted = fresh or vouched(root, folder, path) or (bool(old) and not lines)
         if why is not None:
             lines.append(f"{rel}: {why}")
@@ -3013,14 +2893,14 @@ def _note_unrun(root: Path, folder: Path, target: Path, why: str | None) -> None
 def preamble(path: Path) -> bool:
     """Whether a reply holds verdict lines but `opening()` reads none: lines that disagree, none
     of them first, which the run may mend once by asking again. Never read as either verdict."""
-    return _disagrees(path, VERDICT_RE)
+    return _disagrees(path, run_records.VERDICT_RE)
 
 
 def _disagrees(path: Path, regex: re.Pattern) -> bool:
     if not path.is_file():
         return False
     lines = path.read_text(encoding="utf-8").splitlines()
-    return any(map(regex.match, lines)) and opening(lines, regex) is None
+    return any(map(regex.match, lines)) and run_records.opening(lines, regex) is None
 
 
 def unanswered(path: Path, regex: re.Pattern) -> bool:
@@ -3036,7 +2916,7 @@ def verdict_unread(path: Path) -> bool:
     """Whether a reviewer's reply has no verdict the round can use and a mend may ask for one:
     verdict lines that disagree (`preamble()`), none at all (`unanswered()`), or a CHANGES that
     lists no change (`bare_changes()`, 419)."""
-    return preamble(path) or unanswered(path, VERDICT_RE) or bare_changes(path)
+    return preamble(path) or unanswered(path, run_records.VERDICT_RE) or bare_changes(path)
 
 
 def reviewer_told(problems: list[str], folder: Path, reply: Path) -> str:
@@ -3061,7 +2941,9 @@ def asked_changes(reviews: dict) -> list[tuple[str, str, str]]:
     text)` once, numbered `C1`… in `REVIEWERS` order (any other role after, by name), then each
     file's line order. The arbitrate prompt and `read_verified()` both number from here, so an id
     means the same change to the arbiter and to the script."""
-    roles = [r for r in REVIEWERS if r in reviews] + sorted(set(reviews) - set(REVIEWERS))
+    roles = [r for r in run_records.REVIEWERS if r in reviews] + sorted(
+        set(reviews) - set(run_records.REVIEWERS)
+    )
     asked = dict.fromkeys(
         (role, c)
         for role in roles
@@ -3114,14 +2996,14 @@ def read_verified(
     if not path.is_file():
         return None, []
     asked = asked_changes(reviews)
-    where = where or f"reviews/round-{n}/{VERIFIED}"
+    where = where or f"reviews/round-{n}/{run_records.VERIFIED}"
     # The round's kind is its folder's: a landing round's is `land-<n>`, never a build round's.
     label = f"land-{n}" if path.parent.name == f"land-{n}" else f"round {n}"
     kept, dropped, problems = [], [], []
     for line in path.read_text(encoding="utf-8").splitlines():
-        if m := KEPT_RE.match(line):
+        if m := run_records.KEPT_RE.match(line):
             role, text, why = m.group(1), m.group(2), None
-        elif m := DROPPED_RE.match(line):
+        elif m := run_records.DROPPED_RE.match(line):
             change, sep, why = m.group(2).rpartition(DROP_WHY)
             role, text, why = m.group(1), (change if sep else m.group(2)).strip(), why.strip()
         else:
@@ -3300,10 +3182,10 @@ def person_steps(folder: Path) -> list[str]:
         and BEFORE_BUILD_SETTLED_RE.match(d.get("answer") or "")
     }  # fmt: skip
     steps = [s for _, s, before in person_lines(folder)
-             if not (before and BEFORE_BUILD_TEXT + s in settled)]  # fmt: skip
+             if not (before and run_records.BEFORE_BUILD_TEXT + s in settled)]  # fmt: skip
     path = folder / "decision.md"
     lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
-    for step, _ in filter(None, (person_step(unwrapped(line)) for line in lines)):
+    for step, _ in filter(None, (person_step(run_records.unwrapped(line)) for line in lines)):
         if step not in steps:
             steps.append(step)
     return steps
@@ -3320,16 +3202,10 @@ def before_build_raises(
     found = []
     for n, step, before in person_lines(folder):
         if before:
-            text = BEFORE_BUILD_TEXT + step
+            text = run_records.BEFORE_BUILD_TEXT + step
             why = f"the builder marked `{step}` as needed before the slow gate runs"
             found.append((f"builder round {n}", "blocking", text, options, why, text, None))
     return found
-
-
-NO_DECISION = (
-    "decision.md holds no DECISION: READY or DECISION: ESCALATE the script reads (first, or the "
-    "only answer it gives)"
-)
 
 
 def read_decision(folder: Path, exhausted: bool = False) -> tuple[str | None, str | None]:
@@ -3341,15 +3217,15 @@ def read_decision(folder: Path, exhausted: bool = False) -> tuple[str | None, st
         return None, None
     text = path.read_text(encoding="utf-8")
     lines = text.splitlines()
-    found = opening(lines, DECISION_RE)
+    found = run_records.opening(lines, run_records.DECISION_RE)
     if not found:
-        return None, NO_DECISION
+        return None, run_records.NO_DECISION
     m = found[1]
-    if exhausted and (m.group(1) != "ESCALATE" or RECONSIDER not in lines):
+    if exhausted and (m.group(1) != "ESCALATE" or run_records.RECONSIDER not in lines):
         return None, (
             f"the run can't converge (its rounds ran out with changes kept, a change was kept "
             f"twice, or a requirement can't be tested), so decision.md must be ESCALATE with a "
-            f"`{RECONSIDER}` section"
+            f"`{run_records.RECONSIDER}` section"
         )
     return m.group(1), None
 
@@ -3381,7 +3257,7 @@ def read_restarts(folder: Path) -> tuple[list[dict], list[str]]:
     for path in sorted(paths, key=lambda p: int(p.name[6 : -len(suffix)])):
         where = f"build/{path.name}"
         lines = path.read_text(encoding="utf-8").splitlines()
-        m = RESTART_RE.match(lines[0]) if lines else None
+        m = run_records.RESTART_RE.match(lines[0]) if lines else None
         if not m:
             problems.append(f"{where} doesn't open with RESTART: decision-<n>.md")
             continue
@@ -3533,7 +3409,7 @@ def read_upgrade(folder: Path) -> tuple[dict | None, list[str]]:
     D<n>`, or a decision that isn't a decided upgrade answer. (None, []) with no record."""
     found = []
     for path in (folder / "build").glob("round-*.upgraded.md"):
-        m = UPGRADED_FILE_RE.match(path.name)
+        m = run_records.UPGRADED_FILE_RE.match(path.name)
         if m:
             found.append((int(m.group(1)), path))
     if not found:
@@ -3561,46 +3437,11 @@ def read_upgrade(folder: Path) -> tuple[dict | None, list[str]]:
     }, problems  # fmt: skip
 
 
-def newest_round(folder: Path) -> int:
-    """The newest round built or reviewed: one past it is the round a restart or an upgrade
-    starts."""
-    reviewed = [
-        int(p.name[6:]) for p in (folder / "reviews").glob("round-*")
-        if p.is_dir() and p.name[6:].isdigit()
-    ]  # fmt: skip
-    return max([build_round(folder), *reviewed])
-
-
 def next_archive(folder: Path) -> int:
     """The number the next archived decision takes: one past the highest `decision-<n>.md`."""
-    names = [ARCHIVE_RE.match(p.name) for p in folder.glob("decision-*.md")]
+    names = [run_records.ARCHIVE_RE.match(p.name) for p in folder.glob("decision-*.md")]
     taken = [int(m.group(1)) for m in names if m]
     return max(taken, default=0) + 1
-
-
-def reconsider_section(text: str) -> str | None:
-    """A decision's `## Reconsider the approach` section, its heading and lines up to the next
-    `## ` heading, word for word; None when it has none."""
-    lines = text.splitlines()
-    if RECONSIDER not in [line.strip() for line in lines]:
-        return None
-    start = [line.strip() for line in lines].index(RECONSIDER)
-    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
-    return "\n".join(lines[start:end]).rstrip()
-
-
-def reconsider_look(text: str) -> str | None:
-    """The reason a decision's `## Reconsider the approach` section stands for (262), the text of
-    the blocking line `decisions` files it as (465 R9), or of the look line a ledger from before
-    holds: `reconsider the approach — <its first sentence>`, its lines joined on one line, or
-    `reconsider the approach` alone for an empty section; None when it has none."""
-    section = reconsider_section(text)
-    if section is None:
-        return None
-    body = " ".join(line.strip() for line in section.splitlines()[1:] if line.strip())
-    first = re.match(r"(.+?[.!?])(?=\s|$)", body)
-    sentence = first.group(1) if first else body
-    return f"{RECONSIDER_LOOK} — {sentence}" if sentence else RECONSIDER_LOOK
 
 
 def restart_state(folder: Path) -> tuple[dict | None, str | None]:
@@ -3611,7 +3452,7 @@ def restart_state(folder: Path) -> tuple[dict | None, str | None]:
     exists, is a restart cut short, to finish. A READY, a decision that won't read, or neither,
     is refused. Writes nothing."""
     path = folder / "decision.md"
-    newest = newest_round(folder)
+    newest = run_records.newest_round(folder)
     if path.is_file():
         decision, problem = read_decision(folder)
         if problem:
@@ -3634,7 +3475,8 @@ def restart_state(folder: Path) -> tuple[dict | None, str | None]:
     text = (folder / ("decision.md" if not under_way else archive)).read_text(encoding="utf-8")
     record = restart_path(folder, rnd).relative_to(folder).as_posix()
     return {
-        "archive": archive, "round": rnd, "reconsider": reconsider_section(text) is not None,
+        "archive": archive, "round": rnd,
+        "reconsider": run_records.reconsider_section(text) is not None,
         "reasons": text, "record": record, "under_way": under_way,
     }, None  # fmt: skip
 
@@ -3642,7 +3484,7 @@ def restart_state(folder: Path) -> tuple[dict | None, str | None]:
 def answer_version(answer: str) -> tuple[str, str | None]:
     """An answer's words and the version it approved (`VERSION_RE`), or the whole answer and
     None: the one place the ` @ <version>` form is parsed (274)."""
-    m = VERSION_RE.match(answer)
+    m = run_records.VERSION_RE.match(answer)
     return (m.group(1), m.group(2)) if m else (answer, None)
 
 
@@ -3663,15 +3505,15 @@ def read_ledger(folder: Path) -> list[dict]:
     found = []
     lines = path.read_text(encoding="utf-8").splitlines()
     for i, line in enumerate(lines):
-        m = LEDGER_RE.match(line)
+        m = run_records.LEDGER_RE.match(line)
         if m:
-            text, _, settled = m.group(5).partition(SETTLED)
-            text, robot, answer = text.partition(DECIDED_AUTOPILOT)
+            text, _, settled = m.group(5).partition(run_records.SETTLED)
+            text, robot, answer = text.partition(run_records.DECIDED_AUTOPILOT)
             if not robot:
-                text, _, answer = text.partition(DECIDED)
-            text, _, by = text.partition(SUPERSEDED)
+                text, _, answer = text.partition(run_records.DECIDED)
+            text, _, by = text.partition(run_records.SUPERSEDED)
             ticked, by, settled = m.group(1) == "x", by.strip() or None, settled.strip() or None
-            options, why = sub_lines(lines[i + 1 :])
+            options, why = run_records.sub_lines(lines[i + 1 :])
             look = m.group(4) == "look" or is_reconsider(m.group(3), m.group(4), text.strip())
             current = look_current(folder, m.group(3), text.strip()) if look else True
             person = ticked and not by and not settled and not robot
@@ -3701,8 +3543,8 @@ def is_reconsider(source: str, kind: str, text: str) -> bool:
     """Whether a ledger line is the one a `## Reconsider the approach` section is filed as (465
     R9): a blocking line an approver's round filed, its text opening with `RECONSIDER_LOOK`."""
     return (
-        kind == "blocking" and bool(LOOK_SOURCE_RE.match(source))
-        and text.startswith(RECONSIDER_LOOK)
+        kind == "blocking" and bool(run_records.LOOK_SOURCE_RE.match(source))
+        and text.startswith(run_records.RECONSIDER_LOOK)
     )  # fmt: skip
 
 
@@ -3717,7 +3559,7 @@ def restart_answered(ledger: list[dict]) -> bool:
     the person chose a restart, which no patch round stands in for."""
     return any(
         is_reconsider(d["source"], d["kind"], d["text"]) and d["current"] and d["decided"]
-        and (d["answer"] or "") != RECONSIDER_KEEP
+        and (d["answer"] or "") != run_records.RECONSIDER_KEEP
         for d in ledger
     )  # fmt: skip
 
@@ -3725,7 +3567,7 @@ def restart_answered(ledger: list[dict]) -> bool:
 # What decide offers for a look (465 R6), each with the answer it records: `<title>`, `<words>` and
 # the bug's parts are the person's, asked as text before decide's WAIT.
 LOOK_CHOICES = [
-    {"choice": "accept as built", "records": LOOK_ACCEPTED},
+    {"choice": "accept as built", "records": run_records.LOOK_ACCEPTED},
     {"choice": "file it", "records": (
         "file as seed: <title> or file as bug: <severity>: <path>[, <path>…]: <title>"
     )},
@@ -3739,23 +3581,9 @@ def ledger_risk(lines: list[str]) -> dict | None:
     for line in lines:
         if not line[:1].isspace():
             return None
-        if m := RISK_RE.match(line):
+        if m := run_records.RISK_RE.match(line):
             return {"severity": m.group(1).lower(), "breaks": m.group(2)}
     return None
-
-
-def sub_lines(lines: list[str]) -> tuple[list[dict], str | None]:
-    """The run of `OPTION_RE` and `WHY_RE` lines `lines` starts with, as options in their order
-    and the first why; the first line that is neither ends it."""
-    options, why = [], None
-    for line in lines:
-        if m := OPTION_RE.match(line):
-            options.append({"option": m.group(1), "notes": m.group(2)})
-        elif m := WHY_RE.match(line):
-            why = why or m.group(1)
-        else:
-            break
-    return options, why
 
 
 def sub_text(options: list[dict], why: str | None) -> list[str]:
@@ -3764,31 +3592,11 @@ def sub_text(options: list[dict], why: str | None) -> list[str]:
     return lines + ([f"  - WHY: {why}\n"] if why else [])
 
 
-def question_lines(line: str, lines: list[str]) -> tuple[list[str], int]:
-    """The lines a raised decision's question `line` continues in, from `lines`, the reply's
-    lines after it: each line indented deeper than `line`, blank lines between them included,
-    stripped and a leading `- ` or `* ` dropped, up to the `- OPTION:`/`- WHY:` run or the first
-    line that isn't deeper; and how many of `lines` they take, blank lines before that run
-    included, so the run reads from there."""
-    indent = len(line) - len(line.lstrip())
-    found, taken = [], 0
-    for i, text in enumerate(lines):
-        if not text.strip():
-            continue
-        if OPTION_RE.match(text) or WHY_RE.match(text):
-            return found, i
-        if len(text) - len(text.lstrip()) <= indent:
-            break
-        found.append(re.sub(r"^[-*]\s+", "", text.strip()))
-        taken = i + 1
-    return found, taken
-
-
 def normal_reason(raw: str | None) -> str | None:
     """A raised decision's reason as filed (442 R2): a `QUESTION_REASONS` word as itself, case and
     spaces aside, any other word `other`, and None for none or an empty one."""
     word = (raw or "").strip().lower()
-    return None if not word else word if word in QUESTION_REASONS else "other"
+    return None if not word else word if word in run_records.QUESTION_REASONS else "other"
 
 
 def raised_decisions(
@@ -3803,11 +3611,11 @@ def raised_decisions(
     for path, source in _reply_sources(folder):
         lines = path.read_text(encoding="utf-8").splitlines()
         for i, line in enumerate(lines):
-            m = RAISED_RE.match(line)
+            m = run_records.RAISED_RE.match(line)
             if m:
-                more, taken = question_lines(line, lines[i + 1 :])
+                more, taken = run_records.question_lines(line, lines[i + 1 :])
                 text, rest = " ".join([m.group(3), *more]), lines[i + 1 + taken :]
-                found.append((source, m.group(1), text, *sub_lines(rest), m.group(3),
+                found.append((source, m.group(1), text, *run_records.sub_lines(rest), m.group(3),
                               normal_reason(m.group(2))))  # fmt: skip
     return found + before_build_raises(folder)
 
@@ -3834,17 +3642,21 @@ def raised_findings(folder: Path) -> list[tuple[str, str]]:
     (`no_finding()`, 471) is no finding."""
     found = []
     for path, source in _reply_sources(folder):
-        lines = [unwrapped(x) for x in path.read_text(encoding="utf-8").splitlines()]
+        lines = [run_records.unwrapped(x) for x in path.read_text(encoding="utf-8").splitlines()]
         for i, line in enumerate(lines):
             m = FINDING_RE.match(line)
             if not m:
                 continue
             rest = lines[i + 1 :]
             stop = next(
-                (j for j, x in enumerate(rest) if FINDING_RE.match(x) or RAISED_RE.match(x)),
+                (
+                    j
+                    for j, x in enumerate(rest)
+                    if FINDING_RE.match(x) or run_records.RAISED_RE.match(x)
+                ),
                 len(rest),
             )
-            more, _ = question_lines(line, rest[:stop])
+            more, _ = run_records.question_lines(line, rest[:stop])
             text = " ".join([m.group(1), *more])
             if not no_finding(text):
                 found.append((source, text))
@@ -3855,15 +3667,6 @@ def no_finding(text: str) -> bool:
     """Whether a `- FINDING:` line's text says there is none (471): only `none`, in any case and
     with any punctuation round it (`None.`, `- none`), or nothing at all."""
     return re.sub(r"[\W_]+", "", text).lower() in ("", "none")
-
-
-def unwrapped(line: str) -> str:
-    """`line` with the one pair of backticks `WRAPPED_RE` finds taken off, the backticks inside it
-    kept; else `line` as it is. `factory_records.py` holds a copy, pinned by a test."""
-    m = WRAPPED_RE.match(line)
-    if not m:
-        return line
-    return m.group(1) + (m.group(2) if m.group(2) is not None else m.group(3) + m.group(4))
 
 
 def approver_weighing(
@@ -3884,8 +3687,8 @@ def approver_weighing(
             settles.append((m.group(1), m.group(2)))
         elif m := CONFIRM_RE.match(line):
             confirms.setdefault(m.group(1), m.group(2))
-        elif (m := ESCALATED_RE.match(unwrapped(line))) and m.group(1) not in escalated:
-            options, chose = sub_lines(lines[i + 1 :])
+        elif (m := ESCALATED_RE.match(run_records.unwrapped(line))) and m.group(1) not in escalated:
+            options, chose = run_records.sub_lines(lines[i + 1 :])
             escalated[m.group(1)] = {"why": m.group(2), "options": options, "chose": chose}
     return settles, escalated, confirms
 
@@ -3901,9 +3704,9 @@ def escalation_reasons(folder: Path) -> list[dict]:
         return []
     found = []
     raw = path.read_text(encoding="utf-8")
-    lines = [unwrapped(line) for line in raw.splitlines()]
+    lines = [run_records.unwrapped(line) for line in raw.splitlines()]
     for i, line in enumerate(lines):
-        m = REASON_RE.match(line)
+        m = run_records.REASON_RE.match(line)
         if not m or re.fullmatch(r"D\d+", m.group(1)):
             continue
         word, text = m.group(1), m.group(2)
@@ -3911,30 +3714,12 @@ def escalation_reasons(folder: Path) -> list[dict]:
             found.append({"kind": word, "text": text})
             continue
         said = text if word == "look" else f"{word}: {text}"
-        found.append({"kind": "look", "text": said, "risk": look_risk(line, lines[i + 1 :])})
-    if look := reconsider_look(raw):
+        found.append(
+            {"kind": "look", "text": said, "risk": run_records.look_risk(line, lines[i + 1 :])}
+        )
+    if look := run_records.reconsider_look(raw):
         found.append({"kind": "reconsider", "text": look})
     return found
-
-
-def look_risk(line: str, rest: list[str]) -> dict | None:
-    """A look's risk (465 R5): the first `RISK_RE` line among the lines of `rest` indented deeper
-    than the look's `line`, blank lines between them passed over, each read unwrapped, its word one
-    of `RISK_WORDS` in any case and the lines indented deeper under it joined to it with single
-    spaces (`question_lines()`), as `{"severity", "breaks"}`; None with none that reads."""
-    indent = len(line) - len(line.lstrip())
-    for i, text in enumerate(rest):
-        if not text.strip():
-            continue
-        if len(text) - len(text.lstrip()) <= indent:
-            return None
-        m = RISK_RE.match(unwrapped(text))
-        if m:
-            if m.group(1).lower() not in RISK_WORDS:
-                return None
-            more, _ = question_lines(text, [unwrapped(x) for x in rest[i + 1 :]])
-            return {"severity": m.group(1).lower(), "breaks": " ".join([m.group(2), *more])}
-    return None
 
 
 def look_current(folder: Path, source: str, text: str) -> bool:
@@ -3943,8 +3728,8 @@ def look_current(folder: Path, source: str, text: str) -> bool:
     newest round, and the current `decision.md` gives that look, or that section, word for word. A
     look line from before 465 that a reconsider section was filed as reads the same. Any other is
     history (a restart's, or an older decision's)."""
-    m = LOOK_SOURCE_RE.match(source)
-    if not m or int(m.group(1)) != newest_round(folder):
+    m = run_records.LOOK_SOURCE_RE.match(source)
+    if not m or int(m.group(1)) != run_records.newest_round(folder):
         return False
     return any(
         r["kind"] in ("look", "reconsider") and r["text"] == text
@@ -3957,7 +3742,7 @@ def _working_closes(folder: Path) -> str | None:
     never through YAML; None when the key is absent or empty (`[]`)."""
     path = folder / "intent.md"
     text = path.read_text(encoding="utf-8") if path.is_file() else ""
-    value = frontmatter(text).get("closes", "").strip()
+    value = run_records.frontmatter(text).get("closes", "").strip()
     return None if value in ("", "[]") else value
 
 
@@ -4142,10 +3927,10 @@ def cmd_decisions(root: Path, ident: str) -> int:
     by_alts = {alternatives(d["source"], d["kind"], d["options"], d["why"]): d
                for d in ledger if d["kind"] in asks and len(d["options"]) >= 2}  # fmt: skip
     for source, kind, raised, options, why, first, reason in raised_decisions(folder):
-        named = SUPERSEDES_RE.match(raised) if kind == "default" else None
+        named = run_records.SUPERSEDES_RE.match(raised) if kind == "default" else None
         text = named.group(2) if named else raised
         # A ledger written before a question's continuation was read holds its first line alone.
-        alone = SUPERSEDES_RE.match(first) if named else None
+        alone = run_records.SUPERSEDES_RE.match(first) if named else None
         # A question the person already answered, asked again by its raiser: filed as nothing,
         # and the builder told the answer (273 R5, R6).
         again = reraise_of(ledger, source, kind, text, alone.group(2) if alone else first,
@@ -4179,7 +3964,7 @@ def cmd_decisions(root: Path, ident: str) -> int:
                 continue
             entry = next(d for d in ledger if d["id"] == named.group(1))
             entry.update(superseded_by=added[-1], open=False)
-            marks[entry["id"]] = f"{SUPERSEDED}{added[-1]}"
+            marks[entry["id"]] = f"{run_records.SUPERSEDED}{added[-1]}"
     # Each finding once, by its text, after the decisions (378 R6): never a re-raise, since a
     # finding the person has seen is in the ledger by that text already.
     found = {d["text"] for d in ledger if d["kind"] == "finding"}
@@ -4213,7 +3998,7 @@ def cmd_decisions(root: Path, ident: str) -> int:
             unsettled.append({"id": target, "why": refused})
             continue
         entry.update(settled=reason, open=False)
-        marks[target] = f"{SETTLED}{reason}"
+        marks[target] = f"{run_records.SETTLED}{reason}"
         settled.append(target)
     for target, said in escalated.items():
         entry = next((d for d in ledger if d["id"] == target), None)
@@ -4221,7 +4006,7 @@ def cmd_decisions(root: Path, ident: str) -> int:
             fill(entry, said["options"], said["chose"])
     # Each look reason of the current decision, once for its round: a restart's new decision files
     # its own, whatever its words, so an old answer never answers a new build.
-    source = f"approver round {newest_round(folder)}"
+    source = f"approver round {run_records.newest_round(folder)}"
     filed = {
         (d["source"], d["text"])
         for d in ledger
@@ -4252,7 +4037,7 @@ def cmd_decisions(root: Path, ident: str) -> int:
         body += "" if body.endswith("\n") else "\n"
         lines = []
         for line in (body + "".join(new_lines)).splitlines(keepends=True):
-            m = LEDGER_RE.match(line)
+            m = run_records.LEDGER_RE.match(line)
             if m and m.group(1) == " " and m.group(2) in marks:
                 ticked = "- [x]" + line.rstrip("\r\n")[len("- [ ]") :]
                 line = f"{ticked}{marks[m.group(2)]}\n"
@@ -4264,7 +4049,7 @@ def cmd_decisions(root: Path, ident: str) -> int:
                and not is_reconsider(d["source"], d["kind"], d["text"])]  # fmt: skip
     assumed = [d["id"] for d in ledger if d["kind"] == "default" and d["open"]]
     bare = [d for d in assumed if len(next(e for e in ledger if e["id"] == d)["options"]) < 2]
-    superseded = [k for k, v in marks.items() if v.startswith(SUPERSEDED)]
+    superseded = [k for k, v in marks.items() if v.startswith(run_records.SUPERSEDED)]
     return emit(
         {"change": folder.name, "decisions": ledger, "added": added}
         | {"pending": pending, "assumed": assumed, "superseded": superseded, "unmarked": unmarked}
@@ -4292,39 +4077,25 @@ def reply_path(source: str) -> str | None:
     return f"reviews/round-{m.group(2)}/{m.group(1)}.md"
 
 
-# A patch round (456): another build round at `stage: test`, or on a change a train put back,
-# started only from the person's words, its files named apart from the loop's rounds
-# (`build/patch-<k>.*`, `reviews/patch-<k>/`), so `verdicts`, `newest_round()` and the round counts
-# never read one. Its ask record opens it (`cmd_patch()`), and a done or a stop record ends it
-# (`patch-verdicts --record`), each vouched before it is written; its builder report is
-# `build/patch-<k>.md`. `sdlc`'s `factory_records.py` keeps copies, pinned.
-PATCH_REPORT_RE = re.compile(r"^patch-(\d+)\.md$")
-PATCH_ASK_RE = re.compile(r"^patch-(\d+)\.ask\.md$")
-PATCH_RECORDS = {
-    "ask": "build/patch-{k}.ask.md", "report": "build/patch-{k}.md",
-    "gate": "build/patch-{k}.gate.md", "done": "build/patch-{k}.done.md",
-    "stop": "build/patch-{k}.stop.md", "snapshot": "build/patch-{k}.snapshot",
-    "amended": "build/patch-{k}.amended", "fixes": "build/patch-{k}.fixes",
-    "reviews": "reviews/patch-{k}",
-}  # fmt: skip
 # The ask record's lines (R10), and the end records' (R14).
 PATCH_ANSWER_RE = re.compile(r"^ANSWER: (D\d+)\s*$")
 PATCH_KEPT_RE = re.compile(r"^KEPT: ((?:land|patch)-\d+): ([a-z]+): (.+?)\s*$")
 PATCH_DIRECTION_RE = re.compile(r"^DIRECTION: (R\d+)\s*$")
 PATCH_BASE_RE = re.compile(r"^BASE-TREE: ([0-9a-f]{40,64})\s*$")
 PATCH_UNTRACKED_RE = re.compile(r"^UNTRACKED: (.+?)\s*$")
-PATCH_WHY_RE = re.compile(r"^WHY: (.+?)\s*$")
 PATCH_REVIEWED_RE = re.compile(r"^REVIEWED: (yes|no)\s*$")
 
 
 def patch_path(folder: Path, k: int, record: str) -> Path:
     """Patch round `k`'s record `record` (a `PATCH_RECORDS` key) in change `folder`."""
-    return folder / PATCH_RECORDS[record].format(k=k)
+    return folder / run_records.PATCH_RECORDS[record].format(k=k)
 
 
 def patch_rounds(folder: Path) -> list[int]:
     """Every patch round an ask record names, in order, vouched or not."""
-    found = [PATCH_ASK_RE.match(p.name) for p in (folder / "build").glob("patch-*.ask.md")]
+    found = [
+        run_records.PATCH_ASK_RE.match(p.name) for p in (folder / "build").glob("patch-*.ask.md")
+    ]
     return sorted(int(m.group(1)) for m in found if m)
 
 
@@ -4378,7 +4149,9 @@ def patch_state(root: Path, folder: Path) -> dict | None:
         stop = patch_path(folder, k, "stop")
         if vouched(root, folder, stop):
             lines = stop.read_text(encoding="utf-8").splitlines()
-            why = next((m.group(1) for x in lines if (m := PATCH_WHY_RE.match(x))), None)
+            why = next(
+                (m.group(1) for x in lines if (m := run_records.PATCH_WHY_RE.match(x))), None
+            )
             return {"round": k, "state": "stopped", "why": why or "no WHY: line"}
         return {"round": k, "state": "running", "why": None}
     return None
@@ -4402,11 +4175,14 @@ def built_lines(folder: Path, done: set[int]) -> tuple[dict[str, int], set[str]]
     rounds: dict[str, int] = {}
     patched: set[str] = set()
     for path in (folder / "build").glob("*.md"):
-        m, p = re.fullmatch(r"round-(\d+)\.md", path.name), PATCH_REPORT_RE.match(path.name)
+        m, p = (
+            re.fullmatch(r"round-(\d+)\.md", path.name),
+            run_records.PATCH_REPORT_RE.match(path.name),
+        )
         if not (m or (p and int(p.group(1)) in done)):
             continue
-        for line in unfenced_lines(path.read_text(encoding="utf-8", errors="replace")):
-            if b := BUILT_RE.match(line):
+        for line in run_records.unfenced_lines(path.read_text(encoding="utf-8", errors="replace")):
+            if b := run_records.BUILT_RE.match(line):
                 if p:
                     patched.add(b.group(1))
                 else:
@@ -4428,12 +4204,12 @@ def built_after_raise(folder: Path, d: dict) -> bool:
     except (AttributeError, OSError):
         return False
     seen = False
-    for line in unfenced_lines(text):
-        if not seen and (m := RAISED_RE.match(line)) and m.group(1) == d["kind"]:
-            named = SUPERSEDES_RE.match(m.group(3))
+    for line in run_records.unfenced_lines(text):
+        if not seen and (m := run_records.RAISED_RE.match(line)) and m.group(1) == d["kind"]:
+            named = run_records.SUPERSEDES_RE.match(m.group(3))
             first = named.group(2) if named else m.group(3)
             seen = d["text"] == first or d["text"].startswith(first + " ")
-        elif seen and (b := BUILT_RE.match(line)) and b.group(1) == d["id"]:
+        elif seen and (b := run_records.BUILT_RE.match(line)) and b.group(1) == d["id"]:
             return True
     return False
 
@@ -4445,8 +4221,8 @@ def slow_gate_settled(kind: str, text: str, words: str) -> bool:
     to follow (483). An answer in the person's own words is still a changed answer."""
     return (
         kind == "blocking"
-        and text.startswith(BEFORE_BUILD_TEXT)
-        and words.strip().lower() in BEFORE_BUILD_ANSWERS
+        and text.startswith(run_records.BEFORE_BUILD_TEXT)
+        and words.strip().lower() in run_records.BEFORE_BUILD_ANSWERS
     )
 
 
@@ -4475,14 +4251,14 @@ def unbuilt_answers(root: Path, folder: Path) -> list[dict]:
             continue
         fix = (
             d["kind"] == "look" and d["current"] and d["text"] in looked
-            and LOOK_FIX_RE.match(d["answer"] or "")
+            and run_records.LOOK_FIX_RE.match(d["answer"] or "")
         )  # fmt: skip
         if d["kind"] not in ("blocking", "default") and not fix:
             continue
         words = answer_version(d["answer"] or "")[0]
         if slow_gate_settled(d["kind"], d["text"], words):
             continue
-        if fix or words not in (KEPT_ANSWER, CONFIRMED):
+        if fix or words not in (run_records.KEPT_ANSWER, run_records.CONFIRMED):
             why = "changed"
         elif d["kind"] == "default" and not d["source"].startswith("builder"):
             why = "kept"
@@ -4523,7 +4299,7 @@ def version_mismatches(folder: Path, rnd: int) -> list[dict]:
         if not m or int(m.group(1)) > rnd:
             continue
         r = int(m.group(1))
-        for line in unfenced_lines(path.read_text(encoding="utf-8")):
+        for line in run_records.unfenced_lines(path.read_text(encoding="utf-8")):
             # Files sort as text (`round-10` before `round-2`): the higher round wins.
             v = VERSION_LINE_RE.match(line)
             if v and r >= named.get(v.group(1), (0, ""))[0]:
@@ -4565,7 +4341,7 @@ def cmd_ask(root: Path, ident: str, answered: str | None) -> int:
     folder, refusal = find_change(root, ident)
     if refusal:
         return emit({"refusals": [refusal]}, 1)
-    stage = frontmatter((folder / "intent.md").read_text(encoding="utf-8")).get("stage")
+    stage = run_records.frontmatter((folder / "intent.md").read_text(encoding="utf-8")).get("stage")
     if stage != "test":
         return emit({"refusals": [(
             f"{folder.name} is at stage: {stage}, not stage: test: a run still building asks "
@@ -4657,14 +4433,14 @@ def autopilot_answer(entry: dict) -> tuple[str | None, str | None]:
     `move R<n> to Verification` (241 R15), is the person's; so is a look, and the reconsider line
     (465 R12): an actionable look and the approach are the person's choice."""
     if entry["kind"] == "default":
-        return KEPT_ANSWER, None
+        return run_records.KEPT_ANSWER, None
     if entry["kind"] == "look":
         return None, AUTOPILOT_LOOKS
     if is_reconsider(entry["source"], entry["kind"], entry["text"]):
         return None, AUTOPILOT_RECONSIDERS
     if entry["kind"] == "finding":
         return None, AUTOPILOT_FINDINGS
-    if entry["text"].startswith(BEFORE_BUILD_TEXT):
+    if entry["text"].startswith(run_records.BEFORE_BUILD_TEXT):
         # Ticking `done` would say a step nobody ran was run (448 R17).
         return None, AUTOPILOT_PERSON
     if not entry["options"]:
@@ -4708,10 +4484,10 @@ def cmd_answer(root: Path, ident: str, decision: str, by: str) -> int:
     path = folder / "decisions.md"
     lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
     for i, line in enumerate(lines):
-        m = LEDGER_RE.match(line)
+        m = run_records.LEDGER_RE.match(line)
         if m and m.group(2) == decision:
             body = line.rstrip("\r\n").replace("- [ ] ", "- [x] ", 1)
-            lines[i] = f"{body}{DECIDED_AUTOPILOT}{answer}\n"
+            lines[i] = f"{body}{run_records.DECIDED_AUTOPILOT}{answer}\n"
             break
     path.write_text("".join(lines), encoding="utf-8", newline="\n")
     return emit({"change": folder.name, "decision": decision, "kind": entry["kind"],
@@ -4764,29 +4540,6 @@ def _utc_now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def read_step(text: str) -> dict | None:
-    """`runs/step.md`'s fields, or None when it doesn't open with a `STEP:` line."""
-    lines = text.splitlines()
-    step = STEP_RE.match(lines[0]) if lines else None
-    if not step:
-        return None
-
-    def field(regex: re.Pattern) -> str | None:
-        found = [m.group(1) for m in map(regex.match, lines) if m]
-        return found[0] if found else None
-
-    rnd, limit, names = field(ROUND_RE), field(LIMIT_RE), field(REVIEWERS_RE)
-    return {
-        "step": step.group(1), "round": int(rnd) if rnd else None,
-        "limit": int(limit) if limit else None,
-        "reviewers": [n.strip() for n in (names or "").split(",") if n.strip()],
-        "since": field(SINCE_RE), "after": field(AFTER_RE),
-        "stuck": [m.group(1) for m in map(STUCK_RE.match, lines) if m],
-        "untestable": [m.group(1) for m in map(UNTESTABLE_RE.match, lines) if m],
-        "depth": field(DEPTH_RE), "role": field(ROLE_RE),
-    }  # fmt: skip
-
-
 def step_text(out: dict, since: str, after: str | None = None) -> str:
     """`runs/step.md`'s text for one `verdicts` reading: the step, its round, the run's round
     limit and expected reviewers, since when, on a pause (`PAUSES`) the step it paused at, the
@@ -4811,16 +4564,16 @@ def step_text(out: dict, since: str, after: str | None = None) -> str:
 def _record_step(folder: Path, out: dict) -> None:
     """Write `runs/step.md` for this reading, keeping the record's `SINCE:` while its step and
     round hold, and on a pause (`PAUSES`) the step it paused at."""
-    path = folder / STEP
+    path = folder / run_records.STEP
     try:
-        old = read_step(path.read_text(encoding="utf-8", errors="replace"))
+        old = run_records.read_step(path.read_text(encoding="utf-8", errors="replace"))
     except OSError:
         old = None
     same = old and old["step"] == out["next"] and old["round"] == out.get("round")
     since = old["since"] if same and old["since"] else _utc_now()
     after = None
-    if out["next"] in PAUSES and old:
-        after = old["after"] if old["step"] in PAUSES else old["step"]
+    if out["next"] in run_records.PAUSES and old:
+        after = old["after"] if old["step"] in run_records.PAUSES else old["step"]
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(step_text(out, since, after), encoding="utf-8", newline="\n")
 
@@ -4832,12 +4585,12 @@ def _record_mend(folder: Path, rnd: int, role: str) -> str | None:
     failed session to put back (`_unrecord_mend()`). The last reading's limit, reviewers and depth
     are kept; the next `verdicts --record` writes the record over, and `runs/stopped.md` stays
     its own."""
-    path = folder / STEP
+    path = folder / run_records.STEP
     try:
         before = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         before = None
-    old = read_step(before or "") or {}
+    old = run_records.read_step(before or "") or {}
     out = {"next": "mend", "round": rnd, "limit": old.get("limit"), "role": role,
            "reviewers": old.get("reviewers") or [], "depth": old.get("depth")}  # fmt: skip
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -4848,7 +4601,7 @@ def _record_mend(folder: Path, rnd: int, role: str) -> str | None:
 def _unrecord_mend(folder: Path, before: str | None) -> None:
     """Put `runs/step.md` back as it was before a mend whose session failed, so no card says
     `mending` while no session runs."""
-    path = folder / STEP
+    path = folder / run_records.STEP
     if before is None:
         path.unlink(missing_ok=True)
     else:
@@ -4878,30 +4631,17 @@ def owed_text(out: dict, owed: str, by: str, at: str) -> str:
     return "\n".join(line.rstrip() for line in lines) + "\n"
 
 
-def read_owed(text: str) -> dict | None:
-    """`runs/owed.md`'s fields, or None unless it opens with `NEXT:` and holds `OWED:` and `AT:`.
-    `sdlc`'s `factory_records.py` keeps a copy, pinned."""
-    lines = text.splitlines()
-    step = NEXT_RE.match(lines[0]) if lines else None
-
-    def field(regex: re.Pattern) -> str | None:
-        found = [m.group(1) for m in map(regex.match, lines) if m]
-        return found[0] if found else None
-
-    owed, at, rnd = field(OWED_RE), field(OWED_AT_RE), field(ROUND_RE)
-    if not step or not owed or not at:
-        return None
-    return {"next": step.group(1), "round": int(rnd) if rnd else None, "owed": owed,
-            "by": field(OWED_BY_RE), "at": at}  # fmt: skip
-
-
 def _stopped_way(folder: Path) -> str | None:
     """The way `runs/stopped.md` records, or None without one that reads."""
     try:
-        first = (folder / STOPPED).read_text(encoding="utf-8", errors="replace").partition("\n")[0]
+        first = (
+            (folder / run_records.STOPPED)
+            .read_text(encoding="utf-8", errors="replace")
+            .partition("\n")[0]
+        )
     except OSError:
         return None
-    found = STOPPED_RE.match(first)
+    found = run_records.STOPPED_RE.match(first)
     return found.group(1) if found else None
 
 
@@ -4913,7 +4653,10 @@ def _record_owed(root: Path, ident: str, by: str) -> None:
         folder, refusal = find_change(root, ident)
         if refusal:
             return
-        if frontmatter((folder / "intent.md").read_text(encoding="utf-8")).get("stage") != "build":
+        if (
+            run_records.frontmatter((folder / "intent.md").read_text(encoding="utf-8")).get("stage")
+            != "build"
+        ):
             return
         # The command may have moved what git answered before it ran.
         _git_forget()
@@ -4921,55 +4664,11 @@ def _record_owed(root: Path, ident: str, by: str) -> None:
         if refusal:
             return
         text = owed_text(out, owed_by(out, _stopped_way(folder)), by, _utc_now())
-        path = folder / OWED
+        path = folder / run_records.OWED
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8", newline="\n")
     except Exception:
         return
-
-
-def read_land_step(text: str) -> dict | None:
-    """`runs/land-step.md`'s fields, or None when it doesn't open with a `STEP:` line."""
-    lines = text.splitlines()
-    step = STEP_RE.match(lines[0]) if lines else None
-    if not step:
-        return None
-
-    def field(regex: re.Pattern) -> str | None:
-        found = [m.group(1) for m in map(regex.match, lines) if m]
-        return found[0] if found else None
-
-    rnd, moves, limit = field(ROUND_RE), field(MOVES_RE), field(LIMIT_RE)
-    found = next((m for m in map(TRAIN_RE.match, lines) if m), None)
-    return {
-        "step": step.group(1), "round": int(rnd) if rnd else None,
-        "moves": int(moves) if moves else None, "limit": int(limit) if limit else None,
-        "since": field(SINCE_RE), "after": field(AFTER_RE),
-        "problems": [m.group(1) for m in map(PROBLEM_RE.match, lines) if m],
-        "train": {"k": int(found.group(1)), "n": int(found.group(2))} if found else None,
-        "waits": field(WAITS_RE),
-    }  # fmt: skip
-
-
-def read_land_times(text: str) -> list[dict]:
-    """`runs/land-times.jsonl`'s rows, each `{"step", "round", "seconds"}`, in order: a row that
-    isn't an object with a text `step`, an integer or null `round` and a number of `seconds` not
-    below 0 is passed over. The board keeps a copy, pinned over a shared table."""
-    rows = []
-    for line in text.splitlines():
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(row, dict) or not isinstance(row.get("step"), str):
-            continue
-        rnd, seconds = row.get("round"), row.get("seconds")
-        if rnd is not None and (not isinstance(rnd, int) or isinstance(rnd, bool)):
-            continue
-        if not isinstance(seconds, int | float) or isinstance(seconds, bool) or seconds < 0:
-            continue
-        rows.append({"step": row["step"], "round": rnd, "seconds": float(seconds)})
-    return rows
 
 
 def land_step_text(
@@ -5005,9 +4704,9 @@ def _record_land(
     typical times and `sdlc`'s close, which times the landing from the earliest. Each problem
     is written through `_placeholders()`, as the other records the change commits, so a refusal
     naming this machine's paths never fails the repo's scan."""
-    path = folder / LAND_STEP
+    path = folder / run_records.LAND_STEP
     try:
-        old = read_land_step(path.read_text(encoding="utf-8", errors="replace"))
+        old = run_records.read_land_step(path.read_text(encoding="utf-8", errors="replace"))
     except OSError:
         old = None
     moves = folder / LAND_MOVES
@@ -5034,14 +4733,10 @@ def _record_land(
         took = datetime.strptime(now, fmt) - datetime.strptime(old["since"], fmt)
         row = {"step": old["step"], "round": old["round"],
                "seconds": max(0.0, took.total_seconds()), "since": old["since"]}  # fmt: skip
-        with (folder / LAND_TIMES).open("a", encoding="utf-8", newline="\n") as f:
+        with (folder / run_records.LAND_TIMES).open("a", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(row) + "\n")
     problems = [_placeholders(p, root) for p in problems]
     path.write_text(land_step_text(out, since, after, problems), encoding="utf-8", newline="\n")
-
-
-# A stopped run's record (`STOPPED_RE` reads its line): here, above `verdicts`, whose help names it.
-STOPPED = Path("runs") / "stopped.md"
 
 
 @memo_call
@@ -5126,9 +4821,9 @@ def cmd_verdicts(
         return emit({"refusals": [refusal]}, 1)
     if record:
         folder, _ = find_change(root, ident)
-        path = folder / STOPPED
+        path = folder / run_records.STOPPED
         if out["park_stale"]:
-            (folder / PARKED).unlink(missing_ok=True)
+            (folder / run_records.PARKED).unlink(missing_ok=True)
         if out["next"] == "stop":
             path.parent.mkdir(parents=True, exist_ok=True)
             text = stop_text(
@@ -5148,7 +4843,9 @@ def cmd_verdicts(
     arg("id"),
     arg("--head", help="HEAD as `start` printed it; a move is a stop"),
     arg(
-        "--record", action="store_true", help=f"write a stop to {STOPPED.as_posix()}, or remove it"
+        "--record",
+        action="store_true",
+        help=f"write a stop to {run_records.STOPPED.as_posix()}, or remove it",
     ),
 )
 def cli_verdicts(root: Path, args) -> int:
@@ -5247,7 +4944,7 @@ def agent_findings(rounds: list[dict]) -> list[dict]:
     found: dict[tuple[str, str], dict] = {}
     latest: dict[tuple[str, str], tuple[int, dict]] = {}
     for r in done:
-        for role in [x for x in REVIEWERS if x in r["reviews"]]:
+        for role in [x for x in run_records.REVIEWERS if x in r["reviews"]]:
             review = r["reviews"][role]
             asked = review["changes"] if review["verdict"] == "CHANGES" else []
             nits = review.get("nits") or []
@@ -5394,7 +5091,7 @@ def write_findings(folder: Path, rounds: list[dict]) -> int:
             sections[-1].append(line)
         else:
             head.append(line)
-    agents = {f"By: {r}" for r in REVIEWERS}
+    agents = {f"By: {r}" for r in run_records.REVIEWERS}
     kept = [sec for sec in sections if not agents & {ln.strip() for ln in sec}]
     top = max((int(m.group(1)) for sec in kept if (m := FINDING_HEAD_RE.match(sec[0]))), default=0)
     items = agent_findings(rounds)
@@ -5512,7 +5209,7 @@ def read_gate_file(path: Path) -> dict | None:
             attempts[-1]["tail"].append(line[4:])
         elif attempts and line.startswith("Command: "):
             attempts[-1]["command"] = line[len("Command: ") :].strip()
-        elif attempts and (m := SCOPE_RE.match(line)):
+        elif attempts and (m := run_records.SCOPE_RE.match(line)):
             attempts[-1]["scope"] = m.group(1)
         elif attempts and (m := WORKTREE_RE.match(line)):
             attempts[-1]["worktree"] = m.group(1)
@@ -5522,11 +5219,11 @@ def read_gate_file(path: Path) -> dict | None:
             attempts[-1]["untracked"] = int(m.group(1))
         elif attempts and (m := REUSED_LINE_RE.match(line)):
             attempts[-1]["reused"] = m.group(1)
-        elif attempts and TAIL_RE.match(line):
+        elif attempts and run_records.TAIL_RE.match(line):
             in_tail = True
-        elif attempts and (m := ATTEMPT_VERDICT_RE.match(line)):
+        elif attempts and (m := run_records.ATTEMPT_VERDICT_RE.match(line)):
             attempts[-1]["verdict"] = m.group(1)
-        elif attempts and (m := BUILD_RE.match(line)):
+        elif attempts and (m := run_records.BUILD_RE.match(line)):
             attempts[-1]["build"] = m.group(1)
         elif attempts and line.startswith("Exit: "):
             attempts[-1]["exit"] = line[len("Exit: ") :].strip()
@@ -5534,17 +5231,6 @@ def read_gate_file(path: Path) -> dict | None:
     return {"attempts": attempts, "fails": fails}
 
 
-# The records ledger: one JSON line for each version of a gate, build or accept record the script
-# wrote, and of the lists a landing reads as one, `build/land-<k>.untracked`, `runs/unrecorded`
-# and `runs/unrun` (`_vouch()`, 298 R3, R4, 421), in the git common dir beside the train's state
-# and the gate slots, outside every worktree, so an agent editing the change's folder can't vouch
-# for a record it wrote itself. A record is read as a verdict only while `vouched()`. Lines are
-# never rewritten: a `train --eject`'s `reset --keep` back to an older version still reads.
-# `sdlc.py gate` appends the hand gate's line through core's copies
-# (`factory_records.ledger_line()`), pinned to these by `tests/test_records_ledger.py`. It guards
-# against a write in a worktree, never one into the git common dir itself.
-RECORDS_LEDGER = "sdlc-factory-records.jsonl"
-RECORDS_LOCK = "sdlc-factory-records.lock"
 RECORDS_LOCK_WAIT = 30.0
 # Every record the ledger vouches for, as globs from the change's folder.
 RECORD_GLOBS = (
@@ -5589,16 +5275,18 @@ def _append_ledger(root: Path, line: str) -> None:
     where = _slot_dir(root)
     if where is None:
         raise OSError("no git common dir to keep the records ledger in")
-    fd = os.open(where / RECORDS_LOCK, os.O_RDWR | os.O_CREAT, 0o644)
+    fd = os.open(where / run_records.RECORDS_LOCK, os.O_RDWR | os.O_CREAT, 0o644)
     try:
         start = time.monotonic()
         while not _try_lock(fd):
             if time.monotonic() - start >= RECORDS_LOCK_WAIT:
-                raise OSError(f"{RECORDS_LOCK} stayed locked for {RECORDS_LOCK_WAIT:g}s")
+                raise OSError(
+                    f"{run_records.RECORDS_LOCK} stayed locked for {RECORDS_LOCK_WAIT:g}s"
+                )
             time.sleep(0.05)
             _git_forget()
         try:
-            with open(where / RECORDS_LEDGER, "a", encoding="utf-8", newline="\n") as f:
+            with open(where / run_records.RECORDS_LEDGER, "a", encoding="utf-8", newline="\n") as f:
                 f.write(line)
         finally:
             _unlock(fd)
@@ -5625,7 +5313,7 @@ def vouched_text(root: Path, folder: Path, record: str, text: str) -> bool:
         return False
     try:
         want = json.loads(_ledger_line(folder.name, record, text))
-        lines = (where / RECORDS_LEDGER).read_text(encoding="utf-8").splitlines()
+        lines = (where / run_records.RECORDS_LEDGER).read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeDecodeError, ValueError):
         return False
     for line in lines:
@@ -5644,7 +5332,11 @@ def ever_vouched(root: Path, folder: Path, record: str) -> bool:
     without a ledger; a line that won't parse is skipped."""
     where = _slot_dir(root)
     try:
-        lines = (where / RECORDS_LEDGER).read_text(encoding="utf-8").splitlines() if where else []
+        lines = (
+            (where / run_records.RECORDS_LEDGER).read_text(encoding="utf-8").splitlines()
+            if where
+            else []
+        )
     except (OSError, UnicodeDecodeError):
         return False
     for line in lines:
@@ -5669,7 +5361,13 @@ EDITED = Path("runs") / "edited.md"
 # of a reply whose evidence record couldn't be written, so a session can't put back a version the
 # ledger vouched before its latest line (`evidence.UNRECORDED`, 298 R6), and the note of a reply
 # whose session couldn't run its commands, for the same reason (`UNRUN`, 421).
-WATCHED = ("decisions.md", "spec.md", EDITED.as_posix(), "runs/unrecorded", UNRUN.as_posix())
+WATCHED = (
+    "decisions.md",
+    "spec.md",
+    EDITED.as_posix(),
+    "runs/unrecorded",
+    run_records.UNRUN.as_posix(),
+)
 
 
 # The marker of an agent's own session (378 R4): `_claude()` gives it to every session, an agent's
@@ -5715,7 +5413,11 @@ def person_rows(root: Path, folder: Path) -> list[dict]:
     it (412)."""
     where = _slot_dir(root)
     try:
-        lines = (where / RECORDS_LEDGER).read_text(encoding="utf-8").splitlines() if where else []
+        lines = (
+            (where / run_records.RECORDS_LEDGER).read_text(encoding="utf-8").splitlines()
+            if where
+            else []
+        )
     except (OSError, UnicodeDecodeError):
         return []
     rows = []
@@ -5895,7 +5597,11 @@ def recorded_closes(folder: Path) -> list[str]:
     read of a small file (228 R7, pinned by `test_an_agent_run_reads_the_closes_once`)."""
     where = _slot_dir(folder)
     try:
-        lines = (where / RECORDS_LEDGER).read_text(encoding="utf-8").splitlines() if where else []
+        lines = (
+            (where / run_records.RECORDS_LEDGER).read_text(encoding="utf-8").splitlines()
+            if where
+            else []
+        )
     except (OSError, UnicodeDecodeError):
         return []
     found = []
@@ -5927,10 +5633,6 @@ def _unvouched_refusal(root: Path, folder: Path, path: Path) -> str | None:
             "was run")  # fmt: skip
 
 
-# What each session the factory starts started with (454 R5): one JSON row a new session, its
-# `session`, `role`, `model`, `effort` and `model_from`, appended before `claude` runs and vouched
-# whole at each append, so a `--resume` keeps its model and effort whatever the config says now.
-SESSION_STARTS = Path("runs") / "session-start.jsonl"
 # The person's word that a run's new builder sessions run on Fable (454 R11): `FABLE: <round>`, the
 # first round of the run, a line each, written by `fable` alone and vouched.
 FABLE_RECORD = Path("runs") / "fable.md"
@@ -5942,7 +5644,7 @@ def record_session_start(root: Path, folder: Path, row: dict) -> None:
     OSError when the ledger can't take it, writing nothing, which the callers let pass: that
     session then resumes as one with no row. The caller refuses an unvouched file first
     (`_unvouched_refusal()`), so an edited row is never vouched by the next."""
-    path = folder / SESSION_STARTS
+    path = folder / run_records.SESSION_STARTS
     before = path.read_text(encoding="utf-8") if path.is_file() else ""
     text = before + ("\n" if before and not before.endswith("\n") else "") + json.dumps(row) + "\n"
     _vouch(root, folder, path, text)
@@ -5953,7 +5655,7 @@ def record_session_start(root: Path, folder: Path, row: dict) -> None:
 def session_start(root: Path, folder: Path, session: str) -> dict | None:
     """The row `session` started with (`record_session_start()`), or None: no row, a file the
     ledger doesn't vouch for, or a row without a model."""
-    path = folder / SESSION_STARTS
+    path = folder / run_records.SESSION_STARTS
     if not vouched(root, folder, path):
         return None
     for line in reversed(path.read_text(encoding="utf-8").splitlines()):
@@ -6016,7 +5718,7 @@ def run_model(
 def next_first(folder: Path | None) -> int:
     """The first round of the run a build's `start` would approve, as the record reads it: the
     run the newest round belongs to, or round 1 before any (a restart's is its own round)."""
-    return run_first(folder, max(newest_round(folder), 1)) if folder is not None else 1
+    return run_first(folder, max(run_records.newest_round(folder), 1)) if folder is not None else 1
 
 
 def run_models(
@@ -6043,7 +5745,7 @@ def fable_reasons(root: Path, ident: str, folder: Path, restart: dict) -> list[s
     (`run_state.loop_state()`), or an earlier restart; none, no recommendation."""
     why = []
     if restart.get("reconsider"):
-        why.append(f"the approver wrote {RECONSIDER}")
+        why.append(f"the approver wrote {run_records.RECONSIDER}")
     state, refusal = run_state.loop_state(root, ident, None)
     if not refusal:
         if state.get("ran_out"):
@@ -6127,14 +5829,6 @@ def landed_build(root: Path) -> str:
     return (_git(root, "rev-parse", "HEAD") or "")[:16]
 
 
-# The gate a person runs by hand, `sdlc.py gate NNN`, and its record `build/gate.md`: on a factory
-# run at `stage: test` it clears the approver's `gate` reasons, while its last attempt is a PASS on
-# the build as it stands. Copies of `sdlc.py`'s `HAND_GATE`, `_hand_paths()`, `_hand_digests()`,
-# `_hand_hash()` and `hand_build()`, pinned to them by `tests/test_hand_gate.py`; the record reads
-# through `read_gate_file()`. Never a round's: `verdicts` and the gate history never read it.
-HAND_GATE = Path("build") / "gate.md"
-
-
 def _hand_paths(checkout: Path, base: str) -> tuple[str | None, list[str]]:
     fork = _git(checkout, "merge-base", base, "HEAD")
     if not fork:
@@ -6179,7 +5873,7 @@ def hand_gate_state(root: Path, folder: Path) -> dict:
     `root`), the last attempt's `verdict` and number (`attempt`), and `green`, a PASS on the build
     as it stands (`hand_build()`), on the change's own branch. A record that is missing or won't
     read, or that the script didn't write (`vouched()`), is never green."""
-    path = folder / HAND_GATE
+    path = folder / run_records.HAND_GATE
     out = {"record": path.relative_to(root).as_posix(), "verdict": None, "attempt": 0,
            "green": False}  # fmt: skip
     try:
@@ -6218,14 +5912,6 @@ def gate_reasons(root: Path, folder: Path) -> dict | None:
     }
 
 
-def _login() -> str | None:
-    """The login name, as pytest names its temp folder by it; None when the platform can't say."""
-    try:
-        return getpass.getuser() or None
-    except (OSError, KeyError, ImportError):
-        return None
-
-
 def _placeholders(text: str, root: Path) -> str:
     """`text` with the main checkout's root, then `root` when it lies elsewhere, written as
     `CLONE_MARK`, then the home directory as `HOME_MARK` and the temp directory as `TMP_MARK`: in
@@ -6240,75 +5926,23 @@ def _placeholders(text: str, root: Path) -> str:
     that resolves under it, through a symlink, is marked too (`_through_links()`, 305)."""
     checkouts = _all_checkouts(root)
     main = checkouts[0] if checkouts else root
-    text = _through_links(_marked(text, main, CLONE_MARK), main)
-    text = _marked(text, root, CLONE_MARK)
-    for path, mark in ((Path.home(), HOME_MARK), (Path(tempfile.gettempdir()), TMP_MARK)):
-        text = _marked(text, path, mark)
-    if login := _login():
+    text = run_records._through_links(run_records._marked(text, main, run_records.CLONE_MARK), main)
+    text = run_records._marked(text, root, run_records.CLONE_MARK)
+    for path, mark in (
+        (Path.home(), run_records.HOME_MARK),
+        (Path(tempfile.gettempdir()), run_records.TMP_MARK),
+    ):
+        text = run_records._marked(text, path, mark)
+    if login := run_records._login():
         name = re.compile(rf"(?<![A-Za-z0-9]){re.escape(login)}(?![A-Za-z0-9])")
-        marked = "|".join(re.escape(m) for m in (CLONE_MARK, HOME_MARK, TMP_MARK))
-        text = re.sub(rf"(?:{marked})[^\s'\"]*", lambda m: name.sub(USER_MARK, m[0]), text)
+        marked = "|".join(
+            re.escape(m)
+            for m in (run_records.CLONE_MARK, run_records.HOME_MARK, run_records.TMP_MARK)
+        )
+        text = re.sub(
+            rf"(?:{marked})[^\s'\"]*", lambda m: name.sub(run_records.USER_MARK, m[0]), text
+        )
     return _defused(text, root)
-
-
-def _marked(text: str, path: Path, mark: str) -> str:
-    """`text` with `path` written as `mark`, as given and resolved, in its POSIX form too, only as
-    a whole path: never inside a longer one."""
-    forms = {str(path), path.as_posix(), str(path.resolve()), path.resolve().as_posix()}
-    for form in sorted(forms - {"", "/", "."}, key=len, reverse=True):
-        text = re.sub(rf"(?<![\w.-]){re.escape(form)}(?![\w-])", mark, text)
-    return text
-
-
-# An absolute path in a text, not one a mark already begins: what `_through_links()` resolves.
-PATH_TOKEN_RE = re.compile(r"(?<![\w.<>~-])/[^\s'\"`,;:()<>|&*]+")
-
-
-def _through_links(text: str, main: Path) -> str:
-    """`text` with each absolute path that resolves under the main checkout `main` written as
-    `CLONE_MARK` and its place there (305): a path through a symlink, which git never names,
-    reads as the checkout it reaches, a trailing `/` kept. Only its leading part is resolved, the
-    shortest that reaches the checkout or a place under it, past which no `..` is written, and the
-    rest is kept as written, so a link inside the checkout that points out of it (`.venv/bin/
-    python`) reads as a direct citation of it does (318). One that resolves elsewhere, or can't be
-    resolved, is left."""
-    try:
-        home = main.resolve()
-    except (OSError, RuntimeError):
-        return text
-
-    def mark(m: re.Match) -> str:
-        parts = Path(m[0]).parts
-        for i in range(1, len(parts) + 1):
-            if ".." in parts[i:]:
-                continue
-            try:
-                rel = Path(*parts[:i]).resolve().relative_to(home)
-            except (OSError, RuntimeError, ValueError):
-                continue
-            slash = "/" if m[0].endswith("/") else ""
-            return CLONE_MARK + "".join(f"/{part}" for part in (*rel.parts, *parts[i:])) + slash
-        return m[0]
-
-    return PATH_TOKEN_RE.sub(mark, text)
-
-
-# The shapes `tests/test_nothing_local.py` refuses anywhere in the repo (its `PATTERNS`, pinned
-# to them by a test), each with the form a filed record writes instead: a change cited by a bare
-# number as that number in `<` and `>`, and another machine's home as its placeholder. A record
-# quotes test output, and the tests' fixtures hold these shapes on purpose.
-DEFUSE = (
-    (r"\bwork/\d{3,}\b(?!-)", lambda m: f"{m[0][:5]}<{m[0][5:]}>"),
-    (r"/Users/[\w.-]+/", "/Users/<name>/"),
-    (r"/home/[\w.-]+/", "/home/<name>/"),
-    (r"~/[\w-]+/", "~/<dir>/"),
-)
-
-
-# The scan's own terms: one regex a line in the main checkout's gitignored file, never committed,
-# and `TERM_MARK` where a filed record quotes one. Only the mark is ever written or printed.
-TERMS_FILE = Path(".sdlc", "terms.local")
-TERM_MARK = "<term>"
 
 
 def _terms(root: Path | None) -> list[str]:
@@ -6318,7 +5952,7 @@ def _terms(root: Path | None) -> list[str]:
     if root is None:
         return []
     checkouts = _all_checkouts(root)
-    path = (checkouts[0] if checkouts else root) / TERMS_FILE
+    path = (checkouts[0] if checkouts else root) / run_records.TERMS_FILE
     try:
         lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
     except (OSError, UnicodeDecodeError):
@@ -6338,10 +5972,10 @@ def _defused(text: str, root: Path | None = None) -> str:
     and, given `root`, each of its terms (`_terms()`) as `TERM_MARK`, so a record the factory
     files, a gate's output, an agent's reply or a nit taken from one, never fails the gate it is
     committed under."""
-    for shape, mark in DEFUSE:
+    for shape, mark in run_records.DEFUSE:
         text = re.sub(shape, mark, text, flags=re.IGNORECASE)
     for term in _terms(root):
-        text = re.sub(term, TERM_MARK, text, flags=re.IGNORECASE)
+        text = re.sub(term, run_records.TERM_MARK, text, flags=re.IGNORECASE)
     return text
 
 
@@ -6363,7 +5997,7 @@ def forbidden_lines(folder: Path, root: Path | None = None) -> list[str]:
     (`evidence.evidence_record()`), a match of the base branch's `[evidence] redact` (414), as
     `<path>:<line>`, the text never quoted: what the repo's scan, or the host's own content check,
     would refuse once it is committed."""
-    shapes = [shape for shape, _ in DEFUSE] + _terms(root)
+    shapes = [shape for shape, _ in run_records.DEFUSE] + _terms(root)
     pattern = re.compile("|".join(shapes), re.IGNORECASE)
     hosted = evidence_redact(root) if root is not None else ()
     found = []
@@ -6519,28 +6153,6 @@ def _unlock(fd: int) -> None:
     fcntl.flock(fd, fcntl.LOCK_UN)
 
 
-# The queue for the slots (309). A step that waits leaves a ticket beside the slot locks: its
-# content in `TICKET_NAME` (change, level, dependents, pid, since, and its `kind` and `weight`, the
-# slots it waits to take, 355 R13) and its liveness in
-# `TICKET_LOCK`, a lock held on an open descriptor as a slot is, taken before the content is
-# written, so a ticket whose lock no process holds is a gate gone. A freed slot goes to the best
-# live ticket by `queue_order()`: level (`QUEUE_LEVELS`), then dependents, then the longest wait.
-# `urgent` is the person's alone, in `URGENT_FILE`, which only `factory.py urgent` writes; a
-# `normal` ticket waiting `URGENT_AFTER` counts as urgent. `sdlc.py`'s hand gate, `status` and the
-# board read through `factory_records.py`'s copies, pinned by `tests/test_gate_queue.py`.
-TICKET_NAME = "sdlc-factory-gate-ticket-{}.json"
-TICKET_LOCK = "sdlc-factory-gate-ticket-{}.lock"
-TICKET_GLOB = "sdlc-factory-gate-ticket-*.json"
-URGENT_FILE = "sdlc-factory-gate-urgent.json"
-URGENT_AFTER = GATE_TIMEOUT
-QUEUE_LEVELS = ("land", "urgent", "normal")
-# What a ticket waits for: a UI reviewer's is an `agent` ticket, its weight 2.
-TICKET_KINDS = ("gate", "accept", "agent")
-# Why a waiting step waits (359 R2): its slots not free, or free with the machine short of memory,
-# or, for a step admitted by fit, free with its cores not fitting (366 R6).
-TICKET_CAUSES = ("slots", "memory", "cpu")
-
-
 def _write_atomic(path: Path, text: str) -> None:
     """Write `text` to `path` through a temp file in its directory and `os.replace()`, so a reader
     never meets it half written."""
@@ -6552,30 +6164,6 @@ def _write_atomic(path: Path, text: str) -> None:
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
-
-
-# What the machine's pool shows the board (359): each recording write goes through
-# `_record_write()`, and an `OSError` from any of them is dropped, so recording never stops a step
-# nor changes when it starts (R3). A step holding its slots keeps a hold beside them, its content
-# in `HOLD_NAME` (change, kind, step, weight, the slots held, since) and its liveness in
-# `HOLD_LOCK`, held on an open descriptor and taken before the content is written, as a ticket's
-# is (R4); only `machine_slots()` removes a dead one (`_clear_dead_holds()`). Each memory reading
-# is kept in `MACHINE_READING` (R5), under pressure with whose memory it is (468): the bytes the
-# factory's own steps hold (`mem_own`) and the largest process outside the factory by name
-# (`mem_outside`), a name that stays in the git common dir, never in a tree. `outside_pressure()`
-# reads it before an agent session starts, which parks rather than start into pressure it can't
-# free (`PARKED: agent`). A step that waited appends its wait to its change's
-# `MACHINE_WAITS` (R10), and, once it held its block, what it used in `MACHINE_USE` (360 R1).
-# `sdlc`'s `factory_records.py` keeps copies of these names, pinned by `tests/test_modules.py`;
-# `sdlc.py`'s `machine_use()` reads them for the board.
-HOLD_NAME = "sdlc-factory-gate-hold-{}.json"
-HOLD_LOCK = "sdlc-factory-gate-hold-{}.lock"
-HOLD_GLOB = "sdlc-factory-gate-hold-*.json"
-MACHINE_READING = "sdlc-factory-machine-reading.json"
-MACHINE_WAITS = Path("runs") / "machine-waits.jsonl"
-MACHINE_USE = Path("runs") / "machine-use.jsonl"
-# How a hold was admitted (366 R12): by its measured fit, or by its fixed weight.
-ADMISSIONS = ("fit", "weight")
 
 
 def _record_write(path: Path, text: str, append: bool = False) -> None:
@@ -6620,15 +6208,6 @@ def _ticket_alive(lock: Path) -> bool:
         os.close(fd)
 
 
-# Whether anything the factory started is running on a change (435 R1): each `agent` about a
-# change, `gate`, `check` and `precheck` (`BUSY_STEPS`) holds a lock of its own, named for the
-# change and a token, in the git common dir for its whole life, on an open descriptor the OS frees
-# however the process ends, taken before any wait for slots. The dot keeps one change's glob from
-# matching another's longer slug (a slug holds no dot). `sweep` and `sdlc.py` (`busy_held()`,
-# through `factory_records.py`'s copies, pinned) try each read-only and never remove one; a holder
-# removes its own file on its way out, and a dead one of its change older than `BUSY_STALE`.
-BUSY_NAME = "sdlc-factory-busy-{}.{}.lock"
-BUSY_GLOB = "sdlc-factory-busy-{}.*.lock"
 BUSY_STEPS = ("agent", "gate", "check", "precheck")
 # A dead busy file younger than this is never removed: its holder may be between creating it and
 # taking its lock. Seconds.
@@ -6647,11 +6226,11 @@ def _busy(root: Path, ident: str) -> Iterator[None]:
     if refusal or where is None:
         yield
         return
-    for path in where.glob(BUSY_GLOB.format(folder.name)):
+    for path in where.glob(run_records.BUSY_GLOB.format(folder.name)):
         with suppress(OSError):
             if time.time() - path.stat().st_mtime > BUSY_STALE and not _ticket_alive(path):
                 path.unlink()
-    lock = where / BUSY_NAME.format(folder.name, uuid.uuid4().hex[:12])
+    lock = where / run_records.BUSY_NAME.format(folder.name, uuid.uuid4().hex[:12])
     try:
         fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
     except OSError:
@@ -6678,17 +6257,13 @@ def _busy(root: Path, ident: str) -> Iterator[None]:
             lock.unlink()
 
 
-# Autopilot's run lock (216 R1), in the git common dir, held by `autopilot --run` for its whole
-# life on an open descriptor, as `train --run` holds its own; its children are told by
-# `AUTOPILOT_RUN_ENV`, which names the lock file. `--by autopilot` is accepted only while that env
-# names this repo's lock and another process holds it (`autopilot_running()`, R2), so no skill, no
-# person and no other loop can record a call as autopilot's.
-AUTOPILOT_RUN_LOCK = "sdlc-factory-autopilot-run.lock"
+# What autopilot's children are told (216 R1): the file of its run lock,
+# `run_records.AUTOPILOT_RUN_LOCK`, which `autopilot --run` holds for its whole life on an open
+# descriptor, as `train --run` holds its own. `--by autopilot` is accepted only while it names this
+# repo's lock and another process holds it (`autopilot_running()`, R2), so no skill, no person and
+# no other loop can record a call as autopilot's.
 AUTOPILOT_RUN_ENV = "SDLC_FACTORY_AUTOPILOT_RUN"
 BY_AUTOPILOT_REFUSED = "--by autopilot is autopilot's alone: no autopilot --run holds its lock"
-# The run's state, beside `TRAIN_STATE` in the git common dir, never in a tree: the bounds as
-# approved, the base branch's `[autopilot]` fixed at `--begin`, and every change and call.
-AUTOPILOT_STATE = "sdlc-factory-autopilot.json"
 # Who passed a landing's gate, or answered a call: the person, the batch itself (no risk signal),
 # or autopilot. Three values, never folded into one another (216 R4).
 BY_VALUES = ("auto", "person", "autopilot")
@@ -6727,7 +6302,7 @@ def autopilot_running(root: Path) -> bool:
     said, where = loop_marker(AUTOPILOT_RUN_ENV), _slot_dir(root)
     if not said or where is None:
         return False
-    lock = where / AUTOPILOT_RUN_LOCK
+    lock = where / run_records.AUTOPILOT_RUN_LOCK
     try:
         if Path(said).resolve() != lock.resolve():
             return False
@@ -6835,7 +6410,6 @@ _SWAP_UNITS = {"K": 2**10, "M": 2**20, "G": 2**30}
 # the largest of the rest is named, a name that stays in the git common dir's reading, `status`
 # and the board, never in a committed file. `outside_pressure()` is the one rule that reads it.
 PROCESS_LIST = ("ps", "-A", "-o", "pid=,ppid=,rss=,comm=")
-PROCESS_NAME_CUT = 64
 
 
 # The CPU a step admitted by fit reads (366 R3): the 1-minute load average, the one figure every
@@ -6972,40 +6546,11 @@ def _run_check(
     return subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)
 
 
-# A change parked on a host resource (222): `runs/parked.md`, written only by `gate` (vouched
-# first, as a gate record is), on a build round's busy answer or a slot wait past `SLOT_WAIT`, and
-# removed by the next attempt that isn't busy, by `verdicts --record` once it is stale, and by
-# `park --clear` once past its deadline. Key lines, then `- NOTE:` lines, as `runs/stopped.md`;
-# `sdlc`'s `factory_records.py` keeps copies of these and of `parking.read_park()`, pinned by tests.
-# The park's rules are `parking.py`'s docstring.
-PARKED = Path("runs") / "parked.md"
-# The step a park stands in front of: a gate's, or an agent session's under memory pressure from
-# outside the factory (468), which `agent` writes (`parking._agent_busy()`).
-PARKED_RE = re.compile(r"^PARKED: (gate|agent)\s*$")
-RESOURCE_RE = re.compile(r"^RESOURCE: (.+?)\s*$")
-HOLDER_RE = re.compile(r"^HOLDER: (.+?)\s*$")
-RETRY_RE = re.compile(r"^RETRY: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\s*$")
-DEADLINE_RE = re.compile(r"^DEADLINE: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\s*$")
-ATTEMPTS_RE = re.compile(r"^ATTEMPTS: (\d+)\s*$")
-NOTE_RE = re.compile(r"^- NOTE: (.+?)\s*$")
 # What a busy host prints (R3), each line optional, the last of each counting: `UNTIL` is a UTC
 # time or whole minutes from now, and sets only the next retry, never the deadline.
 BUSY_RE = re.compile(r"^SDLC-BUSY-(RESOURCE|HOLDER|UNTIL):[ \t]*(.*?)[ \t\r]*$", re.M)
 BUSY_CUT = 200
-# What a busy line drops once its whitespace is folded: every C0 and C1 control character.
-CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 UNTIL_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
-STAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
-# What a slot wait past `SLOT_WAIT` parks on, with or without `[park] exit` (R12).
-SLOT_BUSY = {"resource": "gate slot", "holder": "another gate", "until": None}
-# What a memory wait past `SLOT_WAIT` parks on, which a landing's gate names in its `problem`
-# (237 R9). A gate parks on it after its wait, whoever holds the memory; an agent session doesn't
-# start into pressure from outside the factory, and parks on `OUTSIDE_BUSY` instead (468).
-MEMORY_BUSY = {"resource": "memory", "holder": "other processes", "until": None}
-# What an agent step parks on when `outside_pressure()` reads its one reading as pressure from
-# outside the factory (468 R6): fixed words, since `runs/parked.md` reaches history with the
-# change, so the process's own name stays in the reading, `status` and the board.
-OUTSIDE_BUSY = {"resource": "memory", "holder": "a process outside the factory", "until": None}
 
 
 def _clock() -> datetime:
@@ -7014,11 +6559,11 @@ def _clock() -> datetime:
 
 
 def _stamp_time(stamp: str) -> datetime:
-    return datetime.strptime(stamp, STAMP_FORMAT).replace(tzinfo=UTC)
+    return datetime.strptime(stamp, run_records.STAMP_FORMAT).replace(tzinfo=UTC)
 
 
 def _stamp_of(when: datetime) -> str:
-    return when.strftime(STAMP_FORMAT)
+    return when.strftime(run_records.STAMP_FORMAT)
 
 
 @memo_call
@@ -7209,7 +6754,11 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
         except SlotWaitExpired as e:
             # The check never ran, so it changed nothing.
             before = after = {}
-            busy = dict(MEMORY_BUSY if isinstance(e, MemoryWaitExpired) else SLOT_BUSY)
+            busy = dict(
+                run_records.MEMORY_BUSY
+                if isinstance(e, MemoryWaitExpired)
+                else run_records.SLOT_BUSY
+            )
         else:
             busy = parking.busy_of(code, output, cfg, root)
     changed = sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
@@ -7327,7 +6876,11 @@ PARK_POLL = 5
     arg("id"),
     exclusive(
         arg("--wait", action="store_true", help="until its retry or deadline; writes nothing"),
-        arg("--clear", action="store_true", help=f"remove an expired {PARKED.as_posix()}"),
+        arg(
+            "--clear",
+            action="store_true",
+            help=f"remove an expired {run_records.PARKED.as_posix()}",
+        ),
         required=True,
     ),
 )
@@ -7417,7 +6970,7 @@ def cmd_urgent(root: Path, ident: str, clear: bool = False) -> int:
     where = _slot_dir(root)
     if where is None:
         return emit({"refusals": ["no git common dir: the gate queue lives there"]}, 1)
-    path = where / URGENT_FILE
+    path = where / run_records.URGENT_FILE
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, ValueError):
@@ -7465,11 +7018,11 @@ def cmd_write_spec(root: Path, ident: str, by: str | None = None) -> int:
     folder, refusal = find_change(root, ident)
     if refusal:
         return emit({"refusals": [refusal]}, 1)
-    meta = frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
-    draft, spec = folder / SPEC_DRAFT, folder / "spec.md"
+    meta = run_records.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
+    draft, spec = folder / run_records.SPEC_DRAFT, folder / "spec.md"
     refusals = []
     if not draft.is_file():
-        refusals.append(f"no {SPEC_DRAFT.as_posix()}: run agent --task spec first")
+        refusals.append(f"no {run_records.SPEC_DRAFT.as_posix()}: run agent --task spec first")
     if meta.get("tier") != "2" or meta.get("stage") != "plan":
         refusals.append(
             f"write-spec is for a Tier 2 change at stage: plan, not tier {meta.get('tier')} at "
@@ -7512,12 +7065,12 @@ def cmd_upgrade(root: Path, ident: str) -> int:
         why = f"verdicts says {state['next']!r}, not 'upgrade'"
         return emit({"change": state["change"], "refusals": [why]}, 1)
     folder, _ = find_change(root, ident)
-    stage = frontmatter((folder / "intent.md").read_text(encoding="utf-8")).get("stage")
+    stage = run_records.frontmatter((folder / "intent.md").read_text(encoding="utf-8")).get("stage")
     if stage not in ("plan", "build"):
         why = f"upgrade takes a Tier 1 change at stage: plan or build, not stage: {stage}"
         return emit({"change": folder.name, "refusals": [why]}, 1)
     upgrade = state["upgraded"]
-    rnd = upgrade["round"] if upgrade else newest_round(folder) + 1
+    rnd = upgrade["round"] if upgrade else run_records.newest_round(folder) + 1
     record = upgraded_path(folder, rnd)
     out = {"change": folder.name, "round": rnd, "decision": state["upgrading"]}
     out["record"] = record.relative_to(folder).as_posix()
@@ -7692,7 +7245,7 @@ def cmd_tell(root: Path, ident: str, to: str, clarified: bool = False) -> int:
     if refusal:
         return emit({"refusals": [refusal]}, 1)
     out = {"change": folder.name, "to": to}
-    stage = frontmatter((folder / "intent.md").read_text(encoding="utf-8")).get("stage")
+    stage = run_records.frontmatter((folder / "intent.md").read_text(encoding="utf-8")).get("stage")
     if stage != "build":
         why = (f"{folder.name} is at stage: {stage}: tell writes to a run at stage: build; at "
                "stage: test the person answers through /sdlc-factory:decide")  # fmt: skip
@@ -7730,10 +7283,10 @@ def cmd_tell(root: Path, ident: str, to: str, clarified: bool = False) -> int:
             why = f"{to} isn't an open finding in decisions.md: tell answers a finding or directs"
             return emit({**out, "refusals": [why]}, 1)
         for i, line in enumerate(lines):
-            m = LEDGER_RE.match(line)
+            m = run_records.LEDGER_RE.match(line)
             if m and m.group(2) == to:
                 body = line.rstrip("\r\n").replace("- [ ] ", "- [x] ", 1)
-                lines[i] = f"{body}{DECIDED}{words}\n"
+                lines[i] = f"{body}{run_records.DECIDED}{words}\n"
                 # Last in the line's indented run (497 R2): a blank line ends it, as a line that
                 # isn't indented does, so the sub-line never lands past a gap between entries.
                 end = i + 1
@@ -7784,9 +7337,8 @@ def cli_tell(root: Path, args) -> int:
 # a new rank, check or name, the latest winning per field; a `close` row ends one when the person
 # says so. A line's state is read, never stored (`instruction_state()`), and nothing is rewritten.
 # It records and reminds, and never acts: `start`, the hold and the landing decide the same
-# whatever it holds. `factory_records.py`'s copies of `SUPERVISOR_LEDGER`, `read_instructions()`
-# and `instruction_state()` are pinned.
-SUPERVISOR_LEDGER = "sdlc-factory-supervisor.jsonl"
+# whatever it holds. Its name and its readers are `run_records`' (`SUPERVISOR_LEDGER`,
+# `read_instructions()`, `instruction_state()`).
 SUPERVISOR_LOCK = "sdlc-factory-supervisor.lock"
 SUPERVISOR_LOCK_WAIT = 30.0
 # Where the build skill puts the person's words for `instruct`, with `Write`, in the main
@@ -7798,104 +7350,7 @@ INSTRUCTION_CHECK_FILE = Path(".sdlc") / "reports" / "instruction-check.md"
 INSTRUCTION_NAME_FILE = Path(".sdlc") / "reports" / "instruction-name.md"
 # And the person's own words, when `INSTRUCTION_FILE` holds a text they approved as shown (497 R6).
 INSTRUCTION_FROM_FILE = Path(".sdlc") / "reports" / "instruction-from.md"
-INSTRUCTION_UNTIL_RE = re.compile(r"^(?:lands:(\d+)|said)$")
 INSTRUCTION_RANK_RE = re.compile(r"^[1-9][0-9]*$")
-INSTRUCTION_LINE_KEYS = ("id", "at", "by", "words", "names", "until", "points")
-INSTRUCTION_ID_RE = re.compile(r"^S(\d+)$")
-
-
-def read_instructions(text: str) -> tuple[list[dict], list[str]]:
-    """The supervisor ledger's rows, in order, and a problem for each line that won't read: not
-    JSON, not an object, a `line`, `close` or `set` row missing a field, a `line` row whose
-    `words` isn't text or whose `names` or `points` isn't a list of text (442 R13), a `set` row
-    setting nothing, or a `line` or `set` row whose `rank` is neither a whole number of at least 1
-    nor null, or whose `check` or `name` is neither text nor null (485 R9, 494), or a `line` row
-    whose `clarified_from` is neither text, null nor absent (497 R7). Pure."""
-    rows, problems = [], []
-    for n, raw in enumerate(text.splitlines(), 1):
-        if not raw.strip():
-            continue
-        try:
-            row = json.loads(raw)
-        except ValueError:
-            problems.append(f"line {n}: not JSON")
-            continue
-        kind = row.get("kind") if isinstance(row, dict) else None
-        need = {"line": INSTRUCTION_LINE_KEYS, "close": ("id", "at", "by", "why"),
-                "set": ("id", "at", "by")}.get(kind)  # fmt: skip
-        if need is None or any(k not in row for k in need) or not (
-            isinstance(row["id"], str) and INSTRUCTION_ID_RE.match(row["id"])
-        ) or kind == "line" and not (
-            isinstance(row["words"], str)
-            and all(isinstance(row[k], list) and all(isinstance(x, str) for x in row[k])
-                    for k in ("names", "points"))
-            and (row.get("clarified_from") is None or isinstance(row["clarified_from"], str))
-        ) or kind == "set" and not {"rank", "check", "name"} & set(row) or not (
-            _rank_ok(row.get("rank"))
-            and all(row.get(k) is None or isinstance(row[k], str) for k in ("check", "name"))
-        ):  # fmt: skip
-            problems.append(f"line {n}: not a line, close or set row")
-            continue
-        rows.append(row)
-    return rows, problems
-
-
-def _rank_ok(rank: object) -> bool:
-    """Whether `rank` is a line's rank as the ledger keeps it: null, or a whole number of at least
-    1, never a `bool`."""
-    return rank is None or (type(rank) is int and rank >= 1)
-
-
-def _names_closed(ident: str, names: list[str]) -> bool:
-    """Whether change number `ident` is one of `names`, change folders, by number."""
-    return any((m := re.match(r"^(\d+)-", n)) and int(m.group(1)) == int(ident) for n in names)
-
-
-def instruction_state(
-    rows: list[dict], closed_names: list[str], open_names: list[str] | None = None
-) -> list[dict]:
-    """Each `line` row with its state: `rank`, `check` and `name` (494), as the line gave them and
-    each `set` row since changed them, in file order, the latest winning per field (a `set` row
-    naming no line changes nothing); `clarified_from`, the person's own words a clarified line
-    restates, null when it has none (497 R7); `open`, `why` (`said` for a `close` row, `landed`
-    once its `lands:<NNN>` change is among `closed_names`, else None), `closed_at` and `stale`, an
-    open `lands:` line whose change is neither closed nor among `open_names` (with `open_names`
-    given).
-    The ranked lines first, by rank then by the number of `S<n>`, then the unranked by `S<n>` (485
-    R8). Pure: the caller reads the closed and open changes."""
-    closes, sets = {}, {}
-    for row in rows:
-        if row["kind"] == "close":
-            closes.setdefault(row["id"], row)
-        elif row["kind"] == "set":
-            given = sets.setdefault(row["id"], {})
-            given.update({k: row[k] for k in ("rank", "check", "name") if k in row})
-    out = []
-    for row in rows:
-        if row["kind"] != "line":
-            continue
-        line = {k: row[k] for k in INSTRUCTION_LINE_KEYS}
-        given = {k: row.get(k) for k in ("rank", "check", "name")}
-        line |= given | sets.get(row["id"], {})
-        line["clarified_from"] = row.get("clarified_from")
-        m = INSTRUCTION_UNTIL_RE.match(str(row["until"]))
-        lands = m.group(1) if m else None
-        landed = lands is not None and _names_closed(lands, closed_names)
-        close = closes.get(row["id"])
-        why = "said" if close else ("landed" if landed else None)
-        stale = (
-            not why and lands is not None and open_names is not None
-            and not _names_closed(lands, open_names)
-        )  # fmt: skip
-        out.append({**line, "open": why is None, "why": why,
-                    "closed_at": close["at"] if close else None, "stale": bool(stale)})  # fmt: skip
-    return sorted(out, key=_instruction_order)
-
-
-def _instruction_order(line: dict) -> tuple[int, int, int]:
-    """A line's place: the ranked first, by rank, then by the number of its `S<n>`."""
-    n = int(INSTRUCTION_ID_RE.match(line["id"]).group(1))
-    return (0, line["rank"], n) if line["rank"] is not None else (1, 0, n)
 
 
 def _open_names(root: Path) -> list[str]:
@@ -7911,22 +7366,22 @@ def open_instructions(root: Path, base: str | None = None) -> tuple[list[dict], 
     if where is None:
         return [], []
     try:
-        text = (where / SUPERVISOR_LEDGER).read_text(encoding="utf-8")
+        text = (where / run_records.SUPERVISOR_LEDGER).read_text(encoding="utf-8")
     except FileNotFoundError:
         return [], []
     except (OSError, UnicodeDecodeError) as e:
-        return [], [f"couldn't read {SUPERVISOR_LEDGER}: {e}"]
-    rows, problems = read_instructions(text)
+        return [], [f"couldn't read {run_records.SUPERVISOR_LEDGER}: {e}"]
+    rows, problems = run_records.read_instructions(text)
     base = base or _base(root)
     closed = list(closes(root, base)[0]) if base else []
     keys = ("id", "at", "words", "names", "until", "points", "stale", "rank", "check", "name",
             "clarified_from")  # fmt: skip
     lines = [
         {k: s[k] for k in keys}
-        for s in instruction_state(rows, closed, _open_names(root))
+        for s in run_records.instruction_state(rows, closed, _open_names(root))
         if s["open"]
     ]
-    return lines, [f"{SUPERVISOR_LEDGER}: {p}" for p in problems]
+    return lines, [f"{run_records.SUPERVISOR_LEDGER}: {p}" for p in problems]
 
 
 def instructions_naming(lines: list[dict], change: str | None, ids: list[str] = ()) -> list[dict]:
@@ -7954,12 +7409,12 @@ def append_instruction(root: Path, row: dict, refuse=None) -> dict:
             time.sleep(0.05)
             _git_forget()
         try:
-            path = where / SUPERVISOR_LEDGER
+            path = where / run_records.SUPERVISOR_LEDGER
             try:
                 text = path.read_text(encoding="utf-8")
             except FileNotFoundError:
                 text = ""
-            rows, _ = read_instructions(text)
+            rows, _ = run_records.read_instructions(text)
             if refuse and (why := refuse(rows)):
                 raise ValueError(why)
             row = dict(row)
@@ -7982,7 +7437,9 @@ def _highest_id(text: str) -> int:
     for raw in text.splitlines():
         with suppress(ValueError):
             row = json.loads(raw)
-            if isinstance(row, dict) and (m := INSTRUCTION_ID_RE.match(str(row.get("id")))):
+            if isinstance(row, dict) and (
+                m := run_records.INSTRUCTION_ID_RE.match(str(row.get("id")))
+            ):
                 found = max(found, int(m.group(1)))
     return found
 
@@ -8125,7 +7582,7 @@ def cmd_instruct_set(root: Path, ident: str, rank: str | None) -> int:
         return emit({"refusals": [why]}, 1)
 
     def refuse(rows: list[dict]) -> str | None:
-        state = next((s for s in instruction_state(rows, []) if s["id"] == ident), None)
+        state = next((s for s in run_records.instruction_state(rows, []) if s["id"] == ident), None)
         if state is None:
             return f"{ident} is no line in the supervisor ledger"
         return None if state["open"] else f"{ident} is closed"
@@ -8176,7 +7633,7 @@ def cmd_instruct_close(root: Path, ident: str) -> int:
         return emit({"refusals": [why]}, 1)
 
     def refuse(rows: list[dict]) -> str | None:
-        state = next((s for s in instruction_state(rows, []) if s["id"] == ident), None)
+        state = next((s for s in run_records.instruction_state(rows, []) if s["id"] == ident), None)
         if state is None:
             return f"{ident} is no line in the supervisor ledger"
         return None if state["open"] else f"{ident} is closed already"
@@ -8243,7 +7700,7 @@ def cmd_restart(root: Path, ident: str, words: str | None) -> int:
     if refusal:
         return emit({"refusals": [refusal]}, 1)
     intent = folder / "intent.md"
-    meta = frontmatter(intent.read_text(encoding="utf-8"))
+    meta = run_records.frontmatter(intent.read_text(encoding="utf-8"))
     tier = int(meta["tier"]) if meta.get("tier", "").isdigit() else None
     stage = meta.get("stage") or None
     if stage != "test" or tier not in (1, 2):
@@ -8405,92 +7862,9 @@ def cli_patch_verdicts(root: Path, args) -> int:
 # and the session, files the reply where the build's rules say, and records the session's id in
 # `runs/<agent>.sessions`, which is how measuring tells an agent's session from the person's.
 
-AGENT_TIMEOUT = 3 * 3600
-# Each agent run's figures, one JSON object a line, beside the `.sessions` files measuring reads.
-COSTS = Path("runs") / "costs.jsonl"
-# What each row of `COSTS` was for (`purpose_of()`), fixed when it is written; the parts of a run's
-# spend that bought nothing (`WASTE`), which `ejected` and `dropped` join when the retrospective
-# reads what later became of the change; the steps whose second run in a round is a `rerun`; and
-# the record an ejection or a train's stop leaves in each change it put back, a JSON object a line.
-# `sdlc`'s `factory_records.py` keeps copies, pinned by a test.
-PURPOSES = ("spec", "build", "rework", "gate-fix", "mend", "rerun", "land")
-WASTE = ("rework", "gate-fix", "mend", "rerun", "ejected", "dropped")
 RERUNNABLE = (
     "build", "rework", "review", "arbitrate", "approve", "mend", "land-review", "land-arbitrate",
     "land-mend",
-)  # fmt: skip
-EJECTIONS = Path("runs") / "ejections.jsonl"
-# A train change's place in its train and every gate it took part in (`landing.train_record()`),
-# each `GATE: <prefix> <verdict> <commit> <file>`; and the acceptance checks a landing ran
-# (`cmd_accept()`), in the gate file's shape. `sdlc`'s `factory_records.py` keeps copies, pinned.
-LAND_TRAIN = Path("runs") / "land-train.md"
-TRAIN_GATE_RE = re.compile(r"^GATE: (\d+) (PASS|FAIL) ([0-9a-f]+) (\S+)\s*$")
-LAND_ACCEPT = Path("build") / "land-accept.md"
-# A stopped run's record, written and removed only by `verdicts --record`, read by the board and
-# `sdlc.py status` (each with its own copies of these, pinned by tests), never by the loop.
-STOPPED_RE = re.compile(r"^STOPPED: (mend|rerun|ship|parked|reask|hand)\s*$")
-NEXT_RE = re.compile(r"^NEXT: (.+?)\s*$")
-PROBLEM_RE = re.compile(r"^- PROBLEM: (.+?)\s*$")
-# The step the supervisor's last reading named, and since when: written on every reading by
-# `verdicts --record`, and as a `mend` by `agent --task mend` (`_record_mend()`), read by the
-# board (with its own copies of these, pinned by a test), never by the loop. `SINCE:` holds while
-# `STEP:` and `ROUND:` do; `AFTER:` is the step a pause held.
-STEP = Path("runs") / "step.md"
-STEP_RE = re.compile(r"^STEP: ([a-z]+)\s*$")
-# A run stopped early (`early_stop()`): each `- STUCK:` line a change kept two rounds running;
-# its `- UNTESTABLE:` lines read with `UNTESTABLE_RE`, the builder report's own shape.
-STUCK_RE = re.compile(r"^- STUCK: (.+?)\s*$")
-ROUND_RE = re.compile(r"^ROUND: ?(\d*)\s*$")
-LIMIT_RE = re.compile(r"^LIMIT: ?(\d*)\s*$")
-REVIEWERS_RE = re.compile(r"^REVIEWERS: ?(.*?)\s*$")
-# The depth the reading reviews at (`depth()`), from 175 on: a run never lightens, so its last
-# record's is its deepest; a record without the line has none, never `light`.
-DEPTH_RE = re.compile(r"^DEPTH: (full|light)\s*$")
-SINCE_RE = re.compile(r"^SINCE: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\s*$")
-AFTER_RE = re.compile(r"^AFTER: ([a-z]+)\s*$")
-# The role a `mend` step answers for (`_record_mend()`), written only on that step.
-ROLE_RE = re.compile(r"^ROLE: ([a-z-]+)\s*$")
-# The step a landing is at, and since when: written by each landing command as it starts the step
-# (`_record_land()`), read by the board (with its own copies, pinned by a test), never by the
-# landing. `ROUND:` is the landing round, `MOVES:` the base branch's moves followed so far,
-# `LIMIT:` its `[land] moves`; a `stop` names the step it stopped after (`AFTER:`) and why
-# (`- PROBLEM:` lines). Beside `runs/step.md`, whose shape stays the build's.
-LAND_STEP = Path("runs") / "land-step.md"
-MOVES_RE = re.compile(r"^MOVES: ?(\d*)\s*$")
-# The change's place in a landing train, `TRAIN: <k> of <n>`, on a record of a change a train names.
-TRAIN_RE = re.compile(r"^TRAIN: (\d+) of (\d+)\s*$")
-# What a change in a train waits on, `WAITS: stack on <change>` or `WAITS: close after <change>`,
-# on its `wait` record: the live change before it.
-WAITS_RE = re.compile(r"^WAITS: (.+?)\s*$")
-# Each landing step's time, a row as the next step replaces it (`_record_land()`), amended into the
-# change's commit with the rest of its records: what the board's typical landing times read.
-LAND_TIMES = Path("runs") / "land-times.jsonl"
-# What a change waited on before it was ready that close splits its `ready_wait` by (308): a row
-# `{"cause": "checks", "since", "until"}` for each run of its acceptance checks by `precheck`,
-# committed with the change. And every train's span, in the git common dir beside `TRAIN_STATE`:
-# `{"began"}` as `train --begin` starts one, `{"began", "ended"}` as it ends (`done` or `--stop`).
-# `sdlc`'s `factory_records.py` keeps copies of both names, pinned.
-READY_WAITS = Path("runs") / "ready-waits.jsonl"
-TRAIN_LOG = "sdlc-factory-trains.jsonl"
-# The line a `precheck` attempt carries in `build/land-accept.md` under its `Build:`, so the
-# retrospective's count of the landing's accept stops leaves it out: it stopped nobody.
-PRECHECK_BY = "By: precheck"
-# The lines an attempt `accept` ran unasked carries there, for the same count (316): the train
-# loop's, on a change as stacked (`landing.RUN_STEPS`), and autopilot's, before its train
-# (`autopilot.land_batch()`). A person's run, at the landing or behind a train's `accept` stop,
-# carries no `By:` line, and is the only stop counted.
-TRAIN_BY = "By: train"
-AUTOPILOT_BY = "By: autopilot"
-# The steps a landing records: `checks` and `cases` (its acceptance checks and skills' cases,
-# before its commit; after a rebase the checks run inside the gate's step), `ship` (its commit),
-# `rebase` (a landing again), `stack` (the train stacking it), `wait` (a train's change waiting its
-# turn), `resolve` (an agent on a conflict), `gate`, `build` (the slow gate, `gate --land --build`),
-# `recheck` (the acceptance checks again, after the commit), `review`, `mend`, `arbitrate`, `close`,
-# `eject` (the train put it back, a stop with its reason) and `stop`. In a train, the changes under
-# the one gated or built record its `gate` or `build` too (`landing.train_gating()`, 470).
-LAND_STEPS = (
-    "checks", "cases", "ship", "rebase", "stack", "wait", "resolve", "gate", "build", "recheck",
-    "review", "mend", "arbitrate", "close", "eject",
 )  # fmt: skip
 # The landing tasks `agent` runs, and the step each records as it starts: the approver judging a
 # changed `checks.md` is the checks' own step after the commit, `recheck`.
@@ -8499,10 +7873,6 @@ LAND_TASK_STEP = {
     "land-arbitrate": "arbitrate", "land-mend": "mend", "land-checks": "recheck",
     "land-reask": "mend",
 }  # fmt: skip
-# The steps that pause a run for the person, each recorded with `AFTER:`, the step it paused at: a
-# decision to answer, a move or an amendment of the spec, and an upgrade with the spec it owes. The
-# board keeps a copy, pinned.
-PAUSES = ("decide", "move", "amend", "upgrade", "spec")
 # What moves a stopped run on, by its way: the record's `NEXT:` line, the command and a few words,
 # so it reads in two lines of a card at phone width (the board's `next:`, `status`'s `→` line).
 WAYS = {
@@ -8553,22 +7923,9 @@ STEPS = (
     "build", "gate", "fix", "review", "arbitrate", "rework", "approve", "decide", "move",
     "amend", "upgrade", "spec", "parked", "direct", "precheck", "handback", "done", "stop",
 )  # fmt: skip
-# What the supervisor owes a change, and since when (435 R2): written by each command in
-# `OWED_WRITERS` (and `verdicts --record`) as it ends on a change at `stage: build`, from a fresh
-# `loop_state()` reading with no `--head` (`_record_owed()`), never by the loop's own reading and
-# never read back by it (R4): advisory, so never vouched. `NEXT:` is the step (`mend` for a stop
-# whose way is `mend`), `OWED:` whose it is (`owed_by()`), `BY:` the command that wrote it, `AT:`
-# when. `sweep` and `sdlc.py`'s status and board read it (`factory_records.py`'s copies, pinned).
-OWED = Path("runs") / "owed.md"
-OWED_RE = re.compile(r"^OWED: (supervisor|person|wait)\s*$")
-OWED_BY_RE = re.compile(r"^BY: (.+?)\s*$")
-OWED_AT_RE = re.compile(r"^AT: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\s*$")
 OWED_WRITERS = (
     "agent", "gate", "check", "precheck", "tell", "move", "amend", "upgrade", "restart", "park",
 )  # fmt: skip
-# Minutes a step the supervisor owes may sit with nothing running before `sweep`, `status` and
-# the board call the change stalled (R5): fixed, as `sdlc.py`'s `QUIET_HOURS` is.
-STALL_MINUTES = 10
 # The steps the person takes, and those that wait on the clock or are done: every other is the
 # supervisor's (R3).
 PERSON_STEPS = ("decide",)
@@ -8600,8 +7957,6 @@ TASK_PURPOSE = {
     # A patch round's (456 R11): the purposes a build's rework, fix and mend already have.
     "patch": "rework", "patch-fix": "gate-fix", "patch-review": "rework", "patch-mend": "mend",
 }  # fmt: skip
-# The tasks that are the build in the run's first round and rework after it.
-ROUND_PURPOSE = ("build", "review", "arbitrate", "decided", "direct")
 # The landing's tasks: the builder resolving a rebase's conflicts, the resolver resolving a
 # train's, the review of the change as it now stands on the base branch, and the mend and the
 # reask of a landing reply `land-verdicts` names. Never steps of the build's loop, so `verdicts`
@@ -8616,35 +7971,9 @@ TASK_STEP = {"build": "build", "fix": "fix", "review": "review", "arbitrate": "a
 # What the builder resumes on when a task carries on its own session. Never `train-resolve`: the
 # resolver is a session of its own, with every change in the train, not one change's builder.
 RESUMES = ("fix", "rework", "decided", "direct", "mend", "resolve", "patch", "patch-fix")
-# The mends `agent` has filed, `<role> <round>` a line: the record that holds each to once a round;
-# and its reasks (264), `<role> <round> reask` (`<role> land-<n> reask` at landing), once a round
-# too, which the mends' readers skip.
-MENDED = Path("runs") / "mended"
+# A reask's word on its line in `run_records.MENDED` (264): `<role> <round> reask` (`<role>
+# land-<n> reask` at landing), once a round, which the mends' readers skip.
 REASK = "reask"
-# Each mend's and reask's cause (290), its `runs/mended` line then the causes, `,`-joined in
-# `MEND_CAUSE_NAMES` order: `builder 2 never-run,no-exit`. Written by `agent` alone, just before
-# its `runs/mended` line, and read only by the retrospective (`factory_records.py`'s copy): no
-# step of the run reads it. `mend_causes()` names each cause from the stop's problems.
-MEND_CAUSES = Path("runs") / "mend-causes"
-MEND_CAUSE_NAMES = (
-    "no-evidence", "no-record", "read-cited", "never-run", "no-exit", "red-run", "part-run",
-    "verdict-lines", "decision-lines", "uncarried-default", "no-reason", "arbiter-answers",
-    "refused", "copied", "hook-refused", "change-lines", "unrun", "other",
-)  # fmt: skip
-# Each citation a mend's stop refused as never ran (490 R1), one JSON line each: `mend`, the mend's
-# own `runs/mended` line; `reply`, the reply's path in the folder; `cited`, the citation, and
-# `named`, the calls its refusal names, each as the evidence record writes it; and `shape`, one
-# of `NEVER_RAN_SHAPES` (`evidence.never_ran_findings()`). Appended by `agent` alone, beside its
-# `runs/mend-causes` line, never vouched or rewritten, and read only by the retrospective
-# (`factory_records.py`'s copy): no step of the run reads it.
-NEVER_RAN = Path("runs") / "never-ran.jsonl"
-NEVER_RAN_SHAPES = ("inside", "pipe", "chain", "cd", "alike", "unseen")
-# The names a record from before the verifier became the arbiter holds, each read as the name it
-# has now: a role (`costs.jsonl`'s `role`, `runs/<role>.sessions`, `runs/mended`), a build step
-# (`STEP:`) or a landing step. It reads history, so it stays for good, and only readers apply it;
-# never to `verified.md`, a reviewer's role or `[models]`. `sdlc`'s `factory_records.py` keeps a
-# copy, pinned by a test.
-RENAMED = {"verifier": "arbiter", "verify": "arbitrate", "land-verify": "land-arbitrate"}
 # Every prompt an agent is sent is text in the plugin's own `prompts/<file>.md` (`PROMPTS_DIR`),
 # never a host's: a `# ` title, a `>` note, then one `## <part>` section per piece of text, its
 # placeholders `string.Template`'s (`${name}`, `$$` a literal `$`), so a filled value is never read
@@ -8792,16 +8121,11 @@ def prompt_part(name: str, key: str, /, **values: object) -> str:
     return Template(parts[key]).substitute({k: str(v) for k, v in values.items()})
 
 
-# The person's words for a revised spec draft, written to `decisions.md` before the run's gate:
-# the only way free text reaches an agent session, never through a shell argument.
-REVISION_RE = re.compile(r"^- \[x\] (R\d+) \(person, revise\): (.+?)\s*$")
-
-
 def read_revision(folder: Path, ident: str) -> str | None:
     """The person's words for revision `ident` (`R1`) in `decisions.md`, or None."""
     path = folder / "decisions.md"
     for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else []:
-        m = REVISION_RE.match(line)
+        m = run_records.REVISION_RE.match(line)
         if m and m.group(1) == ident:
             return m.group(2)
     return None
@@ -8820,33 +8144,9 @@ def read_directions(folder: Path) -> list[dict]:
     return [{"id": m.group(1), "words": m.group(2)} for m in map(DIRECTION_RE.match, lines) if m]
 
 
-# Where a spec-writer's reply is filed: the draft, cut from its questions, each whole.
-SPEC_DRAFT = Path("runs") / "spec-draft.md"
+# Where a spec-writer's questions are filed, cut from its draft (`run_records.SPEC_DRAFT`),
+# each whole.
 SPEC_QUESTIONS = Path("runs") / "spec-questions.md"
-# A fence's opening or closing line, as CommonMark reads one: its character and its length.
-FENCE_MARK_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
-
-
-def unfenced_lines(text: str) -> Iterator[str]:
-    """Each line of `text` outside a fenced code block, as `split_draft()` reads a fence: it
-    opens on three or more backticks or tildes, closes only on the same character, at least as
-    long, with nothing after it, and one that never closes runs to the end (228 R8). The fence
-    lines themselves are never yielded."""
-    fence = None
-    for line in text.splitlines():
-        m = FENCE_MARK_RE.match(line)
-        if fence:
-            if (
-                m
-                and m.group(1)[0] == fence[0]
-                and len(m.group(1)) >= len(fence)
-                and not m.group(2).strip()
-            ):
-                fence = None
-        elif m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
-            fence = m.group(1)
-        else:
-            yield line
 
 
 def split_draft(reply: str) -> tuple[str | None, str, str | None]:
@@ -8876,7 +8176,7 @@ def split_draft(reply: str) -> tuple[str | None, str, str | None]:
     cut, fence = None, None
     for i in range(closing + 1 if closing is not None else len(lines), len(lines)):
         text = lines[i].rstrip("\r\n")
-        m = FENCE_MARK_RE.match(text)
+        m = run_records.FENCE_MARK_RE.match(text)
         if fence:
             if (
                 m
@@ -8902,12 +8202,12 @@ def _wrapped_end(lines: list[str], start: int, closing: int) -> tuple[int, int |
     a bare `---` or none: a `bash` block's own closing line inside the draft is followed by more
     draft, so it never ends the wrapper (246)."""
     before = [i for i in range(start) if lines[i].strip()]
-    m = FENCE_MARK_RE.match(lines[before[-1]].rstrip("\r\n")) if before else None
+    m = run_records.FENCE_MARK_RE.match(lines[before[-1]].rstrip("\r\n")) if before else None
     if not m:
         return None
     fence = m.group(1)
     for i in range(closing + 1, len(lines)):
-        c = FENCE_MARK_RE.match(lines[i].rstrip("\r\n"))
+        c = run_records.FENCE_MARK_RE.match(lines[i].rstrip("\r\n"))
         if not c or c.group(1)[0] != fence[0] or len(c.group(1)) < len(fence) or c.group(2).strip():
             continue
         after = next((j for j in range(i + 1, len(lines)) if lines[j].strip()), None)
@@ -8929,12 +8229,12 @@ def mended(folder: Path) -> set[tuple[str, int]]:
     """(role, round) for each mend `agent` has filed, from `runs/mended`: each role is mended once
     a round, and a second reply that still needs one is a stop like any other. A role a record
     from before holds is read as its name now (`RENAMED`)."""
-    path = folder / MENDED
+    path = folder / run_records.MENDED
     found = set()
     for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else []:
         role, _, rnd = line.partition(" ")
         if rnd.strip().isdigit():
-            found.add((RENAMED.get(role, role), int(rnd)))
+            found.add((run_records.RENAMED.get(role, role), int(rnd)))
     return found
 
 
@@ -8942,18 +8242,18 @@ def reasked(folder: Path) -> set[tuple[str, int]]:
     """(role, round) for each reask `agent` has filed (264), from `runs/mended`'s
     `<role> <round> reask` lines, which `mended()` skips: a role is asked afresh once a round,
     after its mend, and a reply that still won't read is shipped by hand."""
-    path = folder / MENDED
+    path = folder / run_records.MENDED
     found = set()
     for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else []:
         parts = line.split()
         if len(parts) == 3 and parts[1].isdigit() and parts[2] == REASK:
-            found.add((RENAMED.get(parts[0], parts[0]), int(parts[1])))
+            found.add((run_records.RENAMED.get(parts[0], parts[0]), int(parts[1])))
     return found
 
 
 # A reviewer's fresh review after a reply unrun by memory held outside the factory (468 R13),
 # `<role> <round> outside` in `runs/mended`: once a role a round, never a mend nor a reask, which
-# every reader of the file skips (`mended()`, `reasked()`, `factory_records.autonomy_counts()`).
+# every reader of the file skips (`mended()`, `reasked()`, `run_records.autonomy_counts()`).
 OUTSIDE = "outside"
 
 
@@ -8965,12 +8265,12 @@ def outside_unrun(why: str | None) -> bool:
 def outside_reruns(folder: Path) -> set[tuple[str, int]]:
     """(role, round) for each fresh review `agent` started after an outside-unrun reply (468 R13),
     from `runs/mended`'s `<role> <round> outside` lines."""
-    path = folder / MENDED
+    path = folder / run_records.MENDED
     found = set()
     for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else []:
         parts = line.split()
         if len(parts) == 3 and parts[1].isdigit() and parts[2] == OUTSIDE:
-            found.add((RENAMED.get(parts[0], parts[0]), int(parts[1])))
+            found.add((run_records.RENAMED.get(parts[0], parts[0]), int(parts[1])))
     return found
 
 
@@ -9008,12 +8308,12 @@ def verdict_mend(folder: Path, state: dict, role: str | None) -> bool:
     rnd = state["rounds"][-1]["round"] if state.get("rounds") else 0
     reply = folder / "reviews" / f"round-{rnd}" / f"{role}.md"
     unrun = unrun_told(state.get("problems") or [], f"reviews/round-{rnd}/{role}.md")
-    return bool(rnd) and role in REVIEWERS and (unrun or verdict_unread(reply))
+    return bool(rnd) and role in run_records.REVIEWERS and (unrun or verdict_unread(reply))
 
 
 def agent_name(role: str) -> str:
     """The agent definition a role runs as: `reviewer-<role>` for a reviewer."""
-    return f"reviewer-{role}" if role in REVIEWERS else role
+    return f"reviewer-{role}" if role in run_records.REVIEWERS else role
 
 
 def _figures(results: list[dict]) -> dict | None:
@@ -9132,11 +8432,11 @@ def _claude(
     try:
         done = subprocess.run(
             argv, cwd=cwd, capture_output=True, encoding="utf-8", errors="replace",
-            stdin=subprocess.DEVNULL, timeout=AGENT_TIMEOUT,
+            stdin=subprocess.DEVNULL, timeout=run_records.AGENT_TIMEOUT,
             env={**child_env(machine_pool.machine_share(weight, slots)), **told},
         )  # fmt: skip
     except subprocess.TimeoutExpired:
-        return 124, [], f"the agent ran past {AGENT_TIMEOUT // 60} minutes", None, None
+        return 124, [], f"the agent ran past {run_records.AGENT_TIMEOUT // 60} minutes", None, None
     except OSError as e:
         return 127, [], f"claude couldn't be run: {e}", None, None
     finally:
@@ -9184,42 +8484,6 @@ COMMAND_SLOTS_FROM = (2, 1, 346)
 # finding, and any Bash rule falls back.
 RULES_MATCH = "command"
 RULES_MATCH_FROM = (2, 1, 346)
-# The newest Claude Code release a person confirmed Bash rule matching on, by rerunning the
-# capture (425): a later `claude` is trusted on the same reading, and `rules_note()` says so.
-# Raised only with a new capture of that release, pinned by `tests/test_machine.py`. `sdlc`'s
-# `factory_records.py` keeps copies of it, `CLAUDE_SEEN`, `rules_note()` and `seen_note()`,
-# pinned by `tests/test_modules.py`, for `status`.
-RULES_MATCH_CONFIRMED = (2, 1, 346)
-# The `claude` version the newest per-command session ran under, in the git common dir: written by
-# `command_slots()` from the version it already read, read by `start` and `status`; and `told`,
-# the version an agent's exit last said the note for (`rules_told()`, 487).
-CLAUDE_SEEN = "sdlc-factory-claude-seen.json"
-
-
-def rules_note(version: object) -> str | None:
-    """The one line saying a `claude` version, as dotted text, is newer than
-    `RULES_MATCH_CONFIRMED`, with the person's recheck; None for one no newer, or that won't read.
-    `factory.py` and `factory_records.py` hold the same source. Pure."""
-    if not isinstance(version, str) or not re.fullmatch(r"\d+(?:\.\d+)+", version):
-        return None
-    if tuple(int(n) for n in version.split(".")) <= RULES_MATCH_CONFIRMED:
-        return None
-    confirmed = ".".join(map(str, RULES_MATCH_CONFIRMED))
-    return (
-        f"claude {version} is newer than {confirmed}, the newest whose Bash rule matching was "
-        "rechecked: per-command holds still read Bash rules as matching the agent's own command; "
-        "a person rechecks it by the recipe in the factory README's Per-command slots"
-    )
-
-
-def seen_note(text: str) -> str | None:
-    """`rules_note()` for `CLAUDE_SEEN`'s JSON text, or None for one that won't read. `factory.py`
-    and `factory_records.py` hold the same source. Pure."""
-    try:
-        data = json.loads(text)
-    except ValueError:
-        return None
-    return rules_note(data.get("version")) if isinstance(data, dict) else None
 
 
 def rules_told(where: Path, version: str) -> str | None:
@@ -9227,10 +8491,10 @@ def rules_told(where: Path, version: str) -> str | None:
     under `version` meets, recorded as `CLAUDE_SEEN`'s `told`, and None at a later exit whose
     `told` already names it. `start` and `status` read `version` alone and say it as before. A
     record that won't read or write leaves the note said, never dropped."""
-    note = rules_note(version)
+    note = run_records.rules_note(version)
     if note is None:
         return None
-    path = where / CLAUDE_SEEN
+    path = where / run_records.CLAUDE_SEEN
     try:
         seen = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -9496,9 +8760,11 @@ def command_slots(root: Path, change: str, level: str, record: Path | None) -> d
         seen = {"version": _version_text(version), "at": _utc_now()}
         # The version an agent's exit last told (`rules_told()`, 487), kept across sessions.
         with suppress(OSError, ValueError, AttributeError):
-            told = json.loads((where / CLAUDE_SEEN).read_text(encoding="utf-8")).get("told")
+            told = json.loads((where / run_records.CLAUDE_SEEN).read_text(encoding="utf-8")).get(
+                "told"
+            )
             seen |= {"told": told} if isinstance(told, str) else {}
-        _record_write(where / CLAUDE_SEEN, json.dumps(seen) + "\n")
+        _record_write(where / run_records.CLAUDE_SEEN, json.dumps(seen) + "\n")
     return {"root": root, "change": change, "level": level, "record": record, "where": where,
             "version": _version_text(version)}  # fmt: skip
 
@@ -9665,7 +8931,7 @@ def agent_hold(
     weight in `AGENT_HOLD` for the block. `whole` takes the fallback whatever `command_slots()`
     would say (419 R11): the session waits its turn for its weight and holds it while it runs,
     and its commands, run with no wrapper, can't be refused for room."""
-    weight = machine_pool.step_weight(kind, machine["slots"])
+    weight = run_records.step_weight(kind, machine["slots"])
     plan = None if whole else command_slots(root, change, level, record)
     held = weight if plan is not None else 0
     with machine_pool.machine_slots(
@@ -9757,7 +9023,7 @@ def cmd_command_run(
         with suppress(OSError), log.open("a", encoding="utf-8", newline="\n") as f:
             f.write(f"{_utc_now()}\n")
     machine = load_config(root)[0]["machine"]
-    weight = machine_pool.step_weight("agent", machine["slots"])
+    weight = run_records.step_weight("agent", machine["slots"])
     try:
         with ExitStack() as stack:
             with redirect_stderr(open(os.devnull, "w", encoding="utf-8", newline="\n")) as sink:
@@ -9812,12 +9078,16 @@ def holds(role: str, reply: str, task: str | None = None) -> bool:
     replies `agent` files, never what the reply says: `verdicts` and `land-verdicts` still read
     the file."""
     lines = reply.splitlines()
-    if role in REVIEWERS:
-        return any(map(VERDICT_RE.match, lines)) or unrun_said(reply)
+    if role in run_records.REVIEWERS:
+        return any(map(run_records.VERDICT_RE.match, lines)) or unrun_said(reply)
     if role == "approver":
-        return any(map(CHECKS_RE.match if task == "land-checks" else DECISION_RE.match, lines))
+        return any(
+            map(CHECKS_RE.match if task == "land-checks" else run_records.DECISION_RE.match, lines)
+        )
     if role == "arbiter":
-        return any(KEPT_RE.match(line) or DROPPED_RE.match(line) for line in lines)
+        return any(
+            run_records.KEPT_RE.match(line) or run_records.DROPPED_RE.match(line) for line in lines
+        )
     if role in ("spec-writer", "intent-writer"):
         return any(line.rstrip("\r\n") == "---" for line in lines)
     if role == "autopilot-planner":
@@ -9886,7 +9156,7 @@ def purpose_of(
             r.get("task") == task and r.get("role") == role and r.get(key) == value for r in earlier
         ):
             return "rerun"
-    if task in ROUND_PURPOSE:
+    if task in run_records.ROUND_PURPOSE:
         return "rework" if rnd is not None and rnd > first else "build"
     return TASK_PURPOSE[task]
 
@@ -9894,7 +9164,7 @@ def purpose_of(
 def cost_rows(folder: Path) -> list[dict]:
     """The rows of the change's `runs/costs.jsonl` so far, each a dict; a line that isn't one is
     skipped, as `run_cost()` skips it."""
-    path = folder / COSTS
+    path = folder / run_records.COSTS
     rows = []
     for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else []:
         try:
@@ -9917,7 +9187,7 @@ def record_cost(
     form, taken around the `claude` call: what `sdlc`'s close times the change's lead from), and
     what `tagged` says it was for: its `purpose`, `task`, and `round` or `land` (`cmd_agent()`).
     Numbers and names only, never a prompt or a reply."""
-    path = folder / COSTS
+    path = folder / run_records.COSTS
     path.parent.mkdir(parents=True, exist_ok=True)
     times = {k: v for k, v in (("started", started), ("ended", ended)) if v}
     passed = effort if effort_args(effort) else None
@@ -9934,7 +9204,7 @@ def run_cost(folder: Path) -> dict:
     and `by_model`; `tokens`, every run's own usage summed; `runs`, the lines read; and `unknown`,
     the sessions that reported no cost and the lines that don't parse, which are skipped. Read as
     bytes, so a line holding a byte that won't decode is one that doesn't parse (401)."""
-    path = folder / COSTS
+    path = folder / run_records.COSTS
     last: dict[str, dict] = {}
     tokens = dict.fromkeys(USAGE_FIELDS, 0)
     runs = unknown = 0
@@ -10093,9 +9363,13 @@ def _task_prompt(
         words = read_revision(folder, revise)
         if words is None:
             return f"{revise} isn't a `- [x] {revise} (person, revise): …` line in decisions.md"
-        return prompt_part("spec", "revise", words=words) + notes, folder / SPEC_DRAFT, False
+        return (
+            prompt_part("spec", "revise", words=words) + notes,
+            folder / run_records.SPEC_DRAFT,
+            False,
+        )
     if task == "spec" and recheck:
-        return prompt_part("spec", "recheck"), folder / SPEC_DRAFT, False
+        return prompt_part("spec", "recheck"), folder / run_records.SPEC_DRAFT, False
     upgrade = state.get("upgraded")
     if task == "spec":
         prompt = head + prompt_part("spec", "draft")
@@ -10109,7 +9383,7 @@ def _task_prompt(
         intent = (folder / "intent.md").read_text(encoding="utf-8")
         named = TAKEN_ID_RE.findall(taken_lines(intent) + "\n" + _section(intent, "## Problem"))
         prompt += offer_part(main_checkout(root), _base(root), [intent], named) + notes
-        return prompt, folder / SPEC_DRAFT, False
+        return prompt, folder / run_records.SPEC_DRAFT, False
     restart = state.get("restart")
     if task == "build" and restart and rnd == restart["round"]:
         # A fresh builder, told why the approver escalated: never resumed on the old approach.
@@ -10117,7 +9391,7 @@ def _task_prompt(
         prompt = head + prompt_part(
             "build", "restart", before=rnd - 1, rel=rel, archive=restart["archive"], round=rnd
         )
-        section = reconsider_section(text)
+        section = run_records.reconsider_section(text)
         if section:
             prompt += "\n\n" + section
         if restart["words"]:
@@ -10185,7 +9459,7 @@ def _task_prompt(
             # reviews the round, else the first expected in `REVIEWERS` order.
             expected = (state.get("answered") or state).get("reviewers") or []
             told = "code" if "code" in expected else next(
-                (r for r in REVIEWERS if r in expected), None
+                (r for r in run_records.REVIEWERS if r in expected), None
             )  # fmt: skip
             if role == told:
                 said = [
@@ -10210,7 +9484,7 @@ def _task_prompt(
         return (
             head + prompt_part("arbitrate", "main", round=rnd) + "\n" + "\n".join(asked) + "\n"
             + counts,
-            reviews_dir / VERIFIED,
+            reviews_dir / run_records.VERIFIED,
             False,
         )  # fmt: skip
     if task == "rework":
@@ -10219,7 +9493,7 @@ def _task_prompt(
         current = next(r for r in state["rounds"] if r["round"] == rnd)
         kept = (current["verified"] or {"kept": []})["kept"]
         prompt = (
-            prompt_part("rework", "main", round=rnd, rel=rel, verified=VERIFIED) + "\n"
+            prompt_part("rework", "main", round=rnd, rel=rel, verified=run_records.VERIFIED) + "\n"
             + "\n".join(f"- {k['role']}: {k['change']}" for k in kept)
         )  # fmt: skip
         if state.get("docs_round"):
@@ -10248,7 +9522,7 @@ def _task_prompt(
         if untestable:
             prompt += " " + prompt_part("approve", "untestable", untestable="; ".join(untestable))
         if stuck or untestable:
-            prompt += " " + prompt_part("approve", "next-step", reconsider=RECONSIDER)
+            prompt += " " + prompt_part("approve", "next-step", reconsider=run_records.RECONSIDER)
         elif state["exhausted"]:
             prompt += " " + prompt_part("approve", "exhausted")
         if person := state.get("person") or []:
@@ -10320,18 +9594,18 @@ def _task_prompt(
         if risky:
             told = prompt_part("mend", "risk", problems="; ".join(risky))
             return told, folder / "decision.md", False
-        late = unanswered(folder / "decision.md", DECISION_RE)
+        late = unanswered(folder / "decision.md", run_records.DECISION_RE)
         return (
             prompt_part("mend", "no-decision" if late else "decision"),
             folder / "decision.md",
             False,
         )
     if role == "arbiter":
-        where = f"reviews/round-{reviewed}/{VERIFIED}"
+        where = f"reviews/round-{reviewed}/{run_records.VERIFIED}"
         found = [p for p in state["problems"] if p.startswith(where)]
         return (
             prompt_part("mend", "arbitrate", problems="; ".join(found)),
-            folder / "reviews" / f"round-{reviewed}" / VERIFIED,
+            folder / "reviews" / f"round-{reviewed}" / run_records.VERIFIED,
             False,
         )
     if verdict_mend(folder, state, role):
@@ -10387,7 +9661,8 @@ def _reask_prompt(
 # Each problem's marker and the cause it is (290 R3), the first that a problem holds naming it, so
 # a more specific marker comes before one it holds (`READ_NOT_RUN` before `CITED_NEVER_RAN`).
 MEND_MARKERS = (
-    (NO_DECISION, "decision-lines"), (UNCARRIED, "uncarried-default"), (NO_REASON, "no-reason"),
+    (run_records.NO_DECISION, "decision-lines"), (UNCARRIED, "uncarried-default"),
+    (NO_REASON, "no-reason"),
     (NO_RISK, "no-reason"), (UNRUN_MARK, "unrun"), ("holds no VERDICT", "verdict-lines"),
     (NO_CHANGE_LINE, "change-lines"),
     (evidence.EVIDENCE_NO_SECTION, "no-evidence"),
@@ -10427,7 +9702,7 @@ def mend_causes(role: str, problems: list[str]) -> list[str]:
         else next((cause for marker, cause in MEND_MARKERS if marker in p), "other")
         for p in problems
     } or {"other"}
-    return [c for c in MEND_CAUSE_NAMES if c in found]
+    return [c for c in run_records.MEND_CAUSE_NAMES if c in found]
 
 
 def never_ran_line(root: Path, folder: Path, mend: str, target: Path, finding: dict) -> str:
@@ -10525,7 +9800,7 @@ def _land_task(root: Path, folder: Path, task: str, role: str) -> tuple[str, Pat
             title = next(
                 (ln[2:].strip() for ln in intent.splitlines() if ln.startswith("# ")), name
             )
-            spec = "spec.md" if frontmatter(intent).get("tier") == "2" else "intent.md"
+            spec = "spec.md" if run_records.frontmatter(intent).get("tier") == "2" else "intent.md"
             this = " " + prompt_part("train-resolve", "this") if name == folder.name else ""
             listed.append(
                 prompt_part(
@@ -10580,9 +9855,13 @@ def _land_task(root: Path, folder: Path, task: str, role: str) -> tuple[str, Pat
         if state["next"] != "mend" or role not in state.get("mend", []):
             return f"land-verdicts says {state['next']!r}, not a mend for {role}"
         if role == "arbiter":
-            gone = [p for p in state["problems"] if p.startswith(f"reviews/land-{n}/{VERIFIED}")]
+            gone = [
+                p
+                for p in state["problems"]
+                if p.startswith(f"reviews/land-{n}/{run_records.VERIFIED}")
+            ]
             told = prompt_part("mend", "arbitrate", problems="; ".join(gone))
-            return told, where / VERIFIED, False
+            return told, where / run_records.VERIFIED, False
         reply = where / f"{role}.md"
         if unrun_told(state["problems"], f"reviews/land-{n}/{role}.md") or verdict_unread(reply):
             return reviewer_told(state["problems"], folder, reply), reply, False
@@ -10604,14 +9883,18 @@ def _land_task(root: Path, folder: Path, task: str, role: str) -> tuple[str, Pat
         if isinstance(own, str):
             return own
         if role == "arbiter":
-            gone = [p for p in state["problems"] if p.startswith(f"reviews/land-{n}/{VERIFIED}")]
+            gone = [
+                p
+                for p in state["problems"]
+                if p.startswith(f"reviews/land-{n}/{run_records.VERIFIED}")
+            ]
             told = prompt_part("mend", "arbitrate", problems="; ".join(gone))
         else:
             told = reviewer_told(state["problems"], folder, where / f"{role}.md")
         return f"{own[0]} {told}", own[1], False
     if task == "land-review":
-        if role not in REVIEWERS:
-            return f"land-review needs --role, one of {', '.join(REVIEWERS)}"
+        if role not in run_records.REVIEWERS:
+            return f"land-review needs --role, one of {', '.join(run_records.REVIEWERS)}"
         marker = folder / "runs" / "land-resolved"
         said = marker.read_text(encoding="utf-8").splitlines() if marker.is_file() else []
         if said[2:3] == [train.REPLAYED]:
@@ -10631,10 +9914,14 @@ def _land_task(root: Path, folder: Path, task: str, role: str) -> tuple[str, Pat
     reviews = {}
     for file in where.glob("*.md"):
         lines = file.read_text(encoding="utf-8").splitlines()
-        found = opening(lines, VERDICT_RE) if file.name != VERIFIED else None
+        found = (
+            run_records.opening(lines, run_records.VERDICT_RE)
+            if file.name != run_records.VERIFIED
+            else None
+        )
         if found:
             at, m = found
-            changes = [c.group(1) for c in map(CHANGE_RE.match, lines[at + 1 :]) if c]
+            changes = [c.group(1) for c in map(run_records.CHANGE_RE.match, lines[at + 1 :]) if c]
             reviews[file.stem] = {"verdict": m.group(1), "changes": changes}
     asked = [f"- {i}: {name}: {c}" for i, name, c in asked_changes(reviews)]
     if not asked:
@@ -10643,7 +9930,7 @@ def _land_task(root: Path, folder: Path, task: str, role: str) -> tuple[str, Pat
         return _NO_FORK.format(base=base)
     return (
         head + prompt_part("land-arbitrate", "main", round=n, diff=diff) + "\n" + "\n".join(asked),
-        where / VERIFIED,
+        where / run_records.VERIFIED,
         False,
     )
 
@@ -10675,7 +9962,7 @@ def _file_draft(root: Path, folder: Path, reply: str) -> dict:
     has no separator, so a revision never shows the questions of the draft before it."""
     preamble, draft, questions = split_draft(reply)
     path = folder / SPEC_QUESTIONS
-    for text, to in ((draft, folder / SPEC_DRAFT), (questions, path)):
+    for text, to in ((draft, folder / run_records.SPEC_DRAFT), (questions, path)):
         if text is None:
             to.unlink(missing_ok=True)
         else:
@@ -10688,7 +9975,7 @@ def _file_draft(root: Path, folder: Path, reply: str) -> dict:
 def _spec_preview(root: Path, folder: Path) -> str | None:
     """The spec draft's `## Requirements`, the part the gate's yes approves, as its WAIT's dialog
     preview (210), cut against `runs/spec-draft.md`, which holds the rest. None with no draft."""
-    path = folder / SPEC_DRAFT
+    path = folder / run_records.SPEC_DRAFT
     if not path.is_file():
         return None
     return _requirements_preview(path.read_text(encoding="utf-8"), path.relative_to(root))
@@ -10736,8 +10023,10 @@ def cmd_agent(
         why = f"land-checks runs the approver, never the {role}: drop --role, or pass approver"
         return emit({"refusals": [why]}, 1)
     role = role or TASK_ROLE.get(task)
-    if task == "review" and role not in REVIEWERS:
-        return emit({"refusals": [f"review needs --role, one of {', '.join(REVIEWERS)}"]}, 1)
+    if task == "review" and role not in run_records.REVIEWERS:
+        return emit(
+            {"refusals": [f"review needs --role, one of {', '.join(run_records.REVIEWERS)}"]}, 1
+        )
     if task == "land-mend" and role is None:
         why = "land-mend needs --role: one `land-verdicts` names in `mend`"
         return emit({"refusals": [why]}, 1)
@@ -10748,8 +10037,8 @@ def cmd_agent(
     if task in PATCH_TASKS:
         if autopilot_running(root):
             return emit({"refusals": [NO_PATCH_AUTOPILOT]}, 1)
-        if task == "patch-review" and role not in REVIEWERS:
-            why = f"patch-review needs --role, one of {', '.join(REVIEWERS)}"
+        if task == "patch-review" and role not in run_records.REVIEWERS:
+            why = f"patch-review needs --role, one of {', '.join(run_records.REVIEWERS)}"
             return emit({"refusals": [why]}, 1)
         if task == "patch-mend" and role is None:
             why = "patch-mend needs --role: one `patch-verdicts` names in `mend`"
@@ -10809,7 +10098,7 @@ def cmd_agent(
     # so it waits for room and none of its commands can be refused for it (419 R11).
     starved = (
         mending
-        and role in REVIEWERS
+        and role in run_records.REVIEWERS
         and target.relative_to(folder).as_posix() in unrun_replies(root, folder)[0]
     )
     # Under autopilot alone, the spec-writer, builder and approver are asked to name a contract
@@ -10841,7 +10130,7 @@ def cmd_agent(
     resumed = resumed or task == "patch-mend"
     if resumed:
         # A run in flight across the rename holds its arbiter's session under the old name.
-        old = [k for k, v in RENAMED.items() if v == agent_name(role)]
+        old = [k for k, v in run_records.RENAMED.items() if v == agent_name(role)]
         if not sessions.is_file() and old and (sessions.parent / f"{old[0]}.sessions").is_file():
             sessions = sessions.parent / f"{old[0]}.sessions"
         ids = sessions.read_text(encoding="utf-8").split() if sessions.is_file() else []
@@ -10852,7 +10141,7 @@ def cmd_agent(
         session, how = ids[-1], "--resume"
     else:
         session, how = str(uuid.uuid4()), "--session-id"
-    meta = frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
+    meta = run_records.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
     tier = int(meta["tier"]) if meta.get("tier", "").isdigit() else None
     # The round the session works on, none at the landing or in a patch round.
     if task in LAND_TASKS or task in PATCH_TASKS:
@@ -10871,7 +10160,9 @@ def cmd_agent(
     if is_fable(model) and autopilot_running(root):
         why = f"autopilot never runs a session on Fable: the {role} would run on {model}"
         return emit({"change": folder.name, "task": task, "role": role, "problem": why}, 1)
-    if not resumed and (why := _unvouched_refusal(root, folder, folder / SESSION_STARTS)):
+    if not resumed and (
+        why := _unvouched_refusal(root, folder, folder / run_records.SESSION_STARTS)
+    ):
         return emit({"refusals": [why]}, 1)
     # A step's session never starts into memory pressure from outside the factory (468 R6, R7):
     # one reading, after every refusal and before any hold, and under outside pressure the
@@ -10987,7 +10278,7 @@ def cmd_agent(
         # it starts, once a role a round, never a mend (468 R13).
         rerun = task == "review" and _outside_rerun_due(root, folder, target, role, rnd)
         if rerun:
-            _append_line(folder / MENDED, f"{role} {rnd} {OUTSIDE}")
+            _append_line(folder / run_records.MENDED, f"{role} {rnd} {OUTSIDE}")
         # A stand-in for `_claude()` may give four values: no stream, so no record (R6).
         code, replies, problem, figures, *streamed = _claude(argv, root)
         # What the audit of the session's commands found (363 R11): a note, never a problem.
@@ -11013,7 +10304,7 @@ def cmd_agent(
             _unrecord_mend(folder, step_before)
         if rerun:
             # The rerun didn't happen, so it is still owed (468 R13).
-            _drop_line(folder / MENDED, f"{role} {rnd} {OUTSIDE}")
+            _drop_line(folder / run_records.MENDED, f"{role} {rnd} {OUTSIDE}")
         return emit({**out, "problem": "; ".join(p for p in (problem, edited) if p)}, 1)
     target.parent.mkdir(parents=True, exist_ok=True)
     # The last reply that holds the role's answer, else the last: a background task's notice
@@ -11051,7 +10342,7 @@ def cmd_agent(
         )
     # Whether a reviewer's session could run its commands, from its own stream: its line in
     # `runs/unrun` dropped, and added only when this run's session couldn't (419 R7).
-    if role in REVIEWERS and task in (*reviewing, "mend", "land-mend"):
+    if role in run_records.REVIEWERS and task in (*reviewing, "mend", "land-mend"):
         why = unrun_reply(calls, reply)
         _note_unrun(root, folder, target, why)
         if why:
@@ -11065,13 +10356,13 @@ def cmd_agent(
         rnd = f"land-{land_round(folder)}" if landed else mend_round(state, role)
         rnd = f"patch-{patching}" if patching is not None else rnd
         kind = f" {REASK}" if task in (REASK, "land-reask") else ""
-        with (folder / MEND_CAUSES).open("a", encoding="utf-8", newline="\n") as f:
+        with (folder / run_records.MEND_CAUSES).open("a", encoding="utf-8", newline="\n") as f:
             f.write(f"{role} {rnd}{kind} {','.join(causes)}\n")
         if never_ran:
-            with (folder / NEVER_RAN).open("a", encoding="utf-8", newline="\n") as f:
+            with (folder / run_records.NEVER_RAN).open("a", encoding="utf-8", newline="\n") as f:
                 for finding in never_ran:
                     f.write(never_ran_line(root, folder, f"{role} {rnd}{kind}", target, finding))
-        with (folder / MENDED).open("a", encoding="utf-8", newline="\n") as f:
+        with (folder / run_records.MENDED).open("a", encoding="utf-8", newline="\n") as f:
             f.write(f"{role} {rnd}{kind}\n")
     # The reply is filed for the person to read, and the run stops on the edit (276).
     if edited:
@@ -11094,7 +10385,7 @@ def cmd_agent(
     arg("id", nargs="?", help="the change; none for autopilot's wave and intent"),
     arg("--task", choices=[*TASKS, *AUTOPILOT_TASKS], required=True),
     arg("--seed", help="the seed an intent is drafted for, for --task intent"),
-    arg("--role", choices=[*REVIEWERS, "builder", "approver", "arbiter", "resolver"]),
+    arg("--role", choices=[*run_records.REVIEWERS, "builder", "approver", "arbiter", "resolver"]),
     arg("--decision", help="the decided ledger id, for --task decided"),
     arg("--revise", help="the person's revision in decisions.md (R1), for spec"),
     arg("--recheck", action="store_true", help="send a spec draft back once"),
@@ -11157,12 +10448,12 @@ def cmd_autopilot_agent(root: Path, task: str, seed: str | None) -> int:
     main = trees[0][0] if trees else root
     where = _slot_dir(main)
     try:
-        state = json.loads((where / AUTOPILOT_STATE).read_text(encoding="utf-8"))
+        state = json.loads((where / run_records.AUTOPILOT_STATE).read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError):
         return emit({"refusals": ["no autopilot run's state to read"]}, 1)
     if task == "intent" and not seed:
         return emit({"refusals": ["--task intent needs --seed <id>"]}, 1)
-    run = main / REPORTS / "autopilot" / state["id"]
+    run = main / run_records.REPORTS / "autopilot" / state["id"]
     brief = run / "briefs" / ("wave.md" if task == "wave" else f"intent-{seed}.md")
     if not brief.is_file():
         return emit({"refusals": [f"no brief for --task {task}: the loop writes it first"]}, 1)
@@ -11179,7 +10470,7 @@ def cmd_autopilot_agent(root: Path, task: str, seed: str | None) -> int:
     cfg, _ = load_config(main)
     # Its effort, by its own key (454 R4), recorded as it starts (R5).
     effort = effort_for(main, None, role, cfg, None, AUTOPILOT_MODEL)
-    if why := _unvouched_refusal(main, run, run / SESSION_STARTS):
+    if why := _unvouched_refusal(main, run, run / run_records.SESSION_STARTS):
         return emit({"refusals": [why]}, 1)
     # Its weight in the machine's pool (355 R4), before anything is written; past the wait, a
     # problem with nothing recorded (R8).
@@ -11237,7 +10528,7 @@ def busy_live(root: Path, change: str) -> bool | None:
     where = _slot_dir(root)
     if where is None:
         return None
-    return any(_ticket_alive(p) for p in where.glob(BUSY_GLOB.format(change)))
+    return any(_ticket_alive(p) for p in where.glob(run_records.BUSY_GLOB.format(change)))
 
 
 def stalled(owed: str, live: bool | None, since: str | None, now: datetime) -> bool | None:
@@ -11245,7 +10536,7 @@ def stalled(owed: str, live: bool | None, since: str | None, now: datetime) -> b
     idle more than `STALL_MINUTES` since `since`; None when liveness or the time can't be read."""
     if live is None or since is None:
         return None
-    idle = (now - _stamp_time(since)).total_seconds() > STALL_MINUTES * 60
+    idle = (now - _stamp_time(since)).total_seconds() > run_records.STALL_MINUTES * 60
     return owed == "supervisor" and not live and idle
 
 
@@ -11263,7 +10554,10 @@ def cmd_sweep(root: Path, now: datetime | None = None) -> int:
         folder = path / work_rel(path) / branch
         if not DIR_RE.match(branch) or not (folder / "intent.md").is_file():
             continue
-        if frontmatter((folder / "intent.md").read_text(encoding="utf-8")).get("stage") != "build":
+        if (
+            run_records.frontmatter((folder / "intent.md").read_text(encoding="utf-8")).get("stage")
+            != "build"
+        ):
             continue
         out, refusal = run_state.loop_state(path, branch, None, now)
         if refusal:
@@ -11271,7 +10565,7 @@ def cmd_sweep(root: Path, now: datetime | None = None) -> int:
             continue
         owed = owed_by(out, _stopped_way(folder))
         try:
-            record = read_owed((folder / OWED).read_text(encoding="utf-8"))
+            record = run_records.read_owed((folder / run_records.OWED).read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError):
             record = None
         since = record["at"] if record else None
@@ -11299,10 +10593,10 @@ def cli_sweep(root: Path, args) -> int:
 # `close`, never a copy of them (the train's own rebase stacks; `base` is `fresh`'s, before a run).
 # The two plugins always release as one version, so the `sdlc.py` this runs is the one of
 # its own version, beside it: the clone's, read in place, or the marketplace cache's. It is run,
-# never imported, and only for landing. The batch's one gate passes itself when no change in it
+# never imported, for landing; its `run_records.py` is loaded by every command
+# (`_load_run_records()`). The batch's one gate passes itself when no change in it
 # carries a risk signal (`land-check`), recorded on each change's commit as `Sdlc-Landed: by=auto`.
 
-FACTORY_ROOT = Path(__file__).resolve().parents[1]
 # Where every agent's prompt is read from (`_prompt_file()`): the plugin's own, never a host's.
 PROMPTS_DIR = FACTORY_ROOT / "prompts"
 # This script, as the builder and the resolver are told to run its `check` (`check_line()`), and
@@ -11324,8 +10618,6 @@ UNSET_FOR_SDLC = ("SDLC_CLOSE_RAN", OWN_SCRIPT_ENV, "VIRTUAL_ENV", MACHINE_HELD)
 # person may give a change at the landing (`train --begin --impact`, 275).
 IMPACTS = ("major", "minor", "patch", "none")
 IMPACT_RE = re.compile(r"^\s*- IMPACT:\s*(major|minor|patch|none)\b")
-# Who passed the batch's gate, on each landed change's commit: the person, or no one (`auto`).
-LANDED = "Sdlc-Landed"
 
 FRESH_SKIPPED = "Fresh review: skipped, the factory's rounds stand in"
 # What the approver proposes for each undone notes.md item, and for each irreversible path the
@@ -11350,7 +10642,6 @@ TICKED_RE = re.compile(r"^\s*[-*] \[x\] (.+?) → (seed|dropped|bug): (.+?)\s*$"
 FRESH_RE = re.compile(r"^>?\s*Fresh review:\s*(ran|skipped)\b,?\s*(.*)$")
 CASES_RE = re.compile(r"^>?\s*Skill evals:\s*(ran|skipped)\b,?\s*(.*)$")
 CASE_CAP_USD = 5
-CONFIRMED = "the assumed default, confirmed when landing"
 # The lists `sdlc.py`'s `cases_note()` puts after `ran, <passed> of <cases>`, each `<word>: …`.
 CASES_NOTE_LISTS = {"failed": "failed", "environment": "environment",
                     "passed on rerun": "passed_on_rerun"}  # fmt: skip
@@ -11379,34 +10670,6 @@ def read_cases_note(folder: Path) -> dict | None:
                 out[CASES_NOTE_LISTS[word]] = [c.strip() for c in rest.split(",") if c.strip()]
         return out
     return None
-
-
-def _plugin(root: Path) -> dict:
-    try:
-        data = json.loads((root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def sdlc_path(factory: Path = FACTORY_ROOT) -> tuple[Path | None, str | None]:
-    """The `sdlc` plugin's `scripts/sdlc.py` of this factory's own version, or why there is none:
-    the clone's, when the factory is read in place from `plugins/factory/` inside it, else the
-    marketplace cache's, `<cache>/<marketplace>/sdlc/<version>/` beside the factory's
-    `<cache>/<marketplace>/sdlc-factory/<version>/`. A copy of another version is refused: landing
-    runs the code this factory was released with."""
-    mine = _plugin(factory).get("version")
-    candidates = [factory.parents[1], factory.parents[1] / "sdlc" / str(mine)]
-    for root in candidates:
-        found = _plugin(root)
-        if found.get("name") == "sdlc" and (root / "scripts" / "sdlc.py").is_file():
-            if found.get("version") != mine:
-                return None, (
-                    f"sdlc at {root} is version {found.get('version')}, this factory {mine}: "
-                    "update both to one version"
-                )
-            return root / "scripts" / "sdlc.py", None
-    return None, f"no sdlc {mine} beside this factory: install sdlc, which the factory depends on"
 
 
 def _sdlc(
@@ -11501,10 +10764,13 @@ def cmd_fresh(root: Path, ident: str) -> int:
     if refusal:
         return refuse(refusal)
     out["change"] = folder.name
-    meta = frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
+    meta = run_records.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
     tier = int(meta["tier"]) if meta.get("tier", "").isdigit() else None
     stage = meta.get("stage") or None
-    if any(UPGRADED_FILE_RE.match(p.name) for p in (folder / "build").glob("round-*.upgraded.md")):
+    if any(
+        run_records.UPGRADED_FILE_RE.match(p.name)
+        for p in (folder / "build").glob("round-*.upgraded.md")
+    ):
         out.update(state="held", reason=(
             f"{folder.name} was upgraded to Tier 2 part way through its run: its rounds so far "
             "were gated and reviewed on the base they had, so it carries on there, and landing "
@@ -11642,9 +10908,8 @@ def named_nits(root: Path, folder: Path, text: str | None = None) -> list[str]:
     return [i for i in found if re.search(rf"(?<![\w-]){re.escape(i)}(?![\w-])", named)]
 
 
-# A register entry's heading, `## [<id>] [<tag>] <title>`, by its id; a heading at level one or
-# two ends it, a deeper one is its own.
-ENTRY_RE = re.compile(r"^##\s*\[(\d{4}-\d{2}-\d{2}-\d+)\]\s*\[[^\]]+\]")
+# Where a register entry ends, below its heading (`run_records.ENTRY_RE`): a heading at level
+# one or two; a deeper one is its own.
 ENTRY_END_RE = re.compile(r"^#{1,2}(?!#)")
 ENTRY_ID_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-\d+$")
 
@@ -11652,7 +10917,7 @@ ENTRY_ID_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-\d+$")
 def frontmatter_ids(text: str, key: str) -> list[str]:
     """The register ids an intent's `key:` names (`idea: 2026-11-17-6`, `fixes: [a, b]`), read as
     text: a value naming its seed by title is skipped, never matched."""
-    value = frontmatter(text).get(key, "").strip()
+    value = run_records.frontmatter(text).get(key, "").strip()
     if value.startswith("[") and value.endswith("]"):
         value = value[1:-1]
     found = [v.strip().strip("'\"") for v in value.split(",")]
@@ -11661,17 +10926,19 @@ def frontmatter_ids(text: str, key: str) -> list[str]:
 
 def accept_path(folder: Path) -> Path:
     """The change's acceptance checks as the landing ran them: beside the landing's gate files."""
-    return folder / LAND_ACCEPT
+    return folder / run_records.LAND_ACCEPT
 
 
 def _commit_failed(root: Path, folder: Path) -> bool:
     """Whether a landing stopped after `sdlc.py ship` and before its commit: `HEAD`'s message has
     no `Sdlc-Landed:` line and `HEAD`'s `intent.md` isn't shipped. One a person shipped and
     committed by hand says `stage: shipped` in `HEAD`, and is never committed again."""
-    if f"\n{LANDED}: " in "\n" + (_git(root, "log", "-1", "--format=%B") or ""):
+    if f"\n{run_records.LANDED}: " in "\n" + (_git(root, "log", "-1", "--format=%B") or ""):
         return False
     rel = (folder / "intent.md").relative_to(root).as_posix()
-    return frontmatter(_git(root, "show", f"HEAD:{rel}") or "").get("stage") != "shipped"
+    return (
+        run_records.frontmatter(_git(root, "show", f"HEAD:{rel}") or "").get("stage") != "shipped"
+    )
 
 
 def accept_build(root: Path, folder: Path) -> str:
@@ -11682,7 +10949,7 @@ def accept_build(root: Path, folder: Path) -> str:
     its commit (`landed_build()`). A change ship stamped whose commit failed (`_commit_failed()`)
     keeps the digest: ship writes only in its folder, so a rerun matches the `PASS` it shipped
     on, and an edit since doesn't (308 R12)."""
-    meta = frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
+    meta = run_records.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
     stage = meta.get("stage")
     uncommitted = stage == "shipped" and _commit_failed(root, folder)
     if stage not in ("build", "test") and not uncommitted:
@@ -11701,9 +10968,9 @@ def _accept_by() -> str | None:
     child, `AUTOPILOT_BY` for an `autopilot --run` child (each told by its loop's marker,
     `loop_marker()`), else None, a person's run."""
     if loop_marker(train.TRAIN_RUN_ENV):
-        return TRAIN_BY
+        return run_records.TRAIN_BY
     if loop_marker(AUTOPILOT_RUN_ENV):
-        return AUTOPILOT_BY
+        return run_records.AUTOPILOT_BY
     return None
 
 
@@ -11754,7 +11021,7 @@ def cli_accept(root: Path, args) -> int:
 
 def accept_share(machine: dict) -> int:
     """An accept's share of the machine, for its acceptance checks' `SDLC_CPUS` (355 R11)."""
-    weight = machine_pool.step_weight("accept", machine["slots"])
+    weight = run_records.step_weight("accept", machine["slots"])
     return machine_pool.machine_share(weight, machine["slots"])
 
 
@@ -11832,7 +11099,7 @@ def cli_precheck(root: Path, args) -> int:
 
 def _before_commit(folder: Path) -> bool:
     """Whether the landing hasn't committed the change yet: it is still at `stage: test`."""
-    meta = frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
+    meta = run_records.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
     return meta.get("stage") == "test"
 
 
@@ -12044,8 +11311,9 @@ def deleted_sides(root: Path) -> list[dict]:
 # session's id, its session's wait for the machine, 359, and what it used, 360): staged by
 # `--continue`, so they go into the rebased commit and the rebase never refuses on them.
 RESOLVE_RECORDS = (
-    COSTS, LAND_STEP, LAND_TIMES, Path("runs") / "builder.sessions",
-    Path("runs") / "resolver.sessions", MACHINE_WAITS, MACHINE_USE, SESSION_STARTS,
+    run_records.COSTS, run_records.LAND_STEP, run_records.LAND_TIMES,
+    Path("runs") / "builder.sessions", Path("runs") / "resolver.sessions",
+    run_records.MACHINE_WAITS, run_records.MACHINE_USE, run_records.SESSION_STARTS,
 )  # fmt: skip
 
 
@@ -12069,9 +11337,8 @@ FIELD_RE = re.compile(r"^(Severity|Paths|Introduced by):\s*(.+)$")
 FENCE_RE = re.compile(r"^\s*(```|~~~)")
 TRAILER_RE = re.compile(r"^Sdlc-(Fixes|Base):\s*(.*)$")
 CLOSE_PREFIX = "Close "
-# Where the eval and the review write, uncommitted: a folder that ignores itself, so a run never
-# dirties a checkout and needs nothing of setup.
-REPORTS = Path(".sdlc") / "reports"
+# The two kinds of run that write under `run_records.REPORTS`, uncommitted: the eval and the
+# review.
 REPORT_KINDS = ("eval", "review")
 SCORE_RE = re.compile(r"^- ([a-z]+): (\d+) of (\d+) caught")
 
@@ -12216,7 +11483,7 @@ def cli_escapes(root: Path, args) -> int:
 
 def _reports(root: Path) -> Path:
     """`.sdlc/reports/`, made with the `.gitignore` that keeps everything in it out of git."""
-    reports = root / REPORTS
+    reports = root / run_records.REPORTS
     reports.mkdir(parents=True, exist_ok=True)
     ignore = reports / ".gitignore"
     if not ignore.is_file():
@@ -12236,8 +11503,7 @@ def _reports(root: Path) -> Path:
 # command runs, until `open-seed`, after the yes, runs `sdlc.py new` and the setup command the
 # question named, and moves what was shown into the change it made, then removes the folder.
 
-SEEDS = REPORTS / "seeds"
-SEED_ENTRY, SEED_SHOWN, SEED_OPENED = "entry.md", "shown", "opened"
+SEED_SHOWN = "shown"
 # Written by `open-seed` just before it runs the setup command, so a rerun never runs it twice.
 SEED_SETUP = "setup"
 # What `open-seed` moves from the seed folder into the change's, as they are: the spec-writer's
@@ -12245,17 +11511,17 @@ SEED_SETUP = "setup"
 # words, so a later `--revise` id follows on.
 SEED_MOVES = (
     Path("runs") / "spec-writer.sessions",
-    COSTS,
+    run_records.COSTS,
     SPEC_QUESTIONS,
     Path("decisions.md"),
-    SESSION_STARTS,
+    run_records.SESSION_STARTS,
 )
 # The supervisor's design notes of the discussion a change was designed in (486), never
 # committed: a seed's in its folder, then a change's in its worktree's `.sdlc/reports/`, where its
 # spec-writer runs, which ignores itself. Read by the spec-writer alone; the script only counts
 # their lines, hashes them for `shown` and moves them, never reading what they say.
 SEED_NOTES = "notes.md"
-CHANGE_NOTES = REPORTS / "notes.md"
+CHANGE_NOTES = run_records.REPORTS / "notes.md"
 
 
 def _notes(path: Path, shown: str) -> dict:
@@ -12296,7 +11562,6 @@ ISSUE_OPENED_RE = re.compile(r"^\s*opened\s+(\S+)\s*$")
 # The template's heading, `# NNN — TITLE`, as a draft keeps it, and its title. A copy of
 # autopilot's `NNN_HEADING_RE`, pinned by a test.
 NNN_HEADING_RE = re.compile(r"^# NNN\b", re.M)
-DRAFT_TITLE_RE = re.compile(r"^# NNN — (.+?)\s*$", re.M)
 # An entry's `Origin:` and `Issue:` lines, read as `/sdlc:intent` reads them.
 ORIGIN_LINE_RE = re.compile(r"^Origin:\s*(\S+)", re.M)
 ISSUE_LINE_RE = re.compile(r"^Issue:\s*(.*?)\s*$", re.M)
@@ -12324,7 +11589,7 @@ def main_checkout(root: Path) -> Path:
 
 def seed_folder(main: Path, seed: str) -> Path:
     """Where seed `seed`'s private drafts live until the yes: `.sdlc/reports/seeds/<id>/`."""
-    return main / SEEDS / seed
+    return main / run_records.SEEDS / seed
 
 
 def entry_text(main: Path, seed: str) -> str:
@@ -12334,7 +11599,7 @@ def entry_text(main: Path, seed: str) -> str:
     lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
     out, inside = [], False
     for line in lines:
-        m = ENTRY_RE.match(line)
+        m = run_records.ENTRY_RE.match(line)
         if m:
             inside = m.group(1) == seed
         elif inside and ENTRY_END_RE.match(line):
@@ -12461,24 +11726,12 @@ def _location_refusals(root: Path, main: Path) -> list[str]:
     return []
 
 
-def seed_entries(text: str) -> list[tuple[str, str]]:
-    """A seed folder's `entry.md` as `(id, text)` pairs, in the order `seed` wrote them: split at
-    each entry's heading (`ENTRY_RE`), each text as `entry_text()` gives it."""
-    found: list[tuple[str, list[str]]] = []
-    for line in text.splitlines():
-        if m := ENTRY_RE.match(line):
-            found.append((m.group(1), []))
-        if found:
-            found[-1][1].append(line)
-    return [(i, "\n".join(lines).strip() + "\n") for i, lines in found]
-
-
 def seed_ids(folder: Path) -> list[str] | None:
     """The ids `folder`'s `entry.md` holds, in order; None with no `entry.md`."""
-    path = folder / SEED_ENTRY
+    path = folder / run_records.SEED_ENTRY
     if not path.is_file():
         return None
-    return [i for i, _ in seed_entries(path.read_text(encoding="utf-8"))]
+    return [i for i, _ in run_records.seed_entries(path.read_text(encoding="utf-8"))]
 
 
 def _base_setup(main: Path) -> str | None:
@@ -12569,9 +11822,6 @@ def offer_part(main: Path, base: str | None, texts: list[str], exclude: list[str
     return " " + prompt_part("spec", "nits", nits=listed)
 
 
-ENTRY_TITLE_RE = re.compile(r"^##\s*\[[^\]]+\]\s*\[[^\]]+\]\s*(.*?)\s*$", re.M)
-
-
 def _group_fields(entries: list[dict]) -> dict:
     """A group's own fields from its entries (R1): `idea` its ideas and bugs, `fixes` its bugs,
     `nits` its nits, `closes` every `Issue:` number once, `origin` `host` when any entry is."""
@@ -12591,7 +11841,7 @@ def _other_folders(main: Path, lead: str, ids: list[str]) -> list[str]:
     """Why another seed folder stands in the group's way: one whose `entry.md` names one of
     `ids`, or the lead's own holding a different group."""
     found = []
-    seeds = main / SEEDS
+    seeds = main / run_records.SEEDS
     for folder in sorted(seeds.iterdir()) if seeds.is_dir() else []:
         held = seed_ids(folder) if folder.is_dir() else None
         if held is None:
@@ -12638,7 +11888,7 @@ def cmd_seed(root: Path, ids: list[str] | str, discard: bool = False) -> int:
         return emit(out, 1)
     folder = seed_folder(main, ident)
     out["folder"] = folder.relative_to(main).as_posix()
-    opened = folder / SEED_OPENED
+    opened = folder / run_records.SEED_OPENED
     if discard:
         if len(ids) > 1:
             out["refusals"].append(
@@ -12691,7 +11941,7 @@ def cmd_seed(root: Path, ids: list[str] | str, discard: bool = False) -> int:
             out["refusals"].append(
                 f"{i}'s Issue: line isn't #N, so its closes: can't be written: fix the entry first"
             )
-        title = ENTRY_TITLE_RE.match(texts[i])
+        title = run_records.ENTRY_TITLE_RE.match(texts[i])
         entries.append({
             "id": i, "kind": (item or {}).get("kind") or fields["kind"] or kinds[i],
             "title": (item or {}).get("title") or (title.group(1) if title else None),
@@ -12704,7 +11954,7 @@ def cmd_seed(root: Path, ids: list[str] | str, discard: bool = False) -> int:
     _reports(main)
     folder.mkdir(parents=True, exist_ok=True)
     text = "\n".join(texts[i] for i in ids)
-    (folder / SEED_ENTRY).write_text(text, encoding="utf-8", newline="\n")
+    (folder / run_records.SEED_ENTRY).write_text(text, encoding="utf-8", newline="\n")
     group = _group_fields(entries)
     # The open nits on the entries' paths, for a Tier 1's Approach to take in (371 R12).
     offered, why_offered = offered_nits(main, _base(main), [text], ids)
@@ -12737,8 +11987,8 @@ def _seed_draft(folder: Path) -> tuple[str | None, dict, str | None]:
     if not path.is_file():
         return None, {}, None
     text = path.read_text(encoding="utf-8")
-    meta = frontmatter(text)
-    m = DRAFT_TITLE_RE.search(text)
+    meta = run_records.frontmatter(text)
+    m = run_records.DRAFT_TITLE_RE.search(text)
     return text, meta, m.group(1) if m else (meta.get("slug") or "").replace("-", " ")
 
 
@@ -12821,7 +12071,9 @@ def cmd_seed_spec(root: Path, seed: str, revise: str | None, recheck: bool) -> i
     if is_fable(model) and autopilot_running(main):
         why = f"autopilot never runs a session on Fable: the {role} would run on {model}"
         return emit({"seed": seed, "task": "spec", "role": role, "problem": why}, 1)
-    if not resumed and (why := _unvouched_refusal(main, folder, folder / SESSION_STARTS)):
+    if not resumed and (
+        why := _unvouched_refusal(main, folder, folder / run_records.SESSION_STARTS)
+    ):
         return emit({"seed": seed, "refusals": [why]}, 1)
     hold = ExitStack()
     # Its weight in the machine's pool (355 R4), before anything is written (R8).
@@ -12858,7 +12110,8 @@ def cmd_seed_spec(root: Path, seed: str, revise: str | None, recheck: bool) -> i
         record_cost(folder, session, role, model, figures, started, _utc_now(), tagged,
                     effort=effort, model_from=model_from)  # fmt: skip
     out = {"seed": seed, "task": "spec", "role": role, "model": model, "session": session,
-           "to": (folder / SPEC_DRAFT).relative_to(main).as_posix(), "exit": code}  # fmt: skip
+           "to": (folder / run_records.SPEC_DRAFT).relative_to(main).as_posix(),
+           "exit": code}  # fmt: skip
     # The notes the prompt named, if any (486 R5): never on a recheck.
     sent = (folder / SEED_NOTES).is_file() and (bool(revise) or not recheck)
     out["notes"] = (folder / SEED_NOTES).relative_to(main).as_posix() if sent else None
@@ -13001,10 +12254,12 @@ def missing_nits(folder: Path, tier: int) -> list[str]:
     `Nits taken in:` line (`taken_lines()`) of the draft intent's `## Approach` for a Tier 1, or
     the spec draft's `## Requirements` for a Tier 2, each id matched whole, as `named_nits()`
     reads a change's. Never an id in prose."""
-    entry = folder / SEED_ENTRY
+    entry = folder / run_records.SEED_ENTRY
     text = entry.read_text(encoding="utf-8") if entry.is_file() else ""
     nits = [
-        i for i, e in seed_entries(text) if (m := ENTRY_TAG_RE.match(e)) and m.group(1) == "nit"
+        i
+        for i, e in run_records.seed_entries(text)
+        if (m := ENTRY_TAG_RE.match(e)) and m.group(1) == "nit"
     ]
     named = drafts_taken(folder, tier)
     return [i for i in nits if not re.search(rf"(?<![\w-]){re.escape(i)}(?![\w-])", named)]
@@ -13014,7 +12269,7 @@ def drafts_taken(folder: Path, tier: int) -> str:
     """The seed's drafts' `Nits taken in:` text (`taken_lines()`): the draft intent's
     `## Approach` for a Tier 1, the spec draft's `## Requirements` for a Tier 2."""
     path, heading = (folder / "intent.md", "## Approach") if tier == 1 else (
-        folder / SPEC_DRAFT, "## Requirements")  # fmt: skip
+        folder / run_records.SPEC_DRAFT, "## Requirements")  # fmt: skip
     draft = path.read_text(encoding="utf-8") if path.is_file() else ""
     return taken_lines(_section(draft, heading))
 
@@ -13061,9 +12316,12 @@ def beyond_refusals(
 
 def _group_has_nit(folder: Path) -> bool:
     """Whether the group `entry.md` holds has a nit among it."""
-    entry = folder / SEED_ENTRY
+    entry = folder / run_records.SEED_ENTRY
     text = entry.read_text(encoding="utf-8") if entry.is_file() else ""
-    return any((m := ENTRY_TAG_RE.match(e)) and m.group(1) == "nit" for _, e in seed_entries(text))
+    return any(
+        (m := ENTRY_TAG_RE.match(e)) and m.group(1) == "nit"
+        for _, e in run_records.seed_entries(text)
+    )
 
 
 def missing_waits(folder: Path, seeds: dict) -> list[str]:
@@ -13117,7 +12375,7 @@ def cmd_seed_start(root: Path, seed: str, purpose: str, model: str | None = None
     # The supervisor's design notes, shown beside the drafts and hashed with them (486 R8, R9).
     notes = folder / SEED_NOTES
     out["notes"] = _notes(notes, notes.relative_to(main).as_posix())
-    spec_draft = folder / SPEC_DRAFT
+    spec_draft = folder / run_records.SPEC_DRAFT
     no_spec = f"no spec draft yet: run agent {seed} --task spec first"
     if purpose != "build":
         refusals.append(f"a seed starts only a build, not a {purpose}: /sdlc-factory:build {seed}")
@@ -13267,7 +12525,7 @@ def _shown_refusals(main: Path, folder: Path, seed: str, tier: str | None) -> li
         found.append(
             f"commands.worktree_setup changed since start showed it: run start {seed} again"
         )
-    spec = folder / SPEC_DRAFT
+    spec = folder / run_records.SPEC_DRAFT
     # A hold-only Tier 2 (294 R10) was shown with no spec draft, and opens with none.
     if tier == "2" and shown.get("hold_only") is True:
         if spec.is_file():
@@ -13321,9 +12579,9 @@ def _run_setup(main: Path, command: str, tree: Path) -> dict:
 def _group_of(folder: Path) -> list[dict]:
     """Each entry `entry.md` holds, as `seed` gave it: `id`, `kind` (its tag), `closes` and
     `origin` (`entry_fields()`)."""
-    path = folder / SEED_ENTRY
+    path = folder / run_records.SEED_ENTRY
     text = path.read_text(encoding="utf-8") if path.is_file() else ""
-    return [{"id": i, **entry_fields(e)} for i, e in seed_entries(text)]
+    return [{"id": i, **entry_fields(e)} for i, e in run_records.seed_entries(text)]
 
 
 def _group_closed(main: Path, group: list[dict], read=None) -> list[str]:
@@ -13392,7 +12650,7 @@ def cmd_open_seed(root: Path, seed: str) -> int:
         out["refusals"].append(f"no seed folder for {seed}: run seed {seed} first")
         return emit(out, 1)
     text, meta, title = _seed_draft(folder)
-    opened = folder / SEED_OPENED
+    opened = folder / run_records.SEED_OPENED
     if opened.is_file():
         name, *rest = opened.read_text(encoding="utf-8").split()
         issue = rest[0] if rest else None
@@ -13446,9 +12704,9 @@ def cmd_open_seed(root: Path, seed: str) -> int:
     if text is not None:
         written = seeded_intent(intent.read_text(encoding="utf-8"), text, values, number)
         intent.write_text(written, encoding="utf-8", newline="\n")
-    draft = folder / SPEC_DRAFT
+    draft = folder / run_records.SPEC_DRAFT
     if draft.is_file() and meta.get("tier") == "2":
-        target = change / SPEC_DRAFT
+        target = change / run_records.SPEC_DRAFT
         target.parent.mkdir(parents=True, exist_ok=True)
         scaffold = (change / "spec.md").read_text(encoding="utf-8")
         moved = seeded_spec(scaffold, draft.read_text(encoding="utf-8"), number)
@@ -13456,7 +12714,7 @@ def cmd_open_seed(root: Path, seed: str) -> int:
         draft.unlink()
     # The sessions' start rows, vouched under the seed's folder, are vouched again under the
     # change's, so its first new session can add to them (454 R5).
-    starts = folder / SESSION_STARTS
+    starts = folder / run_records.SESSION_STARTS
     trusted = starts.read_text(encoding="utf-8") if vouched(main, folder, starts) else None
     for rel in SEED_MOVES:
         if (folder / rel).is_file():
@@ -13464,7 +12722,7 @@ def cmd_open_seed(root: Path, seed: str) -> int:
             shutil.move(folder / rel, change / rel)
     if trusted is not None:
         with suppress(OSError):
-            _vouch(main, change, change / SESSION_STARTS, trusted)
+            _vouch(main, change, change / run_records.SESSION_STARTS, trusted)
     # The design notes go to the worktree's ignored `.sdlc/reports/`, where the change's later
     # spec runs read them, never into its folder, which is committed (486 R10). A rerun finds
     # them moved.
@@ -13849,7 +13107,9 @@ def cmd_score(root: Path, run_rel: str) -> int:
             role = reply.stem
             changes = [
                 c.group(1)
-                for c in map(CHANGE_RE.match, reply.read_text(encoding="utf-8").splitlines())
+                for c in map(
+                    run_records.CHANGE_RE.match, reply.read_text(encoding="utf-8").splitlines()
+                )
                 if c
             ]
             hits = [c for c in changes if on_paths(c, b.get("paths"))]
@@ -13860,7 +13120,9 @@ def cmd_score(root: Path, run_rel: str) -> int:
                 s["scored"] += 1
                 s["caught"] += result == "caught"
         bugs.append({"id": b["id"], "change": b.get("change"), "results": results})
-    earlier = [p for p in (root / REPORTS).glob("eval-*.md") if _run_order(p) < _run_order(run)]
+    earlier = [
+        p for p in (root / run_records.REPORTS).glob("eval-*.md") if _run_order(p) < _run_order(run)
+    ]
     previous: dict[str, tuple[int, int]] = {}
     if earlier:
         last = max(earlier, key=_run_order)
@@ -14194,7 +13456,9 @@ def cli_train(root: Path, args) -> int:
     "land-verdicts",
     "the landing review, and its next step",
     arg("id"),
-    arg("--record", action="store_true", help=f"write a stop to {LAND_STEP.as_posix()}"),
+    arg(
+        "--record", action="store_true", help=f"write a stop to {run_records.LAND_STEP.as_posix()}"
+    ),
 )
 def cli_land_verdicts(root: Path, args) -> int:
     return landing.cmd_land_verdicts(root, args.id, args.record)

@@ -1,8 +1,8 @@
 """The gate queue (309): a waiting gate's ticket in the git common dir, the order a freed slot is
-given in (`queue_order()`), the person's `urgent`, and core's copies for the hand gate, `status`
-and the board.
+given in (`queue_order()`), the person's `urgent`, and the hand gate's, `status`'s and the board's
+reading of it, each through `run_records.py`, the one reader (495).
 
-`factory.py` is loaded by path, once, in `factory_helpers.py`; `factory_records.py` by path here.
+`factory.py` is loaded by path, once, in `factory_helpers.py`; `run_records.py` by path here.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ from factory_helpers import (
 )
 from test_board import MACHINE, QUEUED, READ_AT, _cpu, _nodes, _run_cards, _text, needs_node
 
-RECORDS_PY = ROOT / "scripts" / "factory_records.py"
+RECORDS_PY = ROOT / "scripts" / "run_records.py"
 
 
 def _load(name: str, path: Path):
@@ -41,7 +41,7 @@ def _load(name: str, path: Path):
     return mod
 
 
-records = _load("factory_records_queue", RECORDS_PY)
+records = _load("run_records_queue", RECORDS_PY)
 
 
 @pytest.fixture(autouse=True)
@@ -78,27 +78,25 @@ ORDER = ["f", "c", "g", "d", "b", "a", "e"]
 
 
 @pytest.mark.portable
-@pytest.mark.parametrize("mod", [factory.machine_pool, records], ids=["factory", "records"])
-def test_the_queue_orders_by_level_then_dependents_then_wait(mod) -> None:
+def test_the_queue_orders_by_level_then_dependents_then_wait() -> None:
     """R2: `land`, then `urgent`, then `normal`; within a level more dependents first; then the
     earlier `since`; then the token. A change marked urgent ranks `urgent` unless it is `land`."""
-    got = mod.queue_order(list(reversed(TABLE)), URGENT, NOW)
+    got = records.queue_order(list(reversed(TABLE)), URGENT, NOW)
     assert [t["token"] for t in got] == ORDER
     levels = {t["token"]: t["effective"] for t in got}
     assert levels == {"f": "land", "c": "land", "g": "urgent", "d": "normal", "b": "normal",
                       "a": "normal", "e": "normal"}  # fmt: skip
-    assert mod.queue_order([], set(), NOW) == []
+    assert records.queue_order([], set(), NOW) == []
 
 
 @pytest.mark.portable
-@pytest.mark.parametrize("mod", [factory.machine_pool, records], ids=["factory", "records"])
-def test_a_long_wait_counts_as_urgent(mod) -> None:
+def test_a_long_wait_counts_as_urgent() -> None:
     """R3: a `normal` ticket waiting `URGENT_AFTER` or more ranks `urgent`: above a fresh
     `normal`, even one with more dependents, and still below `land`."""
-    old = _ticket("o", "001-old", ago=factory.URGENT_AFTER)
-    young = _ticket("y", "002-young", dependents=5, ago=factory.URGENT_AFTER - 1)
+    old = _ticket("o", "001-old", ago=factory.run_records.URGENT_AFTER)
+    young = _ticket("y", "002-young", dependents=5, ago=factory.run_records.URGENT_AFTER - 1)
     land = _ticket("l", "003-land", level="land", ago=1)
-    got = mod.queue_order([young, old, land], set(), NOW)
+    got = records.queue_order([young, old, land], set(), NOW)
     assert [(t["token"], t["effective"]) for t in got] == [
         ("l", "land"),
         ("o", "urgent"),
@@ -109,62 +107,79 @@ def test_a_long_wait_counts_as_urgent(mod) -> None:
 @pytest.mark.portable
 def test_urgent_after_is_inside_the_slot_wait() -> None:
     """R3: a normal wait turns urgent before it would park."""
-    assert 0 < factory.URGENT_AFTER < factory.SLOT_WAIT
+    assert 0 < factory.run_records.URGENT_AFTER < factory.SLOT_WAIT
 
 
 @pytest.mark.portable
 @pytest.mark.parametrize(
-    "text",
+    ("text", "reads"),
     [
-        '{"change": "008-x", "level": "land", "dependents": 2, "pid": 7, "since": 12.5}',
-        '{"change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 12}',
-        '{"change": "008-x", "level": "urgent", "dependents": 0, "pid": 7, "since": 12}',
-        '{"change": "008-x", "level": "normal", "dependents": -1, "pid": 7, "since": 12}',
-        '{"change": "008-x", "level": "normal", "dependents": true, "pid": 7, "since": 12}',
-        '{"change": 8, "level": "normal", "dependents": 0, "pid": 7, "since": 12}',
-        '{"change": "008-x", "level": "normal", "dependents": 0, "pid": 7}',
-        '{"change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 1, '
-        '"cause": "memory"}',
-        '{"change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 1, '
-        '"cause": "slots"}',
-        '{"change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 1, "cause": 3}',
-        '{"change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 1, '
-        '"turn": false}',
-        '{"change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 1, '
-        '"turn": true}',
-        '{"change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 1, '
-        '"turn": "no"}',
-        "[1, 2]",
-        "not json",
-        "",
+        ('{"change": "008-x", "level": "land", "dependents": 2, "pid": 7, "since": 12.5}', True),
+        ('{"change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 12}', True),
+        ('{"change": "008-x", "level": "urgent", "dependents": 0, "pid": 7, "since": 12}', False),
+        ('{"change": "008-x", "level": "normal", "dependents": -1, "pid": 7, "since": 12}', False),
+        (
+            '{"change": "008-x", "level": "normal", "dependents": true, "pid": 7, "since": 12}',
+            False,
+        ),
+        ('{"change": 8, "level": "normal", "dependents": 0, "pid": 7, "since": 12}', False),
+        ('{"change": "008-x", "level": "normal", "dependents": 0, "pid": 7}', False),
+        (
+            '{"change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 1, '
+            '"cause": "memory"}',
+            True,
+        ),
+        (
+            '{"change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 1, '
+            '"cause": "slots"}',
+            True,
+        ),
+        (
+            '{"change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 1, '
+            '"cause": 3}',
+            True,
+        ),
+        (
+            '{"change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 1, '
+            '"turn": false}',
+            True,
+        ),
+        (
+            '{"change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 1, '
+            '"turn": true}',
+            True,
+        ),
+        (
+            '{"change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 1, '
+            '"turn": "no"}',
+            True,
+        ),
+        ("[1, 2]", False),
+        ("not json", False),
+        ("", False),
     ],
 )
-def test_the_queue_copies_are_the_factorys(text: str) -> None:
-    """R14: core's copies are the factory's: the file names, `URGENT_AFTER`, the levels, the
-    ticket and urgent parsers, and `queue_order()` on R2's table."""
-    for name in ("TICKET_NAME", "TICKET_LOCK", "TICKET_GLOB", "URGENT_FILE", "URGENT_AFTER",
-                 "QUEUE_LEVELS"):  # fmt: skip
-        assert getattr(records, name) == getattr(factory, name), name
-    assert records.read_ticket(text) == factory.machine_pool.read_ticket(text)
-    assert records.read_urgent(text) == factory.machine_pool.read_urgent(text)
+def test_a_ticket_reads_only_when_every_field_holds(text: str, reads: bool) -> None:
+    """R14: a ticket reads only with each field as R1 has it, and no ticket is an urgent mark;
+    the urgent marks are the keys of `changes`, and `queue_order()` on R2's table is its order.
+    One reader, `run_records.py`'s, for the factory and core alike (495)."""
+    assert (records.read_ticket(text) is not None) is reads
+    assert records.read_urgent(text) == set()
     urgent = '{"changes": {"008-x": "2026-12-07T10:00:00Z", "9": "x"}}'
-    assert records.read_urgent(urgent) == factory.machine_pool.read_urgent(urgent) == {"008-x", "9"}
-    assert records.queue_order(TABLE, URGENT, NOW) == factory.machine_pool.queue_order(
-        TABLE, URGENT, NOW
-    )
+    assert records.read_urgent(urgent) == {"008-x", "9"}
+    assert [t["token"] for t in records.queue_order(TABLE, URGENT, NOW)] == ORDER
 
 
 @pytest.mark.portable
-@pytest.mark.parametrize("mod", [factory.machine_pool, records], ids=["factory", "records"])
 @pytest.mark.parametrize(("extra", "turn"), [
     (', "turn": false', False), (', "turn": true', True), (', "turn": "no"', True),
     (', "turn": 0', True), ("", True),
 ])  # fmt: skip
-def test_a_ticket_needs_a_turn_unless_it_says_false(mod, extra, turn) -> None:
+def test_a_ticket_needs_a_turn_unless_it_says_false(extra, turn) -> None:
     """370 R1: a ticket needs a gate's turn unless it holds the JSON boolean `false`: a missing
     field, an older writer's or the hand gate's, and any other value need one."""
     text = f'{{"change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 1{extra}}}'
-    assert mod.read_ticket(text)["turn"] is turn
+    assert records.read_ticket(text)["turn"] is turn
 
 
 # ---------------------------------------------------------------- the factory's wait (R1, R4–R13)
@@ -223,7 +238,7 @@ def _until(what, seconds: float = 20.0) -> None:
 
 
 def _jsons(root: Path) -> int:
-    return len(list(_common(root).glob(factory.TICKET_GLOB)))
+    return len(list(_common(root).glob(factory.run_records.TICKET_GLOB)))
 
 
 def _holder(root: Path, tmp_path: Path, seconds: float = 120.0) -> subprocess.Popen:
@@ -267,13 +282,13 @@ def test_a_waiting_gate_leaves_a_ticket_and_takes_it_away(tmp_path, monkeypatch)
     try:
         waiter = _waiter(root, "008-x", "land", 2)
         _until(lambda: _jsons(root) == 1)
-        (path,) = _common(root).glob(factory.TICKET_GLOB)
-        ticket = factory.machine_pool.read_ticket(path.read_text(encoding="utf-8"))
+        (path,) = _common(root).glob(factory.run_records.TICKET_GLOB)
+        ticket = factory.run_records.read_ticket(path.read_text(encoding="utf-8"))
         assert ticket["change"] == "008-x" and ticket["level"] == "land", ticket
         assert ticket["dependents"] == 2 and ticket["pid"] == waiter.pid, ticket
         assert abs(ticket["since"] - time.time()) < 30, ticket
         token = path.name[len("sdlc-factory-gate-ticket-") : -len(".json")]
-        assert (_common(root) / factory.TICKET_LOCK.format(token)).is_file()
+        assert (_common(root) / factory.run_records.TICKET_LOCK.format(token)).is_file()
     finally:
         _kill(holder)
     waiter.communicate(timeout=60)
@@ -423,9 +438,9 @@ def test_a_dead_ticket_is_ignored_and_cleared(tmp_path) -> None:
     root = _repo(tmp_path)
     common = _common(root)
     ticket = {"change": "009-gone", "level": "land", "dependents": 9, "pid": 1, "since": 1.0}
-    dead = common / factory.TICKET_NAME.format("1-deadbeef")
+    dead = common / factory.run_records.TICKET_NAME.format("1-deadbeef")
     dead.write_text(json.dumps(ticket), encoding="utf-8")
-    (common / factory.TICKET_LOCK.format("1-deadbeef")).write_text("", encoding="utf-8")
+    (common / factory.run_records.TICKET_LOCK.format("1-deadbeef")).write_text("", encoding="utf-8")
     with factory.machine_pool.machine_slots(root, factory.machine_pool.machine_of(1), NAME) as (
         slot,
         waited,
@@ -604,7 +619,9 @@ def test_a_waiting_gate_says_its_place(tmp_path, capsys) -> None:
         token, fd = factory.machine_pool._take_ticket(where, "009-land", "land", 0)
         time.sleep(0.8)
         # Marked urgent at the same place: its level alone changes.
-        factory._write_atomic(where / factory.URGENT_FILE, json.dumps({"changes": {NAME: "x"}}))
+        factory._write_atomic(
+            where / factory.run_records.URGENT_FILE, json.dumps({"changes": {NAME: "x"}})
+        )
         time.sleep(0.8)
     finally:
         _kill(holder)
@@ -629,7 +646,7 @@ def test_a_waiting_gate_says_its_place(tmp_path, capsys) -> None:
 
 
 def _urgent_file(root: Path) -> Path:
-    return _common(root) / factory.URGENT_FILE
+    return _common(root) / factory.run_records.URGENT_FILE
 
 
 def _main_and_tree(tmp_path: Path) -> tuple[Path, Path]:
@@ -659,7 +676,7 @@ def test_urgent_is_set_in_the_common_dir_alone(tmp_path, capsys) -> None:
         code = factory.cmd_urgent(tree, "008")
         out = json.loads(capsys.readouterr().out)
         assert code == 0 and out == {"change": NAME, "urgent": True}, out
-        assert factory.machine_pool.read_urgent(_urgent_file(root).read_text(encoding="utf-8")) == {
+        assert factory.run_records.read_urgent(_urgent_file(root).read_text(encoding="utf-8")) == {
             NAME
         }
         assert factory.machine_pool.gate_queue_at(where)[0]["effective"] == "urgent"
@@ -668,8 +685,7 @@ def test_urgent_is_set_in_the_common_dir_alone(tmp_path, capsys) -> None:
         assert factory.cmd_urgent(tree, "8", clear=True) == 0
         assert json.loads(capsys.readouterr().out) == {"change": NAME, "urgent": False}
         assert (
-            factory.machine_pool.read_urgent(_urgent_file(root).read_text(encoding="utf-8"))
-            == set()
+            factory.run_records.read_urgent(_urgent_file(root).read_text(encoding="utf-8")) == set()
         )
         assert factory.machine_pool.gate_queue_at(where)[0]["effective"] == "normal"
         before = _urgent_file(root).read_bytes()
@@ -701,7 +717,10 @@ def test_urgent_is_the_persons_alone(tmp_path, capsys, monkeypatch) -> None:
 def _dead_ticket(root: Path, token: str = "1-deadbeef") -> list[Path]:
     """A ticket whose lock no process holds, as a gate killed mid-wait leaves it."""
     common = _common(root)
-    paths = [common / factory.TICKET_NAME.format(token), common / factory.TICKET_LOCK.format(token)]
+    paths = [
+        common / factory.run_records.TICKET_NAME.format(token),
+        common / factory.run_records.TICKET_LOCK.format(token),
+    ]
     paths[0].write_text(json.dumps({"change": "009-gone", "level": "land", "dependents": 9,
                                     "pid": 1, "since": 1.0}), encoding="utf-8")  # fmt: skip
     paths[1].write_text("", encoding="utf-8")
@@ -756,15 +775,14 @@ TICKET = {"change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "sinc
 
 
 @pytest.mark.portable
-@pytest.mark.parametrize("mod", [factory.machine_pool, records], ids=["factory", "records"])
-def test_a_ticket_without_a_cause_still_reads(mod) -> None:
+def test_a_ticket_without_a_cause_still_reads() -> None:
     """359 R1: a ticket's `cause` reads as written when it is `slots` or `memory`; without one,
     or with any other value, the ticket still reads, its cause None."""
     for cause in ("slots", "memory"):
-        assert mod.read_ticket(json.dumps({**TICKET, "cause": cause}))["cause"] == cause
-    assert mod.read_ticket(json.dumps(TICKET))["cause"] is None
+        assert records.read_ticket(json.dumps({**TICKET, "cause": cause}))["cause"] == cause
+    assert records.read_ticket(json.dumps(TICKET))["cause"] is None
     for odd in ("pool", 1, None, ["slots"]):
-        found = mod.read_ticket(json.dumps({**TICKET, "cause": odd}))
+        found = records.read_ticket(json.dumps({**TICKET, "cause": odd}))
         assert found is not None and found["cause"] is None, odd
 
 
@@ -779,7 +797,7 @@ def test_status_names_each_waits_cause(tmp_path, capsys, monkeypatch) -> None:
     ]
     try:
         for (token, _), cause in zip(tickets, ("slots", "memory"), strict=False):
-            path = where / factory.TICKET_NAME.format(token)
+            path = where / factory.run_records.TICKET_NAME.format(token)
             path.write_text(json.dumps({**json.loads(path.read_text()), "cause": cause}))
         causes = {q["change"]: q["cause"] for q in sdlc.gate_queue(root)}
         assert causes == {"010-x": "slots", "011-x": "memory", "012-x": "unknown"}
@@ -795,7 +813,7 @@ def test_status_names_each_waits_cause(tmp_path, capsys, monkeypatch) -> None:
 
 def _ticket_causes(root: Path) -> list:
     out = []
-    for path in _common(root).glob(factory.TICKET_GLOB):
+    for path in _common(root).glob(factory.run_records.TICKET_GLOB):
         try:
             out.append(json.loads(path.read_text(encoding="utf-8")).get("cause"))
         except (OSError, ValueError):
@@ -858,10 +876,10 @@ def test_a_wait_that_cant_be_recorded_still_runs_its_step(tmp_path, monkeypatch)
         ran = (slot, waited)
     assert ran[0] == 0 and ran[1] > 0, ran
     names = {Path(p).name for p in tried}
-    assert factory.MACHINE_READING in names and "machine-waits.jsonl" in names
+    assert factory.run_records.MACHINE_READING in names and "machine-waits.jsonl" in names
     assert any(n.startswith("sdlc-factory-gate-ticket-") for n in names)
     assert any(n.startswith("sdlc-factory-gate-hold-") for n in names)
-    assert not (folder / factory.MACHINE_WAITS).exists() and _tickets(root) == []
+    assert not (folder / factory.run_records.MACHINE_WAITS).exists() and _tickets(root) == []
     assert not list(_common(root).glob("sdlc-factory-gate-hold-*"))
 
 
@@ -878,7 +896,7 @@ def test_a_wait_that_switches_cause_says_so_and_splits_its_seconds(tmp_path, mon
 
     def note(where, token, cause):
         real(where, token, cause)
-        path = where / factory.TICKET_NAME.format(token)
+        path = where / factory.run_records.TICKET_NAME.format(token)
         noted.append((cause, json.loads(path.read_text(encoding="utf-8"))["cause"]))
 
     monkeypatch.setattr(factory.machine_pool, "_note_cause", note)
@@ -903,7 +921,10 @@ def test_a_wait_that_switches_cause_says_so_and_splits_its_seconds(tmp_path, mon
         releaser.join(timeout=30)
         _kill(holder)
     assert noted == [("slots", "slots"), ("memory", "memory")], noted
-    [row] = [json.loads(ln) for ln in (folder / factory.MACHINE_WAITS).read_text().splitlines()]
+    [row] = [
+        json.loads(ln)
+        for ln in (folder / factory.run_records.MACHINE_WAITS).read_text().splitlines()
+    ]
     assert row["pool"] > 0 and row["memory"] > 0, row
 
 
@@ -957,8 +978,10 @@ def _live_holds(root: Path, holds: dict[str, dict]) -> list[int]:
     holding its slots keeps it; the descriptors, for the caller to close."""
     where, fds = _common(root), []
     for token, hold in holds.items():
-        (where / factory.HOLD_NAME.format(token)).write_text(json.dumps(hold), encoding="utf-8")
-        fd = os.open(where / factory.HOLD_LOCK.format(token), os.O_RDWR | os.O_CREAT)
+        (where / factory.run_records.HOLD_NAME.format(token)).write_text(
+            json.dumps(hold), encoding="utf-8"
+        )
+        fd = os.open(where / factory.run_records.HOLD_LOCK.format(token), os.O_RDWR | os.O_CREAT)
         fds.append(fd)
         assert factory._try_lock(fd)
     return fds
@@ -1221,7 +1244,9 @@ def test_status_says_the_cpu_reading_beside_the_slots(
     # 459: read 3 minutes and a few seconds ago, so the age reads `3m` however slow the run.
     at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 185))
     reading = {"pressure": False, "at": at, **written}
-    (_common(root) / factory.MACHINE_READING).write_text(json.dumps(reading), encoding="utf-8")
+    (_common(root) / factory.run_records.MACHINE_READING).write_text(
+        json.dumps(reading), encoding="utf-8"
+    )
     fds = _live_holds(root, HELD)
     try:
         got = sdlc.machine_use(root)["reading"]
@@ -1240,8 +1265,8 @@ def test_status_prints_no_machine_line_with_nothing_held(tmp_path, capsys, monke
     """366 R13: with no live hold, `status` prints no machine line; a dead hold is no hold."""
     root = _change(tmp_path)
     where = _common(root)
-    (where / factory.HOLD_NAME.format("1-dead")).write_text(json.dumps(HELD["1-a"]))
-    (where / factory.HOLD_LOCK.format("1-dead")).write_text("")
+    (where / factory.run_records.HOLD_NAME.format("1-dead")).write_text(json.dumps(HELD["1-a"]))
+    (where / factory.run_records.HOLD_LOCK.format("1-dead")).write_text("")
     assert not [ln for ln in _status(root, capsys, monkeypatch) if "Machine" in ln]
 
 
@@ -1250,15 +1275,15 @@ def test_status_names_a_newer_claude_beside_the_machine(tmp_path, capsys, monkey
     per-command session recorded it, is `machine_use()`'s `rules` and a line of `status`'s
     machine section, with nothing held or with holds; the confirmed one says nothing."""
     root = _change(tmp_path)
-    seen = _common(root) / factory.CLAUDE_SEEN
+    seen = _common(root) / factory.run_records.CLAUDE_SEEN
     assert sdlc.machine_use(root)["rules"] is None
-    confirmed = ".".join(map(str, factory.RULES_MATCH_CONFIRMED))
+    confirmed = ".".join(map(str, factory.run_records.RULES_MATCH_CONFIRMED))
     seen.write_text(json.dumps({"version": confirmed}), encoding="utf-8")
     assert sdlc.machine_use(root)["rules"] is None
     assert not [ln for ln in _status(root, capsys, monkeypatch) if "Machine" in ln]
     newer = f"{confirmed}1"
     seen.write_text(json.dumps({"version": newer}), encoding="utf-8")
-    said = factory.rules_note(newer)
+    said = factory.run_records.rules_note(newer)
     assert sdlc.machine_use(root)["rules"] == said and said
     lines = _status(root, capsys, monkeypatch)
     at = lines.index("■ Machine")
@@ -1274,9 +1299,8 @@ def test_status_names_a_newer_claude_beside_the_machine(tmp_path, capsys, monkey
 
 
 def test_status_names_a_cpu_wait(tmp_path, capsys, monkeypatch) -> None:
-    """366 R13: a ticket waiting on the cores reads `cpu` in both copies, and `status` says
-    `cores busy`."""
-    assert "cpu" in factory.TICKET_CAUSES and "cpu" in records.TICKET_CAUSES
+    """366 R13: a ticket waiting on the cores reads `cpu`, and `status` says `cores busy`."""
+    assert "cpu" in records.TICKET_CAUSES
     root = _change(tmp_path)
     where = _common(root)
     token, fd = factory.machine_pool._take_ticket(where, "010-x", "normal", 0, "gate", 1)
@@ -1297,4 +1321,4 @@ def test_the_boards_cause_words_are_statuss() -> None:
     body = re.search(r"const CAUSE_WORDS = \{(.*?)\};", page).group(1)
     theirs = dict(re.findall(r'(\w+): "([^"]*)"', body))
     assert theirs == sdlc.CAUSE_WORDS
-    assert set(sdlc.CAUSE_WORDS) == {*factory.TICKET_CAUSES, "unknown"}
+    assert set(sdlc.CAUSE_WORDS) == {*factory.run_records.TICKET_CAUSES, "unknown"}

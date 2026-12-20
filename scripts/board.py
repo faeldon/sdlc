@@ -7,11 +7,11 @@ own globals, as it does `retro.py`: every reader the board shares with `status` 
 The page (`board.html`, beside this file) polls `/state.json`, which is rebuilt from the change
 folders on every request, so the board and the folders can't disagree. A change the factory ran
 on (its folder holds `runs/`) adds its rounds, decisions and cost, read from the files the run
-left through `sdlc.factory_records` (`scripts/factory_records.py`, the core's one reader of them,
+left through `sdlc.run_records` (`scripts/run_records.py`, the core's one reader of them,
 its copies of `factory.py`'s parsing pinned by a test): the core never imports or runs the
 factory. A run the factory stopped (`runs/stopped.md`, at `stage: build`) needs the person, with
-the record's problems and its way on, read by `factory_records.read_stop()` as `status` reads
-it, but for a `mend` stop its supervisor is mending (`factory_records.mending()`,
+the record's problems and its way on, read by `run_records.read_stop()` as `status` reads
+it, but for a `mend` stop its supervisor is mending (`run_records.mending()`,
 `sdlc.mend_running()`), which stays Building, its track at the mended role's step. Its card's step
 track is the step the
 supervisor's last reading named (`runs/step.md`), timed against the median of that step in closed
@@ -22,7 +22,7 @@ draft is in (`_spec_progress()`, 319). A change landing (at
 `test` or `shipped` with a `runs/land-step.md`) shows the landing's track instead, from the step
 its last landing command recorded, a stop with its problems; a train card that isn't stopped says
 it runs unattended only while another process holds the train's run lock
-(`factory_records.TRAIN_RUN_LOCK`, in the git common dir, `train.py`'s name pinned by a test,
+(`run_records.TRAIN_RUN_LOCK`, in the git common dir, the name `train.py` locks,
 tried by `sdlc.train_run_held()`), opened read-only and never created, and tried only while such
 a card exists, so `land-step.md` alone never claims a live loop; with the lock free, the card is
 under Needs you, its loop not running (401), as `status` reads it. Nothing
@@ -31,14 +31,14 @@ open change's own folder, and `/autopilot` only the current autopilot run's `esc
 `summary.md`, for a run id that is a stamp. A change `/sdlc:ship` works on carries `shipping`,
 its marker's step (`sdlc.shipping_of()`), which keeps it under Landing until ship asks its
 question. While `/sdlc-factory:autopilot` has run, `autopilot` is its band (`autopilot_band()`):
-its state and run lock in the git common dir, read through `sdlc.factory_records`'s copies,
+its state and run lock in the git common dir, read through `sdlc.run_records`'s copies,
 opened read-only, never created, and the lock tried only when the state exists. `gate_queue` is
 the gates waiting for a slot, in the order a freed slot goes to them, as `status` lists them
 (`sdlc.gate_queue()`): each ticket lock opened read-only, and no ticket made or removed (309).
 `register` is the register as `status` ranks it, one `sdlc.next_up()` call reshaped and never
 ranked again (`register()`), and `seed_drafts` each seed group `/sdlc-factory:build <register id>`
 is drafting before any change exists, read from its folder under `.sdlc/reports/seeds/` by
-`factory_records.seed_drafts()`: a card the page puts in Designing, never a change, and never a
+`run_records.seed_drafts()`: a card the page puts in Designing, never a change, and never a
 file `/file` serves. `instructions` is the person's open instructions about the queue, as `status`
 lists them (`sdlc.instructions()`, 434), ranked first, each with its `rank` and `check` (485)
 and `name` (494) and `clarified_from` (497), the first of which the page shows in a panel above the
@@ -90,8 +90,8 @@ GITHUB_RE = re.compile(r"github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$")
 # A factory card's step track: the six positions of a round, and where each step the record names
 # sits on it (`fix` is the gate, fixing; `parked` the gate, waiting on a host resource; `direct`
 # the rework, the builder sent the person's direction (273); a step
-# from before the verifier became the arbiter is read as its name now, `factory_records.RENAMED`).
-# A pause (`factory_records.PAUSES`, `factory.py`'s) keeps the position it paused at; `done`, and
+# from before the verifier became the arbiter is read as its name now, `run_records.RENAMED`).
+# A pause (`run_records.PAUSES`, `factory.py`'s) keeps the position it paused at; `done`, and
 # `handback`, the decision in and only the move to `stage: test` owed, are past them all. An
 # estimate never fills its bar past `CAP` while the step runs.
 TRACK = ("build", "gate", "review", "arbitrate", "rework", "approve")
@@ -178,7 +178,7 @@ def state(root: Path) -> dict:
         "board": MARKER, "repo": home.name, "repo_id": _repo_id(home), "trunk": trunk, "at": now,
         "changes": changes, "autopilot": autopilot_band(home, now),
         "register": register(root, home, cfg),
-        "seed_drafts": sdlc.factory_records.seed_drafts(home, now),
+        "seed_drafts": sdlc.run_records.seed_drafts(home, now),
         "gate_queue": queue, "machine": sdlc.machine_use(home, trunk),
         # The person's open instructions about the queue (434 R9), as `status` reads them.
         "instructions": sdlc.instructions(home, trunk, _open_names(changes))[0],
@@ -268,7 +268,7 @@ def register(root: Path, home: Path, cfg: dict) -> dict:
 
 
 def _mark_loops(home: Path, changes: list[dict]) -> None:
-    """Whether a loop runs each train card in flight (`in_train`, `factory_records.in_train()`),
+    """Whether a loop runs each train card in flight (`in_train`, `run_records.in_train()`),
     the lock tried only when such a card exists, once a read. Held by a `train --run`: its track
     is `unattended`. Free (401): it is `loop_idle`, and its needs, next step and column are read
     again, under Needs you, since `land-step.md` alone never says a loop is live: a loop that
@@ -326,8 +326,8 @@ def _lock_held(home: Path, name: str) -> bool:
 
 def _autopilot_read(home: Path) -> tuple[dict | None, str | None]:
     """Autopilot's state, read-only: `(None, None)` with no state file, `(None, why)` for one
-    that won't read, else `(state, None)` (`factory_records.autopilot_state()`)."""
-    records = sdlc.factory_records
+    that won't read, else `(state, None)` (`run_records.autopilot_state()`)."""
+    records = sdlc.run_records
     common = _common_dir(home)
     if common is None:
         return None, None
@@ -351,7 +351,7 @@ def autopilot_band(home: Path, now: float) -> dict | None:
         return {"problem": problem}
     if state is None:
         return None
-    records = sdlc.factory_records
+    records = sdlc.run_records
     if _lock_held(home, records.AUTOPILOT_RUN_LOCK):
         # A figure the parser's checks let by is still the band's problem, never the page's.
         try:
@@ -372,7 +372,7 @@ def _autopilot_running(home: Path, state: dict, now: float) -> dict:
     """A live run's figures: its time against `bounds.hours`, its cost against `bounds.usd` (the
     run's own sessions and each change it opened, as `run_usd()` sums them), its two budgets,
     the wave under way, what it opened, built, landed and parked, and the calls it made."""
-    records = sdlc.factory_records
+    records = sdlc.run_records
     bounds, changes = state["bounds"], state["changes"]
     used = max(0.0, (now - _since(state["started"])) / 3600)
     limit = bounds.get("hours") if isinstance(bounds.get("hours"), int | float) else None
@@ -403,10 +403,10 @@ def _autopilot_running(home: Path, state: dict, now: float) -> dict:
 
 
 def autopilot_file(root: Path, name: str) -> Path | None:
-    """The run's `escalations.md` or `summary.md` (`factory_records.AUTOPILOT_FILES`) in the main
+    """The run's `escalations.md` or `summary.md` (`run_records.AUTOPILOT_FILES`) in the main
     checkout's report folder, for the state's own id, only when the id is a run's stamp
     (`RUN_ID_RE`); None for any other name, a missing file or state, or any other id."""
-    records = sdlc.factory_records
+    records = sdlc.run_records
     if name not in records.AUTOPILOT_FILES:
         return None
     home = sdlc.main_root(root)
@@ -538,7 +538,7 @@ def _entry(
         # The record a gate run by hand left (`sdlc.py gate`); a factory run's gate is its own
         # while it builds, and at `test` the hand gate clears the approver's `gate` reasons.
         entry["gate"] = read(
-            sdlc.factory_records.HAND_GATE.as_posix(),
+            sdlc.run_records.HAND_GATE.as_posix(),
             lambda: sdlc.hand_gate(folder, home, trunk),
             None,
         )
@@ -546,34 +546,34 @@ def _entry(
     # The records ledger vouches for the note of replies that couldn't run (421), and for each
     # gate record a file's note reads (450 R2).
     where = sdlc._ledger_dir(home)
-    ledger = where / sdlc.factory_records.RECORDS_LEDGER if where else None
+    ledger = where / sdlc.run_records.RECORDS_LEDGER if where else None
     if entry["mode"] == "factory":
-        entry.update(sdlc.factory_records.card_reading(folder, problems, ledger))
+        entry.update(sdlc.run_records.card_reading(folder, problems, ledger))
         # A stopped run sits at `build`; past it the record is history, and read past.
         entry["stopped"] = (
-            read(sdlc.factory_records.STOPPED.as_posix(), lambda: _stopped(folder), None)
+            read(sdlc.run_records.STOPPED.as_posix(), lambda: _stopped(folder), None)
             if rec["stage"] == "build"
             else None
         )
         # The mend its supervisor started on that stop (233), which keeps it off Needs you.
         entry["mending"] = (
-            read(sdlc.factory_records.STEP.as_posix(),
-                 lambda: sdlc.factory_records.mending(folder), None)
+            read(sdlc.run_records.STEP.as_posix(),
+                 lambda: sdlc.run_records.mending(folder), None)
             if entry["stopped"]
             else None
         )  # fmt: skip
         # A park the run left at `build` (222 R16): its track's gate, and past its deadline, cut
         # by the base branch's `[park] deadline` as `verdicts` cuts it (229), a need.
         entry["parked"] = (
-            read(sdlc.factory_records.PARKED.as_posix(),
-                 lambda: sdlc.factory_records.park(folder, sdlc._park_deadline_at(home, trunk)),
+            read(sdlc.run_records.PARKED.as_posix(),
+                 lambda: sdlc.run_records.park(folder, sdlc._park_deadline_at(home, trunk)),
                  None)
             if rec["stage"] == "build"
             else None
         )  # fmt: skip
         entry["now"] = datetime.fromtimestamp(now, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         entry["progress"] = read(
-            sdlc.factory_records.STEP.as_posix(),
+            sdlc.run_records.STEP.as_posix(),
             lambda: _progress(entry, folder, problems, history, now),
             None,
         )
@@ -584,7 +584,7 @@ def _entry(
     # The run's clock (450 R1): a factory run's start and end, counted to the state's clock
     # while it runs; a change built by hand has no run to time.
     span = (
-        read("its run's times", lambda: sdlc.factory_records.run_span(
+        read("its run's times", lambda: sdlc.run_records.run_span(
             folder, rec["stage"], bool(entry.get("decision"))), None)
         if entry["mode"] == "factory"
         else None
@@ -603,13 +603,13 @@ def _entry(
     entry["shipping"] = read(
         "its ship marker", lambda: sdlc.shipping_of(home, name, rec["stage"], now), None
     )
-    # A landing in flight, as `status` reads it (`factory_records.landing()`); its problem is the
+    # A landing in flight, as `status` reads it (`run_records.landing()`); its problem is the
     # track's own, already added where the track was read.
-    entry["in_flight"] = sdlc.factory_records.landing(folder, rec["stage"])[0]
+    entry["in_flight"] = sdlc.run_records.landing(folder, rec["stage"])[0]
     # And whether it has a place in a train, whose run lock `_mark_loops()` tries (401).
-    entry["in_train"] = entry["in_flight"] and sdlc.factory_records.in_train(folder, rec["stage"])
+    entry["in_train"] = entry["in_flight"] and sdlc.run_records.in_train(folder, rec["stage"])
     entry["seen"] = read("its progress", lambda: sdlc.seen_stage(entry, folder, home, trunk), None)
-    # A landing that stopped, as `factory_records.read_land_stop()` reads it for `status`: from
+    # A landing that stopped, as `run_records.read_land_stop()` reads it for `status`: from
     # the track already read, so the card and its column come from one reading of the record.
     landing = entry.get("progress") or {}
     entry["land_stop"] = (
@@ -619,24 +619,24 @@ def _entry(
     )
     # A hold (291) at `plan` or `design`: what it waits on is set once every card is read.
     entry["held"] = (
-        read(sdlc.factory_records.HELD.as_posix(),
-             lambda: sdlc.factory_records.held(folder), None)
+        read(sdlc.run_records.HELD.as_posix(),
+             lambda: sdlc.run_records.held(folder), None)
         if rec["stage"] in ("plan", "design")
         else None
     )  # fmt: skip
     # When the hold was made (455 R7), for how long it has waited.
-    entry["held_since"] = sdlc.factory_records.held_since(folder) if entry["held"] else None
+    entry["held_since"] = sdlc.run_records.held_since(folder) if entry["held"] else None
     # A run upgraded to Tier 2 (401): at `plan`, its factory run drafts the spec, never a hand.
-    entry["upgraded"] = rec["stage"] == "plan" and sdlc.factory_records.upgraded(folder)
+    entry["upgraded"] = rec["stage"] == "plan" and sdlc.run_records.upgraded(folder)
     # What an approving hold approves (303), so its next step names the approved run.
-    entry["held_approves"] = sdlc.factory_records.held_approves(folder) if entry["held"] else None
+    entry["held_approves"] = sdlc.run_records.held_approves(folder) if entry["held"] else None
     entry["problems"] = problems
     entry["spec_filled"] = "spec.md" in entry["artifacts"] and "spec.md" not in entry["unfilled"]
     # A step its supervisor owes, with nothing running on it (435 R11), as `status` reads it.
     if entry["mode"] == "factory":
         entry["now"] = datetime.fromtimestamp(now, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     fields = read(
-        sdlc.factory_records.OWED.as_posix(),
+        sdlc.run_records.OWED.as_posix(),
         lambda: (stall or sdlc._stall_reading(home))(folder, entry),
         {"owed": None, "live": None, "autopilot_held": False},
     )
@@ -672,7 +672,7 @@ def _size(folder: Path, rec: dict, factory: bool) -> dict:
     """A card's size (455 R15): its `tier`; `requirements`, a Tier 2's numbered requirements in a
     filled `spec.md` (`metrics.requirements()`) or a Tier 1's top-level `## Outcome` list items;
     and for a factory run the review `depth` its step record names and the builder's `model` and
-    `effort` (`factory_records.builder_model()`). A part not known yet is None."""
+    `effort` (`run_records.builder_model()`). A part not known yet is None."""
     count = 0
     if rec["tier"] == 2:
         spec = folder / "spec.md"
@@ -684,10 +684,10 @@ def _size(folder: Path, rec: dict, factory: bool) -> dict:
         outcome = sdlc._section(sdlc._body_of(text), "Outcome")
         count = sum(1 for line in outcome.splitlines() if re.match(r"^[-*+]\s+", line))
     depth = None
-    model = sdlc.factory_records.builder_model(folder) if factory else None
-    step = folder / sdlc.factory_records.STEP
+    model = sdlc.run_records.builder_model(folder) if factory else None
+    step = folder / sdlc.run_records.STEP
     if factory and step.is_file():
-        found = sdlc.factory_records.read_step(step.read_text(encoding="utf-8", errors="replace"))
+        found = sdlc.run_records.read_step(step.read_text(encoding="utf-8", errors="replace"))
         depth = found["depth"] if found else None
     return {"tier": rec["tier"], "requirements": count or None, "depth": depth,
             "model": (model or {}).get("model"), "effort": (model or {}).get("effort")}  # fmt: skip
@@ -699,7 +699,7 @@ UNBUILT_ROW = "Answers not built · build it first"
 
 def unbuilt_row(entry: dict) -> dict:
     """`unbuilt_row`, the row's text, and `unbuilt_hover`, `D<n> (<source>): <question>` for each
-    answer, at `test` while `unbuilt` (`factory_records.unbuilt()`) names any; None and [] else."""
+    answer, at `test` while `unbuilt` (`run_records.unbuilt()`) names any; None and [] else."""
     found = (entry.get("unbuilt") or []) if entry.get("stage") == "test" else []
     return {
         "unbuilt_row": UNBUILT_ROW if found else None,
@@ -845,10 +845,10 @@ def _plan_hint(entry: dict, folder: Path, home: Path, trunk: str | None) -> dict
 
 
 def _file_notes(entry: dict, folder: Path, ledger: Path | None, counts: dict) -> dict:
-    """The card's `file_notes` (450 R2): `factory_records.file_notes()` for the run's records,
+    """The card's `file_notes` (450 R2): `run_records.file_notes()` for the run's records,
     then `notes.md`'s undone items and `findings.md`'s findings by disposition, each only while
     it has any, from the card's own reading."""
-    notes = sdlc.factory_records.file_notes(folder, entry["files"], ledger)
+    notes = sdlc.run_records.file_notes(folder, entry["files"], ledger)
     if NOTES in entry["files"] and entry["undone"]:
         notes[NOTES] = {"note": f"{len(entry['undone'])} undone", "tone": None}
     if sdlc.FINDINGS in entry["files"] and counts:
@@ -866,9 +866,9 @@ def _files(folder: Path) -> list[str]:
 
 def _stopped(folder: Path) -> dict | None:
     """The stop `factory.py verdicts --record` left in `runs/stopped.md`, as `status` reads it:
-    `factory_records.read_stop()` itself, so the card and `status` can't say two things. None
+    `run_records.read_stop()` itself, so the card and `status` can't say two things. None
     without one; a record that won't read is still a stop, whose way on is to read it."""
-    return sdlc.factory_records.read_stop(folder)
+    return sdlc.run_records.read_stop(folder)
 
 
 def _since(text: str | None) -> float | None:
@@ -887,19 +887,16 @@ def _progress(
     if mend := sdlc.mend_running(entry):
         return _mend_progress(entry, mend, now)
     if entry.get("stopped") or (
-        (folder / sdlc.factory_records.STOPPED).is_file() and entry["stage"] == "build"
+        (folder / sdlc.run_records.STOPPED).is_file() and entry["stage"] == "build"
     ):
         return None
     # A landing's record is the track from its first step, before its commit, until close removes
     # the folder: at any other stage it is history, and read past.
-    if (
-        entry["stage"] in ("test", "shipped")
-        and (folder / sdlc.factory_records.LAND_STEP).is_file()
-    ):
+    if entry["stage"] in ("test", "shipped") and (folder / sdlc.run_records.LAND_STEP).is_file():
         return _land_progress(entry, folder, problems, history, now)
     if spec := _spec_progress(entry, folder, now):
         return spec
-    path = folder / sdlc.factory_records.STEP
+    path = folder / sdlc.run_records.STEP
     # The approver's decision is the run's end only at the stages it belongs to, as in `column()`:
     # a change put back to `build` is building again, whatever `decision.md` still says.
     blank = {"round": None, "limit": None, "reviewers": [], "since": None, "stuck": [],
@@ -907,21 +904,19 @@ def _progress(
     if entry.get("decision") and entry["stage"] in ("test", *CLOSED):
         rec = {**blank, "step": "done"}
     elif path.is_file():
-        rec = sdlc.factory_records.read_step(path.read_text(encoding="utf-8", errors="replace"))
+        rec = sdlc.run_records.read_step(path.read_text(encoding="utf-8", errors="replace"))
         if rec is None:
-            problems.append(f"{sdlc.factory_records.STEP.as_posix()} doesn't open with STEP:")
+            problems.append(f"{sdlc.run_records.STEP.as_posix()} doesn't open with STEP:")
             return None
-    elif (mtime := sdlc.factory_records.builder_started(folder)) is not None and not entry.get(
-        "built"
-    ):
+    elif (mtime := sdlc.run_records.builder_started(folder)) is not None and not entry.get("built"):
         rec = {**blank, "step": "build", "round": 1, "at": mtime}
     else:
         return None
-    renamed = sdlc.factory_records.RENAMED
+    renamed = sdlc.run_records.RENAMED
     step = renamed.get(rec["step"], rec["step"])
     if step == "stop":
         return None
-    paused = step in sdlc.factory_records.PAUSES
+    paused = step in sdlc.run_records.PAUSES
     after = renamed.get(rec.get("after") or "", rec.get("after") or "")
     at = AT.get(after) if paused else AT.get(step)
     if step in ("handback", "done"):
@@ -948,7 +943,7 @@ def _progress(
             state = "parked"
             label = sdlc.park_line(entry["parked"]) if entry.get("parked") else "parked"
         if name == "review" and rnd and rec["reviewers"]:
-            label = f"reviews {sdlc.factory_records.reviewed(folder, rnd)}/{len(rec['reviewers'])}"
+            label = f"reviews {sdlc.run_records.reviewed(folder, rnd)}/{len(rec['reviewers'])}"
         if name == "approve" and kinds:
             label = f"approve ({', '.join(kinds)})"
         steps.append({"name": name, "state": state, "label": label})
@@ -990,7 +985,7 @@ def _spec_progress(entry: dict, folder: Path, now: float) -> dict | None:
     """A card under Designing whose spec is being drafted (319): at `plan` or `design`, its
     `spec.md` missing or a scaffold, a one-step `spec` track from the records the run already
     writes, none written for it. `current`, timed from the session's start and `running`, while
-    a spec-writer session runs, a first draft or a revision (`factory_records.spec_running()`);
+    a spec-writer session runs, a first draft or a revision (`run_records.spec_running()`);
     `paused`,
     the page's `waiting on you:`, once its draft waits for the person's yes
     (`runs/spec-draft.md`). A recheck (`agent --task spec --recheck`) resumes the spec-writer
@@ -999,12 +994,12 @@ def _spec_progress(entry: dict, folder: Path, now: float) -> dict | None:
     None otherwise, so the card reads as it did, and always once
     `runs/step.md` exists: only a first draft records no step, and an upgraded run's spec keeps
     its paused build track (112 R13)."""
-    if entry["stage"] not in ("plan", "design") or (folder / sdlc.factory_records.STEP).exists():
+    if entry["stage"] not in ("plan", "design") or (folder / sdlc.run_records.STEP).exists():
         return None
     if "spec.md" in entry["artifacts"] and "spec.md" not in entry["unfilled"]:
         return None
-    started = sdlc.factory_records.spec_running(folder, now)
-    waits = started is None and (folder / sdlc.factory_records.SPEC_DRAFT).is_file()
+    started = sdlc.run_records.spec_running(folder, now)
+    waits = started is None and (folder / sdlc.run_records.SPEC_DRAFT).is_file()
     if started is None and not waits:
         return None
     step = {"name": "spec", "state": "paused" if waits else "current",
@@ -1051,15 +1046,15 @@ def _land_progress(
     open-ended step, `LAND_OPEN`), and on a stop (a train's `eject` too) the step it stopped after
     and its problems. None for a step this board doesn't know; a record that won't read is a
     problem."""
-    path = folder / sdlc.factory_records.LAND_STEP
-    rec = sdlc.factory_records.read_land_step(path.read_text(encoding="utf-8", errors="replace"))
+    path = folder / sdlc.run_records.LAND_STEP
+    rec = sdlc.run_records.read_land_step(path.read_text(encoding="utf-8", errors="replace"))
     if rec is None:
-        problems.append(f"{sdlc.factory_records.LAND_STEP.as_posix()} doesn't open with STEP:")
+        problems.append(f"{sdlc.run_records.LAND_STEP.as_posix()} doesn't open with STEP:")
         return None
-    renamed = sdlc.factory_records.RENAMED
+    renamed = sdlc.run_records.RENAMED
     step = renamed.get(rec["step"], rec["step"])
     rec["after"] = renamed.get(rec["after"], rec["after"]) if rec["after"] else rec["after"]
-    stopped = step in sdlc.factory_records.LAND_STOPS
+    stopped = step in sdlc.run_records.LAND_STOPS
     at = LAND_AT.get(rec["after"] or "", LAND_AT.get(step, 0)) if stopped else LAND_AT.get(step)
     if at is None:
         return None
@@ -1073,9 +1068,9 @@ def _land_progress(
     elapsed = max(0, round(now - start)) if not stopped and start is not None else None
     timed = step not in LAND_OPEN and not stopped
     # The run's review depth, from its build's step record (455 R24).
-    record = folder / sdlc.factory_records.STEP
+    record = folder / sdlc.run_records.STEP
     built = (
-        sdlc.factory_records.read_step(record.read_text(encoding="utf-8", errors="replace"))
+        sdlc.run_records.read_step(record.read_text(encoding="utf-8", errors="replace"))
         if record.is_file()
         else None
     )
@@ -1150,7 +1145,7 @@ def history_samples(
     work = sdlc.work_rel(home)
     out = sdlc._git(
         home, "log", "--first-parent", "--format=%H%x00%s", f"refs/heads/{trunk}", "--",
-        f"{work}/*/{sdlc.factory_records.COSTS.as_posix()}",
+        f"{work}/*/{sdlc.run_records.COSTS.as_posix()}",
     ) or ""  # fmt: skip
     closes = []
     for line in out.splitlines():
@@ -1163,19 +1158,19 @@ def history_samples(
     found: dict[tuple[str, int, str | None], dict[str, list[float]]] = {}
     for sha, name in closes:
         at = f"{sha}^:{work}/{name}"
-        costs = sdlc._git(home, "show", f"{at}/{sdlc.factory_records.COSTS.as_posix()}")
+        costs = sdlc._git(home, "show", f"{at}/{sdlc.run_records.COSTS.as_posix()}")
         tier = (sdlc.frontmatter_list(sdlc._git(home, "show", f"{at}/intent.md") or "", "tier")
                 or [""])[0]  # fmt: skip
         if costs is None or not tier.isdigit():
             continue
         gates: dict[str, list[float]] = {"round": [], "land": []}
         for gate in (sdlc._git(home, "ls-tree", "--name-only", f"{at}/build") or "").splitlines():
-            if kind := sdlc.factory_records.gate_kind(gate):
+            if kind := sdlc.run_records.gate_kind(gate):
                 text = sdlc._git(home, "show", f"{at}/build/{gate}") or ""
-                gates[kind] += sdlc.factory_records.gate_seconds(text)
-        times = sdlc._git(home, "show", f"{at}/{sdlc.factory_records.LAND_TIMES.as_posix()}") or ""
-        record = sdlc.factory_records.read_step(
-            sdlc._git(home, "show", f"{at}/{sdlc.factory_records.STEP.as_posix()}") or ""
+                gates[kind] += sdlc.run_records.gate_seconds(text)
+        times = sdlc._git(home, "show", f"{at}/{sdlc.run_records.LAND_TIMES.as_posix()}") or ""
+        record = sdlc.run_records.read_step(
+            sdlc._git(home, "show", f"{at}/{sdlc.run_records.STEP.as_posix()}") or ""
         )
         depth = record["depth"] if record else None
         for step, values in step_samples(costs, gates["round"], gates["land"], times).items():
@@ -1198,7 +1193,7 @@ def step_samples(
     `land_times`, its `runs/land-times.jsonl`; an open-ended one is never timed."""
     out: dict[str, list[float]] = {s: [] for s in TRACK}
     out.update({f"land-{s}": [] for s in (*LAND_TIMED, *LAND_TIMES_STEPS)})
-    for row in sdlc.factory_records.read_land_times(land_times):
+    for row in sdlc.run_records.read_land_times(land_times):
         if row["step"] in LAND_TIMES_STEPS:
             out[f"land-{row['step']}"].append(row["seconds"])
     out["gate"] = list(gates)
@@ -1215,8 +1210,8 @@ def step_samples(
         if not isinstance(ms, int) or isinstance(ms, bool):
             continue
         role, seconds = row.get("role"), ms / 1000
-        role = sdlc.factory_records.RENAMED.get(role, role) if isinstance(role, str) else role
-        if role in sdlc.factory_records.REVIEWERS:
+        role = sdlc.run_records.RENAMED.get(role, role) if isinstance(role, str) else role
+        if role in sdlc.run_records.REVIEWERS:
             together.append(seconds)
             continue
         if together:

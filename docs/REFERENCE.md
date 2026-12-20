@@ -2535,9 +2535,10 @@ in the change's `decisions.md`.
   rewrite. `instruct --list` prints the open lines, ranked first. `/sdlc:status` lists them under
   *Your instructions* (and `status --json` as `instructions`, each with `rank`, `check` and
   `name` and `clarified_from`, which the text prints as `clarified from:`), the board in a *Focus
-  priorities* panel above the Machine strip, a `details` row a line, each read through core's
-  copies in `scripts/factory_records.py` and never
-  written; an old `lands:` line whose change was dropped is `stale`. The ledger records and never
+  priorities* panel above the Machine strip, a `details` row a line, each read through
+  `scripts/run_records.py`, the one reader of a run's records, which both scripts load, the
+  factory through `sdlc_path()`, and never written; an old `lands:` line whose change was dropped
+  is `stale`. The ledger records and never
   acts. `instruct`, `--set` and `--close` refuse inside an agent's session, as `tell` does. The
   one hook in the factory's `hooks/hooks.json`, `SessionStart` with the `compact` matcher, runs `instruct --hook` after a
   context summary: it prints the path of `prompts/orienting.md` and the open lines into the

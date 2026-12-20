@@ -938,7 +938,7 @@ def test_preflight_refuses_an_open_blocking_line(change, capsys) -> None:
     assert len(said) == 1 and "D8" in said[0], out["problems"]
     (folder / "decisions.md").write_text(LEDGER + "- [ ] Keep drafts?\n", encoding="utf-8")
     code, out = _json(capsys, lambda: sdlc.cmd_preflight(root, "001"))
-    assert code == 1 and out["problems"] == [f"decisions: {sdlc.factory_records.GARBLED_LEDGER}"]
+    assert code == 1 and out["problems"] == [f"decisions: {sdlc.run_records.GARBLED_LEDGER}"]
 
 
 def test_preflight_names_assumed_md_for_a_stopped_run(change, capsys) -> None:

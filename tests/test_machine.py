@@ -178,18 +178,17 @@ SLOT_FUNCTIONS = ("step_weight", "gate_turns", "slot_range", "slot_pick", "take_
 @pytest.mark.portable
 def test_no_slot_function_takes_gate_jobs() -> None:
     """481: the gates' turn count, one since no config sets it (475), is no parameter of any slot
-    function, the factory's or core's pinned copy, and no key of the `machine` dict, the
-    factory's or the hand gate's."""
-    for mod in (factory.machine_pool, RECORDS):
-        for name in SLOT_FUNCTIONS:
-            assert "gate_jobs" not in inspect.signature(getattr(mod, name)).parameters, name
+    function, `run_records.py`'s, which the factory and the hand gate both read (495), and no key
+    of the `machine` dict, the factory's or the hand gate's."""
+    for name in SLOT_FUNCTIONS:
+        assert "gate_jobs" not in inspect.signature(getattr(RECORDS, name)).parameters, name
     for name in ("_use_text", "_take_place", "machine_of"):
         assert (
             "gate_jobs" not in inspect.signature(getattr(factory.machine_pool, name)).parameters
         ), name
     assert factory.machine_pool.machine_of(12) == {"slots": 12, "gate_weight": 9}
-    assert list(factory.machine_pool.gate_turns(12)) == [0] and list(
-        factory.machine_pool.gate_turns(1)
+    assert list(factory.run_records.gate_turns(12)) == [0] and list(
+        factory.run_records.gate_turns(1)
     ) == [0]
 
 
@@ -208,7 +207,7 @@ WEIGHTS = [
 @pytest.mark.parametrize(("slots", "gate", "agent", "ui"), WEIGHTS)
 def test_step_weights_are_the_plugins(slots, gate, agent, ui) -> None:
     """R3: a pure function of the pool, each weight between 1 and the pool."""
-    w = factory.machine_pool.step_weight
+    w = factory.run_records.step_weight
     assert w("gate", slots) == w("accept", slots) == gate
     assert w("agent", slots) == agent and w("ui-agent", slots) == ui
     with pytest.raises(ValueError):
@@ -217,32 +216,30 @@ def test_step_weights_are_the_plugins(slots, gate, agent, ui) -> None:
 
 # ---------------------------------------------------------------- R13: the ticket's two fields
 
-RECORDS = _load("factory_records_machine", ROOT / "scripts" / "factory_records.py")
+RECORDS = _load("run_records_machine", ROOT / "scripts" / "run_records.py")
 OLD_TICKET = '{"change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 12}'
 
 
 @pytest.mark.portable
-@pytest.mark.parametrize("mod", [factory.machine_pool, RECORDS], ids=["factory", "records"])
-def test_a_ticket_without_a_weight_reads_as_one_gate_slot(mod) -> None:
+def test_a_ticket_without_a_weight_reads_as_one_gate_slot() -> None:
     """R13: an older writer's ticket is one gate slot; a new one reads its kind and weight."""
-    assert mod.read_ticket(OLD_TICKET) == {
+    assert RECORDS.read_ticket(OLD_TICKET) == {
         "change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 12,
         "kind": "gate", "weight": 1, "cause": None, "turn": True,
     }  # fmt: skip
     new = OLD_TICKET[:-1] + ', "kind": "agent", "weight": 2}'
-    assert (mod.read_ticket(new)["kind"], mod.read_ticket(new)["weight"]) == ("agent", 2)
+    assert (RECORDS.read_ticket(new)["kind"], RECORDS.read_ticket(new)["weight"]) == ("agent", 2)
 
 
 @pytest.mark.portable
-@pytest.mark.parametrize("mod", [factory.machine_pool, RECORDS], ids=["factory", "records"])
 @pytest.mark.parametrize(
     "extra",
     ['"weight": 0', '"weight": -1', '"weight": true', '"weight": 1.5', '"weight": "2"',
      '"kind": "build"', '"kind": 3', '"kind": "ui-agent"'],
 )  # fmt: skip
-def test_a_ticket_with_a_bad_weight_is_refused(mod, extra) -> None:
+def test_a_ticket_with_a_bad_weight_is_refused(extra) -> None:
     """R13: a bad kind or weight reads as no ticket, as any other bad field does."""
-    assert mod.read_ticket(OLD_TICKET[:-1] + f", {extra}}}") is None
+    assert RECORDS.read_ticket(OLD_TICKET[:-1] + f", {extra}}}") is None
 
 
 # ---------------------------------------------------------------- R5, R6: which slots a step takes
@@ -253,80 +250,75 @@ def _t(token: str, kind: str, weight: int) -> dict:
 
 
 @pytest.mark.portable
-@pytest.mark.parametrize("mod", [factory.machine_pool, RECORDS], ids=["factory", "records"])
-def test_a_heavy_step_is_not_starved_by_light_ones(mod) -> None:
+def test_a_heavy_step_is_not_starved_by_light_ones() -> None:
     """R5: a gate ahead needing more than is free claims what it may take, so an agent behind it
     gets nothing until the gate has started; with the gate gone, the agent starts."""
     # A pool of 10, a gate weighing 7 with its turn on slot 0, the agents' room 6 to 9.
     queue = [_t("g", "gate", 7), _t("a", "agent", 1)]
     free = {0, 8, 9}
-    assert mod.take_plan(queue, "a", free, 10) is None, "slots 8 and 9 are the gate's, ahead"
-    assert mod.take_plan(queue, "g", free, 10) is None
-    assert mod.take_plan(queue[1:], "a", free, 10) == [9]
-    assert mod.take_plan(queue, "g", set(range(10)), 10) == list(range(7))
+    assert RECORDS.take_plan(queue, "a", free, 10) is None, "slots 8 and 9 are the gate's, ahead"
+    assert RECORDS.take_plan(queue, "g", free, 10) is None
+    assert RECORDS.take_plan(queue[1:], "a", free, 10) == [9]
+    assert RECORDS.take_plan(queue, "g", set(range(10)), 10) == list(range(7))
     # An accept may take any slot, so it holds back agents anywhere in the pool.
     queue = [_t("c", "accept", 7), _t("a", "agent", 1)]
-    assert mod.take_plan(queue, "a", {7, 8, 9}, 10) is None
-    assert mod.take_plan(queue[1:], "a", {7, 8, 9}, 10) == [9], "agents take from the top"
+    assert RECORDS.take_plan(queue, "a", {7, 8, 9}, 10) is None
+    assert RECORDS.take_plan(queue[1:], "a", {7, 8, 9}, 10) == [9], "agents take from the top"
     # A gate ahead with no turn free (another gate holds slot 0) claims nothing: an agent behind
     # it starts, and so does an accept.
     free = set(range(1, 10))
     for step in (_t("a", "agent", 1), _t("c", "accept", 2)):
         queue = [_t("g", "gate", 7), step]
-        assert mod.take_plan(queue, "g", free, 10) is None
-        assert mod.take_plan(queue, step["token"], free, 10), step
+        assert RECORDS.take_plan(queue, "g", free, 10) is None
+        assert RECORDS.take_plan(queue, step["token"], free, 10), step
 
 
 @pytest.mark.portable
-@pytest.mark.parametrize("mod", [factory.machine_pool, RECORDS], ids=["factory", "records"])
-def test_a_step_does_not_wait_behind_one_that_cannot_start(mod) -> None:
+def test_a_step_does_not_wait_behind_one_that_cannot_start() -> None:
     """R5: an agent ahead whose room is full claims nothing, so a gate behind it starts on the
     slots below the agents' room."""
     # A pool of 10: the gate weighs 7, the agents' room is slots 6 to 9. With slot 6 free, the
     # agent ahead could start on it, so a gate behind waits its turn.
     queue = [_t("a", "agent", 1), _t("g", "gate", 7)]
-    assert mod.take_plan(queue, "g", set(range(7)), 10) is None, "slot 6 is the agent's"
+    assert RECORDS.take_plan(queue, "g", set(range(7)), 10) is None, "slot 6 is the agent's"
     # With the room full, the agent ahead can't start, so a step of 6 behind it starts below.
     queue = [_t("a", "agent", 1), _t("g", "gate", 6)]
-    assert mod.take_plan(queue, "g", set(range(6)), 10) == list(range(6))
+    assert RECORDS.take_plan(queue, "g", set(range(6)), 10) == list(range(6))
 
 
 @pytest.mark.portable
-@pytest.mark.parametrize("mod", [factory.machine_pool, RECORDS], ids=["factory", "records"])
-def test_a_nested_check_counts_only_what_could_start(mod) -> None:
+def test_a_nested_check_counts_only_what_could_start() -> None:
     """A check inside an agent (`strict`) leaves out a ticket ahead whose whole weight doesn't fit
     now: never a deadlock behind a gate that waits on the agent running it."""
     queue = [_t("g", "gate", 7), _t("c", "gate", 6)]
     free = set(range(6))
-    assert mod.take_plan(queue, "c", free, 10) is None
-    assert mod.take_plan(queue, "c", free, 10, strict=True) == list(range(6))
+    assert RECORDS.take_plan(queue, "c", free, 10) is None
+    assert RECORDS.take_plan(queue, "c", free, 10, strict=True) == list(range(6))
 
 
 @pytest.mark.portable
-@pytest.mark.parametrize("mod", [factory.machine_pool, RECORDS], ids=["factory", "records"])
 @pytest.mark.parametrize("slots", [10, 16])
-def test_one_agent_on_the_lowest_agent_slot_never_holds_a_gate_back(mod, slots) -> None:
+def test_one_agent_on_the_lowest_agent_slot_never_holds_a_gate_back(slots) -> None:
     """R2, R6: a gate may lock any slot, so one agent left on the lowest slot of the agents' room
     (the gate's weight less one) never keeps a gate from the rest of the pool."""
-    gate = mod.step_weight("gate", slots)
+    gate = RECORDS.step_weight("gate", slots)
     free = set(range(slots)) - {gate - 1}
-    plan = mod.take_plan([_t("g", "gate", gate)], "g", free, slots)
+    plan = RECORDS.take_plan([_t("g", "gate", gate)], "g", free, slots)
     assert plan is not None and len(plan) == gate and gate - 1 not in plan, plan
 
 
 @pytest.mark.portable
-@pytest.mark.parametrize("mod", [factory.machine_pool, RECORDS], ids=["factory", "records"])
 @pytest.mark.parametrize("slots", [4, 10, 64])
-def test_one_gate_fits_and_one_more_waits(mod, slots) -> None:
+def test_one_gate_fits_and_one_more_waits(slots) -> None:
     """R2, 481: a gate on its fixed weight holds the one turn, slot 0, so a second waits in a pool
     with room for more; an accept, with no turn of its own, still starts."""
-    gate, free = mod.step_weight("gate", slots), set(range(slots))
-    plan = mod.take_plan([_t("g0", "gate", gate)], "g0", free, slots)
+    gate, free = RECORDS.step_weight("gate", slots), set(range(slots))
+    plan = RECORDS.take_plan([_t("g0", "gate", gate)], "g0", free, slots)
     assert plan is not None and plan[0] == 0, plan
     free -= set(plan)
     assert len(free) >= 1
-    assert mod.take_plan([_t("x", "gate", 1)], "x", free, slots) is None
-    assert mod.take_plan([_t("c", "accept", 1)], "c", free, slots) is not None
+    assert RECORDS.take_plan([_t("x", "gate", 1)], "x", free, slots) is None
+    assert RECORDS.take_plan([_t("c", "accept", 1)], "c", free, slots) is not None
 
 
 @pytest.mark.portable
@@ -335,36 +327,15 @@ def test_the_slot_ranges_keep_room_for_a_check(slots) -> None:
     """R6: agents lock only the top `slots - gate_weight + 1`, a gate or an accept any slot; so
     with every agent's slot held and no gate, a check inside one (needing the gate's weight less
     the one its agent holds) still finds its slots and its turn below them."""
-    gate = factory.machine_pool.step_weight("gate", slots)
-    agents = factory.machine_pool.slot_range("agent", slots)
+    gate = factory.run_records.step_weight("gate", slots)
+    agents = factory.run_records.slot_range("agent", slots)
     assert len(agents) == slots - gate + 1 and agents.stop == slots
     for kind in ("gate", "accept"):
-        assert factory.machine_pool.slot_range(kind, slots) == range(slots)
+        assert factory.run_records.slot_range(kind, slots) == range(slots)
     free = set(range(slots)) - set(agents)
     need = gate - 1
     if need:
-        assert factory.machine_pool.take_plan(
-            [_t("c", "gate", need)], "c", free, slots, strict=True
-        )
-
-
-@pytest.mark.portable
-@pytest.mark.parametrize("slots", [1, 3, 10, 64])
-def test_the_weight_copies_are_the_factorys(slots) -> None:
-    """R3, R13: core's copies of the weights and the ranges are the factory's."""
-    for name in ("TICKET_KINDS", "GATE_SHARE", "STEP_KINDS"):
-        assert getattr(RECORDS, name) == getattr(factory, name), name
-    for kind in factory.STEP_KINDS:
-        assert RECORDS.step_weight(kind, slots) == factory.machine_pool.step_weight(kind, slots)
-    assert RECORDS.gate_turns(slots) == factory.machine_pool.gate_turns(slots)
-    for kind in factory.TICKET_KINDS:
-        assert RECORDS.slot_range(kind, slots) == factory.machine_pool.slot_range(kind, slots)
-        for left in (set(range(slots)), set(range(1, slots)), set(range(0, slots, 2))):
-            for weight in (1, slots):
-                for turn in (True, False):
-                    got = RECORDS.slot_pick(kind, weight, left, slots, turn=turn)
-                    want = factory.machine_pool.slot_pick(kind, weight, left, slots, turn=turn)
-                    assert got == want, (kind, left, turn)
+        assert factory.run_records.take_plan([_t("c", "gate", need)], "c", free, slots, strict=True)
 
 
 # ---------------------------------------------------------------- 370: a fit gate takes no turn
@@ -375,29 +346,27 @@ def _tt(token: str, kind: str, weight: int, turn: bool) -> dict:
 
 
 @pytest.mark.portable
-@pytest.mark.parametrize("mod", [factory.machine_pool, RECORDS], ids=["factory", "records"])
 @pytest.mark.parametrize("slots", [10, 16])
-def test_a_gate_with_no_turn_takes_slots_past_the_turns(mod, slots) -> None:
+def test_a_gate_with_no_turn_takes_slots_past_the_turns(slots) -> None:
     """370 R2: with every turn held and room past them, a gate with no turn gets its whole plan,
     none of it a turn, while a gate needing one gets nothing; with no room past the turns it takes
     a free turn last, as an accept does."""
-    turns = set(mod.gate_turns(slots))
+    turns = set(RECORDS.gate_turns(slots))
     free = set(range(slots)) - turns
     need = 3
-    plan = mod.take_plan([_tt("f", "gate", need, False)], "f", free, slots)
+    plan = RECORDS.take_plan([_tt("f", "gate", need, False)], "f", free, slots)
     assert plan is not None and len(plan) == need and not set(plan) & turns, plan
-    assert mod.take_plan([_tt("g", "gate", need, True)], "g", free, slots) is None
-    assert mod.take_plan([_t("g", "gate", need)], "g", free, slots) is None, "no turn field"
+    assert RECORDS.take_plan([_tt("g", "gate", need, True)], "g", free, slots) is None
+    assert RECORDS.take_plan([_t("g", "gate", need)], "g", free, slots) is None, "no turn field"
     for kind in ("gate", "accept"):
-        got = mod.slot_pick(kind, slots, set(range(slots)), slots, turn=False)
-        assert got == mod.slot_pick("accept", slots, set(range(slots)), slots), kind
+        got = RECORDS.slot_pick(kind, slots, set(range(slots)), slots, turn=False)
+        assert got == RECORDS.slot_pick("accept", slots, set(range(slots)), slots), kind
     # Only the turns free: it takes one of them rather than never start.
-    assert mod.slot_pick("gate", 1, turns, slots, turn=False) == [min(turns)]
+    assert RECORDS.slot_pick("gate", 1, turns, slots, turn=False) == [min(turns)]
 
 
 @pytest.mark.portable
-@pytest.mark.parametrize("mod", [factory.machine_pool, RECORDS], ids=["factory", "records"])
-def test_a_fit_gate_never_takes_what_a_ticket_ahead_claims(mod) -> None:
+def test_a_fit_gate_never_takes_what_a_ticket_ahead_claims() -> None:
     """370 R7: a fit gate behind a ticket that can take what it needs (a fixed gate with its turn
     free, an accept, an agent) gets none of it; once a turn a fit gate held frees, a fixed gate
     ahead claims it before a fit gate behind."""
@@ -405,16 +374,16 @@ def test_a_fit_gate_never_takes_what_a_ticket_ahead_claims(mod) -> None:
     # A fixed gate of 7 with its turn free claims 0 to 3 though it can't start; the fit gate
     # behind gets nothing, and with the gate gone it takes 1 and 2, never the turn.
     for ahead in (_tt("g", "gate", 7, True), _t("c", "accept", 7)):
-        assert mod.take_plan([ahead, fit], "f", {0, 1, 2, 3}, 10) is None, ahead
-    assert mod.take_plan([fit], "f", {0, 1, 2, 3}, 10) == [1, 2]
+        assert RECORDS.take_plan([ahead, fit], "f", {0, 1, 2, 3}, 10) is None, ahead
+    assert RECORDS.take_plan([fit], "f", {0, 1, 2, 3}, 10) == [1, 2]
     # An agent ahead claims the top of its room; the fit gate takes from below it.
-    assert mod.take_plan([_t("a", "agent", 1), fit], "f", {8, 9}, 10) is None
-    assert mod.take_plan([_t("a", "agent", 1), fit], "f", {7, 8, 9}, 10) == [7, 8]
+    assert RECORDS.take_plan([_t("a", "agent", 1), fit], "f", {8, 9}, 10) is None
+    assert RECORDS.take_plan([_t("a", "agent", 1), fit], "f", {7, 8, 9}, 10) == [7, 8]
     # The turn a fit gate held frees beside two slots past it: the fixed gate ahead claims all
     # three, and a fit gate behind it gets none.
     queue = [_tt("g", "gate", 3, True), fit]
-    assert mod.take_plan(queue, "g", {0, 8, 9}, 10) == [0, 8, 9]
-    assert mod.take_plan(queue, "f", {0, 8, 9}, 10) is None
+    assert RECORDS.take_plan(queue, "g", {0, 8, 9}, 10) == [0, 8, 9]
+    assert RECORDS.take_plan(queue, "f", {0, 8, 9}, 10) is None
 
 
 # ---------------------------------------------------------------- the pool, held (R2, R6, R10)
@@ -519,7 +488,9 @@ def _figures(ratio: float) -> dict:
 
 
 def _kept(root: Path) -> dict:
-    return json.loads((_common(root) / factory.MACHINE_READING).read_text(encoding="utf-8"))
+    return json.loads(
+        (_common(root) / factory.run_records.MACHINE_READING).read_text(encoding="utf-8")
+    )
 
 
 def test_the_reading_keeps_the_memory_figures(tmp_path, monkeypatch) -> None:
@@ -743,8 +714,10 @@ def _entry(tmp_path: Path, monkeypatch, which: str, slots: int = 6) -> tuple[Pat
     monkeypatch.setattr(factory, "_claude", _claude_told(told))
     if which == "autopilot":
         monkeypatch.setattr(factory, "autopilot_running", lambda root: True)
-        (_common(root) / factory.AUTOPILOT_STATE).write_text('{"id": "run-1"}', encoding="utf-8")
-        folder = root / factory.REPORTS / "autopilot" / "run-1"
+        (_common(root) / factory.run_records.AUTOPILOT_STATE).write_text(
+            '{"id": "run-1"}', encoding="utf-8"
+        )
+        folder = root / factory.run_records.REPORTS / "autopilot" / "run-1"
         (folder / "briefs").mkdir(parents=True)
         (folder / "briefs" / "wave.md").write_text("Plan a wave.\n", encoding="utf-8")
     else:
@@ -1152,7 +1125,10 @@ def test_a_prechecks_wait_is_not_in_its_ready_wait(tmp_path, capfd, monkeypatch)
     monkeypatch.setattr(factory.machine_pool, "machine_slots", slots)
     monkeypatch.setattr(factory, "_utc_now", _ticking(factory._utc_now))
     assert factory.landing.cmd_precheck(root, "008") == 0, capfd.readouterr()
-    [row] = [json.loads(line) for line in (folder / factory.READY_WAITS).read_text().splitlines()]
+    [row] = [
+        json.loads(line)
+        for line in (folder / factory.run_records.READY_WAITS).read_text().splitlines()
+    ]
     assert row["since"] >= taken[0], (row, taken)
 
 
@@ -1186,12 +1162,12 @@ def test_agents_that_run_commands_are_asked_to_keep_their_share() -> None:
 
 # ---------------------------------------------------------------- 359: what a step publishes
 
-RECORDS = _load("factory_records_machine", ROOT / "scripts" / "factory_records.py")
+RECORDS = _load("run_records_machine", ROOT / "scripts" / "run_records.py")
 
 
 def _holds(root: Path) -> list[dict]:
     return [json.loads(p.read_text(encoding="utf-8"))
-            for p in sorted(_common(root).glob(factory.HOLD_GLOB))]  # fmt: skip
+            for p in sorted(_common(root).glob(factory.run_records.HOLD_GLOB))]  # fmt: skip
 
 
 def test_a_step_holding_slots_says_so_and_clears_it(tmp_path) -> None:
@@ -1223,8 +1199,8 @@ def test_a_step_holding_slots_says_so_and_clears_it(tmp_path) -> None:
 def _dead_hold(root: Path) -> list[Path]:
     common = _common(root)
     paths = [
-        common / factory.HOLD_NAME.format("1-dead"),
-        common / factory.HOLD_LOCK.format("1-dead"),
+        common / factory.run_records.HOLD_NAME.format("1-dead"),
+        common / factory.run_records.HOLD_LOCK.format("1-dead"),
     ]
     paths[0].write_text(json.dumps({"change": "009-gone", "kind": "gate", "step": "gate",
                                     "weight": 3, "slots": [0, 1, 2], "since": 1.0}))  # fmt: skip
@@ -1259,13 +1235,17 @@ def test_each_memory_reading_is_kept_for_the_board(tmp_path, monkeypatch, raw, k
             pass
     except factory.MemoryWaitExpired:
         assert raw is True
-    data = json.loads((_common(root) / factory.MACHINE_READING).read_text(encoding="utf-8"))
+    data = json.loads(
+        (_common(root) / factory.run_records.MACHINE_READING).read_text(encoding="utf-8")
+    )
     assert data["pressure"] is kept
     datetime.strptime(data["at"], "%Y-%m-%dT%H:%M:%SZ")
 
 
 def _kept(root: Path) -> dict:
-    return json.loads((_common(root) / factory.MACHINE_READING).read_text(encoding="utf-8"))
+    return json.loads(
+        (_common(root) / factory.run_records.MACHINE_READING).read_text(encoding="utf-8")
+    )
 
 
 @pytest.mark.parametrize("stalled", [False, True])
@@ -1324,7 +1304,7 @@ def test_a_memory_reading_with_no_cpu_reading_holds_no_cpu_figures(
 
 
 def _rows(folder: Path) -> list[dict]:
-    path = folder / factory.MACHINE_WAITS
+    path = folder / factory.run_records.MACHINE_WAITS
     return [json.loads(ln) for ln in path.read_text(encoding="utf-8").splitlines()]
 
 
@@ -1373,7 +1353,7 @@ def test_a_step_that_never_waited_records_nothing(tmp_path, monkeypatch) -> None
     root, _, _ = _step_change(tmp_path, monkeypatch, "check")
     folder = root / ".sdlc" / "work" / NAME
     STEPS["check"](root)
-    assert not (folder / factory.MACHINE_WAITS).exists()
+    assert not (folder / factory.run_records.MACHINE_WAITS).exists()
     machine = factory.machine_pool.machine_of(6)
     with _busy_for(root, 6, 0.6), factory.machine_pool.machine_slots(
         root, machine, "seed-1", "agent", step="agent"
@@ -1431,7 +1411,7 @@ def test_a_wait_row_written_mid_rebase_is_staged() -> None:
     """359 R10: a resolver's or builder's session during a landing's rebase may add a wait row; it
     is one of the records `resolve --continue` stages, as `LAND_TIMES` is, so the rebase never
     refuses on it."""
-    assert factory.MACHINE_WAITS in factory.RESOLVE_RECORDS
+    assert factory.run_records.MACHINE_WAITS in factory.RESOLVE_RECORDS
 
 
 def test_a_second_wait_adds_a_row_and_keeps_the_first(tmp_path, monkeypatch) -> None:
@@ -1441,10 +1421,10 @@ def test_a_second_wait_adds_a_row_and_keeps_the_first(tmp_path, monkeypatch) -> 
     folder = root / ".sdlc" / "work" / NAME
     with _busy_for(root, 6, 0.6):
         STEPS["check"](root)
-    first = (folder / factory.MACHINE_WAITS).read_text(encoding="utf-8")
+    first = (folder / factory.run_records.MACHINE_WAITS).read_text(encoding="utf-8")
     with _busy_for(root, 6, 0.6):
         STEPS["check"](root)
-    text = (folder / factory.MACHINE_WAITS).read_text(encoding="utf-8")
+    text = (folder / factory.run_records.MACHINE_WAITS).read_text(encoding="utf-8")
     assert text.startswith(first) and len(_rows(folder)) == 2, text
 
 
@@ -1455,7 +1435,7 @@ BURN = f'"{Path(sys.executable).as_posix()}" -c "sum(i * i for i in range(400000
 
 
 def _use_rows(folder: Path) -> list[dict]:
-    path = folder / factory.MACHINE_USE
+    path = folder / factory.run_records.MACHINE_USE
     if not path.is_file():
         return []
     return [json.loads(ln) for ln in path.read_text(encoding="utf-8").splitlines()]
@@ -1592,7 +1572,7 @@ def test_a_wait_that_runs_out_writes_no_use_row(tmp_path, monkeypatch) -> None:
     with ExitStack() as stack:
         _hold_all(stack, root, 6)
         assert STEPS["check"](root) == 1
-    assert len(_rows(folder)) == 1 and not (folder / factory.MACHINE_USE).exists()
+    assert len(_rows(folder)) == 1 and not (folder / factory.run_records.MACHINE_USE).exists()
 
 
 @pytest.mark.portable
@@ -1607,8 +1587,8 @@ def test_no_accounting_writes_no_row_and_the_step_runs(tmp_path, monkeypatch) ->
         tmp_path, factory.machine_pool.machine_of(4), "008-x", "agent", record=record
     ):
         pass
-    assert (record / factory.MACHINE_USE).is_file(), "with the accounting, a row"
-    (record / factory.MACHINE_USE).unlink()
+    assert (record / factory.run_records.MACHINE_USE).is_file(), "with the accounting, a row"
+    (record / factory.run_records.MACHINE_USE).unlink()
     monkeypatch.setitem(sys.modules, "resource", None)
     assert factory.machine_pool._children_usage() is None
     ran = []
@@ -1616,7 +1596,7 @@ def test_no_accounting_writes_no_row_and_the_step_runs(tmp_path, monkeypatch) ->
         tmp_path, factory.machine_pool.machine_of(4), "008-x", "agent", record=record
     ) as got:  # fmt: skip
         ran.append(got)
-    assert ran and not (record / factory.MACHINE_USE).exists()
+    assert ran and not (record / factory.run_records.MACHINE_USE).exists()
 
 
 def test_a_use_row_never_makes_a_runs_folder(tmp_path, capfd, monkeypatch) -> None:
@@ -1643,14 +1623,14 @@ def test_measuring_never_changes_a_step(tmp_path, capfd, monkeypatch) -> None:
         assert STEPS["gate"](root) == 0
         record = folder / "build" / "round-1.gate.md"
         assert "Verdict: PASS" in record.read_text(encoding="utf-8")
-        assert not (folder / factory.MACHINE_USE).exists()
+        assert not (folder / factory.run_records.MACHINE_USE).exists()
         _every_slot_free(root, 6)
     assert factory.machine_pool.memory_pressure() is None, "the memory stub outlived the first half"
     root = _burning_change(tmp_path / "raising", monkeypatch, "check")
     _fake_resource(monkeypatch, [OSError("no accounting"), RuntimeError("odd")])
     assert STEPS["check"](root) == 0
     capfd.readouterr()
-    assert not (root / ".sdlc" / "work" / NAME / factory.MACHINE_USE).exists()
+    assert not (root / ".sdlc" / "work" / NAME / factory.run_records.MACHINE_USE).exists()
     _every_slot_free(root, 6)
 
 
@@ -1687,7 +1667,7 @@ def _refusing(real):
     """`_record_write()`, refusing the use record alone."""
 
     def write(path, text, append=False):
-        if path.name == factory.MACHINE_USE.name:
+        if path.name == factory.run_records.MACHINE_USE.name:
             raise PermissionError(path)
         return real(path, text, append)
 
@@ -1710,7 +1690,7 @@ def test_a_landing_build_is_its_own_step(tmp_path, capfd, monkeypatch) -> None:
 @pytest.mark.portable
 def test_resolve_records_hold_machine_use() -> None:
     """360 R8: a use row written mid-rebase is staged by `resolve --continue`."""
-    assert factory.MACHINE_USE in factory.RESOLVE_RECORDS
+    assert factory.run_records.MACHINE_USE in factory.RESOLVE_RECORDS
 
 
 # ---------------------------------------------------------------- 363: an agent's commands take
@@ -1768,7 +1748,7 @@ def test_a_command_holds_its_slot_while_it_runs(tmp_path, monkeypatch) -> None:
     no hold."""
     root = _pool(tmp_path, monkeypatch)
     seen, log = tmp_path / "seen.json", tmp_path / "log.txt"
-    glob = shlex.quote(str(_common(root))) + "/" + factory.HOLD_GLOB
+    glob = shlex.quote(str(_common(root))) + "/" + factory.run_records.HOLD_GLOB
     assert _command_run(root, f"cat {glob} > {shlex.quote(str(seen))}", log=log) == 0
     held = json.loads(seen.read_text(encoding="utf-8"))
     assert (held["change"], held["kind"], held["step"], held["weight"]) == (
@@ -1828,7 +1808,7 @@ def test_a_commands_use_is_recorded_as_a_command(tmp_path, monkeypatch) -> None:
     """R5: a command with a change folder adds its use row, step `command`, kind `agent`."""
     root = _pool(tmp_path, monkeypatch)
     assert _command_run(root, "true") == 0
-    use = root / ".sdlc" / "work" / NAME / factory.MACHINE_USE
+    use = root / ".sdlc" / "work" / NAME / factory.run_records.MACHINE_USE
     rows = [json.loads(line) for line in use.read_text(encoding="utf-8").splitlines()]
     assert [(r["step"], r["kind"], r["weight"]) for r in rows] == [("command", "agent", 1)]
 
@@ -1875,7 +1855,7 @@ def test_a_script_that_is_no_bash_call_runs_unheld(tmp_path, monkeypatch) -> Non
     assert factory.cmd_command_run(root, NAME, "normal", folder, hook, log) == 4
     assert "sdlc-factory-gate-hold-" not in seen.read_text(encoding="utf-8")
     assert not log.exists()
-    assert not (folder / factory.MACHINE_USE).exists()
+    assert not (folder / factory.run_records.MACHINE_USE).exists()
 
 
 def _held_and_logged(root: Path, script: str, capfd) -> str:
@@ -1887,7 +1867,7 @@ def _held_and_logged(root: Path, script: str, capfd) -> str:
     capfd.readouterr()
     assert factory.cmd_command_run(root, NAME, "normal", folder, script, log) == 0
     assert len(log.read_text(encoding="utf-8").splitlines()) == 1
-    rows = (folder / factory.MACHINE_USE).read_text(encoding="utf-8").splitlines()
+    rows = (folder / factory.run_records.MACHINE_USE).read_text(encoding="utf-8").splitlines()
     assert json.loads(rows[-1])["step"] == "command"
     return capfd.readouterr().out
 
@@ -2037,7 +2017,9 @@ def test_a_held_command_prints_what_the_bare_command_prints(tmp_path, capfd, mon
         assert _command_run(root, command) == 0
     held = capfd.readouterr()
     assert (held.out, held.err) == (bare.out, bare.err)
-    rows = (root / ".sdlc" / "work" / NAME / factory.MACHINE_WAITS).read_text(encoding="utf-8")
+    rows = (root / ".sdlc" / "work" / NAME / factory.run_records.MACHINE_WAITS).read_text(
+        encoding="utf-8"
+    )
     assert json.loads(rows.splitlines()[-1])["step"] == "command", "it waited"
 
 
@@ -2254,7 +2236,7 @@ def test_command_slots_fall_back_to_the_whole_session_hold(
     code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
     assert code == 0, out
     [s] = seen
-    assert s["weight"] == factory.machine_pool.step_weight("agent", 4) and s["commands"] is None
+    assert s["weight"] == factory.run_records.step_weight("agent", 4) and s["commands"] is None
     if why != "no pool":
         assert [(h["change"], h["step"], h["weight"]) for h in s["holds"]] == [(NAME, "agent", 1)]
 
@@ -2361,7 +2343,7 @@ def test_a_claude_newer_than_the_finding_keeps_it(tmp_path, monkeypatch, slots_o
     assert _rules_plan(tmp_path, monkeypatch, "command", mode, RULE_KINDS["allow"]) is not None
 
 
-CONFIRMED = factory.RULES_MATCH_CONFIRMED
+CONFIRMED = factory.run_records.RULES_MATCH_CONFIRMED
 NEWER = (*CONFIRMED[:-1], CONFIRMED[-1] + 1)
 
 
@@ -2388,13 +2370,13 @@ def test_a_claude_newer_than_the_confirmed_one_is_said(version, said) -> None:
     """425: `rules_note()` says, in one line, that a `claude` newer than `RULES_MATCH_CONFIRMED`
     has rule matching nobody rechecked, naming both versions and the recheck; nothing for one no
     newer, or a version that won't read."""
-    note = factory.rules_note(factory._version_text(version))
+    note = factory.run_records.rules_note(factory._version_text(version))
     assert (note is not None) is said
     if said:
         assert "\n" not in note and factory._version_text(version) in note
         assert factory._version_text(CONFIRMED) in note and "Per-command slots" in note
     for odd in (None, "", "x.y", "2", 7):
-        assert factory.rules_note(odd) is None
+        assert factory.run_records.rules_note(odd) is None
 
 
 def test_per_command_holds_record_the_claude_they_ran_under(
@@ -2403,7 +2385,7 @@ def test_per_command_holds_record_the_claude_they_ran_under(
     """425: a plan for per-command holds records the `claude` version it read in `CLAUDE_SEEN`,
     which `seen_note()` reads back; a fallback records nothing. No other `claude` call is made."""
     root = _pool(tmp_path, monkeypatch, mode="auto")
-    seen = _common(root) / factory.CLAUDE_SEEN
+    seen = _common(root) / factory.run_records.CLAUDE_SEEN
     monkeypatch.setattr(factory, "_claude_version", lambda: (*NEW[:-1], NEW[-1] - 1))
     assert factory.command_slots(root, NAME, "normal", None) is None
     assert not seen.exists()
@@ -2411,12 +2393,14 @@ def test_per_command_holds_record_the_claude_they_ran_under(
     assert factory.command_slots(root, NAME, "normal", None) is not None
     text = seen.read_text(encoding="utf-8")
     assert json.loads(text)["version"] == factory._version_text(NEWER)
-    assert factory.seen_note(text) == factory.rules_note(factory._version_text(NEWER))
+    assert factory.run_records.seen_note(text) == factory.run_records.rules_note(
+        factory._version_text(NEWER)
+    )
     monkeypatch.setattr(factory, "_claude_version", lambda: CONFIRMED)
     factory.command_slots(root, NAME, "normal", None)
-    assert factory.seen_note(seen.read_text(encoding="utf-8")) is None
+    assert factory.run_records.seen_note(seen.read_text(encoding="utf-8")) is None
     for odd in ("", "{not json", "[]", '{"version": 7}'):
-        assert factory.seen_note(odd) is None
+        assert factory.run_records.seen_note(odd) is None
 
 
 def test_start_says_a_newer_claude_once(tmp_path, monkeypatch) -> None:
@@ -2426,10 +2410,12 @@ def test_start_says_a_newer_claude_once(tmp_path, monkeypatch) -> None:
     assert not any(
         "Per-command slots" in w for w in factory._start_out(root, "008", "build")[0]["warnings"]
     )
-    seen = _common(root) / factory.CLAUDE_SEEN
+    seen = _common(root) / factory.run_records.CLAUDE_SEEN
     seen.write_text(json.dumps({"version": factory._version_text(NEWER)}), encoding="utf-8")
     warnings = factory._start_out(root, "008", "build")[0]["warnings"]
-    assert warnings.count(factory.rules_note(factory._version_text(NEWER))) == 1, warnings
+    assert warnings.count(factory.run_records.rules_note(factory._version_text(NEWER))) == 1, (
+        warnings
+    )
     seen.write_text(json.dumps({"version": factory._version_text(CONFIRMED)}), encoding="utf-8")
     assert not any(
         "Per-command slots" in w for w in factory._start_out(root, "008", "build")[0]["warnings"]
@@ -2582,7 +2568,7 @@ def test_a_session_with_command_slots_waits_for_nothing(
     assert code == 0 and "problem" not in out, out
     [s] = seen
     assert s["weight"] == 0 and s["holds"] == [] and s["commands"]["change"] == NAME
-    assert not (root / ".sdlc" / "work" / NAME / factory.MACHINE_WAITS).exists()
+    assert not (root / ".sdlc" / "work" / NAME / factory.run_records.MACHINE_WAITS).exists()
 
 
 def _real_session(monkeypatch, stdout: str = "", during=None) -> list[dict]:
@@ -2649,7 +2635,7 @@ def test_a_sessions_wrapper_runs_a_bash_call_through_the_real_script(
     Bash tool's script its one argument), runs the real `factory.py command-run`: the command's
     output and exit come through, it held its slot while it ran, and its log has the call."""
     root = _pool(tmp_path, monkeypatch)
-    glob = shlex.quote(str(_common(root))) + "/" + factory.HOLD_GLOB
+    glob = shlex.quote(str(_common(root))) + "/" + factory.run_records.HOLD_GLOB
     script = _tool(f"cat {glob}; echo done; exit 5")
     env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
 
@@ -3028,7 +3014,7 @@ def test_agent_says_a_newer_claude_in_its_note(
     `agent`'s `note`, one line, beside the audit's; the reply is filed, nothing refused."""
     root = _pool(tmp_path, monkeypatch)
     monkeypatch.setattr(factory, "_claude_version", lambda: NEWER)
-    said = factory.rules_note(factory._version_text(NEWER))
+    said = factory.run_records.rules_note(factory._version_text(NEWER))
     out = _audited(root, capsys, monkeypatch, short)
     assert out["to"] and "\n" not in out["note"], out
     if short:
@@ -3044,7 +3030,7 @@ def test_agent_says_a_newer_claude_once_per_version(
     `told` in `CLAUDE_SEEN`, and not at a later exit under the same version; a version newer
     still is said again, once; `status` and `start` read `version` as before."""
     root = _pool(tmp_path, monkeypatch)
-    seen = _common(root) / factory.CLAUDE_SEEN
+    seen = _common(root) / factory.run_records.CLAUDE_SEEN
     folder = root / ".sdlc" / "work" / NAME
     fresh = tmp_path / "fresh"
     shutil.copytree(folder, fresh)
@@ -3056,13 +3042,15 @@ def test_agent_says_a_newer_claude_once_per_version(
         return _audited(root, capsys, monkeypatch, 0).get("note")
 
     monkeypatch.setattr(factory, "_claude_version", lambda: NEWER)
-    said = factory.rules_note(factory._version_text(NEWER))
+    said = factory.run_records.rules_note(factory._version_text(NEWER))
     assert exit_note() == said
     assert exit_note() is None, "said once for this version"
-    assert factory.seen_note(seen.read_text(encoding="utf-8")) == said, "status still reads it"
+    assert factory.run_records.seen_note(seen.read_text(encoding="utf-8")) == said, (
+        "status still reads it"
+    )
     later = (*NEWER[:-1], NEWER[-1] + 1)
     monkeypatch.setattr(factory, "_claude_version", lambda: later)
-    assert exit_note() == factory.rules_note(factory._version_text(later))
+    assert exit_note() == factory.run_records.rules_note(factory._version_text(later))
     assert exit_note() is None
 
 
@@ -3608,14 +3596,13 @@ def test_a_hold_says_how_it_was_admitted(tmp_path, monkeypatch) -> None:
         assert [r["admitted"] for r in _use_rows(record)] == ["fit", "weight"]
     old = {"change": "009-old", "kind": "gate", "step": "gate", "weight": 4, "slots": [0, 1, 2, 3],
            "since": 1.0}  # fmt: skip
-    for mod in (factory.machine_pool, RECORDS):
-        got = mod.read_hold(json.dumps(old))
-        assert (got["admitted"], got["cores"]) == ("weight", None), got
-        odd = mod.read_hold(json.dumps({**old, "admitted": "x", "cores": "2"}))
-        assert (odd["admitted"], odd["cores"]) == ("weight", None), odd
+    got = RECORDS.read_hold(json.dumps(old))
+    assert (got["admitted"], got["cores"]) == ("weight", None), got
+    odd = RECORDS.read_hold(json.dumps({**old, "admitted": "x", "cores": "2"}))
+    assert (odd["admitted"], odd["cores"]) == ("weight", None), odd
     where = _common(root)
-    (where / factory.HOLD_NAME.format("1-old")).write_text(json.dumps(old))
-    fd = os.open(where / factory.HOLD_LOCK.format("1-old"), os.O_RDWR | os.O_CREAT)
+    (where / factory.run_records.HOLD_NAME.format("1-old")).write_text(json.dumps(old))
+    fd = os.open(where / factory.run_records.HOLD_LOCK.format("1-old"), os.O_RDWR | os.O_CREAT)
     try:
         assert factory._try_lock(fd)
         # 10 cores times 4 of 10 slots: 4.0, over a load of 1.0.
@@ -3652,8 +3639,10 @@ def _declared(root: Path, holds: dict[str, dict]):
     where, fds = _common(root), []
     try:
         for token, hold in holds.items():
-            (where / factory.HOLD_NAME.format(token)).write_text(json.dumps(hold))
-            fd = os.open(where / factory.HOLD_LOCK.format(token), os.O_RDWR | os.O_CREAT)
+            (where / factory.run_records.HOLD_NAME.format(token)).write_text(json.dumps(hold))
+            fd = os.open(
+                where / factory.run_records.HOLD_LOCK.format(token), os.O_RDWR | os.O_CREAT
+            )
             fds.append(fd)
             if not token.startswith("dead"):
                 assert factory._try_lock(fd)
@@ -3800,7 +3789,7 @@ def test_a_step_waiting_for_cores_puts_them_in_its_ticket(tmp_path, monkeypatch)
 
     def note(where, token, cause):
         real(where, token, cause)
-        seen.append(json.loads((where / factory.TICKET_NAME.format(token)).read_text()))
+        seen.append(json.loads((where / factory.run_records.TICKET_NAME.format(token)).read_text()))
 
     monkeypatch.setattr(factory.machine_pool, "_note_cause", note)
     with (
@@ -3900,7 +3889,9 @@ def test_a_check_inside_an_agent_keeps_its_turn(tmp_path, monkeypatch) -> None:
 
     def take(where, *args, **kwargs):
         token, fd = real(where, *args, **kwargs)
-        took.append(json.loads((where / factory.TICKET_NAME.format(token)).read_text())["turn"])
+        took.append(
+            json.loads((where / factory.run_records.TICKET_NAME.format(token)).read_text())["turn"]
+        )
         return token, fd
 
     monkeypatch.setattr(factory.machine_pool, "_take_ticket", take)
@@ -3957,7 +3948,9 @@ def test_only_a_gate_admitted_by_fit_skips_its_turn(tmp_path, monkeypatch, kind)
 
     def take(where, *args, **kwargs):
         token, fd = real(where, *args, **kwargs)
-        took.append(json.loads((where / factory.TICKET_NAME.format(token)).read_text())["turn"])
+        took.append(
+            json.loads((where / factory.run_records.TICKET_NAME.format(token)).read_text())["turn"]
+        )
         return token, fd
 
     monkeypatch.setattr(factory.machine_pool, "_take_ticket", take)
@@ -3993,8 +3986,7 @@ def test_a_fit_gate_with_the_turn_held_still_reads_memory(tmp_path, monkeypatch)
 
 
 @pytest.mark.portable
-@pytest.mark.parametrize("mod", [factory.machine_pool, RECORDS], ids=["factory", "records"])
-def test_a_fit_gate_waiting_on_cores_keeps_the_turn_from_those_behind(mod) -> None:
+def test_a_fit_gate_waiting_on_cores_keeps_the_turn_from_those_behind() -> None:
     """370 D1: a fit gate ahead in line waiting for cores keeps a free turn from every ticket
     behind it, as it did when it held a turn, so a fixed gate behind never starts first; waiting on
     anything else, or with no free turn, it keeps nothing past its own slots."""
@@ -4002,20 +3994,19 @@ def test_a_fit_gate_waiting_on_cores_keeps_the_turn_from_those_behind(mod) -> No
     every = set(range(10))
     for cause, starts in (("cpu", False), ("slots", True), (None, True)):
         ahead = {**_tt("f", "gate", 2, False), "cause": cause}
-        plan = mod.take_plan([ahead, fixed], "g", every, 10)
+        plan = RECORDS.take_plan([ahead, fixed], "g", every, 10)
         assert (plan is not None) is starts, (cause, plan)
     ahead = {**_tt("f", "gate", 2, False), "cause": "cpu"}
     # An accept behind can't take the turn either; it takes from the rest.
-    assert mod.take_plan([ahead, _t("c", "accept", 7)], "c", every, 10) == list(range(3, 10))
-    assert mod.take_plan([ahead, _t("c", "accept", 8)], "c", every, 10) is None
+    assert RECORDS.take_plan([ahead, _t("c", "accept", 7)], "c", every, 10) == list(range(3, 10))
+    assert RECORDS.take_plan([ahead, _t("c", "accept", 8)], "c", every, 10) is None
     # A gate needing a turn ahead of it is untouched: it already holds the turn back.
     held = {**_tt("h", "gate", 2, True), "cause": "cpu"}
-    assert mod.take_plan([held, _t("c", "accept", 8)], "c", every, 10) == list(range(2, 10))
+    assert RECORDS.take_plan([held, _t("c", "accept", 8)], "c", every, 10) == list(range(2, 10))
 
 
 @pytest.mark.portable
-@pytest.mark.parametrize("mod", [factory.machine_pool, RECORDS], ids=["factory", "records"])
-def test_a_nested_check_passes_a_gate_waiting_on_cores(mod) -> None:
+def test_a_nested_check_passes_a_gate_waiting_on_cores() -> None:
     """476: a check inside an agent's session (`strict`) behind a fit gate waiting for cores
     takes the turn and the slots the gate would claim: the gate can't start before it, since the
     session waiting on the check holds cores the gate waits for. A step that isn't nested waits
@@ -4024,19 +4015,19 @@ def test_a_nested_check_passes_a_gate_waiting_on_cores(mod) -> None:
     free = set(range(9))
     ahead = {**_tt("f", "gate", 6, False), "cause": "cpu"}
     check = _t("c", "gate", 6)
-    assert mod.take_plan([ahead, check], "c", free, 10, strict=True) == list(range(6))
-    assert mod.take_plan([ahead, check], "c", free, 10) is None, "370 D1, not nested"
+    assert RECORDS.take_plan([ahead, check], "c", free, 10, strict=True) == list(range(6))
+    assert RECORDS.take_plan([ahead, check], "c", free, 10) is None, "370 D1, not nested"
     # Waiting on slots or memory, or not waiting yet, the fit gate still claims what fits now.
     for cause in ("slots", "memory", None):
         waiting = {**ahead, "cause": cause}
-        assert mod.take_plan([waiting, check], "c", free, 10, strict=True) is None, cause
+        assert RECORDS.take_plan([waiting, check], "c", free, 10, strict=True) is None, cause
     # D5: any ticket waiting on cores, an agent command among them, claims nothing from it.
     free = {0, 1, 2, 3, 4, 9}
     agent = {**_t("a", "agent", 1), "cause": "cpu"}
-    plan = mod.take_plan([agent, check], "c", free, 10, strict=True)
+    plan = RECORDS.take_plan([agent, check], "c", free, 10, strict=True)
     assert plan == [0, 1, 2, 3, 4, 9], plan
-    assert mod.take_plan([agent, check], "c", free, 10) is None, "not nested"
-    assert mod.take_plan([{**agent, "cause": None}, check], "c", free, 10, strict=True) is None
+    assert RECORDS.take_plan([agent, check], "c", free, 10) is None, "not nested"
+    assert RECORDS.take_plan([{**agent, "cause": None}, check], "c", free, 10, strict=True) is None
 
 
 def test_the_nested_check_deadlock_of_2026_12_19_clears(tmp_path, monkeypatch) -> None:
@@ -4182,8 +4173,10 @@ def test_an_unrun_mend_holds_its_session_whole(tmp_path, capsys, monkeypatch, sl
     argv = call["argv"]
     assert argv[argv.index("-p") + 1] == factory.prompt_part("mend", "unrun")
     assert argv[argv.index("--resume") + 1] == "s-code"
-    assert (folder / factory.MEND_CAUSES).read_text(encoding="utf-8") == "code 1 unrun\n"
-    assert (folder / factory.UNRUN).read_text(encoding="utf-8") == ""
+    assert (folder / factory.run_records.MEND_CAUSES).read_text(
+        encoding="utf-8"
+    ) == "code 1 unrun\n"
+    assert (folder / factory.run_records.UNRUN).read_text(encoding="utf-8") == ""
 
 
 def test_an_unrun_mend_past_its_wait_spends_nothing(
@@ -4200,7 +4193,10 @@ def test_an_unrun_mend_past_its_wait_spends_nothing(
         code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", "code", None)
     assert code == 1 and "no agent session ran" in out["problem"], out
     assert calls == []
-    assert not (folder / factory.MENDED).exists() and not (folder / factory.MEND_CAUSES).exists()
+    assert (
+        not (folder / factory.run_records.MENDED).exists()
+        and not (folder / factory.run_records.MEND_CAUSES).exists()
+    )
     out = _run(capsys, factory.cmd_verdicts, root, "008", None)[1]
     assert (out["way"], out["mend"]) == ("mend", ["code"]), out
 
@@ -4256,8 +4252,10 @@ def test_processes_of_skips_what_wont_parse() -> None:
         assert factory.machine_pool.processes_of(none) is None, none
     long = "  15 1 8 /bin/" + "e\x1b[31mx\x85" + "a" * 100 + "\n"
     (p,) = factory.machine_pool.processes_of(long)
-    assert factory.PROCESS_NAME_CUT == 64 and len(p["name"]) == 64, p
-    assert p["name"].startswith("e[31mx") and not factory.CONTROL_RE.search(p["name"]), p
+    assert factory.run_records.PROCESS_NAME_CUT == 64 and len(p["name"]) == 64, p
+    assert p["name"].startswith("e[31mx") and not factory.run_records.CONTROL_RE.search(
+        p["name"]
+    ), p
 
 
 @pytest.mark.portable
@@ -4355,17 +4353,18 @@ def test_factory_roots_are_the_live_holds_and_busy_locks(tmp_path) -> None:
     hold = {"change": NAME, "kind": "gate", "step": "gate", "weight": 1, "slots": [0], "since": 1}
     token, fd = factory.machine_pool._take_hold(where, hold)
     assert token and token.split("-")[0] == str(os.getpid())
-    (where / factory.HOLD_NAME.format("4242-deadbeef")).write_text(json.dumps(hold))
-    (where / factory.HOLD_LOCK.format("4242-deadbeef")).write_text("")
-    (where / factory.BUSY_NAME.format(NAME, "dead")).write_text("4343")
+    (where / factory.run_records.HOLD_NAME.format("4242-deadbeef")).write_text(json.dumps(hold))
+    (where / factory.run_records.HOLD_LOCK.format("4242-deadbeef")).write_text("")
+    (where / factory.run_records.BUSY_NAME.format(NAME, "dead")).write_text("4343")
     try:
         assert factory.machine_pool._factory_roots(where) == {os.getpid()}
         os.close(fd)
-        (where / factory.HOLD_LOCK.format(token)).unlink()
+        (where / factory.run_records.HOLD_LOCK.format(token)).unlink()
         assert factory.machine_pool._factory_roots(where) == set()
         with factory._busy(root, "008"):
             texts = {
-                p.read_text(encoding="utf-8") for p in where.glob(factory.BUSY_GLOB.format(NAME))
+                p.read_text(encoding="utf-8")
+                for p in where.glob(factory.run_records.BUSY_GLOB.format(NAME))
             }
             assert texts == {"4343", str(os.getpid())}, texts
             assert factory.machine_pool._factory_roots(where) == {os.getpid()}
@@ -4386,7 +4385,7 @@ def test_a_failed_pid_write_leaves_the_busy_lock_held(tmp_path, monkeypatch) -> 
 
     monkeypatch.setattr(factory.os, "write", fails)
     with factory._busy(root, "008"):
-        (lock,) = where.glob(factory.BUSY_GLOB.format(NAME))
+        (lock,) = where.glob(factory.run_records.BUSY_GLOB.format(NAME))
         assert lock.read_text(encoding="utf-8") == "" and factory._ticket_alive(lock)
     monkeypatch.setattr(factory.os, "write", real)
 
@@ -4403,7 +4402,7 @@ def test_both_take_holds_write_a_pid_token(tmp_path) -> None:
             pid, hexed = token.split("-")
             assert pid == str(os.getpid()), (name, token)
             assert len(hexed) == 8 and set(hexed) <= set("0123456789abcdef"), (name, token)
-            assert (where / factory.HOLD_NAME.format(token)).is_file(), name
+            assert (where / factory.run_records.HOLD_NAME.format(token)).is_file(), name
         finally:
             os.close(fd)
 

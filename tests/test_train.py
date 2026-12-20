@@ -983,7 +983,7 @@ def _first_parent(root: Path) -> list[str]:
 
 def _state_file(root: Path) -> Path:
     common = _git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    return Path(common) / factory.train.TRAIN_STATE
+    return Path(common) / factory.run_records.TRAIN_STATE
 
 
 # ---------------------------------------------------------- stacking and closing (R1, R9, R11, R19)
@@ -1059,8 +1059,12 @@ def test_a_train_stacks_each_change_on_the_one_before(tmp_path, capsys, monkeypa
         ).returncode == 0, f"{tree.name}: outside its folder, its pre-train tree"  # fmt: skip
         assert _git(tree, "rev-list", "--count", f"main..{tree.name}") == "1"
         if tree is not trees[0]:
-            step = factory.read_land_step(
-                _git(tree, "show", f"HEAD:.sdlc/work/{tree.name}/{factory.LAND_STEP.as_posix()}")
+            step = factory.run_records.read_land_step(
+                _git(
+                    tree,
+                    "show",
+                    f"HEAD:.sdlc/work/{tree.name}/{factory.run_records.LAND_STEP.as_posix()}",
+                )
             )
             assert step["step"] == "stop" and step["problems"], step
         found = subprocess.run(
@@ -1207,10 +1211,10 @@ def test_train_begin_refuses_an_impact_outside_the_batch_or_the_values(
 def test_train_begin_and_end_are_logged(tmp_path, capsys) -> None:
     """308 R4: `train --begin` appends its `began` to the train log in the git common dir, and
     the train's end, `--stop` or `done` (each removes the state through `write_train(.., None)`),
-    appends `began` and `ended`; core reads the log with `factory_records.train_spans()`, a begin
+    appends `began` and `ended`; core reads the log with `run_records.train_spans()`, a begin
     with no end open until the close."""
     root, trees = _three(tmp_path)
-    log = _state_file(root).parent / factory.TRAIN_LOG
+    log = _state_file(root).parent / factory.run_records.TRAIN_LOG
     _begin(root, capsys, "auto", trees[0].name)
     [begun] = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
     assert set(begun) == {"began"}, begun
@@ -1226,7 +1230,7 @@ def test_train_begin_and_end_are_logged(tmp_path, capsys) -> None:
     assert len(log.read_text(encoding="utf-8").splitlines()) == 4
     text = log.read_text(encoding="utf-8")
     closed = datetime.now(UTC)
-    spans = sdlc.factory_records.train_spans(text + '{"began": "2026-10-01T10:00:00Z"}\n', closed)
+    spans = sdlc.run_records.train_spans(text + '{"began": "2026-10-01T10:00:00Z"}\n', closed)
     assert len(spans) == 3 and spans[-1][1] == closed, "an open begin runs to the close"
     assert all(s <= e for s, e in spans)
     # A begin whose end was lost is ended by the next train's begin: only one is ever under way.
@@ -1235,7 +1239,7 @@ def test_train_begin_and_end_are_logged(tmp_path, capsys) -> None:
         '{"began": "2026-10-01T10:00:00Z"}\n'
         '{"began": "2026-10-01T10:00:00Z", "ended": "2026-10-01T10:30:00Z"}\n'
     )
-    spans = sdlc.factory_records.train_spans(lost, closed)
+    spans = sdlc.run_records.train_spans(lost, closed)
     assert [(s.hour, s.minute, e.hour, e.minute) for s, e in spans] == [
         (9, 0, 10, 0), (10, 0, 10, 30),
     ]  # fmt: skip
@@ -1381,7 +1385,9 @@ def test_a_red_tip_ejects_the_change_at_fault(tmp_path, capsys) -> None:
     ).returncode == 0, "its tree outside its folder is its pre-train commit's"  # fmt: skip
     assert _git(tree, "status", "--porcelain") == "", "the record is in its commit"
     rel = f".sdlc/work/{tree.name}"
-    step = factory.read_land_step(_git(tree, "show", f"HEAD:{rel}/{factory.LAND_STEP.as_posix()}"))
+    step = factory.run_records.read_land_step(
+        _git(tree, "show", f"HEAD:{rel}/{factory.run_records.LAND_STEP.as_posix()}")
+    )
     assert step["step"] == "eject" and step["problems"] == [f"ejected from the train: {reason}"]
     assert "GATE: 2 FAIL" in _git(tree, "show", f"HEAD:{rel}/runs/land-train.md")
     did = readings[ejected_at]["did"]
@@ -1509,7 +1515,9 @@ def test_a_reply_still_unreadable_after_its_mend_ejects_only_that_change(tmp_pat
     assert steps.index(("reask", trees[1].name)) < steps.index(("eject", trees[1].name))
     assert "/sdlc:ship" in last["ejected"][0]["reason"], last["ejected"]
     assert ("eject", trees[1].name) in steps
-    mended = _git(trees[1], "show", f"HEAD:.sdlc/work/{trees[1].name}/{factory.MENDED.as_posix()}")
+    mended = _git(
+        trees[1], "show", f"HEAD:.sdlc/work/{trees[1].name}/{factory.run_records.MENDED.as_posix()}"
+    )
     assert mended.split("\n")[0] == "behaviour land-1"
     assert len([s for s in _first_parent(root) if s.startswith("Close ")]) == 1
 
@@ -1933,7 +1941,9 @@ def test_a_resolution_outside_its_files_is_refused(tmp_path, capsys) -> None:
         assert not marker.exists(), f"{label}: no marker"
         assert factory._rebasing(tree), f"{label}: the rebase is left under way"
         assert factory._conflicted(tree) == ["README.md"], f"{label}: nothing staged"
-        step = factory.read_land_step((folder / factory.LAND_STEP).read_text(encoding="utf-8"))
+        step = factory.run_records.read_land_step(
+            (folder / factory.run_records.LAND_STEP).read_text(encoding="utf-8")
+        )
         assert any("resolve 002 --continue" in p for p in step["problems"]), (label, step)
 
     (tree / "LICENSE.txt").write_text("not the conflict's\n", encoding="utf-8")
@@ -1981,7 +1991,9 @@ def test_a_sed_backup_is_named_and_a_resolution_that_then_finishes_goes_on(tmp_p
         assert code == 1 and out["state"] == "refused", (suffix, out)
         why = out["refusals"][0]
         assert f"README.md{suffix}" in why and "sed backup" in why, why
-        step = factory.read_land_step((folder / factory.LAND_STEP).read_text(encoding="utf-8"))
+        step = factory.run_records.read_land_step(
+            (folder / factory.run_records.LAND_STEP).read_text(encoding="utf-8")
+        )
         assert any(f"rm -- README.md{suffix}" in p for p in step["problems"]), step
         assert _failed(root, tree.name), f"{suffix}: the refusal is the train's"
         code, reading = _run(capsys, factory.train.cmd_train, root)
@@ -2008,7 +2020,9 @@ def test_a_sed_backup_refusal_quotes_each_path(tmp_path, capsys, monkeypatch) ->
     (tree / "README.md old.bak").write_text("second's one\ntwo\nthree\n", encoding="utf-8")
     code, out = _run(capsys, factory.train.cmd_resolve, tree, "002", True)
     assert code == 1 and "sed backup" in out["refusals"][0], out
-    step = factory.read_land_step((folder / factory.LAND_STEP).read_text(encoding="utf-8"))
+    step = factory.run_records.read_land_step(
+        (folder / factory.run_records.LAND_STEP).read_text(encoding="utf-8")
+    )
     assert any("rm -- 'README.md old.bak')" in p for p in step["problems"]), step
 
 
@@ -2455,8 +2469,8 @@ def test_a_train_stop_has_a_plain_line_over_its_raw_text(tmp_path, capsys) -> No
     the script's raw words under it, and the refusal keeps the raw words."""
 
     def stop(tree: Path) -> list[str]:
-        return factory.read_land_step(
-            (_folder(tree) / factory.LAND_STEP).read_text(encoding="utf-8")
+        return factory.run_records.read_land_step(
+            (_folder(tree) / factory.run_records.LAND_STEP).read_text(encoding="utf-8")
         )["problems"]
 
     for sub in ("three", "two"):
@@ -2678,7 +2692,9 @@ def _ran(capsys, fn, *args) -> str:
 
 
 def _waits(tree: Path) -> tuple[str, str | None]:
-    rec = factory.read_land_step((_folder(tree) / factory.LAND_STEP).read_text(encoding="utf-8"))
+    rec = factory.run_records.read_land_step(
+        (_folder(tree) / factory.run_records.LAND_STEP).read_text(encoding="utf-8")
+    )
     return rec["step"], rec["waits"]
 
 
@@ -2698,8 +2714,8 @@ def test_a_waiting_change_records_what_it_waits_on(tmp_path, capsys) -> None:
     assert readings[-1]["change"] == names[0], readings[-1]
     assert _waits(trees[1]) == ("wait", f"close after {names[0]}")
     assert _waits(trees[2]) == ("wait", f"close after {names[1]}")
-    times = factory.read_land_times(
-        (_folder(trees[2]) / factory.LAND_TIMES).read_text(encoding="utf-8")
+    times = factory.run_records.read_land_times(
+        (_folder(trees[2]) / factory.run_records.LAND_TIMES).read_text(encoding="utf-8")
     )
     assert any(row["step"] == "wait" for row in times), times
     drive_train(factory, root, capsys)
@@ -2801,8 +2817,8 @@ def _loop(root: Path, capsys) -> tuple[int, dict, str]:
 def _committed_step(root: Path, name: str) -> dict:
     """The `runs/land-step.md` a landed change's own commit holds."""
     own = _closes(root)[name]
-    return factory.read_land_step(
-        _git(root, "show", f"{own}:.sdlc/work/{name}/{factory.LAND_STEP.as_posix()}")
+    return factory.run_records.read_land_step(
+        _git(root, "show", f"{own}:.sdlc/work/{name}/{factory.run_records.LAND_STEP.as_posix()}")
     )
 
 
@@ -3135,8 +3151,8 @@ def test_train_run_stops_at_a_kept_change_and_resumes(tmp_path, capsys, monkeypa
     reading = _run(capsys, factory.train.cmd_train, root)[1]
     assert _git(trees[0], "rev-parse", "HEAD") == reading["changes"][one]["stacked"]
     assert not [s for s in _first_parent(root) if s.startswith("Close ")], "nothing closed"
-    step = factory.read_land_step(
-        (_folder(trees[0]) / factory.LAND_STEP).read_text(encoding="utf-8")
+    step = factory.run_records.read_land_step(
+        (_folder(trees[0]) / factory.run_records.LAND_STEP).read_text(encoding="utf-8")
     )
     assert step["step"] == "stop" and step["problems"] == [stopped["reason"], stopped["way_on"]]
 
@@ -3385,7 +3401,9 @@ def test_train_run_ejects_a_gate_fault_and_lands_the_rest(tmp_path, capsys, monk
     tree = trees[0]
     assert _git(tree, "rev-parse", "HEAD^") == base and _git(tree, "status", "--porcelain") == ""
     rel = f".sdlc/work/{tree.name}"
-    step = factory.read_land_step(_git(tree, "show", f"HEAD:{rel}/{factory.LAND_STEP.as_posix()}"))
+    step = factory.run_records.read_land_step(
+        _git(tree, "show", f"HEAD:{rel}/{factory.run_records.LAND_STEP.as_posix()}")
+    )
     assert step["step"] == "eject" and f"{tree.name}/build/land-1.gate.md" in step["problems"][0]
 
 
@@ -3693,8 +3711,8 @@ def test_a_killed_train_run_resumes_on_windows(tmp_path, capsys) -> None:
 
 @pytest.mark.portable
 def test_the_cores_train_gate_copy_reads_every_gate_line() -> None:
-    """175 R10: `factory_records.TRAIN_GATE_RE` reads each `GATE:` line `train_record()` writes, a
-    red prefix of two and a green tip, and the record's path is `factory.LAND_TRAIN`."""
+    """175 R10: `run_records.TRAIN_GATE_RE` reads each `GATE:` line `train_record()` writes, a
+    red prefix of two and a green tip, and the record's path is `run_records.LAND_TRAIN`."""
     state = {"order": ["001-a", "002-b"], "base": "main", "changes": {"001-a": {}, "002-b": {}}}
     gates = [
         {"prefix": 2, "verdict": "FAIL", "commit": "ab" * 20, "file": "002-b/build/land-1.gate.md"},
@@ -3702,14 +3720,13 @@ def test_the_cores_train_gate_copy_reads_every_gate_line() -> None:
     ]
     text = factory.train.train_record(state, "002-b", gates)
     lines = [ln for ln in text.splitlines() if ln.startswith("GATE: ")]
-    read = [sdlc.factory_records.TRAIN_GATE_RE.match(ln) for ln in lines]
+    read = [sdlc.run_records.TRAIN_GATE_RE.match(ln) for ln in lines]
     assert len(lines) == 2 and all(read), lines
     assert [m.groups() for m in read] == [
         ("2", "FAIL", "ab" * 6, "002-b/build/land-1.gate.md"),
         ("1", "PASS", "cd" * 6, "001-a/build/land-1.gate.md"),
     ]
-    assert not sdlc.factory_records.TRAIN_GATE_RE.match(text.splitlines()[4]), "TIP GATE: isn't"
-    assert sdlc.factory_records.LAND_TRAIN == factory.LAND_TRAIN
+    assert not sdlc.run_records.TRAIN_GATE_RE.match(text.splitlines()[4]), "TIP GATE: isn't"
     assert not hasattr(factory.landing, "LAND_TRAIN"), "one name, factory.py's"
 
 
@@ -4283,13 +4300,15 @@ def test_gate_build_records_its_own_landing_step(tmp_path, capsys) -> None:
     (folder / "reviews" / "land-1").mkdir(parents=True)
     assert _run(capsys, factory.cmd_gate, tree, "001", True)[0] == 0
     assert _waits(tree)[0] == "gate"
-    step = folder / factory.LAND_STEP
+    step = folder / factory.run_records.LAND_STEP
     old = re.sub(r"(?m)^SINCE: .*$", "SINCE: 2000-01-01T00:00:00Z", step.read_text("utf-8"))
     step.write_text(old, encoding="utf-8", newline="\n")
     assert _run(capsys, factory.cmd_gate, tree, "001", True, build=True)[0] == 0
-    rec = factory.read_land_step(step.read_text(encoding="utf-8"))
+    rec = factory.run_records.read_land_step(step.read_text(encoding="utf-8"))
     assert rec["step"] == "build" and rec["since"] != "2000-01-01T00:00:00Z", rec
-    times = factory.read_land_times((folder / factory.LAND_TIMES).read_text(encoding="utf-8"))
+    times = factory.run_records.read_land_times(
+        (folder / factory.run_records.LAND_TIMES).read_text(encoding="utf-8")
+    )
     assert [r["step"] for r in times] == ["gate"], times
 
 
@@ -4305,14 +4324,18 @@ def test_a_trains_lower_changes_show_its_gate_and_build(tmp_path, capsys) -> Non
     assert readings[-1]["change"] == names[2], readings[-1]
     assert _run(capsys, factory.cmd_gate, trees[2], names[2].split("-")[0], True)[0] == 0
     for k, tree in enumerate(trees, 1):
-        rec = factory.read_land_step((_folder(tree) / factory.LAND_STEP).read_text("utf-8"))
+        rec = factory.run_records.read_land_step(
+            (_folder(tree) / factory.run_records.LAND_STEP).read_text("utf-8")
+        )
         assert (rec["step"], rec["train"]) == ("gate", {"k": k, "n": 3}), (k, rec)
     readings = drive_train(factory, root, capsys, until=lambda o: o.get("next") == "build")
     assert readings[-1]["change"] == names[2], readings[-1]
     code, out = _run(capsys, factory.cmd_gate, trees[2], names[2].split("-")[0], True, build=True)
     assert code == 0, out
     for k, tree in enumerate(trees, 1):
-        rec = factory.read_land_step((_folder(tree) / factory.LAND_STEP).read_text("utf-8"))
+        rec = factory.run_records.read_land_step(
+            (_folder(tree) / factory.run_records.LAND_STEP).read_text("utf-8")
+        )
         assert (rec["step"], rec["train"]) == ("build", {"k": k, "n": 3}), (k, rec)
 
 
@@ -4331,7 +4354,9 @@ def test_a_bisected_gate_marks_only_its_prefix(tmp_path, capsys) -> None:
     factory._record_land(trees[0], _folder(trees[0]), "wait", waits="nothing")
     assert _waits(trees[2])[0] == "wait", "the tip waits while the prefix is gated"
     assert _run(capsys, factory.cmd_gate, trees[1], names[1].split("-")[0], True)[0] == 0
-    first = factory.read_land_step((_folder(trees[0]) / factory.LAND_STEP).read_text("utf-8"))
+    first = factory.run_records.read_land_step(
+        (_folder(trees[0]) / factory.run_records.LAND_STEP).read_text("utf-8")
+    )
     assert (first["step"], first["train"]) == ("gate", {"k": 1, "n": 3}), first
     assert _waits(trees[2])[0] == "wait", "outside the prefix: left as it is"
 
@@ -4896,7 +4921,7 @@ def test_a_train_of_one_reuses_its_round_gate(tmp_path, capsys) -> None:
     at = next(i for i, x in enumerate(lines) if x.startswith("TIP GATE: PASS"))
     assert lines[at + 1] == f"REUSED GATE: round-1 attempt 1 tree {ran_on[:12]}", lines
     reused = [x for x in lines if x.startswith("REUSED GATE:")]
-    assert not [x for x in reused if sdlc.factory_records.TRAIN_GATE_RE.match(x)], "no GATE: line"
+    assert not [x for x in reused if sdlc.run_records.TRAIN_GATE_RE.match(x)], "no GATE: line"
     assert _gate_field(root, tree.name) == "reused", "R11: its commit says so"
 
 
@@ -5247,7 +5272,7 @@ def test_the_memo_changes_no_reading(tmp_path, capsys, monkeypatch) -> None:
     _begin(root, capsys)
     real, memo = factory.train.cmd_train, factory.git_memo
     state = _state_file(root)
-    steps = [_folder(t) / factory.LAND_STEP for t in trees]
+    steps = [_folder(t) / factory.run_records.LAND_STEP for t in trees]
     compared: list[str] = []
 
     def both(root_, **kwargs):
@@ -5284,7 +5309,7 @@ def _a_landed_change(tmp_path: Path) -> tuple[Path, Path]:
     root = _plain_repo(tmp_path)
     tree, folder = _shipped(root, "reopen")
     _git(tree, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--amend", "-q", "-m",
-         f"ship {tree.name}\n\n{factory.LANDED}: by=auto")  # fmt: skip
+         f"ship {tree.name}\n\n{factory.run_records.LANDED}: by=auto")  # fmt: skip
     tip = _git(root, "rev-parse", "main")
     mine = {"worktree": str(tree), "pre": None, "on": None, "stacked": None, "stacking": None,
             "landed": None, "ejected": None, "failed": None, "fault": None,

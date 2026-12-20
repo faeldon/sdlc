@@ -37,7 +37,7 @@ UNTRIGGERED: dict[str, str] = {
     "tests/intents.py": "intent text shared by the factory tests",
     "tests/uv_run.py": "the `uv run --script` helper shared by the suite",
     "scripts/closing.py": "close's own, tested by the close and push tests",
-    "scripts/factory_records.py": "core's copies of the factory's records, pinned by test_modules",
+    "scripts/run_records.py": "the one reader of a run's records, loaded by both scripts",
     "scripts/metrics.py": "tested by test_metrics.py",
     "scripts/retro.py": "test_retro.py's trigger; test_land.py only empties a cache of it",
     "plugins/factory/scripts/evidence.py": "tested by test_evidence.py",

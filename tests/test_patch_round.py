@@ -249,7 +249,7 @@ def test_patch_tasks_run_only_in_turn(tmp_path, capsys) -> None:
     purposes = {t: factory.purpose_of(t, "builder", None, 1, None, []) for t in factory.PATCH_TASKS}
     assert purposes == {"patch": "rework", "patch-fix": "gate-fix", "patch-review": "rework",
                         "patch-mend": "mend"}  # fmt: skip
-    assert set(purposes.values()) <= set(factory.PURPOSES)
+    assert set(purposes.values()) <= set(factory.run_records.PURPOSES)
 
 
 # ---------------------------------------------------------------- R12: the gate
@@ -377,8 +377,8 @@ def test_patch_verdicts_walks_a_round_to_done_and_to_each_stop(
         out = _verdicts(one, capsys)
         if name == "unread":
             assert (out["next"], out["mend"]) == ("mend", ["code"]), out
-            (_folder(one) / factory.MENDED).parent.mkdir(exist_ok=True)
-            with (_folder(one) / factory.MENDED).open("a") as f:
+            (_folder(one) / factory.run_records.MENDED).parent.mkdir(exist_ok=True)
+            with (_folder(one) / factory.run_records.MENDED).open("a") as f:
                 f.write("code patch-1\n")
             out = _verdicts(one, capsys)
         assert out["next"] == "stop" and out["why"].startswith(why), out
@@ -451,7 +451,7 @@ def test_a_done_patch_builds_only_what_it_says_it_built(
     code, out = _run(capsys, factory.cmd_ask, root, "008", "D1")
     assert [u["id"] for u in out["unbuilt"]] == ["D2"], out
     core = _core()
-    ledger_path = Path(factory._slot_dir(root)) / factory.RECORDS_LEDGER
+    ledger_path = Path(factory._slot_dir(root)) / factory.run_records.RECORDS_LEDGER
     assert [u["id"] for u in core.unbuilt(folder, ledger_path)] == ["D2"]
     assert core.patch_reading(folder, ledger_path)["state"] == "done"
 
@@ -460,7 +460,7 @@ def _core():
     import importlib.util
 
     spec = importlib.util.spec_from_file_location(
-        "factory_records_patch_round", ROOT / "scripts" / "factory_records.py"
+        "run_records_patch_round", ROOT / "scripts" / "run_records.py"
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

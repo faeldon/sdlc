@@ -304,7 +304,7 @@ def _mend_unanswered(c: Case, role: str) -> str:
     decision run on after prose, is asked again for one, told which the script found."""
     if role == "approver":
         c.write("decision.md", "Every round passed. DECISION: READY\n")
-        problems = [factory.NO_DECISION]
+        problems = [factory.run_records.NO_DECISION]
     else:
         c.write(f"reviews/round-1/{role}.md", "I'll start by reading the diff.\n")
         problems = [factory._no_verdict(1, role)]

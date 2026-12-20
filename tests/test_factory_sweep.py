@@ -44,7 +44,7 @@ def _common(root: Path) -> Path:
 
 
 def _busy_files(root: Path) -> list[Path]:
-    return sorted(_common(root).glob(factory.BUSY_GLOB.format(NAME)))
+    return sorted(_common(root).glob(factory.run_records.BUSY_GLOB.format(NAME)))
 
 
 def _held(root: Path) -> bool:
@@ -119,8 +119,8 @@ def test_a_dead_busy_file_is_cleared_by_the_next_holder_alone(tmp_path) -> None:
     """435 R1: a file a killed process left reads as not live, and only the next `_busy()` of
     the same change removes it, once it is old enough that no holder can be taking it now."""
     root = _change(tmp_path)
-    dead = _common(root) / factory.BUSY_NAME.format(NAME, "dead")
-    other = _common(root) / factory.BUSY_NAME.format("009-other", "dead")
+    dead = _common(root) / factory.run_records.BUSY_NAME.format(NAME, "dead")
+    other = _common(root) / factory.run_records.BUSY_NAME.format("009-other", "dead")
     for path in (dead, other):
         path.write_text("", encoding="utf-8")
         old = time.time() - 3600
@@ -139,8 +139,10 @@ def _args(*argv: str):
 
 
 def _owed(root: Path) -> dict | None:
-    path = _folder(root) / factory.OWED
-    return factory.read_owed(path.read_text(encoding="utf-8")) if path.is_file() else None
+    path = _folder(root) / factory.run_records.OWED
+    return (
+        factory.run_records.read_owed(path.read_text(encoding="utf-8")) if path.is_file() else None
+    )
 
 
 def _at_gate(tmp_path: Path) -> Path:
@@ -198,11 +200,14 @@ def test_the_owed_record_reads_back() -> None:
     """435 R2: `owed_text()`'s lines, read by `read_owed()`."""
     out = {"next": "stop", "way": "mend", "round": 2}
     text = factory.owed_text(out, "supervisor", "agent review code", "2026-12-18T02:00:00Z")
-    assert factory.read_owed(text) == {
+    assert factory.run_records.read_owed(text) == {
         "next": "mend", "round": 2, "owed": "supervisor", "by": "agent review code",
         "at": "2026-12-18T02:00:00Z",
     }  # fmt: skip
-    assert factory.read_owed("") is None and factory.read_owed("NEXT: gate\n") is None
+    assert (
+        factory.run_records.read_owed("") is None
+        and factory.run_records.read_owed("NEXT: gate\n") is None
+    )
 
 
 OWED_BY = {
@@ -292,7 +297,7 @@ def _stamp(minutes_ago: float) -> str:
 
 def _age(root: Path, minutes: float) -> str:
     """The owed record's `AT:` set `minutes` back, as if its writer ended then."""
-    path = _folder(root) / factory.OWED
+    path = _folder(root) / factory.run_records.OWED
     lines = path.read_text(encoding="utf-8").splitlines()
     at = _stamp(minutes)
     path.write_text(
@@ -329,11 +334,11 @@ def test_sweep_lists_a_change_idle_at_gate(tmp_path, capsys) -> None:
     assert (fresh["next"], fresh["owed"], fresh["live"], fresh["stalled"]) == (
         "gate", "supervisor", False, False,
     )  # fmt: skip
-    at = _age(root, factory.STALL_MINUTES + 1)
+    at = _age(root, factory.run_records.STALL_MINUTES + 1)
     found = _sweep(root, capsys)[NAME]
     assert found == {"change": NAME, "next": "gate", "round": 1, "owed": "supervisor",
                      "live": False, "idle_since": at, "stalled": True}, found  # fmt: skip
-    (_folder(root) / factory.OWED).unlink()
+    (_folder(root) / factory.run_records.OWED).unlink()
     found = _sweep(root, capsys)[NAME]
     assert (found["idle_since"], found["stalled"]) == (None, None)
 
@@ -343,7 +348,7 @@ def test_sweep_never_flags_a_live_session(tmp_path, capsys, monkeypatch) -> None
     with no git common dir to try the locks in, it can't tell, and says so."""
     root = _gated(tmp_path, capsys)
     _age(root, 3 * 24 * 60)
-    lock = _common(root) / factory.BUSY_NAME.format(NAME, "child")
+    lock = _common(root) / factory.run_records.BUSY_NAME.format(NAME, "child")
     holder = subprocess.Popen(
         [sys.executable, "-c", HOLD_LOCK, str(SCRIPTS / "factory.py"), str(lock)],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8",
@@ -382,7 +387,7 @@ def test_sweep_lists_a_ready_change_at_handback(tmp_path, capsys) -> None:
     head = _git(root, "rev-parse", "--short", "HEAD")
     factory.run_command(root, _args("verdicts", "008", "--head", head, "--record"))
     capsys.readouterr()
-    _age(root, factory.STALL_MINUTES + 5)
+    _age(root, factory.run_records.STALL_MINUTES + 5)
     found = _sweep(root, capsys)[NAME]
     assert (found["next"], found["owed"], found["stalled"]) == ("handback", "supervisor", True)
     code = sdlc.cli_status(root, root, argparse.Namespace(json=True, all=False))
@@ -409,7 +414,7 @@ def test_sweep_writes_nothing(tmp_path, capsys) -> None:
     included."""
     root = _gated(tmp_path, capsys)
     _age(root, 60)
-    dead = _common(root) / factory.BUSY_NAME.format(NAME, "dead")
+    dead = _common(root) / factory.run_records.BUSY_NAME.format(NAME, "dead")
     dead.write_text("", encoding="utf-8")
     old = time.time() - 3600
     os.utime(dead, (old, old))

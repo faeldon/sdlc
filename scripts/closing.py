@@ -32,7 +32,7 @@ merge to its `Close` commit, reentrant within a thread and inherited by a handed
 and the parent lets its own lock go; `fcntl` and `msvcrt` are imported only inside the functions
 that need them.
 The measure step reads a factory run's files on the change's branch through
-`sdlc.factory_records` (`scripts/factory_records.py`): the git reads are here (`_branch_files()`),
+`sdlc.run_records` (`scripts/run_records.py`): the git reads are here (`_branch_files()`),
 the parsing is the module's.
 """
 
@@ -299,7 +299,7 @@ def _close_times(main: Path, trunk: str) -> dict[str, datetime]:
 
 
 def _branch_files(main: Path, branch: str, folder: str):
-    """`show` and `listing` over the change's folder on its branch, as `factory_records` takes
+    """`show` and `listing` over the change's folder on its branch, as `run_records` takes
     them: `show(rel)` the file `<folder>/<rel>`, or None; `listing(rel)` every path under
     `<folder>/<rel>`, one a line, relative to the folder. Close's measure step is the only place
     those git reads run."""
@@ -315,10 +315,10 @@ def _branch_files(main: Path, branch: str, folder: str):
 
 
 def _factory_files(main: Path, branch: str) -> dict | None:
-    """What the factory left in the change's commit, as counts (`factory_records.run_counts()`):
+    """What the factory left in the change's commit, as counts (`run_records.run_counts()`):
     None for a change built by hand."""
     show, listing = _branch_files(main, branch, f"{sdlc.work_rel(main)}/{branch}")
-    return sdlc.factory_records.run_counts(show, listing)
+    return sdlc.run_records.run_counts(show, listing)
 
 
 def _change_diff(main: Path, branch: str) -> int | None:
@@ -342,15 +342,15 @@ def _change_diff(main: Path, branch: str) -> int | None:
 
 def _agent_sessions(main: Path, branch: str, folder: str) -> dict[str, str]:
     """The sessions the factory ran as its agents, by session id, from the change's
-    `runs/<role>.sessions` on its branch (`factory_records.session_roles()`). A transcript names
+    `runs/<role>.sessions` on its branch (`run_records.session_roles()`). A transcript names
     no `--agent` role, so this is how measuring tells a builder's session from the person's."""
-    return sdlc.factory_records.session_roles(*_branch_files(main, branch, folder))
+    return sdlc.run_records.session_roles(*_branch_files(main, branch, folder))
 
 
 def _agent_models(main: Path, branch: str, folder: str) -> dict[str, str]:
     """The model each factory session ran on, by session id, from the change's `runs/costs.jsonl`
-    on its branch (`factory_records.session_models()`)."""
-    return sdlc.factory_records.session_models(_branch_files(main, branch, folder)[0])
+    on its branch (`run_records.session_models()`)."""
+    return sdlc.run_records.session_models(_branch_files(main, branch, folder)[0])
 
 
 def _lead_marks(
@@ -366,7 +366,7 @@ def _lead_marks(
     tip = datetime.fromisoformat(authored) if authored else None
     landing = None
     if factory:
-        records = sdlc.factory_records
+        records = sdlc.run_records
         times = sdlc._git(main, "show", f"{branch}:{folder}/{records.LAND_TIMES.as_posix()}")
         sinces = records.land_sinces(times or "")
         landing, ready = min(sinces) if sinces else tip, None
@@ -378,10 +378,8 @@ def _lead_marks(
         return max(done)[1] if done else None
 
     if factory:
-        costs = sdlc._git(
-            main, "show", f"{branch}:{folder}/{sdlc.factory_records.COSTS.as_posix()}"
-        )
-        timed = sdlc.factory_records.timed_rows(costs or "")
+        costs = sdlc._git(main, "show", f"{branch}:{folder}/{sdlc.run_records.COSTS.as_posix()}")
+        timed = sdlc.run_records.timed_rows(costs or "")
         source = "runs"
         if not timed:
             timed = [
@@ -427,12 +425,12 @@ def _ready_split(
 ) -> dict:
     """A factory change's `ready_wait`, `ready` to `end`, by cause (`metrics.ready_split()`, 308
     R3), each from its record: `checks`, `precheck`'s rows on the branch
-    (`factory_records.ready_waits()`); `asked`, each dialog naming the change, its `answer`
+    (`run_records.ready_waits()`); `asked`, each dialog naming the change, its `answer`
     event's wait; `train`, every train's span in the train log in the git common dir, one still
     under way open until `closed`; `pool` and `memory`, the branch's waits for the machine
-    (`factory_records.machine_spans()`, 359 R13); and, on the branch, `gate`, the hand gate's
+    (`run_records.machine_spans()`, 359 R13); and, on the branch, `gate`, the hand gate's
     `Seconds:` (343 R7), and `slot`, its `Waited:`."""
-    records = sdlc.factory_records
+    records = sdlc.run_records
 
     def show(rel) -> str:
         return sdlc._git(main, "show", f"{branch}:{folder}/{rel.as_posix()}") or ""
@@ -464,9 +462,9 @@ def _idle_split(
 ) -> dict:
     """A factory change's `idle`, `first` to `ready` less the agents' `intervals`, by cause
     (`metrics.idle_split()`, 343 R4), each from its record: `decide`, `gate` and `slot`, and the
-    machine's `pool` and `memory` (359 R13), from its branch (`factory_records.idle_waits()`), and
+    machine's `pool` and `memory` (359 R13), from its branch (`run_records.idle_waits()`), and
     `asked`, each dialog naming the change, as `_ready_split()` reads it."""
-    waits = sdlc.factory_records.idle_waits(*_branch_files(main, branch, folder), ready)
+    waits = sdlc.run_records.idle_waits(*_branch_files(main, branch, folder), ready)
     timed = {"decide": waits["decide"], "asked": _asked(events), "pool": waits["pool"],
              "memory": waits["memory"]}  # fmt: skip
     return sdlc.metrics.idle_split(first, ready, intervals, timed, waits["gate"], waits["slot"])
@@ -548,7 +546,7 @@ def _spec_trailer(
         return None
     try:
         show, listing = _branch_files(main, branch, folder)
-        counts = sdlc.factory_records.spec_counts(show, listing)
+        counts = sdlc.run_records.spec_counts(show, listing)
         # A spec written by hand: drift against the blob `mark-spec` recorded (307 R8, D1).
         counts = sdlc.with_hand_spec(counts, main, branch, folder)
         return sdlc.metrics.spec_line(show("spec.md"), counts, tier)
@@ -559,13 +557,13 @@ def _spec_trailer(
 
 def _use_lines(main: Path, branch: str, folder: str, way: str, summary: dict) -> list[str]:
     """A factory change's `Sdlc-Use` lines (360 R12), from its branch's `MACHINE_USE` summed by
-    step (`factory_records.use_by_step()`, `metrics.use_trailers()`): none with no rows, for a
+    step (`run_records.use_by_step()`, `metrics.use_trailers()`): none with no rows, for a
     change built by hand (`way` not `factory`) or for a dropped one. A failure drops only these
     lines, and `Sdlc-Coverage` gains ` use=failed`."""
     intent = sdlc._git(main, "show", f"{branch}:{folder}/intent.md") or ""
     if way != "factory" or sdlc.frontmatter_list(intent, "stage") == ["dropped"]:
         return []
-    records = sdlc.factory_records
+    records = sdlc.run_records
     try:
         rel = f"{folder}/{records.MACHINE_USE.as_posix()}"
         rows = records.machine_use(sdlc._git(main, "show", f"{branch}:{rel}") or "")
@@ -664,7 +662,7 @@ def measure_change(main: Path, branch: str, cfg: dict) -> tuple[dict, list[str]]
     settings = cfg["metrics"]
     folder = f"{sdlc.work_rel(main)}/{branch}"
     text = sdlc._git(main, "show", f"{branch}:{folder}/intent.md") or ""
-    decision = sdlc.factory_records.DECISION_FILE
+    decision = sdlc.run_records.DECISION_FILE
     decided = sdlc._git(main, "cat-file", "-e", f"{branch}:{folder}/{decision}")
     way = "factory" if decided is not None else "manual"
     try:

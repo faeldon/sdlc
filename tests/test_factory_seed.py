@@ -321,7 +321,7 @@ def test_seed_takes_a_group_into_one_folder(tmp_path, capsys) -> None:
     ]
     entry = (root / SEEDS / IDEA / "entry.md").read_text(encoding="utf-8")
     assert entry == factory.entry_text(root, IDEA) + "\n" + factory.entry_text(root, FILED)
-    assert [i for i, _ in factory.seed_entries(entry)] == [IDEA, FILED]
+    assert [i for i, _ in factory.run_records.seed_entries(entry)] == [IDEA, FILED]
     assert _git_state(root) == git and _outside(files, _tree(root), IDEA) == {}
     _run(capsys, factory.cmd_seed, root, IDEA, True)
 
@@ -835,7 +835,7 @@ def test_open_seed_writes_the_approved_intent(tmp_path, capsys, monkeypatch) -> 
     assert Path(out["worktree"]).resolve() == tree.resolve()
     text = (change / "intent.md").read_text(encoding="utf-8")
     assert text.startswith(f"---\nid: {number}\nslug: keep-drafts\ntier: 1\n"), text
-    meta = factory.frontmatter(text)
+    meta = factory.run_records.frontmatter(text)
     assert (meta["idea"], meta["closes"], meta["serves"], meta["origin"]) == (
         FILED,
         "[12, 15]",
@@ -1190,7 +1190,9 @@ def test_open_seed_refuses_under_autopilot(tmp_path, capsys, monkeypatch) -> Non
     """285 R11: under a live autopilot run `open-seed` refuses and runs nothing."""
     root, folder = _opened(tmp_path, capsys, monkeypatch, 1)
     common = Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
-    monkeypatch.setenv(factory.AUTOPILOT_RUN_ENV, str(common / factory.AUTOPILOT_RUN_LOCK))
+    monkeypatch.setenv(
+        factory.AUTOPILOT_RUN_ENV, str(common / factory.run_records.AUTOPILOT_RUN_LOCK)
+    )
     spy = SdlcSpy()
     monkeypatch.setattr(factory, "_sdlc", spy)
     with factory.autopilot.autopilot_lock(root):
@@ -1237,7 +1239,7 @@ def test_a_held_seed_opens_with_depends_on_and_no_builder_run(
     name = out["change"]
     number = name.split("-")[0]
     tree, change = _change_of(root, name)
-    opened = factory.frontmatter((change / "intent.md").read_text(encoding="utf-8"))
+    opened = factory.run_records.frontmatter((change / "intent.md").read_text(encoding="utf-8"))
     assert opened["depends_on"] == "[007]", "open-seed writes the hold's line itself (502 R18)"
     for step in (
         (factory.cmd_write_spec, tree, number),
@@ -1246,9 +1248,9 @@ def test_a_held_seed_opens_with_depends_on_and_no_builder_run(
     ):
         code, out = _run(capsys, *step)
         assert code == 0, out
-    meta = factory.frontmatter((change / "intent.md").read_text(encoding="utf-8"))
+    meta = factory.run_records.frontmatter((change / "intent.md").read_text(encoding="utf-8"))
     assert (meta["stage"], meta["depends_on"]) == ("design", "[007]"), meta
-    assert factory.holding.held(change) == ["007"]
+    assert factory.run_records.held(change) == ["007"]
 
 
 def test_a_held_seeds_run_carries_the_round_check(tmp_path, capsys) -> None:
@@ -1701,7 +1703,8 @@ def test_a_held_seed_opens_at_plan_with_no_spec_and_holds(tmp_path, capsys) -> N
     )
     assert code == 0, out
     assert (
-        factory.holding.held(change) == ["009"] and factory.holding.held_approves(change) == "spec"
+        factory.run_records.held(change) == ["009"]
+        and factory.run_records.held_approves(change) == "spec"
     )
     code, out = _run(capsys, factory.cmd_start, tree, number, "build")
     assert out["hold"] and out["hold"]["on"] == ["009"] and out["spec"] is True, out

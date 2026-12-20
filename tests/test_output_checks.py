@@ -257,8 +257,8 @@ def test_a_plan_the_factory_is_still_writing_is_no_gap(
     folder = _change(tmp_path, 2, stage)
     template = (ROOT / "templates" / "plan.md").read_text(encoding="utf-8")
     (folder / "plan.md").write_text(template, encoding="utf-8")
-    monkeypatch.setattr(sdlc.factory_records, "first_build", lambda folder: first)
-    monkeypatch.setattr(sdlc.factory_records, "upgraded_build", lambda folder: upgraded)
+    monkeypatch.setattr(sdlc.run_records, "first_build", lambda folder: first)
+    monkeypatch.setattr(sdlc.run_records, "upgraded_build", lambda folder: upgraded)
     want = [("plan", "plan.md is still the template")] if gap else []
     assert _gaps(folder, "vet") == want
 

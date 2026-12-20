@@ -1,5 +1,5 @@
 """Core's reading of a factory change left idle at a supervisor step (435 R9–R12): the owed record
-and the busy locks, read through `factory_records.py`'s copies; `stalled_of()`, the rule beside
+and the busy locks, read through `run_records.py`'s copies; `stalled_of()`, the rule beside
 `needs_of()`; the Stalled column `column()` gives, `status`'s section and `--json` field, and the
 board's card. The factory's side is `tests/test_factory_sweep.py`.
 """
@@ -74,7 +74,7 @@ def test_stalled_of_never_a_live_or_unknown_step(live) -> None:
 
 
 def test_stalled_of_only_past_the_minutes() -> None:
-    minutes = sdlc.factory_records.STALL_MINUTES
+    minutes = sdlc.run_records.STALL_MINUTES
     inside = _rec()["owed"] | {"at": _stamp(minutes)}
     assert sdlc.stalled_of(_rec(owed=inside)) is None
     past = _rec()["owed"] | {"at": _stamp(minutes + 1)}
@@ -106,7 +106,7 @@ def test_autopilot_changes_are_not_stalled_while_its_loop_runs(tmp_path) -> None
     assert sdlc.stalled_of(_rec(autopilot_held=True)) is not None, "not autopilot's"
     root = _change(tmp_path)
     common = Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
-    lock = common / sdlc.factory_records.AUTOPILOT_RUN_LOCK
+    lock = common / sdlc.run_records.AUTOPILOT_RUN_LOCK
     assert sdlc.autopilot_run_held(root) is False and not lock.exists()
     holder = _holding(lock)
     try:
@@ -169,7 +169,7 @@ def test_status_json_has_stalled(tmp_path, capsys) -> None:
     changes = json.loads(capsys.readouterr().out)["changes"]
     assert [c["change"] for c in changes] == [NAME]
     assert changes[0]["stalled"]["step"] == "gate", changes
-    (_folder(root) / factory.OWED).unlink()
+    (_folder(root) / factory.run_records.OWED).unlink()
     assert sdlc.cli_status(root, root, argparse.Namespace(json=True, all=False)) == 0
     assert json.loads(capsys.readouterr().out)["changes"][0]["stalled"] is None
 
@@ -234,7 +234,7 @@ def test_status_reading_writes_nothing(tmp_path, capsys) -> None:
     removes nothing, and finds the change live, never stalled."""
     root = _stalled_repo(tmp_path, capsys)
     common = Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
-    holder = _holding(common / factory.BUSY_NAME.format(NAME, "held"))
+    holder = _holding(common / factory.run_records.BUSY_NAME.format(NAME, "held"))
     try:
         _git(root, "status", "--porcelain")
         before = _tree(root, common)

@@ -466,7 +466,7 @@ def test_hold_writes_depends_on_in_place_and_starts_nothing(tmp_path, capsys) ->
     assert after.startswith("---\nid: 008\n") and "stage: design\n" in after
     record = (folder / "runs" / "held.md").read_text(encoding="utf-8")
     assert record.startswith("HELD: 288, 290\nSINCE: 20"), record
-    assert factory.holding.held(folder) == ["288", "290"]
+    assert factory.run_records.held(folder) == ["288", "290"]
     assert not list(folder.glob("runs/*.sessions"))
     assert _git(tree, "rev-parse", "HEAD") == head
     files = _files(folder)
@@ -565,7 +565,8 @@ def test_an_approving_hold_records_its_run_and_is_vouched(tmp_path, capsys, monk
     assert lines[2:] == ["APPROVES: build", f"RUN: {hold['run']}"], lines
     assert factory.vouched(tree, folder, folder / "runs" / "held.md")
     assert (
-        factory.holding.held(folder) == ["288"] and factory.holding.held_approves(folder) == "build"
+        factory.run_records.held(folder) == ["288"]
+        and factory.run_records.held_approves(folder) == "build"
     )
     files = _files(folder)
     # An hour on, so a record written again would carry another `SINCE:`.
@@ -580,7 +581,7 @@ def test_an_approving_hold_records_its_run_and_is_vouched(tmp_path, capsys, monk
     assert code == 0, out
     lines = (folder / "runs" / "held.md").read_text(encoding="utf-8").splitlines()
     assert len(lines) == 2 and lines[0] == "HELD: 288", lines
-    assert factory.holding.held_approves(folder) is None
+    assert factory.run_records.held_approves(folder) is None
 
 
 def test_a_hold_from_before_asks_again(tmp_path, capsys) -> None:
@@ -1150,7 +1151,7 @@ def test_a_release_is_spent_once(tmp_path, capsys) -> None:
     record = folder / "runs" / "held.md"
     assert record.read_text(encoding="utf-8").endswith(f"RELEASED: {out['released']}\n")
     assert factory.vouched(tree, folder, record)
-    assert factory.holding.held_approves(folder) is None
+    assert factory.run_records.held_approves(folder) is None
     files = _files(folder)
     code, out = _run(capsys, factory.holding.cmd_hold, tree, "008", None, None, None, True)
     assert code == 1 and _files(folder) == files, out
@@ -1178,7 +1179,9 @@ def test_a_stop_that_asks_spends_the_yes(tmp_path, capsys, monkeypatch) -> None:
     state = _waits(capsys, tree)["released"]
     assert state["starts"] is False and state["voided"], state
     assert record.read_text(encoding="utf-8") == text + f"RELEASED: {state['voided']}\n"
-    assert factory.vouched(tree, folder, record) and factory.holding.held_approves(folder) is None
+    assert (
+        factory.vouched(tree, folder, record) and factory.run_records.held_approves(folder) is None
+    )
     _git(root, "rm", "-q", ".sdlc/factory.toml")
     _git(root, "commit", "-qm", "rounds as they were")
     assert _waits(capsys, tree)["released"] is None, "the cause cleared, and nothing starts"
@@ -1196,7 +1199,7 @@ def test_a_hold_still_waiting_keeps_its_yes(tmp_path, capsys) -> None:
     assert state["starts"] is False and state["why"] == ["still waits on 288"], state
     assert "voided" not in state, state
     assert record.read_text(encoding="utf-8") == text, "a hold only still waiting is unspent"
-    assert factory.holding.held_approves(folder) == "build"
+    assert factory.run_records.held_approves(folder) == "build"
     _close(root, "288-open-one")
     assert _waits(capsys, tree)["released"]["starts"] is True, "and it starts once they land"
 

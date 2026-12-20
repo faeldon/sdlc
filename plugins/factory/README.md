@@ -461,8 +461,8 @@ spec.
   command, whether its script reached the log (`ran`) and whether the result event's
   `permission_denials` listed it (`refused`), in `tests/fixtures/shell-prefix/permissions.json`
   with the `claude` version and the date. Where the plugin's tests still read it as matching the
-  agent's own command, raise `RULES_MATCH_CONFIRMED` to that version in `factory.py` and
-  `factory_records.py`; where they don't, the reading has changed and per-command holds need a
+  agent's own command, raise `RULES_MATCH_CONFIRMED` to that version in `sdlc`'s
+  `scripts/run_records.py`; where they don't, the reading has changed and per-command holds need a
   change of their own. A host's `deny`
   and `ask` Bash rules still hold the session whole, whatever the finding, so a later `claude`
   that matched the wrapper could never unbind one. A Bash call with a heredoc or a `<` of its own
@@ -1556,9 +1556,13 @@ review, which bugs escaped and through which diff
 (`escapes`), the slice of code to look at (`slice`), a report folder (`report-dir`) and the eval's
 scores (`score`). It never imports `sdlc.py`: installed from the marketplace, each plugin is cached
 on its own, so it reads the register and the `Close` commits' trailers with copies of `sdlc.py`'s
-parsing, pinned by tests. For `fresh`, `upgrade`, landing, the seed path (`config`, `status
---json`, `new` and `sync`) and autopilot (`new`, `status --json`, `config`) alone it runs the
-`sdlc.py` of its own version, beside it (`sdlc-path`: the clone's, or
+parsing, pinned by tests. A run's records are the exception: they are read in `sdlc`'s
+`scripts/run_records.py` alone, which both scripts load by path, the factory from beside the
+`sdlc.py` of its own version (`sdlc_path()`), so a record the factory adds or changes is parsed in
+that one module. Every command loads it as it starts, so without the `sdlc` of its own version
+beside it, the factory runs no command: it exits 1, saying why in one line. For `fresh`,
+`upgrade`, landing, the seed path (`config`, `status --json`, `new` and `sync`) and autopilot
+(`new`, `status --json`, `config`) alone it runs that `sdlc.py` (`sdlc-path`: the clone's, or
 the cache's), so ship, base, upgrade, new and close have one implementation; another version is
 refused.
 
@@ -1583,7 +1587,7 @@ The machine's pool (the budget and the weights, the gate queue and its slots, th
 records they leave, admission by measured fit, and the memory and CPU readings) lives in
 `scripts/machine_pool.py`, loaded and bound the same way. Its docstring is the pool's rules, and
 *One machine budget* and `MACHINE.md` say what a person sees of them. Its constants stay in
-`factory.py`, where core's copies are pinned.
+`factory.py`, but for its records' names, read in `run_records.py`.
 
 The person's writes mid-run, `tell` into a change's `decisions.md` and `instruct` into the
 supervisor ledger (`cmd_instruct()`), stay in `factory.py`, each refused in an agent's session.
@@ -1608,7 +1612,8 @@ code that moves a host's branches, live in `scripts/train.py`, loaded and bound 
 listed in this repo's `[review] sensitive` too; it commits nothing, leaving every commit to
 `landing.py`. The patch round's commands (`patch`, `patch-verdicts`) and their own readers live in
 `scripts/patch_round.py`, loaded and bound the same way, its constants and record readers left in
-`factory.py`, where core's copies are pinned. Each docstring is its module's rules: change a rule
+`factory.py`, but for its records' names, read in `run_records.py`. Each docstring is its module's
+rules: change a rule
 there, not here.
 
 ## License

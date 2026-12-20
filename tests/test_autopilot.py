@@ -46,7 +46,9 @@ def no_env(monkeypatch):
 
 def _under_lock(root: Path, monkeypatch):
     """The run lock held by this process, as the loop holds it, and the env its children get."""
-    monkeypatch.setenv(factory.AUTOPILOT_RUN_ENV, str(_common(root) / factory.AUTOPILOT_RUN_LOCK))
+    monkeypatch.setenv(
+        factory.AUTOPILOT_RUN_ENV, str(_common(root) / factory.run_records.AUTOPILOT_RUN_LOCK)
+    )
     return ap.autopilot_lock(root)
 
 
@@ -102,7 +104,7 @@ def test_by_autopilot_is_refused_without_the_run_lock(tmp_path, capsys, monkeypa
     monkeypatch.delenv(factory.AUTOPILOT_RUN_ENV, raising=False)
     if case == "free":
         monkeypatch.setenv(
-            factory.AUTOPILOT_RUN_ENV, str(_common(root) / factory.AUTOPILOT_RUN_LOCK)
+            factory.AUTOPILOT_RUN_ENV, str(_common(root) / factory.run_records.AUTOPILOT_RUN_LOCK)
         )
     common = _common(root)
     before = (_files(folder), sorted(p.name for p in common.iterdir()))
@@ -110,7 +112,8 @@ def test_by_autopilot_is_refused_without_the_run_lock(tmp_path, capsys, monkeypa
         assert held
         if case == "other repo":
             monkeypatch.setenv(
-                factory.AUTOPILOT_RUN_ENV, str(_common(other) / factory.AUTOPILOT_RUN_LOCK)
+                factory.AUTOPILOT_RUN_ENV,
+                str(_common(other) / factory.run_records.AUTOPILOT_RUN_LOCK),
             )
         *calls, _ = _by_autopilot_calls(root)
         for name, call in calls:
@@ -119,7 +122,7 @@ def test_by_autopilot_is_refused_without_the_run_lock(tmp_path, capsys, monkeypa
             assert factory.BY_AUTOPILOT_REFUSED in out["refusals"], (name, out)
     after = (_files(folder), sorted(p.name for p in common.iterdir() if p.name != "index.lock"))
     assert after[0] == before[0], "nothing written in the folder"
-    assert not (common / factory.train.TRAIN_STATE).exists(), "no train begun"
+    assert not (common / factory.run_records.TRAIN_STATE).exists(), "no train begun"
 
 
 def test_autopilot_decision_is_ticked_but_never_the_persons(tmp_path, capsys, monkeypatch) -> None:
@@ -160,10 +163,10 @@ def test_autopilot_decision_is_ticked_but_never_the_persons(tmp_path, capsys, mo
     code, out = _run(capsys, factory.cmd_answer, root, "008", "D6", "autopilot")
     assert code == 1 and "isn't open" in out["refusals"][0], out
     text = path.read_text(encoding="utf-8")
-    assert f"{DEFAULT_LINE.replace('[ ]', '[x]')}{factory.DECIDED_AUTOPILOT}" in text
+    assert f"{DEFAULT_LINE.replace('[ ]', '[x]')}{factory.run_records.DECIDED_AUTOPILOT}" in text
     assert " → decided: " not in text.replace("D6 (builder round 1, default): Log it? →", "")
     ledger = {d["id"]: d for d in factory.read_ledger(folder)}
-    assert ledger["D1"]["answer"] == factory.KEPT_ANSWER
+    assert ledger["D1"]["answer"] == factory.run_records.KEPT_ANSWER
     assert ledger["D2"]["answer"] == "30 days"
     assert ledger["D3"]["open"] and ledger["D3"]["answer"] is None
     for ident in ("D1", "D2"):
@@ -201,11 +204,11 @@ def test_autopilot_records_are_never_the_persons() -> None:
     """R23: what autopilot writes in a change's folder is never a person's record: a ledger line it
     answered is no kept, changed or answered call in the records' counts, and `findings.md` gains
     no `By:` value for it."""
-    fr = sdlc.factory_records
+    fr = sdlc.run_records
     ledger = (
         "# Decisions\n\n"
         "- [x] D1 (builder round 1, default): Page at 50? → decided by autopilot: "
-        f"{factory.KEPT_ANSWER}\n"
+        f"{factory.run_records.KEPT_ANSWER}\n"
         "- [x] D2 (approver round 1, look): Colours → decided by autopilot: seen\n"
     )
     files = {"decision.md": "DECISION: READY\n", "decisions.md": ledger}
@@ -220,7 +223,6 @@ def test_autopilot_records_are_never_the_persons() -> None:
     assert counts["defaults"]["autopilot"] == 1 and counts["looks"]["autopilot"] == 1
     assert counts["defaults"]["kept"] == counts["defaults"]["changed"] == 0
     assert counts["looks"]["seen"] == 0
-    assert fr.DECIDED_AUTOPILOT == factory.DECIDED_AUTOPILOT
     assert "autopilot" not in sdlc.SHIP_PASSES
 
 
@@ -230,7 +232,7 @@ def test_autopilot_records_are_never_the_persons() -> None:
 def _config(**over) -> dict:
     cfg = dict(ap.CONFIG)
     cfg["debt_weights"] = dict(ap.DEBT_WEIGHTS)
-    base = {k: ap.RISK_OTHER for k in factory.landing.SIGNAL_KINDS}
+    base = {k: factory.run_records.RISK_OTHER for k in factory.landing.SIGNAL_KINDS}
     cfg["risk_weights"] = {**base, **ap.RISK_WEIGHTS, **ap.RISK_FACTORS}
     cfg["guards"] = []
     return {**cfg, **over}
@@ -249,11 +251,11 @@ def test_review_debt_is_counted_by_kind() -> None:
         {"kind": "other", "change": "009-b", "id": "x"},
     ]
     state = {"config": _config(), "calls": calls}
-    debt = ap.review_debt(state)
+    debt = factory.run_records.review_debt(state)
     assert debt["spent"] == 1 + 2 + 3 + 2 + 1 and debt["limit"] == 40
     assert debt["by_kind"] == {"default": 1, "look": 2, "blocking": 3, "spec": 2, "intent": 1}
     heavy = {"config": _config(debt_weights={**ap.DEBT_WEIGHTS, "look": 10}), "calls": calls}
-    assert ap.review_debt(heavy)["spent"] == 1 + 10 + 3 + 2 + 1, "a weight is read"
+    assert factory.run_records.review_debt(heavy)["spent"] == 1 + 10 + 3 + 2 + 1, "a weight is read"
 
 
 def test_every_signal_has_a_kind(tmp_path, capsys, monkeypatch) -> None:
@@ -502,7 +504,7 @@ def test_change_risk_weighs_pushed_and_stacked() -> None:
         },
         "012-e": {"place": "ready", "signals": signals},
     }
-    risk = ap.change_risk({"config": _config(), "changes": changes})
+    risk = factory.run_records.change_risk({"config": _config(), "changes": changes})
     one = 3 + 1 + 1  # sensitive, cases once, impact not major
     assert risk["by_change"] == {
         "008-a": one,
@@ -669,7 +671,7 @@ def test_autopilot_begin_refusals(tmp_path, capsys, fake_sdlc, no_env, case, why
         _on_main(root, toml)
     usd = None if case == "no dollars" else 10.0
     hours = None if case == "no hours" else 2.0
-    state = _common(root) / factory.AUTOPILOT_STATE
+    state = _common(root) / factory.run_records.AUTOPILOT_STATE
     if case == "a run is begun":
         state.write_text(json.dumps({"id": "x", "started": "2026-11-21T00:00:00Z"}), "utf-8")
     before = _tree_state(root)
@@ -918,7 +920,7 @@ class Steps:
         monkeypatch.setattr(factory, "_sdlc", self.sdlc)
         monkeypatch.setattr(factory.landing, "_checks_now", lambda folder, tree: ([], None))
         monkeypatch.setenv(
-            factory.AUTOPILOT_RUN_ENV, str(_common(main) / factory.AUTOPILOT_RUN_LOCK)
+            factory.AUTOPILOT_RUN_ENV, str(_common(main) / factory.run_records.AUTOPILOT_RUN_LOCK)
         )
 
     def sdlc(self, args, cwd, *, pinned=False):
@@ -947,7 +949,7 @@ class Steps:
         return {"argv": list(argv), "code": code, "out": out, "said": ""}
 
     def reply(self, argv: list[str], cwd: Path) -> dict:
-        run = next((self.main / factory.REPORTS / "autopilot").iterdir())
+        run = next((self.main / factory.run_records.REPORTS / "autopilot").iterdir())
         if argv[:3] == ["agent", "--task", "wave"]:
             wave = self.wave if isinstance(self.wave, str) else self.wave.pop(0)
             if isinstance(wave, list | dict):
@@ -1480,7 +1482,7 @@ def test_escalations_are_answered_as_defaults_and_recorded(tmp_path, capsys, mon
         "D2 (builder round 1, blocking): Keep drafts 30 days or forever? → decided by "
         "autopilot: 30 days" in ledger
     )
-    assert f"→ decided by autopilot: {factory.KEPT_ANSWER}" in ledger
+    assert f"→ decided by autopilot: {factory.run_records.KEPT_ANSWER}" in ledger
     assert " → decided: " not in ledger
     decided = [a for _, a in steps.ran("agent") if "decided" in a]
     assert decided == [["agent", name[:3], "--task", "decided", "--decision", "D2"]]
@@ -1574,7 +1576,7 @@ def test_a_reviewer_s_default_a_later_build_made_lands(tmp_path, capsys, monkeyp
     assert mine["place"] == "landed", mine
     assert (
         f"D1 (security reviewer round 1, default): Guard `[review] sensitive`? Assuming "
-        f"yes. → decided by autopilot: {factory.KEPT_ANSWER}"
+        f"yes. → decided by autopilot: {factory.run_records.KEPT_ANSWER}"
         in (folder / "decisions.md").read_text(encoding="utf-8")
     )
 
@@ -1735,7 +1737,9 @@ def test_held_change_and_its_dependents_never_land(tmp_path, capsys, monkeypatch
 
 
 def _stage_of(folder: Path) -> str | None:
-    return factory.frontmatter((folder / "intent.md").read_text(encoding="utf-8")).get("stage")
+    return factory.run_records.frontmatter((folder / "intent.md").read_text(encoding="utf-8")).get(
+        "stage"
+    )
 
 
 def _held_change(tmp_path, capsys, monkeypatch, readings, refuse_test: int = 0) -> tuple:
@@ -2043,7 +2047,9 @@ def test_autopilot_never_runs_fable(tmp_path, capsys, monkeypatch, no_env) -> No
     folder = root / ".sdlc" / "work" / NAME
     code, out = _run(capsys, factory.cmd_agent, root, "008", "review", "security", None)
     assert code == 1 and "autopilot never runs a session on Fable: the security" in out["problem"]
-    assert started == [] and not (folder / factory.SESSION_STARTS).exists(), "nothing started"
+    assert started == [] and not (folder / factory.run_records.SESSION_STARTS).exists(), (
+        "nothing started"
+    )
 
 
 @pytest.mark.portable
@@ -2155,7 +2161,7 @@ def test_a_real_step_passes_by_autopilot_and_an_agents_env_never_does(
     with ap.autopilot_lock(root) as held:
         assert held
         monkeypatch.setenv(
-            factory.AUTOPILOT_RUN_ENV, str(_common(root) / factory.AUTOPILOT_RUN_LOCK)
+            factory.AUTOPILOT_RUN_ENV, str(_common(root) / factory.run_records.AUTOPILOT_RUN_LOCK)
         )
         code, replies, problem, *_ = factory._claude(
             ["claude", "-p", "answer D2", "--agent", "sdlc-factory:builder"], root
@@ -2164,7 +2170,7 @@ def test_a_real_step_passes_by_autopilot_and_an_agents_env_never_does(
         agent = json.loads(said.read_text(encoding="utf-8"))
         assert factory.BY_AUTOPILOT_REFUSED in agent["refusals"], agent
         ok = ap.run_step(root, argv, root)
-    assert ok["code"] == 0 and ok["out"]["answer"] == factory.KEPT_ANSWER, ok
+    assert ok["code"] == 0 and ok["out"]["answer"] == factory.run_records.KEPT_ANSWER, ok
     ledger = {d["id"]: d for d in factory.read_ledger(folder)}
     assert ledger["D1"]["decided_by"] == "autopilot" and ledger["D2"]["open"]
 
@@ -2439,8 +2445,8 @@ def test_autopilot_run_lands_a_seed_through_real_subprocesses(tmp_path, monkeypa
     intent = _git(root, "show", f"{last}^:.sdlc/work/{name}/intent.md")
     ledger = _git(root, "show", f"{last}^:.sdlc/work/{name}/decisions.md")
     assert re.search(r"^opened_by: autopilot$", intent, re.M), intent
-    assert f"{factory.DECIDED_AUTOPILOT}{RECOMMENDED}" in ledger, ledger
-    assert factory.DECIDED not in ledger, ledger
+    assert f"{factory.run_records.DECIDED_AUTOPILOT}{RECOMMENDED}" in ledger, ledger
+    assert factory.run_records.DECIDED not in ledger, ledger
     agents = {c["agent"] for c in calls()}
     assert {"autopilot-planner", "intent-writer", "builder", "approver"} <= agents, agents
 
@@ -2970,7 +2976,7 @@ def test_a_run_begun_without_a_goal_resumes(tmp_path, capsys, monkeypatch) -> No
         root, monkeypatch, {S1: _draft("keep-drafts")}, [[S1], []], {"keep-drafts": ["stop"]}
     )
     _begin(root, capsys)
-    path = _common(root) / factory.AUTOPILOT_STATE
+    path = _common(root) / factory.run_records.AUTOPILOT_STATE
     old = json.loads(path.read_text(encoding="utf-8"))
     for key in ("goal", "register", "plans"):
         old.pop(key)
@@ -3386,9 +3392,11 @@ def test_autopilot_lands_shown_notes_as_its_own(tmp_path) -> None:
     assert "shown" in factory.landing.SIGNAL_KINDS
     signals = [("shown", "notes to see at landing: 1")]
     changes = {"008-a": {"place": "landed", "signals": signals}}
-    risk = ap.change_risk({"config": _config(), "changes": changes})
-    assert risk["by_change"] == {"008-a": ap.RISK_OTHER}, risk
-    quiet = ap.change_risk({"config": _config(), "changes": {"008-a": {"place": "landed"}}})
+    risk = factory.run_records.change_risk({"config": _config(), "changes": changes})
+    assert risk["by_change"] == {"008-a": factory.run_records.RISK_OTHER}, risk
+    quiet = factory.run_records.change_risk(
+        {"config": _config(), "changes": {"008-a": {"place": "landed"}}}
+    )
     assert quiet["by_change"] == {"008-a": 0}
 
 
@@ -3420,8 +3428,10 @@ def test_autopilots_replies_are_filed_redacted(tmp_path, capsys, monkeypatch, ta
     root = _repo(tmp_path, ENABLED + (REDACTS if redact else ""))
     reply = "Planned: Widget-7 first, then widget-42.\n"
     monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, [reply], None, None))
-    (_common(root) / factory.AUTOPILOT_STATE).write_text('{"id": "run-1"}', encoding="utf-8")
-    run = root / factory.REPORTS / "autopilot" / "run-1"
+    (_common(root) / factory.run_records.AUTOPILOT_STATE).write_text(
+        '{"id": "run-1"}', encoding="utf-8"
+    )
+    run = root / factory.run_records.REPORTS / "autopilot" / "run-1"
     (run / "briefs").mkdir(parents=True)
     brief = "wave.md" if task == "wave" else f"intent-{S1}.md"
     (run / "briefs" / brief).write_text("Do it.\n", encoding="utf-8")
@@ -3449,8 +3459,10 @@ def test_autopilots_sessions_get_their_effort(tmp_path, capsys, monkeypatch, tas
     key = "autopilot-planner" if task == "wave" else "intent-writer"
     for effort in ("low", "default"):
         root = _repo(tmp_path / effort, ENABLED + f'[effort]\n{key} = "{effort}"\n')
-        (_common(root) / factory.AUTOPILOT_STATE).write_text('{"id": "run-1"}', encoding="utf-8")
-        run = root / factory.REPORTS / "autopilot" / "run-1"
+        (_common(root) / factory.run_records.AUTOPILOT_STATE).write_text(
+            '{"id": "run-1"}', encoding="utf-8"
+        )
+        run = root / factory.run_records.REPORTS / "autopilot" / "run-1"
         (run / "briefs").mkdir(parents=True)
         brief = "wave.md" if task == "wave" else f"intent-{S1}.md"
         (run / "briefs" / brief).write_text("Do it.\n", encoding="utf-8")

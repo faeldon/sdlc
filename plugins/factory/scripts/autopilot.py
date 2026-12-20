@@ -2,9 +2,10 @@
 
 What lives here is `factory.py autopilot` (`cmd_autopilot()`): `--preview`, which words the one
 WAIT and writes nothing; `--begin`, which fixes the run's bounds and the base branch's
-`[autopilot]` in `AUTOPILOT_STATE`, in the git common dir, never in a tree; `--run`, the loop, under
-`factory.AUTOPILOT_RUN_LOCK`; `--cancel`, which writes `AUTOPILOT_CANCEL`, read between steps; and
-`--summary`, read-only. This repo lists the file in `[review] sensitive` beside `landing.py`.
+`[autopilot]` in `AUTOPILOT_STATE`, in the git common dir, never in a tree; `--run`, the loop,
+under `run_records.AUTOPILOT_RUN_LOCK`; `--cancel`, which writes `AUTOPILOT_CANCEL`, read between
+steps; and `--summary`, read-only. This repo lists the file in `[review] sensitive` beside
+`landing.py`.
 
 The loop is this script, never an agent. Each judgment goes to a fresh agent session with no
 Write, through `factory.py agent` (the planner's `wave`, the intent-writer's `intent`, the build's
@@ -70,7 +71,6 @@ RISK_WEIGHTS = {"sensitive": 3, "impact": 3, "escalated": 3, "resolved": 2, "unb
 # The kinds the landing no longer gives, since it never edits code (456 R7): a host's weight for
 # one is a warning naming it retired, never a refusal.
 RETIRED_RISK = ("fixed", "kept")
-RISK_OTHER = 1
 RISK_FACTORS = {"pushed": 2.0, "stacked": 1.5}
 
 
@@ -159,7 +159,7 @@ def autopilot_lock(root: Path) -> Iterator[bool]:
     if where is None:
         yield True
         return
-    fd = os.open(where / factory.AUTOPILOT_RUN_LOCK, os.O_RDWR | os.O_CREAT, 0o644)
+    fd = os.open(where / factory.run_records.AUTOPILOT_RUN_LOCK, os.O_RDWR | os.O_CREAT, 0o644)
     try:
         held = factory._try_lock(fd)
         try:
@@ -198,7 +198,10 @@ def autopilot_config(root: Path) -> tuple[dict, list[str]]:
     )
     warnings += more
     kinds = {*factory.landing.SIGNAL_KINDS, *RISK_FACTORS}
-    base_risk = {**{k: RISK_OTHER for k in factory.landing.SIGNAL_KINDS}, **RISK_WEIGHTS}
+    base_risk = {
+        **{k: factory.run_records.RISK_OTHER for k in factory.landing.SIGNAL_KINDS},
+        **RISK_WEIGHTS,
+    }
     retired = {k: v for k, v in risk.items() if k in RETIRED_RISK}
     warnings += [
         f"autopilot.risk_weights.{k} is retired: the landing no longer makes a fix, and what it "
@@ -254,7 +257,7 @@ def bounds_of(
 
 def state_path(main: Path) -> Path | None:
     where = factory._slot_dir(main)
-    return where / factory.AUTOPILOT_STATE if where else None
+    return where / factory.run_records.AUTOPILOT_STATE if where else None
 
 
 def read_state(main: Path) -> dict | None:
@@ -279,7 +282,7 @@ def write_state(main: Path, state: dict) -> None:
 def run_path(main: Path, state: dict) -> Path:
     """`.sdlc/reports/autopilot/<started>/` in the main checkout, a folder that ignores itself:
     the run's briefs, the planner's and intent-writer's replies, `escalations.md`, `summary.md`."""
-    return main / factory.REPORTS / "autopilot" / state["id"]
+    return main / factory.run_records.REPORTS / "autopilot" / state["id"]
 
 
 def run_dir(main: Path, state: dict) -> Path:
@@ -510,7 +513,7 @@ def register_ids(main: Path) -> list[str]:
     for line in lines:
         if factory.FENCE_RE.match(line):
             fenced = not fenced
-        elif not fenced and (m := factory.ENTRY_RE.match(line)):
+        elif not fenced and (m := factory.run_records.ENTRY_RE.match(line)):
             ids.append(m.group(1))
     return list(dict.fromkeys(ids))
 
@@ -523,45 +526,6 @@ def alternatives(ranked: list[dict], chosen: str) -> list[dict]:
 
 
 # ---------------------------------------------------------------- the budgets (R24–R27)
-
-
-def review_debt(state: dict) -> dict:
-    """The run's review debt: the sum, over its calls, of each kind's weight (R24), every call
-    counted once by its kind, change and id, and what spent it, by kind."""
-    weights = state["config"]["debt_weights"]
-    seen, by_kind = set(), {}
-    for call in state.get("calls") or []:
-        key = (call.get("kind"), call.get("change"), call.get("id"))
-        if key in seen or call.get("kind") not in weights:
-            continue
-        seen.add(key)
-        by_kind[call["kind"]] = by_kind.get(call["kind"], 0) + weights[call["kind"]]
-    return {"spent": sum(by_kind.values()), "limit": state["config"]["debt"], "by_kind": by_kind}
-
-
-def change_risk(state: dict) -> dict:
-    """The run's change risk over the changes it landed (R26): for each, its signal kinds'
-    weights summed, each kind once (`impact` at its weight only for a major impact), times
-    `pushed` when its close pushed and `stacked` when its train held more than one change."""
-    weights = state["config"]["risk_weights"]
-    by_change = {}
-    for name, mine in (state.get("changes") or {}).items():
-        if mine.get("place") != "landed":
-            continue
-        total = 0.0
-        for kind in sorted({k for k, _ in mine.get("signals") or []}):
-            texts = [t for k, t in mine["signals"] if k == kind]
-            if kind == "impact" and "impact: major" not in texts:
-                total += RISK_OTHER
-            else:
-                total += weights.get(kind, RISK_OTHER)
-        if mine.get("pushed"):
-            total *= weights["pushed"]
-        if mine.get("stacked"):
-            total *= weights["stacked"]
-        by_change[name] = round(total, 2)
-    spent = round(sum(by_change.values()), 2)
-    return {"spent": spent, "limit": state["config"]["risk"], "by_change": by_change}
 
 
 def run_usd(main: Path, state: dict) -> float:
@@ -578,7 +542,7 @@ def run_usd(main: Path, state: dict) -> float:
 def spent(main: Path, state: dict) -> list[str]:
     """Why nothing new may start (R27): a budget reached, the dollar cap or the hours spent."""
     why = []
-    debt, risk = review_debt(state), change_risk(state)
+    debt, risk = factory.run_records.review_debt(state), factory.run_records.change_risk(state)
     if debt["spent"] >= debt["limit"]:
         why.append(f"review debt {debt['spent']} reached its limit {debt['limit']}")
     if risk["spent"] >= risk["limit"]:
@@ -671,7 +635,7 @@ def code_changed(state: dict) -> list[str]:
 
 def _env(main: Path) -> dict[str, str]:
     where = factory._slot_dir(main)
-    lock = str(where / factory.AUTOPILOT_RUN_LOCK) if where else "held"
+    lock = str(where / factory.run_records.AUTOPILOT_RUN_LOCK) if where else "held"
     return {**factory.loop_env(), factory.AUTOPILOT_RUN_ENV: lock}
 
 
@@ -855,7 +819,8 @@ def unbuilt_defaults(folder: Path, lines: list[dict]) -> list[dict]:
     """The defaults among the ledger's `lines` the build never made (218): a line a builder raised
     is its own build, but one a reviewer or the approver raised counts as built only when a
     builder report of a later round (`build/round-<R>.md`, R past the round its `source` names)
-    holds a `- BUILT: D<n>` line for it, outside a code fence (`factory.unfenced_lines()`, 228 R8).
+    holds a `- BUILT: D<n>` line for it, outside a code fence (`run_records.unfenced_lines()`,
+    228 R8).
     `hold_causes()` passes the open ones autopilot would answer, kept here, its one caller, since
     `cmd_ask()` reads `factory.unbuilt_answers()` (456). Each as its id, source and question."""
     built: dict[str, int] = {}
@@ -863,8 +828,8 @@ def unbuilt_defaults(folder: Path, lines: list[dict]) -> list[dict]:
         m = re.fullmatch(r"round-(\d+)\.md", path.name)
         if not m:
             continue
-        for line in factory.unfenced_lines(path.read_text(encoding="utf-8")):
-            if b := factory.BUILT_RE.match(line):
+        for line in factory.run_records.unfenced_lines(path.read_text(encoding="utf-8")):
+            if b := factory.run_records.BUILT_RE.match(line):
                 built[b.group(1)] = max(built.get(b.group(1), 0), int(m.group(1)))
     found = []
     for d in lines:
@@ -900,7 +865,7 @@ def hold_causes(main: Path, tree: Path, folder: Path, mine: dict) -> list[str]:
                       "guards says: a run never lands the code it runs)")  # fmt: skip
     decision = folder / "decision.md"
     if factory.read_decision(folder)[0] == "ESCALATE":
-        if factory.reconsider_section(decision.read_text(encoding="utf-8")):
+        if factory.run_records.reconsider_section(decision.read_text(encoding="utf-8")):
             causes.append("the approver asks to reconsider the approach")
         if any(r["kind"] == "gate" for r in factory.escalation_reasons(folder)):
             causes.append("the approver escalated on the gate")
@@ -1103,7 +1068,7 @@ def seed_text(main: Path, seed: str) -> str:
     lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
     out, inside = [], False
     for line in lines:
-        m = factory.ENTRY_RE.match(line)
+        m = factory.run_records.ENTRY_RE.match(line)
         if m:
             inside = m.group(1) == seed
         elif inside and factory.ENTRY_END_RE.match(line):
@@ -1141,7 +1106,7 @@ def open_seed(
     to = (result["out"] or {}).get("to")
     reply = (main / to).read_text(encoding="utf-8") if to and (main / to).is_file() else ""
     _, draft, _ = factory.split_draft(reply)
-    meta = factory.frontmatter(draft)
+    meta = factory.run_records.frontmatter(draft)
     slug, tier = _slug(meta.get("slug") or ""), meta.get("tier")
     if not slug or tier not in ("1", "2"):
         return {"seed": seed, "hold": "the intent-writer's draft has no slug or tier 1|2",
@@ -1715,7 +1680,10 @@ def hand_back(main: Path, state: dict) -> None:
         intent = tree / factory.work_rel(tree) / name / "intent.md"
         if not intent.is_file():
             continue
-        if factory.frontmatter(intent.read_text(encoding="utf-8")).get("stage") != "build":
+        if (
+            factory.run_records.frontmatter(intent.read_text(encoding="utf-8")).get("stage")
+            != "build"
+        ):
             continue
         result = run_step(main, commands("finish", num=name.split("-")[0])[0], tree)
         if why := _failed(result):
@@ -1778,7 +1746,8 @@ def summary(main: Path, state: dict) -> dict:
         "left": {s: {"kind": m["left"], "why": m["why"].split(": ", 1)[-1]}
                  for s, m in (state.get("seeds") or {}).items() if m.get("left")},
         "calls": len(state.get("calls") or []),
-        "debt": review_debt(state), "risk": change_risk(state),
+        "debt": factory.run_records.review_debt(state),
+        "risk": factory.run_records.change_risk(state),
         "goal": state.get("goal"), "plans": state.get("plans") or [],
         "register": register_moved(main, state),
     }  # fmt: skip

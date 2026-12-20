@@ -55,8 +55,9 @@ is broken by id, and the overlaps say why.
 The line between here and `factory.py` is a rule `tests/test_modules.py` holds: a function lives
 here when it is one of the park's or readiness's named entries or only code here calls it;
 anything `factory.py` or another of its modules also calls stays there. So `factory.py` keeps every
-constant, regex and path this code reads (`factory_records.py`'s copies of `PARKED` and its regexes
-are pinned against `factory.py`'s globals), the clock (`_clock()`, `_stamp_time()`, `_stamp_of()`),
+constant, regex and path this code reads but the park record's own names and its reader, which are
+`run_records.py`'s (`PARKED` and its regexes, `read_park()`), read as `factory.run_records.<name>`,
+the clock (`_clock()`, `_stamp_time()`, `_stamp_of()`),
 and the `park` and `ready` commands' adapters in its registry.
 
 `factory.py` loads this file by path and binds `factory` here to a live view of its own names right
@@ -123,7 +124,7 @@ def busy_of(code: int | None, output: str, cfg: dict, root: Path | None = None) 
     found = {m.group(1).lower(): m.group(2) for m in factory.BUSY_RE.finditer(output or "")}
 
     def clean(value: str) -> str:
-        value = factory.CONTROL_RE.sub("", " ".join(value.split()))
+        value = factory.run_records.CONTROL_RE.sub("", " ".join(value.split()))
         return (factory._placeholders(value, root) if root else factory._defused(value))[
             : factory.BUSY_CUT
         ]
@@ -191,36 +192,6 @@ def park_text(fields: dict, notes: list[str]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def read_park(text: str) -> dict | None:
-    """`runs/parked.md`'s fields, or None when it doesn't open with `PARKED:` or lacks any key
-    line: `step`, `round`, `resource`, `holder`, `since`, `retry`, `deadline` (stamps, as text),
-    `attempts` and its `notes`. The resource and holder reach a terminal, so a hand-edited
-    record's C0 and C1 control characters are dropped from them (299), and from each note, for
-    whatever shows one (318)."""
-    lines = text.splitlines()
-    step = factory.PARKED_RE.match(lines[0]) if lines else None
-    if not step:
-        return None
-
-    def field(regex: re.Pattern) -> str | None:
-        found = [m.group(1) for m in map(regex.match, lines) if m]
-        return found[0] if found else None
-
-    keys = {"round": factory.ROUND_RE, "resource": factory.RESOURCE_RE,
-            "holder": factory.HOLDER_RE, "since": factory.SINCE_RE, "retry": factory.RETRY_RE,
-            "deadline": factory.DEADLINE_RE, "attempts": factory.ATTEMPTS_RE}  # fmt: skip
-    out = {key: field(regex) for key, regex in keys.items()}
-    if not all(out.values()):
-        return None
-    out.update(step=step.group(1), round=int(out["round"]), attempts=int(out["attempts"]))
-    for key in ("resource", "holder"):
-        out[key] = factory.CONTROL_RE.sub("", out[key])
-    out["notes"] = [
-        factory.CONTROL_RE.sub("", m.group(1)) for m in map(factory.NOTE_RE.match, lines) if m
-    ]
-    return out
-
-
 def capped_park(park: dict, cfg: dict) -> dict:
     """`park` with its deadline cut to `SINCE` plus the base branch's `[park] deadline`, whatever
     the file says (R8), and its retry to that deadline."""
@@ -234,9 +205,9 @@ def park_now(root: Path, folder: Path, cfg: dict, now: datetime) -> dict | None:
     """The change's park as it stands, for `start` and `park`: its fields with the deadline cut
     to the base branch's (`capped_park()`), whether it is `expired` at `now`, and whether the
     records ledger `vouched` for it; None without a record or for one that won't read."""
-    path = folder / factory.PARKED
+    path = folder / factory.run_records.PARKED
     try:
-        park = read_park(path.read_text(encoding="utf-8"))
+        park = factory.run_records.read_park(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError):
         return None
     if park is None:
@@ -262,16 +233,16 @@ def _gate_busy(root: Path, folder: Path, n: int, busy: dict, cfg: dict, land: bo
     if land:
         out["problem"] = f"the landing's gate was answered {busy_line(busy)}: run it again then"
         return factory.emit(out, 1)
-    path = folder / factory.PARKED
+    path = folder / factory.run_records.PARKED
     old = None
     if path.is_file() and factory.vouched(root, folder, path):
-        old = read_park(path.read_text(encoding="utf-8"))
+        old = factory.run_records.read_park(path.read_text(encoding="utf-8"))
     fields, notes = park_fields(old, busy, cfg, factory._clock(), "gate", n)
     text = park_text(fields, notes)
     try:
         factory._vouch(root, folder, path, text)
     except OSError as e:
-        why = f"couldn't vouch for {factory.PARKED.as_posix()}, so wrote nothing: {e}"
+        why = f"couldn't vouch for {factory.run_records.PARKED.as_posix()}, so wrote nothing: {e}"
         return factory.emit({**out, "refusals": [why]}, 1)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8", newline="\n")
@@ -291,11 +262,11 @@ def _agent_busy(
     vouched before it is written and written atomically. A reviewer's park names its `role`
     (478), so a sibling reviewer's session leaves it (`drop_agent_park()`). `out` is what `agent`
     prints, given `parked`. Exit 0: a park is no failed step."""
-    path = folder / factory.PARKED
+    path = folder / factory.run_records.PARKED
     old = None
     if path.is_file() and factory.vouched(root, folder, path):
-        old = read_park(path.read_text(encoding="utf-8"))
-    busy = dict(factory.OUTSIDE_BUSY)
+        old = factory.run_records.read_park(path.read_text(encoding="utf-8"))
+    busy = dict(factory.run_records.OUTSIDE_BUSY)
     fields, notes = park_fields(old, busy, cfg, factory._clock(), "agent", n)
     if role:
         fields["role"] = role
@@ -305,7 +276,9 @@ def _agent_busy(
         path.parent.mkdir(parents=True, exist_ok=True)
         factory._write_atomic(path, text)
     except OSError as e:
-        why = f"couldn't vouch for or write {factory.PARKED.as_posix()}, so no park: {e}"
+        why = (
+            f"couldn't vouch for or write {factory.run_records.PARKED.as_posix()}, so no park: {e}"
+        )
         return factory.emit({**out, "refusals": [why]}, 1)
     print(f"{folder.name}: {busy_line(busy)}: parked until {fields['retry']}, deadline "
           f"{fields['deadline']}, no session started", file=sys.stderr, flush=True)  # fmt: skip
@@ -318,15 +291,17 @@ def drop_agent_park(folder: Path, task: str, role: str | None, rnd: int | None) 
     that won't read, is left as it is. Reviewers start together, so a `review` session of round
     `rnd` leaves a park another reviewer of that round wrote, its `ROLE:` not `role` (478): that
     reviewer's own session removes it, or `verdicts --record` once it is stale."""
-    path = folder / factory.PARKED
+    path = folder / factory.run_records.PARKED
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return
-    park = read_park(text)
+    park = factory.run_records.read_park(text)
     if park is None or park["step"] != "agent":
         return
-    owner = next((m.group(1) for m in map(factory.ROLE_RE.match, text.splitlines()) if m), None)
+    owner = next(
+        (m.group(1) for m in map(factory.run_records.ROLE_RE.match, text.splitlines()) if m), None
+    )
     if task == "review" and owner and owner != role and park["round"] == rnd:
         return
     path.unlink(missing_ok=True)
@@ -336,9 +311,9 @@ def drop_gate_park(folder: Path) -> None:
     """Remove a gate's park at a build round's attempt that isn't busy (222 R5), or a record that
     won't read; an `agent` park is left for `verdicts --record`, which removes one gone stale
     (475 R7)."""
-    path = folder / factory.PARKED
+    path = folder / factory.run_records.PARKED
     try:
-        park = read_park(path.read_text(encoding="utf-8"))
+        park = factory.run_records.read_park(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return
     except (OSError, UnicodeDecodeError):
@@ -365,14 +340,16 @@ def cmd_park(root: Path, ident: str, wait: bool = False, clear: bool = False) ->
     if refusal:
         return factory.emit({"refusals": [refusal]}, 1)
     cfg = factory.load_config(root)[0]
-    path = folder / factory.PARKED
+    path = folder / factory.run_records.PARKED
     if clear:
         out = {"change": folder.name, "cleared": False}
         if not path.is_file():
             return factory.emit(out)
         park = park_now(root, folder, cfg, factory._clock())
         if park is None:
-            why = f"{factory.PARKED.as_posix()} won't read: remove it by hand, then rerun"
+            why = (
+                f"{factory.run_records.PARKED.as_posix()} won't read: remove it by hand, then rerun"
+            )
             return factory.emit({**out, "refusals": [why]}, 1)
         if park["vouched"] and not park["expired"]:
             why = (f"parked on {park['resource']} until {park['deadline']}: it clears itself at "
@@ -423,7 +400,7 @@ def ready(root: Path) -> list[dict]:
         folder = path / factory.work_rel(path) / branch
         if not factory.DIR_RE.match(branch) or not (folder / "intent.md").is_file():
             continue
-        meta = factory.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
+        meta = factory.run_records.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
         decision, _ = factory.read_decision(folder)
         # `shipped` with its worktree still open: a landing stopped after its commit, to finish.
         if meta.get("stage") not in ("test", "shipped") or decision is None:

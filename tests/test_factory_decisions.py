@@ -451,7 +451,7 @@ def test_a_reason_is_filed_last_under_its_line(tmp_path, capsys) -> None:
     _build_report(root, 1, PAGING.replace("[default]", "[default: spec]"))
     _run(capsys, factory.cmd_decisions, root, "008")
     assert _ledger_text(root) == "# Decisions\n\n" + PAGING_LEDGER + "  - REASON: spec\n"
-    assert factory.QUESTION_REASON_RE.match("  - REASON: spec").group(1) == "spec"
+    assert factory.run_records.QUESTION_REASON_RE.match("  - REASON: spec").group(1) == "spec"
 
 
 def test_a_reason_is_filed_once_and_options_fill_above_it(tmp_path, capsys) -> None:
@@ -523,7 +523,7 @@ def _open_by_text(folder: Path) -> dict:
     """`open_ledger()` with each line number, in a field or a problem, given as the text there,
     which a reason line moves."""
     lines = (folder / "decisions.md").read_text(encoding="utf-8").splitlines()
-    found = sdlc.factory_records.open_ledger(folder)
+    found = sdlc.run_records.open_ledger(folder)
     problems = [re.sub(r"decisions\.md:(\d+)", lambda m: lines[int(m.group(1)) - 1], p)
                 for p in found["problems"]]  # fmt: skip
     return {k: [d | {"line": lines[d["line"] - 1]} for d in v] for k, v in found.items()
@@ -533,23 +533,23 @@ def _open_by_text(folder: Path) -> dict:
 LEDGER_READERS = {
     "read_ledger": lambda folder: factory.read_ledger(folder),
     "factory sub_lines": lambda folder: [
-        factory.sub_lines(lines[i + 1 :])
+        factory.run_records.sub_lines(lines[i + 1 :])
         for lines in [(folder / "decisions.md").read_text("utf-8").splitlines()]
         for i in range(len(lines))
-        if factory.LEDGER_RE.match(lines[i])
+        if factory.run_records.LEDGER_RE.match(lines[i])
     ],  # fmt: skip
     "records sub_lines": lambda folder: [
-        sdlc.factory_records.sub_lines(lines[i + 1 :])
+        sdlc.run_records.sub_lines(lines[i + 1 :])
         for lines in [(folder / "decisions.md").read_text("utf-8").splitlines()]
         for i in range(len(lines))
-        if sdlc.factory_records.LEDGER_RE.match(lines[i])
+        if sdlc.run_records.LEDGER_RE.match(lines[i])
     ],  # fmt: skip
     "open_ledger": _open_by_text,
-    "confirmed_defaults": lambda folder: sdlc.factory_records.confirmed_defaults(folder),
-    "run_counts": lambda folder: sdlc.factory_records.run_counts(*_files(folder)),
+    "confirmed_defaults": lambda folder: sdlc.run_records.confirmed_defaults(folder),
+    "run_counts": lambda folder: sdlc.run_records.run_counts(*_files(folder)),
     "autonomy_counts": lambda folder: {
         k: v
-        for k, v in sdlc.factory_records.autonomy_counts(*_files(folder)).items()
+        for k, v in sdlc.run_records.autonomy_counts(*_files(folder)).items()
         if k != "asked_reasons"
     },  # fmt: skip
 }
@@ -573,7 +573,7 @@ def _under(text: str) -> list[tuple[str, str]]:
     """Each indented line of a ledger with the id of the `D` line it sits under."""
     found, owner = [], None
     for line in text.splitlines():
-        if m := factory.LEDGER_RE.match(line):
+        if m := factory.run_records.LEDGER_RE.match(line):
             owner = m.group(2)
         elif line.startswith("  "):
             found.append((owner, line))
@@ -603,7 +603,7 @@ def test_a_tick_keeps_the_reason_under_its_line(tmp_path, capsys, monkeypatch) -
     assert "D5 (security round 1, default): Log it? → superseded by D7" in text
     assert _under(text) == [*before, ("D7", "  - REASON: scope")]
     path.write_text(REASONED_LEDGER, encoding="utf-8")
-    sdlc._tick_confirmed(folder, sdlc.factory_records.open_ledger(folder), ["D1", "D5"])
+    sdlc._tick_confirmed(folder, sdlc.run_records.open_ledger(folder), ["D1", "D5"])
     text = path.read_text("utf-8")
     assert _under(text) == before and text.count(" → decided: the assumed default") == 3
 
@@ -839,7 +839,7 @@ def test_ready_with_an_uncarried_default_is_mended(tmp_path, capsys, case) -> No
 
 def _closes_rows(root: Path) -> list[dict]:
     """The records ledger's `closes` rows."""
-    ledger = factory._slot_dir(root) / factory.RECORDS_LEDGER
+    ledger = factory._slot_dir(root) / factory.run_records.RECORDS_LEDGER
     lines = ledger.read_text(encoding="utf-8").splitlines() if ledger.is_file() else []
     return [row for row in map(json.loads, lines) if "closes" in row]
 
@@ -932,7 +932,7 @@ def test_confirm_on_an_escalate_still_needs_deciding(tmp_path, capsys) -> None:
     out = _verdicts(root, capsys)
     assert (out["next"], out["problems"], out["assumed"]) == ("done", [], ["D1"]), out
     folder = root / ".sdlc" / "work" / NAME
-    found = sdlc.factory_records.reading(folder)
+    found = sdlc.run_records.reading(folder)
     rec = {"id": "008", "stage": "test", "problems": []}
     rec |= {k: found[k] for k in ("decision", "assumed", "ledger_lines")}
     rec["needs"] = sdlc.needs_of(rec)
@@ -953,7 +953,7 @@ def test_decide_answers_a_ready_changes_carried_defaults(tmp_path, capsys, answe
     [item] = out["items"]
     assert (item["id"], item["escalated"]) == ("D1", None), item
     assert item["confirm"] == "50 a page; the landing's yes is enough", item
-    words = factory.KEPT_ANSWER if answer == "kept" else "100 a page"
+    words = factory.run_records.KEPT_ANSWER if answer == "kept" else "100 a page"
     path = root / ".sdlc" / "work" / NAME / "decisions.md"
     path.write_text(path.read_text().replace("- [ ] D1", "- [x] D1").replace(
         "at 50?", f"at 50? → decided: {words}"))  # fmt: skip
@@ -1032,7 +1032,9 @@ def _answer(root: Path, ident: str, answer: str) -> None:
     path = root / ".sdlc" / "work" / NAME / "decisions.md"
     lines = path.read_text(encoding="utf-8").splitlines()
     lines = [
-        "- [x]" + ln[5:] + factory.DECIDED + answer if ln.startswith(f"- [ ] {ident} ") else ln
+        "- [x]" + ln[5:] + factory.run_records.DECIDED + answer
+        if ln.startswith(f"- [ ] {ident} ")
+        else ln
         for ln in lines
     ]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -1042,7 +1044,7 @@ def test_ask_says_rebuild_when_an_answer_overturns_a_default(tmp_path, capsys) -
     """137 R14: with a line open, `decide`; once all are answered, an answer that isn't the kept
     default means a rebuild, by `build` for an ESCALATE and, 456 R3, for a READY too."""
     root = _weighed(tmp_path, capsys)
-    _answer(root, "D1", factory.KEPT_ANSWER)
+    _answer(root, "D1", factory.run_records.KEPT_ANSWER)
     out = _run(capsys, factory.cmd_ask, root, "008", "D1")[1]
     assert out["next"] == "decide", out
     _answer(root, "D3", "forever")
@@ -1062,7 +1064,7 @@ def test_ask_says_ship_when_every_default_is_kept(tmp_path, capsys) -> None:
     _decision(root, "- ESCALATED: D1: the product's call\n")
     code, out = _run(capsys, factory.cmd_ask, root, "008", "D1")
     assert code == 1 and "D1 isn't a decided line" in out["refusals"][0], out
-    _answer(root, "D1", factory.KEPT_ANSWER)
+    _answer(root, "D1", factory.run_records.KEPT_ANSWER)
     code, out = _run(capsys, factory.cmd_ask, root, "008", "D1")
     assert code == 0 and out["items"] == [] and out["next"] == "ship", out
     code, out = _run(capsys, factory.cmd_ask, root, "008", "D1,D7")
@@ -1088,8 +1090,8 @@ def test_ask_says_rebuild_for_a_reviewer_s_default_never_built(tmp_path, capsys)
     call the build never made: `rebuild`, naming it, by `build` for an ESCALATE and, 456 R3, for a
     READY too. The builder's own default confirmed is never unbuilt."""
     root = _reviewer_default(tmp_path, capsys)
-    _answer(root, "D1", factory.KEPT_ANSWER)
-    _answer(root, "D2", factory.KEPT_ANSWER)
+    _answer(root, "D1", factory.run_records.KEPT_ANSWER)
+    _answer(root, "D2", factory.run_records.KEPT_ANSWER)
     code, out = _run(capsys, factory.cmd_ask, root, "008", "D1,D2")
     assert code == 0 and out["next"] == "rebuild", out
     assert out["then"] == "/sdlc-factory:build 008", out
@@ -1130,8 +1132,8 @@ def test_ask_says_ship_once_a_later_builder_report_built_it(tmp_path, capsys, rn
     isn't. 228 R8: nor is one quoted inside a code fence, a fence that never closes running to
     the report's end; the line after a closed fence is read."""
     root = _reviewer_default(tmp_path, capsys)
-    _answer(root, "D1", factory.KEPT_ANSWER)
-    _answer(root, "D2", factory.KEPT_ANSWER)
+    _answer(root, "D1", factory.run_records.KEPT_ANSWER)
+    _answer(root, "D2", factory.run_records.KEPT_ANSWER)
     _build_report(root, rnd, PAGING, line)
     out = _run(capsys, factory.cmd_ask, root, "008", "D1,D2")[1]
     assert out["next"] == then, out
@@ -1139,14 +1141,14 @@ def test_ask_says_ship_once_a_later_builder_report_built_it(tmp_path, capsys, rn
 
 # ---------------------------------------------------------------- answers the build doesn't follow
 
-KEPT = factory.KEPT_ANSWER
+KEPT = factory.run_records.KEPT_ANSWER
 UNBUILT_LEDGER = (
     "# Decisions\n\n"
     f"- [x] D1 (builder round 1, default): Page at 50? → decided: 100\n"
     f"- [x] D2 (security round 1, default): Guard the paths? → decided: {KEPT}\n"
     f"- [x] D3 (builder round 1, default): Log the id? → decided: {KEPT}\n"
     "- [x] D4 (code round 1, blocking): Keep 30 days? → decided: forever\n"
-    f"- [x] D5 (approver round 2, default): Cap at 9? → decided: {factory.CONFIRMED}\n"
+    f"- [x] D5 (approver round 2, default): Cap at 9? → decided: {factory.run_records.CONFIRMED}\n"
     "- [x] D6 (builder round 1, blocking): Retry twice? → decided: three times\n"
     "- [x] D7 (builder round 1, blocking): Notify by mail? → decided: by text\n"
     f"- [x] D8 (code round 1, default): Sort by date? → decided: {KEPT}\n"
@@ -1299,7 +1301,9 @@ def test_a_slow_gate_step_answered_done_is_never_unbuilt(tmp_path, capsys) -> No
     until a `- BUILT:` line clears them."""
     root, folder = _slow_gate_fixture(tmp_path, capsys)
     texts = {d["id"]: d["text"] for d in factory.read_ledger(folder)}
-    assert all(texts[i].startswith(factory.BEFORE_BUILD_TEXT) for i in ("D2", "D3", "D4")), texts
+    assert all(
+        texts[i].startswith(factory.run_records.BEFORE_BUILD_TEXT) for i in ("D2", "D3", "D4")
+    ), texts
     got = [(u["id"], u["why"]) for u in factory.unbuilt_answers(root, folder)]
     assert got == [("D1", "changed"), ("D4", "changed")], got
     _build_report(root, 2, "- BUILT: D1: deployed first\n- BUILT: D4: waited on the seed rows\n")
@@ -1343,8 +1347,8 @@ def test_ask_reads_an_unbuilt_answer_it_was_not_passed(tmp_path, capsys) -> None
     passed: one answered before, never built, still says `rebuild`; the ids passed are still
     checked as decided lines."""
     root = _reviewer_default(tmp_path, capsys)
-    _answer(root, "D1", factory.KEPT_ANSWER)
-    _answer(root, "D2", factory.KEPT_ANSWER)
+    _answer(root, "D1", factory.run_records.KEPT_ANSWER)
+    _answer(root, "D2", factory.run_records.KEPT_ANSWER)
     code, out = _run(capsys, factory.cmd_ask, root, "008", "D1")
     assert code == 0 and out["next"] == "rebuild", out
     assert [(u["id"], u["why"]) for u in out["unbuilt"]] == [("D2", "kept")], out
@@ -1356,7 +1360,7 @@ def test_ask_names_the_build_for_a_ready_too(tmp_path, capsys) -> None:
     """456 R3: an unbuilt answer on a READY is built by `/sdlc-factory:build NNN`, as an
     ESCALATE's is, never by a ship by hand."""
     root = _reviewer_default(tmp_path, capsys)
-    _answer(root, "D1", factory.KEPT_ANSWER)
+    _answer(root, "D1", factory.run_records.KEPT_ANSWER)
     _answer(root, "D2", "no guard")
     path = root / ".sdlc" / "work" / NAME / "decision.md"
     path.write_text(path.read_text().replace("DECISION: ESCALATE", "DECISION: READY"))
@@ -1378,7 +1382,7 @@ def _tree(root: Path) -> dict[str, bytes]:
 
 def _stage_of(root: Path) -> str:
     text = (root / ".sdlc" / "work" / NAME / "intent.md").read_text(encoding="utf-8")
-    return factory.frontmatter(text)["stage"]
+    return factory.run_records.frontmatter(text)["stage"]
 
 
 @pytest.mark.parametrize("tier", [1, 2])
@@ -1410,7 +1414,7 @@ def test_start_refuses_a_ready_or_unreadable_test_change(tmp_path, capsys) -> No
     assert code == 0 and "restart" not in out and out["patch"]["words_required"], out
     decision.write_text("I think it's fine.\n", encoding="utf-8")
     code, out = _run(capsys, factory.cmd_start, root, "008", "build")
-    assert code == 1 and any(factory.NO_DECISION in r for r in out["refusals"]), out
+    assert code == 1 and any(factory.run_records.NO_DECISION in r for r in out["refusals"]), out
     decision.unlink()
     code, out = _run(capsys, factory.cmd_start, root, "008", "build")
     assert code == 1 and any("no decision.md" in r for r in out["refusals"])
@@ -1743,7 +1747,7 @@ def test_upgrade_writes_the_record_then_the_tier(tmp_path, capsys) -> None:
         [],
     )
     assert (folder / "build" / "round-2.upgraded.md").read_text() == "UPGRADED: D1\n"
-    meta = factory.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
+    meta = factory.run_records.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
     assert (meta["id"], meta["tier"], meta["stage"]) == ("008", "2", "plan")
 
 
@@ -1983,8 +1987,7 @@ def test_fresh_holds_an_upgraded_run(tmp_path, capsys, monkeypatch, stage) -> No
 @pytest.mark.portable
 def test_the_upgraded_record_pattern_is_a_pinned_copy() -> None:
     """R12: `sdlc.py`'s `vet` reads the record by its own copy of the factory's pattern."""
-    assert sdlc.factory_records.UPGRADED_FILE_RE.pattern == factory.UPGRADED_FILE_RE.pattern
-    assert sdlc.factory_records.UPGRADED_FILE_RE.match("round-12.upgraded.md").group(1) == "12"
+    assert sdlc.run_records.UPGRADED_FILE_RE.match("round-12.upgraded.md").group(1) == "12"
 
 
 @pytest.mark.portable
@@ -2145,9 +2148,9 @@ def test_a_look_line_is_counted_in_no_ledger_figure(tmp_path, capsys) -> None:
         + "- [x] D4 (builder round 1, default): log ids → settled by the approver: R4\n",
         encoding="utf-8",
     )
-    for pattern in (factory.LEDGER_RE, sdlc.factory_records.LEDGER_RE):
+    for pattern in (factory.run_records.LEDGER_RE, sdlc.run_records.LEDGER_RE):
         assert pattern.match("- [ ] D1 (approver round 1, look): it reads oddly")
-    reading = sdlc.factory_records.reading(folder)
+    reading = sdlc.run_records.reading(folder)
     assert [d["id"] for d in reading["pending"]] == ["D2"]
     assert [d["id"] for d in reading["assumed"]] == ["D3"]
     assert [d["id"] for d in reading["looks"]] == ["D1"] and reading["problems"] == []
@@ -2244,7 +2247,7 @@ def test_a_restart_makes_a_look_line_history(tmp_path, capsys) -> None:
     assert _ledger_text(root).count("- [ ] D1 (approver round 1, look)") == 1, "kept as written"
     out = _run(capsys, factory.cmd_ask, root, "008", None)[1]
     assert out["items"] == [], out
-    reading = sdlc.factory_records.reading(folder)
+    reading = sdlc.run_records.reading(folder)
     assert reading["looks"] == []
     rec = {"stage": "test", "problems": [], **reading}
     assert sdlc.needs_of(rec) == ["gate it green"]
@@ -2284,7 +2287,7 @@ def test_reconsider_is_filed_as_a_restart_choice(tmp_path, capsys) -> None:
         ("D1", "blocking", "decision.md", RECONSIDER_LOOK)
     ], out
     assert [o["option"] for o in out["items"][0]["options"]] == ["restart", "keep as built"]
-    rec = {"stage": "test", "id": "008", "problems": [], **sdlc.factory_records.reading(folder)}
+    rec = {"stage": "test", "id": "008", "problems": [], **sdlc.run_records.reading(folder)}
     rec["needs"] = sdlc.needs_of(rec)
     assert rec["needs"] == ["decide D1", "reconsider the approach"]
     assert sdlc.decide_step(rec) == "/sdlc-factory:decide 008" and not sdlc.answered(rec)
@@ -2297,8 +2300,8 @@ def test_reconsider_is_filed_as_a_restart_choice(tmp_path, capsys) -> None:
     out = _run(capsys, factory.cmd_ask, root, "008", "D1")[1]
     assert (out["next"], out["then"]) == ("restart", "/sdlc-factory:build 008"), out
     assert "D1" not in [u["id"] for u in out["unbuilt"]], "a restart is never an unbuilt answer"
-    assert "D1" not in [u["id"] for u in sdlc.factory_records.unbuilt(folder)]
-    rec = {"stage": "test", "id": "008", "problems": [], **sdlc.factory_records.reading(folder)}
+    assert "D1" not in [u["id"] for u in sdlc.run_records.unbuilt(folder)]
+    rec = {"stage": "test", "id": "008", "problems": [], **sdlc.run_records.reading(folder)}
     rec["needs"] = sdlc.needs_of(rec)
     assert "restart it: /sdlc-factory:build 008" in rec["needs"], rec["needs"]
     assert not sdlc.answered(rec)
@@ -2306,7 +2309,7 @@ def test_reconsider_is_filed_as_a_restart_choice(tmp_path, capsys) -> None:
     path.write_text(path.read_text(encoding="utf-8").replace("→ decided: restart",
                                                              "→ decided: keep as built"),
                     encoding="utf-8")  # fmt: skip
-    rec = {"stage": "test", "id": "008", "problems": [], **sdlc.factory_records.reading(folder)}
+    rec = {"stage": "test", "id": "008", "problems": [], **sdlc.run_records.reading(folder)}
     assert not any(n.startswith(("restart", "reconsider")) for n in sdlc.needs_of(rec))
     out = _run(capsys, factory.cmd_ask, root, "008", "D1")[1]
     assert out["next"] == "rebuild", "kept as built, the other answer is a patch round's"
@@ -2325,14 +2328,14 @@ def test_an_old_reconsider_line_is_history_after_a_restart(tmp_path, capsys) -> 
     assert [(d["id"], d["open"], d["current"]) for d in factory.read_ledger(folder)] == [
         ("D1", False, False)
     ]
-    reading = sdlc.factory_records.reading(folder)
+    reading = sdlc.run_records.reading(folder)
     assert (reading["reconsider"], reading["pending"], reading["restart"]) == (False, [], False)
-    assert sdlc.factory_records.open_ledger(folder)["blocking"] == []
+    assert sdlc.run_records.open_ledger(folder)["blocking"] == []
     _round(root, 2)
     _decision(root, RECONSIDER_NOTE)
     assert _run(capsys, factory.cmd_decisions, root, "008")[1]["added"] == ["D2"]
-    assert [d["id"] for d in sdlc.factory_records.reading(folder)["pending"]] == ["D2"]
-    assert [d["id"] for d in sdlc.factory_records.open_ledger(folder)["blocking"]] == ["D2"]
+    assert [d["id"] for d in sdlc.run_records.reading(folder)["pending"]] == ["D2"]
+    assert [d["id"] for d in sdlc.run_records.open_ledger(folder)["blocking"]] == ["D2"]
 
 
 @pytest.mark.parametrize(
@@ -2349,9 +2352,9 @@ def test_the_reconsider_look_is_the_sections_first_sentence(section, look) -> No
     """262: the look's text, in `factory.py` and core's pinned copy alike."""
     text = "DECISION: ESCALATE\n\nWhy.\n\n" + section
     want = "reconsider the approach" + (f" — {look}" if look else "")
-    assert factory.reconsider_look(text) == want
-    assert sdlc.factory_records.reconsider_look(text) == want
-    assert factory.reconsider_look("DECISION: ESCALATE\n\nWhy.\n") is None
+    assert factory.run_records.reconsider_look(text) == want
+    assert sdlc.run_records.reconsider_look(text) == want
+    assert factory.run_records.reconsider_look("DECISION: ESCALATE\n\nWhy.\n") is None
 
 
 # ---------------------------------------------------------------- an ESCALATE carries only choices
@@ -2395,7 +2398,7 @@ def test_shown_lines_read_in_every_shape(tmp_path, capsys, head) -> None:
     filed = ledger.read_text(encoding="utf-8") if ledger.is_file() else ""
     assert "SHOWN" not in filed and "copy on the drafts" not in filed, filed
     assert (
-        sdlc.factory_records.shown_items(
+        sdlc.run_records.shown_items(
             (folder / "decision.md").read_text(encoding="utf-8").splitlines()
         )
         == SHOWN_READ
@@ -2447,7 +2450,7 @@ def test_a_look_risk_reads_in_every_shape(tmp_path, capsys, under, risk) -> None
     reasons = factory.escalation_reasons(folder)
     assert reasons[0] == {"kind": "look", "text": "the copy", "risk": want}, reasons
     lines = (folder / "decision.md").read_text(encoding="utf-8").splitlines()
-    assert sdlc.factory_records.reasons(lines) == reasons
+    assert sdlc.run_records.reasons(lines) == reasons
     _run(capsys, factory.cmd_decisions, root, "008")
     filed = f"  - RISK: {risk[0]}: {risk[1]}\n" if risk else ""
     assert _ledger_text(root) == (
@@ -2525,13 +2528,13 @@ def test_a_look_answered_fix_is_built_by_a_patch_round(tmp_path, capsys) -> None
     assert (out["next"], out["then"]) == ("rebuild", "/sdlc-factory:build 008"), out
     offer, _ = factory.patch_round.patch_offer(root, folder, "test")
     assert [(a["id"], a["answer"]) for a in offer["answers"]] == [("D1", LOOK_ANSWERS["D1"])]
-    ledger = factory._slot_dir(root) / factory.RECORDS_LEDGER
+    ledger = factory._slot_dir(root) / factory.run_records.RECORDS_LEDGER
     rec = {"stage": "test", "id": "008", "problems": [], "decision": "ESCALATE",
-           **sdlc.factory_records.reading(folder, ledger)}  # fmt: skip
+           **sdlc.run_records.reading(folder, ledger)}  # fmt: skip
     assert sdlc.needs_of(rec) == ["build answers D1"], sdlc.needs_of(rec)
     _patch_done(root, folder, 1, "Patched.\n- BUILT: D1: widened the list\n")
     assert factory.unbuilt_answers(root, folder) == []
-    assert sdlc.factory_records.unbuilt(folder, ledger) == []
+    assert sdlc.run_records.unbuilt(folder, ledger) == []
     assert _run(capsys, factory.cmd_ask, root, "008", "D1")[1]["next"] == "ship"
 
 
@@ -2590,13 +2593,13 @@ def test_a_versioned_line_reads_as_today_for_every_reader(tmp_path) -> None:
     about versions reads: the line regex, `read_ledger()`'s other keys, core's copies, and the
     upgrade and move answers."""
     folder = _write_ledger(_change(tmp_path), PLAIN_LEDGER.format(v=""))
-    fr = sdlc.factory_records
+    fr = sdlc.run_records
     keys = ("decided", "open", "decided_by", "settled", "superseded_by", "options", "why", "text")
 
     def read() -> tuple:
         ledger = factory.read_ledger(folder)
         lines = (folder / "decisions.md").read_text(encoding="utf-8").splitlines()
-        matched = [ln for ln in lines if factory.LEDGER_RE.match(ln)]
+        matched = [ln for ln in lines if factory.run_records.LEDGER_RE.match(ln)]
         return (
             [{k: d[k] for k in ("id", "kind", "source", *keys)} for d in ledger],
             len(matched), fr.reading(folder), fr.open_ledger(folder), fr.confirmed_defaults(folder),
@@ -2618,12 +2621,12 @@ def test_a_kept_default_with_a_version_is_still_kept(tmp_path, capsys) -> None:
     _build_report(root, 1, PAGING)
     _run(capsys, factory.cmd_decisions, root, "008")
     _decision(root, "- ESCALATED: D1: the product's call\n")
-    _answer(root, "D1", factory.KEPT_ANSWER + " @ v3")
+    _answer(root, "D1", factory.run_records.KEPT_ANSWER + " @ v3")
     out = _run(capsys, factory.cmd_ask, root, "008", "D1")[1]
     assert out["next"] == "ship" and out["unbuilt"] == [], out
     root = _reviewer_default(tmp_path / "reviewer", capsys)
-    _answer(root, "D1", factory.KEPT_ANSWER)
-    _answer(root, "D2", factory.KEPT_ANSWER + " @ v3")
+    _answer(root, "D1", factory.run_records.KEPT_ANSWER)
+    _answer(root, "D2", factory.run_records.KEPT_ANSWER + " @ v3")
     out = _run(capsys, factory.cmd_ask, root, "008", "D1,D2")[1]
     assert out["next"] == "rebuild", out
     assert [u["id"] for u in out["unbuilt"]] == ["D2"], out
@@ -2948,7 +2951,7 @@ def test_tell_records_a_clarified_direction_with_the_persons_words(tmp_path, cap
         f"  - CLARIFIED FROM: {SAID}",
     ]
     assert factory.person_chain(root, folder, before, after), "one person's-write row"
-    ledger = factory._slot_dir(root) / factory.RECORDS_LEDGER
+    ledger = factory._slot_dir(root) / factory.run_records.RECORDS_LEDGER
     rows = [factory.json.loads(x) for x in ledger.read_text(encoding="utf-8").splitlines()]
     assert [r.get("id") for r in rows if r.get("record") == "decisions.md"] == ["R1", "R2"]
     assert factory.read_directions(folder)[-1] == {"id": "R2", "words": CLARIFIED}
@@ -3014,7 +3017,7 @@ def test_tell_refuses_a_clarified_write_it_cannot_record(tmp_path, capsys, monke
     from_file = _tell_from(root, said) if said is not None else None
     if case == "agent session":
         monkeypatch.setenv(factory.AGENT_SESSION_ENV, "1")
-    records = factory._slot_dir(root) / factory.RECORDS_LEDGER
+    records = factory._slot_dir(root) / factory.run_records.RECORDS_LEDGER
     was = (ledger.read_bytes(), records.read_bytes() if records.exists() else None)
     code, out = _run(capsys, factory.cmd_tell, root, "008", "direction", case != "left from file")
     assert code == 1 and out["refusals"], out

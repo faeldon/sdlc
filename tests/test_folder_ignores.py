@@ -113,7 +113,7 @@ def test_probe_paths_cover_every_part_of_a_folder() -> None:
         assert any(p.split("/")[0] == part and "/" in p for p in probes), part
     assert set(sdlc.TIER_ARTIFACTS[2]) <= set(probes)
     core = {"notes.md", sdlc.FINDINGS, sdlc.ENTRIES, sdlc.CHECKS}
-    assert core | set(sdlc.factory_records.RECORD_PROBES) <= set(probes)
+    assert core | set(sdlc.run_records.RECORD_PROBES) <= set(probes)
     assert all("\\" not in p for p in probes)
 
 

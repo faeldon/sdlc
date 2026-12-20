@@ -320,11 +320,11 @@ def _fixed(root: Path, n: int = 1) -> None:
 
 
 def _step(root: Path) -> Path:
-    return root / ".sdlc" / "work" / NAME / factory.STEP
+    return root / ".sdlc" / "work" / NAME / factory.run_records.STEP
 
 
 def _fields(root: Path) -> dict:
-    return factory.read_step(_step(root).read_text(encoding="utf-8"))
+    return factory.run_records.read_step(_step(root).read_text(encoding="utf-8"))
 
 
 # ---------------------------------------------------------------- an escalated change sent back

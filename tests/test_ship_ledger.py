@@ -58,7 +58,7 @@ LEDGER = (
 BLOCKING = "- [ ] D6 (builder, blocking): Keep drafts forever?\n"
 
 # The landing's own tick of an open default (`landing.py`), as written there.
-LANDING_TICK = 'lines[i] = "- [x]" + line.rstrip()[5:] + factory.DECIDED + factory.CONFIRMED'
+LANDING_TICK = 'lines[i] = "- [x]" + line.rstrip()[5:] + records.DECIDED + records.CONFIRMED'
 
 
 def _git(root: Path, *args: str) -> str:
@@ -96,7 +96,7 @@ def _landing_tick(line: str) -> str:
     source = (ROOT / "plugins" / "factory" / "scripts" / "landing.py").read_text(encoding="utf-8")
     assert LANDING_TICK in source, "the landing's tick moved: compare against its new form"
     expression = LANDING_TICK.split(" = ", 1)[1]
-    return eval(expression, {"factory": factory, "line": line})
+    return eval(expression, {"records": factory.run_records, "line": line})
 
 
 def test_ship_refuses_an_open_ledger_line_then_ships_once_each_is_answered(change, capsys) -> None:
@@ -129,7 +129,7 @@ def test_ship_refuses_a_garbled_open_box(change, capsys) -> None:
         LEDGER.replace("- [ ] D3", "- [x] D3") + "- [ ] keep drafts?\n", encoding="utf-8"
     )
     assert sdlc.cmd_ship(root, "001", confirmed=["D1"]) == 1
-    assert sdlc.factory_records.GARBLED_LEDGER in capsys.readouterr().err
+    assert sdlc.run_records.GARBLED_LEDGER in capsys.readouterr().err
     assert _stage(folder) == "build"
 
 
@@ -151,7 +151,7 @@ def test_ship_confirmed_ticks_exactly_as_the_landing_does(change, capsys) -> Non
         "confirmed when landing"
     )
     files = {"decision.md": "DECISION: READY\n", "decisions.md": "".join(after)}
-    counts = sdlc.factory_records.autonomy_counts(files.get, lambda rel: "")
+    counts = sdlc.run_records.autonomy_counts(files.get, lambda rel: "")
     assert counts["defaults"]["confirmed"] == 3 and counts["defaults"]["open"] == 0
 
 

@@ -7,7 +7,7 @@ file in `[review] sensitive`, read from the base branch, so a change touching it
 full depth, as `landing.py` is.
 
 The state: `TRAIN_STATE`, in the git common dir, never in a tree, written by `write_train()`
-alone, each write a row of the train log (`factory.TRAIN_LOG`) beside it. `train` is its one
+alone, each write a row of the train log (`run_records.TRAIN_LOG`) beside it. `train` is its one
 reader: each reading (`_train_reading()`) names the next step, one of `TRAIN_STEPS`, and writes the
 state file alone, with what it derived (a change's pre-train commit, a gate's record, a stacked
 tree that changed). Each change is committed in its worktree by `land`, then stacked on the one
@@ -80,7 +80,7 @@ def drop_entries(root: Path, ids: list[str]) -> list[str]:
         if factory.FENCE_RE.match(line):
             fenced = not fenced
         elif not fenced and factory.ENTRY_END_RE.match(line):
-            m = factory.ENTRY_RE.match(line)
+            m = factory.run_records.ENTRY_RE.match(line)
             dropping = bool(m and m.group(1) in ids)
             if dropping:
                 gone.append(m.group(1))
@@ -185,23 +185,20 @@ def _fix_of(state: dict, name: str) -> dict | None:
 # and `--stop`, each printing its undo.
 
 
-TRAIN_STATE = "sdlc-factory-train.json"
-
-
 def train_path(root: Path) -> Path | None:
     where = factory._slot_dir(root)
-    return where / TRAIN_STATE if where else None
+    return where / factory.run_records.TRAIN_STATE if where else None
 
 
 def _log_train(root: Path, row: dict) -> None:
-    """Append `row` to the train log (`factory.TRAIN_LOG`, 308 R4) in the git common dir: a
+    """Append `row` to the train log (`run_records.TRAIN_LOG`, 308 R4) in the git common dir: a
     train's `began`, then its `began` and `ended`. A row it can't write is lost, never a refusal:
     the log only measures."""
     where = factory._slot_dir(root)
     if where is None:
         return
     try:
-        with (where / factory.TRAIN_LOG).open("a", encoding="utf-8", newline="\n") as f:
+        with (where / factory.run_records.TRAIN_LOG).open("a", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(row) + "\n")
     except OSError:
         pass
@@ -351,17 +348,6 @@ def train_record(state: dict, name: str, gates: list[dict]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def landed_tip(body: str, intent: str) -> bool:
-    """Whether a branch tip is a landing's commit, from its message and its `intent.md` there:
-    `Sdlc-Landed:` on a line of the message, and the intent at `stage: shipped`. A tip with no
-    intent is "" and never one. `_landing_commit()` reads a tip by it, and `sdlc`'s status and
-    board a change a train put back (487); `factory_records.py` holds the same source, reading
-    the factory's names as its own. Pure."""
-    if f"\n{factory.LANDED}: " not in "\n" + body.strip():
-        return False
-    return factory.frontmatter(intent.strip()).get("stage") == "shipped"
-
-
 def _landing_commit(tree: Path, name: str) -> str | None:
     """The branch's tip when it is the landing's commit (`Sdlc-Landed:` on it, its intent
     shipped), else None. The tip's message and its intent come from one `git show` (407), split
@@ -374,7 +360,7 @@ def _landing_commit(tree: Path, name: str) -> str | None:
     if code != 0:
         return None
     body, _, intent = out.partition("\0")
-    return head if landed_tip(body, intent) else None
+    return head if factory.run_records.landed_tip(body, intent) else None
 
 
 def _put_back(tree: Path, folder: Path, mine: dict) -> tuple[str | None, str | None]:
@@ -808,7 +794,9 @@ def _train_waits(state: dict, trees: dict[str, Path], name: str) -> None:
             continue
         folder = tree / factory.work_rel(tree) / other
         try:
-            old = factory.read_land_step((folder / factory.LAND_STEP).read_text(encoding="utf-8"))
+            old = factory.run_records.read_land_step(
+                (folder / factory.run_records.LAND_STEP).read_text(encoding="utf-8")
+            )
         except OSError:
             old = None
         if old and old["step"] in ("stop", "eject"):
@@ -840,7 +828,9 @@ def train_gating(root: Path, folder: Path, step: str) -> None:
             continue
         mine = Path(where) / factory.work_rel(Path(where)) / other
         try:
-            old = factory.read_land_step((mine / factory.LAND_STEP).read_text(encoding="utf-8"))
+            old = factory.run_records.read_land_step(
+                (mine / factory.run_records.LAND_STEP).read_text(encoding="utf-8")
+            )
         except OSError:
             old = None
         if not mine.is_dir() or (old and old["step"] in ("stop", "eject")):
@@ -1372,14 +1362,14 @@ def _carry_fix(tree: Path, folder: Path, fix: dict | None) -> str | None:
 
 
 def _record_ejection(folder: Path, cause: str, train: str | None) -> str | None:
-    """One row appended to the change's `runs/ejections.jsonl` (`factory.EJECTIONS`) as a train
+    """One row appended to the change's `runs/ejections.jsonl` (`run_records.EJECTIONS`) as a train
     puts it back: when, its landing round, why (`gate`, `review`, `refusal` or `stop`), and which
     train, by its `began` (180 R4), the new key last. The retrospective reads it to count the
     landing's runs before it as `ejected` (174 R4), and its ejections and stops as overrides
     (180 R6); the caller amends it into the change's commit with the rest of the landing's record.
     Recording never blocks the ejection: a row that can't be written comes back as a problem for
     the caller's output (180 R5), and None once it is written."""
-    path = folder / factory.EJECTIONS
+    path = folder / factory.run_records.EJECTIONS
     row = {"at": factory._utc_now(), "land": factory.land_round(folder), "cause": cause,
            "train": train}  # fmt: skip
     try:
@@ -1387,7 +1377,8 @@ def _record_ejection(folder: Path, cause: str, train: str | None) -> str | None:
         with path.open("a", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(row) + "\n")
     except OSError as e:
-        return f"couldn't record the {cause} in {factory.EJECTIONS.as_posix()}: {e.strerror or e}"
+        ejections = factory.run_records.EJECTIONS.as_posix()
+        return f"couldn't record the {cause} in {ejections}: {e.strerror or e}"
     return None
 
 
@@ -1482,9 +1473,6 @@ def _train_stop(main: Path, state: dict) -> int:
 # `LOCK_HELD_ENV` tells a handed-off close. `--cancel` writes `TRAIN_CANCEL`, read between steps.
 
 
-TRAIN_RUN_LOCK = "sdlc-factory-train-run.lock"
-
-
 TRAIN_CANCEL = "sdlc-factory-train.cancel"
 
 
@@ -1549,7 +1537,7 @@ def run_lock(root: Path, probe: bool = False) -> Iterator[bool]:
     if where is None:
         yield True
         return
-    fd = os.open(where / TRAIN_RUN_LOCK, os.O_RDWR | os.O_CREAT, 0o644)
+    fd = os.open(where / factory.run_records.TRAIN_RUN_LOCK, os.O_RDWR | os.O_CREAT, 0o644)
     try:
         held = factory._try_lock(fd, forget=not probe)
         try:
@@ -1590,7 +1578,7 @@ def _run_env(main: Path) -> dict[str, str]:
     where = factory._slot_dir(main)
     # `factory.loop_env()`, so a train autopilot started passes its marker on to `land --by
     # autopilot`; the host's commands those children run never see either (216 R2).
-    lock = str(where / TRAIN_RUN_LOCK) if where else "held"
+    lock = str(where / factory.run_records.TRAIN_RUN_LOCK) if where else "held"
     return {**factory.loop_env(), TRAIN_RUN_ENV: lock}
 
 

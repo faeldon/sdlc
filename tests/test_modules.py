@@ -10,7 +10,9 @@ import ast
 import importlib.util
 import json
 import re
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -176,8 +178,6 @@ TRAIN_NAMES = {
     "train_names",
     "train_record",
     "train_running",
-    "TRAIN_STATE",
-    "TRAIN_RUN_LOCK",
     "TRAIN_CANCEL",
     "TRAIN_RUN_ENV",
     "TRAIN_STEPS",
@@ -204,14 +204,14 @@ TRAIN_NAMES = {
     "land_rest_for",
     "leak_lines",
     # 500 R2: what the spec adds by name: the state's write, the tip's build, the loop's body and
-    # its stop after a deploy, the put-back's tip rule and resolve's replay.
+    # its stop after a deploy, and resolve's replay; the put-back's tip rule is `run_records.py`'s
+    # alone (495).
     "write_train",
     "build_due",
     "_train_build",
     "_run_steps",
     "_deploy_stop",
     "deploy_said",
-    "landed_tip",
     "_replay",
     "_conflict_stages",
     "REPLAYED",
@@ -263,8 +263,6 @@ AUTOPILOT_NAMES = {
     "autopilot_lock",
     "autopilot_config",
     "candidates",
-    "review_debt",
-    "change_risk",
     "hold_causes",
     "run_step",
     "run_loop",
@@ -302,7 +300,7 @@ EVIDENCE_NAMES = {
 
 # 293 R1: the park (the host's busy answer, the record and its two moves) and readiness.
 PARKING_NAMES = {
-    "_park", "busy_of", "busy_line", "park_fields", "park_text", "read_park", "capped_park",
+    "_park", "busy_of", "busy_line", "park_fields", "park_text", "capped_park",
     "park_now", "_gate_busy", "cmd_park",
     # 468: an agent step's park, and its removal as the step's session starts.
     "_agent_busy", "drop_agent_park",
@@ -317,7 +315,7 @@ HOLDING_NAMES = {
     "waits_on", "dep_states", "_change_trees", "change_texts",
     "named_paths", "named_symbols", "symbol_spans", "_md_spans", "_string_after", "_code_spans",
     "_hunks", "overlap_of", "_names_span", "_tracked",
-    "held", "held_record", "held_approves", "held_question", "wait_text", "_measure_text",
+    "held_record", "held_question", "wait_text", "_measure_text",
     "wait_lines", "held_lines",
     "release_state", "spend_hold", "hold_release", "_pause", "hold_wait", "cmd_hold",
     "set_depends", "_id_key",
@@ -328,14 +326,14 @@ HOLD_STAYS = {
     "cli_hold", "depends_ids", "cmd_start", "_start_out", "run_digest", "build_preview",
 }  # fmt: skip
 
-# 491 R1: the machine's pool: the budget and weights, the gate queue and its slots, the holds and
-# their records, the fit, and the memory and CPU readings.
+# 491 R1: the machine's pool: the budget, the gate queue and its slots, the holds, the fit, and
+# the memory and CPU readings. The weights, the slot picks and the ticket, urgent and hold readers
+# are `run_records.py`'s alone, which the pool reads as `factory.run_records.<name>` (495).
 MACHINE_NAMES = {
-    "_machine", "machine_of", "step_weight",
-    "read_ticket", "read_urgent", "queue_order", "gate_turns", "slot_range", "slot_pick",
-    "take_plan", "gate_dependents", "_take_ticket", "_drop_ticket", "_drop_pair", "_live_tickets",
+    "_machine", "machine_of",
+    "gate_dependents", "_take_ticket", "_drop_ticket", "_drop_pair", "_live_tickets",
     "gate_queue_at", "_take_place", "_slots_text", "_use_text", "_place_line", "machine_slots",
-    "_whole", "read_hold", "_note_cause", "_note_ticket", "_take_hold", "_clear_dead_holds",
+    "_note_cause", "_note_ticket", "_take_hold", "_clear_dead_holds",
     "_append_wait", "_children_usage", "_use_start", "_use_end", "_append_history",
     "_history_rows",
     "usable_cores", "machine_share", "held_weight", "_row_cores", "measured_cores", "fit_weight",
@@ -353,16 +351,14 @@ MACHINE_STAYS = {
     "autopilot_running",
 }  # fmt: skip
 
-# 171 R7: `verdicts` and the records it writes, which the board's copies follow, stay.
+# 171 R7: `verdicts` and the records it writes stay; their readers are `run_records.py`'s (495).
 VERDICTS_NAMES = {
     "cmd_verdicts",
     "cli_verdicts",
     "stop_text",
     "early_lines",
     "step_text",
-    "read_step",
     "_record_step",
-    "STOPPED",
 }
 
 # The modules `factory.py` loads by path and binds, by what it calls each, and each one's named
@@ -664,8 +660,8 @@ def test_the_patch_rounds_neighbours_stay() -> None:
 
 def test_patch_round_defines_no_constant() -> None:
     """500 R5: every constant, regex and record path the patch round reads stays in `factory.py`,
-    where `test_every_shared_name_is_the_factorys` compares `factory_records.py`'s copies; the
-    module's one top-level assignment is its binding."""
+    or, a record's, in `run_records.py` (495); the module's one top-level assignment is its
+    binding."""
     assigned = [
         ast.unparse(node)
         for node in _tree(PATCH_PY).body
@@ -829,14 +825,14 @@ def test_the_patch_round_docstring_holds_the_rules() -> None:
     doc = _module_doc(PATCH_PY)
     rules = ("build/patch-<k>", "ask record", "cmd_patch()", "patch_offer()", "patch_verdicts()",
              "patch_review_due()", "PATCH_FIXES", ".amended", "_amend_patch()", "landing.py",
-             "NO_PATCH_AUTOPILOT", "factory_records.py")  # fmt: skip
+             "NO_PATCH_AUTOPILOT", "run_records.py")  # fmt: skip
     missing = [rule for rule in rules if rule not in doc] + _binding_said(doc)
     assert not missing, f"patch_round.py's docstring lacks {missing}"
 
 
 def test_the_run_state_lives_in_run_state() -> None:
     """171 R1, R7, by its own name: the run's reading lives in `run_state.py`, while `verdicts`
-    and the records it writes, which the board's copies are pinned to, stay in `factory.py`."""
+    and the records it writes stay in `factory.py`."""
     test_the_named_code_lives_in_its_module(FACTORY_PY, RUN_STATE_PY, RUN_STATE_NAMES)
     left = VERDICTS_NAMES - _defined(_tree(FACTORY_PY))
     assert not left, f"factory.py no longer defines {sorted(left)}"
@@ -902,9 +898,9 @@ def test_the_park_and_readiness_live_in_parking() -> None:
 
 
 def test_parking_defines_no_constant() -> None:
-    """293 R4: every constant, regex and path the park reads stays in `factory.py`, where
-    `test_every_shared_name_is_the_factorys` compares `factory_records.py`'s copies; the module's
-    one top-level assignment is its binding."""
+    """293 R4: every constant, regex and path the park reads stays in `factory.py`, or, the
+    park record's own, in `run_records.py` (495); the module's one top-level assignment is its
+    binding."""
     assigned = [
         ast.unparse(node)
         for node in _tree(PARKING_PY).body
@@ -966,9 +962,9 @@ def test_the_hold_lives_in_holding() -> None:
 
 
 def test_holding_defines_no_constant() -> None:
-    """338 R4: every constant, regex and path the hold reads stays in `factory.py`, where
-    `test_every_shared_name_is_the_factorys` compares `factory_records.py`'s copies; the module's
-    one top-level assignment is its binding."""
+    """338 R4: every constant, regex and path the hold reads stays in `factory.py`, or, the
+    hold record's own, in `run_records.py` (495); the module's one top-level assignment is its
+    binding."""
     assigned = [
         ast.unparse(node)
         for node in _tree(HOLDING_PY).body
@@ -1038,9 +1034,8 @@ def test_the_machine_pools_neighbours_stay_in_factory() -> None:
 
 
 def test_machine_pool_defines_no_constant() -> None:
-    """491 R3: every constant the pool reads stays in `factory.py`, where
-    `test_every_shared_name_is_the_factorys` compares `factory_records.py`'s copies; the module's
-    one top-level assignment is its binding."""
+    """491 R3: every constant the pool reads stays in `factory.py`, or, a record's, in
+    `run_records.py` (495); the module's one top-level assignment is its binding."""
     assigned = [
         ast.unparse(node)
         for node in _tree(MACHINE_PY).body
@@ -1063,7 +1058,7 @@ def test_the_machine_pool_docstring_holds_the_rules() -> None:
     rules = ("[machine] slots", "step_weight()", "fit_weight()", "MACHINE_HISTORY",
              "queue_order()", "take_plan()", "URGENT_AFTER", "HOLD_NAME", "MACHINE_READING",
              "memory_pressure()", "cpu_reading()", "outside_pressure()", "SDLC_CPUS",
-             "factory_records.py", "tests/test_modules.py", "live view")  # fmt: skip
+             "run_records.py", "tests/test_modules.py", "live view")  # fmt: skip
     missing = [rule for rule in rules if rule not in doc]
     assert not missing, f"machine_pool.py's docstring lacks {missing}"
 
@@ -1088,9 +1083,8 @@ def test_the_docs_point_to_the_machine_pool_module() -> None:
 
 
 def test_run_state_defines_no_constant() -> None:
-    """171 R4: every constant, regex and path the run's reading uses stays in `factory.py`, where
-    `test_every_shared_name_is_the_factorys` compares `factory_records.py`'s copies; the module's
-    one top-level assignment is its binding."""
+    """171 R4: every constant, regex and path the run's reading uses stays in `factory.py`, or, a
+    record's, in `run_records.py` (495); the module's one top-level assignment is its binding."""
     assigned = [
         ast.unparse(node)
         for node in _tree(RUN_STATE_PY).body
@@ -1745,7 +1739,7 @@ def test_one_env_builder() -> None:
 
 
 # 163: the factory's records, read in core through one pure module.
-RECORDS_PY = ROOT / "scripts" / "factory_records.py"
+RECORDS_PY = ROOT / "scripts" / "run_records.py"
 BOARD_PY = ROOT / "scripts" / "board.py"
 RETRO_PY = ROOT / "scripts" / "retro.py"
 
@@ -1926,17 +1920,31 @@ def _names_a_record(source: str) -> list[str]:
     ]
 
 
-def test_factory_records_is_pure_and_loaded_once() -> None:
-    """163 R1: `sdlc.py` loads the module by path, once, and binds nothing into it; the module
-    runs no process, names no `sdlc`, loads nothing, and only defines names while it loads."""
-    assert RECORDS_PY.exists(), "scripts/factory_records.py is missing"
+def _binds_at_top(tree: ast.Module, name: str) -> int:
+    """How many top-level assignments of `tree` bind `name`."""
+    return sum(
+        isinstance(node, ast.Assign)
+        and any(isinstance(t, ast.Name) and t.id == name for t in node.targets)
+        for node in tree.body
+    )
+
+
+def test_run_records_is_pure_and_loaded_twice() -> None:
+    """163 R1, 495 R2, R3: `sdlc.py` and `factory.py` alone load the module by path, each once,
+    each binding it as `run_records` and nothing into it, the factory from beside the `sdlc.py`
+    `sdlc_path()` names, so both read one file; the module runs no process, names no `sdlc`,
+    loads nothing, only defines names while it loads, and holds no attribute it doesn't define."""
+    assert RECORDS_PY.exists(), "scripts/run_records.py is missing"
     scripts = [
         *sorted((ROOT / "scripts").glob("*.py")),
         *(ROOT / "scripts" / "trackers").glob("*.py"),
+        *sorted((ROOT / "plugins" / "factory" / "scripts").glob("*.py")),
     ]
-    sites = {p.name: _loads_of(_tree(p), "factory_records.py") for p in scripts}
-    sites = {k: v for k, v in sites.items() if v}
-    assert list(sites) == ["sdlc.py"] and len(sites["sdlc.py"]) == 1, sites
+    sites = {p.name: _loads_of(_tree(p), "run_records.py") for p in scripts}
+    sites = {k: len(v) for k, v in sites.items() if v}
+    assert sites == {"sdlc.py": 1, "factory.py": 1}, sites
+    for path in (SDLC_PY, FACTORY_PY):
+        assert _binds_at_top(_tree(path), "run_records") == 1, f"{path.name} binds it once"
     tree = _tree(RECORDS_PY)
     names = (
         _named(tree)
@@ -1963,27 +1971,224 @@ def test_factory_records_is_pure_and_loaded_once() -> None:
         and not (isinstance(node, ast.Expr) and id(node.value) in docs)
     ]
     assert not acts, f"the module does more than define names at load: lines {acts}"
+    imported = {
+        (alias.asname or alias.name).split(".")[0]
+        for node in tree.body
+        if isinstance(node, ast.Import | ast.ImportFrom)
+        for alias in node.names
+    }
+    own = _defined(tree) | imported
     sdlc = _load("sdlc_records_test", SDLC_PY)
-    assert not hasattr(sdlc.factory_records, "sdlc"), "sdlc binds nothing into the module"
-    assert Path(sdlc.factory_records.__file__).name == "factory_records.py"
+    factory = _load("factory_run_records_test", FACTORY_PY)
+    for script, mod in (("sdlc", sdlc.run_records), ("factory", factory.run_records)):
+        bound = {k for k in vars(mod) if not k.startswith("__")} - own
+        assert not bound, f"{script} binds {sorted(bound)} into the module"
+    assert sdlc.run_records is not factory.run_records, "each script loads its own"
+    mine = Path(sdlc.run_records.__file__).resolve()
+    assert mine == Path(factory.run_records.__file__).resolve() == RECORDS_PY.resolve()
+    assert mine == factory.sdlc_path()[0].parent.resolve() / "run_records.py"
+
+
+def test_the_factory_refuses_without_its_own_sdlc(tmp_path) -> None:
+    """495 R4: a factory with no `sdlc` of its own version beside it runs no command: it exits 1
+    before it reads its arguments, saying why in one line on stderr."""
+    copy = tmp_path / "plugins" / "factory"
+    shutil.copytree(
+        ROOT / "plugins" / "factory", copy, ignore=shutil.ignore_patterns("__pycache__")
+    )
+    version = json.loads((copy / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))[
+        "version"
+    ]
+    done = subprocess.run(
+        [sys.executable, str(copy / "scripts" / "factory.py"), "config"],
+        cwd=tmp_path, capture_output=True, encoding="utf-8", errors="replace",
+        stdin=subprocess.DEVNULL,
+    )  # fmt: skip
+    assert done.returncode == 1, (done.returncode, done.stdout, done.stderr)
+    lines = done.stderr.strip().splitlines()
+    assert len(lines) == 1, done.stderr
+    assert "no sdlc" in lines[0] and version in lines[0], lines[0]
+    assert not done.stdout, done.stdout
+
+
+# 495 R5: the factory's scripts, none of which may define a name `run_records.py` defines.
+FACTORY_SIDE = [
+    FACTORY_PY, LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY, EVIDENCE_PY, PARKING_PY, HOLDING_PY,
+    TRAIN_PY, PATCH_PY, MACHINE_PY,
+]  # fmt: skip
+
+# 495 R5: the names a factory script and the module each define for something of their own, by
+# script, and how the two differ. They stay apart until a change means to merge them.
+KEPT_APART = {
+    ("factory.py", "_terms"): "the factory's takes any checkout's root, or none, and finds the "
+    "main checkout itself; the module's is given the main checkout",
+    ("factory.py", "landing"): "the factory's binds `landing.py`; the module's reads whether a "
+    "landing is in flight in a change folder",
+    ("autopilot.py", "_whole"): "autopilot's whole number is above 0, for its bounds; the "
+    "module's takes 0 too",
+    ("landing.py", "gate_kind"): "landing's reads a change's own gate from its root and folder; "
+    "the module's names a gate file's kind from its name",
+    ("landing.py", "look_mark"): "landing's takes a change and a ledger id; the module's a "
+    "ledger line's box and its answer",
+    ("landing.py", "resolved_files"): "landing's reads a change folder; the module's a "
+    "record's text",
+    ("landing.py", "shown_items"): "landing's reads a folder's `decision.md`; the module's "
+    "its lines",
+    ("evidence.py", "REPLY_RE"): "evidence's splits a builder report's or a reply's path, a "
+    "patch round's included; the module's matches a review or landing reply's file",
+    ("parking.py", "capped_park"): "parking's takes the config, the module's the minutes",
+}
+
+
+def _definitions(tree: ast.Module) -> dict[str, list[ast.AST]]:
+    """Each top-level definition of `tree` by the name it defines: a def, a class or an
+    assignment's targets; an import is none."""
+    found: dict[str, list[ast.AST]] = {}
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            found.setdefault(node.name, []).append(node)
+        elif isinstance(node, ast.Assign | ast.AnnAssign):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                for sub in ast.walk(target):
+                    if isinstance(sub, ast.Name):
+                        found.setdefault(sub.id, []).append(node)
+    return found
+
+
+class _Bare(ast.NodeTransformer):
+    """A definition as either side would write it bare: `factory.<name>`,
+    `factory.run_records.<name>` and `run_records.<name>` read as `<name>`, docstrings dropped."""
+
+    def visit_Attribute(self, node: ast.Attribute) -> ast.AST:
+        self.generic_visit(node)
+        if ast.unparse(node.value) in ("factory", "run_records", "factory.run_records"):
+            return ast.copy_location(ast.Name(id=node.attr, ctx=node.ctx), node)
+        return node
+
+    def generic_visit(self, node: ast.AST) -> ast.AST:
+        body = getattr(node, "body", None)
+        if (
+            isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
+            and body
+            and isinstance(body[0], ast.Expr)
+            and isinstance(body[0].value, ast.Constant)
+            and isinstance(body[0].value.value, str)
+        ):
+            node.body = body[1:] or [ast.Pass()]
+        return super().generic_visit(node)
+
+
+def _bare(nodes: list[ast.AST]) -> list[str]:
+    return [ast.dump(_Bare().visit(ast.parse(ast.unparse(n)).body[0])) for n in nodes]
+
+
+def _defined_twice(records: str, scripts: dict[str, str]) -> set[tuple[str, str]]:
+    """Each `(script, name)` that a script in `scripts` (its name to its source) defines and the
+    module's source `records` defines too."""
+    ours = set(_definitions(ast.parse(records)))
+    return {
+        (script, name)
+        for script, source in scripts.items()
+        for name in set(_definitions(ast.parse(source))) & ours
+    }
+
+
+def test_no_record_reader_is_defined_twice() -> None:
+    """495 R5: no factory script defines a name the module defines, but the pairs `KEPT_APART`
+    lists, each still defined on both sides and still differing once both are read bare; the
+    checker is shown to catch a sample first, and an import to be no definition."""
+    records = RECORDS_PY.read_text(encoding="utf-8")
+    sample = {"sample.py": 'LEDGER_RE = re.compile("x")\nfrom x import VERDICT_RE\n'}
+    assert _defined_twice(records, sample) == {("sample.py", "LEDGER_RE")}
+    scripts = {p.name: p.read_text(encoding="utf-8") for p in FACTORY_SIDE}
+    twice = _defined_twice(records, scripts)
+    unlisted = sorted(twice - set(KEPT_APART))
+    assert not unlisted, f"defined in run_records.py and again in a factory script: {unlisted}"
+    gone = sorted(set(KEPT_APART) - twice)
+    assert not gone, f"KEPT_APART lists a pair one side no longer defines: {gone}"
+    ours = _definitions(ast.parse(records))
+    same = sorted(
+        (script, name)
+        for script, name in KEPT_APART
+        if _bare(ours[name]) == _bare(_definitions(ast.parse(scripts[script]))[name])
+    )
+    assert not same, f"these kept pairs are one definition now: move them: {same}"
+
+
+def _reads_through(source: str) -> dict[str, set[str]]:
+    """The names `source` reads through a binding: `run_records`' (as `run_records.<name>`,
+    `sdlc.run_records.<name>` or `factory.run_records.<name>`) and `factory`'s
+    (`factory.<name>`)."""
+    found: dict[str, set[str]] = {"run_records": set(), "factory": set()}
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.Attribute) or node.attr.startswith("__"):
+            continue
+        via = ast.unparse(node.value)
+        if via in ("run_records", "sdlc.run_records", "factory.run_records"):
+            found["run_records"].add(node.attr)
+        elif via == "factory":
+            found["factory"].add(node.attr)
+    return found
+
+
+def _bindings(tree: ast.Module) -> set[str]:
+    """Every name a module binds at its top level: its definitions and its imports."""
+    return set(_definitions(tree)) | {
+        (alias.asname or alias.name).split(".")[0]
+        for node in tree.body
+        if isinstance(node, ast.Import | ast.ImportFrom)
+        for alias in node.names
+    }
+
+
+def test_every_bound_record_name_exists() -> None:
+    """495 R6: each name a script reads through `run_records` is one the module defines, and
+    each `factory.<name>` a bound module reads is one `factory.py` binds, so a moved name still
+    read by its old path fails here, not in a run; the reader is shown to catch a made-up name
+    first."""
+    sample = _reads_through("x = run_records.MADE_UP + sdlc.run_records.LEDGER_RE\n")
+    assert sample["run_records"] == {"MADE_UP", "LEDGER_RE"}
+    assert _reads_through("factory.run_records.X\nfactory.Y\n") == {
+        "run_records": {"X"},
+        "factory": {"run_records", "Y"},
+    }
+    ours = set(_definitions(_tree(RECORDS_PY)))
+    factory_names = _bindings(_tree(FACTORY_PY))
+    bound = {LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY, EVIDENCE_PY, PARKING_PY, HOLDING_PY,
+             TRAIN_PY, PATCH_PY, MACHINE_PY}  # fmt: skip
+    scripts = [
+        *sorted((ROOT / "scripts").glob("*.py")),
+        *sorted((ROOT / "scripts" / "trackers").glob("*.py")),
+        *FACTORY_SIDE,
+    ]
+    missing = {}
+    for path in scripts:
+        reads = _reads_through(path.read_text(encoding="utf-8"))
+        gone = reads["run_records"] - ours
+        if path in bound:
+            gone |= {f"factory.{name}" for name in reads["factory"] - factory_names}
+        if gone:
+            missing[path.name] = sorted(gone)
+    assert not missing, f"read through a binding but defined nowhere: {missing}"
 
 
 def test_the_board_and_close_read_records_through_sdlc() -> None:
-    """163 R2: the board and close reach the module as `sdlc.factory_records`, never loading or
+    """163 R2: the board and close reach the module as `sdlc.run_records`, never loading or
     naming it on their own, so they and `status` read through one module object; retro too (169
     R10)."""
     for path in (BOARD_PY, CLOSING_PY, RETRO_PY):
         tree = _tree(path)
-        assert not _loads_of(tree, "factory_records"), f"{path.name} loads the module"
-        assert "factory_records" not in _named(tree), f"{path.name} names it bare"
-        assert "factory_records" in _reached(tree, "sdlc"), f"{path.name} reads no record"
+        assert not _loads_of(tree, "run_records"), f"{path.name} loads the module"
+        assert "run_records" not in _named(tree), f"{path.name} names it bare"
+        assert "run_records" in _reached(tree, "sdlc"), f"{path.name} reads no record"
     sdlc = _load("sdlc_records_bound_test", SDLC_PY)
-    assert sdlc.factory_records is sdlc._load_board().sdlc.factory_records
-    assert sdlc.factory_records is sdlc.closing.sdlc.factory_records
-    assert sdlc.factory_records is sdlc.retro.sdlc.factory_records
+    assert sdlc.run_records is sdlc._load_board().sdlc.run_records
+    assert sdlc.run_records is sdlc.closing.sdlc.run_records
+    assert sdlc.run_records is sdlc.retro.sdlc.run_records
 
 
-def test_the_record_readers_live_in_factory_records() -> None:
+def test_the_record_readers_live_in_run_records() -> None:
     """163 R3, R4: every copy is defined in the module and nowhere else, under no old name, and
     core's own rules over the records stay in `sdlc.py`."""
     defined = _defined(_tree(RECORDS_PY))
@@ -2011,7 +2216,7 @@ def test_no_factory_record_is_named_outside_its_reader() -> None:
         for p in sorted(scripts)
         if p != RECORDS_PY and (hits := _names_a_record(p.read_text(encoding="utf-8")))
     }
-    assert not found, f"a factory record named outside factory_records.py: {found}"
+    assert not found, f"a factory record named outside run_records.py: {found}"
 
 
 # 287 R7: a seed folder's names, which only the module spells: a string naming the folder or its
@@ -2057,7 +2262,7 @@ def test_no_seed_folder_is_named_outside_its_reader() -> None:
         for p in sorted(scripts)
         if p != RECORDS_PY and (hits := _names_a_seed_file(p.read_text(encoding="utf-8")))
     }
-    assert not found, f"a seed folder's name outside factory_records.py: {found}"
+    assert not found, f"a seed folder's name outside run_records.py: {found}"
 
 
 # Seed folders as `factory.py seed` and the supervisor leave them: a group of two with a Tier 2
@@ -2082,9 +2287,8 @@ SEED_SAMPLES = {
 
 def test_the_seed_reader_is_a_pinned_copy(tmp_path) -> None:
     """287 R7: the module's seed reader and `factory.py`'s `seed_ids()` and `_seed_draft()` agree
-    on a folder's ids, tier and, where the draft has its heading, title; and both split
-    `entry.md` alike (`seed_entries()`)."""
-    records = _load("factory_records_seeds", RECORDS_PY)
+    on a folder's ids, tier and, where the draft has its heading, title."""
+    records = _load("run_records_seeds", RECORDS_PY)
     factory = _load("factory_seeds_theirs", FACTORY_PY)
     for lead, (entry, draft) in SEED_SAMPLES.items():
         folder = tmp_path / lead
@@ -2093,30 +2297,12 @@ def test_the_seed_reader_is_a_pinned_copy(tmp_path) -> None:
         if draft is not None:
             (folder / "intent.md").write_text(draft, encoding="utf-8", newline="\n")
         card = records.seed_draft(folder, 0.0)
-        assert records.seed_entries(entry) == factory.seed_entries(entry), lead
         assert card["ids"] == factory.seed_ids(folder), lead
         _, meta, title = factory._seed_draft(folder)
         assert card["tier"] == meta.get("tier"), lead
-        if draft is not None and factory.DRAFT_TITLE_RE.search(draft):
+        if draft is not None and records.DRAFT_TITLE_RE.search(draft):
             assert card["title"] == title, lead
     assert card["title"] == "Headless", "with no heading, the lead entry's title"
-
-
-@pytest.mark.portable
-@pytest.mark.parametrize("text", [
-    "",
-    "reviews/round-1/code.md: 2 of 2 commands refused for room\n",
-    "reviews/round-1/code.md: 1 of 2\nreviews/land-2/test.md: 3 of 3: and more\n\nno separator\n",
-    "reviews/round-1/code.md: old\nreviews/round-1/code.md: new\r\n",
-])  # fmt: skip
-def test_read_unrun_is_the_factorys(text) -> None:
-    """421: the module's reader of `runs/unrun`, which the board's rounds read, is `factory.py`'s,
-    and both name the note by the same path and its forged words alike."""
-    records = _load("factory_records_unrun_pin", RECORDS_PY)
-    factory = _load("factory_unrun_pin_theirs", FACTORY_PY)
-    assert records.read_unrun(text) == factory.read_unrun(text)
-    shared = {"UNRUN", "UNRUN_FORGED", "UNRUN_CHANGED"}
-    assert shared <= set(vars(records)) & set(vars(factory))
 
 
 @pytest.mark.portable
@@ -2124,15 +2310,15 @@ def test_the_gate_records_file_notes_reads_are_the_factorys(tmp_path) -> None:
     """450 R2: the gate and acceptance records the board's file notes read, `gate_record()`, are
     the paths `factory.py` writes them at: a round's and a landing round's gate, the hand gate and
     the landing's acceptance; a round's report and a landing's review are none of them."""
-    records = _load("factory_records_gate_paths", RECORDS_PY)
+    records = _load("run_records_gate_paths", RECORDS_PY)
     factory = _load("factory_gate_paths_theirs", FACTORY_PY)
     folder = tmp_path / "008-reopen-drafts"
     theirs = [
         factory.gate_path(folder, 1).relative_to(folder),
         factory.gate_path(folder, 12).relative_to(folder),
         factory.land_gate_path(folder, 3).relative_to(folder),
-        factory.HAND_GATE,
-        factory.LAND_ACCEPT,
+        records.HAND_GATE,
+        records.LAND_ACCEPT,
     ]
     for path in theirs:
         assert records.gate_record(path.as_posix()), path
@@ -2146,9 +2332,9 @@ def test_ever_vouched_in_is_the_factorys(tmp_path, monkeypatch) -> None:
     """421: the module's reading of whether the records ledger ever vouched for a record agrees
     with `factory.py`'s `ever_vouched()`: a script's row counts, a person's-write row (`from`), a
     row of another change or record, or a garbled line doesn't."""
-    records = _load("factory_records_ever_pin", RECORDS_PY)
+    records = _load("run_records_ever_pin", RECORDS_PY)
     factory = _load("factory_ever_pin_theirs", FACTORY_PY)
-    ledger = tmp_path / factory.RECORDS_LEDGER
+    ledger = tmp_path / records.RECORDS_LEDGER
     monkeypatch.setattr(factory, "_slot_dir", lambda root: tmp_path)
     folder = tmp_path / "008-reopen-drafts"
     rows = [
@@ -2196,12 +2382,12 @@ def _clarified(lines: list[str], sub: bool) -> str:
 def test_a_clarified_sub_line_is_read_by_no_ledger_reader(tmp_path, capsys) -> None:
     """497 R5: a ledger holding a clarified direction, a clarified finding answer and a blocking
     and a default line answered with a `CLARIFIED FROM:` line reads the same as that ledger
-    without them in every reader, `factory.py`'s and `factory_records.py`'s: the directions, the
+    without them in every reader, `factory.py`'s and `run_records.py`'s: the directions, the
     ledger's records, ship's open lines and the reading's scan, with no garbled or open line;
     and `factory.py decisions` rerun leaves the file byte for byte the same."""
     from factory_helpers import _build_report, _change, _run, factory
 
-    records = _load("factory_records_clarified_pin", RECORDS_PY)
+    records = _load("run_records_clarified", RECORDS_PY)
     root = _change(tmp_path, stage="build")
     folder = root / ".sdlc" / "work" / "008-reopen-drafts"
     _build_report(
@@ -2239,318 +2425,6 @@ def test_a_clarified_sub_line_is_read_by_no_ledger_reader(tmp_path, capsys) -> N
     before = ledger.read_bytes()
     assert _run(capsys, factory.cmd_decisions, root, "008")[0] == 0
     assert ledger.read_bytes() == before
-
-
-# 434 R13: ledger texts the two readers must agree on: a good line and close, a landed line, a
-# stale one, a garbled row, a row missing a field, and a close of a line it never names.
-INSTRUCTION_TEXTS = [
-    "",
-    "not json\n[1]\n" + json.dumps({"kind": "line", "id": "S1"}) + "\n",
-    "".join(json.dumps(r) + "\n" for r in [
-        {"kind": "line", "id": "S1", "at": "a", "by": "person", "words": "w", "names": ["8"],
-         "until": "said", "points": ["hold:8"]},
-        {"kind": "line", "id": "S2", "at": "a", "by": "person", "words": "x", "names": ["9"],
-         "until": "lands:290", "points": []},
-        {"kind": "line", "id": "S3", "at": "a", "by": "person", "words": "y", "names": ["9"],
-         "until": "lands:777", "points": []},
-        {"kind": "close", "id": "S1", "at": "b", "by": "person", "why": "said"},
-        {"kind": "close", "id": "S9", "at": "b", "by": "person", "why": "said"},
-        {"kind": "other", "id": "S4"},
-    ]),
-    # 442 R13: `line` rows with every field, of the wrong type.
-    "".join(json.dumps(r) + "\n" for r in [
-        {"kind": "line", "id": "S1", "at": "a", "by": "person", "words": "w", "names": ["8"],
-         "until": "said", "points": []},
-        {"kind": "line", "id": "S2", "at": "a", "by": "person", "words": 3, "names": ["8"],
-         "until": "said", "points": []},
-        {"kind": "line", "id": "S3", "at": "a", "by": "person", "words": "w", "names": "8",
-         "until": "said", "points": []},
-        {"kind": "line", "id": "S4", "at": "a", "by": "person", "words": "w", "names": [8],
-         "until": "said", "points": []},
-        {"kind": "line", "id": "S5", "at": "a", "by": "person", "words": "w", "names": ["8"],
-         "until": "said", "points": None},
-        {"kind": "line", "id": "S6", "at": "a", "by": "person", "words": "w", "names": ["8"],
-         "until": "said", "points": ["x", 1]},
-    ]),
-    # 485 R9: ranked lines, multi-line words, `set` rows good, wrongly typed and orphaned.
-    "".join(json.dumps(r) + "\n" for r in [
-        {"kind": "line", "id": "S1", "at": "a", "by": "person", "words": "one\n  two",
-         "names": [], "until": None, "points": [], "rank": None, "check": None},
-        {"kind": "line", "id": "S2", "at": "a", "by": "person", "words": "x", "names": ["8"],
-         "until": None, "points": [], "rank": 2, "check": "read ../other/plan.md"},
-        {"kind": "line", "id": "S3", "at": "a", "by": "person", "words": "y", "names": [],
-         "until": "said", "points": []},
-        {"kind": "line", "id": "S4", "at": "a", "by": "person", "words": "z", "names": [],
-         "until": None, "points": [], "rank": 1, "check": None},
-        {"kind": "line", "id": "S5", "at": "a", "by": "person", "words": "r", "names": [],
-         "until": None, "points": [], "rank": 0, "check": None},
-        {"kind": "line", "id": "S6", "at": "a", "by": "person", "words": "r", "names": [],
-         "until": None, "points": [], "rank": True, "check": None},
-        {"kind": "line", "id": "S7", "at": "a", "by": "person", "words": "r", "names": [],
-         "until": None, "points": [], "rank": None, "check": 3},
-        {"kind": "set", "id": "S3", "at": "b", "by": "person", "rank": 1},
-        {"kind": "set", "id": "S1", "at": "b", "by": "person", "check": "count the seeds"},
-        {"kind": "set", "id": "S4", "at": "b", "by": "person", "rank": None},
-        {"kind": "set", "id": "S2", "at": "b", "by": "person", "rank": "1"},
-        {"kind": "set", "id": "S2", "at": "b", "by": "person", "rank": 1.5},
-        {"kind": "set", "id": "S2", "at": "b", "by": "person", "check": ["x"]},
-        {"kind": "set", "id": "S2", "at": "b", "by": "person"},
-        {"kind": "set", "id": "S2", "by": "person", "rank": 3},
-        {"kind": "set", "id": "S9", "at": "b", "by": "person", "rank": 1},
-        {"kind": "set", "id": "S3", "at": "c", "by": "person", "rank": 4},
-        {"kind": "close", "id": "S4", "at": "c", "by": "person", "why": "said"},
-    ]),
-    # 494: names on `line` and `set` rows, good and wrongly typed, and a line with none.
-    "".join(json.dumps(r) + "\n" for r in [
-        {"kind": "line", "id": "S1", "at": "a", "by": "person", "words": "long words",
-         "names": [], "until": None, "points": [], "rank": 1, "check": None, "name": "Short"},
-        {"kind": "line", "id": "S2", "at": "a", "by": "person", "words": "x", "names": [],
-         "until": None, "points": [], "rank": None, "check": None},
-        {"kind": "line", "id": "S3", "at": "a", "by": "person", "words": "y", "names": [],
-         "until": None, "points": [], "rank": None, "check": None, "name": 3},
-        {"kind": "set", "id": "S2", "at": "b", "by": "person", "name": "Named later"},
-        {"kind": "set", "id": "S1", "at": "b", "by": "person", "name": ["x"]},
-        {"kind": "set", "id": "S1", "at": "c", "by": "person", "name": None},
-    ]),
-    # 497 R7: `clarified_from` as text, null or absent reads; any other value is a problem.
-    "".join(json.dumps(r) + "\n" for r in [
-        {"kind": "line", "id": "S1", "at": "a", "by": "person", "words": "land 8 first",
-         "names": ["8"], "until": None, "points": [], "rank": 1, "check": None,
-         "clarified_from": "that one first\n  like I said"},
-        {"kind": "line", "id": "S2", "at": "a", "by": "person", "words": "x", "names": [],
-         "until": None, "points": [], "rank": None, "check": None, "clarified_from": None},
-        {"kind": "line", "id": "S3", "at": "a", "by": "person", "words": "y", "names": [],
-         "until": "said", "points": []},
-        {"kind": "line", "id": "S4", "at": "a", "by": "person", "words": "z", "names": [],
-         "until": None, "points": [], "clarified_from": 3},
-        {"kind": "line", "id": "S5", "at": "a", "by": "person", "words": "z", "names": [],
-         "until": None, "points": [], "clarified_from": ["said"]},
-        {"kind": "set", "id": "S1", "at": "b", "by": "person", "rank": 2},
-    ]),
-    # 485 R8: a ledger with no ranks keeps its order; one of `set` rows alone lists nothing.
-    "".join(json.dumps(r) + "\n" for r in [
-        {"kind": "set", "id": "S1", "at": "b", "by": "person", "rank": 1},
-        {"kind": "set", "id": "S2", "at": "b", "by": "person", "check": "c"},
-    ]),
-]  # fmt: skip
-
-
-@pytest.mark.portable
-@pytest.mark.parametrize("text", INSTRUCTION_TEXTS)
-def test_the_instruction_readers_are_the_factorys(text) -> None:
-    """434 R13: the module's reading of the supervisor ledger, and each line's state from the
-    closed and open changes, are `factory.py`'s, with or without the open names."""
-    records = _load("factory_records_instructions_pin", RECORDS_PY)
-    factory = _load("factory_instructions_pin_theirs", FACTORY_PY)
-    assert records.read_instructions(text) == factory.read_instructions(text)
-    rows, problems = records.read_instructions(text)
-    closed = ["290-open-two", "100-other"]
-    for opened in (None, ["008-reopen-drafts"], []):
-        theirs = factory.instruction_state(rows, closed, opened)
-        assert records.instruction_state(rows, closed, opened) == theirs, opened
-    if "clarified_from" in text:
-        assert [r["id"] for r in rows] == ["S1", "S2", "S3", "S1"] and len(problems) == 2, problems
-        state = {s["id"]: s["clarified_from"] for s in factory.instruction_state(rows, closed)}
-        assert state == {"S1": "that one first\n  like I said", "S2": None, "S3": None}, state
-    assert {"SUPERVISOR_LEDGER", "INSTRUCTION_UNTIL_RE"} <= set(vars(records)) & set(vars(factory))
-
-
-def _comparable(value) -> bool:
-    """Whether `value` is plain data, so two copies of it compare by value: no function, no
-    object."""
-    if isinstance(value, tuple):
-        return all(_comparable(v) for v in value)
-    if isinstance(value, dict):
-        return all(_comparable(k) and _comparable(v) for k, v in value.items())
-    return isinstance(value, str | int | float | Path | re.Pattern)
-
-
-def _shape(value):
-    """`value` with every regex replaced by its pattern and flags, and every dict by its sorted
-    items, so two copies loaded apart compare equal when they say the same."""
-    if isinstance(value, tuple):
-        return tuple(_shape(v) for v in value)
-    if isinstance(value, dict):
-        return ("dict", tuple(sorted((k, _shape(v)) for k, v in value.items())))
-    if isinstance(value, re.Pattern):
-        return ("pattern", value.pattern, value.flags)
-    return value
-
-
-def test_every_shared_name_is_the_factorys() -> None:
-    """163 R6: each constant, regex and path the module shares with `factory.py` by name has the
-    factory's value, so a copy added later under the factory's name is pinned with no new test."""
-    records = _load("factory_records_pins", RECORDS_PY)
-    factory = _load("factory_records_theirs", FACTORY_PY)
-    shared = {
-        name
-        for name in set(vars(records)) & set(vars(factory))
-        if not name.startswith("__") and _comparable(getattr(records, name))
-    }
-    assert {"LEDGER_RE", "STOPPED", "LAND_STEPS", "NO_DECISION", "REVIEWERS", "RENAMED",
-            "TAIL_RE", "MEND_CAUSES", "MEND_CAUSE_NAMES", "NEVER_RAN", "NEVER_RAN_SHAPES",
-            "ROUND_PURPOSE"} <= shared, shared  # fmt: skip
-    assert _shape(re.compile("a")) != _shape(re.compile("a", re.I)), "flags count"
-    drift = sorted(
-        name for name in shared if _shape(getattr(records, name)) != _shape(getattr(factory, name))
-    )
-    assert not drift, f"these differ from factory.py's: {drift}"
-
-
-def test_the_park_records_names_stay_pinned() -> None:
-    """293 R4: the park record's names stay among those `test_every_shared_name_is_the_factorys`
-    compares, so none of `factory_records.py`'s copies drops out of the pin."""
-    records = _load("factory_records_park_pins", RECORDS_PY)
-    factory = _load("factory_park_pins_theirs", FACTORY_PY)
-    shared = {
-        name
-        for name in set(vars(records)) & set(vars(factory))
-        if not name.startswith("__") and _comparable(getattr(records, name))
-    }
-    park = {"PARKED", "PARKED_RE", "RESOURCE_RE", "HOLDER_RE", "RETRY_RE", "DEADLINE_RE",
-            "ATTEMPTS_RE", "NOTE_RE", "CONTROL_RE"}  # fmt: skip
-    assert park <= shared, f"no longer pinned: {sorted(park - shared)}"
-
-
-def test_the_hold_records_names_stay_pinned() -> None:
-    """338 R4: the hold record's names stay among those `test_every_shared_name_is_the_factorys`
-    compares, so none of `factory_records.py`'s copies drops out of its pin."""
-    records = _load("factory_records_hold_pins", RECORDS_PY)
-    factory = _load("factory_hold_pins_theirs", FACTORY_PY)
-    shared = {
-        name
-        for name in set(vars(records)) & set(vars(factory))
-        if not name.startswith("__") and _comparable(getattr(records, name))
-    }
-    hold = {"HELD", "HELD_RE", "APPROVES_RE", "RELEASED_RE"}
-    assert hold <= shared, f"no longer pinned: {sorted(hold - shared)}"
-
-
-def test_the_stall_records_names_stay_pinned() -> None:
-    """435 R9: the owed record's and the busy lock's names stay among those
-    `test_every_shared_name_is_the_factorys` compares, and core's `read_owed()` reads each record
-    as the factory's does."""
-    records = _load("factory_records_stall_pins", RECORDS_PY)
-    factory = _load("factory_stall_pins_theirs", FACTORY_PY)
-    shared = {
-        name
-        for name in set(vars(records)) & set(vars(factory))
-        if not name.startswith("__") and _comparable(getattr(records, name))
-    }
-    stall = {"OWED", "OWED_RE", "OWED_BY_RE", "OWED_AT_RE", "BUSY_NAME", "BUSY_GLOB",
-             "STALL_MINUTES", "NEXT_RE", "ROUND_RE"}  # fmt: skip
-    assert stall <= shared, f"no longer pinned: {sorted(stall - shared)}"
-    at = "2026-12-18T02:00:00Z"
-    texts = [
-        factory.owed_text({"next": n, "round": r, "way": w}, o, "agent build", at)
-        for n, r, w, o in (("gate", 1, None, "supervisor"), ("stop", 2, "mend", "supervisor"),
-                           ("stop", None, "rerun", "person"), ("parked", 3, None, "wait"))
-    ]  # fmt: skip
-    texts += [
-        "",
-        "NEXT: gate\n",
-        "OWED: person\nAT: x\n",
-        f"NEXT: decide\nOWED: person\nAT: {at}\n",
-    ]
-    for text in texts:
-        assert records.read_owed(text) == factory.read_owed(text), text
-
-
-def test_the_machine_records_names_stay_pinned(tmp_path) -> None:
-    """359 R4, R5, R9, R11: the names of what the machine's pool publishes (the holds, the memory
-    reading, a change's wait rows, why a ticket waits) are among those
-    `test_every_shared_name_is_the_factorys` compares; the two parks on the machine, which hold a
-    `None` it skips, are equal here; and `read_hold()` reads a hold as `machine_slots()` writes
-    it."""
-    records = _load("factory_records_machine_pins", RECORDS_PY)
-    factory = _load("factory_machine_pins_theirs", FACTORY_PY)
-    shared = {
-        name
-        for name in set(vars(records)) & set(vars(factory))
-        if not name.startswith("__") and _comparable(getattr(records, name))
-    }
-    machine = {"HOLD_NAME", "HOLD_LOCK", "HOLD_GLOB", "MACHINE_READING", "MACHINE_WAITS",
-               "MACHINE_USE", "TICKET_CAUSES", "ADMISSIONS"}  # fmt: skip
-    # 491 R6: the gate queue's, the busy locks' and the weights' names stay pinned too.
-    machine |= {"BUSY_NAME", "BUSY_GLOB", "TICKET_NAME", "TICKET_LOCK", "TICKET_GLOB",
-                "URGENT_FILE", "URGENT_AFTER", "QUEUE_LEVELS", "TICKET_KINDS", "GATE_SHARE",
-                "STEP_KINDS"}  # fmt: skip
-    # 366 R12: `read_hold()` is the factory's own source, so a hold reads the same in both; 491:
-    # `machine_pool.py`'s, read with its `factory.` reach dropped, as `landed_tip()`'s is.
-    for name in ("read_hold", "_whole"):
-        assert _source_of(RECORDS_PY, name) == _unbound(_source_of(MACHINE_PY, name)), name
-    # 425: the newer `claude`'s note reads the same in `status` as in `start` and `agent`.
-    machine |= {"RULES_MATCH_CONFIRMED", "CLAUDE_SEEN"}
-    for name in ("rules_note", "seen_note"):
-        assert _source_of(RECORDS_PY, name) == _source_of(FACTORY_PY, name), name
-    assert machine <= shared, f"no longer pinned: {sorted(machine - shared)}"
-    for name in ("SLOT_BUSY", "MEMORY_BUSY", "OUTSIDE_BUSY"):
-        assert getattr(records, name) == getattr(factory, name), name
-    # 468 R10: both copies read an agent's park as a gate's.
-    for regex in (records.PARKED_RE, factory.PARKED_RE):
-        assert [regex.match(f"PARKED: {s}").group(1) for s in ("gate", "agent")] == [
-            "gate", "agent",
-        ]  # fmt: skip
-    root = tmp_path / "repo"
-    subprocess.run(["git", "init", "-q", str(root)], check=True)
-    pool = factory.machine_pool
-    with pool.machine_slots(root, pool.machine_of(4), "008-x", "agent", step="agent"):
-        common = Path(subprocess.run(
-            ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=root,
-            capture_output=True, encoding="utf-8", check=True,
-        ).stdout.strip())  # fmt: skip
-        [path] = common.glob(factory.HOLD_GLOB)
-        hold = records.read_hold(path.read_text(encoding="utf-8"))
-    assert hold is not None and hold["change"] == "008-x" and hold["kind"] == "agent", hold
-    assert hold["weight"] == 1 and hold["slots"] == [3] and hold["step"] == "agent", hold
-
-
-def test_the_ready_wait_records_names_stay_pinned() -> None:
-    """308 R4: the train log's and `precheck`'s rows' names are among those
-    `test_every_shared_name_is_the_factorys` compares, so core reads them under the factory's
-    names and values."""
-    records = _load("factory_records_wait_pins", RECORDS_PY)
-    factory = _load("factory_wait_pins_theirs", FACTORY_PY)
-    for name in ("TRAIN_LOG", "READY_WAITS", "PRECHECK_BY", "TRAIN_BY", "AUTOPILOT_BY"):
-        assert _shape(getattr(records, name)) == _shape(getattr(factory, name)), name
-
-
-# Decisions as an approver writes them: one with the section, one without, and one where the
-# section is followed by another `## ` heading.
-DECISIONS = [
-    "DECISION: ESCALATE\n\n- ESCALATED: gate: R7 is untestable\n\n## Reconsider the approach\n\n"
-    "R7 needs a person.\n  Split it.\n",
-    "DECISION: READY\n\nThe build holds.\n",
-    "DECISION: ESCALATE\n\n  ## Reconsider the approach  \nDrop R3.\n\n## Notes\n\nR9 too.\n",
-]
-
-
-# A ledger line's indented alternatives: in order with a why, a why first, none, and a run a
-# line that is neither ends.
-SUB_LINES = [
-    ["  - OPTION: 50 — one screen", "  - OPTION: 100 — fewer pages", "  - WHY: the spec"],
-    ["  - WHY: first", "  - WHY: second", "  - OPTION: a — b"],
-    ["- [ ] D2 (builder, default): next"],
-    ["  - OPTION: a — b", "prose", "  - OPTION: c — d"],
-    [],
-]
-
-
-@pytest.mark.parametrize("lines", SUB_LINES)
-def test_sub_lines_is_the_factorys(lines) -> None:
-    """254 R9: core's `sub_lines()` is a copy of `factory.py`'s, reading every run alike."""
-    records = _load("factory_records_sub_lines", RECORDS_PY)
-    factory = _load("factory_sub_lines_theirs", FACTORY_PY)
-    assert records.sub_lines(lines) == factory.sub_lines(lines)
-
-
-@pytest.mark.parametrize("text", DECISIONS)
-def test_reconsider_section_is_the_factorys(text) -> None:
-    """240 R1: core's `reconsider_section()` is a copy of `factory.py`'s, giving the same text."""
-    records = _load("factory_records_reconsider", RECORDS_PY)
-    factory = _load("factory_reconsider_theirs", FACTORY_PY)
-    assert records.reconsider_section(text) == factory.reconsider_section(text)
-    assert records.reconsider_look(text) == factory.reconsider_look(text)
 
 
 # Gate records as `sdlc.py gate` and `factory.py gate` write them, and the fields both readers
@@ -2591,27 +2465,17 @@ PARK_RECORDS = [
 
 def test_a_park_s_control_characters_reach_no_reader() -> None:
     """299: what a hand-edited `runs/parked.md` holds reaches `status` and the board on a
-    terminal, so neither reader keeps a C0 or C1 control character in its resource or holder,
-    nor in its notes (318, 2026-12-07-34)."""
-    records = _load("factory_records_park_control", RECORDS_PY)
-    factory = _load("factory_park_control", FACTORY_PY)
-    for read in (records.read_park, factory.parking.read_park):
-        park = read(PARK_RECORDS[-1])
-        assert (park["resource"], park["holder"]) == ("db[2J", "31mh"), read.__module__
-        assert park["notes"] == ["busy[2J until noon"], read.__module__
-
-
-@pytest.mark.parametrize("text", PARK_RECORDS)
-def test_both_park_readers_read_a_record_alike(text) -> None:
-    """222 R16: core's `read_park()` is a copy of `parking.py`'s, reading every record alike."""
-    records = _load("factory_records_park", RECORDS_PY)
-    factory = _load("factory_park_theirs", FACTORY_PY)
-    assert records.read_park(text) == factory.parking.read_park(text)
+    terminal, so the reader keeps no C0 or C1 control character in its resource or holder, nor
+    in its notes (318, 2026-12-07-34)."""
+    records = _load("run_records_park_control", RECORDS_PY)
+    park = records.read_park(PARK_RECORDS[-1])
+    assert (park["resource"], park["holder"]) == ("db[2J", "31mh")
+    assert park["notes"] == ["busy[2J until noon"]
 
 
 def test_park_records_read_back_what_the_factory_writes() -> None:
     """222 R16: what `park_text()` writes, core's reader reads back field for field."""
-    records = _load("factory_records_park_back", RECORDS_PY)
+    records = _load("run_records_park_back", RECORDS_PY)
     factory = _load("factory_park_back", FACTORY_PY)
     fields = {"step": "gate", "round": 3, "resource": "db", "holder": "h",
               "since": "2026-11-21T15:00:00Z", "retry": "2026-11-21T15:05:00Z",
@@ -2623,7 +2487,7 @@ def test_park_records_read_back_what_the_factory_writes() -> None:
 def test_both_park_caps_cut_a_record_alike(minutes) -> None:
     """229: core's `capped_park()` cuts a park's deadline and retry as `parking.py`'s does, given
     the base branch's `[park] deadline`."""
-    records = _load("factory_records_cap", RECORDS_PY)
+    records = _load("run_records_cap", RECORDS_PY)
     factory = _load("factory_cap_theirs", FACTORY_PY)
     for text in PARK_RECORDS:
         park = records.read_park(text)
@@ -2641,8 +2505,8 @@ def test_both_gate_readers_read_the_command_and_tail_alike(tmp_path, text) -> No
     """187 R19: `read_gate_attempts()` reads each attempt's command, scope (321 R7) and output
     tail as `factory.py`'s `read_gate_file()` does, so the board's badge says what the factory
     would."""
-    records = _load("factory_records_gate", RECORDS_PY)
-    factory = _load("factory_records_gate_theirs", FACTORY_PY)
+    records = _load("run_records_gate", RECORDS_PY)
+    factory = _load("run_records_gate_theirs", FACTORY_PY)
     path = tmp_path / "gate.md"
     path.write_text(text, encoding="utf-8", newline="\n")
     theirs = factory.read_gate_file(path)["attempts"]
@@ -2656,8 +2520,8 @@ def test_both_gate_readers_read_the_command_and_tail_alike(tmp_path, text) -> No
 def test_land_ask_re_reads_the_factorys_path(tmp_path) -> None:
     """180 R11: `LAND_ASK_RE` is core's own name for the file `factory.py`'s `land_ask_path()`
     writes, so it is pinned to that function, not to a name the two share."""
-    records = _load("factory_records_ask", RECORDS_PY)
-    factory = _load("factory_records_ask_theirs", FACTORY_PY)
+    records = _load("run_records_ask", RECORDS_PY)
+    factory = _load("run_records_ask_theirs", FACTORY_PY)
     folder = tmp_path / "001-reopen-drafts"
     rel = factory.land_ask_path(folder, 3).relative_to(folder).as_posix()
     assert records.LAND_ASK_RE.match(rel), rel
@@ -2667,8 +2531,8 @@ def test_land_ask_re_reads_the_factorys_path(tmp_path) -> None:
 def test_spec_sessions_is_the_spec_writers_file() -> None:
     """195: `SPEC_SESSIONS` is core's own name for the file `factory.py agent` adds a spec-writer's
     session to, so it is pinned to the factory's naming of it, not to a name the two share."""
-    records = _load("factory_records_spec", RECORDS_PY)
-    factory = _load("factory_records_spec_theirs", FACTORY_PY)
+    records = _load("run_records_spec", RECORDS_PY)
+    factory = _load("run_records_spec_theirs", FACTORY_PY)
     theirs = Path("runs") / f"{factory.agent_name('spec-writer')}.sessions"
     assert theirs == records.SPEC_SESSIONS
     assert factory.TASK_ROLE["spec"] == "spec-writer"
@@ -2678,7 +2542,7 @@ def test_look_seen_is_the_old_decide_answer() -> None:
     """169 R10, 465 R13, R16: `LOOK_SEEN` is core's own name for the answer the decide skill wrote
     on a look before 465, which the retrospective still counts; the skill offers it no more, and
     writes the look answers core's copies read, and the kept default's."""
-    records = _load("factory_records_look", RECORDS_PY)
+    records = _load("run_records_look", RECORDS_PY)
     skill = (ROOT / "plugins" / "factory" / "skills" / "decide" / "SKILL.md").read_text("utf-8")
     assert records.LOOK_SEEN == "seen"
     assert f"`→ decided: {records.LOOK_SEEN}`" not in skill
@@ -2702,30 +2566,23 @@ LOOK_DECISIONS = [
 
 @pytest.mark.parametrize("text", LOOK_DECISIONS)
 def test_look_readers_are_the_factorys(tmp_path, text) -> None:
-    """465 R14: core's `reasons()` (with each look's risk and the reconsider kind),
-    `shown_items()`, `look_risk()` and `question_lines()` read every shape as `factory.py`'s
-    do; `approver_line()` is the factory's `is_reconsider()` for a blocking line; `look_mark()`
-    reads the factory's look answers."""
-    records = _load("factory_records_looks", RECORDS_PY)
+    """465 R14: core's `reasons()` (with each look's risk and the reconsider kind) and
+    `shown_items()` read every shape as `factory.py`'s do; `approver_line()` is the factory's
+    `is_reconsider()` for a blocking line; `look_mark()` reads the factory's look answers."""
+    records = _load("run_records_looks", RECORDS_PY)
     factory = _load("factory_looks_theirs", FACTORY_PY)
     (tmp_path / "decision.md").write_text(text, encoding="utf-8")
     lines = text.splitlines()
     assert records.reasons(lines) == factory.escalation_reasons(tmp_path)
     assert records.shown_items(lines) == factory.landing.shown_items(tmp_path)
-    for i, line in enumerate(lines):
-        assert records.look_risk(line, lines[i + 1 :]) == factory.look_risk(line, lines[i + 1 :])
-        assert records.question_lines(line, lines[i + 1 :]) == factory.question_lines(
-            line, lines[i + 1 :]
-        )
     for source in ("approver round 2", "builder round 2", "code round 1"):
         for said in ("reconsider the approach — Split.", "Log it?"):
             assert records.approver_line(source, "blocking", said) == factory.is_reconsider(
                 source, "blocking", said
             )
-    assert records.look_mark("x", factory.LOOK_ACCEPTED) == "accepted"
+    assert records.look_mark("x", records.LOOK_ACCEPTED) == "accepted"
     assert records.look_mark("x", "file as bug: high: a.py: t") == "filed"
     assert records.look_mark("x", "fix: widen it") == "fixed"
-    assert records.RECONSIDER_KEEP == factory.RECONSIDER_KEEP
 
 
 def _source_of(path: Path, name: str) -> str:
@@ -2752,26 +2609,20 @@ def test_preview_cut_is_a_pinned_copy() -> None:
         assert _source_of(SDLC_PY, name) == _source_of(FACTORY_PY, name), name
 
 
-def test_landed_tip_is_the_factorys() -> None:
-    """487: core reads a change a stopped train put back by the factory's own rule, a pinned copy
-    of `train.py`'s `landed_tip()` (500 R10), the factory's names in it read bare, and of
-    `factory.py`'s `frontmatter()` it reads with, under `LANDED`'s value (which
-    `test_every_shared_name_is_the_factorys` compares); and it judges a tip as the factory does."""
-    theirs = _source_of(TRAIN_PY, "landed_tip").replace("factory.", "")
-    assert _source_of(RECORDS_PY, "landed_tip") == theirs
-    assert _source_of(RECORDS_PY, "frontmatter") == _source_of(FACTORY_PY, "frontmatter")
-    records = _load("factory_records_landed", RECORDS_PY)
-    factory = _load("factory_landed_theirs", FACTORY_PY)
-    assert records.LANDED == factory.LANDED
+def test_landed_tip_reads_a_put_back_tip() -> None:
+    """487: a change a stopped train put back reads as landed by its tip: a body with a
+    `Sdlc-Landed:` line over an intent at `stage: shipped`, the one rule core and the train read."""
+    records = _load("run_records_landed", RECORDS_PY)
+    landed = records.LANDED
     shipped, built = "---\nid: 033\nstage: shipped\n---\n", "---\nstage: build\n---\n"
     for body, intent, want in [
-        (f"Draft back\n\n{factory.LANDED}: by=person\n", shipped, True),
-        (f"Draft back\n\n{factory.LANDED}: by=auto", shipped, True),
+        (f"Draft back\n\n{landed}: by=person\n", shipped, True),
+        (f"Draft back\n\n{landed}: by=auto", shipped, True),
         ("Draft back\n\nSdlc-Findings: 0\n", shipped, False),  # shipped by hand
-        (f"Draft back\n\n{factory.LANDED}: by=person\n", built, False),
-        (f"Draft back\n\n{factory.LANDED}: by=person\n", "", False),  # no intent at the tip
+        (f"Draft back\n\n{landed}: by=person\n", built, False),
+        (f"Draft back\n\n{landed}: by=person\n", "", False),  # no intent at the tip
     ]:
-        assert records.landed_tip(body, intent) is factory.train.landed_tip(body, intent) is want
+        assert records.landed_tip(body, intent) is want, (body, intent)
 
 
 @pytest.mark.parametrize("script", [SDLC_PY, FACTORY_PY], ids=["sdlc", "factory"])
@@ -2793,45 +2644,14 @@ def test_the_evidence_clone_mark_is_the_factorys() -> None:
     """305: the bare mark the evidence check reads a session's own checkout by is the one
     `_placeholders()` writes."""
     factory = _load("factory_clone_mark", FACTORY_PY)
-    assert factory.evidence.BARE_CLONE == factory.CLONE_MARK
+    assert factory.evidence.BARE_CLONE == factory.run_records.CLONE_MARK
 
 
-def _band_states() -> list[dict]:
-    """Autopilot states the band's budgets read: calls of each kind (one repeated), and landed
-    changes with each signal kind, a major and a minor impact, pushed and stacked."""
-    autopilot = _load("factory_band_autopilot", FACTORY_PY).autopilot
-    config = {"debt": 40, "risk": 30, "debt_weights": dict(autopilot.DEBT_WEIGHTS),
-              "risk_weights": {**autopilot.RISK_WEIGHTS, **autopilot.RISK_FACTORS}}  # fmt: skip
-    calls = [{"kind": k, "change": "040-a", "id": f"D{n}"}
-             for n, k in enumerate(autopilot.DEBT_WEIGHTS)]  # fmt: skip
-    calls += [calls[0], {"kind": "unknown", "change": "040-a", "id": "D9"}]
-    changes = {
-        "040-a": {"place": "landed", "signals": [["sensitive", "a"], ["impact", "impact: major"]],
-                  "pushed": True, "stacked": True},
-        "041-b": {"place": "landed", "signals": [["impact", "impact: minor"], ["issue", "#3"],
-                                                 ["unknown", "x"]]},
-        "042-c": {"place": "ready", "signals": [["sensitive", "a"]]},
-    }  # fmt: skip
-    return [
-        {"config": config, "calls": [], "changes": {}},
-        {"config": config, "calls": calls, "changes": changes},
-        {"config": {**config, "debt": 1, "risk": 2}, "calls": calls[:2], "changes": changes},
-    ]
-
-
-@pytest.mark.parametrize("n", range(3))
-def test_the_bands_figures_are_autopilots(tmp_path, n) -> None:
-    """245 R13: the board's budgets and dollars are autopilot's own: `factory_records`' copies of
-    `review_debt()` and `change_risk()` give what `autopilot.py`'s give on the same state, and
-    `cost()` summed over the run's folder and its changes' is `run_usd()`."""
-    records = _load("factory_records_band", RECORDS_PY)
+def test_the_bands_figures_are_autopilots(tmp_path) -> None:
+    """245 R13: the board's dollars are autopilot's own: `cost()` summed over the run's folder
+    and its changes' is `run_usd()`."""
+    records = _load("run_records_band", RECORDS_PY)
     factory = _load("factory_band_theirs", FACTORY_PY)
-    state = _band_states()[n]
-    assert records.review_debt(state) == factory.autopilot.review_debt(state)
-    assert records.change_risk(state) == factory.autopilot.change_risk(state)
-    assert (records.AUTOPILOT_STATE, records.AUTOPILOT_RUN_LOCK, records.REPORTS) == (
-        factory.AUTOPILOT_STATE, factory.AUTOPILOT_RUN_LOCK, factory.REPORTS,
-    )  # fmt: skip
     main = tmp_path / "main"
     run = {"id": "20261204T010000Z", "changes": {
         "040-a": {"name": "040-a", "worktree": str(tmp_path / "t" / "040-a")},
@@ -2853,9 +2673,9 @@ def test_the_bands_figures_are_autopilots(tmp_path, n) -> None:
 
 
 def test_autopilot_note_line_copy_matches(tmp_path) -> None:
-    """307 R15: `factory_records`' `AUTOPILOT_NOTES` and `AUTOPILOT_NOTE_RE` read the line
+    """307 R15: `run_records`' `AUTOPILOT_NOTES` and `AUTOPILOT_NOTE_RE` read the line
     autopilot's own `record_calls()` writes, through `note()`, into a change's log."""
-    records = _load("factory_records_notes", RECORDS_PY)
+    records = _load("run_records_notes", RECORDS_PY)
     factory = _load("factory_notes_theirs", FACTORY_PY)
     main, tree = tmp_path / "main", tmp_path / "t" / "040-a"
     folder = tree / ".sdlc" / "work" / "040-a"
@@ -2905,19 +2725,15 @@ HELD_TEXTS = ["HELD: 288, 290\nSINCE: 2026-12-07T05:00:00Z\n", "HELD: 7\n", "SIN
 @pytest.mark.portable
 @pytest.mark.parametrize("text", HELD_TEXTS)
 def test_the_held_record_is_one_name(tmp_path, text) -> None:
-    """291 R11: core's `HELD` is the factory's path, and both `held()` readers read a record
-    alike, a missing one included."""
-    records = _load("factory_records_held", RECORDS_PY)
-    factory = _load("factory_held", FACTORY_PY)
-    assert records.HELD == factory.HELD and records.HELD.as_posix() == "runs/held.md"
-    assert records.held(tmp_path) is None and factory.holding.held(tmp_path) is None
+    """291 R11: `HELD` is `runs/held.md`, and `held()` reads none with no record; 303 R9: what an
+    unspent hold approves."""
+    records = _load("run_records_held", RECORDS_PY)
+    assert records.HELD.as_posix() == "runs/held.md"
+    assert records.held(tmp_path) is None and records.held_approves(tmp_path) is None
     (tmp_path / "runs").mkdir()
     (tmp_path / "runs" / "held.md").write_text(text, encoding="utf-8", newline="\n")
-    assert records.held(tmp_path) == factory.holding.held(tmp_path)
-    # 303 R9: what an unspent hold approves, read alike.
-    assert records.held_approves(tmp_path) == factory.holding.held_approves(tmp_path)
     want = {2: None, 6: "build", 7: "spec"}.get(HELD_TEXTS.index(text))
-    assert factory.holding.held_approves(tmp_path) == want, text
+    assert records.held_approves(tmp_path) == want, text
 
 
 @pytest.mark.portable
@@ -2925,7 +2741,7 @@ def test_the_held_record_is_one_name(tmp_path, text) -> None:
 def test_held_since_reads_as_the_hold_does(tmp_path, text) -> None:
     """455 R8: core's `held_since()` reads `runs/held.md`'s `SINCE:` as `holding.held_record()`
     does, and gives None wherever that gives no record."""
-    records = _load("factory_records_held_since", RECORDS_PY)
+    records = _load("run_records_held_since", RECORDS_PY)
     factory = _load("factory_held_since", FACTORY_PY)
     assert records.held_since(tmp_path) is None
     (tmp_path / "runs").mkdir()
@@ -3012,7 +2828,7 @@ def test_a_stray_byte_in_the_ledger_reads_past_it(tmp_path) -> None:
     """315: a ledger holding a byte UTF-8 can't decode (a `—` saved as cp1252's 0x97) reads as
     the rest of its lines, as `reading()` reads it, in the board's card and in ship's rerun of
     `--confirmed`, rather than raising or reading as empty."""
-    records = _load("factory_records_stray", RECORDS_PY)
+    records = _load("run_records_stray", RECORDS_PY)
     folder = tmp_path / "001-x"
     folder.mkdir()
     (folder / records.LEDGER_FILE).write_bytes(
@@ -3028,7 +2844,7 @@ def test_a_stray_byte_in_the_ledger_reads_past_it(tmp_path) -> None:
     assert [d["id"] for d in records.reading(folder)["assumed"]] == ["D1"]
 
 
-def test_factory_records_reads_file_or_empty_through_one_helper() -> None:
+def test_run_records_reads_file_or_empty_through_one_helper() -> None:
     """315: each `<path>.read_text(…) if <path>.is_file() else …` goes through `_text_or_empty()`,
     so the file-or-empty reads are UTF-8 with `errors="replace"` in one place; only the strict
     readers named here keep their own read, each saying why beside it."""
@@ -3080,7 +2896,7 @@ def test_decide_waits_are_the_gaps_before_an_answered_run() -> None:
     """343 R3: each `decided`, `direct` or `reask` row's wait runs from the latest `ended` among the
     rows that started before it to its own `started`; the first row, one whose wait has no length,
     and one with no times give nothing, and no other task gives a wait."""
-    records = _load("factory_records_decide", RECORDS_PY)
+    records = _load("run_records_decide", RECORDS_PY)
     costs = "".join([
         _cost("reask", "builder", "09:00", "09:05", 1),      # the first row: nothing before it
         _cost("build", "builder", "10:00", "10:20", 1),
@@ -3105,7 +2921,7 @@ def test_round_gates_count_only_rounds_up_to_ready() -> None:
     """343 R3: `gate` and `slot` sum every attempt's `Seconds:` and `Waited:` in the round gate
     files of rounds up to the highest `round` of an approver row ended by `ready`; a later round,
     a landing's gate and the hand gate count nothing, nor does an attempt without the line."""
-    records = _load("factory_records_round_gates", RECORDS_PY)
+    records = _load("run_records_round_gates", RECORDS_PY)
     costs = "".join([
         _cost("approve", "approver", "10:30", "10:35", 1),
         _cost("approve", "approver", "11:30", "11:40", 2),
@@ -3143,9 +2959,9 @@ def test_unbuilt_copies_agree_on_a_look_fix(tmp_path, capsys) -> None:
     import test_factory_decisions as decisions
     from factory_helpers import factory
 
-    records = _load("factory_records_look_fix_pin", RECORDS_PY)
+    records = _load("run_records_look_fix_pin", RECORDS_PY)
     root, folder = decisions._look_fix_fixture(tmp_path, capsys)
-    ledger = Path(factory._slot_dir(root)) / factory.RECORDS_LEDGER
+    ledger = Path(factory._slot_dir(root)) / factory.run_records.RECORDS_LEDGER
     assert records.unbuilt(folder, ledger) == factory.unbuilt_answers(root, folder)
     assert [u["id"] for u in records.unbuilt(folder)] == ["D1"]
     decisions._patch_done(root, folder, 1, "Patched.\n- BUILT: D1: widened\n")
@@ -3155,40 +2971,40 @@ def test_unbuilt_copies_agree_on_a_look_fix(tmp_path, capsys) -> None:
 def test_core_reads_a_slow_gate_step_as_the_factory_does(tmp_path, capsys) -> None:
     """483: core's `unbuilt()` reads a `Before the slow gate:` line answered `done` or `not needed`
     as no answer the build doesn't follow, as `factory.py`'s `unbuilt_answers()` does, and one in
-    the person's own words as changed, with the records ledger and without; the prefix and the
-    options are copies pinned to the factory's by name."""
+    the person's own words as changed, with the records ledger and without; the factory offers
+    the answers the module reads as settled."""
     import test_factory_decisions as decisions
     from factory_helpers import factory
 
-    records = _load("factory_records_slow_gate_pin", RECORDS_PY)
+    records = _load("run_records_slow_gate_pin", RECORDS_PY)
     root, folder = decisions._slow_gate_fixture(tmp_path, capsys)
-    ledger = Path(factory._slot_dir(root)) / factory.RECORDS_LEDGER
+    ledger = Path(factory._slot_dir(root)) / factory.run_records.RECORDS_LEDGER
     assert records.unbuilt(folder, ledger) == factory.unbuilt_answers(root, folder)
     assert [u["id"] for u in records.unbuilt(folder)] == ["D1", "D4"]
-    assert records.BEFORE_BUILD_TEXT == factory.BEFORE_BUILD_TEXT
-    assert records.BEFORE_BUILD_ANSWERS == factory.BEFORE_BUILD_ANSWERS
+    assert tuple(option for option, _ in factory.BEFORE_BUILD_OPTIONS) == (
+        records.BEFORE_BUILD_ANSWERS
+    )
 
 
 def test_answer_tasks_are_the_factorys() -> None:
     """343 R3: every task core reads as a run started by an answer is one of `factory.py`'s."""
-    records = _load("factory_records_answer_tasks", RECORDS_PY)
+    records = _load("run_records_answer_tasks", RECORDS_PY)
     factory = _load("factory_answer_tasks_theirs", FACTORY_PY)
     assert records.ANSWER_TASKS == ("decided", "direct", "reask")
     assert set(records.ANSWER_TASKS) <= set(factory.TASKS), factory.TASKS
 
 
 def test_core_reads_unbuilt_answers_as_the_factory_does(tmp_path, capsys, monkeypatch) -> None:
-    """456 R4: `factory_records.unbuilt()` reads the R1, R2 and R28 fixtures as `factory.py`'s
+    """456 R4: `run_records.unbuilt()` reads the R1, R2 and R28 fixtures as `factory.py`'s
     `unbuilt_answers()` does, with the records ledger; with none, no directed or answered record or
     done patch round counts, erring towards Needs you; `patch_reading()` agrees with
-    `patch_state()`, and with no ledger reads no patch round; and `unfenced_lines()` is the
-    factory's on every fence case."""
+    `patch_state()`, and with no ledger reads no patch round."""
     import test_factory_decisions as decisions
     from factory_helpers import factory
 
-    records = _load("factory_records_unbuilt_pin", RECORDS_PY)
+    records = _load("run_records_unbuilt_pin", RECORDS_PY)
     root, folder = decisions._unbuilt_fixture(tmp_path / "r1")
-    ledger = Path(factory._slot_dir(root)) / factory.RECORDS_LEDGER
+    ledger = Path(factory._slot_dir(root)) / factory.run_records.RECORDS_LEDGER
     assert records.unbuilt(folder, ledger) == factory.unbuilt_answers(root, folder)
     without = {u["id"] for u in records.unbuilt(folder)}
     # No ledger: no directed or answered record (D6, D18) nor a done patch round (D9) counts.
@@ -3196,7 +3012,7 @@ def test_core_reads_unbuilt_answers_as_the_factory_does(tmp_path, capsys, monkey
 
     # R28: a BUILT line after the raise in its own round's report, read alike, ledger or none.
     root, folder = decisions._raised_and_built_fixture(tmp_path / "r28")
-    ledger = Path(factory._slot_dir(root)) / factory.RECORDS_LEDGER
+    ledger = Path(factory._slot_dir(root)) / factory.run_records.RECORDS_LEDGER
     assert records.unbuilt(folder, ledger) == factory.unbuilt_answers(root, folder)
     assert records.unbuilt(folder) == factory.unbuilt_answers(root, folder)
     assert [u["id"] for u in records.unbuilt(folder)] == ["D2", "D3", "D4", "D5"]
@@ -3206,7 +3022,7 @@ def test_core_reads_unbuilt_answers_as_the_factory_does(tmp_path, capsys, monkey
     )
     folder = tmp_path / "r2" / "repo" / ".sdlc" / "work" / decisions.NAME
     root = folder.parents[2]
-    ledger = Path(factory._slot_dir(root)) / factory.RECORDS_LEDGER
+    ledger = Path(factory._slot_dir(root)) / factory.run_records.RECORDS_LEDGER
     assert records.unbuilt(folder, ledger) == factory.unbuilt_answers(root, folder)
     assert [u["id"] for u in records.unbuilt(folder, ledger)] == ["D3"]
 
@@ -3222,7 +3038,3 @@ def test_core_reads_unbuilt_answers_as_the_factory_does(tmp_path, capsys, monkey
     factory._vouch(root, folder, stop, "WHY: red\n")
     assert records.patch_reading(folder, ledger) == factory.patch_state(root, folder)
     assert factory.patch_state(root, folder) == {"round": 1, "state": "stopped", "why": "red"}
-
-    cases = ["a\n```\nb\n```\nc", "~~~~\nx\n~~~\ny\n~~~~\nz", "```text\nnever closed", "``` `x`\nk"]
-    for text in cases:
-        assert list(records.unfenced_lines(text)) == list(factory.unfenced_lines(text)), text

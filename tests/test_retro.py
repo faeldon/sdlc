@@ -2938,7 +2938,7 @@ def test_agents_by_role_groups_verifier_with_arbiter(tmp_path: Path) -> None:
         ("arbiter", "model-a", 2, 3)
     ]
     files = {"runs/verifier.sessions": "s-1\n", "runs/arbiter.sessions": "s-2\n"}
-    roles = sdlc.factory_records.session_roles(files.get, lambda _: "\n".join(files))
+    roles = sdlc.run_records.session_roles(files.get, lambda _: "\n".join(files))
     assert roles == {"s-1": "arbiter", "s-2": "arbiter"}
 
 
@@ -3827,8 +3827,8 @@ def _run(files: dict[str, str]):
 def test_autonomy_counts_are_none_for_a_change_built_by_hand() -> None:
     """169 R1: no decision file is a change built by hand: None, never a dict of zeros."""
     hand = {"intent.md": "# 001\n", "findings.md": "# Findings\n"}
-    assert sdlc.factory_records.autonomy_counts(*_run(hand)) is None
-    counts = sdlc.factory_records.autonomy_counts(*_run({**hand, "decision.md": READY}))
+    assert sdlc.run_records.autonomy_counts(*_run(hand)) is None
+    counts = sdlc.run_records.autonomy_counts(*_run({**hand, "decision.md": READY}))
     assert isinstance(counts, dict) and counts["escalations"] == 0
 
 
@@ -3836,9 +3836,9 @@ def test_autonomy_counts_every_escalation_current_and_archived() -> None:
     """169 R2: each archived `decision-<n>.md` is a past escalation, read as the current one is."""
     files = {"decision.md": READY, "decision-1.md": ESCALATE, "decision-2.md": ESCALATE,
              "reviews/round-1/decision-3.md": ESCALATE}  # fmt: skip
-    counts = sdlc.factory_records.autonomy_counts(*_run(files))
+    counts = sdlc.run_records.autonomy_counts(*_run(files))
     assert counts["escalations"] == 2 and counts["unread"] == []
-    alone = sdlc.factory_records.autonomy_counts(*_run({"decision.md": ESCALATE}))
+    alone = sdlc.run_records.autonomy_counts(*_run({"decision.md": ESCALATE}))
     assert alone["escalations"] == 1
 
 
@@ -3866,7 +3866,7 @@ def test_autonomy_counts_read_each_ledger_answer_by_its_mark() -> None:
     """169 R3: a landing's blanket yes is never a kept default (`KEPT_ANSWER` is a prefix of
     `CONFIRMED`), and an approver's settled or superseded line is never the person's answer; a
     finding, open or read, is no call and counts nowhere (378 R7)."""
-    fr = sdlc.factory_records
+    fr = sdlc.run_records
     assert fr.CONFIRMED.startswith(fr.KEPT_ANSWER)
     findings = (
         "- [ ] D12 (code round 1, finding): R2 assumes one draft per user\n"
@@ -3921,7 +3921,7 @@ def test_autonomy_counts_read_each_autopilot_call_by_its_ledger_line() -> None:
     """307 R11: each `D<n>` autopilot's log records is one call, its last line winning: stood
     while the ledger still says autopilot's word or the person's same answer, overturned by the
     person's different one, unread when the line is gone, open, or any other shape."""
-    fr = sdlc.factory_records
+    fr = sdlc.run_records
     files = {"decision.md": READY, "decisions.md": AUTOPILOT_LEDGER,
              "runs/autopilot.md": AUTOPILOT_NOTES}  # fmt: skip
     counts = fr.autonomy_counts(*_run(files))
@@ -3936,8 +3936,8 @@ def test_autonomy_counts_tell_a_landing_mend_from_a_build_mend() -> None:
     landing's; a line of neither shape is skipped."""
     mended = "builder 1\napprover 2\ncode land-1\nbuilder\nreviewer round-2\n\nverifier land-x\n"
     files = {"decision.md": READY, "runs/mended": mended}
-    assert sdlc.factory_records.autonomy_counts(*_run(files))["mends"] == {"build": 2, "landing": 1}
-    plain = sdlc.factory_records.autonomy_counts(*_run({"decision.md": READY}))
+    assert sdlc.run_records.autonomy_counts(*_run(files))["mends"] == {"build": 2, "landing": 1}
+    plain = sdlc.run_records.autonomy_counts(*_run({"decision.md": READY}))
     assert plain["mends"] == {"build": 0, "landing": 0}
 
 
@@ -3946,7 +3946,7 @@ def test_autonomy_counts_read_each_mend_cause() -> None:
     names, `unknown` with none (a record from before), `other` for a token no cause is; a cause
     line no mend line has, and a reask's, count nothing; `roles` counts the mends by role, a
     renamed one as its name now."""
-    fr = sdlc.factory_records
+    fr = sdlc.run_records
     before = {"decision.md": READY, "runs/mended": "builder 1\nverifier 1\ncode land-1\n"}
     counts = fr.autonomy_counts(*_run(before))
     assert counts["causes"] == {"unknown": 3}, counts
@@ -3980,7 +3980,7 @@ def test_autonomy_counts_split_never_ran() -> None:
     `runs/never-ran.jsonl` by shape (a name not in `NEVER_RAN_SHAPES` as `other`, a line that
     isn't JSON skipped), and the never-run mends with no line there; a reask counts in none, as
     in `causes`."""
-    fr = sdlc.factory_records
+    fr = sdlc.run_records
     files = {
         "decision.md": READY,
         "runs/mended": "builder 1\nbehaviour 1\nbehaviour land-1\ncode 2\nbuilder 1 reask\n",
@@ -4123,7 +4123,7 @@ def test_autonomy_counts_split_the_questions_by_role_round_and_reason() -> None:
     seen or checked) is split by its raiser's role (`RENAMED` applied, `unknown` for a source of
     no `<role> round <N>` shape), by round (`first` or `later`) and by reason (a listed word, an
     unlisted one as `other`, `look` for a look, `unknown` for none); no other line counts."""
-    fr = sdlc.factory_records
+    fr = sdlc.run_records
     counts = fr.autonomy_counts(*_run({"decision.md": READY, "decisions.md": SPLIT_LEDGER}))
     questions = counts["blocking"]["answered"] + counts["defaults"]["kept"]
     questions += counts["defaults"]["changed"] + counts["looks"]["seen"]
@@ -4160,7 +4160,7 @@ def test_look_marks_old_and_new_are_counted() -> None:
     """465 R13: a look is counted by its mark, `seen` and `checked` for a ledger's old answers,
     `accepted`, `filed` and `fixed` for the new ones, `autopilot` apart; `asked` sums every mark
     but `open` and `autopilot`, and the retrospective's figures name each."""
-    fr = sdlc.factory_records
+    fr = sdlc.run_records
     counts = fr.autonomy_counts(*_run({"decision.md": READY, "decisions.md": LOOK_MARKS_LEDGER}))
     assert counts["looks"] == {"seen": 1, "checked": 1, "accepted": 1, "filed": 2, "fixed": 1,
                                "open": 1, "autopilot": 1}, counts["looks"]  # fmt: skip
@@ -4171,7 +4171,7 @@ def test_look_marks_old_and_new_are_counted() -> None:
 def test_autonomy_counts_read_an_old_ledger_as_before() -> None:
     """442 R8: a ledger with no reason line gives every existing key as before, and each of its
     questions counts under reason `unknown` (a look under `look`)."""
-    fr = sdlc.factory_records
+    fr = sdlc.run_records
     # AUTOPILOT_LEDGER: D2 answered, D3 and D6 changed; LEDGER: D7 answered, D1 kept, D3
     # changed, D9 seen, D10 checked (`test_autonomy_counts_read_each_ledger_answer_by_its_mark`).
     for ledger, reasons, existing in (
@@ -4233,7 +4233,7 @@ SPEC_RUN = {
 def test_spec_counts_reads_a_runs_records() -> None:
     """240 R3: what a run left about its spec, every field from the caller's reads; None for a
     folder with no draft, spec-writer session or decision."""
-    fr = sdlc.factory_records
+    fr = sdlc.run_records
     assert fr.spec_counts(*_run({"intent.md": "# 001\n", "spec.md": "# Spec\n"})) is None
     counts = fr.spec_counts(*_run(SPEC_RUN))
     assert counts["draft"] == SPEC_DRAFT and counts["writer"] is True
@@ -4425,7 +4425,7 @@ def test_auto_landed_counts_autopilot_apart(tmp_path: Path) -> None:
     }  # fmt: skip
     assert (out["asked"]["blocking"], out["asked"]["default"]) == (0, 0)
     assert (out["kept_default"]["kept"], out["kept_default"]["changed"]) == (0, 0)
-    counts = sdlc.factory_records.autonomy_counts(*_run({"decision.md": READY,
+    counts = sdlc.run_records.autonomy_counts(*_run({"decision.md": READY,
                                                         "decisions.md": ledger}))  # fmt: skip
     assert counts["defaults"]["autopilot"] == 1 and counts["blocking"]["autopilot"] == 1
     assert counts["defaults"]["changed"] == 0 and counts["blocking"]["answered"] == 0
@@ -5008,7 +5008,7 @@ RESUMED = "\n".join([
 def test_row_dollars_sum_to_the_changes_cost(tmp_path: Path) -> None:
     """174 R5: each row's dollars are the change in its session's running total, so a builder
     resumed three times is counted once; a row with no cost is unknown, and the next carries it."""
-    fr = sdlc.factory_records
+    fr = sdlc.run_records
     folder = tmp_path / "008-reopen-drafts"
     (folder / "runs").mkdir(parents=True)
     (folder / "runs" / "costs.jsonl").write_text(RESUMED, encoding="utf-8")
@@ -5034,7 +5034,7 @@ def test_each_row_counts_in_one_part() -> None:
     """174 R6: untagged first, then a dropped change's every row, then a landing's runs that ended
     by an ejection, then the row's own purpose; the parts sum to the total, and an untagged row of
     a dropped change is never waste."""
-    fr = sdlc.factory_records
+    fr = sdlc.run_records
     costs = "\n".join([
         _row("b", 1.0, task="build", round=1),
         _row("g", 0.5, "gate-fix", task="fix", round=1),
@@ -5068,7 +5068,7 @@ def _verified(*lines: str) -> str:
 
 
 def _split(files: dict[str, str], dropped: bool = False) -> list[dict | None]:
-    fr = sdlc.factory_records
+    fr = sdlc.run_records
     show = _run(files)[0]
     return fr.rework_causes(show, fr.spend_rows(show, dropped=dropped)["rows"])
 
@@ -5134,7 +5134,7 @@ def test_a_later_rounds_review_is_shared_by_the_runs_that_sent_it_back() -> None
 def test_rework_with_no_arbiter_record_is_unattributed() -> None:
     """344 R4: no `reviews/` folder (before the arbiter), no task or round, an unknown task, no
     sender, each is `unattributed` with its reason; a KEPT role outside `REVIEWERS` is `other`."""
-    fr = sdlc.factory_records
+    fr = sdlc.run_records
     assert fr.REWORK_CAUSES[-2:] == ("other", "unattributed")
     assert set(fr.REVIEWERS) < set(fr.REWORK_CAUSES)
     old = {"runs/costs.jsonl": "\n".join([
@@ -5893,7 +5893,7 @@ def test_pipeline_landing_train_figures(tmp_path: Path) -> None:
     assert landing["base_moves"] == {"total": 4, "per_change": 2.0, "changes": 2}
     assert landing["accept_stops"] == {"total": 2, "changes": 1, "per_change": 1.0}
     assert landing["conflicts"] == {"landing": 1, "ship": 2}
-    assert sdlc.CONFLICTS == sdlc.factory_records.CONFLICTS, "one name for the record"
+    assert sdlc.CONFLICTS == sdlc.run_records.CONFLICTS, "one name for the record"
 
 
 def _ejected(*causes: str) -> str:
@@ -5987,9 +5987,9 @@ def test_the_pipeline_counts_how_landings_were_gated(tmp_path: Path) -> None:
     assert gated["ready_wait"] == {"alone": {"median": 7.0, "n": 4},
                                    "trains": {"median": 40.0, "n": 2}}  # fmt: skip
     assert out["gates"]["window"]["land"]["seconds"]["n"] == 3, "R10: a reused attempt adds none"
-    [rest] = sdlc.factory_records.read_gate_attempts(_land_gate(100.0, "land_rest"))
+    [rest] = sdlc.run_records.read_gate_attempts(_land_gate(100.0, "land_rest"))
     assert (rest["scope"], rest["seconds"]) == ("land_rest", 100.0), "R10: never full"
-    [reused] = sdlc.factory_records.read_gate_attempts(_land_gate(None))
+    [reused] = sdlc.run_records.read_gate_attempts(_land_gate(None))
     assert reused["seconds"] is None
     speed = _part(_report(root), "Speed")
     assert ("- Landings gated: full 2, reused 1, rest 1, train 1, none 1, unknown 1, of 7; alone "
@@ -6022,7 +6022,7 @@ def test_round_check_misses_need_a_scoped_change(tmp_path: Path) -> None:
     out = _pipeline(root)
     assert out["round_check"] == {"changes": 0, "missed": 0, "ejections": 0, "rate": None, "n": 0}
     assert out["gates"]["window"]["round_check"]["seconds"]["n"] == 0
-    counts = sdlc.factory_records.pipeline_counts(
+    counts = sdlc.run_records.pipeline_counts(
         lambda rel: {"decision.md": READY, "runs/ejections.jsonl": _ejected("gate", "review")}.get(
             rel
         ),

@@ -886,8 +886,10 @@ def test_the_docs_round_raises_the_limit_by_one(tmp_path, capsys) -> None:
     root = _docs_run(tmp_path, capsys, [README_KEPT])
     head = _git(root, "rev-parse", "--short", "HEAD")
     _, out = _run(capsys, factory.cmd_verdicts, root, "008", head, True)
-    step = root / ".sdlc" / "work" / NAME / factory.STEP
-    assert out["limit"] == 3 and factory.read_step(step.read_text("utf-8"))["limit"] == 3
+    step = root / ".sdlc" / "work" / NAME / factory.run_records.STEP
+    assert (
+        out["limit"] == 3 and factory.run_records.read_step(step.read_text("utf-8"))["limit"] == 3
+    )
     _docs_rework(root, capsys, "README.md")
     assert _verdicts(root, capsys)["limit"] == 3
 

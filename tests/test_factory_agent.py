@@ -293,7 +293,7 @@ def test_every_session_the_factory_starts_gets_its_effort(
 
 
 def _start_rows(folder: Path) -> list[dict]:
-    path = folder / factory.SESSION_STARTS
+    path = folder / factory.run_records.SESSION_STARTS
     return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
 
 
@@ -310,7 +310,7 @@ def test_a_resumed_session_keeps_its_model_and_effort(tmp_path, capsys, claude) 
     [row] = _start_rows(folder)
     assert row == {"session": session, "role": "builder", "model": "opus", "effort": "medium",
                    "model_from": "config"}  # fmt: skip
-    assert factory.vouched(root, folder, folder / factory.SESSION_STARTS)
+    assert factory.vouched(root, folder, folder / factory.run_records.SESSION_STARTS)
     assert _gate(root, capsys)[0] == 1 and _verdicts(root, capsys)["next"] == "fix"
 
     _on_main(root, '[models]\nbuilder = "haiku"\n\n[effort]\nbuilder = "low"\n')
@@ -321,7 +321,7 @@ def test_a_resumed_session_keeps_its_model_and_effort(tmp_path, capsys, claude) 
     assert (_flag(argv, "--model"), _flag(argv, "--effort")) == ("opus", "medium")
     assert len(_start_rows(folder)) == 1, "a resume adds no row"
 
-    path = folder / factory.SESSION_STARTS
+    path = folder / factory.run_records.SESSION_STARTS
     path.write_text(path.read_text(encoding="utf-8").replace('"opus"', '"fable"'))
     _fixed(root)
     assert _gate(root, capsys)[0] == 1 and _verdicts(root, capsys)["next"] == "fix"
@@ -718,7 +718,7 @@ def test_no_reviewer_runs_the_gate_or_waits_in_the_background() -> None:
     none is told to run the gate."""
     agents = Path(__file__).parents[1] / "plugins" / "factory" / "agents"
     files = [*sorted(agents.glob("reviewer-*.md")), agents / "arbiter.md"]
-    assert len(files) == len(factory.REVIEWERS) + 1
+    assert len(files) == len(factory.run_records.REVIEWERS) + 1
     runs_gate = re.compile(r"(?<!never )\brun (?:the repo's )?(?:tests or )?(?:the )?gate\b", re.I)
     for path in files:
         text = " ".join(path.read_text(encoding="utf-8").split())
@@ -739,8 +739,11 @@ def test_opening_reads_the_answer_line(case) -> None:
     """140 R6: the first line when it matches; else the first matching line when every matching
     line names the same answer; else none. `board.py` and `sdlc.py` pin their copies to this
     same table."""
-    regex = {"verdict": factory.VERDICT_RE, "decision": factory.DECISION_RE}[case["kind"]]
-    found = factory.opening(case["lines"], regex)
+    regex = {
+        "verdict": factory.run_records.VERDICT_RE,
+        "decision": factory.run_records.DECISION_RE,
+    }[case["kind"]]
+    found = factory.run_records.opening(case["lines"], regex)
     got = [found[0], found[1].group(1)] if found else None
     assert got == case["answer"]
 
@@ -934,7 +937,9 @@ def _ladder(root: Path, capsys, claude, monkeypatch, role: str, reply: Path, aga
     argv = claude()[-1]["argv"]
     assert argv[-2:] == ["--resume", "s-1"] and f"sdlc-factory:{agent}" in argv
     assert f"holds no {line} line" in argv[1] and "first line" in argv[1], argv[1]
-    assert (folder / factory.MEND_CAUSES).read_text(encoding="utf-8") == f"{role} 1 {cause}\n"
+    assert (folder / factory.run_records.MEND_CAUSES).read_text(
+        encoding="utf-8"
+    ) == f"{role} 1 {cause}\n"
     assert reply.read_text(encoding="utf-8") == again + "\n", "written over"
     out = _verdicts(root, capsys)
     assert (out["next"], out["way"], out["reask"]) == ("stop", "reask", [role]), out
@@ -985,7 +990,9 @@ def test_a_bare_changes_is_mended_then_reasked_then_handed(
     argv = claude()[-1]["argv"]
     assert argv[-2:] == ["--resume", "s-1"], "the reviewer's own session"
     assert argv[argv.index("-p") + 1] == factory.prompt_part("mend", "no-change")
-    assert (folder / factory.MEND_CAUSES).read_text(encoding="utf-8") == "code 1 change-lines\n"
+    assert (folder / factory.run_records.MEND_CAUSES).read_text(
+        encoding="utf-8"
+    ) == "code 1 change-lines\n"
     out = _verdicts(root, capsys)
     assert (out["next"], out["way"], out["reask"]) == ("stop", "reask", ["code"]), out
     code, out = _run(capsys, factory.cmd_agent, root, "008", "reask", "code", None)
@@ -1009,7 +1016,7 @@ def test_an_approver_s_late_decision_is_mended_then_reasked_then_handed(
     decision.write_text("Every round passed. DECISION: READY\n\nFine.\n", encoding="utf-8")
     out = _verdicts(root, capsys)
     assert (out["next"], out["way"], out["mend"]) == ("stop", "mend", ["approver"]), out
-    assert out["problems"] == [factory.NO_DECISION]
+    assert out["problems"] == [factory.run_records.NO_DECISION]
     _ladder(root, capsys, claude, monkeypatch, "approver", decision, "All good. DECISION: READY")
 
 
@@ -1100,11 +1107,15 @@ def test_a_mend_records_its_step_before_its_session_runs(tmp_path, capsys, monke
     (folder / "runs" / "builder.sessions").write_text("s-b\n", encoding="utf-8")
     last = {"next": "stop", "round": None, "limit": 3, "reviewers": ["code", "test"]}
     text = factory.step_text(last, "2020-01-01T00:00:00Z")
-    (folder / factory.STEP).write_text(text, encoding="utf-8")
+    (folder / factory.run_records.STEP).write_text(text, encoding="utf-8")
     seen = []
 
     def session(argv, cwd):
-        seen.append(factory.read_step((folder / factory.STEP).read_text(encoding="utf-8")))
+        seen.append(
+            factory.run_records.read_step(
+                (folder / factory.run_records.STEP).read_text(encoding="utf-8")
+            )
+        )
         return 0, ["Built again."], None, None
 
     monkeypatch.setattr(factory, "_claude", session)
@@ -1115,11 +1126,13 @@ def test_a_mend_records_its_step_before_its_session_runs(tmp_path, capsys, monke
     assert (rec["step"], rec["round"], rec["role"]) == ("mend", 1, "builder"), rec
     assert (rec["limit"], rec["reviewers"]) == (3, ["code", "test"])
     assert rec["since"] and rec["since"] > "2020-01-01T00:00:00Z"
-    assert not (folder / factory.STOPPED).exists(), "the mend wrote no stop record"
-    before = (folder / factory.STEP).read_text(encoding="utf-8")
+    assert not (folder / factory.run_records.STOPPED).exists(), "the mend wrote no stop record"
+    before = (folder / factory.run_records.STEP).read_text(encoding="utf-8")
     code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", "builder", None)
     assert code == 1 and "mended once" in out["refusals"][0]
-    assert (folder / factory.STEP).read_text(encoding="utf-8") == before and len(seen) == 1
+    assert (folder / factory.run_records.STEP).read_text(encoding="utf-8") == before and len(
+        seen
+    ) == 1
 
 
 @pytest.mark.portable
@@ -1132,14 +1145,14 @@ def test_a_failed_mend_puts_the_step_record_back(tmp_path, capsys, monkeypatch):
     (folder / "runs").mkdir()
     (folder / "runs" / "builder.sessions").write_text("s-b\n", encoding="utf-8")
     text = factory.step_text({"next": "stop", "round": None, "limit": 3}, "2020-01-01T00:00:00Z")
-    (folder / factory.STEP).write_text(text, encoding="utf-8")
+    (folder / factory.run_records.STEP).write_text(text, encoding="utf-8")
     monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (1, [], "the session failed", None))
     code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", "builder", None)
     assert code == 1 and out["problem"] == "the session failed"
-    assert (folder / factory.STEP).read_text(encoding="utf-8") == text
-    (folder / factory.STEP).unlink()
+    assert (folder / factory.run_records.STEP).read_text(encoding="utf-8") == text
+    (folder / factory.run_records.STEP).unlink()
     code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", "builder", None)
-    assert code == 1 and not (folder / factory.STEP).exists()
+    assert code == 1 and not (folder / factory.run_records.STEP).exists()
 
 
 def test_an_agent_out_of_turn_or_failing_files_nothing(tmp_path, capsys, claude, monkeypatch):
@@ -1446,8 +1459,11 @@ def test_every_task_has_a_purpose() -> None:
     for task in factory.TASKS:
         for rnd, first in ((1, 1), (2, 1), (None, 1)):
             purpose = factory.purpose_of(task, "builder", rnd, first, None, [])
-            assert purpose in factory.PURPOSES, (task, rnd, purpose)
-    assert set(factory.WASTE) < set(factory.PURPOSES) | {"ejected", "dropped"}
+            assert purpose in factory.run_records.PURPOSES, (task, rnd, purpose)
+    assert set(factory.run_records.WASTE) < set(factory.run_records.PURPOSES) | {
+        "ejected",
+        "dropped",
+    }
     assert set(factory.RERUNNABLE) <= set(factory.TASKS)
 
 
@@ -1601,7 +1617,7 @@ def test_an_old_verifier_mend_counts_for_its_round(tmp_path, capsys) -> None:
     (folder / "runs" / "mended").write_text("verifier 1\n", encoding="utf-8")
     assert factory.mended(folder) == {("arbiter", 1)}
     assert _verdicts(root, capsys)["way"] == "reask", "mended once already, as the verifier"
-    assert factory.RENAMED == {
+    assert factory.run_records.RENAMED == {
         "verifier": "arbiter",
         "verify": "arbitrate",
         "land-verify": "land-arbitrate",
@@ -1759,7 +1775,7 @@ def test_an_answer_added_to_an_unvouched_record_records_nothing(tmp_path, capsys
     _decide(root, capsys, "D1")
     record = folder / "build" / "round-2.answered.md"
     before = record.read_text(encoding="utf-8")
-    ledger = factory._slot_dir(root) / factory.RECORDS_LEDGER
+    ledger = factory._slot_dir(root) / factory.run_records.RECORDS_LEDGER
     kept = [x for x in ledger.read_text(encoding="utf-8").splitlines() if ".answered.md" not in x]
     ledger.write_text("".join(f"{x}\n" for x in kept), encoding="utf-8")
     assert not factory.vouched(root, folder, record)
@@ -1891,16 +1907,20 @@ def test_a_reask_runs_a_fresh_session_and_writes_over_the_reply(tmp_path, capsys
     (folder / "runs" / "builder.sessions").write_text("s-b\n", encoding="utf-8")
     last = {"next": "stop", "round": None, "limit": 3, "reviewers": ["code"]}
     step = factory.step_text(last, "2020-01-01T00:00:00Z")
-    (folder / factory.STEP).write_text(step, encoding="utf-8")
+    (folder / factory.run_records.STEP).write_text(step, encoding="utf-8")
     monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (1, [], "the session failed", None))
     code, out = _run(capsys, factory.cmd_agent, root, "008", "reask", "builder", None)
-    assert code == 1 and (folder / factory.STEP).read_text(encoding="utf-8") == step
+    assert code == 1 and (folder / factory.run_records.STEP).read_text(encoding="utf-8") == step
     assert not factory.reasked(folder), "a failed reask is still left"
     seen, calls = [], []
 
     def session(argv, cwd):
         calls.append(argv)
-        seen.append(factory.read_step((folder / factory.STEP).read_text(encoding="utf-8")))
+        seen.append(
+            factory.run_records.read_step(
+                (folder / factory.run_records.STEP).read_text(encoding="utf-8")
+            )
+        )
         return 0, ["Built it.\n\n## Evidence\n\n$ ./check.sh\n"], None, {"cost_usd": 0.5}, []
 
     monkeypatch.setattr(factory, "_claude", session)
@@ -1914,7 +1934,7 @@ def test_a_reask_runs_a_fresh_session_and_writes_over_the_reply(tmp_path, capsys
     assert (seen[0]["step"], seen[0]["role"], seen[0]["round"]) == ("mend", "builder", 1)
     report = folder / "build" / "round-1.md"
     assert report.read_text(encoding="utf-8").startswith("Built it.\n\n## Evidence"), "written over"
-    costs = (folder / factory.COSTS).read_text(encoding="utf-8")
+    costs = (folder / factory.run_records.COSTS).read_text(encoding="utf-8")
     [row] = [json.loads(x) for x in costs.splitlines()]
     assert (row["purpose"], row["task"], row["round"]) == ("rerun", "reask", 1), row
     assert out["evidence"]["record"] == f".sdlc/work/{NAME}/build/round-1.evidence.md", out
@@ -2257,7 +2277,7 @@ def _stop(folder: Path, cause: str) -> tuple[str, list[str]]:
 
 
 @pytest.mark.portable
-@pytest.mark.parametrize("cause", [c for c in factory.MEND_CAUSE_NAMES if c != "other"])
+@pytest.mark.parametrize("cause", [c for c in factory.run_records.MEND_CAUSE_NAMES if c != "other"])
 def test_each_mend_cause_comes_from_its_own_stop(tmp_path, cause) -> None:
     """290 R3, R4: each problem a mend answers, made by the real function that makes it, is named
     by its own cause; a citation of a file read with Read is `read-cited`, never `never-run`."""
@@ -2294,7 +2314,7 @@ def test_a_mend_records_its_cause_beside_its_line(tmp_path, capsys, monkeypatch)
     _report(root, 1, "Built it. The gate passed.\n")
     (folder / "runs").mkdir()
     (folder / "runs" / "builder.sessions").write_text("s-b\n", encoding="utf-8")
-    causes, mended = folder / factory.MEND_CAUSES, folder / factory.MENDED
+    causes, mended = folder / factory.run_records.MEND_CAUSES, folder / factory.run_records.MENDED
     monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (1, [], "the session failed", None))
     code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", "builder", None)
     assert code == 1 and not causes.exists() and not mended.exists(), out
@@ -2312,7 +2332,9 @@ def test_a_mend_records_its_cause_beside_its_line(tmp_path, capsys, monkeypatch)
         "builder 1 no-record", "builder 1 reask never-run"
     ]  # fmt: skip
     assert mended.read_text(encoding="utf-8") == "builder 1\nbuilder 1 reask\n"
-    assert not set(factory.MEND_CAUSE_NAMES) & set(mended.read_text(encoding="utf-8").split())
+    assert not set(factory.run_records.MEND_CAUSE_NAMES) & set(
+        mended.read_text(encoding="utf-8").split()
+    )
 
 
 def _run_headers(record: Path) -> list[list[str]]:
@@ -2369,15 +2391,17 @@ def test_mend_causes_decide_nothing(tmp_path, capsys) -> None:
     folder = root / ".sdlc" / "work" / NAME
     _report(root, 1, "Built it. The gate passed.\n")
     (folder / "runs").mkdir()
-    (folder / factory.MENDED).write_text("code 1\n", encoding="utf-8")
+    (folder / factory.run_records.MENDED).write_text("code 1\n", encoding="utf-8")
     before = (_verdicts(root, capsys), factory.mended(folder), factory.reasked(folder))
     assert before[0]["way"] == "mend", before[0]
-    (folder / factory.MEND_CAUSES).write_text("builder 1\nbuilder 1 reask x\n\0 ,,\n", "utf-8")
+    (folder / factory.run_records.MEND_CAUSES).write_text(
+        "builder 1\nbuilder 1 reask x\n\0 ,,\n", "utf-8"
+    )
     after = (_verdicts(root, capsys), factory.mended(folder), factory.reasked(folder))
     assert after == before
     named = re.compile(r"\bMEND_CAUSES\b")
     source = FACTORY_PY.read_text(encoding="utf-8")
-    assert len(named.findall(source)) == 2, "its definition and agent's writer"
+    assert len(named.findall(source)) == 1, "agent's writer: its definition is run_records'"
     writer = source[source.index("def cmd_agent(") :]
     assert named.search(writer[: writer.index("\ndef ")]), "the writer is agent's"
     for path in FACTORY_PY.parent.glob("*.py"):
@@ -2406,7 +2430,7 @@ def _never_ran_stop(root: Path, cited: str, ran: str) -> tuple[Path, Path]:
 
 
 def _never_ran_rows(folder: Path) -> list[dict]:
-    path = folder / factory.NEVER_RAN
+    path = folder / factory.run_records.NEVER_RAN
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
 
@@ -2426,8 +2450,10 @@ def test_a_never_ran_mend_records_each_refused_citation(tmp_path, capsys, monkey
     monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, [again], None, None, []))
     code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", "behaviour", None)
     assert code == 0, out
-    assert (folder / factory.MEND_CAUSES).read_text(encoding="utf-8") == "behaviour 1 never-run\n"
-    assert (folder / factory.MENDED).read_text(encoding="utf-8") == "behaviour 1\n"
+    assert (folder / factory.run_records.MEND_CAUSES).read_text(
+        encoding="utf-8"
+    ) == "behaviour 1 never-run\n"
+    assert (folder / factory.run_records.MENDED).read_text(encoding="utf-8") == "behaviour 1\n"
     assert _never_ran_rows(folder) == [{
         "mend": "behaviour 1", "reply": "reviews/round-1/behaviour.md", "cited": cited,
         "shape": "pipe", "named": [ran],
@@ -2453,8 +2479,12 @@ def test_only_a_never_ran_refusal_is_recorded(tmp_path, capsys, monkeypatch) -> 
     monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, ["Fixed."], None, None, []))
     code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", "builder", None)
     assert code == 0, out
-    assert (folder / factory.MEND_CAUSES).read_text(encoding="utf-8") == "builder 1 red-run\n"
-    assert not (folder / factory.NEVER_RAN).exists(), "a red run is no never-ran refusal"
+    assert (folder / factory.run_records.MEND_CAUSES).read_text(
+        encoding="utf-8"
+    ) == "builder 1 red-run\n"
+    assert not (folder / factory.run_records.NEVER_RAN).exists(), (
+        "a red run is no never-ran refusal"
+    )
     # A file read cited beside a command never run: the one never run alone is found.
     target.write_text("Built.\n\n## Evidence\n\n$ cat intent.md\n$ make\n", encoding="utf-8")
     found = ev.never_ran_findings(root, folder, target, "builder")
@@ -2493,7 +2523,7 @@ def test_the_never_ran_record_is_written_as_the_evidence_record_is(
     )
     code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", "behaviour", None)
     assert code == 0, out
-    text = (folder / factory.NEVER_RAN).read_text(encoding="utf-8")
+    text = (folder / factory.run_records.NEVER_RAN).read_text(encoding="utf-8")
     for raw in (token, str(root), root.as_posix(), "HOSTWORD42", f"{bare}/"):
         assert raw not in text, raw
     [row] = _never_ran_rows(folder)
@@ -2519,7 +2549,7 @@ def test_the_never_ran_record_decides_nothing(tmp_path, capsys) -> None:
     folder = root / ".sdlc" / "work" / NAME
     _report(root, 1, "Built it. The gate passed.\n")
     (folder / "runs").mkdir()
-    (folder / factory.MENDED).write_text("code 1\n", encoding="utf-8")
+    (folder / factory.run_records.MENDED).write_text("code 1\n", encoding="utf-8")
     board = sdlc._load_board()
 
     def steady(value):
@@ -2543,13 +2573,13 @@ def test_the_never_ran_record_decides_nothing(tmp_path, capsys) -> None:
 
     before = readings()
     assert before[0]["way"] == "mend", before[0]
-    path = folder / factory.NEVER_RAN
+    path = folder / factory.run_records.NEVER_RAN
     for text in ('{"mend": "code 1", "shape": "pipe"}\n', "\0 not json {\n", ""):
         path.write_text(text, encoding="utf-8")
         assert readings() == before, text
     named = re.compile(r"\bNEVER_RAN\b")
     source = FACTORY_PY.read_text(encoding="utf-8")
-    assert len(named.findall(source)) == 2, "its definition and agent's writer"
+    assert len(named.findall(source)) == 1, "agent's writer, its name `run_records`' (495)"
     writer = source[source.index("def cmd_agent(") :]
     assert named.search(writer[: writer.index("\ndef ")]), "the writer is agent's"
     for path in FACTORY_PY.parent.glob("*.py"):
@@ -2558,12 +2588,12 @@ def test_the_never_ran_record_decides_nothing(tmp_path, capsys) -> None:
     scripts = FACTORY_PY.parents[3] / "scripts"
     for path in scripts.rglob("*.py"):
         text = path.read_text(encoding="utf-8")
-        assert "never-ran.jsonl" not in text or path.name == "factory_records.py", path.name
-        if path.name != "factory_records.py":
+        assert "never-ran.jsonl" not in text or path.name == "run_records.py", path.name
+        if path.name != "run_records.py":
             assert not named.search(text), path.name
-    records = (scripts / "factory_records.py").read_text(encoding="utf-8")
+    records = (scripts / "run_records.py").read_text(encoding="utf-8")
     reader = records[records.index("def _never_ran(") :]
-    assert len(named.findall(records)) == 2, "its copy and the retrospective's reader"
+    assert len(named.findall(records)) == 2, "its definition and the retrospective's reader"
     assert named.search(reader[: reader.index("\ndef ")]), "read by _never_ran alone"
     counts = records[records.index("def autonomy_counts(") :]
     assert "_never_ran(show" in counts[: counts.index("\ndef ")], "for autonomy_counts"

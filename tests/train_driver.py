@@ -48,7 +48,7 @@ def verdict(factory, role: str, says: str = "PASS", changes: tuple[str, ...] = (
 def verified(factory, folder: Path, n: int, kept=(), dropped=()) -> None:
     """The arbiter's answers, each `<role>: <change>` as the reviewer asked it."""
     lines = [f"- KEPT: {c}" for c in kept] + [f"- DROPPED: {c}" for c in dropped]
-    (folder / "reviews" / f"land-{n}" / factory.VERIFIED).write_text(
+    (folder / "reviews" / f"land-{n}" / factory.run_records.VERIFIED).write_text(
         "\n".join(lines) + "\n", encoding="utf-8"
     )
 
@@ -179,7 +179,7 @@ def drive_train(
                     reply = folder / "reviews" / f"land-{n}" / f"{role}.md"
                     reply.write_text(verdict(factory, role), encoding="utf-8")
                     _recorded(reply)
-                with (folder / factory.MENDED).open("a", encoding="utf-8") as f:
+                with (folder / factory.run_records.MENDED).open("a", encoding="utf-8") as f:
                     f.write(f"{role} land-{n}\n")
         elif nxt == "reask":
             n = out["verdict"]["round"]
@@ -190,7 +190,7 @@ def drive_train(
                 else:
                     reply = folder / "reviews" / f"land-{n}" / f"{role}.md"
                     reply.write_text(verdict(factory, role), encoding="utf-8")
-                with (folder / factory.MENDED).open("a", encoding="utf-8") as f:
+                with (folder / factory.run_records.MENDED).open("a", encoding="utf-8") as f:
                     f.write(f"{role} land-{n} reask\n")
         elif nxt == "close":
             code, done = _run(capsys, factory.landing.cmd_land_close, tree, num)

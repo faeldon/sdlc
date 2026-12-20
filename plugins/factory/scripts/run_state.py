@@ -28,8 +28,8 @@ never `claude`, never a host's command.
 The line between here and `factory.py` is a rule `tests/test_modules.py` holds: a function lives
 here when it is `loop_state` or only code here calls it; anything `factory.py` or `landing.py`
 also calls stays there. So `factory.py` keeps every constant, regex and path this code reads
-(`factory_records.py`'s copies are pinned against `factory.py`'s globals), `cmd_verdicts` and the
-records it writes (`stop_text()`, `step_text()`, `read_step()`, which the board's copies follow),
+but a record's, which are `run_records.py`'s, read as `factory.run_records.<name>` (`read_step()`
+among them), `cmd_verdicts` and the records it writes (`stop_text()`, `step_text()`),
 and `cmd_agent`'s task building.
 
 `factory.py` loads this file by path and binds `factory` here to a live view of its own names right
@@ -75,7 +75,7 @@ def settled(rounds: list[dict], before: int) -> list[str]:
 def decision_preamble(folder: Path) -> bool:
     """Whether `decision.md` holds `DECISION:` lines that disagree, none of them first:
     `preamble()`'s rule for the approver's reply, which the run may mend once by asking again."""
-    return factory._disagrees(folder / "decision.md", factory.DECISION_RE)
+    return factory._disagrees(folder / "decision.md", factory.run_records.DECISION_RE)
 
 
 def uncarried_text(ident: str, why: str) -> str:
@@ -144,7 +144,11 @@ def unreasoned(folder: Path, ledger: list[dict], decision: str | None) -> list[s
     if factory.approver_weighing(folder)[1] or reasons:
         return []
     lines = (folder / "decision.md").read_text(encoding="utf-8").splitlines()
-    return [] if factory.RECONSIDER in [line.strip() for line in lines] else [factory.NO_REASON]
+    return (
+        []
+        if factory.run_records.RECONSIDER in [line.strip() for line in lines]
+        else [factory.NO_REASON]
+    )
 
 
 def prechecked(root: Path, folder: Path) -> bool:
@@ -229,7 +233,7 @@ def loop_state(
     out["first"] = first
     out["restart"] = restart
     out.update(upgraded=upgrade, upgrading=None, written=None, moving=None, amending=None)
-    meta = factory.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
+    meta = factory.run_records.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
     tier, stage = factory.change_tier(folder), meta.get("stage") or None
     ledger = factory.read_ledger(folder)
     if tier == 2 and not decision:
@@ -313,7 +317,7 @@ def loop_state(
     # A reply unrun by memory held outside the factory gets one fresh review instead of its mend
     # (468 R13): no problem, so the round reads `review` with the role missing.
     reruns = factory.outside_reruns(folder)
-    for role in factory.REVIEWERS if last else ():
+    for role in factory.run_records.REVIEWERS if last else ():
         rel = f"reviews/round-{last['round']}/{role}.md"
         reply = folder / rel
         if rel in run["unrun"] and reply.is_file():
@@ -330,12 +334,14 @@ def loop_state(
     # The arbiter's answers in the last round the script couldn't read, and the approver's
     # decision lines that disagree, or none at all (301): each its own agent's to give again.
     if last:
-        path = folder / "reviews" / f"round-{last['round']}" / factory.VERIFIED
+        path = folder / "reviews" / f"round-{last['round']}" / factory.run_records.VERIFIED
         _, wrong = factory.read_verified(path, last["round"], last["reviews"])
         if wrong:
             mendable["arbiter"] = wrong
-    if decision_preamble(folder) or factory.unanswered(folder / "decision.md", factory.DECISION_RE):
-        mendable["approver"] = [factory.NO_DECISION]
+    if decision_preamble(folder) or factory.unanswered(
+        folder / "decision.md", factory.run_records.DECISION_RE
+    ):
+        mendable["approver"] = [factory.run_records.NO_DECISION]
     # A READY resting on an open default it may not carry to the landing: the approver's to give
     # again, a line it may give for each, or ESCALATE.
     closes = factory.intent_closes(folder)
@@ -488,8 +494,8 @@ def _reanswered(root: Path, folder: Path, ledger: list[dict], built: int) -> lis
     for where, kind, text, options, why, first, _ in factory.raised_decisions(folder):
         if where != source:
             continue
-        named = factory.SUPERSEDES_RE.match(text) if kind == "default" else None
-        alone = factory.SUPERSEDES_RE.match(first) if named else None
+        named = factory.run_records.SUPERSEDES_RE.match(text) if kind == "default" else None
+        alone = factory.run_records.SUPERSEDES_RE.match(first) if named else None
         text, first = (
             (named.group(2), alone.group(2) if alone else first) if named else (text, first)
         )
@@ -557,12 +563,12 @@ def _park_state(
     build (`waiting`), stale, passed over; else the park, its deadline cut to the base branch's
     (`factory.parking.capped_park()`) and `expired` once `now` reaches it, when it is a problem
     too."""
-    path = folder / factory.PARKED
+    path = folder / factory.run_records.PARKED
     if not path.is_file():
         return None, None, False
-    rel = factory.PARKED.as_posix()
+    rel = factory.run_records.PARKED.as_posix()
     try:
-        park = factory.parking.read_park(path.read_text(encoding="utf-8"))
+        park = factory.run_records.read_park(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError):
         park = None
     if park is None or not factory.vouched(root, folder, path):
@@ -582,9 +588,9 @@ def _agent_park(root: Path, folder: Path, cfg: dict) -> dict | None:
     """The vouched `agent` park in the folder (468 R8), its deadline cut to the base branch's
     (`factory.parking.capped_park()`), or None: none, a gate's, or one `_park_state()` already
     gives as a problem."""
-    path = folder / factory.PARKED
+    path = folder / factory.run_records.PARKED
     try:
-        park = factory.parking.read_park(path.read_text(encoding="utf-8"))
+        park = factory.run_records.read_park(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError):
         return None
     if park is None or park["step"] != "agent" or not factory.vouched(root, folder, path):
@@ -628,7 +634,7 @@ def early_stop(folder: Path, rounds: list[dict], first: int) -> tuple[list[str],
     stuck = [f"{k['role']}: {k['change']}" for k in kept if (k["role"], k["change"]) in before]
     report = folder / "build" / f"round-{last['round']}.md"
     lines = report.read_text(encoding="utf-8").splitlines() if report.is_file() else []
-    untestable = [m.group(1) for m in map(factory.UNTESTABLE_RE.match, lines) if m]
+    untestable = [m.group(1) for m in map(factory.run_records.UNTESTABLE_RE.match, lines) if m]
     # A requirement the person already moved to Verification stops nothing (241 R16).
     spec = folder / "spec.md"
     text = spec.read_text(encoding="utf-8") if spec.is_file() else ""
@@ -642,7 +648,7 @@ def cheap_nits(r: dict) -> list[tuple[str, str]]:
     `(role, text)`, each once, in `REVIEWERS` order: what a rework of the round is handed."""
     return list(dict.fromkeys(
         (role, n["text"])
-        for role in factory.REVIEWERS if role in r["reviews"]
+        for role in factory.run_records.REVIEWERS if role in r["reviews"]
         for n in r["reviews"][role].get("nits") or []
         if (n["cost"], n["value"]) == ("S", "med")
     ))  # fmt: skip

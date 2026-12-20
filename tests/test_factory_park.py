@@ -49,7 +49,7 @@ def _at(monkeypatch, when: datetime) -> None:
 
 
 def _parked(root: Path) -> Path:
-    return root / ".sdlc" / "work" / NAME / factory.PARKED
+    return root / ".sdlc" / "work" / NAME / factory.run_records.PARKED
 
 
 def _gate_file(root: Path, n: int = 1) -> Path:
@@ -174,7 +174,7 @@ def test_a_busy_gate_parks_and_records_no_attempt(tmp_path, capsys, monkeypatch)
         assert key in text.splitlines(), (key, text)
     folder = root / ".sdlc" / "work" / NAME
     assert factory.vouched(root, folder, _parked(root))
-    assert factory.parking.read_park(text)["attempts"] == 1
+    assert factory.run_records.read_park(text)["attempts"] == 1
 
 
 def test_a_busy_answer_that_changed_the_tree_is_a_failed_attempt(tmp_path, capsys, monkeypatch):
@@ -198,11 +198,11 @@ def test_a_repark_keeps_its_deadline(tmp_path, capsys, monkeypatch) -> None:
     root = _busy_change(tmp_path, BUSY.replace("; exit", f"; echo SDLC-BUSY-UNTIL: {late}; exit"))
     _at(monkeypatch, T0)
     _gate(root, capsys)
-    first = factory.parking.read_park(_parked(root).read_text(encoding="utf-8"))
+    first = factory.run_records.read_park(_parked(root).read_text(encoding="utf-8"))
     assert first["retry"] == first["deadline"] == _stamp(T0 + timedelta(minutes=60))
     _at(monkeypatch, T0 + timedelta(minutes=20))
     _gate(root, capsys)
-    second = factory.parking.read_park(_parked(root).read_text(encoding="utf-8"))
+    second = factory.run_records.read_park(_parked(root).read_text(encoding="utf-8"))
     assert (second["since"], second["deadline"]) == (first["since"], first["deadline"])
     assert second["attempts"] == 2 and second["retry"] == second["deadline"]
     fields, _ = factory.parking.park_fields(
@@ -218,7 +218,7 @@ def test_an_until_that_wont_parse_is_noted(tmp_path, capsys, monkeypatch) -> Non
     root = _busy_change(tmp_path, BUSY.replace("; exit", "; echo SDLC-BUSY-UNTIL: soon; exit"))
     _at(monkeypatch, T0)
     _gate(root, capsys)
-    park = factory.parking.read_park(_parked(root).read_text(encoding="utf-8"))
+    park = factory.run_records.read_park(_parked(root).read_text(encoding="utf-8"))
     assert park["retry"] == _stamp(T0 + timedelta(minutes=5))
     assert any("soon" in n for n in park["notes"]), park
     fields, notes = factory.parking.park_fields(
@@ -321,21 +321,23 @@ def test_a_stop_at_the_deadline_reads_back_as_parked(tmp_path, capsys, monkeypat
     folder = root / ".sdlc" / "work" / NAME
     head = _git(root, "rev-parse", "--short", "HEAD")
     _verdicts(root, capsys, T0 + timedelta(minutes=1), head=head, record=True)
-    step = factory.read_step((folder / factory.STEP).read_text(encoding="utf-8"))
+    step = factory.run_records.read_step(
+        (folder / factory.run_records.STEP).read_text(encoding="utf-8")
+    )
     assert step["step"] == "parked"
     _verdicts(root, capsys, T0 + timedelta(minutes=61), head=head, record=True)
-    text = (folder / factory.STOPPED).read_text(encoding="utf-8")
+    text = (folder / factory.run_records.STOPPED).read_text(encoding="utf-8")
     assert text.startswith("STOPPED: parked\n")
     assert "NEXT: free staging db (held by 219-other), then /sdlc-factory:build 008" in text
-    records = factory_records()
+    records = run_records()
     stop = records.read_stop(folder)
     assert stop["way"] == "parked" and "219-other" in stop["next"], stop
 
 
-def factory_records():
+def run_records():
     from factory_helpers import _load
 
-    return _load("factory_records_for_park", ROOT / "scripts" / "factory_records.py")
+    return _load("run_records_for_park", ROOT / "scripts" / "run_records.py")
 
 
 # ---------------------------------------------------------------- the transition table (R17)
@@ -700,7 +702,7 @@ def test_agent_parks_under_outside_pressure(tmp_path, capsys, monkeypatch) -> No
     park = out["parked"]
     assert (park["step"], park["round"]) == ("agent", 1), park
     assert (park["resource"], park["holder"]) == (
-        factory.OUTSIDE_BUSY["resource"], factory.OUTSIDE_BUSY["holder"],
+        factory.run_records.OUTSIDE_BUSY["resource"], factory.run_records.OUTSIDE_BUSY["holder"],
     ) == ("memory", "a process outside the factory")  # fmt: skip
     assert park["retry"] == _stamp(T0 + timedelta(minutes=5)), park
     assert park["deadline"] == _stamp(T0 + timedelta(minutes=60)), park
@@ -785,7 +787,7 @@ def test_a_sibling_reviewer_leaves_the_park_and_it_counts_on(tmp_path, capsys, m
     closes = factory.record_closes
 
     def attempts() -> int:
-        return factory.parking.read_park(_parked(root).read_text(encoding="utf-8"))["attempts"]
+        return factory.run_records.read_park(_parked(root).read_text(encoding="utf-8"))["attempts"]
 
     def code_parks_meanwhile(*args) -> None:
         # The code reviewer, started beside the test reviewer, parks after the test reviewer's
@@ -821,7 +823,7 @@ def test_agent_never_removes_a_gate_park(tmp_path, capsys, monkeypatch) -> None:
     started = _sessions(monkeypatch)
     _at(monkeypatch, T0)
     cfg = factory.load_config(root)[0]
-    busy = dict(factory.MEMORY_BUSY)
+    busy = dict(factory.run_records.MEMORY_BUSY)
     factory.parking._gate_busy(root, folder, 5, busy, cfg, False)
     capsys.readouterr()
     _memory(monkeypatch, False)

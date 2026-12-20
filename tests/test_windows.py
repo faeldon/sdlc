@@ -31,7 +31,7 @@ SCRIPTS = [
     REPO / "scripts" / "metrics.py",
     REPO / "scripts" / "indicators.py",
     REPO / "scripts" / "board.py",
-    REPO / "scripts" / "factory_records.py",
+    REPO / "scripts" / "run_records.py",
     *sorted((REPO / "scripts" / "trackers").glob("*.py")),
     REPO / "plugins" / "factory" / "scripts" / "factory.py",
     REPO / "plugins" / "factory" / "scripts" / "landing.py",

@@ -531,7 +531,7 @@ def test_finding_by_names_every_factory_reviewer() -> None:
     spec = importlib.util.spec_from_file_location("factory_findings_by", path)
     factory = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(factory)
-    assert sdlc.AGENT_ROLES == factory.REVIEWERS
+    assert sdlc.AGENT_ROLES == factory.run_records.REVIEWERS
     assert sdlc.SHIP_PASSES == (
         "ship-security",
         "ship-behaviour",
@@ -539,8 +539,10 @@ def test_finding_by_names_every_factory_reviewer() -> None:
         "ship-ux",
         "ship-docs",
     )
-    assert ("fresh", *sdlc.SHIP_PASSES, *factory.REVIEWERS) == sdlc.FINDING_BY
-    assert not set(sdlc.SHIP_PASSES) & set(factory.REVIEWERS), "never a factory role's name"
+    assert ("fresh", *sdlc.SHIP_PASSES, *factory.run_records.REVIEWERS) == sdlc.FINDING_BY
+    assert not set(sdlc.SHIP_PASSES) & set(factory.run_records.REVIEWERS), (
+        "never a factory role's name"
+    )
     assert factory.PASSES == sdlc.FINDING_PASSES, "the factory's copy of the passes"
 
 

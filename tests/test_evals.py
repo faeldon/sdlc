@@ -279,7 +279,7 @@ def test_a_run_that_writes_no_result_is_skipped(tmp_path: Path, monkeypatch, cap
 def test_the_report_folder_matches_the_factorys(tmp_path: Path, capsys) -> None:
     """The runs share `.sdlc/reports/`, which ignores itself, with the factory's eval and review:
     both scripts make it the same way, at the same path."""
-    assert Path(sdlc.REPORTS) == Path(factory.REPORTS)
+    assert Path(sdlc.REPORTS) == Path(factory.run_records.REPORTS)
     run = sdlc._case_run_dir(tmp_path)
     factory.cmd_report_dir(tmp_path, "eval")
     capsys.readouterr()

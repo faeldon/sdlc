@@ -195,19 +195,23 @@ def _land_gate_state(root: Path, folder: Path, n: int, settled: bool = False) ->
 def land_mended(folder: Path, n: int) -> set[str]:
     """The roles `agent` has mended in landing round `n`, from the `<role> land-<n>` lines of
     `runs/mended`: a landing round's allowance, apart from every build round's (`mended()`)."""
-    path = folder / factory.MENDED
+    path = folder / factory.run_records.MENDED
     lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
     pairs = (line.partition(" ") for line in lines)
-    return {factory.RENAMED.get(r, r) for r, _, rnd in pairs if rnd.strip() == f"land-{n}"}
+    return {
+        factory.run_records.RENAMED.get(r, r) for r, _, rnd in pairs if rnd.strip() == f"land-{n}"
+    }
 
 
 def land_reasked(folder: Path, n: int) -> set[str]:
     """The roles `agent` has asked afresh in landing round `n` (264), from the
     `<role> land-<n> reask` lines of `runs/mended`, which `land_mended()` skips."""
-    path = folder / factory.MENDED
+    path = folder / factory.run_records.MENDED
     lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
     want = [f"land-{n}", factory.REASK]
-    return {factory.RENAMED.get(p[0], p[0]) for p in map(str.split, lines) if p[1:] == want}
+    return {
+        factory.run_records.RENAMED.get(p[0], p[0]) for p in map(str.split, lines) if p[1:] == want
+    }
 
 
 def cases_failures(record: dict | None) -> dict[str, list[str]]:
@@ -342,14 +346,14 @@ def read_proposals(folder: Path) -> tuple[dict[str, tuple], list[tuple[str, str]
     value), `read_nit_proposal()` (371), and each `- RECOVER:` item as (the
     path or group it covers, the way back with the lines under it, `read_recover()`). An item
     wrapped onto the lines indented under it (`item_lines()`) reads as written on one line, and a
-    line in one pair of backticks as the bare one (`factory.unwrapped()`), as a `- RECOVER:` does
-    (368)."""
+    line in one pair of backticks as the bare one (`run_records.unwrapped()`), as a `- RECOVER:`
+    does (368)."""
     path = folder / "decision.md"
     lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
     undone, i = {}, 0
     while i < len(lines):
         line, i = lines[i], i + 1
-        bare = factory.unwrapped(line)
+        bare = factory.run_records.unwrapped(line)
         if not UNDONE_START.match(bare):
             continue
         # A wrapped item reads as its one-line twin: its lines joined, whitespace collapsed,
@@ -416,7 +420,7 @@ def item_lines(lines: list[str], i: int, indent: int) -> tuple[list[str], int]:
     """The lines under an item of `decision.md` whose line, indented `indent`, ends before
     `lines[i]`: each line indented deeper than it, right-stripped, up to the first that isn't,
     blank lines between them skipped, and a line starting `- RECOVER:` or `- UNDONE:` (read
-    through `factory.unwrapped()`) never one of them; and the index after the last one taken.
+    through `run_records.unwrapped()`) never one of them; and the index after the last one taken.
     How `read_proposals()` and `read_recover()` read an item wrapped onto the lines below it."""
     under, j = [], i
     while j < len(lines):
@@ -424,7 +428,7 @@ def item_lines(lines: list[str], i: int, indent: int) -> tuple[list[str], int]:
         if not nxt.strip():
             j += 1
             continue
-        bare = factory.unwrapped(nxt)
+        bare = factory.run_records.unwrapped(nxt)
         if len(nxt) - len(nxt.lstrip()) <= indent or ITEM_START.match(bare):
             break
         under.append(nxt.rstrip())
@@ -440,15 +444,15 @@ def read_recover(folder: Path) -> tuple[list[tuple[str, str]], list[str]]:
     368): those lines follow the first line's way back, each on its own line, dedented and
     indented two spaces, so a numbered list of steps is shown and committed whole. An item with
     no way back on its line or under it doesn't read. A line in one pair of backticks reads as
-    the bare one, as an `- ESCALATED:` line does (`factory.unwrapped()`), and is quoted as written
-    when it doesn't read (298 R1, R2). Read by the landing's `recover`, its preview and the
+    the bare one, as an `- ESCALATED:` line does (`run_records.unwrapped()`), and is quoted as
+    written when it doesn't read (298 R1, R2). Read by the landing's `recover`, its preview and the
     commit's `How to recover:`."""
     path = folder / "decision.md"
     lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
     items, unread, i = [], [], 0
     while i < len(lines):
         line, i = lines[i], i + 1
-        bare = factory.unwrapped(line)
+        bare = factory.run_records.unwrapped(line)
         if not RECOVER_START.match(bare):
             continue
         under, i = item_lines(lines, i, len(line) - len(line.lstrip()))
@@ -603,13 +607,18 @@ def shown_items(folder: Path) -> list[str]:
     path = folder / "decision.md"
     if not path.is_file():
         return []
-    lines = [factory.unwrapped(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    lines = [
+        factory.run_records.unwrapped(line)
+        for line in path.read_text(encoding="utf-8").splitlines()
+    ]
     found: list[str] = []
     for i, line in enumerate(lines):
-        if m := factory.SHOWN_RE.match(line):
+        if m := factory.run_records.SHOWN_RE.match(line):
             rest = lines[i + 1 :]
-            stop = next((j for j, x in enumerate(rest) if factory.SHOWN_RE.match(x)), len(rest))
-            more, _ = factory.question_lines(line, rest[:stop])
+            stop = next(
+                (j for j, x in enumerate(rest) if factory.run_records.SHOWN_RE.match(x)), len(rest)
+            )
+            more, _ = factory.run_records.question_lines(line, rest[:stop])
             text = " ".join([m.group(1), *more])
             if text not in found:
                 found.append(text)
@@ -718,7 +727,7 @@ def look_filings(root: Path, ledger: list[dict]) -> list[dict]:
     when a bug is asked for), or that names no paths, is a seed saying why (`why`), never a
     refusal; an answer that reads as neither form is a seed titled by the look's target."""
     asked = [
-        (d, factory.LOOK_FILE_RE.match(d["answer"] or ""))
+        (d, factory.run_records.LOOK_FILE_RE.match(d["answer"] or ""))
         for d in ledger
         if d["kind"] == "look" and d["decided_by"] == "person"
         and (d["answer"] or "").startswith("file as")
@@ -1990,7 +1999,7 @@ def read_checks_record(path: Path) -> dict | None:
     reply = lines[1:] if m else lines
     while reply and not reply[0].strip():
         reply = reply[1:]
-    found = factory.opening(reply, factory.CHECKS_RE)
+    found = factory.run_records.opening(reply, factory.CHECKS_RE)
     answers = {a.group(1) for a in map(factory.CHECKS_RE.match, reply) if a}
     answer = found[1].group(1) if found and len(answers) == 1 else None
     rest = reply[found[0] + 1 :] if answer else reply
@@ -2066,7 +2075,7 @@ def cmd_precheck(root: Path, ident: str) -> int:
     accept` does (`factory._accept_attempt()`), and record the `PASS` or `FAIL` attempt on
     `factory.accept_build()`, holding an accept's weight in the machine's pool while they run
     (355), adding the run's `since` and `until` to `runs/ready-waits.jsonl`
-    (`factory.READY_WAITS`, the `checks` cause close splits `ready_wait` by). Otherwise run
+    (`run_records.READY_WAITS`, the `checks` cause close splits `ready_wait` by). Otherwise run
     nothing, and record a held attempt on the build as it stands, with why. The landing's checks
     cleared early, so it lives here, beside `_accept_state()`, which reads what it records. Never
     a landing step: no `runs/land-step.md`, no landing time. Exit 0 for any attempt recorded, 1
@@ -2075,7 +2084,7 @@ def cmd_precheck(root: Path, ident: str) -> int:
     if refusal:
         return factory.emit({"refusals": [refusal]}, 1)
     out: dict = {"change": folder.name}
-    meta = factory.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
+    meta = factory.run_records.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
     path = factory.accept_path(folder)
     if meta.get("stage") != "build":
         why = f"{folder.name} is at stage: {meta.get('stage')}: precheck runs only at stage: build"
@@ -2098,7 +2107,7 @@ def cmd_precheck(root: Path, ident: str) -> int:
         held = factory._placeholders(" ".join(held.split()), root)
         lines = [f"- held: {held}\n"]
         attempt, why = factory._write_accept(
-            root, folder, "HELD", f"Held: {held}", build, lines, factory.PRECHECK_BY
+            root, folder, "HELD", f"Held: {held}", build, lines, factory.run_records.PRECHECK_BY
         )
         if why:
             return factory.emit({**out, "refusals": [why]}, 1)
@@ -2114,14 +2123,16 @@ def cmd_precheck(root: Path, ident: str) -> int:
         ):
             since = factory._utc_now()
             cpus = factory.accept_share(machine)
-            found, why = factory._accept_attempt(root, folder, build, factory.PRECHECK_BY, cpus)
+            found, why = factory._accept_attempt(
+                root, folder, build, factory.run_records.PRECHECK_BY, cpus
+            )
     except factory.SlotWaitExpired as e:
         why = f"{e}, so no check ran and no attempt was recorded"
     if why:
         return factory.emit({**out, "refusals": [why]}, 1)
     row = {"cause": "checks", "since": since, "until": factory._utc_now()}
-    (folder / factory.READY_WAITS).parent.mkdir(parents=True, exist_ok=True)
-    with (folder / factory.READY_WAITS).open("a", encoding="utf-8", newline="\n") as f:
+    (folder / factory.run_records.READY_WAITS).parent.mkdir(parents=True, exist_ok=True)
+    with (folder / factory.run_records.READY_WAITS).open("a", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps(row) + "\n")
     return factory.emit({**found, **out, "ran": True, "held": None})
 
@@ -2142,7 +2153,9 @@ def _unreviewed_at_test(root: Path, folder: Path, cfg: dict) -> list[str] | None
     file, or one `sdlc.py ship` stamped `shipped` before its commit failed (277): with no commit
     made, no rebase has moved anything either, so a rerun reads what the first attempt read.
     Nothing for one already landed, its commit made."""
-    stage = factory.frontmatter((folder / "intent.md").read_text(encoding="utf-8")).get("stage")
+    stage = factory.run_records.frontmatter((folder / "intent.md").read_text(encoding="utf-8")).get(
+        "stage"
+    )
     if stage == "test" or (stage == "shipped" and factory._commit_failed(root, folder)):
         return land_unreviewed(root, folder, cfg)
     return []
@@ -2204,7 +2217,7 @@ def land_message(
                         ("Shown at landing:", shown), ("Findings seen:", seen)):  # fmt: skip
         if lines:
             paragraphs.append("\n".join([head, *lines]))
-    landed = f"{factory.LANDED}: by={by}"
+    landed = f"{factory.run_records.LANDED}: by={by}"
     if persons:
         landed += f" impact={persons} proposed={proposed or 'unset'}"
     if unreviewed is None:
@@ -2376,10 +2389,11 @@ def _dispose(root: Path, folder: Path, pre: dict) -> tuple[list[str], str | None
     if parts["assumed"]:
         ledger = folder / "decisions.md"
         lines = ledger.read_text(encoding="utf-8").splitlines()
+        records = factory.run_records
         for i, line in enumerate(lines):
-            m = factory.LEDGER_RE.match(line)
+            m = records.LEDGER_RE.match(line)
             if m and m.group(1) == " " and m.group(4) == "default":
-                lines[i] = "- [x]" + line.rstrip()[5:] + factory.DECIDED + factory.CONFIRMED
+                lines[i] = "- [x]" + line.rstrip()[5:] + records.DECIDED + records.CONFIRMED
         ledger.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     return filed, None
 
@@ -2403,9 +2417,9 @@ def _see_findings(root: Path, folder: Path) -> list[str]:
     lines = path.read_text(encoding="utf-8").splitlines()
     ticked = []
     for i, line in enumerate(lines):
-        m = factory.LEDGER_RE.match(line)
+        m = factory.run_records.LEDGER_RE.match(line)
         if m and m.group(1) == " " and m.group(4) == "finding" and m.group(2) in saw:
-            lines[i] = "- [x]" + line.rstrip()[5:] + factory.DECIDED + SEEN_AT_LANDING
+            lines[i] = "- [x]" + line.rstrip()[5:] + factory.run_records.DECIDED + SEEN_AT_LANDING
             ticked.append(m.group(2))
     if ticked:
         path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
@@ -2422,7 +2436,9 @@ def _land_readiness(root: Path, folder: Path, by: str) -> dict:
     person can ship is refused whoever passed the gate. The train's reading asks the same
     question before it names `commit`."""
     out: dict = {"refusal": None, "before": [], "pre": None, "unreviewed": (), "impact": None}
-    out["meta"] = meta = factory.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
+    out["meta"] = meta = factory.run_records.frontmatter(
+        (folder / "intent.md").read_text(encoding="utf-8")
+    )
     out["proposed"] = read_impact(folder)
     out["persons"] = persons_impact(root, folder)
     out["impact"] = impact = out["persons"] or out["proposed"]
@@ -2433,7 +2449,7 @@ def _land_readiness(root: Path, folder: Path, by: str) -> dict:
         meta.get("stage") == "shipped"
         and not factory._commit_failed(root, folder)
         and (
-            f"\n{factory.LANDED}: "
+            f"\n{factory.run_records.LANDED}: "
             not in "\n" + (factory._git(root, "log", "-1", "--format=%B") or "")
         )
     ):
@@ -2743,7 +2759,7 @@ def _amend_record(
     if stray:
         return f"uncommitted outside the change's folder: {', '.join(stray)}"
     said = factory._git(root, "log", "-1", "--format=%B") if dirty or message else ""
-    if (dirty or message) and f"\n{factory.LANDED}: " not in "\n" + (said or ""):
+    if (dirty or message) and f"\n{factory.run_records.LANDED}: " not in "\n" + (said or ""):
         return "HEAD isn't the landing's commit, so its record has nothing to be amended into"
     if message:
         if dirty:
@@ -2845,7 +2861,7 @@ def _amend_patch(root: Path, folder: Path) -> str | None:
             return ("untracked outside the change's folder, there before patch round "
                     f"{k} opened: {', '.join(strays)}")  # fmt: skip
         message = factory._git(root, "log", "-1", "--format=%B") or ""
-        if f"\n{factory.LANDED}: " not in "\n" + message:
+        if f"\n{factory.run_records.LANDED}: " not in "\n" + message:
             return "HEAD isn't the landing's commit, so the patch has nothing to be amended into"
         if f"Patched (patch-{k}): " not in message:
             parts = message.strip("\n").split("\n\n")
@@ -2936,7 +2952,7 @@ def _land_close_step(root: Path, ident: str) -> int:
     # Autopilot's landings are held to the same rule as a batch that passed itself (216): no one
     # read the resolution or the fix.
     said = factory._git(root, "log", "-1", "--format=%B") or ""
-    found = re.search(rf"^{factory.LANDED}: by=(auto|autopilot)\b", said, re.M)
+    found = re.search(rf"^{factory.run_records.LANDED}: by=(auto|autopilot)\b", said, re.M)
     by_ = found.group(1) if found else None
     if by_:
         cfg, _ = factory.load_config(root)
@@ -3064,7 +3080,7 @@ def released_by(root: Path, closed: str, problems: list[str] | None = None) -> l
         states = factory.holding.dep_states(root, base, record["on"], name)
         if any(s == "waits" for _, s, _ in states):
             continue
-        approves = factory.holding.held_approves(folder)
+        approves = factory.run_records.held_approves(folder)
         item: dict = {"change": name, "approves": approves,
                       "instructions": factory.instructions_naming(lines, name)}  # fmt: skip
         if approves:
@@ -3098,7 +3114,9 @@ def _relanded_by_person(root: Path, folder: Path) -> str | None:
     named = factory.train.train_names(root, folder)
     if not named or named[0].get("by") != "person" or not named[1].get("relanded"):
         return None
-    landed_by = re.compile(rf"^({re.escape(factory.LANDED)}: by=)(auto|autopilot)\b", re.M)
+    landed_by = re.compile(
+        rf"^({re.escape(factory.run_records.LANDED)}: by=)(auto|autopilot)\b", re.M
+    )
     message = factory._git(root, "log", "-1", "--format=%B")
     if message is None or not landed_by.search(message):
         return None
@@ -3156,7 +3174,7 @@ def _landed_gate(root: Path, folder: Path) -> str | None:
     as it is. Why not, or None."""
     kind = gate_kind(root, folder)
     message = factory._git(root, "log", "-1", "--format=%B") if kind else None
-    found = re.search(rf"^{re.escape(factory.LANDED)}: .*$", message or "", re.M)
+    found = re.search(rf"^{re.escape(factory.run_records.LANDED)}: .*$", message or "", re.M)
     text = None
     if found is not None:
         line = GATE_FIELD_RE.sub("", found.group(0)).rstrip() + f" gate={kind}"
@@ -3286,8 +3304,8 @@ def _write_train_record(root: Path, folder: Path, state: dict, name: str) -> Non
     text = factory.train.train_record(
         state, name, factory.train._train_took_part(root, state, name)
     )
-    (folder / factory.LAND_TRAIN).parent.mkdir(parents=True, exist_ok=True)
-    (folder / factory.LAND_TRAIN).write_text(text, encoding="utf-8", newline="\n")
+    (folder / factory.run_records.LAND_TRAIN).parent.mkdir(parents=True, exist_ok=True)
+    (folder / factory.run_records.LAND_TRAIN).write_text(text, encoding="utf-8", newline="\n")
 
 
 def carried_fix(root: Path, folder: Path) -> dict | None:
@@ -3382,7 +3400,10 @@ def land_verdict(root: Path, folder: Path, cfg: dict, n: int, settled: bool = Fa
             mendable.setdefault(role, []).extend(found)
     missing = [r for r in wanted if r not in reviews]
     verified, wrong = factory.read_verified(
-        path / factory.VERIFIED, n, reviews, f"reviews/land-{n}/{factory.VERIFIED}"
+        path / factory.run_records.VERIFIED,
+        n,
+        reviews,
+        f"reviews/land-{n}/{factory.run_records.VERIFIED}",
     )
     problems += wrong
     if wrong:
@@ -3472,9 +3493,11 @@ def land_reviews(path: Path, roles: list[str]) -> dict[str, dict]:
         if not file.is_file():
             continue
         lines = file.read_text(encoding="utf-8").splitlines()
-        if found := factory.opening(lines, factory.VERDICT_RE):
+        if found := factory.run_records.opening(lines, factory.run_records.VERDICT_RE):
             at, m = found
-            changes = [c.group(1) for c in map(factory.CHANGE_RE.match, lines[at + 1 :]) if c]
+            changes = [
+                c.group(1) for c in map(factory.run_records.CHANGE_RE.match, lines[at + 1 :]) if c
+            ]
             if m.group(1) == "CHANGES" and not changes:
                 continue
             reviews[role] = {"verdict": m.group(1), "changes": changes}
@@ -3488,12 +3511,12 @@ def kept_at_landing(folder: Path) -> dict | None:
     doesn't read (the mend's business). An empty round a stack opened is passed over."""
     found = [p for p in (folder / "reviews").glob("land-*") if p.is_dir() and p.name[5:].isdigit()]
     for path in sorted(found, key=lambda p: int(p.name[5:]), reverse=True):
-        roles = sorted(p.stem for p in path.glob("*.md") if p.name != factory.VERIFIED)
+        roles = sorted(p.stem for p in path.glob("*.md") if p.name != factory.run_records.VERIFIED)
         if not roles:
             continue
         k = int(path.name[5:])
         reviews = land_reviews(path, roles)
-        verified, wrong = factory.read_verified(path / factory.VERIFIED, k, reviews)
+        verified, wrong = factory.read_verified(path / factory.run_records.VERIFIED, k, reviews)
         if wrong or not verified or not verified["kept"]:
             return None
         lines = [" ".join(f"{a['role']}: {a['change']}".split()) for a in verified["kept"]]

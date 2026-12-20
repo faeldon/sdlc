@@ -21,9 +21,10 @@ A done round is landed by the landing commit, never here: `patch_unamended()` na
 rounds no vouched `build/patch-<k>.amended` record says are in a change's landing commit yet, and
 `patch_amended()` those it does, while `_amend_patch()`, which runs the amend, and the reading of
 what it stages stay in `landing.py`, the factory's one place that commits. Every constant, regex
-and record path the round reads (`PATCH_RECORDS`, `PATCH_FIXES`, `PATCH_STEPS`,
-`NO_PATCH_AUTOPILOT` …) and the record readers (`patch_state()`, `patch_asks()` …) stay in
-`factory.py`, where `factory_records.py`'s copies are pinned and the gate reads them.
+and record path the round reads (`PATCH_FIXES`, `PATCH_STEPS`, `NO_PATCH_AUTOPILOT` …) and the
+record readers (`patch_state()`, `patch_asks()` …) stay in `factory.py`, where the gate reads
+them, but for a record's names (`PATCH_RECORDS` …), read in `run_records.py`, the one reader both
+scripts load.
 
 The line between here and `factory.py` is a rule `tests/test_modules.py` holds: a function lives
 here when it is the round's named entry or only code here calls it. `factory.py` loads this file by
@@ -128,7 +129,7 @@ def patch_review_due(
 def patch_mended(folder: Path, k: int) -> set[str]:
     """The roles mended once in patch round `k`, from `runs/mended`'s `<role> patch-<k>` lines,
     which `mended()` and `reasked()` skip."""
-    path = folder / factory.MENDED
+    path = folder / factory.run_records.MENDED
     lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
     return {role for role, _, rnd in (ln.partition(" ") for ln in lines) if rnd == f"patch-{k}"}
 
@@ -148,9 +149,9 @@ def patch_reviews(folder: Path, k: int, roles: list[str]) -> dict[str, dict]:
         if not path.is_file():
             continue
         lines = path.read_text(encoding="utf-8").splitlines()
-        hit = factory.opening(lines, factory.VERDICT_RE)
+        hit = factory.run_records.opening(lines, factory.run_records.VERDICT_RE)
         changes = (
-            [c.group(1) for c in map(factory.CHANGE_RE.match, lines[hit[0] + 1 :]) if c]
+            [c.group(1) for c in map(factory.run_records.CHANGE_RE.match, lines[hit[0] + 1 :]) if c]
             if hit
             else []
         )
@@ -172,7 +173,7 @@ def patch_kept(root: Path, folder: Path, asks: dict[int, dict]) -> list[str]:
             break
         if f"patch-{k}" in named:
             break
-        reviews = patch_reviews(folder, k, list(factory.REVIEWERS))
+        reviews = patch_reviews(folder, k, list(factory.run_records.REVIEWERS))
         asked = [f"patch-{k}: {role}: {c}" for role, r in reviews.items() for c in r["changes"]]
         if asked:
             out += asked
@@ -217,10 +218,11 @@ def patch_offer(root: Path, folder: Path, stage: str | None) -> tuple[dict | Non
             # build (465 R9): any other answer is a restart.
             kept = any(
                 factory.is_reconsider(d["source"], d["kind"], d["text"])
-                and d["current"] and d["decided"] and d["answer"] == factory.RECONSIDER_KEEP
+                and d["current"] and d["decided"]
+                and d["answer"] == factory.run_records.RECONSIDER_KEEP
                 for d in ledger
             )  # fmt: skip
-            reconsider = factory.reconsider_section(text) is not None and not kept
+            reconsider = factory.run_records.reconsider_section(text) is not None and not kept
             if opened or reconsider or not factory.unbuilt_answers(root, folder):
                 return None, None
     else:
@@ -314,7 +316,7 @@ def cmd_patch(root: Path, ident: str, words: str | None) -> int:
     folder, refusal = factory.find_change(root, ident)
     if refusal:
         return factory.emit({"refusals": [refusal]}, 1)
-    meta = factory.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
+    meta = factory.run_records.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
     patch, why = patch_offer(root, folder, meta.get("stage") or None)
     if patch is None:
         return factory.emit(

@@ -19,7 +19,11 @@ content is written, so a ticket no process holds is a step gone. A freed slot go
 `queue_order()`: `land`, then `urgent` (the person's mark, or a `normal` ticket waiting
 `URGENT_AFTER`), then `normal`; then more dependents, the longest wait, the token. `take_plan()`
 gives each ticket ahead what `slot_pick()` would give it, so a light step never starves a heavy
-one and none waits behind one that couldn't start.
+one and none waits behind one that couldn't start. Those pure rules (the weights, the turns, the
+slot picks, the queue's order) and the readers of a ticket, an urgent mark and a hold are
+`run_records.py`'s alone, the one reader both scripts load, which this code reads as
+`factory.run_records.<name>` and `sdlc.py`'s hand gate as `run_records.<name>` (495): no copy of
+them is kept here.
 
 **Holds and readings.** A step holding its slots keeps a hold beside them (`HOLD_NAME`, its lock
 first, as a ticket's), which only `machine_slots()` removes once dead. Each memory reading is kept
@@ -35,9 +39,12 @@ each platform's reader imported or run inside it alone) are let go and memory re
 pressure is, read as an agent's session starts and as `command-run` gives up, never by admission.
 
 The line between here and `factory.py` is a rule `tests/test_modules.py` holds: a function lives
-here when it is one of the pool's named entries or only code here calls it. So `factory.py` keeps
-every constant, regex and path this code reads (`factory_records.py`'s copies are pinned against
-its globals, and `sdlc.py`'s hand gate's), the lock and write primitives the ledgers and run locks
+here when it is one of the pool's named entries or only code here calls it, and none here is one
+`run_records.py` defines (its `test_no_record_reader_is_defined_twice`). So `factory.py` keeps
+every constant, regex and path this code reads but a record's (the ticket, hold, urgent and
+reading names, `GATE_SHARE`, `STEP_KINDS` …, read as `factory.run_records.<name>` from
+`run_records.py`, the one reader both scripts load, as `sdlc.py`'s hand gate reads them), the
+lock and write primitives the ledgers and run locks
 share (`_slot_dir()`, `_try_lock()`, `_write_atomic()`), the busy locks, the two wait exceptions,
 and the per-command slots (`command_slots()`), which reach the pool only through
 `machine_slots()`.
@@ -94,165 +101,7 @@ def machine_of(slots: int) -> dict:
     """The machine's budget a step reads: `slots` and a gate's weight in the pool. The gates'
     turns are one, which no config sets (475), so no key holds them (481)."""
     slots = max(1, slots)
-    return {"slots": slots, "gate_weight": step_weight("gate", slots)}
-
-
-def step_weight(kind: str, slots: int) -> int:
-    """The slots a step of `kind` takes from a pool of `slots` (355 R3): a gate and an accept the
-    pool's `GATE_SHARE`, an agent 1,
-    taken by each command its session runs (`command-run`, 363) or, under the fallback, by the
-    whole session, a UI reviewer's (whose hold covers its screenshots) 2; each between 1 and
-    `slots`. The plugin's alone: no host key sets one. The fixed weight: a step admitted by
-    measured fit takes `fit_weight()`, never more than this, and falls back to this with no
-    history or CPU reading (366). Pure; `factory_records.py` keeps a copy, pinned."""
-    if kind in ("gate", "accept"):
-        weight = max(1, slots * factory.GATE_SHARE[0] // factory.GATE_SHARE[1])
-    elif kind == "agent":
-        weight = 1
-    elif kind == "ui-agent":
-        weight = 2
-    else:
-        raise ValueError(
-            f"no weight for a step of kind {kind!r}: one of {', '.join(factory.STEP_KINDS)}"
-        )
-    return max(1, min(weight, slots))
-
-
-def read_ticket(text: str) -> dict | None:
-    """A ticket's fields from its JSON, or None for one that won't read: `change` a string,
-    `level` `land` or `normal`, `dependents` and `pid` whole numbers, `dependents` never below 0,
-    `since` a number of seconds, `kind` one of `TICKET_KINDS` and `weight` a whole number of 1 or
-    more; a ticket without the last two, an older writer's, is `kind: gate` with `weight: 1`.
-    `cause`, why it waits (359 R1), is one of `TICKET_CAUSES` as written, else None: a cause
-    never takes a ticket out of the queue. `turn`, whether it needs a gate's turn (370 R1), is
-    False only for the JSON boolean `false`, so an older writer's ticket and the hand gate's need
-    one."""
-    try:
-        data = json.loads(text)
-    except ValueError:
-        return None
-    if not isinstance(data, dict):
-        return None
-    data = {"kind": "gate", "weight": 1, **data}
-    whole = [data.get(k) for k in ("dependents", "pid", "weight")]
-    if (
-        not isinstance(data.get("change"), str)
-        or data.get("level") not in ("land", "normal")
-        or any(isinstance(v, bool) or not isinstance(v, int) for v in whole)
-        or data["dependents"] < 0
-        or data["weight"] < 1
-        or data["kind"] not in factory.TICKET_KINDS
-        or isinstance(data.get("since"), bool)
-        or not isinstance(data.get("since"), int | float)
-    ):
-        return None
-    fields = ("change", "level", "dependents", "pid", "since", "kind", "weight")
-    cause = data.get("cause")
-    return {
-        **{k: data[k] for k in fields},
-        "cause": cause if cause in factory.TICKET_CAUSES else None,
-        "turn": data.get("turn") is not False,
-    }
-
-
-def read_urgent(text: str) -> set[str]:
-    """The changes `URGENT_FILE` marks urgent: the keys of its `changes` object. A file that
-    won't read marks none: never an error a gate stops on."""
-    try:
-        data = json.loads(text)
-    except ValueError:
-        return set()
-    marks = data.get("changes") if isinstance(data, dict) else None
-    return set(marks) if isinstance(marks, dict) else set()
-
-
-def queue_order(tickets: list[dict], urgent: set[str], now: float) -> list[dict]:
-    """The tickets in the order a freed slot goes to them, each a copy with `effective`, the level
-    it ranks at: `land` as asked; else `urgent` when its change is marked or it has waited
-    `URGENT_AFTER`; else `normal`. Then the more `dependents`, the earlier `since`, and the token,
-    so two readers always agree. Pure."""
-
-    def effective(t: dict) -> str:
-        if t["level"] == "land":
-            return "land"
-        if t["change"] in urgent or now - t["since"] >= factory.URGENT_AFTER:
-            return "urgent"
-        return "normal"
-
-    ranked = [{**t, "effective": effective(t)} for t in tickets]
-    return sorted(
-        ranked,
-        key=lambda t: (factory.QUEUE_LEVELS.index(t["effective"]), -t["dependents"], t["since"],
-                       t["token"]),
-    )  # fmt: skip
-
-
-def gate_turns(slots: int) -> range:
-    """The gates' turn (355 R2): slot 0, which every gate on its fixed weight holds, so a second
-    such gate never starts beside it; one turn, which no config sets (475, 481). A gate admitted by
-    fit takes no turn (370): its cores already bound it. Pure; `factory_records.py` keeps a copy,
-    pinned."""
-    return range(0, min(slots, 1))
-
-
-def slot_range(kind: str, slots: int) -> range:
-    """The slots a ticket of `kind` may lock in a pool of `slots` (355 R6): an agent only the top
-    `slots - gate_weight + 1`, so a check inside one always finds the rest; a gate or an accept
-    any, a gate's turn among them (`gate_turns()`). Pure; `factory_records.py` keeps a copy,
-    pinned."""
-    if kind == "agent":
-        return range(step_weight("gate", slots) - 1, slots)
-    return range(0, slots)
-
-
-def slot_pick(
-    kind: str, weight: int, left: set[int], slots: int, *, turn: bool = True
-) -> list[int]:
-    """The slots of `left` a ticket of `kind` would take, at most `weight`, best first: an agent
-    the highest of its range; a gate the lowest free turn, none without one, and then the lowest
-    slots that are no turn before another gate's turn; an accept the same order, with no turn of
-    its own, and so a gate with `turn` False, admitted by fit, which takes no turn (370 R2). Pure;
-    `factory_records.py` keeps a copy, pinned."""
-    if kind == "agent":
-        return [k for k in reversed(slot_range(kind, slots)) if k in left][:weight]
-    turns = gate_turns(slots)
-    first = []
-    if kind == "gate" and turn:
-        first = [k for k in turns if k in left][:1]
-        if not first:
-            return []
-    rest = [k for k in range(turns.stop, slots) if k in left]
-    rest += [k for k in turns if k in left and k not in first]
-    return (first + rest)[:weight]
-
-
-def take_plan(
-    queue: list[dict], mine: str, free: set[int], slots: int, strict: bool = False
-) -> list[int] | None:
-    """The slots ticket `mine` takes now, or None while it waits (355 R5): `queue` in
-    `queue_order()`'s order, each ticket with its `kind`, `weight` and `turn` (True when absent,
-    370 R2); `free`, the slots free now.
-    Each ticket ahead claims, of the free slots, those `slot_pick()` gives it, up to its weight,
-    so a light step behind never starves a heavy one; one that may take none of them (an agent
-    with its room full, a gate with no turn free) claims nothing, so no step waits behind one
-    that couldn't start. With `strict`, a check inside an agent's session, a ticket ahead claims
-    only when its whole weight fits now: the agent waiting on the check holds slots a gate ahead
-    may wait for; nor does one waiting for cores (`cause` `cpu`), which that agent's held cores
-    may keep from starting before the check (476). A fit gate ahead waiting for cores (`turn`
-    False, `cause` `cpu`) also keeps a free turn from those behind it, as it did when it took one
-    (370 D1). Pure; `factory_records.py` keeps a copy, pinned."""
-    left = set(free)
-    for ticket in queue:
-        turn = ticket.get("turn", True)
-        avail = slot_pick(ticket["kind"], ticket["weight"], left, slots, turn=turn)
-        if ticket["token"] == mine:
-            return avail if len(avail) >= ticket["weight"] else None
-        if strict and (len(avail) < ticket["weight"] or ticket.get("cause") == "cpu"):
-            continue
-        left -= set(avail)
-        if ticket["kind"] == "gate" and not turn and ticket.get("cause") == "cpu":
-            left -= set(slot_pick("gate", 1, left, slots))
-    return None
+    return {"slots": slots, "gate_weight": factory.run_records.step_weight("gate", slots)}
 
 
 def gate_dependents(root: Path, change: str) -> int:
@@ -270,9 +119,9 @@ def gate_dependents(root: Path, change: str) -> int:
             text = (folder / "intent.md").read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-        if factory.frontmatter(text).get("stage") == "dropped":
+        if factory.run_records.frontmatter(text).get("stage") == "dropped":
             continue
-        ids = [*factory.depends_ids(text), *(factory.holding.held(folder) or [])]
+        ids = [*factory.depends_ids(text), *(factory.run_records.held(folder) or [])]
         count += any(factory.names_change(change, i) for i in ids)
     return count
 
@@ -285,16 +134,20 @@ def _take_ticket(
     readable without a live holder. `turn` False for a gate that needs no turn (370 R1). Returns
     its token and the lock's descriptor."""
     token = f"{os.getpid()}-{os.urandom(4).hex()}"
-    fd = os.open(where / factory.TICKET_LOCK.format(token), os.O_RDWR | os.O_CREAT, 0o644)
+    fd = os.open(
+        where / factory.run_records.TICKET_LOCK.format(token), os.O_RDWR | os.O_CREAT, 0o644
+    )
     try:
         factory._try_lock(fd)
         ticket = {"change": change, "level": level, "dependents": dependents,
                   "pid": os.getpid(), "since": time.time(), "kind": kind,
                   "weight": weight, "turn": turn}  # fmt: skip
-        factory._write_atomic(where / factory.TICKET_NAME.format(token), json.dumps(ticket))
+        factory._write_atomic(
+            where / factory.run_records.TICKET_NAME.format(token), json.dumps(ticket)
+        )
     except BaseException:
         os.close(fd)
-        (where / factory.TICKET_LOCK.format(token)).unlink(missing_ok=True)
+        (where / factory.run_records.TICKET_LOCK.format(token)).unlink(missing_ok=True)
         raise
     return token, fd
 
@@ -303,7 +156,9 @@ def _drop_ticket(where: Path, token: str, fd: int | None) -> None:
     """Take a ticket out of line: its content first, then its lock let go and its file removed.
     `fd` None for a dead ticket's, whose lock the caller holds no descriptor of."""
     _drop_pair(
-        where / factory.TICKET_NAME.format(token), where / factory.TICKET_LOCK.format(token), fd
+        where / factory.run_records.TICKET_NAME.format(token),
+        where / factory.run_records.TICKET_LOCK.format(token),
+        fd,
     )
 
 
@@ -323,50 +178,9 @@ def _drop_pair(content: Path, lock: Path, fd: int | None) -> None:
             pass  # another reader cleared it first, or Windows holds it open a moment longer
 
 
-def _whole(value: object) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool)
-
-
-def read_hold(text: str) -> dict | None:
-    """A hold's fields from its JSON, or None for one that won't read: `change` and `step`
-    strings, `kind` one of `TICKET_KINDS`, `weight` a whole number of 1 or more, `slots` a list
-    of whole numbers and `since` a number of seconds. And how it was admitted (366 R12):
-    `admitted`, one of `ADMISSIONS` as written, else `weight`, and `cores`, a finite number of 0
-    or more as written, else None, which an older writer's hold is. `machine_pool.py` and
-    `factory_records.py` hold the same source, pinned by `tests/test_modules.py`."""
-    try:
-        data = json.loads(text)
-    except ValueError:
-        return None
-    if not isinstance(data, dict):
-        return None
-    slots = data.get("slots")
-    if (
-        not isinstance(data.get("change"), str)
-        or not isinstance(data.get("step"), str)
-        or data.get("kind") not in factory.TICKET_KINDS
-        or not _whole(data.get("weight"))
-        or data["weight"] < 1
-        or not isinstance(slots, list)
-        or not all(_whole(k) for k in slots)
-        or isinstance(data.get("since"), bool)
-        or not isinstance(data.get("since"), int | float)
-    ):
-        return None
-    cores = data.get("cores")
-    if isinstance(cores, bool) or not isinstance(cores, int | float) or not 0 <= cores < 1e9:
-        cores = None
-    admitted = data.get("admitted")
-    return {
-        **{k: data[k] for k in ("change", "kind", "step", "weight", "slots", "since")},
-        "admitted": admitted if admitted in factory.ADMISSIONS else "weight",
-        "cores": cores,
-    }
-
-
 def _note_cause(where: Path, token: str, cause: str) -> None:
     """Rewrite ticket `token` with why it waits (359 R2), everything else as written."""
-    path = where / factory.TICKET_NAME.format(token)
+    path = where / factory.run_records.TICKET_NAME.format(token)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(data, dict):
@@ -378,7 +192,7 @@ def _note_cause(where: Path, token: str, cause: str) -> None:
 def _note_ticket(where: Path, token: str, **fields: object) -> None:
     """Rewrite ticket `token` with `fields` over it, everything else as written: a step admitted
     by fit that falls back to its fixed weight rewrites its `weight` (366 R8)."""
-    path = where / factory.TICKET_NAME.format(token)
+    path = where / factory.run_records.TICKET_NAME.format(token)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(data, dict):
@@ -423,7 +237,7 @@ def _read_memory(where: Path, cpu: dict | None = None) -> bool:
             kept.update(mem_own=split["own"], mem_outside=split["outside"])
     factory._LAST_READING["reading"] = kept
     with suppress(OSError):
-        factory._record_write(where / factory.MACHINE_READING, json.dumps(kept))
+        factory._record_write(where / factory.run_records.MACHINE_READING, json.dumps(kept))
     return short
 
 
@@ -431,29 +245,29 @@ def _take_hold(where: Path, hold: dict) -> tuple[str | None, int | None]:
     """Keep `hold` beside the slots (359 R4): its lock taken first, then its content written.
     Its token and the lock's descriptor, or `(None, None)` when it couldn't be kept."""
     token = f"{os.getpid()}-{os.urandom(4).hex()}"
-    lock = where / factory.HOLD_LOCK.format(token)
+    lock = where / factory.run_records.HOLD_LOCK.format(token)
     try:
         fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
     except OSError:
         return None, None
     try:
         factory._try_lock(fd)
-        factory._record_write(where / factory.HOLD_NAME.format(token), json.dumps(hold))
+        factory._record_write(where / factory.run_records.HOLD_NAME.format(token), json.dumps(hold))
     except OSError:
-        _drop_pair(where / factory.HOLD_NAME.format(token), lock, fd)
+        _drop_pair(where / factory.run_records.HOLD_NAME.format(token), lock, fd)
         return None, None
     return token, fd
 
 
 def _clear_dead_holds(where: Path) -> None:
     """Remove every hold whose lock no process holds, json first: the factory's alone."""
-    head, tail = factory.HOLD_NAME.split("{}")
+    head, tail = factory.run_records.HOLD_NAME.split("{}")
     try:
-        found = sorted(where.glob(factory.HOLD_GLOB))
+        found = sorted(where.glob(factory.run_records.HOLD_GLOB))
     except OSError:
         return
     for path in found:
-        lock = where / factory.HOLD_LOCK.format(path.name[len(head) : -len(tail)])
+        lock = where / factory.run_records.HOLD_LOCK.format(path.name[len(head) : -len(tail)])
         if not factory._ticket_alive(lock):
             _drop_pair(path, lock, None)
 
@@ -463,10 +277,12 @@ def _append_wait(record: Path, row: dict) -> None:
     already has, as `_use_end()` writes (374 R13): core reads that folder as the mark of a factory
     run, so a `check` on a change built by hand that waits leaves it as it was. A factory run has
     its `runs/` before its first held step."""
-    if not (record / factory.MACHINE_WAITS).parent.is_dir():
+    if not (record / factory.run_records.MACHINE_WAITS).parent.is_dir():
         return
     with suppress(OSError):
-        factory._record_write(record / factory.MACHINE_WAITS, json.dumps(row) + "\n", append=True)
+        factory._record_write(
+            record / factory.run_records.MACHINE_WAITS, json.dumps(row) + "\n", append=True
+        )
 
 
 def _children_usage() -> tuple[float, int] | None:
@@ -503,7 +319,7 @@ def _use_end(record: Path | None, start: tuple, fields: dict, where: Path | None
     was. And, with `where`, the git common dir, its cores added to `MACHINE_HISTORY` first, with
     or without a `record` (366 R4), so a `check` by hand teaches the history too, but only for a
     block that held `HISTORY_MIN_WALL` or longer (375)."""
-    keep = record is not None and (record / factory.MACHINE_USE).parent.is_dir()
+    keep = record is not None and (record / factory.run_records.MACHINE_USE).parent.is_dir()
     if not keep and where is None:
         return
     try:
@@ -523,7 +339,9 @@ def _use_end(record: Path | None, start: tuple, fields: dict, where: Path | None
             **fields, "since": since, "until": factory._utc_now(), "wall": wall, "cpu": cpu,
             "peak_kb": after[1] if after[1] > before[1] else None,
         }  # fmt: skip
-        factory._record_write(record / factory.MACHINE_USE, json.dumps(row) + "\n", append=True)
+        factory._record_write(
+            record / factory.run_records.MACHINE_USE, json.dumps(row) + "\n", append=True
+        )
     except Exception:  # measuring never stops a step, nor masks what the step raised
         pass
 
@@ -572,15 +390,17 @@ def _history_rows(where: Path) -> list[dict]:
 def _live_tickets(where: Path, mine: str | None = None) -> list[dict]:
     """Every live ticket in line, each with its `token`; a dead one is removed, json first
     (309 R9). `mine` is this gate's own, never tried."""
-    head, tail = factory.TICKET_NAME.split("{}")
+    head, tail = factory.run_records.TICKET_NAME.split("{}")
     out = []
-    for path in sorted(where.glob(factory.TICKET_GLOB)):
+    for path in sorted(where.glob(factory.run_records.TICKET_GLOB)):
         token = path.name[len(head) : -len(tail)]
-        if token != mine and not factory._ticket_alive(where / factory.TICKET_LOCK.format(token)):
+        if token != mine and not factory._ticket_alive(
+            where / factory.run_records.TICKET_LOCK.format(token)
+        ):
             _drop_ticket(where, token, None)
             continue
         try:
-            ticket = read_ticket(path.read_text(encoding="utf-8"))
+            ticket = factory.run_records.read_ticket(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError):
             ticket = None
         if ticket is not None:
@@ -590,11 +410,12 @@ def _live_tickets(where: Path, mine: str | None = None) -> list[dict]:
 
 def gate_queue_at(where: Path, mine: str | None = None) -> list[dict]:
     """The queue now, in order: every live ticket, the person's urgent marks, the clock."""
+    records = factory.run_records
     try:
-        urgent = read_urgent((where / factory.URGENT_FILE).read_text(encoding="utf-8"))
+        urgent = records.read_urgent((where / records.URGENT_FILE).read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError):
         urgent = set()
-    return queue_order(_live_tickets(where, mine), urgent, time.time())
+    return records.queue_order(_live_tickets(where, mine), urgent, time.time())
 
 
 def _short_of_memory() -> bool:
@@ -620,7 +441,7 @@ def _use_text(kind: str, free: list[int], slots: int) -> str:
     its room can be full with the pool half free."""
     if kind != "agent":
         return f"{slots - len(free)} of {slots} in use"
-    room = slot_range(kind, slots)
+    room = factory.run_records.slot_range(kind, slots)
     busy = sum(k not in free for k in room)
     pool = f"{slots - len(free)} of {slots} in the pool"
     return f"{busy} of the {len(room)} slots agents may hold in use; {pool}"
@@ -641,7 +462,7 @@ def _take_place(
     is tried in turn, the free ones held for a moment while the plan is made, then all but the
     plan's let go. None while it waits: a ticket ahead of this one is owed them."""
     free = [k for k, fd in enumerate(fds) if factory._try_lock(fd)]
-    plan = take_plan(queue, mine, set(free), slots, strict)
+    plan = factory.run_records.take_plan(queue, mine, set(free), slots, strict)
     for k in free:
         if k not in (plan or []):
             factory._unlock(fds[k])
@@ -697,7 +518,7 @@ def machine_slots(
     where = factory._slot_dir(root)
     limit = factory.SLOT_WAIT if wait is None else wait
     slots = machine["slots"]
-    weight = step_weight(kind, slots)
+    weight = factory.run_records.step_weight(kind, slots)
     need = max(0, weight - held)
     used = {
         "step": step or ("agent" if kind == "ui-agent" else kind),
@@ -770,7 +591,7 @@ def machine_slots(
             # A step behind the head reads memory too while it could take a free slot (317, 355
             # R10): under pressure the head lets its slots go, and the true reason to wait is
             # memory. A gate with no turn free could take none, so it waits on the slot.
-            mine = slot_pick(kind, need, set(free), slots, turn=turn)
+            mine = factory.run_records.slot_pick(kind, need, set(free), slots, turn=turn)
             if (taken is not None or mine) and _read_memory(where, seen):
                 for k in taken or []:
                     factory._unlock(fds[k])
@@ -875,8 +696,9 @@ def machine_slots(
         finally:
             _use_end(record, measured, used, where)
             if hold_token is not None:
-                _drop_pair(where / factory.HOLD_NAME.format(hold_token),
-                           where / factory.HOLD_LOCK.format(hold_token), hold_fd)  # fmt: skip
+                records = factory.run_records
+                _drop_pair(where / records.HOLD_NAME.format(hold_token),
+                           where / records.HOLD_LOCK.format(hold_token), hold_fd)  # fmt: skip
             for k in taken:
                 factory._unlock(fds[k])
     finally:
@@ -908,18 +730,18 @@ def _cpu_busy(where: Path, reading: dict, slots: int) -> float | None:
     the cores every other live hold declares (`read_hold()`'s, an older writer's estimated from
     its weight, R12). None while no other live hold exists: a lone step waits on CPU only behind a
     step ahead in line waiting for cores (`_waiting_cores()`)."""
-    head, tail = factory.HOLD_NAME.split("{}")
+    head, tail = factory.run_records.HOLD_NAME.split("{}")
     total, found = 0.0, False
     try:
-        paths = sorted(where.glob(factory.HOLD_GLOB))
+        paths = sorted(where.glob(factory.run_records.HOLD_GLOB))
     except OSError:
         paths = []
     for path in paths:
         token = path.name[len(head) : -len(tail)]
-        if not factory._ticket_alive(where / factory.HOLD_LOCK.format(token)):
+        if not factory._ticket_alive(where / factory.run_records.HOLD_LOCK.format(token)):
             continue
         try:
-            hold = read_hold(path.read_text(encoding="utf-8"))
+            hold = factory.run_records.read_hold(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError):
             hold = None
         if hold is None:
@@ -940,7 +762,7 @@ def _waiting_cores(where: Path, ahead: list[dict]) -> float:
             continue
         try:
             data = json.loads(
-                (where / factory.TICKET_NAME.format(ticket["token"])).read_text("utf-8")
+                (where / factory.run_records.TICKET_NAME.format(ticket["token"])).read_text("utf-8")
             )
         except (OSError, ValueError, UnicodeDecodeError):
             continue
@@ -1199,8 +1021,8 @@ def processes_of(text: str) -> list[dict] | None:
         parts = line.split(None, 3)
         if len(parts) != 4 or not all(p.isdigit() for p in parts[:3]):
             continue
-        name = factory.CONTROL_RE.sub("", parts[3].strip().rsplit("/", 1)[-1])[
-            : factory.PROCESS_NAME_CUT
+        name = factory.run_records.CONTROL_RE.sub("", parts[3].strip().rsplit("/", 1)[-1])[
+            : factory.run_records.PROCESS_NAME_CUT
         ]
         if name:
             found.append({"pid": int(parts[0]), "ppid": int(parts[1]),
@@ -1242,7 +1064,7 @@ def outside_pressure(reading: dict | None) -> bool:
     wanted, has, own = (reading.get(k) for k in ("mem_wanted", "mem_has", "mem_own"))
     outside = reading.get("mem_outside")
     size = outside.get("bytes") if isinstance(outside, dict) else None
-    if not all(_whole(v) for v in (wanted, has, own, size)):
+    if not all(factory.run_records._whole(v) for v in (wanted, has, own, size)):
         return False
     return wanted - own > has and size > own
 
@@ -1271,15 +1093,17 @@ def _factory_roots(where: Path) -> set[int]:
     content, the pid `_busy()` writes once it holds it. A dead one, or one that won't read, adds
     none."""
     roots = set()
-    head, tail = factory.HOLD_NAME.split("{}")
+    head, tail = factory.run_records.HOLD_NAME.split("{}")
     with suppress(OSError):
-        for path in where.glob(factory.HOLD_GLOB):
+        for path in where.glob(factory.run_records.HOLD_GLOB):
             token = path.name[len(head) : -len(tail)]
             pid = token.split("-", 1)[0]
-            if pid.isdigit() and factory._ticket_alive(where / factory.HOLD_LOCK.format(token)):
+            if pid.isdigit() and factory._ticket_alive(
+                where / factory.run_records.HOLD_LOCK.format(token)
+            ):
                 roots.add(int(pid))
     with suppress(OSError):
-        for path in where.glob(factory.BUSY_GLOB.format("*")):
+        for path in where.glob(factory.run_records.BUSY_GLOB.format("*")):
             if not factory._ticket_alive(path):
                 continue
             with suppress(OSError, UnicodeDecodeError):
