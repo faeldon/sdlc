@@ -29,11 +29,6 @@ Raised 2026-11-21.
 The evidence check's "never ran" is still the commonest spurious stop: 47 of the window's 78, across 57 of 117 changes, 0.67 per change (down from 1.23). By role the behaviour check made 37 and the builder 29, but the figures give causes and roles apart, so it isn't known how much of never-ran falls on each. Split the never-ran stops by role and by what the cited command and the recorded call differed in, then fix the commonest shape the way 477 and 481 fixed theirs. Raised by the retrospective of 2026-12-20.
 Theme: factory
 
-## [2026-12-20-8] [idea] The builder proves each new requirement's test can fail, and checks the lists its docs restate, before it hands back
-
-Test and docs causes are more than half the window's rework: test $36.63 over 23 rounds and docs $21.94 over 25 rounds, 437 minutes, each paid as another Opus builder round. The test review's 74 important findings across 59 changes mostly say a requirement "has no test that would fail without it", and the docs review's mostly name a count or list the docs restate that the code changed (359 F14, F15). Have the builder break the code each new requirement's test covers and see the test fail, and compare each count or list its diff changes against the docs that restate it, before its report. Raised by the retrospective of 2026-12-20.
-Theme: factory
-
 ## [2026-12-20-10] [idea] Split the escape rate and rework links by how each change was approved and by plugin version
 
 This window answered faster and spent less at Tier 1 while escapes rose from 0.02 to 0.09 and rework links from 0.04 to 0.08, but Claude Code, the models and the plugin all changed underneath, and every change was factory-built, so nothing says whether lighter approval let escapes through. Give the retrospective's escape and rework figures a split by `Sdlc-Landed` (person, auto, autopilot) and by plugin version at close. Raised by the retrospective of 2026-12-20.
