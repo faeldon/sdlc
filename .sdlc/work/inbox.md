@@ -16,13 +16,6 @@ What a build can't do yet is change the spec it builds to beyond adding: the scr
 Keep `/sdlc:spec`, for running each step by hand, and `sdlc.py lookup`, which `/sdlc:intent` and `/sdlc:spec` call for a host's issue fields: unmeasured, not unused. Raised by the retrospective of 2026-12-20.
 Theme: factory
 
-## [2026-12-20-23] [idea] Acceptance checks that compare against the merge base fail once the change is stacked in a train
-
-An acceptance check in `checks.md` written against `git merge-base main HEAD` (say, "no test or figure moved since the change began") passes in the change's worktree. It fails once the train stacks the change on another, because the merge base then includes the change below it. In another repo this cost a patch round. The builder's guidance on writing `checks.md` should say to compare against the change's own starting point (or the stacked commit's parent), not the merge base, and a lint could flag `merge-base` in a check's command.
-Theme: factory
-Origin: host
-Raised 2026-12-20.
-
 ## [2026-12-20-24] [idea] The landing question's preview shows what changed since the last yes, not 150 lines again
 
 `land-check`'s `shown`, the preview of the landing's yes, runs past 150 lines for a batch with notes, checks and decisions. When the question is asked again (after a patch round, an ejection or a put-back), the person rereads everything to find what changed. A supervisor in another repo now summarizes what changed since the last question and points to the full text. The preview could lead with what differs from the last one shown for the same batch, with the full text in a file.
