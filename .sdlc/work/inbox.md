@@ -156,3 +156,20 @@ an open finding line.
 Severity: low
 Paths: plugins/factory/agents/approver.md
 Theme: factory
+
+## [2026-12-21-5] [idea] A host's deploy that hands the rest to the person reads as waiting on them, not as stopped with an error
+
+When a host's `[commands] land_deploy` runs the session's own steps and hands the rest to the
+person, the host's script exits with a code it reserves for that handover, and may print a JSON
+line with the person's command (`"command": "! <runner> deploy -- <NNN>"`). Close's
+`_step_deploy()` reads any nonzero exit as stopped, so the board's deploy card shows `deploy ·
+stopped` with the task runner's own error line, which reads as a failure: a person took it for a
+bug. A host lists its handover exit codes beside `land_deploy` in core config, `[commands]
+land_deploy_handover = [77]` (core, since close runs `land_deploy`); a deploy exiting with one shows
+as `deploy · waiting on you`, with the person's command when its script printed one, any other
+nonzero exit stays stopped, and `sdlc.py deployed <NNN>` clears either. Never reuse `[park] exit`:
+a park is a busy resource retried before a deadline, and a handover is the person's next step that
+nothing retries, so one shared code would make each look like the other.
+Theme: deploy
+Origin: host
+Raised 2026-12-21.
