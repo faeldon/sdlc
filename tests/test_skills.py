@@ -2130,9 +2130,9 @@ def test_the_build_session_brings_the_persons_decisions_to_them() -> None:
     assert "Never answer a decision yourself" in build.content
     assert "decisions.md" in _steps("ship", "factory.md")["0"]
     approver = (FACTORY / "agents" / "approver.md").read_text(encoding="utf-8")
-    assert (
-        "decisions.md" in approver
-        and "a blocking decision in `decisions.md` still unticked" in (" ".join(approver.split()))
+    assert "decisions.md" in approver and (
+        "a blocking decision (never a `finding` line) in `decisions.md` still unticked"
+        in (" ".join(approver.split()))
     )
     builder = (FACTORY / "agents" / "builder.md").read_text(encoding="utf-8")
     assert "- DECISION: [blocking]" in builder and "- DECISION: [default]" in builder
@@ -2181,6 +2181,19 @@ def test_the_approver_weighs_each_open_default() -> None:
     assert "Never settle a blocking line" in flat
     assert "scope, policy, cost, a destructive operation, a secret or a published interface" in flat
     assert "→ settled by the approver:" in flat and "never the person's word" in flat
+
+
+def test_the_approver_never_escalates_on_a_finding_line() -> None:
+    """509: an unticked ledger line of kind `finding` is neither a blocking decision nor a
+    default, so the approver never escalates on it, and its ESCALATE list names a blocking
+    decision, never a finding line."""
+    flat = " ".join((FACTORY / "agents" / "approver.md").read_text(encoding="utf-8").split())
+    assert "parentheses end `finding`" in flat
+    assert (
+        "neither a blocking decision nor a default: never a reason to escalate, never an "
+        "`- ESCALATED: D<n>:` line, never a look, and never listed under *Decisions to confirm*"
+    ) in flat
+    assert "a blocking decision (never a `finding` line) in `decisions.md` still unticked" in flat
 
 
 def test_the_approver_doc_offers_confirm() -> None:

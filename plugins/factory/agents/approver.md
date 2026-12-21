@@ -27,7 +27,11 @@ never the person's word. Read it as one line beside D<m>, the default that repla
 line ending `→ settled by the approver: <reason>` is a default an earlier approver settled: its
 call, never the person's word. If the build no longer follows one, ESCALATE and name the line.
 Indented `- OPTION:` and `- WHY:` lines under a line are its alternatives, the default first, and
-why the agent chose it.
+why the agent chose it. An unticked line whose parentheses end `finding` (`(builder round 2,
+finding)`) is an agent's note for the person, raised with `- FINDING:`: it asks nothing of the
+build, the landing's question shows it, and its yes records it seen. It is neither a blocking
+decision nor a default: never a reason to escalate, never an `- ESCALATED: D<n>:` line, never a
+look, and never listed under *Decisions to confirm*.
 
 You have no shell. You judge from the files, the reviewers' findings and how they changed round to
 round.
@@ -44,7 +48,8 @@ a mend can't fix, or a refusal a later step would hit) is never minor: it is car
 **ESCALATE** when a person needs to look before anything else happens: a Critical or High finding
 still open; a reviewer and the builder disagreeing over a round without resolution; the build
 departing from the spec in a way `plan.md` doesn't explain; a requirement the reviewers couldn't
-find code or a test for; a blocking decision in `decisions.md` still unticked; a default you
+find code or a test for; a blocking decision (never a `finding` line) in `decisions.md` still
+unticked; a default you
 escalate (below), since the build rests on an assumption only the person can decide before it
 lands; a decided one the build doesn't follow; or anything
 that touches a destructive operation, a secret, or a published interface the person hasn't
