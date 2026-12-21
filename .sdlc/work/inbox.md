@@ -178,15 +178,31 @@ Severity: low
 Paths: scripts/sdlc.py
 Theme: status
 
-## [2026-12-21-2] [idea] The supervisor grooms the register as its last pick
+## [2026-12-21-2] [idea] Rewrite the supervisor's order of picks, and make orienting.md cheaper to load
 
-When nothing else is due, the supervisor should groom the seeds register: make sure every entry is
-properly labeled, prioritized and themed. `plugins/factory/prompts/orienting.md`'s order of picks
-ends at releases, so today the supervisor grooms only when asked. Add a last pick, below releases,
-taken only when nothing above it applies: propose `/sdlc:idea --themes` while `status` counts
-entries with no theme, retirements with their reasons, `Priority:` lines the work has overtaken,
-and nits whose code has moved. The supervisor only proposes: each edit still goes through the
-person's yes in `/sdlc:idea` or `/sdlc:bug`. It keeps `status`'s Next up worth reading between
-retrospectives.
+`plugins/factory/prompts/orienting.md`'s order of picks is a flat list of seven that ends at
+releases, ranks a finding (which stops nothing) first, never names a question the supervisor has
+drafted and that waits on the person's yes, has no pick that starts work when no instruction is
+ranked, and never grooms the register or settles a retrospective. Rewrite it in four groups, in
+this order. To unblock: (1) the pipeline is broken (a red base branch, a `vet --strict` problem, a
+deploy that stopped, a refused push); (2) a running change waits on the person (a blocking
+decision, a stop the supervisor can't mend, or a drafted spec or build question awaiting its yes).
+To finish: (3) land what is ready, now or with others, the defaults, findings, person's steps and
+cases folded into the landing's one question; (4) a step only the person can run after a landing.
+To start: (5) a high bug; (6) the ranked instructions, highest first, outside work the person named
+included; (7) other bugs, then keeping the lanes full with the next ready seed or theme when fewer
+changes build than the machine has room for. For upkeep: (8) landed work not on the remote, or a
+release that is due; (9) a retrospective that is due, or milestones with nothing left in their
+groups; (10) grooming the register (themes, retirements with reasons, `Priority:` lines the work
+has overtaken, nits whose code has moved), only proposed, each edit through the person's yes in
+`/sdlc:idea` or `/sdlc:bug`. Ranked instructions order the items within every rank and never lift
+one into a higher rank; a standing instruction may change a pick at any rank; before the person
+leaves, whatever would need them in the next hours goes first, in one dialog where it can; findings
+and version notes are said once and are never a pick.
+
+Make it cheaper to load as well: the factory's compact hook (`instruct --hook`) prints the file's
+text itself rather than naming it for the supervisor to read, which saves a turn and puts it at the
+start of the new prefix; and the file is trimmed of what repeats the build skill's *Words about the
+queue* (*Recording instructions*, most of *How to check*) and of its long example update.
 Theme: factory
 Raised 2026-12-21.
