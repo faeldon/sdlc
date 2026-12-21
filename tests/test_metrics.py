@@ -2082,8 +2082,9 @@ def test_ready_split_parts_sum_to_ready_wait() -> None:
         "train": [(_t(-50), _t(15)), (_t(90), _t(200))],
     }
     got = metrics.ready_split(_t(0), _t(100), timed, 80 * 60, 20 * 60)
+    # 518 R1: the late causes before the rest, left out of a split that isn't given them.
     assert metrics.READY_CAUSES == ("checks", "asked", "train", "pool", "memory", "gate", "slot",
-                                    "rest")  # fmt: skip
+                                    "depends", "handed", "rest")  # fmt: skip
     assert got == {"checks": 1200, "asked": 600, "train": 1200, "pool": 0, "memory": 0,
                    "gate": 1200, "slot": 1800, "rest": 0}  # fmt: skip
     assert sum(got.values()) == 6000
@@ -2110,7 +2111,8 @@ def test_ready_split_parts_sum_to_ready_wait() -> None:
     got = metrics.ready_split(_t(0), _t(100), timed, 0)
     assert got == {"checks": 1200, "asked": 600, "train": 1200, "pool": 0, "memory": 0, "gate": 0,
                    "slot": 0, "rest": 3000}  # fmt: skip
-    assert metrics.ready_split(_t(0), _t(0), {}, 60, 60) == dict.fromkeys(metrics.READY_CAUSES, 0)
+    older = (c for c in metrics.READY_CAUSES if c not in metrics.READY_LATE)
+    assert metrics.ready_split(_t(0), _t(0), {}, 60, 60) == dict.fromkeys(older, 0)
 
 
 @pytest.mark.portable
@@ -2473,7 +2475,7 @@ def test_machine_waits_split_ready_wait_and_idle() -> None:
     keeps an instant it holds; `rest` stays last, and the trailer gains `wait_pool`,
     `wait_memory`, `idle_pool` and `idle_memory` in that order."""
     assert metrics.READY_CAUSES == ("checks", "asked", "train", "pool", "memory", "gate", "slot",
-                                    "rest")  # fmt: skip
+                                    "depends", "handed", "rest")  # fmt: skip
     assert metrics.IDLE_CAUSES == ("decide", "asked", "pool", "memory", "gate", "slot", "rest")
     # Ready 0 to 100: a train 0 to 20 holds its instants; the pool's wait 10 to 30 keeps 20 to 30;
     # memory 30 to 40; then the gate's 5 untimed minutes, and the rest.
@@ -2509,11 +2511,127 @@ def test_the_causes_still_add_up_with_machine_waits() -> None:
     line = metrics.lead_trailer({"lead": 9000, "idle": total, "ready_wait": 97 * 60}, "runs",
                                 split, idle)  # fmt: skip
     read = metrics.parse_trailers(line)["lead"]
-    assert sum(read[f"wait_{c}"] for c in metrics.READY_CAUSES) == read["ready_wait"]
+    assert sum(read.get(f"wait_{c}", 0) for c in metrics.READY_CAUSES) == read["ready_wait"]
     assert sum(read[f"idle_{c}"] for c in metrics.IDLE_CAUSES) == read["idle"]
     plain = metrics.lead_trailer({"lead": 600, "ready_wait": 60}, "runs",
                                  metrics.ready_split(_t(0), _t(1), {}, 0))  # fmt: skip
     assert "wait_pool=0 wait_memory=0" in plain, plain
+
+
+# ---------------------------------------------------------------- 518: the late causes
+
+# Ready 0 to 100: its checks 10 to 30, the person asked 20 to 40 (30 to 40 theirs), a train 35 to
+# 50 (40 to 50 its own) and the pool's wait 60 to 70, so 0 to 10, 50 to 60 and 70 to 100 are
+# untimed.
+OLDER = {"checks": [(_t(10), _t(30))], "asked": [(_t(20), _t(40))],
+         "train": [(_t(35), _t(50))], "pool": [(_t(60), _t(70))]}  # fmt: skip
+# A dependency from before ready to 65 (0 to 10 and 50 to 60 its own) and the handback from 25 to
+# 90, over every older cause and the dependency (70 to 90 its own).
+LATE = {"depends": [(_t(-20), _t(65))], "handed": [(_t(25), _t(90))]}
+
+
+@pytest.mark.portable
+def test_late_causes_take_only_from_the_rest() -> None:
+    """518 R1: `depends` and then `handed` claim only instants no `READY_TIMED` cause holds, after
+    `gate` and `slot` are capped, each capped at what those and the late ones before it leave:
+    every older cause is what it was with the late keys removed, and the three last causes share
+    that call's rest."""
+    assert metrics.READY_CAUSES == ("checks", "asked", "train", "pool", "memory", "gate", "slot",
+                                    "depends", "handed", "rest")  # fmt: skip
+    assert metrics.READY_TIMED == ("checks", "asked", "train", "pool", "memory")
+    assert metrics.READY_LATE == ("depends", "handed")
+    got = metrics.ready_split(_t(0), _t(100), {**OLDER, **LATE}, 120, 60)
+    assert got == {"checks": 1200, "asked": 600, "train": 600, "pool": 600, "memory": 0,
+                   "gate": 60, "slot": 120, "depends": 1200, "handed": 1200,
+                   "rest": 420}, got  # fmt: skip
+    cases = [
+        (LATE, 120, 60),
+        # Spans inside an older cause and past both ends.
+        ({"depends": [(_t(5), _t(15)), (_t(45), _t(90))], "handed": [(_t(-10), _t(200))]}, 0, 0),
+        # The gate and its slot leave nothing: the late causes get nothing, never the gate's time.
+        ({"depends": [(_t(0), _t(100))], "handed": [(_t(0), _t(100))]}, 3000, 600),
+        # The same span for both: the dependency's, first.
+        ({"depends": [(_t(70), _t(80))], "handed": [(_t(70), _t(80))]}, 0, 0),
+    ]
+    for late, slot, gate in cases:
+        got = metrics.ready_split(_t(0), _t(100), {**OLDER, **late}, slot, gate)
+        before = metrics.ready_split(_t(0), _t(100), OLDER, slot, gate)
+        assert {c: got[c] for c in before if c != "rest"} == {
+            c: v for c, v in before.items() if c != "rest"
+        }, late
+        assert got["depends"] + got["handed"] + got["rest"] == before["rest"], late
+        assert sum(got.values()) == 6000 and min(got.values()) >= 0, late
+    full = metrics.ready_split(_t(0), _t(100), {**OLDER, **cases[2][0]}, 3000, 600)
+    assert (full["depends"], full["handed"], full["rest"]) == (0, 0, 0), full
+    same = metrics.ready_split(_t(0), _t(100), {**OLDER, **cases[3][0]}, 0, 0)
+    assert (same["depends"], same["handed"]) == (600, 0), same
+
+
+@pytest.mark.portable
+def test_a_late_cause_not_given_is_left_out() -> None:
+    """518 R2: a late cause `timed` doesn't hold is missing from the split, one given with no
+    spans is 0, and the parts are never negative and add up to `end - ready`."""
+    got = metrics.ready_split(_t(0), _t(100), OLDER, 0)
+    assert "depends" not in got and "handed" not in got, got
+    got = metrics.ready_split(_t(0), _t(100), {**OLDER, "depends": []}, 0)
+    assert got["depends"] == 0 and "handed" not in got, got
+    got = metrics.ready_split(_t(0), _t(100), {**OLDER, "handed": [], "depends": []}, 0)
+    assert got["depends"] == got["handed"] == 0, got
+    for timed in (OLDER, {**OLDER, **LATE}, {"handed": [(_t(-5), _t(-1))]}, {}):
+        for slot, gate in ((0, 0), (600, 60), (9000, 9000)):
+            got = metrics.ready_split(_t(0), _t(100), timed, slot, gate)
+            assert sum(got.values()) == 6000 and min(got.values()) >= 0, (timed, got)
+    assert metrics.ready_split(_t(0), _t(0), LATE, 60, 60) == dict.fromkeys(metrics.READY_CAUSES, 0)
+
+
+@pytest.mark.portable
+def test_the_trailer_adds_the_late_causes_before_the_rest() -> None:
+    """518 R3: `wait_depends` and `wait_handed` come between `wait_slot` and `wait_rest`, every
+    older field is the minutes it was without them, they read back adding up to `ready_wait`, and
+    a late cause the split doesn't hold has no field."""
+    parts = {"lead": 9000, "ready_wait": 6000}
+    line = metrics.lead_trailer(parts, "runs", metrics.ready_split(
+        _t(0), _t(100), {**OLDER, **LATE}, 120, 60))  # fmt: skip
+    plain = metrics.lead_trailer(parts, "runs", metrics.ready_split(
+        _t(0), _t(100), OLDER, 120, 60))  # fmt: skip
+    assert re.findall(r"wait_([a-z]+)=", line) == ["checks", "asked", "train", "pool", "memory",
+                                                   "gate", "slot", "depends", "handed",
+                                                   "rest"], line  # fmt: skip
+    read, was = metrics.parse_trailers(line)["lead"], metrics.parse_trailers(plain)["lead"]
+    assert all(read[k] == v for k, v in was.items() if k != "wait_rest"), (line, plain)
+    assert (read["wait_depends"], read["wait_handed"], read["wait_rest"]) == (20, 20, 7), line
+    assert sum(read[f"wait_{c}"] for c in metrics.READY_CAUSES) == read["ready_wait"] == 100
+    line = metrics.lead_trailer(parts, "runs", metrics.ready_split(
+        _t(0), _t(100), {**OLDER, "depends": []}, 120, 60))  # fmt: skip
+    assert "wait_slot=2 wait_depends=0 wait_rest=" in line and "wait_handed" not in line, line
+
+
+@pytest.mark.portable
+def test_handbacks_read_only_their_rows() -> None:
+    """518 R5: `run_records.handbacks()` reads the handback rows of `runs/ready-waits.jsonl`,
+    passing over one with no readable `at` or another `mark`, and `ready_waits()` reads the file
+    as it would without them."""
+    checks = (
+        '{"cause": "checks", "since": "2026-12-21T10:00:00Z", "until": "2026-12-21T10:05:00Z"}\n'
+    )
+    marks = (
+        '{"mark": "handback", "at": "2026-12-21T10:06:00Z"}\n'
+        '{"mark": "handback", "at": "not a time"}\n'
+        '{"mark": "handback"}\n'
+        '{"mark": "ready", "at": "2026-12-21T10:07:00Z"}\n'
+        '{"at": "2026-12-21T10:08:00Z"}\n'
+        "not a row\n"
+        '{"mark": "handback", "at": "2026-12-21T11:00:00Z"}\n'
+    )
+    at = lambda h, m: datetime(2026, 12, 21, h, m, tzinfo=UTC)  # noqa: E731
+    assert records.HANDBACK == "handback"
+    assert records.handbacks(checks + marks) == [at(10, 6), at(11, 0)]
+    assert records.handbacks(checks) == records.handbacks("") == []
+    assert (
+        records.ready_waits(checks + marks)
+        == records.ready_waits(checks)
+        == {"checks": [(at(10, 0), at(10, 5))]}
+    )
 
 
 def _branch_of(files: dict):

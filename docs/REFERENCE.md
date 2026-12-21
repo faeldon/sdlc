@@ -2744,15 +2744,23 @@ checks, run by the build's `precheck` before it was handed back, from its `runs/
 answer), `wait_train` (any landing train under way, from the train log in the git common dir,
 `sdlc-factory-trains.jsonl`), `wait_pool` and `wait_memory` (a factory step waiting for the
 machine's slots, or for cores when admitted by measured fit, or for memory, from its `runs/machine-waits.jsonl`), `wait_gate` (the hand gate
-running, its `Seconds:` lines), `wait_slot` (the hand gate's wait for a slot, its `Waited:` lines)
-and `wait_rest`, the minutes the others leave, so they add up to `ready_wait`. A moment two of the timed ones share counts
-once, for the first in that order. A change built by hand, or one with no events, gets none of
-them, since its rest would hide your time; a `Close` commit without them is unsplit, never a wait
-of 0. The retrospective gives each cause's share of `ready_wait` over the changes whose line
-carries the fields every split has had, `wait_checks`, `wait_asked`, `wait_train`, `wait_slot` and
-`wait_rest` (`process.lead.ready_causes`); `wait_gate` came
-later, and `wait_pool` and `wait_memory` later still, so each of their shares is taken only over
-the lines that carry it, with its own count.
+running, its `Seconds:` lines), `wait_slot` (the hand gate's wait for a slot, its `Waited:` lines),
+`wait_depends` (a change on its `depends_on:` line not yet closed, from ready to that change's
+`Close` commit on the base branch; 0 with no `depends_on:`, and nothing for one with no `Close`
+commit, which was dropped), `wait_handed` (handed back, `factory.py stage <NNN> test`, and no
+landing started, from the latest handback row in its `runs/ready-waits.jsonl` before the landing;
+left out when there is none, as for a change built by an older factory) and `wait_rest`, the
+minutes the others leave, so they add up to `ready_wait`. A moment two of the timed ones share
+counts once, for the first in that order; `wait_depends` and `wait_handed` take only what the
+gate and its slot leave, so every field before them is the minutes it would be without them, and
+the rest is now the time from the approver's decision to the handback with nothing timed running.
+A change built by hand, or one with no events, gets none of them, since its rest would hide your
+time; a `Close` commit without them is unsplit, never a wait of 0. The retrospective gives each
+cause's share of `ready_wait` over the changes whose line carries the fields every split has
+had, `wait_checks`, `wait_asked`, `wait_train`, `wait_slot` and `wait_rest`
+(`process.lead.ready_causes`); `wait_gate` came later, `wait_pool` and `wait_memory` later still,
+and `wait_depends` and `wait_handed` last, so a line from before them has neither, and each of
+their shares is taken only over the lines that carry it, with its own count.
 
 When the factory change's times come from its run files (`source=runs`) and it has events, close
 splits `idle` the same way, as fields right after `idle=`: `idle_decide` (a run that starts

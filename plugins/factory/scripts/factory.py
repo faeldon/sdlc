@@ -6979,13 +6979,18 @@ def cmd_stage(root: Path, ident: str, stage: str) -> int:
     intent.write_text(text, encoding="utf-8", newline="\n")
     out = {"change": folder.name, "stage": stage}
     if stage == "test":
+        # 518 R4: when it was handed back, which close's `handed` wait starts from.
+        waits = folder / run_records.READY_WAITS
+        waits.parent.mkdir(parents=True, exist_ok=True)
+        with waits.open("a", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps({"mark": run_records.HANDBACK, "at": _utc_now()}) + "\n")
         out["cost"] = run_cost(folder)
     return emit(out)
 
 
 @command(
     "stage",
-    "set the intent's stage: line, in place",
+    "set the intent's stage: line, in place; at test, also note the handback's time",
     arg("id"),
     arg("stage"),
 )

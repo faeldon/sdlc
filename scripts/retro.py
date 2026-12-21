@@ -2062,11 +2062,13 @@ LEAD_NAMES = {
 }  # fmt: skip
 
 
-# What a ready change waited on (`metrics.READY_CAUSES`, 308, 343), as the report names each.
+# What a ready change waited on (`metrics.READY_CAUSES`, 308, 343, 518), as the report names
+# each.
 READY_NAMES = {
     "checks": "its checks", "asked": "the person asked", "train": "a train",
     "pool": "the machine's slots", "memory": "memory", "gate": "the gate running",
-    "slot": "a gate slot", "rest": "the rest",
+    "slot": "a gate slot", "depends": "a change it depends on",
+    "handed": "handed back, no landing started", "rest": "the rest",
 }  # fmt: skip
 
 # The fields that make a line's `ready_wait` split (308's five): `wait_gate` (343) came later, so
@@ -2112,7 +2114,8 @@ def lead_view(changes: list[dict]) -> dict:
     over the changes that recorded it against their leads' sum, with how many those are;
     `ready_causes`, each of `metrics.READY_CAUSES`' share of `ready_wait` over the changes whose
     line carries 308's five `wait_*` fields (`READY_SPLIT`), `gate`'s over those of them that
-    also carry `wait_gate` (343), left out with none, each with its own count, {} with none; and
+    also carry `wait_gate` (343), and so each later cause's (`pool` and `memory`, 359; `depends`
+    and `handed`, 518), left out with none, each with its own count, {} with none; and
     how many changes have the line and how many don't, which move no figure."""
     led = []
     for c in changes:

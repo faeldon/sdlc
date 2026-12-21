@@ -1188,8 +1188,9 @@ sets a session's effort.
                                 Fable on your word, else config), its task, its round (or landing
                                 round, land), and its purpose: spec, build, rework, gate-fix,
                                 mend, rerun or land
-  runs/ready-waits.jsonl        what the change waited on once ready, precheck's rows, for
-                                close's split of ready_wait
+  runs/ready-waits.jsonl        what the change waited on once ready, precheck's rows, and a
+                                handback row, {"mark": "handback", "at": <stamp>}, each time
+                                stage <NNN> test hands it back, for close's split of ready_wait
   runs/machine-waits.jsonl      each wait a heavy step made for the machine's slots or memory, by
                                 cause, for close's splits and the retrospective
   runs/machine-use.jsonl        what each heavy step used once it held its slots, a row as it let
@@ -1722,7 +1723,9 @@ landing, needs the `sdlc` of its own version beside it and runs no command witho
 other core file names a record (`tests/test_modules.py`). Of the factory's, `sdlc` reads only
 these, and writes only the three files the hand gate writes for the factory to read:
 
-- **The files a run leaves in a change's folder**, and, for the hand gate, the base branch's
+- **The files a run leaves in a change's folder**, among them `runs/ready-waits.jsonl`'s
+  `precheck` rows and its handback row, which close reads from the branch for `wait_handed`
+  (`run_records.handbacks()`, 518), and, for the hand gate, the base branch's
   `[machine] slots` (never `gate_jobs`, which is no longer read: `[machine] slots` replaces it) and
   the machine slots' lock files (`_machine_at()`, `_hand_slot()`).
 - **The base branch's `factory.toml`**, for setup's drift of the keys the factory is dropping or

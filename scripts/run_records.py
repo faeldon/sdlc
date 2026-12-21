@@ -323,6 +323,9 @@ LAND_TIMES = Path("runs") / "land-times.jsonl"
 # What a ready change waited on, for close's split of `ready_wait` (308): `precheck`'s rows in the
 # change's folder, and every train's span in the git common dir.
 READY_WAITS = Path("runs") / "ready-waits.jsonl"
+# The word of the row `factory.py stage <NNN> test` appends to `READY_WAITS` each time it hands a
+# change back (518), `{"mark": HANDBACK, "at": <stamp>}`: close's `handed` wait starts there.
+HANDBACK = "handback"
 TRAIN_LOG = "sdlc-factory-trains.jsonl"
 # A `precheck` attempt's line in `LAND_ACCEPT`: run during the build, a stop for nobody.
 PRECHECK_BY = "By: precheck"
@@ -2551,13 +2554,22 @@ def landing_accepts(text: str) -> int:
 
 def ready_waits(text: str) -> dict[str, list[tuple[datetime, datetime]]]:
     """`runs/ready-waits.jsonl`'s rows (`READY_WAITS`, `precheck`'s) as `since` to `until` by
-    `cause`; a row without both times, or out of order, is passed over."""
+    `cause`; a row without both times, or out of order, is passed over, as a handback row is
+    (`handbacks()`, its reader)."""
     out: dict[str, list[tuple[datetime, datetime]]] = {}
     for row in _json_rows(text):
         since, until = _run_time(row.get("since")), _run_time(row.get("until"))
         if since and until and since <= until and isinstance(row.get("cause"), str):
             out.setdefault(row["cause"], []).append((since, until))
     return out
+
+
+def handbacks(text: str) -> list[datetime]:
+    """When each handback row in `runs/ready-waits.jsonl`'s `text` says the change was handed
+    back (`HANDBACK`, 518), in the file's order; a row with another `mark`, or no readable `at`,
+    is passed over."""
+    rows = (r for r in _json_rows(text) if r.get("mark") == HANDBACK)
+    return [t for t in (_run_time(r.get("at")) for r in rows) if t]
 
 
 # The tasks whose run starts only on an answer (343): a blocking decision answered, a direction

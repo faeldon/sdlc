@@ -155,11 +155,15 @@ A factory change with a ready mark and events also splits `ready_wait` by cause 
 ready, `factory.py precheck`), `wait_asked` (a dialog naming the change), `wait_train` (a train
 under way), `wait_pool` and `wait_memory` (a factory step waiting for the machine's slots, or for
 memory, from its `runs/machine-waits.jsonl`, from 359), `wait_gate` (the hand gate running, its
-`Seconds:`, from 343), `wait_slot` (the hand gate's slot wait) and `wait_rest`, the minutes the
-others leave, so they add up to `ready_wait`. Close writes all of them or none: a `Close` commit
-without them is unsplit, never a wait of 0. One from before 343 carries the five but `wait_gate`,
-and one from before 359 none of `wait_pool` and `wait_memory`, and each is still split; a later
-cause's share is read only from the lines that carry it.
+`Seconds:`, from 343), `wait_slot` (the hand gate's slot wait), `wait_depends` (a `depends_on:`
+change not yet closed, to its `Close` commit, from 518) and `wait_handed` (since the latest
+handback row in its `runs/ready-waits.jsonl`, `factory.py stage <NNN> test`, with no landing
+started, from 518; left out with no such row), each of the two claiming only what the causes
+before them leave (`READY_LATE`), and `wait_rest`, the minutes the others leave, so they add up to
+`ready_wait`. Close writes all of them or none: a `Close` commit without them is unsplit, never a
+wait of 0. One from before 343 carries the five but `wait_gate`, one from before 359 none of
+`wait_pool` and `wait_memory`, and one from before 518 neither `wait_depends` nor `wait_handed`,
+and each is still split; a later cause's share is read only from the lines that carry it.
 
 A factory change whose marks are its run files (`source=runs`), with events, also splits `idle`
 by cause (343, `IDLE_CAUSES`), as fields right after `idle=`: `idle_decide` (a `decided`,
@@ -1972,10 +1976,16 @@ def lead_time(
 # What a ready change waits on (308, 343, 359), in the order an instant two of the timed ones hold
 # is given: its acceptance checks run before ready, the person asked, a train under way, a step
 # waiting for the machine's slots (`pool`) and for memory (`memory`); then the hand gate running
-# and its slot wait (untimed); and the rest. The machine's two come after the causes before them,
-# so those keep every instant they claimed before 359.
-READY_CAUSES = ("checks", "asked", "train", "pool", "memory", "gate", "slot", "rest")
+# and its slot wait (untimed); then a change it depends on not yet closed and the time since it
+# was handed back (518, timed, but claimed only from what the ones before them leave); and the
+# rest. The machine's two come after the causes before them, so those keep every instant they
+# claimed before 359, and the late two after the untimed ones, so every older cause keeps its
+# seconds on the same records.
+READY_CAUSES = (
+    "checks", "asked", "train", "pool", "memory", "gate", "slot", "depends", "handed", "rest",
+)  # fmt: skip
 READY_TIMED = ("checks", "asked", "train", "pool", "memory")
+READY_LATE = ("depends", "handed")
 
 
 def _union(spans) -> list[list[datetime]]:
@@ -2023,13 +2033,20 @@ def ready_split(
 ) -> dict[str, float]:
     """`ready_wait`, `ready` to `end`, in seconds by cause (`READY_CAUSES`): each of `timed`'s
     `READY_TIMED` intervals clipped to the window, an instant counted once, for the first cause
-    that holds it; `gate` and then `slot`, untimed seconds, each capped at what is left; and
-    `rest`, the remainder, so they add up to `end - ready` exactly."""
-    out = dict.fromkeys(READY_CAUSES, 0.0)
-    out.update(_claim(ready, end, timed, READY_TIMED, []))
+    that holds it; `gate` and then `slot`, untimed seconds, each capped at what is left; then each
+    of `READY_LATE` that `timed` holds (518), its intervals on the instants none of the timed ones
+    took, capped at what is left after those before it, and a late cause `timed` doesn't hold
+    left out, never 0; and `rest`, the remainder, so they add up to `end - ready` exactly."""
+    late = tuple(c for c in READY_LATE if c in timed)
+    out = dict.fromkeys((c for c in READY_CAUSES if c not in READY_LATE or c in late), 0.0)
+    taken: list[list[datetime]] = []
+    out.update(_claim(ready, end, timed, READY_TIMED, taken))
     left = max(0.0, (end - ready).total_seconds()) - sum(out[c] for c in READY_TIMED)
     for cause, seconds in (("gate", gate), ("slot", slot)):
         out[cause] = min(max(0.0, float(seconds)), left)
+        left -= out[cause]
+    for cause, seconds in _claim(ready, end, timed, late, taken).items():
+        out[cause] = min(seconds, max(0.0, left))
         left -= out[cause]
     out["rest"] = left
     return out

@@ -3187,6 +3187,42 @@ def test_ready_causes_read_an_older_split_as_it_was() -> None:
     ), text
 
 
+def test_the_late_causes_share_over_their_own_lines() -> None:
+    """518 R9: `depends` and `handed` are each shared over the split lines that carry their field,
+    with their own count, by their report names; lines from before carry neither, and give
+    neither key and the text they gave before."""
+    old = {"wait_checks": 10, "wait_asked": 20, "wait_train": 0, "wait_slot": 5,
+           "wait_rest": 25}  # fmt: skip
+    later = {"wait_checks": 0, "wait_asked": 0, "wait_train": 0, "wait_pool": 0, "wait_memory": 0,
+             "wait_gate": 0, "wait_slot": 0}  # fmt: skip
+    changes = [
+        _led("001-a", 2, "factory", {"lead": 100, "ready_wait": 60, **old}),
+        _led("002-b", 2, "factory", {"lead": 100, "ready_wait": 40, **later, "wait_checks": 8,
+                                     "wait_depends": 10, "wait_handed": 20, "wait_rest": 2}),
+        # Built by an older factory: no handback mark, so no `wait_handed`.
+        _led("003-c", 2, "factory", {"lead": 100, "ready_wait": 20, **later, "wait_depends": 0,
+                                     "wait_rest": 20}),
+    ]  # fmt: skip
+    causes = _views(changes)["lead"]["ready_causes"]
+    assert causes["depends"] == {"share": 0.17, "changes": 2}, causes
+    assert causes["handed"] == {"share": 0.5, "changes": 1}, causes
+    assert causes["checks"] == {"share": 0.15, "changes": 3}, causes
+    assert list(causes)[-3:] == ["depends", "handed", "rest"], causes
+    template = (ROOT / "templates" / "retro.md").read_text(encoding="utf-8")
+    text = sdlc.retro.render_report(template, {"process": _views(changes)})
+    assert (
+        "a change it depends on 17% (of 2), handed back, no landing started 50% (of 1), the rest "
+        "39%." in text
+    ), text
+    older = _views(changes[:1])["lead"]["ready_causes"]
+    assert "depends" not in older and "handed" not in older, older
+    text = sdlc.retro.render_report(template, {"process": _views(changes[:1])})
+    assert (
+        "Ready and waiting by cause (of 1): its checks 17%, the person asked 33%, a train 0%, "
+        "a gate slot 8%, the rest 42%." in text
+    ), text
+
+
 # 343: a factory change's idle by cause, two lines with all five fields, one with none, one with
 # a part of them.
 IDLED = [

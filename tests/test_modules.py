@@ -1843,6 +1843,8 @@ RECORD_NAMES = {
     "_rank_ok", "_instruction_order",
     # 442: why a question was asked, filed under its ledger line.
     "QUESTION_REASONS", "QUESTION_REASON_RE",
+    # 518: the handback mark, for close's `handed` wait.
+    "HANDBACK", "handbacks",
 }  # fmt: skip
 
 # R3: the names the copies had before, in `sdlc.py`, `closing.py` and `board.py`.

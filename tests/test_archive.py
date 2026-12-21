@@ -2601,10 +2601,11 @@ ASKED = {"ts": datetime(2026, 10, 1, 11, 52, tzinfo=UTC), "kind": "answer", "rep
          "waited": 120.0}  # fmt: skip
 
 
-def _split_shipped(root: Path, monkeypatch) -> tuple[str, str, str]:
-    """A factory change with every record its split reads, and the train log beside the state."""
+def _split_shipped(root: Path, monkeypatch, waits: str = "") -> tuple[str, str, str]:
+    """A factory change with every record its split reads, `waits` added to its
+    `runs/ready-waits.jsonl`, and the train log beside the state."""
     files = {**FACTORY_FILES, "runs/costs.jsonl": COSTS, "runs/land-times.jsonl": LAND_TIMES,
-             "runs/ready-waits.jsonl": READY_WAITS, "build/gate.md": HAND_GATE}  # fmt: skip
+             "runs/ready-waits.jsonl": READY_WAITS + waits, "build/gate.md": HAND_GATE}  # fmt: skip
     name = _lead_shipped(root, monkeypatch, "2026-10-01T09:00Z", files)
     common = _git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
     (Path(common) / sdlc.run_records.TRAIN_LOG).write_text(TRAINS, encoding="utf-8")
@@ -2628,6 +2629,8 @@ def test_close_splits_a_factory_changes_ready_wait(tmp_path, gh, monkeypatch) ->
         "wait_rest": 5,
         # 359 R12: no machine waits on the branch, so the machine's two fields are 0.
         "wait_pool": 0, "wait_memory": 0,
+        # 518 R7: no `depends_on:`, so nothing it depends on; no handback mark, no `wait_handed`.
+        "wait_depends": 0,
     }  # fmt: skip
     assert {k: v for k, v in lead.items() if not k.startswith("wait_")} == {
         "lead": 240, "queued": 60, "agents": 85, "idle": 15, "ready_wait": 20, "landing": 60,
@@ -2636,6 +2639,97 @@ def test_close_splits_a_factory_changes_ready_wait(tmp_path, gh, monkeypatch) ->
         "idle_decide": 0, "idle_asked": 0, "idle_gate": 0, "idle_slot": 0, "idle_rest": 15,
         "idle_pool": 0, "idle_memory": 0,
     }  # fmt: skip
+
+
+# 518: the split above, ready 11:40 to the landing at 12:00, without the late causes: its checks,
+# the person and the train hold 11:40 to 11:45 and 11:50 to 11:55, and the gate's minute and its
+# 4 minutes' slot take 5 of the 10 left, so 5 are the rest.
+OLDER_WAITS = {"wait_checks": 5, "wait_asked": 2, "wait_train": 3, "wait_pool": 0,
+               "wait_memory": 0, "wait_gate": 1, "wait_slot": 4}  # fmt: skip
+
+
+def _handback(at: str) -> str:
+    return json.dumps({"mark": "handback", "at": f"2026-10-01T{at}:00Z"}) + "\n"
+
+
+def _waits(line: str) -> dict:
+    return {k: v for k, v in _lead([line]).items() if k.startswith("wait_")}
+
+
+def test_close_times_a_handed_back_wait(tmp_path, gh, monkeypatch) -> None:
+    """518 R6: `handed` runs from the later of ready and the latest handback mark at or before
+    the landing, to the landing, less the older causes there; with no mark by then, no
+    `wait_handed`."""
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    monkeypatch.setattr(sdlc.closing, "datetime", _Frozen)
+    cases = [
+        # A mark at 11:56: its 4 minutes, none an older cause's.
+        (_handback("11:56"), {"wait_handed": 4, "wait_rest": 1}),
+        # A patch round: handed back at 11:30, before ready, so from ready, all 5 untimed minutes.
+        (_handback("11:30"), {"wait_handed": 5, "wait_rest": 0}),
+        # Marks only after the landing (a second landing's), or none: no field.
+        (_handback("12:10"), {"wait_rest": 5}),
+        ("", {"wait_rest": 5}),
+        # A restart: handed back at 11:30 and again at 11:56, so the later.
+        (_handback("11:30") + _handback("11:56") + _handback("12:10"),
+         {"wait_handed": 4, "wait_rest": 1}),
+    ]  # fmt: skip
+    for i, (marks, want) in enumerate(cases):
+        (tmp_path / str(i)).mkdir()
+        root = _repo(tmp_path / str(i))
+        name, folder, text = _split_shipped(root, monkeypatch, marks)
+        line, missing = sdlc.closing._lead_line(root, name, folder, text, True, [ASKED])
+        assert missing is None, line
+        assert _waits(line) == {**OLDER_WAITS, "wait_depends": 0, **want}, (marks, line)
+        assert sum(_waits(line).values()) == _lead([line])["ready_wait"] == 20, line
+
+
+def test_close_times_a_dependency_wait(tmp_path, gh, monkeypatch) -> None:
+    """518 R7: `depends` runs from ready to the `Close` commit of each `depends_on:` change, or
+    the landing, whichever is earlier; an id with no `Close` commit, or one closed before ready,
+    adds nothing."""
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    monkeypatch.setattr(sdlc.closing, "datetime", _Frozen)
+    root = _repo(tmp_path)
+    name, folder, text = _split_shipped(root, monkeypatch, _handback("11:56"))
+    for dep, at in (("900-earlier", "11:00"), ("901-blocker", "11:48")):
+        monkeypatch.setenv("GIT_COMMITTER_DATE", f"2026-10-01T{at}:00Z")
+        _git(root, "commit", "-q", "--allow-empty", "-m", f"{sdlc.CLOSE_PREFIX}{dep}")
+    monkeypatch.delenv("GIT_COMMITTER_DATE")
+    depending = text.replace("depends_on:\n", "depends_on: [900, 901, 777]\n", 1)
+    assert sdlc.depends_on(depending) == ["900", "901", "777"]
+    line, missing = sdlc.closing._lead_line(root, name, folder, depending, True, [ASKED], [],
+                                            "main")  # fmt: skip
+    assert missing is None, line
+    # 901 holds 11:45 to 11:48, the untimed minutes before it closed; the handback 11:56 to 12:00
+    # takes 2 of the 2 minutes left.
+    assert _waits(line) == {**OLDER_WAITS, "wait_depends": 3, "wait_handed": 2,
+                            "wait_rest": 0}, line  # fmt: skip
+    # With no base branch given, the config's.
+    assert sdlc.closing._lead_line(root, name, folder, depending, True, [ASKED]) == (line, None)
+    line, _ = sdlc.closing._lead_line(root, name, folder, text, True, [ASKED], [], "main")
+    assert _waits(line) == {**OLDER_WAITS, "wait_depends": 0, "wait_handed": 4,
+                            "wait_rest": 1}, line  # fmt: skip
+
+
+def test_a_late_cause_that_cannot_be_read_is_left_out(tmp_path, gh, monkeypatch) -> None:
+    """518 R8: reading the late causes' records raising leaves both out, every other field as
+    without them, and says why in close's errors, never `lead=failed`."""
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    monkeypatch.setattr(sdlc.closing, "datetime", _Frozen)
+    root = _repo(tmp_path)
+    name, folder, text = _split_shipped(root, monkeypatch, _handback("11:56"))
+
+    def raising(_text):
+        raise ValueError("unreadable marks")
+
+    monkeypatch.setattr(sdlc.run_records, "handbacks", raising)
+    errors: list[str] = []
+    line, missing = sdlc.closing._lead_line(root, name, folder, text, True, [ASKED], errors)
+    assert missing is None and line, line
+    assert _waits(line) == {**OLDER_WAITS, "wait_rest": 5}, line
+    assert errors == ["lead: ValueError: unreadable marks"], errors
+    assert _lead([line])["ready_wait"] == 20 and _lead([line])["idle_rest"] == 15, line
 
 
 def test_no_split_without_events_or_by_hand(tmp_path, gh, monkeypatch) -> None:
@@ -2719,6 +2813,7 @@ def test_close_splits_a_factory_changes_idle(tmp_path, gh, monkeypatch) -> None:
         "lead": 240, "queued": 60, "agents": 85, "idle": 15, "ready_wait": 20, "landing": 60,
         "wait_checks": 0, "wait_asked": 2, "wait_train": 0, "wait_gate": 0, "wait_slot": 0,
         "wait_rest": 18, "wait_pool": 0, "wait_memory": 0, "source": "runs",
+        "wait_depends": 0,  # 518 R7: no `depends_on:`
     }  # fmt: skip
     assert line.index("idle=") < line.index("idle_decide=") < line.index("ready_wait=")
 
@@ -2861,6 +2956,7 @@ def test_a_factory_change_from_before_the_times_reads_its_sessions(tmp_path, gh,
     assert {k: v for k, v in lead.items() if k.startswith("wait_")} == {
         "wait_checks": 0, "wait_asked": 0, "wait_train": 0, "wait_gate": 0, "wait_slot": 0,
         "wait_rest": 165, "wait_pool": 0, "wait_memory": 0,
+        "wait_depends": 0,  # 518 R7: no `depends_on:`
     }  # fmt: skip
 
 

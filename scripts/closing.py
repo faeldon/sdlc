@@ -414,6 +414,31 @@ def _asked(events: list[dict]) -> list[tuple[datetime, datetime]]:
     ]
 
 
+def _late_spans(
+    main: Path, text: str, waits: str, ready: datetime, end: datetime, trunk: str | None
+) -> dict[str, list[tuple[datetime, datetime]]]:
+    """The spans of `metrics.READY_LATE` (518 R6, R7), from records with times in them:
+    `depends`, from `ready` to each `depends_on:` change's `Close` commit on the base branch
+    (`_close_times()`, read only when there is one), or to `end` when that is earlier, nothing for
+    an id with no `Close` commit or closed before `ready`, since at close such a change was
+    dropped or never was; and `handed`, from the later of `ready` and the latest handback mark in
+    `waits` at or before `end` (`run_records.handbacks()`), to `end`, left out with no such mark.
+    `trunk` is the base branch, the config's when None."""
+    depends = []
+    ids = sdlc.depends_on(text)
+    if ids:
+        closes = _close_times(main, trunk or sdlc.load_config(main)[0]["git"]["base"])
+        for ident in ids:
+            at = next((t for n, t in closes.items() if sdlc.names_change(n, ident)), None)
+            if at is not None and at > ready:
+                depends.append((ready, min(at, end)))
+    out: dict[str, list[tuple[datetime, datetime]]] = {"depends": depends}
+    marks = [t for t in sdlc.run_records.handbacks(waits) if t <= end]
+    if marks:
+        out["handed"] = [(max(ready, max(marks)), end)]
+    return out
+
+
 def _ready_split(
     main: Path,
     branch: str,
@@ -422,14 +447,19 @@ def _ready_split(
     ready: datetime,
     end: datetime,
     closed: datetime,
+    text: str = "",
+    errors: list[str] | None = None,
+    trunk: str | None = None,
 ) -> dict:
     """A factory change's `ready_wait`, `ready` to `end`, by cause (`metrics.ready_split()`, 308
     R3), each from its record: `checks`, `precheck`'s rows on the branch
     (`run_records.ready_waits()`); `asked`, each dialog naming the change, its `answer`
     event's wait; `train`, every train's span in the train log in the git common dir, one still
     under way open until `closed`; `pool` and `memory`, the branch's waits for the machine
-    (`run_records.machine_spans()`, 359 R13); and, on the branch, `gate`, the hand gate's
-    `Seconds:` (343 R7), and `slot`, its `Waited:`."""
+    (`run_records.machine_spans()`, 359 R13); on the branch, `gate`, the hand gate's
+    `Seconds:` (343 R7), and `slot`, its `Waited:`; and `depends` and `handed`, from the intent's
+    `text` and the branch's handback marks (`_late_spans()`, 518). When reading those two raises,
+    both are left out and why is added to `errors` (518 R8)."""
     records = sdlc.run_records
 
     def show(rel) -> str:
@@ -439,12 +469,18 @@ def _ready_split(
     where = sdlc._ledger_dir(main)
     log = where / records.TRAIN_LOG if where else None
     trains = log.read_text(encoding="utf-8", errors="replace") if log and log.is_file() else ""
+    waits = show(records.READY_WAITS)
     timed = {
-        "checks": records.ready_waits(show(records.READY_WAITS)).get("checks", []),
+        "checks": records.ready_waits(waits).get("checks", []),
         "asked": asked,
         "train": records.train_spans(trains, closed),
         **records.machine_spans(records.machine_waits(show(records.MACHINE_WAITS))),
     }
+    try:
+        timed.update(_late_spans(main, text, waits, ready, end, trunk))
+    except Exception as e:
+        if errors is not None:
+            errors.append(f"lead: {type(e).__name__}: {str(e)[:200]}")
     attempts = records.read_gate_attempts(show(records.HAND_GATE))
     slot = sum(a["waited"] or 0 for a in attempts)
     gate = sum(a["seconds"] or 0 for a in attempts)
@@ -478,15 +514,17 @@ def _lead_line(
     factory: bool,
     events: list[dict],
     errors: list[str] | None = None,
+    trunk: str | None = None,
 ) -> tuple[str | None, str | None]:
     """The `Sdlc-Lead` line for a landing change, or None and the word `Sdlc-Coverage` gains
     instead (`lead=none`, `lead=bad-opened`, `lead=failed`), or the line and `idle_split=failed`
-    when only its idle split failed (343 R6), which drops the `idle_*` fields alone. Never raises:
-    what made it fail is added to `errors`, as `lead: <type>: <message>`, so a programming error
-    is seen in close's report rather than hidden behind `lead=failed`. That message is the
-    exception's raw text, for
-    the person running close: it must never become a trailer, which holds numbers and names
-    only."""
+    when only its idle split failed (343 R6), which drops the `idle_*` fields alone; or the line
+    without `wait_depends` and `wait_handed` when only reading those failed (518 R8), which adds
+    no coverage word. `trunk` is the base branch whose `Close` commits `depends` reads. Never
+    raises: what made it fail is added to `errors`, as `lead: <type>: <message>`, so a programming
+    error is seen in close's report rather than hidden behind `lead=failed`. That message is the
+    exception's raw text, for the person running close: it must never become a trailer, which
+    holds numbers and names only."""
     if sdlc.frontmatter_list(text, "opened") is None:
         return None, "lead=none"
     opened = sdlc.opened_at(text)
@@ -502,7 +540,8 @@ def _lead_line(
             return None, "lead=bad-opened"
         split = None
         if factory and events and ready is not None and "ready_wait" in parts:
-            split = _ready_split(main, branch, folder, events, ready, landing or closed, closed)
+            split = _ready_split(main, branch, folder, events, ready, landing or closed, closed,
+                                 text, errors, trunk)  # fmt: skip
         # 343 R4: `idle` by cause, only from the run's own times, with events for the person's.
         idle, word = None, None
         if factory and events and source == "runs" and "idle" in parts:
@@ -702,8 +741,8 @@ def measure_change(main: Path, branch: str, cfg: dict) -> tuple[dict, list[str]]
         # Lead time, only for a change that lands: a dropped one never did.
         lead = None
         if sdlc.frontmatter_list(text, "stage") != ["dropped"]:
-            errors: list[str] = []
-            lead, missing = _lead_line(main, branch, folder, text, way == "factory", events, errors)
+            lead, missing = _lead_line(main, branch, folder, text, way == "factory", events,
+                                       errors := [], cfg["git"]["base"])  # fmt: skip
             if missing:
                 summary["coverage"] += f" {missing}"
             if errors:

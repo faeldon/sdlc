@@ -203,6 +203,34 @@ def test_stage_edits_only_the_two_lines(tmp_path, capsys) -> None:
     assert code == 1 and "plan, design, build, test" in out["refusals"][0]
 
 
+def test_handback_marks_its_time(tmp_path, capsys, monkeypatch) -> None:
+    """518 R4: each `stage <NNN> test` appends a handback row to `runs/ready-waits.jsonl`, in
+    UTF-8 with `\\n` line ends, beside what the file held; another stage, or a refused call,
+    writes none, and the printed JSON is as it was."""
+    root = _change(tmp_path)
+    waits = root / ".sdlc" / "work" / NAME / factory.run_records.READY_WAITS
+    waits.parent.mkdir(parents=True, exist_ok=True)
+    checks = (
+        '{"cause": "checks", "since": "2026-12-21T09:00:00Z", "until": "2026-12-21T09:05:00Z"}\n'
+    )
+    waits.write_text(checks, encoding="utf-8", newline="\n")
+    clock = iter(["2026-12-21T10:00:00Z", "2026-12-21T11:00:00Z", "2026-12-21T12:00:00Z"])
+    monkeypatch.setattr(factory, "_utc_now", lambda: next(clock))
+    code, out = _run(capsys, factory.cmd_stage, root, "008", "build")
+    assert code == 0 and out == {"change": NAME, "stage": "build"}
+    assert waits.read_text(encoding="utf-8") == checks, "no mark for another stage"
+    for _ in range(2):
+        code, out = _run(capsys, factory.cmd_stage, root, "008", "test")
+        assert code == 0 and set(out) == {"change", "stage", "cost"}, out
+    code, out = _run(capsys, factory.cmd_stage, root, "008", "shipped")
+    assert code == 1 and out["refusals"], out
+    assert waits.read_bytes() == (
+        checks
+        + '{"mark": "handback", "at": "2026-12-21T10:00:00Z"}\n'
+        + '{"mark": "handback", "at": "2026-12-21T11:00:00Z"}\n'
+    ).encode("utf-8")
+
+
 # ---------------------------------------------------------------- verdicts and the loop
 
 
