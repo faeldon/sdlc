@@ -12,6 +12,7 @@
     "commands.close_cleanup_runs",
     "commands.close_list",
     "commands.land_deploy",
+    "commands.land_deploy_handover",
     "commands.land_rest",
     "commands.round_check",
     "commands.scan",

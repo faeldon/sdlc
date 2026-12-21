@@ -76,9 +76,10 @@ The JSON's `deploy`, when the repo sets `commands.land_deploy` and the change is
 command with `{id}` filled in: close runs it once from the main checkout after the push (or the
 nudge) and before the cleanup. Like the cleanup, it is read from the base branch's config before
 the merge, so a change never turns on its own deploy. A dropped change has none. While another
-change's deploy is open, `deploying` (running, or its close stopped before it finished) or
-`stopped`, close refuses, with that deploy's line: what happened and the way on, a rerun of its
-close or `sdlc.py deployed <NNN>`, the person's word that it is done.
+change's deploy is open, `deploying` (running, or its close stopped before it finished),
+`stopped` or `waiting` (handed to the person), close refuses, with that deploy's line: what
+happened and the way on, a rerun of its close or `sdlc.py deployed <NNN>`, the person's word that
+it is done.
 
 The JSON's `deletes`, for a shipped change not yet merged, is what the fast-forward deletes from
 the main checkout's disk: `ignored`, tracked paths the change stopped tracking and its branch now
@@ -184,8 +185,14 @@ it ended, its exit (`deploy.exit`), or with none, `deploy.why` (it never ran: a 
 command that can't start) or a timeout (`deploy.line`); then show `deploy.tail`'s lines exactly as
 printed, stdout's and stderr's apart, reading nothing into them: the deploy's own output says
 what it means. Then end with `sdlc.py deployed <NNN>`, for the person to run once they've done
-what it says; no other change closes until then. With `deploy.ran` false, say the deploy didn't
-run and `deploy.why`: its record holds no deploy to run, or another close is running it. With
+what it says; no other change closes until then. With `deploy.state` `waiting`, its exit is one
+the base branch's `commands.land_deploy_handover` lists: the deploy ran its own steps and hands
+the rest to the person, so say that, never that it stopped or failed, and that the change has
+landed and close never runs it again. Show `deploy.person_command`, when there is one, as the
+step to run, exactly as kept and never run by you, then `deploy.tail`'s lines as for a stopped
+one, and end with `sdlc.py deployed <NNN>` once they've done it. With `deploy.ran` false, say
+the deploy didn't run and `deploy.why`: its record holds no deploy to run, or another close is
+running it. With
 `deploy_record_failed`, say the record couldn't be written, so the deploy didn't run. With
 `cleanup` in `done`, say close ran `cleanup.command` and it exited 0. With `cleanup_failed`, say
 why, that the change has landed all the same, and end with `! <cleanup.command>` for the human

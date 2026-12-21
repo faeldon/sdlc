@@ -1122,6 +1122,13 @@ FENCE_MARK_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 PATCH_REPORT_RE = re.compile(r"^patch-(\d+)\.md$")
 PATCH_ASK_RE = re.compile(r"^patch-(\d+)\.ask\.md$")
 PATCH_WHY_RE = re.compile(r"^WHY: (.+?)\s*$")
+# The ask record's lines (456 R10), defined here alone (516 R12): `factory.py`'s
+# `read_patch_ask()` reads them as `run_records.<name>`, and `patch_ask_builds()` here.
+PATCH_ANSWER_RE = re.compile(r"^ANSWER: (D\d+)\s*$")
+PATCH_KEPT_RE = re.compile(r"^KEPT: ((?:land|patch)-\d+): ([a-z]+): (.+?)\s*$")
+PATCH_DIRECTION_RE = re.compile(r"^DIRECTION: (R\d+)\s*$")
+PATCH_BASE_RE = re.compile(r"^BASE-TREE: ([0-9a-f]{40,64})\s*$")
+PATCH_UNTRACKED_RE = re.compile(r"^UNTRACKED: (.+?)\s*$")
 PATCH_RECORDS = {
     "ask": "build/patch-{k}.ask.md", "report": "build/patch-{k}.md",
     "gate": "build/patch-{k}.gate.md", "done": "build/patch-{k}.done.md",
@@ -1306,21 +1313,70 @@ def _done_patches(folder: Path, ledger: Path | None) -> set[int]:
 def patch_reading(folder: Path, ledger: Path | None = None) -> dict | None:
     """The newest patch round whose ask record `ledger` vouches for, `{round, state, why}`: a copy
     of `factory.py`'s `patch_state()`, pinned; None with none, or with no ledger (456 R4)."""
-    found = [PATCH_ASK_RE.match(p.name) for p in (folder / "build").glob("patch-*.ask.md")]
-    for k in sorted((int(m.group(1)) for m in found if m), reverse=True):
+    for k in reversed(_patch_asked(folder)):
         name = {key: rel.format(k=k) for key, rel in PATCH_RECORDS.items()}
         if _vouched_record(folder, name["ask"], ledger) is None:
             continue
-        if _vouched_record(folder, name["done"], ledger) is not None:
-            return {"round": k, "state": "done", "why": None}
-        stop = _vouched_record(folder, name["stop"], ledger)
-        if stop is not None:
-            why = next(
-                (m.group(1) for x in stop.splitlines() if (m := PATCH_WHY_RE.match(x))), None
-            )
-            return {"round": k, "state": "stopped", "why": why or "no WHY: line"}
-        return {"round": k, "state": "running", "why": None}
+        return {"round": k, **_patch_end(folder, name, ledger)}
     return None
+
+
+def _patch_asked(folder: Path) -> list[int]:
+    """Every patch round an ask record names, in order, vouched or not."""
+    found = [PATCH_ASK_RE.match(p.name) for p in (folder / "build").glob("patch-*.ask.md")]
+    return sorted(int(m.group(1)) for m in found if m)
+
+
+def _patch_end(folder: Path, name: dict[str, str], ledger: Path | None) -> dict:
+    """How a patch round whose records are `name` stands, `{state, why}`: `done` with a vouched
+    done record, `stopped` with a vouched stop record (its `WHY:`), else `running`."""
+    if _vouched_record(folder, name["done"], ledger) is not None:
+        return {"state": "done", "why": None}
+    stop = _vouched_record(folder, name["stop"], ledger)
+    if stop is not None:
+        why = next((m.group(1) for x in stop.splitlines() if (m := PATCH_WHY_RE.match(x))), None)
+        return {"state": "stopped", "why": why or "no WHY: line"}
+    return {"state": "running", "why": None}
+
+
+def patch_ask_builds(text: str) -> dict | None:
+    """What an ask record's round builds, by id alone (516 R11), `{answers, directions, kept}`,
+    `kept` each `<round> <role>` (`land-1 code`), never its words; None when a line of it won't
+    read or it holds other than exactly one `BASE-TREE:` line, as `factory.py`'s
+    `read_patch_ask()` reads it (pinned)."""
+    out: dict = {"answers": [], "directions": [], "kept": []}
+    bases = 0
+    for line in filter(None, text.splitlines()):
+        if m := PATCH_ANSWER_RE.match(line):
+            out["answers"].append(m.group(1))
+        elif m := PATCH_KEPT_RE.match(line):
+            out["kept"].append(f"{m.group(1)} {m.group(2)}")
+        elif m := PATCH_DIRECTION_RE.match(line):
+            out["directions"].append(m.group(1))
+        elif PATCH_BASE_RE.match(line):
+            bases += 1
+        elif not PATCH_UNTRACKED_RE.match(line):
+            return None
+    return out if bases == 1 else None
+
+
+def patch_round_rows(
+    folder: Path, ledger: Path | None, unrun: dict[str, str] | None = None
+) -> list[dict]:
+    """Each patch round whose ask record `ledger` vouches for, in order, as a card's row (516
+    R11): its records read as `_round()` reads a build or landing round's (`build/patch-<k>.md`,
+    its vouched gate, `reviews/patch-<k>/`), its `state` and `why` by `patch_reading()`'s rule
+    (`_patch_end()`), and `builds`, the ids its ask record names (`patch_ask_builds()`). No row
+    for an unvouched ask record, and none with no ledger."""
+    rows = []
+    for k in _patch_asked(folder):
+        name = {key: rel.format(k=k) for key, rel in PATCH_RECORDS.items()}
+        ask = _vouched_record(folder, name["ask"], ledger)
+        if ask is None:
+            continue
+        row = _round(folder, "patch", k, unrun or {}, [], ledger)
+        rows.append({**row, **_patch_end(folder, name, ledger), "builds": patch_ask_builds(ask)})
+    return rows
 
 
 def sub_lines(lines: list[str]) -> tuple[list[dict], str | None]:
@@ -1448,9 +1504,10 @@ def _unrun(folder: Path, ledger: Path | None, problems: list[str]) -> dict[str, 
 
 
 def card_reading(folder: Path, problems: list[str], ledger: Path | None = None) -> dict:
-    """What a factory run left, as a board card shows it: its rounds, the approver's decision, the
-    ledger, the cost, the last acceptance run's verdict and whether its spec is under way
-    (`specifying()`), each file that won't parse a line added to `problems`. A reply the
+    """What a factory run left, as a board card shows it: its rounds, its patch rounds' rows
+    (`patch_round_rows()`, 516), the approver's decision, the ledger, the cost, the last
+    acceptance run's verdict and whether its spec is under way (`specifying()`), each file that
+    won't parse a line added to `problems`. A reply the
     `UNRUN` note lists shows its verdict as `UNRUN`, never the one it wrote, since `verdicts`
     never counts it (421); `ledger`, the records ledger's path, vouches for the note."""
     unrun = _unrun(folder, ledger, problems)
@@ -1512,6 +1569,7 @@ def card_reading(folder: Path, problems: list[str], ledger: Path | None = None) 
         "accept": accept_verdict(folder), "specifying": read["specifying"],
         "findings": read["findings"], "land_rounds": land_rounds,
         "unbuilt": read["unbuilt"], "patch": read["patch"],
+        "patch_rounds": patch_round_rows(folder, ledger, unrun),
     }  # fmt: skip
 
 

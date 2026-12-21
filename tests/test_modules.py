@@ -3002,6 +3002,51 @@ def test_core_reads_a_slow_gate_step_as_the_factory_does(tmp_path, capsys) -> No
     )
 
 
+BASE_TREE = "BASE-TREE: " + "a" * 40 + "\n"
+# 516 R12: ask records as `cmd_patch()` writes them, and ones that won't read.
+ASKS = [
+    "ANSWER: D6\nDIRECTION: R1\nKEPT: land-1: code: say it louder\n" + BASE_TREE,
+    "ANSWER: D2\nANSWER: D3\n" + BASE_TREE + "UNTRACKED: notes/x.md\n",
+    "KEPT: patch-1: docs: name the key\nKEPT: land-2: ux: one line\n" + BASE_TREE,
+    "ANSWER: D2\nnot a line of it\n" + BASE_TREE,
+    "ANSWER: D4\n",
+    BASE_TREE + BASE_TREE,
+]
+
+
+def test_core_reads_an_ask_record_as_the_factory_does(tmp_path) -> None:
+    """516 R12: the ask record's line patterns are `run_records.py`'s alone, which `factory.py`
+    reads as `run_records.<name>`; `patch_round_rows()` reads each ask fixture's answers,
+    directions and kept lines as `read_patch_ask()` does, and none from one it won't read."""
+    from factory_helpers import factory
+
+    records = _load("run_records_patch_asks", RECORDS_PY)
+    for name in ("PATCH_ANSWER_RE", "PATCH_KEPT_RE", "PATCH_DIRECTION_RE", "PATCH_BASE_RE",
+                 "PATCH_UNTRACKED_RE"):  # fmt: skip
+        assert hasattr(records, name) and name not in vars(factory), name
+        assert f"run_records.{name}" in FACTORY_PY.read_text(encoding="utf-8"), name
+    root = tmp_path / "repo"
+    folder = root / ".sdlc" / "work" / "516-patch-asks"
+    (folder / "build").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    for k, text in enumerate(ASKS, 1):
+        path = factory.patch_path(folder, k, "ask")
+        path.write_text(text, encoding="utf-8", newline="\n")
+        factory._vouch(root, folder, path, text)
+    ledger = Path(factory._slot_dir(root)) / factory.run_records.RECORDS_LEDGER
+    rows = {r["round"]: r for r in records.patch_round_rows(folder, ledger)}
+    assert sorted(rows) == list(range(1, len(ASKS) + 1)), rows
+    for k in rows:
+        ask = factory.read_patch_ask(folder, k)
+        want = ask and {
+            "answers": ask["answers"], "directions": ask["directions"],
+            "kept": [f"{x['round']} {x['role']}" for x in ask["kept"]],
+        }  # fmt: skip
+        assert rows[k]["builds"] == want, (k, rows[k]["builds"], ask)
+    assert rows[1]["builds"] == {"answers": ["D6"], "directions": ["R1"], "kept": ["land-1 code"]}
+    assert [k for k in rows if rows[k]["builds"] is None] == [4, 5, 6]
+
+
 def test_answer_tasks_are_the_factorys() -> None:
     """343 R3: every task core reads as a run started by an answer is one of `factory.py`'s."""
     records = _load("run_records_answer_tasks", RECORDS_PY)

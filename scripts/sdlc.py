@@ -269,6 +269,9 @@ CONFIG_KEYS: dict[str, dict[str, object]] = {
         # before the cleanup, behind its question; any exit but 0 leaves it stopped, its own
         # output saying what it means (448, 488).
         "land_deploy": None,
+        # The exits of `land_deploy` that hand the rest to the person (516): recorded `waiting`,
+        # never stopped or done, its one JSON line's `command` shown, never run. 2 to 125 alone.
+        "land_deploy_handover": [],
     },
     # The process's own docs live in .sdlc/ beside its config, leaving docs/ to the host.
     "docs": {
@@ -652,6 +655,16 @@ def _apply_config(cfg: dict, data: dict) -> list[str]:
             elif (section, key) == ("release", "unit"):
                 cfg[section][key], said = _unit_config(value)
                 warnings += said
+            elif (section, key) == ("commands", "land_deploy_handover"):
+                # 126 and up are the shell's can't-run and signals, 1 any failure: never a
+                # handover (516 R1).
+                codes = value if isinstance(value, list) else None
+                if codes is not None and all(
+                    isinstance(v, int) and not isinstance(v, bool) and 2 <= v <= 125 for v in codes
+                ):
+                    cfg[section][key] = codes
+                else:
+                    warnings.append(f"{section}.{key} must be a list of exit codes from 2 to 125")
             elif key in LIST_KEYS:
                 if isinstance(value, list) and all(isinstance(v, str) for v in value):
                     cfg[section][key] = value
@@ -4813,10 +4826,11 @@ def _ledger_dir(root: Path) -> Path | None:
 
 
 # A landed change's deploy until it is done (448, 488): `{<change>: {state, command, at,
-# started?, exit?, line?, tail?, why?}}` in the git common dir, state like the caches, never in a
-# tree. `state` is `deploying` or `stopped`, facts alone: close writes `deploying` under
-# `_main_lock()` with its `Close` commit, `started` just before it starts the command, and
-# `stopped` (or nothing, for a done deploy) once it ends; the person's `deployed` removes it. An
+# started?, exit?, line?, tail?, why?, person_command?}}` in the git common dir, state like the
+# caches, never in a tree. `state` is `deploying`, `stopped` or `waiting`, facts alone: close
+# writes `deploying` under `_main_lock()` with its `Close` commit, `started` just before it starts
+# the command, and `stopped`, `waiting` for an exit `[commands] land_deploy_handover` lists (516),
+# or nothing, for a done deploy, once it ends; the person's `deployed` removes it. An
 # entry in any other state, which only an earlier plugin wrote, is read as written (503).
 DEPLOY_RECORD = "sdlc-deploy.json"
 # Close's lock for one change's deploy, held from its `Close` commit until the deploy's outcome
@@ -4886,8 +4900,9 @@ def deploy_line(change: str, entry: dict, train: bool = False, running: bool = F
     """One open deploy as close's refusal and `status` say it (488 R8), what happened and the way
     on, no advice of its own: a `deploying` one running since when (`running`, its lock held),
     else its close stopped before it finished and is rerun; a stopped one how it ended
-    (`deploy_ended()`) and its own last line, then `sdlc.py deployed <NNN>`, and
-    `/sdlc-factory:land` after when a landing train names it."""
+    (`deploy_ended()`) and its own last line, a waiting one (516 R7) the same but waiting on you
+    and the person's command in place of the line when it printed one, then `sdlc.py deployed
+    <NNN>`, and `/sdlc-factory:land` after when a landing train names it."""
     number = change.split("-")[0]
     if entry.get("state") == "deploying":
         if running:
@@ -4895,8 +4910,16 @@ def deploy_line(change: str, entry: dict, train: bool = False, running: bool = F
             since = f"{at.group(1)} UTC" if at else "an unknown time"
             return f"{change}'s deploy is running since {since}: {entry.get('command')}"
         return f"{change}'s close stopped before its deploy finished: rerun /sdlc:close {number}"
-    said = f": {entry['line']}" if entry.get("line") else ""
     land = ", then /sdlc-factory:land" if train else ""
+    if entry.get("state") == "waiting":
+        # A handover (516 R7): the person's step, as the deploy printed it, else its own line.
+        step = entry.get("person_command") or entry.get("line")
+        said = f": {step}" if step else ""
+        return (
+            f"{change}'s deploy is waiting on you ({deploy_ended(entry)}){said}; once you've done "
+            f"it, sdlc.py deployed {number}{land}"
+        )
+    said = f": {entry['line']}" if entry.get("line") else ""
     return (
         f"{change}'s deploy stopped ({deploy_ended(entry)}){said}; once you've done what it says, "
         f"sdlc.py deployed {number}{land}"
@@ -4918,8 +4941,9 @@ def _train_order(home: Path) -> list | None:
 def deploys_of(home: Path) -> list[dict]:
     """Every open deploy as `status` and the board show it (448 R11, 488 R7): `change`, `state`,
     `command`, `since` (its `at`), `running` (`deploy_running()`, tried only for a `deploying`
-    entry), whether a landing train names it (`train`), its line as `said`, and a stopped one's
-    `exit`, `line`, `tail` and `why` when it has them; sorted by change. A `deploying` entry whose
+    entry), whether a landing train names it (`train`), its line as `said`, and a stopped or
+    waiting one's `exit`, `line`, `tail`, `why` and `person_command` (516) when it has them;
+    sorted by change. A `deploying` entry whose
     lock is free is read again, since its close writes the outcome before it lets the lock go.
     Writes nothing, and never makes a lock."""
     found = deploy_record(home)
@@ -4934,7 +4958,8 @@ def deploys_of(home: Path) -> list[dict]:
         train = bool(order) and name in order
         shown = {"change": name, "state": entry.get("state"), "command": entry.get("command"),
                  "since": entry.get("at"), "running": running, "train": train}  # fmt: skip
-        shown |= {k: entry[k] for k in ("exit", "line", "tail", "why") if k in entry}
+        kept = ("exit", "line", "tail", "why", "person_command")
+        shown |= {k: entry[k] for k in kept if k in entry}
         # A stop a crashed close left may have run: its start says so (`deploy_ended()`).
         if entry.get("state") == "stopped" and entry.get("started"):
             shown["started"] = entry["started"]
@@ -4945,7 +4970,7 @@ def deploys_of(home: Path) -> list[dict]:
 
 def cmd_deployed(root: Path, ident: str) -> int:
     """The person's word that a change's deploy is done (448 R10, 488 R12): remove its entry from
-    `DEPLOY_RECORD`, in either state, under `_main_lock()` so it never races a close's write. It
+    `DEPLOY_RECORD`, in any state, under `_main_lock()` so it never races a close's write. It
     never runs the deploy. No entry, or one whose deploy is running (its lock held), is a refusal,
     and nothing is written."""
     main = main_root(root)
@@ -4969,8 +4994,9 @@ def cmd_deployed(root: Path, ident: str) -> int:
 
 @command(
     "deployed",
-    "the person's word that a landed change's stopped deploy is done: remove its entry from the "
-    "deploy record, so the next close goes ahead; refused while it runs; runs nothing",
+    "the person's word that a landed change's stopped deploy, or one waiting on them, is done: "
+    "remove its entry from the deploy record, so the next close goes ahead; refused while it "
+    "runs; runs nothing",
     arg("id", help="the change, e.g. 023"),
 )
 def cli_deployed(root: Path, home: Path, args) -> int:

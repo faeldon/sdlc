@@ -1715,7 +1715,12 @@ def deploy_said(deploy: dict) -> str:
     """How a close's deploy that isn't done ended, from its own fields, as `sdlc.py`'s
     `deploy_line()` says it (488 R13, R14): `stopped (exit <n>)`, or with no exit its `why`
     (`never ran: ` before it unless a close had `started` it), `timed out` for its timeout's line,
-    else `no exit`; then `: <line>` when it printed one. Reads nothing into either."""
+    else `no exit`; then `: <line>` when it printed one. Reads nothing into either. One that
+    handed the rest to the person (`waiting`, 516 R9) `is waiting on you (exit <n>)`, then the
+    person's command it printed, else its line, shown and never run."""
+    if deploy.get("state") == "waiting":
+        step = deploy.get("person_command") or deploy.get("line")
+        return f"is waiting on you (exit {deploy.get('exit')})" + (f": {step}" if step else "")
     if deploy.get("exit") is not None:
         ended = f"exit {deploy['exit']}"
     elif why := deploy.get("why"):

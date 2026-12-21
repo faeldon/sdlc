@@ -179,6 +179,7 @@ def test_a_bare_repo_runs_a_change_from_new_to_close(tmp_path: Path, trunk: str)
     assert out["config_file"] is None
     commands = dict(out["commands"])
     assert commands.pop("close_cleanup_runs") is False, "the one switch, off"
+    assert commands.pop("land_deploy_handover") == [], "516 R1: no handover codes"
     assert all(v is None for v in commands.values())
     assert out["docs"]["review"]["source"] == "plugin"
     assert out["work"] == {

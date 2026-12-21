@@ -4142,12 +4142,7 @@ def reply_path(source: str) -> str | None:
     return f"reviews/round-{m.group(2)}/{m.group(1)}.md"
 
 
-# The ask record's lines (R10), and the end records' (R14).
-PATCH_ANSWER_RE = re.compile(r"^ANSWER: (D\d+)\s*$")
-PATCH_KEPT_RE = re.compile(r"^KEPT: ((?:land|patch)-\d+): ([a-z]+): (.+?)\s*$")
-PATCH_DIRECTION_RE = re.compile(r"^DIRECTION: (R\d+)\s*$")
-PATCH_BASE_RE = re.compile(r"^BASE-TREE: ([0-9a-f]{40,64})\s*$")
-PATCH_UNTRACKED_RE = re.compile(r"^UNTRACKED: (.+?)\s*$")
+# The end records' lines (R14); the ask record's (R10) are `run_records.py`'s (516 R12).
 PATCH_REVIEWED_RE = re.compile(r"^REVIEWED: (yes|no)\s*$")
 
 
@@ -4174,17 +4169,17 @@ def read_patch_ask(folder: Path, k: int) -> dict | None:
         return None
     out: dict = {"answers": [], "kept": [], "directions": [], "base": None, "untracked": []}
     for line in filter(None, lines):
-        if m := PATCH_ANSWER_RE.match(line):
+        if m := run_records.PATCH_ANSWER_RE.match(line):
             out["answers"].append(m.group(1))
-        elif m := PATCH_KEPT_RE.match(line):
+        elif m := run_records.PATCH_KEPT_RE.match(line):
             out["kept"].append({"round": m.group(1), "role": m.group(2), "change": m.group(3)})
-        elif m := PATCH_DIRECTION_RE.match(line):
+        elif m := run_records.PATCH_DIRECTION_RE.match(line):
             out["directions"].append(m.group(1))
-        elif m := PATCH_BASE_RE.match(line):
+        elif m := run_records.PATCH_BASE_RE.match(line):
             if out["base"] is not None:
                 return None
             out["base"] = m.group(1)
-        elif m := PATCH_UNTRACKED_RE.match(line):
+        elif m := run_records.PATCH_UNTRACKED_RE.match(line):
             out["untracked"].append(m.group(1))
         else:
             return None

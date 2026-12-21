@@ -1087,40 +1087,66 @@ def _tail(text: str) -> list[str]:
     return [ln[:DEPLOY_LINE] for ln in lines[-DEPLOY_TAIL:]]
 
 
-def _stopped(code: int | None, stdout: str, stderr: str) -> dict:
-    """What a deploy's run was (488 R2), pure, reading nothing into what it printed: `done` on
-    exit 0; else `stopped` with its `exit`, `line`, the last non-empty line of stderr, else of
-    stdout (`no output` with neither), cut to `DEPLOY_LINE`, and `tail`, each stream's last lines
-    kept apart (`_tail()`). Done carries nothing."""
+def _stopped(code: int | None, stdout: str, stderr: str, handover=()) -> dict:
+    """What a deploy's run was (488 R2), pure, its outcome by its exit alone: `done` on exit 0;
+    else `stopped` with its `exit`, `line`, the last non-empty line of stderr, else of stdout (`no
+    output` with neither), cut to `DEPLOY_LINE`, and `tail`, each stream's last lines kept apart
+    (`_tail()`); `waiting` with the same fields on an exit `handover` lists (516 R2), the one
+    outcome that reads its output, for `person_command` (`_person_command()`). Done carries
+    nothing."""
     if code == 0:
         return {"state": "done"}
     said = [ln.strip() for ln in stderr.splitlines() if ln.strip()]
     said = said or [ln.strip() for ln in stdout.splitlines() if ln.strip()]
-    return {
+    out = {
         "state": "stopped",
         "exit": code,
         "line": (said[-1] if said else "no output")[:DEPLOY_LINE],
         "tail": {"stdout": _tail(stdout), "stderr": _tail(stderr)},
     }
+    if code is not None and code in handover:
+        out["state"] = "waiting"
+        if command := _person_command(out["tail"]):
+            out["person_command"] = command
+    return out
+
+
+def _person_command(tail: dict) -> str | None:
+    """The person's step a handover printed (516 R3): from the kept tail alone, the newest line of
+    stdout, then of stderr, that parses as a JSON object whose `command` is a non-empty string,
+    stripped; no other key is read. Shown as text, never run."""
+    for stream in ("stdout", "stderr"):
+        for line in reversed(tail[stream]):
+            try:
+                said = json.loads(line)
+            except ValueError:
+                continue
+            command = said.get("command") if isinstance(said, dict) else None
+            if isinstance(command, str) and command.strip():
+                return command.strip()
+    return None
 
 
 def _deploy_plan(cfg: dict | None, fallback: dict, number: str) -> dict | None:
     """What close's deploy runs: `land_deploy` with `{id}` filled and a leading `!` dropped, as
     `_cleanup_plan()` does, from `cfg`, the base branch's config from before the merge. With that
     unreadable (None), the command comes from `fallback` with `because`: it isn't run, and is
-    stopped with that why (488 R4). None when no deploy is set."""
+    stopped with that why (488 R4). Its `handover` exits come from `cfg` alone, so a change never
+    sets its own (516 R5), and only when it lists any. None when no deploy is set."""
     command = (cfg or fallback)["commands"]["land_deploy"]
     if not command:
         return None
     plan = {"command": re.sub(r"^!\s*", "", command.replace("{id}", number))}
     if cfg is None:
         plan["because"] = "the base branch's config from before the merge can't be read"
+    elif handover := cfg["commands"].get("land_deploy_handover"):
+        plan["handover"] = list(handover)
     return plan
 
 
 def _open_deploys(c: _Close) -> list[str]:
     """Close's refusals for another change's open deploy (448 R9, 488 R11): one for each entry in
-    the deploy record that isn't this change's, in either state, a running one included."""
+    the deploy record that isn't this change's, in any state, a running one included."""
     found = sdlc.deploy_record(c.main)
     return [
         f"{sdlc.deploy_line(name, entry, running=_running(c, name, entry))}; "
@@ -1756,7 +1782,7 @@ def _step_deploy(c: _Close) -> None:
                 report["deploy_record_failed"] = err
                 report["deploy"] = stopped("the deploy record couldn't be written")
                 return
-        outcome = _run_deploy(c.main, command)
+        outcome = _run_deploy(c.main, command, plan.get("handover", ()))
         if outcome["state"] != "done":
             outcome["command"] = command
     report["deploy"] = outcome
@@ -1768,9 +1794,10 @@ def _step_deploy(c: _Close) -> None:
             report["deploy_record_failed"] = err
 
 
-def _run_deploy(main: Path, command: str) -> dict:
+def _run_deploy(main: Path, command: str, handover=()) -> dict:
     """Run the host's deploy once from the main checkout, in a process group of its own
-    (`sdlc._own_group()`), and say how it ended (`_stopped()`). Past `DEPLOY_TIMEOUT` its whole
+    (`sdlc._own_group()`), and say how it ended (`_stopped()`, an exit `handover` lists
+    `waiting`). Past `DEPLOY_TIMEOUT` its whole
     group is killed, never its `sh` alone (`sdlc._communicate_whole()`), and it is stopped with no
     exit, keeping what it said before the kill (463 R5, 488 R3). One that can't start is stopped
     with `why` and no tail: it said nothing (R4)."""
@@ -1788,7 +1815,7 @@ def _run_deploy(main: Path, command: str) -> dict:
         tail = {"stdout": _tail(_said(e.stdout)), "stderr": _tail(_said(e.stderr))}
         line = f"timed out after {DEPLOY_TIMEOUT}s"
         return {"state": "stopped", "exit": None, "line": line, "tail": tail}
-    return _stopped(proc.returncode, stdout or "", stderr or "")
+    return _stopped(proc.returncode, stdout or "", stderr or "", handover)
 
 
 def _said(captured: bytes | str | None) -> str:

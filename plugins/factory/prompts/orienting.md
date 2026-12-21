@@ -57,8 +57,9 @@ groups, their ten picks numbered straight through, so a pick's number means one 
 1. The pipeline is broken: a red base branch, a `vet --strict` problem, a deploy that stopped, a
    refused push.
 2. A running change waits on the person: a blocking decision, a stop the supervisor can't mend, or
-   a drafted spec or build question awaiting its yes; and a design conversation still open, which
-   waits on their word too.
+   a drafted spec or build question awaiting its yes; a design conversation still open, which
+   waits on their word too; and a deploy waiting on the person, one whose exit the base's
+   `land_deploy_handover` lists, handing them its step: theirs to do, not a broken pipeline.
 
 **To finish**
 
@@ -121,8 +122,8 @@ Whether to land a ready change now, alone, or wait for others to land with it is
 arithmetic. The supervisor recommends one, with its reasons, at handback and before the landing's
 question, and the person decides. It weighs:
 
-- The host's deploy and cleanup: each close runs the deploy once, and an owed or failed deploy
-  stops a train, so a host with deploy steps tends to land one change at a time.
+- The host's deploy and cleanup: each close runs the deploy once, and a deploy that stopped or
+  waits on the person stops a train, so a host with deploy steps tends to land one change at a time.
 - The change's nature: a sensitive or irreversible path, a migration, anything hard to undo tends
   to land alone.
 - What waits on it: a hold, a `depends_on:`, a series, a bug it fixes or an issue it closes tend to

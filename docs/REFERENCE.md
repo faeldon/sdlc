@@ -38,6 +38,7 @@ close_list = "ls /tmp/cache-{suffix}"       # read-only: what a closed change le
 close_cleanup = "! make drop {id}"          # handed to the human by /sdlc:close; never run by a skill
 close_cleanup_runs = false                  # true: close runs close_cleanup itself, last, behind its question
 land_deploy = "make deploy {id}"            # unset by default: close runs it from the main checkout after a change lands
+land_deploy_handover = [77]                 # [] by default: exits of land_deploy that hand the rest to you, recorded waiting
 
 [docs]
 process = ".sdlc/SDLC.md"                   # the default: your answers to the plugin's process guide
@@ -157,9 +158,13 @@ change that adds or edits it takes effect from the next close, as the cleanup's 
 close` runs it once for a shipped change, from the main checkout, after the push (or the nudge)
 and before the cleanup, with thirty minutes to finish, and `/sdlc:close`'s question names it. A
 dropped change lands nothing, so it deploys nothing. Close reads nothing into what the deploy
-prints: the deploy's own output says what it means, to the person reading it. Its record, in
+prints: the deploy's own output says what it means, to the person reading it. The one exception
+is a handover. `commands.land_deploy_handover`, `[]` by default, lists the exits (whole numbers
+from 2 to 125; anything else is a `config` warning, read as `[]`) with which your deploy says it
+ran its own steps and hands the rest to you. It is read from the same base config as
+`land_deploy`, so a change that sets it takes effect from the next close. Its record, in
 `sdlc-deploy.json` in the git common dir (state like the caches, in no checkout), holds facts in
-two states:
+three states:
 
 - `deploying`, from the `Close` commit, written under the same lock, until the command returns,
   with its `command` and when (`at`). Close holds a lock of its own for the deploy's whole life,
@@ -173,6 +178,12 @@ two states:
   non-empty lines of stdout and of stderr, kept apart, each cut to 300 characters, exactly as
   printed. One that never ran says `why` instead: a refused push, a base config from before the
   merge that can't be read, a command that can't start.
+- `waiting`: it exited with a code `land_deploy_handover` lists. It keeps what a stopped deploy
+  keeps, and, when its kept output holds one, `person_command`: the newest line of stdout's kept
+  tail, then of stderr's, that parses as a JSON object whose `command` is a non-empty string
+  (`{"command": "! make deploy -- 7"}`), stripped. No other key, and no line outside the kept
+  tails, is read, and only a `waiting` deploy reads anything. The command is shown, never run.
+  A timeout, or a deploy that never ran, is `stopped` whatever the list holds.
 
 Exit 0 removes the entry, and close reports `deploy: {state: done}`. Either way the change has
 landed and close exits 0. A deploy past thirty minutes is killed with its whole process group,
@@ -184,21 +195,24 @@ it takes the lock itself and finds the entry `deploying` with no `started`. An e
 `started` and its lock free is a close that ended mid-deploy: the rerun records it as stopped,
 with why, and runs nothing, since it may have run. A rerun beside a close still running it runs
 nothing and writes nothing. An entry in any other state, which only an earlier plugin wrote, is
-read as it was written: close never runs it, it refuses every other close as either state does,
+read as it was written: close never runs it, it refuses every other close as any state does,
 `status` and the board show it among what needs you, and `sdlc.py deployed <NNN>` removes it.
 
-While any entry is there for another change, in either state, a running one included, close
+While any entry is there for another change, in any state, a running one included, close
 refuses the next change (and `--check` says so), with the entry's line, which says only what
 happened. `status` shows a running deploy under Landing, with its command and since when, and
-every other entry under Needs you, a stopped one followed by its kept lines, stdout's then
-stderr's. Once the person has done what a stopped deploy's output says, `sdlc.py deployed <NNN>`,
-their word that it is done, removes the entry and runs nothing; it refuses while the deploy
-runs. `/sdlc-factory:land` follows it in the line while a landing train holds the change. On the
-board a running deploy is a card in Landing (`deploy · deploying`), and every other is a card in
-the attention band, whose drawer shows the command, how it ended (`exited <n>`, `never ran:
-<why>` or `timed out`), each stream's last lines, and the way on to copy. The factory's landing
-train stops after a close whose deploy stopped, with that change landed (*The factory*,
-`plugins/factory/README.md`).
+every other entry under Needs you, a stopped or waiting one followed by its kept lines, stdout's
+then stderr's. A waiting one's line says `<change>'s deploy is waiting on you (exit <n>):`, then
+the person's command, else its last line. Once the person has done what a stopped deploy's output
+says, or the step a waiting one handed them, `sdlc.py deployed <NNN>`, their word that it is
+done, removes the entry and runs nothing; it refuses while the deploy runs. `/sdlc-factory:land`
+follows it in the line while a landing train holds the change. On the board a running deploy is a
+card in Landing (`deploy · deploying`), and every other is a card in the attention band (`deploy ·
+stopped`, or `deploy · waiting on you`), whose drawer shows the command, how it ended (`exited
+<n>`, `never ran: <why>`, `timed out`, or `handed to you (exited <n>)`), each stream's last lines,
+and the way on to copy: a waiting one's person's command first, when it printed one. The
+factory's landing train stops after a close whose deploy stopped or is waiting, with that change
+landed (*The factory*, `plugins/factory/README.md`).
 
 A version line is `"version": "1.2.0"` (JSON) or `version = "1.2.0"` (TOML). A file with none,
 or more than one, is refused rather than guessed at.
@@ -1012,7 +1026,8 @@ lists each shipped or dropped change waiting on close, a stopped rebase's includ
 /sdlc:close NNN` line, but `→ /sdlc-factory:land NNN` for one a stopped train put back (its
 landing commit on its branch, no `Close` commit for it on the base), which lands again through the
 train's gate, and a factory landing in flight on its change's line. The board's next step says the
-same.
+same, but on a put-back change whose patch round runs, where it waits for the round (`the factory
+is patching it, in patch round <k>: …`), as it does at `test`.
 
 `■ Stalled`, just above Needs you and printed only when it holds a change, lists each factory
 change at `build` left idle at a step only its supervisor takes: its line, and under it `stalled at
@@ -1034,7 +1049,8 @@ read-only, writing nothing and running no `factory.py`.
 page: each change waiting on the person, its
 line, and under it a `needs you:` line saying what it waits for, or `nothing` when none is. Each
 open deploy its close isn't running comes first, a line of its own and not a change, in close's
-words for it (`land_deploy`, in *Configuration*), a stopped one followed by its kept lines, and
+words for it (`land_deploy`, in *Configuration*), a stopped or waiting one followed by its kept
+lines, and
 counts in the section's total; one still running is under Landing instead. The
 texts are the board's (below), read by the same rules: `fix:` and
 each problem, at any stage; at `build`, a stop's way on in plain words (`stopped: fix its cause and
@@ -1097,10 +1113,12 @@ a landing that stopped, before its commit or after, and a written spec waiting o
 An open finding moves no card: a READY change holding one is in Ready, its card's `open finding`
 line counting it, and the landing lists it.
 A card that waits on the person (under Needs you, Stalled or Ready) says so in one action row
-under its title, and no card shows one while the factory or a session works on it. The row is a
-state icon, the words, left-aligned and wrapping, and an approval-path badge at its right end, in
-the colour of the card's stripe, its hover one sentence on why. Its states, the first that holds:
-a stopped landing (`Landing stopped at gate · fix it, then land again`), an open escalation
+under its title, and no card shows one while the factory or a session works on it, but a stopped
+landing's, which a patch round leaves in place and which then says to wait. The row is a state
+icon, the words, left-aligned and wrapping, and an approval-path badge at its right end, in the
+colour of the card's stripe, its hover one sentence on why. Its states, the first that holds:
+a stopped landing (`Landing stopped at gate · fix it, then land again`, or, while a patch round runs
+on it, `Landing stopped at gate · patch round 1 is fixing it, wait`), an open escalation
 (`Escalated · answer D2, D3`, with its other needs), answers not built (`Answers not built · build
 it first`), an answered escalation (`Escalated, answered · land it`), an approved READY (`Approved ·
 land it`), a stall (`Stalled at arbitrate for 25 minutes`), a Ready built by hand (`Ready · ship
@@ -1179,7 +1197,13 @@ minutes on hover), then `quiet 2d` once nothing has touched it for as long as `/
 a change quiet (`quiet` alone if nothing ever has). A change the factory ran on (its folder holds
 `runs/`) adds its rounds as one block of rows, each build round `B<n>` and each landing round
 `L<n>`, a row's cells its build, gate, `reviews <k>/<n>` (each reviewer's verdict on hover),
-arbitrate and rework, each said `✓`, `now:` or nothing, and a `→ now: <step>` line under them;
+arbitrate and rework, each said `✓`, `now:` or nothing, and a `→ now: <step>` line under them.
+Each patch round adds a `P<k>` row between them, its cells build, gate, `reviews <n>` (`no
+review` for a done round with none) and its end (`done`, or `stopped` with its why on hover).
+While the newest one runs, at `test` or on a change a train put back, its step under way is read
+from its own records alone (no report: build; no gate yet: gate; a red gate: `fixing`; a green
+one: `reviews <n>`), the line reads `→ now: patching · <step>`, and one more line names what it
+builds, by id alone (`P1 builds: D6, R1, land-1 code`);
 its drawer adds a table of the rounds against the gate, each reviewer and the arbiter. The round
 under way (build, gate, reviews *n/m*, arbitrate, rework, approve) is read from the
 `runs/step.md` its supervisor's `verdicts --record` writes (and `agent --task mend` as it starts:

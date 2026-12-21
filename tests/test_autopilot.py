@@ -4024,6 +4024,30 @@ def test_land_batch_reads_a_deploy_stop(tmp_path, monkeypatch) -> None:
     assert "deploy_stop" not in ap.land_batch(tmp_path, state, [name])
 
 
+def test_a_waiting_deploy_ends_the_run(tmp_path, monkeypatch) -> None:
+    """516 R9: a train stopped on a landed change's deploy waiting on the person ends the run as a
+    stopped one does, the change landed, its reason saying it waits on you and with what."""
+    name = "008-one"
+    state = {"changes": {name: {"worktree": str(tmp_path)}}}
+    monkeypatch.setattr(factory.landing, "_checks_now", lambda folder, tree: ([], None))
+    batch = [{"change": name, "signal_kinds": ["deploy"], "signals": ["x"]}]
+    stopped = {"next": "close", "change": name, "reason": "008-one landed, but its deploy waits"}
+    deploys = [{"change": name, "state": "waiting", "exit": 77, "command": "make deploy 8",
+                "line": "make: Error 77", "person_command": "! make deploy -- 8"}]  # fmt: skip
+    outs = {"land-check": {"batch": batch},
+            "train": {"landed": [name], "stopped": stopped, "deploys": deploys}}  # fmt: skip
+
+    def step(main, argv, cwd):
+        return {"argv": list(argv), "code": 0, "out": outs.get(argv[0], {}), "said": ""}
+
+    monkeypatch.setattr(ap, "run_step", step)
+    got = ap.land_batch(tmp_path, state, [name])
+    said = f"{name}'s deploy is waiting on you (exit 77): ! make deploy -- 8"
+    assert got["deploy_stop"] == said and got["landed"] == [name], got
+    ap.apply_landing(tmp_path, state, got)
+    assert ap.end_reason(state).endswith(said), ap.end_reason(state)
+
+
 def test_a_deploy_stop_ends_the_run_and_begins_no_train_after(
     tmp_path, capsys, monkeypatch
 ) -> None:

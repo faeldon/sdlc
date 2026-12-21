@@ -41,6 +41,7 @@ def test_a_host_with_nothing_gets_null_commands_and_the_plugins_files(tmp_path: 
     assert set(out["commands"]) == set(sdlc.CONFIG_KEYS["commands"])
     commands = dict(out["commands"])
     assert commands.pop("close_cleanup_runs") is False, "the one switch, off"
+    assert commands.pop("land_deploy_handover") == [], "516 R1: no handover codes"
     assert all(v is None for v in commands.values())
     assert {t["source"] for t in out["templates"].values()} == {"plugin"}
     assert out["docs"]["review"]["source"] == "plugin"
@@ -212,6 +213,37 @@ def test_land_deploy_is_a_known_key_unset_by_default(tmp_path: Path, capsys):
     _, out = _config(tmp_path, capsys)
     assert out["commands"]["land_deploy"] == "make deploy {id}"
     assert not any("land_deploy" in w for w in out["warnings"])
+
+
+HANDOVER_SAID = "commands.land_deploy_handover must be a list of exit codes from 2 to 125"
+
+
+@pytest.mark.parametrize(
+    "value", ["[0]", "[1]", "[126]", "[255]", '["77"]', "[true]", "77", "[77, 1]", '"77"']
+)
+def test_a_bad_handover_list_warns_and_reads_as_none(tmp_path: Path, capsys, value: str):
+    """516 R1: a `land_deploy_handover` that isn't a list of whole numbers from 2 to 125 is a
+    warning naming the key, and is read as `[]`: no exit is a handover."""
+    host = tmp_path / ".sdlc"
+    host.mkdir()
+    (host / "config.toml").write_text(f"[commands]\nland_deploy_handover = {value}\n")
+    _, out = _config(tmp_path, capsys)
+    assert out["commands"]["land_deploy_handover"] == [], value
+    assert HANDOVER_SAID in out["warnings"], out["warnings"]
+
+
+def test_land_deploy_handover_is_a_list_of_exit_codes(tmp_path: Path, capsys):
+    """516 R1: `[commands] land_deploy_handover` is known, `[]` by default, and keeps a list of
+    exit codes from 2 to 125 with no warning."""
+    assert sdlc.CONFIG_KEYS["commands"]["land_deploy_handover"] == []
+    _, out = _config(tmp_path, capsys)
+    assert out["commands"]["land_deploy_handover"] == []
+    host = tmp_path / ".sdlc"
+    host.mkdir()
+    (host / "config.toml").write_text("[commands]\nland_deploy_handover = [77, 2, 125]\n")
+    _, out = _config(tmp_path, capsys)
+    assert out["commands"]["land_deploy_handover"] == [77, 2, 125]
+    assert not any("land_deploy_handover" in w for w in out["warnings"]), out["warnings"]
 
 
 def test_a_review_in_work_is_read_in_the_checkout_it_runs_in(tmp_path: Path, capsys):

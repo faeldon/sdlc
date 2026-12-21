@@ -163,16 +163,17 @@ which a stopped train leaves. The host's
 so a change can't turn on its own, and it is the one thing close deletes beyond the change's own
 folder, worktree and branch, only behind the question's yes. The host's `land_deploy`, read the
 same way, is the one host command close runs for a landed change (`_step_deploy()`), once, after
-the push and before the cleanup, never retried, nothing read into what it prints: `stopped` is a
-report key, never a failed close. Its record, `DEPLOY_RECORD` in the git common dir, holds it
-`deploying` from the `Close` commit, under the same lock, and `stopped` once it ends any way but
-exit 0, until it is done or the person's `deployed`; close holds `DEPLOY_LOCK` for the deploy's
-life, which `status` and the board try read-only (`deploy_running()`), and a rerun runs it only
-holding that lock with no `started` (`_step_deploy()`). Close refuses another change while the
-record holds one (`_open_deploys()`). In this repo, close hands itself to
-`main`'s script and then to the merged one (`_handoff()`), and the commands ship runs from a
-change's worktree to the change's own script (`_own_script()`): CONTRIBUTING.md, *When a change
-lands*.
+the push and before the cleanup, never retried, nothing read into what it prints but a handover
+exit's one `command` line: `stopped` is a report key, never a failed close. Its record,
+`DEPLOY_RECORD` in the git common dir, holds it `deploying` from the `Close` commit, under the
+same lock, then `stopped` once it ends any way but exit 0, or `waiting` on an exit the base's
+`land_deploy_handover` lists, until it is done or the person's `deployed`; close holds
+`DEPLOY_LOCK` for the deploy's life, which `status` and the board try read-only
+(`deploy_running()`), and a rerun runs it only holding that lock with no `started`
+(`_step_deploy()`). Close refuses another change while the record holds one (`_open_deploys()`).
+In this repo, close hands itself to `main`'s script and then to the merged one (`_handoff()`),
+and the commands ship runs from a change's worktree to the change's own script
+(`_own_script()`): CONTRIBUTING.md, *When a change lands*.
 
 **Dropping.** `/sdlc:drop` writes the reason; `sdlc.py drop` stamps `stage: dropped` and commits
 the folder on its branch (`cmd_drop()`); close records it on `main` as a `Drop NNN-slug` merge

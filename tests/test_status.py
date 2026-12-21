@@ -325,6 +325,27 @@ def test_an_entry_in_a_state_status_never_writes_is_needs_you(
     assert needs[0] == "■ Needs you: 1" and f"  ⧗ {said}" in needs, needs
 
 
+def test_a_waiting_deploy_is_needs_you(tmp_path, capsys, monkeypatch) -> None:
+    """516 R7: a deploy that handed the rest to the person is a Needs you line, never `stopped`:
+    waiting on you, with the command it printed, then its kept lines under it; `--json` carries
+    its `person_command`."""
+    root = _repo(tmp_path)
+    tail = {"stdout": ['{"command": "! make deploy -- 294"}'], "stderr": ["make: Error 77"]}
+    entry = {"state": "waiting", "command": "make deploy 294", "exit": 77, "line": "make: Error 77",
+             "tail": tail, "person_command": "! make deploy -- 294", "at": AT}  # fmt: skip
+    path = root / ".git" / sdlc.DEPLOY_RECORD
+    path.write_text(json.dumps({"294-open-six": entry}), encoding="utf-8", newline="\n")
+    [d] = json.loads(_status(root, capsys, monkeypatch, "--json"))["deploys"]
+    assert (d["state"], d["person_command"]) == ("waiting", "! make deploy -- 294"), d
+    needs = _section(_status(root, capsys, monkeypatch), "Needs you")
+    said = ("294-open-six's deploy is waiting on you (exit 77): ! make deploy -- 294; once you've "
+            "done it, sdlc.py deployed 294")  # fmt: skip
+    assert needs[0] == "■ Needs you: 1" and f"  ⧗ {said}" in needs, needs
+    assert not any("stopped" in ln for ln in needs), needs
+    at = needs.index(f"  ⧗ {said}")
+    assert needs[at + 1 : at + 3] == ["      stdout:", f"        {tail['stdout'][0]}"], needs
+
+
 def test_a_stopped_deploy_shows_its_last_lines(tmp_path, capsys, monkeypatch) -> None:
     """488 R9: a stopped deploy is a Needs you line followed by its kept tail, indented and
     exactly as kept, stdout's then stderr's, each under its stream's name; one that never ran

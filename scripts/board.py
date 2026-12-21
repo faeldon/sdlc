@@ -581,6 +581,9 @@ def _entry(
             entry["progress"]["plan"] = read(
                 "plan.md", lambda: _plan_hint(entry, folder, home, trunk), None
             )
+        # A patch round under way (516 R14), beside `progress`, never in it: `land_stop`,
+        # `column()` and `status` read what they read before.
+        entry["patching"] = _patching(entry)
     # The run's clock (450 R1): a factory run's start and end, counted to the state's clock
     # while it runs; a change built by hand has no run to time.
     span = (
@@ -723,6 +726,8 @@ YOURS_WHY = {
     "ready-by-hand": "Its review is written or its gate is green, so it is yours to ship.",
     "other": "It waits on you for what the row names.",
 }
+# A stopped landing's hover while a patch round runs on it (516), by the round's number.
+PATCHING_WHY = "The landing stopped, and patch round {} is running to fix it: wait for it."
 
 
 def yours(entry: dict) -> dict | None:
@@ -732,8 +737,10 @@ def yours(entry: dict) -> dict | None:
     first that holds of a stopped landing, an open escalation, answers not built, an answered
     escalation, an approved READY, a stall, a Ready built by hand, and any other need, whose words
     are `needs_of()`'s own, its `fix:` ones counted as one; a need a named state's words leave out
-    is counted, ` · N more`. `path` reads a factory run at `test` with a decision and no stopped
-    landing, `detour` off the happy path (an ESCALATE, or an answer not built), else `straight`.
+    is counted, ` · N more`. While a patch round runs on a stopped landing (`patching`, 516), its
+    words and `why` say to wait for the round, never to fix it and land. `path`
+    reads a factory run at `test` with a decision and no stopped landing, `detour` off the happy
+    path (an ESCALATE, or an answer not built), else `straight`.
     `detail` is every need but the `fix:` ones, each pending decision, each unbuilt answer's line
     and a stall's, which says how long it has sat from the entry's `now` (`sdlc.idle_for()`);
     `problems` the card's own, its stop's and a landing track's; `command` its next
@@ -752,10 +759,15 @@ def yours(entry: dict) -> dict | None:
         n for n in own if n.startswith(ESCALATION_NEEDS) or n in ESCALATION_ONLY
     ] if entry.get("stage") == "test" and entry.get("decision") == "ESCALATE" else []  # fmt: skip
     unbuilt = [n for n in own if n.startswith("build answers ")] if entry.get("unbuilt_row") else []
-    icon, covered = None, []
+    icon, covered, why = None, [], None
     if stop:
         state, icon = "landing-stopped", "stop"
-        words = f"Landing stopped at {stop.get('after') or 'a step'} · fix it, then land again"
+        words = f"Landing stopped at {stop.get('after') or 'a step'} · "
+        if patching := entry.get("patching"):
+            words += f"patch round {patching['round']} is fixing it, wait"
+            why = PATCHING_WHY.format(patching["round"])
+        else:
+            words += "fix it, then land again"
         covered = [n for n in own if n.startswith("landing stopped at ")]
     elif escalation:
         state, icon, covered = "escalated", "flag", escalation
@@ -803,7 +815,8 @@ def yours(entry: dict) -> dict | None:
         *((landing.get("problems") or []) if landing.get("kind") == "land" else []),
     ]
     return {
-        "state": state, "icon": icon, "words": words, "path": path, "why": YOURS_WHY[state],
+        "state": state, "icon": icon, "words": words, "path": path,
+        "why": why or YOURS_WHY[state],
         "detail": detail, "problems": problems,
         "command": stall["command"] if stall else entry.get("next"),
     }  # fmt: skip
@@ -1230,6 +1243,40 @@ def step_samples(
     return out
 
 
+PATCH_STEPS = ("build", "gate", "review")
+
+
+def _patching(entry: dict) -> dict | None:
+    """The patch round under way, as the card's track shows it (516 R14): the newest of
+    `patch_rounds` while it runs, at `test` or on a change a train put back at `shipped`, its live
+    step from its records alone (no report `build`; no vouched gate `gate`; a red last gate `gate`
+    labelled `fixing`; a green one `review` labelled `reviews <n>`), as `{round, steps, step,
+    label, builds}`, each step before it done and each after it to do; else None."""
+    rows = entry.get("patch_rounds") or []
+    stage = entry.get("stage")
+    if not rows or rows[-1]["state"] != "running":
+        return None
+    if not (stage == "test" or stage == "shipped" and entry.get("put_back")):
+        return None
+    row = rows[-1]
+    if not row["built"]:
+        step, label = "build", "build"
+    elif row["gate"] is None:
+        step, label = "gate", "gate"
+    elif row["gate"] != "PASS":
+        step, label = "gate", "fixing"
+    else:
+        step, label = "review", f"reviews {len(row['reviews'])}"
+    at = PATCH_STEPS.index(step)
+    steps = [
+        {"name": name, "state": "done" if i < at else "current" if i == at else "todo",
+         "label": label if i == at else name}
+        for i, name in enumerate(PATCH_STEPS)
+    ]  # fmt: skip
+    return {"round": row["round"], "steps": steps, "step": step, "label": label,
+            "builds": row["builds"]}  # fmt: skip
+
+
 def next_action(entry: dict) -> str:
     """What a person runs next on the change, from its stage and tier, and for a factory run its
     decision and the decisions its `needs` still holds (`sdlc.needs_of()`, so the step follows what
@@ -1237,7 +1284,8 @@ def next_action(entry: dict) -> str:
     card holds names it, highest first: a factory landing's agent resolving a conflict, a
     stopped rebase, a missing stage, any other problem (with
     a decision that still waits named before it), a ship by hand under way (at its question, the
-    question), a stopped landing, a train landing no loop runs (`loop_idle`, 401), a landing
+    question), a patch round under way (at `test`, or put back at `shipped`, 516), a stopped
+    landing, a train landing no loop runs (`loop_idle`, 401), a landing
     under way, shipped or dropped, a factory stop, a decision
     still to make (a look's among them), a restart the person chose (465 R9), a gate reason the
     hand gate clears, the approver's
@@ -1290,6 +1338,14 @@ def next_action(entry: dict) -> str:
         return (
             f"ship is at {ship['step']}: wait for it, or /sdlc:ship {entry['id']} if its session "
             "ended"
+        )
+    patching = (entry.get("patch") or {}).get("state") == "running"
+    if patching and (stage == "test" or stage == "shipped" and entry.get("put_back")):
+        # A patch round under way (456 R5, 516 R16), at `test` or on a change a train put back:
+        # the factory's, ahead of the landing it stopped and of `shipped`'s own step.
+        return (
+            f"the factory is patching it, in patch round {entry['patch']['round']}: wait for it, "
+            f"or /sdlc-factory:build {entry['id']} if its session ended"
         )
     # A landing under way is the factory's, before its commit and after: never the hand-run
     # close or ship, until it stops, when the person takes it on.
@@ -1345,12 +1401,6 @@ def next_action(entry: dict) -> str:
                                         if n.startswith("restart it: ")]):  # fmt: skip
         # The approach to reconsider, answered with a restart (465 R9): its build offers it.
         return f"{restart[0].removeprefix('restart it: ')} restarts it from its spec"
-    if stage == "test" and (entry.get("patch") or {}).get("state") == "running":
-        # A patch round under way (456 R5): the factory's, as a landing in flight is.
-        return (
-            f"the factory is patching it, in patch round {entry['patch']['round']}: wait for it, "
-            f"or /sdlc-factory:build {entry['id']} if its session ended"
-        )
     if stage == "test" and entry.get("unbuilt"):
         # Answers the build doesn't follow (456 R6): a patch round builds them first.
         return f"/sdlc-factory:build {entry['id']} builds them, then /sdlc-factory:land"

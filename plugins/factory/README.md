@@ -226,8 +226,12 @@ reviewing, and deciding whether to escalate.
   the command. A deploy that stopped (any exit but 0, a timeout, or one that never ran) stops the
   train with that change landed, never an ejection or an undo: the stop names how it ended and
   its own last line, `sdlc.py status` shows its kept lines, and nothing is read into them. Do
-  what its output says, then `sdlc.py deployed <NNN>`, then `/sdlc-factory:land` again. Autopilot
-  ends its run there. With the base
+  what its output says, then `sdlc.py deployed <NNN>`, then `/sdlc-factory:land` again. A
+  deploy that exits with a code the base branch's `[commands] land_deploy_handover` lists is
+  `waiting` on you instead: it stops the train the same way, the change landed, and the stop
+  says `is waiting on you (exit <n>)` with the step it printed as `{"command": …}` (shown, never
+  run), else its last line. Do that step, then the same two. Autopilot ends its run at either.
+  With the base
   branch's `close_cleanup_runs` true, the question's details and what it shows name the cleanup each close
   runs as its last step too (`Cleanup after its close:`), beside the deploy and never a signal.
   Since a close reads what it runs from the config an earlier change in the batch already landed,

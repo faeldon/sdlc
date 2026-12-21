@@ -1,10 +1,11 @@
 """A host's deploy after a landing (448, 488): `commands.land_deploy`, run by close from the main
 checkout once a shipped change has landed, after the push and before the cleanup. Read from the
 base branch's config before the merge, so a change can't turn on its own. Nothing is read into
-what it prints: `sdlc-deploy.json` in the git common dir holds it `deploying` from the `Close`
-commit, under close's lock for its life, and `stopped`, with its exit and last lines, if it ends
-any way but exit 0; never retried. Close refuses another change while one is open, until
-`sdlc.py deployed <NNN>`."""
+what it prints but a handover's one `command` line (516): `sdlc-deploy.json` in the git common
+dir holds it `deploying` from the `Close` commit, under close's lock for its life, and
+`stopped`, with its exit and last lines, if it ends any way but exit 0, or `waiting` on an exit
+`land_deploy_handover` lists; never retried. Close refuses another change while one is open,
+until `sdlc.py deployed <NNN>`."""
 
 from __future__ import annotations
 
@@ -201,6 +202,79 @@ def test_the_tail_is_kept_and_bounded() -> None:
 
 
 @pytest.mark.parametrize(
+    ("command", "handover", "state"),
+    [
+        ("exit 77", [77], "waiting"),
+        ("exit 3", [77], "stopped"),
+        ("exit 0", [77], "done"),
+        ("exit 77", [], "stopped"),
+        ("sleep 5; exit 77", [77], "stopped"),
+    ],
+)
+def test_a_handover_exit_is_waiting(tmp_path, monkeypatch, command, handover, state) -> None:
+    """516 R2: an exit the handover codes list is `waiting`, with the exit, line and tail a stopped
+    deploy keeps; any other nonzero exit is `stopped` and 0 `done`, as before; a timeout is
+    `stopped` whatever the list holds, and so is a deploy that can't start."""
+    monkeypatch.setattr(sdlc.closing, "DEPLOY_TIMEOUT", 1)
+    got = sdlc.closing._run_deploy(tmp_path, f"echo said it; {command}", handover)
+    assert got["state"] == state, got
+    if state == "waiting":
+        assert got == {"state": "waiting", "exit": 77, "line": "said it",
+                       "tail": {"stdout": ["said it"], "stderr": []}}  # fmt: skip
+    if command.startswith("sleep"):
+        assert (got["exit"], got["line"]) == (None, "timed out after 1s"), got
+
+    def refused(*args, **kwargs):
+        raise OSError("no such shell")
+
+    monkeypatch.setattr(sdlc.closing.subprocess, "Popen", refused)
+    never = sdlc.closing._run_deploy(tmp_path, command, handover)
+    assert never["state"] == "stopped" and never["exit"] is None, never
+
+
+def _waiting(stdout: str, stderr: str = "", code: int = 77) -> dict:
+    return sdlc.closing._stopped(code, stdout, stderr, handover=(77,))
+
+
+@pytest.mark.portable
+def test_only_a_waiting_deploy_reads_its_command() -> None:
+    """516 R3: only a `waiting` outcome reads its output, for `person_command`: the newest line of
+    stdout's kept tail, then of stderr's, that parses as a JSON object whose `command` is a
+    non-empty string, stripped; no other key, and no line outside the kept tails."""
+    said = '{"command": "  ! make deploy -- 7 ", "run": "./other"}'
+    got = _waiting(f"set up\n{said}\n", "make: *** [deploy] Error 77\n")
+    assert got == {
+        "state": "waiting", "exit": 77, "line": "make: *** [deploy] Error 77",
+        "tail": {"stdout": ["set up", said], "stderr": ["make: *** [deploy] Error 77"]},
+        "person_command": "! make deploy -- 7",
+    }, got  # fmt: skip
+    # The newer of two JSON lines wins, and stdout's before stderr's.
+    two = '{"command": "old"}\n{"command": "new"}\nplain\n'
+    assert _waiting(two)["person_command"] == "new"
+    assert _waiting('{"command": "out"}\n', '{"command": "err"}\n')["person_command"] == "out"
+    assert _waiting("plain\n", '{"command": "err"}\n')["person_command"] == "err"
+    # A line that doesn't give one is passed over for an older one that does.
+    assert _waiting('{"command": "kept"}\n{"command": ""}\n')["person_command"] == "kept"
+    for none in (
+        '[{"command": "./admin.sh 7"}]',
+        '{"command": 7}',
+        '{"command": ""}',
+        '{"command": "   "}',
+        '{"command": null}',
+        "SDLC-OWED: ./admin.sh 7",
+        '{"command": "./admin.sh 7", "pad": "' + "y" * 400 + '"}',
+    ):
+        assert "person_command" not in _waiting(none + "\n"), none
+    # A line outside the kept tail of 20 is never read.
+    early = '{"command": "./admin.sh 7"}\n' + "".join(f"line {i}\n" for i in range(20))
+    assert "person_command" not in _waiting(early)
+    # Neither a stopped nor a done deploy reads anything.
+    stopped = sdlc.closing._stopped(3, f"{said}\n", "", handover=(77,))
+    assert stopped["state"] == "stopped" and "person_command" not in stopped, stopped
+    assert sdlc.closing._stopped(0, f"{said}\n", "", handover=(77,)) == {"state": "done"}
+
+
+@pytest.mark.parametrize(
     ("body", "code", "line", "stdout"),
     [
         ("", 0, None, []),
@@ -238,6 +312,81 @@ def test_the_record_holds_only_deploying_or_stopped(
     entry = _record(root)[branch]
     assert {k: v for k, v in entry.items() if k not in ("at", "started")} == want, entry
     assert entry["at"] and "steps" not in entry
+
+
+def _handover(tmp_path: Path) -> tuple[str, Path]:
+    """A deploy that hands over: it prints the person's command, one that would make `made` if
+    anything ran it, then exits 77; and the config that names 77 a handover."""
+    made = tmp_path / "made"
+    said = json.dumps({"command": f'touch "{made}"', "run": "./other"})
+    body = f"echo set up\necho '{said}'\necho 'make: *** [deploy] Error 77' >&2\nexit 77\n"
+    return _script(tmp_path, body) + "land_deploy_handover = [77]\n", made
+
+
+def test_a_waiting_deploy_lands_and_holds_the_next_close(tmp_path, capsys, monkeypatch) -> None:
+    """516 R4, R6: an exit the base branch lists as a handover leaves the change landed, close
+    exiting 0, the deploy out of `done` and its entry `waiting` with its command, when, exit, line,
+    tail and the person's command; it refuses the next change's close with its line, as a stopped
+    one does, until `deployed` removes it. The person's command is never run: not by the close, a
+    rerun, `status`, the board's state or `deployed`, and the rerun runs nothing and writes
+    nothing, the deploy's log one line."""
+    config, made = _handover(tmp_path)
+    root = _repo(tmp_path, config)
+    _, branch = _shipped(root)
+    ran = f'sh "{tmp_path}/deploy.sh" 001'
+    code, out = _close(root, capsys, monkeypatch)
+    assert code == 0 and out["refusals"] == [], out
+    assert _git(root, "log", "-1", "--format=%s", "main") == f"Close {branch}"
+    deploy = out["deploy"]
+    assert deploy["state"] == "waiting" and "deploy" not in out["done"], out
+    assert deploy["person_command"] == f'touch "{made}"', deploy
+    entry = _record(root)[branch]
+    assert set(entry) == {"state", "command", "at", "exit", "line", "tail",
+                          "person_command"}, entry  # fmt: skip
+    assert (entry["state"], entry["command"], entry["exit"]) == ("waiting", ran, 77), entry
+    assert entry["line"] == "make: *** [deploy] Error 77" and entry["at"], entry
+    assert entry["person_command"] == f'touch "{made}"'
+    before = (sdlc.git_common_dir(root) / sdlc.DEPLOY_RECORD).read_bytes()
+    code, again = _close(root, capsys, monkeypatch)
+    assert "deploy" not in again.get("done", []), again
+    assert (sdlc.git_common_dir(root) / sdlc.DEPLOY_RECORD).read_bytes() == before
+    monkeypatch.chdir(root)
+    monkeypatch.setattr(sdlc.sys, "argv", ["sdlc.py", "status"])
+    capsys.readouterr()
+    sdlc.main()
+    assert f"{branch}'s deploy is waiting on you" in capsys.readouterr().out
+    [shown] = sdlc._load_board().state(root)["deploys"]
+    assert (shown["state"], shown["person_command"]) == ("waiting", f'touch "{made}"'), shown
+    _shipped(root, "second")
+    said = sdlc.deploy_line(branch, entry)
+    for check in (True, False):
+        code, refused = _close(root, capsys, monkeypatch, ident="002", check_only=check)
+        assert code == 1, refused
+        assert f"{said}; no other change closes until then" in refused["refusals"], refused
+    assert sdlc.cmd_deployed(root, "001") == 0
+    assert json.loads(capsys.readouterr().out)["was"]["state"] == "waiting"
+    assert _record(root) == {}
+    assert len(_log(tmp_path)) == 1 and not made.exists()
+    about = sdlc.COMMANDS["deployed"].about
+    assert "stopped deploy" in about and "waiting on them" in about, about
+
+
+def test_a_change_cannot_turn_on_its_own_handover(tmp_path, capsys, monkeypatch) -> None:
+    """516 R5: the handover codes are the base branch's from before the merge: a change whose own
+    commit adds `land_deploy_handover = [77]` has its own exit-77 deploy stopped; the next
+    change's, once that config has landed, is waiting."""
+    config, _ = _handover(tmp_path)
+    root = _repo(tmp_path, config.replace("land_deploy_handover = [77]\n", ""))
+    _, first = _shipped(root, "first", config=config)
+    code, out = _close(root, capsys, monkeypatch)
+    assert code == 0 and out["deploy"]["state"] == "stopped", out
+    assert "person_command" not in out["deploy"]
+    assert _record(root)[first]["state"] == "stopped"
+    assert sdlc.cmd_deployed(root, "001") == 0
+    _, second = _shipped(root, "second")
+    code, out = _close(root, capsys, monkeypatch, ident="002")
+    assert code == 0 and out["deploy"]["state"] == "waiting", out
+    assert _record(root)[second]["state"] == "waiting"
 
 
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="a process group is POSIX's")
@@ -600,6 +749,13 @@ STOPPED = {
     "tail": {"stdout": ["set up", '{"run": "./admin.sh 9"}'], "stderr": []}, "at": AT,
 }  # fmt: skip
 WAY = "once you've done what it says, sdlc.py deployed 009"
+# 516: a deploy that handed the rest to the person, with the command it printed and without.
+WAITING = {
+    "state": "waiting", "command": "make deploy 9", "exit": 77, "line": "make: *** Error 77",
+    "tail": {"stdout": ['{"command": "! make deploy -- 9"}'], "stderr": ["make: *** Error 77"]},
+    "person_command": "! make deploy -- 9", "at": AT,
+}  # fmt: skip
+HANDED = "once you've done it, sdlc.py deployed 009"
 # Entries in the shapes an earlier plugin wrote, in states no reader writes now (503).
 PENDING = {"state": "pending", "command": "make deploy 9", "steps": ["make deploy 9"],
            "deploy_command": "make deploy 9", "at": AT}  # fmt: skip
@@ -625,6 +781,11 @@ OWED = {"state": "owed", "steps": ["./a 9", "./b"], "command": "./a 9", "exit": 
           "why": "its close ended before recording how the deploy ended", "at": AT}, False,
          "009-other's deploy stopped (its close ended before recording how the deploy ended); "
          f"{WAY}"),
+        # 516 R7: a handover, its person's command when it printed one, else its own line.
+        (WAITING, False,
+         f"009-other's deploy is waiting on you (exit 77): ! make deploy -- 9; {HANDED}"),
+        ({k: v for k, v in WAITING.items() if k != "person_command"}, False,
+         f"009-other's deploy is waiting on you (exit 77): make: *** Error 77; {HANDED}"),
     ],
 )  # fmt: skip
 def test_each_deploy_line_says_only_what_happened(entry, running, said) -> None:
@@ -636,7 +797,7 @@ def test_each_deploy_line_says_only_what_happened(entry, running, said) -> None:
     assert got == said
     for word in ("fix", "by hand", "SDLC-OWED"):
         assert word not in got, word
-    if entry["state"] == "stopped":
+    if entry["state"] in ("stopped", "waiting"):
         trained = sdlc.deploy_line("009-other", entry, train=True, running=running)
         assert trained == said + ", then /sdlc-factory:land"
 

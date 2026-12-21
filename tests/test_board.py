@@ -1590,6 +1590,14 @@ PRECEDENCE = [
     ("shipping asking", {"shipping": {"step": "asking", "since": "2026-12-04T00:00:00Z"}},
      "answer ship's question in the session running /sdlc:ship 016 (rerun it if that session "
      "ended)"),
+    # 456 R5, 516 R16: a patch round under way, at `test` or on a change a train put back.
+    ("patching", {"stage": "test", "patch": {"round": 1, "state": "running", "why": None}},
+     "the factory is patching it, in patch round 1: wait for it, or /sdlc-factory:build 016 if "
+     "its session ended"),
+    ("patching put back",
+     {"stage": "shipped", "put_back": True, "patch": {"round": 2, "state": "running", "why": None}},
+     "the factory is patching it, in patch round 2: wait for it, or /sdlc-factory:build 016 if "
+     "its session ended"),
     ("landing stopped", {"progress": {"kind": "land", "stopped": True, "after": "gate"}},
      "the landing stopped at gate: fix what it names, then /sdlc-factory:land 016, or "
      "/sdlc:ship 016 by hand"),
@@ -6329,6 +6337,43 @@ def test_a_stopped_deploy_drawer_shows_its_lines_and_the_way_on() -> None:
                 assert word not in text, (word, d["change"])
 
 
+WAITING_DEPLOY = {
+    "change": "294-open-six", "state": "waiting", "command": "make deploy 294", "since": AT,
+    "running": False, "train": False, "exit": 77, "line": "make: Error 77",
+    "tail": {"stdout": ['{"command": "! make deploy -- 294"}'], "stderr": ["make: Error 77"]},
+    "person_command": "! make deploy -- 294",
+    "said": "294-open-six's deploy is waiting on you (exit 77): ! make deploy -- 294; once you've "
+            "done it, sdlc.py deployed 294",
+}  # fmt: skip
+
+
+@needs_node
+def test_a_waiting_deploy_card_and_drawer_say_its_yours() -> None:
+    """516 R8: a deploy that handed the rest to the person is a card in the attention band, its
+    badge `deploy · waiting on you`, never stopped; its drawer says it was handed to you and how
+    it exited, shows the person's command as code to copy when there is one, then `sdlc.py
+    deployed <NNN>`, and `/sdlc-factory:land` while a train holds it."""
+    d = WAITING_DEPLOY
+    got = _run_cards("deployCard(input)", d)
+    assert got["attrs"]["class"] == "card deploy needs-you", got["attrs"]
+    assert _badge(got) == "deploy · waiting on you"
+    assert d["said"] in _text(got) and "stopped" not in _text(got), _text(got)
+    view = _run_cards("deployView(input)", d)
+    said = _text(view)
+    assert "handed to you (exited 77)" in said, said
+    assert "stopped" not in said and "its close stopped" not in said, said
+    assert "! make deploy -- 294" in [_text(n) for n in _nodes(view, "code")]
+    assert _copies(view) == ["! make deploy -- 294", "sdlc.py deployed 294"]
+    bare = {k: v for k, v in d.items() if k != "person_command"}
+    assert _copies(_run_cards("deployView(input)", bare)) == ["sdlc.py deployed 294"]
+    trained = _run_cards("deployView(input)", {**d, "train": True})
+    assert _copies(trained) == [
+        "! make deploy -- 294", "sdlc.py deployed 294", "/sdlc-factory:land"
+    ]  # fmt: skip
+    meta = _run_cards("deployMeta(input)", d)
+    assert "deploy · waiting on you" in _text(meta) and "exit 77" in _text(meta)
+
+
 @pytest.mark.portable
 def test_the_deploy_drawer_is_built_by_h() -> None:
     """463 R13: the deploy card, its view and its drawer build every node with `h()`, never
@@ -7219,3 +7264,243 @@ def test_an_agent_park_reads_as_memory_held_outside(repo) -> None:
     card = _cards(repo)["016-draft-tags"]
     labels = [s.get("label") or "" for s in card["progress"]["steps"]]
     assert any(lb.startswith("memory held outside the factory;") for lb in labels), labels
+
+
+# ---------------------------------------------------------------- 516: the patch round on the card
+
+PATCH_BASE = "BASE-TREE: " + "a" * 40 + "\n"
+PATCH_ASK = "ANSWER: D6\nDIRECTION: R1\nKEPT: land-1: code: say it louder\n" + PATCH_BASE
+PATCH_BUILDS = {"answers": ["D6"], "directions": ["R1"], "kept": ["land-1 code"]}
+GREEN = "GATE: PASS\n\n## Attempt 1\n\nVerdict: PASS\n"
+RED = "GATE: FAIL\n\n## Attempt 1\n\nVerdict: FAIL\n"
+
+
+def _patch_at(repo: Path, folder: Path, k: int, report=False, gate=None, vouch_gate=True,
+              reviews=(), end=None, vouch_ask=True) -> None:  # fmt: skip
+    """Patch round `k` of `folder` as far as its records say: its ask record (vouched or not), a
+    builder report, a gate record (vouched or not), reviewers' replies, and an end record."""
+    ask = f"build/patch-{k}.ask.md"
+    _vouch(repo, folder, ask, PATCH_ASK) if vouch_ask else _write(folder / ask, PATCH_ASK)
+    if report:
+        _write(folder / "build" / f"patch-{k}.md", "Patched.\n- BUILT: D6: built\n")
+    if gate:
+        rel = f"build/patch-{k}.gate.md"
+        _vouch(repo, folder, rel, gate) if vouch_gate else _write(folder / rel, gate)
+    for role in reviews:
+        _write(folder / "reviews" / f"patch-{k}" / f"{role}.md", "VERDICT: PASS\n")
+    if end == "done":
+        _vouch(repo, folder, f"build/patch-{k}.done.md", "DONE\nREVIEWED: yes\n")
+    elif end == "stop":
+        stop = "STOP\nWHY: the gate was red three times\n"
+        _vouch(repo, folder, f"build/patch-{k}.stop.md", stop)
+
+
+def _patch_row(k: int, built: bool, gate, state: str, reviews=(), why=None) -> dict:
+    replies = {role: {"verdict": "PASS", "changes": 0} for role in reviews}
+    return {"round": k, "built": built, "reviews": replies, "verified": None, "gate": gate,
+            "state": state, "why": why, "builds": PATCH_BUILDS}  # fmt: skip
+
+
+@pytest.mark.portable
+def test_patch_round_rows_read_each_state(repo) -> None:
+    """516 R11: a card's `patch_rounds` is one row per patch round whose ask record the ledger
+    vouches for, in round order, each its build report, vouched gate and replies read as a build
+    round's, its state and why by `patch_reading()`'s rule, and the ids its ask record builds: done
+    (reviewed and not), stopped, running at each step (a gate the ledger doesn't vouch for is no
+    gate); an unvouched ask record gives no row. The newest running round is the card's
+    `patching`."""
+    folder = _worktree(repo, "060-patch-rows", 2, "test", factory=True)
+    _patch_at(repo, folder, 1, report=True, gate=GREEN, reviews=["code", "docs"], end="done")
+    _patch_at(repo, folder, 2, report=True, gate=GREEN, end="done")
+    _patch_at(repo, folder, 3, report=True, gate=RED, end="stop")
+    _patch_at(repo, folder, 4, report=True, vouch_ask=False)
+    _patch_at(repo, folder, 5, report=True, gate=RED)
+    _patch_at(repo, folder, 6, report=True, gate=GREEN, reviews=["code"])
+    _patch_at(repo, folder, 7, report=True, gate=GREEN, vouch_gate=False)
+    _patch_at(repo, folder, 8)
+    card = _cards(repo)["060-patch-rows"]
+    assert card["patch_rounds"] == [
+        _patch_row(1, True, "PASS", "done", ["code", "docs"]),
+        _patch_row(2, True, "PASS", "done"),
+        _patch_row(3, True, "FAIL", "stopped", why="the gate was red three times"),
+        _patch_row(5, True, "FAIL", "running"),
+        _patch_row(6, True, "PASS", "running", ["code"]),
+        _patch_row(7, True, None, "running"),
+        _patch_row(8, False, None, "running"),
+    ], card["patch_rounds"]
+    assert card["patch"] == {"round": 8, "state": "running", "why": None}
+    assert (card["patching"]["round"], card["patching"]["step"]) == (8, "build"), card["patching"]
+    # A ledger that won't read vouches for nothing: no rows at all.
+    assert sdlc.run_records.patch_round_rows(folder, None) == []
+
+
+def _patching_of(row: dict, stage: str = "test", put_back: bool = False) -> dict | None:
+    return board._patching({"stage": stage, "put_back": put_back, "patch_rounds": [
+        _patch_row(1, True, "PASS", "done"), row]})  # fmt: skip
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    ("row", "step", "label"),
+    [
+        (_patch_row(2, False, None, "running"), "build", "build"),
+        (_patch_row(2, True, None, "running"), "gate", "gate"),
+        (_patch_row(2, True, "FAIL", "running"), "gate", "fixing"),
+        (_patch_row(2, True, "PASS", "running"), "review", "reviews 0"),
+        (_patch_row(2, True, "PASS", "running", ["code", "ux"]), "review", "reviews 2"),
+    ],
+)  # fmt: skip
+def test_the_patching_step_follows_the_records(row, step, label) -> None:
+    """516 R14: while the newest patch round runs, at `test` or on a put-back change at `shipped`,
+    the card's `patching` reading takes its live step from the round's records alone: no report
+    is `build`, a report and no vouched gate `gate`, a red gate `gate` labelled `fixing`, a green
+    one `review` labelled `reviews <n>`; each step before it done, each after it to do."""
+    for stage, put_back in (("test", False), ("shipped", True)):
+        got = _patching_of(row, stage, put_back)
+        assert (got["round"], got["step"], got["label"]) == (2, step, label), got
+        assert got["builds"] == PATCH_BUILDS
+        names = [s["name"] for s in got["steps"]]
+        assert names == ["build", "gate", "review"], got["steps"]
+        at = names.index(step)
+        assert [s["state"] for s in got["steps"]] == (
+            ["done"] * at + ["current"] + ["todo"] * (2 - at)
+        ), got["steps"]
+        assert got["steps"][at]["label"] == label
+
+
+@pytest.mark.portable
+def test_a_round_that_ended_or_a_stage_past_it_is_no_patching() -> None:
+    """516 R14: a done or stopped newest round gives no `patching` reading, nor does a running one
+    at any stage but `test`, or at `shipped` on a change no train put back."""
+    running = _patch_row(2, True, "FAIL", "running")
+    assert _patching_of(_patch_row(2, True, "PASS", "done")) is None
+    assert _patching_of(_patch_row(2, True, "FAIL", "stopped", why="red")) is None
+    assert _patching_of(running, "build") is None
+    assert _patching_of(running, "shipped") is None
+    assert board._patching({"stage": "test", "put_back": False, "patch_rounds": []}) is None
+    assert board._patching({"stage": "test"}) is None
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(("stage", "put_back"), [("test", False), ("shipped", True)])
+def test_a_stopped_landing_being_patched_says_wait(stage, put_back) -> None:
+    """516, patch round 1: while a patch round runs on a change whose landing stopped, at `test`
+    or put back at `shipped`, the row and its hover say the round is running and to wait for it,
+    never to fix it and land; its needs and column are the stopped landing's either way, and once
+    no round runs the row asks for the fix again."""
+    row = _patch_row(2, True, "FAIL", "running")
+    fields = {"stage": stage, "put_back": put_back, "decision": "READY", "progress": LAND_STOP,
+              "land_stop": {"after": "gate", "problems": LAND_STOP["problems"]}}  # fmt: skip
+    live = _decided(**fields, patch={"round": 2, "state": "running", "why": None},
+                    patching=_patching_of(row, stage, put_back))  # fmt: skip
+    yours = live["yours"]
+    assert (yours["state"], yours["icon"], yours["words"]) == (
+        "landing-stopped", "stop", "Landing stopped at gate · patch round 2 is fixing it, wait",
+    ), yours  # fmt: skip
+    why = "The landing stopped, and patch round 2 is running to fix it: wait for it."
+    assert yours["why"] == why, yours["why"]
+    assert yours["command"].startswith("the factory is patching it, in patch round 2: wait for it")
+    over = _decided(**fields, patch={"round": 2, "state": "done", "why": None}, patching=None)
+    assert over["yours"]["words"] == "Landing stopped at gate · fix it, then land again"
+    assert over["yours"]["why"] == board.YOURS_WHY["landing-stopped"]
+    for card in (live, over):
+        assert (card["needs"], card["column"]) == (["landing stopped at gate"], "needs-you"), card
+
+
+@pytest.mark.portable
+def test_a_stopped_landing_being_patched_says_wait_from_its_files(repo) -> None:
+    """516, patch round 1, read through `_cards()`: a landing's own stop record beside a patch
+    round's ask record gives the waiting row, and the round's end the asking one."""
+    folder = _landing_at(repo, "stop", "test", after="gate", problems=("the gate was red",))
+    _patch_at(repo, folder, 1)
+    card = _cards(repo)[folder.name]
+    assert card["land_stop"] and card["patching"], (card["land_stop"], card["patching"])
+    assert card["yours"]["words"] == "Landing stopped at gate · patch round 1 is fixing it, wait"
+    _patch_at(repo, folder, 1, report=True, gate=GREEN, end="done")
+    words = _cards(repo)[folder.name]["yours"]["words"]
+    assert words == "Landing stopped at gate · fix it, then land again", words
+
+
+def _cells(row) -> tuple[str, list[str]]:
+    """A round row's label and each step cell's text, in order."""
+    spans = [n for n in row["kids"] if isinstance(n, dict) and n.get("tag") == "span"]
+    return _text(spans[0]), [_text(s) for s in spans[1:]]
+
+
+@needs_node
+def test_a_patch_row_says_each_step() -> None:
+    """516 R13: a patch round's row is `P<k>` and four cells, build, gate, review and its end,
+    each its state in words: `reviews <n>`, or `no review` for a done round with none; the end
+    `done`, `stopped` with its why as the title, or nothing yet while it runs; the card's
+    `patching` reading marks its live step on the running round's row alone."""
+    done = _patch_row(1, True, "PASS", "done", ["code", "docs"])
+    quiet = _patch_row(2, True, "PASS", "done")
+    stopped = _patch_row(3, True, "FAIL", "stopped", why="the gate was red three times")
+    running = _patch_row(4, True, "FAIL", "running")
+    live = _patching_of(running)
+    rows = _run_cards(
+        "input.rows.map((r) => patchRow(r, `P${r.round}`, input.live))",
+        {"rows": [done, quiet, stopped, running], "live": live},
+    )
+    assert [_cells(r) for r in rows] == [
+        ("P1", ["✓ build", "✓ gate", "✓ reviews 2", "✓ done"]),
+        ("P2", ["✓ build", "✓ gate", "✓ no review", "✓ done"]),
+        ("P3", ["✓ build", "gate FAIL", "reviews 0", "stopped"]),
+        ("P4", ["✓ build", "now: fixing", "reviews 0", ""]),
+    ], [_cells(r) for r in rows]
+    [end] = [n for n in _nodes(rows[2], "span") if _text(n) == "stopped"]
+    assert end["attrs"]["title"] == "the gate was red three times", end
+    unmarked = _run_cards("patchRow(input, 'P4', null)", running)
+    assert _cells(unmarked)[1] == ["✓ build", "gate FAIL", "reviews 0", ""]
+
+
+PATCH_CARD = {**CARD, "stage": "test", "column": "building",
+              "rounds": [{"round": 1, "built": True, "reviews": {}, "verified": None,
+                          "gate": "PASS"}],
+              "land_rounds": [{"round": 1, "built": False, "reviews": {}, "verified": None,
+                               "gate": "FAIL"}],
+              "progress": {"kind": "land", "stopped": True, "round": 1, "step": "gate",
+                           "steps": [{"name": "gate", "state": "stopped", "label": "gate"}],
+                           "elapsed": 30, "after": "gate", "problems": ["red"]}}  # fmt: skip
+
+
+@needs_node
+def test_a_patching_card_says_patching_now() -> None:
+    """516 R13, R14, R15: a card in a patch round has its rows B, then P, then L; its `→ now:`
+    line is `patching · <label>` in place of the landing's, with none of the landing's notes; and
+    under the rows one line names what the round builds, by id alone."""
+    row = _patch_row(2, True, "FAIL", "running")
+    c = {**PATCH_CARD, "patch_rounds": [_patch_row(1, True, "PASS", "done"), row],
+         "patching": _patching_of(row)}  # fmt: skip
+    got = _run_cards("roundRows(input)", c)
+    labels = [_text(n) for n in _nodes(got, "span") if n["attrs"].get("class") == "r"]
+    assert labels == ["B1", "P1", "P2", "L1"], labels
+    [now] = [n for n in _nodes(got, "div") if n["attrs"].get("class") == "now-line"]
+    assert _text(now) == "→ now: patching · fixing", _text(now)
+    said = _text(got)
+    assert "P2 builds: D6, R1, land-1 code" in said, said
+    assert "30s so far" not in said, "the landing's notes stay out"
+    # With no patch round under way, the landing's line is as it was.
+    plain = _run_cards("roundRows(input)", {**c, "patching": None})
+    [now] = [n for n in _nodes(plain, "div") if n["attrs"].get("class") == "now-line"]
+    assert _text(now).startswith("→ now: landing L1 · "), _text(now)
+    assert "builds:" not in _text(plain)
+
+
+@needs_node
+def test_the_builds_line_names_ids_alone(repo) -> None:
+    """516 R15: the card names what its patch round builds by id alone: none of the words the
+    ledger gives D6 or the kept change appears on the card."""
+    folder = _worktree(repo, "061-patch-ids", 2, "test", factory=True)
+    _write(folder / "decisions.md", "# Decisions\n\n- [x] D6 (code round 1, default): Page the "
+           "drafts list at fifty? → decided: a hundred and twenty\n")  # fmt: skip
+    _patch_at(repo, folder, 1, report=True, gate=RED)
+    card = _cards(repo)["061-patch-ids"]
+    assert card["patching"]["label"] == "fixing", card["patching"]
+    tree = _run_cards("card(input)", card)
+    text = _text(tree)
+    assert "P1 builds: D6, R1, land-1 code" in text, text
+    [pill] = [n for n in _nodes(tree, "span") if n["attrs"].get("class") == "pill"]
+    assert _text(pill) == "patching · fixing", "a collapsed card says it too"
+    for words in ("Page the drafts", "hundred and twenty", "say it louder"):
+        assert words not in text, words

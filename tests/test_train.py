@@ -5980,6 +5980,53 @@ def test_train_run_stops_after_a_close_whose_deploy_stopped(
     assert out["deploys"] == [{"change": "002-bb", **deploy}]
 
 
+WAITING = {"state": "waiting", "exit": 77, "line": "make: Error 77", "command": "make deploy 002",
+           "tail": {"stdout": [], "stderr": ["make: Error 77"]},
+           "person_command": "! make deploy -- 2"}  # fmt: skip
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    ("deploy", "said"),
+    [
+        (WAITING, "002-bb landed, but its deploy is waiting on you (exit 77): ! make deploy -- 2"),
+        ({k: v for k, v in WAITING.items() if k != "person_command"},
+         "002-bb landed, but its deploy is waiting on you (exit 77): make: Error 77"),
+    ],
+)  # fmt: skip
+def test_train_run_stops_at_a_waiting_deploy(tmp_path, capsys, monkeypatch, deploy, said) -> None:
+    """516 R9: a close whose deploy handed the rest to the person stops the loop, the change
+    landed, as a stopped one does: the person's step is owed before the next change lands. Its
+    reason says it waits on you, with the person's command, else its own line."""
+    result = {"out": {"done": ["merge"], "deploy": deploy}}
+    code, out, ran = _stubbed_loop(tmp_path, capsys, monkeypatch, _step("close"), result)
+    assert code == 1 and len(ran) == 1, out
+    stopped = out["stopped"]
+    assert (stopped["next"], stopped["change"]) == ("close", "002-bb"), stopped
+    assert stopped["reason"] == said, stopped
+    assert out["deploys"] == [{"change": "002-bb", **deploy}]
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    "deploy",
+    [
+        WAITING,
+        {k: v for k, v in WAITING.items() if k != "person_command"},
+        {"state": "stopped", "exit": 77, "line": '{"run": "./admin.sh 2"}'},
+        {"state": "stopped", "exit": None, "line": "timed out after 1800s"},
+        {"state": "stopped", "exit": None, "why": "the push was refused"},
+        {"state": "stopped", "exit": None, "why": "its close ended", "started": "t"},
+        {"state": "stopped", "exit": 3},
+    ],
+)
+def test_deploy_said_agrees_with_deploy_line(deploy) -> None:
+    """516 R9: the train's words for how a deploy ended are `sdlc.py`'s `deploy_line()`'s, for a
+    waiting deploy and a stopped one alike: the line opens with `<change>'s deploy ` and them."""
+    line = sdlc.deploy_line("002-bb", deploy)
+    assert line.startswith(f"002-bb's deploy {factory.train.deploy_said(deploy)}; "), line
+
+
 @pytest.mark.portable
 def test_a_refused_push_and_a_stopped_deploy_are_both_named(tmp_path, capsys, monkeypatch) -> None:
     """448 R13, 488 R13: with the push refused too, the stop names both, the push's way first."""

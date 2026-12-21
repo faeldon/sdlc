@@ -864,6 +864,38 @@ function pastRow(r, label, reworked, live) {
     cells.map(([key, cell]) => (live && live.name === key ? stepCell(live.state, live.label) : cell)));
 }
 
+// A patch round's row (516 R13): its build, gate, reviews and end, each in words, the end `done`,
+// `stopped` with its why as the title, or nothing yet while it runs; `live`, the card's
+// `patching` reading, marks the step under way on its own round's row alone.
+function patchRow(r, label, live) {
+  const n = Object.keys(r.reviews).length;
+  const done = (yes) => (yes ? "done" : "todo");
+  const end = r.state === "done" ? stepCell("done", "done")
+    : r.state === "stopped" ? h("span", { class: "step stopped", title: r.why || null }, "stopped")
+    : h("span", { class: "step todo", title: "not ended yet" }, "");
+  const cells = [
+    ["build", stepCell(done(r.built), "build", "builder report")],
+    ["gate", stepCell(done(r.gate === "PASS"), r.gate === "PASS" ? "gate" : `gate ${r.gate || "–"}`,
+      `gate: ${r.gate || "no vouched record"}`)],
+    ["review", stepCell(done(n > 0 || r.state === "done"), !n && r.state === "done" ? "no review" : `reviews ${n}`,
+      reviewsSaid(r))],
+    ["end", end],
+  ];
+  const steps = live && live.round === r.round ? live.steps : [];
+  return h("div", { class: "round-row" }, h("span", { class: "r" }, label),
+    cells.map(([key, cell]) => {
+      const step = steps.find((s) => s.name === key && s.state === "current");
+      return step ? stepCell("current", step.label) : cell;
+    }));
+}
+
+// What the patch round under way builds (516 R15), by id alone: never an answer's words.
+function patchBuilds(c) {
+  const b = c.patching && c.patching.builds;
+  const ids = b ? [...b.answers, ...b.directions, ...b.kept] : [];
+  return ids.length ? h("div", { class: "meta" }, `P${c.patching.round} builds: ${ids.join(", ")}`) : null;
+}
+
 function roundRows(c) {
   const p = c.progress;
   const build = p && p.kind === "build" ? p : null;
@@ -878,13 +910,21 @@ function roundRows(c) {
       build.steps.filter((s) => s.name !== "approve").map((s) => stepCell(s.state, s.label,
         s.name === "review" ? reviewsSaid(r) : s.name === "gate" && r ? `gate: ${r.gate || "no vouched record"}` : null))));
   }
+  // A patch round's rows (516 R13) between the build's and the landing's, the one under way marked.
+  for (const r of c.patch_rounds || []) rows.push(patchRow(r, `P${r.round}`, c.patching));
   const land = p && p.kind === "land" ? p : null;
   const live = p ? p.steps.find((s) => s.state !== "done" && s.state !== "todo") : null;
   for (const r of c.land_rounds || []) {
     rows.push(pastRow(r, `L${r.round}`, false, land && land.round === r.round ? live : null));
   }
   const parts = rows.length ? [h("div", { class: "round-rows" }, rows)] : [];
-  if (p) {
+  const builds = patchBuilds(c);
+  if (builds) parts.push(builds);
+  if (c.patching) {
+    // A patch round under way (516 R14) is what happens now, in place of the build's or the
+    // landing's line and notes.
+    parts.push(h("div", { class: "now-line" }, `→ now: patching · ${c.patching.label}`));
+  } else if (p) {
     const said = live ? `${live.state === "current" ? "" : STEP_WORDS[live.state] || ""}${live.label}` : p.step;
     parts.push(h("div", { class: "now-line" }, `→ now: ${land ? `landing${p.round ? ` L${p.round}` : ""} · ` : ""}${said}`));
     parts.push(...progressNotes(p));
@@ -1079,10 +1119,11 @@ function card(c) {
     c.rebasing ? h("span", { class: "badge rebasing" }, "rebasing") : null,
     c.opened_by === "autopilot" ? h("span", { class: "badge autopilot" }, "autopilot") : null,
   ].filter(Boolean);
-  // A collapsed card's pill (457 R10): its live step, else its first badge; its row, still shown,
-  // says what it waits on.
+  // A collapsed card's pill (457 R10): a patch round's step under way (516), else its live step,
+  // else its first badge; its row, still shown, says what it waits on.
   const live = factory && c.progress ? c.progress.steps.find((s) => s.state !== "done" && s.state !== "todo") : null;
-  const pill = live ? h("span", { class: "pill" }, `${STEP_WORDS[live.state] || ""}${live.label}`)
+  const pill = c.patching ? h("span", { class: "pill" }, `patching · ${c.patching.label}`)
+    : live ? h("span", { class: "pill" }, `${STEP_WORDS[live.state] || ""}${live.label}`)
     : badges.length ? h("span", { class: "pill" }, badges[0].textContent) : null;
   const body = h("div", { class: "card-body" },
     meta.length ? h("div", { class: "meta" }, meta) : null,
@@ -1140,9 +1181,11 @@ function seedCard(d) {
 
 // A landed change's open deploy (448 R11, 488 R10), facts alone: one its close still runs is a
 // card in Landing; any other is the person's, in the attention band. Never a change card. It
-// opens its own drawer (463 R13), its badge what happened in words.
+// opens its own drawer (463 R13), its badge what happened in words: one that handed the rest to
+// the person (516) is waiting on them, never stopped.
 function deployWords(d) {
-  return d.running ? "deploying" : d.state === "deploying" ? "close stopped" : d.state;
+  return d.running ? "deploying" : d.state === "deploying" ? "close stopped"
+    : d.state === "waiting" ? "waiting on you" : d.state;
 }
 function deployCard(d) {
   return h("button", { class: `card deploy ${d.running ? "landing" : "needs-you"}`, type: "button",
@@ -1162,8 +1205,10 @@ function deployMeta(d) {
   ].filter(Boolean);
 }
 
-// How a stopped deploy ended, from its own fields, as `sdlc.py`'s `deploy_ended()` says it.
+// How a stopped deploy ended, from its own fields, as `sdlc.py`'s `deploy_ended()` says it; a
+// waiting one was handed to the person by its exit (516 R8).
 function deployEnded(d) {
+  if (d.state === "waiting") return `handed to you (exited ${d.exit})`;
   if (d.exit !== null && d.exit !== undefined) return `exited ${d.exit}`;
   if (d.why) return d.started ? d.why : `never ran: ${d.why}`;
   return String(d.line || "").startsWith("timed out") ? "timed out" : "no exit";
@@ -1177,10 +1222,12 @@ function tailBlock(label, lines) {
 
 // The deploy drawer's view (488 R10), from `/state.json`'s `deploys` alone: the command and how it
 // ended, each stream's last lines as printed, and the way on: nothing while it runs; a crashed
-// close's rerun; else `sdlc.py deployed <NNN>`, then the landing only while a train holds it.
+// close's rerun; else `sdlc.py deployed <NNN>`, then the landing only while a train holds it. A
+// handover's (516 R8) first copies the person's command it printed, as text, never run.
 function deployView(d) {
   const number = d.change.split("-")[0];
-  const ended = d.running ? "running" : d.state === "stopped" ? deployEnded(d) : "its close stopped";
+  const ended = d.running ? "running"
+    : d.state === "stopped" || d.state === "waiting" ? deployEnded(d) : "its close stopped";
   const out = [h("h4", {}, "The command"),
     h("p", {}, d.command ? h("code", {}, d.command) : "the deploy command wasn't kept", ` · ${ended}`)];
   if (d.tail) {
@@ -1192,6 +1239,10 @@ function deployView(d) {
     out.push(h("p", {}, "Its close is running it."));
   } else if (d.state === "deploying") {
     out.push(h("p", {}, `Rerun /sdlc:close ${number}`), copyable(`/sdlc:close ${number}`));
+  } else if (d.state === "waiting") {
+    if (d.person_command) out.push(h("p", {}, "Your step, as the deploy printed it:"), copyable(d.person_command));
+    out.push(h("p", {}, "Once you've done it:"), copyable(`sdlc.py deployed ${number}`));
+    if (d.train) out.push(copyable("/sdlc-factory:land"));
   } else {
     out.push(h("p", {}, "Once you've done what it says:"), copyable(`sdlc.py deployed ${number}`));
     if (d.train) out.push(copyable("/sdlc-factory:land"));
