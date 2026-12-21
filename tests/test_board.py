@@ -39,6 +39,10 @@ def _load(name: str, path: Path):
 sdlc = _load("sdlc_board_under_test", ROOT / "scripts" / "sdlc.py")
 factory = _load("factory_board_pins", ROOT / "plugins" / "factory" / "scripts" / "factory.py")
 board = sdlc._load_board()
+# A test that runs the page's script under node (`_run_cards()`) is marked so.
+needs_node = pytest.mark.skipif(
+    not shutil.which("node"), reason="needs node to run the page's script"
+)
 
 INTENT = """\
 ---
@@ -301,12 +305,18 @@ def test_a_factory_card_never_reads_a_hand_gate(repo) -> None:
     assert _cards(repo)["001-reopen-drafts"]["gate"] is None
 
 
-@pytest.mark.portable
+@needs_node
 def test_the_gate_badge_is_built_as_text() -> None:
-    """091 R10: the badge is a node of `h()`'s, only for a record that is current."""
-    page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
-    assert '"gate green"' in page and '"gate red"' in page
-    assert re.search(r"c\.gate && c\.gate\.current\s*\?\s*h\(", page)
+    """091 R10: the badge is a node of `h()`'s, its words its text, only for a record that is
+    current: `card()` run under node."""
+    gate = {"current": True, "verdict": "PASS", "command": None}
+    cards = [{**CARD, "gate": gate}, {**CARD, "gate": {**gate, "verdict": "FAIL"}},
+             {**CARD, "gate": {**gate, "current": False}}, CARD]  # fmt: skip
+    got = _run_cards("input.map(card)", cards)
+    badges = [[(n["attrs"]["class"], _text(n)) for n in _nodes(t, "span")
+               if "gate-" in n["attrs"].get("class", "")] for t in got]  # fmt: skip
+    assert badges == [[("badge gate-green", "gate green")], [("badge gate-red", "gate red")],
+                      [], []], badges  # fmt: skip
 
 
 @pytest.mark.portable
@@ -896,13 +906,34 @@ def test_an_early_stop_shows_on_the_card(repo) -> None:
     _write(folder / factory.run_records.STEP, factory.step_text(out, "2026-11-17T10:00:00Z"))
     assert _cards(repo)["016-draft-tags"]["progress"]["steps"][-1]["label"] == "approve (stuck)"
     assert card["column"] == "building" and card["needs"] == [], "the approver is still to decide"
-    script = _page_parts()[1]
-    row = re.search(r"function progressNotes\(p\) \{(.*?)\n\}", script, re.S).group(1)
-    # 283: the approver, not the person, weighs an early stop: a neutral state line, never red.
-    assert re.search(r"earlyReasons\(p\).*\"state\".*stopped early", row, re.S), row
-    reasons = re.search(r"function earlyReasons\(p\) \{(.*?)\n\}", script, re.S).group(1)
-    assert "early.stuck" in reasons and "early.untestable" in reasons, reasons
-    assert '"flag"' not in row, "283: no early-stop line is a red flag"
+
+
+@needs_node
+def test_an_early_stop_is_a_state_line_never_a_flag() -> None:
+    """2026-11-18-33, 283: the page says an early stop on a neutral state line, never red, since
+    the approver weighs it: one reason in full, stuck or untestable, more counted, folding under
+    the card."""
+    stuck, line = "code: src/a.py:1: rename a", "R4: judged by eye, no test can show it"
+    p = {"kind": "build", "fraction": None, "elapsed": None, "steps": []}
+    both = {**p, "early": {"stuck": [stuck], "untestable": [line]}}
+    got = _run_cards("[...input.slice(0, 3).map(progressNotes), card(input[3])]", [
+        {**p, "early": {"stuck": [stuck], "untestable": []}},
+        {**p, "early": {"stuck": [], "untestable": [line]}},
+        both,
+        {**CARD, "mode": "factory", "progress": {**both, "step": "approve"}},
+    ])  # fmt: skip
+    said = [[(n["attrs"]["class"], _text(n)) for n in notes] for notes in got[:3]]
+    assert said == [
+        [("state", f"stopped early: kept two rounds running: {stuck}")],
+        [("state", f"stopped early: no test can show {line}")],
+        [("state", "stopped early, for the approver: 2 reasons")],
+    ], said
+    [fold] = _nodes(got[3], "details")
+    assert _text(_nodes(fold, "summary")) == "2 reasons it stopped early"
+    assert [_text(li) for li in _nodes(fold, "li")] == [
+        f"kept two rounds running: {stuck}", f"no test can show {line}"
+    ]  # fmt: skip
+    assert not [n for t in got[:3] for n in t if "flag" in n["attrs"]["class"]], "never red"
 
 
 @pytest.mark.portable
@@ -1328,26 +1359,45 @@ def test_the_bar_is_drawn_from_the_capped_fraction() -> None:
     assert sorted(widths) == sorted([
         "Math.round(p.fraction * 100)", "Math.round(Math.min(high, 1) * 100)",
     ]), widths  # fmt: skip
-    assert "const slots = Number.isInteger(m.slots) && m.slots >= 0 ? m.slots : 0;" in script
     rest = re.sub(r"style: `width: \$\{.*?\}%`", "", script)
     rest = rest.replace("style: `--slots: ${slots}`", "", 1)
     assert "style" not in rest, "no other style is set"
-    assert "typical" in script and "files touched" in script and "estimate" not in script
-    assert "function progressNotes(" in script and "progressNotes(p)" in script
 
 
-@pytest.mark.portable
+@needs_node
+def test_the_bar_fills_to_the_steps_fraction() -> None:
+    """R13, 455 R18: `progressNotes()` draws the bar at the step's fraction of its typical time,
+    the time against the typical as text, and the plan's files touched."""
+    p = {"kind": "build", "fraction": 0.42, "elapsed": 16, "typical": 38, "steps": [],
+         "early": None, "plan": {"touched": 2, "named": 5}}  # fmt: skip
+    got = _run_cards("progressNotes(input)", p)
+    assert [n["kids"][0]["attrs"]["style"] for n in got if n["attrs"]["class"] == "bar"] == [
+        "width: 42%"
+    ], got
+    meta = [_text(n) for n in got if n["attrs"]["class"] == "meta"]
+    assert meta == ["16s · ~38s typical", "plan: 2 of 5 files touched"], meta
+
+
+@needs_node
 def test_a_step_s_state_is_in_its_text_and_the_bar_is_hidden_from_assistive_tech() -> None:
     """Round 1's ux changes: a step's state is said in its text, not by colour alone, and the bar,
-    inside the card's button where a role would be dropped, is hidden; its figures are text."""
-    page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
-    script = re.search(r"<script>(.*?)</script>", page, re.S).group(1)
-    words = re.search(r"const STEP_WORDS = \{(.*?)\};", script, re.S)
-    assert words, "each state has its own words"
-    for state in ("done", "current", "paused", "stopped"):
-        assert re.search(rf'\b{state}: "[^"]+"', words.group(1)), state
-    assert "progressbar" not in script
-    assert re.search(r'class: "bar", "aria-hidden": "true"', script)
+    inside the card's button where a role would be dropped, is hidden; its figures are text.
+    222 R16: a parked step says so too."""
+    states = ["done", "current", "paused", "parked", "stopped", "todo"]
+    p = {"kind": "build", "fraction": 0.5, "elapsed": 16, "typical": 32, "steps": [],
+         "early": None}  # fmt: skip
+    cells, notes = _run_cards(
+        "[input.states.map((s) => stepCell(s, 'gate')), progressNotes(input.p)]",
+        {"states": states, "p": p},
+    )
+    assert [(c["attrs"]["class"], _text(c)) for c in cells] == [
+        ("step done", "✓ gate"), ("step current", "now: gate"),
+        ("step paused", "waiting on you: gate"), ("step parked", "⏸ gate"),
+        ("step stopped", "stopped: gate"), ("step todo", "gate"),
+    ]  # fmt: skip
+    [bar] = [n for n in notes if n["attrs"]["class"] == "bar"]
+    assert bar["attrs"] == {"class": "bar", "aria-hidden": "true"}, "hidden, and no role"
+    assert [_text(n) for n in notes if n["attrs"]["class"] == "meta"] == ["16s · ~32s typical"]
 
 
 def _page_parts() -> tuple[str, str]:
@@ -1780,12 +1830,13 @@ def test_a_shipped_change_whose_landing_rebase_is_stopped_keeps_its_card(repo) -
     assert _cards(repo)["030-draft-land"]["rebasing"] is False
 
 
-@pytest.mark.portable
+@needs_node
 def test_the_rebasing_badge_is_built_as_text() -> None:
-    page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
-    assert re.search(
-        r'c\.rebasing\s*\?\s*h\("span", \{ class: "badge rebasing" \}, "rebasing"\)', page
-    )
+    """A card rebasing carries a `rebasing` badge, its word its text; one that isn't, none."""
+    got = _run_cards("input.map(card)", [{**CARD, "rebasing": True}, CARD])
+    badges = [[_text(n) for n in _nodes(t, "span")
+               if n["attrs"].get("class") == "badge rebasing"] for t in got]  # fmt: skip
+    assert badges == [["rebasing"], []], badges
 
 
 def _touch_later(path: Path, text: str) -> None:
@@ -2295,47 +2346,66 @@ def test_status_reads_a_malformed_open_line_as_a_problem(repo, monkeypatch, caps
 
 @pytest.mark.portable
 def test_a_card_says_what_it_needs_once() -> None:
-    """457 R9: the card says what it waits on in its one row alone: no `needs you:`, `flag`,
-    stalled or `next:` line, no problems fold and no `escalated: answered` badge, and their CSS
-    gone with them; the row sits under the title, outside the body a collapsed card hides; every
-    node is built, never parsed."""
+    """457 R9: the CSS of the lines a card no longer draws (`needs you:`, stalled, `next:`, the
+    `escalated: answered` badge) is gone with them, and every node is built, never parsed. What
+    `card()` draws is run under node in `test_a_card_says_what_it_needs_in_its_row_alone`, and
+    where its row sits in `test_a_card_draws_its_action_row`."""
     page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
-    css, script = _page_parts()
-    body = re.search(r"function card\(c\) \{(.*?)\n\}", script, re.S).group(1)
-    for gone in ("needs you:", 'class: "flag"', 'class: "needs"', "stalled at", '"next: "',
-                 "escalated: answered", "the approver escalated it to you", "waits on you",
-                 "fold(c.change,", "unbuilt_row", "c.answered"):  # fmt: skip
-        assert gone not in body, gone
-    inner = body[body.index("const body = h(") : body.index("const button = h(")]
-    button = body[body.index("const button = h(") :]
-    assert "actionRow(c)" not in inner, "outside the body a collapsed card hides"
-    title = button.index('h("div", { class: "title" }')
-    assert title < button.index("actionRow(c)") < button.index("sizeLine(c)"), "under the title"
+    css, _ = _page_parts()
     for rule in (".needs {", ".pill.pill-needs", ".pill.pill-stall", ".badge.answered",
                  ".foot .next", ".d-needs"):  # fmt: skip
         assert rule not in css, rule
     for sink in ("innerHTML", "outerHTML", "insertAdjacentHTML"):
         assert sink not in page, sink
-    assert '{ key: "needs-you", label: "Needs you", who: "what each card says it needs" }' in script
+
+
+@needs_node
+def test_a_card_says_what_it_needs_in_its_row_alone() -> None:
+    """457 R9: a card waiting on the person, in every row state, says what it waits on in its one
+    row alone: no `needs you:`, `flag`, stalled or `next:` line, no problems fold and no
+    `escalated: answered` badge; Needs you's subtitle says each card says it."""
+    cards = _waiting_cards()
+    got, who = _run_cards(
+        '[input.map(card), COLUMNS.find((c) => c.key === "needs-you").who]', cards
+    )
+    assert who == "what each card says it needs"
+    for card, tree in zip(cards, got, strict=True):
+        text = _text(tree)
+        assert len([n for n in _nodes(tree) if "data-yours" in n["attrs"]]) == 1, card["change"]
+        assert text.count(card["yours"]["words"]) == 1, (card["yours"]["words"], text)
+        for gone in ("needs you:", "stalled at", "next: ", "escalated: answered",
+                     "the approver escalated it to you", "waits on you"):  # fmt: skip
+            assert gone not in text, (gone, text)
+        assert not {n["attrs"].get("class") for n in _nodes(tree)} & {"flag", "needs"}
+        assert not _nodes(tree, "details"), "no problems fold"
 
 
 @pytest.mark.portable
 def test_the_render_key_holds_what_is_shown() -> None:
     """R13 (2026-11-17-50): a poll rebuilds the board only when what a person sees changes, so
-    the key holds seconds as the page renders them, never raw."""
+    `render()`'s key is the state through `shownAs()`, which
+    `test_shown_as_holds_each_figure_as_the_page_shows_it` runs under node."""
     _, script = _page_parts()
     keys = re.findall(r"JSON\.stringify\(([^)]*\]?[^)]*)\)", script)
     # 287: the seed cards and the register are in the one key too; 448: and the open deploys.
     assert keys == ["[st.changes, drafts, reg, deploys], shownAs"], keys
-    shown = re.search(r"function shownAs\(k, v\) \{(.*?)\n\}", script, re.S)
-    assert shown, "the replacer"
-    body = shown.group(1)
-    # 455 R17: the ages the foot shows, as it shows them.
-    assert re.search(r'k === "touched_ago" \|\| k === "opened_ago"\) return [^\n]*age\(v\)', body)
-    assert re.search(r'k === "quiet_ago"\) return [^\n]*age\(v\)', body)
-    assert re.search(r'k === "elapsed"\)[^\n]*dur\(v\)', body)
-    assert re.search(r'k === "fraction"\)[^\n]*Math\.round\(v \* 100\)', body)
-    assert "Math.round(p.fraction * 100)" in script, "the same percent the bar draws"
+
+
+@needs_node
+def test_shown_as_holds_each_figure_as_the_page_shows_it() -> None:
+    """R13, 455 R17: the render key holds seconds as the page renders them, never raw: the foot's
+    ages as `age()` says them, a step's time as `dur()`, the fraction as the bar's percent."""
+    pairs = [["touched_ago", 125], ["opened_ago", 7200], ["quiet_ago", 90000],
+             ["quiet_ago", True], ["elapsed", 3700], ["fraction", 0.424], ["waited", 59],
+             ["touched_ago", None], ["round", 125]]  # fmt: skip
+    shown, notes = _run_cards(
+        "[input.map(([k, v]) => shownAs(k, v)), progressNotes({ kind: 'build', fraction: 0.424, "
+        "elapsed: 16, typical: 38, steps: [] })]",
+        pairs,
+    )
+    assert shown == ["2m", "2h", "1d", True, "1h 2m", 42, "59s", None, 125], shown
+    [bar] = [n for n in notes if n["attrs"]["class"] == "bar"]
+    assert bar["kids"][0]["attrs"]["style"] == "width: 42%", "the same percent the bar draws"
 
 
 @pytest.mark.portable
@@ -2483,10 +2553,6 @@ def _text(tree) -> str:
         return "".join(_text(n) for n in tree)
     return _text(tree["kids"])
 
-
-needs_node = pytest.mark.skipif(
-    not shutil.which("node"), reason="needs node to run the page's script"
-)
 
 MARKDOWN = """\
 ---
@@ -2839,10 +2905,33 @@ def test_a_train_member_shows_its_place_and_an_ejection(repo) -> None:
         in sdlc.needs_of({"stage": "test", "decision": None, "land_stop": stop})
         and card["column"] == "needs-you"
     ), card
-    html = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
-    assert "in a train" in html and "p.train" in html, "the page shows the place"
     _landing_at(repo, "gate", name="031-draft-plain")
     assert _cards(repo)["031-draft-plain"]["progress"]["train"] is None
+
+
+@needs_node
+def test_a_landings_notes_say_its_place_wait_and_moves() -> None:
+    """139 R18, 145 R23, 133: under a landing's `→ now:` line, naming the landing and its round,
+    the page says its place in a train, what it waits on and the moves it followed out of its
+    bound, each as text; a build's track says none of them; a stop's problems are the drawer's,
+    never the card's (260, 457 R11)."""
+    land = {"kind": "land", "round": 1, "limit": 3, "moves": 2, "train": "2 of 3",
+            "wait": "waiting to stack on 030", "problems": ["red"], "step": "rebase",
+            "steps": _track(board.LAND_TRACK, 1, "stacking"), "fraction": None,
+            "elapsed": None}  # fmt: skip
+    rnd = {"round": 1, "built": False, "gate": None, "verified": None, "reviews": {}}
+    notes, built, rows = _run_cards(
+        "[progressNotes(input[0]), progressNotes(input[1]), roundRows(input[2])]",
+        [land, {**land, "kind": "build"},
+         {**CARD, "mode": "factory", "progress": land, "land_rounds": [rnd]}],
+    )  # fmt: skip
+    assert [_text(n) for n in notes] == [
+        "2 of 3 in a train", "waiting to stack on 030", "base moved 2 of 3 times"
+    ]  # fmt: skip
+    assert built == [], "a build's track has no landing's notes"
+    now = [_text(n) for n in _nodes(rows) if n["attrs"].get("class") == "now-line"]
+    assert now == ["→ now: landing L1 · stacking"], now
+    assert "red" not in _text(rows), "its problems are the drawer's"
 
 
 # ---------------------------------------------------------------- the train's run lock (167)
@@ -3017,17 +3106,18 @@ def test_a_train_with_no_loop_running_needs_you(repo, monkeypatch, capsys, stage
     assert card["next"].startswith("the landing stopped at gate")
 
 
-@pytest.mark.portable
+@needs_node
 def test_the_page_says_unattended_only_from_the_lock() -> None:
-    """167 R11: the page says a train runs unattended only on `p.unattended`, as text."""
-    html = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
-    row = html[html.index("function progressNotes") :]
-    row = row[: row.index("\n}\n")]
-    text = "running unattended: train --run takes each step"
-    lines = [line for line in row.splitlines() if text in line]
-    assert len(lines) == 1 and html.count(text) == 1, "said once, in progressNotes"
-    assert re.search(r"if \(land && p\.unattended\) parts\.push\(h\(", lines[0]), lines[0]
-    assert "unattended" not in row.replace(lines[0], ""), "no other condition shows it"
+    """167 R11: the page says a train runs unattended only on a landing's `p.unattended`, which
+    `board.py` sets from the run lock alone, as text: never without it, nor on a build."""
+    land = {"kind": "land", "round": 1, "steps": [], "fraction": None, "elapsed": None}
+    got = _run_cards("input.map(progressNotes)", [
+        {**land, "unattended": True}, {**land, "unattended": False},
+        {**land, "kind": "build", "unattended": True},
+    ])  # fmt: skip
+    assert [[_text(n) for n in notes] for notes in got] == [
+        ["running unattended: train --run takes each step"], [], []
+    ], got  # fmt: skip
 
 
 @pytest.mark.portable
@@ -3050,27 +3140,10 @@ def test_landing_typical_times_come_from_closed_factory_runs(repo) -> None:
 
 
 @pytest.mark.portable
-def test_rounds_are_labelled_b_and_landings_l() -> None:
-    """2026-11-18-38: the page labels build rounds `B1`, `B2` (never `R`, a requirement's or the
-    ledger's letter) and landing rounds `L1`: display labels only, no file is named otherwise."""
-    script = _page_parts()[1]
-    # 455 R19: one block of round rows, `B<n>` then the landing's `L<n>`.
-    rows = re.search(r"function roundRows\(c\) \{(.*?)\n\}", script, re.S).group(1)
-    assert "`B${r.round}`" in rows and "`L${r.round}`" in rows and "`B${now}`" in rows
-    assert "L${p.round}" in rows and "R${" not in rows
-    assert "R${" not in script, "no round label reads R anywhere on the page"
-
-
-@pytest.mark.portable
 def test_the_page_labels_a_landing_track_and_says_why_it_stopped() -> None:
-    """133: a landing's row names itself and its round, the moves it followed out of its bound,
-    and the problems of a stop, in text (260), in the drawer's Yours section (457 R6, R11)."""
-    script = _page_parts()[1]
-    row = re.search(r"function roundRows\(c\) \{(.*?)\n\}", script, re.S).group(1)
-    notes = re.search(r"function progressNotes\(p\) \{(.*?)\n\}", script, re.S).group(1)
-    assert 'p.kind === "land"' in row and "`landing${" in row
-    assert "base moved ${p.moves} of" in notes
-    assert "p.problems" not in row + notes, "a landing's problems are the drawer's, never flags"
+    """133: a stop's problems are in the drawer's Yours section (457 R6, R11), from a landing's
+    track alone; the page's row and notes for a landing are run under node in
+    `test_a_landings_notes_say_its_place_wait_and_moves`."""
     card = {"stage": "test", "column": "needs-you", "needs": ["landing stopped at gate"],
             "land_stop": {"after": "gate", "problems": ["red"]},
             "progress": {"kind": "land", "problems": ["red"]}}  # fmt: skip
@@ -3129,11 +3202,23 @@ def test_a_stopped_landing_is_in_needs_you(repo) -> None:
     card = _cards(repo)["032-draft-running"]
     assert (card["column"], card["needs"], card["land_stop"]) == ("landing", [], None)
     assert running, "a landing under way keeps its column"
-    css, script = _page_parts()
-    assert "landing-stopped" not in css and "landing-stopped" not in script
-    assert re.search(
-        r'key: "landing", label: "Landing", who: "being shipped, or committed"', script
-    )
+    css, _ = _page_parts()
+    # No look of its own: what `card()` draws is run under node in
+    # `test_a_stopped_landings_card_takes_its_columns_look`.
+    assert "landing-stopped" not in css
+
+
+@needs_node
+def test_a_stopped_landings_card_takes_its_columns_look() -> None:
+    """2026-11-18-17: a stopped landing's card carries its column, Needs you, as its class, and
+    no class of its own for the stop."""
+    land = {"kind": "land", "round": 1, "step": "stop", "stopped": True, "after": "close",
+            "steps": _track(board.LAND_TRACK, 6), "fraction": None, "elapsed": None}  # fmt: skip
+    got = _run_cards("card(input)", {**CARD, "mode": "factory", "column": "needs-you",
+                                     "stage": "shipped", "progress": land})  # fmt: skip
+    assert got["kids"][0]["attrs"]["class"] == "card needs-you", got["kids"][0]["attrs"]
+    classes = " ".join(n["attrs"].get("class", "") for n in _nodes(got))
+    assert "landing-stopped" not in classes, classes
 
 
 @pytest.mark.portable
@@ -3577,8 +3662,6 @@ def test_a_train_of_three_shows_its_step_place_and_wait(repo) -> None:
     assert cards[names[1]]["next"] == (
         "waiting to stack on 030: wait for it, or /sdlc-factory:land 031 if its session ended"
     )
-    html = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
-    assert "p.wait" in html and "running" in html
 
 
 @pytest.mark.portable
@@ -3932,11 +4015,21 @@ def test_the_tracks_and_chip_say_arbitrate_and_acceptance() -> None:
     )  # fmt: skip
     assert board.LAND_LABEL["checks"] == board.LAND_LABEL["recheck"] == "acceptance"
     assert "arbitrate" in board.LAND_TIMED and "verify" not in board.LAND_AT
-    _, script = _page_parts()
-    row = re.search(r"function pastRow\(r, label, reworked, live\) \{(.*?)\n\}", script, re.S)
-    assert row and '"arbitrate"' in row.group(1)
-    assert re.search(r"`the arbiter kept \$\{r\.verified\.kept\} · dropped", row.group(1))
-    assert "verifier" not in script and "check(s)" not in script
+
+
+@needs_node
+def test_a_rounds_arbitrate_cell_says_what_the_arbiter_kept() -> None:
+    """187 R17: a past round's arbitrate cell says `arbitrate`, done once the arbiter wrote, its
+    title what the arbiter kept and dropped, or that there is no arbiter yet; never `verifier`."""
+    unweighed = {**ROUND_ONE, "round": 2, "verified": None}
+    got = _run_cards("roundRows(input)", {**CARD, "mode": "factory", "progress": None,
+                                          "rounds": [ROUND_ONE, unweighed],
+                                          "land_rounds": []})  # fmt: skip
+    cells = [(_text(n), n["attrs"].get("title")) for n in _nodes(got, "span")
+             if "arbitrate" in _text(n)]  # fmt: skip
+    assert cells == [("✓ arbitrate", "the arbiter kept 1 · dropped 1"),
+                     ("arbitrate", "no arbiter yet")], cells  # fmt: skip
+    assert "verifier" not in _text(got) and "check(s)" not in _text(got)
 
 
 @pytest.mark.portable
@@ -3954,9 +4047,6 @@ def test_a_card_counts_acceptance_and_its_last_run(repo) -> None:
     assert _cards(repo)["030-draft-land"]["accept"] == "FAIL"
     _write(folder / "build" / "land-accept.md", "ACCEPT: PASS\n\n## Attempt 1\n\nBuild: abc\n")
     assert _cards(repo)["030-draft-land"]["accept"] is None
-    _, script = _page_parts()
-    assert "`acceptance: ${c.checks}`" in script
-    assert re.search(r'c\.accept === "PASS" \? "passed" : "failed"', script)
 
 
 @pytest.mark.parametrize(
@@ -3976,10 +4066,49 @@ def test_the_gate_badge_names_its_command_and_result(repo, capsys, command, verd
     gate = _cards(repo)["012-draft-pins"]["gate"]
     assert (gate["verdict"], gate["command"], gate["summary"]) == (verdict, command, summary)
     assert gate["exit"] == ("0" if verdict == "PASS" else "1")
-    _, script = _page_parts()
-    assert re.search(r"c\.gate\.command \? h\(\"span\", \{ class: \"gate-ran\" \}", script)
-    shown = '`${c.gate.command}: ${c.gate.summary ? c.gate.summary + ", " : ""}exit ${c.gate.exit}`'
-    assert shown in script
+
+
+@needs_node
+def test_a_cards_lines_come_from_its_own_fields() -> None:
+    """What `card()` draws from a card's own fields, run under node: 187 R19, beside the gate
+    badge, what the gate ran and how it ended, the runner's count when there is one; 187 R18,
+    `acceptance: N`, and how its last run went once one did; 245 R18, an `autopilot` badge only
+    on a card autopilot opened; 233, a stop its supervisor is mending as a state line, never a
+    flag; 359 R8, the card's wait for the machine."""
+    gate = {"current": True, "verdict": "PASS", "command": "./check.sh", "summary": "9 passed",
+            "exit": "0"}  # fmt: skip
+    mending = {"kind": "build", "step": "mend", "round": 2, "steps": _track(board.TRACK, 0),
+               "fraction": None, "elapsed": 60}  # fmt: skip
+    wait = {"place": 2, "kind": "gate", "weight": 3, "waited": 30, "cause": "slots"}
+    cards = [
+        {**CARD, "gate": gate},
+        {**CARD, "gate": {**gate, "verdict": "FAIL", "summary": None, "exit": "1"}},
+        {**CARD, "checks": 2},
+        {**CARD, "checks": 2, "accept": "PASS"},
+        {**CARD, "checks": 2, "accept": "FAIL"},
+        {**CARD, "opened_by": "autopilot"},
+        {**CARD, "opened_by": "person"},
+        {**CARD, "mode": "factory", "progress": mending, "mending": {"role": "builder",
+                                                                    "round": 2}},
+        {**CARD, "machine_wait": wait},
+    ]  # fmt: skip
+    got = _run_cards("input.map(card)", cards)
+
+    def spans(tree, cls: str) -> list[str]:
+        return [_text(n) for n in _nodes(tree) if n["attrs"].get("class") == cls]
+
+    assert [spans(t, "gate-ran") for t in got[:2]] == [
+        ["./check.sh: 9 passed, exit 0"], ["./check.sh: exit 1"]
+    ]  # fmt: skip
+    meta = [[_text(k) for k in _nodes(t) if k["tag"] == "span" and not k["attrs"]
+             and "acceptance" in _text(k)] for t in got[2:5]]  # fmt: skip
+    assert meta == [["acceptance: 2"], ["acceptance: 2, passed"], ["acceptance: 2, failed"]]
+    assert [spans(t, "badge autopilot") for t in got[5:7]] == [["autopilot"], []]
+    assert spans(got[7], "state") == ["mending the builder: asking it again for round 2's reply"]
+    assert not [n for n in _nodes(got[7]) if "flag" in n["attrs"].get("class", "")]
+    waits = [[n["attrs"]["title"] for n in _nodes(t) if n["attrs"].get("class") == "machine-wait"]
+             for t in got]  # fmt: skip
+    assert waits == [[]] * 8 + [["waiting for the machine: place 2 · gate · 30s · slots full"]]
 
 
 @pytest.mark.portable
@@ -4026,9 +4155,6 @@ def test_a_parked_card_sits_at_the_gate_and_moves_to_needs_you_past_its_deadline
     gate = card["progress"]["steps"][board.TRACK.index("gate")]
     assert gate == {"name": "gate", "state": "parked", "label": PARK_LINE.format(deadline=later)}
     assert card["parked"]["holder"] == "219-other"
-    page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
-    words = re.search(r"const STEP_WORDS = \{(.*?)\};", page).group(1)
-    assert re.search(r'\bparked: "[^"]+"', words), words
     past = "2020-01-01T01:00:00Z"
     _write(repo / ".sdlc" / "work" / "016-draft-tags" / factory.run_records.PARKED,
            factory.parking.park_text({**card["parked"], "deadline": past}, []))  # fmt: skip
@@ -4096,9 +4222,6 @@ def test_a_card_being_mended_is_building_with_a_mending_step(repo) -> None:
     assert [s["state"] for s in steps[1:]] == ["todo"] * (len(board.TRACK) - 1)
     assert card["progress"]["elapsed"] >= 60 and card["progress"]["typical"] is None
     assert card["next"].startswith("the factory is mending the builder: wait for it"), card["next"]
-    page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
-    assert 'c.progress.step === "mend"' in page and "`mending the ${mend.role" in page
-    assert '"mending" : "stopped"' not in page, "260: a mend is a state line, never a flag"
     _mending_run(repo, "rerun", 60)
     card = _cards(repo)["013-draft-escapes"]
     assert card["column"] == "needs-you" and card["progress"] is None
@@ -4241,20 +4364,17 @@ def test_a_ship_under_way_sits_under_landing(repo, monkeypatch, capsys) -> None:
     assert not _cards(repo)["030-draft-ship"]["answered"], "a ship under way answers nothing"
 
 
-@pytest.mark.portable
+@needs_node
 def test_the_page_says_shipping_only_from_the_marker() -> None:
     """245 R9: the card says `shipping: <step>` only from `c.shipping`, as text; Landing's
-    subtitle names a ship under way."""
-    html = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
-    lines = [line for line in html.splitlines() if "shipping: " in line]
-    assert len(lines) == 1, lines
-    assert re.search(
-        r"c\.shipping \? h\(\"div\", \{ class: \"meta\" \}, `shipping: \$\{c\.shipping\.step\}`\)",
-        lines[0],
-    ), lines[0]
-    # 455 R12: the subtitle says both states in four words.
-    who = "being shipped, or committed"
-    assert f'{{ key: "landing", label: "Landing", who: "{who}" }}' in html
+    subtitle names a ship under way, 455 R12 in four words."""
+    got, who = _run_cards(
+        '[input.map(card), COLUMNS.find((c) => c.key === "landing").who]',
+        [{**CARD, "shipping": {"step": "preflight"}}, CARD],
+    )
+    said = [[_text(n) for n in _nodes(t) if n["attrs"].get("class") == "meta"] for t in got]
+    assert said == [["shipping: preflight"], []], said
+    assert who == "being shipped, or committed"
 
 
 # ---------------------------------------------------------------- an autopilot run (245)
@@ -4498,14 +4618,39 @@ def test_the_band_shows_only_from_state_autopilot() -> None:
     html = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
     assert '<div id="autopilot" class="autopilot-band" hidden></div>' in html
     assert re.search(r"body\.autopilot \{[^}]*border[^}]*\}", html), "the border's rule"
-    fn = html[html.index("function autopilotBand") :]
-    fn = fn[: fn.index("\n}\n")]
     toggles = [line for line in html.splitlines() if 'classList.toggle("autopilot"' in line]
     assert len(toggles) == 1 and "Boolean(a && a.running)" in toggles[0], toggles
-    assert "/autopilot?file=escalations" in fn and "/autopilot?file=summary" in fn
-    assert "a.problem" in fn and "a.interrupted" in fn and "a.ended" in fn
     assert "st.autopilot" in html[html.index("function render") :]
-    assert "innerHTML" not in fn
+
+
+@needs_node
+def test_the_autopilot_band_is_built_from_its_state() -> None:
+    """245 R17: `autopilotBand()` builds the band from `st.autopilot` alone, as text: none with no
+    run; a running one's figures and a link to its calls; an ended one's reason and a link to its
+    summary; an interrupted one, and a state that won't read, each in a line."""
+    running = {"running": True, "id": RUN_ID, "hours": {"used": 2.5, "limit": 6.0, "left": 3.5},
+               "usd": {"spent": 1.5, "limit": 50.0}, "debt": {"spent": 3, "limit": 40},
+               "risk": {"spent": 0, "limit": 30}, "wave": 2, "calls": 3,
+               "counts": {"opened": 4, "built": 2, "landed": 1, "parked": 1}}  # fmt: skip
+    states = [None, running,
+              {"running": False, "ended": {"at": "t", "reason": "budget spent"},
+               "summary": ".sdlc/reports/autopilot/summary.md"},
+              {"running": False, "interrupted": True},
+              {"problem": "its state won't read"}]  # fmt: skip
+    got = _run_cards("input.map(autopilotBand)", states)
+    assert got[0] is None
+    links = [[(a["attrs"]["href"], _text(a)) for a in _nodes(t, "a")] for t in got[1:]]
+    assert links == [[("/autopilot?file=escalations", "3 calls to review")],
+                     [("/autopilot?file=summary", ".sdlc/reports/autopilot/summary.md")],
+                     [], []], links  # fmt: skip
+    said = [_text(t) for t in got[1:]]
+    assert said[0].startswith(f"autopilot running unattendedrun {RUN_ID}2.5h used, 3.5h left")
+    assert "opened 4 · built 2 · landed 1 · parked 1" in said[0], said[0]
+    assert said[1].startswith("autopilot endedt: budget spent"), said[1]
+    assert said[2] == "autopilot stoppedits loop ended with no summary: interrupted"
+    assert (got[4]["attrs"]["class"], said[3]) == (
+        "autopilot-band quiet", "autopilot: its state won't read"
+    )  # fmt: skip
 
 
 @pytest.mark.portable
@@ -4521,13 +4666,6 @@ def test_a_card_autopilot_opened_carries_its_mark(repo) -> None:
     cards = _cards(repo)
     assert cards["044-ap-opened"]["opened_by"] == "autopilot"
     assert cards["001-reopen-drafts"]["opened_by"] is None
-    html = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
-    lines = [line for line in html.splitlines() if "opened_by" in line]
-    assert len(lines) == 1, lines
-    assert re.search(
-        r'c\.opened_by === "autopilot" \? h\("span", \{ class: "badge autopilot" \}, "autopilot"\)',
-        lines[0],
-    ), lines[0]
 
 
 def test_a_direct_step_sits_at_rework(repo) -> None:
@@ -4752,28 +4890,52 @@ def test_the_seeds_view_and_seed_cards_are_built_from_the_state() -> None:
     css, script = _page_parts()
     header = page[page.index("<header>") : page.index("</header>")]
     assert re.search(r'<button[^>]*id="seeds"[^>]*type="button"', header), "the count's button"
-    view = re.search(r"function seedsView\(reg\) \{(.*?)\n\}", script, re.S)
-    assert view, "the view's builder"
-    body = view.group(1)
-    assert "reg.groups" in body and "g.waiting" in body and "reg.next" in body
-    assert "reg.problem" in body and "g.command" in body
-    row = re.search(r"function seedRow\(r, next\) \{(.*?)\n\}", script, re.S)
-    assert row, "a row's builder"
-    for field in ("kindPill(r)", "r.cost", "r.priority", "r.age_days", "r.issues", "r.after",
-                  "r.command", "r.id === next.id"):  # fmt: skip
-        assert field in row.group(1), field
-    pill = re.search(r"function kindPill\(r\) \{(.*?)\n\}", script, re.S)
-    assert pill and "r.kind" in pill.group(1) and "r.severity" in pill.group(1)
-    assert '"aria-current"' in row.group(1), "the marked row says so to assistive tech too"
-    cardfn = re.search(r"function seedCard\(d\) \{(.*?)\n\}", script, re.S)
-    assert cardfn and "d.ids" in cardfn.group(1) and "d.state" in cardfn.group(1)
-    assert "d.elapsed" in cardfn.group(1), "the time a spec-writer has run"
+    # The view, its rows and a seed card are run under node in
+    # `test_the_seeds_view_and_a_seed_card_are_built_from_their_fields`.
     assert "st.seed_drafts" in script and 'col.key === "designing"' in script
     assert re.search(r'\$\("seeds"\)\.addEventListener\("click", openSeeds\)', script)
     opener = re.search(r"function openSeeds\(\) \{(.*?)\n\}", script, re.S)
     assert opener and '$("d-files").hidden = true' in opener.group(1)
     assert "seedsView(" in opener.group(1) or "paintSeeds()" in opener.group(1)
     assert ".card.seed" in css
+
+
+@needs_node
+def test_the_seeds_view_and_a_seed_card_are_built_from_their_fields() -> None:
+    """287 R9: `seedsView()` reads the register's groups, each group's command and waiting seeds
+    and its next, marking the next's row in its text and for assistive tech; a row says each
+    fact it has; a register that won't read is one line; `seedCard()` names the seed's ids, its
+    tier and its state, with the time a spec-writer has run."""
+    known = {**SEED_ROWS[2], "priority": 2, "issues": [12], "after": ["Name the draft helper"]}
+    reg = {"groups": [{"theme": "drafts", "items": [SEED_ROWS[0], known],
+                       "command": "/sdlc:intent pay down the [drafts] nits",
+                       "waiting": [WAITING_ROW]}], "next": SEED_ROWS[0]}  # fmt: skip
+    draft = {"seed": "2026-11-02-1", "ids": ["2026-11-02-1", "2026-11-05-1"], "tier": 2,
+             "title": "Drafts lose their title", "state": "specifying", "elapsed": 75,
+             "problems": []}  # fmt: skip
+    view, problem, seed = _run_cards(
+        "[seedsView(input.reg), seedsView({ problem: 'the register won\\'t read' }), "
+        "seedCard(input.draft)]",
+        {"reg": reg, "draft": draft},
+    )
+    rows = [n for n in _nodes(view, "li") if "seed-row" in n["attrs"].get("class", "")]
+    marked = [(r["attrs"]["class"], r["attrs"].get("aria-current"), _text(r)[:6]) for r in rows]
+    assert marked == [("seed-row next-up", "true", "next: "), ("seed-row", None, "idea 2"),
+                      ("seed-row", None, "bug · ")], marked  # fmt: skip
+    facts = [_text(s) for s in _nodes(rows[1], "span") if not s["attrs"]]
+    assert facts == ["priority 2", "5d old", "Issue: #12", 'After: "Name the draft helper"']
+    said = _text(view)
+    assert "as one change: /sdlc:intent pay down the [drafts] nits" in said, said
+    assert "Waiting" in said and "Document it" in said, "the group's waiting seeds"
+    assert "Next up, as status ranks it: 2026-11-02-1 Drafts lose their title" in said
+    assert [(n["attrs"]["class"], _text(n)) for n in problem] == [
+        ("reg-problem", "the register won't read")
+    ]  # fmt: skip
+    assert seed["attrs"] == {"class": "card seed", "data-seed": "2026-11-02-1"}
+    assert _text(seed) == (
+        "2026-11-02-1, 2026-11-05-1seedT2Drafts lose their titlethe spec-writer is running · "
+        "1m so far"
+    ), _text(seed)
 
 
 # ---------------------------------------------------------------- 291 R13: a held card
@@ -4830,8 +4992,8 @@ def test_an_approving_hold_names_its_run_on_status_and_the_board(repo, monkeypat
 @pytest.mark.portable
 def test_the_board_shows_the_gate_queue(repo) -> None:
     """309 R16: `/state.json`'s `gate_queue` is the queue `status` lists, in order, `[]` for
-    none; the board makes and removes no ticket, a dead one included, and the page draws it with
-    `h()`, which sets `textContent`."""
+    none; the board makes and removes no ticket, a dead one included. The page's `gateQueue()`
+    draws it, run under node in `test_the_strip_draws_its_meter_legend_and_queue`."""
     assert board.state(repo)["gate_queue"] == []
     common = _common(repo)
     dead = [
@@ -4857,16 +5019,13 @@ def test_the_board_shows_the_gate_queue(repo) -> None:
     finally:
         for token, fd in tickets:
             factory.machine_pool._drop_ticket(common, token, fd)
-    page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
-    strip = re.search(r"function gateQueue\(q, m, now\) \{(.*?)\n\}", page, re.S)
-    assert strip and "h(" in strip.group(1) and "HTML" not in strip.group(1), "drawn by h()"
-    assert "st.gate_queue" in page
 
 
 @pytest.mark.portable
 def test_the_board_strip_names_each_kind(repo) -> None:
-    """355 R15: `/state.json`'s `gate_queue` carries each waiting step's `kind` and `weight`, and
-    the page's `gateQueue()` draws both, with `h()`."""
+    """355 R15: `/state.json`'s `gate_queue` carries each waiting step's `kind` and `weight`; the
+    page's `gateQueue()` draws both, run under node in
+    `test_the_strip_draws_its_meter_legend_and_queue`."""
     common = _common(repo)
     tickets = [factory.machine_pool._take_ticket(common, "001-reopen-drafts", "normal", 0,
                                                  "agent", 2),
@@ -4881,9 +5040,6 @@ def test_the_board_strip_names_each_kind(repo) -> None:
     finally:
         for token, fd in tickets:
             factory.machine_pool._drop_ticket(common, token, fd)
-    page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
-    strip = re.search(r"function gateQueue\(q, m, now\) \{(.*?)\n\}", page, re.S).group(1)
-    assert "${g.kind}" in strip and "g.weight" in strip and "h(" in strip, strip
 
 
 # ---------------------------------------------------------------- 359: waits for the machine
@@ -5001,19 +5157,11 @@ def test_a_card_says_its_step_waits_for_the_machine(repo) -> None:
 
 @pytest.mark.portable
 def test_the_machine_lines_are_built_as_text() -> None:
-    """359 R8, 455 R21: the card's line and the band's are built by `h()`, in the words the spec
-    names: the card's whole wait in its title, as `status` says it."""
+    """359 R8, 455 R21: `render()` gives the strip the pool. The card's line and the band's are
+    run under node: the card drawing its wait in `test_a_cards_lines_come_from_its_own_fields`,
+    the wait's words in `test_a_machine_wait_is_one_line`, the band's in
+    `test_the_strip_draws_its_meter_legend_and_queue`."""
     _, script = _page_parts()
-    assert re.search(r"function machineWait\(w\) \{", script)
-    assert re.search(r"function machineLine\(m, now\) \{", script)
-    assert "waiting for the machine: place " in script
-    for words in ("slots full", "memory pressure", "cause unknown", "`mem ${", "slots used"):
-        assert words in script, words
-    assert "slots in use" not in script, "the pool sentence is gone"
-    body = re.search(r"function machineWait\(w\) \{(.*?)\n\}", script, re.S).group(1)
-    assert "h(" in body and "innerHTML" not in body and 'icon("hourglass"' in body
-    card = re.search(r"function card\(c\) \{(.*?)\n\}", script, re.S).group(1)
-    assert "machineWait(c.machine_wait)" in card, "the card draws its wait"
     render = re.search(r"function render\(st\) \{(.*?)\n\}", script, re.S).group(1)
     assert "gateQueue(st.gate_queue, st.machine, st.at)" in render, "the strip is given the pool"
 
@@ -5099,8 +5247,9 @@ def test_a_finding_is_neither_pending_nor_assumed_in_any_reader(tmp_path) -> Non
 
 def test_the_state_lists_the_persons_open_instructions(repo: Path) -> None:
     """434 R9: `state()`'s `instructions` lists the supervisor ledger's open lines as `status`
-    does, and leaves out one the person closed and one its change's landing closed; the page
-    builds the band with `h()`, and the ledger is never written."""
+    does, and leaves out one the person closed and one its change's landing closed, and the
+    ledger is never written. The page's band is run under node in
+    `test_the_focus_panel_shows_a_row_a_line`."""
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "changes")
     _git(repo, "commit", "-q", "--allow-empty", "-m", "Close 290-open-two")
@@ -5123,9 +5272,6 @@ def test_the_state_lists_the_persons_open_instructions(repo: Path) -> None:
     assert [i["clarified_from"] for i in st["instructions"]] == [None, "hold it for 003"]
     assert ledger.read_bytes() == before
     assert not (repo / ".git" / "sdlc-factory-supervisor.lock").exists()
-    page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
-    band = page.split("function instructionsBand", 1)[1].split("\n}\n", 1)[0]
-    assert "h(" in band and "innerHTML" not in band
     ledger.unlink()
     assert board.state(repo)["instructions"] == []
 
@@ -5133,7 +5279,7 @@ def test_the_state_lists_the_persons_open_instructions(repo: Path) -> None:
 def test_the_state_lists_ranked_instructions_first(repo: Path) -> None:
     """485 R8, R11: `state()`'s `instructions` carries each open line's `rank` and `check`, the
     ranked first by rank then id, a `set` row's rank counted, every open line listed; the band
-    shows a ranked line's rank and leaves out each part a line lacks, every node by `h()`."""
+    shows a ranked line's rank and leaves out each part a line lacks."""
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "changes")
 
@@ -5153,17 +5299,16 @@ def test_the_state_lists_ranked_instructions_first(repo: Path) -> None:
     assert got == [("S4", 1, None), ("S2", 2, "count the seeds"), ("S3", 2, None),
                    ("S1", None, None)], got  # fmt: skip
     assert ledger.read_bytes() == before
-    page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
-    band = page.split("function instructionsBand", 1)[1].split("\n}\n", 1)[0]
-    assert "h(" in band and "innerHTML" not in band
-    assert "i.rank" in band and "i.check" in band and "i.names.length" in band, band
-    assert ".instruction-words" in page and "white-space: pre-line" in page
+    # The band's rank, check and names are run under node in
+    # `test_the_focus_panel_shows_a_row_a_line`; the words keep their line breaks by CSS alone.
+    css, _ = _page_parts()
+    assert re.search(r"\.instruction-words \{[^}]*white-space: pre-line", css)
 
 
 def test_the_state_and_page_carry_each_open_deploy(repo: Path) -> None:
     """448 R11: `state()`'s `deploys` is `status`'s, read from the deploy record without writing
-    it; the page builds a card for each under Needs you with `h()`, apart from the change cards,
-    so no deploy enters `column()` or `needs_of()`."""
+    it, apart from the change cards, so no deploy enters `column()` or `needs_of()`. The page's
+    card for each is run under node in `test_a_running_deploy_card_is_in_landing`."""
     assert board.state(repo)["deploys"] == []
     record = repo / ".git" / sdlc.DEPLOY_RECORD
     entry = {"state": "stopped", "command": "make deploy 290", "exit": 77, "line": "x",
@@ -5188,12 +5333,6 @@ def test_the_state_and_page_carry_each_open_deploy(repo: Path) -> None:
     assert "steps" not in d and "deploy_command" not in d
     assert record.read_bytes() == before
     assert all(c["change"] != "290-open-two" for c in st["changes"])
-    _, script = _page_parts()
-    card = re.search(r"function deployCard\(d\) \{(.*?)\n\}", script, re.S)
-    assert card, "the deploy card's builder"
-    assert "h(" in card.group(1) and "innerHTML" not in card.group(1)
-    # 455 R10: first in the attention band's one gallery.
-    assert "st.deploys" in script and "[...yourDeploys.map(deployCard)," in script
 
 
 # ---------------------------------------------------------------- 450: the redesign's fields
@@ -5504,16 +5643,14 @@ def test_the_strip_says_its_reading_age_and_stale_past_the_bound() -> None:
     """459, 464 R6: a fresh reading shows its ratios and no age; past `MACHINE_STALE_SECONDS`
     the words read `cpu stale` and `mem stale`, then the age, muted and slanted in their own
     style, with no ratio and no bar, their hovers kept."""
-    _, script = _page_parts()
-    bound = re.search(r"^const MACHINE_STALE_SECONDS = (\d+);", script, re.M)
-    assert bound, "a named staleness bound"
-    bound = int(bound.group(1))
     loaded = {**MACHINE, "reading": {**MACHINE["reading"], "load": 11.66, "cores": 10,
                                      "pressure": True, **MEM}}  # fmt: skip
-    got = _run_cards(
-        "input.ages.map(a => machineLine(input.m, input.at + a))",
-        {"m": loaded, "at": READ_AT, "ages": [bound, bound + 1, 7200]},
+    bound, got = _run_cards(
+        "[MACHINE_STALE_SECONDS, [MACHINE_STALE_SECONDS, MACHINE_STALE_SECONDS + 1, 7200]"
+        ".map((a) => machineLine(input.m, input.at + a))]",
+        {"m": loaded, "at": READ_AT},
     )
+    assert isinstance(bound, int) and bound > 0, "a named staleness bound"
     assert [_headline(t) for t in got] == [
         "Machinecpu 1.2× · mem 1.1×",
         "Machinecpu stale · mem stale · 5m ago",
@@ -5571,8 +5708,6 @@ def test_the_strip_reads_cpu_and_memory_alike() -> None:
         ["m-mem"],
         ["m-mem over"],
     ], classes
-    _, script = _page_parts()
-    assert "mem ok" not in script and '"pressure" : "ok"' not in script
     css = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
     assert re.search(r"\.m-mem\.critical \{[^}]*var\(--stop\)", css)
 
@@ -6192,9 +6327,6 @@ def test_a_stopped_deploy_drawer_shows_its_lines_and_the_way_on() -> None:
             text = _text(tree)
             for word in ("Your steps", "Fix the deploy", "by hand"):
                 assert word not in text, (word, d["change"])
-    css, script = _page_parts()
-    for gone in ("OWED_HINT", "DEPLOY_WORDS", "owed-hint", "deploy-steps"):
-        assert gone not in script and gone not in css, gone
 
 
 @pytest.mark.portable
@@ -6485,18 +6617,20 @@ def test_a_machine_wait_is_one_line() -> None:
 @needs_node
 def test_no_card_shows_the_decision_pill() -> None:
     """455 R22, 457 R9, R13: a READY or ESCALATE card at `test` shows no decision badge, and
-    neither does the drawer's head: `decisionWord()` is gone from the page."""
+    neither does the drawer's head: its pills are its mode and its column alone."""
     cards = [
         {**CARD, "stage": "test", "column": "ready", "decision": "READY"},
         {**CARD, "stage": "test", "column": "needs-you", "decision": "ESCALATE"},
     ]
-    got = _run_cards("input.map(card)", cards)
+    got, heads = _run_cards("[input.map(card), input.map(drawerHead)]", cards)
     badges = [_text(n) for t in got for n in _nodes(t, "span")
               if n["attrs"].get("class", "").startswith("badge")]  # fmt: skip
     assert badges == ["factory", "factory"], badges
     assert all("READY" not in _text(t) and "ESCALATE" not in _text(t) for t in got)
-    _, script = _page_parts()
-    assert "decisionWord" not in script
+    pills = [[_text(n) for n in h["meta"] if n["attrs"].get("class") == "d-pill"] for h in heads]
+    assert pills == [["factory", "ready"], ["factory", "needs you"]], pills
+    said = [_text([*h["meta"], *h["under"]]) for h in heads]
+    assert all("READY" not in t and "ESCALATE" not in t for t in said), said
 
 
 SEED_ROWS = [
@@ -6916,7 +7050,12 @@ def test_a_card_draws_its_action_row() -> None:
     `happy path` or `detour`; its class the card's column, its title the hover, `data-yours` the
     change; a card with no row draws none."""
     cards = _waiting_cards()
-    got = _run_cards("input.map(card)", [*cards, CARD])
+    names = ["flag", "flag-check", "wrench", "stop", "check", "arrow-straight", "arrow-detour",
+             "github"]  # fmt: skip
+    got, shapes = _run_cards(
+        "[input.cards.map(card), input.names.map((n) => (ICONS[n] || []).length)]",
+        {"cards": [*cards, CARD], "names": names},
+    )
     for card, tree in zip(cards, got, strict=False):
         row = card["yours"]
         button = tree["kids"][0]
@@ -6932,10 +7071,7 @@ def test_a_card_draws_its_action_row() -> None:
         words = [k for k in drawn["kids"] if k["attrs"].get("class") == "yours-words"]
         assert len(words) == 1 and _text(words[0]) == row["words"]
     assert not [n for n in _nodes(got[-1]) if "data-yours" in n["attrs"]], "no row, none drawn"
-    _, script = _page_parts()
-    for name in ("flag", "flag-check", "wrench", "stop", "check", "arrow-straight",
-                 "arrow-detour", "github"):  # fmt: skip
-        assert re.search(rf'^  "?{re.escape(name)}"?: \[\[', script, re.M), name
+    assert all(shapes), dict(zip(names, shapes, strict=True))
 
 
 @needs_node
@@ -7060,8 +7196,6 @@ def test_machine_line_names_the_culprit() -> None:
     assert _headline(fresh).endswith("mem 1.1×"), _headline(fresh)
     none = _strips([{**culprit, "pressure": False}, {**_mem(1.1), "pressure": True}])
     assert not any(_culprits(t) for t in none), "a span with no pressure or no culprit"
-    body = re.search(r"function machineLine\(m, now\) \{(.*?)\n\}", _page_parts()[1], re.S)
-    assert '"m-culprit' in body.group(1) and "innerHTML" not in body.group(1)
     css = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
     rule = re.search(r"^\.m-culprit \{([^}]*)\}", css, re.M)
     assert rule and "white-space: normal" in rule.group(1), "the culprit line wraps"

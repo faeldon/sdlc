@@ -1,0 +1,91 @@
+# Notes
+
+> What happened while this change was built that its intent, spec and plan don't say. Free-form,
+> with one rule: anything left undone is an unticked `- [ ]` line. `/sdlc:ship` gives each one a
+> disposition, carried to a `.sdlc/work/inbox.md` seed or dropped with a reason, and `sdlc.py ship`
+> refuses while one is still unticked.
+
+## Board page-text tests
+
+One row for each `def test_` in the base branch's `tests/test_board.py` whose body holds
+`board.html` or calls `_page_parts(`. There are 58, decided by section of the page. A `rewritten`
+row's claim now runs under node through `_run_cards()`, in the test itself or in the test its
+`in:` names. Its Python part stays where it was, still `portable` unless the row says `node
+only`. `kept part:` is what still reads the page, with its own verdict. `mutation:` is the one
+edit to `scripts/board.html` that turned the running test red on the assertion after the arrow.
+Each edit was put back before the next. A runner in `/tmp` made the edits (it isn't part of the
+change), and `checks.md`'s second section shows the page is unchanged. A `removed` row names the
+tests that fail when its rule breaks. Those tests were also run red on the rule (`B` turned to
+`R`).
+
+| Test | Verdict | Detail |
+| --- | --- | --- |
+| `test_the_gate_badge_is_built_as_text` | rewritten | Runs `card()` on a current green, a current red, an old and no gate record; node only. mutation: card: `c.gate && c.gate.current ?` → `c.gate ?` → `assert badges == [[("badge gate-green", "gate green")], …]` |
+| `test_a_long_next_step_wraps_inside_its_card` | kept: contract | The CSS declaration `.next code { overflow-wrap: anywhere }`, which node can't lay out. |
+| `test_the_page_is_self_contained_and_never_parses_data_as_html` | kept: contract | AGENTS.md, *The board*: nothing loaded from outside, every node built with `textContent`, never from a string of HTML; and the column keys `sdlc.py`'s `column()` returns. |
+| `test_no_column_key_is_a_class_the_page_styles_on_its_own` | kept: contract | CSS declarations: no rule styles a column's key as a class except on `.col`, `.card` or `.yours`. |
+| `test_an_early_stop_shows_on_the_card` | rewritten | Its `board.py` part stays, portable; its page tail is replaced. in: `test_an_early_stop_is_a_state_line_never_a_flag`, which runs `progressNotes()` and `card()`. mutation: earlyReasons: the `early.untestable` line deleted → `assert said == [...]` |
+| `test_the_bar_is_drawn_from_the_capped_fraction` | rewritten | in: `test_the_bar_fills_to_the_steps_fraction`, which runs `progressNotes()` for the bar's width, the time against the typical and the plan's files touched. Dropped, as other tests pin them: the `--slots` whole-number line (`test_the_bar_and_the_meter_end_together`'s odd gauge), and `typical` and `estimate` (`test_a_timed_step_says_its_typical_time_and_its_basis`). kept part: contract: the page-wide scan that no `style` is set from the state but the two widths and the gauge's `--slots`. This is AGENTS.md's *The board* rule that nothing in the state becomes markup, applied to CSS. mutation: progressNotes: the bar's `width: ${Math.round(p.fraction * 100)}%` → `width: 100%` → `assert [...style...] == ["width: 42%"]` |
+| `test_a_step_s_state_is_in_its_text_and_the_bar_is_hidden_from_assistive_tech` | rewritten | Runs `stepCell()` for each state and `progressNotes()`; node only. mutation: progressNotes: the bar's `"aria-hidden": "true"` deleted → `assert bar["attrs"] == {"class": "bar", "aria-hidden": "true"}` |
+| `test_needs_you_and_stalled_lead_at_every_width` | kept: outside the harness | `columnOrder()` and `render()`; with them, the CSS has no `order:`, a contract. |
+| `test_the_open_drawer_keeps_tab_inside_it` | kept: outside the harness | `trapTab()`, the `keydown` handler and the drawer's `back.focus()`; with them, the drawer pane's static markup, a contract. |
+| `test_the_rebasing_badge_is_built_as_text` | rewritten | Runs `card()` rebasing and not; node only. mutation: card: the `c.rebasing ?` badge → `null` → `assert badges == [["rebasing"], []]` |
+| `test_a_card_says_what_it_needs_once` | rewritten | in: `test_a_card_says_what_it_needs_in_its_row_alone`, which runs `card()` on every row state and reads `COLUMNS`. Where the row sits is pinned by `test_a_card_draws_its_action_row`. kept part: contract: the CSS of the lines a card no longer draws, and the page-wide sink scan, AGENTS.md *The board*. mutation: card: the button's `actionRow(c),` deleted → `assert len([... "data-yours" ...]) == 1` |
+| `test_the_render_key_holds_what_is_shown` | rewritten | in: `test_shown_as_holds_each_figure_as_the_page_shows_it`, which runs `shownAs()` and the bar's percent. kept part: outside the harness: the key `render()` builds, `JSON.stringify([st.changes, drafts, reg, deploys], shownAs)`. mutation: shownAs: the `elapsed` line deleted → `assert shown == ["2m", "2h", "1d", True, "1h 2m", 42, "59s", None, 125]` |
+| `test_a_rebuild_puts_focus_back` | kept: outside the harness | `render()`'s read of the focused card and its restore after the swap, and the drawer's module-level `open`. |
+| `test_aria_live_sits_on_the_status_line_alone` | kept: outside the harness | `say()`, `poll()`'s `toLocaleTimeString()` line and the copy handler's `d-live`; with them, the two `aria-live` spans' static markup, a contract. Its `live · ${need} need` line is `statusLine()`'s, which `test_a_board_that_wont_reload_says_so_on_the_page` runs. |
+| `test_a_column_subtitle_sits_under_its_heading` | kept: contract | CSS declarations for `.col-head`, its `.who` and its `.count`, which node can't lay out; its DOM-order line is `render()`'s. |
+| `test_an_empty_column_says_so` | kept: outside the harness | `render()`, which draws an empty column's icon; the dashed rect is the `ICONS` data beside it. |
+| `test_a_rendered_heading_never_outranks_the_drawer_title` | kept: contract | The CSS font sizes of `.d-head h3` and `.md .md-h1` to `.md-h3`. |
+| `test_only_a_markdown_file_is_rendered` | kept: outside the harness | `paint()` and `show()`; with them, the drawer's static markup and the CSS of code and tables, contracts. The file's `_drawer()` runs both under node and could take this claim. |
+| `test_the_focus_trap_skips_a_hidden_node` | kept: outside the harness | `trapTab()`; with it, the CSS focus outline, a contract. |
+| `test_a_train_member_shows_its_place_and_an_ejection` | rewritten | Its `board.py` part stays, portable. in: `test_a_landings_notes_say_its_place_wait_and_moves`, which runs `progressNotes()` and `roundRows()`. mutation: progressNotes: the `p.train` line deleted → `assert [_text(n) for n in notes] == [...]` |
+| `test_the_page_says_unattended_only_from_the_lock` | rewritten | Runs `progressNotes()` on a landing with and without `unattended`, and on a build; node only. mutation: progressNotes: `if (land && p.unattended)` → `if (land)` → `assert [[_text(n) for n in notes] for notes in got] == [[...], [], []]` |
+| `test_rounds_are_labelled_b_and_landings_l` | removed | Pinned by `test_a_cards_rounds_are_one_block_of_rows`, which checks `B1`, `B2`, `L1` and `landing L1` from `roundRows()`, and by `test_the_drawer_shows_a_rounds_table`, which checks `B1` and `L1` from `roundsTable()`. Each went red with its `B` label turned to `R`. |
+| `test_the_page_labels_a_landing_track_and_says_why_it_stopped` | rewritten | Its `board.yours()` part stays, portable. in: `test_a_landings_notes_say_its_place_wait_and_moves`. mutation: progressNotes: the `p.moves` line deleted → `assert [_text(n) for n in notes] == [...]` |
+| `test_a_stopped_landing_is_in_needs_you` | rewritten | Its `board.py` part stays, portable. in: `test_a_stopped_landings_card_takes_its_columns_look`. Dropped: Landing's subtitle, which `test_the_page_says_shipping_only_from_the_marker` runs. kept part: contract: the CSS has no `landing-stopped` rule. mutation: card: the button's `card ${c.column}` class → `card` → `assert got["kids"][0]["attrs"]["class"] == "card needs-you"` |
+| `test_the_columns_name_the_state_of_the_work` | kept: contract | The column keys `column()` returns and their labels, which `docs/REFERENCE.md` and the status skill name in this order. |
+| `test_a_train_of_three_shows_its_step_place_and_wait` | rewritten | Its `board.py` part stays, portable. in: `test_a_landings_notes_say_its_place_wait_and_moves`. mutation: progressNotes: the `p.wait` line deleted → `assert [_text(n) for n in notes] == [...]` |
+| `test_the_tracks_and_chip_say_arbitrate_and_acceptance` | rewritten | Its `board` tracks stay, portable. in: `test_a_rounds_arbitrate_cell_says_what_the_arbiter_kept`, which runs `roundRows()`. mutation: pastRow: `done(Boolean(r.verified))` → `done(!r.verified)` → `assert cells == [("✓ arbitrate", "the arbiter kept 1 · dropped 1"), …]` |
+| `test_a_card_counts_acceptance_and_its_last_run` | rewritten | Its `board.py` part stays, portable. in: `test_a_cards_lines_come_from_its_own_fields`, which runs `card()`. mutation: card: `"passed" : "failed"` swapped → `assert meta == [["acceptance: 2"], ["acceptance: 2, passed"], ["acceptance: 2, failed"]]` |
+| `test_the_gate_badge_names_its_command_and_result` | rewritten | Its hand gate part stays. in: `test_a_cards_lines_come_from_its_own_fields`. mutation: card: the gate-ran line's summary clause deleted → `assert [spans(t, "gate-ran") for t in got[:2]] == [...]` |
+| `test_a_parked_card_sits_at_the_gate_and_moves_to_needs_you_past_its_deadline` | rewritten | Its `board.py` part stays, portable. in: `test_a_step_s_state_is_in_its_text_and_the_bar_is_hidden_from_assistive_tech`, which runs `stepCell("parked", …)`. mutation: STEP_WORDS: `parked: "⏸ "` → `parked: ""` → `assert [(c["attrs"]["class"], _text(c)) for c in cells] == [...]` |
+| `test_a_card_autopilot_opened_carries_its_mark` | rewritten | Its `board.py` part stays, portable. in: `test_a_cards_lines_come_from_its_own_fields`. mutation: card: the `c.opened_by === "autopilot"` badge line deleted → `assert [spans(t, "badge autopilot") for t in got[5:7]] == [["autopilot"], []]` |
+| `test_a_card_being_mended_is_building_with_a_mending_step` | rewritten | Its `board.py` part stays, portable. in: `test_a_cards_lines_come_from_its_own_fields`. mutation: card: `c.progress.step === "mend"` → `!== "mend"` → `assert spans(got[7], "state") == [...]` |
+| `test_the_page_says_shipping_only_from_the_marker` | rewritten | Runs `card()` with and without `c.shipping`, and reads `COLUMNS`; node only. mutation: card: the `c.shipping ?` line deleted → `assert said == [["shipping: preflight"], []]` |
+| `test_the_band_shows_only_from_state_autopilot` | rewritten | in: `test_the_autopilot_band_is_built_from_its_state`, which runs `autopilotBand()` on every state. kept part: outside the harness: `render()`'s `classList.toggle("autopilot", …)` and its read of `st.autopilot`; with them, the band's static markup and the `body.autopilot` CSS, contracts. mutation: autopilotBand: the summary link → `null` → `assert links == [...]` |
+| `test_the_seeds_view_and_seed_cards_are_built_from_the_state` | rewritten | in: `test_the_seeds_view_and_a_seed_card_are_built_from_their_fields`, which runs `seedsView()` and `seedCard()`, beside `test_a_seed_row_leads_with_its_kind` and `test_every_ready_row_has_one_copy_button`. kept part: outside the harness: `render()`'s seed cards into Designing, and `openSeeds()` with its click listener; with them, the header's static button and the `.card.seed` CSS, contracts. mutation: seedRow: `r.id === next.id` → `r.id !== next.id` → `assert marked == [...]` |
+| `test_the_board_shows_the_gate_queue` | rewritten | Its `board.state()` part stays, portable. in: `test_the_strip_draws_its_meter_legend_and_queue`, which runs `gateQueue()`; `render()`'s `st.gate_queue` is `test_the_machine_lines_are_built_as_text`'s. mutation: gateQueue: the row's change number deleted → `assert _text(row) == "1. 003 gate · memory pressure · waited 2m"` |
+| `test_the_board_strip_names_each_kind` | rewritten | Its `board.state()` part stays, portable. in: `test_the_strip_draws_its_meter_legend_and_queue`, whose row's text names the kind and whose title names the weight. mutation: gateQueue: the row's `${g.kind}` deleted → `assert _text(row) == "1. 003 gate · memory pressure · waited 2m"` |
+| `test_the_machine_lines_are_built_as_text` | rewritten | in: `test_a_cards_lines_come_from_its_own_fields`, which checks the card draws its wait, beside `test_a_machine_wait_is_one_line` and `test_the_strip_draws_its_meter_legend_and_queue` for the words. kept part: outside the harness: `render()`'s `gateQueue(st.gate_queue, st.machine, st.at)`. mutation: card: `machineWait(c.machine_wait),` deleted → `assert waits == [[]] * 8 + [[...]]` |
+| `test_the_state_lists_the_persons_open_instructions` | rewritten | Its `board.state()` part stays. in: `test_the_focus_panel_shows_a_row_a_line`, which runs `instructionsBand()`. mutation: instructionsBand: the `names` line → `null` → `assert "start the newer milestone goals." in body and "names 008" in body` |
+| `test_the_state_lists_ranked_instructions_first` | rewritten | Its `board.state()` part stays. in: `test_the_focus_panel_shows_a_row_a_line`. kept part: contract: the CSS `.instruction-words { white-space: pre-line }`. mutation: instructionsBand: the rank → `null` → `assert summaries == ["S1 #1 Build the newer milestones", …]` |
+| `test_the_state_and_page_carry_each_open_deploy` | rewritten | Its `board.state()` part stays. in: `test_a_running_deploy_card_is_in_landing`, which runs `deployCard()`. Dropped: `render()`'s `st.deploys` and its gallery, which that test and `test_needs_you_and_stalled_lead_at_every_width` pin. mutation: deployCard: the class's `d.running ?` choice → `needs-you` → `assert got["attrs"]["class"] == f"card deploy {column}"` |
+| `test_a_board_that_wont_reload_says_so_on_the_page` | kept: outside the harness | `poll()`'s use of `statusLine()` and `say()`; `statusLine()` itself already runs under node in this test (502 R5). |
+| `test_the_strip_says_its_reading_age_and_stale_past_the_bound` | rewritten | Its staleness bound is now read through `_run_cards()`, never by regex. kept part: contract: the CSS `.m-cpu.stale, .m-mem.stale`. mutation: machineLine: `age > MACHINE_STALE_SECONDS` → `age >= MACHINE_STALE_SECONDS` → `assert [_headline(t) for t in got] == [...]` |
+| `test_the_strip_reads_cpu_and_memory_alike` | rewritten | Its text check that `mem ok` is gone is dropped: the exact headlines it asserts pin it. kept part: contract: the CSS `.m-mem.critical`. mutation: machineLine: the `m-mem critical` branch deleted → `assert classes == [...]` |
+| `test_one_bar_fills_to_what_binds` | kept: contract | CSS: each theme colours both fills, each fill has its rule, and no `.cpu-bar` is left; its bars already run under node. |
+| `test_the_bar_and_the_meter_end_together` | kept: contract | The CSS sizes of `.m-gauge`, `.meter`, `.machine-bar` and `.meter .cell`; its gauge already runs under node. |
+| `test_the_bands_keep_their_place` | kept: contract | The static markup's order of the bands under the header, and the `.focus-panel` and `body.autopilot` CSS. |
+| `test_the_subtitle_names_no_base_branch` | kept: outside the harness | `render()`'s header subtitle. |
+| `test_a_strip_row_never_breaks_a_word` | kept: contract | The CSS `.rows .row` and `.rows .row .why`. |
+| `test_a_cards_state_is_its_stripe_alone` | kept: contract | The CSS `.card.<column>` stripes. |
+| `test_a_running_deploy_card_is_in_landing` | kept: outside the harness | `render()`'s split of running deploys into Landing and the rest into the band; its `deployCard()` part already runs under node. |
+| `test_a_stopped_deploy_drawer_shows_its_lines_and_the_way_on` | rewritten | Its check that `OWED_HINT`, `DEPLOY_WORDS`, `owed-hint` and `deploy-steps` are gone is dropped: its node runs assert that no hint or steps words are shown. mutation: deployView: the `d.train` line deleted → `assert _copies(trained) == ["sdlc.py deployed 291", "/sdlc-factory:land"]` |
+| `test_the_deploy_drawer_is_built_by_h` | kept: outside the harness | `openDeploy()`, `paintDeploy()`, `closeDrawer()`, the card's click handler and the poll's repaint; with them, the no-`innerHTML` rule for the deploy builders, AGENTS.md *The board*. |
+| `test_icons_are_built_never_parsed` | kept: contract | AGENTS.md, *The board*: one builder makes every SVG node, every icon has a label, and no sink is used. |
+| `test_no_card_shows_the_decision_pill` | rewritten | Its text check that `decisionWord` is gone is replaced by a run of `drawerHead()`. mutation: card: the mode badge's `factory ? "factory" : "by hand"` → `c.decision or it` → `assert badges == ["factory", "factory"]` |
+| `test_the_new_colours_meet_contrast` | kept: contract | The CSS colours of the three theme blocks. |
+| `test_a_card_draws_its_action_row` | rewritten | Its `ICONS` names are now read through `_run_cards()`, never by regex. mutation: ICONS: the `wrench` line deleted → `assert all(shapes)` |
+| `test_machine_line_names_the_culprit` | rewritten | Its regex over `machineLine()`'s body is dropped: its node runs assert the class. kept part: contract: the CSS `.m-culprit` and `.m-culprit.stale`. mutation: machineLine: the culprit's `stale ?` class → `m-culprit` → `assert [_culprits(t)[0]["attrs"]["class"] for t in (fresh, stale)] == [...]` |
+
+- [x] 11 board page-text tests are kept: outside the harness, and 4 rewritten ones keep a part outside the harness (the table above). They read `render()`, `poll()`, `say()`, `columnOrder()`, `trapTab()`, `paint()`, `show()` and the drawer's openers, which `_run_cards()` doesn't load. Running them needs a fuller stand-in DOM (`$`, `document`, `window`, `fetch`, `localStorage`), or `_drawer()` for `paint()` and `show()`. Carry it to a seed, or drop it. → seed: 2026-12-22-3
+
+## Built
+
+- The seed's preview (R1, R2): `cmd_seed_start()` binds `_sensitive(main, base)` once and gives
+  it to the question, the hold's `run_digest()` and `seed_preview()`.
+- The R3 test runs the real `_task()` for `review` and stands in for it for the other three
+  tasks. Each case ends with the literal text, written in the test.
+- `needs_node` moved to the top of `tests/test_board.py`, so the tests before its old place can
+  use it.

@@ -12260,14 +12260,15 @@ def _frontmatter_lines(text: str) -> list[str]:
 
 def seed_preview(
     intent: str, spec: str | None, start: dict, check: str | None, *, setup: str | None = None,
-    waits: list[dict] | None = None, notes: dict | None = None,
+    waits: list[dict] | None = None, notes: dict | None = None, sensitive: list[str] = (),
 ) -> str:  # fmt: skip
     """The seed gate's dialog preview: with a hold, a `Waits on:` line for each of `waits`; the
     draft intent's frontmatter, `## Problem` and `## Outcome`, a Tier 2's spec draft's
     `## Requirements`, a Tier 1's `Nits taken in:` line from its Approach (371 R13), the
     worktree's `setup` command, the design notes' one line when they exist (`_notes()`, 486 R8),
-    then `build_preview()`'s run, cut to `PREVIEW_LINES`; the skill shows all of it above, the
-    notes whole."""
+    then `build_preview()`'s run, given the `sensitive` list the question is worded from, so the
+    two name the docs round alike (514 R1); cut to `PREVIEW_LINES`; the skill shows all of it
+    above, the notes whole."""
     lines = [*holding.wait_lines(waits), *_frontmatter_lines(intent)]
     for text, heading in (
         (intent, "## Problem"),
@@ -12285,7 +12286,7 @@ def seed_preview(
     if notes and notes["exists"]:
         lines += ["", f"Design notes: {notes['path']} ({notes['lines']} lines), read by the "
                       "spec-writer and kept, ignored, in the change's worktree"]  # fmt: skip
-    lines += ["", build_preview(start, check)]
+    lines += ["", build_preview(start, check, sensitive=sensitive)]
     return _preview_cut("\n".join(lines), None)
 
 
@@ -12478,15 +12479,16 @@ def cmd_seed_start(root: Path, seed: str, purpose: str, model: str | None = None
     serving = serving_clause(meta.get("serves") or "", _outcome_names(config, open_ids))
     ids_from = (config.get("archive") or {}).get("ids_from")
     setup = out["worktree_setup"] = _base_setup(main)
+    # The one list the question, the hold's digest and the preview are each given (514 R1).
+    sensitive = _sensitive(main, base)
     long = seed_question(
-        out, check, _sensitive(main, base), serving, meta.get("origin") or "self", ids_from,
-        setup=setup,
+        out, check, sensitive, serving, meta.get("origin") or "self", ids_from, setup=setup,
     )  # fmt: skip
     opening, eye = seed_short(out, check, ids_from, setup)
     out["waits_on"] = waits
     out["warnings"] += warned
     if out["waits_on"]:
-        run = run_digest(_run_fields(main, tier, folder, fable), check, _sensitive(main, base),
+        run = run_digest(_run_fields(main, tier, folder, fable), check, sensitive,
                          _base_command(main, base, "round_check"))  # fmt: skip
         long, out["hold"] = holding.held_question(
             long, out["waits_on"], f"NNN-{out['slug']}", seed=True,
@@ -12495,8 +12497,9 @@ def cmd_seed_start(root: Path, seed: str, purpose: str, model: str | None = None
         eye += holding.held_lines(out["waits_on"], out["hold"])
     out.update(ask_fields(long, opening, eye, out["hold"]))
     out["preview"] = seed_preview(
-        text, spec, out, check, setup=setup, waits=waits or None, notes=out["notes"]
-    )
+        text, spec, out, check, setup=setup, waits=waits or None, notes=out["notes"],
+        sensitive=sensitive,
+    )  # fmt: skip
     if out["fable"]:
         out["fable"]["preview"] = out["preview"]
     shown = {"intent": _sha(folder / "intent.md"), "spec": _sha(spec_draft) if spec else None,

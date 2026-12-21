@@ -622,6 +622,40 @@ DRAFTED_SPEC = (
 )
 
 
+SENSITIVE = '[review]\nsensitive = ["src/auth/"]\n'
+
+
+@needs_uv
+@pytest.mark.parametrize(
+    "config, rounds, named",
+    [(SENSITIVE, "", True), ("", "", False),
+     (SENSITIVE, "rounds = 2\n\n[light]\nrounds = 2\n", False)],
+    ids=["sensitive", "none", "equal"],
+)  # fmt: skip
+def test_a_seeds_preview_names_the_docs_round_its_question_names(
+    tmp_path, capsys, config, rounds, named
+) -> None:
+    """514 R1, R2: a seed's preview names the docs-only round exactly when its question does (210,
+    as a change's `start` keeps them): with the base branch's `[review] sensitive` and the default
+    rounds, both; with no list, or `[light] rounds` equal to `rounds`, neither. The question's
+    words are its details, the long form up to its answers (499 R1)."""
+    root, _ = _seeded(tmp_path, capsys, tier=1, config=config)
+    if rounds:
+        (root / ".sdlc" / "factory.toml").write_text(rounds, encoding="utf-8", newline="\n")
+        _git(root, "add", ".sdlc/factory.toml")
+        _git(root, "commit", "-q", "-m", "rounds")
+    code, out = _run(capsys, factory.cmd_seed_start, root, IDEA, "build")
+    assert code == 0, out
+    [line] = [x for x in out["preview"].splitlines() if x.startswith("Rounds: ")]
+    assert re.fullmatch(
+        r"Rounds: full, up to \d \(.+\); light, up to \d \(.+\)"
+        r"(, plus one docs-only round)?; at most \d+ agent runs",
+        line,
+    ), line
+    in_question = "plus one docs-only round" in out["details"]
+    assert ("plus one docs-only round" in line) is in_question is named, (line, out["details"])
+
+
 @needs_uv
 def test_seed_start_takes_model_fable_as_start_does(tmp_path, capsys, monkeypatch) -> None:
     """454 R8, R9: the seed form's `--model fable` shows the builder on Fable at its effort, in

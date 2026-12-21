@@ -19,6 +19,7 @@ from factory_helpers import (
     _change,
     _git,
     _review,
+    _run,
     _touch,
     _verdicts,
     _verified,
@@ -269,6 +270,50 @@ def test_the_prompt_names_the_docs_and_their_stale_lines(tmp_path) -> None:
     assert "CLAUDE.md" not in text, "a listed doc that doesn't exist isn't named"
     root = _change(tmp_path / "two")
     assert factory.docs_prompt(root, "main").endswith("Stale lines: none.")
+
+
+DOCS_TEXT = " Docs: AGENTS.md. Stale lines: AGENTS.md:2 names src/old.py, renamed to src/new.py."
+
+
+@pytest.mark.parametrize(
+    "task, role",
+    [("review", "docs"), ("land-review", "docs"), ("reask", "docs"), ("land-reask", "docs"),
+     ("review", "code")],
+    ids=["review", "land-review", "reask", "land-reask", "code"],
+)  # fmt: skip
+def test_the_docs_reviewers_session_prompt_names_its_docs(
+    tmp_path, capsys, monkeypatch, task, role
+) -> None:
+    """514 R3, R4: each task that reviews ends the docs reviewer's session prompt, as `agent`
+    hands it to `claude -p`, with the base branch's docs and the lines the diff left stale; the
+    code reviewer's names neither. `review` runs the real `_task()`; the landing's and the reasks'
+    stand in for it, as `tests/test_machine.py`'s `_agent_task()` does, since the text is added
+    after it. The expected text is written out, never built by `docs_prompt()`."""
+    root = _change(tmp_path)
+    _docs_on_main(
+        root,
+        '[docs]\ncontext = ["AGENTS.md"]\n',
+        ("AGENTS.md", "intro\nsee src/old.py for it\n"),
+        ("src/old.py", "def old():\n    return 1\n"),
+    )
+    _git(root, "mv", "src/old.py", "src/new.py")
+    _build_report(root, 1)
+    folder = root / ".sdlc" / "work" / NAME
+    if task != "review":
+        rel = "land-1" if task.startswith("land") else "round-1"
+        (folder / "reviews" / rel).mkdir(parents=True, exist_ok=True)
+        target = folder / "reviews" / rel / f"{role}.md"
+        monkeypatch.setattr(factory, "_task", lambda *a, **k: ("Review it.", target, False))
+    calls = []
+    reply = (0, ["VERDICT: PASS"], None, None)
+    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: calls.append(argv) or reply)
+    _run(capsys, factory.cmd_agent, root, "008", task, role, None)
+    [argv] = calls
+    prompt = argv[argv.index("-p") + 1]
+    if role == "docs":
+        assert prompt.endswith(DOCS_TEXT), prompt
+    else:
+        assert " Docs: " not in prompt and "Stale lines:" not in prompt, prompt
 
 
 def test_the_code_reviewer_has_no_context_pass() -> None:
