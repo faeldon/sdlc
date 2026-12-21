@@ -13,17 +13,6 @@ reaches the remote. Raised 2026-10-24.
 Theme: landing
 Priority: low
 
-## [2026-11-21-33] [idea] Autopilot levels 2–4: releases, retrospectives, direction
-
-Beyond building (level 1): level 2 plans and cuts releases and files new seeds from what the
-retrospective finds; level 3 runs the retrospectives themselves; level 4 proposes direction from
-strategy, which only the person holds today. Hypothetical for now: context for how level 1's run
-record, budget and summary should be built so later levels can reuse them.
-After: 2026-11-21-32
-Theme: factory
-Priority: low
-Raised 2026-11-21.
-
 ## [2026-12-20-11] [idea] A ready change's wait before its landing starts gets a timed cause of its own
 
 Ready-and-waiting is 29% of a factory change's lead time (n 117), and 92% of it is "rest": no train, dialog, gate, slot or check was timed. It is the largest share of lead time with no cause, larger than the gate's 6%. Time the stretch from `stage: test` to the first landing step as a cause of its own (ready, no landing started), so the next retrospective can say whether it is the person's choice or something the factory could shorten. Raised by the retrospective of 2026-12-20.
