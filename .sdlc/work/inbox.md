@@ -224,3 +224,22 @@ pointer states its condition exactly; the seed path is read often here (three of
 builds), which keeps a seed's saving nearer ~8k. Measured by the retrospective's `prose` figures.
 Theme: factory
 Raised 2026-12-21.
+
+## [2026-12-21-4] [bug] The approver escalates on a finding ledger line as if it were a blocking decision
+
+A builder's or reviewer's `- FINDING:` line stops nothing: `ask` labels it `kind: finding`, and
+the landing question lists it under Findings to read, its yes recording it as seen. But
+`plugins/factory/agents/approver.md` names only two kinds of ledger line, a blocking decision
+("still unticked" escalates) and an open default, so an approver can read an open finding line as
+an unticked blocking decision and escalate on it alone. Seen on 2026-12-21: 505's approver
+escalated only because of D1, a builder's finding, saying "The line is unticked and carries no
+`default` marker, so I treat it as blocking". 505 then sat under Needs you until the person
+answered `seen` in `/sdlc-factory:decide`, while 504's finding D3, in the same train, went
+through the landing question as it should. It should be: an open finding line is never a reason
+to escalate and never a look; the landing shows it and its yes records it seen. Possibly also a
+script check in `verdicts` or `decisions` that refuses or mends an ESCALATE whose only reason is
+an open finding line.
+
+Severity: low
+Paths: plugins/factory/agents/approver.md
+Theme: factory
