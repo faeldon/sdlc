@@ -48,3 +48,7 @@ This run is autopilot's, while the person is away: no one reads it before it lan
 ## directed
 
 The person directed this build, in words they gave or approved as shown: ${directions}. Each is the person's word, not a finding: weigh the build as one that follows it, never against it.
+
+## checks-base
+
+These acceptance checks can fail once a landing train stacks this change, though the change is right: ${checks}. For each, say whether it should be rewritten to compare against `"$$SDLC_BASE"` before it lands.

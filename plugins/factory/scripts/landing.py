@@ -625,10 +625,24 @@ def shown_items(folder: Path) -> list[str]:
     return found
 
 
+def warnings_by_check(checks: list[dict], warnings: list[str]) -> dict[str, str]:
+    """Each of `sdlc.py`'s `warnings` for a change's `checks` (511 R6, R7), by the check it names:
+    a warning starts `checks.md: ## <name>: `, matched to the longest name that fits, so a name
+    holding `: ` takes only its own."""
+    names = sorted((c["name"] for c in checks), key=len, reverse=True)
+    out: dict[str, str] = {}
+    for warning in warnings:
+        name = next((n for n in names if warning.startswith(f"checks.md: ## {n}: ")), None)
+        if name is not None:
+            out.setdefault(name, warning)
+    return out
+
+
 def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | None = None) -> dict:
     """What the batch's yes approves for change `folder`, each part empty when it has none: its
     acceptance checks, each `passed` when its accept record is a vouched, current `PASS`
-    (`_accept_state()`, 308 R11; after a refused commit too, 308 D3), its person's steps
+    (`_accept_state()`, 308 R11; after a refused commit too, 308 D3), and its `warning`, the
+    line `sdlc.py` wrote of it, else None (`warnings_by_check()`, 511 R7), its person's steps
     (`factory.person_steps()`, never a check), its skills' cases with the cap, its undone notes,
     each with its whole text (`note_items()`) and the disposition the approver proposed for its
     first line or its whole text (a seed titled by the note's first sentence when none was; a bug
@@ -688,9 +702,10 @@ def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | No
         and factory.vouched(where, folder, factory.accept_path(folder))
         and _accept_state(where, folder) == "PASS"
     )
+    warned = warnings_by_check(checks, (pre.get("checks") or {}).get("warnings") or [])
     return {
-        "checks": [{"name": c["name"], "command": c["command"], "passed": passed}
-                   for c in checks],
+        "checks": [{"name": c["name"], "command": c["command"], "passed": passed,
+                    "warning": warned.get(c["name"])} for c in checks],
         "person": factory.person_steps(folder),
         "cases": _cases_part(root or folder.parents[2], folder, pre["cases"])
         if _cases_due(pre) else {},
@@ -840,7 +855,8 @@ def land_shown(batch: list[dict]) -> str:
     """What the batch's question calls `as shown`, for the dialog to show beside its yes: each
     change by its name and intent's title, its approver's impact (or none proposed) right under
     it (275 R1), then each part `land_parts()` gives it, only those it
-    has: its checks (each passed one saying so), its person's steps, its cases and their cap,
+    has: its checks (each passed one saying so, and a check's `warning` on the line after its
+    command, 511 R7), its person's steps, its cases and their cap,
     the host's probe's signal (`Host's probe:`, 365 R9), its deploy and the base's cleanup (448
     R12, 452 R8), each close key its own config sets (`What a close runs, as it sets it:`, 452
     R6), each undone note with its disposition,
@@ -864,6 +880,7 @@ def land_shown(batch: list[dict]) -> str:
         lines += listed("Acceptance checks", [
             f"{k['name']}: {k['command']}"
             + (" (passed on the build as it stands)" if k.get("passed") else "")
+            + (f"\n  warning: {k['warning']}" if k.get("warning") else "")
             for k in c["checks"]
         ])  # fmt: skip
         lines += listed("Person's steps", c.get("person") or [])
@@ -1359,7 +1376,8 @@ def land_signals(
     in a batch at all, only by hand (`excluded`): what `sdlc.py preflight` reads of its risk, its
     notes, its checks, its skills' cases and its issues, and what the run left in its folder,
     a resolved conflict no reviewer has seen among it (`resolution_signals()`), its acceptance
-    checks only when they haven't passed on the build as it stands (`land_parts()`, 308 D3),
+    checks only when they haven't passed on the build as it stands (`land_parts()`, 308 D3) or
+    one carries a `warning` (511 R7),
     each hold autopilot recorded on it (`autopilot_holds()`), and a red CI on
     the base branch's tip (preflight's `ci`), and what the build doesn't follow yet
     (`unbuilt_signals()`, 456 R7). The exclusions
@@ -1467,6 +1485,9 @@ def land_signals(
     # them again as stacked.
     if n := sum(not c["passed"] for c in parts["checks"]):
         add("checks", f"acceptance checks to run: {n}")
+    # A check comparing against `git merge-base` can fail as stacked (511 R7): a line of the same
+    # kind, never an exclusion.
+    add("checks", *(c["warning"] for c in parts["checks"] if c.get("warning")))
     if n := len(parts["person"]):
         add("person", f"person's steps to run or confirm: {n}")
     # The approver's notes, which only the person's yes records as seen (465 R3): a batch holding

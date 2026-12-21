@@ -130,6 +130,15 @@ following the spec into the suite (the process doc's *Acceptance*). Start the fi
 ```
 ````
 
+A check that compares the change with where it began (a section unchanged, only docstrings
+changed) names `"$SDLC_BASE"`, quoted, and never `git merge-base`. `sdlc.py accept` sets it for
+every check to the commit the change's own work sits on: its merge base in its worktree, and the
+commit below it once a landing train stacks the change, where `git merge-base` lies below the
+change underneath and takes in its diff too, so the check fails as stacked. For example:
+`git diff --quiet "$SDLC_BASE" -- <file>`. To try a check by hand, set the value first:
+`SDLC_BASE=$(git merge-base HEAD <base>) sh -c '…'`. Keep the quotes: unset and unquoted,
+`$SDLC_BASE` vanishes, and `git diff` compares against the index instead and passes silently.
+
 When the build departs from `plan.md`, update `plan.md`: a plan that no longer says what was built
 misleads the review that reads it.
 

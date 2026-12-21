@@ -1478,6 +1478,73 @@ def test_failing_acceptance_checks_as_stacked_eject_only_that_change(tmp_path, c
     assert len([s for s in _first_parent(root) if s.startswith("Close ")]) == 1
 
 
+@pytest.mark.parametrize(
+    ("entry", "given"),
+    [
+        (None, None),
+        ({"on": None, "stacking": None}, None),
+        ({"on": "f0f0f0f", "stacking": None}, "f0f0f0f"),
+        ({"on": "a1a1a1a", "stacked": "b2b2b2b", "stacking": None}, "a1a1a1a"),
+        ({"on": "f0f0f0f", "stacking": "a1a1a1a"}, None),
+    ],
+    ids=["no-train", "uncommitted", "committed", "stacked", "mid-stack"],
+)
+def test_accept_base_is_the_trains_on_only_while_settled(
+    tmp_path, monkeypatch, entry, given
+) -> None:
+    """511 R4: `accept` and `precheck` pass `--base <on>` only for a change live in a train whose
+    entry has `on` set and no `stacking`: the merge base `train` found once it is committed, the
+    commit of the change below once stacked; else none, and `sdlc.py` takes the merge base."""
+    folder = tmp_path / ".sdlc" / "work" / "002-bb"
+    named = None if entry is None else ({"changes": {folder.name: entry}}, entry)
+    monkeypatch.setattr(factory.train, "train_names", lambda root, f: named)
+    assert factory.accept_base(tmp_path, folder) == given
+
+
+def _stacked_check(tmp_path: Path, command: str) -> tuple[Path, list[Path]]:
+    """Two ready changes, aa and bb; bb's `checks.md` holds `command`."""
+    root, trees = _three(tmp_path, check="true", n=2)
+    (_folder(trees[1]) / "checks.md").write_text(
+        f"# Checks\n\n> Acceptance checks.\n\n## Leaves aa.txt alone\n\n```sh\n{command}\n```\n",
+        encoding="utf-8",
+    )
+    return root, trees
+
+
+@needs_uv
+def test_a_check_on_sdlc_base_passes_as_stacked(tmp_path, capsys) -> None:
+    """511 R5: change 2's check compares against `"$SDLC_BASE"`, which as stacked is the train's
+    `on`, change 1's commit, so change 1's file is no difference of 2's: it passes before the
+    stack and again as stacked, and both land."""
+    root, trees = _stacked_check(tmp_path, 'git diff --quiet "$SDLC_BASE" HEAD -- aa.txt')
+    _begin(root, capsys, "person")
+    readings = drive_train(factory, root, capsys)
+    last = readings[-1]
+    assert last["next"] == "done" and not last["ejected"], last
+    assert last["landed"] == [trees[0].name, trees[1].name], last
+    steps = [(r["next"], r.get("change")) for r in readings]
+    assert steps.count(("accept", trees[1].name)) == 1, "run again as stacked"
+    # The `Close` commit's first parent is the change's own, which still holds its folder.
+    record = _git(root, "show", f"main^:.sdlc/work/{trees[1].name}/build/land-accept.md")
+    assert record.startswith("ACCEPT: PASS") and record.count("## Attempt") == 2, record
+
+
+@needs_uv
+def test_a_check_on_merge_base_fails_as_stacked(tmp_path, capsys) -> None:
+    """511 R5: the same check written with `git merge-base HEAD main` passes before the stack and
+    fails as stacked, where the merge base lies below change 1: change 2 is ejected."""
+    check = 'git diff --quiet "$(git merge-base HEAD main)" HEAD -- aa.txt'
+    root, trees = _stacked_check(tmp_path, check)
+    _begin(root, capsys, "person")
+    readings = drive_train(factory, root, capsys)
+    last = readings[-1]
+    assert last["next"] == "done" and last["landed"] == [trees[0].name], last
+    assert [e["change"] for e in last["ejected"]] == [trees[1].name]
+    assert "acceptance checks failed" in last["ejected"][0]["reason"], last["ejected"]
+    commit = next(r for r in readings if r["next"] == "commit" and r["change"] == trees[1].name)
+    assert commit["before"] == ["accept"], "passed before the train, on its own base"
+
+
 @needs_uv
 def test_a_reply_still_unreadable_after_its_mend_ejects_only_that_change(tmp_path, capsys):
     """R8: change 2's behaviour check gives verdict lines that disagree, none of them first (a

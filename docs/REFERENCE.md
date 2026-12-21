@@ -1367,7 +1367,13 @@ A change may keep its **acceptance checks** in `.sdlc/work/NNN-slug/checks.md`: 
 deliberate revert could break, which the suite shouldn't carry forever. Each `## ` section is one
 check holding one `sh` block, which passes when it exits 0 within 300 seconds and leaves the
 working tree as it found it. `sdlc.py checks NNN` lists them and runs nothing; `sdlc.py accept NNN`
-runs each from the change's checkout root. `/sdlc:ship` lists them after the gate, shows each
+runs each from the change's checkout root. Every check `accept` runs is told `SDLC_BASE`, the
+commit the change's own work sits on: its merge base with the base branch, or, while a landing
+train has it stacked, the commit below its own, which the factory passes as
+`accept --base <commit>` (refused unless it is an ancestor of `HEAD`). With no base found the
+variable is unset. A check that compares with where the change began names `"$SDLC_BASE"`; one
+whose command names `merge-base` is warned about (the `warnings` of `checks`, `accept` and the
+landing's question) and runs as before. `/sdlc:ship` lists them after the gate, shows each
 command, then runs `accept`, which no skill and no setup allow rule ever pre-approves: an agent may
 have written them, so a person sees them and answers the prompt. A factory build differs: its
 `precheck` runs a change's acceptance checks under the build's yes, only when every command is on the

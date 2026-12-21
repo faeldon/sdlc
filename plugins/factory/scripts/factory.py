@@ -8019,7 +8019,7 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
                     "untestable": "untestable", "person": "person", "next-step": "reconsider",
                     "exhausted": "",
                     "undone": "", "irreversible": "base touched", "autopilot": "policy",
-                    "directed": "directions"},
+                    "directed": "directions", "checks-base": "checks"},
         "decided": {"main": "decided answer", "version": "decided version",
                     "reviews": "round rel", "again": "decided answer"},
         "mend": {"evidence": "problems", "verdict": "", "no-verdict": "", "no-change": "",
@@ -9554,6 +9554,8 @@ def _task_prompt(
             prompt += " " + prompt_part(
                 "approve", "irreversible", base=base, touched=", ".join(touched)
             )
+        if warned := check_warnings(root, folder):
+            prompt += " " + prompt_part("approve", "checks-base", checks="; ".join(warned))
         return prompt, folder / "decision.md", False
     reviewed = state["rounds"][-1]["round"] if state["rounds"] else 0
     if task == "decided":
@@ -11040,15 +11042,42 @@ def accept_share(machine: dict) -> int:
     return machine_pool.machine_share(weight, machine["slots"])
 
 
+def check_warnings(root: Path, folder: Path) -> list[str]:
+    """The warnings `sdlc.py checks` of this factory's own version gives change `folder`'s
+    acceptance checks (511 R8), one for each check naming `merge-base`: never parsed here. None
+    with no `checks.md`, or when the call fails, which is never a refusal."""
+    if not (folder / "checks.md").is_file():
+        return []
+    code, found, _ = _sdlc(["checks", folder.name], root)
+    if code or found is None:
+        return []
+    return [str(w) for w in found.get("warnings") or []]
+
+
+def accept_base(root: Path, folder: Path) -> str | None:
+    """What `_accept_attempt()` passes `sdlc.py accept` as `--base`, for the checks' `SDLC_BASE`
+    (511 R4): the train's `on` for change `folder` while it is live in one (`train.train_names()`)
+    with `on` set and no `stacking` under way, the commit its own work sits on: the merge base the
+    train found once it is committed, the commit of the change below once stacked. Else None, and
+    `sdlc.py` takes the merge base."""
+    named = train.train_names(root, folder)
+    if named is None or named[1].get("stacking"):
+        return None
+    return named[1].get("on") or None
+
+
 def _accept_attempt(
     root: Path, folder: Path, build: str, by: str | None = None, cpus: int | None = None
 ) -> tuple[dict, str | None]:
     """Run change `folder`'s acceptance checks through `sdlc.py accept`, told `cpus` as their
-    `SDLC_CPUS`, and add the attempt on `build` to `build/land-accept.md`, vouched: what
-    `cmd_accept()` and `cmd_precheck()` both run, each holding its weight in the machine's pool.
-    `sdlc.py accept`'s JSON with the `verdict`, `attempt` and `to`; or why nothing was recorded."""
+    `SDLC_CPUS` and the train's base for them as `--base` (`accept_base()`), and add the attempt
+    on `build` to `build/land-accept.md`, vouched: what `cmd_accept()` and `cmd_precheck()` both
+    run, each holding its weight in the machine's pool. `sdlc.py accept`'s JSON with the
+    `verdict`, `attempt` and `to`; or why nothing was recorded."""
     path = accept_path(folder)
-    code, found, said = _sdlc(["accept", folder.name], root, cpus=cpus)
+    base = accept_base(root, folder)
+    told = ["--base", base] if base else []
+    code, found, said = _sdlc(["accept", folder.name, *told], root, cpus=cpus)
     if found is None:
         return {}, f"sdlc.py accept: {said.strip()[-500:]}"
     verdict = "PASS" if code == 0 and found.get("passed") else "FAIL"

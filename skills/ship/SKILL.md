@@ -150,7 +150,7 @@ may have touched what they check. They are `preflight`'s `checks` part from Step
 nothing.
 
 With none listed, say "no acceptance checks" and go on. Otherwise show each check's name and its
-command, as listed, and only then run `sdlc.py accept <NNN> --shipping`, the same way. It has no rule here on
+command, as listed, with each line of the part's `warnings` naming it, and only then run `sdlc.py accept <NNN> --shipping`, the same way. It has no rule here on
 purpose: an agent may have written those commands, so the person sees them above and answers the
 prompt it raises. It runs each from the checkout root and must exit 0. A check fails when its
 command exits non-zero, times out, or leaves the working tree changed (`left`). **A failure stops

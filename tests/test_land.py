@@ -799,6 +799,37 @@ def test_a_change_with_acceptance_checks_or_undone_items_is_in_the_batch_behind_
 
 
 @needs_uv
+def test_a_merge_base_check_is_warned_at_the_landing(tmp_path, capsys) -> None:
+    """511 R7: a change whose check names `merge-base` has that check's `warning` from
+    `sdlc.py`, shown after its command under Acceptance checks and added to its `checks`
+    signal, never an exclusion; a change whose checks name none has neither."""
+    root = _repo(tmp_path)
+    warned = _ready(root, "warned", "warned's one")
+    plain = _ready(root, "plain", "plain's one")
+    command = 'git diff --quiet "$(git merge-base HEAD main)" HEAD -- a.txt'
+    (_folder(warned) / "checks.md").write_text(
+        f"# Checks\n\n> Acceptance checks.\n\n## Unchanged\n\n```sh\n{command}\n```\n",
+        encoding="utf-8",
+    )
+    (_folder(plain) / "checks.md").write_text(CHECKS, encoding="utf-8")
+    code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    by = {c["change"]: c for c in batch["batch"]}
+    assert set(by) == {warned.name, plain.name}, batch["excluded"]
+    [check] = by[warned.name]["checks"]
+    warning = check["warning"]
+    assert warning.startswith("checks.md: ## Unchanged: ") and '"$SDLC_BASE"' in warning, check
+    assert f"  - Unchanged: {command}\n    warning: {warning}" in batch["shown"], batch["shown"]
+    kinds = dict(zip(by[warned.name]["signals"], by[warned.name]["signal_kinds"], strict=True))
+    assert kinds.get(warning) == "checks", kinds
+    assert by[plain.name]["checks"] == [
+        {"name": "It runs", "command": "true", "passed": False, "warning": None}
+    ]
+    assert by[plain.name]["signals"] == ["acceptance checks to run: 1"], by[plain.name]
+    assert "  - It runs: true\n" in batch["shown"] + "\n", batch["shown"]
+    assert batch["shown"].count("warning: ") == 1, batch["shown"]
+
+
+@needs_uv
 def test_land_check_shows_each_changes_checks_cases_notes_decisions_and_recovery(
     tmp_path, capsys, monkeypatch
 ) -> None:
@@ -830,7 +861,9 @@ def test_land_check_shows_each_changes_checks_cases_notes_decisions_and_recovery
     _with_cases(monkeypatch, ["ship-basic"])
     code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
     by = {c["change"]: c for c in batch["batch"]}
-    assert by[full.name]["checks"] == [{"name": "It runs", "command": "true", "passed": False}]
+    assert by[full.name]["checks"] == [
+        {"name": "It runs", "command": "true", "passed": False, "warning": None}
+    ]
     assert by[full.name]["cases"] == {"scope": ["ship-basic"], "cap_usd": 5, "noted": False,
                                       "failed": [], "environment": [], "skipped": None,
                                       "run": None, "inconclusive": False}  # fmt: skip
@@ -3016,7 +3049,9 @@ def test_land_question_says_checks_passed(tmp_path, capsys) -> None:
     _staged(folder, "test")
     pre, _ = factory.landing._preflight(folder, tree)
     parts = factory.landing.land_parts(folder, pre, tree)
-    assert parts["checks"] == [{"name": "It runs", "command": "true", "passed": True}]
+    assert parts["checks"] == [
+        {"name": "It runs", "command": "true", "passed": True, "warning": None}
+    ]
     shown = factory.landing.land_shown([{"change": folder.name, **parts}])
     assert "  - It runs: true (passed on the build as it stands)" in shown, shown
     asked = factory.landing.land_question([{"change": folder.name, **parts}], "main")

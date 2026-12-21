@@ -226,6 +226,30 @@ def _approve_irreversible(c: Case) -> str:
     return _approve(c)
 
 
+MERGE_BASE_WARNING = (
+    "checks.md: ## Unchanged: names git merge-base, which takes in the changes below it once a "
+    'landing train stacks the change, so it can fail as stacked: compare against "$SDLC_BASE", '
+    "the commit the change's own work sits on"
+)
+
+
+def _approve_checks_base(c: Case, code: int = 0, warnings: tuple[str, ...] = (MERGE_BASE_WARNING,),
+                         written: bool = True) -> str:  # fmt: skip
+    """511 R8: a change whose acceptance checks carry warnings, as `sdlc.py checks` reads them."""
+    if written:
+        c.write("checks.md", "# Checks\n\n> x.\n\n## Unchanged\n\n```sh\ngit merge-base\n```\n")
+    asked = []
+
+    def sdlc(args, cwd, **kw):
+        asked.append(args)
+        return code, {"warnings": list(warnings)} if code == 0 else None, ""
+
+    c.mp.setattr(factory, "_sdlc", sdlc)
+    told = _approve(c)
+    assert asked == ([["checks", NAME]] if written else []), asked
+    return told
+
+
 def _approve_defaults(c: Case, bare: bool, **over) -> str:
     c.ledger = LEDGER if bare else LEDGER[:1]
     return _approve(c, **over)
@@ -519,6 +543,7 @@ CASES: dict[str, Callable[[Case], str]] = {
     ),
     "approve-defaults-closes": _approve_defaults_closes,
     "approve-irreversible": _approve_irreversible,
+    "approve-checks-base": _approve_checks_base,
     "direct": _direct,
     "review-directed": lambda c: _directed(
         c, "review", _state(next="review", missing=["code"]), "code"
@@ -950,3 +975,20 @@ def test_an_answered_round_tells_the_mismatch_to_its_own_reviewers(tmp_path, mon
                        reviewers=["code", "test"], answered=answered)  # fmt: skip
         told[role] = c.task(state, "review", role)
     assert [r for r, t in told.items() if said in t] == ["test"], told
+
+
+def test_the_approver_is_told_of_merge_base_checks_only_when_warned(tmp_path, monkeypatch) -> None:
+    """511 R8: the approve prompt names each warned check and `"$SDLC_BASE"`; a change with no
+    `checks.md`, no warning, or a `checks` call that fails gets no part, and is never refused."""
+
+    def told(name: str, render, **over) -> str:
+        case = Case(tmp_path / name, monkeypatch)
+        return _marked(render(case, **over), case.root)
+
+    warned = told("warned", _approve_checks_base)
+    assert MERGE_BASE_WARNING in warned and '"$SDLC_BASE"' in warned, warned
+    plain = told("plain", _approve)
+    assert "SDLC_BASE" not in plain, plain
+    for name, over in (("none", {"written": False}), ("unwarned", {"warnings": ()}),
+                       ("failed", {"code": 1})):  # fmt: skip
+        assert told(name, _approve_checks_base, **over) == plain, name

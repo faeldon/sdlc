@@ -201,7 +201,8 @@ reviewing, and deciding whether to escalate.
   starts `factory.py train --run` in the background and ends its turn: the loop takes every
   step itself and starts the landing's agents, ejects a change the gate found at fault as your
   yes approved, runs each change's acceptance checks again as stacked while its `checks.md` is the
-  one your yes covered, runs the base branch's `[commands] build` once at the tip when a change
+  one your yes covered (told the commit below the change's own as `SDLC_BASE`), runs the base
+  branch's `[commands] build` once at the tip when a change
   calls for it (a path its `build_when` matches, or a `[review] sensitive` one, as `/sdlc:ship`
   does by hand), reusing an earlier landing's green build instead when the tip differs from it
   only by paths (a patch round's, amended in) that `build_when` and `[review] sensitive` both miss, on the same
@@ -264,7 +265,8 @@ reviewing, and deciding whether to escalate.
   hold autopilot recorded in its `runs/autopilot.md`),
   recorded as `Sdlc-Landed: by=auto` on the change's commit and never as your review. Otherwise
   its one question shows what your yes approves, for each change: each acceptance check's name
-  and command, each one not already passed (shown as passed otherwise) run then through
+  and command, with a warning under one that names `git merge-base` (a signal too), each one not
+  already passed (shown as passed otherwise) run then through
   `factory.py accept` behind the harness's own prompt (a failure stops that change and those after
   it, and a rebased change runs its acceptance checks again, by the loop itself: unattended only
   for the commands your yes showed, or, for one changed since, when every added or edited command

@@ -123,7 +123,8 @@ def test_the_template_itself_is_unfilled(repo: Path) -> None:
 
 
 def test_no_checks_file_is_no_checks(repo: Path) -> None:
-    assert _read(repo) == {"path": "checks.md", "exists": False, "checks": [], "problems": []}
+    assert _read(repo) == {"path": "checks.md", "exists": False, "checks": [], "problems": [],
+                           "warnings": []}  # fmt: skip
 
 
 def test_a_good_file_lists_each_check_in_order(repo: Path) -> None:
@@ -258,7 +259,9 @@ def test_accept_runs_from_the_checkout_root(repo: Path, capsys, monkeypatch) -> 
 
 def test_accept_with_no_file_passes(repo: Path, capsys) -> None:
     code, out = _cmd(capsys, sdlc.cmd_accept, repo)
-    assert code == 0 and out == {"change": NAME, "checks": [], "passed": True, "problems": []}
+    head = _git(repo, "rev-parse", "HEAD")
+    assert code == 0 and out == {"change": NAME, "checks": [], "passed": True, "base": head,
+                                 "problems": [], "warnings": []}  # fmt: skip
 
 
 def test_accept_refuses_a_bad_file(repo: Path, capsys) -> None:
@@ -298,3 +301,100 @@ def test_a_check_reading_stdin_gets_nothing_and_never_waits(repo: Path, capsys, 
         for fd in (saved, r, w):
             os.close(fd)
     assert code == 0 and out["checks"][0]["exit"] == 0
+
+
+# ---------------------------------------------------------------- 511: the change's own base
+
+
+def _two_commits(repo: Path) -> str:
+    """The change's branch, two commits past `main`, and `main`'s tip: their merge base."""
+    fork = _git(repo, "rev-parse", "main")
+    _git(repo, "checkout", "-q", "-b", NAME)
+    for n in (1, 2):
+        (repo / f"f{n}.txt").write_text(f"{n}\n", encoding="utf-8", newline="\n")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", f"commit {n}")
+    return fork
+
+
+SEES_BASE = "printf '%s' \"${SDLC_BASE-unset}\" > ../base.txt"
+
+
+def _seen(repo: Path) -> str | None:
+    path = repo.parent / "base.txt"
+    return path.read_text(encoding="utf-8") if path.is_file() else None
+
+
+def test_accept_sets_sdlc_base_to_the_merge_base(repo: Path, capsys, monkeypatch) -> None:
+    """511 R1: every check is told `SDLC_BASE`, the merge base of the base branch and `HEAD`,
+    over an inherited value; accept's JSON says it as `base`."""
+    fork = _two_commits(repo)
+    _write(repo, _checks(_check("Sees its base", SEES_BASE)))
+    monkeypatch.setenv("SDLC_BASE", "bogus")
+    code, out = _cmd(capsys, sdlc.cmd_accept, repo)
+    assert code == 0, out
+    assert out["base"] == fork and _seen(repo) == fork, (out, _seen(repo))
+    assert fork not in (_git(repo, "rev-parse", "HEAD~1"), "bogus")
+
+
+def test_accept_with_no_base_unsets_sdlc_base(repo: Path, capsys, monkeypatch) -> None:
+    """511 R2: with no base branch to find, the variable is taken out, `base` is null, and the
+    checks run and are judged as before."""
+    _git(repo, "branch", "-m", "main", "trunk-less")
+    _write(repo, _checks(_check("Sees its base", SEES_BASE), _check("Holds", "true")))
+    monkeypatch.setenv("SDLC_BASE", "bogus")
+    code, out = _cmd(capsys, sdlc.cmd_accept, repo)
+    assert code == 0 and out["passed"], out
+    assert out["base"] is None and _seen(repo) == "unset", (out, _seen(repo))
+
+
+def test_accept_base_flag_names_an_ancestor_or_is_refused(repo: Path, capsys) -> None:
+    """511 R3: `--base` gives the checks that commit, its full sha, only when it is an ancestor
+    of `HEAD`; another commit, or a word that names none, is refused and nothing runs."""
+    fork = _two_commits(repo)
+    _write(repo, _checks(_check("Sees its base", SEES_BASE)))
+    code = sdlc.cmd_accept(repo, "001", base=fork[:10])
+    out = json.loads(capsys.readouterr().out)
+    assert code == 0 and out["base"] == fork and _seen(repo) == fork, out
+    (repo.parent / "base.txt").unlink()
+    _git(repo, "checkout", "-q", "-b", "elsewhere", "main")
+    (repo / "other.txt").write_text("other\n", encoding="utf-8", newline="\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "elsewhere")
+    other = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", NAME)
+    for value, why in ((other, "isn't an ancestor of HEAD"), ("no-such-commit", "names no commit")):
+        code = sdlc.cmd_accept(repo, "001", base=value)
+        out = json.loads(capsys.readouterr().out)
+        assert code == 1 and out["passed"] is False and out["checks"] == [], out
+        assert any(value in p and why in p for p in out["problems"]), out["problems"]
+        assert _seen(repo) is None, "no check ran"
+
+
+MERGE_BASE_CHECK = 'git diff --quiet "$(git merge-base HEAD main)" HEAD -- README.md'
+
+
+def test_merge_base_checks_are_warned_never_refused(repo: Path, capsys) -> None:
+    """511 R6: a check naming `merge-base` as a word gets one warning, naming it and
+    `"$SDLC_BASE"`, and is never a problem: `checks` exits 0, `accept` runs it and judges it by
+    its exit, `vet --strict` says nothing, and `preflight`'s `checks` part carries the warning.
+    A file with no such check has none."""
+    _git(repo, "checkout", "-q", "-b", NAME)
+    _write(repo, _checks(_check("Plain", "true"), _check("Unchanged", MERGE_BASE_CHECK),
+                         _check("Hyphenated", "echo no-merge-base-here")))  # fmt: skip
+    found = _read(repo)
+    assert found["problems"] == [] and len(found["warnings"]) == 1, found
+    warning = found["warnings"][0]
+    assert warning.startswith("checks.md: ## Unchanged: "), warning
+    assert "git merge-base" in warning and '"$SDLC_BASE"' in warning, warning
+    assert "stack" in warning, warning
+    code, out = _cmd(capsys, sdlc.cmd_checks, repo)
+    assert code == 0 and out["warnings"] == [warning], out
+    code, out = _cmd(capsys, sdlc.cmd_accept, repo)
+    assert code == 0 and out["passed"] and out["warnings"] == [warning], out
+    assert [c["name"] for c in out["checks"]] == ["Plain", "Unchanged", "Hyphenated"]
+    assert [p for p in sdlc.analyze(repo)["problems"] if p["kind"] == "checks"] == []
+    sdlc.cmd_preflight(repo, "001")
+    assert json.loads(capsys.readouterr().out)["checks"]["warnings"] == [warning]
+    _write(repo, _checks(_check("Plain", "true")))
+    assert _read(repo)["warnings"] == []

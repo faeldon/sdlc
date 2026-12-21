@@ -1881,13 +1881,24 @@ CHECKS = "checks.md"
 SH_FENCE_RE = re.compile(r"^\s*(```|~~~)\s*sh\s*$")
 CHECK_TIMEOUT = 300  # seconds for one check; a hung one fails rather than holds ship
 CHECK_OUTPUT_LINES = 40
+# A check naming `merge-base` as a word compares against the merge base, which takes in the
+# change below once a landing train stacks this one (511): warned, never refused.
+MERGE_BASE_RE = re.compile(r"(?<![\w-])merge-base(?![\w-])")
+MERGE_BASE_WARNING = (
+    "names git merge-base, which takes in the changes below it once a landing train stacks the "
+    'change, so it can fail as stacked: compare against "$SDLC_BASE", the commit the change\'s '
+    "own work sits on"
+)
 
 
 def acceptance(folder: Path) -> dict:
-    """A change's acceptance checks, in file order, and what's wrong with its checks.md. Never
-    raises: an unreadable or malformed file is a problem, and a section with one is left out."""
+    """A change's acceptance checks, in file order, what's wrong with its checks.md, and the
+    `warnings`, one for each check naming `merge-base` (`MERGE_BASE_RE`), which never refuse.
+    Never raises: an unreadable or malformed file is a problem, and a section with one is left
+    out."""
     path = folder / CHECKS
-    out: dict = {"path": CHECKS, "exists": path.is_file(), "checks": [], "problems": []}
+    out: dict = {"path": CHECKS, "exists": path.is_file(), "checks": [], "problems": [],
+                 "warnings": []}  # fmt: skip
     if not out["exists"]:
         return out
     try:
@@ -1933,6 +1944,8 @@ def acceptance(folder: Path) -> dict:
             out["problems"] += [f"{CHECKS}: ## {name}: {w}" for w in wrong]
             continue
         out["checks"].append({"name": name, "command": blocks[0]})
+        if MERGE_BASE_RE.search(blocks[0]):
+            out["warnings"].append(f"{CHECKS}: ## {name}: {MERGE_BASE_WARNING}")
     return out
 
 
@@ -3834,16 +3847,50 @@ def _status_lines(checkout: Path) -> set[str]:
     return set((_git(checkout, "status", "--porcelain") or "").splitlines())
 
 
-def cmd_accept(root: Path, ident: str) -> int:
+# The variable every acceptance check is told: the commit the change's own work sits on (511).
+BASE_ENV = "SDLC_BASE"
+
+
+def _accept_base(root: Path, checkout: Path, given: str | None) -> tuple[str | None, str | None]:
+    """The commit `accept`'s checks compare against, as `SDLC_BASE`, and why `given` is refused:
+    `given` (`--base`, which a landing train passes as the commit below the change's own) as its
+    full sha, only when it names a commit that is an ancestor of `HEAD`; else the merge base of
+    the base branch (`git.base`, as `load_config()` resolves it) and `HEAD`, or None when there
+    is none to find."""
+    if given is not None:
+        sha = _git(checkout, "rev-parse", "--verify", "-q", f"{given}^{{commit}}")
+        if not sha:
+            return None, f"--base {given}: names no commit"
+        if _git(checkout, "merge-base", "--is-ancestor", sha, "HEAD") is None:
+            return None, f"--base {given}: isn't an ancestor of HEAD"
+        return sha, None
+    trunk = load_config(main_root(root))[0]["git"]["base"]
+    return (_git(checkout, "merge-base", trunk, "HEAD") or None) if trunk else None, None
+
+
+def cmd_accept(root: Path, ident: str, base: str | None = None) -> int:
     """Run a change's acceptance checks from its checkout root, each through `sh -c`, and say
     which pass. A check passes when it exits 0 within CHECK_TIMEOUT and leaves the working tree as
-    it found it: ship commits that tree. Never in ALLOW_RULES or a skill's allowed-tools, since an
-    agent may have written the commands: a person sees them listed and answers a prompt first."""
+    it found it: ship commits that tree. Each is told `SDLC_BASE` (`_accept_base()`, over any
+    value inherited), or has it taken out when no base is found; a `base` that names no ancestor
+    of `HEAD` is refused before any check runs. Never in ALLOW_RULES or a skill's allowed-tools,
+    since an agent may have written the commands: a person sees them listed and answers a prompt
+    first."""
     path = _one_change(root, ident)
     if path is None:
         return 1
     found = acceptance(path)
     checkout = checkout_of(path)
+    sha, refused = _accept_base(root, checkout, base)
+    if refused:
+        report = {"change": path.name, "checks": [], "passed": False, "base": None}
+        print(json.dumps({**report, "problems": [refused], "warnings": found["warnings"]},
+                         indent=2, ensure_ascii=False))  # fmt: skip
+        return 1
+    # The script's value over any inherited one, or none at all (R2).
+    env = {k: v for k, v in os.environ.items() if k != BASE_ENV}
+    if sha:
+        env[BASE_ENV] = sha
     results = []
 
     def text(out: str | bytes | None) -> str:
@@ -3864,7 +3911,7 @@ def cmd_accept(root: Path, ident: str) -> int:
                 encoding="utf-8",
                 errors="replace",
                 stdin=subprocess.DEVNULL,
-                env=host_env(),
+                env=host_env(env),
                 **_own_group(),
             )
             stdout, stderr = _communicate_whole(proc, CHECK_TIMEOUT)
@@ -3888,8 +3935,9 @@ def cmd_accept(root: Path, ident: str) -> int:
             }
         )
     passed = not found["problems"] and all(r["passed"] for r in results)
-    report = {"change": path.name, "checks": results, "passed": passed}
-    print(json.dumps({**report, "problems": found["problems"]}, indent=2, ensure_ascii=False))
+    report = {"change": path.name, "checks": results, "passed": passed, "base": sha}
+    print(json.dumps({**report, "problems": found["problems"], "warnings": found["warnings"]},
+                     indent=2, ensure_ascii=False))  # fmt: skip
     return 0 if passed else 1
 
 
@@ -3898,11 +3946,16 @@ def cmd_accept(root: Path, ident: str) -> int:
     "run a change's acceptance checks from its checkout; never pre-approved",
     arg("id", help="the 3-digit id, e.g. 025"),
     arg("--shipping", action="store_true", help=SHIPPING_HELP),
+    arg(
+        "--base",
+        help="the commit the change's own work sits on, given to the checks as "
+        "SDLC_BASE; an ancestor of HEAD, else refused (default: the merge base)",
+    ),
 )
 def cli_accept(root: Path, home: Path, args) -> int:
     if args.shipping:
         _mark_shipping(root, args.id, "gate")
-    return cmd_accept(root, args.id)
+    return cmd_accept(root, args.id, args.base)
 
 
 # ---------------------------------------------------------------- the gate, run by hand
