@@ -83,17 +83,18 @@ Theme: landing
 Priority: low
 Raised 2026-12-21; first filed as 2026-10-24-6.
 
-## [2026-12-21-8] [idea] Autopilot takes unranked seeds the person scoped in, under a provisional ranking they approve
+## [2026-12-22-1] [idea] Make `.sdlc/reports/` and its `.gitignore` before autopilot's ranking file is written
 
-Autopilot only builds seeds someone has ranked (high priority, a bug, a milestone, a series,
-nits), so an unranked idea is never a candidate, even when the person names it in the run's seeds.
-On 2026-12-21 that made a run scoped to nine named seeds find no candidates. Let the run's scope
-bring a seed in whatever its rank: the seeds the person names, or those the supervisor judged in
-scope from the person's instruction in their conversation. The ranking stays a requirement: for
-each seed taken in that no one has ranked, the supervisor proposes a provisional ranking, its
-order and a priority with a line on why, from its understanding of the instruction. Autopilot's
-one question shows that ranking, and the person changes any of it before the yes. Only once they
-approve does the run build, in the approved order. The ranking is the run's own, never written to
-the register as the person's Priority: lines.
-Theme: factory
-Raised 2026-12-21.
+Left undone by 513-autopilot-takes-scoped-seeds, carried forward when it landed: The ranking file is ignored only through the `.gitignore` that `factory._reports()` writes in `.sdlc/reports/`. Any factory step makes it, but `--preview` is pinned to write nothing, so a host where no factory step has run yet would see `.sdlc/reports/autopilot-ranking.md` untracked until `--begin` removes it. A later change could have `factory.py config` (Step 0) or the skill make the folder with its `.gitignore` first.
+See .sdlc/work/513-autopilot-takes-scoped-seeds/notes.md in its commit.
+Raised 2026-12-22.
+
+## [2026-12-22-2] [nit] the `shown` ranking block is uncapped and sits before `Bounds:`, so a long ranking can push the bounds and guards past the dialog's 40-line cut
+
+Raised by the security review of 513-autopilot-takes-scoped-seeds, round 1: plugins/factory/scripts/autopilot.py:2161: the `shown` ranking block is uncapped and sits before `Bounds:`, so a long ranking can push the bounds and guards past the dialog's 40-line cut
+
+Theme: robustness
+Paths: plugins/factory/scripts/autopilot.py
+Cost: S
+Value: med
+Raised by: 513-autopilot-takes-scoped-seeds (contract)
