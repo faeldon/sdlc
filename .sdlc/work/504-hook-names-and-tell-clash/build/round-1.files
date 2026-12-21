@@ -1,3 +1,0 @@
-2b82ff22507f45d6a9a6a112d1ce6ad36532cbe34c52da8045aa57a50e0d87a8  plugins/factory/scripts/factory.py
-f785b993a81d8a5af1c03a4de9e00babb557b29444fb216745d3385aeb1ab7f3  tests/test_factory_decisions.py
-11e1f37f471791eb066a91c87b0490957644068da22b43533af06b1224eca404  tests/test_supervisor.py

@@ -56,28 +56,6 @@ Left undone by 484-landing-reuses-a-green-build-gate, carried forward when it la
 See .sdlc/work/484-landing-reuses-a-green-build-gate/notes.md in its commit.
 Raised 2026-12-20.
 
-## [2026-12-20-39] [nit] Lead `instruct --hook`'s open lines with the instruction's name
-
-Left undone by 494-instruction-names-and-panel, filed as a nit when it landed: `instruct --hook` (after a context summary) still prints each open line's words, not its name. The intent didn't name the hook, so it was left as it is; leading its lines with the name would match `status`.
-See .sdlc/work/494-instruction-names-and-panel/notes.md in its commit.
-
-Theme: instructions
-Paths: plugins/factory/scripts/factory.py
-Cost: S
-Value: low
-Raised by: 494-instruction-names-and-panel
-
-## [2026-12-20-42] [nit] Narrow `tell`'s next-id clash check to the start of a line
-
-Left undone by 497-clarified-directions, filed as a nit when it landed: `cmd_tell()`'s clash check (`re.search(rf"\b{ident_r} \(", was)`) searches the whole ledger, so words that name the next id followed by ` (` (for example "R6 (the dashes)") make the next `tell --to direction` refuse. This was already true of a direction's own text. A `CLARIFIED FROM:` line holding the person's loose words makes it a little likelier. A narrower check would match only the start of a line. Left alone: it is outside this change's requirements.
-See .sdlc/work/497-clarified-directions/notes.md in its commit.
-
-Theme: factory
-Paths: plugins/factory/scripts/factory.py
-Cost: S
-Value: med
-Raised by: 497-clarified-directions
-
 ## [2026-12-20-43] [idea] A seed's preview names the docs-only round its question names
 
 Left undone by 502-tests-that-can-fail, carried forward when it landed: `seed_preview()` calls `build_preview(start, check)` without `sensitive`, so a seed's preview never names the docs-only round its question names (210's question and preview agree). A test calling `cmd_seed_start` with `[review] sensitive` on the base would show it.
