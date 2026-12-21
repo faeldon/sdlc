@@ -2598,8 +2598,9 @@ def test_a_landing_leaves_out_what_the_base_ignores(tmp_path, capsys) -> None:
 
 
 def test_the_landings_resolutions_are_the_ones_sdlc_reads(tmp_path) -> None:
-    """R14: `resolved_files()` reads `conflicts.md` with a copy of `sdlc.py`'s
-    `conflicts_resolved()`: each `- ` line's path, once, in order."""
+    """R14, 515 R7: the landing's `conflicts_resolved()` reads `conflicts.md` as `sdlc.py`'s
+    `conflicts_resolved()` does, through `run_records.resolved_files()`: each `- ` line's path,
+    once, in order."""
     sdlc = _load("sdlc_for_resolutions", ROOT / "scripts" / "sdlc.py")
     (tmp_path / "conflicts.md").write_text(
         "# Conflicts\n\n## 2026-11-17 onto main abc1234\n\n- README.md\n-  src/a b.py \n\n"
@@ -2608,11 +2609,11 @@ def test_the_landings_resolutions_are_the_ones_sdlc_reads(tmp_path) -> None:
     )
     theirs = sdlc.conflicts_resolved(tmp_path)
     assert (
-        factory.landing.resolved_files(tmp_path)
+        factory.landing.conflicts_resolved(tmp_path)
         == theirs
         == ["README.md", "src/a b.py", "docs/x.md"]
     )
-    assert factory.landing.resolved_files(tmp_path / "none") == sdlc.conflicts_resolved(
+    assert factory.landing.conflicts_resolved(tmp_path / "none") == sdlc.conflicts_resolved(
         tmp_path / "none"
     )
 
@@ -5651,12 +5652,9 @@ def test_conflict_markers_outside_a_train_keep_their_words(tmp_path, capsys) -> 
     assert "eject" not in plain and "factory.py resolve" not in plain, plain
 
 
-def test_ship_args_and_the_fix_share_one_untracked_list(tmp_path) -> None:
-    """298 R7 (2026-12-04-37): `_ship_args()` adds exactly the untracked files
-    `_untracked_outside()` lists, run on a worktree holding one the build wrote, one the base
-    branch ignores and the change folder's own (502 R12); and `_untracked_outside()` names the
-    change's folder by its resolved path, so a worktree reached through a symlink still leaves the
-    folder's own files out."""
+def _ignoring_base(tmp_path: Path) -> tuple[Path, Path]:
+    """A worktree on `008-reopen-drafts` whose base branch, `main`, ignores `*.log` and whose own
+    rules ignore nothing, and its change folder."""
     tree = tmp_path / "tree"
     tree.mkdir()
     (tree / ".gitignore").write_text("*.log\n", encoding="utf-8")
@@ -5666,26 +5664,53 @@ def test_ship_args_and_the_fix_share_one_untracked_list(tmp_path) -> None:
     _git(tree, "checkout", "-q", "-b", "008-reopen-drafts")
     (tree / ".gitignore").write_text("", encoding="utf-8")
     _git(tree, "commit", "-q", "-am", "the branch's rules ignore no log")
-    folder = tree / ".sdlc" / "work" / "008-reopen-drafts"
-    (folder / "build").mkdir(parents=True)
-    (folder / "build" / "round-1.md").write_text("Built.\n", encoding="utf-8")
-    for name in ("new.txt", "debug.log"):
-        (tree / name).write_text("x\n", encoding="utf-8")
-    factory.snapshot_path(folder, 1).write_text("abc  new.txt\n", encoding="utf-8")
+    return tree, tree / ".sdlc" / "work" / "008-reopen-drafts"
+
+
+def test_one_reader_lists_the_untracked_paths_outside_a_change(tmp_path) -> None:
+    """515 R1: `untracked_outside()` lists every untracked path outside the folder it is given and
+    `STATE_FILES`, those the base branch ignores included: given the change's own folder, another
+    change's file is listed, and given `.sdlc/work`, it isn't. The folder is named by its resolved
+    path, so a worktree reached through a symlink still leaves the folder's own files out."""
+    tree, folder = _ignoring_base(tmp_path)
+    other = tree / ".sdlc" / "work" / "002-other"
+    for path in (tree / "new.txt", folder / "notes.md", other / "notes.md",
+                 tree / ".sdlc" / "last-id", tree / "debug.log"):  # fmt: skip
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x\n", encoding="utf-8")
     entries = factory.landing._status_entries(tree)
-    listed = factory.landing._untracked_outside(entries, folder, tree)
-    assert listed == ["new.txt"], listed
-    args, why, _ = factory.landing._ship_args(tree, folder)
-    assert why is None, why
-    assert [a for a in args if a.startswith("--add=")] == [f"--add={p}" for p in listed], args
-    assert "--leave=debug.log" in args, args
+    own = factory.landing.untracked_outside(entries, tree, folder)
+    assert sorted(own) == [".sdlc/work/002-other/notes.md", "debug.log", "new.txt"], own
+    every = factory.landing.untracked_outside(entries, tree, tree / ".sdlc" / "work")
+    assert sorted(every) == ["debug.log", "new.txt"], every
     real = tmp_path / "real"
     (real / ".sdlc" / "work" / "001-x").mkdir(parents=True)
     link = tmp_path / "link"
     link.symlink_to(real, target_is_directory=True)
     entries = [("??", ".sdlc/work/001-x/notes.md"), ("??", "new.txt"), (" M", "README.md")]
-    found = factory.landing._untracked_outside(entries, link / ".sdlc" / "work" / "001-x", real)
+    found = factory.landing.untracked_outside(entries, real, link / ".sdlc" / "work" / "001-x")
     assert found == ["new.txt"], found
+
+
+def test_ship_args_and_the_fix_share_one_untracked_list(tmp_path) -> None:
+    """298 R7 (2026-12-04-37), 515 R3: `_ship_args()` adds exactly the untracked files
+    `untracked_outside()` lists but those the base branch ignores (`_base_ignored()`), and leaves
+    those, run on a worktree holding one the build wrote, one the base branch ignores and the
+    change folder's own (502 R12)."""
+    tree, folder = _ignoring_base(tmp_path)
+    (folder / "build").mkdir(parents=True)
+    (folder / "build" / "round-1.md").write_text("Built.\n", encoding="utf-8")
+    for name in ("new.txt", "debug.log"):
+        (tree / name).write_text("x\n", encoding="utf-8")
+    factory.snapshot_path(folder, 1).write_text("abc  new.txt\n", encoding="utf-8")
+    every = factory.landing.untracked_outside(factory.landing._status_entries(tree), tree, folder)
+    ignored = factory.landing._base_ignored(tree, every)
+    assert sorted(every) == ["debug.log", "new.txt"] and ignored == {"debug.log"}, every
+    args, why, _ = factory.landing._ship_args(tree, folder)
+    assert why is None, why
+    adds = [a for a in args if a.startswith("--add=")]
+    assert adds == [f"--add={p}" for p in every if p not in ignored], args
+    assert [a for a in args if a.startswith("--leave=")] == [f"--leave={p}" for p in ignored], args
 
 
 def test_a_conflict_marker_is_matched_only_as_a_whole_line() -> None:

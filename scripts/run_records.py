@@ -20,9 +20,10 @@ readers over them (`reading()`, `card_reading()`, `run_counts()` and the rest). 
 `sdlc.py`: core's own rules over those fields (`needs_of()`, `column()`, `seen_stage()`,
 `answered()`, `decide_step()`, `FACTORY_STOP_NEEDS`), the hand gate's runner and writer, and the
 copies of what isn't a run's record (`factory.toml`'s slots and `[ui]`). A few names are defined
-both here and in a factory script for different things, or with other parameters (`_terms()`,
-`capped_park()`, `shown_items()` and the rest): `tests/test_modules.py` lists each pair in
-`KEPT_APART`, with how the two differ, and they stay apart until a change means to merge them.
+both here and in a factory script for different things (`landing()`, `gate_kind()`,
+`look_mark()` and the rest): `tests/test_modules.py` lists each pair in `KEPT_APART`, with how
+the two mean different things. A factory name that differed only in what it was given reads
+through the one here under a name of its own (515).
 
 Pure, like `metrics.py`: loaded by path, once by `sdlc.py` and once by `factory.py`, with nothing
 bound into it, no subprocess and nothing done at load but defining names. It reads files on disk
@@ -127,7 +128,7 @@ LOOK_SOURCE_RE = re.compile(r"^approver round (\d+)$")
 RISK_RE = re.compile(r"^\s*- RISK:\s*([A-Za-z]+)\s*:\s*(.+?)\s*$")
 RISK_WORDS = ("critical", "high", "medium", "low")
 # What the approver shows the person at the landing, on either decision (465 R1): `- SHOWN: <what>
-# — <why>`, read from the current `decision.md` alone (`landing.shown_items()`), never a reason,
+# — <why>`, read from the current `decision.md` alone (`landing.decision_shown()`), never a reason,
 # never a ledger line; the landing's yes records it as seen.
 SHOWN_RE = re.compile(r"^\s*- SHOWN:\s*(.+?)\s*$")
 # A look's answers, as `/sdlc-factory:decide` writes them (465 R6): accepted as built, filed in the
@@ -426,8 +427,8 @@ STAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 def capped_park(park: dict, minutes: int) -> dict:
     """`park` with its deadline cut to `SINCE` plus `minutes`, the base branch's `[park]
-    deadline`, and its retry to that deadline (229). A copy of `parking.py`'s `capped_park()`,
-    which takes the config the minutes come from, pinned to it."""
+    deadline`, and its retry to that deadline (229). The one cut: the factory's park readers
+    (`parking.park_now()`, `run_state`'s) call it with the config's minutes (515 R5)."""
 
     def when(stamp: str) -> datetime:
         return datetime.strptime(stamp, STAMP_FORMAT).replace(tzinfo=UTC)
@@ -963,8 +964,12 @@ def question_lines(line: str, lines: list[str]) -> tuple[list[str], int]:
 
 
 def shown_items(lines: list[str]) -> list[str]:
-    """A decision's `- SHOWN:` notes (465 R1), as `factory.py`'s `shown_items()` reads them from
-    its lines: each once, in order. A copy, pinned."""
+    """A decision's `- SHOWN:` notes (465 R1), from its lines: each line's text in order, each
+    once, read at any indent and unwrapped from one pair of backticks (`unwrapped()`), the lines
+    indented deeper under it joined to it with single spaces (`question_lines()`). On a READY or
+    an ESCALATE alike; never a reason and never a ledger line; a deeper `- SHOWN:` line is one of
+    its own, never joined. The one rule: the landing reads the current `decision.md` through it
+    (`landing.decision_shown()`, 515 R6)."""
     lines = [unwrapped(line) for line in lines]
     found: list[str] = []
     for i, line in enumerate(lines):
@@ -2783,9 +2788,11 @@ def _through_links(text: str, main: Path) -> str:
 
 
 def _terms(home: Path) -> list[str]:
-    """The regexes in the main checkout's `TERMS_FILE`, one a line, blank lines and `#` comments
-    skipped, and a line that isn't a regex left out. A copy of `factory.py`'s `_terms()`, pinned
-    to it by `tests/test_hand_gate.py`."""
+    """The regexes in the main checkout's `TERMS_FILE`, as `tests/test_nothing_local.py` reads
+    them: one a line, blank lines and `#` comments skipped, and a line that isn't a regex left
+    out. Read strictly, so a file that won't decode gives no terms rather than mangled regexes.
+    The one rule: the factory finds the main checkout from any root and reads through it
+    (`factory._main_terms()`, 515 R8)."""
     path = home / TERMS_FILE
     try:
         lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []

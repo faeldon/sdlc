@@ -1633,15 +1633,6 @@ def changed_digest(changed: str) -> str:
     return hashlib.sha256(changed.encode("utf-8")).hexdigest()
 
 
-def _unseen_paths(root: Path) -> list[str]:
-    """The untracked paths in checkout `root` outside the change folders and the id counter `new`
-    writes beside them (`COUNTER`, untracked until ship commits it) (484): what a check reading
-    git's index can't see until they are committed. [] when git can't say."""
-    work = work_rel(root) + "/"
-    found = _git_z(root, "ls-files", "-z", "--others", "--exclude-standard") or []
-    return [p for p in found if p and not p.startswith(work) and p != COUNTER]
-
-
 def _changed_paths(root: Path, base: str) -> list[str]:
     """The paths `_changed_with_fork()` gives."""
     return _changed_with_fork(root, base)[1]
@@ -5945,36 +5936,24 @@ def _placeholders(text: str, root: Path) -> str:
     return _defused(text, root)
 
 
-def _terms(root: Path | None) -> list[str]:
-    """The regexes in the main checkout's `TERMS_FILE`, as `tests/test_nothing_local.py` reads
-    them: one a line, blank lines and `#` comments skipped. None without `root` or the file, or
-    for a line that isn't a regex."""
+def _main_terms(root: Path | None) -> list[str]:
+    """The regexes in the main checkout's `TERMS_FILE` (`run_records._terms()`, 515 R8), that
+    checkout found from any checkout `root` (`_all_checkouts()`, else `root` itself). [] without
+    `root`."""
     if root is None:
         return []
     checkouts = _all_checkouts(root)
-    path = (checkouts[0] if checkouts else root) / run_records.TERMS_FILE
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
-    except (OSError, UnicodeDecodeError):
-        return []
-    terms = []
-    for line in (line.strip() for line in lines):
-        try:
-            if line and not line.startswith("#") and re.compile(line):
-                terms.append(line)
-        except re.error:
-            continue
-    return terms
+    return run_records._terms(checkouts[0] if checkouts else root)
 
 
 def _defused(text: str, root: Path | None = None) -> str:
     """`text` with each shape the repo's own scan refuses (`DEFUSE`) written as its placeholder,
-    and, given `root`, each of its terms (`_terms()`) as `TERM_MARK`, so a record the factory
+    and, given `root`, each of its terms (`_main_terms()`) as `TERM_MARK`, so a record the factory
     files, a gate's output, an agent's reply or a nit taken from one, never fails the gate it is
     committed under."""
     for shape, mark in run_records.DEFUSE:
         text = re.sub(shape, mark, text, flags=re.IGNORECASE)
-    for term in _terms(root):
+    for term in _main_terms(root):
         text = re.sub(term, run_records.TERM_MARK, text, flags=re.IGNORECASE)
     return text
 
@@ -5993,11 +5972,11 @@ def _host_redacted(text: str, root: Path) -> str:
 
 def forbidden_lines(folder: Path, root: Path | None = None) -> list[str]:
     """Each line of a file in the change's folder that a shape in `DEFUSE` matches, or, given
-    `root`, one of its terms (`_terms()`), or, in a reply that has an evidence record
+    `root`, one of its terms (`_main_terms()`), or, in a reply that has an evidence record
     (`evidence.evidence_record()`), a match of the base branch's `[evidence] redact` (414), as
     `<path>:<line>`, the text never quoted: what the repo's scan, or the host's own content check,
     would refuse once it is committed."""
-    shapes = [shape for shape, _ in run_records.DEFUSE] + _terms(root)
+    shapes = [shape for shape, _ in run_records.DEFUSE] + _main_terms(root)
     pattern = re.compile("|".join(shapes), re.IGNORECASE)
     hosted = evidence_redact(root) if root is not None else ()
     found = []
@@ -6734,7 +6713,11 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
                 # The tree a round's attempt ran on (484 R1): a PASS leaves it as it found it, so
                 # the tree taken before the run is the tree that passed. A landing's records none.
                 ran_on = None if land else worktree_tree(root)
-                unseen = 0 if land else len(_unseen_paths(root))
+                # What a check reading git's index can't see until it is committed (484), by the
+                # landing's own reader, every change folder exempt (515 R2); 0 when git can't say.
+                unseen = 0 if land else len(landing.untracked_outside(
+                    landing._status_entries(root) or [], root, root / work_rel(root)
+                ))  # fmt: skip
                 before = _landing_hashes(root, base)
                 start = time.monotonic()
                 try:

@@ -321,6 +321,25 @@ def test_a_round_attempt_records_its_tree_and_changed_paths(tmp_path, capsys) ->
     assert "Worktree:" not in text and "Changed:" not in text
 
 
+def test_the_gate_counts_untracked_paths_as_the_landing_reads_them(tmp_path, capsys) -> None:
+    """515 R2: a round attempt's `Untracked:` count is the landing's own reader
+    (`landing.untracked_outside()`) given every change folder: an untracked file outside them is
+    counted, while the id counter and another change's untracked file are not."""
+    root = _change(tmp_path)
+    _round_config(root, "true", "true")
+    folder = root / ".sdlc" / "work" / NAME
+    _build_report(root, 1)
+    other = root / ".sdlc" / "work" / "002-other" / "notes.md"
+    other.parent.mkdir(parents=True)
+    for path in (root / "new.txt", root / ".sdlc" / "last-id", other):
+        path.write_text("x\n", encoding="utf-8")
+    assert _git(root, "status", "--porcelain", "--", ".sdlc/last-id").startswith("??")
+    assert _gate(root, capsys)[0] == 0
+    [attempt] = factory.read_gate_file(folder / "build" / "round-1.gate.md")["attempts"]
+    assert attempt["untracked"] == 1, attempt
+    assert "Untracked: 1" in _attempt_lines(folder)
+
+
 def test_a_round_attempt_without_a_tree_still_records_its_verdict(
     tmp_path, capsys, monkeypatch
 ) -> None:

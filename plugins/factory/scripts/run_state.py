@@ -561,7 +561,7 @@ def _park_state(
     record is `(None, None, False)`; one that won't read, or that the records ledger doesn't vouch
     for, a problem and never a wait; one for another round, or with no gate still to run on this
     build (`waiting`), stale, passed over; else the park, its deadline cut to the base branch's
-    (`factory.parking.capped_park()`) and `expired` once `now` reaches it, when it is a problem
+    (`run_records.capped_park()`) and `expired` once `now` reaches it, when it is a problem
     too."""
     path = folder / factory.run_records.PARKED
     if not path.is_file():
@@ -579,14 +579,14 @@ def _park_state(
         return None, None, False
     if park["round"] != built or not waiting:
         return None, None, True
-    park = factory.parking.capped_park(park, cfg)
+    park = factory.run_records.capped_park(park, cfg["park"]["deadline"])
     park["expired"] = now >= factory._stamp_time(park["deadline"])
     return park, park_problem(park) if park["expired"] else None, False
 
 
 def _agent_park(root: Path, folder: Path, cfg: dict) -> dict | None:
     """The vouched `agent` park in the folder (468 R8), its deadline cut to the base branch's
-    (`factory.parking.capped_park()`), or None: none, a gate's, or one `_park_state()` already
+    (`run_records.capped_park()`), or None: none, a gate's, or one `_park_state()` already
     gives as a problem."""
     path = folder / factory.run_records.PARKED
     try:
@@ -595,7 +595,7 @@ def _agent_park(root: Path, folder: Path, cfg: dict) -> dict | None:
         return None
     if park is None or park["step"] != "agent" or not factory.vouched(root, folder, path):
         return None
-    return factory.parking.capped_park(park, cfg)
+    return factory.run_records.capped_park(park, cfg["park"]["deadline"])
 
 
 def _read_agent_park(out: dict, park: dict, problems: list[str], now: datetime) -> None:

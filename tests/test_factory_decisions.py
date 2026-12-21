@@ -2390,7 +2390,7 @@ def test_shown_lines_read_in_every_shape(tmp_path, capsys, head) -> None:
     (folder / "decision-1.md").write_text(
         "DECISION: ESCALATE\n\n- SHOWN: an old note — from a restart\n", encoding="utf-8"
     )
-    assert factory.landing.shown_items(folder) == SHOWN_READ
+    assert factory.landing.decision_shown(folder) == SHOWN_READ
     assert all(r["kind"] != "gate" and "SHOWN" not in r["text"]
                for r in factory.escalation_reasons(folder))  # fmt: skip
     _run(capsys, factory.cmd_decisions, root, "008")
@@ -2404,7 +2404,7 @@ def test_shown_lines_read_in_every_shape(tmp_path, capsys, head) -> None:
         == SHOWN_READ
     )
     (folder / "decision.md").unlink()
-    assert factory.landing.shown_items(folder) == []
+    assert factory.landing.decision_shown(folder) == []
 
 
 def test_an_escalate_of_shown_notes_alone_is_no_reason(tmp_path, capsys) -> None:

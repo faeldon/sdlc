@@ -210,7 +210,7 @@ or file read (`inspect.getsource`, a `.py`, `board.html` or `SKILL.md` read) in 
 claims behaviour, a monkeypatched name that reappears in an assert. For a source-text test, follow
 the callees: a rule is often broken one call below the function the test greps, as release's
 reading of the register was, through `unreleased()` and `analyze()` (502). A substring is no call,
-either: `_untracked_outside(` also matches `_all_untracked_outside(`. When in doubt, a mutation
+either: `_terms(` also matches `_main_terms(`. When in doubt, a mutation
 check settles it: delete or invert the protected line, run the one test, see it fail on its
 assertion, then put the line back.
 

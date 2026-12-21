@@ -149,6 +149,10 @@ LANDING_NAMES = {
     "cmd_precheck",
     # 415: what can never land, by 405's `_base_ignored()`, which a round's snapshot leaves out.
     "_unlanded",
+    # 515 R1, R2, R4: the one reader of a checkout's untracked paths outside a folder, the
+    # landing's and the build gate's, and the landing's `git status` reading the gate gives it.
+    "untracked_outside",
+    "_status_entries",
     # 456 R9, R10, R21: what the patch round reads of a landing: the kept lines it is offered, a
     # fix a landing from before it carried and that fix's words.
     "kept_at_landing",
@@ -300,7 +304,7 @@ EVIDENCE_NAMES = {
 
 # 293 R1: the park (the host's busy answer, the record and its two moves) and readiness.
 PARKING_NAMES = {
-    "_park", "busy_of", "busy_line", "park_fields", "park_text", "capped_park",
+    "_park", "busy_of", "busy_line", "park_fields", "park_text",
     "park_now", "_gate_busy", "cmd_park",
     # 468: an agent step's park, and its removal as the step's session starts.
     "_agent_busy", "drop_agent_park",
@@ -2033,26 +2037,22 @@ FACTORY_SIDE = [
     TRAIN_PY, PATCH_PY, MACHINE_PY,
 ]  # fmt: skip
 
-# 495 R5: the names a factory script and the module each define for something of their own, by
-# script, and how the two differ. They stay apart until a change means to merge them.
+# 495 R5, 515 R9: the names a factory script and the module each define, by script, and how the
+# two differ: each pair differs in meaning; a pair that differed only in what it was given was
+# merged.
 KEPT_APART = {
-    ("factory.py", "_terms"): "the factory's takes any checkout's root, or none, and finds the "
-    "main checkout itself; the module's is given the main checkout",
-    ("factory.py", "landing"): "the factory's binds `landing.py`; the module's reads whether a "
-    "landing is in flight in a change folder",
-    ("autopilot.py", "_whole"): "autopilot's whole number is above 0, for its bounds; the "
-    "module's takes 0 too",
-    ("landing.py", "gate_kind"): "landing's reads a change's own gate from its root and folder; "
-    "the module's names a gate file's kind from its name",
-    ("landing.py", "look_mark"): "landing's takes a change and a ledger id; the module's a "
-    "ledger line's box and its answer",
-    ("landing.py", "resolved_files"): "landing's reads a change folder; the module's a "
-    "record's text",
-    ("landing.py", "shown_items"): "landing's reads a folder's `decision.md`; the module's "
-    "its lines",
-    ("evidence.py", "REPLY_RE"): "evidence's splits a builder report's or a reply's path, a "
-    "patch round's included; the module's matches a review or landing reply's file",
-    ("parking.py", "capped_park"): "parking's takes the config, the module's the minutes",
+    ("factory.py", "landing"): "a name shared by chance: the factory's binds `landing.py`; the "
+    "module's says whether a landing is in flight in a change folder",
+    ("autopilot.py", "_whole"): "autopilot's is a whole number above 0, its bounds' test; the "
+    "module's any whole number, 0 and below too, each caller bounding it",
+    ("landing.py", "gate_kind"): "landing's says how a change's landing was gated, `train`, "
+    "`none` or its passing attempt's kind (484 R11); the module's which gate a `build/` file "
+    "records, from its name",
+    ("landing.py", "look_mark"): "landing's is the words a look's filed entry opens with; the "
+    "module's a ledger look line's state word, from its box and answer",
+    ("evidence.py", "REPLY_RE"): "evidence's matches a builder report's or a reviewer's reply's "
+    "path, a patch round's included, and splits it; the module's only a round or landing "
+    "reviewer's reply, for the board's note",
 }
 
 
@@ -2499,23 +2499,6 @@ def test_park_records_read_back_what_the_factory_writes() -> None:
     assert records.read_park(factory.parking.park_text(fields, ["n"])) == {**fields, "notes": ["n"]}
 
 
-@pytest.mark.parametrize("minutes", [1, 30, 60, 1440])
-def test_both_park_caps_cut_a_record_alike(minutes) -> None:
-    """229: core's `capped_park()` cuts a park's deadline and retry as `parking.py`'s does, given
-    the base branch's `[park] deadline`."""
-    records = _load("run_records_cap", RECORDS_PY)
-    factory = _load("factory_cap_theirs", FACTORY_PY)
-    for text in PARK_RECORDS:
-        park = records.read_park(text)
-        if park is None:
-            continue
-        for deadline in ("2026-11-21T15:10:00Z", "2026-11-21T16:00:00Z", "2999-01-01T00:00:00Z"):
-            given = {**park, "deadline": deadline}
-            ours = records.capped_park(given, minutes)
-            theirs = factory.parking.capped_park(given, {"park": {"deadline": minutes}})
-            assert ours == theirs, given
-
-
 @pytest.mark.parametrize("text", GATE_RECORDS)
 def test_both_gate_readers_read_the_command_and_tail_alike(tmp_path, text) -> None:
     """187 R19: `read_gate_attempts()` reads each attempt's command, scope (321 R7) and output
@@ -2582,15 +2565,15 @@ LOOK_DECISIONS = [
 
 @pytest.mark.parametrize("text", LOOK_DECISIONS)
 def test_look_readers_are_the_factorys(tmp_path, text) -> None:
-    """465 R14: core's `reasons()` (with each look's risk and the reconsider kind) and
-    `shown_items()` read every shape as `factory.py`'s do; `approver_line()` is the factory's
-    `is_reconsider()` for a blocking line; `look_mark()` reads the factory's look answers."""
+    """465 R14: core's `reasons()` (with each look's risk and the reconsider kind) reads every
+    shape as `factory.py`'s does; `approver_line()` is the factory's `is_reconsider()` for a
+    blocking line; `look_mark()` reads the factory's look answers. `shown_items()` is one
+    definition the landing reads through (515 R6), so nothing is compared for it."""
     records = _load("run_records_looks", RECORDS_PY)
     factory = _load("factory_looks_theirs", FACTORY_PY)
     (tmp_path / "decision.md").write_text(text, encoding="utf-8")
     lines = text.splitlines()
     assert records.reasons(lines) == factory.escalation_reasons(tmp_path)
-    assert records.shown_items(lines) == factory.landing.shown_items(tmp_path)
     for source in ("approver round 2", "builder round 2", "code round 1"):
         for said in ("reconsider the approach — Split.", "Log it?"):
             assert records.approver_line(source, "blocking", said) == factory.is_reconsider(

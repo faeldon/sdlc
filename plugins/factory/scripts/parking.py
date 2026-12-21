@@ -17,8 +17,9 @@ each (`park_text()`, `read_park()`). The retry is the host's `UNTIL`, else `[par
 on, never under a minute from now nor past the deadline. The deadline is `[park] deadline` minutes
 after the first busy answer of that step and round; a re-park of the same step and round keeps it
 and its start, cut to the base branch's (`park_fields()`), and every reading cuts it again to
-`SINCE` plus the base branch's `[park] deadline`, whatever the file says (`capped_park()`), so a
-change can't give its own park a longer one. A record the ledger never vouched for is no park.
+`SINCE` plus the base branch's `[park] deadline`, whatever the file says (`run_records`'s
+`capped_park()`, the one cut `status` and the board read by too), so a change can't give its own
+park a longer one. A record the ledger never vouched for is no park.
 
 A gate's park ends at the next attempt that isn't busy, which `gate` removes it on, leaving an
 agent's (`drop_gate_park()`); a park ends by `verdicts --record` once it is stale, and by `park
@@ -192,19 +193,11 @@ def park_text(fields: dict, notes: list[str]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def capped_park(park: dict, cfg: dict) -> dict:
-    """`park` with its deadline cut to `SINCE` plus the base branch's `[park] deadline`, whatever
-    the file says (R8), and its retry to that deadline."""
-    cap = factory._stamp_time(park["since"]) + timedelta(minutes=cfg["park"]["deadline"])
-    deadline = min(factory._stamp_time(park["deadline"]), cap)
-    retry = min(factory._stamp_time(park["retry"]), deadline)
-    return {**park, "deadline": factory._stamp_of(deadline), "retry": factory._stamp_of(retry)}
-
-
 def park_now(root: Path, folder: Path, cfg: dict, now: datetime) -> dict | None:
     """The change's park as it stands, for `start` and `park`: its fields with the deadline cut
-    to the base branch's (`capped_park()`), whether it is `expired` at `now`, and whether the
-    records ledger `vouched` for it; None without a record or for one that won't read."""
+    to the base branch's (`run_records.capped_park()`), whether it is `expired` at `now`, and
+    whether the records ledger `vouched` for it; None without a record or for one that won't
+    read."""
     path = folder / factory.run_records.PARKED
     try:
         park = factory.run_records.read_park(path.read_text(encoding="utf-8"))
@@ -212,7 +205,7 @@ def park_now(root: Path, folder: Path, cfg: dict, now: datetime) -> dict | None:
         return None
     if park is None:
         return None
-    park = capped_park(park, cfg)
+    park = factory.run_records.capped_park(park, cfg["park"]["deadline"])
     park["expired"] = now >= factory._stamp_time(park["deadline"])
     park["vouched"] = factory.vouched(root, folder, path)
     return park

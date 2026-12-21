@@ -269,12 +269,14 @@ def read_impact(folder: Path) -> str | None:
     return None
 
 
-def resolved_files(folder: Path) -> list[str]:
-    """Every file the change's `conflicts.md` says `sdlc.py resolve` merged, each once, in order:
-    a copy of `sdlc.py`'s `conflicts_resolved()`, pinned to it by `tests/test_land.py`."""
-    record = folder / "conflicts.md"
-    lines = record.read_text(encoding="utf-8").splitlines() if record.is_file() else []
-    return list(dict.fromkeys(ln[2:].strip() for ln in lines if ln.startswith("- ")))
+def conflicts_resolved(folder: Path) -> list[str]:
+    """Every file the change's `conflicts.md` says `sdlc.py resolve` merged, each once, in order,
+    by `run_records.resolved_files()` (515 R7), the file read strictly as UTF-8: the name and
+    shape of `sdlc.py`'s own `conflicts_resolved()`, the same file's other reader."""
+    record = folder / factory.run_records.CONFLICTS
+    return factory.run_records.resolved_files(
+        record.read_text(encoding="utf-8") if record.is_file() else ""
+    )
 
 
 LANDED_ROUND_RE = re.compile(r"^land-(\d+)$")
@@ -308,7 +310,7 @@ def resolution_signals(root: Path, folder: Path, cfg: dict) -> list[str]:
     in the newest complete build round's snapshot, whose reviewers read exactly that content, or
     always with no such round or snapshot. Content, never file times, which a checkout resets."""
     signals = []
-    files = resolved_files(folder)
+    files = conflicts_resolved(folder)
     if files:
         rounds, _, _ = factory._rounds_at_depth(root, folder, cfg)
         done = [r["round"] for r in rounds if r["complete"]]
@@ -598,32 +600,14 @@ def nit_findings(root: Path, folder: Path, cfg: dict) -> list[dict]:
     return factory.agent_findings(factory._rounds_at_depth(root, folder, cfg)[0])
 
 
-def shown_items(folder: Path) -> list[str]:
+def decision_shown(folder: Path) -> list[str]:
     """What the current `decision.md` shows the person at the landing (465 R1), never an archived
-    decision's: each `- SHOWN:` line's text in order, each once, read at any indent and unwrapped
-    from one pair of backticks (`unwrapped()`), the lines indented deeper under it joined to it with
-    single spaces (`question_lines()`). On a READY or an ESCALATE alike; never a reason and never a
-    ledger line; a deeper `- SHOWN:` line is one of its own, never joined. [] without a
-    decision."""
+    decision's: its `- SHOWN:` notes as `run_records.shown_items()` reads them (515 R6), the file
+    read strictly as UTF-8. [] without a decision."""
     path = folder / "decision.md"
     if not path.is_file():
         return []
-    lines = [
-        factory.run_records.unwrapped(line)
-        for line in path.read_text(encoding="utf-8").splitlines()
-    ]
-    found: list[str] = []
-    for i, line in enumerate(lines):
-        if m := factory.run_records.SHOWN_RE.match(line):
-            rest = lines[i + 1 :]
-            stop = next(
-                (j for j, x in enumerate(rest) if factory.run_records.SHOWN_RE.match(x)), len(rest)
-            )
-            more, _ = factory.run_records.question_lines(line, rest[:stop])
-            text = " ".join([m.group(1), *more])
-            if text not in found:
-                found.append(text)
-    return found
+    return factory.run_records.shown_items(path.read_text(encoding="utf-8").splitlines())
 
 
 def warnings_by_check(checks: list[dict], warnings: list[str]) -> dict[str, str]:
@@ -722,7 +706,7 @@ def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | No
         "escalations": escalation_lines(root or folder.parents[2], folder, ledger),
         # The approver's notes to see at the landing (465 R1, R3), and each look the person asked
         # to file (R7).
-        "shown": shown_items(folder),
+        "shown": decision_shown(folder),
         "filed": look_filings(root or folder.parents[2], ledger),
         # What its agents told the person, unread (479 R5): the yes reads them.
         "findings": open_findings(ledger),
@@ -2416,7 +2400,7 @@ def land_message(
     recover = [f"- {recover_item(subject, way)}" for subject, way in read_proposals(folder)[1]]
     retired = [f"- {n}: taken in by {folder.name}" for n in nits]
     # The approver's notes the yes saw (465 R3), from `decision.md`, so a rerun's is the same.
-    shown = [f"- {s}" for s in shown_items(folder)]
+    shown = [f"- {s}" for s in decision_shown(folder)]
     # The agents' findings the person's yes ticked (479 R9), from the ledger, so a rerun's is the
     # same; one answered in decide is the person's own reading, already in the ledger.
     seen = [f"- {d['id']} ({d['source']}): {d['text']}" for d in factory.read_ledger(folder)
@@ -2835,7 +2819,7 @@ def _ship_args(root: Path, folder: Path) -> tuple[list[str], str | None, str | N
     entries = _status_entries(root)
     if entries is None:
         return [], "git status failed in the change's worktree", STATUS_FAILED
-    every = _all_untracked_outside(entries, folder, root)
+    every = untracked_outside(entries, root, folder)
     ignored = _base_ignored(root, every)
     found = [p for p in every if p not in ignored]
     leave = [f"--leave={p}" for p in every if p in ignored]
@@ -2962,7 +2946,7 @@ def _amend_record(
     entries = _status_entries(root)
     if entries is None:
         return "git status couldn't be read"
-    ignored = _base_ignored(root, _all_untracked_outside(entries, folder, root))
+    ignored = _base_ignored(root, untracked_outside(entries, root, folder))
     dirty = [p for xy, p in entries if not (xy == "??" and p in ignored)]
     rel = folder.relative_to(root).as_posix() + "/"
     stray = [p for p in dirty if not p.startswith(rel) and p not in also]
@@ -3066,7 +3050,7 @@ def _amend_patch(root: Path, folder: Path) -> str | None:
         entries = _status_entries(root)
         if entries is None:
             return f"git couldn't read patch round {k}'s diff or the worktree's status"
-        there = set(_all_untracked_outside(entries, folder, root))
+        there = set(untracked_outside(entries, root, folder))
         if strays := sorted(set(ask["untracked"]) & there):
             return ("untracked outside the change's folder, there before patch round "
                     f"{k} opened: {', '.join(strays)}")  # fmt: skip
@@ -3393,23 +3377,19 @@ def _landed_gate(root: Path, folder: Path) -> str | None:
     return _amend_record(root, folder, message=text)
 
 
-def _untracked_outside(entries: list[tuple[str, str]], folder: Path, root: Path) -> list[str]:
-    """The untracked paths in `_status_entries()`'s `entries` for worktree `root` outside change
-    `folder` and `STATE_FILES`, but those the base branch ignores (`_base_ignored()`, 405): the
-    files a fix at landing must tell apart, the builder's own new ones from strays (252), and what
-    `_ship_args()` weighs at the landing (298 R7)."""
-    found = _all_untracked_outside(entries, folder, root)
-    ignored = _base_ignored(root, found)
-    return [p for p in found if p not in ignored]
-
-
-def _all_untracked_outside(entries: list[tuple[str, str]], folder: Path, root: Path) -> list[str]:
-    """Every untracked path in `entries` for worktree `root` outside change `folder` and
-    `STATE_FILES`, those the base ignores included. The folder is named by its resolved path, so a
-    worktree reached through a symlink still leaves it out."""
-    own = folder.resolve().relative_to(root.resolve()).as_posix() + "/"
+def untracked_outside(entries: list[tuple[str, str]], root: Path, own: Path) -> list[str]:
+    """Every untracked path in `_status_entries()`'s `entries` for checkout `root` outside folder
+    `own` and `STATE_FILES`, those the base branch ignores included (515 R1): the one reader of
+    both. The folder is named by its resolved path, so a worktree reached through a symlink still
+    leaves it out. Each caller names its exemption, and the two differ on purpose. The landing
+    (`_ship_args()`, `_amend_record()`, `_amend_patch()`) passes the change's own folder, since it
+    decides what this change's commit may take: a file in another change's folder is a stray,
+    refused by name. The build gate passes `.sdlc/work` whole, since its `Untracked:` count says
+    whether a check reading git's index ran blind to a code path, and leaves out every change
+    folder as `SDLC_CHANGED` does (`_changed_with_fork()`)."""
+    rel = own.resolve().relative_to(root.resolve()).as_posix() + "/"
     state = {f".sdlc/{name}" for name in STATE_FILES}
-    return [p for xy, p in entries if xy == "??" and not p.startswith(own) and p not in state]
+    return [p for xy, p in entries if xy == "??" and not p.startswith(rel) and p not in state]
 
 
 def _base_ignored(root: Path, paths: list[str]) -> set[str]:
