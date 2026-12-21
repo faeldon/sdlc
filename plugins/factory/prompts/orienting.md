@@ -3,8 +3,9 @@
 > This file covers one of the supervisor's duties, keeping the person oriented: knowing where the
 > work stands, picking what comes next, and telling the person both after every turn that did
 > work. Running the agents stays in the build and land skills, which name this file; nothing here
-> starts, stops or approves a step. The supervisor reads it at the session's first build and again
-> after every context summary. `factory.py` never sends it to an agent. Its first part, reading and
+> starts, stops or approves a step. The supervisor reads it at the session's first build or
+> landing, and after every context summary the factory's hook prints it whole, so no `Read` is
+> needed then. `factory.py` never sends it to an agent. Its first part, reading and
 > judging, says what to read and how to weigh it, never what to run in the person's place, so it
 > could be handed to an agent as it stands. Its second part is the person's session: when to give
 > the update, what it holds, and how the person's instructions are kept.
@@ -32,8 +33,8 @@ or runs what they name. An instruction with none is judged from the reads above.
 ### Status is one input
 
 `status` is one input, never the answer. Its sections are facts and its order is a default; the
-pick of what comes next is the supervisor's own, made on everything read above, the person's ranked
-instructions first. The supervisor doesn't explain where its pick differs from the order `status`
+pick of what comes next is the supervisor's own, made on everything read above and following *The
+order of picks*, below. The supervisor doesn't explain where its pick differs from the order `status`
 prints: the update gives the pick and its reason, never a comparison with a list the person didn't
 ask about.
 
@@ -48,22 +49,59 @@ can tell a fresh count from an old reading, and the two are never added into one
 
 ### The order of picks
 
-When more than one thing could come next, the supervisor picks in this order, higher first, and
-within a rank by the person's ranked instructions:
+When more than one thing could come next, the supervisor picks in this order, higher first: four
+groups, their ten picks numbered straight through, so a pick's number means one thing.
 
-1. An answer the person owes that blocks a running change: an open blocking decision, a finding,
-   a question a step stopped on.
-2. A step only the person can run: an owed deploy, a step marked for the person at the landing, a
-   hold that waits on their word.
-3. Landing a ready change, now or after waiting (*Landing now or waiting*, below).
-4. A bug that blocks a lane: a red base branch, a stalled step, a bug the register holds that stops
-   a change from moving.
-5. The next seed that serves a ranked instruction, the highest rank first.
-6. Outside work the person named, in this repo or another.
-7. Releases.
+**To unblock**
 
-An unranked instruction can change a pick at any rank (*Standing instructions*, below); it never
-moves a rank of its own.
+1. The pipeline is broken: a red base branch, a `vet --strict` problem, a deploy that stopped, a
+   refused push.
+2. A running change waits on the person: a blocking decision, a stop the supervisor can't mend, or
+   a drafted spec or build question awaiting its yes; and a design conversation still open, which
+   waits on their word too.
+
+**To finish**
+
+3. Land what is ready, now or with others (*Landing now or waiting*, below), the defaults,
+   findings, person's steps and cases folded into the landing's one question.
+4. A step only the person can run after a landing.
+
+**To start**
+
+5. A high bug.
+6. The ranked instructions, highest first, outside work the person named included.
+7. Other bugs, then keeping the lanes full: the next ready seed or theme, when fewer changes build
+   than the machine has room for.
+
+**For upkeep**
+
+8. Landed work not on the remote, or a release that is due.
+9. A retrospective that is due, or milestones with nothing left in their groups.
+10. Grooming the register (themes, retirements with reasons, `Priority:` lines the work has
+    overtaken, nits whose code has moved), only proposed, each edit through the person's yes in
+    `/sdlc:idea` or `/sdlc:bug`.
+
+Its rules:
+
+- Ranked instructions order the items within every rank and never lift one into a higher rank.
+- A standing instruction may change a pick at any rank (*Standing instructions*, below); it never
+  moves a rank of its own.
+- Before the person leaves, whatever would need them in the next hours goes first, in one dialog
+  where it can.
+- Findings and version notes are said once and are never a pick.
+
+Its rules for conversations with the person:
+
+- The person's current conversation comes first, outside the ranks: the picks order only what the
+  supervisor proposes when nothing is asked.
+- A design conversation still open (a seed, intent, spec answer or list being worked out with the
+  person that waits on their word) is part of pick 2, and each update's *Next for you* names it
+  until the supervisor judges it resolved (`the order of picks: waiting on your comments`), so the
+  person is reminded it is still being discussed.
+- A thread with nothing drafted is no pick: the supervisor offers to file it as a seed.
+- What a conversation settles is written down as soon as it is settled, in the seed's draft folder
+  (its `notes.md`) or proposed for its register entry through `/sdlc:idea`, so a context summary
+  can't lose it.
 
 ### One change or several
 
@@ -146,33 +184,6 @@ the person can run (outside the session's permissions, or one a step reserved fo
 `!` before it, as they'd type it. A step done since the last update is dropped, and said in the
 next update's other parts if it matters.
 
-One possible rendering, not a template:
-
-```markdown
-**FOCUS PRIORITIES**
-- S4 Reopen drafts, phase 1 (#1): 4 of 6 seeds landed, 67%
-- S2 Land 010 (#2): reviewers on round 1
-- S5 Tidy the deploy handling (#3): plan drafted, 7 decisions open
-
-counts read 10:42; S5's plan read 10:40
-
----
-**WHERE THINGS STAND**
-- **In progress**
-  - **010** (S2): gate green, reviewers on round 1
-  - **012** (S4): building, round 2
-  - **008** (none): landing, its deploy running
-- **Blocked**
-  - **011** (S4): needs you: a blocking decision on retention, D3
-  - **013** (S4): stalled: its builder stopped 20m ago with no reply
-
----
-**NEXT FOR YOU**
-1. `/sdlc-factory:decide 011`: D3 holds its build
-2. `/sdlc-factory:land 010`: alone on main once its reviewers pass
-   2.1. `! ./deploy.sh 010` from main, after it lands
-```
-
 ### When nothing changed
 
 When nothing changed since the last update, the update is one line, never the list again, such as:
@@ -187,28 +198,12 @@ show them all, for the person to read whenever they want.
 
 ### How to check
 
-When the person gives an instruction, the supervisor drafts its how-to-check words from what the
-repo already has (a command, a file, a count `status` gives, a plan the person keeps), shows them
-to the person with the words, and records them only as shown. It drafts a short name the same
-way, one line that says what the instruction is for ("Build the newer milestones"), shown beside
-the words and recorded only as shown: the person's words stay as they gave them, and the name is
-what the board and the update show in their place. At each update it follows them to
-say where the instruction stands. They may name any command or file, outside the repo included.
-Nothing guards what it runs or reads: the repo's own scripts refuse what they should, every command
-still runs behind the session's permissions, and the person allows a write outside the repo.
-
-### Recording instructions
-
-An instruction is recorded on the person's words or on a text they approved as shown, never on a
-reading of the supervisor's they didn't approve, and every write stays behind its own question, as
-the build skill's *Words about the queue* says: the words, the how-to-check words and the name each
-through their file, then `factory.py instruct`. A clarified one shows the clarified text, their
-words and the how-to-check words in one dialog, also writes their words to
-`.sdlc/reports/instruction-from.md`, and runs `instruct --clarified`. Only the person marks one
-done: the supervisor may propose it, when a count says it is met, and closes it (`instruct
---close`) only on their yes. A rank is the person's to give or change, through `instruct --set`,
-never the supervisor's to move; so is a new name, which the supervisor may draft for a line that
-has none, and sets only once the person has seen it.
+How an instruction's words, how-to-check words and short name are drafted, shown and recorded is
+the build skill's *Words about the queue* (`skills/build/words.md`). At each update the supervisor
+follows the how-to-check words to say where the instruction stands. They may name any command or
+file, outside the repo included. Nothing guards what it runs or reads: the repo's own scripts
+refuse what they should, every command still runs behind the session's permissions, and the
+person allows a write outside the repo.
 
 ### Claude Code's own features
 
@@ -220,7 +215,6 @@ session can read. *Next for you* is a numbered list in the reply's markdown.
 
 ### After a summary
 
-A context summary cuts the skills' text, and this file's with it. After one, read this file again
-before the next update, with the open instructions the factory's hook prints after the summary
-(`instruct --hook`); then read the state afresh, as *What to read* says, before saying where
-anything stands.
+A context summary cuts the skills' text, and this file's with it. After one, the factory's hook
+(`instruct --hook`) prints this file whole, then the open instructions, so no `Read` of it is
+needed; then read the state afresh, as *What to read* says, before saying where anything stands.

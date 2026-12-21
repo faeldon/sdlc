@@ -1,0 +1,84 @@
+# Land — where the loop stops, and resuming the train
+
+Read when Step 0's `train` says `under_way`, the loop's exit JSON has `stopped`, or a context
+summary has happened. Its sections add to `SKILL.md`'s Step 3.
+
+## Where the loop stops
+
+**The loop stops at the first of these**, exits, and changes nothing more: an ejection with any other
+`cause` (`review`: a landing review that kept a change, a reply still unreadable after its one
+mend, acceptance checks failing as stacked; `refusal`: a landing command's own), a train `stop`
+(the base branch moved past `land.moves`, the first change at fault twice in a row, a worktree
+gone, a red build at the tip), `accept` when its acceptance checks aren't cleared (`checks.md` changed since
+the yes, and the read-only list or the approver didn't clear it: the reason says which), a
+`commit` whose `before` names what hasn't run, a refused push (the change has landed; `/sdlc:publish` pushes it), a
+deploy that stopped (the change has landed, and `sdlc.py close` ran its deploy once and never
+runs it again: report the stop's `reason` and `way_on` as they are; the reason says how it ended
+and its own last line, and `sdlc.py status` shows its kept lines, stdout's then stderr's, as
+printed. The person does what they say, then runs `sdlc.py deployed <NNN>`, then
+`/sdlc-factory:land` again; the JSON's `deploys` lists each close's deploy, `deploying` or
+`stopped` or done), a
+command that refuses or an agent session that fails, a cancel, or the same step named twice with
+nothing changed.
+
+## Resuming
+
+A rerun of this skill finds the train under way (Step 0). With `running: true`, a loop is still
+landing it: say so and stop. Otherwise its reading's `next` says what the person's rerun asked
+for, and this skill runs that one command, then the loop again in the background:
+
+- `eject`, any `cause` but `gate`: the person chose to leave the change out and go on:
+
+  ```bash
+  uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py train --eject <NNN>
+  ```
+
+  Its branch goes back to its pre-train commit with the reason amended in, as for a gate's
+  ejection. A `cause` `refusal` reads `eject` only while nothing
+  in the change's worktree changed since it refused, its reason saying so: once the person fixed
+  the cause there, the rerun's reading goes on at the step that refused, with no ejection and no
+  new question, and the loop takes it. A change ejected for
+  changes its landing review kept goes back to `/sdlc-factory:build <NNN>`, whose patch round
+  builds them, then lands; otherwise the person lands it later with
+  `/sdlc-factory:land <NNN>` once fixed, and `/sdlc:ship` from its worktree only where the reason
+  says `ship it by hand`.
+- `stop`: every change not landed goes back to its pre-train commit, and the train ends; then
+  Step 4, without the loop:
+
+  ```bash
+  uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py train --stop
+  ```
+
+- `reask`: a landing reply from each role in the reading's `verdict`'s `reask` still won't read
+  after its one mend. Show the stop's reason, then ask the person with `AskUserQuestion`, `header`
+  the skill's name, three answers in this order: `ask it afresh` (one fresh session of each role,
+  a paid run), `leave <NNN> out` and `stop the train`. Nothing is written before the answer, and
+  dismissed or empty runs nothing. Then run only the chosen one: `ask it afresh`, once for each
+  role, in the background, all together, behind the harness's prompt (a paid run, so no rule
+  grants it):
+  `uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py agent <NNN> --task land-reask --role <a role in reask>`;
+  `leave <NNN> out`, the `train --eject <NNN>` above; `stop the train`, the `train --stop` above,
+  then Step 4 without the loop. A reply that still won't read after its reask stops the landing
+  round, and the loop leaves the change out, naming `/sdlc:ship` as the way to land it.
+- `accept` (checks not cleared: show the person the stop's reason, which names each command), or
+  a `commit` whose `before` names `accept` or `cases`: run `factory.py accept <NNN>` (or `cases
+  <NNN>`) as `SKILL.md`'s Step 3 and `cases.md` say, behind the harness's prompt; the cases never run again once run, since each
+  run is paid.
+- anything else: the loop takes it.
+
+Then `train --run` with `run_in_background`, as `SKILL.md`'s Step 3 says.
+
+## After a context summary
+
+**After a context summary, and before answering "what's next",** read the train again (Step 0's
+`train`) and the sweep: the loop's exit may have been summarised away. A train under way whose
+loop isn't running (`running` false) is resumed as above.
+
+```bash
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py sweep
+```
+
+It lists each change still at `stage: build`, never a landing's, and writes nothing. For each
+change it lists `stalled: true`, its build's supervisor owes the step it names: say so, and that
+`/sdlc-factory:build <NNN>` reads `verdicts` for it and takes the step `verdicts` names. This
+skill takes no build step.

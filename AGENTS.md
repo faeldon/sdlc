@@ -372,11 +372,12 @@ A gate, build or accept record is a verdict only while the records ledger vouche
 (`vouched()`). The landing's WAIT approves itself only when no change carries a risk signal,
 recorded as `Sdlc-Landed: by=auto`, never as the person's. Every heavy step holds its weight of
 `[machine] slots`, on locks in the git common dir, never `sdlc.lock`. The factory's one hook is
-`SessionStart` on `compact`. The eval and the review write only under `.sdlc/reports/`, and never
-the register. `landing.py`, `train.py`, `patch_round.py`, `autopilot.py`, `evidence.py`,
-`parking.py`, `holding.py`, `machine_pool.py` and `run_state.py` are each loaded by path and bound
-to `factory.py`'s names, each one's docstring its rules, and the README's *Mechanism* names each;
-`STEPS` and the README's table bound every step.
+`SessionStart` on `compact`, which prints the supervisor's `prompts/orienting.md` whole, then the
+open instruction lines (`instruct --hook`). The eval and the review write only under
+`.sdlc/reports/`, and never the register. `landing.py`, `train.py`, `patch_round.py`,
+`autopilot.py`, `evidence.py`, `parking.py`, `holding.py`, `machine_pool.py` and `run_state.py` are
+each loaded by path and bound to `factory.py`'s names, each one's docstring its rules, and the
+README's *Mechanism* names each; `STEPS` and the README's table bound every step.
 
 **Autopilot: `scripts/autopilot.py`.** `/sdlc-factory:autopilot` is the one mode whose single WAIT
 approves a bounded run in which intents are opened and specs copied and built on unseen. Its state

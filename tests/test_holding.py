@@ -1307,11 +1307,18 @@ def _flat(rel: str) -> str:
     return " ".join((PLUGIN / rel).read_text(encoding="utf-8").split())
 
 
+def _flat_skill(rel: str) -> str:
+    """A skill as it runs (508), flattened: its `SKILL.md` and every file beside it."""
+    skill = PLUGIN / rel / "SKILL.md"
+    side = sorted(p for p in skill.parent.glob("*.md") if p.name != "SKILL.md")
+    return " ".join("\n".join(p.read_text(encoding="utf-8") for p in [skill, *side]).split())
+
+
 @pytest.mark.portable
 def test_the_build_skill_starts_a_released_hold_without_asking() -> None:
     """303 R10: the build skill runs the approving hold, waits it out in the background, and on
     `released.starts` spends it and starts the run with no question."""
-    skill = _flat("plugins/factory/skills/build/SKILL.md")
+    skill = _flat_skill("plugins/factory/skills/build")
     for name in ("hold <NNN> --wait", "hold <NNN> --release", "--approves <hold.approves>",
                  "--run <hold.run>", "released.starts", "hold.plain", "released.why"):  # fmt: skip
         assert name in skill, name
@@ -1505,7 +1512,7 @@ def test_the_build_skill_waits_out_a_hold_in_the_open() -> None:
     """303 R10, round 1: the wait gets the two hours its bound assumes, its return is read before
     Step 0 so a hold still waiting is waited on again with no question, and the report says the
     run starts by itself only while the session stays open."""
-    skill = _flat("plugins/factory/skills/build/SKILL.md")
+    skill = _flat_skill("plugins/factory/skills/build")
     assert "`timeout: 7200000`" in skill
     assert "with no Step 0, no `fresh` and no question" in skill
     assert "only while this session stays open" in skill

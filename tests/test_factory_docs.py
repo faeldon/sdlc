@@ -379,12 +379,12 @@ def test_the_direction_part_says_a_departure_is_a_blocking_decision() -> None:
 def test_the_build_skill_writes_directions_as_the_persons_line() -> None:
     """273 R10, 378 R15: the build skill has the person's words written as their direction line,
     by `tell`, and runs the step that sends them."""
-    skill = (ROOT / "plugins" / "factory" / "skills" / "build" / "SKILL.md").read_text(
-        encoding="utf-8"
-    )
+    skill = _skill_text(BUILD_SKILL)
     assert "- [x] R<n> (person, direction): <their words>" in skill
     assert "factory.py agent <NNN> --task direct\n" in skill
-    assert "### Words for a running change" in skill and "/sdlc-factory:decide" in skill
+    # 508: the section is `words.md`'s, a side file whose sections are `## `.
+    words = (BUILD_SKILL.parent / "words.md").read_text(encoding="utf-8")
+    assert "\n## Words for a running change\n" in words and "/sdlc-factory:decide" in skill
 
 
 def test_the_docs_name_round_check() -> None:
@@ -421,6 +421,13 @@ SCRIPT = 'uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py'
 def _joined(path: Path) -> str:
     """A file's text with its lines joined and its spaces squeezed, so a rewrap reads alike."""
     return " ".join(path.read_text(encoding="utf-8").split())
+
+
+def _skill_text(skill: Path) -> str:
+    """A skill as it runs (508): its `SKILL.md` and every file beside it, as
+    `tests/test_skills.py`'s `_skill_text()` joins them."""
+    side = sorted(p for p in skill.parent.glob("*.md") if p.name != "SKILL.md")
+    return "\n".join(p.read_text(encoding="utf-8") for p in [skill, *side])
 
 
 def test_the_direction_part_offers_a_requirement_for_added_scope() -> None:
@@ -460,8 +467,8 @@ def test_the_build_skill_tells_directions_through_the_script() -> None:
     """378 R15: a direction is `Write`n to `runs/tell.md` and written by `tell --to direction`,
     never by `Edit` on decisions.md; a finding is reported once, without a stop, and answered by
     `tell --to <D>`."""
-    text = _joined(BUILD_SKILL)
-    words = text.split("### Words for a running change", 1)[1].split("## Step 4", 1)[0]
+    text = " ".join(_skill_text(BUILD_SKILL).split())
+    words = _joined(BUILD_SKILL.parent / "words.md").split("## Words for a running change", 1)[1]
     assert "runs/tell.md" in words and f"{SCRIPT} tell <NNN> --to direction" in words
     assert "Never `Edit` `decisions.md` for a direction" in words
     assert "with `Edit` at the end" not in words
@@ -472,7 +479,7 @@ def test_the_build_skill_tells_directions_through_the_script() -> None:
 def test_the_build_skill_names_the_amend_step() -> None:
     """378 R15, R16: the `amend` step runs `amend`, then `decided`; an answer that adds a
     requirement starts with exactly `add a requirement:`; `amend` is a step of the loop."""
-    text = _joined(BUILD_SKILL)
+    text = " ".join(_skill_text(BUILD_SKILL).split())
     assert "- **`amend`**:" in text
     assert f"{SCRIPT} amend <NNN> && {SCRIPT} agent <NNN> --task decided --decision <D>" in text
     assert "`→ decided: add a requirement:" in text

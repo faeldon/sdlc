@@ -930,7 +930,7 @@ seed or an intent and landing now or waiting, and gives
 you an update after every turn that did work, in three parts: your ranked instructions, where
 things stand, and what's next for you. A context summary cuts a skill's text, so the one hook in
 the factory's `hooks/hooks.json` runs `factory.py instruct --hook` at a session's start after a summary
-(the `compact` matcher): it prints the file's path and the open instructions, ranked first, into
+(the `compact` matcher): it prints the file whole, then the open instructions, ranked first, into
 the session's context, writes nothing, and prints nothing inside an agent's own session.
 
 **A direction that adds scope becomes a requirement.** At Tier 2, a direction that asks for what no

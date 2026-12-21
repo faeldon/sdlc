@@ -1397,6 +1397,21 @@ SKILL = ROOT / "plugins" / "factory" / "skills" / "build" / "SKILL.md"
 RUN = 'uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py'
 
 
+def _as_run() -> str:
+    """The build skill as a seed's run reads it (508): `seed.md` holds the seed path and `hold.md`
+    the hold, each one's part before `## Step 3` read before the WAIT (in place of Steps 0 and 1,
+    or within Step 0), and its Step 3 read at the head of `SKILL.md`'s Step 3, after it; spliced
+    back where the text stood, the hold's Step 3 before the seed's."""
+    text = SKILL.read_text(encoding="utf-8")
+    wait, run = "## Step 2 — WAIT", "## Step 3 — Run it\n"
+    assert text.count(wait) == 1 and text.count(run) == 1
+    for name in ("seed.md", "hold.md"):
+        before, after = (SKILL.parent / name).read_text(encoding="utf-8").split("\n## Step 3", 1)
+        text = text.replace(wait, before + "\n" + wait)
+        text = text.replace(run, run + "\n## Step 3" + after + "\n")
+    return text
+
+
 def _bash_commands(text: str) -> list[tuple[int, str]]:
     """Each line of each ```bash block, with its offset in `text`."""
     found, at, inside = [], 0, False
@@ -1413,7 +1428,7 @@ def _bash_commands(text: str) -> list[tuple[int, str]]:
 def test_build_skill_opens_a_seed_behind_its_one_wait() -> None:
     """R14: the build skill takes a register id, runs `seed` (and its `--discard`) only before its
     one WAIT heading and `open-seed` only after it, with a rule for each."""
-    text = SKILL.read_text(encoding="utf-8")
+    text = _as_run()
     waits = [m for m in factory.re.finditer(r"^#+ .*WAIT.*$", text, factory.re.M)]
     assert len(waits) == 1
     wait = waits[0].start()
@@ -1435,7 +1450,7 @@ def test_build_skill_opens_a_group_and_reports_its_setup() -> None:
     """285 R13: the build skill takes one or more register ids as one change, has the drafted
     intent carry the group's nits on its `Nits taken in:` line, and names the repo's
     `worktree_setup` only after its WAIT, where `open-seed` reports it."""
-    text = SKILL.read_text(encoding="utf-8")
+    text = _as_run()
     head = text.split("\n---\n", 1)[0]
     hint = head.split("argument-hint:", 1)[1].splitlines()[0]
     assert "one or more register ids" in hint, hint
@@ -1723,7 +1738,7 @@ def test_build_and_intent_write_the_after_wait() -> None:
     """294 R11: build's seed path writes `seed`'s `depends_on`, skips S3 for a Tier 2 that waits,
     offers `draft the spec now` and holds a hold-only seed with `open-seed` and `hold` alone;
     intent reads `next_up.seeds` from `status --json` for register ids."""
-    build = " ".join(SKILL.read_text(encoding="utf-8").split())
+    build = " ".join(_as_run().split())
     for words in (
         "`depends_on:` (`seed`'s `depends_on`, as given",
         "A Tier 2 that waits skips S3.",

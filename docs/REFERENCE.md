@@ -1911,7 +1911,9 @@ no `claude`.
 null and the report says `No factory changes in this window.` in place of the catches line,
 naming the changes with no way recorded. In a host without `[cases]`, neither `retro` nor its
 report mentions the skills' cases, which belong to a repo with a suite (this plugin's own, or a
-host's `[cases]`); `prose` leaves out ship's branch for them there.
+host's `[cases]`); `prose` leaves out ship's branch for them there. Where the factory is in play
+(enabled for the repo, or the plugin's own), `prose.factory_skills` sizes the factory's skills the
+same way, each `SKILL.md` and its `branches`, its `script_calls` counting `factory.py`'s.
 
 Its `surface` is how much of the plugin the window used, read-only like the rest. `items` lists
 every skill, every `sdlc.py` command and every config key, built from the code as it runs, never
@@ -2542,7 +2544,7 @@ in the change's `decisions.md`.
   is `stale`. The ledger records and never
   acts. `instruct`, `--set` and `--close` refuse inside an agent's session, as `tell` does. The
   one hook in the factory's `hooks/hooks.json`, `SessionStart` with the `compact` matcher, runs `instruct --hook` after a
-  context summary: it prints the path of `prompts/orienting.md` and the open lines into the
+  context summary: it prints `prompts/orienting.md` whole, then the open lines, into the
   session's context, writes nothing, and prints nothing inside an agent's session.
 - **Findings.** What an agent tells the person at once, asking nothing, is a `- FINDING: <text>`
   line in its reply. Any of the builder, a reviewer, the behaviour check or the arbiter may write

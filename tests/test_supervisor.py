@@ -617,18 +617,25 @@ def _common(root: Path) -> dict[str, bytes]:
     return {p.name: p.read_bytes() for p in common.iterdir() if p.is_file()}
 
 
-def test_the_hook_points_back_and_is_silent_in_an_agents_session(
+def test_the_hook_prints_orienting_and_is_silent_in_an_agents_session(
     tmp_path, capsys, monkeypatch
 ) -> None:
-    """485 R12: outside an agent's session `instruct --hook` prints the path of `orienting.md` in
-    the running plugin, then the open lines in rank order, or that none is open, then any problem;
-    exit 0 with no ledger, an unreadable one and outside git (the pointer alone); inside an
-    agent's session nothing; and it writes nothing to the git common dir, no lock included."""
+    """508 R13, R14 (485 R12): outside an agent's session `instruct --hook` prints a line naming
+    `orienting.md` in the running plugin, then the file's text whole, then the open lines in rank
+    order, or that none is open, then any problem; exit 0 with no ledger, an unreadable one and
+    outside git (the line and the text alone); inside an agent's session nothing; and it writes
+    nothing to the git common dir, no lock included. A file it can't read (missing, or bad UTF-8)
+    gives the old pointer with a problem under it, and the instructions as usual."""
     root, tree = _scene(tmp_path)
-    prompt = (factory.PROMPTS_DIR / "orienting.md").as_posix()
+    path = factory.PROMPTS_DIR / "orienting.md"
+    prompt = path.as_posix()
+    text = path.read_text(encoding="utf-8")
+    head = f"After a context summary, the factory's {prompt} again, whole:"
     before = _common(root)
     code, out = _hook(capsys, monkeypatch, root)
-    assert code == 0 and prompt in out and "No open instructions." in out, out
+    assert code == 0 and out.startswith(f"{head}\n{text}"), out[:200]
+    assert out.index(text) < out.index("No open instructions."), "the text comes first"
+    assert "read " + prompt not in out and " again." not in out.split("\n", 1)[0], out[:200]
     assert _common(root) == before
     _words(root, "second, unranked\nover two lines")
     assert _instruct(capsys, tree, None)[0] == 0
@@ -639,22 +646,38 @@ def test_the_hook_points_back_and_is_silent_in_an_agents_session(
         f.write("not json\n")
     before = _common(root)
     code, out = _hook(capsys, monkeypatch, root)
-    assert code == 0 and out.startswith(f"After a context summary, read {prompt}"), out
-    assert out.index("S2") < out.index("first, ranked") < out.index("S1"), out
-    assert "#1" in out and "not JSON" in out, out
+    assert code == 0 and out.startswith(f"{head}\n{text}"), out[:200]
+    rest = out[len(head) + 1 + len(text) :]
+    assert rest.lstrip("\n").startswith("Your open instructions, ranked first:"), rest
+    assert rest.index("S2") < rest.index("first, ranked") < rest.index("S1"), rest
+    assert "#1" in rest and "not JSON" in rest, rest
     assert _common(root) == before, "the hook writes nothing and opens no lock"
     monkeypatch.setenv(factory.AGENT_SESSION_ENV, "1")
     assert _hook(capsys, monkeypatch, root) == (0, "")
     monkeypatch.delenv(factory.AGENT_SESSION_ENV)
+    # R14: a file it can't read is the old pointer, a problem, then the instructions.
+    for name, body in (("missing", None), ("bad", b"\xff\xfe not utf-8\n")):
+        folder = tmp_path / f"prompts-{name}"
+        folder.mkdir()
+        if body is not None:
+            (folder / "orienting.md").write_bytes(body)
+        monkeypatch.setattr(factory, "PROMPTS_DIR", folder)
+        gone = (folder / "orienting.md").as_posix()
+        code, out = _hook(capsys, monkeypatch, root)
+        lines = out.splitlines()
+        assert code == 0 and lines[0] == f"After a context summary, read {gone} again.", out
+        assert lines[1].startswith(f"- problem: couldn't read {gone}: "), out
+        assert lines[2] == "Your open instructions, ranked first:", out
+    monkeypatch.setattr(factory, "PROMPTS_DIR", path.parent)
     _ledger(root).unlink()
     _ledger(root).mkdir()
     code, out = _hook(capsys, monkeypatch, root)
-    assert code == 0 and prompt in out and "couldn't read" in out, out
+    assert code == 0 and out.startswith(f"{head}\n{text}") and "couldn't read" in out, out[-300:]
     outside = tmp_path / "outside"
     outside.mkdir()
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
     code, out = _hook(capsys, monkeypatch, outside)
-    assert code == 0 and out.strip() == f"After a context summary, read {prompt} again.", out
+    assert code == 0 and out == f"{head}\n{text}\n", out[-300:]
 
 
 def test_the_hook_leads_a_named_line_with_its_name(tmp_path, capsys, monkeypatch) -> None:

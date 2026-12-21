@@ -42,6 +42,12 @@ question shows and its yes approves: the approver proposed the dispositions and 
 background: the turn ends while the train lands, and the session is free (the supervisor's own
 included) until the harness says the loop has exited.
 
+**This skill's side files.** What only some runs need lives in files beside this one,
+`${CLAUDE_PLUGIN_ROOT}/skills/land/<file>`, each named below with the condition that reads it. When
+a condition holds, `Read` that file whole before the step it names: what it says is part of this
+skill, as binding as what is written here. A file read before a context summary is read again when
+its condition holds after the summary.
+
 ## Step 0 — The batch (mechanical, no confirmation needed)
 
 ```bash
@@ -60,8 +66,8 @@ a change or seed a line names, then act on what it shows: a line naming a change
 shown with that change in Step 1, in the person's words. It records and never acts: a line that
 should stop a run does it through a hold, never through the ledger itself. Whether to land now or
 wait, and the update after the train ends, are the factory's `prompts/orienting.md`
-(`${CLAUDE_PLUGIN_ROOT}/prompts/orienting.md`): `Read` it at this session's first landing and
-again after a context summary.
+(`${CLAUDE_PLUGIN_ROOT}/prompts/orienting.md`): `Read` it at this session's first landing; after a
+context summary the factory's hook prints it, so no `Read` is needed then.
 
 `config` gives `land` as the base branch holds it: `auto`, whether a batch with no risk signal
 lands without asking, `batch`, the most changes one landing takes, and `land.moves`, the most times
@@ -69,9 +75,9 @@ a train follows the base branch moving under it before it stops. `sdlc-path` is 
 the landing runs; a refusal there (no `sdlc` installed, or another version) is a stop: say it,
 and stop. `train` says whether a train is **under way** (`under_way`): one is, when an earlier run
 of this skill ended before its train did. Then say so, with its `live`, `landed` and `ejected`
-changes, skip Steps 1 and 2 (its batch was approved when it began), and resume it (Step 3,
-*Resuming*); a second train is refused while one is under way. A reading with `running: true` is a
-loop landing it now: say so, that `train --cancel` stops it after the step in flight, and stop. `land-check` lists the changes `ready` would, in its order (a change after what it
+changes, skip Steps 1 and 2 (its batch was approved when it began), and resume it
+(`resume.md`); a second train is refused while one is under way. A reading with `running: true` is
+a loop landing it now: say so, that `train --cancel` stops it after the step in flight, and stop. `land-check` lists the changes `ready` would, in its order (a change after what it
 depends on), or those named: `batch`, each with its `intent` (its `title`, `problem` and
 `outcome`, quoted from its `intent.md`), its decision, the impact its approver proposed,
 the others it `overlaps`, its `signals`, and what the yes approves for it: `checks` (each
@@ -127,24 +133,8 @@ runs, as it sets it:`). Then the changes `excluded`, each with why and that `/sd
 worktree lands it, and any `over_limit`, which the next landing takes.
 With an empty batch, say why and stop.
 
-**Then each change's skills' cases, before the question,** so its yes approves what they did
-rather than what they might do. For each change in the batch whose `cases` has a `scope` or an `unread`
-and isn't `noted` (its `findings.md` says nothing of them yet), say its cases and that the run is paid and
-capped (at most $<cap_usd>, or that its cap is unknown when its scope is `unread`), then run it, named here and in no rule, so the harness asks first:
-`uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py cases <NNN>`. It writes the
-`Skill evals:` line ship reads, the cases that failed included: a failed case (one that failed
-its rerun too), one the sandbox spoiled, or a skipped run is no stop here but a signal the question
-shows. A run takes minutes, so run it with the Bash tool's `run_in_background` and read its JSON
-when it exits, before the next step. When the person declines that prompt, record the decline in
-these words, never theirs, behind its own prompt:
-`uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py cases
-<NNN> --skip "declined at landing"`. A change already `noted` is shown as it stands: the cases never
-run twice, each run being paid. Then run `land-check <NNN…>` again over the batch, so its signals,
-`shown` and question carry each result: under a change's cases, each that failed with its graders
-and where its traces are, each that hit the environment, an inconclusive host run, a host scope
-that didn't read (its cap unknown), and a skip with why; and the question,
-`its failed, inconclusive or skipped skills' cases approved as shown`, whose yes approves them as `/sdlc:ship`'s
-`wrong` answers one.
+**When a change in the batch has `cases` with a `scope` or an `unread`,** read `cases.md` before the
+question: it says how its cases run before the question, and again before the train begins.
 
 **With `clear` true, the WAIT approves itself.** Say so, `the batch is clear: landing without
 asking`, and go to Step 3 with `--by auto`. A signal is anything the plugin's rules don't let it
@@ -229,11 +219,8 @@ holds, so the harness asks before each run, for each change in the batch in orde
   run here: the train runs them again as stacked), its acceptance checks, through `sdlc.py
   accept`, the attempt recorded in `.sdlc/work/NNN-slug/build/land-accept.md`:
   `uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py accept <NNN>`
-- for a change with skills' cases in scope, or a host's scope `unread`, whose `cases` still
-  isn't `noted` (Step 1 runs them;
-  this catches one that didn't), `sdlc.py run-cases <NNN>` under its own cap, which writes the
-  `Skill evals:` line ship reads (a skipped run says why, and is no stop):
-  `uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py cases <NNN>`
+- for a change whose skills' cases are in scope, or a host's scope `unread`, and still not
+  `noted`, the run `cases.md` names.
 
 Each can take minutes: run it with the Bash tool's `run_in_background`, and read its JSON when it
 exits before the next. The loop runs neither before a commit. After it, as stacked, the loop runs a
@@ -355,21 +342,8 @@ commands, and only one loop runs at a time (the run lock). The steps:
   not landed re-stacks and is gated again, up to `land.moves` times, but past a move that touches
   only the register it rebases each change as it closes, with no new gate or review.
 
-**It stops at the first of these**, exits, and changes nothing more: an ejection with any other
-`cause` (`review`: a landing review that kept a change, a reply still unreadable after its one
-mend, acceptance checks failing as stacked; `refusal`: a landing command's own), a train `stop`
-(the base branch moved past `land.moves`, the first change at fault twice in a row, a worktree
-gone, a red build at the tip), `accept` when its acceptance checks aren't cleared (`checks.md` changed since
-the yes, and the read-only list or the approver didn't clear it: the reason says which), a
-`commit` whose `before` names what hasn't run, a refused push (the change has landed; `/sdlc:publish` pushes it), a
-deploy that stopped (the change has landed, and `sdlc.py close` ran its deploy once and never
-runs it again: report the stop's `reason` and `way_on` as they are; the reason says how it ended
-and its own last line, and `sdlc.py status` shows its kept lines, stdout's then stderr's, as
-printed. The person does what they say, then runs `sdlc.py deployed <NNN>`, then
-`/sdlc-factory:land` again; the JSON's `deploys` lists each close's deploy, `deploying` or
-`stopped` or done), a
-command that refuses or an agent session that fails, a cancel, or the same step named twice with
-nothing changed.
+**When Step 0's `train` says `under_way`, the loop's exit JSON has `stopped`, or a context summary
+has happened,** read `resume.md`: it says where the loop stops, and how a rerun resumes the train.
 
 **When the harness says the loop has exited**, read its JSON: `landed`, `live`, `moves`,
 `gates`, `ungated` (why no gate ran, when the base branch names no `[commands] check`; null
@@ -378,66 +352,6 @@ whose record couldn't be written with its `problems`: say each), and either
 `done: true` (go to Step 4) or `stopped`, with its `next`, `change`, `cause`, `reason` and
 `way_on`, each worded by the script. Report a stop as it words it: the change, why, and the way
 on, and that rerunning `/sdlc-factory:land` takes it. Never take the step yourself.
-
-### Resuming
-
-A rerun of this skill finds the train under way (Step 0). With `running: true`, a loop is still
-landing it: say so and stop. Otherwise its reading's `next` says what the person's rerun asked
-for, and this skill runs that one command, then the loop again in the background:
-
-- `eject`, any `cause` but `gate`: the person chose to leave the change out and go on:
-
-  ```bash
-  uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py train --eject <NNN>
-  ```
-
-  Its branch goes back to its pre-train commit with the reason amended in, as for a gate's
-  ejection. A `cause` `refusal` reads `eject` only while nothing
-  in the change's worktree changed since it refused, its reason saying so: once the person fixed
-  the cause there, the rerun's reading goes on at the step that refused, with no ejection and no
-  new question, and the loop takes it. A change ejected for
-  changes its landing review kept goes back to `/sdlc-factory:build <NNN>`, whose patch round
-  builds them, then lands; otherwise the person lands it later with
-  `/sdlc-factory:land <NNN>` once fixed, and `/sdlc:ship` from its worktree only where the reason
-  says `ship it by hand`.
-- `stop`: every change not landed goes back to its pre-train commit, and the train ends; then
-  Step 4, without the loop:
-
-  ```bash
-  uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py train --stop
-  ```
-
-- `reask`: a landing reply from each role in the reading's `verdict`'s `reask` still won't read
-  after its one mend. Show the stop's reason, then ask the person with `AskUserQuestion`, `header`
-  the skill's name, three answers in this order: `ask it afresh` (one fresh session of each role,
-  a paid run), `leave <NNN> out` and `stop the train`. Nothing is written before the answer, and
-  dismissed or empty runs nothing. Then run only the chosen one: `ask it afresh`, once for each
-  role, in the background, all together, behind the harness's prompt (a paid run, so no rule
-  grants it):
-  `uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py agent <NNN> --task land-reask --role <a role in reask>`;
-  `leave <NNN> out`, the `train --eject <NNN>` above; `stop the train`, the `train --stop` above,
-  then Step 4 without the loop. A reply that still won't read after its reask stops the landing
-  round, and the loop leaves the change out, naming `/sdlc:ship` as the way to land it.
-- `accept` (checks not cleared: show the person the stop's reason, which names each command), or
-  a `commit` whose `before` names `accept` or `cases`: run `factory.py accept <NNN>` (or `cases
-  <NNN>`) as above, behind the harness's prompt; the cases never run again once run, since each
-  run is paid.
-- anything else: the loop takes it.
-
-Then `train --run` with `run_in_background`, as above.
-
-**After a context summary, and before answering "what's next",** read the train again (Step 0's
-`train`) and the sweep: the loop's exit may have been summarised away. A train under way whose
-loop isn't running (`running` false) is resumed as above.
-
-```bash
-uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py sweep
-```
-
-It lists each change still at `stage: build`, never a landing's, and writes nothing. For each
-change it lists `stalled: true`, its build's supervisor owes the step it names: say so, and that
-`/sdlc-factory:build <NNN>` reads `verdicts` for it and takes the step `verdicts` names. This
-skill takes no build step.
 
 ## Step 4 — Report and stop
 

@@ -7602,16 +7602,23 @@ def cmd_instruct_set(root: Path, ident: str, rank: str | None) -> int:
 
 @memo_call
 def cmd_instruct_hook(root: Path) -> int:
-    """`instruct --hook` (485 R12), the factory's `SessionStart` hook after a context summary:
-    plain text, never JSON, for the session's context. In an agent's session
-    (`AGENT_SESSION_ENV`) nothing. Else a line telling the session to read `orienting.md` again,
-    by its path in the running plugin; then, inside git, the open lines in rank order, each led
-    by its name with its words indented beneath, or by its words with no name (504), or that
-    none is open, and any problem reading the ledger. Writes nothing, opens no lock, and exits 0
-    whatever it meets."""
+    """`instruct --hook` (485 R12, 508 R13), the factory's `SessionStart` hook after a context
+    summary: plain text, never JSON, for the session's context. In an agent's session
+    (`AGENT_SESSION_ENV`) nothing. Else a line naming `orienting.md` by its path in the running
+    plugin and the file's text whole, so the session needs no `Read` of it; one it can't read
+    gives the line telling the session to read it again, with the problem (508 R14). Then, inside
+    git, the open lines in rank order, each led by its name with its words indented beneath, or
+    by its words with no name (504), or that none is open, and any problem reading the ledger.
+    Writes nothing, opens no lock, and exits 0 whatever it meets."""
     if os.environ.get(AGENT_SESSION_ENV):
         return 0
-    out = [f"After a context summary, read {(PROMPTS_DIR / 'orienting.md').as_posix()} again."]
+    path = PROMPTS_DIR / "orienting.md"
+    try:
+        out = [f"After a context summary, the factory's {path.as_posix()} again, whole:",
+               path.read_text(encoding="utf-8")]  # fmt: skip
+    except (OSError, UnicodeDecodeError) as e:
+        out = [f"After a context summary, read {path.as_posix()} again.",
+               f"- problem: couldn't read {path.as_posix()}: {e}"]  # fmt: skip
     try:
         if _slot_dir(root) is not None:
             lines, problems = open_instructions(root)
@@ -8035,8 +8042,9 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
     }.items()
 }  # fmt: skip
 # The prompts a session reads itself, never sent to an agent and never parsed into parts: the
-# supervisor's own (485), which the build and land skills name and `instruct --hook` points back to
-# after a context summary. A file of `PROMPTS_DIR` is one of these or a key of `PROMPT_PARTS`.
+# supervisor's own (485), which the build and land skills name and `instruct --hook` prints whole
+# after a context summary, then the open instructions (508). A file of `PROMPTS_DIR` is one of
+# these or a key of `PROMPT_PARTS`.
 SESSION_PROMPTS = ("orienting",)
 # The files each task's prompt reads beyond `common`: a mend reads a review's opening, a landing's
 # mend the landing review's.

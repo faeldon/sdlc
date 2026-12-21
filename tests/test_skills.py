@@ -48,6 +48,30 @@ def _skill_text(skill: Path) -> str:
     return "\n".join(p.read_text(encoding="utf-8") for p in [skill, *_side_files(skill)])
 
 
+def _splice(text: str, at: str, piece: str) -> str:
+    """`piece` put in `text` right before `at`, which `text` holds once."""
+    assert text.count(at) == 1, at
+    return text.replace(at, piece.rstrip("\n") + "\n\n" + at)
+
+
+def _land_as_run() -> str:
+    """The land skill as a run reads it (508), its body with each side file spliced back where its
+    text stood: `cases.md`'s Step 1 before *With `clear` true* and its Step 3 after the `accept`
+    bullet; `resume.md`'s stops before *When the harness says the loop has exited*, and its
+    *Resuming* (with its after-summary paragraph, a level down) at Step 3's end."""
+    skill = BY_ID["sdlc-factory:land"]
+    text = frontmatter.load(skill).content
+    cases = (skill.parent / "cases.md").read_text(encoding="utf-8")
+    step1, step3 = cases.split("\n## Step 1\n", 1)[1].split("\n## Step 3\n", 1)
+    text = _splice(text, "**With `clear` true, the WAIT approves itself.**", step1)
+    text = _splice(text, "Each can take minutes: run it with the Bash tool's", step3)
+    resume = (skill.parent / "resume.md").read_text(encoding="utf-8")
+    stops, resuming = resume.split("\n## Where the loop stops\n", 1)[1].split("\n## Resuming", 1)
+    text = _splice(text, "**When the harness says the loop has exited**", stops)
+    resuming = "### Resuming" + resuming.replace("\n## ", "\n### ")
+    return _splice(text, "## Step 4 — Report and stop", resuming)
+
+
 def _load():
     spec = importlib.util.spec_from_file_location("sdlc_under_test", ROOT / "scripts" / "sdlc.py")
     mod = importlib.util.module_from_spec(spec)
@@ -1394,6 +1418,20 @@ def test_ship_s_skill_stays_under_its_budget() -> None:
     assert lines <= 488, f"ship's SKILL.md is {lines} lines"
 
 
+# 508 R8: each ceiling in bytes, the size the split left rounded up to the next 500.
+FACTORY_BUDGETS = {"sdlc-factory:build": 51_000, "sdlc-factory:land": 33_000}
+
+
+def test_the_factory_build_and_land_skills_stay_under_their_budgets() -> None:
+    """508 R8: every run of the factory's build and land skills reads `SKILL.md` whole, and the
+    supervisor runs them many times a session, so what only some runs need goes in a side file
+    and `SKILL.md` can't regrow unseen. At the fork point build's was 90,474 bytes and land's
+    38,696; the split left 50,565 and 32,892."""
+    for name, ceiling in FACTORY_BUDGETS.items():
+        size = BY_ID[name].stat().st_size
+        assert size <= ceiling, f"{name}'s SKILL.md is {size} bytes, past its {ceiling}"
+
+
 def test_ship_skill_names_untracked_and_add() -> None:
     """246 R6: Step 0 asks about each path `preflight`'s `untracked` part names, and Step 6 turns
     the answers into `--add` and `--leave`; no sentence still says ship stages everything the
@@ -1483,9 +1521,9 @@ INSTRUCT_HOOK = 'uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory
 
 def test_the_factory_has_one_hook_after_a_summary() -> None:
     """485 R13: the factory's hooks file holds a description and one hook, at a session's start
-    after a context summary (`compact`), running `instruct --hook`, which points the session back
-    to `prompts/orienting.md` and the open instructions; no hook before a shell call, no other
-    event."""
+    after a context summary (`compact`), running `instruct --hook`, which prints
+    `prompts/orienting.md` whole, then the open instructions (508); no hook before a shell call,
+    no other event."""
     assert {p.name for p in (FACTORY / "hooks").iterdir()} == {"hooks.json"}
     hooks = json.loads((FACTORY / "hooks" / "hooks.json").read_text(encoding="utf-8"))
     hook = hooks["hooks"]["SessionStart"][0]["hooks"][0]
@@ -1991,7 +2029,7 @@ def test_land_runs_the_cases_before_its_question() -> None:
     """156 R16: the land skill runs each change's cases in Step 1, before its WAIT, so the
     question shows what they did; a declined prompt is `--skip` with why, in the skill's words,
     never the person's; and `land-check` again after, so the question carries the results."""
-    land = frontmatter.load(BY_ID["sdlc-factory:land"]).content
+    land = _land_as_run()
     step1 = " ".join(land.split("## Step 1")[1].split("## Step 2")[0].split())
     assert "`factory.py cases <NNN>`" in step1 or "factory.py cases <NNN>" in step1
     assert 'factory.py cases <NNN> --skip "declined at landing"' in step1
@@ -2048,7 +2086,7 @@ def test_land_runs_the_train_unattended() -> None:
         f"{prefix}{cmd} *)"
         for cmd in ("config", "sdlc-path", "land-check", "train", "instruct", "sweep")
     )
-    step3 = land.content.split("## Step 3")[1].split("## Step 4")[0]
+    step3 = _land_as_run().split("## Step 3")[1].split("## Step 4")[0]
     flat = " ".join(step3.split())
     blocks = [b.split("```")[0] for b in step3.split("```bash")[1:]]
     assert any("factory.py train --run" in b for b in blocks), blocks
@@ -2072,7 +2110,7 @@ def test_land_sends_a_kept_change_back_to_the_patch_round() -> None:
     `/sdlc-factory:build <NNN>`, whose patch round builds the kept lines (Step 3's *Resuming* and
     Step 4), `/sdlc:ship` only where the reason says `ship it by hand`; Step 1 names the `unbuilt`
     signal. One WAIT still; the README says the same."""
-    land = frontmatter.load(BY_ID["sdlc-factory:land"]).content
+    land = _land_as_run()
     step = {
         k: " ".join(land.split(f"## Step {k}")[1].split("\n## ")[0].split()) for k in (1, 2, 3, 4)
     }
@@ -2096,7 +2134,9 @@ def test_the_build_skill_runs_the_patch_round() -> None:
     rules = _bash_rules(BY_ID["sdlc-factory:build"])
     for cmd in ("patch", "patch-verdicts"):
         assert f"{prefix}{cmd} *)" in rules, cmd
-    patch = " ".join(build.content.split("## A patch round")[1].split("\n## ")[0].split())
+    # 508: the patch round is a side file of its own, `patch-round.md`.
+    side = (BY_ID["sdlc-factory:build"].parent / "patch-round.md").read_text(encoding="utf-8")
+    patch = " ".join(side.split("## A patch round")[1].split("\n## ")[0].split())
     said = (
         "`- [x] R<n> (person, patch): <their words, as they gave them>`",
         "factory.py patch <NNN> --words <R1>", "factory.py patch-verdicts <NNN>",
@@ -2812,7 +2852,7 @@ def test_only_build_and_land_name_a_reask() -> None:
     assert not found, found
     build = _skill_text(BY_ID["sdlc-factory:build"])
     assert "--task reask --role" in build
-    land = _skill_text(BY_ID["sdlc-factory:land"])
+    land = _land_as_run()
     resuming = land.split("### Resuming", 1)[1].split("\n## ", 1)[0]
     assert "--task land-reask --role" in resuming, resuming
     autopilot = (ROOT / "plugins" / "factory" / "scripts" / "autopilot.py").read_text("utf-8")

@@ -170,29 +170,38 @@ def prose_metrics(home: Path, cfg: dict) -> dict:
     their branch applies, are its `branches`, and its commands are counted across them all. And
     the host docs the skills read on top. Tokens are an estimate, bytes / 4. In a repo with no
     skills' cases (`sdlc.has_cases()`), the branches only a suite calls for (`OWN_REPO_BRANCHES`)
-    are left out."""
+    are left out. Where the factory is in play (`_factory_in_play()`), its skills are sized the
+    same way in `factory_skills`, their script calls `factory.py`'s (508)."""
     own = sdlc.has_cases(home)
 
     def size(text: str) -> dict:
         n = len(text.encode("utf-8"))
         return {"lines": len(text.splitlines()), "bytes": n, "est_tokens": n // 4}
 
-    skills = {}
-    for path in sorted((sdlc.PLUGIN_DIR / "skills").glob("*/SKILL.md")):
-        text = path.read_text(encoding="utf-8")
-        side = {
-            p.name: p.read_text(encoding="utf-8")
-            for p in sorted(path.parent.glob("*.md"))
-            if p.name != "SKILL.md"
-            and (own or p.name not in OWN_REPO_BRANCHES.get(path.parent.name, ()))
-        }
-        commands = [c for t in (text, *side.values()) for c in sdlc.bash_commands(t)]
-        skills[path.parent.name] = {
-            **size(text),
-            "commands": len(commands),
-            "script_calls": sum("scripts/sdlc.py" in c for c in commands),
-            **({"branches": {name: size(t) for name, t in side.items()}} if side else {}),
-        }
+    def sized(root: Path, script: str, skip: dict) -> dict:
+        out = {}
+        for path in sorted(root.glob("*/SKILL.md")):
+            text = path.read_text(encoding="utf-8")
+            side = {
+                p.name: p.read_text(encoding="utf-8")
+                for p in sorted(path.parent.glob("*.md"))
+                if p.name != "SKILL.md" and (own or p.name not in skip.get(path.parent.name, ()))
+            }
+            commands = [c for t in (text, *side.values()) for c in sdlc.bash_commands(t)]
+            out[path.parent.name] = {
+                **size(text),
+                "commands": len(commands),
+                "script_calls": sum(f"scripts/{script}" in c for c in commands),
+                **({"branches": {name: size(t) for name, t in side.items()}} if side else {}),
+            }
+        return out
+
+    skills = sized(sdlc.PLUGIN_DIR / "skills", "sdlc.py", OWN_REPO_BRANCHES)
+    factory = (
+        {"factory_skills": sized(sdlc.PLUGIN_DIR / FACTORY_DIR / "skills", "factory.py", {})}
+        if _factory_in_play(home)
+        else {}
+    )
     docs = {}
     wanted = [(k, cfg["docs"][k]) for k in ("process", "policy", "review") if cfg["docs"][k]]
     for key, rel in [*wanted, *(("context", rel) for rel in cfg["docs"]["context"])]:
@@ -205,6 +214,7 @@ def prose_metrics(home: Path, cfg: dict) -> dict:
     return {
         "estimate": "est_tokens is bytes / 4",
         "skills": skills,
+        **factory,
         "docs": docs,
         "sdlc_py_lines": len(script.read_text(encoding="utf-8").splitlines()),
     }

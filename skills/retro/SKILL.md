@@ -159,7 +159,7 @@ What `retro` gives:
   figure at once.
 - `prose`: each skill's size and estimated tokens (its `SKILL.md`, which every run reads; the files
   read only when a branch applies are its `branches`) and commands, plus the host docs the skills
-  read.
+  read; where the factory is in play, `factory_skills` sizes its skills the same way.
 - `architecture`: where the code is going, from git. Each change in `changes` carries `added`,
   `deleted` and `by_kind` (`code`, `tests`, `docs`, told apart as `kinds` says: the conventions,
   or the host's `retro.test_paths` and `retro.doc_paths`), and `size` gives each tier's medians

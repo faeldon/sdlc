@@ -792,6 +792,32 @@ def test_prose_counts_each_of_the_plugins_skills(tmp_path: Path, monkeypatch) ->
     assert prose["sdlc_py_lines"] > 1000
 
 
+def test_prose_counts_the_factory_s_skills_where_it_is_in_play(tmp_path: Path, monkeypatch) -> None:
+    """508 R10: `prose.factory_skills` sizes each of the factory's skills as `skills` does its
+    core's, `script_calls` counting `factory.py`, only where the factory is in play
+    (`_factory_in_play()`), and leaves `prose.skills` as it was."""
+    root = _repo(tmp_path)
+    monkeypatch.setattr(sdlc, "_own_repo", lambda home: False)
+    monkeypatch.setattr(sdlc, "factory_enabled", lambda home: (False, None))
+    without = _retro(root)["prose"]
+    assert "factory_skills" not in without, "the factory isn't in play"
+    monkeypatch.setattr(sdlc, "_own_repo", lambda home: True)
+    prose = _retro(root)["prose"]
+    assert prose["skills"] == without["skills"]
+    folder = ROOT / "plugins" / "factory" / "skills"
+    assert set(prose["factory_skills"]) == {p.parent.name for p in folder.glob("*/SKILL.md")}
+    build = prose["factory_skills"]["build"]
+    assert build["bytes"] == (folder / "build" / "SKILL.md").stat().st_size
+    assert build["est_tokens"] == build["bytes"] // 4 and build["script_calls"] >= 20
+    assert set(build["branches"]) == {"seed.md", "patch-round.md", "hold.md", "rerun.md",
+                                      "park.md", "answers.md", "words.md"}  # fmt: skip
+    assert set(prose["factory_skills"]["land"]["branches"]) == {"cases.md", "resume.md"}
+    assert build["commands"] >= build["script_calls"]
+    monkeypatch.setattr(sdlc, "_own_repo", lambda home: False)
+    monkeypatch.setattr(sdlc, "factory_enabled", lambda home: (True, "user"))
+    assert "build" in _retro(root)["prose"]["factory_skills"], "enabled for the repo"
+
+
 # ---------------------------------------------------------------- transcripts
 
 
