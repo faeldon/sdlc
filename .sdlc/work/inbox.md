@@ -159,3 +159,18 @@ first entry: autopilot levels 2 to 4 (releases, retrospectives, direction), the 
 from the register as 2026-11-21-33.
 Theme: retro
 Raised 2026-12-21.
+
+## [2026-12-21-8] [idea] Autopilot takes unranked seeds the person scoped in, under a provisional ranking they approve
+
+Autopilot only builds seeds someone has ranked (high priority, a bug, a milestone, a series,
+nits), so an unranked idea is never a candidate, even when the person names it in the run's seeds.
+On 2026-12-21 that made a run scoped to nine named seeds find no candidates. Let the run's scope
+bring a seed in whatever its rank: the seeds the person names, or those the supervisor judged in
+scope from the person's instruction in their conversation. The ranking stays a requirement: for
+each seed taken in that no one has ranked, the supervisor proposes a provisional ranking, its
+order and a priority with a line on why, from its understanding of the instruction. Autopilot's
+one question shows that ranking, and the person changes any of it before the yes. Only once they
+approve does the run build, in the approved order. The ranking is the run's own, never written to
+the register as the person's Priority: lines.
+Theme: factory
+Raised 2026-12-21.
