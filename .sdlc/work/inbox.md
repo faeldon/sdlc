@@ -7,16 +7,6 @@ Seeds, not a backlog. `/sdlc:intent` promotes one into a change.
 Ready-and-waiting is 29% of a factory change's lead time (n 117), and 92% of it is "rest": no train, dialog, gate, slot or check was timed. It is the largest share of lead time with no cause, larger than the gate's 6%. Time the stretch from `stage: test` to the first landing step as a cause of its own (ready, no landing started), so the next retrospective can say whether it is the person's choice or something the factory could shorten. Raised by the retrospective of 2026-12-20.
 Theme: retro
 
-## [2026-12-20-15] [idea] REFERENCE.md and the factory README name the code's lists instead of restating them
-
-`docs/REFERENCE.md` (17 changes) and `plugins/factory/README.md` (16) changed together in 13 of the last 30 changes, and the docs review's important findings are mostly a count or list they restate that the code changed, such as "six fields" where the code now names eight (359 F14, F15). Where a doc restates a list the code holds (`READY_CAUSES`, `IDLE_CAUSES`, the record names), point to the constant, or pin the restatement by a test. Raised by the retrospective of 2026-12-20.
-Theme: docs
-
-## [2026-12-20-16] [idea] Rethink AGENTS.md: the map holds detail it says belongs where its pointers lead
-
-27 of the window's 117 changes edited `AGENTS.md`, most adding a clause to its factory paragraph, which now runs to well over a hundred lines of rules the map says live in `plugins/factory/README.md` and `factory.py`'s docstring. Cut the map back to the boundaries and the rules no one function shows, and move each rule's detail to the doc its pointer names. Raised by the retrospective of 2026-12-20.
-Theme: docs
-
 ## [2026-12-20-17] [idea] Retire `sdlc-factory:spec`, and let a factory build change or drop a requirement on the person's answer
 
 `/sdlc-factory:spec` hasn't run here for three retrospective windows, and none of the five host repos read shows a run of it: every Tier 2 change got its spec through `/sdlc-factory:build`'s spec-writer, and a spec written without a build is `/sdlc:spec`'s. Retire it, with a `.sdlc/deprecations.toml` entry pointing at `/sdlc-factory:build` and `/sdlc:spec`.
@@ -73,17 +63,6 @@ Raised 2026-12-20.
 Left undone by 502-tests-that-can-fail, carried forward when it landed: The ~38 board page-text tests the audit named as a softer pattern, left out by the intent.
 See .sdlc/work/502-tests-that-can-fail/notes.md in its commit.
 Raised 2026-12-20.
-
-## [2026-12-20-40] [nit] Reword test docstrings that call a moved name "core's copy"
-
-Left undone by 495-one-record-reader, filed as a nit when it landed: Some test docstrings still describe a moved name as "core's copy" of the factory's (for example in `tests/test_board.py` and `tests/test_gate_queue.py`'s module docstring). The tests are right; only their prose is stale. A sweep of those docstrings is its own small change.
-See .sdlc/work/495-one-record-reader/notes.md in its commit.
-
-Theme: docs
-Paths: tests/test_board.py, tests/test_gate_queue.py, tests/test_modules.py
-Cost: S
-Value: low
-Raised by: 495-one-record-reader
 
 ## [2026-12-20-41] [idea] Merge the `KEPT_APART` record-reader pairs, one change per pair
 
