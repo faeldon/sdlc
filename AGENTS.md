@@ -120,7 +120,7 @@ included), and core never calls `gh`. `sync` mirrors an open change and never cr
 interface: CONTRIBUTING.md, *Writing a tracker*; what a host sees: REFERENCE.md, *Trackers* and *The
 project doc*.
 
-**Writes before a WAIT.** Eight, each a named exception to confirm-before-writing: ship's `base` and
+**Writes before a WAIT.** Nine, each a named exception to confirm-before-writing: ship's `base` and
 `resolve`, which move only the change's own branch and print the undo; the factory's `fresh`, which
 is those two, run through `sdlc.py` by its build and spec skills before the spec-writer drafts, and
 leaves the worktree as it found it on a conflict; ship's `findings.md`, which decides nothing; the
@@ -140,9 +140,13 @@ that changed since it was shown (`cmd_seed()`, `cmd_open_seed()`). And the facto
 `start --for build` on an approving hold that doesn't start for a reason other than still waiting
 on its changes (`only_waiting()`), which adds `RELEASED:` to the change's `runs/held.md`,
 vouched, before the build question: it only takes the earlier yes away, and never under autopilot
-(`cmd_start()`, `spend_hold()`). Never a stash (the stack is shared
-across worktrees), and never a merge of `main` into the branch, which close would put on `main`'s
-first-parent line, where `closed_changes()` walks. `cmd_base()`, `cmd_resolve()`.
+(`cmd_start()`, `spend_hold()`). And autopilot's ranking, `.sdlc/reports/autopilot-ranking.md`
+in the main checkout (`RANKING_FILE`), which the skill's session drafts and writes before the
+question: ignored by the `.gitignore` any factory step leaves in `.sdlc/reports/`, it decides
+nothing until `--begin` takes it, only by the hash `--preview` showed, and removes it
+(`read_ranking()`, `begin_ranking()`, 513). Never a stash (the stack is shared across worktrees),
+and never a merge of `main` into the branch, which close would put on `main`'s first-parent line,
+where `closed_changes()` walks. `cmd_base()`, `cmd_resolve()`.
 
 **Closing: `cmd_close()`,** in `scripts/closing.py` with `_main_lock()` and `_push()`. Every
 git step is one git refuses when something would be lost, and a rerun resumes where a failed
@@ -293,7 +297,7 @@ ship's marker of the step a ship by hand is at, `sdlc-ship.<NNN-slug>.json` (`SH
 written by `base`, `resolve`, `preflight`, `accept` and `findings` only with `--shipping`, removed
 by `ship`, read by `shipping_of()` for the board and `status`, and holding ship's review rounds,
 which `findings --shipping` records and `preflight --fixes` and the question read,
-`review_rounds_of()`), are the three writes made with no WAIT outside the eight above, since each is
+`review_rounds_of()`), are the three writes made with no WAIT outside the nine above, since each is
 state like the main lock, not an artifact, and dirties no checkout; on a deep diff a round also
 keeps each path's content as an unreferenced blob (`hash-object -w`), which `git gc` prunes.
 The factory makes one more write of that kind: `land-check --asking`, run once in the land skill's
@@ -385,7 +389,9 @@ each loaded by path and bound to `factory.py`'s names, each one's docstring its 
 README's *Mechanism* names each; `STEPS` and the README's table bound every step.
 
 **Autopilot: `scripts/autopilot.py`.** `/sdlc-factory:autopilot` is the one mode whose single WAIT
-approves a bounded run in which intents are opened and specs copied and built on unseen. Its state
+approves a bounded run in which intents are opened and specs copied and built on unseen. A seed
+nobody ranked comes in only when `--seeds` names it, under a ranking the WAIT shows and `--begin`
+fixes, the run's own and never written to the register (`candidates()`, 513). Its state
 (`AUTOPILOT_STATE`) and run lock (`AUTOPILOT_RUN_LOCK`) are in the git common dir, and each step is
 a subprocess told by `AUTOPILOT_RUN_ENV`, which `factory.py` takes out of its own env as it starts
 (`take_markers()`), as it does `TRAIN_RUN_ENV`, so no host command, `sdlc.py`, git hook or agent it

@@ -13422,11 +13422,13 @@ autopilot = _load_autopilot()
     arg("--hours", type=float, help="the hours it may run"),
     arg("--level", type=int, choices=(1, 2), help="the highest tier it opens (default 2)"),
     arg("--goal", help="the run's goal: G<n> or M<n> of the direction doc, theme:<name>, or text"),
+    arg("--ranking", metavar="SHA", help="--begin: the hash of the ranking --preview showed"),
 )
 def cli_autopilot(root: Path, args) -> int:
     return autopilot.cmd_autopilot(
-        root, args.mode, args.seeds, args.themes, args.usd, args.hours, args.level, args.goal
-    )
+        root, args.mode, args.seeds, args.themes, args.usd, args.hours, args.level, args.goal,
+        ranking=args.ranking,
+    )  # fmt: skip
 
 
 @command(

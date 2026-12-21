@@ -50,7 +50,10 @@ a new seed through `/sdlc:idea`, never mid-run.
 
 **What it runs toward.** One goal, which the yes approves with the bounds: a goal or milestone the
 last retrospective set in the direction doc, a register theme the open seeds point at, or one you
-state. The goal only narrows what the run takes, never the bounds, the guards or the holds. The
+state. The goal only narrows what the run takes, never the bounds, the guards or the holds. A seed
+nobody ranked in the register is taken only when you name it in `--seeds`, under a ranking this
+session drafts from what you asked for and you approve with the rest; the ranking is the run's
+own, never written to the register. The
 planner groups the candidates by the risk each lowers for the goal, reads the code each points at,
 leaves one already fixed or wrong for you (never retiring it), orders the rest by the files they
 share, and says what waits and why.
@@ -86,7 +89,7 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py autopilot --c
 
 Then stop: one run at a time.
 
-## Step 1 — The bounds (writes nothing)
+## Step 1 — The bounds and the ranking (writes only the ranking)
 
 Ask the person, as plain text, for the run's goal and bounds: the goal (optional: a goal or
 milestone id from the direction doc, such as `M3`, a register theme as `theme:<name>`, or a goal in
@@ -106,12 +109,28 @@ and `count`, the candidates in its scope within the bounds: the one stated, or t
 the first open milestone with a candidate, else the theme with the most), `alternatives` (up to
 three other goals, each with its count), `bounds`, `config` (the base branch's `[autopilot]` as the run would fix it:
 `enabled`, `parallel`, `wait`, `debt`, `risk`, the weights and the `guards`), `candidates` (the
-register's ready seeds within the bounds, in rank order; a seed with an `Issue:` line only when
-`--seeds` names it, narrowed to the goal), `land_auto`, `warnings`, the `question` to ask and
-`shown`, what its yes approves, which opens with the goal and the alternatives. Show `shown` to the
-person as printed, with `goal` and `alternatives`, and say any warning, naming none of a host's
-paths beyond what it prints. A `goal` of null (no goal to propose; `question` is null too) means
-asking the person for one and running `--preview` again with it: there is no question to ask yet.
+register's ready seeds within the bounds, in rank order, and each unranked seed `--seeds` names;
+a seed with an `Issue:` line only when `--seeds` names it, narrowed to the goal), `ranking` (its
+`path`, whether a candidate nobody ranked makes one `needed`, its `hash`, `lines` and `problems`),
+`land_auto`, `warnings`, the `question` to ask and `shown`, what its yes approves, which opens
+with the goal and the alternatives. A `goal` of null (no goal to propose; `question` is null too)
+means asking the person for one and running `--preview` again with it: there is no question to
+ask yet.
+
+**The ranking.** When `ranking.needed` is true, or the person named seeds, draft the run's
+ranking yourself, from your reading of the person's instruction: one order across every
+candidate, each with a priority (`high`, `normal` or `low`), whether the person named it
+(`named`) or you judged it in scope from what they said (`judged`), and one line on why it sits
+there. It is the run's own and never the person's word: the run never writes it to the register.
+Write it with `Write` to `ranking.path` in the main checkout, `.sdlc/reports/autopilot-ranking.md`,
+ignored by the `.gitignore` any factory step leaves there, one line per candidate in the shape `<n>. <seed> — <high|normal|low> —
+<named|judged> — <why>`, numbered from 1 in the order to build them; the harness asks the person
+to allow the write. When the ranking isn't needed and the person named no seeds, but `ranking`
+reads one left by an earlier preview, write the file empty, which reads as no ranking. Then run
+`--preview` again with the same bounds. A `ranking.problems` line says what to fix in the file:
+fix it and run `--preview` again; while a needed ranking is missing or has a problem, `question`
+is null and there is nothing to ask. Show `shown` to the person as printed, with `goal` and
+`alternatives`, and say any warning, naming none of a host's paths beyond what it prints.
 
 ## Step 2 — WAIT for explicit approval
 
@@ -127,6 +146,14 @@ When the base
 branch's `[commands] close_cleanup_runs` is true and it names `close_cleanup`, the question adds
 `, each landed change's cleanup (<command>) run from the main checkout as its close's last step`
 after the deploy's clause, or after `by=autopilot` with no deploy: ask it as printed too.
+When `shown` holds a ranking, the question adds `, in the order of the ranking shown (the run's
+own, never written to the register)` after `within these bounds`, and its answers are `(yes /
+change the ranking / no)`: ask it as printed, the three answers in that order.
+
+`change the ranking` approves nothing: ask the person, as plain text, what to change (a seed's
+place, its priority, or whether it is in the run at all; a seed out of the run is a new
+`--seeds`), rewrite the file with `Write` to match, run `--preview` again and ask its question
+again.
 
 Ask it with `AskUserQuestion`: the text before its parentheses as the question, each answer in them
 an option in that order, labelled as written, `header` the skill's name, and `autopilot --preview`'s
@@ -143,17 +170,21 @@ different bounds are a new `--preview` and the question asked again.
 ## Step 3 — Begin, and start the loop
 
 On the yes, with the same bounds the preview read and the goal it named, its `goal.arg`, single-quoted
-when it is the person's own words, each `'` in it written as `'\''`, as at the preview:
+when it is the person's own words, each `'` in it written as `'\''`, as at the preview, and the
+ranking it showed, `--ranking <ranking.hash>`, left out when the preview gave no hash:
 
 ```bash
-uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py autopilot --begin --usd <usd> --hours <hours> --goal <goal.arg> --themes <theme…> --seeds <id…> --level <tier>
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py autopilot --begin --usd <usd> --hours <hours> --goal <goal.arg> --themes <theme…> --seeds <id…> --level <tier> --ranking <ranking.hash>
 ```
 
-`--begin` resolves the goal again and fixes it with the bounds. It refuses, writing nothing, with
-no `--goal`, with a goal or milestone the direction doc no longer holds open, when the base
-branch's `.sdlc/factory.toml` has no `[autopilot]` with `enabled = true`, when `land.auto` is off
-there, while a `train --run` or another autopilot runs, or with no dollar cap or hours. **If it refuses, show its refusals and
-stop.** Otherwise it writes the run's state in the git common dir and prints the run's `id`. Then
+`--begin` resolves the goal again and fixes it with the bounds, and the ranking with them. It
+refuses, writing nothing, with no `--goal`, with a goal or milestone the direction doc no longer
+holds open, when the base branch's `.sdlc/factory.toml` has no `[autopilot]` with `enabled =
+true`, when `land.auto` is off there, while a `train --run` or another autopilot runs, with no
+dollar cap or hours, with a candidate nobody ranked and no `--ranking`, or with a ranking that
+changed since the preview showed it or has a problem against the candidates now. **If it
+refuses, show its refusals and stop.** Otherwise it writes the run's state in the git common dir,
+the ranking's lines in it as `ranking`, removes the ranking's file, and prints the run's `id`. Then
 start the loop with `run_in_background`, and end the turn:
 
 ```bash
@@ -163,8 +194,8 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py autopilot --r
 Say that autopilot is running, its bounds, that `/sdlc-factory:autopilot` again shows where it
 stands and offers to stop it, and that its summary will be at
 `.sdlc/reports/autopilot/<id>/summary.md`. When the loop exits, read its JSON (`reason`, `goal`,
-`landed`, `in_flight`, `held`, `left`, `calls`, `debt`, `risk`, `register`, `usd`, `hours`,
-`summary`) and report it: why it ended, the goal, what landed, what is held and why, each seed left
+`ranking`, `landed`, `in_flight`, `held`, `left`, `calls`, `debt`, `risk`, `register`, `usd`,
+`hours`, `summary`) and report it: why it ended, the goal, the ranking it ran under, what landed, what is held and why, each seed left
 for the person as already fixed or wrong, each budget against its limit, whether the register grew
 faster than the run drained it, and where the summary and `escalations.md` are. Say plainly that every call in them was autopilot's, for the person to
 review, and that a call they disagree with is fixed forward.

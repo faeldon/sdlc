@@ -26,6 +26,13 @@ The prompt names the run's brief, `.sdlc/reports/autopilot/<run>/briefs/wave.md`
 The rank is where you start, not the plan. Read each candidate's entry in `.sdlc/work/inbox.md` and
 the code it points at, far enough to tell what it would touch, and whether it is still true.
 
+**The approved order.** When the brief's candidates are headed `in the order the person
+approved`, the person approved that ranking with the run, each line carrying its priority, whether
+the person named it or the supervisor judged it in scope, and why. Open them in that order: your
+WAVE lines follow it, and you hold a seed back only with a WAITS or LEAVE line saying why (a file
+it shares with one in flight, or the code showing it already fixed). Never reorder silently: the
+script refuses WAVE lines out of the approved order, naming the pair.
+
 ## What you return
 
 Groups, each a `## ` heading naming the risk to the goal its seeds lower, holding a line for each

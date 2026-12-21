@@ -9,6 +9,7 @@ tests drive it in process.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -586,9 +587,176 @@ def test_candidates_are_the_ready_group_within_bounds() -> None:
     themed = ap.bounds_of(None, ["drafts"], 5, 1, None)
     assert [i["id"] for i in ap.candidates(ITEMS, themed)] == ["2026-11-21-1"]
     named = ap.bounds_of(["2026-11-21-2", "2026-11-21-3"], None, 5, 1, None)
-    assert [i["id"] for i in ap.candidates(ITEMS, named)] == ["2026-11-21-2"], "never decide"
+    assert [i["id"] for i in ap.candidates(ITEMS, named)] == ["2026-11-21-2", "2026-11-21-3"], (
+        "513 R1: a decide seed the bounds name"
+    )
     state = {"seeds": {"2026-11-21-1": {"change": "009-x"}}}
     assert [i["id"] for i in ap.candidates(ITEMS, every, state)] == ["2026-11-21-2"]
+
+
+def test_an_unnamed_unranked_seed_stays_out() -> None:
+    """513 R1: a `decide` seed is a candidate only when `--seeds` names it: never with no
+    `--seeds`, nor with one that names other seeds."""
+    for seeds in (None, ["2026-11-21-1", "2026-11-21-2"]):
+        bounds = ap.bounds_of(seeds, None, 5, 1, None)
+        got = [i["id"] for i in ap.candidates(ITEMS, bounds)]
+        assert "2026-11-21-3" not in got and got == ["2026-11-21-1", "2026-11-21-2"], (seeds, got)
+
+
+def test_a_run_takes_an_unranked_seed_only_from_its_ranking() -> None:
+    """513 R2: inside a run a named `decide` seed is a candidate only when the run's ranking names
+    it; a state with no `ranking` keeps the `ready`-only pool."""
+    named = ap.bounds_of(["2026-11-21-2", "2026-11-21-3"], None, 5, 1, None)
+    one = {"place": 1, "priority": "normal", "by": "named", "why": "x"}
+    states = {
+        "no key": ({"seeds": {}}, ["2026-11-21-2"]),
+        "ranked": (
+            {"seeds": {}, "ranking": [{**one, "seed": "2026-11-21-3"},
+                                      {**one, "seed": "2026-11-21-2", "place": 2}]},
+            ["2026-11-21-3", "2026-11-21-2"],
+        ),
+        "left out": ({"seeds": {}, "ranking": [{**one, "seed": "2026-11-21-2"}]},
+                     ["2026-11-21-2"]),
+    }  # fmt: skip
+    for case, (state, want) in states.items():
+        got = ap.candidates(ITEMS, named, state, None, state.get("ranking"))
+        assert [i["id"] for i in got] == want, (case, got)
+
+
+def test_a_ranking_orders_the_candidates() -> None:
+    """513 R3: under a ranking the ranked seeds come first, in its order, then any other ready
+    candidate in `next_up`'s order."""
+    named = ap.bounds_of(["2026-11-21-1", "2026-11-21-2", "2026-11-21-3"], None, 5, 1, None)
+    one = {"priority": "normal", "by": "named", "why": "x"}
+    ranking = [{**one, "seed": "2026-11-21-3", "place": 1},
+               {**one, "seed": "2026-11-21-1", "place": 2}]  # fmt: skip
+    got = [i["id"] for i in ap.candidates(ITEMS, named, None, None, ranking)]
+    assert got == ["2026-11-21-3", "2026-11-21-1", "2026-11-21-2"], got
+    swapped = [{**r, "place": 3 - r["place"]} for r in ranking]
+    got = [i["id"] for i in ap.candidates(ITEMS, named, None, None, swapped)]
+    assert got == ["2026-11-21-1", "2026-11-21-3", "2026-11-21-2"], got
+    assert [i["id"] for i in ap.candidates(ITEMS, named)] == [
+        "2026-11-21-1", "2026-11-21-2", "2026-11-21-3"
+    ], "no ranking: next_up's order"  # fmt: skip
+
+
+RANKED = [
+    {"seed": "2026-11-21-3", "place": 1, "priority": "high", "by": "judged",
+     "why": "fixes the crash — the one the instruction led with"},
+    {"seed": "2026-11-21-1", "place": 2, "priority": "normal", "by": "named",
+     "why": "named by the person"},
+]  # fmt: skip
+RANKING_TEXT = (
+    "# Ranking\n\nThe supervisor's reading of tonight's instruction.\n\n"
+    "1. 2026-11-21-3 — high — judged — fixes the crash — the one the instruction led with\n"
+    "2. 2026-11-21-1 — normal — named — named by the person\n"
+)
+
+
+def _ranking(root: Path, text: str) -> Path:
+    path = root / ap.RANKING_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return path
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [
+        "as written",
+        "double dashes",
+        "backticks",
+        "parenthesis",
+        "any case",
+        "extra spaces",
+        "with a fence",
+    ],
+)
+def test_the_ranking_reads_in_several_shapes(tmp_path, shape) -> None:
+    """513 R5: each shape reads as the same lines, skipping headings, prose and fenced blocks;
+    a missing file, or one holding no ranking line, is no ranking."""
+    found = [{"id": "2026-11-21-1"}, {"id": "2026-11-21-3"}]
+    text = {
+        "as written": RANKING_TEXT,
+        "double dashes": RANKING_TEXT.replace(" — ", " -- ").replace("crash -- the", "crash — the"),
+        "backticks": RANKING_TEXT.replace("2026-11-21-3 —", "`2026-11-21-3` —").replace(
+            "2. 2026-11-21-1", "2. `2026-11-21-1`"),
+        "parenthesis": RANKING_TEXT.replace("1. ", "1) ").replace("2. ", "2) "),
+        "any case": RANKING_TEXT.replace("— high — judged", "— HIGH — Judged").replace(
+            "normal — named", "Normal — NAMED"),
+        "extra spaces": RANKING_TEXT.replace(
+            "1. 2026-11-21-3 — high", "  1.   2026-11-21-3  —  high").replace(
+            "— named — named by", "—   named  —  named by"),
+        "with a fence": RANKING_TEXT + "\n```\n3. 2026-11-21-2 — low — judged — an example\n```\n",
+    }[shape]  # fmt: skip
+    path = _ranking(tmp_path, text)
+    lines, problems, sha = ap.read_ranking(tmp_path, found)
+    assert problems == [] and lines == RANKED, (shape, problems, lines)
+    assert sha == hashlib.sha256(path.read_bytes()).hexdigest()
+    assert ap.RANKING_FILE == factory.run_records.REPORTS / "autopilot-ranking.md"
+    path.write_text("# Ranking\n\nNothing ranked yet: see 2026-11-21-3 later.\n", "utf-8")
+    assert ap.read_ranking(tmp_path, found) == ([], [], None), "no ranking line"
+    path.write_text("", "utf-8")
+    assert ap.read_ranking(tmp_path, found) == ([], [], None), "written empty"
+    path.unlink()
+    assert ap.read_ranking(tmp_path, found) == ([], [], None), "no file"
+
+
+RANKING_PROBLEMS = {
+    "no number": (
+        RANKING_TEXT.replace("2. 2026-11-21-1", "- 2026-11-21-1"),
+        "2026-11-21-1 has no number: start its line with its place",
+    ),
+    "numbers": (
+        RANKING_TEXT.replace("2. 2026", "3. 2026"),
+        "the places run 1, 3: number the lines 1 to 2, each once",
+    ),
+    "priority": (
+        RANKING_TEXT.replace("— high —", "— urgent —"),
+        '2026-11-21-3\'s priority "urgent" is none of high, normal or low: write one of them',
+    ),
+    "source": (
+        RANKING_TEXT.replace("— judged —", "— guessed —"),
+        '2026-11-21-3\'s source "guessed" is neither named nor judged: write named',
+    ),
+    "empty why": (
+        RANKING_TEXT.replace("— named — named by the person", "— named —"),
+        "2026-11-21-1 gives no why: end its line with one on why it sits there",
+    ),
+    "twice": (
+        RANKING_TEXT + "3. 2026-11-21-1 — low — named — again\n",
+        "2026-11-21-1 is placed twice: keep one line for it",
+    ),
+    "not a candidate": (
+        RANKING_TEXT + "3. 2026-11-21-9 — low — judged — not in the bounds\n",
+        "2026-11-21-9 isn't a candidate within the bounds and the goal: take its line out",
+    ),
+    "left out": (
+        RANKING_TEXT.replace("2. 2026-11-21-1 — normal — named — named by the person\n", ""),
+        "the ranking leaves out 2026-11-21-1: give it a line",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(RANKING_PROBLEMS))
+def test_each_ranking_problem_says_how_to_fix_it(tmp_path, case) -> None:
+    """513 R6: each problem is one line naming it and how to fix it, and only that problem."""
+    text, said = RANKING_PROBLEMS[case]
+    _ranking(tmp_path, text)
+    _, problems, sha = ap.read_ranking(tmp_path, [{"id": "2026-11-21-1"}, {"id": "2026-11-21-3"}])
+    assert sha and len(problems) == 1 and said in problems[0], (case, problems)
+
+
+def test_a_theme_goal_keeps_a_named_unranked_seed() -> None:
+    """513 R4: a theme goal's scope holds the theme's seeds of either group, so a named `decide`
+    seed of the theme stays in; an unnamed one is still no candidate."""
+    goal = ap.resolve_goal("theme:drafts", {"goals": [], "milestones": []}, ITEMS)[0]
+    assert goal["scope"] == ["2026-11-21-1", "2026-11-21-3"], goal["scope"]
+    named = ap.bounds_of(["2026-11-21-1", "2026-11-21-3"], None, 5, 1, None)
+    got = [i["id"] for i in ap.candidates(ITEMS, named, None, goal)]
+    assert got == ["2026-11-21-1", "2026-11-21-3"], got
+    every = ap.bounds_of(None, None, 5, 1, None)
+    assert [i["id"] for i in ap.candidates(ITEMS, every, None, goal)] == ["2026-11-21-1"]
 
 
 def test_a_seed_with_an_issue_is_a_candidate_only_when_named() -> None:
@@ -643,6 +811,95 @@ def test_autopilot_preview_writes_nothing(tmp_path, capsys, fake_sdlc, no_env) -
     assert 'toward Make drafts fast "Make drafts fast" (stated)' in out["question"]
     assert "theme:drafts" in out["shown"].split("Bounds:")[0], "an alternative"
     assert _tree_state(root) == before, "nothing written by either"
+    # 513 R7: a ranking file present is read, and still nothing is written.
+    _ranking(root, "1. 2026-11-21-1 — high — judged — the crash comes first\n")
+    before = _tree_state(root)
+    code, out = _run(capsys, ap.cmd_autopilot, root, "preview", None, ["drafts"], 20.0, 6.0, 1)
+    assert code == 0 and out["ranking"]["lines"] and out["ranking"]["problems"] == [], out
+    assert _tree_state(root) == before, "nothing written with a ranking either"
+
+
+RANK_HEAD = (
+    "Ranking (proposed by the supervisor, yours to change before the yes; the run's own, never "
+    "written to the register):"
+)
+RANK_CLAUSE = ", in the order of the ranking shown (the run's own, never written to the register)"
+RANKING_CHANGED = (
+    "the ranking changed since the preview showed it: run --preview again and ask again"
+)
+
+
+def _ranked_preview(root: Path, capsys) -> tuple[int, dict]:
+    """`--preview` naming the ready seed and the unranked one, toward a stated goal."""
+    return _run(capsys, ap.cmd_autopilot, root, "preview", ["2026-11-21-1", "2026-11-21-3"],
+                None, 20.0, 6.0, None, "Keep drafts")  # fmt: skip
+
+
+def test_the_preview_shows_the_ranking(tmp_path, capsys, fake_sdlc, no_env) -> None:
+    """513 R7, R3: `ranking` is read whole, the candidates come in its order, and `shown` holds
+    its block right after the goal and its alternatives, in place of the first candidates."""
+    root = _change(tmp_path)
+    _on_main(root, ENABLED)
+    path = _ranking(root, RANKING_TEXT)
+    code, out = _ranked_preview(root, capsys)
+    assert code == 0, out
+    assert out["ranking"] == {
+        "path": ".sdlc/reports/autopilot-ranking.md",
+        "needed": True,
+        "hash": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "lines": RANKED,
+        "problems": [],
+    }, out["ranking"]
+    assert [i["id"] for i in out["candidates"]] == ["2026-11-21-3", "2026-11-21-1"]
+    shown = out["shown"].splitlines()
+    at = next(n for n, ln in enumerate(shown) if ln.startswith("- another goal is"))
+    assert shown[at + 1 : at + 4] == [
+        RANK_HEAD,
+        "1. 2026-11-21-3 high, judged in scope by the supervisor: fixes the crash — the one the "
+        "instruction led with",
+        "2. 2026-11-21-1 normal, named by you: named by the person",
+    ], shown
+    assert shown[at + 4] == "Bounds:", "nothing between the ranking and the bounds"
+    assert not any(ln.startswith("First candidates") for ln in shown), "the ranking replaces it"
+    assert RANK_CLAUSE in out["question"], out["question"]
+    _ranking(root, "")
+    code, out = _run(capsys, ap.cmd_autopilot, root, "preview", None, None, 20.0, 6.0, None,
+                     "Keep drafts")  # fmt: skip
+    assert out["ranking"]["needed"] is False and out["ranking"]["hash"] is None, out["ranking"]
+    assert "First candidates toward the goal, in rank order:" in out["shown"]
+    assert RANK_HEAD not in out["shown"] and RANK_CLAUSE not in out["question"]
+
+
+def test_the_preview_asks_nothing_without_a_needed_ranking(
+    tmp_path, capsys, fake_sdlc, no_env
+) -> None:
+    """513 R8: an unranked candidate with no ranking, or with a ranking that has problems, gives
+    no question: `warnings` names the file to write, or each problem."""
+    root = _change(tmp_path)
+    _on_main(root, ENABLED)
+    code, out = _ranked_preview(root, capsys)
+    assert code == 0 and out["question"] is None and out["ranking"]["needed"], out
+    assert any(".sdlc/reports/autopilot-ranking.md" in w and "2026-11-21-3" in w
+               for w in out["warnings"]), out["warnings"]  # fmt: skip
+    _ranking(root, RANKING_TEXT.replace("— high —", "— urgent —"))
+    code, out = _ranked_preview(root, capsys)
+    assert code == 0 and out["question"] is None, out
+    assert any('priority "urgent"' in w for w in out["warnings"]), out["warnings"]
+    _ranking(root, RANKING_TEXT)
+    assert _ranked_preview(root, capsys)[1]["question"], "a valid ranking: the question"
+
+
+def test_the_question_offers_a_change_of_ranking() -> None:
+    """513 R9: with a ranking the question names its order after `within these bounds` and offers
+    `change the ranking`; without one it is the question as it was."""
+    goal = {"arg": "M1", "title": "Drafts reopen", "source": "direction"}
+    bounds, cfg = {"usd": 5.0, "hours": 1.0}, {"debt": 40, "risk": 30}
+    plain = ap.preview_question(goal, bounds, cfg, "make deploy")
+    ranked = ap.preview_question(goal, bounds, cfg, "make deploy", ranked=True)
+    assert plain.endswith("? (yes / no)") and "ranking" not in plain, plain
+    assert ranked.endswith("? (yes / change the ranking / no)"), ranked
+    assert "within these bounds" + RANK_CLAUSE + ", opens their intents" in ranked, ranked
+    assert ranked.replace(RANK_CLAUSE, "").replace(" / change the ranking", "") == plain
 
 
 @pytest.mark.parametrize(
@@ -658,10 +915,18 @@ def test_autopilot_preview_writes_nothing(tmp_path, capsys, fake_sdlc, no_env) -
         ("a run is begun", "an autopilot run is under way"),
         ("no goal", "the bounds need a goal (--goal), the one --preview named"),
         ("a closed milestone", "M2 isn't an open goal or milestone in the direction doc"),
+        ("unranked, no --ranking", "2026-11-21-3 nobody ranked in the register, and no --ranking"),
+        ("--ranking, no file", "holds no ranking: run --preview again and ask again"),
+        ("a changed ranking", RANKING_CHANGED),
+        ("a ranking with problems", 'priority "urgent" is none of high, normal or low'),
+        ("a ranking shown, no --ranking", "and no --ranking: pass the hash --preview printed"),
+        ("--ranking not a hash", "--ranking is the sha256 --preview printed"),
     ],
 )
 def test_autopilot_begin_refusals(tmp_path, capsys, fake_sdlc, no_env, case, why) -> None:
-    """R9: each refusal writes nothing; with none, the state is written in the git common dir."""
+    """R9: each refusal writes nothing; with none, the state is written in the git common dir.
+    513 R10: a ranking needed and not passed, passed with no file, changed since the preview, or
+    with problems against the candidates now, is refused too, and the file is left as it was."""
     root = _change(tmp_path)
     toml = {
         "no table": "",
@@ -675,10 +940,22 @@ def test_autopilot_begin_refusals(tmp_path, capsys, fake_sdlc, no_env, case, why
     state = _common(root) / factory.run_records.AUTOPILOT_STATE
     if case == "a run is begun":
         state.write_text(json.dumps({"id": "x", "started": "2026-11-21T00:00:00Z"}), "utf-8")
+    named = ["2026-11-21-1", "2026-11-21-3"]
+    seeds, sha, text = {
+        "unranked, no --ranking": (named, None, None),
+        "--ranking, no file": (named, "0" * 64, None),
+        "a changed ranking": (named, "0" * 64, RANKING_TEXT),
+        "a ranking with problems": (named, "its own", RANKING_TEXT.replace("— high", "— urgent")),
+        "a ranking shown, no --ranking": (named[:1], None, "1. 2026-11-21-1 — high — named — x\n"),
+        "--ranking not a hash": (named, "a; rm -rf x", RANKING_TEXT),
+    }.get(case, (None, None, None))
+    if text is not None:
+        path = _ranking(root, text)
+        sha = hashlib.sha256(path.read_bytes()).hexdigest() if sha == "its own" else sha
     before = _tree_state(root)
     lock = {"a train runs": factory.train.run_lock, "an autopilot runs": ap.autopilot_lock}
     goal = {"no goal": None, "a closed milestone": "M2"}.get(case, "Keep drafts")
-    args = (ap.cmd_autopilot, root, "begin", None, None, usd, hours, None, goal)
+    args = (ap.cmd_autopilot, root, "begin", seeds, None, usd, hours, None, goal, sha)
     if case in lock:
         with lock[case](root) as held:
             assert held
@@ -708,7 +985,7 @@ def test_autopilot_begin_writes_the_state_once(tmp_path, capsys, fake_sdlc, no_e
         "arg": "theme:drafts",
         "title": "the drafts theme",
         "serves": [],
-        "scope": ["2026-11-21-1"],
+        "scope": ["2026-11-21-1", "2026-11-21-3"],  # 513 R4: the theme's seeds of either group
     }, state["goal"]
     assert state["register"] == {"start": [S1]}, "a fenced example is no entry"
     assert state["bounds"] == {
@@ -721,6 +998,22 @@ def test_autopilot_begin_writes_the_state_once(tmp_path, capsys, fake_sdlc, no_e
     assert state["config"]["debt"] == 12 and state["config"]["enabled"] is True
     assert state["config"]["land_batch"] == 5, "land.batch fixed at --begin"
     assert not list(root.glob(".sdlc/reports/**/*")), "nothing in a tree"
+    assert "ranking" not in state, "513 R11: no ranking, no key"
+
+
+def test_begin_fixes_the_ranking_and_removes_its_file(tmp_path, capsys, fake_sdlc, no_env) -> None:
+    """513 R11: `--begin --ranking <the hash shown>` writes the ranking's lines into the state,
+    prints them, and removes the file, so no later preview reads a stale one."""
+    root = _change(tmp_path)
+    _on_main(root, ENABLED)
+    path = _ranking(root, RANKING_TEXT)
+    code, shown = _ranked_preview(root, capsys)
+    assert code == 0 and shown["question"], shown
+    code, out = _run(capsys, ap.cmd_autopilot, root, "begin", ["2026-11-21-1", "2026-11-21-3"],
+                     None, 10.0, 2.0, None, "Keep drafts", shown["ranking"]["hash"])  # fmt: skip
+    assert code == 0 and out["state"] == "begun", out
+    assert out["ranking"] == RANKED and ap.read_state(root)["ranking"] == RANKED
+    assert not path.exists(), "the file is taken into the state"
 
 
 def test_autopilot_config_is_read_from_the_base_branch(tmp_path, capsys, fake_sdlc, no_env) -> None:
@@ -1079,6 +1372,36 @@ def test_autopilot_end_to_end(tmp_path, capsys, monkeypatch) -> None:
     assert first in summary and second in summary and "2 hours" not in summary
     assert summary.count("(intent)") == 2
     assert not steps.ran("cases") and not steps.ran("run-cases") and not steps.ran("upgrade")
+
+
+def test_a_ranked_run_leaves_the_register_as_it_was(tmp_path, capsys, monkeypatch) -> None:
+    """513 R14, R3, R12: a run under a ranking takes the unranked seed it names, plans in the
+    approved order, and leaves the register byte for byte as it was: no `Priority:` line added,
+    changed or removed."""
+    root = _repo(tmp_path)
+    steps = Steps(root, monkeypatch, {S1: _draft("keep-drafts"), S3: _draft("trim-logs")},
+                  [[S3, S1], []])  # fmt: skip
+    steps.items = [SEEDS[0], SEEDS[1], {**SEEDS[2], "group": "decide"}]
+    kept = (root / ".sdlc" / "work" / "inbox.md").read_bytes()
+    path = _ranking(root, f"1. {S3} — high — judged — the logs fill the disk\n"
+                          f"2. {S1} — low — named — named for tonight\n")  # fmt: skip
+    sha = hashlib.sha256(path.read_bytes()).hexdigest()
+    code, out = _run(capsys, ap.cmd_autopilot, root, "begin", [S1, S3], None, 50.0, 4.0, None,
+                     "Keep drafts working", sha)  # fmt: skip
+    assert code == 0 and [r["seed"] for r in out["ranking"]] == [S3, S1], out
+    code, out = _loop(root, capsys)
+    assert code == 0, out
+    assert (root / ".sdlc" / "work" / "inbox.md").read_bytes() == kept, "the register is read only"
+    assert b"Priority:" not in kept
+    first = steps.briefs[0]
+    assert "## Candidates, in the order the person approved" in first, first
+    assert first.index(f"- {S3} [") < first.index(f"- {S1} ["), "the approved order"
+    state = ap.read_state(root)
+    assert sorted(state["seeds"]) == [S1, S3] and all(
+        m.get("change") for m in state["seeds"].values()
+    ), state["seeds"]
+    assert [r["seed"] for r in state["ranking"]] == [S3, S1], "the run never edits its ranking"
+    assert [r["seed"] for r in out["ranking"]] == [S3, S1], "the summary's ranking"
 
 
 def test_the_autopilot_loop_runs_with_no_memo(tmp_path, capsys, monkeypatch) -> None:
@@ -2617,7 +2940,7 @@ def test_a_goal_only_narrows_the_candidates() -> None:
         "G3": [S3],
         "G4": None,
         "theme:logs": [S3, "2026-11-21-4"],
-        "theme:tabs": [],
+        "theme:tabs": ["2026-11-21-5"],  # 513 R4: a decide seed of the theme, never unnamed
         "Make it fast": None,
     }
     for arg, scope in scopes.items():
@@ -2837,6 +3160,70 @@ def test_the_planner_places_every_candidate(tmp_path) -> None:
         assert plan is None and why and said[case] in why, (case, why)
 
 
+def _three_ranked() -> list[dict]:
+    one = {"by": "named", "why": "named for tonight"}
+    return [
+        {**one, "seed": S1, "place": 1, "priority": "high"},
+        {
+            **one,
+            "seed": S2,
+            "place": 2,
+            "priority": "normal",
+            "by": "judged",
+            "why": "the instruction's second ask",
+        },
+        {**one, "seed": S3, "place": 3, "priority": "low", "why": "only if there is room"},
+    ]
+
+
+def test_the_wave_brief_gives_the_approved_order() -> None:
+    """513 R12: under a ranking the brief's candidates are the order the person approved, each
+    with its priority, its source and its why, and the rule for holding one back; with none, the
+    brief is as it was."""
+    state = {**_goal_state(None), "ranking": _three_ranked()}
+    brief = ap.wave_brief(state, SEEDS, 2, None)
+    assert "## Candidates, in the order the person approved\n" in brief, brief
+    part = brief.split("## Candidates, in the order the person approved\n")[1].split("## In")[0]
+    assert "Open them in this order" in part and "WAITS or LEAVE line saying why" in part, part
+    rows = [ln for ln in part.splitlines() if ln.startswith("- 2026")]
+    assert [BRIEF_SEED_RE.match(r).group(1) for r in rows] == [S1, S2, S3], rows
+    assert rows[0].endswith("— high, named by the person: named for tonight"), rows[0]
+    assert rows[1].endswith("— normal, judged in scope by the supervisor: the instruction's "
+                            "second ask"), rows[1]  # fmt: skip
+    assert rows[2].endswith("— low, named by the person: only if there is room"), rows[2]
+    plain = ap.wave_brief(_goal_state(None), SEEDS, 2, None)
+    assert "## Candidates, in rank order" in plain and "approved" not in plain
+    assert "WAITS or LEAVE" not in plain
+
+
+def test_the_planner_keeps_the_approved_order(tmp_path) -> None:
+    """513 R13: under a ranking WAVE lines follow the candidates' order, and a seed held back
+    sits on a WAITS line saying why; out of order is refused, naming the pair. With no ranking the
+    order is free."""
+    found = [{"id": S1}, {"id": S2}, {"id": S3}]
+    head = "## Drafts get lost\n\n"
+    plans = {
+        "in order": f"- WAVE: {S1} — tier 1 — first\n- WAVE: {S2} — tier 1 — next\n"
+                    f"- WAITS: {S3} — after them\n",
+        "out of order": f"- WAVE: {S2} — tier 1 — first\n- WAVE: {S1} — tier 1 — next\n"
+                        f"- WAITS: {S3} — after them\n",
+        "held back": f"- WAITS: {S1} — touches what {S2} rewrites\n- WAVE: {S2} — tier 1 — "
+                     f"first\n- WAVE: {S3} — tier 1 — next\n",
+    }  # fmt: skip
+    for case, body in plans.items():
+        reply = _reply(tmp_path, head + body)
+        plan, why = ap.read_plan(tmp_path, reply, found, 3, 2, ordered=True)
+        if case == "out of order":
+            assert plan is None and why == (
+                f"WAVE {S2} comes before {S1}, out of the approved order: keep the order, or "
+                f"hold {S1} back with a WAITS line saying why"
+            ), why
+        else:
+            assert why is None and plan["wave"], (case, why)
+        free, why = ap.read_plan(tmp_path, reply, found, 3, 2)
+        assert why is None and free["wave"], ("no ranking, no order", case, why)
+
+
 def test_a_seed_the_planner_leaves_is_left_for_the_person(tmp_path, capsys, monkeypatch) -> None:
     """R9: a seed the planner leaves as fixed is kept in the state with its kind and reason, never
     opened, never offered to a later wave, and the register and the direction doc are byte for
@@ -2968,6 +3355,41 @@ def test_the_summary_says_whether_the_register_grew(tmp_path) -> None:
     assert ap.summary(root, state)["register"]["end"] == 1, "an ended run's count is kept"
 
 
+def test_the_summary_lists_the_ranking(tmp_path) -> None:
+    """513 R15: `summary()`'s `ranking` is the state's lines, and `summary.md`'s `## Ranking`,
+    right after `## Goal`, gives each as the preview showed it, defused like the rest; with no
+    ranking, an empty list and the line saying the register's order was kept."""
+    root = _repo(tmp_path)
+    home = Path.home().as_posix()
+    ranking = [
+        {
+            "seed": S3,
+            "place": 1,
+            "priority": "high",
+            "by": "judged",
+            "why": f"the logs fill {home}/logs",
+        },
+        {"seed": S1, "place": 2, "priority": "low", "by": "named", "why": "tonight"},
+    ]
+    state = {"id": "20261122T000000Z", "started": "2026-11-22T00:00:00Z", "bounds": {},
+             "config": _config(), "goal": None, "plans": [], "seeds": {}, "changes": {},
+             "calls": [], "ranking": ranking}  # fmt: skip
+    assert ap.summary(root, state)["ranking"] == ranking
+    text = ap.write_summary(root, state).read_text(encoding="utf-8")
+    part = text.split("\n## Ranking\n")[1].split("\n## ")[0]
+    assert text.index("## Goal") < text.index("## Ranking") < text.index("## The plan"), text
+    assert [ln for ln in part.splitlines() if ln] == [
+        "1. 2026-11-21-3 high, judged in scope by the supervisor: the logs fill <home>/logs",
+        "2. 2026-11-21-1 low, named by you: tonight",
+    ], part
+    assert home not in text, "defused like the rest"
+    del state["ranking"]
+    assert ap.summary(root, state)["ranking"] == []
+    text = ap.write_summary(root, state).read_text(encoding="utf-8")
+    part = text.split("\n## Ranking\n")[1].split("\n## ")[0]
+    assert "- none: the candidates kept the register's order" in part, part
+
+
 def test_a_run_begun_without_a_goal_resumes(tmp_path, capsys, monkeypatch) -> None:
     """R12: a state written before goals (no `goal`, `register` or `plans`) runs as before: the
     brief says it has no goal, every candidate is offered, and the summary says the register
@@ -3011,10 +3433,41 @@ def test_the_skill_quotes_the_preview_question() -> None:
     assert "--goal <goal.arg>" in step3
 
 
+def test_the_skill_drafts_the_ranking_the_script_reads() -> None:
+    """513 R16: Step 1 drafts the ranking over every candidate, each with its priority, its
+    source and its why, and writes it with `Write` to the path the script reads, then previews
+    again; Step 2's `change the ranking` approves nothing and asks again; Step 3 passes the hash."""
+    text = SKILL.read_text(encoding="utf-8")
+    flat = " ".join(text.split())
+    step1 = flat.split("## Step 1")[1].split("## Step 2")[0]
+    step2 = flat.split("## Step 2")[1].split("## Step 3")[0]
+    step3 = flat.split("## Step 3")[1].split("## Out of scope")[0]
+    assert f"`{ap.RANKING_FILE.as_posix()}`" in step1, "the path the script reads"
+    for said in (
+        "`ranking.needed`",
+        "`ranking.path`",
+        "`Write`",
+        "every candidate",
+        "`high`",
+        "`normal`",
+        "`low`",
+        "`named`",
+        "`judged`",
+        "why",
+        "`--preview` again",
+    ):
+        assert said in step1, said
+    assert "`<n>. <seed> — <high|normal|low> — <named|judged> — <why>`" in step1
+    for said in ("`change the ranking`", "approves nothing", "rewrite", "`--preview` again"):
+        assert said in step2, said
+    begin = [ln for ln in text.splitlines()
+             if ln.startswith("uv run") and "factory.py autopilot --begin " in ln]  # fmt: skip
+    assert len(begin) == 1 and begin[0].endswith(" --ranking <ranking.hash>"), begin
+    assert "`ranking`" in step3
+
+
 # ---------------------------------------------------------------- 248. the code the run runs
 
-
-import hashlib  # noqa: E402
 
 RUNS_IT = "touches the code this run runs:"
 OWN_IN_THIS_REPO = [

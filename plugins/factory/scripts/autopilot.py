@@ -1,7 +1,8 @@
 """autopilot — the factory running from seed to landing while the person is away (216).
 
 What lives here is `factory.py autopilot` (`cmd_autopilot()`): `--preview`, which words the one
-WAIT and writes nothing; `--begin`, which fixes the run's bounds and the base branch's
+WAIT and writes nothing; `--begin`, which fixes the run's bounds, the ranking the preview showed
+(`RANKING_FILE`, the supervisor's draft, taken by its hash and removed, 513) and the base branch's
 `[autopilot]` in `AUTOPILOT_STATE`, in the git common dir, never in a tree; `--run`, the loop,
 under `run_records.AUTOPILOT_RUN_LOCK`; `--cancel`, which writes `AUTOPILOT_CANCEL`, read between
 steps; and `--summary`, read-only. This repo lists the file in `[review] sensitive` beside
@@ -343,21 +344,33 @@ def status_items(main: Path) -> tuple[list[dict], str | None]:
 
 
 def candidates(
-    items: list[dict], bounds: dict, state: dict | None = None, goal: dict | None = None
+    items: list[dict],
+    bounds: dict,
+    state: dict | None = None,
+    goal: dict | None = None,
+    ranking: list[dict] | None = None,
 ) -> list[dict]:
     """The `ready` group of `next_up`, in its order (R10), each a seed with an id, within the
-    bounds' seeds or themes: never the `decide` group, a seed an open change already takes (which
-    `next_up` leaves out of its items), nor a seed this run opened, held or left. A seed whose
-    `Issue:` line names an issue, or can't be read (`issues` None), only when the bounds' seeds
-    name it: text an outsider wrote is built unseen only by the person's choice (D9). A goal's
-    `scope`, when it has one, keeps only the seeds it names: a goal narrows, never widens (231
-    R3)."""
+    bounds' seeds or themes: never a seed an open change already takes (which `next_up` leaves
+    out of its items), nor a seed this run opened, held or left. A `decide` seed, one nobody
+    ranked, only when the bounds' seeds name it, and inside a run (`state`) only when the run's
+    approved ranking names it too (513 R1, R2). A seed whose `Issue:` line names an issue, or
+    can't be read (`issues` None), only when the bounds' seeds name it: text an outsider wrote is
+    built unseen only by the person's choice (D9). A goal's `scope`, when it has one, keeps only
+    the seeds it names: a goal narrows, never widens (231 R3). Under `ranking` the ranked seeds
+    come first, in its order, then the rest in `next_up`'s (513 R3)."""
     taken = set((state or {}).get("seeds") or {})
     scope = (goal or {}).get("scope")
+    ranked_in_run = {r["seed"] for r in (state or {}).get("ranking") or []}
     found = []
     for item in items:
-        if item.get("group") != "ready" or not item.get("id") or item["id"] in taken:
+        if not item.get("id") or item["id"] in taken:
             continue
+        if item.get("group") != "ready":
+            if item["id"] not in bounds["seeds"]:
+                continue
+            if state is not None and item["id"] not in ranked_in_run:
+                continue
         if scope is not None and item["id"] not in scope:
             continue
         if bounds["seeds"] and item["id"] not in bounds["seeds"]:
@@ -367,7 +380,162 @@ def candidates(
         if bounds["themes"] and item.get("theme") not in bounds["themes"]:
             continue
         found.append(item)
+    if ranking:
+        place = {r["seed"]: r["place"] for r in ranking}
+        found.sort(key=lambda i: (0, place[i["id"]]) if i["id"] in place else (1, 0))
     return found
+
+
+# ---------------------------------------------------------------- the ranking (513)
+
+
+# The supervisor's draft of the run's order, in the main checkout's `.sdlc/reports/`, which
+# ignores itself: written by the skill's session before the WAIT, shown in `shown`, fixed into the
+# state by `--begin` by the hash the person was shown, then removed. A literal, since `factory`
+# is unbound while this file loads; `test_the_ranking_reads_in_several_shapes` pins it to
+# `run_records.REPORTS`.
+RANKING_FILE = Path(".sdlc") / "reports" / "autopilot-ranking.md"
+RANK_NUMBER_RE = re.compile(r"^\s*(\d+)\s*[.)]\s+(.*)$")
+RANK_BULLET_RE = re.compile(r"^\s*(?:[-*+]\s+)?(.*)$")
+PRIORITIES = ("high", "normal", "low")
+RANKED_BY = {"named": "named by you", "judged": "judged in scope by the supervisor"}
+# `shown`'s first line of the ranking's block, and the question's clause, with one (R7, R9).
+RANK_HEAD = (
+    "Ranking (proposed by the supervisor, yours to change before the yes; the run's own, never "
+    "written to the register):"
+)
+RANK_CLAUSE = ", in the order of the ranking shown (the run's own, never written to the register)"
+
+
+def read_ranking(main: Path, found: list[dict]) -> tuple[list[dict], list[str], str | None]:
+    """`RANKING_FILE`'s lines (513 R5), each `{"seed", "place", "priority", "by", "why"}` in its
+    place's order, its problems against the candidates `found` (R6), each saying how to fix it,
+    and the sha256 of its bytes. A ranking line is `<n>. <seed> — <high|normal|low> —
+    <named|judged> — <why>`: ` -- ` for a dash, `<n>)`, a seed in backticks, any case and extra
+    spaces all read; a heading, prose and a fenced block never. A file that is missing, or holds
+    no line led by a seed, is no ranking: `([], [], None)`. The why is free text, split off last
+    (`maxsplit=3`) so it may hold a dash, and nothing parses it again."""
+    path = main / RANKING_FILE
+    raw = path.read_bytes() if path.is_file() else b""
+    lines, problems, places, placed, fenced = [], [], [], [], False
+    for line in raw.decode("utf-8", errors="replace").splitlines():
+        if factory.FENCE_RE.match(line):
+            fenced = not fenced
+            continue
+        if fenced or line.lstrip().startswith("#"):
+            continue
+        numbered = RANK_NUMBER_RE.match(line)
+        body = numbered.group(2) if numbered else RANK_BULLET_RE.match(line).group(1)
+        parts = [p.strip() for p in PLAN_SEP_RE.split(body.strip(), maxsplit=3)]
+        seed = parts[0].strip("`").strip()
+        if not SEED_ID_RE.fullmatch(seed) or (not numbered and len(parts) < 2):
+            continue  # prose, or a numbered line led by no seed
+        placed.append(seed)
+        if not numbered:
+            problems.append(f'{seed} has no number: start its line with its place, as "1. '
+                            f'{seed} — <priority> — <named|judged> — <why>"')  # fmt: skip
+            continue
+        places.append(int(numbered.group(1)))
+        priority, by, why = (parts[1:] + ["", "", ""])[:3]
+        if priority.lower() not in PRIORITIES:
+            problems.append(f'{seed}\'s priority "{priority}" is none of high, normal or low: '
+                            "write one of them")  # fmt: skip
+        elif by.lower() not in RANKED_BY:
+            problems.append(
+                f'{seed}\'s source "{by}" is neither named nor judged: write named '
+                "when the person named it, judged when you judged it in scope"
+            )
+        elif not why:
+            problems.append(f"{seed} gives no why: end its line with one on why it sits there")
+        else:
+            lines.append({"seed": seed, "place": places[-1], "priority": priority.lower(),
+                          "by": by.lower(), "why": why})  # fmt: skip
+    if not placed:
+        return [], [], None
+    if sorted(places) != list(range(1, len(places) + 1)):
+        problems.append(f"the places run {', '.join(map(str, places))}: number the lines 1 to "
+                        f"{len(places)}, each once")  # fmt: skip
+    ids = [i["id"] for i in found]
+    problems += [f"{s} is placed twice: keep one line for it"
+                 for s in dict.fromkeys(placed) if placed.count(s) > 1]  # fmt: skip
+    problems += [f"{s} isn't a candidate within the bounds and the goal: take its line out, or "
+                 "name it in --seeds" for s in dict.fromkeys(placed) if s not in ids]  # fmt: skip
+    problems += [f"the ranking leaves out {i}: give it a line" for i in ids if i not in placed]
+    return sorted(lines, key=lambda r: r["place"]), problems, hashlib.sha256(raw).hexdigest()
+
+
+def unranked(found: list[dict]) -> list[str]:
+    """The candidates from `next_up`'s `decide` group, the ones only a ranking lets in."""
+    return [i["id"] for i in found if i.get("group") != "ready"]
+
+
+def preview_ranking(main: Path, found: list[dict]) -> dict:
+    """`--preview`'s `ranking` (R7): the file's repo-relative `path`, whether a candidate
+    `needed` one, its `hash` (None with no ranking), its `lines` and its `problems`."""
+    lines, problems, sha = read_ranking(main, found)
+    return {"path": RANKING_FILE.as_posix(), "needed": bool(unranked(found)), "hash": sha,
+            "lines": lines, "problems": problems}  # fmt: skip
+
+
+def ranking_warnings(ranking: dict, found: list[dict]) -> list[str]:
+    """Why `--preview` asks nothing for its ranking (R8): the file to write, or each problem."""
+    path = ranking["path"]
+    if ranking["problems"]:
+        return [f"the ranking in {path}: {p}" for p in ranking["problems"]]
+    if ranking["needed"] and not ranking["lines"]:
+        return [f"a ranking is needed: {', '.join(unranked(found))} nobody ranked in the "
+                f"register; write the ranking of every candidate to {path} in the main checkout "
+                "and run --preview again"]  # fmt: skip
+    return []
+
+
+SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+RANKING_CHANGED = (
+    "the ranking changed since the preview showed it: run --preview again and ask again"
+)
+
+
+def begin_ranking(
+    main: Path, bounds: dict, goal: dict | None, sha: str | None
+) -> tuple[list[dict] | None, list[str]]:
+    """The ranking `--begin` fixes (513 R10): the file's lines, read again against the candidates
+    as `status --json` gives them now, when its hash is `sha`, the one the preview showed; or
+    the refusals. A candidate nobody ranked and no `sha`, a `sha` and no ranking in the file, a
+    file that changed, or one with problems now, each refuses; so does a ranking the preview
+    showed (the file holds one) passed no `sha`, since the yes approved its order."""
+    items, _, _ = status_read(main)
+    found = candidates(items, bounds, None, goal)
+    lines, problems, now = read_ranking(main, found)
+    path = RANKING_FILE.as_posix()
+    if sha is None:
+        if need := unranked(found):
+            return None, [
+                f"{', '.join(need)} nobody ranked in the register, and no --ranking: "
+                f"write the ranking to {path}, run --preview again and ask again"
+            ]
+        if now:
+            return None, [
+                f"{path} holds a ranking, and no --ranking: pass the hash --preview "
+                "printed, or write the file empty, run --preview again and ask again"
+            ]
+        return None, []
+    if not SHA_RE.match(sha):
+        return None, ["--ranking is the sha256 --preview printed as ranking.hash"]
+    if now is None:
+        return None, [f"--ranking names a ranking, and {path} holds no ranking: run --preview "
+                      "again and ask again"]  # fmt: skip
+    if now != sha:
+        return None, [RANKING_CHANGED]
+    if problems:
+        return None, [f"the ranking in {path}, against the candidates now: {p}" for p in problems]
+    return lines, []
+
+
+def ranking_lines(lines: list[dict]) -> list[str]:
+    """Each ranked seed as `shown` and the summary say it (R7, R15): `<n>. <seed> <priority>,
+    <named by you|judged in scope by the supervisor>: <why>`."""
+    return [f"{r['place']}. {r['seed']} {r['priority']}, {RANKED_BY.get(r['by'], r['by'])}: "
+            f"{r['why']}" for r in lines]  # fmt: skip
 
 
 # ---------------------------------------------------------------- the goal (231)
@@ -410,15 +578,13 @@ def _item_title(item: dict) -> str:
 
 def goal_scope(arg: str, direction: dict, items: list[dict]) -> list[str] | None:
     """The seeds goal `arg` may take (R3): a milestone's `seeds`; a goal's, every seed of the
-    milestones whose `Serves:` names it, None when none does; a theme's, its ready seeds; a
-    stated goal's, None. None narrows nothing: the planner judges what serves it."""
+    milestones whose `Serves:` names it, None when none does; a theme's, its seeds of either
+    group, so a named unranked seed of it isn't narrowed out (`candidates()` lets in only the
+    named ones, 513 R4); a stated goal's, None. None narrows nothing: the planner judges what
+    serves it."""
     if arg.startswith(THEME_GOAL):
         theme = arg[len(THEME_GOAL) :]
-        return [
-            i["id"]
-            for i in items
-            if i.get("group") == "ready" and i.get("id") and i.get("theme") == theme
-        ]
+        return [i["id"] for i in items if i.get("id") and i.get("theme") == theme]
     if not GOAL_ID_RE.match(arg):
         return None
     if arg.startswith("M"):
@@ -913,7 +1079,8 @@ def plan_wave(main: Path, state: dict, items: list[dict], room: int) -> dict:
     `room` of them in its WAVE lines, which are the wave, in order. The script refuses a reply
     `read_plan()` won't read and asks once more with the refusal (the planner's mend); a second
     refusal ends the planning."""
-    found = candidates(items, state["bounds"], state, state.get("goal"))
+    ranking = state.get("ranking")
+    found = candidates(items, state["bounds"], state, state.get("goal"), ranking)
     if not found:
         return {"wave": [], "why": "no candidate is left within the bounds"}
     problem, results = None, []
@@ -924,7 +1091,7 @@ def plan_wave(main: Path, state: dict, items: list[dict], room: int) -> dict:
         results.append(result)
         if why := _failed(result):
             return {"wave": [], "why": f"the planner failed: {why}", "results": results}
-        plan, problem = read_plan(main, result, found, room, level)
+        plan, problem = read_plan(main, result, found, room, level, ordered=bool(ranking))
         if problem is None:
             wave = [w["seed"] for w in plan["wave"]]
             why = None if wave else "the planner opened no seed: each candidate waits or was left"
@@ -934,7 +1101,7 @@ def plan_wave(main: Path, state: dict, items: list[dict], room: int) -> dict:
 
 
 def read_plan(
-    main: Path, result: dict, found: list[dict], room: int, level: int
+    main: Path, result: dict, found: list[dict], room: int, level: int, ordered: bool = False
 ) -> tuple[dict | None, str | None]:
     """The plan a planner's reply holds (R8): its `groups`, each a `## ` heading's risk with its
     `- WAVE: <seed> — tier <n> — <why>` and `- WAITS: <seed> — <why>` lines; its `wave` and
@@ -942,7 +1109,8 @@ def read_plan(
     — <what shows it>` lines, anywhere. Or why the script refuses it: a candidate placed in no
     line or two, a line outside a group, a WAVE with no tier or one past `level`, an empty
     reason, a fixed or wrong LEAVE citing no path in `main`, a seed that isn't a candidate, or
-    more WAVE lines than `room`."""
+    more WAVE lines than `room`; and, `ordered` (the run has an approved ranking, 513 R13), WAVE
+    lines out of `found`'s order, so a seed is held back only by a line saying why."""
     to = (result["out"] or {}).get("to")
     text = (main / to).read_text(encoding="utf-8") if to and (main / to).is_file() else ""
     ids = [i["id"] for i in found]
@@ -1006,7 +1174,24 @@ def read_plan(
         problems.append(f"placed in no line: {', '.join(nowhere)}")
     if len(plan["wave"]) > room:
         problems.append(f"{len(plan['wave'])} WAVE lines, past the room for {room}")
+    if ordered and (pair := out_of_order([w["seed"] for w in plan["wave"]], ids)):
+        late, early = pair
+        problems.append(f"WAVE {late} comes before {early}, out of the approved order: keep the "
+                        f"order, or hold {early} back with a WAITS line saying why")  # fmt: skip
     return (None, "; ".join(problems)) if problems else (plan, None)
+
+
+def out_of_order(wave: list[str], ids: list[str]) -> tuple[str, str] | None:
+    """The first pair of `wave`'s seeds out of `ids`' order: the one placed first that the order
+    puts later, and the one after it that the order puts earlier. A seed not in `ids` is never
+    one (`read_plan()` refuses it on its own)."""
+    latest = None
+    for seed in (s for s in wave if s in ids):
+        if latest is not None and ids.index(seed) < ids.index(latest):
+            return latest, seed
+        if latest is None or ids.index(seed) > ids.index(latest):
+            latest = seed
+    return None
 
 
 def cited_paths(main: Path, text: str) -> list[str]:
@@ -1040,14 +1225,27 @@ def goal_lines(goal: dict | None) -> list[str]:
     return lines
 
 
+PLANNER_BY = {"named": "named by the person", "judged": "judged in scope by the supervisor"}
+
+
 def wave_brief(state: dict, found: list[dict], room: int, problem: str | None) -> str:
     """The planner's brief (R7): the goal and the level, then the room, the candidates (already
-    narrowed to the goal's scope), what is in flight, and a refused reply's refusal."""
+    narrowed to the goal's scope), what is in flight, and a refused reply's refusal. Under the
+    run's ranking the candidates are the order the person approved, each with its priority, its
+    source and its why, and the one way to depart from it (513 R12)."""
+    ranked = {r["seed"]: r for r in state.get("ranking") or []}
+    title = "in the order the person approved" if ranked else "in rank order"
     lines = ["# Brief", "", "## Goal", "", *goal_lines(state.get("goal")), "",
              f"Level: {state['bounds']['level']}", "", f"Room: {room}", "",
-             "## Candidates, in rank order", ""]  # fmt: skip
-    lines += [f"- {i['id']} [{i.get('kind')}] {i.get('title')} ({i.get('label')}, theme "
-              f"{i.get('theme') or 'none'})" for i in found]  # fmt: skip
+             f"## Candidates, {title}", ""]  # fmt: skip
+    if ranked:
+        lines += ["Open them in this order: hold one back only with a WAITS or LEAVE line saying "
+                  "why. A WAVE line out of this order is refused.", ""]  # fmt: skip
+    for i in found:
+        r = ranked.get(i["id"])
+        said = f" — {r['priority']}, {PLANNER_BY.get(r['by'], r['by'])}: {r['why']}" if r else ""
+        lines.append(f"- {i['id']} [{i.get('kind')}] {i.get('title')} ({i.get('label')}, theme "
+                     f"{i.get('theme') or 'none'}){said}")  # fmt: skip
     lines += ["", "## In flight", ""]
     lines += [f"- {n}: {m['place']}" for n, m in state["changes"].items()] or ["- nothing"]
     if problem:
@@ -1727,7 +1925,8 @@ def register_moved(main: Path, state: dict) -> dict | None:
 
 
 def summary(main: Path, state: dict) -> dict:
-    """What the run did, as data: its time and cost, its goal and plans, each change by where it
+    """What the run did, as data: its time and cost, its goal, the ranking it ran under (513
+    R15) and its plans, each change by where it
     stands, the seeds left for the person, its calls, the budgets and what spent them, each
     landed change's signals, and how the register moved."""
     changes = state.get("changes") or {}
@@ -1749,6 +1948,7 @@ def summary(main: Path, state: dict) -> dict:
         "debt": factory.run_records.review_debt(state),
         "risk": factory.run_records.change_risk(state),
         "goal": state.get("goal"), "plans": state.get("plans") or [],
+        "ranking": state.get("ranking") or [],
         "register": register_moved(main, state),
     }  # fmt: skip
 
@@ -1791,7 +1991,9 @@ def write_summary(main: Path, state: dict) -> Path:
         )
         if reg["grew"]:
             lines.append("- The register grew faster than this run drained it.")
-    lines += ["", "## Goal", "", *goal_lines(data["goal"]), "", "## The plan", ""]
+    lines += ["", "## Goal", "", *goal_lines(data["goal"]), "", "## Ranking", ""]
+    lines += ranking_lines(data["ranking"]) or ["- none: the candidates kept the register's order"]
+    lines += ["", "## The plan", ""]
     lines += plan_lines(data["plans"])
     lines += ["", "## Landed", ""]
     changes = state.get("changes") or {}
@@ -1853,11 +2055,17 @@ DEPLOY_STOPPED = "a landing's deploy stopped the run"
 
 
 def preview_question(
-    goal: dict, bounds: dict, cfg: dict, deploy: str | None = None, cleanup: str | None = None
+    goal: dict,
+    bounds: dict,
+    cfg: dict,
+    deploy: str | None = None,
+    cleanup: str | None = None,
+    ranked: bool = False,
 ) -> str:
     """The WAIT's question, naming the goal its yes approves with the caps (231 R5), with
     `deploy` (the base branch's `land_deploy`, 448 R14) the deploy each landing runs, and with
-    `cleanup` (its `close_cleanup` while close runs it, 452 R9) the cleanup after it. The skill
+    `cleanup` (its `close_cleanup` while close runs it, 452 R9) the cleanup after it. `ranked`, a
+    ranking `shown` holds, adds its order and the answer that changes it (513 R9). The skill
     quotes it with its values as `<…>` marks (`test_the_skill_quotes_the_preview_question`)."""
     deploying = (
         f", each landed change's deploy ({deploy}) run from the main checkout after its close, "
@@ -1870,15 +2078,17 @@ def preview_question(
             f", each landed change's cleanup ({cleanup}) run from the main checkout as its "
             "close's last step"
         )
+    order = RANK_CLAUSE if ranked else ""
+    answers = "(yes / change the ranking / no)" if ranked else "(yes / no)"
     return (
         f'Run autopilot toward {goal["arg"]} "{goal["title"]}" ({goal["source"]}) until '
         f"${bounds['usd']} or {bounds['hours']} hours are spent, review debt "
         f"reaches {cfg['debt']} or change risk {cfg['risk']}, or you turn it off: it plans "
-        "seeds from the register toward that goal within these bounds, opens their intents, "
-        "drafts and copies their specs unseen, builds them, answers every escalated call on its "
-        "default (recorded as autopilot's, never yours), holds what touches a guard or a "
-        f"contract, and lands the rest in batches as by=autopilot{deploying}, pushed as git.push "
-        "says? (yes / no)"
+        f"seeds from the register toward that goal within these bounds{order}, opens their "
+        "intents, drafts and copies their specs unseen, builds them, answers every escalated "
+        "call on its default (recorded as autopilot's, never yours), holds what touches a guard "
+        f"or a contract, and lands the rest in batches as by=autopilot{deploying}, pushed as "
+        f"git.push says? {answers}"
     )
 
 
@@ -1909,14 +2119,20 @@ def preview(main: Path, bounds: dict, goal_arg: str | None = None) -> dict:
     else:
         goal = proposed
     found = candidates(items, bounds, None, goal)
+    ranking = preview_ranking(main, found)
+    ranked = bool(ranking["lines"]) and not ranking["problems"]
+    if ranked:
+        found = candidates(items, bounds, None, goal, ranking["lines"])
     land = factory.load_config(main)[0]["land"]
     warnings += [f"the direction doc: {p}" for p in direction["problems"]]
     if goal is None:
         warnings.append(NO_GOAL)
     elif not found:
         warnings.append(f"the goal {goal['arg']} has no candidate within the bounds")
+    warnings += ranking_warnings(ranking, found)
     deploy, cleanup = factory.landing.base_deploy(main), factory.landing.base_cleanup(main)
-    question = None if goal is None else preview_question(goal, bounds, cfg, deploy, cleanup)
+    asks = goal is not None and not ranking["problems"] and (ranked or not ranking["needed"])
+    question = preview_question(goal, bounds, cfg, deploy, cleanup, ranked=ranked) if asks else None
     if goal is None:
         said = ["- none: no milestone or theme has a candidate within the bounds"]
     else:
@@ -1930,6 +2146,7 @@ def preview(main: Path, bounds: dict, goal_arg: str | None = None) -> dict:
         *[f'- or {a["arg"]} "{a["title"]}" ({a["source"]}, {a["count"]} candidates)'
           for a in alts],
         "- another goal is a new --preview with --goal <it>, and this question asked again",
+        *([RANK_HEAD, *ranking_lines(ranking["lines"])] if ranking["lines"] else []),
         "Bounds:",
         f"- seeds: {', '.join(bounds['seeds']) or 'any'}; themes: "
         f"{', '.join(bounds['themes']) or 'any'}",
@@ -1941,9 +2158,11 @@ def preview(main: Path, bounds: dict, goal_arg: str | None = None) -> dict:
         f"- guards: {', '.join(cfg['guards']) or 'none'}; a batch waits {cfg['wait']} minutes "
         f"for a nearly ready change; land.batch {land['batch']}",
         own_line(main),
-        "First candidates toward the goal, in rank order:",
-        *[f"- {i['id']} {i.get('title')} ({i.get('label')})" for i in found[:10]],
-        *(["- none within the bounds"] if not found else []),
+        *([] if ranking["lines"] else [
+            "First candidates toward the goal, in rank order:",
+            *[f"- {i['id']} {i.get('title')} ({i.get('label')})" for i in found[:10]],
+            *(["- none within the bounds"] if not found else []),
+        ]),
         "Every call autopilot makes is recorded as autopilot's (by=autopilot, → decided by "
         "autopilot:), never as yours, in each change's runs/autopilot.md and the run's "
         "escalations.md, with a summary at the end.",
@@ -1954,7 +2173,8 @@ def preview(main: Path, bounds: dict, goal_arg: str | None = None) -> dict:
         else {**{k: goal[k] for k in ("source", "arg", "title", "serves")}, "count": len(found)}
     )
     return {"goal": shown_goal, "alternatives": alts, "bounds": bounds, "config": cfg,
-            "candidates": found, "question": question, "shown": "\n".join(shown),
+            "candidates": found, "ranking": ranking, "question": question,
+            "shown": "\n".join(shown),
             "warnings": warnings + ([why] if why else []), "land_auto": land["auto"]}  # fmt: skip
 
 
@@ -1993,10 +2213,11 @@ def begin_refusals(main: Path, bounds: dict, cfg: dict) -> list[str]:
 def cmd_autopilot(
     root: Path, mode: str, seeds: list[str] | None = None, themes: list[str] | None = None,
     usd: float | None = None, hours: float | None = None, level: int | None = None,
-    goal: str | None = None,
+    goal: str | None = None, ranking: str | None = None,
 ) -> int:  # fmt: skip
     """`autopilot --preview|--begin|--run|--cancel|--summary`: the one WAIT's words, the run's
-    state fixed after the yes, the loop under its lock, its off switch, and what it did."""
+    state fixed after the yes, the loop under its lock, its off switch, and what it did.
+    `ranking` is `--begin`'s `--ranking`, the hash of the ranking the preview showed (513)."""
     main = _main(root)
     if mode == "preview":
         out = preview(main, bounds_of(seeds, themes, usd, hours, level), goal)
@@ -2006,6 +2227,8 @@ def cmd_autopilot(
         cfg, warnings = autopilot_config(main)
         fixed, refused = begin_goal(main, goal)
         refusals = begin_refusals(main, bounds, cfg) + ([refused] if refused else [])
+        ranked, unfixed = begin_ranking(main, bounds, fixed, ranking)
+        refusals += unfixed
         if refusals:
             return factory.emit({"refusals": refusals, "warnings": warnings}, 1)
         # `[land] batch` is the base branch's, fixed here with the rest (R28).
@@ -2018,9 +2241,15 @@ def cmd_autopilot(
                  "config": cfg, "goal": fixed, "register": {"start": register_ids(main)},
                  "code": code_digests(), "waves": [], "plans": [], "seeds": {}, "changes": {},
                  "calls": []}  # fmt: skip
+        # The ranking the yes approved, fixed here once: no step of the loop writes the key, and
+        # its file goes, so no later preview reads a stale one (513 R11).
+        if ranked:
+            state["ranking"] = ranked
         write_state(main, state)
+        if ranked:
+            (main / RANKING_FILE).unlink(missing_ok=True)
         return factory.emit({"state": "begun", "id": state["id"], "bounds": bounds,
-                             "goal": fixed})  # fmt: skip
+                             "goal": fixed, **({"ranking": ranked} if ranked else {})})  # fmt: skip
     if mode == "cancel":
         where = factory._slot_dir(main)
         with autopilot_lock(main) as held:

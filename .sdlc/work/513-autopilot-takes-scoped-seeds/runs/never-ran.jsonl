@@ -1,0 +1,1 @@
+{"mend": "behaviour 1", "reply": "reviews/round-1/behaviour.md", "cited": "uv run --quiet --script plugins/factory/scripts/factory.py autopilot --preview --seeds 2026-12-21-8 2>&1 | head -30", "shape": "pipe", "named": ["uv run --group dev pytest tests/test_autopilot.py -q -n 2 -k \"ranking or unranked or named or summary or preview or begin\" 2>&1 | tail -8"]}

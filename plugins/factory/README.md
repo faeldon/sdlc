@@ -1414,8 +1414,9 @@ it, whatever depth the diff turns out to need.
 
 `/sdlc-factory:autopilot` is for when you're away. It asks one WAIT, which names the run's goal and
 bounds it: which seeds or themes it may take, a dollar cap, the hours it may run, and the highest
-tier it opens. On the yes it begins the run (`factory.py autopilot --begin`, which fixes the goal,
-the bounds and the base branch's `[autopilot]` in `sdlc-factory-autopilot.json` in the git common
+tier it opens, and, when the run takes seeds nobody ranked, the ranking it runs them in. On the
+yes it begins the run (`factory.py autopilot --begin`, which fixes the goal, the bounds, the
+ranking and the base branch's `[autopilot]` in `sdlc-factory-autopilot.json` in the git common
 dir) and starts its loop
 in the background (`autopilot --run`, under `sdlc-factory-autopilot-run.lock`). The script is the
 scheduler: a closed terminal or a compacted session loses nothing, and a rerun of `--run` resumes.
@@ -1463,13 +1464,29 @@ holding `- WAVE: <seed> — tier <n> — <why this order>` and `- WAITS: <seed> 
 `- LEAVE: <seed> — fixed|wrong|off-goal — <what shows it>` lines anywhere. The script refuses a
 plan that places a candidate nowhere or twice, a line outside a group, a tier past the level, an
 empty reason, a fixed or wrong LEAVE citing no path that exists, a seed it didn't give, or more WAVE
-lines than the room, and asks once more with the refusal. A seed left is the person's: the run
+lines than the room, and asks once more with the refusal. Under an approved ranking the brief
+heads its candidates `in the order the person approved`, each with its priority, its source and
+its why, and the script's order check refuses WAVE lines out of that order (`WAVE <b> comes
+before <a>, out of the approved order`): the planner holds a seed back only with a WAITS or LEAVE
+line saying why, never by reordering silently. A seed left is the person's: the run
 never retires, files or edits it, and never offers it again; the register and the direction doc
 are only read.
 
 **What it takes.** The register's ready seeds within the bounds and the goal, in `next_up`'s
-order; a seed whose `Issue:` line names a public issue only when `--seeds` names it, since its
-text is an outsider's and nobody reads it before it is built. Such a seed is opened with the
+order, and the named `decide` seeds: an unranked idea (a low one included) is a candidate only
+when `--seeds` names it by id, never with no `--seeds`, and then only under a ranking the person
+approves. The skill's session drafts that ranking from its reading of the person's instruction,
+one order across every candidate, each line `<n>. <seed> — <high|normal|low> — <named|judged> —
+<why>`, and writes it to `.sdlc/reports/autopilot-ranking.md` in the main checkout (ignored by the
+`.gitignore` any factory step leaves there, and the run's own: never written to the register, so
+a seed the run leaves unbuilt stays as unranked as it was). `--preview` reads it into `ranking`
+and `shown`, asks nothing while a needed ranking is missing or has a problem, and offers
+`change the ranking`, which approves nothing; `--begin --ranking <hash>` fixes the ranking the
+preview showed into the run's state, refusing one that changed since, and removes the file. The
+run builds in that order, and its summary lists the ranking it ran under. A priority only informs
+the order and the planner: nothing branches on `low`. A seed whose `Issue:` line names a public
+issue only when `--seeds` names it, since its text is an outsider's and nobody reads it before it
+is built. Such a seed is opened with the
 `closes:` line `/sdlc:intent` writes, so its landing carries the `issue` signal and the issue is
 closed; one whose `Issue:` line can't be read is held before any agent runs.
 
