@@ -143,3 +143,19 @@ ship's. An opt-in way of landing, not a default.
 Theme: landing
 Priority: low
 Raised 2026-12-21; first filed as 2026-10-24-6.
+
+## [2026-12-21-7] [idea] A Horizon section in the product doc for long-term ideas
+
+Big ideas that won't be built soon (a concept, a roadmap stage) have nowhere to live but the
+register, where every entry reads as work pending: status lists it, the retrospective re-ranks
+it, and a person who keeps the register near zero feels it as pressure it hasn't earned. Give
+the product doc a `## Horizon` section after `## Bets`, in `defaults/PRODUCT.md` with its own
+prompt: the long-term ideas, each a short paragraph, with no ids, priorities or themes. The
+plugin never counts it, and status and the register never show it. The retrospective reads it
+with the rest of the product doc and may propose a milestone or a seed for an idea's first
+buildable piece, but never edits it, as with the users, problem and bets. Setup drafts none.
+REFERENCE.md's *The product doc* says what it is for. This repo's own PRODUCT.md takes the
+first entry: autopilot levels 2 to 4 (releases, retrospectives, direction), the concept retired
+from the register as 2026-11-21-33.
+Theme: retro
+Raised 2026-12-21.
