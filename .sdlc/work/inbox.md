@@ -206,3 +206,21 @@ start of the new prefix; and the file is trimmed of what repeats the build skill
 queue* (*Recording instructions*, most of *How to check*) and of its long example update.
 Theme: factory
 Raised 2026-12-21.
+
+## [2026-12-21-3] [idea] Split sdlc-factory:build and land into their core loop and side files
+
+Every `/sdlc-factory:build` puts its whole `SKILL.md` into the supervisor's context, about 22.6k
+tokens, and every `/sdlc-factory:land` about 9.7k, though most of each is branches a given run
+never takes: the seed path (~2.2k), the patch round (~1.2k), holds and their release, restarts,
+upgrades, Fable, reasks and parks (~4k), the answers that upgrade, move, amend or clarify (~1k),
+*Words for a running change* and *Words about the queue* (~1.8k); in land, *Resuming* (~0.9k) and
+the cases' run (~0.4k). Keep the core loop in `SKILL.md` (build: ~10-11k; land: ~6.5k) and move
+each branch to a side file the skill names with the plain condition that reads it ("a change at
+`stage: test` with a `patch`: read `patch.md`"), as `tests/test_skills.py` already allows. In a
+session of about six builds and two landings, the skill text held in context drops from ~155k to
+~80k tokens, so the supervisor's session summarizes about half as often and each later turn reads
+~75k fewer cached tokens. The risk is a branch rule missed because its file wasn't read, so each
+pointer states its condition exactly; the seed path is read often here (three of a session's five
+builds), which keeps a seed's saving nearer ~8k. Measured by the retrospective's `prose` figures.
+Theme: factory
+Raised 2026-12-21.
