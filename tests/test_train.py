@@ -30,7 +30,7 @@ import in_process
 import intents
 import pytest
 from factory_helpers import _recorded, git_calls, said_calls
-from train_driver import DRIVER_STEPS, asked, drive_train, fake_claude, verdict, verified
+from train_driver import asked, drive_train, fake_claude, verdict, verified
 from uv_run import uv_script
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1522,6 +1522,31 @@ def test_a_reply_still_unreadable_after_its_mend_ejects_only_that_change(tmp_pat
     assert len([s for s in _first_parent(root) if s.startswith("Close ")]) == 1
 
 
+@needs_uv
+def test_a_landing_reask_with_no_mend_writes_a_vouched_reply(tmp_path, capsys):
+    """264: the driver's own reask, with no `mend` or `reask` stand-in. Change 2's behaviour check
+    has no evidence record, with its landing mend already spent, so the round asks it afresh; the
+    driver's reply is vouched (`_recorded()`) as every other reply it writes, so 2 lands too."""
+    root, trees = _three(tmp_path, check="true", n=2)
+    _begin(root, capsys)
+
+    def review(folder: Path, n: int, role: str) -> None:
+        reply = folder / "reviews" / f"land-{n}" / f"{role}.md"
+        reply.write_text(verdict(factory, role), encoding="utf-8")
+        if folder.name == trees[1].name and role == "behaviour":
+            with (folder / factory.run_records.MENDED).open("a", encoding="utf-8") as f:
+                f.write(f"{role} land-{n}\n")
+        else:
+            _recorded(reply)
+
+    readings = drive_train(factory, root, capsys, review=review)
+    steps = [(r["next"], r.get("change")) for r in readings]
+    assert ("reask", trees[1].name) in steps and ("mend", trees[1].name) not in steps, steps
+    last = readings[-1]
+    assert last["next"] == "done", last
+    assert last["landed"] == [t.name for t in trees] and not last["ejected"], last
+
+
 def _conflicting(
     tmp_path: Path, check: str | None = "true", tier2: bool = False, extra: dict | None = None
 ) -> tuple[Path, list[Path]]:
@@ -2777,8 +2802,9 @@ def test_a_failed_resolution_leaves_no_marker(tmp_path, capsys) -> None:
 def test_the_train_driver_takes_every_step_a_reading_names() -> None:
     """147 R15: `TRAIN_STEPS` lists every `next` `_train_reading()` can emit (its own `done()`
     calls, `_train_gate()`'s and the landing round's, as `land_verdict()` names them), and both
-    the shared test driver and the loop (`RUN_STEPS`, a stop in `RUN_STOPS`, or `done`) take
-    each; no test file keeps a driver of its own."""
+    the shared test driver (by a branch of `drive_train()`'s own, read from its source) and the
+    loop (`RUN_STEPS`, a stop in `RUN_STOPS`, or `done`) take each; no test file keeps a driver
+    of its own."""
     emitted = set(re.findall(r'done\(\s*"(\w+)"', inspect.getsource(factory.train._train_reading)))
     for steps in (factory.train._train_gate, factory.train._train_build):
         emitted |= set(re.findall(r'"next": "(\w+)"', inspect.getsource(steps)))
@@ -2789,7 +2815,12 @@ def test_the_train_driver_takes_every_step_a_reading_names() -> None:
     emitted.discard("pass")  # a passing round goes on to the next change, never a step
     assert {"commit", "stack", "gate", "build", "review", "close", "done"} <= emitted
     assert emitted <= set(factory.train.TRAIN_STEPS), emitted - set(factory.train.TRAIN_STEPS)
-    assert set(factory.train.TRAIN_STEPS) <= DRIVER_STEPS
+    # The driver's own branches, read from its source: `nxt == "<step>"` and `nxt in (…)`.
+    driver = inspect.getsource(drive_train)
+    taken = set(re.findall(r'\bnxt == "(\w+)"', driver))
+    for group in re.findall(r"\bnxt in \(([^)]*)\)", driver):
+        taken |= set(re.findall(r'"(\w+)"', group))
+    assert set(factory.train.TRAIN_STEPS) <= taken, set(factory.train.TRAIN_STEPS) - taken
     covered = set(factory.train.RUN_STEPS) | set(factory.train.RUN_STOPS) | {"done"}
     assert covered == set(factory.train.TRAIN_STEPS), covered ^ set(factory.train.TRAIN_STEPS)
     # 185: `accept` is both, the loop's own step while cleared and the person's while not.

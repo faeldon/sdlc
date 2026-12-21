@@ -935,7 +935,10 @@ def test_the_build_question_omits_the_docs_round_when_light_rounds_equal_full(tm
     out = _preview(root, capsys)
     assert "(or code and behaviour in up to 2 rounds when the diff touches no" in out["details"]
     assert "docs-only" not in out["details"] and "docs-only" not in out["preview"]
+    # With no sensitive list, at the defaults' `[light] rounds` below `rounds`: only that rule
+    # keeps the docs round out of both.
     out = _preview(_change(tmp_path / "unlisted", 1, "plan"), capsys)
+    assert factory._docs_round_can(out), "a light run could take its docs round here"
     assert "docs-only" not in out["details"] and "docs-only" not in out["preview"]
 
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import re
 from pathlib import Path
 
 import pytest
@@ -633,3 +634,61 @@ def test_report_rows_reads_any_table_by_its_header_and_key_columns() -> None:
     }  # fmt: skip
     assert indicators.report_rows(text, head, keys=(0, 2), value=5)[("Cost", "Median dollars")] == 0
     assert indicators.report_rows(text) == indicators.report_rows(TABLE)
+
+
+def test_repeat_runs_counts_least_changes_within_days() -> None:
+    """A path three changes touched within seven days is a run, its longest run's changes in
+    close order and its span; one a day further apart, or two changes, is none. A path `skip`
+    names, and a change whose date doesn't read, are left out."""
+    touched = [
+        ("001", "2026-12-01", ["src/a.py", "src/b.py", "docs/x.md"]),
+        ("002", "2026-12-04", ["src/a.py", "src/b.py", "docs/x.md"]),
+        ("003", "2026-12-08", ["src/a.py", "docs/x.md"]),
+        ("004", "2026-12-09", ["src/b.py"]),
+        ("005", "someday", ["src/b.py"]),
+    ]
+    skip = lambda path: path.startswith("docs/")  # noqa: E731
+    assert indicators.repeat_runs(touched, 3, 7, skip) == [
+        {"path": "src/a.py", "changes": ["001", "002", "003"], "days": 7},
+    ]
+    assert indicators.repeat_runs(touched, 3, 6, skip) == [], "a day too far apart"
+    assert indicators.repeat_runs(touched, 4, 7, skip) == [], "too few changes"
+    rows = indicators.repeat_runs(touched, 2, 7, _none)
+    assert [(r["path"], r["changes"]) for r in rows] == [
+        ("docs/x.md", ["001", "002", "003"]),
+        ("src/a.py", ["001", "002", "003"]),
+        ("src/b.py", ["001", "002"]),
+    ], "the most changes first, then by path; of two runs as long, the first; 005 doesn't read"
+
+
+def test_rework_chains_needs_least_links() -> None:
+    """C reworks B, which reworks A: two links, a chain at `least` 2, oldest first; a single link
+    is none, and a loop is no chain."""
+    links = [("003", "002"), ("002", "001"), ("005", "004")]
+    assert indicators.rework_chains(links) == [["001", "002", "003"]]
+    assert indicators.rework_chains(links, least=3) == []
+    assert indicators.rework_chains(links, least=1) == [["001", "002", "003"], ["004", "005"]]
+    assert indicators.rework_chains([("a", "b"), ("b", "a")]) == []
+
+
+def test_bullet_leads_reads_each_bold_lead_in_order() -> None:
+    units = [
+        ("Ship > - **Run the gate**", "- **Run the gate** before the review."),
+        ("Ship > a paragraph", "Prose."),
+        ("Ship > - **Ask once** (2)", "- **Ask once** again."),
+        ("Ship > - **not a lead** trailing", "text"),
+    ]
+    assert indicators.bullet_leads(units) == ["Run the gate", "Ask once"]
+
+
+def test_prompt_keys_names_each_prompt_by_its_block() -> None:
+    """Each prompt line once, named by its block's key; a block with none is left out."""
+    prompt = re.compile(r"^<[^>]", re.M)
+    units = [
+        ("Process > Tests", "<how you test>\n<what you run>"),
+        ("Process > Review", "Each change is reviewed."),
+        ("Process > Ship", "Ship it.\n<when it ships>"),
+    ]
+    assert indicators.prompt_keys(units, prompt) == [
+        "Process > Tests", "Process > Tests", "Process > Ship",
+    ]  # fmt: skip

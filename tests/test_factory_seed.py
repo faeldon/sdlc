@@ -746,12 +746,19 @@ def test_seed_start_refuses_a_nit_not_taken_in(tmp_path, capsys, tier) -> None:
 
 
 def test_start_routes_a_seed_to_its_form(tmp_path, monkeypatch) -> None:
-    seen = []
+    """A register id goes to the seed form, a change number to `cmd_start()`, each with its
+    purpose and model, and never the other's."""
+    seen, started = [], []
     monkeypatch.setattr(factory, "cmd_seed_start", lambda *a: seen.append(a) or 0)
+    monkeypatch.setattr(factory, "cmd_start", lambda *a: started.append(a) or 0)
     args = factory.argparse.Namespace(id=IDEA, purpose="build", model=None)
     assert factory.cli_start(tmp_path, args) == 0 and seen == [(tmp_path, IDEA, "build", None)]
     args = factory.argparse.Namespace(id=IDEA, purpose="build", model="fable")
     assert factory.cli_start(tmp_path, args) == 0 and seen[-1] == (tmp_path, IDEA, "build", "fable")
+    assert started == []
+    args = factory.argparse.Namespace(id="008", purpose="spec", model="fable")
+    assert factory.cli_start(tmp_path, args) == 0
+    assert started == [(tmp_path, "008", "spec", "fable")] and len(seen) == 2
 
 
 def test_start_by_number_has_no_seed_clause(tmp_path, capsys) -> None:
