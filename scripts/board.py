@@ -1367,12 +1367,12 @@ def next_action(entry: dict) -> str:
     if landing.get("kind") == "spec":
         if landing.get("paused"):
             return (
-                "answer the spec draft's question in the session running /sdlc-factory:spec "
+                "answer the spec draft's question in the session running /sdlc-factory:build "
                 f"{entry['id']} (rerun it if that session ended)"
             )
         return (
             "the factory is drafting its spec: wait for it, or "
-            f"/sdlc-factory:spec {entry['id']} if its session ended"
+            f"/sdlc-factory:build {entry['id']} if its session ended"
         )
     gate = entry.get("gate")
     if gate and gate["current"] and gate["verdict"] == "FAIL":

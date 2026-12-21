@@ -476,7 +476,8 @@ def test_every_skill_says_where_it_runs() -> None:
     }
     runs = sdlc.retro.SKILL_RUNS
     assert folders - set(sdlc.metrics.SKILL_STAGE) - set(runs) == set()
-    assert set(sdlc.metrics.SKILL_STAGE) <= folders
+    # A retired skill's name stays, read from past transcripts for good (517 R5).
+    assert set(sdlc.metrics.SKILL_STAGE) - folders <= {"sdlc-factory:spec"}
     assert set(runs.values()) <= {"inside", "outside", "supervised"}
     roots = {"sdlc": ROOT / "skills", "sdlc-factory": ROOT / "plugins" / "factory" / "skills"}
     for key in runs:
@@ -513,9 +514,12 @@ def test_a_command_whose_recorded_callers_never_ran_is_unmeasured(
     _close(root, "001-reopen-drafts", SHIP_RAN, TOOLS)
     s = _surface(root)
     assert sdlc.retro.IDLE_CALLER_WHY == "no skill that records its calls ran"
-    for name in ("sdlc.py:mark-spec", "factory.py:write-spec"):
-        item = _item(s, "command", name)
-        assert (item["state"], item["why"]) == ("unmeasured", sdlc.retro.IDLE_CALLER_WHY), name
+    item = _item(s, "command", "sdlc.py:mark-spec")
+    assert (item["state"], item["why"]) == ("unmeasured", sdlc.retro.IDLE_CALLER_WHY), item
+    # 517: the factory's spec skill, the one caller of `write-spec` that recorded its calls, is
+    # retired; the build's supervisor never records them.
+    item = _item(s, "command", "factory.py:write-spec")
+    assert (item["state"], item["why"]) == ("unmeasured", sdlc.retro.OUTSIDE_WHY), item
 
 
 def test_a_command_its_recorded_caller_ran_without_is_unused(tmp_path: Path) -> None:
@@ -542,7 +546,7 @@ def test_a_skill_is_measured_by_its_own_runs(tmp_path: Path, monkeypatch) -> Non
     root = _repo(tmp_path)
     _close(root, "001-reopen-drafts", SHIP_RAN, TOOLS)
     s = _surface(root)
-    for name in ("sdlc:spec", "sdlc-factory:spec"):
+    for name in ("sdlc:spec", "sdlc-factory:build"):
         assert _item(s, "skill", name)["state"] == "unused", name
 
 

@@ -1966,6 +1966,37 @@ def test_autopilot_never_moves_a_requirement(tmp_path, capsys, monkeypatch) -> N
     assert not steps2.ran("move")
 
 
+@pytest.mark.parametrize(
+    "option", ["change R3 to: the list fits 320 pixels", "drop R3", "Change R3 to:"]
+)
+def test_autopilot_never_rewrites_a_requirement(tmp_path, capsys, monkeypatch, option) -> None:
+    """517 R15: a blocking decision recommending `change R<n> to:` or `drop R<n>` is held, never
+    answered, and a reading that names `rewrite` is held: `factory.py rewrite` never runs under
+    the lock, both hold with `AUTOPILOT_REWRITES`, and spec.md is left as it was."""
+    line = (
+        "- [ ] D1 (builder round 1, blocking): A direction contradicts R3. Change it?\n"
+        f"  - OPTION: {option} — follows the direction\n"
+        "  - OPTION: keep R3 — ignores the direction\n"
+    )
+    root, steps = _one_change(
+        tmp_path, capsys, monkeypatch, ["build", {"next": "decide", "pending": ["D1"]}]
+    )
+    steps.hooks["decisions"] = _writes_ledger(line)
+    _loop(root, capsys)
+    _, mine, folder = _only(root)
+    assert mine["place"] == "held" and factory.AUTOPILOT_REWRITES in mine["why"], mine
+    assert "- [ ] D1" in (folder / "decisions.md").read_text(encoding="utf-8")
+    assert not steps.ran("rewrite") and not [a for _, a in steps.log if "rewrite" in a]
+    root2, steps2 = _one_change(tmp_path / "two", capsys, monkeypatch, ["build", "rewrite"])
+    _loop(root2, capsys)
+    held, folder2 = _only(root2)[1:]
+    assert held["place"] == "held" and factory.AUTOPILOT_REWRITES in held["why"], held
+    assert not steps2.ran("rewrite")
+    for spec in (folder / "spec.md", folder2 / "spec.md"):
+        text = spec.read_text(encoding="utf-8") if spec.is_file() else ""
+        assert "(changed by" not in text and "(dropped by" not in text, text
+
+
 HOLDS = {
     "guards": ('[autopilot]\nenabled = true\nguards = ["src/**"]\n', "touches guarded paths"),
     "contract": (ENABLED, "CONTRACT: the one WAIT"),

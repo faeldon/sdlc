@@ -1,6 +1,6 @@
 ---
 name: build
-description: Add one change to the factory's supervisor, this session — the spec-writer drafts a Tier 2's spec first, and after one approval the builder plans and implements it in its own session in the change's worktree, reviewers check it in parallel rounds at a depth its diff's risk sets, an arbiter weighs what they ask for, the builder reworks what it keeps, and the approver writes a READY or ESCALATE decision — every agent in the background, so the supervisor stays free for the next change, and each ends uncommitted at stage test, ready for the person to land with /sdlc-factory:land. Given one or more register ids instead of a change, it also opens those seeds as one change behind the same one question, as /sdlc:intent <id> <id> does (ideas, bugs and a theme's nits alike), drafting the intent (and a Tier 2's spec) privately first, so nothing is created, filed or committed before the yes. Use from the main checkout (or the change's worktree) once its intent is written, with sdlc-factory installed, as many times as there are changes to build. Not for committing or landing (/sdlc-factory:land, which the person runs, or /sdlc:ship by hand only for a change land refuses), not for drafting a spec alone (/sdlc-factory:spec), and never to merge or push.
+description: Add one change to the factory's supervisor, this session — the spec-writer drafts a Tier 2's spec first, and after one approval the builder plans and implements it in its own session in the change's worktree, reviewers check it in parallel rounds at a depth its diff's risk sets, an arbiter weighs what they ask for, the builder reworks what it keeps, and the approver writes a READY or ESCALATE decision — every agent in the background, so the supervisor stays free for the next change, and each ends uncommitted at stage test, ready for the person to land with /sdlc-factory:land. Given one or more register ids instead of a change, it also opens those seeds as one change behind the same one question, as /sdlc:intent <id> <id> does (ideas, bugs and a theme's nits alike), drafting the intent (and a Tier 2's spec) privately first, so nothing is created, filed or committed before the yes. Use from the main checkout (or the change's worktree) once its intent is written, with sdlc-factory installed, as many times as there are changes to build. Not for committing or landing (/sdlc-factory:land, which the person runs, or /sdlc:ship by hand only for a change land refuses), not for drafting a spec alone (/sdlc:spec), and never to merge or push.
 argument-hint: "[NNN — the change to add, or one or more register ids (YYYY-MM-DD-N …) — the seeds to open and build as one change] [--model fable — its builder on Fable, on your word]"
 allowed-tools:
   - Read
@@ -30,6 +30,7 @@ allowed-tools:
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py upgrade *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py move *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py amend *)'
+  - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py rewrite *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py tell *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py instruct *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py ready *)'
@@ -296,8 +297,9 @@ each attempt of the gate on that round's build; `runs/<agent>.sessions`, each se
 measuring; `runs/costs.jsonl`, each run's reported cost and tokens; with a spec draft,
 `runs/spec-draft.md` and `runs/spec-questions.md`, already written, and `spec.md`, copied from the
 draft by `write-spec`; with `upgraded`, `build/round-<P>.upgraded.md`, `spec.md` and `plan.md`,
-already written by `upgrade`; `spec.md`, edited by `move` on your answer, when a builder asks to
-move a requirement the factory can't check to Verification and you say so;
+already written by `upgrade`; `spec.md`, edited by `move`, `amend` or `rewrite` on your answer,
+when a builder asks to move a requirement the factory can't check to Verification, to add one, or
+to change or drop one, and you say so;
 `runs/stopped.md`, while the
 run is stopped, its problems and the way on, for the board and `/sdlc:status`;
 `build/round-<N>.files` by `snapshot`; `decisions.md` for the calls the agents raise; `notes.md` for
@@ -362,8 +364,7 @@ output, never running `start` again. It writes nothing and approves nothing. An 
 answer.
 
 On a spec draft, a no leaves the change a Tier 2 at `stage: plan`, which `sdlc.py vet` reads as
-sound; the person comes back to it with `/sdlc-factory:build`, `/sdlc-factory:spec` or
-`/sdlc:spec`.
+sound; the person comes back to it with `/sdlc-factory:build` or `/sdlc:spec`.
 
 A typed `yes, <words>` to it is a yes with the person's direction for the builder.
 
@@ -549,9 +550,10 @@ running, the person's, or still within its minutes is left as it is.
      Never answer a decision yourself, and never tick one the person didn't answer.
 
      **When the person's answer to a `decide` question needs clarifying, or is or starts with
-     `upgrade to Tier 2`, `move R<n> to Verification` or `add a requirement:`, when they answer once
-     the reading holds a `decision`, or when `verdicts` names `move`, `amend`, `upgrade` or
-     `spec`,** read `answers.md`: it says how each is recorded and what runs.
+     `upgrade to Tier 2`, `move R<n> to Verification`, `add a requirement:`, `change R<n> to:` or
+     `drop R<n>`, when they answer once the reading holds a `decision`, or when `verdicts` names
+     `move`, `amend`, `rewrite`, `upgrade` or `spec`,** read `answers.md`: it says how each is
+     recorded and what runs.
 
    - **`direct`**: the builder has a direction of the person's it hasn't been sent (`directing`'s
      `R` ids), or raised again a line the person already answered (its `D` ids, `again`): never
@@ -567,6 +569,8 @@ running, the person's, or still within its minutes is left as it is.
    - **`move`**: the person's answer moves a requirement to the spec's Verification: `answers.md`
      says what runs.
    - **`amend`**: the person's answer adds a requirement to the spec: `answers.md` says what runs.
+   - **`rewrite`**: the person's answer changes or drops a requirement of the spec: `answers.md`
+     says what runs.
    - **`upgrade`**: the person's answer makes this Tier 1 change a Tier 2: `answers.md` says what
      runs.
    - **`spec`**: an upgraded change owes its spec before round `round` builds: `answers.md` says

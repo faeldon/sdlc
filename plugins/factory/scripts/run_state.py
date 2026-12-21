@@ -42,6 +42,7 @@ file loads, so nothing evaluated at load may read it.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -233,6 +234,7 @@ def loop_state(
     out["first"] = first
     out["restart"] = restart
     out.update(upgraded=upgrade, upgrading=None, written=None, moving=None, amending=None)
+    out["rewriting"] = None
     meta = factory.run_records.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
     tier, stage = factory.change_tier(folder), meta.get("stage") or None
     ledger = factory.read_ledger(folder)
@@ -241,6 +243,8 @@ def loop_state(
         out["moving"] = moving
         problems += unplaced
         out["amending"], unplaced = _amends(folder, ledger)
+        problems += unplaced
+        out["rewriting"], unplaced = _rewrites(folder, ledger)
         problems += unplaced
     # The reconsider line (465 R9) is the person's at `stage: test`, in decide, never a question
     # the running build stops for.
@@ -401,6 +405,8 @@ def loop_state(
         out["next"] = "move"
     elif out["amending"]:
         out["next"] = "amend"
+    elif out["rewriting"]:
+        out["next"] = "rewrite"
     elif tier == 1 and not decision and (upgrade or factory.upgrade_answer(ledger)):
         # A record with the tier still 1 is an upgrade cut short: the same one, finished.
         out["next"] = "upgrade"
@@ -534,7 +540,8 @@ def _amends(folder: Path, ledger: list[dict]) -> tuple[dict | None, list[str]]:
     items = factory.requirement_items(spec.read_text(encoding="utf-8") if spec.is_file() else "")
     amending, problems = None, []
     for d in factory.amend_answers(ledger):
-        if any(x["text"].endswith(factory.added_by(d["id"])) for x in items):
+        # Anywhere in the item, so one `rewrite` changed or dropped since is still added (517 R13).
+        if any(factory.added_by(d["id"]) in x["text"] for x in items):
             continue
         if not items:
             problems.append(
@@ -544,6 +551,59 @@ def _amends(folder: Path, ledger: list[dict]) -> tuple[dict | None, list[str]]:
         elif amending is None:
             amending = {"decision": d["id"], "words": d["words"]}
     return amending, problems
+
+
+def _moved_text(text: str, requirement: str) -> tuple[str, str] | None:
+    """The decision that moved `requirement` to Verification and the words `move_spec()` took
+    there with it, its marks included, from its line in `## Verification`; None with no such
+    line (517 R12, R13)."""
+    pattern = re.compile(rf"^- {requirement} \(moved by (D\d+)\), the person's to check: (.*?)\s*$")
+    for line in text.splitlines():
+        if m := pattern.match(line):
+            return m.group(1), m.group(2)
+    return None
+
+
+def _rewrites(folder: Path, ledger: list[dict]) -> tuple[dict | None, list[str]]:
+    """The first change or drop the person answered that `spec.md` doesn't show yet, as
+    `{"decision", "requirement", "kind", "words"}` (517 R8), and a problem for each one the spec
+    can't place (R12): a requirement its `## Requirements` doesn't hold, holds twice, or shows
+    moved to Verification with the answer not made before the move. An answer is made once its
+    requirement's last mark names it or a later decision, in `## Requirements` or, moved since,
+    on its line in `## Verification`; a drop of a dropped requirement is made too (R11)."""
+    spec = folder / "spec.md"
+    text = spec.read_text(encoding="utf-8") if spec.is_file() else ""
+    items = factory.requirement_items(text)
+    rewriting, problems = None, []
+    for d in factory.rewrite_answers(ledger):
+        req, n = d["requirement"], int(d["id"][1:])
+        verb = "changes" if d["kind"] == "change" else "drops"
+        found = [x for x in items if x["id"] == req]
+        if len(found) != 1:
+            held = f"holds {req} {len(found)} times" if found else f"holds no {req}"
+            problems.append(
+                f"{d['id']} {verb} {req}, but spec.md's ## Requirements {held}: "
+                "edit spec.md by hand, then rerun"
+            )
+            continue
+        words = found[0]["text"]
+        if found[0]["moved"]:
+            moved = _moved_text(text, req)
+            words = moved[1] if moved else ""
+        marks = factory.rewrite_marks(words)
+        if marks["decision"] and int(marks["decision"][1:]) >= n:
+            continue
+        if d["kind"] == "drop" and marks["kind"] == "drop":
+            continue
+        if found[0]["moved"]:
+            problems.append(
+                f"{d['id']} {verb} {req}, but spec.md shows {req} moved to Verification: "
+                "edit spec.md by hand, then rerun"
+            )
+        elif rewriting is None:
+            rewriting = {k: d[k] for k in ("requirement", "kind", "words")}
+            rewriting = {"decision": d["id"], **rewriting}
+    return rewriting, problems
 
 
 def park_problem(park: dict) -> str:
@@ -635,11 +695,13 @@ def early_stop(folder: Path, rounds: list[dict], first: int) -> tuple[list[str],
     report = folder / "build" / f"round-{last['round']}.md"
     lines = report.read_text(encoding="utf-8").splitlines() if report.is_file() else []
     untestable = [m.group(1) for m in map(factory.run_records.UNTESTABLE_RE.match, lines) if m]
-    # A requirement the person already moved to Verification stops nothing (241 R16).
+    # A requirement the person already moved to Verification (241 R16), or dropped (517 R13),
+    # stops nothing.
     spec = folder / "spec.md"
     text = spec.read_text(encoding="utf-8") if spec.is_file() else ""
-    moved = {item["id"] for item in factory.requirement_items(text) if item["moved"]}
-    untestable = [u for u in untestable if (u.split(":", 1)[0].split() or [""])[0] not in moved]
+    items = factory.requirement_items(text)
+    gone = {item["id"] for item in items if item["moved"] or item["dropped"]}
+    untestable = [u for u in untestable if (u.split(":", 1)[0].split() or [""])[0] not in gone]
     return stuck, untestable
 
 

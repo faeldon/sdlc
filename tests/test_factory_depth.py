@@ -489,24 +489,13 @@ def test_the_build_question_carries_on_an_upgraded_run(tmp_path, capsys) -> None
     )
 
 
-def test_no_build_question_for_a_refusal_or_a_tier_1_spec(tmp_path, capsys) -> None:
+def test_no_build_question_for_a_refusal(tmp_path, capsys) -> None:
     root = _change(tmp_path, 2, "test")
     assert _question(root, capsys) is None, "a test change with no decision is refused"
-    _, out = _run(capsys, factory.cmd_start, _change(tmp_path / "b", 1, "plan"), "008", "spec")
-    assert out["refusals"] and out["question"] is None, "a Tier 1 change has no spec to ask about"
     code, out = _run(
         capsys, factory.cmd_start, _change(tmp_path / "c", branch="main-ish"), "008", "build"
     )
     assert code == 1 and out["question"] is None, "no worktree of its own"
-
-
-def test_start_words_the_spec_question(tmp_path, capsys) -> None:
-    """2026-11-18-10: the spec gate's question is the script's, as the build gate's is."""
-    _, out = _run(capsys, factory.cmd_start, _change(tmp_path, 2, "plan"), "008", "spec")
-    assert out["question"] == (
-        f"Write this as .sdlc/work/{NAME}/spec.md and advance the change to stage: design? "
-        "(yes / revise a requirement)"
-    )
 
 
 def test_no_build_question_without_a_base_branch(tmp_path, capsys) -> None:
@@ -522,8 +511,8 @@ def test_no_build_question_without_a_base_branch(tmp_path, capsys) -> None:
 # ---------------------------------------------------------------- the build gate's preview (210)
 
 
-def _preview(root: Path, capsys, purpose: str = "build") -> dict:
-    _, out = _run(capsys, factory.cmd_start, root, "008", purpose)
+def _preview(root: Path, capsys) -> dict:
+    _, out = _run(capsys, factory.cmd_start, root, "008", "build")
     return out
 
 
@@ -703,9 +692,7 @@ def test_start_previews_an_upgraded_run(tmp_path, capsys) -> None:
     assert lines[5:] == ["## Requirements", "", "R1. A draft reopens."]
 
 
-def test_no_preview_for_spec_or_a_refusal(tmp_path, capsys) -> None:
-    out = _preview(_change(tmp_path, 2, "plan"), capsys, "spec")
-    assert out["question"] and out["preview"] is None, "the draft doesn't exist yet"
+def test_no_preview_for_a_refusal(tmp_path, capsys) -> None:
     out = _preview(_change(tmp_path / "b", 2, "test"), capsys)
     assert out["refusals"] and out["preview"] is None
 

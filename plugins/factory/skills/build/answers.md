@@ -1,9 +1,9 @@
 # Build — answers that change the run
 
 Read when the person's answer to a `decide` question needs clarifying, or is or starts with `upgrade
-to Tier 2`, `move R<n> to Verification` or `add a requirement:`; when they answer once the reading
-holds a `decision`; or when `verdicts` names `move`, `amend`, `upgrade` or `spec`. Each adds to the
-step of `SKILL.md`'s loop it names.
+to Tier 2`, `move R<n> to Verification`, `add a requirement:`, `change R<n> to:` or `drop R<n>`; when
+they answer once the reading holds a `decision`; or when `verdicts` names `move`, `amend`,
+`rewrite`, `upgrade` or `spec`. Each adds to the step of `SKILL.md`'s loop it names.
 
 ## Answers to `decide`
 
@@ -15,9 +15,9 @@ clarified text**, its `preview` the ticked line with ` → decided: <the clarifi
 `WHY`, `REASON` or `RISK` line; **record my own words**, its `preview` the ticked line alone.
 A typed correction is shown again first, and a dismissed or empty answer records nothing. On
 the clarified option, `Edit` the line that way. Never clarify an answer the script matches by
-its words (`done`, `not needed`, `upgrade to Tier 2`, `move R<n> to Verification`, an option
-chosen); for `add a requirement:` keep those exact leading words, and clarify only the
-requirement after them.
+its words (`done`, `not needed`, `upgrade to Tier 2`, `move R<n> to Verification`, `drop R<n>`,
+an option chosen); for `add a requirement:` keep those exact leading words, and clarify only the
+requirement after them, and likewise for `change R<n> to:`.
 
 **An answer after the decision.** Once the reading holds a `decision` (at `precheck`,
 `handback` or `done`), write no answer into `decisions.md` and run no `decided` for a line the
@@ -48,6 +48,16 @@ words, `→ decided: add a requirement: <the requirement, in their words or the 
 run no `decided` yet: the next `verdicts` names `amend`. Only the person's answer adds a
 requirement, never an agent's question or your reading of it.
 
+**An answer that changes or drops a requirement.** When the person chooses, or types, that a
+Tier 2 requirement takes new words or no longer binds (a builder offers it as `change R<n> to:
+<the requirement>` or `drop R<n>`, for a direction that contradicts it), write their answer
+starting with exactly those words, `→ decided: change R<n> to: <the requirement, in their words
+or the option's>` or `→ decided: drop R<n>: <their reason, if any>`, and run no `decided` yet: the
+next `verdicts` names `rewrite`. Offer a clarified text as above only for the requirement's words:
+clarify only the words after `change R<n> to:`, and never a `drop R<n>`. Only the person's answer
+changes or drops a requirement, never an agent's question or your reading of it, and you never
+edit `spec.md` yourself.
+
 ## The steps they lead to
 
 - **`move`**: the person's answer to `moving`'s `decision` moves its `requirement` to the
@@ -69,6 +79,18 @@ requirement, never an agent's question or your reading of it.
 
   ```bash
   uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py amend <NNN> && uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py agent <NNN> --task decided --decision <D>
+  ```
+
+- **`rewrite`**: the person's answer to `rewriting`'s `decision` changes or drops its
+  `requirement` (`kind` `change` or `drop`). The script makes one fixed edit to `spec.md`: the
+  requirement becomes one line, its number kept, either the person's words marked `(changed by
+  D<n>)` or its old words struck through marked `(dropped by D<n>)`. It commits nothing, and a
+  rerun finds the mark and edits nothing. Then the builder carries on with the answer, and the
+  next review reads the spec as it now stands. A refusal from either is a stop for the change,
+  reported.
+
+  ```bash
+  uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py rewrite <NNN> && uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py agent <NNN> --task decided --decision <D>
   ```
 
 - **`upgrade`**: the person's answer to `upgrading` makes this Tier 1 change a Tier 2. The script

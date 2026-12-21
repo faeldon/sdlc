@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import frontmatter
 import pytest
 from factory_helpers import (
     LISTED,
@@ -409,14 +410,17 @@ def test_the_readme_names_every_way() -> None:
 
 
 def test_the_direction_part_says_a_departure_is_a_blocking_decision() -> None:
-    """273 R9: the `direction` part and the builder's own file both say a direction that departs
-    from a numbered requirement is a blocking decision, `follow R<k> over R<n>` first, never an
-    edit of `spec.md`."""
+    """273 R9, 517 R16: the `direction` part and the builder's own file both say a direction that
+    departs from a numbered requirement is a blocking decision, `change R<n> to:` (or `drop R<n>`)
+    first and `keep R<n>` second, never `follow R<k> over R<n>`, and never an edit of `spec.md`."""
     part = factory._prompt_file("common")["direction"]
     builder = (ROOT / "plugins" / "factory" / "agents" / "builder.md").read_text(encoding="utf-8")
     section = builder.split("## Decisions that aren't yours", 1)[1].split("\n## ", 1)[0]
-    for text in (part, section):
-        assert "`follow R<k> over R<n>`" in text
+    for text in (part, " ".join(section.split())):
+        assert "its first option `change R<n> to: <the requirement, reworded" in text, text
+        assert "or `drop R<n>` when the direction removes it" in text, text
+        assert "its second `keep R<n>`" in text, text
+        assert "follow R<k> over R<n>" not in text, text
         assert "[blocking]" in text and "never edits spec.md" in text.replace("`", "")
         assert "Tier 1's Approach" in text
 
@@ -476,13 +480,13 @@ def _skill_text(skill: Path) -> str:
 
 
 def test_the_direction_part_offers_a_requirement_for_added_scope() -> None:
-    """378 R13: the builder's direction prompt, and its own file, raise added scope at Tier 2 as a
-    blocking decision whose first option is `add a requirement:`, and keep the contradiction
-    rule."""
+    """378 R13, 517 R16: the builder's direction prompt, and its own file, raise added scope at
+    Tier 2 as a blocking decision whose first option is `add a requirement:`, and keep the
+    contradiction rule, offered as `change R<n> to:`, never `follow R<k> over R<n>`."""
     told = factory.direction_text({"directions": [{"id": "R1", "words": "add an archive page"}]})
     for text in (told, _joined(FACTORY / "agents" / "builder.md")):
         assert "Tier 2" in text and "first option is `add a requirement:" in text, text
-        assert "follow R<k> over R<n>" in text
+        assert "`change R<n> to:" in text and "follow R<k> over R<n>" not in text, text
 
 
 def test_the_direction_part_names_a_clarified_line() -> None:
@@ -519,6 +523,27 @@ def test_the_build_skill_tells_directions_through_the_script() -> None:
     assert "with `Edit` at the end" not in words
     assert "**Findings.**" in text and "the first time a reading lists it" in text
     assert "without stopping the run" in text and f"{SCRIPT} tell <NNN> --to <D>" in text
+
+
+def test_the_build_skill_names_the_rewrite_step() -> None:
+    """517 R17: the `rewrite` step runs `rewrite`, then `decided`; an answer that changes or drops
+    a requirement starts with exactly `change R<n> to:` or `drop R<n>`, its words clarified and a
+    drop never; the lookup line names both and the step; `rewrite` is a step of the loop."""
+    text = " ".join(_skill_text(BUILD_SKILL).split())
+    assert "- **`rewrite`**:" in text
+    assert f"{SCRIPT} rewrite <NNN> && {SCRIPT} agent <NNN> --task decided --decision <D>" in text
+    assert "**An answer that changes or drops a requirement.**" in text
+    assert "`→ decided: change R<n> to:" in text and "`→ decided: drop R<n>" in text
+    assert "clarify only the words after `change R<n> to:`, and never a `drop R<n>`" in text
+    skill = " ".join(BUILD_SKILL.read_text(encoding="utf-8").split())
+    lookup = skill.split("**When the person's answer to a `decide` question", 1)[1]
+    lookup = lookup.split("read `answers.md`", 1)[0]
+    assert "`change R<n> to:`" in lookup and "`drop R<n>`" in lookup, lookup
+    assert "`rewrite`" in lookup, lookup
+    rule = 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py rewrite *)'
+    assert rule in frontmatter.load(BUILD_SKILL)["allowed-tools"]
+    assert factory.CHANGE_ANSWER_RE.match("change R2 to: it lists drafts")
+    assert factory.DROP_ANSWER_RE.match("drop R2") and "rewrite" in factory.STEPS
 
 
 def test_the_build_skill_names_the_amend_step() -> None:

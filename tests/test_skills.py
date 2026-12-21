@@ -102,7 +102,6 @@ GATED = {
             "update",
         )  # fmt: skip
     ),
-    "sdlc-factory:spec",
     "sdlc-factory:build",
     "sdlc-factory:eval",
     "sdlc-factory:review",
@@ -215,7 +214,6 @@ READS_CONFIG = {
         "retro.evidence",
         "git.base",
     ],
-    "sdlc-factory:spec": ["factory.models"],
     "sdlc-factory:build": [
         "factory.reviewers",
         "factory.rounds",
@@ -235,8 +233,8 @@ def test_skills_were_found() -> None:
     names = {"intent", "spec", "ship", "close", "status", "health", "setup", "release"}
     more = {"publish", "retro", "drop", "uninstall", "bug", "triage", "idea", "dashboard", "update"}
     assert {f"sdlc:{n}" for n in names | more} | {
-        "sdlc-factory:spec", "sdlc-factory:build", "sdlc-factory:eval", "sdlc-factory:review",
-        "sdlc-factory:land", "sdlc-factory:decide", "sdlc-factory:autopilot",
+        "sdlc-factory:build", "sdlc-factory:eval", "sdlc-factory:review", "sdlc-factory:land",
+        "sdlc-factory:decide", "sdlc-factory:autopilot",
     } == set(BY_ID)  # fmt: skip
 
 
@@ -332,7 +330,6 @@ PREVIEW_NAMES = {
         "the commit message exactly as it will be committed",
         "`preflight <NNN> --preview`",
     ],
-    "sdlc-factory:spec": ["`agent`'s `preview`"],
     "sdlc-factory:build": ["`agent`'s `preview`", "`start`'s `preview`"],
     "sdlc-factory:eval": ["bugs", "reviewers"],
     "sdlc-factory:review": ["paths", "`why`"],
@@ -1720,21 +1717,19 @@ def test_behaviour_check_never_runs_checks() -> None:
 
 
 def test_judging_agents_return_text_the_skill_writes() -> None:
-    """The spec-writer, reviewers and approver have no Write, so the skill writes what they
+    """The spec-writer, reviewers and approver have no Write, so the build skill writes what they
     return, and the spec only after its WAIT."""
-    spec = BY_ID["sdlc-factory:spec"].read_text(encoding="utf-8")
-    after_wait = spec.split("## Step 2 — WAIT")[1]
-    assert "factory.py write-spec <NNN>" in after_wait and "spec.md" in after_wait
     build = BY_ID["sdlc-factory:build"].read_text(encoding="utf-8")
+    after_wait = build.split("## Step 2 — WAIT")[1]
+    assert "factory.py write-spec <NNN>" in after_wait and "spec.md" in after_wait
     assert "reviews/round-<round>/<role>.md" in build and "decision.md" in build
     assert "in one\n     message" in build or "in one message" in build, "reviewers in parallel"
 
 
-@pytest.mark.parametrize("name", ["sdlc-factory:spec", "sdlc-factory:build"])
+@pytest.mark.parametrize("name", ["sdlc-factory:build"])
 def test_the_spec_draft_reaches_spec_md_only_through_write_spec(name: str) -> None:
-    """105 R4: each skill shows the draft from the files `agent` wrote, and after the yes copies it
-    with `write-spec`; no model types it out again with `Edit`. The spec skill drafts through
-    `factory.py agent`, so the `Agent` tool leaves it."""
+    """105 R4: the build skill shows the draft from the files `agent` wrote, and after the yes
+    copies it with `write-spec`; no model types it out again with `Edit`."""
     post = frontmatter.load(BY_ID[name])
     text = post.content
     assert "runs/spec-draft.md" in text and "runs/spec-questions.md" in text
@@ -1744,9 +1739,6 @@ def test_the_spec_draft_reaches_spec_md_only_through_write_spec(name: str) -> No
     edits = [s for s in re.split(r"(?<=[.:])\s", " ".join(text.split())) if "Edit" in s]
     assert not [s for s in edits if "spec.md" in s and "intent.md" not in s], edits
     assert "Edit` the scaffolded" not in text
-    if name == "sdlc-factory:spec":
-        assert "Agent" not in post["allowed-tools"]
-        assert "agent <NNN> --task spec" in before and "run_in_background" in before
 
 
 def test_the_build_verifies_before_rework_and_states_its_depths() -> None:
@@ -2620,24 +2612,6 @@ def test_no_shipped_text_names_migrate_inbox() -> None:
     assert named == []
 
 
-def test_factory_spec_brings_the_change_up_to_date_before_its_spec_writer() -> None:
-    """111: the factory's spec skill makes the build skill's own `fresh` call once `start` refuses
-    nothing, before the spec-writer and the WAIT, stops on its refusal, and shows `behind`."""
-    spec = frontmatter.load(BY_ID["sdlc-factory:spec"]).content
-    step0 = spec.split("## Step 0")[1].split("## Step 1")[0]
-    blocks = re.findall(r"```bash\n(.*?)```", step0, re.S)
-    call = 'uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py fresh <NNN>'
-    assert any(call in b for b in blocks), "fresh runs in Step 0's bash"
-    build = frontmatter.load(BY_ID["sdlc-factory:build"]).content
-    assert call in build, "the same call the build skill makes"
-    fresh = spec.index("factory.py fresh <NNN>")
-    assert fresh < spec.index("--task spec") and fresh < spec.index("## Step 2 — WAIT")
-    assert "If `fresh` refuses, show its refusal and stop" in step0
-    assert "named exception to" in step0 and "confirm-before-writing" in step0
-    shown = spec.split("## Step 1")[1].split("## Step 2")[0]
-    assert "`behind`" in shown and "`undo`" in shown
-
-
 def test_build_names_every_ui_key_start_gives() -> None:
     """111: the build skill's summary of `start`'s `ui` names each key a host sets, `fixture`
     too."""
@@ -2654,6 +2628,8 @@ def test_build_brings_the_change_up_to_date_before_its_spec_writer() -> None:
     step0 = build.split("## Step 0")[1].split("## Step 1")[0]
     blocks = re.findall(r"```bash\n(.*?)```", step0, re.S)
     assert any("factory.py fresh <NNN>" in b for b in blocks), "fresh runs in Step 0's bash"
+    call = 'uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py fresh <NNN>'
+    assert call in build, "the script's own call, through the plugin's root (111)"
     fresh = build.index("factory.py fresh <NNN>")
     assert fresh < build.index("--task spec") and fresh < build.index("## Step 2 — WAIT")
     assert "`head`" in step0 and "fresh" in step0.split("Keep")[-1], "fresh's head is kept"

@@ -204,6 +204,8 @@ RETIRED_NAMES = (
     r"--task verify\b",
     r"agents/verifier\.md",
     r"prompts/(land-)?verify\.md",
+    # 517: the factory's spec skill, retired; its spec-writer agent keeps its name.
+    r"sdlc-factory:spec(?![\w-])",
 )
 # The one paragraph that names the old command on purpose, to say it is gone: REFERENCE.md's
 # *After an update*, which a host reads to move its CI. Every line of it is exempt, and it must
@@ -342,10 +344,12 @@ def test_no_file_names_a_retired_name(tmp_path: Path) -> None:
         "uv run --script sdlc.py check --strict", "run `check --strict`",
         "sdlc-factory:verifier", "--task land-verify", "agent 001 --task verify",
         "agents/verifier.md", "prompts/verify.md", "prompts/land-verify.md",
+        "run /sdlc-factory:spec 001",
     ]  # fmt: skip
     (tmp_path / "skills" / "x").mkdir(parents=True)
     (tmp_path / "skills" / "x" / "SKILL.md").write_text(
-        "\n".join(names) + "\nsdlc.py checks 001\nsdlc.py vet --strict\n", encoding="utf-8"
+        "\n".join(names) + "\nsdlc.py checks 001\nsdlc.py vet --strict\nsdlc-factory:spec-writer\n",
+        encoding="utf-8",
     )
     found = _retired_names(_prose(tmp_path))
     assert sorted({int(f.split(":")[1]) for f in found}) == list(range(1, len(names) + 1)), found
@@ -427,12 +431,12 @@ def test_docs_spell_each_constant_as_the_code_does() -> None:
 
 
 def test_tell_and_amend_are_on_both_maps() -> None:
-    """378 R16: the person's write mid-run, `tell`, and the spec's second fixed edit, `amend`,
-    each have an entry in the feature map and a place on the process map."""
+    """378 R16, 517 R18: the person's write mid-run, `tell`, and the spec's fixed edits, `amend`
+    and `rewrite`, each have an entry in the feature map and a place on the process map."""
     entries = _entries()
     [build] = [ln for ln in _text(PROCESS).splitlines() if 'fbuild["/sdlc-factory:build' in ln]
     calls = build.split("calls: ", 1)[1].split("<br/>", 1)[0].split(", ")
-    for term in ("tell", "amend"):
+    for term in ("tell", "amend", "rewrite"):
         assert term in entries, term
         assert term in calls, term
 

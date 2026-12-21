@@ -319,6 +319,8 @@ STEP_RUN_RE = re.compile(r"scripts/sdlc\.py['\"]?\s+(new|mark-spec|ship|close)(?
 STEP_STAGES = {"new": "intent", "mark-spec": "design", "ship": "ship", "close": "close"}
 # The skills that run each stage's step as their own: a `step` under any other skill, or none, is
 # that stage run by hand (`by_hand()`). `/sdlc:drop` runs `close` to record a drop.
+# `sdlc-factory:spec` here, in `SKILL_STAGE`, `GATES` and `SPEC_SKILLS` is a retired skill (517):
+# its name is read from past transcripts, and kept for good, never a shim to remove.
 BY_HAND_OPENERS = {
     "intent": ("sdlc:intent",),
     "design": ("sdlc:spec", "sdlc-factory:spec"),

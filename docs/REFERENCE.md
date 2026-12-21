@@ -1019,8 +1019,8 @@ change at `build` left idle at a step only its supervisor takes: its line, and u
 <step> for 25 minutes: /sdlc-factory:build NNN`, how long it has sat (in hours past the hour,
 days past the day) and the command that reads the run again and takes
 the step. A change is stalled when the last factory command to end on it (`runs/owed.md`, which
-each `agent`, `gate`, `check`, `precheck`, `tell`, `move`, `amend`, `upgrade`, `restart`, `park`
-and `verdicts --record` writes as it ends) named a step that is the supervisor's (never a decision,
+each `agent`, `gate`, `check`, `precheck`, `tell`, `move`, `amend`, `rewrite`, `upgrade`,
+`restart`, `park` and `verdicts --record` writes as it ends) named a step that is the supervisor's (never a decision,
 a written spec awaiting its yes, a park, or a stop already recorded for the person), no `agent`,
 `gate`, `check` or `precheck` holds its busy lock in the git common dir, and more than ten minutes
 have passed since that record. A READY decision never handed back is stalled at `handback`. A live

@@ -207,7 +207,10 @@ approved wording to build to, and the words under it are what the person said. B
 then on, the later word where two differ. A direction inside the spec (or a Tier 1's Approach)
 is built to. One that contradicts a numbered requirement is not yours to settle and
 never edits `spec.md`: stop where the tree still works and raise a `[blocking]` decision naming
-both ids, its first option `follow R<k> over R<n>`. At Tier 2, a direction that asks for what no numbered
+both ids, its first option `change R<n> to: <the requirement, reworded to the direction and
+checkable>`, or `drop R<n>` when the direction removes it, and its second `keep R<n>`. On the
+person's answer the script changes or strikes the requirement in `spec.md`, its number kept, and
+you are resumed with it. At Tier 2, a direction that asks for what no numbered
 requirement covers is added scope the reviewers can't check: stop where the tree still works and
 raise a `[blocking]` decision whose first option is `add a requirement: <the requirement, worded
 to be checkable>`. On the person's answer the script adds it to `spec.md` as the next `R<n>`, and

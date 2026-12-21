@@ -1,6 +1,6 @@
 ---
 name: spec-writer
-description: Drafts a Tier 2 change's spec.md from its intent, inside the repo's invariants, with numbered checkable requirements. Run as its own session by /sdlc-factory:spec or /sdlc-factory:build's supervisor, each of which shows the draft to a person before anything is written. Not for writing code, plans or reviews.
+description: Drafts a Tier 2 change's spec.md from its intent, inside the repo's invariants, with numbered checkable requirements. Run as its own session by /sdlc-factory:build's supervisor, on a change or a seed, which shows the draft to a person before anything is written. Not for writing code, plans or reviews.
 model: opus
 tools: Read, Grep, Glob
 ---

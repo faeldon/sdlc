@@ -122,7 +122,7 @@ project doc*.
 
 **Writes before a WAIT.** Nine, each a named exception to confirm-before-writing: ship's `base` and
 `resolve`, which move only the change's own branch and print the undo; the factory's `fresh`, which
-is those two, run through `sdlc.py` by its build and spec skills before the spec-writer drafts, and
+is those two, run through `sdlc.py` by its build skill before the spec-writer drafts, and
 leaves the worktree as it found it on a conflict; ship's `findings.md`, which decides nothing; the
 factory's `cases` (and `cases --skip`), which writes the same `Skill evals:` line of it before
 `land`'s WAIT, so the yes approves a failed case it has seen (`cmd_cases()`); and `/sdlc:bug`'s
@@ -375,8 +375,8 @@ runs `claude`, and `_run_check()` (`gate`, `check`) the one place it runs a host
 every git call `git_env()`. `landing.py` is the one place it commits, through `sdlc`'s own `ship`
 and `close`, so a host's deploy runs only through close; a batch lands as a train (`train.py`),
 which commits nothing, its `train --run` loop under a run lock that `--cancel` stops between steps.
-No agent edits an approved spec: `move` and `amend` are its only edits, each a fixed one on the
-person's answer; `tell` and `instruct` are the person's writes, each refused in an agent's session.
+No agent edits an approved spec: `move`, `amend` and `rewrite` are its only edits, each fixed, on
+the person's answer; `tell` and `instruct` are the person's writes, refused in an agent's session.
 A gate, build or accept record is a verdict only while the records ledger vouches for it
 (`vouched()`). The landing's WAIT approves itself only when no change carries a risk signal,
 recorded as `Sdlc-Landed: by=auto`, never as the person's. Every heavy step holds its weight of
@@ -401,13 +401,14 @@ names it (`test_only_autopilot_names_by_autopilot`): a guard against inheriting 
 accident, not a boundary against a same-user process that sets it on purpose. Its calls are always
 its own: `Sdlc-Landed: by=autopilot`, a third value beside `auto` and `person` that no reader folds
 into either, `→ decided by autopilot:` on the ledger (`DECIDED_AUTOPILOT`, never `DECIDED`), and
-`opened_by: autopilot` on an intent. It never upgrades a change, moves a requirement, runs cases,
-reasks an agent, starts a session on Fable, opens or steps a patch round (`NO_PATCH_AUTOPILOT`),
-marks a change urgent or runs a check the read-only list refuses. It holds (`hold_causes()`) what
-touches `[autopilot] guards` (unset, the docs and `[review] irreversible` and `sensitive`) or the
-running plugin's own code whatever `guards` says (`own_paths()`), and ends a run whose own code
-changes under it (`code_changed()`). Its budgets, its limits and `enabled` are the base branch's
-`[autopilot]`, fixed at `--begin`. Its docstring and the factory README's *Autopilot* say the rest.
+`opened_by: autopilot` on an intent. It never upgrades a change, moves, changes or drops a
+requirement, runs cases, reasks an agent, starts a session on Fable, opens or steps a patch
+round (`NO_PATCH_AUTOPILOT`), marks a change urgent or runs a check the read-only list refuses.
+It holds (`hold_causes()`) what touches `[autopilot] guards` (unset, the docs and `[review]
+irreversible` and `sensitive`) or the running plugin's own code whatever `guards` says
+(`own_paths()`), and ends a run whose own code changes under it (`code_changed()`). Its budgets,
+its limits and `enabled` are the base branch's `[autopilot]`, fixed at `--begin`. Its docstring and
+the factory README's *Autopilot* say the rest.
 
 ## Invariants the tests enforce
 
@@ -417,7 +418,7 @@ Changing a skill or the script usually means satisfying these, so know them befo
   description is >80 chars and says when *not* to use it; `disable-model-invocation: true` and
   `allowed-tools` are set. Skills that write (`intent`, `spec`, `ship`, `close`, `drop`, `update`,
   `setup`, `release`, `publish`, `retro`, `uninstall`, `bug`, `triage`, `idea`, and the factory's
-  `spec`, `build`, `eval`, `review`, `land` and `decide`) have exactly one heading containing
+  `build`, `eval`, `review`, `land` and `decide`) have exactly one heading containing
   `WAIT`, in `SKILL.md`, which asks its literal question in an `AskUserQuestion` dialog (2–4
   answers, publish's `no` first, only a chosen yes approves), its yes options carrying what the yes
   writes as their `preview` (cut past 40 lines to its approving part, naming where the rest is;

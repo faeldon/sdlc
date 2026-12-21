@@ -115,8 +115,8 @@ What stays deterministic, and the person's, is manual mode's:
   the same folder, and `sdlc.py vet` vets them the same way.
 - **The depth of review.** It comes from the diff against the base branch's `[review] sensitive`,
   read by the script, never judged by an agent, so a change can't lighten its own review.
-- **The approvals.** The supervisor starts nothing before its one WAIT (the spec and the run, or
-  `/sdlc-factory:spec`'s for a spec alone), and the run leaves everything uncommitted.
+- **The approvals.** The supervisor starts nothing before its one WAIT (the spec and the run; a
+  spec alone is `/sdlc:spec`'s), and the run leaves everything uncommitted.
   `/sdlc-factory:land` runs ship's and close's own code for one ready change or a batch, behind
   one approval that approves itself only when no change in it carries a risk signal, the
   factory's rounds standing in for ship's review. A change it refuses is shipped by hand:
@@ -299,8 +299,6 @@ reviewing, and deciding whether to escalate.
   touching an irreversible path its approver proposed no way back for, or with a bug proposed on a
   severity that isn't one of the process doc's words (`sdlc.py bugs`), with no paths or on any other
   item, is left for `/sdlc:ship`, which also stays the way to land a change by hand.
-- **`/sdlc-factory:spec NNN`** (Tier 2, `stage: plan`): the `spec-writer` alone, for a spec you
-  want approved on its own before building by hand or with the factory. Then `stage: design`.
 
 The builder may start read-only `Explore` and `Plan` sub-agents of its own while it plans or
 reworks, to read code across the repo; they never write, so it stays the only editor. Each
@@ -333,9 +331,9 @@ spec.
 ## Rounds that converge
 
 - **Built on current code.** Before its spec-writer or its question, `/sdlc-factory:build NNN`
-  (and `/sdlc-factory:spec NNN`, before its spec-writer) runs `factory.py fresh`, which brings the
-  change's branch up to the base branch through `sdlc`'s own `base` (and its `resolve` when the base
-  changed what the change's uncommitted work changes), and shows how far behind it was, what moved
+  runs `factory.py fresh`, which brings the change's branch up to the base branch through `sdlc`'s
+  own `base` (and its `resolve` when the base changed what the change's uncommitted work changes),
+  and shows how far behind it was, what moved
   and the undo. Only the change's own branch moves; never a stash, a merge of the base or a force. A
   real conflict is aborted and left for you (`/sdlc:ship` resolves it), and a run that stopped part
   way at `stage: build` is held where it was: its rounds were reviewed on that base, and landing
@@ -756,6 +754,7 @@ in `/sdlc:status`.
 | `decide` | `build` | your answer to a blocking decision, in `decisions.md` | you |
 | `move` | `build` | `factory.py move`, run on your `move R<n> to Verification` answer | you |
 | `amend` | `build` | `factory.py amend`, run on your `add a requirement: <words>` answer, then the builder resumed with it | you |
+| `rewrite` | `build` | `factory.py rewrite`, run on your `change R<n> to: <words>` or `drop R<n>` answer, then the builder resumed with it | you |
 | `upgrade` | `build` | `factory.py upgrade`, run on your `upgrade to Tier 2` answer | you |
 | `spec` | `plan` or `design` | your yes to the upgraded change's spec | you |
 | `parked` | `build` | its retry, when the gate runs again; its deadline, a `stop` | `[park] deadline` (60 minutes, at most a day) |
@@ -839,10 +838,11 @@ counts as `unknown`, as every line filed before reasons were kept does.
 
 - **Blocking**: the run pauses, and the session running it, the only one that can talk to you,
   asks you. Your answer is written into the ledger (`- [x] D1 ... → decided: ...`) and the agent is
-  resumed with it. Three answers change the change before the agent resumes: `upgrade to Tier 2`
+  resumed with it. Four answers change the change before the agent resumes: `upgrade to Tier 2`
   (`factory.py upgrade`), `move R<n> to Verification` (`factory.py move`, which moves the
-  requirement to the spec's Verification as yours to check), and `add a requirement: <words>`
-  (`factory.py amend`, below). Approving something kept outside
+  requirement to the spec's Verification as yours to check), `add a requirement: <words>`
+  (`factory.py amend`, below), and `change R<n> to: <words>` or `drop R<n>` (`factory.py
+  rewrite`, below). Approving something kept outside
   the repo (a design, a board, a document), you can give the version you approved, and the line
   records it, `→ decided: approved @ <version>`: one token, the version as your tools name it.
   Every builder prompt of the run names it, the builder's report says which it built from
@@ -955,8 +955,22 @@ number, and edits nothing else and commits nothing. The `(added by D<n>)` mark i
 what a rerun finds, so a rerun adds nothing. The builder is then resumed with your answer, and
 the next review checks the new requirement with the rest, since reviewers read `spec.md` as it
 stands. Only your answer amends the spec: never an agent, never the supervisor's own reading, and
-never autopilot, whose answer of that kind holds the change. It only adds; changing an approved
-requirement's words stays a blocking decision, then a restart or a new spec by hand.
+never autopilot, whose answer of that kind holds the change.
+
+**A direction that contradicts a requirement changes it.** A direction that contradicts a
+numbered requirement is raised the same way, a blocking decision whose first option is `change
+R<n> to: <the requirement, reworded to the direction and checkable>`, or `drop R<n>` when the
+direction removes it, and whose second is `keep R<n>`. When your answer starts `change R<n> to:`
+or `drop R<n>`, `verdicts` names `rewrite` (after a `move` and an `amend`, before an `upgrade`),
+and `factory.py rewrite` makes one fixed edit to `spec.md`: the requirement's lines become one,
+its number and list marker kept, either your words marked `(changed by D<n>)` or its old words
+struck through, `~~…~~`, marked `(dropped by D<n>)`, any `(added by D<m>)` kept before the mark.
+It edits nothing else and commits nothing, and the mark is what a rerun finds, so a rerun edits
+nothing; a later answer on the same requirement wins. A requirement the spec doesn't hold, holds
+twice, or shows moved to Verification before your answer stops the run, for you to edit `spec.md`
+by hand. The builder is then resumed with your answer, and the next review reads the spec as it
+now stands, its struck requirements binding nothing. Only your answer rewrites the spec, and
+autopilot never answers such a line: it holds the change.
 
 **A finding reaches you at once.** Something an agent thinks you should know now, but that stops
 nothing and asks nothing (the scope is wrong, a premise of the spec doesn't hold), is a
@@ -1213,9 +1227,10 @@ sets a session's effort.
   runs/owed.md                  what the supervisor owes the change at stage: build: NEXT: the
                                 step, ROUND:, OWED: supervisor, person or wait, BY: the command
                                 that wrote it and AT: when, from a fresh reading written by each
-                                agent, gate, check, precheck, tell, move, amend, upgrade,
-                                restart, park and verdicts --record as it ends; advisory, never
-                                vouched and never read by the loop, only by sweep, /sdlc:status
+                                agent, gate, check, precheck, tell, move, amend, rewrite,
+                                upgrade, restart, park and verdicts --record as it ends;
+                                advisory, never vouched and never read by the loop, only by
+                                sweep, /sdlc:status
                                 and the board, which call the change Stalled past ten minutes
                                 idle at a supervisor's step with nothing running on it
 ```
@@ -1509,8 +1524,10 @@ answer, kept change, carried fix or stopped patch round the build doesn't follow
 `an answer, kept change or patch round the build doesn't follow yet: <the signal>; only the
 person's patch round builds it`, since autopilot never runs a patch round; an open finding (`- FINDING:`), which no person has seen, held as `a
 finding no person has seen: D<n>`; a blocking line autopilot itself answered `add a requirement:`,
-held as `a requirement only the person adds: D<n>`, and a run that names `amend`; and a blocking
-call with no recommendation, or one recommending `upgrade to Tier 2`. A change held once its decision is in, READY or ESCALATE,
+held as `a requirement only the person adds: D<n>`, and a run that names `amend`; a blocking line
+recommending `change R<n> to:` or `drop R<n>`, and a run that names `rewrite`, held as `changing or
+dropping a requirement is the person's`; and a blocking call with no recommendation, or one
+recommending `upgrade to Tier 2`. A change held once its decision is in, READY or ESCALATE,
 is still handed back at `stage: test`, as the supervisor's own run leaves one, so
 `/sdlc-factory:land` takes it for your landing, its hold a signal there, so the landing always asks;
 a move the hold couldn't make is retried as the run ends.

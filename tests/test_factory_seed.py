@@ -737,8 +737,6 @@ def test_seed_start_writes_only_shown(tmp_path, capsys) -> None:
     code, out = _run(capsys, factory.cmd_seed_start, root, IDEA, "build")
     assert code == 0 and out["spec"] is False and "Requirements" not in out["preview"], out
     assert json.loads((folder / "shown").read_text(encoding="utf-8"))["spec"] is None
-    code, out = _run(capsys, factory.cmd_seed_start, root, IDEA, "spec")
-    assert code == 1 and out["refusals"], "a seed starts only a build"
 
 
 @needs_uv
@@ -790,9 +788,9 @@ def test_start_routes_a_seed_to_its_form(tmp_path, monkeypatch) -> None:
     args = factory.argparse.Namespace(id=IDEA, purpose="build", model="fable")
     assert factory.cli_start(tmp_path, args) == 0 and seen[-1] == (tmp_path, IDEA, "build", "fable")
     assert started == []
-    args = factory.argparse.Namespace(id="008", purpose="spec", model="fable")
+    args = factory.argparse.Namespace(id="008", purpose="build", model="fable")
     assert factory.cli_start(tmp_path, args) == 0
-    assert started == [(tmp_path, "008", "spec", "fable")] and len(seen) == 2
+    assert started == [(tmp_path, "008", "build", "fable")] and len(seen) == 2
 
 
 def test_start_by_number_has_no_seed_clause(tmp_path, capsys) -> None:
@@ -2143,17 +2141,16 @@ def test_a_change_spec_run_refuses_notes_git_doesnt_ignore(tmp_path, capsys, cla
     assert code == 0 and out["notes"] == CHANGE_NOTES, "ignored again, it is read"
 
 
-@pytest.mark.parametrize("purpose", ["spec", "build"])
-def test_start_gives_a_change_the_notes_path(tmp_path, capsys, purpose) -> None:
-    """486 R7: `start --for spec|build` makes the change's checkout's `.sdlc/reports/` ignore
-    itself, writing nothing else, and gives `notes`: the absolute path to write, whether they
-    exist, their line count; a notes file written there is never in `git status`. A refused
-    start writes nothing and gives none."""
-    refused = _change(tmp_path / "t1", tier=1, stage="plan")
-    if purpose == "spec":
-        code, out = _run(capsys, factory.cmd_start, refused, "008", purpose)
-        assert code == 1 and out["notes"] is None, out
-        assert not (refused / ".sdlc" / "reports").exists()
+def test_start_gives_a_change_the_notes_path(tmp_path, capsys) -> None:
+    """486 R7: `start --for build` makes the change's checkout's `.sdlc/reports/` ignore itself,
+    writing nothing else, and gives `notes`: the absolute path to write, whether they exist, their
+    line count; a notes file written there is never in `git status`. A refused start writes
+    nothing and gives none."""
+    purpose = "build"
+    refused = _change(tmp_path / "t2", tier=2, stage="test")
+    code, out = _run(capsys, factory.cmd_start, refused, "008", purpose)
+    assert code == 1 and out["notes"] is None, out
+    assert not (refused / ".sdlc" / "reports").exists()
     root = _change(tmp_path, tier=2, stage="plan")
     files, status = _tree(root), _git(root, "status", "--porcelain", "--untracked-files=all")
     code, out = _run(capsys, factory.cmd_start, root, "008", purpose)
@@ -2201,8 +2198,6 @@ def test_the_seed_question_shows_the_notes(tmp_path, capsys) -> None:
     whether they exist, their lines); with notes, its preview gains their one line and `shown`
     their hash, the question unchanged; with none, `shown`'s `notes` is null."""
     root, folder = _seeded(tmp_path, capsys, 1)
-    code, out = _run(capsys, factory.cmd_seed_start, root, IDEA, "spec")
-    assert code == 1 and out["notes"] == {"path": SEED_NOTES, "exists": False, "lines": None}
     code, out = _run(capsys, factory.cmd_seed_start, root, IDEA, "build")
     assert code == 0 and out["notes"] == {"path": SEED_NOTES, "exists": False, "lines": None}
     question, preview = out["question"], out["preview"]

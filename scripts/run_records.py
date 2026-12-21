@@ -260,7 +260,7 @@ UNRUN_CHANGED = (
     "rerun; with no copy, ship it by hand"
 )
 # The steps that pause a run for the person, each recorded with `AFTER:`, the step it paused at.
-PAUSES = ("decide", "move", "amend", "upgrade", "spec")
+PAUSES = ("decide", "move", "amend", "rewrite", "upgrade", "spec")
 # A run upgraded to Tier 2 part way: `build/round-<P>.upgraded.md`, round P the upgraded run's
 # first, which `upgraded_build()` reads.
 UPGRADED_FILE_RE = re.compile(r"^round-(\d+)\.upgraded\.md$")

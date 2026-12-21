@@ -1,0 +1,6 @@
+# Decisions
+
+- [x] D1 (builder round 1, default): When a requirement was changed and then later moved to Verification, the change counts as made if `## Verification` shows its mark (`(changed by D<n>)`), rather than every moved requirement being a stop. Going ahead with this unless told otherwise. → settled by the approver: The spec settles it. R13 requires moving a changed requirement to work, and R12 stops only a moved requirement whose change isn't marked. Reading the mark on the Verification line satisfies both. The build's tests cover it (`test_move_takes_a_changed_requirements_words`, `test_a_rewrite_the_spec_cannot_place_stops`'s moved case). Code and security review raised nothing against it.
+  - OPTION: read the mark on the Verification line — R13's "move of a changed requirement" then never stops the run; a change answered alongside a move of the same requirement, with the move run first, still stops for an edit by hand
+  - OPTION: stop on every moved requirement, as R12 reads alone — simpler, but every change followed by a move stops the run for good, and editing by hand can't clear it
+  - WHY: R12 read literally contradicts R13; this reading keeps R12's stop for the case it is for

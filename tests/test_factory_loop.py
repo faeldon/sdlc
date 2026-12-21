@@ -144,9 +144,6 @@ def test_max_runs_is_shown_before_the_cost_is_approved() -> None:
 @pytest.mark.parametrize(
     "tier, stage, purpose, ok",
     [
-        (2, "plan", "spec", True),
-        (2, "design", "spec", False),
-        (1, "plan", "spec", False),
         (2, "design", "build", True),
         (2, "plan", "build", True),  # the supervisor has the spec-writer draft the spec first
         (1, "plan", "build", True),
@@ -163,9 +160,9 @@ def test_start_checks_the_tier_and_stage(tmp_path, capsys, tier, stage, purpose,
         assert out["change"] == NAME and out["max_runs"] == 29, "2 + 3 rounds × (4 + 1 + 2 + 2)"
 
 
-@pytest.mark.parametrize("purpose", ["build", "spec"])
-def test_start_says_how_far_behind_the_base_the_change_is(tmp_path, capsys, purpose) -> None:
+def test_start_says_how_far_behind_the_base_the_change_is(tmp_path, capsys) -> None:
     """101 R1: the base branch and how many of its commits `HEAD` lacks, writing nothing."""
+    purpose = "build"
     root = _change(tmp_path, 2, "plan")
     _main_moves(root, "one.txt", "two.txt")
     status = _git(root, "status", "--porcelain")
@@ -178,12 +175,6 @@ def test_start_says_how_far_behind_the_base_the_change_is(tmp_path, capsys, purp
     _git(root, "branch", "-q", "-m", "main", "trunk")
     _, out = _run(capsys, factory.cmd_start, root, "008", purpose)
     assert (out["base"], out["behind"]) == (None, None), "no base, no count"
-
-
-def test_a_tier_1_spec_is_told_its_approach_is_the_spec(tmp_path, capsys) -> None:
-    root = _change(tmp_path, 1, "plan")
-    _, out = _run(capsys, factory.cmd_start, root, "008", "spec")
-    assert any("Approach is the spec" in r for r in out["refusals"])
 
 
 def test_start_refuses_outside_the_changes_own_worktree(tmp_path, capsys) -> None:
@@ -2702,6 +2693,304 @@ def test_amend_refuses_autopilots_line_and_tier_1(tmp_path, capsys) -> None:
     intent.write_text(intent.read_text(encoding="utf-8").replace("tier: 2", "tier: 1"), "utf-8")
     code, out = _amend(root, capsys)
     assert code == 1 and "Tier 2" in out["refusals"][0], out
+
+
+# ------------------------------------------------------- a requirement changed or dropped (517)
+
+REWRITE_Q = "The person's direction contradicts R2. Change it?"
+CHANGE_WORDS = "The drafts list fits 320 pixels wide, and `test_narrow` fails on a wider one."
+CHANGE_LINE = (
+    f"- [x] D1 (builder round 1, blocking): {REWRITE_Q} → decided: change R2 to: {CHANGE_WORDS}\n"
+)
+DROP_LINE = f"- [x] D1 (builder round 1, blocking): {REWRITE_Q} → decided: drop R2\n"
+R2_BLOCK = "R2. The drafts list reads well on a phone,\n  judged by eye at 375 pixels wide.\n"
+CHANGED_SPEC = MOVE_SPEC.replace(R2_BLOCK, f"R2. {CHANGE_WORDS} (changed by D1)\n")
+DROPPED_SPEC = MOVE_SPEC.replace(
+    R2_BLOCK,
+    "R2. ~~The drafts list reads well on a phone, judged by eye at 375 pixels wide.~~ "
+    "(dropped by D1)\n",
+)
+
+
+def _rewrite(root, capsys) -> tuple[int, dict]:
+    return _run(capsys, factory.cmd_rewrite, root, "008")
+
+
+def _rewrite_ledger(root: Path, *lines: str) -> None:
+    (root / ".sdlc" / "work" / NAME / "decisions.md").write_text(
+        "# Decisions\n\n" + "".join(lines), encoding="utf-8", newline="\n"
+    )
+
+
+def _tier1(root: Path) -> None:
+    intent = root / ".sdlc" / "work" / NAME / "intent.md"
+    text = intent.read_text(encoding="utf-8").replace("tier: 2", "tier: 1")
+    intent.write_text(text, encoding="utf-8", newline="\n")
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    "ledger, found",
+    [
+        (CHANGE_LINE, [("D1", "R2", "change", CHANGE_WORDS)]),
+        (DROP_LINE, [("D1", "R2", "drop", None)]),
+        (CHANGE_LINE.replace("→ decided:", "→ decided by autopilot:"), []),
+        (CHANGE_LINE.replace("blocking", "default"), []),
+        (f"- [ ] D1 (builder round 1, blocking): {REWRITE_Q}\n", []),
+        (CHANGE_LINE.replace("→ decided:", "→ superseded by D2 → decided:"), []),
+        (CHANGE_LINE.replace(f"change R2 to: {CHANGE_WORDS}", "change R2 to:  "), []),
+        (DROP_LINE.replace("drop R2", "dropping R2"), []),
+        (DROP_LINE.replace("drop R2", "drop R2: no longer needed"), [("D1", "R2", "drop", None)]),
+        (CHANGE_LINE.replace("change R2 to:", "CHANGE r2 TO:"),
+         [("D1", "R2", "change", CHANGE_WORDS)]),
+        (CHANGE_LINE.replace(CHANGE_WORDS, CHANGE_WORDS + " @ v2"),
+         [("D1", "R2", "change", CHANGE_WORDS)]),
+    ],
+    ids=["change", "drop", "autopilot", "default", "open", "superseded", "no-words", "dropping",
+         "drop-reason", "upper-case", "version"],
+)  # fmt: skip
+def test_only_the_persons_answer_rewrites_the_spec(tmp_path, ledger, found) -> None:
+    """517 R7: a blocking line ticked with the person's `change R<n> to: <words>` or `drop R<n>`,
+    any case, read before any ` @ <version>`, and nothing else: never autopilot's, a default, an
+    open or superseded line, a change with no words, or a word that only starts `drop`."""
+    root = _amend_run(tmp_path, ledger)
+    got = factory.rewrite_answers(factory.read_ledger(root / ".sdlc" / "work" / NAME))
+    assert [(d["id"], d["requirement"], d["kind"], d["words"]) for d in got] == found, got
+
+
+@pytest.mark.portable
+def test_a_decided_rewrite_names_the_rewrite_step(tmp_path, capsys) -> None:
+    """517 R8: a decided change the spec doesn't show yet names `rewrite`, with `rewriting`, after
+    a `move` and an `amend` answered beside it; once made, the run goes on; a Tier 1 never
+    rewrites."""
+    root = _amend_run(tmp_path, CHANGE_LINE)
+    out = _verdicts(root, capsys)
+    want = {"decision": "D1", "requirement": "R2", "kind": "change", "words": CHANGE_WORDS}
+    assert (out["next"], out["rewriting"]) == ("rewrite", want), out
+    assert "rewrite" in factory.STEPS and "rewrite" in factory.run_records.PAUSES
+    assert "rewrite" in factory.OWED_WRITERS
+    (root / ".sdlc" / "work" / NAME / "spec.md").write_text(CHANGED_SPEC, encoding="utf-8")
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["rewriting"]) == ("review", None), out
+    moving = MOVE_LINE.replace("D1", "D2").replace("R2", "R3")
+    root = _amend_run(tmp_path / "move", CHANGE_LINE + moving)
+    assert _verdicts(root, capsys)["next"] == "move"
+    root = _amend_run(tmp_path / "amend", CHANGE_LINE + AMEND_LINE.replace("D1", "D2"))
+    assert _verdicts(root, capsys)["next"] == "amend"
+    root = _amend_run(tmp_path / "tier1", CHANGE_LINE)
+    _tier1(root)
+    assert _verdicts(root, capsys)["next"] == "review"
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    "before, after",
+    [
+        (MOVE_SPEC.replace(R2_BLOCK, "R2. The drafts list reads well on a phone.\n"), CHANGED_SPEC),
+        (MOVE_SPEC.replace("R2. The drafts", "1. **R2.** The drafts"),
+         CHANGED_SPEC.replace(f"R2. {CHANGE_WORDS}", f"1. **R2.** {CHANGE_WORDS}")),
+        (MOVE_SPEC.replace(R2_BLOCK, "- R2. The drafts list:\n  - reads well on a phone\n")
+         .replace("R3. A draft", "- R3. A draft"),
+         CHANGED_SPEC.replace(f"R2. {CHANGE_WORDS}", f"- R2. {CHANGE_WORDS}")
+         .replace("R3. A draft", "- R3. A draft")),
+    ],
+    ids=["bare", "numbered-bold-two-lines", "sub-bullet"],
+)  # fmt: skip
+def test_rewrite_changes_one_requirement_and_nothing_else(tmp_path, capsys, before, after) -> None:
+    """517 R9: the requirement's block, its continuation and sub-bullets included, becomes one
+    line, its prefix as written, the person's words and `(changed by D<n>)`; every other byte,
+    frontmatter included, is kept."""
+    root = _amend_run(tmp_path, CHANGE_LINE, before)
+    spec = root / ".sdlc" / "work" / NAME / "spec.md"
+    code, out = _rewrite(root, capsys)
+    assert code == 0 and out["refusals"] == [], out
+    assert (out["decision"], out["requirement"], out["kind"]) == ("D1", "R2", "change"), out
+    assert spec.read_bytes() == after.encode("utf-8")
+    # An added requirement keeps its mark, before the change's.
+    added = factory.rewrite_spec(AMENDED_SPEC, "R4", "change", "Archived drafts.", "D2")
+    assert added == AMENDED_SPEC.replace(
+        f"R4. {AMEND_WORDS} (added by D1)", "R4. Archived drafts. (added by D1) (changed by D2)"
+    ), added
+
+
+@pytest.mark.portable
+def test_rewrite_drops_one_requirement_and_keeps_its_number(tmp_path, capsys) -> None:
+    """517 R10: the block becomes its prefix, its text struck, then `(dropped by D<n>)`; the
+    number stays outside the strike, read by both requirement patterns, and the item reads as
+    `dropped`; an added mark goes after the struck text."""
+    root = _amend_run(tmp_path, DROP_LINE)
+    spec = root / ".sdlc" / "work" / NAME / "spec.md"
+    code, out = _rewrite(root, capsys)
+    assert code == 0 and (out["requirement"], out["kind"]) == ("R2", "drop"), out
+    assert spec.read_bytes() == DROPPED_SPEC.encode("utf-8")
+    items = {x["id"]: x["dropped"] for x in factory.requirement_items(DROPPED_SPEC)}
+    assert items == {"R1": False, "R2": True, "R3": False}, items
+    line = next(x for x in DROPPED_SPEC.splitlines() if x.startswith("R2."))
+    assert factory.REQ_ITEM_RE.match(line) and factory.REQ_ID_RE.match(line).group(1) == "2"
+    bold = factory.rewrite_spec(
+        MOVE_SPEC.replace("R2. The drafts", "1. **R2.** The drafts"), "R2", "drop", None, "D1"
+    )
+    assert bold == DROPPED_SPEC.replace("R2. ~~", "1. **R2.** ~~"), bold
+    added = factory.rewrite_spec(AMENDED_SPEC, "R4", "drop", None, "D2")
+    assert added == AMENDED_SPEC.replace(
+        f"R4. {AMEND_WORDS} (added by D1)", f"R4. ~~{AMEND_WORDS}~~ (added by D1) (dropped by D2)"
+    ), added
+
+
+@pytest.mark.portable
+def test_rewrite_rerun_writes_nothing(tmp_path, capsys) -> None:
+    """517 R11: a second `rewrite` is refused and writes nothing, and `verdicts` names it no
+    more; two changes of one requirement end on the later's words; a second drop is made."""
+    root = _amend_run(tmp_path, CHANGE_LINE)
+    spec = root / ".sdlc" / "work" / NAME / "spec.md"
+    assert _rewrite(root, capsys)[0] == 0
+    code, out = _rewrite(root, capsys)
+    assert code == 1 and "not 'rewrite'" in out["refusals"][0], out
+    assert spec.read_bytes() == CHANGED_SPEC.encode("utf-8")
+    assert _verdicts(root, capsys)["next"] == "review"
+    later = CHANGE_LINE.replace("D1", "D2").replace(CHANGE_WORDS, "The list fits any width.")
+    root = _amend_run(tmp_path / "two", CHANGE_LINE + later)
+    spec = root / ".sdlc" / "work" / NAME / "spec.md"
+    assert _rewrite(root, capsys)[0] == 0
+    assert _verdicts(root, capsys)["rewriting"]["decision"] == "D2"
+    assert _rewrite(root, capsys)[0] == 0
+    want = MOVE_SPEC.replace(R2_BLOCK, "R2. The list fits any width. (changed by D2)\n")
+    assert spec.read_bytes() == want.encode("utf-8")
+    assert _verdicts(root, capsys)["next"] == "review"
+    assert _rewrite(root, capsys)[0] == 1 and spec.read_bytes() == want.encode("utf-8")
+    root = _amend_run(tmp_path / "drops", DROP_LINE + DROP_LINE.replace("D1", "D2"))
+    assert _rewrite(root, capsys)[0] == 0
+    assert _verdicts(root, capsys)["next"] == "review"
+
+
+@pytest.mark.portable
+def test_rewrite_refuses_and_writes_nothing(tmp_path, capsys) -> None:
+    """517 R12: refused, writing nothing, with no rewrite named, for a Tier 1 change, and for a
+    line autopilot decided, naming it and saying a change is the person's."""
+    cases = {
+        "unnamed": (MOVE_LINE.replace("move R2 to Verification", "keep R2"), "not 'rewrite'"),
+        "autopilot": (CHANGE_LINE.replace("→ decided:", "→ decided by autopilot:"), "D1"),
+    }
+    for name, (ledger, why) in cases.items():
+        root = _amend_run(tmp_path / name, ledger)
+        spec = root / ".sdlc" / "work" / NAME / "spec.md"
+        code, out = _rewrite(root, capsys)
+        assert code == 1 and why in out["refusals"][0], (name, out)
+        assert spec.read_bytes() == MOVE_SPEC.encode("utf-8"), name
+    assert "the person's" in out["refusals"][0], out
+    root = _amend_run(tmp_path / "tier1", CHANGE_LINE)
+    _tier1(root)
+    code, out = _rewrite(root, capsys)
+    assert code == 1 and "Tier 2" in out["refusals"][0], out
+    assert (root / ".sdlc" / "work" / NAME / "spec.md").read_bytes() == MOVE_SPEC.encode("utf-8")
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    "spec, ledger, why",
+    [
+        (MOVE_SPEC.replace("R2. The drafts", "The drafts"), CHANGE_LINE, "holds no R2"),
+        (MOVE_SPEC.replace("R3. A draft", "R2. A draft"), DROP_LINE, "holds R2 2 times"),
+        (MOVED_SPEC, CHANGE_LINE.replace("D1", "D2"), "R2 moved to Verification"),
+    ],
+    ids=["missing", "twice", "moved"],
+)
+def test_a_rewrite_the_spec_cannot_place_stops(tmp_path, capsys, spec, ledger, why) -> None:
+    """517 R12: an answer whose requirement the spec doesn't hold, holds twice, or shows moved to
+    Verification before it is a `rerun` stop naming the decision, to edit spec.md by hand."""
+    root = _amend_run(tmp_path, ledger, spec)
+    out = _verdicts(root, capsys)
+    assert (out["next"], out.get("way")) == ("stop", "rerun"), out
+    problem = next(p for p in out["problems"] if "D" in p and "R2" in p)
+    assert why in problem and problem.endswith("edit spec.md by hand, then rerun"), problem
+
+
+@pytest.mark.portable
+def test_amend_after_a_drop_numbers_past_it() -> None:
+    """517 R13: a dropped requirement keeps its number, so `amend` never gives it out again."""
+    dropped = factory.rewrite_spec(MOVE_SPEC, "R3", "drop", None, "D1")
+    assert dropped is not None
+    assert factory.amend_spec(dropped, AMEND_WORDS, "D2")[1] == "R4", dropped
+    assert "R3. ~~A draft" in dropped, dropped
+
+
+@pytest.mark.portable
+def test_changing_an_added_requirement_never_adds_it_again(tmp_path, capsys) -> None:
+    """517 R13: an item whose `(added by D<n>)` is followed by a change's mark still counts as
+    added, so `amend` never adds it a second time."""
+    root = _amend_run(tmp_path, AMEND_LINE)
+    spec = root / ".sdlc" / "work" / NAME / "spec.md"
+    assert _amend(root, capsys)[0] == 0
+    _rewrite_ledger(root, AMEND_LINE, CHANGE_LINE.replace("D1", "D2").replace("R2", "R4"))
+    assert _verdicts(root, capsys)["next"] == "rewrite"
+    assert _rewrite(root, capsys)[0] == 0
+    text = spec.read_text(encoding="utf-8")
+    assert f"R4. {CHANGE_WORDS} (added by D1) (changed by D2)\n" in text, text
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["amending"]) == ("review", None), out
+
+
+@pytest.mark.portable
+def test_move_takes_a_changed_requirements_words(tmp_path, capsys) -> None:
+    """517 R13: a requirement changed, then moved to Verification on a later answer, moves its new
+    words, and the change, made before the move, stops nothing after it."""
+    root = _amend_run(tmp_path, CHANGE_LINE)
+    spec = root / ".sdlc" / "work" / NAME / "spec.md"
+    assert _rewrite(root, capsys)[0] == 0
+    _rewrite_ledger(root, CHANGE_LINE, MOVE_LINE.replace("D1", "D2"))
+    assert _verdicts(root, capsys)["next"] == "move"
+    assert _move(root, capsys)[0] == 0
+    text = spec.read_text(encoding="utf-8")
+    assert f"the person's to check: {CHANGE_WORDS} (changed by D1)\n" in text, text
+    assert _verdicts(root, capsys)["next"] == "review"
+
+
+@pytest.mark.portable
+def test_an_untestable_line_for_a_dropped_requirement_stops_nothing(tmp_path, capsys) -> None:
+    """517 R13: an `- UNTESTABLE:` line for a requirement the spec shows dropped never sends the
+    run to the approver; one for a requirement still standing does."""
+    root = _amend_run(tmp_path, DROP_LINE, DROPPED_SPEC)
+    _build_report(root, 1, "- UNTESTABLE: R2: judged by eye\n")
+    _round(root, 1)
+    out = _verdicts(root, capsys)
+    assert (out["untestable"], out["exhausted"]) == ([], False), out
+    root = _amend_run(tmp_path / "standing", DROP_LINE, DROPPED_SPEC)
+    _build_report(root, 1, "- UNTESTABLE: R2: judged by eye\n- UNTESTABLE: R3: needs a clock\n")
+    _round(root, 1)
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["untestable"]) == ("approve", ["R3: needs a clock"]), out
+
+
+def test_decided_waits_for_the_rewrite(tmp_path, capsys, claude) -> None:
+    """517 R14: `decided` is refused while verdicts names `rewrite`, and runs once it is made."""
+    root = _amend_run(tmp_path, CHANGE_LINE)
+    folder = root / ".sdlc" / "work" / NAME
+    (folder / "runs").mkdir()
+    (folder / "runs" / "builder.sessions").write_text("s-1\n", encoding="utf-8")
+    assert _verdicts(root, capsys)["next"] == "rewrite"
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "decided", None, "D1")
+    assert code == 1 and any("rewrite" in r for r in out["refusals"]), out
+    assert claude() == [], "no agent ran"
+    assert _rewrite(root, capsys)[0] == 0
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "decided", None, "D1")
+    assert code == 0, out
+    assert len(claude()) == 1
+
+
+@pytest.mark.portable
+def test_rewrite_never_trips_the_builder_s_next_session(tmp_path, capsys, monkeypatch) -> None:
+    """517 R14: `rewrite` edits spec.md between sessions, so the builder resumed after it stops
+    nothing and leaves no `runs/edited.md`."""
+    root = _amend_run(tmp_path, DROP_LINE)
+    folder = root / ".sdlc" / "work" / NAME
+    (folder / "runs").mkdir()
+    (folder / "runs" / "builder.sessions").write_text("s-1\n", encoding="utf-8")
+    assert _rewrite(root, capsys)[0] == 0
+    assert (folder / "spec.md").read_bytes() == DROPPED_SPEC.encode("utf-8")
+    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, ["Answered."], None, None, []))
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "decided", None, "D1")
+    assert code == 0 and "problem" not in out, out
+    assert not (folder / factory.EDITED).exists()
 
 
 # ---------------------------------------------------------------- a step before the slow gate (448)

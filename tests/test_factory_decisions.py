@@ -1418,9 +1418,6 @@ def test_start_refuses_a_ready_or_unreadable_test_change(tmp_path, capsys) -> No
     decision.unlink()
     code, out = _run(capsys, factory.cmd_start, root, "008", "build")
     assert code == 1 and any("no decision.md" in r for r in out["refusals"])
-    decision.write_text(RECONSIDERED, encoding="utf-8")
-    code, out = _run(capsys, factory.cmd_start, root, "008", "spec")
-    assert code == 1 and "restart" not in out, "a spec never restarts"
 
 
 def test_restart_keeps_the_decision_as_history(tmp_path, capsys) -> None:

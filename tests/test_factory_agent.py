@@ -372,8 +372,8 @@ def test_start_with_model_fable_names_it_and_refuses_a_resumed_builder(
     tmp_path, capsys, monkeypatch
 ) -> None:
     """454 R8: `start --for build --model fable` shows the builder on Fable at both depths, at
-    the Fable effort, in a `fable` object, and writes no record; it refuses `--for spec`, a run
-    whose next builder session is resumed, and autopilot, writing nothing."""
+    the Fable effort, in a `fable` object, and writes no record; it refuses a run whose next
+    builder session is resumed, and autopilot, writing nothing."""
     root = _change(tmp_path, tier=1, stage="plan")
     folder = root / ".sdlc" / "work" / NAME
     code, out = _run(capsys, factory.cmd_start, root, "008", "build", "fable")
@@ -389,10 +389,6 @@ def test_start_with_model_fable_names_it_and_refuses_a_resumed_builder(
     assert not (folder / factory.FABLE_RECORD).exists(), "start shows it; fable records it"
     code, out = _run(capsys, factory.cmd_start, root, "008", "build")
     assert code == 0 and out["fable"] is None and out["models_at"]["full"]["builder"] == "opus"
-
-    spec = _change(tmp_path / "spec", tier=2, stage="plan")
-    code, out = _run(capsys, factory.cmd_start, spec, "008", "spec", "fable")
-    assert code == 1 and any("--model fable" in r for r in out["refusals"]), out
 
     _staged(root, "build")
     code, out = _run(capsys, factory.cmd_start, root, "008", "build", "fable")

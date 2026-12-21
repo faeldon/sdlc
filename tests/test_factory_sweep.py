@@ -160,6 +160,7 @@ WRITERS = {
     "tell": ["tell", "008", "--to", "direction"],
     "move": ["move", "008"],
     "amend": ["amend", "008"],
+    "rewrite": ["rewrite", "008"],
     "upgrade": ["upgrade", "008"],
     "restart": ["restart", "008"],
     "park": ["park", "008", "--clear"],
@@ -213,9 +214,9 @@ def test_the_owed_record_reads_back() -> None:
 OWED_BY = {
     "build": "supervisor", "gate": "supervisor", "fix": "supervisor", "review": "supervisor",
     "arbitrate": "supervisor", "rework": "supervisor", "approve": "supervisor",
-    "direct": "supervisor", "move": "supervisor", "amend": "supervisor", "upgrade": "supervisor",
-    "precheck": "supervisor", "handback": "supervisor", "decide": "person", "parked": "wait",
-    "done": "wait",
+    "direct": "supervisor", "move": "supervisor", "amend": "supervisor", "rewrite": "supervisor",
+    "upgrade": "supervisor", "precheck": "supervisor", "handback": "supervisor",
+    "decide": "person", "parked": "wait", "done": "wait",
 }  # fmt: skip
 
 

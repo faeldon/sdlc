@@ -285,7 +285,7 @@ def _parser(description: str, required: bool) -> argparse.ArgumentParser:
 HELP_ORDER = (
     "config", "start", "seed", "open-seed", "fresh", "verdicts", "decisions", "ask", "carry",
     "defuse", "snapshot", "gate", "check", "park", "shots", "write-spec", "stage", "hold",
-    "urgent", "restart", "upgrade", "move", "precheck",
+    "urgent", "restart", "upgrade", "move", "rewrite", "precheck",
     "agent", "sdlc-path", "land-check", "land", "resolve", "train", "land-verdicts", "accept",
     "cases", "ready", "sweep", "escapes", "report-dir", "score", "slice", "answer",
     "autopilot",
@@ -391,10 +391,10 @@ FABLE_SPEND = (
 )
 # The stages a factory step moves a change between. `shipped` stays `sdlc ship`'s alone.
 STAGES = ("plan", "design", "build", "test")
-# What each step may start from. A build left at `stage: build` by a run that stopped resumes; a
-# Tier 2 at `plan` starts with the spec-writer's draft, shown before the run's one gate.
+# What each step may start from: a build alone, since the factory's spec skill was retired (517).
+# A build left at `stage: build` by a run that stopped resumes; a Tier 2 at `plan` starts with the
+# spec-writer's draft, shown before the run's one gate.
 STARTS = {
-    "spec": {(2, "plan")},
     "build": {(2, "plan"), (2, "design"), (2, "build"), (1, "plan"), (1, "build")},
 }
 # The approver's answer on a `checks.md` changed since the person's yes (`--task land-checks`).
@@ -465,6 +465,20 @@ MOVE_ANSWER_RE = re.compile(r"^move (R\d+) to verification\b", re.I)
 # `amend` adds one numbered item to `## Requirements` (`amend_spec()`), marked `(added by D<n>)`,
 # and the spec itself is the record of it.
 AMEND_ANSWER_RE = re.compile(r"^add a requirement:\s*(\S.*?)\s*$", re.I)
+# A Tier 2 requirement changed or dropped (517 R7), on the person's answer to a blocking decision,
+# which starts `change R<n> to: <words>` or `drop R<n>` in any case, read before any
+# ` @ <version>`: `rewrite` edits the requirement in place (`rewrite_spec()`), its number kept and
+# its last mark `(changed by D<n>)` or `(dropped by D<n>)`, and the spec itself is the record of
+# it. After a drop's id, anything is the person's reason, kept in the ledger alone. An option that
+# merely starts either way, words or none, is the person's to answer (`REWRITE_OPTION_RE`, R15).
+CHANGE_ANSWER_RE = re.compile(r"^change (R\d+) to:\s*(\S.*?)\s*$", re.I)
+DROP_ANSWER_RE = re.compile(r"^drop (R\d+)\b", re.I)
+REWRITE_OPTION_RE = re.compile(r"^(?:change R\d+ to:|drop R\d+\b)", re.I)
+# The marks that end a requirement item's text: an `(added by D<m>)` `amend` wrote, then the last
+# `rewrite`'s `(changed by D<k>)` or `(dropped by D<k>)` (`rewrite_marks()`).
+REWRITE_MARKS_RE = re.compile(
+    r"^(.*?)(?:\s*(\(added by D\d+\)))?(?:\s*\((changed|dropped) by (D\d+)\))?\s*$", re.S
+)
 # A requirement's first line in `## Requirements`: a list marker and `**` may come before `R<n>.`.
 REQ_ITEM_RE = re.compile(r"^(\s*(?:\d+\.\s+|[-*]\s+)?(\*\*)?(R\d+)\.(?(2)\*\*)?)\s*(.*)$")
 # A line that starts another item, any list marker or a requirement's id, ending the one before.
@@ -2321,15 +2335,6 @@ def _upgraded_spec(root: Path, folder: Path) -> str:
     return _requirements_preview(text, path.relative_to(root))
 
 
-def spec_question(root: Path, change: str) -> str:
-    """The spec gate's question, worded here as `build_question()` is, so the skill never words
-    its own: the folder its yes writes `spec.md` into, and the stage it moves to."""
-    return (
-        f"Write this as {work_rel(root)}/{change}/spec.md and advance the change to stage: design? "
-        "(yes / revise a requirement)"
-    )
-
-
 # ---------------------------------------------------------------- the short question (499)
 # A build's, a seed's and a landing's question come in two texts from the one output: `question`,
 # the short form a person reads, and `details`, the long builder's text up to its answers, which
@@ -2523,7 +2528,7 @@ def cmd_start(root: Path, ident: str, purpose: str, model: str | None = None) ->
     reason is that it still waits on its changes (`only_waiting()`) is left unspent, so
     it still starts by itself once they land (421). Never under autopilot, which asks nothing.
     `model` `fable` shows the run with the builder on Fable (454 R8), recorded by `fable` after the
-    yes, never here. A spec or a build that may start gives `notes`, the design notes' absolute
+    yes, never here. A build that may start gives `notes`, the design notes' absolute
     path in this checkout (`CHANGE_NOTES`), whether they exist and their lines, having made
     `.sdlc/reports/` ignore itself first, so notes the supervisor writes there are never
     committed (486 R7); null otherwise."""
@@ -2545,7 +2550,7 @@ def cmd_start(root: Path, ident: str, purpose: str, model: str | None = None) ->
             out["refusals"].append(f"couldn't record the intent's closes: in the ledger: {e}")
     # Where the supervisor may write the design notes, ignored by git before they exist (486 R7).
     out["notes"] = None
-    if purpose in ("spec", "build") and not out["refusals"]:
+    if purpose == "build" and not out["refusals"]:
         _reports(root)
         out["notes"] = _notes(root / CHANGE_NOTES, str(root.resolve() / CHANGE_NOTES))
     return emit(out, 1 if out["refusals"] else 0)
@@ -2621,10 +2626,8 @@ def _start_out(
         out["refusals"].append(
             f"{purpose} starts from {allowed}; {folder.name} is tier {tier} at stage: {stage}"
         )
-        if purpose == "spec" and tier == 1:
-            out["refusals"].append("a Tier 1 change has no spec: its intent's Approach is the spec")
     if fable:
-        out["refusals"] += fable_refusals(root, purpose, stage, out)
+        out["refusals"] += fable_refusals(root, stage, out)
     # Each role's model and effort, at either depth, so the gate shows the run's cost before it
     # starts: the builder on Fable by `--model fable`, or by the person's record for the run
     # (454 R8, R11), so a rerun inside a Fable run shows it too.
@@ -2640,10 +2643,8 @@ def _start_out(
         offered = not chosen and not is_fable(model_for("builder", cfg, tier, "full"))
         why = fable_reasons(root, ident, folder, restart) if offered else []
         out["fable"] = fable_offer(False, restart["round"], offered, why)
-    # Each gate's question, worded by the script. The build gate's gate and depth clauses are the
-    # base branch's, so with none it refuses rather than say there is no gate.
-    if purpose == "spec" and not out["refusals"]:
-        out["question"] = spec_question(root, folder.name)
+    # The gate's question, worded by the script. Its gate and depth clauses are the base
+    # branch's, so with none it refuses rather than say there is no gate.
     if purpose == "build" and not out["refusals"] and out["base"] is None:
         out["refusals"].append("no base branch: set [git] base in .sdlc/config.toml")
     # A stop a rerun alone can't clear (264): its reask is named by this yes, and run after it.
@@ -3308,9 +3309,47 @@ def amend_answers(ledger: list[dict], by: str = "person") -> list[dict]:
     return found
 
 
+def rewrite_answers(ledger: list[dict], by: str = "person") -> list[dict]:
+    """Every ledger line that changes or drops a requirement (517 R7): blocking, ticked and
+    decided by `by`, the person unless asked otherwise (never superseded), its answer, before any
+    ` @ <version>`, starting `change R<n> to: <words>` or `drop R<n>`. Each with `requirement`,
+    `kind` (`change` or `drop`) and `words`, a change's words (a drop's are None). Only the
+    person's rewrite a requirement; `rewrite` asks for autopilot's to say why it refuses."""
+    found = []
+    for d in ledger:
+        if d["kind"] != "blocking" or d["decided_by"] != by:
+            continue
+        answer = answer_version(d["answer"] or "")[0]
+        if m := CHANGE_ANSWER_RE.match(answer):
+            found.append(d | {"requirement": m.group(1).upper(), "kind": "change",
+                              "words": m.group(2)})  # fmt: skip
+        elif m := DROP_ANSWER_RE.match(answer):
+            found.append(d | {"requirement": m.group(1).upper(), "kind": "drop", "words": None})
+    return found
+
+
 def added_by(decision: str) -> str:
     """The mark that ends an item `amend` added on `decision`: its record and its rerun's guard."""
     return f"(added by {decision})"
+
+
+def changed_by(decision: str) -> str:
+    """The mark that ends an item `rewrite` changed on `decision` (517 R9)."""
+    return f"(changed by {decision})"
+
+
+def dropped_by(decision: str) -> str:
+    """The mark that ends an item `rewrite` dropped on `decision` (517 R10)."""
+    return f"(dropped by {decision})"
+
+
+def rewrite_marks(text: str) -> dict:
+    """An item's text read from its end (517 R11): `body`, the words before its marks; `added`,
+    an `(added by D<m>)` mark or None; `kind` and `decision`, the last rewrite's (`change` or
+    `drop`, and its `D<k>`), or None."""
+    m = REWRITE_MARKS_RE.match(text)
+    kind = {"changed": "change", "dropped": "drop"}.get(m.group(3))
+    return {"body": m.group(1), "added": m.group(2), "kind": kind, "decision": m.group(4)}
 
 
 def amend_spec(text: str, words: str, decision: str) -> tuple[str, str] | None:
@@ -3341,8 +3380,9 @@ def amend_spec(text: str, words: str, decision: str) -> tuple[str, str] | None:
 def requirement_items(text: str) -> list[dict]:
     """`spec.md`'s `## Requirements` items, each its id, its first and past-last line (in
     `text.splitlines(keepends=True)`), its prefix (marker and `R<n>.`), its text with the prefix
-    dropped and its lines joined by single spaces, and whether it is `moved`. An item runs on
-    until a blank line, a line starting another item, or a heading of any level."""
+    dropped and its lines joined by single spaces, and whether it is `moved` or `dropped` (its
+    text ends `(dropped by D<n>)`, 517 R10). An item runs on until a blank line, a line starting
+    another item, or a heading of any level."""
     lines = text.splitlines(keepends=True)
     start = next((i for i, x in enumerate(lines) if x.rstrip() == "## Requirements"), None)
     if start is None:
@@ -3364,7 +3404,8 @@ def requirement_items(text: str) -> list[dict]:
         words = [m.group(4).strip()] + [x.strip() for x in lines[i + 1 : j]]
         body = " ".join(w for w in words if w)
         items.append({"id": m.group(3), "start": i, "end": j, "prefix": m.group(1),
-                      "text": body, "moved": body.startswith(MOVED)})  # fmt: skip
+                      "text": body, "moved": body.startswith(MOVED),
+                      "dropped": rewrite_marks(body)["kind"] == "drop"})  # fmt: skip
         i = j
     return items
 
@@ -3390,6 +3431,39 @@ def move_spec(text: str, requirement: str, decision: str) -> str | None:
         lines[end - 1] += "\n"
     line = f"- {requirement} (moved by {decision}), the person's to check: {item['text']}\n"
     lines[end:end] = ([] if MOVED_LINE_RE.match(lines[end - 1]) else ["\n"]) + [line]
+    return "".join(lines)
+
+
+def rewrite_spec(
+    text: str, requirement: str, kind: str, words: str | None, decision: str
+) -> str | None:
+    """`text` with `requirement` changed or dropped by `decision` (517 R9, R10): its block (the
+    item, and the lines straight after it up to a blank line, a heading or a line starting another
+    requirement's id, its sub-bullets among them) made one line, its prefix as written. A change
+    is `<prefix> <words>`, a drop `<prefix> ~~<the block's text, marks aside>~~`; either then any
+    `(added by D<m>)` the item had, then `(changed by D<n>)` or `(dropped by D<n>)`, the mark
+    a rerun finds. Every other byte is kept. None when the spec holds not exactly one unmoved item
+    for it."""
+    found = [x for x in requirement_items(text) if x["id"] == requirement]
+    if len(found) != 1 or found[0]["moved"]:
+        return None
+    item, lines = found[0], text.splitlines(keepends=True)
+    head = next(i for i, x in enumerate(lines) if x.rstrip() == "## Requirements")
+    end = next((i for i in range(head + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    at = item["end"]
+    while (
+        at < end
+        and lines[at].strip()
+        and not (HEADING_LINE_RE.match(lines[at]) or REQ_ID_RE.match(lines[at]))
+    ):
+        at += 1
+    block = " ".join(w for w in [item["text"], *(x.strip() for x in lines[item["end"] : at])] if w)
+    marks = rewrite_marks(block)
+    new = f"~~{marks['body']}~~" if kind == "drop" else words
+    added = f" {marks['added']}" if marks["added"] else ""
+    mark = dropped_by(decision) if kind == "drop" else changed_by(decision)
+    ending = "\n" if lines[at - 1].endswith("\n") else ""
+    lines[item["start"] : at] = [f"{item['prefix']} {new}{added} {mark}{ending}"]
     return "".join(lines)
 
 
@@ -4414,15 +4488,18 @@ AUTOPILOT_RECONSIDERS = "reconsidering the approach is the person's: autopilot n
 
 AUTOPILOT_AMENDS = "adding a requirement to the spec is the person's"
 
+AUTOPILOT_REWRITES = "changing or dropping a requirement is the person's"
+
 AUTOPILOT_PERSON = "a step before the slow gate is the person's to do: autopilot never answers one"
 
 
 def autopilot_answer(entry: dict) -> tuple[str | None, str | None]:
     """What autopilot answers an open ledger line with, and why it can't: a default its assumed
     default (`KEPT_ANSWER`), a blocking line the first `- OPTION:` its raiser gave, its
-    recommendation. A blocking line with none, or whose first is `upgrade to Tier 2` (216 R18) or
-    `move R<n> to Verification` (241 R15), is the person's; so is a look, and the reconsider line
-    (465 R12): an actionable look and the approach are the person's choice."""
+    recommendation. A blocking line with none, or whose first is `upgrade to Tier 2` (216 R18),
+    `move R<n> to Verification` (241 R15), or `change R<n> to:` or `drop R<n>` (517 R15), is the
+    person's; so is a look, and the reconsider line (465 R12): an actionable look and the approach
+    are the person's choice."""
     if entry["kind"] == "default":
         return run_records.KEPT_ANSWER, None
     if entry["kind"] == "look":
@@ -4441,6 +4518,8 @@ def autopilot_answer(entry: dict) -> tuple[str | None, str | None]:
         return None, AUTOPILOT_UPGRADES
     if MOVE_ANSWER_RE.match(answer):
         return None, AUTOPILOT_MOVES
+    if REWRITE_OPTION_RE.match(answer):
+        return None, AUTOPILOT_REWRITES
     return answer, None
 
 
@@ -4759,6 +4838,9 @@ def cmd_verdicts(
       a Tier 2 change: run `move`.
     - `amend`: the person answered `amending`, a blocking decision, `add a requirement: <words>`,
       on a Tier 2 change whose spec doesn't hold it yet: run `amend`, then `decided` (378 R11).
+    - `rewrite`: the person answered `rewriting`, a blocking decision, `change R<n> to: <words>`
+      or `drop R<n>`, on a Tier 2 change whose spec doesn't show it yet: run `rewrite`, then
+      `decided` (517 R8).
     - `upgrade`: the person answered `upgrading`, a blocking decision, `upgrade to Tier 2`, on a
       Tier 1 change: run `upgrade`. A record left with the tier still 1 names it again, to finish.
     - `spec`: an upgraded change (`upgraded`) owes its spec before round `round` builds: draft it
@@ -5759,16 +5841,13 @@ def fable_offer(chosen: bool, rnd: int, offered: bool = False, why: list[str] = 
             "recommended": bool(offered and why), "why": list(why), "preview": None}  # fmt: skip
 
 
-def fable_refusals(root: Path, purpose: str, stage: str | None, start: dict) -> list[str]:
-    """Why `--model fable` can't name Fable for this run (454 R8): autopilot's run, a spec's
-    gate, or a next builder session that would be resumed, not new: a patch round's always is
-    (456 R9)."""
+def fable_refusals(root: Path, stage: str | None, start: dict) -> list[str]:
+    """Why `--model fable` can't name Fable for this run (454 R8): autopilot's run, or a next
+    builder session that would be resumed, not new: a patch round's always is (456 R9). `start`
+    takes `--for build` alone, so the run is always a build's."""
     out = []
     if autopilot_running(root):
         out.append("autopilot never runs a session on Fable: only the person's word puts one there")
-    if purpose != "build":
-        out.append(f"--model fable is for --for build: the builder alone runs on Fable, not a "
-                   f"{purpose}")  # fmt: skip
     if stage == "build" or start.get("upgraded") or start.get(REASK) or start.get("patch"):
         out.append(
             "the run's next builder session would be resumed, not new: Fable starts only with a "
@@ -7165,6 +7244,53 @@ def cli_amend(root: Path, args) -> int:
     return cmd_amend(root, args.id)
 
 
+@memo_call
+def cmd_rewrite(root: Path, ident: str) -> int:
+    """Change or drop a Tier 2 requirement, once the person's answer to a blocking decision said
+    so (517 R9 to R12): refused unless `verdicts` names `rewrite`, and for a line autopilot
+    decided or a Tier 1 change. One fixed edit of `spec.md` (`rewrite_spec()`), no model in it,
+    the requirement's number kept; a rerun finds its mark, and `verdicts` names `rewrite` no more.
+    Commits nothing, and writes nothing else."""
+    folder, refusal = find_change(root, ident)
+    if refusal:
+        return emit({"refusals": [refusal]}, 1)
+    out = {"change": folder.name}
+    if change_tier(folder) != 2:
+        return emit({**out, "refusals": ["rewrite takes a Tier 2 change: a Tier 1 has no "
+                                         "numbered requirements to change"]}, 1)  # fmt: skip
+    robot = [d["id"] for d in rewrite_answers(read_ledger(folder), "autopilot")]
+    state, refusal = run_state.loop_state(root, ident, None)
+    if refusal:
+        return emit({**out, "refusals": [refusal]}, 1)
+    if state["next"] != "rewrite":
+        why = f"verdicts says {state['next']!r}, not 'rewrite'"
+        if robot:
+            why += (f": {', '.join(robot)} was decided by autopilot, and changing or dropping a "
+                    "requirement is the person's")  # fmt: skip
+        return emit({**out, "refusals": [why]}, 1)
+    rewriting = state["rewriting"]
+    out.update({k: rewriting[k] for k in ("decision", "requirement", "kind")})
+    spec = folder / "spec.md"
+    text = rewrite_spec(
+        spec.read_text(encoding="utf-8"), rewriting["requirement"], rewriting["kind"],
+        rewriting["words"], rewriting["decision"],
+    )  # fmt: skip
+    if text is None:
+        why = f"spec.md holds no one unmoved {rewriting['requirement']} to rewrite: edit it by hand"
+        return emit({**out, "refusals": [why]}, 1)
+    spec.write_text(text, encoding="utf-8", newline="\n")
+    return emit({**out, "spec": spec.relative_to(root).as_posix(), "refusals": []})
+
+
+@command(
+    "rewrite",
+    "change or drop a Tier 2 requirement on the person's answer",
+    arg("id"),
+)
+def cli_rewrite(root: Path, args) -> int:
+    return cmd_rewrite(root, args.id)
+
+
 # Where the build skill puts the person's words for `tell`, with `Write`: never on a command line.
 TELL_FILE = Path("runs") / "tell.md"
 # And, beside it, the person's own words a clarified text in `TELL_FILE` restates (497 R1).
@@ -7918,10 +8044,12 @@ WAYS_WHY = {
 # `run_state.py` gives `out["next"]` and holds it to this list and the table.
 STEPS = (
     "build", "gate", "fix", "review", "arbitrate", "rework", "approve", "decide", "move",
-    "amend", "upgrade", "spec", "parked", "direct", "precheck", "handback", "done", "stop",
+    "amend", "rewrite", "upgrade", "spec", "parked", "direct", "precheck", "handback", "done",
+    "stop",
 )  # fmt: skip
 OWED_WRITERS = (
-    "agent", "gate", "check", "precheck", "tell", "move", "amend", "upgrade", "restart", "park",
+    "agent", "gate", "check", "precheck", "tell", "move", "amend", "rewrite", "upgrade",
+    "restart", "park",
 )  # fmt: skip
 # The steps the person takes, and those that wait on the clock or are done: every other is the
 # supervisor's (R3).
@@ -9554,6 +9682,14 @@ def _task_prompt(
                 f"verdicts says 'move': {moving['decision']} moves {moving['requirement']} to "
                 "Verification first, with `factory.py move`, so the builder is resumed on the spec "
                 "it builds to"
+            )
+        if state["next"] == "rewrite":
+            rewriting = state["rewriting"]
+            verb = "changes" if rewriting["kind"] == "change" else "drops"
+            return (
+                f"verdicts says 'rewrite': {rewriting['decision']} {verb} "
+                f"{rewriting['requirement']} first, with `factory.py rewrite`, so the builder is "
+                "resumed on the spec it builds to"
             )
         if state["next"] in ("upgrade", "spec") or (
             upgrade and state["next"] == "build" and rnd == upgrade["round"]
@@ -12371,13 +12507,12 @@ def cmd_seed_start(root: Path, seed: str, purpose: str, model: str | None = None
     (`ids`) and the base branch's `commands.worktree_setup`. Its one write is `shown`, in the seed
     folder: the hashes of the draft intent and a Tier 2's spec draft, the ids and the setup
     command, and the design notes' hash or null, which `open-seed` checks before it makes the
-    change. Refused, writing nothing, for
-    any purpose but a build, with no `entry.md` or no draft, a tier that isn't 1 or 2, no slug, a
-    Tier 2 with no spec draft, a nit of the group missing from the drafts' `Nits taken in:` line
-    (`missing_nits()`), a `depends_on:` that leaves out a change the group's `After:` seeds wait
-    on (`missing_waits()`), or no base. A Tier 2 with no spec draft, no nit in the group and a
-    `depends_on:` wait is asked the hold alone (`hold_only`, 294 R9): it opens with no spec,
-    held at `stage: plan`, and its spec is drafted when the hold is released. `model` `fable`
+    change. Refused, writing nothing, with no `entry.md` or no draft, a tier that isn't 1 or 2, no
+    slug, a Tier 2 with no spec draft, a nit of the group missing from the drafts' `Nits taken
+    in:` line (`missing_nits()`), a `depends_on:` that leaves out a change the group's `After:`
+    seeds wait on (`missing_waits()`), or no base. A Tier 2 with no spec draft, no nit in the
+    group and a `depends_on:` wait is asked the hold alone (`hold_only`, 294 R9): it opens with no
+    spec, held at `stage: plan`, and its spec is drafted when the hold is released. `model` `fable`
     shows the run with its builder on Fable, as `start` does for a change (454 R8), refused under
     autopilot. It always gives `notes`, the seed's design notes (`SEED_NOTES`), relative to the
     main checkout, whether they exist and their lines; with them, the preview names them in one
@@ -12405,9 +12540,7 @@ def cmd_seed_start(root: Path, seed: str, purpose: str, model: str | None = None
     out["notes"] = _notes(notes, notes.relative_to(main).as_posix())
     spec_draft = folder / run_records.SPEC_DRAFT
     no_spec = f"no spec draft yet: run agent {seed} --task spec first"
-    if purpose != "build":
-        refusals.append(f"a seed starts only a build, not a {purpose}: /sdlc-factory:build {seed}")
-    elif ids is None:
+    if ids is None:
         refusals.append(f"no entry.md in {out['folder']}: run seed {seed} first")
     elif text is None:
         refusals.append(f"no draft intent.md in {out['folder']}: run seed {seed}, then draft it")
@@ -12422,7 +12555,7 @@ def cmd_seed_start(root: Path, seed: str, purpose: str, model: str | None = None
             f"add it, then run start {seed} again"
         )
     if fable:
-        refusals += fable_refusals(main, purpose, None, out)
+        refusals += fable_refusals(main, None, out)
     out["ids"] = ids
     # A nit the drafts take in beyond the group must be free (371 R14): `sdlc.py nits` is read
     # only then, so drafts taking in none cost no `sdlc.py` call.

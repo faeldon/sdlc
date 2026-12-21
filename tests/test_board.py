@@ -1083,11 +1083,11 @@ def test_a_designing_card_shows_its_spec_step(repo) -> None:
 
     # The card's next step follows the track: wait while it runs, answer once the draft is in.
     assert cards["020-spec-running"]["next"] == (
-        "the factory is drafting its spec: wait for it, or /sdlc-factory:spec 020 if its "
+        "the factory is drafting its spec: wait for it, or /sdlc-factory:build 020 if its "
         "session ended"
     )
     assert cards["021-spec-waits"]["next"] == (
-        "answer the spec draft's question in the session running /sdlc-factory:spec 021 (rerun "
+        "answer the spec draft's question in the session running /sdlc-factory:build 021 (rerun "
         "it if that session ended)"
     )
 
@@ -1628,11 +1628,11 @@ PRECEDENCE = [
     # 319: a spec the factory drafts, running and waiting on the person's yes.
     ("spec running",
      {"stage": "plan", "mode": "factory", "progress": {"kind": "spec", "paused": False}},
-     "the factory is drafting its spec: wait for it, or /sdlc-factory:spec 016 if its session "
+     "the factory is drafting its spec: wait for it, or /sdlc-factory:build 016 if its session "
      "ended"),
     ("spec waits",
      {"stage": "plan", "mode": "factory", "progress": {"kind": "spec", "paused": True}},
-     "answer the spec draft's question in the session running /sdlc-factory:spec 016 (rerun it "
+     "answer the spec draft's question in the session running /sdlc-factory:build 016 (rerun it "
      "if that session ended)"),
     ("red gate", {"gate": {"current": True, "verdict": "FAIL"}},
      "the gate is red: read build/gate.md, fix it, then sdlc.py gate 016"),
