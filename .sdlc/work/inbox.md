@@ -7,33 +7,6 @@ Seeds, not a backlog. `/sdlc:intent` promotes one into a change.
 Ready-and-waiting is 29% of a factory change's lead time (n 117), and 92% of it is "rest": no train, dialog, gate, slot or check was timed. It is the largest share of lead time with no cause, larger than the gate's 6%. Time the stretch from `stage: test` to the first landing step as a cause of its own (ready, no landing started), so the next retrospective can say whether it is the person's choice or something the factory could shorten. Raised by the retrospective of 2026-12-20.
 Theme: retro
 
-## [2026-12-20-30] [idea] The board's card shows a patch round in progress
-
-A change in a patch round shows no progress on its board card: the round track knows build rounds (B<n>) and landing rounds (L<n>) only, so while the builder, gate and reviewers work on a patch, the card has no `→ now:` line, and the only sign is the next-step text ("the factory is patching it, in patch round 1"). Seen on 484's patch round 1, which built D6, was gated and reviewed by four reviewers, with nothing on its card saying so.
-
-The card should say `→ now: patching · <step>` (`P<k>` beside the B and L rows), with the patch round's steps as the build round's are shown (build, gate, review, done or stopped), and a short line of what is being patched: the answers and kept lines the round builds, by id (D6), not their full text. Kept concise: one row and one line, as a build round's.
-
-A change at `stage: shipped` that a train put back shows not even the next-step text, which only `stage: test` gets, so its patch round leaves no sign on its card at all (seen on 495's patch round 2). The P rows also show a change collecting patch rounds, a hint that a rebuild may suit it better.
-Theme: factory
-Raised 2026-12-20.
-
-## [2026-12-21-5] [idea] A host's deploy that hands the rest to the person reads as waiting on them, not as stopped with an error
-
-When a host's `[commands] land_deploy` runs the session's own steps and hands the rest to the
-person, the host's script exits with a code it reserves for that handover, and may print a JSON
-line with the person's command (`"command": "! <runner> deploy -- <NNN>"`). Close's
-`_step_deploy()` reads any nonzero exit as stopped, so the board's deploy card shows `deploy ·
-stopped` with the task runner's own error line, which reads as a failure: a person took it for a
-bug. A host lists its handover exit codes beside `land_deploy` in core config, `[commands]
-land_deploy_handover = [77]` (core, since close runs `land_deploy`); a deploy exiting with one shows
-as `deploy · waiting on you`, with the person's command when its script printed one, any other
-nonzero exit stays stopped, and `sdlc.py deployed <NNN>` clears either. Never reuse `[park] exit`:
-a park is a busy resource retried before a deadline, and a handover is the person's next step that
-nothing retries, so one shared code would make each look like the other.
-Theme: deploy
-Origin: host
-Raised 2026-12-21.
-
 ## [2026-12-21-6] [idea] Landing changes through pull requests, for teams
 
 Close lands a change by fast-forwarding main locally. A team that reviews through pull requests
@@ -74,3 +47,15 @@ Severity: high
 Paths: plugins/factory/scripts/landing.py
 Introduced by: 456-answers-built-before-landing
 Theme: landing
+
+## [2026-12-22-4] [idea] Decide whether land_deploy_handover is a landing commands signal
+
+Left undone by 516-cards-say-whats-happening, carried forward when it landed: `landing.py`'s `CLOSE_KEYS` (the keys whose change a landing flags as a `commands` signal) doesn't name `land_deploy_handover`. It decides no command a close runs, only how one exit reads, so the spec left it out; but a change that sets it in a batch changes how a later change's deploy reads in the same train. Worth a look whether it should be a signal too.
+See .sdlc/work/516-cards-say-whats-happening/notes.md in its commit.
+Raised 2026-12-22.
+
+## [2026-12-22-5] [idea] Make status's Landing line say a patch round is running
+
+Left undone by 516-cards-say-whats-happening, carried forward when it landed: `status`'s Landing line for a put-back change still says `→ /sdlc-factory:land NNN` while a patch round runs on it; R16 fixed the board's next step alone. `status` builds that line in `_close_line()`, apart from `board.next_action()`.
+See .sdlc/work/516-cards-say-whats-happening/notes.md in its commit.
+Raised 2026-12-22.
