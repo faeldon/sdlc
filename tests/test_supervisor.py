@@ -657,6 +657,24 @@ def test_the_hook_points_back_and_is_silent_in_an_agents_session(
     assert code == 0 and out.strip() == f"After a context summary, read {prompt} again.", out
 
 
+def test_the_hook_leads_a_named_line_with_its_name(tmp_path, capsys, monkeypatch) -> None:
+    """504: a named line's hook line leads with its name, as `status` does, each line of its
+    words indented beneath; a line with no name prints its words as before; ranked first."""
+    root, tree = _scene(tmp_path)
+    _words(root, "no name here")
+    assert _instruct(capsys, tree, None)[0] == 0
+    _words(root, "build 288's milestones\nthen the rest")
+    _name(root, "Build the newer milestones")
+    assert _instruct(capsys, tree, None, "1")[0] == 0
+    code, out = _hook(capsys, monkeypatch, root)
+    assert code == 0, out
+    lines = out.splitlines()
+    assert "- S2 #1: Build the newer milestones" in lines, out
+    named = lines.index("- S2 #1: Build the newer milestones")
+    assert lines[named + 1 : named + 3] == ["  build 288's milestones", "  then the rest"], out
+    assert "- S1: no name here" in lines and lines.index("- S1: no name here") > named, out
+
+
 # ---------------------------------------------------------------- R10, R12: start
 
 

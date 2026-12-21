@@ -7270,7 +7270,9 @@ def cmd_tell(root: Path, ident: str, to: str, clarified: bool = False) -> int:
     if to == "direction":
         n = 1 + max((int(m.group(1)) for m in map(R_LINE_RE.match, lines) if m), default=0)
         ident_r = f"R{n}"
-        if re.search(rf"\b{ident_r} \(", was or ""):
+        # Only at a line's start, ticked or not, is a clash (504): the id inside a line's
+        # text, the person's words saying `R<n> (`, is none.
+        if re.search(rf"^\s*(?:- \[[ x]\] )?{ident_r} \(", was or "", re.M):
             why = f"{ident_r} is in decisions.md already, in a line tell doesn't read: fix it"
             return emit({**out, "refusals": [why]}, 1)
         body = was if was is not None else "# Decisions\n\n"
@@ -7603,7 +7605,8 @@ def cmd_instruct_hook(root: Path) -> int:
     """`instruct --hook` (485 R12), the factory's `SessionStart` hook after a context summary:
     plain text, never JSON, for the session's context. In an agent's session
     (`AGENT_SESSION_ENV`) nothing. Else a line telling the session to read `orienting.md` again,
-    by its path in the running plugin; then, inside git, the open lines in rank order, or that
+    by its path in the running plugin; then, inside git, the open lines in rank order, each led
+    by its name with its words indented beneath, or by its words with no name (504), or that
     none is open, and any problem reading the ledger. Writes nothing, opens no lock, and exits 0
     whatever it meets."""
     if os.environ.get(AGENT_SESSION_ENV):
@@ -7616,7 +7619,11 @@ def cmd_instruct_hook(root: Path) -> int:
                        "No open instructions.")  # fmt: skip
             for line in lines:
                 rank = f" #{line['rank']}" if line["rank"] is not None else ""
-                out.append(f"- {line['id']}{rank}: {line['words']}")
+                if line.get("name"):  # name-led, as `status` prints it (504)
+                    out.append(f"- {line['id']}{rank}: {line['name']}")
+                    out += [f"  {w}" for w in line["words"].splitlines()]
+                else:
+                    out.append(f"- {line['id']}{rank}: {line['words']}")
             out += [f"- problem: {p}" for p in problems]
     except Exception as e:  # noqa: BLE001 - a hook never fails the session it starts
         out.append(f"- problem: couldn't read the supervisor ledger: {e}")

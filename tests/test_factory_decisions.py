@@ -2911,6 +2911,30 @@ def test_tell_refuses_outside_build(tmp_path, capsys) -> None:
     assert (folder / "decisions.md").read_text(encoding="utf-8") == clash
 
 
+@pytest.mark.usefixtures("as_the_person")
+@pytest.mark.portable
+def test_tell_clashes_only_on_an_id_at_a_lines_start(tmp_path, capsys) -> None:
+    """504: the next `R<n> (` inside a line's text is no clash, and `tell` takes the direction;
+    a line starting with that id, ticked or not, still refuses, writing nothing."""
+    root = _change(tmp_path, stage="build")
+    folder = root / ".sdlc" / "work" / NAME
+    text = (
+        "# Decisions\n\n- [x] R1 (person, direction): Keep R2 (the dashes) as they are.\n"
+        "  - CLARIFIED FROM: and R2 (the dots) too\n"
+    )
+    (folder / "decisions.md").write_text(text, encoding="utf-8", newline="\n")
+    _tell(root, "Two.")
+    code, out = _run(capsys, factory.cmd_tell, root, "008", "direction")
+    assert code == 0 and out["id"] == "R2", out
+    for box in ("x", " "):
+        clash = f"# Decisions\n\n  - [{box}] R1 (person, direction): One.\n"
+        (folder / "decisions.md").write_text(clash, encoding="utf-8", newline="\n")
+        _tell(root, "Three.")
+        code, out = _run(capsys, factory.cmd_tell, root, "008", "direction")
+        assert code == 1 and "R1" in out["refusals"][0], out
+        assert (folder / "decisions.md").read_text(encoding="utf-8") == clash
+
+
 # ---------------------------------------------------------------- a clarified direction (497)
 
 CLARIFIED = "List the drafts newest first, ten a page. This replaces R1's oldest-first order."
