@@ -133,3 +133,13 @@ nothing retries, so one shared code would make each look like the other.
 Theme: deploy
 Origin: host
 Raised 2026-12-21.
+
+## [2026-12-21-6] [idea] Landing changes through pull requests, for teams
+
+Close lands a change by fast-forwarding main locally. A team that reviews through pull requests
+would want ship to push the branch and open a PR (its body carrying Closes #N), close to wait for
+the merge on GitHub and then fast-forward from the remote, and the PR's review to stand alongside
+ship's. An opt-in way of landing, not a default.
+Theme: landing
+Priority: low
+Raised 2026-12-21; first filed as 2026-10-24-6.
