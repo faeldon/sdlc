@@ -177,3 +177,16 @@ To see it: with 504 (`Nits taken in: 2026-12-20-39, 2026-12-20-42`) and 505 (the
 Severity: low
 Paths: scripts/sdlc.py
 Theme: status
+
+## [2026-12-21-2] [idea] The supervisor grooms the register as its last pick
+
+When nothing else is due, the supervisor should groom the seeds register: make sure every entry is
+properly labeled, prioritized and themed. `plugins/factory/prompts/orienting.md`'s order of picks
+ends at releases, so today the supervisor grooms only when asked. Add a last pick, below releases,
+taken only when nothing above it applies: propose `/sdlc:idea --themes` while `status` counts
+entries with no theme, retirements with their reasons, `Priority:` lines the work has overtaken,
+and nits whose code has moved. The supervisor only proposes: each edit still goes through the
+person's yes in `/sdlc:idea` or `/sdlc:bug`. It keeps `status`'s Next up worth reading between
+retrospectives.
+Theme: factory
+Raised 2026-12-21.
