@@ -91,16 +91,6 @@ Left undone by 495-one-record-reader, carried forward when it landed: The nine `
 See .sdlc/work/495-one-record-reader/notes.md in its commit.
 Raised 2026-12-20.
 
-## [2026-12-21-1] [bug] Status offers the nits an open change already takes
-
-`status`'s Next up lists cost-S nits by theme under Ready to build, each with a `/sdlc:intent pay down the [<theme>] nits` command, even when an open change already takes those nits on its `Nits taken in:` line or a held `Retire` line. `next_up()` builds `taken_ids` (the nits `_nit_claims()` finds, and those a seed draft holds) and applies it to the theme groups and the `startable` count, but the `nits` rule summarises every open cost-S nit without it. So a second change can be opened for nits already being paid down. It should leave a taken nit out of the `nits` rule, as it leaves out an idea an open change builds, and count it with the seeds being built.
-
-To see it: with 504 (`Nits taken in: 2026-12-20-39, 2026-12-20-42`) and 505 (the five [tests] nits) open, `sdlc.py status` still prints `[instructions] 1 open`, `[factory] 1 open` and `[tests] 4 open` under Ready to build. `sdlc.py nits --touching plugins/factory/scripts/factory.py` names 504 as `taken_by` for both of the first two.
-
-Severity: low
-Paths: scripts/sdlc.py
-Theme: status
-
 ## [2026-12-21-2] [idea] Rewrite the supervisor's order of picks, and make orienting.md cheaper to load
 
 `plugins/factory/prompts/orienting.md`'s order of picks is a flat list of seven that ends at
