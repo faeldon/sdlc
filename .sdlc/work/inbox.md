@@ -2,17 +2,6 @@
 
 Seeds, not a backlog. `/sdlc:intent` promotes one into a change.
 
-## [2026-10-24-6] [idea] Landing changes through pull requests, for teams
-
-Close lands a change by fast-forwarding `main` locally, and only publish pushes. A team that
-reviews through pull requests would want ship to push the branch and open a PR (its body carrying
-`Closes #N`), close to wait for the merge on GitHub and then fast-forward from the remote, and the
-PR's review to stand alongside ship's. An opt-in way of landing, not a default, and an exception
-to "only publish pushes" made on purpose. It builds on the issue closing when its `Close` commit
-reaches the remote. Raised 2026-10-24.
-Theme: landing
-Priority: low
-
 ## [2026-12-20-11] [idea] A ready change's wait before its landing starts gets a timed cause of its own
 
 Ready-and-waiting is 29% of a factory change's lead time (n 117), and 92% of it is "rest": no train, dialog, gate, slot or check was timed. It is the largest share of lead time with no cause, larger than the gate's 6%. Time the stretch from `stage: test` to the first landing step as a cause of its own (ready, no landing started), so the next retrospective can say whether it is the person's choice or something the factory could shorten. Raised by the retrospective of 2026-12-20.
