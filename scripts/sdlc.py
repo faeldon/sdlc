@@ -10650,7 +10650,9 @@ def next_up(home: Path, cfg: dict, open_changes: list[dict], today: date) -> dic
                 if e["after"] and not any(t in known or t in unmet for t in e["after"])
             ]
         elif rule == "nits":
-            themes = nits_summary([n for n in nits if n["cost"] == "S"], today)["themes"]
+            # Only the nits no open change or draft takes: a taken one is being paid down (506).
+            cheap = [n for n in nits if n["cost"] == "S" and n["id"] not in taken_ids]
+            themes = nits_summary(cheap, today)["themes"]
             for theme, t in sorted(themes.items(), key=lambda kv: kv[1]["oldest"] or ""):
                 found.append({"rule": rule, "label": "nits",
                               "title": f"[{theme}] {t['count']} open, cost S",

@@ -1025,6 +1025,45 @@ def test_a_nit_on_a_dropped_changes_line_stays_in_its_group(tmp_path: Path, monk
     assert groups["drafts"] == "/sdlc-factory:build 2026-10-01-1 2026-10-05-1", groups
 
 
+@pytest.mark.portable
+def test_the_nits_lines_leave_out_the_nits_an_open_change_takes(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """506: Next up's `nits` lines count only the cost-S nits no open change takes in: a theme
+    whose only one is taken has no line, one with one of two taken counts 1, in `status --json`'s
+    `next_up.items` too; a theme nothing takes is as before."""
+    root = _repo(tmp_path)
+    _ideas(
+        root,
+        _nit("004-1", "style", "2026-10-04"),
+        _nit("005-1", "tests", "2026-10-05"),
+        _nit("006-1", "tests", "2026-10-06"),
+        _nit("007-1", "robustness", "2026-10-07"),
+    )
+    _write(
+        root,
+        ".sdlc/work/009-tidy/intent.md",
+        "---\nid: 009\nslug: tidy\ntier: 1\nstage: build\ncreated: 2026-10-20\n"
+        "updated: 2026-10-20\n---\n\n# 009 — tidy\n\n## Approach\n\n"
+        "Nits taken in: 2026-10-04-1, 2026-10-05-1.\n",
+    )
+    lines = {
+        i["title"]: i["command"] for i in _next(root, [{"id": "009", "slug": "tidy"}])["items"]
+    }
+    assert lines == {
+        "[tests] 1 open, cost S": "/sdlc:intent pay down the [tests] nits",
+        "[robustness] 1 open, cost S": "/sdlc:intent pay down the [robustness] nits",
+    }, lines
+    monkeypatch.chdir(root)
+    monkeypatch.setattr("sys.argv", ["sdlc.py", "status", "--json"])
+    sdlc.main()
+    items = json.loads(capsys.readouterr().out)["next_up"]["items"]
+    assert [i["title"] for i in items if i["rule"] == "nits"] == [
+        "[tests] 1 open, cost S",
+        "[robustness] 1 open, cost S",
+    ], items
+
+
 # ---------------------------------------------------------------- 294: a seed's standing
 
 
