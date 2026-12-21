@@ -186,6 +186,8 @@ title: it says what the plugin reads from the doc, which whoever edits it later 
     "users get their data out without asking for help" is an outcome), then take their answer.
   - **Bets:** no question of their own. Draft one or two from what the outcomes assume, for the
     human to correct.
+  - **Horizon:** no question and no draft: the long-term ideas are the person's own, and the
+    section's prompt stays for them to fill or delete.
 
   Say that from then on each new intent proposes a `serves:` line, and a change with none reads as
   serving no outcome, and add the `retro.evidence` commands to `.sdlc/config.toml`.

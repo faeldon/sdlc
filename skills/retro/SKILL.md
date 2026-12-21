@@ -247,7 +247,8 @@ What `retro` gives:
 - **The direction doc** (`docs.direction`), if it exists: what the last retrospective set. The
   first thing this one says is how the repo did against it.
 - **The product doc** (`docs.product`), if it exists: who the users are, the problem, the outcomes
-  and how each is measured, and the bets. This is what "the right work" means here.
+  and how each is measured, and the bets, and the Horizon: the long-term ideas the person sees
+  coming, which nothing counts. This is what "the right work" means here.
 - **The context docs** (`docs.context`): what a session is told about the repo.
 - **`.sdlc/work/inbox.md`**: the seeds, so a finding that is already a seed is dropped as a duplicate.
 - **Three skills at most**: the three largest by `est_tokens` in `prose.skills` (or by `tokens` sum
@@ -414,7 +415,9 @@ Each finding is one line: what it is, the evidence from Step 0 or 1, and its dis
    numbered from `next_ids`. Each goal ends with the outcomes it answers to, `(O1, O3)`. Each
    milestone says what is true when it's done and has one `Groups:` line naming its changes and
    seeds, each seed by its id, and one `Serves:` line naming its goal or outcomes, an outcome the
-   product pass proposed included. Then say what the next **major** release would contain (the
+   product pass proposed included. A Horizon idea in the product doc that the evidence or a new
+   goal makes due gets a seed or a milestone for its first buildable piece, never the idea whole,
+   and the idea stays where it is. Then say what the next **major** release would contain (the
    process doc's `impact:` table: users have to change what they do), or that none is planned.
 
    Last, **re-rank the register** for that direction, from `entries`, so status's Next up starts
@@ -471,8 +474,8 @@ write the `## Proposed intents` section after *Milestones* even when the templat
 proposed". With a product doc, draft its outcome lines the same way: each open one carried or
 struck with its status, new ones numbered from `product.next_ids` with a short bold name
 (`- O5. **<name>.** …`), and every other line of it
-left exactly as it is. A change to its users, problem, measures or bets is the human's: propose it
-as an intent title. Show each doc's changes, followed by the intent titles, each with its id
+left exactly as it is. A change to its users, problem, measures, bets or Horizon is the
+human's: propose it as an intent title. Show each doc's changes, followed by the intent titles, each with its id
 (`I4. <title>`), and list the status
 changes first: they are the decisions this approval makes. Then the re-rank, as a table of the
 lines that change (id, title, priority and theme from → to, the reason), and the retire
@@ -578,7 +581,7 @@ stop.
 
 - Editing code, skills, the process doc, the policy doc, the review doc or `.sdlc/config.toml`:
   that's a change, through `/sdlc:intent`.
-- Editing the product doc's users, problem, measures or bets: only its outcome lines.
+- Editing the product doc's users, problem, measures, bets or Horizon: only its outcome lines.
 - Quoting evidence output into the direction doc, the product doc or `.sdlc/work/inbox.md`: findings
   are written in this skill's own words, and a line of evidence goes in only when the human
   approves that line at the WAIT. Evidence can hold what a host's users did. The same holds for

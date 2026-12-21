@@ -46,3 +46,11 @@ the person running it keeps paying.
   the overhead is too high, or the tier rule is wrong.
 - The factory saves stops without costing trust: people approve its runs as readily as their own
   builds.
+
+## Horizon
+
+**Autopilot levels 2 to 4: releases, retrospectives, direction.** Beyond building (level 1):
+level 2 plans and cuts releases and files new seeds from what the retrospective finds; level 3
+runs the retrospectives themselves; level 4 proposes direction from strategy, which only the
+person holds today. Context for how level 1's run record, budget and summary are built, so later
+levels can reuse them.

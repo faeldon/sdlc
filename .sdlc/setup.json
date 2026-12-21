@@ -1,5 +1,5 @@
 {
-  "version": "2.0.0",
+  "version": "2.1.0",
   "config_keys": [
     "archive.command",
     "archive.target",
@@ -74,7 +74,8 @@
         "## Users": "sha256:91aa35da79e58f29",
         "## Problem": "sha256:e785afac9f9ab354",
         "## Outcomes": "sha256:47f997525199c03a",
-        "## Bets": "sha256:b693699eaa0932a5"
+        "## Bets": "sha256:b693699eaa0932a5",
+        "## Horizon": "sha256:45591e9b040ae44b"
       }
     }
   },

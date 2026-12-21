@@ -38,3 +38,11 @@ remembers. Three or four open at most: they are what every change is asked to se
 
 <What you believe and haven't proven yet: the assumptions the outcomes rest on, so a
 retrospective can say which evidence supports or breaks them.>
+
+## Horizon
+
+<What you see coming but won't build soon: a concept, or a stage of a roadmap, each a short
+paragraph of its own, with no ids, priorities or themes. Nothing in the plugin counts them, so
+none reads as work owed. A retrospective may propose the first buildable piece of one, as a seed
+or a milestone, once the evidence or its goals make it due; a seed filed with `/sdlc:idea` does
+the same between retrospectives.>

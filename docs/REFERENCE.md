@@ -1586,7 +1586,7 @@ person, or a repo tracked locally, gets none. `/sdlc:setup project` drafts it la
 `docs.product` (`.sdlc/PRODUCT.md`) is for a repo that wants its retrospectives to ask whether the
 work is the right work, not only whether it was done well. While it doesn't exist nothing below
 applies. It says who the users are, the problem the product solves for them, the bets it rests on,
-and its **outcomes**, each with how it is measured:
+its **Horizon**, and its **outcomes**, each with how it is measured:
 
 ```markdown
 - O1. **Unaided setup.** A new user finishes setup without asking for help. Measured by: setups finished / started
@@ -1598,6 +1598,15 @@ direction doc's goals and milestones: an outcome ends struck as `Done`, `Dropped
 `Revised → O5: <reason>`, never silently gone. Every open outcome needs a name, two or three words
 a person remembers: the skills show it beside the id, `O1 (Unaided setup)`, and `sdlc.py config`
 reports an open outcome without one. The rest of the doc is prose for people.
+
+The **Horizon**, after the bets, holds what you see coming but won't build soon: a concept, or a
+stage of a roadmap, a short paragraph each, with no ids, priorities or themes. It is there so a
+long-term idea needn't sit in the register, where every entry is work to rank and `status` counts
+it. Nothing in the plugin parses it: no `status` line, no `vet` problem, no figure in `retro`, and
+a doc without one is as valid as one with. An idea leaves it as a seed for its first buildable
+piece, filed with `/sdlc:idea`, or as a seed or milestone the retrospective proposes once the
+evidence or its goals make it due; the retrospective reads it but never edits it, and the idea
+stays until you take it out.
 
 With a product doc, an open change's intent says what it serves: `serves: [O1]`, or
 `serves: none` for a change that serves no outcome on purpose (a refactor, process work).

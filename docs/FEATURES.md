@@ -189,7 +189,7 @@ graph LR
 - **`process doc`**: the host's answers to the process guide: its tiers, stages and gates. Specified: `guide/process.md`. Depends on: nothing.
 - **`review doc`**: the host's answers to the review guide: its passes and what they look for. Specified: `guide/review.md`. Depends on: nothing.
 - **`direction doc`**: the goals, milestones and next major release the retro keeps. Specified: `templates/direction.md`. Depends on: `direction`.
-- **`product doc`**: the product's outcomes and the evidence the retro scores them by. Specified: `defaults/PRODUCT.md`. Depends on: `outcome`.
+- **`product doc`**: the product's outcomes and the evidence the retro scores them by, and its Horizon of long-term ideas, which nothing counts. Specified: `defaults/PRODUCT.md`. Depends on: `outcome`.
 
 ## Trailers
 
