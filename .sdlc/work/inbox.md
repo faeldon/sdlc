@@ -32,24 +32,6 @@ Left undone by 484-landing-reuses-a-green-build-gate, carried forward when it la
 See .sdlc/work/484-landing-reuses-a-green-build-gate/notes.md in its commit.
 Raised 2026-12-20.
 
-## [2026-12-20-43] [idea] A seed's preview names the docs-only round its question names
-
-Left undone by 502-tests-that-can-fail, carried forward when it landed: `seed_preview()` calls `build_preview(start, check)` without `sensitive`, so a seed's preview never names the docs-only round its question names (210's question and preview agree). A test calling `cmd_seed_start` with `[review] sensitive` on the base would show it.
-See .sdlc/work/502-tests-that-can-fail/notes.md in its commit.
-Raised 2026-12-20.
-
-## [2026-12-20-46] [idea] Test that the docs reviewer's session prompt gets docs_prompt's text
-
-Left undone by 502-tests-that-can-fail, carried forward when it landed: `tests/test_factory_docs.py::test_the_prompt_names_the_docs_and_their_stale_lines` calls `docs_prompt()` alone: no test shows the docs reviewer's prompt gets that text (`factory.py`'s `cmd_agent`, `if role == "docs" …: prompt += docs_prompt(...)`).
-See .sdlc/work/502-tests-that-can-fail/notes.md in its commit.
-Raised 2026-12-20.
-
-## [2026-12-20-50] [idea] Rewrite the board's page-text tests that pass when the behaviour breaks
-
-Left undone by 502-tests-that-can-fail, carried forward when it landed: The ~38 board page-text tests the audit named as a softer pattern, left out by the intent.
-See .sdlc/work/502-tests-that-can-fail/notes.md in its commit.
-Raised 2026-12-20.
-
 ## [2026-12-20-41] [idea] Merge the `KEPT_APART` record-reader pairs, one change per pair
 
 Left undone by 495-one-record-reader, carried forward when it landed: The nine `KEPT_APART` pairs are candidates to merge, each a change of its own, since merging one changes a reader's fields (spec Boundaries: asks first).
@@ -98,3 +80,9 @@ Paths: plugins/factory/scripts/autopilot.py
 Cost: S
 Value: med
 Raised by: 513-autopilot-takes-scoped-seeds (contract)
+
+## [2026-12-22-3] [idea] Run the board's outside-the-harness page-text tests under node with a fuller stand-in DOM
+
+Left undone by 514-tests-502-left, carried forward when it landed: 11 board page-text tests are kept: outside the harness, and 4 rewritten ones keep a part outside the harness (the table above). They read `render()`, `poll()`, `say()`, `columnOrder()`, `trapTab()`, `paint()`, `show()` and the drawer's openers, which `_run_cards()` doesn't load. Running them needs a fuller stand-in DOM (`$`, `document`, `window`, `fetch`, `localStorage`), or `_drawer()` for `paint()` and `show()`. Carry it to a seed, or drop it.
+See .sdlc/work/514-tests-502-left/notes.md in its commit.
+Raised 2026-12-22.

@@ -1,2 +1,0 @@
-{"mend": "behaviour 1", "reply": "reviews/round-1/behaviour.md", "cited": "git diff $(git merge-base HEAD main) --stat -- scripts/board.html", "shape": "inside", "named": ["git diff $(git merge-base HEAD main) --stat -- scripts/board.html; sed -n 1,84p .sdlc/work/514-tests-502-left/notes.md | cut -c1-260; grep -c \"^| \\`\" .sdlc/work/514-tests-502-left/notes.md"]}
-{"mend": "behaviour 1", "reply": "reviews/round-1/behaviour.md", "cited": "git diff $(git merge-base HEAD main) --stat", "shape": "inside", "named": ["git diff $(git merge-base HEAD main) --stat | tail -8"]}
