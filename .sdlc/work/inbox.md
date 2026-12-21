@@ -70,53 +70,6 @@ Left undone by 495-one-record-reader, carried forward when it landed: The nine `
 See .sdlc/work/495-one-record-reader/notes.md in its commit.
 Raised 2026-12-20.
 
-## [2026-12-21-2] [idea] Rewrite the supervisor's order of picks, and make orienting.md cheaper to load
-
-`plugins/factory/prompts/orienting.md`'s order of picks is a flat list of seven that ends at
-releases, ranks a finding (which stops nothing) first, never names a question the supervisor has
-drafted and that waits on the person's yes, has no pick that starts work when no instruction is
-ranked, and never grooms the register or settles a retrospective. Rewrite it in four groups, in
-this order. To unblock: (1) the pipeline is broken (a red base branch, a `vet --strict` problem, a
-deploy that stopped, a refused push); (2) a running change waits on the person (a blocking
-decision, a stop the supervisor can't mend, or a drafted spec or build question awaiting its yes).
-To finish: (3) land what is ready, now or with others, the defaults, findings, person's steps and
-cases folded into the landing's one question; (4) a step only the person can run after a landing.
-To start: (5) a high bug; (6) the ranked instructions, highest first, outside work the person named
-included; (7) other bugs, then keeping the lanes full with the next ready seed or theme when fewer
-changes build than the machine has room for. For upkeep: (8) landed work not on the remote, or a
-release that is due; (9) a retrospective that is due, or milestones with nothing left in their
-groups; (10) grooming the register (themes, retirements with reasons, `Priority:` lines the work
-has overtaken, nits whose code has moved), only proposed, each edit through the person's yes in
-`/sdlc:idea` or `/sdlc:bug`. Ranked instructions order the items within every rank and never lift
-one into a higher rank; a standing instruction may change a pick at any rank; before the person
-leaves, whatever would need them in the next hours goes first, in one dialog where it can; findings
-and version notes are said once and are never a pick.
-
-Make it cheaper to load as well: the factory's compact hook (`instruct --hook`) prints the file's
-text itself rather than naming it for the supervisor to read, which saves a turn and puts it at the
-start of the new prefix; and the file is trimmed of what repeats the build skill's *Words about the
-queue* (*Recording instructions*, most of *How to check*) and of its long example update.
-Theme: factory
-Raised 2026-12-21.
-
-## [2026-12-21-3] [idea] Split sdlc-factory:build and land into their core loop and side files
-
-Every `/sdlc-factory:build` puts its whole `SKILL.md` into the supervisor's context, about 22.6k
-tokens, and every `/sdlc-factory:land` about 9.7k, though most of each is branches a given run
-never takes: the seed path (~2.2k), the patch round (~1.2k), holds and their release, restarts,
-upgrades, Fable, reasks and parks (~4k), the answers that upgrade, move, amend or clarify (~1k),
-*Words for a running change* and *Words about the queue* (~1.8k); in land, *Resuming* (~0.9k) and
-the cases' run (~0.4k). Keep the core loop in `SKILL.md` (build: ~10-11k; land: ~6.5k) and move
-each branch to a side file the skill names with the plain condition that reads it ("a change at
-`stage: test` with a `patch`: read `patch.md`"), as `tests/test_skills.py` already allows. In a
-session of about six builds and two landings, the skill text held in context drops from ~155k to
-~80k tokens, so the supervisor's session summarizes about half as often and each later turn reads
-~75k fewer cached tokens. The risk is a branch rule missed because its file wasn't read, so each
-pointer states its condition exactly; the seed path is read often here (three of a session's five
-builds), which keeps a seed's saving nearer ~8k. Measured by the retrospective's `prose` figures.
-Theme: factory
-Raised 2026-12-21.
-
 ## [2026-12-21-5] [idea] A host's deploy that hands the rest to the person reads as waiting on them, not as stopped with an error
 
 When a host's `[commands] land_deploy` runs the session's own steps and hands the rest to the
