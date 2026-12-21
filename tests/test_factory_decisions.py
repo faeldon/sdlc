@@ -2590,8 +2590,8 @@ PLAIN_LEDGER = (
 
 def test_a_versioned_line_reads_as_today_for_every_reader(tmp_path) -> None:
     """274 R2: ` @ <version>` on a decided line changes nothing any reader that doesn't know
-    about versions reads: the line regex, `read_ledger()`'s other keys, core's copies, and the
-    upgrade and move answers."""
+    about versions reads: the line regex, `read_ledger()`'s other keys, `run_records.py`'s
+    readers, and the upgrade and move answers."""
     folder = _write_ledger(_change(tmp_path), PLAIN_LEDGER.format(v=""))
     fr = sdlc.run_records
     keys = ("decided", "open", "decided_by", "settled", "superseded_by", "options", "why", "text")

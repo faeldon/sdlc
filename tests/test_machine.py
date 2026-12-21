@@ -167,7 +167,7 @@ KEY_LINES = [
 
 @pytest.mark.parametrize(("text", "line"), KEY_LINES)
 def test_key_line_copies_agree(text, line) -> None:
-    """357 R10: the factory's `key_line()` and core's copy give the same line, or None."""
+    """357 R10: the factory's `key_line()` and `sdlc.py`'s copy give the same line, or None."""
     assert factory.key_line(text, "gate_jobs") == line
     assert SDLC.key_line(text, "gate_jobs") == line
 

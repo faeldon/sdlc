@@ -2211,8 +2211,12 @@ def test_no_doc_says_any_default_escalates() -> None:
             assert phrase not in flat, f"{rel}: {phrase}"
     decide = " ".join((FACTORY / "skills" / "decide" / "SKILL.md").read_text("utf-8").split())
     assert "carried to the landing" in decide
-    agents = " ".join((ROOT / "AGENTS.md").read_text(encoding="utf-8").split())
-    assert "a READY decision that leaves an open default it may not carry to the landing" in agents
+    # 507 R5: the stops a run mends moved from AGENTS.md to the factory README's Mechanism.
+    readme = (FACTORY / "README.md").read_text(encoding="utf-8")
+    mechanism = " ".join(readme.split("\n## Mechanism\n", 1)[1].split("\n## ", 1)[0].split())
+    assert "a READY decision that leaves an open default it may not carry to the landing" in (
+        mechanism
+    )
 
 
 STOP_NIT = (

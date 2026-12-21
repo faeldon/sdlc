@@ -362,6 +362,70 @@ def test_agents_md_fits_100_columns() -> None:
     assert [n for n, line in enumerate(lines, 1) if len(line) > 100] == []
 
 
+# 507 R1: how long the map may grow, a block of it and the whole of it.
+MAP_BLOCK_LINES = 30
+MAP_LINES = 400
+
+
+def test_agents_md_architecture_stays_a_map() -> None:
+    """507 R1: under `## Architecture`, up to `## Invariants the tests enforce`, no block between
+    blank lines runs past 30 lines, and the section runs to at most 400: a rule's detail goes where
+    its pointer leads, so the map never regrows into the rules themselves."""
+    lines = _text(ROOT / "AGENTS.md").splitlines()
+    start = lines.index("## Architecture")
+    section = lines[start : lines.index("## Invariants the tests enforce")]
+    blocks, block = [], []
+    for line in (*section, ""):
+        if line.strip():
+            block.append(line)
+        elif block:
+            blocks.append(block)
+            block = []
+    longest = max(blocks, key=len)
+    assert len(longest) <= MAP_BLOCK_LINES, (
+        f"{longest[0][:60]!r} runs to {len(longest)} lines, past {MAP_BLOCK_LINES}: move its detail"
+        " where its pointer leads"
+    )
+    assert len(section) <= MAP_LINES, f"Architecture runs to {len(section)} lines, past {MAP_LINES}"
+
+
+# 507 R10: a constant a doc names, in backticks: an upper-case name with an underscore, with an
+# optional `module.` prefix.
+CONSTANT_SPAN = re.compile(r"`((?:[a-z_]+\.)?[A-Z][A-Z0-9]*_[A-Z0-9_]*)`")
+CONSTANT_DOCS = ("AGENTS.md", "docs/REFERENCE.md", "plugins/factory/README.md")
+SCRIPT_DIRS = (ROOT / "scripts", FACTORY / "scripts")
+# The names a doc may spell that no script does, each with why.
+NOT_IN_THE_SCRIPTS = {
+    "READS_CONFIG": "tests/test_skills.py's, the config keys each skill must name; AGENTS.md's "
+    "invariants point at it",
+}
+
+
+def _spelled(name: str, text: str) -> bool:
+    return re.search(rf"(?<![\w]){re.escape(name)}(?![\w])", text) is not None
+
+
+def test_docs_spell_each_constant_as_the_code_does() -> None:
+    """507 R10: each constant AGENTS.md, the reference and the factory README name in backticks is
+    a whole word in a script under `scripts/` or `plugins/factory/scripts/`, and one named with a
+    module's prefix is spelled in that module, so a rename fails here until the doc follows. The
+    exceptions hold no name a script spells, so none outlives its reason."""
+    files = [p for d in SCRIPT_DIRS for p in sorted(d.rglob("*.py"))]
+    code = {p.stem: p.read_text(encoding="utf-8") for p in files}
+    every = "\n".join(code.values())
+    wrong = []
+    for rel in CONSTANT_DOCS:
+        for span in sorted(set(CONSTANT_SPAN.findall(_text(ROOT / rel)))):
+            module, _, name = span.rpartition(".")
+            if name in NOT_IN_THE_SCRIPTS:
+                continue
+            if not _spelled(name, code.get(module, "") if module else every):
+                wrong.append(f"{rel}: `{span}`")
+    assert not wrong, f"no script spells {wrong}"
+    stale = sorted(name for name in NOT_IN_THE_SCRIPTS if _spelled(name, every))
+    assert not stale, f"the scripts spell {stale}: drop the exception"
+
+
 def test_tell_and_amend_are_on_both_maps() -> None:
     """378 R16: the person's write mid-run, `tell`, and the spec's second fixed edit, `amend`,
     each have an entry in the feature map and a place on the process map."""

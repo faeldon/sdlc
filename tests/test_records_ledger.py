@@ -2,8 +2,8 @@
 vouches for each record it writes, so a record an agent wrote in the change's folder is never
 read as a verdict. These tests take the gate's record, the first; `RECORD_GLOBS` in `factory.py`
 names the rest (evidence, answered and directed rounds, parks, edits, `runs/unrecorded`), each
-tested where it is written. Its writers are pinned here to core's copies in `run_records.py`
-and `sdlc.py`'s hand gate (read against them by 339).
+tested where it is written. Its writers are pinned here to `run_records.py`'s `ledger_line()`,
+the one reader, and `sdlc.py`'s hand gate (read against them by 339).
 
 The landing's and the train's refusals are tested beside them, in `test_land.py` and
 `test_train.py`; the hand gate's in `test_hand_gate.py`.
@@ -213,7 +213,7 @@ for i in range(int(sys.argv[5])):
 
 def test_two_writers_at_once_leave_whole_lines(tmp_path) -> None:
     """R9: two processes appending at once each leave whole lines, every one of them read. 235
-    R11: one is `factory.py`'s writer and the other core's copy, under the same lock."""
+    R11: one is `factory.py`'s writer and the other `sdlc.py`'s `_vouch()`, under the same lock."""
     root = _change(tmp_path)
     folder = root / ".sdlc" / "work" / NAME
     script = tmp_path / "writer.py"
@@ -229,7 +229,7 @@ def test_two_writers_at_once_leave_whole_lines(tmp_path) -> None:
     assert {r["sha256"] for r in rows} == want
 
 
-# ---------------------------------------------------------------- R8: core's copy is pinned
+# ---------------------------------------------------------------- R8: `sdlc.py`'s writer is pinned
 
 
 @pytest.mark.portable

@@ -1,7 +1,8 @@
 """The dashboard: `sdlc.py board`, its state, its three routes and the page (075).
 
-The board reads every open change as `status` does, and a factory run's files with copies of
-`factory.py`'s parsing, pinned here. It writes nothing, and serves only a change's own files.
+The board reads every open change as `status` does, and a factory run's files through
+`run_records.py`, the one reader both scripts load. It writes nothing, and serves only a
+change's own files.
 """
 
 from __future__ import annotations
@@ -171,8 +172,8 @@ def test_a_factory_run_shows_its_rounds_decision_and_ledger(repo) -> None:
 
 @pytest.mark.portable
 def test_a_superseded_default_is_not_assumed_on_the_board(repo) -> None:
-    """105 R8: `decisions` ticks a superseded default, so the board's copy of the ledger pattern,
-    unedited, shows only the default that replaced it as assumed."""
+    """105 R8: `decisions` ticks a superseded default, so the board, reading the ledger through
+    `run_records.py`'s pattern, unedited, shows only the default that replaced it as assumed."""
     _write(repo / ".sdlc" / "work" / "003-draft-export" / "decisions.md", "# Decisions\n\n"
            "- [x] D1 (code round 1, default): CSV or JSON → decided: CSV\n"
            "- [x] D2 (builder round 1, default): no badge on a card → superseded by D3\n"
@@ -865,7 +866,7 @@ def test_a_factory_card_shows_its_step_track(repo, step) -> None:
 @pytest.mark.parametrize("step", ["upgrade", "spec"])
 def test_an_upgrade_pauses_the_step_track(repo, step) -> None:
     """112 R13: an upgrade and its spec pause the track where the run was, as a decide does, from
-    the board's pinned copy of the paused steps."""
+    `run_records.py`'s `PAUSES`, which the board reads."""
     _run_at(repo, step, 2, after="review")
     progress = _cards(repo)["016-draft-tags"]["progress"]
     assert progress is not None, "the track is kept, not dropped"
@@ -3137,7 +3138,7 @@ def test_a_stopped_landing_is_in_needs_you(repo) -> None:
 
 @pytest.mark.portable
 def test_the_landing_stop_is_read_as_status_reads_it(repo) -> None:
-    """141: `sdlc.py`'s reading of a stop in `runs/land-step.md` is a pinned copy of the factory's,
+    """141: `run_records.py`'s reading of a stop in `runs/land-step.md`, the one reader,
     None for a landing under way or no record, and never raises on one that won't read."""
     folder = _landing_at(repo, "stop", after="gate", problems=("the gate failed", "exit 1"))
     assert sdlc.run_records.read_land_stop(folder) == {"after": "gate",

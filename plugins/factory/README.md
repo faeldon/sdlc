@@ -1066,6 +1066,8 @@ sets a session's effort.
   build/round-<N>.gate.md       opens GATE: PASS or GATE: FAIL, then each attempt of the gate;
                                 read only while the records ledger vouches for it, as every
                                 landing gate, build and accept record is
+  build/gate.md                 the gate run by hand (sdlc.py gate), in a round gate's shape, its
+                                line in the records ledger; read only while it vouches for it
   runs/parked.md                PARKED: gate, then what is held, by whom, since, the retry, the
                                 deadline and the attempts: a busy host's park, vouched as a gate
                                 record is, removed by the next attempt that isn't busy; or
@@ -1084,6 +1086,15 @@ sets a session's effort.
   build/land-<n>.untracked      the untracked paths outside the folder as a fix at landing
                                 opened round land-<n>, so the fix's own new files are told from
                                 strays; read only while the records ledger vouches for it
+  build/land-accept.md          the acceptance checks a landing ran, in a gate record's shape;
+                                read only while the records ledger vouches for it
+  runs/land-train.md            a train change's record of its train: GATE: <prefix> <verdict>
+                                <commit> <file> for each gate it took part in
+  runs/land-step.md             the step a landing is at, written by each landing command as it
+                                starts; a stop or an eject names the step it stopped after and
+                                why, for the board's landing track and status
+  runs/land-times.jsonl         each landing step's time, a row as the next step replaces it,
+                                what the board's typical landing times read
   runs/unrecorded               <reply>: <why> for each reply whose session's evidence record
                                 couldn't be written, its stop; read only while the records
                                 ledger vouches for it, and one it doesn't is a stop for every
@@ -1092,6 +1103,10 @@ sets a session's effort.
                                 ran: the mend, the reply, the citation, its shape and the calls
                                 the refusal named; written by agent, never vouched, and read only
                                 by the retrospective, so it decides nothing
+  runs/mended                   the mends and reasks agent filed, <role> <round> for a build's
+                                and <role> land-<n> for a landing's: one of each a role a round
+  runs/mend-causes              each mend's runs/mended line, then its causes, comma-joined, for
+                                the retrospective
   runs/unrun                    <reply>: <k> of <n> commands refused for room for each reviewer
                                 reply whose session couldn't run its commands for the machine's
                                 room (419), its stop: written by agent from the session's
@@ -1136,11 +1151,19 @@ sets a session's effort.
   runs/fable.md                 FABLE: <round>, the first round of a run you put on Fable, written
                                 by factory.py fable alone, vouched; its new builder sessions run
                                 on Fable
+  runs/autopilot.md             autopilot's log of what it did in the change, each line it
+                                answered as - <stamp> decided by autopilot: D<n> (<kind>): <answer>
   runs/costs.jsonl              each agent run's reported cost, duration and tokens, with its role
                                 and model, its effort (null with no flag), model_from (person for
                                 Fable on your word, else config), its task, its round (or landing
                                 round, land), and its purpose: spec, build, rework, gate-fix,
                                 mend, rerun or land
+  runs/ready-waits.jsonl        what the change waited on once ready, precheck's rows, for
+                                close's split of ready_wait
+  runs/machine-waits.jsonl      each wait a heavy step made for the machine's slots or memory, by
+                                cause, for close's splits and the retrospective
+  runs/machine-use.jsonl        what each heavy step used once it held its slots, a row as it let
+                                them go, which close reads into its Sdlc-Use lines
   runs/ejections.jsonl          each time a landing train put the change back: when (at), its
                                 landing round (land), why (cause: gate, review, refusal or
                                 stop) and which train (train, when it began), so the
@@ -1615,6 +1638,78 @@ listed in this repo's `[review] sensitive` too; it commits nothing, leaving ever
 `factory.py`, but for its records' names, read in `run_records.py`. Each docstring is its module's
 rules: change a rule
 there, not here.
+
+The build loop's one reading, `loop_state()`, which `verdicts` prints and `agent` builds its
+prompt from, lives in `scripts/run_state.py`, loaded and bound the same way: what `verdicts`
+decides from (the rounds alone, and the few vouched state files it names) and the helpers only it
+calls. Its docstring is the reading's rules: change a rule there, not here.
+
+A few rules hold across those modules. A gate, build or accept record is read as a verdict only
+while the records ledger in the git common dir vouches for it (`vouched()`, `RECORDS_LEDGER`),
+which its writer appends to before it writes, so a record written in a worktree is never one. A
+reply's evidence is judged by `evidence_problems()` alone, against the record `agent` writes from
+the session's own stream (`build/*.evidence.md`, vouched), never the reply's own `exit:` lines.
+The one stop a run mends is a reply whose evidence fails, one holding verdict or decision lines
+that disagree, none of them first, or none at all, a READY decision that leaves an open default it
+may not carry to the landing, an ESCALATE with no reason the script reads, or a `verified.md` the
+script can't read: mended once a round for each role, a landing round counting as its own
+(`agent --task mend` or `--task land-mend`, recorded in `runs/mended`). A reply still unread
+after its mend is a `reask` stop, one fresh session of that role a round, the landing's counted
+apart, run only behind your yes (`--task reask` or `--task land-reask`, recorded there too), and
+after it `hand`, shipped by hand. The builder's sub-agents are `Agent(Explore, Plan)` alone. The
+train's run lock is refused to a second `--run`, `--begin`, `--eject` and `--stop` while held.
+`Sdlc-Landed: by=auto` is written as a key and value, never a bare word, which the trailers'
+parser drops. Every git call either script makes gets `git_env()`, `host_env()` with the call's
+own values over it, so a hook git fires finds your `python`.
+
+### What sdlc reads and writes of the factory's
+
+`factory.py` never imports `sdlc.py`, and `sdlc` never runs `factory.py`. Each reads the other's
+files with copies of its parsing (`risk_paths()` and the regexes included), pinned by tests, but
+for a run's records: those are read in `scripts/run_records.py` alone, which both scripts load,
+the factory through `sdlc_path()`, so every factory command, not only `fresh`, `upgrade` and the
+landing, needs the `sdlc` of its own version beside it and runs no command without it; and no
+other core file names a record (`tests/test_modules.py`). Of the factory's, `sdlc` reads only
+these, and writes only the three files the hand gate writes for the factory to read:
+
+- **The files a run leaves in a change's folder**, and, for the hand gate, the base branch's
+  `[machine] slots` (never `gate_jobs`, which is no longer read: `[machine] slots` replaces it) and
+  the machine slots' lock files (`_machine_at()`, `_hand_slot()`).
+- **The base branch's `factory.toml`**, for setup's drift of the keys the factory is dropping or
+  has dropped (`FACTORY_KEYS`, `_factory_drift()`, pinned to its `REMOVED_KEYS`, and its copy of
+  `key_line()`, pinned).
+- **The three files core writes**, their names and readers `run_records.py`'s: the hand gate's
+  line in the factory's records ledger in the git common dir (`_vouch()`, its line
+  `run_records.ledger_line()`, the factory's own); the hand gate's ticket in the gate queue there
+  while it waits, its cause noted (`_note_cause()`); and the hand gate's hold there while it holds
+  its slots (`_take_hold()`, `_hand_slot()`, 309, 374).
+- **The gate queue's tickets and the person's urgent marks**, for the hand gate, `status` and the
+  board (`gate_queue()`), and the holds of the steps holding slots and the last memory reading
+  (`HOLD_NAME`, `MACHINE_READING`), for the board's strip and `status`'s `Machine` line
+  (`machine_use()`, 359, 366).
+- **The `claude` version the newest per-command session ran under** (`CLAUDE_SEEN`), for
+  `status`'s newer-`claude` note (425).
+- **The owed record each factory command leaves as it ends** (`runs/owed.md`) and the busy locks
+  each `agent`, `gate`, `check` and `precheck` holds there for its life (`BUSY_GLOB`, tried
+  read-only), for `status`'s and the board's Stalled (`stalled_of()`, `busy_held()`, 435), never
+  removing one but the hand gate's own.
+- **A run's open defaults in `decisions.md`**, which, at ship's yes alone, it ticks in the
+  landing's own form (`cmd_ship()`'s `--confirmed`, 254).
+- **The train's run lock**, for the board and `status` (`train_run_held()`); the train state
+  (`TRAIN_STATE`), for a landed change's deploy's way on, whether its `order` names the change
+  (`deploys_of()`, 463); and the train log in the git common dir (`TRAIN_LOG`), for close's split
+  of `ready_wait` by cause (`_ready_split()`, 308).
+- **The supervisor ledger in the git common dir** (`SUPERVISOR_LEDGER`), for `status`'s and the
+  board's *Your instructions* (`instructions()`, 434).
+- **Autopilot's state and run lock in the git common dir** (`AUTOPILOT_STATE`,
+  `AUTOPILOT_RUN_LOCK`) and its run's report folder, `.sdlc/reports/autopilot/<id>/` (its costs,
+  `escalations.md` and `summary.md`), for the board's band (`autopilot_band()`).
+- **A seed group's private folder**, `.sdlc/reports/seeds/<lead>/`, for the board's seed cards
+  (`seed_drafts()`).
+- **The base branch's `[ui]` and the screenshot sets** under `.sdlc/reports/shots/<change>/`, for
+  ship's UI review (`_ui_at()`, `_current_shots()`).
+- **Its skill folders' names and `factory.py`'s `@command` names**, as text, for the
+  retrospective's `surface` (`COMMAND_RE`).
 
 ## License
 

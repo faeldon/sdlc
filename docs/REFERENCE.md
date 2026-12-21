@@ -2708,7 +2708,8 @@ and `wait_rest`, the minutes the others leave, so they add up to `ready_wait`. A
 once, for the first in that order. A change built by hand, or one with no events, gets none of
 them, since its rest would hide your time; a `Close` commit without them is unsplit, never a wait
 of 0. The retrospective gives each cause's share of `ready_wait` over the changes whose line
-carries the five fields every split has had (`process.lead.ready_causes`); `wait_gate` came
+carries the fields every split has had, `wait_checks`, `wait_asked`, `wait_train`, `wait_slot` and
+`wait_rest` (`process.lead.ready_causes`); `wait_gate` came
 later, and `wait_pool` and `wait_memory` later still, so each of their shares is taken only over
 the lines that carry it, with its own count.
 
@@ -2728,9 +2729,10 @@ nothing is guessed from the clock. A change built by hand, one with no events, o
 transcripts or git gets none of them, and a `Close` commit without them is unsplit, never an idle
 of 0. When reading the records for it fails, the line is still written without them, and
 `Sdlc-Coverage` gains `idle_split=failed`. The retrospective gives each cause's share of `idle`
-over the changes whose line carries the five every idle split has had (`process.lead.idle_causes`),
-`idle_pool`'s and `idle_memory`'s over the lines that carry them, and the report names them after
-the ready wait's. A row of `runs/machine-waits.jsonl` holds the seconds its step waited under each
+over the changes whose line carries the fields every idle split has had, `idle_decide`,
+`idle_asked`, `idle_gate`, `idle_slot` and `idle_rest` (`process.lead.idle_causes`), `idle_pool`'s
+and `idle_memory`'s over the lines that carry them, and the report names them after the ready
+wait's. A row of `runs/machine-waits.jsonl` holds the seconds its step waited under each
 cause, not when: close lays its span out as the slots' wait first, then memory's, in proportion.
 The retrospective's pipeline also reads those rows as recorded (`pipeline.machine`): each step's
 waits and the spread of their seconds, the seconds by cause, whether the slots or memory dominate,

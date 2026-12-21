@@ -337,7 +337,7 @@ def test_a_round_attempt_without_a_tree_still_records_its_verdict(
 
 def test_every_gate_attempt_records_its_slot_wait(tmp_path, capsys) -> None:
     """175 R3: each attempt carries `Waited:` right after `Seconds:`, the wait `gate_slot()`
-    yielded (0.0 for none), read back by the core's copy; a landing gate's record too."""
+    yielded (0.0 for none), read back by `run_records.py`; a landing gate's record too."""
     root = _change(tmp_path)
     _gate_config(root, "echo ok")
     folder = root / ".sdlc" / "work" / NAME

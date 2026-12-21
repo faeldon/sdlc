@@ -352,196 +352,50 @@ CONTRIBUTING.md, *The skills' cases*.
 and `factory.py`'s docstring describe it. `sdlc`'s cached copy carries the folder but never loads it
 (`test_sdlc_loads_nothing_from_plugins`), and knows only whether it is enabled, from Claude Code's
 settings files (`factory_enabled()`, `config`'s `factory`, nothing run), for intent's
-`yes, for the factory` and the hand gate. `factory.py` never imports `sdlc.py`, and `sdlc` only
-reads the files a run leaves in a change's folder, the base branch's `[machine] slots` (never
-`gate_jobs`, which is no longer read: `[machine] slots` replaces it) and the machine slots' lock
-files, for the hand gate (`_machine_at()`, `_hand_slot()`), the base branch's `factory.toml` for
-setup's drift of the keys the factory is dropping or has dropped (`FACTORY_KEYS`,
-`_factory_drift()`, pinned to its `REMOVED_KEYS`, and its copy of `key_line()`, pinned), and
-appends the hand gate's line to the factory's records ledger in the git common dir (`_vouch()`,
-its line `run_records.ledger_line()`, the factory's own), writes the hand gate's ticket in the
-gate queue there while it waits, its cause noted (`_note_cause()`), and the hand gate's hold
-there while it holds its slots (`_take_hold()`, `_hand_slot()`, 309, 374), the three files core
-writes for the factory to read, their names and readers `run_records.py`'s, and reads the
-queue's tickets and the person's urgent marks, for the hand gate, `status` and the board
-(`gate_queue()`), and the holds of the steps holding slots and the last memory reading
-(`HOLD_NAME`, `MACHINE_READING`), for the board's strip and `status`'s `Machine` line
-(`machine_use()`, 359, 366), and the `claude` version the newest per-command session ran under
-(`CLAUDE_SEEN`), for `status`'s newer-`claude` note (425), and the owed record each factory command
-leaves as it ends (`runs/owed.md`) and the busy locks each `agent`, `gate`, `check` and `precheck`
-holds there for its life (`BUSY_GLOB`, tried read-only), for `status`'s and the board's Stalled
-(`stalled_of()`, `busy_held()`, 435), never removing one but the hand
-gate's own, and, at ship's yes alone, ticks a run's open
-defaults in `decisions.md` in the landing's own form (`cmd_ship()`'s `--confirmed`, 254), and reads
-the train's run lock, for the board and `status` (`train_run_held()`), the train state
-(`TRAIN_STATE`), for a landed change's deploy's way on, whether its `order` names the change
-(`deploys_of()`, 463), the train log in the git common dir (`TRAIN_LOG`), for
-close's split of `ready_wait` by cause (`_ready_split()`, 308), the supervisor ledger in the git
-common dir (`SUPERVISOR_LEDGER`), for `status`'s and the board's *Your instructions*
-(`instructions()`, 434), autopilot's state and run lock in
-the git common dir (`AUTOPILOT_STATE`, `AUTOPILOT_RUN_LOCK`) and its run's report folder,
-`.sdlc/reports/autopilot/<id>/` (its costs,
-`escalations.md` and `summary.md`), for the board's band (`autopilot_band()`), a seed group's
-private folder, `.sdlc/reports/seeds/<lead>/`, for the board's seed cards (`seed_drafts()`), and
-the base branch's `[ui]` and the screenshot sets under
-`.sdlc/reports/shots/<change>/`, for ship's UI review (`_ui_at()`, `_current_shots()`), and its
-skill folders' names and `factory.py`'s `@command` names, as text, for the retrospective's `surface`
-(`COMMAND_RE`), never running `factory.py`: each reads the other's files with copies of its parsing
-(`risk_paths()` and the regexes included), pinned by tests, but for a run's records: those are
-read in `scripts/run_records.py` alone, which both scripts load, the factory through
-`sdlc_path()`, so every factory command, not only `fresh`, `upgrade` and the landing, needs the
-`sdlc` of its own version beside it and runs no command without it; and no other core file names a
-record (`tests/test_modules.py`). Agents that judge have no Write; only the builder and the resolver
-edit (the builder's sub-agents only `Agent(Explore, Plan)`; the resolver, a train conflict's own
-agent, only the files the conflict names, which `resolve --continue` checks), and no agent commits.
-`factory.py agent` is the one place the factory runs `claude`, and `factory.py gate` and `check`,
-through one function (`_run_check()`), the only places it runs a host's command, the base branch's
-`[commands] check` (or its `round_check` for a build round's gate, told `SDLC_CHANGED` and
-`SDLC_FORK`, which `child_env()` strips from every other child), and `[commands] build` for
-`gate --land --build`, once at a train's tip when a change calls for it (`build_due()`); but for
-`open-seed`, which runs the base branch's `[commands] worktree_setup` once, after build's yes
-alone, the question naming it, and never under autopilot (`_run_setup()`), and `shots`, which
-starts the base branch's `[ui] serve` and runs its `[ui] shoot` for a UI reviewer's screenshots
-(`shots()`), and `land-check`, which runs the base branch's `[land] probe` for each change from
-a fresh base tree, read-only and with no prompt, reading its `SDLC-PROBE:` last line into a
-`probe` signal, never an exclusion (`run_probe()`, 365). Landing, in `scripts/landing.py`, is the
-one place it commits,
-through `sdlc`'s own `ship` and `close` of its own version (`sdlc_path()`), so `land --close` runs
-the host's deploy through `sdlc`'s close, never a deploy of its own, and the loop stops after a
-close whose deploy stopped (`_deploy_stop()`): a batch lands as a train, whose code, `resolve`
-included, lives in `plugins/factory/scripts/train.py`, its docstring its rules, loaded and bound
-as `landing.py` is, committing nothing itself (500)
-(`cmd_train()`, its state `TRAIN_STATE` in the git common dir, never in a tree), each change
-committed by `land` (which no longer runs `base`), stacked on the one before it by the factory's own
-rebase (`resolve --onto`), the gate run once at the tip, but reused for a change alone on the base
-whose round gate passed on the tree that lands, or run as `[commands] land_rest`, what its round
-check left out (`reusable_gate()`, the one rule, 484; `gate=` on its `Sdlc-Landed:`), and a red
-tip bisected by prefix, the change
-at fault ejected back to its pre-train commit (`--eject`, `reset --keep`), and each closed in order
-by `land --close`, which rebases it onto the base past the `Close` commits before it and past a
-move of the register alone, never gated again (`register_only()`); after the yes, `train --run`
-takes those steps itself (`_run_loop()`, each a subprocess of the script, `RUN_STEPS`
-and no other command), ejecting only a gate's fault and stopping at every other ejection, a red
-build, `accept` only for checks not cleared (`checks.md` changed since the yes and not cleared by
-the approver and the read-only list together, `checks_clearance()`) and a refused push, under a run
-lock (`TRAIN_RUN_LOCK` in the git common dir, passed to its children by `TRAIN_RUN_ENV`) that a
-second `--run`, `--begin`, `--eject` and `--stop` refuse while held, and `--cancel` stops it between
-steps; `fresh` moves a change's branch onto the base before a build or a spec, through `sdlc`'s own
-`base` and `resolve`; `upgrade` makes a Tier 1 change Tier 2 mid-run, only on the person's blocking
-answer starting `upgrade to Tier 2`, through `sdlc`'s own `upgrade`, once, its round counted as a
-restart's (`read_upgrade()`); `move` moves a Tier 2 requirement to the spec's Verification by one
-fixed edit of `spec.md`, only on the person's blocking answer starting `move R<n> to Verification`,
-the spec itself its record (`move_spec()`), and `amend`, the second fixed edit, adds one numbered
-requirement, only on the person's blocking answer starting `add a requirement:`, marked `(added by
-D<n>)` (`amend_spec()`), so no agent edits an approved spec; `tell` is the person's write of
-`decisions.md` mid-run (a direction, or a finding's answer), which records a person's-write row in
-the records ledger first, so `session_edits()` reads a change chaining through those rows as the
-person's, never the agent's, and refuses inside an agent's session (`AGENT_SESSION_ENV`);
-`instruct` is the person's write about the queue, their words from a file as a line of the
-supervisor ledger in the git common dir, with an optional rank and how-to-check words, which
-`--set` changes by a row of its own (`SUPERVISOR_LEDGER`, `cmd_instruct()`, 434, 485), refused
-there too, a record that never acts and decides nothing, so no write before a WAIT; the one hook
-in the factory's `hooks/hooks.json`, `SessionStart` with the `compact` matcher, runs
-`instruct --hook`, which points a session back to the supervisor's `prompts/orienting.md`
-(`SESSION_PROMPTS`, never sent to an agent) and the open lines after a context summary, writes
-nothing and prints nothing in an agent's session; every heavy step (a gate, `check`, `precheck`,
-`accept`, or an agent's each Bash call, per command by default, through the
-`CLAUDE_CODE_SHELL_PREFIX` wrapper `agent` gives the session and `command-run`, a call's own
-timeout raised by its wait by a `PreToolUse` hook, `command-timeout`, the session whole wherever
-that can't be relied on, `command_slots()`, 363, 374) holds
-its measured fit weight, capped by its plugin-defined weight and falling back to that weight with
-no history or CPU reading (`sdlc-factory-machine-history.jsonl`, `measured_cores()`, 366), of the
-base branch's `[machine] slots` (`step_weight()`, `machine_slots()`), locks in the git common dir,
-never `sdlc.lock`, given in the gate queue's order (`queue_order()`: landings, then urgent, then
-dependents and the longest wait; `take_plan()`), and is told its share in `SDLC_CPUS`; a gate,
-build or accept
-record is read as a verdict only while the records ledger in the git common dir vouches for it
-(`vouched()`, `RECORDS_LEDGER`), which its writer
-appends to before it writes, so a record written in a worktree is never one; its WAIT approves
-itself only when no change carries a risk signal, recorded as `Sdlc-Landed: by=auto` (never a
-bare word, which `parse_trailers` drops), never as the person's. Autopilot
-(`/sdlc-factory:autopilot`, `scripts/autopilot.py`, loaded and bound as `landing.py` is) is the
-one mode whose single WAIT approves a bounded run in which intents are opened and specs copied and
-built on unseen: its state `AUTOPILOT_STATE` is in the git common dir, its loop runs under
-`AUTOPILOT_RUN_LOCK`, each step a subprocess told by `AUTOPILOT_RUN_ENV` (which `factory.py`
-takes out of its own env as it starts, `take_markers()`, as it does `TRAIN_RUN_ENV`, so no host
-command, `sdlc.py`, git hook or agent it starts sees either; only `loop_env()` gives them back,
-to a loop's own children), and `--by autopilot`
-(`land`, `train --begin`, `answer`, `write-spec`) is refused to every process but those children
-(`autopilot_running()`), so no skill but its own names it
-(`test_only_autopilot_names_by_autopilot`): a guard against inheriting the marker by accident, not
-a boundary against a same-user process that sets it on purpose, which no check in the run can
-tell from its child.
-Its calls are always its own: `Sdlc-Landed: by=autopilot`, a third value beside `auto` and
-`person` that no reader folds into either, `→ decided by autopilot:` on the ledger
-(`DECIDED_AUTOPILOT`, never `DECIDED`), `opened_by: autopilot` on an intent; it never upgrades a
-change, moves a requirement, runs cases, reasks an agent, starts a session on Fable, opens or
-steps a patch round (`NO_PATCH_AUTOPILOT`), marks a change urgent in the gate queue
-(`cmd_urgent()`), or runs a check the read-only list refuses, and
-it holds (`hold_causes()`) what touches `[autopilot] guards` (unset, the docs and `[review]
-irreversible` and `sensitive`), the running plugin's own code whatever `guards` says
-(`own_paths()`), or a reply's `- CONTRACT:`/`- RELAX:` line, ends a run whose own code changes
-under it (`code_changed()`, against digests `--begin` keeps in its state), and takes a seed with an
-`Issue:`
-line only when `--seeds` names it, opened with its `closes:`. Its budgets, its limits
-and `enabled` are the base branch's `[autopilot]`, fixed at `--begin`; it runs `sdlc.py`'s own
-`new`, `status --json` and `config` beside `fresh`, `upgrade` and the landing.
-`verdicts` decides from the rounds alone and reads no state file but `runs/mended`, the vouched
-`runs/parked.md`, the vouched `runs/edited.md`, which `agent` writes when a builder or resolver
-session changed `decisions.md`, `spec.md`, `runs/unrecorded` or `runs/unrun`, a stop
-(`session_edits()`), the
-vouched `runs/unrecorded`, a reply whose evidence record couldn't be written
-(`evidence_problems()`), the vouched `runs/unrun`, a reviewer reply whose session's commands were
-refused for the machine's room, never counted and mended under a whole-session hold
-(`unrun_reply()`, 419), the vouched `build/land-accept.md` and whether `checks.md` exists
-(`prechecked()`, so it names `precheck` before `handback`), and the vouched answered and directed
-round records (`build/round-<N>.answered.md`, `build/round-<N>.directed.md`), and the clock only
-for a park (`now`, which its caller may give): a host's check exiting the base branch's
-`[park] exit` parks the change on the resource it names until a retry,
-with a deadline from the base branch alone, past which it stops, and an agent step parks it the
-same way (`PARKED: agent`, 468) rather than start a session into memory pressure from outside
-the factory (`outside_pressure()`, the reading's one rule), by the rules
-`plugins/factory/scripts/parking.py`'s docstring states, loaded and bound as `landing.py` is, with
-`ready`'s list; what a build waits on and the hold (`runs/held.md`, `hold`) live in
-`plugins/factory/scripts/holding.py`, its docstring their rules, loaded and bound the same way;
-the machine's pool (its slots, weights, queue, holds, readings and pressure) lives in
-`plugins/factory/scripts/machine_pool.py`, its docstring their rules, loaded and bound the same
-way, the names of its records read in `run_records.py` (491); the patch round's commands and
-their own readers live in `plugins/factory/scripts/patch_round.py`, its docstring their rules,
-loaded and bound the same way, its constants and record readers left in `factory.py` for core's
-pins (500);
-every host command and agent session the factory starts gets its environment
-from `child_env()`, which leaves out the loops' markers and starts from `host_env()`, the
-environment without the plugin's own virtual environment that core's host commands get too (332),
-and every git call either script makes gets `git_env()`, `host_env()` with the call's own values
-over it, so a hook git fires finds the person's `python` (333);
-`STEPS` and the factory README's
-table bound every step. A builder report and a behaviour check end with `## Evidence`, citing
-the commands their claims rest on, which `evidence_problems()` alone judges against the record
-`agent` writes from the session's own stream (`build/*.evidence.md`, vouched), never the reply's
-own `exit:` lines, by the rules `plugins/factory/scripts/evidence.py`'s docstring states, loaded
-and bound as `landing.py` is; a reply whose evidence fails,
-holding verdict or decision lines that disagree, none of them first (`opening()`, `preamble()`,
-`decision_preamble()`), or none at all (`unanswered()`), a READY decision
-that leaves an open default it may not carry to the landing (`uncarried()`), an ESCALATE with no
-reason the script reads (`NO_REASON`, `unreasoned()`; a `- ESCALATED:` line in one pair of
-backticks is read unwrapped, `unwrapped()`, in `run_records.py`), or a
-`verified.md` the script can't read, is the one stop a run mends, once a round for each role, a
-landing round counting as its own (`agent --task mend` or
-`--task land-mend`, recorded in `runs/mended`); a reply still unread after its mend is a `reask`
-stop, one fresh session of that role a round, the landing's counted apart, run only behind the
-person's yes (`--task reask` or `--task land-reask`, recorded there too, `reasked()`), and after it
-`hand`, shipped by hand. No agent but the builder runs `checks.md`
-(`test_no_agent_but_the_builder_runs_checks`); the build's own `precheck` step runs them under the
-build's yes, before `stage: test`, only when every command passes the read-only list (autopilot's
-bar), else records a held attempt, and never a landing step (`cmd_precheck()`, in `landing.py`), so
-the landing's question shows them passed and `land-check` gives no risk signal for them (D3);
-`accept` stays never pre-approved. Only the current
-`decision.md` is ever a run's decision: an ESCALATE sent back for another build (`restart_state()`,
-`cmd_restart()`) is kept as
-`decision-<n>.md`, never written over, and its new run counts its rounds from the round its
-`build/round-<R>.restart.md` names. The eval and the review write only under `.sdlc/reports/`, and
-never the register.
+`yes, for the factory` and the hand gate. `factory.py` never imports `sdlc.py`, nor `sdlc` runs
+`factory.py`: each reads the other's files with copies of its parsing, pinned by tests, and the
+factory README's *What sdlc reads and writes of the factory's* lists all `sdlc` touches. A run's
+records are the exception, read in `scripts/run_records.py` alone, which both scripts load, the
+factory through `sdlc_path()`, so every factory command needs the `sdlc` of its own version beside
+it. Agents that judge have no Write; only the builder and the resolver edit (the resolver only the
+files a train conflict names), no agent commits, and no agent but the builder runs `checks.md`
+(`test_no_agent_but_the_builder_runs_checks`). `factory.py agent` is the one place the factory
+runs `claude`, and `_run_check()` (`gate`, `check`) the one place it runs a host's command, but for
+`open-seed`'s `worktree_setup`, `shots`' `[ui]` commands and `land-check`'s `[land] probe`, whose
+`SDLC-PROBE:` line is a signal alone. Every child gets `child_env()`, built on `host_env()`, and
+every git call `git_env()`. `landing.py` is the one place it commits, through `sdlc`'s own `ship`
+and `close`, so a host's deploy runs only through close; a batch lands as a train (`train.py`),
+which commits nothing, its `train --run` loop under a run lock that `--cancel` stops between steps.
+No agent edits an approved spec: `move` and `amend` are its only edits, each a fixed one on the
+person's answer; `tell` and `instruct` are the person's writes, each refused in an agent's session.
+A gate, build or accept record is a verdict only while the records ledger vouches for it
+(`vouched()`). The landing's WAIT approves itself only when no change carries a risk signal,
+recorded as `Sdlc-Landed: by=auto`, never as the person's. Every heavy step holds its weight of
+`[machine] slots`, on locks in the git common dir, never `sdlc.lock`. The factory's one hook is
+`SessionStart` on `compact`. The eval and the review write only under `.sdlc/reports/`, and never
+the register. `landing.py`, `train.py`, `patch_round.py`, `autopilot.py`, `evidence.py`,
+`parking.py`, `holding.py`, `machine_pool.py` and `run_state.py` are each loaded by path and bound
+to `factory.py`'s names, each one's docstring its rules, and the README's *Mechanism* names each;
+`STEPS` and the README's table bound every step.
+
+**Autopilot: `scripts/autopilot.py`.** `/sdlc-factory:autopilot` is the one mode whose single WAIT
+approves a bounded run in which intents are opened and specs copied and built on unseen. Its state
+(`AUTOPILOT_STATE`) and run lock (`AUTOPILOT_RUN_LOCK`) are in the git common dir, and each step is
+a subprocess told by `AUTOPILOT_RUN_ENV`, which `factory.py` takes out of its own env as it starts
+(`take_markers()`), as it does `TRAIN_RUN_ENV`, so no host command, `sdlc.py`, git hook or agent it
+starts sees either; only `loop_env()` gives them back, to a loop's own children. `--by autopilot`
+is refused to every process but those children (`autopilot_running()`), and no skill but its own
+names it (`test_only_autopilot_names_by_autopilot`): a guard against inheriting the marker by
+accident, not a boundary against a same-user process that sets it on purpose. Its calls are always
+its own: `Sdlc-Landed: by=autopilot`, a third value beside `auto` and `person` that no reader folds
+into either, `→ decided by autopilot:` on the ledger (`DECIDED_AUTOPILOT`, never `DECIDED`), and
+`opened_by: autopilot` on an intent. It never upgrades a change, moves a requirement, runs cases,
+reasks an agent, starts a session on Fable, opens or steps a patch round (`NO_PATCH_AUTOPILOT`),
+marks a change urgent or runs a check the read-only list refuses. It holds (`hold_causes()`) what
+touches `[autopilot] guards` (unset, the docs and `[review] irreversible` and `sensitive`) or the
+running plugin's own code whatever `guards` says (`own_paths()`), and ends a run whose own code
+changes under it (`code_changed()`). Its budgets, its limits and `enabled` are the base branch's
+`[autopilot]`, fixed at `--begin`. Its docstring and the factory README's *Autopilot* say the rest.
 
 ## Invariants the tests enforce
 

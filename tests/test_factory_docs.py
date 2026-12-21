@@ -7,6 +7,7 @@ on a change branch with its folder, as `/sdlc:intent` leaves one, so nothing her
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -318,6 +319,32 @@ def test_agents_md_names_every_core_agent() -> None:
     stems = [p.stem for p in sorted((ROOT / "agents").glob("*.md"))]
     assert "docs" in stems and [s for s in stems if f"sdlc:{s}" not in text] == []
     assert "four more core agents, `sdlc:security`, `sdlc:docs`, `sdlc:ui` and `sdlc:ux`" in text
+
+
+def _tree_path(path: str) -> re.Pattern:
+    """A path in the README's tree as a pattern, each `<…>` in it standing for any name."""
+    parts = re.split(r"(<[^>]+>)", path)
+    return re.compile("".join(".+" if p.startswith("<") else re.escape(p) for p in parts if p))
+
+
+def test_the_readme_names_every_run_record() -> None:
+    """507 R9: the tree under the README's `## What it leaves in the change's folder` names every
+    record path `run_records.py` defines inside a change's folder, each top-level `Path` whose first
+    part is `runs` or `build`; a tree path's `<…>` stands for any name, so `runs/<agent>.sessions`
+    names `runs/builder.sessions`."""
+    readme = (ROOT / "plugins" / "factory" / "README.md").read_text(encoding="utf-8")
+    section = readme.split("\n## What it leaves in the change's folder\n", 1)[1]
+    tree = section.split("```\n", 2)[1]
+    named = [_tree_path(m.group(1)) for m in re.finditer(r"^  (\S+)", tree, re.M)]
+    records = {
+        name: value.as_posix()
+        for name, value in vars(factory.run_records).items()
+        if name.isupper() and isinstance(value, Path) and value.parts[:1] in (("runs",), ("build",))
+    }
+    assert len(records) > 10, records
+    missing = sorted(f"{name} ({rel})" for name, rel in records.items()
+                     if not any(n.fullmatch(rel) for n in named))  # fmt: skip
+    assert not missing, f"the README's tree leaves out {missing}"
 
 
 def test_the_readme_names_every_way() -> None:

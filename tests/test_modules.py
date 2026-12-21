@@ -228,9 +228,9 @@ PATCH_NAMES = {
     "patch_unamended", "patch_amended",
 }  # fmt: skip
 
-# 500 R5: the round's neighbours that stay in `factory.py`: the record readers core's copies are
-# pinned to and the gate reads, the worktree's tree, the round's config and gate command, and the
-# two adapters.
+# 500 R5: the round's neighbours that stay in `factory.py`: the record readers `run_records.py`'s
+# copies are pinned to and the gate reads, the worktree's tree, the round's config and gate
+# command, and the two adapters.
 PATCH_STAYS = {
     "patch_path", "patch_rounds", "read_patch_ask", "patch_asks", "patch_state", "done_patches",
     "worktree_tree", "_patch_cfg", "_patch_command",
@@ -1064,7 +1064,7 @@ def test_the_machine_pool_docstring_holds_the_rules() -> None:
 
 
 # 491 R11: the module's functions the docs already name, `_note_cause()` and `_take_hold()` as
-# AGENTS.md's names for core's copies.
+# the README's names for `sdlc.py`'s copies (507).
 MACHINE_DOC_NAMES = {
     "machine_slots", "step_weight", "measured_cores", "queue_order", "take_plan",
     "outside_pressure", "_note_cause", "_take_hold",
@@ -1080,6 +1080,22 @@ def test_the_docs_point_to_the_machine_pool_module() -> None:
         assert "machine_pool.py" in text, f"{path.name} doesn't name machine_pool.py"
         named = sorted(f for f in functions if re.search(rf"(?<![\w.]){re.escape(f)}\(\)", text))
         assert not named, f"{path.name} names {named}: leave them to machine_pool.py's docstring"
+
+
+def test_the_docs_name_every_factory_module() -> None:
+    """507 R2: AGENTS.md names every module in `plugins/factory/scripts/`, and the factory README's
+    `## Mechanism` names each one too, with its docstring as its rules, so a new module is on the
+    map and in the README before it lands."""
+    agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    readme = (ROOT / "plugins" / "factory" / "README.md").read_text(encoding="utf-8")
+    mechanism = readme.split("\n## Mechanism\n", 1)[1].split("\n## ", 1)[0]
+    flat = " ".join(mechanism.split())
+    modules = sorted((ROOT / "plugins" / "factory" / "scripts").glob("*.py"))
+    assert len(modules) > 1, modules
+    for path in modules:
+        assert path.name in agents, f"AGENTS.md doesn't name {path.name}"
+        assert path.name in mechanism, f"the README's Mechanism doesn't name {path.name}"
+    assert "Each docstring is its module's rules" in flat, "the README leaves no rule to them"
 
 
 def test_run_state_defines_no_constant() -> None:
@@ -2541,7 +2557,7 @@ def test_spec_sessions_is_the_spec_writers_file() -> None:
 def test_look_seen_is_the_old_decide_answer() -> None:
     """169 R10, 465 R13, R16: `LOOK_SEEN` is core's own name for the answer the decide skill wrote
     on a look before 465, which the retrospective still counts; the skill offers it no more, and
-    writes the look answers core's copies read, and the kept default's."""
+    writes the look answers `run_records.py` reads, and the kept default's."""
     records = _load("run_records_look", RECORDS_PY)
     skill = (ROOT / "plugins" / "factory" / "skills" / "decide" / "SKILL.md").read_text("utf-8")
     assert records.LOOK_SEEN == "seen"
@@ -2691,23 +2707,40 @@ def test_autopilot_note_line_copy_matches(tmp_path) -> None:
     assert found == [("D3", "default", "50, one screen (a list)")], text
 
 
-def test_agents_md_names_every_state_write_and_factory_read() -> None:
+def test_agents_md_names_every_state_write() -> None:
     """245 R19: AGENTS.md names the ship marker among the writes made with no WAIT (251 R17: with
-    its review rounds), and
-    autopilot's state, its run lock and the run's report folder among core's reads of the
-    factory."""
+    its review rounds)."""
     agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-    for name in ("SHIP_MARKER", "UPDATE_CACHE", "CI_CACHE", "AUTOPILOT_STATE",
-                 "AUTOPILOT_RUN_LOCK", ".sdlc/reports/autopilot/"):  # fmt: skip
+    for name in ("SHIP_MARKER", "UPDATE_CACHE", "CI_CACHE"):
         assert name in agents, name
     updates = agents[agents.index("**Updates:") :]
     updates = " ".join(updates[: updates.index("\n\n")].split())
     assert "SHIP_MARKER" in updates and "three writes made with no WAIT" in updates
     # 251 R17: the marker also holds ship's review rounds, and a deep diff's blobs are said.
     assert "review rounds" in updates and "hash-object -w" in updates
-    reads = agents[agents.index("**The factory:") :]
-    reads = reads[: reads.index("\n\n")]
-    assert "AUTOPILOT_STATE" in reads and "AUTOPILOT_RUN_LOCK" in reads
+
+
+CORES_READS_HEADING = "### What sdlc reads and writes of the factory's"
+
+
+def test_the_readme_names_cores_reads_of_the_factory() -> None:
+    """245 R19, 507 R4: what `sdlc` reads and writes of the factory's files is a section of the
+    factory README's `## Mechanism`, autopilot's state, its run lock and the run's report folder
+    among them, and AGENTS.md's factory paragraph names that heading."""
+    readme = (ROOT / "plugins" / "factory" / "README.md").read_text(encoding="utf-8")
+    mechanism = readme.split("\n## Mechanism\n", 1)[1].split("\n## ", 1)[0]
+    assert f"\n{CORES_READS_HEADING}\n" in mechanism, "the section isn't under ## Mechanism"
+    section = mechanism.split(f"\n{CORES_READS_HEADING}\n", 1)[1].split("\n#", 1)[0]
+    names = ("AUTOPILOT_STATE", "AUTOPILOT_RUN_LOCK", ".sdlc/reports/autopilot/", "TRAIN_STATE",
+             "TRAIN_LOG", "SUPERVISOR_LEDGER", "CLAUDE_SEEN", "HOLD_NAME", "MACHINE_READING",
+             "BUSY_GLOB", "runs/owed.md", ".sdlc/reports/seeds/", ".sdlc/reports/shots/",
+             "_vouch()", "_note_cause()", "_take_hold()")  # fmt: skip
+    missing = [name for name in names if name not in section]
+    assert not missing, f"the README's section doesn't name {missing}"
+    agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    factory = agents[agents.index("**The factory: `plugins/factory/`.**") :]
+    factory = " ".join(factory[: factory.index("\n\n")].split())
+    assert CORES_READS_HEADING.removeprefix("### ") in factory, "the map doesn't point to it"
 
 
 # ---------------------------------------------------------------- 291: what a held change waits on

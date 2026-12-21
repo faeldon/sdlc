@@ -2423,8 +2423,9 @@ def test_the_nits_taken_in_line_is_read_in_its_forms(tmp_path) -> None:
 
 
 def test_core_reads_nits_taken_in_as_the_factory_does(tmp_path) -> None:
-    """230 R9: core's copy of the factory's `Nits taken in:` reader, which `inbox-commit` asks
-    before it retires a nit, reads every one of the factory's cases as the factory does."""
+    """230 R9: `sdlc.py`'s `nits_taken_in()`, its copy of the factory's `Nits taken in:` reader,
+    which `inbox-commit` asks before it retires a nit, reads every one of the factory's cases as
+    the factory does."""
     ids = [e["id"] for e in sdlc.parse_entries(REGISTER)]
 
     def both(root: Path, folder: Path) -> list[str]:

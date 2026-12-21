@@ -2789,6 +2789,51 @@ def test_docs_name_the_use_record() -> None:
     assert "runs/machine-use.jsonl" in readme
 
 
+def _reference_paragraph(phrase: str) -> str:
+    """The paragraph of REFERENCE.md holding `phrase`, its lines joined and its spaces squeezed, so
+    a rewrap reads alike."""
+    reference = (ROOT / "docs" / "REFERENCE.md").read_text(encoding="utf-8")
+    [para] = [p for p in reference.split("\n\n") if phrase in " ".join(p.split())]
+    return " ".join(para.split())
+
+
+def _fields(text: str, prefix: str) -> list[str]:
+    """Each `` `<prefix><cause>` `` span in `text`, in order, as its cause."""
+    return re.findall(rf"`{prefix}([a-z]+)`", text)
+
+
+def test_reference_names_every_wait_and_idle_cause() -> None:
+    """507 R7: REFERENCE.md's paragraph splitting `ready_wait` names `wait_<cause>` for each of
+    `metrics.READY_CAUSES` and no other, its splitting of `idle` `idle_<cause>` for each of
+    `metrics.IDLE_CAUSES` and no other, and each one's retrospective share names the fields every
+    split has had, `retro.READY_SPLIT` and `retro.IDLE_SPLIT`, in order."""
+    retro = _sdlc_module("sdlc_split_fields").retro
+    ready = _reference_paragraph("splits `ready_wait` by what it waited on")
+    assert set(_fields(ready, "wait_")) == set(metrics.READY_CAUSES), ready
+    idle = _reference_paragraph("splits `idle` the same way")
+    assert set(_fields(idle, "idle_")) == set(metrics.IDLE_CAUSES), idle
+    for para, prefix, split, key in ((ready, "wait_", retro.READY_SPLIT, "ready_causes"),
+                                     (idle, "idle_", retro.IDLE_SPLIT, "idle_causes")):  # fmt: skip
+        share = para.split("over the changes whose line carries", 1)[1]
+        share = share.split(f"(`process.lead.{key}`)", 1)[0]
+        assert _fields(share, prefix) == list(split), share
+
+
+def test_reference_lists_the_use_steps_gate_kinds_and_lead_parts() -> None:
+    """507 R8: REFERENCE.md names `Sdlc-Use`'s steps (`metrics.USE_STEPS`), `Sdlc-Landed`'s
+    `gate=` kinds (`metrics.LANDED_GATES`) and `Sdlc-Lead`'s parts between `lead=` and `source=`
+    (`metrics.LEAD_PARTS`), each in the constant's order."""
+    use = _reference_paragraph("What each kind of heavy step used goes on lines of their own")
+    steps = use.split("one line a step (", 1)[1].split(", then any other)", 1)[0]
+    assert re.findall(r"`([a-z]+)`", steps) == list(metrics.USE_STEPS), steps
+    landed = _reference_paragraph("says how the landing was gated, `gate=<kind>`")
+    kinds = landed.split("`gate=<kind>`", 1)[1].split("a line without it", 1)[0]
+    assert re.findall(r"`([a-z]+)` \(", kinds) == list(metrics.LANDED_GATES), kinds
+    lead = _reference_paragraph("Close also records the change's lead time")
+    parts = lead.split("`Sdlc-Lead: lead=<m> ", 1)[1].split(" source=", 1)[0]
+    assert re.findall(r"([a-z_]+)=<m>", parts) == list(metrics.LEAD_PARTS), parts
+
+
 def test_a_machine_class_reads_back_as_written() -> None:
     """372 R4: `Sdlc-Machine` reads back as `machine`, its numbers as ints and its class as the
     text it was written as, so an all-digit class keeps its leading zero."""
