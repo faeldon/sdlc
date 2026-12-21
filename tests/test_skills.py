@@ -336,7 +336,7 @@ PREVIEW_NAMES = {
     "sdlc-factory:build": ["`agent`'s `preview`", "`start`'s `preview`"],
     "sdlc-factory:eval": ["bugs", "reviewers"],
     "sdlc-factory:review": ["paths", "`why`"],
-    "sdlc-factory:land": ["`land-check`'s `shown`"],
+    "sdlc-factory:land": ["`land-check --asking`'s `preview`"],
     "sdlc-factory:decide": ["each answer"],
     "sdlc-factory:autopilot": ["`autopilot --preview`'s `shown`"],
 }

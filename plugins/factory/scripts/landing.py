@@ -60,6 +60,7 @@ import subprocess
 import tempfile
 import tomllib
 import unicodedata
+from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
@@ -852,9 +853,15 @@ def intent_parts(folder: Path) -> dict:
 
 
 def land_shown(batch: list[dict]) -> str:
-    """What the batch's question calls `as shown`, for the dialog to show beside its yes: each
-    change by its name and intent's title, its approver's impact (or none proposed) right under
-    it (275 R1), then each part `land_parts()` gives it, only those it
+    """What the batch's question calls `as shown`, each change's block of `land_blocks()` one blank
+    line apart."""
+    return "\n\n".join(land_blocks(batch))
+
+
+def land_blocks(batch: list[dict]) -> list[str]:
+    """Each change's block of what the batch's question calls `as shown`, for the dialog to show
+    beside its yes: each change by its name and intent's title, its approver's impact (or none
+    proposed) right under it (275 R1), then each part `land_parts()` gives it, only those it
     has: its checks (each passed one saying so, and a check's `warning` on the line after its
     command, 511 R7), its person's steps, its cases and their cap,
     the host's probe's signal (`Host's probe:`, 365 R9), its deploy and the base's cleanup (448
@@ -922,7 +929,168 @@ def land_shown(batch: list[dict]) -> str:
         lines += listed("Looks filed", [f["shown"] for f in c.get("filed") or []])
         lines += listed("Escalated", c.get("escalations") or [])
         blocks.append("\n".join(lines))
-    return "\n\n".join(blocks)
+    return blocks
+
+
+# What the landing last showed, by change, and the text its last question's preview names (510):
+# the factory's own state in the git common dir, read here alone, written only by `land-check
+# --asking` (`write_shown()`), never committed. A way to read the terms, never the terms.
+LAND_SHOWN = "sdlc-factory-land-shown.json"
+LAND_SHOWN_TEXT = "sdlc-factory-land-shown.md"
+SHOWN_CHANGED = "What changed since each change's last landing question (its full terms below):"
+# The single lines `land_blocks()` writes with no head above them, by label: each is an item of its
+# own, and its label the head of the `  - ` items under it (the skills' cases' failures).
+SINGLE_LINE_RE = re.compile(
+    r"^  (Impact|Skills' cases|Host's probe|Deploy after its close|Cleanup after its close)\b"
+)
+# A part's head, `  <Head>:`, with its items under it.
+PART_HEAD_RE = re.compile(r"^  [^\s-].*:$")
+
+
+def block_items(lines: list[str]) -> list[tuple[str | None, str]]:
+    """One change's block of `land_blocks()` as `(head, item)` pairs, in order (510 R4): a `  - `
+    line with the lines under it that are neither an item nor a head, joined by single spaces,
+    under the part's head above it; any other line an item of its own with no head."""
+    found: list[tuple[str | None, list[str]]] = []
+    head, taking = None, False
+    for line in lines:
+        if line.startswith("  - "):
+            found.append((head, [line[4:].strip()]))
+            taking = True
+        elif single := SINGLE_LINE_RE.match(line):
+            found.append((None, [line.strip()]))
+            head, taking = single.group(1), False
+        elif PART_HEAD_RE.match(line):
+            head, taking = line.strip()[:-1], False
+        elif taking:
+            found[-1][1].append(line.strip())
+        else:
+            found.append((None, [line.strip()]))
+            taking = False
+    return [(h, " ".join(p for p in parts if p)) for h, parts in found]
+
+
+def read_shown(root: Path) -> tuple[dict | None, str | None]:
+    """The landing's record of what it last showed (`LAND_SHOWN`), or None with none; one that
+    won't read, or isn't `{asked, batch, changes: {<change>: {asked, lines}}}`, is None and a
+    warning saying so (510 R8), never a refusal."""
+    where = factory._slot_dir(root)
+    path = where / LAND_SHOWN if where else None
+    if path is None or not path.exists():
+        return None, None
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        return None, f"{LAND_SHOWN} couldn't be read, so nothing is named as changed: {e}"
+
+    def text(x) -> bool:
+        return isinstance(x, str)
+
+    def entry(e) -> bool:
+        if not isinstance(e, dict):
+            return False
+        lines = e.get("lines")
+        return text(e.get("asked")) and isinstance(lines, list) and all(map(text, lines))
+
+    shaped = (
+        isinstance(record, dict) and text(record.get("asked"))
+        and isinstance(record.get("batch"), list) and all(map(text, record["batch"]))
+        and isinstance(record.get("changes"), dict) and all(map(entry, record["changes"].values()))
+    )  # fmt: skip
+    if not shaped:
+        return None, (
+            f"{LAND_SHOWN} isn't a record of what the landing showed: nothing is named as changed"
+        )
+    return record, None
+
+
+def shown_changes(names: list[str], blocks: list[str], record: dict | None) -> str | None:
+    """What changed in each change's block since its last landing question (510 R4), item by item
+    (`block_items()`), multiples counted: each change of `names` in order, then each of the
+    record's last batch it left. None when no change in `names` has an entry: a first showing."""
+    changes = (record or {}).get("changes") or {}
+    if not any(n in changes for n in names):
+        return None
+    last = record.get("batch") or []
+
+    def said(sign: str, item: tuple[str | None, str]) -> str:
+        head, text = item
+        return f"  {sign} {head}: {text}" if head else f"  {sign} {text}"
+
+    def surplus(these: list, those: list) -> list:
+        over = Counter(these) - Counter(those)
+        kept = []
+        for item in these:
+            if over[item] > 0:
+                over[item] -= 1
+                kept.append(item)
+        return kept
+
+    out = [SHOWN_CHANGED]
+    for name, block in zip(names, blocks, strict=True):
+        entry = changes.get(name)
+        if entry is None:
+            out.append(f"- {name}: new to the batch, shown for the first time")
+            continue
+        new, old = block_items(block.splitlines()), block_items(entry["lines"])
+        added, gone = surplus(new, old), surplus(old, new)
+        moved = f"{len(added)} added, {len(gone)} gone" if added or gone else "unchanged"
+        joined = "" if name in last else "new to the batch, "
+        out.append(f"- {name} (shown {entry['asked']}): {joined}{moved}")
+        out += [said("+", i) for i in added] + [said("−", i) for i in gone]
+    out += [f"- {name}: left the batch" for name in last if name not in names]
+    return "\n".join(out)
+
+
+def write_shown(
+    root: Path, names: list[str], blocks: list[str], text: str, record: dict | None
+) -> tuple[str | None, str | None]:
+    """Record what the question asked now shows (510 R2, R3): `text`, its preview uncut, in
+    `LAND_SHOWN_TEXT`, then `LAND_SHOWN`, each written atomically in the git common dir, each
+    change of `names` with its block's lines and the time, every other entry kept while its change
+    is still open (`find_change()` from its own worktree finds it). The text file's path as the
+    preview names it (`shown_path()`), or None and a warning when a write fails (R8)."""
+    where = factory._slot_dir(root)
+    if where is None:
+        return None, None
+    now = factory._utc_now()
+    kept = {
+        name: entry
+        for name, entry in ((record or {}).get("changes") or {}).items()
+        if name not in names
+        and factory.find_change(factory.change_root(root, name), name)[0] is not None
+    }
+    asked = {n: {"asked": now, "lines": b.splitlines()} for n, b in zip(names, blocks, strict=True)}
+    new = {"asked": now, "batch": names, "changes": {**kept, **asked}}
+    try:
+        factory._write_atomic(where / LAND_SHOWN_TEXT, text)
+        factory._write_atomic(where / LAND_SHOWN, json.dumps(new, indent=2, ensure_ascii=False))
+    except OSError as e:
+        return None, f"what the landing showed couldn't be recorded ({LAND_SHOWN}): {e}"
+    return shown_path(root, where / LAND_SHOWN_TEXT), None
+
+
+def asking_refusal(root: Path) -> str | None:
+    """Why `land-check --asking` may not record a question here (510 R7), or None: only a question
+    a person is asked is recorded, so neither an agent's session nor autopilot, which asks no
+    one, can make a line no person saw read as unchanged."""
+    if os.environ.get(factory.AGENT_SESSION_ENV):
+        return (
+            "land-check --asking records the question a person is asked, never in an agent's "
+            f"session: {factory.AGENT_SESSION_ENV} is set"
+        )
+    if factory.autopilot_running(root):
+        return "land-check --asking records the question a person is asked: autopilot asks no one"
+    return None
+
+
+def shown_path(root: Path, path: Path) -> str:
+    """`path` as a preview names it (510 R6): from the main checkout when inside it, else whole."""
+    main = factory.main_checkout(root).resolve()
+    try:
+        return path.resolve().relative_to(main).as_posix()
+    except ValueError:
+        return path.resolve().as_posix()
 
 
 def _assumed_shown(d: dict) -> str:
@@ -1708,7 +1876,7 @@ def _behind_base(worktree: Path, base: str) -> tuple[int, list[str]]:
     return int(count), [p for p in moved or [] if p in mine]
 
 
-def cmd_land_check(root: Path, idents: list[str]) -> int:
+def cmd_land_check(root: Path, idents: list[str], asking: bool = False) -> int:
     """The batch: the ready changes in `ready`'s order (or those named), at most `land.batch`, each
     with its signals, what it is (`intent_parts()`), what the yes approves for it (`land_parts()`),
     whether
@@ -1716,7 +1884,15 @@ def cmd_land_check(root: Path, idents: list[str]) -> int:
     (`probe`, only when it has one, 365 R2) and why any is left out, the
     question to ask (`land_question()`), the text the dialog shows beside it
     (`land_shown()`), and `clear`: true when no change in it has a signal, so
-    the gate passes itself. Read-only."""
+    the gate passes itself. Then `changed`, what differs from each change's last landing question
+    (`shown_changes()`, None on a first showing), and `preview`, the dialog's text for each yes
+    option: `changed` then `shown`, cut by `_preview_cut()` (510 R4, R6). Read-only but for
+    `asking`, the land skill's Step 2 run, whose question is the one asked: then it writes its two
+    files in the git common dir, `LAND_SHOWN` and `LAND_SHOWN_TEXT` (`write_shown()`), for a
+    batch it asks about, and its preview names the second; refused in an agent's session and
+    under autopilot (`asking_refusal()`, R7)."""
+    if asking and (why := asking_refusal(root)):
+        return factory.emit({"refusals": [why]}, 1)
     cfg, warnings = factory.load_config(root)
     picked = [
         r
@@ -1785,11 +1961,24 @@ def cmd_land_check(root: Path, idents: list[str]) -> int:
     if batch:
         long = land_question(batch, base, cfg["land"]["moves"], gated, deploy, cleanup)
         asked = factory.ask_fields(long, *land_short(batch, base, gated))
+    # What changed since each change was last asked, leading the preview (510 R4, R6): read from
+    # the record always, written only as the question is asked, and only one that asks (R2).
+    warnings = list(warnings)
+    names, blocks = [c["change"] for c in batch], land_blocks(batch)
+    shown = "\n\n".join(blocks) if batch else None
+    record, said = read_shown(root)
+    changed = shown_changes(names, blocks, record) if batch else None
+    text = shown if changed is None else f"{changed}\n\n{shown}"
+    path = None
+    if asking and batch and not clear:
+        path, wrote = write_shown(root, names, blocks, text, record)
+        warnings += [wrote] if wrote else []
     return factory.emit({
         "batch": batch, "excluded": left_out, "over_limit": over, "clear": clear,
-        **asked, "shown": land_shown(batch) if batch else None,
+        **asked, "shown": shown, "changed": changed,
+        "preview": factory._preview_cut(text, path) if text else None,
         "auto": cfg["land"]["auto"], "limit": cfg["land"]["batch"],
-        "warnings": warnings,
+        "warnings": warnings + ([said] if said else []),
     })  # fmt: skip
 
 

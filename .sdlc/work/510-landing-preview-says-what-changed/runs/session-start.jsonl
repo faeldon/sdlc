@@ -1,0 +1,17 @@
+{"session": "f5ae509e-30f1-45dd-9f63-0c2d0a4281e7", "role": "spec-writer", "model": "opus", "effort": "high", "model_from": "config"}
+{"session": "b8e3ff8d-e9c5-4492-aa0a-88dbcac94ac7", "role": "builder", "model": "opus", "effort": "high", "model_from": "config"}
+{"session": "f2f1705a-add6-4f0a-9b1e-2f7ead25becc", "role": "security", "model": "opus", "effort": "high", "model_from": "config"}
+{"session": "ed40dab0-483b-47f8-b8d2-3b4de3ef4ee2", "role": "test", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "c32e7859-5f9e-474e-a4d5-6932b2c064ce", "role": "behaviour", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "691ca6d7-32e6-4022-a768-b8688b47df25", "role": "code", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "40e90d11-29e3-4220-997c-d7f8c066084f", "role": "docs", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "b21e2e7b-6c6b-4361-8aed-cd4c9a33d4ce", "role": "arbiter", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "5da1778c-25f8-4c06-befc-ae4d76253ace", "role": "code", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "823753af-adde-4a1b-8348-71c1aef9e0f5", "role": "behaviour", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "4d339e5d-1a36-4c16-bb9f-fc9ee0be4d77", "role": "security", "model": "opus", "effort": "high", "model_from": "config"}
+{"session": "4f5a4d27-9757-47a0-b478-2a866ea06427", "role": "docs", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "5a8bae5b-f1be-4622-9c9a-3b5c31758f1b", "role": "arbiter", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "c6f11d28-0302-4e82-9f26-fe5e8d15b133", "role": "security", "model": "opus", "effort": "high", "model_from": "config"}
+{"session": "05d7e930-dedc-4952-85fc-47b2c69cf77a", "role": "test", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "e6ea0000-a007-4e8b-b3cc-4d3dd125fc21", "role": "approver", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "5ec06147-39d1-4300-ae66-eb23ea4f8a39", "role": "behaviour", "model": "sonnet", "effort": "medium", "model_from": "config"}

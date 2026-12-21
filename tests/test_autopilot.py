@@ -333,7 +333,8 @@ def test_every_signal_has_a_kind(tmp_path, capsys, monkeypatch) -> None:
     monkeypatch.setattr(L, "_unreviewed_at_test", lambda root, folder, cfg: [])
     monkeypatch.setattr(L, "unrecovered", lambda paths, recover: [])
     monkeypatch.setattr(L, "land_question", lambda *a, **k: "the question")
-    monkeypatch.setattr(L, "land_shown", lambda batch: "shown")
+    # `land_shown()` joins these blocks (510), and `land-check` reads them for its `changed`.
+    monkeypatch.setattr(L, "land_blocks", lambda batch: ["shown"])
     code, out = _run(capsys, L.cmd_land_check, root, [])
     entry = out["batch"][0]
     assert (

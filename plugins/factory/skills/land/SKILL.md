@@ -106,7 +106,11 @@ commit carries under `Shown at landing:`, `Findings to read`, its `findings` par
 an agent raised (`- FINDING:`) still open in its ledger, by `id`, who raised it (`by`) and its
 `text`, which the yes records as seen (`→ decided: seen at landing`) and the commit carries under
 `Findings seen:`, and `Looks filed:`, each look the person answered `file
-as seed: …` or `file as bug: …` in `/sdlc-factory:decide`, with the entry it is held as); and
+as seed: …` or `file as bug: …` in `/sdlc-factory:decide`, with the entry it is held as);
+`changed`, what differs from each change's last landing question, item by item under its part's
+head (`+` added, `−` gone, a change new to the batch, one that left it), null on a first showing;
+`preview`, the dialog's text, `changed` then `shown`, cut past 40 lines (`--asking`, run only in
+Step 2, records what that question shows and names the file holding it whole); and
 `clear`, true when no change in the batch has a signal (a change with `- SHOWN:` notes has the
 `shown` signal, so the person sees them).
 
@@ -166,49 +170,49 @@ report them as it words them.
 
 ## Step 2 — WAIT for explicit approval
 
-Only when the batch isn't clear. Ask `land-check`'s `question` literally, as printed; never word
-your own. It is the short form: one line saying what the yes does, a `⚠ ` line for each fact on
-this batch that needs the person's eye (each change's signals, led by its name, `not gated` and
-why, the skills' cases' total ceiling), an `Also, typed:` line naming the answers in `typed`, then
-the ask and the dialog's answers:
+Only when the batch isn't clear. Run `land-check` once more with `--asking`, recording what this
+question shows so the next leads with what changed:
+
+```bash
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py land-check <NNN…> --asking
+```
+
+Ask from that run's output alone (`clear` true approves itself, as Step 1 says; a refusal stops).
+Ask its `question` literally, never worded your own: the short form, a line saying what the yes
+does, a `⚠ ` line per fact needing the person's eye (Step 1's signals, `not gated` and why, the
+cases' ceiling), an `Also, typed:` line, then the ask:
 
 > `Yes lands <n> changes in this order, <NNN-slug, NNN-slug>: each committed, stacked on <base>, gated once at the tip, and closed in order.`
 > `⚠ <NNN-slug>: <signal>; <signal>.`
 > `Approve, on the full terms show the details prints? (yes / yes, with a change / show the details / leave one out)`
 
-`no` is typed, or a dismissed dialog. `land-check`'s `details` are the full terms the yes
-approves, whether or not the person opens them: the long question, worded by the script as
-before, up to its answers. Their fullest form, each clause there only when some change in the
-batch has what it names:
+`no` is typed, or a dismissed dialog. `details`, the full terms the yes approves, opened or not,
+at their fullest (each clause only when some change has what it names):
 
 > `Land <n> changes in this order, <NNN-slug, NNN-slug>, each shipped with its approver's impact as shown, or the one you give, its acceptance checks run as shown, and again as stacked (or passed as shown, and run again as stacked, when every change with checks has them passed), its person's steps run or confirmed by you as shown, its skills' cases run as shown (at most $<total>), its slow gate run once at the tip, its failed, inconclusive or skipped skills' cases approved as shown, its host probe's refusals approved as shown, its undone notes carried, filed as bugs or dropped and its assumed decisions confirmed as shown, its agents' nits filed as shown, its looks filed as shown, its approver's notes seen as shown, its agents' findings read as shown, with how to recover shown, each change's deploy (<command>) run from the main checkout after its close, in order, stopping at the first deploy that stops, each change's cleanup (<command>) run from the main checkout as its close's last step, what its changes set for a close to run taking effect as shown, committed, stacked in this order on <base>, gated once at the tip (a change alone on the base reusing its round gate where that passed on the tree that lands, running only what a round check left out; a red tip bisected, the change at fault left out with why and the rest landed; a conflict resolved by one landing agent and reviewed again), brought up to date as often as <base> moves while landing, up to <moves> times (a move that touches only the register rebased as each change closes, never gated or reviewed again), and closed in order, pushed as git.push says?`
 
 `<moves>` is `config`'s `land.moves`.
 
-**`show the details`**, chosen or typed (in Other or in the text fallback), prints `land-check`'s
-`details` whole, exactly as printed, then asks the same dialog again from the same `land-check`
-output, never running `land-check` again. It writes nothing and approves nothing. An answer in
-`typed`, typed, is taken as that answer.
+**`show the details`**, chosen or typed, prints `details` whole, then asks the same dialog again
+from the same output, never running `land-check` again; it writes and approves nothing. An answer
+in `typed`, typed, is taken as that answer.
 
 Ask it with `AskUserQuestion`: the text before its last line's parentheses as the question, each
-answer in them an option in that order, labelled as written, `header` the skill's name, and `land-check`'s `shown`,
-exactly as printed, as the `preview` of each yes option, so what the yes files and confirms is in
-the dialog itself, not only above it. A preview past 40 lines keeps its approving part and ends
-"… <k> more lines in <path>", or "… <k> more lines, shown above" when no file holds them yet. Only a
-chosen `yes` (or `yes, …`), or a yes typed in Other, approves; dismissed, empty, timed out or
-refused is a no. If the tool is unavailable or refused, ask the same text, answers in parentheses,
-right after what the preview holds, and stop.
+answer in them an option in that order, labelled as written, `header` the skill's name, and
+`land-check --asking`'s `preview` (`shown`, led by what changed since, cut by the script), as
+printed, as the `preview` of each yes option. A preview past 40 lines keeps its approving part and
+ends "… <k> more lines in <path>", or "… <k> more lines, shown above" when no file holds them yet.
+Only a chosen `yes` (or `yes, …`), or a yes typed in Other, approves; dismissed, empty, timed out
+or refused is a no. If the tool is unavailable or refused, ask the same text, answers in
+parentheses, right after what the preview holds, and stop.
 
-**Do nothing until the person says yes.** Approval is for this batch only. `leave one out` is
-the person naming which: run Step 0 again with the rest, and ask again. To change a proposed
-disposition, leave that change out and ship it with `/sdlc:ship`. `yes, with a change` approves
-the batch too, with another impact for one or more changes than its approver's; it never asks for
-code. A change that needs code changed goes back to `/sdlc-factory:build <NNN>`, whose patch round
-builds it on the same branch, and lands after. For an impact, take each
-change and its impact from what they typed, each impact one of `major`, `minor`, `patch` or
-`none`; when a change or its impact is unclear, or what they typed isn't one of the four, ask for
-it as plain text. That is not a second approval, and nothing is written until Step 3. Then Step 3,
-with `--by person`.
+**Do nothing until the person says yes.** Approval is for this batch only. `leave one out`: run
+Step 0 again without the change they name, and ask again; a disposition to change is a change
+left out and shipped with `/sdlc:ship`. `yes, with a change` approves the batch too, with another
+impact for a change than its approver's; it never asks for code, which goes back to
+`/sdlc-factory:build <NNN>`'s patch round. Take each change and its impact (`major`, `minor`,
+`patch` or `none`) from what they typed, asking as plain text when either is unclear: no second
+approval, and nothing is written until Step 3. Then Step 3, with `--by person`.
 
 ## Step 3 — The train, unattended
 

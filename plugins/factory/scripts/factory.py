@@ -13433,9 +13433,10 @@ def cli_autopilot(root: Path, args) -> int:
     "land-check",
     "the batch to land, its signals, and whether clear",
     arg("ids", nargs="*"),
+    arg("--asking", action="store_true", help="the question is being asked: record what it shows"),
 )
 def cli_land_check(root: Path, args) -> int:
-    return landing.cmd_land_check(root, args.ids)
+    return landing.cmd_land_check(root, args.ids, args.asking)
 
 
 @command(

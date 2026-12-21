@@ -296,6 +296,10 @@ which `findings --shipping` records and `preflight --fixes` and the question rea
 `review_rounds_of()`), are the three writes made with no WAIT outside the eight above, since each is
 state like the main lock, not an artifact, and dirties no checkout; on a deep diff a round also
 keeps each path's content as an unreferenced blob (`hash-object -w`), which `git gc` prunes.
+The factory makes one more write of that kind: `land-check --asking`, run once in the land skill's
+Step 2, records what that question shows in the git common dir (`LAND_SHOWN`, `write_shown()`,
+510), so the next question leads with what changed; it is refused in an agent's session and
+under autopilot.
 `status` reads only the update cache (`update_nudge()`),
 and reaches the tracker for CI at most once in `CI_EVERY` per tip; a copy read in place
 (`in_place()`, its root has `.git`) is never checked or told. `update` writes and reaches the
@@ -342,7 +346,8 @@ from a worktree session. Every run is a paid model call (by the host's contract,
 a fresh checkout of the base branch inside `preflight` and the factory's `land-check`, the
 change's checkout given to it as `{checkout}`: with the factory's `[land] probe`, which
 `land-check` runs the same way (365), the only host commands a read-only reading
-(`preflight`, `land-check`) runs, each with no prompt (`_base_tree()`, 325; REFERENCE.md,
+(`preflight`, `land-check`, read-only but under `--asking`, *Updates* above) runs, each with no
+prompt (`_base_tree()`, 325; REFERENCE.md,
 *Your own skills' cases*). A host's run is trusted for its last line alone, the `Skill evals:` note.
 `tests/test_evals.py` builds every fixture and runs `vet --strict` on it, so a script change that
 breaks one fails the gate, not a paid run.
@@ -411,7 +416,7 @@ Changing a skill or the script usually means satisfying these, so know them befo
   answers, publish's `no` first, only a chosen yes approves), its yes options carrying what the yes
   writes as their `preview` (cut past 40 lines to its approving part, naming where the rest is;
   the script's own text where a script renders it, as `preflight --preview`, `start`'s and
-  `agent`'s `preview` and `land-check`'s `shown`), and as text, right after the preview's text,
+  `agent`'s `preview` and `land-check`'s `preview`), and as text, right after the preview's text,
   where none can be shown (`test_every_wait_asks_in_a_dialog`,
   `test_every_wait_names_its_preview`); where the script gives `details` beside its `question`,
   the dialog offers `show the details`, which prints them and asks again, approving nothing;

@@ -36,6 +36,16 @@ ask. `details` is the long question as the script has always worded it: the gate
 the rounds and the rest. The dialog offers `show the details`, which prints them and asks the same
 question again, writing nothing and approving nothing; an answer past the dialog's four is on
 `typed`, and still taken when typed. Your yes approves the details whether or not you opened them.
+A landing question asked again for the same changes (after a patch round, an ejection, `leave one
+out` or a person's step done) leads its preview with what changed since each change's last
+landing question: each item added (`+`) or gone (`−`) under its part's head, the changes new to
+the batch and those that left it, then the full terms as before. The land skill's question comes
+from `land-check --asking`, which records what it shows in the git common dir, never a checkout:
+`sdlc-factory-land-shown.json`, each change's terms as last shown, and
+`sdlc-factory-land-shown.md`, the preview whole, which the preview's last line names when it is
+cut. A plain `land-check` writes neither; `--asking` is refused in an agent's session and under
+autopilot, which asks no one. The difference is only a way to read the terms: the yes approves
+them whole.
 
 Or skip `/sdlc:intent`: `/sdlc-factory:build <register id> …` opens one seed, or a group of them
 (ideas, bugs and a theme's nits) as one change, as `/sdlc:intent <id> <id>` does, and builds it

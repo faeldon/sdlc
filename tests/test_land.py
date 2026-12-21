@@ -6959,8 +6959,10 @@ def test_an_unset_probe_runs_nothing_and_land_check_reads_as_before(
         _, unset = _run(capsys, factory.landing.cmd_land_check, root, [])
     entry = unset["batch"][0]
     assert "probe" not in entry and "probe" not in entry["signal_kinds"], entry
-    assert sorted(unset) == ["auto", "batch", "clear", "details", "excluded", "limit",
-                             "over_limit", "question", "shown", "typed", "warnings"]  # fmt: skip
+    # 510 R4, R6: `changed` and `preview` beside `shown`.
+    assert sorted(unset) == ["auto", "batch", "changed", "clear", "details", "excluded", "limit",
+                             "over_limit", "preview", "question", "shown", "typed",
+                             "warnings"]  # fmt: skip
     monkeypatch.setenv("PROBE_LOG", str(tmp_path / "probe.log"))
     _probe_main(root, f"[land]\nbatch = 5\nprobe = '{SPLIT_PROBE}'\n")
     _, passed = _run(capsys, factory.landing.cmd_land_check, root, [])
@@ -7478,3 +7480,365 @@ def test_a_train_landing_records_the_gate_that_covered_it(tmp_path, monkeypatch)
     assert _landed_line(root) == "Sdlc-Landed: by=auto impact=minor gate=reused", "replaced"
     assert factory.landing._relanded_by_person(root, folder) is None
     assert _landed_line(root) == "Sdlc-Landed: by=person impact=minor gate=reused", "kept"
+
+
+# ---------------------------------------------------------------- what changed since shown (510)
+
+
+def _shown_files(root: Path) -> tuple[Path, Path]:
+    """The landing's record of what it last showed, and the text file its preview names (510)."""
+    common = Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    return common / factory.landing.LAND_SHOWN, common / factory.landing.LAND_SHOWN_TEXT
+
+
+def _signalled(root: Path, slug: str) -> Path:
+    """A ready change whose `impact: major` is a signal, so its batch is never clear."""
+    return _ready(root, slug, f"{slug}'s one", impact="major")
+
+
+def _note(tree: Path, *notes: str) -> None:
+    """Add `- SHOWN:` notes to the change's `decision.md`: lines its `shown` gains."""
+    decision = _folder(tree) / "decision.md"
+    said = "".join(f"- SHOWN: {n}\n" for n in notes)
+    decision.write_text(decision.read_text(encoding="utf-8") + said, encoding="utf-8")
+
+
+def _asked(capsys, root: Path, idents: list[str] | None = None) -> tuple[int, dict]:
+    return _run(capsys, factory.landing.cmd_land_check, root, idents or [], asking=True)
+
+
+@needs_uv
+def test_land_check_without_asking_writes_nothing(tmp_path, capsys) -> None:
+    """510 R1: a plain `land-check` is a reading: it creates neither file, and leaves both as they
+    were when a question wrote them."""
+    root = _repo(tmp_path)
+    _signalled(root, "plain")
+    record, text = _shown_files(root)
+    code, out = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert (code, out["clear"]) == (0, False), out
+    assert not record.exists() and not text.exists()
+    record.write_text('{"asked": "2026-12-20T10:00:00Z", "batch": [], "changes": {}}',
+                      encoding="utf-8")  # fmt: skip
+    text.write_text("the terms once shown\n", encoding="utf-8")
+    before = (record.read_bytes(), text.read_bytes())
+    code, out = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert code == 0, out
+    assert (record.read_bytes(), text.read_bytes()) == before
+
+
+@needs_uv
+def test_the_terms_are_the_same_with_a_record(tmp_path, capsys) -> None:
+    """510 R5: the difference is a way to read the terms, never the terms: `shown`, `question`,
+    `details` and `typed` are the same with a record whose entry differs as with none."""
+    root = _repo(tmp_path)
+    tree = _signalled(root, "terms")
+    keys = ("shown", "question", "details", "typed")
+    code, plain = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert code == 0 and plain["changed"] is None, plain
+    record, _ = _shown_files(root)
+    entry = {"asked": "2026-12-20T10:00:00Z", "lines": [tree.name, "  Impact: none proposed"]}
+    record.write_text(json.dumps({"asked": entry["asked"], "batch": [tree.name],
+                                  "changes": {tree.name: entry}}), encoding="utf-8")  # fmt: skip
+    code, again = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert code == 0 and again["changed"], again
+    assert {k: again[k] for k in keys} == {k: plain[k] for k in keys}
+    assert again["shown"] == factory.landing.land_shown(again["batch"])
+
+
+@needs_uv
+def test_a_broken_shown_record_is_a_warning_never_a_refusal(tmp_path, capsys, monkeypatch) -> None:
+    """510 R8: a record that won't read counts as none, and a write that fails leaves the output
+    whole, its preview naming no file: each a warning, never a refusal."""
+    root = _repo(tmp_path)
+    tree = _signalled(root, "broken")
+    _note(tree, *(f"note {i}" for i in range(45)))
+    record, text = _shown_files(root)
+    record.write_text("{not json", encoding="utf-8")
+    code, out = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert code == 0 and out["changed"] is None, out
+    assert any(factory.landing.LAND_SHOWN in w for w in out["warnings"]), out["warnings"]
+    # A bad top level, and a record that parses with the right keys but an entry for the change
+    # in the batch that holds no `lines`, or isn't an entry at all: none and a warning, never a
+    # `KeyError` or an `AttributeError` (round 1).
+    top = {"asked": "2026-12-20T10:00:00Z", "batch": [tree.name]}
+    wrongs = [
+        '{"asked": 1, "batch": "x", "changes": []}',
+        "[]",
+        json.dumps({**top, "changes": {tree.name: {"asked": "2026-12-20T10:00:00Z"}}}),
+        json.dumps({**top, "changes": {tree.name: ["  Impact: none proposed"]}}),
+    ]
+    for wrong in wrongs:
+        record.write_text(wrong, encoding="utf-8")
+        found, said = factory.landing.read_shown(root)
+        assert found is None and said and factory.landing.LAND_SHOWN in said, (wrong, found)
+        code, out = _run(capsys, factory.landing.cmd_land_check, root, [])
+        assert code == 0 and out["changed"] is None, out
+        assert any(factory.landing.LAND_SHOWN in w for w in out["warnings"]), out["warnings"]
+    record.unlink()
+
+    def refused(path: Path, said: str) -> None:
+        raise PermissionError(f"read-only: {path}")
+
+    monkeypatch.setattr(factory, "_write_atomic", refused)
+    monkeypatch.delenv(factory.AGENT_SESSION_ENV, raising=False)
+    code, out = _asked(capsys, root)
+    assert code == 0 and out["shown"] and out["question"], out
+    assert out["preview"].endswith(", shown above"), out["preview"].splitlines()[-1]
+    assert any("read-only" in w for w in out["warnings"]), out["warnings"]
+    assert not record.exists() and not text.exists()
+
+
+@needs_uv
+@pytest.mark.usefixtures("as_the_person")
+def test_asking_records_only_a_question_asked(tmp_path, capsys) -> None:
+    """510 R2: `--asking` writes the record and the text file only for a question it asks: never
+    for an empty batch, nor a clear one, which approves itself."""
+    root = _repo(tmp_path)
+    record, text = _shown_files(root)
+    code, out = _asked(capsys, root)
+    assert (code, out["batch"], out["preview"]) == (0, [], None), out
+    assert not record.exists() and not text.exists(), "an empty batch asks nothing"
+    clear = _ready(root, "clear", "clear's one")
+    code, out = _asked(capsys, root)
+    assert (code, out["clear"]) == (0, True), out
+    assert not record.exists() and not text.exists(), "a clear batch asks nothing"
+    asked = _signalled(root, "asked")
+    code, out = _asked(capsys, root, [asked.name[:3]])
+    assert (code, out["clear"]) == (0, False), out
+    assert record.is_file() and text.is_file()
+    assert json.loads(record.read_text(encoding="utf-8"))["batch"] == [asked.name]
+    assert clear.name not in json.loads(record.read_text(encoding="utf-8"))["changes"]
+
+
+@needs_uv
+@pytest.mark.usefixtures("as_the_person")
+def test_the_shown_record_keeps_each_change_until_it_is_gone(tmp_path, capsys) -> None:
+    """510 R3: keyed by change, the time each was asked and its block's lines as shown; a change
+    left out of the next question keeps its entry, and one whose folder is gone loses it."""
+    root = _repo(tmp_path)
+    one, two = _signalled(root, "one"), _signalled(root, "two")
+    record, _ = _shown_files(root)
+    code, out = _asked(capsys, root)
+    assert code == 0 and [c["change"] for c in out["batch"]] == [one.name, two.name], out
+    first = json.loads(record.read_text(encoding="utf-8"))
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", first["asked"]), first
+    assert first["batch"] == [one.name, two.name]
+    assert ["\n".join(first["changes"][n]["lines"]) for n in first["batch"]] == (
+        factory.landing.land_blocks(out["batch"])
+    )
+    code, out = _asked(capsys, root, [one.name[:3]])
+    assert code == 0, out
+    kept = json.loads(record.read_text(encoding="utf-8"))
+    assert kept["batch"] == [one.name]
+    assert kept["changes"][two.name] == first["changes"][two.name], "left out, still kept"
+    assert kept["changes"][one.name]["lines"] == out["shown"].splitlines()
+    _git(root, "worktree", "remove", "--force", str(two))
+    code, out = _asked(capsys, root, [one.name[:3]])
+    assert code == 0, out
+    assert set(json.loads(record.read_text(encoding="utf-8"))["changes"]) == {one.name}
+
+
+@needs_uv
+@pytest.mark.usefixtures("as_the_person")
+def test_land_check_names_a_line_gained_between_two_questions(tmp_path, capsys) -> None:
+    """510 R4: asked twice, with a note the approver shows added between, the second names that
+    note under its part's head and nothing else."""
+    root = _repo(tmp_path)
+    tree = _signalled(root, "gained")
+    record, _ = _shown_files(root)
+    code, out = _asked(capsys, root)
+    assert code == 0 and out["changed"] is None, out
+    asked = json.loads(record.read_text(encoding="utf-8"))["changes"][tree.name]["asked"]
+    _note(tree, "the copy on the drafts page reads flat")
+    code, out = _asked(capsys, root)
+    assert code == 0, out
+    assert out["changed"] == "\n".join([
+        factory.landing.SHOWN_CHANGED,
+        f"- {tree.name} (shown {asked}): 1 added, 0 gone",
+        "  + Shown at landing: the copy on the drafts page reads flat",
+    ]), out["changed"]  # fmt: skip
+    code, out = _asked(capsys, root)
+    assert out["changed"].splitlines()[1].endswith("): unchanged"), out["changed"]
+
+
+@needs_uv
+@pytest.mark.usefixtures("as_the_person")
+def test_changed_names_who_joined_and_who_left(tmp_path, capsys) -> None:
+    """510 R4: over a batch that changed, a change never shown is new, one shown before but not in
+    the last question is new to the batch, and one in the last but not this one left it."""
+    root = _repo(tmp_path)
+    a, b, c = (_signalled(root, slug) for slug in ("aa", "bb", "cc"))
+    record, _ = _shown_files(root)
+    _asked(capsys, root, [a.name[:3], b.name[:3]])
+    shown = json.loads(record.read_text(encoding="utf-8"))["changes"]
+    code, out = _asked(capsys, root, [a.name[:3], c.name[:3]])
+    assert code == 0, out
+    assert out["changed"] == "\n".join([
+        factory.landing.SHOWN_CHANGED,
+        f"- {a.name} (shown {shown[a.name]['asked']}): unchanged",
+        f"- {c.name}: new to the batch, shown for the first time",
+        f"- {b.name}: left the batch",
+    ]), out["changed"]  # fmt: skip
+    code, out = _asked(capsys, root, [b.name[:3], c.name[:3]])
+    lines = out["changed"].splitlines()
+    assert lines[1] == f"- {b.name} (shown {shown[b.name]['asked']}): new to the batch, unchanged"
+    assert lines[2].startswith(f"- {c.name} (shown ") and lines[2].endswith("): unchanged")
+    assert lines[3:] == [f"- {a.name}: left the batch"], lines
+
+
+@needs_uv
+@pytest.mark.usefixtures("as_the_person")
+def test_the_preview_leads_with_what_changed_and_names_its_file(tmp_path, capsys) -> None:
+    """510 R6: the preview is `shown` on a first showing, else what changed then `shown`, cut by
+    `_preview_cut()` naming the file that holds it uncut; a plain reading names no file."""
+    root = _repo(tmp_path)
+    tree = _signalled(root, "long")
+    _note(tree, *(f"note {i}" for i in range(45)))
+    _, text = _shown_files(root)
+    where = f".git/{factory.landing.LAND_SHOWN_TEXT}"
+    code, out = _asked(capsys, root)
+    assert code == 0 and out["changed"] is None, out
+    assert out["preview"] == factory._preview_cut(out["shown"], where), out["preview"]
+    assert text.read_text(encoding="utf-8") == out["shown"]
+    _note(tree, "one more")
+    code, out = _asked(capsys, root)
+    assert code == 0 and out["changed"], out
+    whole = f"{out['changed']}\n\n{out['shown']}"
+    assert text.read_text(encoding="utf-8") == whole
+    lines = out["preview"].splitlines()
+    assert len(lines) == factory.PREVIEW_LINES + 1, lines
+    assert lines[-1].endswith(f" more lines in {where}"), lines[-1]
+    assert out["preview"] == factory._preview_cut(whole, where)
+    assert lines[0] == factory.landing.SHOWN_CHANGED
+    code, out = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert out["preview"].endswith(", shown above"), out["preview"].splitlines()[-1]
+    assert out["preview"].startswith(factory.landing.SHOWN_CHANGED)
+
+
+@pytest.mark.portable
+def test_an_item_carries_its_parts_head() -> None:
+    """510 R4: an item is a `  - ` line with its continuation, under its part's head; a single
+    line is an item of its own, never another item's continuation, and heads the items under it."""
+    lines = [
+        "001-a — a title",
+        "  Impact: major (its approver's)",
+        "  Person's steps:",
+        "  - upload the build",
+        "  to the store",
+        "  Skills' cases (at most $5): one, two",
+        "  - failed: one (grader)",
+        "  Host's probe: refused",
+    ]
+    assert factory.landing.block_items(lines) == [
+        (None, "001-a — a title"),
+        (None, "Impact: major (its approver's)"),
+        ("Person's steps", "upload the build to the store"),
+        (None, "Skills' cases (at most $5): one, two"),
+        ("Skills' cases", "failed: one (grader)"),
+        (None, "Host's probe: refused"),
+    ]
+
+
+@needs_uv
+def test_asking_is_refused_to_an_agent_and_to_autopilot(tmp_path, capsys, monkeypatch) -> None:
+    """510 R7: only a question a person is asked is recorded: `--asking` refuses, writing nothing,
+    in an agent's session and under autopilot; the plain reading is theirs still."""
+    root = _repo(tmp_path)
+    _signalled(root, "refused")
+    record, text = _shown_files(root)
+    monkeypatch.setenv(factory.AGENT_SESSION_ENV, "1")
+    code, out = _asked(capsys, root)
+    assert code == 1 and factory.AGENT_SESSION_ENV in out["refusals"][0], out
+    assert not record.exists() and not text.exists()
+    code, out = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert code == 0 and out["shown"], out
+    monkeypatch.delenv(factory.AGENT_SESSION_ENV)
+    monkeypatch.setattr(factory, "autopilot_running", lambda root: True)
+    code, out = _asked(capsys, root)
+    assert code == 1 and "autopilot" in out["refusals"][0], out
+    assert not record.exists() and not text.exists()
+    code, out = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert code == 0 and out["shown"], out
+
+
+@needs_uv
+@pytest.mark.usefixtures("as_the_person")
+def test_land_check_names_a_line_gone_and_one_changed(tmp_path, capsys) -> None:
+    """510 R4: a note removed between two questions is a `−` line under its part's head, and one
+    reworded is one gone and one added, each counted on the change's line."""
+    root = _repo(tmp_path)
+    tree = _signalled(root, "gone")
+    _note(tree, "the copy reads flat", "a test may flake")
+    record, _ = _shown_files(root)
+    code, out = _asked(capsys, root)
+    assert code == 0 and out["changed"] is None, out
+    asked = json.loads(record.read_text(encoding="utf-8"))["changes"][tree.name]["asked"]
+    decision = _folder(tree) / "decision.md"
+    said = decision.read_text(encoding="utf-8")
+    decision.write_text(said.replace("- SHOWN: a test may flake\n", ""), encoding="utf-8")
+    code, out = _asked(capsys, root)
+    assert out["changed"] == "\n".join([
+        factory.landing.SHOWN_CHANGED,
+        f"- {tree.name} (shown {asked}): 0 added, 1 gone",
+        "  − Shown at landing: a test may flake",
+    ]), out["changed"]  # fmt: skip
+    asked = json.loads(record.read_text(encoding="utf-8"))["changes"][tree.name]["asked"]
+    said = decision.read_text(encoding="utf-8")
+    decision.write_text(said.replace("reads flat", "reads well"), encoding="utf-8")
+    code, out = _asked(capsys, root)
+    assert out["changed"] == "\n".join([
+        factory.landing.SHOWN_CHANGED,
+        f"- {tree.name} (shown {asked}): 1 added, 1 gone",
+        "  + Shown at landing: the copy reads well",
+        "  − Shown at landing: the copy reads flat",
+    ]), out["changed"]  # fmt: skip
+
+
+@pytest.mark.portable
+def test_two_copies_of_an_item_count_as_two() -> None:
+    """510 R4: multiples count: an item shown twice and now once is one gone, never unchanged;
+    shown once and now three times, two added, each under its head."""
+    block = ["001-a", "  Impact: major (its approver's)", "  How to recover:"]
+    twice = [*block, "  - revert it", "  - revert it"]
+    record = {"asked": "T0", "batch": ["001-a"],
+              "changes": {"001-a": {"asked": "T0", "lines": twice}}}  # fmt: skip
+    once = "\n".join([*block, "  - revert it"])
+    assert factory.landing.shown_changes(["001-a"], [once], record).splitlines()[1:] == [
+        "- 001-a (shown T0): 0 added, 1 gone",
+        "  − How to recover: revert it",
+    ]
+    thrice = "\n".join([*block, "  - revert it", "  - revert it", "  - revert it"])
+    record["changes"]["001-a"]["lines"] = once.splitlines()
+    assert factory.landing.shown_changes(["001-a"], [thrice], record).splitlines()[1:] == [
+        "- 001-a (shown T0): 2 added, 0 gone",
+        "  + How to recover: revert it",
+        "  + How to recover: revert it",
+    ]
+
+
+@pytest.mark.portable
+def test_every_single_line_land_blocks_writes_is_an_item_of_its_own() -> None:
+    """510 R4: `SINGLE_LINE_RE` names every line `land_blocks()` writes with no head above it, so
+    each is its own item after a list, never the last item's continuation."""
+    entry = _entry(
+        "001-a",
+        intent={"title": "a title"},
+        impact="major",
+        person=["upload the build"],
+        cases={"scope": ["one"], "cap_usd": 5, "failed": [{"case": "one", "graders": []}]},
+        probe="refused: the probe said no",
+        deploy="make deploy",
+        cleanup="make clean",
+    )
+    lines = factory.landing.land_blocks([entry])[0].splitlines()
+    singles = [ln for ln in lines if ln.startswith("  ") and not ln.startswith("  - ")
+               and not ln.endswith(":")]  # fmt: skip
+    assert [s.split(":")[0].split(" (")[0].strip() for s in singles] == [
+        "Impact", "Skills' cases", "Host's probe", "Deploy after its close",
+        "Cleanup after its close",
+    ], singles  # fmt: skip
+    items = factory.landing.block_items(lines)
+    for single in singles:
+        assert (None, single.strip()) in items, (single, items)
+    assert ("Person's steps", "upload the build") in items, items
+    assert ("Skills' cases", "failed: one") in items, items
