@@ -26,18 +26,6 @@ A change at `stage: shipped` that a train put back shows not even the next-step 
 Theme: factory
 Raised 2026-12-20.
 
-## [2026-12-20-29] [idea] Fold factory._unseen_paths() and landing._all_untracked_outside() into one reader. They are copies in two modules, so this needs a pinned-copy decision.
-
-Left undone by 484-landing-reuses-a-green-build-gate, carried forward when it landed: `factory._unseen_paths()` (484) and `landing._all_untracked_outside()` both list untracked paths outside a change, each with its own exemptions. Folding them into one would keep their rules in step.
-See .sdlc/work/484-landing-reuses-a-green-build-gate/notes.md in its commit.
-Raised 2026-12-20.
-
-## [2026-12-20-41] [idea] Merge the `KEPT_APART` record-reader pairs, one change per pair
-
-Left undone by 495-one-record-reader, carried forward when it landed: The nine `KEPT_APART` pairs are candidates to merge, each a change of its own, since merging one changes a reader's fields (spec Boundaries: asks first).
-See .sdlc/work/495-one-record-reader/notes.md in its commit.
-Raised 2026-12-20.
-
 ## [2026-12-21-5] [idea] A host's deploy that hands the rest to the person reads as waiting on them, not as stopped with an error
 
 When a host's `[commands] land_deploy` runs the session's own steps and hands the rest to the
