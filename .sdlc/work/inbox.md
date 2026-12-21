@@ -2,11 +2,6 @@
 
 Seeds, not a backlog. `/sdlc:intent` promotes one into a change.
 
-## [2026-12-20-11] [idea] A ready change's wait before its landing starts gets a timed cause of its own
-
-Ready-and-waiting is 29% of a factory change's lead time (n 117), and 92% of it is "rest": no train, dialog, gate, slot or check was timed. It is the largest share of lead time with no cause, larger than the gate's 6%. Time the stretch from `stage: test` to the first landing step as a cause of its own (ready, no landing started), so the next retrospective can say whether it is the person's choice or something the factory could shorten. Raised by the retrospective of 2026-12-20.
-Theme: retro
-
 ## [2026-12-21-6] [idea] Landing changes through pull requests, for teams
 
 Close lands a change by fast-forwarding main locally. A team that reviews through pull requests
