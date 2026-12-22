@@ -103,8 +103,9 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py autopilot --p
 
 Leave out `--goal`, `--themes`, `--seeds` and `--level` where the person named none. Pass a goal in
 their own words single-quoted (`--goal '<goal>'`), each `'` in it written as `'\''`, so a `$`, a
-backtick or a `"` in it stays literal. `--preview` writes nothing. A `--goal` id the direction doc doesn't hold open is
-refused: show the refusal and ask again. It prints `goal` (its `source`, `arg`, `title`, `serves`
+backtick or a `"` in it stays literal. `--preview` writes nothing but, when
+a ranking is needed or `--seeds` names any, `.sdlc/reports/` with the `.gitignore` that keeps the
+ranking out of git. A `--goal` id the direction doc doesn't hold open is refused: show the refusal and ask again. It prints `goal` (its `source`, `arg`, `title`, `serves`
 and `count`, the candidates in its scope within the bounds: the one stated, or the one proposed,
 the first open milestone with a candidate, else the theme with the most), `alternatives` (up to
 three other goals, each with its count), `bounds`, `config` (the base branch's `[autopilot]` as the run would fix it:
@@ -113,8 +114,9 @@ register's ready seeds within the bounds, in rank order, and each unranked seed 
 a seed with an `Issue:` line only when `--seeds` names it, narrowed to the goal), `ranking` (its
 `path`, whether a candidate nobody ranked makes one `needed`, its `hash`, `lines` and `problems`),
 `land_auto`, `warnings`, the `question` to ask and `shown`, what its yes approves, which opens
-with the goal and the alternatives. A `goal` of null (no goal to propose; `question` is null too)
-means asking the person for one and running `--preview` again with it: there is no question to
+with the goal and the alternatives, then the bounds, the budgets and the guards, then the ranking:
+its first 20 seeds, and how many more the file holds. A `goal` of null (no goal
+to propose; `question` is null too) means asking the person for one and running `--preview` again with it: there is no question to
 ask yet.
 
 **The ranking.** When `ranking.needed` is true, or the person named seeds, draft the run's
@@ -123,7 +125,8 @@ candidate, each with a priority (`high`, `normal` or `low`), whether the person 
 (`named`) or you judged it in scope from what they said (`judged`), and one line on why it sits
 there. It is the run's own and never the person's word: the run never writes it to the register.
 Write it with `Write` to `ranking.path` in the main checkout, `.sdlc/reports/autopilot-ranking.md`,
-ignored by the `.gitignore` any factory step leaves there, one line per candidate in the shape `<n>. <seed> — <high|normal|low> —
+ignored by the `.gitignore` that `--preview` left there, one line per candidate in the shape
+`<n>. <seed> — <high|normal|low> —
 <named|judged> — <why>`, numbered from 1 in the order to build them; the harness asks the person
 to allow the write. When the ranking isn't needed and the person named no seeds, but `ranking`
 reads one left by an earlier preview, write the file empty, which reads as no ranking. Then run

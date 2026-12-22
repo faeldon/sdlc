@@ -1,12 +1,12 @@
 """autopilot — the factory running from seed to landing while the person is away (216).
 
-What lives here is `factory.py autopilot` (`cmd_autopilot()`): `--preview`, which words the one
-WAIT and writes nothing; `--begin`, which fixes the run's bounds, the ranking the preview showed
-(`RANKING_FILE`, the supervisor's draft, taken by its hash and removed, 513) and the base branch's
-`[autopilot]` in `AUTOPILOT_STATE`, in the git common dir, never in a tree; `--run`, the loop,
-under `run_records.AUTOPILOT_RUN_LOCK`; `--cancel`, which writes `AUTOPILOT_CANCEL`, read between
-steps; and `--summary`, read-only. This repo lists the file in `[review] sensitive` beside
-`landing.py`.
+What lives here is `factory.py autopilot` (`cmd_autopilot()`): `--preview`, which words the one WAIT
+and writes nothing but the ignored `.sdlc/reports/` a ranking goes in (520); `--begin`, which fixes
+the run's bounds, the ranking the preview showed (`RANKING_FILE`, the supervisor's draft, taken by
+its hash and removed, 513) and the base branch's `[autopilot]` in `AUTOPILOT_STATE`, in the git
+common dir, never in a tree; `--run`, the loop, under `run_records.AUTOPILOT_RUN_LOCK`; `--cancel`,
+which writes `AUTOPILOT_CANCEL`, read between steps; and `--summary`, read-only. This repo lists the
+file in `[review] sensitive` beside `landing.py`.
 
 The loop is this script, never an agent. Each judgment goes to a fresh agent session with no
 Write, through `factory.py agent` (the planner's `wave`, the intent-writer's `intent`, the build's
@@ -390,10 +390,10 @@ def candidates(
 
 
 # The supervisor's draft of the run's order, in the main checkout's `.sdlc/reports/`, which
-# ignores itself: written by the skill's session before the WAIT, shown in `shown`, fixed into the
-# state by `--begin` by the hash the person was shown, then removed. A literal, since `factory`
-# is unbound while this file loads; `test_the_ranking_reads_in_several_shapes` pins it to
-# `run_records.REPORTS`.
+# ignores itself (`preview()` makes it so before the file is written, 520): written by the skill's
+# session before the WAIT, shown in `shown`, fixed into the state by `--begin` by the hash the
+# person was shown, then removed. A literal, since `factory` is unbound while this file loads;
+# `test_the_ranking_reads_in_several_shapes` pins it to `run_records.REPORTS`.
 RANKING_FILE = Path(".sdlc") / "reports" / "autopilot-ranking.md"
 RANK_NUMBER_RE = re.compile(r"^\s*(\d+)\s*[.)]\s+(.*)$")
 RANK_BULLET_RE = re.compile(r"^\s*(?:[-*+]\s+)?(.*)$")
@@ -405,6 +405,9 @@ RANK_HEAD = (
     "written to the register):"
 )
 RANK_CLAUSE = ", in the order of the ranking shown (the run's own, never written to the register)"
+# The seeds the block shows, the rest a line naming the file: `shown` then fits the dialog's 40
+# lines, whatever the ranking's length (520).
+RANKING_SHOWN = 20
 
 
 def read_ranking(main: Path, found: list[dict]) -> tuple[list[dict], list[str], str | None]:
@@ -536,6 +539,17 @@ def ranking_lines(lines: list[dict]) -> list[str]:
     <named by you|judged in scope by the supervisor>: <why>`."""
     return [f"{r['place']}. {r['seed']} {r['priority']}, {RANKED_BY.get(r['by'], r['by'])}: "
             f"{r['why']}" for r in lines]  # fmt: skip
+
+
+def ranking_block(ranking: dict) -> list[str]:
+    """`shown`'s block of the ranking, its first `RANKING_SHOWN` seeds and how many more its file
+    holds (520); empty with no ranking. A view alone: the hash and `lines` stay the whole's."""
+    lines = ranking_lines(ranking["lines"])
+    if not lines:
+        return []
+    more = len(lines) - RANKING_SHOWN
+    return [RANK_HEAD, *lines[:RANKING_SHOWN],
+            *([f"- … {more} more in {ranking['path']}"] if more > 0 else [])]  # fmt: skip
 
 
 # ---------------------------------------------------------------- the goal (231)
@@ -2104,8 +2118,10 @@ def own_line(main: Path) -> str:
 def preview(main: Path, bounds: dict, goal_arg: str | None = None) -> dict:
     """`--preview`'s reading (R8): the goal, `goal_arg` resolved or one proposed (231 R4, R5), the
     bounds, the base branch's limits, the goal's first candidates in rank order, the WAIT's
-    question and what its preview shows. Writes nothing. A `goal_arg` the doc doesn't hold open
-    is under `refusals`; with no goal, the question is None and `warnings` says so."""
+    question and what its preview shows, the bounds before any ranking. Writes nothing but, when a
+    ranking is needed or `--seeds` names any, `.sdlc/reports/` and its `.gitignore`, so the ranking
+    the skill writes next is ignored (520). A `goal_arg` the doc doesn't hold open is under
+    `refusals`; with no goal, the question is None and `warnings` says so."""
     cfg, warnings = autopilot_config(main)
     items, direction, why = status_read(main)
     proposed, alts = propose_goal(direction, items, bounds)
@@ -2120,6 +2136,8 @@ def preview(main: Path, bounds: dict, goal_arg: str | None = None) -> dict:
         goal = proposed
     found = candidates(items, bounds, None, goal)
     ranking = preview_ranking(main, found)
+    if ranking["needed"] or bounds["seeds"]:
+        factory._reports(main)
     ranked = bool(ranking["lines"]) and not ranking["problems"]
     if ranked:
         found = candidates(items, bounds, None, goal, ranking["lines"])
@@ -2146,7 +2164,6 @@ def preview(main: Path, bounds: dict, goal_arg: str | None = None) -> dict:
         *[f'- or {a["arg"]} "{a["title"]}" ({a["source"]}, {a["count"]} candidates)'
           for a in alts],
         "- another goal is a new --preview with --goal <it>, and this question asked again",
-        *([RANK_HEAD, *ranking_lines(ranking["lines"])] if ranking["lines"] else []),
         "Bounds:",
         f"- seeds: {', '.join(bounds['seeds']) or 'any'}; themes: "
         f"{', '.join(bounds['themes']) or 'any'}",
@@ -2158,7 +2175,7 @@ def preview(main: Path, bounds: dict, goal_arg: str | None = None) -> dict:
         f"- guards: {', '.join(cfg['guards']) or 'none'}; a batch waits {cfg['wait']} minutes "
         f"for a nearly ready change; land.batch {land['batch']}",
         own_line(main),
-        *([] if ranking["lines"] else [
+        *(ranking_block(ranking) or [
             "First candidates toward the goal, in rank order:",
             *[f"- {i['id']} {i.get('title')} ({i.get('label')})" for i in found[:10]],
             *(["- none within the bounds"] if not found else []),

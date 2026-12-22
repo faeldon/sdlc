@@ -142,7 +142,8 @@ on its changes (`only_waiting()`), which adds `RELEASED:` to the change's `runs/
 vouched, before the build question: it only takes the earlier yes away, and never under autopilot
 (`cmd_start()`, `spend_hold()`). And autopilot's ranking, `.sdlc/reports/autopilot-ranking.md`
 in the main checkout (`RANKING_FILE`), which the skill's session drafts and writes before the
-question: ignored by the `.gitignore` any factory step leaves in `.sdlc/reports/`, it decides
+question: ignored by the `.gitignore` in `.sdlc/reports/`, which `--preview` makes sure of when a
+ranking is needed or `--seeds` names any, the one thing it writes (`preview()`, 520), it decides
 nothing until `--begin` takes it, only by the hash `--preview` showed, and removes it
 (`read_ranking()`, `begin_ranking()`, 513). Never a stash (the stack is shared across worktrees),
 and never a merge of `main` into the branch, which close would put on `main`'s first-parent line,

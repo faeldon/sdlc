@@ -775,7 +775,8 @@ def test_a_seed_with_an_issue_is_a_candidate_only_when_named() -> None:
 
 def test_autopilot_preview_writes_nothing(tmp_path, capsys, fake_sdlc, no_env) -> None:
     """R8: `--preview` gives the question and what its yes option shows (the bounds, the base
-    branch's limits, the first candidates, that every call is autopilot's) and writes nothing."""
+    branch's limits, the first candidates, that every call is autopilot's) and writes nothing
+    while no ranking is needed and `--seeds` names none (520)."""
     root = _change(tmp_path)
     _on_main(root, ENABLED)
     before = _tree_state(root)
@@ -819,6 +820,45 @@ def test_autopilot_preview_writes_nothing(tmp_path, capsys, fake_sdlc, no_env) -
     assert _tree_state(root) == before, "nothing written with a ranking either"
 
 
+@pytest.mark.parametrize("seeds", [["2026-11-21-1", "2026-11-21-3"], ["2026-11-21-1"]])
+def test_a_preview_for_a_ranking_writes_only_the_ignore_file(
+    tmp_path, capsys, fake_sdlc, no_env, seeds
+) -> None:
+    """520: a preview that needs a ranking, or names `--seeds`, writes `.sdlc/reports/.gitignore`
+    and nothing else, never the ranking; a refused goal writes nothing."""
+    root = _change(tmp_path)
+    _on_main(root, ENABLED)
+    before = _tree_state(root)
+    code, out = _run(capsys, ap.cmd_autopilot, root, "preview", seeds, None, 20.0, 6.0, None, "M9")
+    assert code == 1 and out["refusals"], out
+    assert _tree_state(root) == before, "nothing written by a refusal"
+    code, out = _run(capsys, ap.cmd_autopilot, root, "preview", seeds, None, 20.0, 6.0, None,
+                     "Keep drafts")  # fmt: skip
+    assert code == 0 and out["ranking"]["needed"] is (len(seeds) == 2), out
+    ignore = root / ".sdlc" / "reports" / ".gitignore"
+    assert _tree_state(root) == {**before, ignore.as_posix(): b"*\n"}
+
+
+def test_the_ranking_file_is_ignored_before_it_is_written(
+    tmp_path, capsys, fake_sdlc, no_env
+) -> None:
+    """520: where no factory step has run, the preview leaves the ignored folder, so the ranking
+    the skill writes next never shows in the main checkout's `git status`."""
+    root = _change(tmp_path)
+    _on_main(root, ENABLED)
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "--allow-empty", "-m", "clean")
+    assert not (root / ".sdlc" / "reports").exists()
+    code, out = _ranked_preview(root, capsys)
+    assert code == 0 and out["ranking"]["needed"], out
+    _ranking(root, RANKING_TEXT)
+    status = subprocess.run(
+        ["git", "status", "--porcelain", "--untracked-files=all"],
+        cwd=root, capture_output=True, text=True, encoding="utf-8", check=True,
+    )  # fmt: skip
+    assert status.stdout == "", status.stdout
+
+
 RANK_HEAD = (
     "Ranking (proposed by the supervisor, yours to change before the yes; the run's own, never "
     "written to the register):"
@@ -837,7 +877,7 @@ def _ranked_preview(root: Path, capsys) -> tuple[int, dict]:
 
 def test_the_preview_shows_the_ranking(tmp_path, capsys, fake_sdlc, no_env) -> None:
     """513 R7, R3: `ranking` is read whole, the candidates come in its order, and `shown` holds
-    its block right after the goal and its alternatives, in place of the first candidates."""
+    its block right after the bounds, budgets and guards, in place of the first candidates."""
     root = _change(tmp_path)
     _on_main(root, ENABLED)
     path = _ranking(root, RANKING_TEXT)
@@ -853,13 +893,15 @@ def test_the_preview_shows_the_ranking(tmp_path, capsys, fake_sdlc, no_env) -> N
     assert [i["id"] for i in out["candidates"]] == ["2026-11-21-3", "2026-11-21-1"]
     shown = out["shown"].splitlines()
     at = next(n for n, ln in enumerate(shown) if ln.startswith("- another goal is"))
+    assert shown[at + 1] == "Bounds:", "520: the bounds come before the ranking"
+    at = shown.index(ap.own_line(root))
     assert shown[at + 1 : at + 4] == [
         RANK_HEAD,
         "1. 2026-11-21-3 high, judged in scope by the supervisor: fixes the crash — the one the "
         "instruction led with",
         "2. 2026-11-21-1 normal, named by you: named by the person",
     ], shown
-    assert shown[at + 4] == "Bounds:", "nothing between the ranking and the bounds"
+    assert shown[at + 4].startswith("Every call autopilot makes"), "the ranking whole, no cap line"
     assert not any(ln.startswith("First candidates") for ln in shown), "the ranking replaces it"
     assert RANK_CLAUSE in out["question"], out["question"]
     _ranking(root, "")
@@ -868,6 +910,51 @@ def test_the_preview_shows_the_ranking(tmp_path, capsys, fake_sdlc, no_env) -> N
     assert out["ranking"]["needed"] is False and out["ranking"]["hash"] is None, out["ranking"]
     assert "First candidates toward the goal, in rank order:" in out["shown"]
     assert RANK_HEAD not in out["shown"] and RANK_CLAUSE not in out["question"]
+
+
+def test_a_long_ranking_never_hides_the_bounds(
+    tmp_path, capsys, fake_sdlc, no_env, monkeypatch
+) -> None:
+    """520: with 30 ranked seeds every bounds, budget and guard line is within the dialog's first
+    40 lines, the block shows 20 and names the file holding the rest; the hash, the `lines`, the
+    question and what `--begin` fixes are still the whole ranking's."""
+    root = _change(tmp_path)
+    _on_main(root, ENABLED)
+    ids = [f"2026-11-22-{n}" for n in range(1, 31)]
+    status = {"next_up": {"items": [{**ITEMS[2], "id": i} for i in ids]}}
+
+    def sdlc(args, cwd):
+        data = DOCS if args[0] == "config" else status
+        return 0, data, json.dumps(data)
+
+    monkeypatch.setattr(factory, "_sdlc", sdlc)
+    lines = [f"{n}. {i} — normal — judged — why {n}" for n, i in enumerate(ids, 1)]
+    path = _ranking(root, "\n".join(lines) + "\n")
+
+    def previewed(seeds: list[str]) -> dict:
+        code, out = _run(capsys, ap.cmd_autopilot, root, "preview", seeds, None, 20.0, 6.0, None,
+                         "Keep drafts")  # fmt: skip
+        assert code == 0 and out["question"], out
+        return out
+
+    out = previewed(ids)
+    shown = out["shown"].splitlines()
+    head = shown.index(RANK_HEAD)
+    for said in ("Bounds:", "- seeds: ", "- dollar cap: ", "Budgets ", "- review debt limit ",
+                 "- change risk limit ", "- guards: ", ap.own_line(root)):  # fmt: skip
+        at = next(n for n, ln in enumerate(shown) if ln.startswith(said))
+        assert at < min(40, head), (said, at, head)
+    assert shown[head + 20].startswith(f"20. {ids[19]} "), shown[head + 20]
+    assert shown[head + 21] == "- … 10 more in .sdlc/reports/autopilot-ranking.md"
+    assert len(shown) <= 40, "the whole text fits the dialog"
+    assert out["ranking"]["hash"] == hashlib.sha256(path.read_bytes()).hexdigest()
+    assert [r["seed"] for r in out["ranking"]["lines"]] == ids
+    assert RANK_CLAUSE in out["question"]
+    code, begun = _run(capsys, ap.cmd_autopilot, root, "begin", ids, None, 20.0, 6.0, None,
+                       "Keep drafts", out["ranking"]["hash"])  # fmt: skip
+    assert code == 0 and [r["seed"] for r in begun["ranking"]] == ids, begun
+    _ranking(root, "\n".join(lines[:20]) + "\n")
+    assert "- … " not in previewed(ids[:20])["shown"], "20 seeds are shown whole"
 
 
 def test_the_preview_asks_nothing_without_a_needed_ranking(
