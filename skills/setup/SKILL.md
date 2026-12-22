@@ -40,24 +40,23 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py drift && \
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py update --installed
 ```
 
-`readiness` lists each item with `ok`, `missing`, `warn` or `n/a`, and says `complete` when
-there is nothing to draft: every item answered and nothing in `drift`'s `breaking`, `refresh`
-or `report`. `commands.build` and `commands.scan` left unset, listed in `unset`, and a repo
-tracked locally (`archive.target` `none`) are answers, not gaps. It also gives the commands the
-repo's own task files suggest (`candidates`), the permission rules it proposes, and the
-plugin's default docs to draft from (`defaults`). `config` gives every path and setting as
-resolved now; `drift` what the plugin changed under the docs setup copied. `readiness`'s
-`uncommitted` names the paths setup owns that have uncommitted changes. `update --installed` says
-whether this session runs an older copy than is installed here.
+`readiness` lists each item with `ok`, `missing`, `warn` or `n/a`, and says `complete` when there is
+nothing to draft: every item answered and nothing in `drift`'s `breaking`, `refresh` or `report`.
+`commands.build` and `commands.scan` left unset, listed in `unset`, and a repo tracked locally
+(`archive.target` `none`) are answers, not gaps. It also gives the commands the repo's task files
+suggest (`candidates`), the permission rules it proposes, and the default docs to draft from
+(`defaults`). `config` gives every path and setting as resolved, `drift` what the plugin changed
+under the docs setup copied. `readiness`'s `uncommitted` names setup's own paths with uncommitted
+changes. `update --installed` says whether this session runs an older copy than is installed.
 
 **With `restart_first` true, say `restart first: this session runs <running>, <installed> is
 installed` and stop.** A refresh drafted now would be the old version's: restart Claude Code, then
 rerun `/sdlc:setup`. `null` can't tell, and doesn't stop setup.
 
-**With `complete` true and no argument, say the repo is set up, list `unset` as the commands a
-repo usually sets, and stop.** Nothing to write is a finished setup, and nothing below
-applies, but for one line: with `uncommitted` not empty, end with Step 6's refresh commit for those
-paths.
+**With `complete` true and no argument, say the repo is set up, list `unset` as the commands a repo
+usually sets, and stop.** Nothing below applies but two lines: with `git.land` `pr`, say changes
+land through pull requests (`[git] land = "pr"`) and offer `sdlc.py pr-check`, as Step 6 does; with
+`uncommitted` not empty, end with its refresh commit for those paths.
 
 **Otherwise** (not `complete`, or the argument `product`, `project` or `reset`), `Read`
 `${CLAUDE_PLUGIN_ROOT}/skills/setup/drafts.md` now. `drafts.md` holds what `drift`'s lists mean,
@@ -119,13 +118,15 @@ passed; a gate that fails on a clean tree isn't one yet.
 
 ## Step 6 — Report and stop
 
-Start with the three profile answers and what each decided: which optional docs were drafted or
-left out, and how changes are numbered and archived. Then the attribution answer, when Step 2
-asked it, and what it wrote. Then each item and what became of it, what was left at its default
-and why, and anything the human still has to do (a `<` line left in a doc, `gh auth login`);
-after a refresh or a reset, what was taken and what was left in `report` and why. End with the
-commit's subject and short `sha`. When `setup-commit` refused (say why), print the commit for the
-human to run instead, naming exactly the paths written, `.sdlc/setup.json` among them:
+Start with the three profile answers and what each decided: which optional docs were drafted or left
+out, and how changes are numbered and archived. Then the attribution answer, when Step 2 asked it,
+and what it wrote. Then each item and what became of it, what was left at its default and why, and
+anything the human still has to do (a `<` line left in a doc, `gh auth login`); after a refresh or a
+reset, what was taken and what was left in `report` and why. With `archive.target` `github`, one
+line more: a base branch that takes changes only by pull request can set `[git] land = "pr"`, and
+`sdlc.py pr-check` lists what the repo needs first. Offer it, and run it only if the human asks. End
+with the commit's subject and short `sha`. When `setup-commit` refused (say why), print the commit
+for the human to run instead, naming exactly the paths written, `.sdlc/setup.json` among them:
 
 ```
 git add <the paths> && git commit -m "Set the repo up for the sdlc plugin"
@@ -143,8 +144,7 @@ Then the next step: `/sdlc:intent` for the first change.
 
 - Pushing, opening an issue (`/sdlc:intent` opens the first), or committing what an earlier run left.
 - Rewriting an existing `CLAUDE.md`, `AGENTS.md`, review or process doc. Additions are proposed as diffs.
-- Writing templates in `.sdlc/templates/`. The plugin's are generic and work; a repo adds its own
-  later, and `reset` only removes one.
+- Writing templates in `.sdlc/templates/`. The plugin's are generic; a repo adds its own later.
 - Removing the setup. That's `/sdlc:uninstall`.
 - Allowing anything that writes. `new`, `ship`, `close` and `archive` keep asking.
 - Recording the profile. The answers steer the drafts; no config key keeps them.

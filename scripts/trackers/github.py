@@ -43,6 +43,21 @@ COLOURS = {
 COMMENT_RE = re.compile(r"^<!-- sdlc:[^:]+:(\S+) -->$")
 # The lines `_closing()` and `archive()` write on a Close commit, read back by `closed_by()`.
 CLOSING_RE = re.compile(r"^Closes #(\d+)", re.M)
+# An issue as GitHub reads one in text: its URL, `owner/repo#12`, `#12` or `GH-12`.
+REFERENCE = (
+    r"\\?(?:(?:https?://)?[\w.:-]+/[\w.-]+/[\w.-]+/(?:issues|pull)/[0-9]+(?:[?#][\w=&%-]*)?"
+    r"|[\w.-]+/[\w.-]+#[0-9]+|(?:#|gh-)[0-9]+)(?![a-z0-9])"
+)
+# One already in backticks, which `defused()` leaves alone, or a closing keyword, what stands after
+# it, and the reference right behind (532). Between them it takes white space, a colon, markdown's
+# marks and an HTML tag, and it errs towards a match: that costs a pair of backticks, where a miss
+# closes somebody's issue.
+CLOSING_PAIR_RE = re.compile(
+    rf"`{REFERENCE}`"
+    r"|((?<![a-z0-9])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?![a-z0-9])"
+    rf"(?:\\?[\s:*_~\[(<>]|<[/!a-z][^<>]*>)+)({REFERENCE})",
+    re.I,
+)
 # A workflow run's conclusions that make CI red: a clear failure, and a workflow that failed to
 # start. A cancelled, neutral or skipped run, or one awaiting approval, is not one. Core's copy is
 # `CI_FAILED`, pinned by `tests/test_base_ci.py`.
@@ -60,6 +75,7 @@ PR_FIELDS = (
 ALLOWS = {
     "rebase": "rebaseMergeAllowed", "squash": "squashMergeAllowed",
     "merge": "mergeCommitAllowed", "auto_merge": "autoMergeAllowed",
+    "delete_branch": "deleteBranchOnMerge",
 }  # fmt: skip
 ALLOWS_QUERY = (
     "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { "
@@ -190,8 +206,9 @@ class Tracker:
         state, head, sha, approvals, checks, mergeable, auto_merge, why}`. `state` is `open`,
         `merged`, `closed` or, whenever it can't be read, `unknown` with `why`; `head` is the
         branch's tip and `sha` the commit it merged as; `auto_merge` is on only by rebase. With
-        `ref` None, what the repo allows instead: `{rebase, squash, merge, auto_merge, why}`, each
-        None when it can't be read."""
+        `ref` None, what the repo allows instead: `{rebase, squash, merge, auto_merge,
+        delete_branch, signed_in, why}`, each None when it can't be read; `delete_branch` is
+        whether GitHub deletes a merged branch itself."""
         if ref is None:
             return self._allows()
         seen = self._gh("pr", "view", str(ref), "--json", PR_FIELDS)
@@ -248,6 +265,15 @@ class Tracker:
         """The lines that have GitHub close each of these issues as the pull request whose text
         holds them merges."""
         return "\n".join(f"Closes #{n}" for n in numbers)
+
+    @staticmethod
+    def defused(text: str) -> str:
+        """`text` with every reference a closing keyword stands right before put in backticks, so a
+        pull request that quotes somebody's prose closes nothing by it: "fixes #12" becomes
+        "fixes `#12`". The same everywhere, a code span and a fence included, since telling a real
+        one from a stray backtick takes a markdown parser: a backtick always comes between the two.
+        A second pass changes nothing. Pure, so it is tested on every platform."""
+        return CLOSING_PAIR_RE.sub(lambda m: f"{m[1]}`{m[2]}`" if m[1] else m[0], text)
 
     def propose(self, change: dict) -> dict:
         """Open a pull request from the pushed `change["branch"]` into `change["base"]`, or bring

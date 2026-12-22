@@ -438,9 +438,13 @@ first two, and close refuses a tracker without them by name:
 - `proposal(ref)`: one pull request read by number or branch: `{number, url, state, head, sha,
   approvals, checks, mergeable, auto_merge, why}`, `state` being `open`, `merged`, `closed` or
   `unknown`, which is what an unreadable one is, always with a `why`. With `ref` None, what the repo
-  allows: `{rebase, squash, merge, auto_merge, signed_in, why}`, each None when it couldn't be read;
+  allows: `{rebase, squash, merge, auto_merge, delete_branch, signed_in, why}`, each None when it
+  couldn't be read. `delete_branch` is whether the host deletes a merged branch itself;
 - `closing(numbers)`: the lines that close those issues as the pull request holding them merges,
   since the keyword is the host's: core puts them at the top of its text. Reads no network;
+- `defused(text)`: `text` with nothing left in it that the host would close an issue by, and the rest
+  as it was. Core passes a pull request's prose through it, the intent and the findings, before it
+  adds `closing()`'s lines. Pure, and a second pass changes nothing;
 - `owns(change)`: why the issue with the change's number isn't the one it was numbered from, or
   None: a pull request that says `Closes #N` closes it as it merges. Read before a first proposal.
 

@@ -380,9 +380,17 @@ it asks nothing.
 NNN once it has merged`, with its URL, from what close last saw; with auto-merge refused or off, that
 a person merges it on GitHub. They never ask GitHub, so run close to find out whether it merged.
 
+GitHub acts on a closing keyword anywhere in a pull request's text, so close quotes the reference
+after each one in the intent's prose and in a finding's title: "fixes #12" is sent as
+"fixes `#12`", and closes nothing. Only the `Closes #N` lines at the top do, for the change's own
+issue and those on its `closes:` line. Your `intent.md` isn't edited, and a commit's message goes as
+you approved it at ship.
+
 A change shipped again while it waits can lose the race: GitHub merges the earlier commits before
 close pushes the new ones. Close then refuses to finish, `--unrecorded` too, lists what didn't merge
-and says how to keep it on a branch of its own.
+and says how to keep it on a branch of its own. A dropped change whose pull request turns out to have
+merged landed, so it is no drop: close refuses it, prints the command that takes its branch back to
+before the drop, and lists any commit made since that you should keep first.
 
 Close reads `land` from the base branch, as it reads the deploy, so the change that sets it lands
 the old way and the next one is proposed. A change already proposed finishes through its pull
@@ -393,7 +401,7 @@ with the change.
 **The push.** Close pushes the change's own branch, and nothing else, with a lease that names the
 exact commit it expects there: a commit somebody else pushed is refused, listed and never
 overwritten. `[git] push` doesn't govern it. The branch stays on the remote after the merge unless
-the repo deletes merged branches itself.
+the repo deletes merged branches itself (*Automatically delete head branches* in its settings).
 
 **What GitHub must keep.** A release, the retrospective and the metrics all count a change by its
 own commits followed by its `Close` on the base branch's first-parent line, which only a rebase
@@ -403,8 +411,8 @@ record. The `Close` commit carries `Sdlc-LandedVia: way=pr commits=<n>`; its aut
 the change was proposed, where its measured time ends, and its committer date the day it landed. The
 retrospective reports how many changes landed this way and their median wait between the two.
 
-**To switch,** run `sdlc.py pr-check`, which changes nothing and lists each of these as `met`,
-`unmet` or `unknown`, with what to do:
+**To switch,** run `sdlc.py pr-check`, which `/sdlc:setup` offers on a repo tracked on GitHub. It
+changes nothing and lists each of these as `met`, `unmet` or `unknown`, with what to do:
 
 - the GitHub tracker, changes numbered by its issues, a remote, and `gh` signed in;
 - *Allow rebase merging* on in the repo's settings;
@@ -412,9 +420,9 @@ retrospective reports how many changes landed this way and their median wait bet
 - the local base branch where the remote's is, no change part way through a close, and no open
   deploy.
 
-It advises, and never fails on, auto-merge allowed, squash merging and merge commits turned off, and
-`commands.land_deploy` unset where your CI deploys on a merge. Then land an ordinary change that sets
-`land = "pr"`.
+It advises, and never fails on, auto-merge allowed, squash merging and merge commits turned off,
+merged branches deleted by GitHub, and `commands.land_deploy` unset where your CI deploys on a merge.
+Then land an ordinary change that sets `land = "pr"`.
 
 **Its limits:**
 

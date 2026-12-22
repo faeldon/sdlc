@@ -8,6 +8,7 @@ import ast
 import importlib.util
 import json
 import os
+import re
 import subprocess
 from datetime import date
 from pathlib import Path
@@ -342,7 +343,8 @@ def test_proposal_of_none_says_what_the_repo_allows(tmp_path, fake, monkeypatch)
     """R4: the repo's merge settings, or `unknown` with why."""
     fake.set(allows={"squashMergeAllowed": True})
     out = _tracker(tmp_path).proposal(None)
-    allows = {"rebase": True, "squash": True, "merge": False, "auto_merge": True}
+    allows = {"rebase": True, "squash": True, "merge": False, "auto_merge": True,
+              "delete_branch": True}  # fmt: skip
     assert out == {**allows, "signed_in": True, "why": None}
     with monkeypatch.context() as m:
         m.setenv("FAKE_GH_FAIL_PR", "settings")
@@ -351,6 +353,72 @@ def test_proposal_of_none_says_what_the_repo_allows(tmp_path, fake, monkeypatch)
     monkeypatch.setenv("FAKE_GH_SIGNED_OUT", "1")
     out = _tracker(tmp_path).proposal(None)
     assert out["rebase"] is None and out["signed_in"] is False and "gh auth login" in out["why"]
+
+
+KEYWORDS = ("close", "closes", "closed", "fix", "fixes", "fixed", "resolve", "resolves", "resolved")
+
+
+def _closers(body: str) -> list[int]:
+    """The issues a pull request's text closes as it merges: each number right after a closing
+    keyword, whatever marks stand between the two. Read word by word, and never with the tracker's
+    pattern, so a gap in that one shows here."""
+    text, found = re.sub(r"</?[a-z]+( [^<>]*)?>|\\", "", body.lower()), []
+    for word in re.finditer(r"[a-z]+", text):
+        before = text[word.start() - 1] if word.start() else " "
+        rest = text[word.end() :]
+        near = rest.lstrip(" \t\r\n:*_~[(<>")
+        if word.group() not in KEYWORDS or before.isalnum() or near == rest:
+            continue
+        for start in (
+            r"#",
+            r"gh-",
+            r"[\w.-]+/[\w.-]+#",
+            r"https?://[\w.]+/[\w.-]+/[\w.-]+/issues/",
+        ):
+            if said := re.match(rf"{start}(\d+)", near):
+                found.append(int(said.group(1)))
+    return found
+
+
+PAIRED = [
+    "{k} {r}", "{k}: {r}", "{k}:{r}", "{k} :  {r}", "{k}\n{r}", "{k}\n\n{r}", "> {k}\n> {r}",
+    "**{k}** {r}", "**{k}:** {r}", "_{k}_ {r}", "*{k} {r}*", "{k} **{r}**", "{k} _{r}_",
+    "~~{k}~~ {r}", "{k} [{r}](https://example.com)", "{k} ({r})", "{k} <{r}>", "{k} <{r}> {r}",
+    "`{k} {r}`",
+    "```\n{k} {r}\n```", "a stray ` and {k} {r}", "- {k} {r}, {k} {r}.", "closes/{k} {r}",
+    "<b>{k}</b> {r}", "{k} <b>{r}</b>", "{k} \\[{r}\\]", "{k} \\{r}",
+]  # fmt: skip
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("ref", ["#12", "GH-12", "o/r-x.y#12", "https://github.com/o/r/issues/12"])
+@pytest.mark.parametrize("shape", PAIRED)
+def test_no_closing_pair_survives_defusing(shape, ref) -> None:
+    """532 R1, R4: each keyword before each form of reference, in either case and through each mark
+    markdown puts between them: a reader that shares nothing with the tracker finds none left, only
+    backticks were added, and a second pass adds no more."""
+    defused = sdlc._tracker_module("github").Tracker.defused
+    for word in KEYWORDS:
+        for k, r in ((word, ref), (word.title(), ref.lower()), (word.upper(), ref.upper())):
+            text = f"Before. {shape.format(k=k, r=r)} after\n"
+            assert 12 in _closers(text), f"the test's reader misses {text!r}"
+            out = defused(text)
+            assert _closers(out) == [], out
+            assert out.replace("`", "") == text.replace("`", "") and defused(out) == out
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    "text",
+    [
+        "see #12", "the fix for drafts", "## Fix\n\nA fixed width.\n", "prefixes #12",
+        "closing #12", "fixture/repo#12", "fix #12abc", "fixes `#12`", "close it, as #12 says",
+        "Fixed: 12 of them", "https://github.com/o/fix/issues/12", "",
+    ],
+)  # fmt: skip
+def test_prose_with_no_pair_is_sent_as_it_is(text) -> None:
+    """532 R4: byte for byte, where no keyword stands right before a reference."""
+    assert sdlc._tracker_module("github").Tracker.defused(text) == text
 
 
 def test_the_plugin_never_names_a_merge_or_a_review() -> None:
@@ -521,6 +589,64 @@ def test_the_pull_request_says_what_check_showed(
     assert "## Problem" in pr["body"] and "F1 (" in pr["body"] and "fixed" in pr["body"]
     said = (pr["title"] + pr["body"] + _git(remote, "log", "--format=%B", branch)).lower()
     assert "claude" not in said and "co-authored" not in said and "generated with" not in said
+
+
+def _filed(fake, *numbers: int) -> None:
+    """Issues somebody else filed, open."""
+    made = [{"number": n, "title": "Theirs", "url": f"https://github.com/o/r/issues/{n}",
+             "state": "OPEN", "labels": [], "body": "", "comments": [], "reason": None,
+             "assignees": [], "blockedBy": []} for n in numbers]  # fmt: skip
+    fake.set(issues=[*fake()["issues"], *made])
+
+
+def _says(tree: Path, branch: str, file: str, text: str) -> None:
+    """`text` added to a file of the shipped change's folder, in its one commit."""
+    path = tree / ".sdlc" / "work" / branch / file
+    held = path.read_text(encoding="utf-8") if path.exists() else ""
+    path.write_text(held + text, encoding="utf-8")
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-q", "--amend", "--no-edit")
+
+
+def _states(fake) -> dict[int, str]:
+    return {i["number"]: i["state"] for i in fake()["issues"]}
+
+
+@pytest.mark.parametrize(
+    "file, text",
+    [
+        ("intent.md", "\nThis fixes #12, and\n**closes:** o/r#12.\n"),
+        ("findings.md", "# Findings\n\n## F1. [nit] [correctness] It says it fixes #12\n\n"
+                        "Evidence: a.py:1\nClass: only here\nDisposition: fixed\n"),
+    ],
+)  # fmt: skip
+def test_the_prose_closes_nothing(tmp_path, fake, remote, capsys, monkeypatch, file, text) -> None:
+    """532 R2: an intent, or a finding's title, that says "fixes #12" with nothing on `closes:`: the
+    merge closes the change's own issue and leaves 12 open; the person's file is as written."""
+    root = _repo(tmp_path)
+    tree, branch = _shipped(root)
+    _filed(fake, 12)
+    _says(tree, branch, file, text)
+    assert _yes(root, "001", capsys, monkeypatch)[0] == 0
+    _merge(tmp_path, remote, fake, branch)
+    assert _states(fake) == {1: "CLOSED", 12: "OPEN"}
+    body = fake()["prs"][0]["body"]
+    assert "fixes `#12`" in body and body.startswith("Closes #1\n")
+    assert "fixes #12" in _git(remote, "show", f"main~1:.sdlc/work/{branch}/{file}")
+
+
+def test_what_the_change_closes_still_closes(tmp_path, fake, remote, capsys, monkeypatch) -> None:
+    """532 R3: its own number and each on its `closes:` line head the text as before, the prose
+    naming the same ones or not."""
+    root = _repo(tmp_path)
+    tree, branch = _shipped(root, closes="[41, 42]")
+    _filed(fake, 41, 42, 43)
+    _says(tree, branch, "intent.md", "\nIt closes #1 and fixes #41, not that it fixed #43.\n")
+    assert _yes(root, "001", capsys, monkeypatch)[0] == 0
+    body = fake()["prs"][0]["body"]
+    assert body.splitlines()[:3] == ["Closes #1", "Closes #41", "Closes #42"]
+    _merge(tmp_path, remote, fake, branch)
+    assert _states(fake) == {1: "CLOSED", 41: "CLOSED", 42: "CLOSED", 43: "OPEN"}
 
 
 def test_a_body_over_github_s_limit_is_cut() -> None:
@@ -894,10 +1020,10 @@ def _merge(tmp_path: Path, bare: Path, fake, branch: str, how: str = "rebase") -
     prs = fake()["prs"]
     pr = next(p for p in prs if p["headRefName"] == branch and p["state"] == "OPEN")
     fake.pr(pr["number"], state="MERGED", headRefOid=head, mergeCommit={"oid": sha})
-    # `Closes #N` in its body, as GitHub acts on it.
+    # Each issue its body closes, as GitHub acts on it, wherever in the text it says so.
     issues = fake()["issues"]
     for issue in issues:
-        if f"Closes #{issue['number']}\n" in pr["body"]:
+        if issue["number"] in _closers(pr["body"]):
             issue["state"] = "CLOSED"
     fake.set(issues=issues)
     return sha
@@ -1352,6 +1478,55 @@ def test_a_wrong_merge_is_refused_then_finished_unrecorded(
     assert "stage: shipped" in kept
 
 
+@pytest.mark.parametrize("stop", ["_pr_commit", "_save"])
+def test_unrecorded_finishes_after_a_refresh_that_stopped(
+    tmp_path, fake, remote, capsys, monkeypatch, stop
+) -> None:
+    """532 R8: the branch rebased and the record still naming the commit before it, then the pushed
+    head squashed: `--unrecorded` finishes on its first run, leaving no worktree, branch or
+    record."""
+    root = _repo(tmp_path)
+    tree, branch = _proposed(root, capsys, monkeypatch)
+    _push_theirs(_teammate(tmp_path, remote), "main", {"theirs.txt": "x\n"}, "Theirs")
+
+    def killed(*args, **more):
+        raise Stopped
+
+    with monkeypatch.context() as m:
+        m.setattr(sdlc.closing, stop, killed)
+        with pytest.raises(Stopped):
+            _close(root, "001", capsys, monkeypatch)
+    assert _git(root, "rev-parse", branch) != _record(root)[branch]["commit"]
+    _merge(tmp_path, remote, fake, branch, "squash")
+    code, out = _yes(root, "001", capsys, monkeypatch, unrecorded=True)
+    assert code == 0 and "delete branch" in out["done"], out
+    assert not tree.exists() and branch not in _git(root, "branch", "--list")
+    assert _record(root) == {}
+
+
+@pytest.mark.parametrize("after", ["_step_unrecorded", "_step_record_landing"])
+def test_a_commit_after_unrecorded_verified_is_never_lost(
+    tmp_path, fake, remote, capsys, monkeypatch, after
+) -> None:
+    """532 R9: a commit that reaches the branch once it was checked: the branch isn't moved off it
+    or deleted, and close says it stopped there."""
+    root = _repo(tmp_path)
+    tree, branch = _proposed(root, capsys, monkeypatch)
+    _merge(tmp_path, remote, fake, branch, "squash")
+    whole, made = getattr(sdlc.closing, after), []
+
+    def late(c):
+        err = whole(c)
+        made.append(_more(tree))
+        return err
+
+    with monkeypatch.context() as m:
+        m.setattr(sdlc.closing, after, late)
+        code, out = _yes(root, "001", capsys, monkeypatch, unrecorded=True)
+    assert code == 1 and "delete branch failed" in " ".join(out["refusals"]), out
+    assert _git(root, "rev-parse", branch) == made[0]
+
+
 def test_unrecorded_is_refused_when_it_would_lose_something(
     tmp_path, fake, remote, capsys, monkeypatch
 ) -> None:
@@ -1486,6 +1661,100 @@ def test_a_pull_request_that_merges_as_it_is_withdrawn_is_no_drop(
         code, out = _close(root, "001", capsys, monkeypatch)
     assert code == 1 and "isn't a drop" in " ".join(out["refusals"]), out
     assert _line(root, "main") == ["init"] and tree.exists()
+
+
+def _run_printed(out: dict) -> None:
+    """Run the one `git reset --keep` a refusal prints, as the person would."""
+    (back,) = [part for part in " ".join(out["refusals"]).split("`") if "reset --keep" in part]
+    subprocess.run(["sh", "-c", back], check=True, capture_output=True)
+
+
+@pytest.mark.parametrize("reworded", [False, True])
+def test_a_dropped_change_that_merged_keeps_what_was_shipped_since(
+    tmp_path, fake, remote, capsys, monkeypatch, reworded
+) -> None:
+    """532 R5: proposed, shipped again, dropped, then the earlier head merged: the command goes back
+    to before the drop, also one a second /sdlc:drop reworded, so the later commit is still the
+    branch's; the next close lists it, and its own way on finishes the change and keeps it."""
+    root = _repo(tmp_path)
+    tree, branch = _proposed(root, capsys, monkeypatch)
+    fix = _more(tree)
+    assert _dropped(root, tree, branch, capsys)[0] == 0
+    if reworded:
+        intent = tree / ".sdlc" / "work" / branch / "intent.md"
+        text = intent.read_text(encoding="utf-8")
+        intent.write_text(text.replace("went away", "moved"), encoding="utf-8")
+        _git(tree, "commit", "-q", "-am", "Say why better")
+    _merge(tmp_path, remote, fake, branch)
+    code, out = _close(root, "001", capsys, monkeypatch)
+    assert code == 1 and "isn't a drop" in " ".join(out["refusals"]), out
+    _run_printed(out)
+    assert _git(root, "rev-parse", branch) == fix
+    code, out = _close(root, "001", capsys, monkeypatch)
+    assert code == 1 and "the fix" in " ".join(out["refusals"]) and tree.exists(), out
+    _git(root, "branch", "kept", branch)
+    _run_printed(out)
+    assert _yes(root, "001", capsys, monkeypatch)[0] == 0 and not tree.exists()
+    assert _git(root, "rev-parse", "kept") == fix
+
+
+def test_a_dropped_change_that_merged_is_put_back_and_finished(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """532 R6: not shipped again, the command leaves the branch at the commit that was proposed, and
+    the next close finishes the change."""
+    root = _repo(tmp_path)
+    tree, branch = _proposed(root, capsys, monkeypatch)
+    proposed = _record(root)[branch]["commit"]
+    assert _dropped(root, tree, branch, capsys)[0] == 0
+    _merge(tmp_path, remote, fake, branch)
+    _run_printed(_close(root, "001", capsys, monkeypatch)[1])
+    assert _git(root, "rev-parse", branch) == proposed
+    code, out = _close(root, "001", capsys, monkeypatch)
+    assert code == 0 and not tree.exists() and _record(root) == {}, out
+
+
+def test_commits_after_the_drop_are_named_before_the_reset(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """532 R7: the reset would take them, so they are listed with the branch to keep them on, said
+    before it; one in the change's own folder alone isn't work to keep."""
+    root = _repo(tmp_path)
+    tree, branch = _proposed(root, capsys, monkeypatch)
+    assert _dropped(root, tree, branch, capsys)[0] == 0
+    (tree / ".sdlc" / "work" / branch / "notes.md").write_text("x\n", encoding="utf-8")
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-q", "-m", "a note of its own")
+    (tree / "late.txt").write_text("x\n", encoding="utf-8")
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-q", "-m", "a late thought")
+    late = _git(tree, "rev-parse", "HEAD")
+    _merge(tmp_path, remote, fake, branch)
+    _, out = _close(root, "001", capsys, monkeypatch)
+    why = " ".join(out["refusals"])
+    assert "a late thought" in why and "a note of its own" not in why, out
+    assert why.index("a late thought") < why.index(f"git -C {tree} branch <name>")
+    assert why.index("branch <name>") < why.index("reset --keep")
+    _git(tree, "branch", "kept")
+    _run_printed(out)
+    assert _close(root, "001", capsys, monkeypatch)[0] == 0 and not tree.exists()
+    assert _git(root, "rev-parse", "kept") == late
+
+
+def test_a_drop_never_committed_is_undone_in_the_file(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """532: with no commit to undo, no reset is printed: the edit to the intent is what to undo."""
+    root = _repo(tmp_path)
+    tree, branch = _proposed(root, capsys, monkeypatch)
+    _merge(tmp_path, remote, fake, branch)
+    intent = tree / ".sdlc" / "work" / branch / "intent.md"
+    text = intent.read_text(encoding="utf-8").replace("stage: shipped", "stage: dropped", 1)
+    intent.write_text(text, encoding="utf-8")
+    code, out = _close(root, "001", capsys, monkeypatch)
+    why = " ".join(out["refusals"])
+    assert code == 1 and "never committed" in why and "intent.md" in why, out
+    assert "reset --keep" not in why
 
 
 @pytest.mark.parametrize("opened", [False, True])
@@ -1837,7 +2106,8 @@ def test_a_local_close_is_shown_as_before(tmp_path, fake, remote, capsys, monkey
 
 REQUIRED = ["tracker", "numbers", "remote", "gh signed in", "rebase merging", "git",
             "base branch", "closes", "deploys"]  # fmt: skip
-ADVICE = ["auto-merge", "squash merging off", "merge commits off", "land_deploy"]
+ADVICE = ["auto-merge", "squash merging off", "merge commits off", "merged branches deleted",
+          "land_deploy"]  # fmt: skip
 
 
 def _pr_check(root: Path, capsys) -> tuple[int, dict, dict]:
@@ -1849,7 +2119,8 @@ def _pr_check(root: Path, capsys) -> tuple[int, dict, dict]:
 
 
 def test_pr_check_on_a_repo_that_is_ready(tmp_path, fake, remote, capsys) -> None:
-    """R29: every line of Design's list, all met, exit 0, with nothing changed here or there."""
+    """R29: every line of Design's list, all met, exit 0, with nothing changed here or there; and
+    GitHub asked once, for all it is asked (532 R14)."""
     root = _repo(tmp_path, GITHUB)
     before = _refs(root), _refs(remote), _git(root, "status", "--porcelain"), fake()["prs"]
     code, out, _ = _pr_check(root, capsys)
@@ -1860,7 +2131,7 @@ def test_pr_check_on_a_repo_that_is_ready(tmp_path, fake, remote, capsys) -> Non
     assert not any("do" in p for p in out["prerequisites"] + out["advice"])
     after = _refs(root), _refs(remote), _git(root, "status", "--porcelain"), fake()["prs"]
     assert after == before and not _record(root)
-    assert {tuple(c[:2]) for c in fake()["calls"]} == {("api", "graphql")}
+    assert [c[:2] for c in fake()["calls"]] == [["api", "graphql"]]
     assert "pr-check" in sdlc.COMMANDS and "pr-check" not in sdlc.READ_ONLY
 
 
@@ -1916,10 +2187,12 @@ def test_pr_check_s_advice_never_fails_it(tmp_path, fake, remote, capsys) -> Non
     it is `unknown`."""
     root = _repo(tmp_path, GITHUB + '[commands]\nland_deploy = "true"\n')
     fake.set(allows={"autoMergeAllowed": False, "squashMergeAllowed": True,
-                     "mergeCommitAllowed": True})  # fmt: skip
+                     "mergeCommitAllowed": True, "deleteBranchOnMerge": False})  # fmt: skip
     code, _, by_name = _pr_check(root, capsys)
     assert code == 0
-    assert [by_name[n]["state"] for n in ADVICE] == ["unmet"] * 3 + ["unknown"]
+    assert [by_name[n]["state"] for n in ADVICE] == ["unmet"] * 4 + ["unknown"]
+    # 532 R13: the branch it leaves behind, by the setting's own name.
+    assert "Automatically delete head branches" in by_name["merged branches deleted"]["do"]
     assert "land_deploy" in by_name["land_deploy"]["do"]
 
 
@@ -1930,3 +2203,5 @@ def test_pr_check_says_what_it_couldn_t_read(tmp_path, fake, remote, capsys, mon
     code, _, by_name = _pr_check(root, capsys)
     assert code == 0 and by_name["rebase merging"]["state"] == "unknown"
     assert by_name["gh signed in"]["state"] == "unknown" and "boom" in by_name["auto-merge"]["do"]
+    left = by_name["merged branches deleted"]
+    assert left["state"] == "unknown" and "boom" in left["do"], "532 R13"

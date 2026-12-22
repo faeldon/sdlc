@@ -696,6 +696,13 @@ def test_a_pull_request_s_question_is_the_script_s() -> None:
         assert start in body
         assert start.replace("{b}", "NNN-slug") not in text + side
     assert "`question`" in side and "`asks`" in side
+    # 532 R12: each run after a yes carries what the yes named, or a deploy it named is refused.
+    step3 = side.split("## Step 3")[1].split("## Step 4")[0]
+    script = 'uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py close <NNN>'
+    assert [c for c in step3.splitlines() if c.startswith("uv run")] == [
+        f"{script} --approved <approves>",
+        f"{script} --unrecorded --approved <approves>",
+    ]
 
 
 def _function(source: str, name: str) -> str:
@@ -1322,6 +1329,13 @@ def test_setup_commit_is_never_allowed_unasked(skill: Path) -> None:
         assert granted == [f"Bash({SETUP_COMMIT} *)"]
     else:
         assert not granted, f"{_id(skill)} could commit setup's paths"
+
+
+def test_setup_never_allows_pr_check() -> None:
+    """532 R16: setup only names `pr-check`, which reads the network: no rule of its own, or of the
+    ones it proposes for every session, runs it unasked."""
+    assert not [r for r in _bash_rules(BY_ID["sdlc:setup"]) if "pr-check" in r]
+    assert not [r for r in sdlc.ALLOW_RULES if "pr-check" in r]
 
 
 def test_setup_s_skill_stays_under_its_budget() -> None:

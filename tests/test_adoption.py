@@ -18,6 +18,7 @@ from pathlib import Path
 
 import intents
 import pytest
+import test_pull_request as pr
 from uv_run import uv_script as _uv
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "sdlc.py"
@@ -743,6 +744,124 @@ def test_the_plugins_own_close_runs_mains_code_then_the_merged_code(tmp_path: Pa
     )
     assert out["ran"] == "main's code" and "Sdlc-Probe: second" in body
     assert _git(root, "status", "--porcelain") == ""
+
+
+# Landing through a pull request: test_pull_request.py's fake GitHub, and the remote it merges in.
+fake, remote = pr.fake, pr.remote
+
+# Each run of the plugin's own script says which handoff started it, and with what, once asked to.
+HANDED = """
+
+import os as _os
+import sys as _sys
+
+if _os.environ.get("HANDED"):
+    with open(_os.environ["HANDED"], "a", encoding="utf-8") as _f:
+        _f.write(json.dumps([_os.environ.get("SDLC_CLOSE_RAN"), *_sys.argv[1:]]) + "\\n")
+"""
+
+
+def _own_repo(tmp_path: Path, config: str) -> tuple[Path, Path]:
+    """The plugin's own repo, landing through pull requests, its base branch on the remote; and the
+    script of another copy, older than what it holds, to start a close from."""
+    stale = _plugin_copy(tmp_path / "cache") / "scripts" / "sdlc.py"
+    root = _plugin_copy(tmp_path / "plugin")
+    metrics = root / "scripts" / "metrics.py"
+    metrics.write_text(metrics.read_text(encoding="utf-8") + HANDED, encoding="utf-8", newline="\n")
+    (root / ".gitignore").write_text(
+        ".claude/worktrees/\n__pycache__/\n", encoding="utf-8", newline="\n"
+    )
+    (root / ".sdlc").mkdir(exist_ok=True)
+    (root / ".sdlc" / "config.toml").write_text(config, encoding="utf-8", newline="\n")
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "the plugin")
+    bare = pr._bare(tmp_path)
+    bare.parent.mkdir(parents=True)
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(bare))
+    _git(root, "remote", "add", "origin", str(bare))
+    _git(root, "push", "-q", "origin", "main")
+    return root, stale
+
+
+def _ship_own(root: Path, edit) -> tuple[Path, str]:
+    """A change of the plugin's own, `edit` made in its worktree, shipped and committed there."""
+    script = root / "scripts" / "sdlc.py"
+    made = _by(script, root, "new", "thing", "--worktree")
+    assert made.returncode == 0, made.stdout + made.stderr
+    tree = root / ".claude" / "worktrees" / "001-thing"
+    intent = tree / ".sdlc" / "work" / tree.name / "intent.md"
+    text = intents.written(intent.read_text(encoding="utf-8"))
+    intent.write_text(
+        text.replace("impact:\n", "impact: none\n", 1), encoding="utf-8", newline="\n"
+    )
+    edit(tree)
+    shipped = _by(script, tree, "ship", "001")
+    assert shipped.returncode == 0, shipped.stdout + shipped.stderr
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-q", "-m", f"ship {tree.name}")
+    return tree, tree.name
+
+
+def _closed_by(stale: Path, root: Path, *flags: str) -> tuple[dict, list[list]]:
+    """A close of change 001 started from the `stale` copy: its report, and the arguments each
+    script it was handed to was given, after which handoff that was."""
+    log = root.parent / "handed.jsonl"
+    log.unlink(missing_ok=True)
+    ran = _by(stale, root, "close", "001", *flags, env={"HANDED": str(log)})
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    return json.loads(ran.stdout), [json.loads(s) for s in log.read_text("utf-8").splitlines()]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the fake gh is a shebang script, as test_archive's")
+def test_the_plugins_own_pull_request_is_proposed_through_both_handoffs(
+    tmp_path: Path, fake, remote
+) -> None:
+    """532 R10: started from another copy, a close that proposes is main's script's, then, once the
+    base branch has brought a teammate's edit to scripts/, that code's, which writes the `Close`:
+    one pull request, one `Close` commit."""
+    root, stale = _own_repo(tmp_path, pr.PR)
+    ignored = ".claude/worktrees/\n__pycache__/\n*.log\n"
+    _, branch = _ship_own(root, lambda t: (t / ".gitignore").write_text(ignored, "utf-8"))
+    clone = pr._teammate(tmp_path, remote)
+    _probe(clone, "theirs")
+    _git(clone, "commit", "-q", "-am", "Theirs")
+    _git(clone, "push", "-q", "origin", "main")
+    out, handed = _closed_by(stale, root)
+    assert (out["ran"], out["state"]) == ("merged code", "proposed"), out
+    assert handed == [["home", "close", "001"], ["merged", "close", branch]]
+    assert len(fake()["prs"]) == 1 and out["pr"]["number"] == fake()["prs"][0]["number"]
+    assert pr._line(remote, branch) == [f"Close {branch}", f"ship {branch}", "Theirs", "the plugin"]
+    assert "Sdlc-Probe: theirs" in _git(remote, "show", "-s", "--format=%B", branch)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the fake gh is a shebang script, as test_archive's")
+@pytest.mark.parametrize("how", ["rebase", "squash"])
+def test_the_plugins_own_merged_pull_request_finishes_through_both_handoffs(
+    tmp_path: Path, fake, remote, how
+) -> None:
+    """532 R11: a merged change to scripts/ is finished by main's script and then by its own code.
+    Squashed, with a deploy nobody was asked about yet: `--unrecorded` and the yes's `--approved`
+    reach each script, and the deploy runs once. The arguments are compared, not only the end: the
+    second script would find the yes in the record the first one wrote, with the flag lost."""
+    deploy = '[commands]\nland_deploy = "echo {id} >> deployed"\n' if how == "squash" else ""
+    root, stale = _own_repo(tmp_path, pr.PR + deploy)
+    tree, branch = _ship_own(root, lambda t: _probe(t, "merged"))
+    out, handed = _closed_by(stale, root)
+    assert (out["ran"], out["state"]) == ("main's code", "proposed"), out
+    sha = pr._merge(tmp_path, remote, fake, branch, how)
+    flags = []
+    if how == "squash":
+        shown, _ = _closed_by(stale, root, "--unrecorded", "--check")
+        flags = ["--unrecorded", "--approved", shown["approves"]]
+    out, handed = _closed_by(stale, root, *flags)
+    assert out["ran"] == "merged code" and out["state"] == "merged", out
+    assert handed == [["home", "close", "001", *flags], ["merged", "close", branch, *flags]]
+    assert _git(root, "rev-parse", "main") == sha == _git(remote, "rev-parse", "main")
+    assert not tree.exists() and branch not in _git(root, "branch", "--list")
+    assert pr._record(root) == {} and ("unrecorded" in out) == (how == "squash")
+    deployed = root / "deployed"
+    assert (deployed.read_text("utf-8") if deployed.exists() else "") == ("001\n" if deploy else "")
 
 
 def test_a_host_hears_what_an_update_changed_and_can_take_setup_out(tmp_path: Path) -> None:

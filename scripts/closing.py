@@ -1282,6 +1282,7 @@ class _Close:
         self.remote_branch: str | None = None  # the change's branch on the remote
         self.shown: dict = {}  # the deploy and cleanup plans `--check` could show
         self.asked: str | None = None  # `--approved`: the commands its question named, a key
+        self.verified: str | None = None  # the branch's tip `--unrecorded` checked, at `verify`
 
 
 def cmd_close(
@@ -1812,8 +1813,10 @@ def _step_delete_branch(c: _Close) -> str | None:
     main, branch, start, report = c.main, c.branch, c.start, c.report
     if c.tidy and sdlc._git(main, "merge-base", "--is-ancestor", branch, c.trunk) is None:
         # A squash holds none of the change's own commits, so `branch -d` would refuse them as
-        # unmerged: the branch goes to the commit that carries their files, checked at `verify`.
-        sdlc._git(main, "update-ref", f"refs/heads/{branch}", c.answer["sha"], c.entry["commit"])
+        # unmerged: the branch goes to the commit that carries their files, from the tip checked at
+        # `verify` alone. That is the branch's own, which a stopped refresh leaves ahead of the
+        # record's; one a commit has reached since is neither moved nor deleted.
+        sdlc._git(main, "update-ref", f"refs/heads/{branch}", c.answer["sha"], c.verified)
     err = sdlc._git_err(main, "branch", "-d", branch)
     # Its start is on the `Close` commit now; a ref left behind is said, never refused.
     if err is None and sdlc._git(main, "rev-parse", "--verify", "-q", start):
@@ -2556,7 +2559,8 @@ def _shipped_again(c: _Close) -> bool:
 def _pr_text(c: _Close) -> tuple[str, str]:
     """The pull request's (title, body), from the change's own commit: the issues it closes first,
     where no unclosed fence or comment below can hide them, then the intent, then what ship's
-    review found. Cut by line at GitHub's limit, naming the folder that holds the rest."""
+    review found, both with their closing keywords defused by the tracker. Cut by line at GitHub's
+    limit, naming the folder that holds the rest."""
     main, branch = c.main, c.branch
     folder = f"{sdlc.work_rel(main)}/{branch}"
     text = sdlc._git(main, "show", f"{branch}:{folder}/intent.md") or ""
@@ -2574,7 +2578,10 @@ def _pr_text(c: _Close) -> tuple[str, str]:
     listed = [f"- {e['id']} ({e['rank']}, {e['pass']}): {e['title']} — {e['disposition']}"
               for e in entries]  # fmt: skip
     review = "\n".join(listed) or "No findings recorded."
-    return title, _fitted(f"{closes}\n\n{intent}\n\n## Review\n\n{review}\n".lstrip(), folder)
+    prose = f"{intent}\n\n## Review\n\n{review}\n"
+    # Theirs to write, never to close an issue by: only the lines on top do that (532).
+    prose = mirror.defused(prose) if hasattr(mirror, "defused") else prose
+    return title, _fitted(f"{closes}\n\n{prose}".lstrip(), folder)
 
 
 def _fitted(body: str, folder: str) -> str:
@@ -2983,6 +2990,8 @@ def _step_shape(c: _Close) -> str | None:
 
 def _step_unrecorded(c: _Close) -> str | None:
     entry, sha = c.entry, c.answer.get("sha")
+    # Before the checks: a commit made while they run is one they may not have seen.
+    c.verified = sdlc._git(c.main, "rev-parse", f"refs/heads/{c.branch}")
     if left := _unmerged(c):
         return left[0]
     if _merged_shape(c) is None:
@@ -3012,6 +3021,41 @@ def _step_record_landing(c: _Close) -> str | None:
     return _save(c, landed=c.answer["sha"], seen=_seen(c.answer))
 
 
+def _landed_drop(c: _Close) -> str:
+    """The refusal for a dropped change whose pull request merged, with the command that undoes the
+    drop: back to the parent of the commit that recorded it, the first one when a second /sdlc:drop
+    reworded it, never to the commit proposed. The branch then holds everything shipped, and
+    `_unmerged()` compares that with what merged. A commit made since the drop would go with it, so
+    each that isn't the change's folder alone is listed, to be kept first."""
+    main, branch = c.main, c.branch
+    folder = f"{sdlc.work_rel(main)}/{branch}"
+    intent = f"{folder}/intent.md"
+    drop = None
+    for sha in (sdlc._git(main, "log", "--format=%H", branch, "--", intent) or "").splitlines():
+        text = sdlc._git(main, "show", f"{sha}:{intent}") or ""
+        if sdlc.frontmatter_list(text, "stage") != ["dropped"]:
+            break
+        drop = sha
+    landed = f"its pull request merged, so {branch} landed and isn't a drop: "
+    again = f"then /sdlc:close {_number(c)}"
+    if drop is None:
+        return (
+            f"{landed}the drop was never committed, so undo the edit to {intent} in {c.tree}, "
+            f"{again}"
+        )
+    undo = f"`git -C {c.tree} reset --keep {sdlc._git(main, 'rev-parse', f'{drop}^')}`, {again}"
+    since = sdlc._git(
+        main, "log", "--format=%h %s", f"{drop}..{branch}", "--", ".", f":(exclude){folder}"
+    )
+    if not since:
+        return f"{landed}undo it with {undo}"
+    return (
+        f"{landed}undoing it takes the commits made since: {'; '.join(since.splitlines())}. Keep "
+        f"them on a branch of their own first (`git -C {c.tree} branch <name>`), then undo it with "
+        f"{undo}"
+    )
+
+
 def _close_dropped(c: _Close) -> int:
     """Close a dropped change that has a pull request: withdraw it, with the drop's reason, then
     record the drop as `_close_here()` does. A merged one landed, so it is no drop."""
@@ -3021,11 +3065,8 @@ def _close_dropped(c: _Close) -> int:
     if c.unavailable or said == "unknown":
         why = c.unavailable or "GitHub couldn't be read"
         return _refuse(c, f"{c.branch}'s pull request can't be withdrawn: {why}. Close again")
-    landed = (f"its pull request merged, so {c.branch} landed and isn't a drop: undo it with `git "
-              f"reset --keep {entry.get('commit', '')[:10]}` in {c.tree}, then /sdlc:close "
-              f"{_number(c)}")  # fmt: skip
     if said == "merged":
-        return _refuse(c, landed)
+        return _refuse(c, _landed_drop(c))
     c.state = said
     c.report["state"] = sdlc.run_records.proposal_state(entry, said, False)
     if c.check_only:
@@ -3044,7 +3085,7 @@ def _close_dropped(c: _Close) -> int:
             if why := _read_proposal(c):
                 return _refuse(c, why)
             if c.answer["state"] == "merged":
-                return _refuse(c, landed)
+                return _refuse(c, _landed_drop(c))
         c.report["done"].append("withdraw pull request")
     c.report["refusals"] = []  # `_close_here()` finds every one again
     return _close_here(c)
@@ -3282,10 +3323,13 @@ def cmd_pr_check(root: Path) -> int:
         "if your CI deploys when a pull request merges, unset commands.land_deploy: close runs it"
     )
     ways = {k: None if allows.get(k) is None else not allows[k] for k in ("squash", "merge")}
+    delete = f'turn on "Automatically delete head branches" {settings}: close leaves them there'
+    deletes = allows.get("delete_branch")
     advice = [
         _found("auto-merge", allows.get("auto_merge"), auto if allows.get("signed_in") else unread),
         _found("squash merging off", ways["squash"], unread if ways["squash"] is None else off),
         _found("merge commits off", ways["merge"], unread if ways["merge"] is None else off),
+        _found("merged branches deleted", deletes, unread if deletes is None else delete),
         _found("land_deploy", None if cfg["commands"]["land_deploy"] else True, twice),
     ]
     _emit({"land": cfg["git"]["land"], "prerequisites": required, "advice": advice}, 0)

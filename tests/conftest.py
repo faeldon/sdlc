@@ -404,7 +404,8 @@ if args[:2] == ["api", "graphql"]:
             print("To get started with GitHub CLI, please run:  gh auth login", file=sys.stderr)
             done(4)
         allowed = {"rebaseMergeAllowed": True, "squashMergeAllowed": False,
-                   "mergeCommitAllowed": False, "autoMergeAllowed": True}
+                   "mergeCommitAllowed": False, "autoMergeAllowed": True,
+                   "deleteBranchOnMerge": True}
         done(out=json.dumps({"data": {"repository": {**allowed, **st.get("allows", {})}}}))
     if "enablePullRequestAutoMerge" in asked:
         refused = st.get("auto_refused")

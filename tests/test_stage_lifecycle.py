@@ -801,11 +801,12 @@ RUN_IN_EVERY_STAGE = {
 # it says there what it makes of it.
 NAMES = {
     ("dropped", "plan spike design build test ship shipped"): (
-        "closing._close_pr closing._close_steps closing._machine_line closing._spec_trailer "
-        "closing._use_lines closing._step_verify closing.measure_change factory._open_names "
-        "holding.dep_states holding.waits_on landing.released_by machine_pool.gate_dependents "
-        "retro._intent_follow sdlc._change_record sdlc._hand_dependents sdlc._nit_claims "
-        "sdlc._open_claims sdlc._reached_before sdlc.recorded_issues"
+        "closing._close_pr closing._close_steps closing._landed_drop closing._machine_line "
+        "closing._spec_trailer closing._use_lines closing._step_verify closing.measure_change "
+        "factory._open_names holding.dep_states holding.waits_on landing.released_by "
+        "machine_pool.gate_dependents retro._intent_follow sdlc._change_record "
+        "sdlc._hand_dependents sdlc._nit_claims sdlc._open_claims sdlc._reached_before "
+        "sdlc.recorded_issues"
     ),
     ("shipped dropped", "plan spike design build test ship"): (
         "closing._close_preview sdlc._open_change_names sdlc.cmd_groups sdlc.cmd_mark_spec "
