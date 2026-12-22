@@ -113,3 +113,13 @@ Paths: tests/test_pull_request.py
 Cost: S
 Value: med
 Raised by: 532-pr-landing-hardening (correctness)
+
+## [2026-12-23-8] [bug] A spec with a fenced example of placeholders reads as an unfilled template
+
+`is_unfilled()` in `scripts/sdlc.py` counts every line matching `PROMPT_RE` (`^<[^>]`) and calls the file a scaffold at `UNFILLED_THRESHOLD` (2) or more, fenced code blocks included. A written spec whose example shows a layout with placeholder lines such as `<what the review says overall>` inside a ``` fence is read as the template, so `artifact_gaps()` reports "spec.md is still the template" and `sdlc.py ship` refuses to stamp it. `status` marks it `spec~` all along. It should skip fenced blocks, as `open_items()` beside it already does.
+
+To see it: a Tier 2 change whose spec.md holds a fenced block with two lines starting `<`, then `sdlc.py ship NNN`, which refuses. Met on 2026-12-23 by 537, whose landing stopped at its commit step until the three lines were indented.
+
+Severity: high
+Paths: scripts/sdlc.py
+Theme: robustness
