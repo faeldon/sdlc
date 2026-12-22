@@ -77,3 +77,15 @@ own branch. The design discussion of 2026-12-22 is in 2026-12-21-6's notes.
 After: 2026-12-21-6
 Theme: landing
 Raised 2026-12-22.
+
+## [2026-12-22-14] [idea] PR landing: pick a change up from its remote branch
+
+`sdlc.py checkout NNN` makes a worktree from `origin/NNN-slug`, so a change in review can be
+continued on another machine or by a teammate. In PR mode (2026-12-21-6) the branch, its remote
+copy and its PR are the change, and a worktree is only a local view of it; today only `new` makes
+one, on the machine that opened the change. This fetches the branch, checks its folder is the
+change's, sets the worktree up as `new` does (running `worktree_setup`), and refuses a local
+branch that differs from the remote.
+After: 2026-12-21-6
+Theme: landing
+Raised 2026-12-22.
