@@ -75,23 +75,3 @@ as triage reads an issue; nothing is approved, merged or commented on without th
 After: 2026-12-21-6
 Theme: landing
 Raised 2026-12-22.
-
-## [2026-12-22-18] [bug] A check that times out reads as a failure, under one fixed 300 s limit
-
-Every acceptance check runs under one fixed limit, CHECK_TIMEOUT = 300 in scripts/sdlc.py, with
-no setting a host can raise. A check that runs longer is stopped and recorded exactly as a failing
-one, with passed false and Verdict: FAIL in land-accept.md, the timeout seen only in its last
-output line. A stacked train then ejects the change with "its acceptance checks failed on the
-change as rebased ... ship it by hand", though nothing in it is wrong. In a host whose checks build
-against a warehouse, one legitimate check took about 4.5 minutes and passed under the limit, then
-timed out an hour later as a stacked check. Splitting the check is the only way past it, and that
-edits checks.md after the landing's yes, so the landing asks again. A fix: a per-repo default (say
-[checks] timeout, 300 when unset), optionally a per-check Timeout line in checks.md, and a timeout
-recorded as one, in land-accept.md and in the train's reason, whose way on is to rerun or raise its
-timeout rather than ship by hand. To see it: a check that sleeps past the limit fails, its record
-saying FAIL with no word of a timeout.
-
-Severity: med
-Paths: scripts/sdlc.py, plugins/factory/scripts/landing.py
-Issue: #528
-Theme: landing
