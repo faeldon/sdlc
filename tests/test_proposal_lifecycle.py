@@ -339,6 +339,9 @@ PASSES_ON = {
     "closing._save": "the one writer: reads the record to keep its other entries",
     "run_records.release_state": "a release's (534), held by `test_release_lifecycle.py`",
     "closing._forget_proposal": "takes the entry out, whatever its state, and keeps the others",
+    # 535: `checkout`, on a machine that didn't propose the change.
+    "closing.adopt_proposal": "writes the entry of a proposal made elsewhere, and puts one back",
+    "sdlc._elsewhere_proposal": "keeps an entry already at the remote's tip, by its `pushed` alone",
 }
 ASKED = {"proposals", "proposal_state", "proposal_said", "_undroppable", "_through_pr"}
 

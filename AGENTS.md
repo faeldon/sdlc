@@ -194,10 +194,13 @@ yes naming each (`_read_fixups()`, `_folded()`), so the pull request keeps its o
 rewritten branch, a merge or anything in or replacing `work_rel()` is refused. While it waits, the
 `Close` commit is only on the remote branch and under `PROPOSED_REF`, never on the local branch,
 whose folder every reader needs. The record, `PROPOSALS` in the git common dir, says how far close
-got; `status` and the board read it alone, never the tracker (`proposal_said()`). `Sdlc-LandedVia`
-says how many commits to count back from the `Close` (`_change_base()`), whose author date is the
-proposal's day (`measured_at`). One yes covers the later runs unless what it named changed: the
-script words the question and says `asks`
+got; `status` and the board read it alone, never the tracker (`proposal_said()`). Close writes
+it, and one command beside it: `sdlc.py checkout`, which makes a change's worktree on another
+machine from its remote branch (`cmd_checkout()`), rebuilds it from the `Close` commit there
+(`proposed_entry()`, `adopt_proposal()`), never with the pull request's number, so the first close
+on that machine asks. `Sdlc-LandedVia` says how many commits to count back from the `Close`
+(`_change_base()`), whose author date is the proposal's day (`measured_at`). One yes covers the
+later runs unless what it named changed: the script words the question and says `asks`
 (`_covered()`, `_question()`), and a run records or runs only the deploy and cleanup a yes named
 (`_agreed()`, by the key `--approved` carries). It never finishes over commits the pull request
 merged without (`_unmerged()`). The factory lands nothing this way (`pr_mode_refusal()`).

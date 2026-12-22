@@ -137,7 +137,7 @@ def _parser(description: str, required: bool) -> argparse.ArgumentParser:
 
 
 HELP_ORDER = (
-    "status", "new", "vet", "ship", "next", "undone", "bugs", "inbox-commit", "intake",
+    "status", "new", "checkout", "vet", "ship", "next", "undone", "bugs", "inbox-commit", "intake",
     "closes", "preflight", "mark-triaged", "needs-info", "next-entry", "nits", "groups", "checks",
     "findings", "accept", "gate", "cases", "run-cases", "drop", "upgrade", "base", "resolve",
     "close", "deployed", "pr-check", "sync", "lookup", "config", "readiness", "drift", "record",
@@ -2987,22 +2987,26 @@ def cli_next_entry(root: Path, home: Path, args) -> int:
     return 0
 
 
-def _add_worktree(home: Path, name: str, base: str) -> tuple[Path | None, str | None]:
+def _add_worktree(
+    home: Path, name: str, base: str, made: bool = False
+) -> tuple[Path | None, str | None]:
     """Make the change's worktree and branch, both `name`, from `base`: (path, None) or
-    (None, why). Branched from `base` rather than from whatever this checkout has out, which is how
-    one change ends up inside another's branch. Under .claude/worktrees/ because that is where
-    Claude Code keeps its own, so one gitignore line covers both. A path already there is refused,
-    and keeps its number spent (`_worktree_highest`), so the next `new` doesn't land on it again."""
+    (None, why). With `made`, the branch is there already and is taken as it is. Branched from
+    `base` rather than from whatever this checkout has out, which is how one change ends up inside
+    another's branch. Under .claude/worktrees/ because that is where Claude Code keeps its own, so
+    one gitignore line covers both. A path already there is refused, and keeps its number spent
+    (`_worktree_highest`), so the next `new` doesn't land on it again."""
     tree = home / ".claude" / "worktrees" / name
     if tree.exists():
         return None, f"{tree} already exists"
-    made = subprocess.run(
-        ["git", "-C", str(home), "worktree", "add", "-b", name, str(tree), base],
+    what = [str(tree), name] if made else ["-b", name, str(tree), base]
+    done = subprocess.run(
+        ["git", "-C", str(home), "worktree", "add", *what],
         capture_output=True,
         encoding="utf-8",
         env=git_env(),
     )
-    return (tree, None) if made.returncode == 0 else (None, made.stderr.strip())
+    return (tree, None) if done.returncode == 0 else (None, done.stderr.strip())
 
 
 def claim(
@@ -3186,6 +3190,291 @@ def cmd_new(
 )
 def cli_new(root: Path, home: Path, args) -> int:
     return cmd_new(root, args.slug, args.tier, args.title, args.worktree, args.base)
+
+
+def _remote_branches(home: Path, remote: str, ident: str) -> tuple[list[str], str | None]:
+    """(each branch on `remote` that names change `ident`, why it can't be read), asked of the
+    remote itself, never of what was last fetched."""
+    made = closing._ask_remote(home, "ls-remote", remote, "refs/heads/*")
+    if made.returncode != 0:
+        return [], f"couldn't read {remote}: {made.stderr.strip()}"
+    heads = [line.split("\t")[-1].removeprefix("refs/heads/") for line in made.stdout.splitlines()]
+    return [h for h in heads if DIR_RE.match(h) and names_change(h, ident)], None
+
+
+def _checked_out(home: Path, ident: str) -> str | None:
+    """Why change `ident` can't be checked out again: the checkout that has its branch out, one
+    stopped mid-rebase included, or None with none."""
+    for tree, branch in _change_trees(home):
+        if names_change(branch, ident):
+            return (
+                f"{branch} is already checked out at {tree.as_posix()}: work there, or run `git "
+                "worktree prune` if that folder is gone"
+            )
+    return None
+
+
+def _checkout_target(home: Path, cfg: dict, ident: str) -> tuple[str, str | None]:
+    """(the branch on the remote that change `ident` is checked out from, why it can't be), from
+    what needs no fetch: the base branch, the remote, a checkout of the change here already, the
+    remote's branches, then the number and the path the worktree would take."""
+    remote, git = cfg["release"]["remote"], cfg["git"]
+    if why := trunk_refusal(home, git["base"], git["base_source"]):
+        return "", why
+    if _git(home, "remote", "get-url", remote) is None:
+        return "", f"no remote {remote!r} to check a change out from: set release.remote"
+    if why := _checked_out(home, ident):
+        return "", why
+    found, why = _remote_branches(home, remote, ident)
+    if why:
+        return "", why
+    if len(found) != 1:
+        return "", (
+            f"{ident} names {len(found)} branches on {remote}: {', '.join(found)}. Give the whole "
+            "name of the one you want" if found
+            else f"{remote} has no branch for change {ident}. One whose branch was deleted once it "
+            "merged is finished on the machine that proposed it"
+        )  # fmt: skip
+    name = found[0]
+    here = [f"{n}-{slug}" for n, slug in _used(home)] + [b for _, b in _change_trees(home)]
+    if taken := next((h for h in here if _number(h) == _number(name) and h != name), None):
+        return "", f"{taken}, open here, holds the number {name} has on {remote}"
+    tree = home / ".claude" / "worktrees" / name
+    if tree.exists():
+        return "", f"{tree.as_posix()} exists and isn't a checkout of {name}: move or remove it"
+    return name, None
+
+
+def _checkout_commit(home: Path, remote: str, name: str) -> tuple[str, dict | None, str | None]:
+    """(the change's own commit on its remote branch `name`, its proposal's entry when the branch's
+    tip is the `Close` commit a pull request waits on, why it can't be checked out). Fetches that
+    one branch into its remote-tracking ref. A proposed change's tip has no folder, since its
+    `Close` removes it, so the change's commit is the one before. What it holds is checked: the
+    folder of the branch's name, whose intent has that number and slug."""
+    ref = f"refs/remotes/{remote}/{name}"
+    spec = f"+refs/heads/{name}:{ref}"
+    made = closing._ask_remote(home, "fetch", "-q", "--no-tags", remote, spec)
+    if made.returncode != 0:
+        return "", None, f"couldn't fetch {name} from {remote}: {made.stderr.strip()}"
+    commit = _git(home, "rev-parse", "--verify", "-q", ref) or ""
+    entry = None
+    if _git(home, "show", "-s", "--format=%s", commit) == f"{CLOSE_PREFIX}{name}":
+        entry, why = closing.proposed_entry(home, commit)
+        if entry is None:
+            return "", None, f"{name} on {remote} ends in a {CLOSE_PREFIX}{name} commit that {why}"
+        commit = entry["commit"]
+    held = f"{work_rel(home)}/{name}/intent.md"
+    text = _git(home, "show", f"{commit}:{held}")
+    if text is None:
+        return "", None, f"{name} on {remote} holds no {held}, so it isn't that change's branch"
+    number, slug = DIR_RE.match(name).groups()
+    for key, wanted in (("id", number), ("slug", slug)):
+        said = " ".join(frontmatter_list(text, key) or [])
+        if said != wanted:
+            return "", None, f"{name} on {remote} holds another change: {held} says {key}: {said}"
+    return commit, entry, None
+
+
+def _branch_elsewhere(
+    home: Path, remote: str, name: str, commit: str, entry: dict | None
+) -> str | None:
+    """Why the local branch `name` can't be the change's: it is at another commit than `commit`,
+    and nothing here moves it. None with no such branch, or one at `commit` already."""
+    at = _git(home, "rev-parse", "--verify", "-q", f"refs/heads/{name}")
+    if at in (None, commit):
+        return None
+    if entry and at == entry["close"]:
+        return (
+            f"the local branch {name} is at its {CLOSE_PREFIX}{name} commit ({at[:10]}), not the "
+            f"change's own ({commit[:10]}). {remote} holds everything on it, so `git branch -d "
+            f"{name}` is safe; then check it out again"
+        )
+    return (
+        f"the local branch {name} is at {at[:10]}, and {remote}'s change is at {commit[:10]}: "
+        "nothing here moves a branch, so settle which one you want first"
+    )
+
+
+def _ended_on_base(home: Path, cfg: dict) -> set[str]:
+    """Each change a `Close` or `Drop` commit names on the base branch's first-parent line, here
+    and as last fetched from the remote: none of them is open."""
+    trunk = cfg["git"]["base"]
+    refs = (f"refs/heads/{trunk}", f"refs/remotes/{cfg['release']['remote']}/{trunk}")
+    ended = set()
+    for ref in refs:
+        for subject in (_git(home, "log", "--first-parent", "--format=%s", ref) or "").splitlines():
+            for prefix in (CLOSE_PREFIX, DROP_PREFIX):
+                if subject.startswith(prefix):
+                    ended.add(subject[len(prefix) :].strip())
+    return ended
+
+
+def remote_changes(home: Path, cfg: dict) -> list[str]:
+    """Each change on the remote alone, by branch, for `status`: a remote-tracking ref names it, no
+    checkout here has it, and the base branch holds no `Close` or `Drop` of it. Read from local
+    refs, so as fresh as the last fetch; [] with no base branch, which can't say what is closed."""
+    if not cfg["git"]["base"]:
+        return []
+    prefix = f"refs/remotes/{cfg['release']['remote']}/"
+    refs = (_git(home, "for-each-ref", "--format=%(refname)", prefix) or "").splitlines()
+    here = {branch for _, branch in _change_trees(home)}
+    names = [n for r in refs if DIR_RE.match(n := r.removeprefix(prefix)) and n not in here]
+    ended = _ended_on_base(home, cfg) if names else set()
+    return sorted((n for n in names if n not in ended), key=lambda n: (_number(n), n))
+
+
+def _elsewhere_proposal(home: Path, cfg: dict, name: str, entry: dict) -> tuple[dict | None, str]:
+    """(the proposal `entry` with its pull request's `url`, and `told`, the commit whose text that
+    shows, when GitHub's head for it is the `Close` commit; the line that says so, or why it
+    couldn't be read, when both are left out). (None, a line) when this machine's own record already
+    has what the remote does, which stays as it is. Never the pull request's number: with one, close
+    would take the change as approved here and ask nothing."""
+    if proposals(home).get(name, {}).get("pushed") == entry["close"]:
+        return None, "  kept     its proposal, as recorded here already"
+    mirror, why = tracker(home, cfg), archive_unavailable(home, cfg)
+    if why is None and not hasattr(mirror, "proposal"):
+        why = f"archive.target {cfg['archive']['target']!r} opens none"
+    answer = mirror.proposal(name) if why is None else {}
+    if answer.get("state") == "unknown":
+        why = answer["why"]
+    elif answer and answer["head"] != entry["close"]:
+        why = f"#{answer['number']}, {answer['state']}, isn't at {entry['close'][:10]}"
+    if why:
+        return entry, f"  ⚠  its pull request couldn't be read, so close looks for it: {why}"
+    return {**entry, "url": answer["url"], "told": entry["commit"]}, f"  proposed {answer['url']}"
+
+
+def _make_checkout(
+    home: Path, cfg: dict, name: str, commit: str, entry: dict | None, adopt: dict | None
+) -> tuple[Path | None, str | None]:
+    """Make change `name`'s worktree at `commit`: (path, what git said though it was made, or
+    None) or (None, why). Under `_main_lock()`, where what another session may have done since is
+    checked again. A proposed change's record, `adopt`, is written first and taken back when the
+    worktree can't be made, so no worktree stands that close would refuse for want of it. The branch
+    starts from the sha, so it has no upstream: close's `branch -d` would measure it against one,
+    and a `git pull` would bring in the `Close` commit, which deletes the change's folder."""
+    remote = cfg["release"]["remote"]
+    if why := _checked_out(home, name) or _branch_elsewhere(home, remote, name, commit, entry):
+        return None, why
+    there = _git(home, "rev-parse", "--verify", "-q", f"refs/heads/{name}") is not None
+    undo = None
+    if adopt:
+        undo, why = closing.adopt_proposal(home, name, adopt)
+        if why:
+            return None, why
+    tree, why = _add_worktree(home, name, commit, there)
+    if tree is None:
+        # A host's `post-checkout` hook that fails has git fail with the worktree standing.
+        tree = next((t for t, b in _change_trees(home) if b == name), None)
+        if tree is None:
+            left = undo() if undo else None
+            return None, f"git worktree add failed: {why}" + (f". {left}" if left else "")
+    # The counter as `new` leaves it, only where the branch's own doesn't cover its number: one
+    # pushed before its counter was committed would free the number once it closed.
+    if ids_mode(home, cfg) == "local":
+        counted = _read_number(tree / HOST_DIR / LAST_ID)
+        if counted is None or counted < _number(name):
+            _write_state(tree, LAST_ID, f"{name.split('-', 1)[0]}\n")
+    return tree, why
+
+
+SETUP_TIMEOUT = 15 * 60  # seconds for `worktree_setup`, as the factory's; a hung one is stopped
+
+
+def _run_worktree_setup(home: Path, command: str, tree: Path) -> str:
+    """Run the base branch's `commands.worktree_setup` once, from the main checkout, `{worktree}`
+    and `{main}` filled as written, as `/sdlc:intent` runs it after `new`: the line that says it
+    ran, or, on one `⚠` line, the command, how it ended and the end of what it said. In a process
+    group of its own, so a timeout ends all it started. Never raises: the worktree stands."""
+    filled = command.replace("{worktree}", tree.as_posix()).replace("{main}", home.as_posix())
+    try:
+        proc = subprocess.Popen(
+            _sh(filled), cwd=home, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, encoding="utf-8", errors="replace", env=host_env(),
+            **_own_group(),
+        )  # fmt: skip
+        said, _ = _communicate_whole(proc, SETUP_TIMEOUT)
+        ended = f"exit {proc.returncode}: {' '.join((said or 'no output').split())[-300:]}"
+    except subprocess.TimeoutExpired as e:
+        # No text when the last read gave up too (`_kill_group()`).
+        said = " ".join(e.stdout.split())[-300:] if isinstance(e.stdout, str) else ""
+        ended = f"timed out after {SETUP_TIMEOUT}s: {said or 'no output'}"
+    except OSError as e:
+        ended = f"couldn't run: {e}"
+    else:
+        if proc.returncode == 0:
+            return f"  ran      worktree_setup: {filled}"
+    return f"  ⚠  worktree_setup went wrong, so run it again: {filled} ({ended})"
+
+
+def cmd_checkout(root: Path, ident: str) -> int:
+    """Check change `ident` out from its remote branch, so it can go on from this machine: its
+    worktree at `.claude/worktrees/NNN-slug`, where every other step finds it as one `new` made.
+
+    What needs no fetch is checked first (`_checkout_target()`), then the one branch is fetched
+    and what it holds checked (`_checkout_commit()`): a refusal leaves behind at most fetched
+    objects and that remote-tracking ref. For a change waiting on its pull request, the record close
+    goes on from is made too, from its `Close` commit (`_elsewhere_proposal()`), then the worktree,
+    both under `_main_lock()` (`_make_checkout()`). The base branch's `commands.worktree_setup`,
+    never the change's own, runs last, with the lock let go. It never pushes, forces, moves a branch
+    that exists, claims a number or writes in the main checkout's tree."""
+    home = main_root(root)
+    cfg = load_config(home)[0]
+    remote = cfg["release"]["remote"]
+
+    def refuse(why: str) -> int:
+        print(f"⚠  {why}", file=sys.stderr)
+        return 1
+
+    name, why = _checkout_target(home, cfg, ident)
+    if why:
+        return refuse(why)
+    commit, entry, why = _checkout_commit(home, remote, name)
+    if why or (why := _branch_elsewhere(home, remote, name, commit, entry)):
+        return refuse(why)
+    adopt, proposed = _elsewhere_proposal(home, cfg, name, entry) if entry else (None, None)
+    with closing._main_lock(home):
+        tree, why = _make_checkout(home, cfg, name, commit, entry, adopt)
+    if tree is None:
+        return refuse(why)
+    print(f"  created  worktree {tree.as_posix()}  (branch {name}, at {commit[:10]} from {remote})")
+    if why:
+        print(f"  ⚠  git worktree add made it, then failed: {why}")
+    if proposed:
+        print(proposed)
+    # As the base branch has it, committed, so a change can't choose what runs here.
+    base = _config_at(home, f"refs/heads/{cfg['git']['base']}")
+    setup = base["commands"]["worktree_setup"] if base else None
+    if base is None:
+        print(f"  ⚠  {cfg['git']['base']}'s {HOST_DIR}/config.toml won't parse: nothing set it up")
+    elif setup:
+        print(_run_worktree_setup(home, setup, tree))
+    else:
+        print("  no commands.worktree_setup is configured, so nothing was run in it")
+    unproposed = base and base["git"]["land"] == "pr" and entry is None
+    if unproposed:
+        print(f"  ⚠  {name} was pushed by hand and never proposed: with [git] land = \"pr\", "
+              f"/sdlc:close refuses it while {remote} holds that branch")  # fmt: skip
+    if name in _ended_on_base(home, cfg):
+        print(f"  ⚠  {cfg['git']['base']} holds its Close or Drop already. If another machine "
+              "finished it, closing it here archives it and runs its deploy again")  # fmt: skip
+    ends = any(rec["branch"] == name for rec in ready_to_close(home))
+    step = f"/sdlc:close {name.split('-', 1)[0]}" if ends else "/sdlc:status says what it needs"
+    if ends and unproposed:
+        # Everything on it is on the local branch, and the lease refuses if it has moved since.
+        off = f"git push --force-with-lease={name}:{commit} {remote} :refs/heads/{name}"
+        step = f"take {name} off {remote} with `{off}`, then {step}"
+    print(f"\n■ {name}\n    in: {tree.as_posix()}\n    next: {step}")
+    return 0
+
+
+@command(
+    "checkout",
+    "check a change out from its remote branch, to go on with it on this machine",
+    arg("id", help="the change, e.g. 023, whose NNN-slug branch is on the remote"),
+)
+def cli_checkout(root: Path, home: Path, args) -> int:
+    return cmd_checkout(root, args.id)
 
 
 def render_template(
@@ -5005,8 +5294,10 @@ def _write_deploy_record(home: Path, change: str, entry: dict | None) -> str | N
 # last pushed to its branch; `folded`, between a fold of others' commits there (533) and the push of
 # it, the last of them; `told`, the change's commit whose text the pull request shows;
 # `seen`, the tracker's last answer and when; `approved`, the deploy and cleanup commands the yes
-# covered; `landed`, the merged `Close`, once close began to finish it. Written by close alone,
-# under `_main_lock()`, and gone with the change's branch; `status` and the board only read it.
+# covered; `landed`, the merged `Close`, once close began to finish it. Written by close, and by
+# `checkout` for a change proposed on another machine, from the `Close` commit close made there
+# (`closing.adopt_proposal()`), with a `url` and never a `number`; under `_main_lock()`, and gone
+# with the change's branch. `status` and the board only read it.
 PROPOSALS = "sdlc-proposals.json"
 # The commit close last pushed for a change, kept from git's own pruning while the branch here
 # stays at the change's commit.
@@ -5040,7 +5331,10 @@ def proposal_said(change: str, entry: dict | None, behind: int | None = None) ->
     number, seen, url = change.split("-")[0], entry.get("seen") or {}, entry.get("url")
     state = run_records.proposal_state(entry, None, False)
     again = f"/sdlc:close {number}"
-    if state is None:
+    if state is None and url:
+        # A checkout's own entry (535): close reads the number, and asks, the first time it runs.
+        said = f"its pull request was opened from another checkout: {again} goes on with it"
+    elif state is None:
         said = f"its pull request isn't open yet: {again}"
     elif seen.get("problem") == "shape":
         said = (
@@ -7072,7 +7366,9 @@ def _undroppable(home: Path, name: str) -> str | None:
         return None
     answer = found.proposal(ref) if hasattr(found, "proposal") else {"why": "no GitHub tracker"}
     state = answer.get("state", "unknown")
-    if entry.get("number") is None and (state == "unknown" or answer["head"] != entry["pushed"]):
+    # A checkout's entry (535) has the link alone, and says as well that one was opened.
+    opened = entry.get("number") or entry.get("url")
+    if not opened and (state == "unknown" or answer["head"] != entry["pushed"]):
         return None  # pushed, and no pull request opened yet
     if state == "merged":
         return f"{name} landed: its pull request #{answer['number']} merged. Close it: /sdlc:close"
@@ -8870,11 +9166,15 @@ def state_path(home: Path, name: str) -> Path:
 
 def _write_state(where: Path, name: str, value: str) -> None:
     """Write `.sdlc/<name>` in the checkout `where`. Replaced, not rewritten in place, so a crash
-    mid-write can't leave half a number."""
+    mid-write can't leave half a number. The temp file is always made new: what a tree already
+    holds at its path may be a symlink a pushed branch committed (`checkout`), and writing through
+    one would overwrite whatever it names."""
     path = where / ".sdlc" / name
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(value, encoding="utf-8", newline="\n")
+    tmp.unlink(missing_ok=True)
+    with open(tmp, "x", encoding="utf-8", newline="\n") as f:
+        f.write(value)
     os.replace(tmp, path)
 
 
@@ -14616,6 +14916,12 @@ def print_status(a: dict) -> None:
         for line in _train_lines(train):
             print(line)
 
+    # A change whose branch is on the remote with no checkout here (535): left out with none.
+    if on_remote := a.get("on_remote"):
+        print(f"\n■ On the remote: {len(on_remote)}")
+        for name in on_remote:
+            print(f"    {name} → sdlc.py checkout {name.split('-', 1)[0]}")
+
     # The steps waiting for the machine's slots (309 R15, 355 R15), each with its kind and weight,
     # in the order freed slots go to them; left out with none waiting, which is most of the time.
     if queue := a.get("gate_queue"):
@@ -14931,6 +15237,7 @@ def cli_status(root: Path, home: Path, args) -> int:
     a["deploys"] = deploys_of(home)
     a["factory"] = factory_enabled(home)[0]
     a["train"] = train_of(home)
+    a["on_remote"] = remote_changes(home, load_config(home)[0])
     # Unconfigured, status shows only a count, so the intents behind it aren't read.
     cfg = load_config(home)[0]
     a["trunk"] = cfg["git"]["base"]

@@ -71,6 +71,11 @@ change, its line is a wait instead, `→ the factory is patching it, in patch ro
 its changes in order (landed, put back, or at its landing step), then whether its loop is running
 or, with none, the command that takes it on.
 
+**`■ On the remote`, when it shows, comes after that**: each change whose branch is on the remote with
+no checkout here, as last fetched, and the `sdlc.py checkout NNN` that makes its worktree on this
+machine. It may be a teammate's, in progress on theirs, so it is no step: name the command when the
+person asks to go on with that change.
+
 **`■ Stalled`, when it shows, sits just above `■ Needs you`**: each factory change left idle at a
 step its supervisor owes, with nothing running on it, and under it `stalled at <step> for <n>
 minutes: /sdlc-factory:build NNN`, the command that takes the step. Quote it as it is.

@@ -41,7 +41,9 @@ plain commits on top of what close pushed are folded into the change's own commi
 (`_sort_fixups()`). While a change waits on its pull request, its `Close` commit is on its remote
 branch and under `sdlc.PROPOSED_REF` alone, never on the local branch, whose folder every reader
 still needs; `sdlc.PROPOSALS` holds how far close got, so any stop is safe to rerun, and close never
-merges, approves or rebases on GitHub. Close holds `_main_lock()` from its merge to its `Close`
+merges, approves or rebases on GitHub. `sdlc.py checkout` (535) writes that record too, on another
+machine: `proposed_entry()` reads it back from the `Close` commit close made, and
+`adopt_proposal()` keeps it. Close holds `_main_lock()` from its merge to its `Close`
 commit, reentrant within a thread and inherited by a handed-off close through `LOCK_HELD_ENV` until
 that child's `Close` commit, when, asked by `LOCK_RELEASE_ENV`, it says so and the parent lets its
 own lock go; `fcntl` and `msvcrt` are imported only inside the functions that need them.
@@ -63,7 +65,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, suppress
 from datetime import UTC, date, datetime, timedelta
 from datetime import time as dtime
@@ -2240,8 +2242,11 @@ def _held_here(main: Path, *shas: str | None) -> bool:
 def _read_proposal(c: _Close) -> str | None:
     """Read the change's pull request into `c.answer`: why it can't be, or None. Once close has
     begun to finish the change the record's own reading stands. A first run that stopped between
-    opening the pull request and recording it finds it by the branch, and takes it as its own only
-    when its head is the commit close pushed."""
+    opening the pull request and recording it finds it by the branch, and takes it as its own when
+    its head is the commit close pushed, or it is open: others may have pushed on top since, and
+    `propose()` would bring that one up to date. One a checkout recorded (535) has the link and no
+    number: the link says it is this one, whatever its head, and GitHub unreadable is a refusal
+    there too, since a pull request is known to be open."""
     entry = c.entry or {}
     if entry.get("landed"):
         c.answer = dict(entry.get("seen") or {})
@@ -2250,15 +2255,19 @@ def _read_proposal(c: _Close) -> str | None:
     if ref is None:
         return None
     answer = sdlc.tracker(c.main, c.cfg).proposal(ref)
+    opened = entry.get("number") is not None or entry.get("url")
+    if answer["state"] == "unknown" and opened:
+        shown = f"#{ref}" if entry.get("number") else entry["url"]
+        return (
+            f"couldn't read pull request {shown}: {answer['why']}. Nothing was changed; close "
+            "again once it can be read"
+        )
     if entry.get("number") is None:
-        if answer["state"] == "unknown" or answer["head"] != entry["pushed"]:
+        link = entry.get("url")
+        ours = answer["url"] == link if link else answer["state"] == "open"
+        if answer["state"] == "unknown" or not (ours or answer["head"] == entry["pushed"]):
             return None
         c.entry = {**entry, "number": answer["number"], "url": answer["url"]}
-    elif answer["state"] == "unknown":
-        return (
-            f"couldn't read pull request #{ref}: {answer['why']}. Nothing was changed; close again "
-            "once it can be read"
-        )
     c.answer = answer
     return None
 
@@ -2856,6 +2865,71 @@ def _fitted(body: str, folder: str) -> str:
     return "\n".join([*kept, *([fence] if fence else [])]) + closing
 
 
+# ------------------------------------------------ a proposal made on another machine
+
+
+def proposed_entry(main: Path, close: str) -> tuple[dict | None, str | None]:
+    """(the entry close keeps for a proposed change in `sdlc.PROPOSALS`, read from its `Close`
+    commit `close` on the remote, what is wrong with that commit): one parent, the change's own
+    commit, and trailers saying it goes through a pull request, on a base commit held here, with
+    exactly as many commits between the two as they count. Pure: it writes nothing."""
+    shown = sdlc._git(main, "show", "-s", "--format=%P%x00%B", close) or ""
+    parents, _, body = shown.partition("\0")
+    if len(parents.split()) != 1:
+        return None, f"has {len(parents.split())} parents, not the change's commit alone"
+    said = sdlc.metrics.parse_trailers(body) or {}
+    via, base, commit = said.get("landedvia") or {}, said.get("base") or "", parents.strip()
+    count = via.get("commits")
+    if via.get("way") != "pr" or not isinstance(count, int):
+        return None, f"has no `{LANDED_VIA}: way=pr commits=<n>` line, so close never proposed it"
+    # The whole sha, as close writes it: a branch's name would resolve too, and move.
+    if sdlc._git(main, "rev-parse", "--verify", "-q", f"{base}^{{commit}}") != base:
+        return None, f"names no commit held here on its `{sdlc.BASE_KEY}:` line ({base or 'none'})"
+    between = sdlc._git(main, "rev-list", "--count", f"{base}..{commit}")
+    if sdlc._git(main, "merge-base", "--is-ancestor", base, commit) is None:
+        return None, f"says it sits on {base[:10]}, its `{sdlc.BASE_KEY}:`, which isn't under it"
+    if between != str(count):
+        return None, f"counts {count} commit(s) on {base[:10]}, where {between} lie"
+    return {"commit": commit, "commits": count, "base": base, "close": close, "pushed": close}, None
+
+
+def adopt_proposal(
+    main: Path, name: str, entry: dict
+) -> tuple[Callable[[], str | None], str | None]:
+    """Keep change `name`'s proposal, made on another machine, as close keeps its own: its `Close`
+    commit under `sdlc.PROPOSED_REF`, then `entry` in `sdlc.PROPOSALS`, in place of any there, under
+    `_main_lock()`. (what puts both back as they were, saying why it couldn't; why they weren't
+    written, when they already are). `sdlc.py checkout` alone calls it, with `proposed_entry()`'s
+    reading, so close never takes a commit on a remote branch as its own unasked."""
+    ref, common = sdlc.PROPOSED_REF + name, sdlc.git_common_dir(main)
+    held = sdlc._git(main, "rev-parse", "--verify", "-q", ref)
+    before = sdlc.proposals(main).get(name)
+
+    def write(sha: str | None, kept: dict | None) -> str | None:
+        with _main_lock(main):
+            change = ["update-ref", ref, sha] if sha else ["update-ref", "-d", ref]
+            if err := sdlc._git_err(main, *change):
+                return f"{ref} couldn't be set: {err}"
+            data = {k: v for k, v in sdlc.proposals(main).items() if k != name}
+            data |= {name: kept} if kept else {}
+            try:
+                if data:
+                    sdlc._replace_json(common, common / sdlc.PROPOSALS, data)
+                else:
+                    (common / sdlc.PROPOSALS).unlink(missing_ok=True)
+            except OSError as e:
+                return f"the proposal's record couldn't be written: {e}"
+        return None
+
+    def undo() -> str | None:
+        return write(held, before)
+
+    if why := write(entry["close"], entry):
+        undo()
+        return undo, why
+    return undo, None
+
+
 # ------------------------------------------------ proposing, and bringing one up to date
 
 
@@ -3328,9 +3402,9 @@ def _landed_drop(c: _Close) -> str:
 def _close_dropped(c: _Close) -> int:
     """Close a dropped change that has a pull request: withdraw it, with the drop's reason, then
     record the drop as `_close_here()` does. A merged one landed, so it is no drop."""
-    c.unavailable or _read_proposal(c)  # an unreadable one is said below, with the rest
+    unread = None if c.unavailable else _read_proposal(c)  # said below, with the rest
     entry = c.entry or {}
-    said = (c.answer or {}).get("state") or ("unknown" if entry.get("number") else None)
+    said = (c.answer or {}).get("state") or ("unknown" if unread else None)
     if c.unavailable or said == "unknown":
         why = c.unavailable or "GitHub couldn't be read"
         return _refuse(c, f"{c.branch}'s pull request can't be withdrawn: {why}. Close again")

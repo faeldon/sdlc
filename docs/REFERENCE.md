@@ -33,7 +33,7 @@ land_rest = "make rest"                     # what round_check leaves out, for a
 build = "make integration"                  # the slow gate, run when a changed path matches:
 build_when = "^src/"                        #   a regex over `git diff --name-only`
 scan = "make scan"                          # drift across the whole repo; /sdlc:health runs it
-worktree_setup = "make setup {worktree}"    # after /sdlc:intent or /sdlc-factory:build makes a worktree, from the main checkout
+worktree_setup = "make setup {worktree}"    # after /sdlc:intent, /sdlc-factory:build or sdlc.py checkout makes a worktree, from the main checkout
 close_list = "ls /tmp/cache-{suffix}"       # read-only: what a closed change left outside git
 close_cleanup = "! make drop {id}"          # handed to the human by /sdlc:close; never run by a skill
 close_cleanup_runs = false                  # true: close runs close_cleanup itself, last, behind its question
@@ -133,7 +133,7 @@ The placeholders:
 The commands `sdlc.py` runs itself (`release.after_bump`, `release.prepare`, `release.publish`,
 `retro.evidence`, `retro.indicators`, `retro.test_times`, a project field's `command` lookup,
 `archive.command`, `commands.close_cleanup` under `close_cleanup_runs`, `commands.land_deploy`,
-each acceptance check, and
+`commands.worktree_setup` under `sdlc.py checkout`, each acceptance check, and
 `cases.scope` and `cases.run`, from a checkout of the base branch) run as `sh -c "<command>"` from
 the repo root on every platform: `/bin/sh` on macOS and Linux, and on Windows the `sh` on `PATH`,
 Git for Windows', never `cmd.exe`. So one config means the same thing in every session, whichever
@@ -399,7 +399,8 @@ Close reads `land` from the base branch, as it reads the deploy, so the change t
 the old way and the next one is proposed. A change already proposed finishes through its pull
 request even after the key goes back to `local`. What close keeps between its runs is
 `sdlc-proposals.json` in the git common dir and the ref `refs/sdlc/proposed/<NNN-slug>`, both gone
-with the change.
+with the change. On a machine that didn't propose the change, `sdlc.py checkout <NNN>` makes both
+from the `Close` commit on its branch (*Going on with a change on another machine*, below).
 
 **A teammate's commits.** A reviewer can push a fix straight to the change's branch. The next close
 finds it and asks, whatever an earlier yes covered, naming each commit by author and subject; the
@@ -1209,6 +1210,11 @@ its changes in the train's order, each `landed`, `put back` or at its own landin
 land. `status --json` gives the same as `train`: `changes` (`change`, `state`, `step`, `after`,
 `waits`), `running` and `command`, or null with no train, or one whose state won't read.
 
+`■ On the remote`, after that and printed only when it holds a change, lists each change whose
+branch is on the remote with no checkout here and no `Close` or `Drop` on the base branch, as
+`NNN-slug → sdlc.py checkout NNN`. It reads what was last fetched and never fetches, so a branch
+pushed since shows after a `git fetch`.
+
 `■ Stalled`, just above Needs you and printed only when it holds a change, lists each factory
 change at `build` left idle at a step only its supervisor takes: its line, and under it `stalled at
 <step> for 25 minutes: /sdlc-factory:build NNN`, how long it has sat (in hours past the hour,
@@ -1688,6 +1694,45 @@ rule would catch later, naming each; a host's own dotfile there (`.DS_Store`) is
 about. The fix is the host's: narrow the rule. The main checkout stays on `main`:
 close fast-forwards it there, and refuses while it is on another branch or has uncommitted changes.
 
+### Going on with a change on another machine: `sdlc.py checkout`
+
+`sdlc.py checkout <NNN>` picks a change up from its branch on the remote (`release.remote`), yours
+from another machine or a teammate's. It fetches that one branch, checks that it holds the change it
+is named for, and makes the worktree at `.claude/worktrees/NNN-slug`, where every later step finds
+it as one `new` made. Then it runs the base branch's `commands.worktree_setup`, and says so when that
+goes wrong, leaving the worktree. It asks nothing, since it only makes a local worktree: it never
+pushes, never moves a branch you have, and claims no number. It works for a branch you pushed by
+hand and for a change waiting on its pull request:
+
+- **A change waiting on its pull request** has its `Close` commit at the tip of its branch, which
+  takes the change's folder away. The local branch is made one commit before it, and close's record
+  of the proposal is made from it, so `/sdlc:close <NNN>` here waits on, refreshes or finishes the
+  same pull request. A yes given on the other machine doesn't carry over: the first close here asks.
+- **The local branch has no upstream,** on purpose: a `git pull` in the worktree would bring in the
+  `Close` commit and delete the folder, and close couldn't remove the branch at the end.
+
+It refuses, changing nothing but what git fetched, when the remote has no such branch or can't be
+read, when the branch holds another change or none, when the change is checked out here already or
+its number is another open change's, when something else is at the worktree's path, and when you have
+a local branch of that name at another commit.
+
+**Its limits:**
+
+- **One machine at a time.** Once one refreshes a pull request, close on the other refuses.
+- **The branch must still be on the remote.** A change whose branch was deleted when it merged is
+  finished on the machine that proposed it.
+- **A teammate's commits on top of the `Close` aren't read yet:** `checkout` refuses such a branch,
+  saying it holds no `intent.md`, though it is the change's. Run `/sdlc:close <NNN>` on the machine
+  that proposed it, which folds them in (*A teammate's commits*, above), then check it out.
+- **Finishing a merged change commits nothing,** so git can't show that another machine did it. When
+  the base branch holds the change's `Close` already, `checkout` warns that closing it here archives
+  it and runs its deploy again.
+- **A factory run's records are trusted only on the machine that made them.** The factory finds the
+  change, and takes no earlier gate or build record of it as passed.
+- **With `[git] land = "pr"`, close refuses a branch pushed by hand and never proposed,** wherever it
+  runs. `checkout` says so when it makes such a worktree, with the command that takes the branch off
+  the remote, for you to run before you close.
+
 ## Numbering
 
 `/sdlc:intent` settles a change's number before its folder, worktree and branch exist, all named
@@ -1707,7 +1752,9 @@ after it.
   keeps it, since its `Drop` commit brings the counter to `main`. A fresh clone carries on from the
   committed counter. Two changes open at once both edit it; the second to close rebases and keeps
   the higher number. This only numbers safely on one machine: two machines that take the same
-  number offline write the same line, which merges without a conflict.
+  number offline write the same line, which merges without a conflict. `sdlc.py checkout` takes
+  no number: the worktree keeps its branch's own counter, raised to the change's number only where
+  it is missing or lower, for `/sdlc:ship` to commit.
 
 The tracker decides: GitHub numbers its changes, and every other target (`none`, the default, and
 `command`) numbers them from the counter. An issue whose number a local folder already holds is

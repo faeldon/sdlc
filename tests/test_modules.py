@@ -89,6 +89,10 @@ CLOSING_NAMES = {
     "_ReleasePr",
     "_release_pr",
     "_forget_release",
+    # 535: what `checkout` asks of close: the remote, and the record of a proposal made elsewhere.
+    "_ask_remote",
+    "proposed_entry",
+    "adopt_proposal",
 }
 
 # 312 R1: the update check. The readers of the plugin's installs, which `retro.py` and
