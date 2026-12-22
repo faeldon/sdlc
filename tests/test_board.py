@@ -7634,6 +7634,24 @@ def test_the_drawer_links_its_github_issue() -> None:
 
 
 @needs_node
+def test_the_drawer_links_a_waiting_change_s_pull_request() -> None:
+    """527 R26: a change waiting on its pull request links it, beside its issue and in the same
+    way; one with none, or with an address that isn't https, has no link, and the card says what
+    it waits on."""
+    said = {"said": "waiting on review", "url": "https://github.com/octo/drafts/pull/15"}
+    cards = [{**CARD, "proposal": said}, {**CARD, "proposal": None},
+             {**CARD, "proposal": {**said, "url": "javascript:alert(1)"}}]  # fmt: skip
+    got = [g["pull"] for g in _run_cards("input.map(drawerHead)", cards)]
+    assert got[1:] == [None, None]
+    assert got[0]["tag"] == "a" and got[0]["attrs"] == {
+        "class": "d-issue", "href": said["url"], "target": "_blank", "rel": "noopener noreferrer",
+    }  # fmt: skip
+    assert _text(got[0]) == "Pull request"
+    shown = [_text(node) for node in _run_cards("input.map(card)", cards)]
+    assert ["waiting on review" in text for text in shown] == [True, False, True]
+
+
+@needs_node
 def test_a_long_duration_reads_in_days() -> None:
     """457 R15 (nit 2026-12-19-14): a duration of a day or more reads in days and hours, its
     minutes dropped as hours drop seconds; under a day it reads as before."""

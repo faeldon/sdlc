@@ -96,6 +96,7 @@ irreversible = ["migrations/"]              # optional: paths a revert doesn't u
 [git]
 base = "master"                             # optional: the branch changes start from and land on; unset = detected
 attribution = false                         # unset until setup asks: false hides the agent's lines, true keeps them
+land = "local"                              # the default: close lands on the local base branch; "pr" = through a pull request
 push = ["close", "release"]                 # optional: the steps that push main, inside their own approval; unset = both with archive.target github, else []
 nudge_after_changes = 1                     # the default: status says Unpushed once this many closed changes aren't on the remote; 0 = off
 
@@ -152,15 +153,17 @@ question names the cleanup too, beside the deploy, for each change it closes, as
 question does for each change it lands; it is never a signal. A change whose own config sets,
 changes or removes a key a close reads for what it runs (these two, `land_deploy`,
 `land_deploy_handover`, which decides how the deploy's exit is read, `archive.target`,
-`archive.command`, `git.push` and `release.remote`, where it pushes) carries a `commands` signal
-at the factory's landing instead, naming each key with its value on the base and once it lands,
+`archive.command`, `git.push` and `release.remote`, where it pushes, and `git.land`, whether it
+lands here at all) carries a `commands` signal at the factory's landing instead, naming each key with its value on the base and once it lands,
 since a later close reads it.
 
 `commands.land_deploy` names a landed change's deploy, `{id}` its number. Unset by default, and
 then close does nothing new. When the base branch's config from before the merge names it (so a
 change that adds or edits it takes effect from the next close, as the cleanup's keys do), `sdlc.py
 close` runs it once for a shipped change, from the main checkout, after the push (or the nudge)
-and before the cleanup, with thirty minutes to finish, and `/sdlc:close`'s question names it. A
+and before the cleanup, with thirty minutes to finish, and `/sdlc:close`'s question names it.
+Through a pull request (`[git] land = "pr"`), that is after GitHub's merge, in the close that finds
+it merged, which pushes nothing. A
 dropped change lands nothing, so it deploys nothing. Close reads nothing into what the deploy
 prints: the deploy's own output says what it means, to the person reading it. The one exception
 is a handover. `commands.land_deploy_handover`, `[]` by default, lists the exits (whole numbers
@@ -171,7 +174,9 @@ ran its own steps and hands the rest to you. It is read from the same base confi
 three states:
 
 - `deploying`, from the `Close` commit, written under the same lock, until the command returns,
-  with its `command` and when (`at`). Close holds a lock of its own for the deploy's whole life,
+  with its `command` and when (`at`). Through a pull request the `Close` commit is made when the
+  change is proposed, and the record only once it has merged, by the close that finishes it
+  (`record landing`). Close holds a lock of its own for the deploy's whole life,
   `sdlc-deploy.<NNN-slug>.lock` in the git common dir. `status` and the board try it read-only,
   never creating it: held is a deploy still running; free, with no outcome written, is a close
   that stopped before its deploy finished, and the way on is to rerun `/sdlc:close <NNN>`. No
@@ -341,6 +346,90 @@ can't be made, and `base`, `close`, `release`, `publish` and `retro-commit` too.
 Changing `base` in a repo that has already closed changes points every history reader at the new
 branch's line. The changes closed on the old one aren't found there unless the old branch was
 merged into it by fast-forward.
+
+### Landing through a pull request: `[git] land`
+
+Unset or `"local"`, `/sdlc:close` fast-forwards the local base branch to a change, and `[git] push`
+says whether that reaches the remote. With `"pr"`, for a base branch that takes no push and wants a
+review, close opens a pull request instead, and the base branch moves only when GitHub merges it:
+
+1. **The first run proposes the change.** It brings the local base branch to the remote's, rebases
+   the change if that moved, makes the `Close NNN-slug` commit on top of it, pushes both as the
+   change's own branch and opens a pull request from the change's intent, ship's findings and a
+   `Closes #N` for each issue. It turns on GitHub's auto-merge, by rebase, and stops there: the
+   worktree, the branch and the folder stay, since the change hasn't landed.
+2. **GitHub merges it** once the rules you set there pass. The plugin never merges, approves or
+   reviews a pull request. Where GitHub refuses auto-merge, close gives its reason, and a person
+   uses *Rebase and merge*.
+3. **A later run goes on from where it stands.** Still open, it says how: approvals, checks,
+   auto-merge. With the base branch moved, or the change shipped again, it rebases the change, makes
+   its `Close` commit anew and updates the same pull request. Merged, it checks what landed, brings
+   the local base branch up to it, archives the change, runs its deploy and cleanup, and removes the
+   worktree and the branch. It makes no commit then, and pushes nothing. Closed unmerged, it names
+   the two ways on: `/sdlc:drop`, which withdraws a pull request still open, or reopening it.
+
+One yes covers all of that for the change. Close asks again only when what it named has changed: the
+change was shipped again, or the deploy or cleanup command is another. `close --check` prints
+`approves` with its question, a key to the two commands it named, and the run that follows a yes
+takes it as `--approved <key>`. A finishing run whose commands no yes named refuses before it changes
+anything, however they reached this checkout. The first question's preview also names each file the
+change itself takes off the main checkout's disk when it lands (`deletes`), since the run that does
+it asks nothing.
+
+`/sdlc:status` and the board show a proposed change under Landing as `waiting on review: /sdlc:close
+NNN once it has merged`, with its URL, from what close last saw; with auto-merge refused or off, that
+a person merges it on GitHub. They never ask GitHub, so run close to find out whether it merged.
+
+A change shipped again while it waits can lose the race: GitHub merges the earlier commits before
+close pushes the new ones. Close then refuses to finish, `--unrecorded` too, lists what didn't merge
+and says how to keep it on a branch of its own.
+
+Close reads `land` from the base branch, as it reads the deploy, so the change that sets it lands
+the old way and the next one is proposed. A change already proposed finishes through its pull
+request even after the key goes back to `local`. What close keeps between its runs is
+`sdlc-proposals.json` in the git common dir and the ref `refs/sdlc/proposed/<NNN-slug>`, both gone
+with the change.
+
+**The push.** Close pushes the change's own branch, and nothing else, with a lease that names the
+exact commit it expects there: a commit somebody else pushed is refused, listed and never
+overwritten. `[git] push` doesn't govern it. The branch stays on the remote after the merge unless
+the repo deletes merged branches itself.
+
+**What GitHub must keep.** A release, the retrospective and the metrics all count a change by its
+own commits followed by its `Close` on the base branch's first-parent line, which only a rebase
+merge keeps. A pull request merged by squash or with a merge commit has landed, but nothing counts
+it: close refuses it, says so, and `close <NNN> --unrecorded` then finishes the tidying without a
+record. The `Close` commit carries `Sdlc-LandedVia: way=pr commits=<n>`; its author date is the day
+the change was proposed, where its measured time ends, and its committer date the day it landed. The
+retrospective reports how many changes landed this way and their median wait between the two.
+
+**To switch,** run `sdlc.py pr-check`, which changes nothing and lists each of these as `met`,
+`unmet` or `unknown`, with what to do:
+
+- the GitHub tracker, changes numbered by its issues, a remote, and `gh` signed in;
+- *Allow rebase merging* on in the repo's settings;
+- git 2.40 or later;
+- the local base branch where the remote's is, no change part way through a close, and no open
+  deploy.
+
+It advises, and never fails on, auto-merge allowed, squash merging and merge commits turned off, and
+`commands.land_deploy` unset where your CI deploys on a merge. Then land an ordinary change that sets
+`land = "pr"`.
+
+**Its limits:**
+
+- **Commits only the local base branch has stop it.** `/sdlc:idea`, `/sdlc:bug`, `/sdlc:triage`,
+  setup, a retrospective, a release and a `Drop` still commit there, and no pull request carries
+  them. Close lists them: `/sdlc:publish` pushes them where the remote takes a push; where it
+  doesn't, set them aside with `git branch <name> <base>`, then `git reset --keep <remote>/<base>`.
+  Register entries set aside this way are out of the register until you bring them back.
+- **A release still pushes the base branch,** which a protected one refuses.
+- **The factory doesn't land this way.** `/sdlc-factory:land` and autopilot refuse, and a change the
+  factory built is shipped and closed by hand.
+- **A teammate's commits on the change's branch** aren't taken up: close stops on them.
+- **The `Close` commit isn't signed,** so a base branch that requires signed commits won't take it.
+- **A change is numbered before it is proposed,** so two proposed at once can hold the same register
+  id. The second is given the next free one, and close says which.
 
 ### Whether the factory is enabled: `config`'s `factory`
 
@@ -1030,7 +1119,9 @@ Ready` and `■ Landing`, each with its count, and one with nothing under it pri
 lists each shipped or dropped change waiting on close, a stopped rebase's included, on a `→
 /sdlc:close NNN` line, but `→ /sdlc-factory:land NNN` for one a stopped train put back (its
 landing commit on its branch, no `Close` commit for it on the base), which lands again through the
-train's gate, and a factory landing in flight on its change's line. While a patch round runs on a
+train's gate, and a factory landing in flight on its change's line. A shipped change with a pull
+request recorded says what it waits on instead, with its next step and its URL (*Landing through a
+pull request*). While a patch round runs on a
 put-back change, its line is the wait instead, `→ the factory is patching it, in patch round <k>:
 wait for it, or /sdlc-factory:build NNN if its session ended`, with no mark to rebase, and names
 the landing again once the round is done or stopped. The board's next step says the same, and
@@ -2908,7 +2999,9 @@ it is machine unknown, never a class, and never guessed.
 Where a change started is recorded as `Sdlc-Base: <sha>`: the base branch's tip just before close
 merged it, which close keeps in `refs/sdlc/base/<branch>` between its runs and removes with the
 branch. Retro's sizes, the rework `final` counts and `bugs --introduced` measure a change from
-it, so a commit the change made before its folder is counted. A `Close` commit from before the
+it, so a commit the change made before its folder is counted. One that landed through a pull request
+is measured from its commits as they landed, counted back from its `Close` by `Sdlc-LandedVia`'s
+`commits=`, since GitHub gives each a new sha on a base that may have moved. A `Close` commit from before the
 trailer existed is measured from the parent of the commit that first holds the change's intent. A
 dropped change has none.
 

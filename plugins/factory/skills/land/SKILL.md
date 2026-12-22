@@ -63,20 +63,21 @@ from the supervisor ledger in the git common dir, ranked first: each line's `id`
 change numbers and seed ids it `names`. Run it again after a context summary, and before a step on
 a change or seed a line names, then act on what it shows: a line naming a change in the batch is
 shown with that change in Step 1, in the person's words. It records and never acts: a line that
-should stop a run does it through a hold, never through the ledger itself. Whether to land now or
+should stop a run does it through a hold. Whether to land now or
 wait, and the update after the train ends, are the factory's `prompts/orienting.md`
-(`${CLAUDE_PLUGIN_ROOT}/prompts/orienting.md`): `Read` it at this session's first landing; after a
-context summary the factory's hook prints it, so no `Read` is needed then.
+(`${CLAUDE_PLUGIN_ROOT}/prompts/orienting.md`): `Read` it at this session's first landing; the
+factory's hook prints it after a context summary.
 
 `config` gives `land` as the base branch holds it: `auto`, whether a batch with no risk signal
 lands without asking, `batch`, the most changes one landing takes, and `land.moves`, the most times
 a train follows the base branch moving under it before it stops. `sdlc-path` is the `sdlc.py`
-the landing runs; a refusal there (no `sdlc` installed, or another version) is a stop: say it,
-and stop. `train` says whether a train is **under way** (`under_way`): one is, when an earlier run
+the landing runs; a refusal there (no `sdlc` installed, or another version) is a stop: say it.
+`train` says whether a train is **under way** (`under_way`): one is, when an earlier run
 of this skill ended before its train did. Then say so, with its `live`, `landed` and `ejected`
 changes, skip Steps 1 and 2 (its batch was approved when it began), and resume it
 (`resume.md`); a second train is refused while one is under way. A reading with `running: true` is
-a loop landing it now: say so, that `train --cancel` stops it after the step in flight, and stop. `land-check` lists the changes `ready` would, in its order (a change after what it
+a loop landing it now: say so, that `train --cancel` stops it after the step in flight, and stop. `land-check` answering only
+`refusals` (as where `[git] land` is `"pr"`) is a stop too: say each. Otherwise it lists the changes `ready` would, in its order (a change after what it
 depends on), or those named: `batch`, each with its `intent` (its `title`, `problem` and
 `outcome`, quoted from its `intent.md`), its decision, the impact its approver proposed,
 the others it `overlaps`, its `signals`, and what the yes approves for it: `checks` (each
@@ -158,7 +159,7 @@ each change from a fresh checkout of the base branch, its reason in the host's w
 the change as `Host's probe:`, and which autopilot never lands), the base branch's deploy
 (`deploy`), the change's own config setting what a close runs (`commands`: `land_deploy`,
 `land_deploy_handover`, `close_cleanup`, `close_cleanup_runs`, `archive.target`,
-`archive.command`, `git.push` or `release.remote`, each with its base and landed values, or a
+`archive.command`, `git.push`, `git.land` or `release.remote`, each with its base and landed values, or a
 config that won't parse; which autopilot never lands), undone notes, nits to file (and
 how many fell past the cap of 5), or `land.auto` off. A change landed with
 paths no review read says so on its commit (`Sdlc-Landed: by=person
@@ -269,14 +270,12 @@ commands, and only one loop runs at a time (the run lock). The steps:
   ticked `→ seed: <id>`; a bug held there with its `Severity:` and `Paths:`, ticked `→ bug: <id>`;
   an approver's nit held there as a `[nit]` with its `Theme:`, `Paths:`, `Cost:`, `Value:` and
   `Raised by: <change>`, ticked `→ nit: <id>`, in its `filed_nits`;
-  a dropped one ticked `→ dropped: <reason>`), files each nit to file as a `[nit]` entry with its
-  `Theme:`, `Paths:`, `Cost:`, `Value:` and `Raised by:` lines (its `filed_nits`, ids from the
-  same `next-entry` call; one already filed for the change is never filed twice), holds each look
+  a dropped one ticked `→ dropped: <reason>`), files each nit to file as a `[nit]` entry with
+  the same lines (its `filed_nits`, ids from the same `next-entry` call; one already filed for the change is never filed twice), holds each look
   the person answered `file as …` there too, a seed as an `[idea]` and a bug with its `Severity:`
   and `Paths:` (a bug with a severity the process doc doesn't name, or no paths, held as a seed
   saying why; one already held for the change and its `D<n>` never held twice; each named with
-  its entry id under `Carried forward:`), and ticks each assumed decision confirmed. Then it sets the impact the person gave, where they gave one, else
-  the approver's, runs `sdlc.py ship` (stamped
+  its entry id under `Carried forward:`), and ticks each assumed decision confirmed. Then it sets the impact the person gave, else the approver's, runs `sdlc.py ship` (stamped
   shipped, the change's files staged; an untracked file the newest build round's snapshot doesn't
   name, or any with no snapshot, refuses, naming it, as a ship by hand does; one the base
   branch's ignore rules ignore is left in the worktree, neither staged nor counted, here or at
@@ -318,8 +317,8 @@ commands, and only one loop runs at a time (the run lock). The steps:
 - Each of these records, `build/land-accept.md` too, is vouched for by the script in its records
   ledger in the git common dir as it is written; one the script didn't write is never read as a
   verdict: `land` refuses the change and the train stops, naming the file. Remove it and run its
-  gate or checks again. The ledger protects against an agent's Edit and Write tools, which work
-  in the change's worktree, not against a shell command that can reach the git common dir.
+  gate or checks again. The ledger protects against an agent's Edit and Write tools, not
+  against a shell command that can reach the git common dir.
 - **`eject`** with `cause` `gate`: the change at fault leaves the train, as the yes approved
   (`train --eject <NNN>`): its branch goes back to its pre-train commit (`git reset --keep`; the
   `undo` is kept in the loop's output), with the reason and the gate file amended into its
@@ -359,7 +358,7 @@ on, and that rerunning `/sdlc-factory:land` takes it. Never take the step yourse
 
 ## Step 4 — Report and stop
 
-Say whether the WAIT approved itself or the person approved it, how many times the tip was gated
+Say whether the WAIT approved itself or the person did, how many times the tip was gated
 and the base branch moved. When `ungated` is set, say that no gate ran and why, in its words. Then each change: landed (its `Close` commit and where it was
 archived), ejected (why, in the script's words; whether the loop made it on a gate fault, its
 `cause` `gate`, with its undo, or the person resumed past it; and what the person does next: for

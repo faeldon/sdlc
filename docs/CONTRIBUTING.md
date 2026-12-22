@@ -220,7 +220,7 @@ change to one copy alone fails them.
 
 ### The lifecycle tables
 
-Five tables in `scripts/run_records.py` declare what the plugin's records go through, each once,
+Six tables in `scripts/run_records.py` declare what the plugin's records go through, each once,
 and `docs/PROCESS.md`'s *Lifecycles* draws them:
 
 | Table | Whose states | Read by | Its tests |
@@ -230,6 +230,7 @@ and `docs/PROCESS.md`'s *Lifecycles* draws them:
 | `TRAIN_LIFECYCLE` | the landing train's | `train_state()` | `tests/test_train_lifecycle.py` |
 | `MEMBER_LIFECYCLE` | one change's in the train | `member_state()` | `tests/test_train_lifecycle.py` |
 | `DEPLOY_LIFECYCLE` | a landed change's deploy's | `deploy_state()` | `tests/test_deploy_lifecycle.py` |
+| `PROPOSAL_LIFECYCLE` | a change's pull request's | `proposal_state()` | `tests/test_proposal_lifecycle.py` |
 
 A table holds its `states`; its `transitions`, each from, to and the command that makes it, or
 `by hand` for an edit a person makes; and its guards. A guard is a key named for a step, holding the
@@ -423,6 +424,25 @@ valid. `sdlc.py` loads it by path and calls `make(home, cfg)`, which returns an 
   conclusion, url}`. `base_ci()` calls it, for `status`, ship's `preflight` and its question, and
   caches the reading in `sdlc-ci.json` in the git common dir (`CI_CACHE`). A tracker without it
   reads no CI, and nothing new is shown.
+
+A tracker whose host has pull requests also has these, all optional. `[git] land = "pr"` needs the
+first two, and close refuses a tracker without them by name:
+
+- `propose(change)`: open a pull request from the pushed `change["branch"]` into `change["base"]`
+  with `title` and `body`, or bring the one already open from that branch up to date, then have the
+  host merge it by rebase once its own rules pass, and only at `change["sha"]`, the commit close
+  pushed: `{number, url, auto_merge, why, error}`. `why` is
+  the host's reason when it won't merge by itself, never a failure; `error` why there is no pull
+  request. A None `title` leaves an open one's text alone. With `withdraw`, a reason, it closes the
+  open one with that comment, `number` None when none was open. It never merges, approves or reviews, and never opens a second;
+- `proposal(ref)`: one pull request read by number or branch: `{number, url, state, head, sha,
+  approvals, checks, mergeable, auto_merge, why}`, `state` being `open`, `merged`, `closed` or
+  `unknown`, which is what an unreadable one is, always with a `why`. With `ref` None, what the repo
+  allows: `{rebase, squash, merge, auto_merge, signed_in, why}`, each None when it couldn't be read;
+- `closing(numbers)`: the lines that close those issues as the pull request holding them merges,
+  since the keyword is the host's: core puts them at the top of its text. Reads no network;
+- `owns(change)`: why the issue with the change's number isn't the one it was numbered from, or
+  None: a pull request that says `Closes #N` closes it as it merges. Read before a first proposal.
 
 A tracker that reads the issues people file has `intake()`. The commands that read or mark issues
 go through `_intake_tracker()`, which refuses a tracker without it: `intake` (`intake()`,

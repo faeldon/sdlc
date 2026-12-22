@@ -171,7 +171,10 @@ reviewing, and deciding whether to escalate.
   no later builder round says it built, its `- BUILT: D<n>` line), the hand gate (a `gate` reason
   not yet green on the change as it stands), or ship. It reads
   through `factory.py ask`, which writes nothing, and starts no agent.
-- **`/sdlc-factory:land [NNN…]`**, from the main checkout: the ready
+- **`/sdlc-factory:land [NNN…]`**, from the main checkout, never where the base branch's
+  `.sdlc/config.toml` says `[git] land = "pr"`: a train lands on the local base branch, so there
+  `land-check`, `land`, `train --begin` and autopilot each refuse, and a built change goes through
+  `/sdlc:ship NNN`, then `/sdlc:close NNN`. It lands the ready
   changes as one batch, in that order, each shipped with the impact its approver proposed, or the
   one you give, and
   the nits on its intent's or spec's `Nits taken in:` line retired, committed, and landed as a
@@ -238,7 +241,8 @@ reviewing, and deciding whether to escalate.
   Since a close reads what it runs from the config an earlier change in the batch already landed,
   a change whose own `.sdlc/config.toml` sets, changes or removes `land_deploy`,
   `land_deploy_handover` (how its deploy's exit is read), `close_cleanup`, `close_cleanup_runs`,
-  `archive.target`, `archive.command`, `git.push` or `release.remote` (where a close pushes) carries
+  `archive.target`, `archive.command`, `git.push`, `release.remote` (where a close pushes) or
+  `git.land` (whether a close lands here at all) carries
   a `commands` signal naming each key with its value on the base and once it lands
   (`What a close runs, as it sets it:` under the change), measured against where the
   change forked, so a key only the base moved is never its; a config that won't parse is the same

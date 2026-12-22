@@ -1,6 +1,6 @@
 ---
 name: drop
-description: Drop a change that won't ship, from its worktree — record why in its intent, commit its folder on its branch, then close it - mirror it to the tracker (its GitHub issue, closed as not planned), record a "Drop NNN-slug" commit on main that keeps main's files and the branch's history, and remove its worktree and branch, behind one approval. Use when a change open in a worktree is being abandoned at any stage. Not for a shipped change (that's /sdlc:close), not for a change with other uncommitted work (it refuses), and never for pushing or deleting anything by force.
+description: Drop a change that won't ship, from its worktree — record why in its intent, commit its folder on its branch, then close it - mirror it to the tracker (its GitHub issue, closed as not planned), record a "Drop NNN-slug" commit on main that keeps main's files and the branch's history, and remove its worktree and branch, behind one approval. Use when a change open in a worktree is being abandoned at any stage. Not for a shipped change (that's /sdlc:close), unless it waits on a pull request that hasn't merged, which this withdraws, not for a change with other uncommitted work (it refuses), and never for pushing or deleting anything by force.
 argument-hint: "[NNN — the change; default: the worktree this session is in] [why it's dropped]"
 allowed-tools:
   - AskUserQuestion
@@ -39,7 +39,8 @@ the commands after them still have to run. With no number, both take the worktre
 is in. `drop --check` names the stage the
 change reached, the paths it will commit, and its refusals. Its refusal about a missing
 `## Dropped` section is expected here: Step 3 writes it. Any other refusal stands: a shipped
-change goes to `/sdlc:close`, and uncommitted work outside the change's folder is the human's to
+change goes to `/sdlc:close`, unless it was proposed through a pull request (`[git] land = "pr"`)
+that never merged, which `drop --check` then names as `pull_request`; and uncommitted work outside the change's folder is the human's to
 commit or discard first. `close --check` refuses that the change isn't shipped or dropped until
 Step 4 stamps it; read it for everything else, and for `archive.target` (where the change will be
 mirrored) or `archive.kept_because` (why it won't be, which is fine). `config`'s `git.base` is
@@ -61,7 +62,8 @@ stand alone.
 
 ## Step 2 — Show it
 
-Show the human: the change, the stage it reached, the section, the paths that will be committed
+Show the human: the change, the stage it reached, its `pull_request` when it has one, the section,
+the paths that will be committed
 on its branch, where it will be mirrored (or why it won't be), and every refusal other than the
 missing section. **If there are any, stop here** and say what each needs.
 
@@ -70,6 +72,10 @@ missing section. **If there are any, stop here** and say what each needs.
 Ask literally:
 
 > `Drop NNN-slug at <stage>: record this reason in its intent, commit its folder on its branch, record a "Drop NNN-slug" commit on <git.base> that changes no files, archive it to <where> and close it as not planned, then remove its worktree and delete its branch? (yes / edit the reason / no)`
+
+When `drop --check` gives `pull_request`, put `withdraw <pull_request> if it is still open, ` before
+`record a "Drop NNN-slug" commit`: close closes it on GitHub with the reason as a comment, and the
+branch pushed for it stays on the remote.
 
 `<where>` is `its GitHub issue` or the host's command. When `archive.kept_because` is set, leave out `archive it to <where> and close it as not
 planned, `.
@@ -107,7 +113,8 @@ refused, ask the same text, answers in parentheses, right after what the preview
    uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py close <NNN>
    ```
 
-   - Exit 0: mirrored, recorded in the `Drop` commit, worktree removed, branch deleted.
+   - Exit 0: mirrored, recorded in the `Drop` commit, worktree removed, branch deleted; its pull
+     request closed first, with `withdraw pull request` in `done`.
    - Exit 3: recorded, but the worktree was kept because this process runs inside it. Finish with
      `/sdlc:close NNN` from a session in the main checkout.
    - Exit 1: a step refused. Report `done` and `skipped` exactly as printed. The drop is already
@@ -116,12 +123,12 @@ refused, ask the same text, answers in parentheses, right after what the preview
 ## Step 5 — Report and stop
 
 Report the stage it reached, what `done` lists, where it was mirrored (`archive.location`) or why
-it wasn't, and where the session is now. Be explicit that nothing was pushed and nothing was
+it wasn't, its pull request withdrawn if it was, and where the session is now. Be explicit that nothing was pushed and nothing was
 forced.
 
 ## Out of scope
 
-- A shipped change: `/sdlc:close`.
+- A shipped change: `/sdlc:close`, unless its pull request never merged. One that merged landed.
 - `git push`, `--force`, `git branch -D`, `ExitWorktree` with `remove`.
 - Committing or discarding work outside the change's folder. The human decides what to keep.
 - Writing anything in the intent but the `## Dropped` section.

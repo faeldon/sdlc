@@ -4336,3 +4336,14 @@ def test_autopilot_reads_a_parked_agent_as_no_failure(tmp_path, monkeypatch) -> 
     monkeypatch.setattr(ap, "record_calls", lambda *a: None)
     ap.apply_change(tmp_path, state, name, got)
     assert held == [], held
+
+
+@pytest.mark.parametrize("mode", ["preview", "begin"])
+def test_autopilot_never_runs_in_pr_mode(tmp_path, capsys, fake_sdlc, no_env, mode) -> None:
+    """527 R28: with `[git] land = "pr"` on the base branch, neither asks nor writes a run."""
+    root = _change(tmp_path)
+    _on_main(root, ENABLED)
+    _on_main(root, '[git]\nland = "pr"\n', "config.toml")
+    code, out = _run(capsys, ap.cmd_autopilot, root, mode, None, ["drafts"], 20.0, 6.0, 1)
+    assert code == 1 and "/sdlc:ship NNN, then /sdlc:close NNN" in " ".join(out["refusals"]), out
+    assert out.get("question") is None and ap.read_state(root) is None

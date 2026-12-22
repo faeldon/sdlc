@@ -196,6 +196,8 @@ def test_each_command_makes_its_declared_moves_and_no_other(
         if state and command == "close":
             _git(tree, "add", "-A")
             _git(tree, "commit", "-q", "-m", "008's folder")
+        if way == "proposed":  # its pull request never merged, or `drop` refuses it (527)
+            sdlc._replace_json(root / ".git", root / ".git" / sdlc.PROPOSALS, {NAME: {}})
         monkeypatch.chdir(root if command == "close" else tree)
         before = _stage(root)
         {
@@ -211,6 +213,7 @@ def test_each_command_makes_its_declared_moves_and_no_other(
         return [before, _stage(root)]
 
     ways = {(state, "stage"): factory.STAGES for state in STATES}
+    ways["shipped", "drop"] = (None, "proposed")
     wrong = lifecycles.wrong_moves(STAGES, run, ways)
     capsys.readouterr()
     assert not wrong, wrong
@@ -362,6 +365,7 @@ GUARDED = {
     "landing._land_readiness": ("lands", (1,), _decided, _lands),
     "parking.ready": ("lands", (1,), _decided, _listed),
     "closing._close_refusals": ("closes", (1,), None, _committed),
+    "closing._checkout_refusals": ("closes", (1,), None, _committed),
 }  # fmt: skip
 
 
@@ -797,19 +801,18 @@ RUN_IN_EVERY_STAGE = {
 # it says there what it makes of it.
 NAMES = {
     ("dropped", "plan spike design build test ship shipped"): (
-        "closing._close_steps closing._machine_line closing._spec_trailer closing._use_lines "
-        "closing._step_verify closing.measure_change factory._open_names holding.dep_states "
-        "holding.waits_on landing.released_by machine_pool.gate_dependents retro._intent_follow "
-        "sdlc._change_record sdlc._hand_dependents sdlc._nit_claims sdlc._open_claims "
-        "sdlc.recorded_issues"
+        "closing._close_pr closing._close_steps closing._machine_line closing._spec_trailer "
+        "closing._use_lines closing._step_verify closing.measure_change factory._open_names "
+        "holding.dep_states holding.waits_on landing.released_by machine_pool.gate_dependents "
+        "retro._intent_follow sdlc._change_record sdlc._hand_dependents sdlc._nit_claims "
+        "sdlc._open_claims sdlc._reached_before sdlc.recorded_issues"
     ),
     ("shipped dropped", "plan spike design build test ship"): (
-        "closing._close_preview sdlc._open_change_names sdlc._reached_before "
-        "sdlc.cmd_groups sdlc.cmd_mark_spec sdlc.held_by_rebase sdlc.load_change "
-        "sdlc.ready_to_close"
+        "closing._close_preview sdlc._open_change_names sdlc.cmd_groups sdlc.cmd_mark_spec "
+        "sdlc.held_by_rebase sdlc.load_change sdlc.ready_to_close"
     ),
     ("shipped", "plan spike design build test ship dropped"): (
-        "factory._commit_failed run_records.landed_tip sdlc._shipped"
+        "closing._through_pr factory._commit_failed run_records.landed_tip sdlc._shipped"
     ),
     ("ship shipped dropped", "plan spike design build test"): "sdlc.cmd_intake",
     ("test", "plan spike design build ship shipped dropped"): (

@@ -1,0 +1,38 @@
+# Decisions
+
+- [x] D1 (builder round 1, blocking): Bring this branch up to date with `main` so I can finish R27? Recommend yes: `tests/lifecycles.py`, `STAGE_LIFECYCLE` and the *Lifecycles* diagrams came with 523, which landed on `main` while I was building. → decided: bring the branch up to date, then resume me
+  - OPTION: bring the branch up to date, then resume me — R27 is finished as written; a trial merge of the 14 files both changed conflicted in two, `closing.py` and `train.py`
+  - OPTION: change R27 to: `scripts/run_records.py` gains `PROPOSAL_LIFECYCLE` and `proposal_state()`, tested directly — this round can go to review now; the harness test, the diagram and the `shipped` to `dropped` move become a follow-up, and 523's checks may fail when this lands
+  - WHY: I may not rebase or merge, and copying 523's files here would duplicate another change's work
+  - REASON: scope
+- [x] D2 (builder round 1, default): Ask a new question when a proposed change is shipped again? Going ahead with asking. → settled by the approver: the spec's Design, *Boundaries*, says to show the PR's text before it is sent, and R22 allows `asks: false` only when an earlier yes covers the run, which it can't for newly shipped content; `_covered()` in `scripts/closing.py` does this.
+  - OPTION: ask again — the person sees the new PR text before it is sent; one more question
+  - OPTION: treat the first yes as covering it — fewer questions; new content goes out unseen
+  - WHY: the first yes was given on different content
+  - REASON: spec
+- [x] D3 (builder round 1, default): Keep two tracker methods the spec doesn't name, `owns()` and `closing()`? Going ahead with both, as optional. → decided: the assumed default, confirmed
+  - OPTION: keep both — a PR can't close someone else's issue, and core never writes GitHub's keyword; a larger tracker interface
+  - OPTION: drop `owns()` — one less GitHub read; a change with a number from elsewhere could close a stranger's issue
+  - WHY: `Closes #N` acts on whatever issue has that number, and an existing test keeps the keyword out of core
+  - REASON: spec
+- [x] D4 (builder round 1, default): Keep `refs/sdlc/proposed/NNN-slug` after `--unrecorded`? Going ahead with keeping it, and close reports it. → decided: the assumed default, confirmed
+  - OPTION: keep it — the change's folder can still be recovered; one leftover ref
+  - OPTION: remove it — nothing left behind; after a squash no commit here holds the folder
+  - WHY: a squash merge drops the only commit that held the change's artifacts
+  - REASON: spec
+- [x] D5 (builder round 1, finding): 523 is on `main` and its tests check every `*_LIFECYCLE` table, so this change will probably fail the gate once it sits on `main`, until the rest of R27 is built. → decided: seen
+- [x] D6 (ux round 1, default): With auto-merge refused or off, what should `status` and the board say? Assuming they say a person has to merge it. → settled by the approver: R15 and the Design already say the person merges it when auto-merge is refused, and `proposal_said()` keeps R26's `waiting on review` and adds that step, which the round 2 UX review confirms.
+  - OPTION: `auto-merge is off: once approved, Rebase and merge on GitHub, then /sdlc:close NNN`, read from the record's `seen.auto_merge` — the one person who can move it is told; a longer line, only as fresh as close's last reading
+  - OPTION: keep `waiting on review` — shorter; after approval nothing merges it, and only close's own report said so
+  - WHY: `proposal_said()` ignores `seen.auto_merge`, so this wait can look like the normal one forever, and R26 doesn't say what this case shows
+  - REASON: spec
+- [x] D7 (behaviour round 1, finding): Dropping a proposed change that holds register entries from ship (`entries.md`) is refused until each entry is filed with `/sdlc:idea`. That commits to the local base branch, which then stops the next pull-request close, and a protected base won't take the push. It follows from the existing drop rule and the spec's local-commits limit, but shipped changes often hold entries. → decided: seen
+- [x] D8 (approver round 2, look): `scripts/closing.py: _merged_shape()` and `_propose()` (F25) — if a refresh stops after its push but before `pushed` is saved, and GitHub merges before the rerun, a correct rebase merge is refused as having the wrong head; this cuts against R14 and R18. → decided: accepted as built
+  - RISK: medium: the only way on is `--unrecorded`, which says release, retro and metrics won't count a change they will count.
+- [x] D9 (approver round 2, look): `scripts/closing.py: _close_dropped()`, the `landed` message (F27) — it says to `git reset --keep` the proposed commit, which also drops commits shipped after it. → decided: accepted as built
+  - RISK: medium: following the printed command and closing again leaves no ref holding the newer work (the security reviewer reproduced it).
+- [x] D10 (approver round 2, look): `scripts/closing.py: _step_delete_branch()` under `--unrecorded` (F28) — after a refresh stopped between rebase and record, then a squash merge, it fails with the worktree already gone, and a rerun doesn't finish. → decided: accepted as built
+  - RISK: low: nothing is lost, but the branch and the proposal record stay until removed by hand.
+- [x] D11 (approver round 2, look): `scripts/closing.py: _finish()`, the "another deploy or cleanup" refusal (F26) — it says only "close again", which refuses again when run by hand without `--approved`. → decided: accepted as built
+  - RISK: low: a person running the script by hand loops until they find `close NNN --check`; the skill passes the flag.
+- [x] R1 (person, patch): trim plugins/factory/skills/land/SKILL.md back under its 33000-byte budget without dropping a rule (it is 33088 bytes once stacked on 529)

@@ -522,6 +522,13 @@ def _entry(
     entry["put_back"] = rec["stage"] == "shipped" and read(
         "its branch", lambda: sdlc.put_back(home, name, trunk), False
     )
+    # What it waits on through a pull request (527), as `status` says it, from close's record.
+    entry["proposal"] = read(
+        "its proposal",
+        lambda: sdlc.proposal_said(name, sdlc.proposals(home).get(name), entry["behind"])
+        if rec["stage"] == "shipped" else None,
+        None,
+    )  # fmt: skip
     # When it was opened (455 R9), for its foot and its wait.
     entry["opened"], opened = read("intent.md", lambda: _opened(folder, rec), (None, None))
     entry["opened_ago"] = None if opened is None else round(now - opened)
@@ -1286,7 +1293,7 @@ def next_action(entry: dict) -> str:
     a decision that still waits named before it), a ship by hand under way (at its question, the
     question), a patch round under way (at `test`, or put back at `shipped`, 516), a stopped
     landing, a train landing no loop runs (`loop_idle`, 401), a landing
-    under way, shipped or dropped, a factory stop, a decision
+    under way, a pull request it waits on (527), shipped or dropped, a factory stop, a decision
     still to make (a look's among them), a restart the person chose (465 R9), a gate reason the
     hand gate clears, the approver's
     decision, a factory build, a red gate, a hold, an upgraded run's spec, drafted in its
@@ -1371,6 +1378,9 @@ def next_action(entry: dict) -> str:
             f"the factory is landing it, at {landing.get('step')}: wait for it, or "
             f"/sdlc-factory:land {entry['id']} if its session ended"
         )
+    if stage in CLOSED and entry.get("proposal"):
+        # Waiting on its pull request (527): what close last saw, and the step past it if any.
+        return entry["proposal"]["said"]
     if stage in CLOSED:
         return (
             f"/sdlc-factory:land {entry['id']}"

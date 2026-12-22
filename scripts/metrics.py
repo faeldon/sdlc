@@ -206,6 +206,13 @@ branch's `land_rest` ran what its round check left out; `train`, an earlier gate
 on a later change's commit, covered it; `none`, the base branch names no `[commands] check`. A
 reader names all five. A line without it, every landing from before, is unknown, never a gate.
 
+A change that landed through a pull request (527) says so on its `Close` commit, the last line of
+it: `Sdlc-LandedVia: way=pr commits=<n>`, `n` the change's own commits, those before the `Close` on
+the base's first-parent line, so a reader counts back past them rather than trust a sha GitHub
+rewrote. That commit's author date is when the change was proposed, where its spans end, and its
+committer date when it landed. A line without it, every local close, landed here. Written by
+`closing.py`, not a function here, and read back as the dict `landedvia`.
+
 `Sdlc-Landed: by=<who>` has three values, each kept apart from the others: `person`, whose yes
 passed the batch's gate; `auto`, a batch with no risk signal that passed itself; and `autopilot`
 (216), a change the factory's autopilot landed while the person was away, signals and all. A

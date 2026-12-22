@@ -1466,7 +1466,7 @@ STAGE_LIFECYCLE = {
         ("build", "plan", "upgrade"),
         ("test", "build", "restart"),
         *((source, "shipped", "ship") for source in _OPEN),
-        *((source, "dropped", "drop") for source in _OPEN),
+        *((source, "dropped", "drop") for source in (*_OPEN, "shipped")),
         ("shipped", None, "close"),
         ("dropped", None, "close"),
     ),
@@ -1494,6 +1494,47 @@ def moves_to(table: dict, source: str | None, command: str) -> tuple[str | None,
     """The states `command` may move `source` to by lifecycle `table`, in its order."""
     to = {to for at, to, by in table["transitions"] if (at, by) == (source, command)}
     return tuple(s for s in (None, *table["states"]) if s in to)
+
+
+# A change landing through a pull request (527), in the same shape. Its record is its entry in
+# `sdlc.py`'s `PROPOSALS`; `stale` is a proposal another change's landing, or a new ship of this
+# one, left behind. `None` is no pull request yet, so a stopped first run is simply run again.
+# `by hand` is a move no command of the plugin makes. `refreshes` holds the states close pushes
+# again from, `finishes` the ones it tidies up from. `tests/test_proposal_lifecycle.py`.
+PROPOSAL_LIFECYCLE = {
+    "states": ("proposed", "stale", "merged", "closed"),
+    "transitions": (
+        (None, "proposed", "close"),
+        ("proposed", "stale", "by hand"),  # another change landed, or this one was shipped again
+        ("stale", "proposed", "close"),
+        ("proposed", "merged", "by hand"),  # on GitHub, as each of these four
+        ("stale", "merged", "by hand"),
+        ("proposed", "closed", "by hand"),
+        ("stale", "closed", "by hand"),
+        ("closed", "proposed", "by hand"),
+        ("merged", None, "close"),
+        ("proposed", None, "close"),  # these three of a dropped change
+        ("stale", None, "close"),
+        ("closed", None, "close"),
+    ),
+    "refreshes": ("stale",),
+    "finishes": ("merged",),
+}
+
+
+def proposal_state(entry: dict | None, answer: str | None, moved: bool) -> str | None:
+    """A proposed change's state, one of `PROPOSAL_LIFECYCLE`'s, from its `entry` in the record
+    (None with none), the tracker's `answer` for its pull request (`open`, `merged`, `closed`, or
+    anything else for one not read now, when the record's last reading stands), and whether the
+    base, the change or an unfinished push `moved` it on from what was proposed. An answer that
+    couldn't be read never makes a change merged or closed. Pure: the caller reads all three."""
+    if not entry or entry.get("number") is None:
+        return None
+    if answer not in ("open", "merged", "closed"):
+        answer = (entry.get("seen") or {}).get("state")
+    if answer in ("merged", "closed"):
+        return answer
+    return "stale" if moved else "proposed"
 
 
 def patch_reading(folder: Path, ledger: Path | None = None) -> dict | None:

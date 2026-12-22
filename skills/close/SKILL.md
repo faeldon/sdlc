@@ -1,6 +1,6 @@
 ---
 name: close
-description: Close a shipped change from the session you're in — bring the session back to the main checkout, fast-forward main to the change's branch, mirror its folder to the tracker (its GitHub issue by default), remove the folder from main in a "Close NNN-slug" commit, remove its worktree and branch, push main when git.push names close (a GitHub repo's default), then run the cleanup command the repo names for a closed change when commands.close_cleanup_runs says close runs it, or hand it to the human. Use after /sdlc:ship has committed the change in its worktree, or to finish a drop /sdlc:drop committed. Not for a change that is neither shipped nor dropped (it refuses), not for starting a drop (that's /sdlc:drop), and never for a push git.push doesn't name, tagging, or running the cleanup from the skill's own bash.
+description: Close a shipped change from the session you're in — bring the session back to the main checkout, fast-forward main to the change's branch, mirror its folder to the tracker (its GitHub issue by default), remove the folder from main in a "Close NNN-slug" commit, remove its worktree and branch, push main when git.push names close (a GitHub repo's default), then run the cleanup command the repo names for a closed change when commands.close_cleanup_runs says close runs it, or hand it to the human. Where git.land is pr, open a pull request instead, bring it up to date, and finish the change once GitHub has merged it. Use after /sdlc:ship has committed the change in its worktree, or to finish a drop /sdlc:drop committed. Not for a change that is neither shipped nor dropped (it refuses), not for starting a drop (that's /sdlc:drop), and never for any other push git.push doesn't name, tagging, or running the cleanup from the skill's own bash.
 argument-hint: "[NNN — the change; default: the worktree this session is in]"
 allowed-tools:
   - AskUserQuestion
@@ -40,6 +40,12 @@ and records it as `Drop NNN-slug`, a merge that keeps `main`'s files and makes t
 commits reachable, before the worktree and branch go. This skill is how a drop that stopped
 partway is finished.
 
+**A repo can land through pull requests instead.** With `[git] land = "pr"` on the base branch,
+`main` moves only on GitHub: close pushes the change's branch with its `Close` commit and opens a
+pull request, and a later run, once GitHub has merged it, does the rest. The JSON says so with
+`land: "pr"`, and `pull-request.md`, beside this file, says what each step does then. The plugin
+never merges or approves one.
+
 **Everything it runs refuses rather than forces.** `merge --ff-only` won't merge a `main` that has
 moved, `git worktree remove` won't remove uncommitted work, `git branch -d` won't delete an
 unmerged branch. A refusal is the answer, not an obstacle: say what it was and stop.
@@ -52,13 +58,17 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py config
 ```
 
 With no number, it takes the worktree this session is in. From the main checkout with no number,
-run `sdlc.py status` instead and ask which of the changes with a `→ /sdlc:close` line under
-**Landing** to close.
+run `sdlc.py status` instead and ask which of the changes whose `→` line under **Landing** names
+`/sdlc:close` to close: one `waiting on review` too, since only close learns that it merged.
 
 The JSON names the change, its worktree and branch, the main checkout, every refusal, and where the
 change will be mirrored: `archive.target`, and `archive.kept_because` when there is nowhere to
 mirror to here (`archive.target` is `none`, or GitHub can't be reached), which is a fine
 answer: the folder still leaves `main`, and history keeps it.
+
+**With `land` `pr` in the JSON, read `pull-request.md` now**, whatever `config` says: the script
+reads the base branch and the change's own record, and a change proposed before the key went back
+to `local` still finishes that way. Without `land` in it, this file is all of it.
 
 `config`'s `git.base` is the branch close lands on, `main` unless the repo's is another; where this
 skill says `main`, it means that branch.
@@ -126,6 +136,11 @@ When `deletes` lists any path, follow `fast-forward <git.base> to it` with `, de
 main checkout <ignored paths> (now ignored) and <other paths>`: up to five paths in all,
 `ignored` first, then `and N more` for the rest, leaving out a part that is empty. With `deletes.unknown`, follow it with `, though which files it deletes from the
 main checkout couldn't be listed`. With both lists empty, the question is as above, word for word.
+
+When the JSON's `land` is `pr`, ask its `question` instead, word for word, with its `preview` as the
+`preview` of each yes option: the script words it from what that run and the ones after it do. Only
+when its `asks` is `false` is there nothing to ask, since an earlier yes covers the run: say so, and
+go on to Step 3.
 
 Ask it with `AskUserQuestion`: the text before its parentheses as the question, each answer in them
 an option in that order, labelled as written, `header` the skill's name, and the commit `main` moves
@@ -218,8 +233,10 @@ Be explicit about what was pushed (or that nothing was), and that nothing was ta
 
 ## Out of scope
 
-- `git push` from this skill, tags, pull requests. Never: the script's own push step is the only
-  one, and only when `git.push` names close.
+- `git push` from this skill, or tags. Never: the script's own push steps are the only ones, the
+  base branch's when `git.push` names close, and the change's own branch when it lands through a
+  pull request.
+- Merging, approving or reviewing a pull request, or changing a setting on GitHub: a person's.
 - `--force`, `git branch -D`, `ExitWorktree` with `remove`.
 - Running `commands.close_cleanup` from this skill's bash, or deleting anything other than the
   change's own folder, which only `sdlc.py close` removes, in a commit, once the change is on

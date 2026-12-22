@@ -32,6 +32,7 @@
     "docs.reviewed",
     "git.attribution",
     "git.base",
+    "git.land",
     "git.nudge_after_changes",
     "git.push",
     "metrics.idle_minutes",
@@ -61,7 +62,7 @@
     "process": {
       "path": ".sdlc/SDLC.md",
       "layout": "answers",
-      "guide": "sha256:4aed7432378f4890"
+      "guide": "sha256:42876db7d70f1fe3"
     },
     "review": {
       "path": ".sdlc/REVIEW.md",

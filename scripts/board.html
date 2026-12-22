@@ -364,6 +364,8 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   background: var(--chip); border: 1px solid var(--line); border-radius: 4px; padding: 2px 8px;
 }
 .d-head a.d-issue { color: var(--ink); }
+/* The issue's and the pull request's buttons (527), as far apart as the head's own parts. */
+#d-links { display: flex; flex-wrap: wrap; gap: 6px 10px; }
 .d-issue:hover, .d-issue:focus-visible { border-color: var(--accent); outline: none; }
 .rounds-table { border-collapse: collapse; font-size: 12px; margin-top: 6px; }
 .rounds-table th, .rounds-table td { border: 1px solid var(--line); padding: 2px 8px; text-align: left; font-variant-numeric: tabular-nums; }
@@ -1089,6 +1091,9 @@ function drawerHead(c) {
     under: [actionRow(c), sizeLine(c), footEnd(c)].filter(Boolean),
     link: c.issue ? h("a", { class: "d-issue", href: c.issue, target: "_blank", rel: "noopener noreferrer" },
       icon("github", "GitHub"), `GitHub issue #${parseInt(c.id, 10)}`) : null,
+    // The pull request it waits on (527), only as a link GitHub gave: never another scheme.
+    pull: c.proposal && /^https:\/\//.test(c.proposal.url || "") ? h("a", { class: "d-issue", href: c.proposal.url,
+      target: "_blank", rel: "noopener noreferrer" }, icon("github", "GitHub"), "Pull request") : null,
   };
 }
 
@@ -1129,6 +1134,8 @@ function card(c) {
     meta.length ? h("div", { class: "meta" }, meta) : null,
     // A ship run by hand under way (245), only from its marker's reading.
     c.shipping ? h("div", { class: "meta" }, `shipping: ${c.shipping.step}`) : null,
+    // What it waits on through a pull request (527), its link in the drawer.
+    c.proposal ? h("div", { class: "meta" }, c.proposal.said) : null,
     factory ? roundRows(c) : null,
     factory && c.assumed.length ? h("div", { class: "meta" }, `${c.assumed.length} default(s) assumed`) : null,
     // A step of the change waiting for the machine's slots (359 R8), by either tool.
@@ -1881,7 +1888,7 @@ function openDrawer(name, at) {
   const head = drawerHead(c);
   $("d-meta").replaceChildren(...head.meta);
   $("d-title").textContent = head.title;
-  $("d-links").replaceChildren(...(head.link ? [head.link] : []));
+  $("d-links").replaceChildren(...[head.link, head.pull].filter(Boolean));
   $("d-row").replaceChildren(...head.under);
   const yours = yoursSection(c);
   const table = c.mode === "factory" ? roundsTable(c) : null;

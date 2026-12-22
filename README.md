@@ -31,7 +31,9 @@ plan.
 Every skill that writes shows you exactly what it will write and asks a literal yes/no question
 first. Nothing is pushed without one of those yeses: in a GitHub repo, close's and release's
 include pushing `main` (`[git] push` in `.sdlc/config.toml`, `[]` to leave it to
-`/sdlc:publish`), and `/sdlc:status` says when landed work isn't on the remote yet.
+`/sdlc:publish`), and `/sdlc:status` says when landed work isn't on the remote yet. Where the base
+branch takes changes only by pull request, `[git] land = "pr"` has close open one instead
+([Landing through a pull request](docs/REFERENCE.md#landing-through-a-pull-request-git-land)).
 
 ## Install
 

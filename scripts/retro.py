@@ -2382,7 +2382,9 @@ def process_views(
     # concurrency is the most spans open at once while it was, its own included.
     spans = []
     for c in measured:
-        end = datetime.fromisoformat(c["close_at"]) if c.get("close_at") else None
+        # When its numbers were counted: days before it landed, for one a pull request held (527).
+        at = c.get("measured_at") or c.get("close_at")
+        end = datetime.fromisoformat(at) if at else None
         if end:
             spans.append((end - timedelta(minutes=totals(c)["elapsed"]), end, c))
     at_once = []
@@ -2405,6 +2407,34 @@ def process_views(
         for key, cs in rows.items()
     }  # fmt: skip
     return out
+
+
+def pull_requests(changes: list[dict]) -> dict | None:
+    """How the window's changes that landed through a pull request (527) did, None with none:
+    `landed`, how many; `review_wait_hours`, the median time from the proposal (the `Close`
+    commit's author date) to GitHub's merge (its committer date); and what no commit records, each
+    `unmeasured`, never 0. Pure."""
+    waits = [
+        (datetime.fromisoformat(c["close_at"]) - datetime.fromisoformat(c["measured_at"]))
+        for c in changes
+        if ((c.get("metrics") or {}).get("landedvia") or {}).get("way") == "pr"
+    ]
+    if not waits:
+        return None
+    hours = round(_median([w.total_seconds() / 3600 for w in waits]), 1)
+    return {"landed": len(waits), "review_wait_hours": hours, "approvals": "unmeasured",
+            "rounds": "unmeasured"}  # fmt: skip
+
+
+def _pull_text(pulls: dict | None) -> str:
+    """Speed's line on the changes a pull request landed; "" with none in the window."""
+    if not pulls:
+        return ""
+    return (
+        f"Landed through a pull request: {pulls['landed']}, waiting a median "
+        f"{pulls['review_wait_hours']} hours from the proposal to the merge. Approvals and review "
+        "rounds are unmeasured: no commit records them."
+    )
 
 
 def _median(values: list):
@@ -3620,7 +3650,7 @@ def render_report(
             "Where the time went:\n\n" + values["time"],
             "Work in progress and capacity:\n\n" + values["capacity"],
             _by_way_text(ways) if ways else "",
-            _pipeline_speed_text(pipeline, w),
+            _pipeline_speed_text(pipeline, w), _pull_text(figures.get("pull_requests")),
         ]  # fmt: skip
         quality = [
             "Escapes:\n\n" + values["escapes"], "Rework:\n\n" + values["rework"],
@@ -3930,6 +3960,7 @@ def report_figures(home: Path, cfg: dict, today: date, *, surface: bool) -> dict
         "previous": previous, "value": value, "process": process,
         "metrics": metrics_summary(changes, cfg["metrics"]["stop_allowance"]),
         "cost": cost, "by_way": ways, "autonomy": autonomy, "spec": spec,
+        "pull_requests": pull_requests(changes),
         "pipeline": pipeline, "workarounds": workarounds, "subtraction": subtraction,
         "spend": _spend(home, cfg, changes, diffs), "surface": shown, "scorecard": card,
         "experience_last": last["experience"],
@@ -5150,6 +5181,8 @@ def retro(home: Path, cfg: dict, today: date | None = None) -> dict:
         "bugs": bugs,
         "process": process,
         "by_way": f["by_way"],
+        # Only where one landed that way, so a repo that never proposes one reads as before.
+        **({"pull_requests": f["pull_requests"]} if f["pull_requests"] else {}),
         "report": report_rel(today),
         "tiers": dict(Counter(str(c["tier"]) for c in changes)),
         "impacts": dict(Counter(c["impact"] or "unset" for c in changes)),

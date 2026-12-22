@@ -351,6 +351,26 @@ def shaped(i, keys):
     return out
 
 
+def pr_fails(what):
+    # FAKE_GH_FAIL_PR names the pull request call that fails, as the network or GitHub would.
+    if what in os.environ.get("FAKE_GH_FAIL_PR", "").split(","):
+        print("boom", file=sys.stderr)
+        return True
+    return False
+
+
+def pr_shape(p):
+    # An open pull request's head is the branch as the remote holds it now.
+    bare = os.environ.get("FAKE_GH_REMOTE")
+    if bare and p["state"] == "OPEN":
+        import subprocess
+        seen = subprocess.run(
+            ["git", "-C", bare, "rev-parse", "--verify", "-q", "refs/heads/" + p["headRefName"]],
+            capture_output=True, text=True)
+        p["headRefOid"] = seen.stdout.strip() or p["headRefOid"]
+    return p
+
+
 if fail and args[:2] == ["issue", fail]:
     print("boom", file=sys.stderr)
     done(1)
@@ -374,6 +394,30 @@ if args[:2] == ["auth", "token"]:
     done(1 if os.environ.get("FAKE_GH_NOAUTH") else 0, out="token")
 if args[:2] == ["api", "user"]:
     done(out=os.environ.get("FAKE_GH_USER", "me"))
+if args[:2] == ["api", "graphql"]:
+    # What the repo allows (527), and auto-merge turned on, each as GitHub answers it.
+    asked = " ".join(args)
+    if "autoMergeAllowed" in asked:
+        if pr_fails("settings"):
+            done(1)
+        if os.environ.get("FAKE_GH_SIGNED_OUT"):
+            print("To get started with GitHub CLI, please run:  gh auth login", file=sys.stderr)
+            done(4)
+        allowed = {"rebaseMergeAllowed": True, "squashMergeAllowed": False,
+                   "mergeCommitAllowed": False, "autoMergeAllowed": True}
+        done(out=json.dumps({"data": {"repository": {**allowed, **st.get("allows", {})}}}))
+    if "enablePullRequestAutoMerge" in asked:
+        refused = st.get("auto_refused")
+        if refused:
+            print(f"gh: {refused}", file=sys.stderr)
+            done(1, out=json.dumps({"data": None, "errors": [{"message": refused}]}))
+        one = next(p for p in st["prs"] if f"id={p['id']}" in args)
+        wanted = next((a[5:] for a in args if a.startswith("head=")), None)
+        if "expectedHeadOid" in asked and pr_shape(one)["headRefOid"] not in (None, wanted):
+            print("gh: Head sha didn't match expected head oid.", file=sys.stderr)
+            done(1)
+        one["autoMergeRequest"] = {"mergeMethod": "REBASE" if "REBASE" in asked else "?"}
+        done(out="{}")
 if args[0] == "api":
     # Lists from the state, as the `--jq` the tracker passes would leave them.
     for kind in ("milestones", "assignees"):
@@ -441,6 +485,45 @@ if args[:2] == ["issue", "edit"]:
         have = [x for x in i.get(field) or [] if x not in every(f"--remove-{noun}")]
         i[field] = have + [x for x in every(f"--add-{noun}") if x not in have]
     done()
+if args[0] == "pr":
+    prs = st.setdefault("prs", [])
+    if pr_fails(args[1]):
+        done(1)
+    if args[1] == "list":
+        want = args[args.index("--head") + 1]
+        done(out=json.dumps([
+            pr_shape(p) for p in prs if p["headRefName"] == want and p["state"] == "OPEN"
+        ]))
+    if args[1] == "create":
+        n = top() + len(prs) + 1000
+        head = args[args.index("--head") + 1]
+        if any(p["headRefName"] == head and p["state"] == "OPEN" for p in prs):
+            print(f"a pull request for branch {head} already exists", file=sys.stderr)
+            done(1)
+        url = f"https://github.com/o/r/pull/{n}"
+        prs.append({
+            "number": n, "id": f"PR_{n}", "url": url, "state": "OPEN", "headRefName": head,
+            "baseRefName": args[args.index("--base") + 1], "isCrossRepository": False,
+            "title": args[args.index("--title") + 1], "body": sys.stdin.read(),
+            "headRefOid": None, "mergeCommit": None, "latestReviews": [], "comments": [],
+            "statusCheckRollup": [], "mergeable": "MERGEABLE", "autoMergeRequest": None,
+        })
+        done(out=url)
+    one = next((p for p in prs if str(p["number"]) == args[2]), None) or next(
+        (p for p in reversed(prs) if p["headRefName"] == args[2]), None)
+    if one is None:
+        print("no pull requests found", file=sys.stderr)
+        done(1)
+    if args[1] == "view":
+        done(out=json.dumps(pr_shape(one)))
+    if args[1] == "edit":
+        one["body"] = sys.stdin.read()
+        one["title"] = args[args.index("--title") + 1]
+        done(out=one["url"])
+    if args[1] == "close":
+        one["state"] = "CLOSED"
+        one["comments"].append(args[args.index("--comment") + 1])
+        done()
 if args[:2] == ["issue", "comment"]:
     find(args[2])["comments"].append(said(sys.stdin.read()))
     done()
@@ -489,6 +572,8 @@ def gh(tmp_path: Path, monkeypatch):
     monkeypatch.delenv("FAKE_GH_DEFAULT", raising=False)
     monkeypatch.delenv("FAKE_GH_NOAUTH", raising=False)
     monkeypatch.delenv("FAKE_GH_SLEEP", raising=False)
+    monkeypatch.delenv("FAKE_GH_FAIL_PR", raising=False)
+    monkeypatch.delenv("FAKE_GH_REMOTE", raising=False)
     return lambda: (
         json.loads(state.read_text(encoding="utf-8"))
         if state.exists()

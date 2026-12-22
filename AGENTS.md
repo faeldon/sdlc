@@ -95,11 +95,11 @@ and `plan.md`. `run_records.py`'s `STAGE_LIFECYCLE` declares the stages in order
 change between them and each step's guard, and `STAGES`, `SPEC_REQUIRED_FROM` and
 `PLAN_REQUIRED_FROM` are read from it: with `TIER_ARTIFACTS`, they define what `vet` requires. It
 and the tables for a patch round (`PATCH_LIFECYCLE`), a train (`TRAIN_LIFECYCLE`, and
-`MEMBER_LIFECYCLE` for each change in it) and a deploy (`DEPLOY_LIFECYCLE`) are where their states,
-moves and guards are declared. A guard a table names is read from it, never listed again inline; a
-command with none there (`mark-spec`, `write-spec`, `tell`) still compares the stage itself:
-CONTRIBUTING.md, *The lifecycle tables*. A file with two or more lines starting with `<` is an
-unfilled scaffold.
+`MEMBER_LIFECYCLE` for each change in it), a deploy (`DEPLOY_LIFECYCLE`) and a change's pull request
+(`PROPOSAL_LIFECYCLE`) are where their states, moves and guards are declared. A guard a table names
+is read from it, never listed again inline; a command with none there (`mark-spec`, `write-spec`,
+`tell`) still compares the stage itself: CONTRIBUTING.md, *The lifecycle tables*. A file with two or
+more lines starting with `<` is an unfilled scaffold.
 Frontmatter values (`id`, `depends_on:`, issue fields) are read as text (`frontmatter_list()`),
 never through YAML, which reads `012` as octal 10 and `1.10` as 1.1.
 
@@ -174,20 +174,37 @@ same way, is the one host command close runs for a landed change (`_step_deploy(
 the push and before the cleanup, never retried, nothing read into what it prints but a handover
 exit's one `command` line: `stopped` is a report key, never a failed close. Its record,
 `DEPLOY_RECORD` in the git common dir, holds it `deploying` from the `Close` commit, under the
-same lock, then `stopped` once it ends any way but exit 0, or `waiting` on an exit the base's
-`land_deploy_handover` lists, until it is done or the person's `deployed`; close holds
-`DEPLOY_LOCK` for the deploy's life, which `status` and the board try read-only
-(`deploy_running()`), and a rerun runs it only holding that lock with no `started`
-(`_step_deploy()`). Close refuses another change while the record holds one (`_open_deploys()`,
-by `DEPLOY_LIFECYCLE`'s `closes`).
+same lock (through a pull request, from the close that finds it merged), then `stopped` once it
+ends any way but exit 0, or `waiting` on an exit the base's `land_deploy_handover` lists, until it
+is done or the person's `deployed`; close holds `DEPLOY_LOCK` for the deploy's life, which `status`
+and the board try read-only (`deploy_running()`), and a rerun runs it only holding that lock with no
+`started` (`_step_deploy()`). Close refuses another change while the record holds one
+(`_open_deploys()`, by `DEPLOY_LIFECYCLE`'s `closes`).
 In this repo, close hands itself to `main`'s script and then to the merged one (`_handoff()`),
 and the commands ship runs from a change's worktree to the change's own script
 (`_own_script()`): CONTRIBUTING.md, *When a change lands*.
 
+**Landing through a pull request: `_close_pr()`,** where the base branch's `[git] land` is `"pr"`
+(`_through_pr()`, read as the deploy is). A first run of close pushes the change's own branch with
+its `Close` commit and opens a pull request through the tracker's `propose()`; a later one, by
+`run_records.proposal_state()`, waits, brings the branch up to date, or finishes it once GitHub
+merged it by rebase, checking the shape and committing and pushing nothing. The plugin never merges
+or approves one. While it waits, the `Close` commit is only on the remote branch and under
+`PROPOSED_REF`, never on the local branch, whose folder every reader needs. The record,
+`PROPOSALS` in the git common dir, says how far close got; `status` and the board read it alone,
+never the tracker (`proposal_said()`). `Sdlc-LandedVia` says how many commits to count back from
+the `Close` (`_change_base()`), whose author date is the proposal's day (`measured_at`). One yes
+covers the later runs unless what it named changed: the script words the question and says `asks`
+(`_covered()`, `_question()`), and a run records or runs only the deploy and cleanup a yes named
+(`_agreed()`, by the key `--approved` carries). It never finishes over commits the pull request
+merged without (`_unmerged()`). The factory lands nothing this way (`pr_mode_refusal()`).
+REFERENCE.md, *Landing through a pull request*; `closing.py`'s docstring.
+
 **Dropping.** `/sdlc:drop` writes the reason; `sdlc.py drop` stamps `stage: dropped` and commits
 the folder on its branch (`cmd_drop()`); close records it on `main` as a `Drop NNN-slug` merge
-that keeps `main`'s tree (`_drop_record()`). `closed_changes()`, and so release, never sees a
-dropped change; `dropped_changes()` gives them to `retro`.
+that keeps `main`'s tree (`_drop_record()`). A shipped change is dropped only while its pull request
+hasn't merged (`_undroppable()`), which close withdraws first. `closed_changes()`, and so release,
+never sees a dropped change; `dropped_changes()` gives them to `retro`.
 
 **Releasing: `unreleased()`.** `closed_changes()` is the one walk over landed changes, each
 `Close` commit on `main`'s first-parent line. `cmd_release` takes every tracked file it changed
@@ -445,10 +462,12 @@ Changing a skill or the script usually means satisfying these, so know them befo
   where `<script>` is the plugin's own: `sdlc.py`, or `factory.py` for `sdlc-factory`. Each skill
   must run its script's `config` and name the config keys listed in `READS_CONFIG`.
 - **Only the named steps push** (`tests/test_skills.py::test_only_the_named_steps_push`): no
-  skill has a `push` rule or runs `git push`; the core's one git push is in `closing.py`'s
-  `_push()`, never forced, called only by `cmd_publish`, and by `cmd_close` and `cmd_release`
+  skill has a `push` rule or runs `git push`; the core's two git pushes are in `closing.py`.
+  `_push()`, never forced, is called only by `cmd_publish`, and by `cmd_close` and `cmd_release`
   through `_push_plan()`, so each pushes only when `git.push` names it, behind the question it
-  already asks. Ship never pushes.
+  already asks. `_push_change()`, the one forced push, is called only by close's `_propose()`, for
+  a change that lands through a pull request: its own branch alone, with a lease naming the exact
+  commit expected there. Ship never pushes.
 - **Narrow `allowed-tools`** (`tests/test_skills.py`): a skill's `allowed-tools` *grants* each tool
   without a prompt for the turn that runs it; it restricts nothing. So no skill lists plain `Bash`:
   each lists a `Bash(...)` rule per command it runs, written exactly as the skill runs it (quotes

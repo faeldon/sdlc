@@ -408,7 +408,9 @@ folder on its branch, and close finishes it: the issue is closed as not planned,
 a `Drop NNN-slug` commit, a merge that keeps `main`'s files (`git merge -s ours`), so the branch's
 commits stay reachable and `-d` can delete the branch. Nothing of the change lands, but its
 number stays spent, and the retrospective counts what didn't ship and how far it got. A drop
-that stops partway is finished with `/sdlc:close`.
+that stops partway is finished with `/sdlc:close`. Where changes land through a pull request
+(`[git] land = "pr"`), a shipped change can be dropped until its pull request merges, and close
+withdraws the request first.
 
 **Each artifact has one source of truth**: its folder on the change's branch while it is open, and
 that commit, in `main`'s history, once it closes. The tracker mirrors it for reading.

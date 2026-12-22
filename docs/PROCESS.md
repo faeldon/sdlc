@@ -51,6 +51,8 @@ flowchart TD
   autopilot --> wautopilot["WAIT: /sdlc-factory:autopilot"]
   wautopilot --> landed
   wclose --> landed
+  wclose -.->|git.land is pr| proposed["a pull request, waiting on review<br/>GitHub merges it by rebase; a later close finishes the change"]
+  proposed --> landed
   plan -.->|won't ship| drop["/sdlc:drop<br/>calls: config, drop, close<br/>writes: stage: dropped, the Drop commit"]
   drop --> wdrop["WAIT: /sdlc:drop"]
   status["/sdlc:status and /sdlc:dashboard<br/>calls: status, vet, board<br/>read-only"]
@@ -119,7 +121,8 @@ Tier 2 whose spec is approved, `build` and `test` one being built and one built 
 nothing records which stage it came from. `shipped` is one ship stamped and `dropped` one drop
 stamped, each until close removes its folder. An arrow marked `by hand` is an edit of that line. A
 change built by hand may ship from any stage before `shipped`, since nothing moves its line on the
-way. `upgrade` also runs at `plan`, and leaves the stage there.
+way. `upgrade` also runs at `plan`, and leaves the stage there. `drop` takes a `shipped` change
+only while it waits on a pull request that hasn't merged.
 
 ```mermaid
 stateDiagram-v2
@@ -134,6 +137,7 @@ stateDiagram-v2
     state "plan, design or spike" as any_1
     state "plan, design, build, test or ship" as any_2
     state "plan, spike, design, build, test or ship" as any_3
+    state "plan, spike, design, build, test, ship or shipped" as any_4
     [*] --> plan: new
     plan --> design: stage, by hand
     spike --> design: stage, by hand
@@ -147,7 +151,7 @@ stateDiagram-v2
     build --> plan: upgrade
     test --> build: restart
     any_3 --> shipped: ship
-    any_3 --> dropped: drop
+    any_4 --> dropped: drop
     shipped --> [*]: close
     dropped --> [*]: close
 ```
@@ -230,4 +234,31 @@ stateDiagram-v2
     running --> waiting: close
     running --> deploying: close
     any_1 --> [*]: deployed
+```
+
+### A change's pull request: `PROPOSAL_LIFECYCLE`
+
+Where the base branch's `[git] land` is `"pr"`, the change's entry in close's record, what GitHub
+says of its pull request, and whether anything moved since close last pushed. It is `proposed`
+while it waits on GitHub, and `stale` once another change landed first, the change was shipped
+again, or a push stopped part way. `merged` and `closed` are GitHub's word, and a closed one
+reopened is proposed again. Close finishes a merged change, and ends one in any other state only
+once it is dropped.
+
+```mermaid
+stateDiagram-v2
+    proposed
+    stale
+    merged
+    closed
+    state "merged, proposed, stale or closed" as any_1
+    [*] --> proposed: close
+    stale --> proposed: close
+    proposed --> stale: by hand
+    proposed --> merged: by hand
+    stale --> merged: by hand
+    proposed --> closed: by hand
+    stale --> closed: by hand
+    closed --> proposed: by hand
+    any_1 --> [*]: close
 ```

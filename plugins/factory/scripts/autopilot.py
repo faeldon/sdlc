@@ -2136,6 +2136,8 @@ def preview(main: Path, bounds: dict, goal_arg: str | None = None) -> dict:
     the skill writes next is ignored (520). A `goal_arg` the doc doesn't hold open is under
     `refusals`; with no goal, the question is None and `warnings` says so."""
     cfg, warnings = autopilot_config(main)
+    if why := factory.landing.pr_mode_refusal(main, []):
+        return {"refusals": [why], "warnings": warnings}
     items, direction, why = status_read(main)
     proposed, alts = propose_goal(direction, items, bounds)
     if (goal_arg or "").strip():
@@ -2210,6 +2212,8 @@ def preview(main: Path, bounds: dict, goal_arg: str | None = None) -> dict:
 
 def begin_refusals(main: Path, bounds: dict, cfg: dict) -> list[str]:
     refusals = []
+    if why := factory.landing.pr_mode_refusal(main, []):
+        refusals.append(why)
     if not cfg["enabled"]:
         refusals.append("the base branch's .sdlc/factory.toml has no [autopilot] enabled = true")
     if not factory.load_config(main)[0]["land"]["auto"]:

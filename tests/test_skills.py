@@ -668,6 +668,33 @@ def test_close_lands_mirrors_and_removes_through_the_script_and_never_by_hand() 
     )
 
 
+CLOSE_QUESTION = (
+    "> `Close NNN-slug: fast-forward <git.base> to it, archive it to <where>, commit the removal "
+    'of .sdlc/work/NNN-slug/ as "Close NNN-slug", then remove its worktree and delete its branch? '
+    "(yes / no)`"
+)
+
+
+def test_a_pull_request_s_question_is_the_script_s() -> None:
+    """527 R30: under close's one WAIT heading, a run that lands through a pull request asks what
+    `close --check` worded, whole, and is skipped only on the script's `asks: false`; the skill
+    words none of it. A local close's question is as it was."""
+    text = (ROOT / "skills" / "close" / "SKILL.md").read_text(encoding="utf-8")
+    side = (ROOT / "skills" / "close" / "pull-request.md").read_text(encoding="utf-8")
+    assert len(re.findall(r"^#+ .*WAIT", text + side, re.M)) == 1
+    wait = " ".join(text.split("## Step 2")[1].split("## Step 3")[0].split())
+    assert CLOSE_QUESTION in wait
+    assert "When the JSON's `land` is `pr`, ask its `question` instead, word for word" in wait
+    assert "its `preview` as the `preview`" in wait
+    assert "Only when its `asks` is `false` is there nothing to ask" in wait
+    # Worded once, by the script: every kind it asks, none of them in the skill.
+    body = _function((ROOT / "scripts" / "closing.py").read_text(encoding="utf-8"), "_question")
+    for start in ("Propose {b}:", "Propose {b} again:", "Keep {b} waiting", "Finish {b}, merged"):
+        assert start in body
+        assert start.replace("{b}", "NNN-slug") not in text + side
+    assert "`question`" in side and "`asks`" in side
+
+
 def _function(source: str, name: str) -> str:
     return source.split(f"\ndef {name}(")[1].split("\ndef ")[0]
 
@@ -687,19 +714,71 @@ def _defining(sources: list[str], name: str) -> str:
     return next(text for text in sources if f"\ndef {name}(" in text)
 
 
-def test_the_push_guard_reaches_closing_py() -> None:
-    """153 R8: `_push()` lives in `closing.py`; the guard reads it, and a second push planted
-    there is one more than the one."""
+# The one forced push's lease (527 R12): the exact commit expected on the change's own branch, or
+# `''`, git's word for no branch there yet.
+LEASE = "f\"--force-with-lease={ref}:{expected or ''}\""
+
+
+def _push_faults(sources: list[str]) -> list[str]:
+    """What is wrong with the core's pushes: more than `_push()`'s, unforced, and
+    `_push_change()`'s, forced only by a lease that names a commit; or another caller of that."""
+    faults = []
+    plain = _function(_defining(sources, "_push"), "_push")
+    leased = _function(_defining(sources, "_push_change"), "_push_change")
+    found = [len(GIT_PUSH.findall(text)) for text in ("\n".join(sources), plain, leased)]
+    if found != [2, 1, 1]:
+        faults.append(f"pushes in the core, in _push() and in _push_change(): {found}")
+    call = next((line for line in plain.splitlines() if GIT_PUSH.search(line)), "")
+    if "force" in call or '"-f"' in call:
+        faults.append(f"_push() forces: {call.strip()}")
+    if leased.count(LEASE) != 1 or re.search(r"""["']-(-force|f["'])""", leased.replace(LEASE, "")):
+        faults.append("_push_change() forces without its lease")
+    if callers := _callers_of(sources, "_push_change") - {"_propose"}:
+        faults.append(f"_push_change() is called by {sorted(callers)}")
+    return faults
+
+
+def _callers_of(sources: list[str], callee: str) -> set[str]:
+    call = re.compile(rf"(?<!\w){callee}\(")
+    return {
+        name
+        for text in sources
+        for name in re.findall(r"\ndef (\w+)\(", text)
+        if name != callee and call.search(_function(text, name).replace(f"def {callee}(", ""))
+    }
+
+
+@pytest.mark.parametrize(
+    "said, planted",
+    [
+        ("pushes in the core", ("\ndef _say_next(", '\ndef _other(home):\n    '
+                                '_git(home, "push", "origin", "x")\n\n\ndef _say_next(')),
+        ("without its lease", (LEASE, '"--force"')),
+        ("without its lease", (LEASE, 'f"--force-with-lease={ref}"')),
+        ("without its lease", (LEASE, '"--force-with-lease"')),
+        ("without its lease", (LEASE, LEASE + ', "-f"')),
+        ("_push() forces", ('"push", "-q", remote, ref]', '"push", "-q", "--force", remote, ref]')),
+        ("is called by", ("\ndef _wait(c: _Close) -> int:\n",
+                          "\ndef _wait(c: _Close) -> int:\n    _push_change()\n")),
+    ],
+)  # fmt: skip
+def test_the_push_guard_reaches_closing_py(said, planted) -> None:
+    """153 R8, 527 R12: both pushes live in `closing.py`; the guard reads it, and fails on a third
+    push planted there, a bare force, a lease that names no commit, `_push()` gaining a force, or
+    another caller of the forced one."""
+    assert "closing.py" in CORE_SOURCES and _push_faults(_core_sources()) == []
     closing = (ROOT / "scripts" / "closing.py").read_text(encoding="utf-8")
-    assert "closing.py" in CORE_SOURCES and len(GIT_PUSH.findall(closing)) == 1
-    planted = closing + '\ndef _other(home):\n    _git(home, "push", "origin", "x")\n'
-    assert len(GIT_PUSH.findall(planted)) == 2
+    assert closing.count(planted[0]) == 1, planted[0]
+    faults = _push_faults([closing.replace(*planted)])
+    assert len(faults) == 1 and said in faults[0], faults
 
 
 def test_only_the_named_steps_push() -> None:
-    """The production gate: no skill pushes, and the script pushes in one function, `_push()`,
-    called by publish behind its own approval, and by close and release only when `git.push`
-    names them, behind the question each already asks. Ship never pushes."""
+    """The production gate: no skill pushes, and the script pushes in two functions. `_push()`,
+    never forced, is called by publish behind its own approval, and by close and release only when
+    `git.push` names them, behind the question each already asks. `_push_change()` (527), leased,
+    of the change's own branch, is called by close alone, when the change lands through a pull
+    request. Ship never pushes."""
     for skill in SKILLS:
         rules = [r for r in _bash_rules(skill) if "push" in r]
         pushes = [c for c in _block_commands(_skill_text(skill)) if "git push" in c]
@@ -709,27 +788,16 @@ def test_only_the_named_steps_push() -> None:
     # The core's code, retro's and closing's halves included, so a push added there counts as
     # one outside.
     sources = _core_sources()
-    source = "\n".join(sources)
-    body = _function(_defining(sources, "_push"), "_push")
-    git_push = GIT_PUSH
-    assert len(git_push.findall(source)) == len(git_push.findall(body)) == 1, "a push outside"
-    call = next(line for line in body.splitlines() if git_push.search(line))
-    assert "force" not in call and '"-f"' not in call, call
-
-    def callers_of(callee: str) -> set[str]:
-        call = re.compile(rf"(?<!\w){callee}\(")
-        return {
-            name
-            for text in sources
-            for name in re.findall(r"\ndef (\w+)\(", text)
-            if name != callee and call.search(_function(text, name).replace(f"def {callee}(", ""))
-        }
+    assert _push_faults(sources) == []
+    assert _callers_of(sources, "_push_change") == {"_propose"}
+    assert _callers_of(sources, "_propose") == {"_close_pr"}
+    assert _callers_of(sources, "_close_pr") == {"cmd_close"}
 
     # Close pushes in its own `push` step (172), which only its run of the steps calls, once
     # `_close_preview()` has read `git.push` through `_push_plan()`.
-    callers = callers_of("_push")
+    callers = _callers_of(sources, "_push")
     assert callers == {"cmd_publish", "_step_push", "cmd_release"}, callers
-    assert callers_of("_step_push") == {"_run_close_steps"}
+    assert _callers_of(sources, "_step_push") == {"_run_close_steps"}
     for name in ("_close_preview", "cmd_release"):
         text = _defining(sources, name)
         assert "_push_plan(" in _function(text, name), f"{name} pushes without git.push"

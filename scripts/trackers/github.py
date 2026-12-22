@@ -51,6 +51,50 @@ CI_FIELDS = "databaseId,workflowName,status,conclusion,url,headSha"
 CI_LIMIT = 50
 
 
+# A pull request as `proposal()` reads it (527).
+PR_FIELDS = (
+    "number,url,state,headRefOid,mergeCommit,latestReviews,statusCheckRollup,mergeable,"
+    "autoMergeRequest"
+)
+# What the repo allows, each `proposal(None)` key by GitHub's name for it.
+ALLOWS = {
+    "rebase": "rebaseMergeAllowed", "squash": "squashMergeAllowed",
+    "merge": "mergeCommitAllowed", "auto_merge": "autoMergeAllowed",
+}  # fmt: skip
+ALLOWS_QUERY = (
+    "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { "
+    + " ".join(ALLOWS.values())
+    + " } }"
+)
+# Auto-merge by rebase, asked for by the mutation and never by `gh`'s own merge command, which
+# merges at once a pull request nothing blocks. The mutation refuses such a one instead, and one
+# whose head isn't the commit named, which somebody pushed since.
+AUTO_MERGE = (
+    "mutation($id: ID!, $head: GitObjectID) { enablePullRequestAutoMerge(input: "
+    "{pullRequestId: $id, expectedHeadOid: $head, mergeMethod: REBASE}) { clientMutationId } }"
+)
+# A check's or a commit status's words that are not a pass: still going, and failed.
+PR_PENDING = ("PENDING", "EXPECTED")
+PR_PASSED = ("SUCCESS", "NEUTRAL", "SKIPPED")
+
+
+def checks_state(rollup: list[dict]) -> str:
+    """A pull request's checks in one word, `failing`, `pending`, `passing` or `none`, from
+    GitHub's rollup, where a check run says `status` and `conclusion` and a commit status says
+    `state`. Pure, so it is tested on every platform."""
+    said = []
+    for one in rollup:
+        if one.get("state"):
+            said.append(one["state"])
+        else:
+            said.append(one.get("conclusion") if one.get("status") == "COMPLETED" else "PENDING")
+    if not said:
+        return "none"
+    if any(s not in (*PR_PENDING, *PR_PASSED) for s in said):
+        return "failing"
+    return "pending" if any(s in PR_PENDING for s in said) else "passing"
+
+
 def ci_state(runs: list[dict]) -> tuple[str, str | None]:
     """(state, why) for a commit's workflow runs: `red` when a completed run concluded in
     `CI_RED`, else `pending` while one hasn't completed, else `green`; `unknown`, with why, when
@@ -140,6 +184,136 @@ class Tracker:
         ]  # fmt: skip
         state, why = ci_state(runs)
         return {"state": state, "runs": runs, "why": why}
+
+    def proposal(self, ref: int | str | None) -> dict:
+        """The pull request `ref` (its number, or its branch) as GitHub has it now: `{number, url,
+        state, head, sha, approvals, checks, mergeable, auto_merge, why}`. `state` is `open`,
+        `merged`, `closed` or, whenever it can't be read, `unknown` with `why`; `head` is the
+        branch's tip and `sha` the commit it merged as; `auto_merge` is on only by rebase. With
+        `ref` None, what the repo allows instead: `{rebase, squash, merge, auto_merge, why}`, each
+        None when it can't be read."""
+        if ref is None:
+            return self._allows()
+        seen = self._gh("pr", "view", str(ref), "--json", PR_FIELDS)
+        try:
+            pr = json.loads(seen.stdout) if seen.returncode == 0 else None
+        except json.JSONDecodeError:
+            pr = None
+        state = str((pr or {}).get("state") or "").lower()
+        if not isinstance(pr, dict) or state not in ("open", "merged", "closed"):
+            why = seen.stderr.strip() or f"gh pr view gave no state for {ref}"
+            return {"number": None, "url": None, "state": "unknown", "head": None, "sha": None,
+                    "approvals": None, "checks": None, "mergeable": None, "auto_merge": None,
+                    "why": why}  # fmt: skip
+        auto = (pr.get("autoMergeRequest") or {}).get("mergeMethod")
+        return {
+            "number": pr["number"],
+            "url": pr["url"],
+            "state": state,
+            "head": pr.get("headRefOid"),
+            "sha": (pr.get("mergeCommit") or {}).get("oid"),
+            "approvals": sum(r.get("state") == "APPROVED" for r in pr.get("latestReviews") or []),
+            "checks": checks_state(pr.get("statusCheckRollup") or []),
+            "mergeable": str(pr.get("mergeable") or "unknown").lower(),
+            "auto_merge": auto == "REBASE",
+            "why": f"auto-merge is on with {auto}, not REBASE" if auto not in (None, "REBASE")
+            else None,
+        }  # fmt: skip
+
+    def _allows(self) -> dict:
+        # `gh` fills `{owner}` and `{repo}` in from the checkout's own remote.
+        seen = self._gh(
+            "api", "graphql", "-F", "owner={owner}", "-F", "name={repo}",
+            "-f", f"query={ALLOWS_QUERY}",
+        )  # fmt: skip
+        try:
+            repo = json.loads(seen.stdout)["data"]["repository"]
+            allows = {key: repo[name] for key, name in ALLOWS.items()}
+            return {**allows, "signed_in": True, "why": None}
+        except (ValueError, KeyError, TypeError):
+            why = seen.stderr.strip() or "GitHub didn't say what the repo allows"
+            # `gh` asks for a sign-in by exit 4, or in its answer to a token GitHub refused.
+            out = seen.returncode == 4 or "gh auth login" in why
+            return {**dict.fromkeys(ALLOWS), "signed_in": False if out else None, "why": why}
+
+    def owns(self, change: dict) -> str | None:
+        """Why issue `change["id"]` isn't the one this change was numbered from, or None when it
+        is: a pull request that says `Closes #N` for a number that came from anywhere else would
+        close somebody's issue as it merged. Reads the network."""
+        if self._change_issue(change):
+            return None
+        return f"no issue #{int(change['id'])} labelled {ARCHIVE_LABEL} and marked for it"
+
+    def closing(self, numbers: list[int]) -> str:
+        """The lines that have GitHub close each of these issues as the pull request whose text
+        holds them merges."""
+        return "\n".join(f"Closes #{n}" for n in numbers)
+
+    def propose(self, change: dict) -> dict:
+        """Open a pull request from the pushed `change["branch"]` into `change["base"]`, or bring
+        the one already open from it up to date, then turn on auto-merge by rebase for the
+        pushed commit `change["sha"]`: `{number, url, auto_merge, why, error}`. `why` is
+        GitHub's reason when auto-merge stays off, which is never a failure; `error` why there is no
+        pull request. A None `title` leaves an open one's text as it is. With `withdraw`, a reason,
+        it closes the open one with that comment instead, and having none is fine, `number` None
+        then. It never merges, approves or reviews."""
+        out = {"number": None, "url": None, "auto_merge": False, "why": None, "error": None}
+        branch, base = change["branch"], change["base"]
+        listed = self._gh(
+            "pr", "list", "--head", branch, "--state", "open", "--json",
+            "number,url,id,isCrossRepository,baseRefName,autoMergeRequest",
+        )  # fmt: skip
+        try:
+            found = json.loads(listed.stdout) if listed.returncode == 0 else None
+        except json.JSONDecodeError:
+            found = None
+        if found is None:
+            return {**out, "error": f"gh pr list failed: {listed.stderr.strip()}"}
+        # A fork can hold a branch of the same name: only this repo's own is the change's.
+        pr = next((p for p in found if not p.get("isCrossRepository")), None)
+        if change.get("withdraw"):
+            if pr is None:
+                return out
+            made = self._gh("pr", "close", str(pr["number"]), "--comment", change["withdraw"])
+            err = f"gh pr close failed: {made.stderr.strip()}" if made.returncode else None
+            return {**out, "number": pr["number"], "url": pr["url"], "error": err}
+        text = ["--title", change["title"] or "", "--body-file", "-"]
+        if pr is None:
+            made = self._gh("pr", "create", "--head", branch, "--base", base, *text,
+                            stdin=change["body"])  # fmt: skip
+            if made.returncode != 0:
+                return {**out, "error": f"gh pr create failed: {made.stderr.strip()}"}
+            out["url"] = _url(made)
+            seen = self._gh("pr", "view", out["url"].rsplit("/", 1)[-1], "--json",
+                            "number,url,id,autoMergeRequest")  # fmt: skip
+            try:
+                pr = json.loads(seen.stdout) if seen.returncode == 0 else {}
+            except json.JSONDecodeError:
+                pr = {}
+            number = out["url"].rsplit("/", 1)[-1]
+            pr = {"number": int(number) if number.isdigit() else None, "url": out["url"], **pr}
+        elif change["title"] is not None or pr.get("baseRefName") != base:
+            moved = ["--base", base] if pr.get("baseRefName") != base else []
+            said = text if change["title"] is not None else []
+            made = self._gh("pr", "edit", str(pr["number"]), *moved, *said, stdin=change["body"])
+            if made.returncode != 0:
+                return {**out, "number": pr["number"], "url": pr["url"],
+                        "error": f"gh pr edit failed: {made.stderr.strip()}"}  # fmt: skip
+        on, why = self._auto_merge(pr, change["sha"])
+        return {**out, "number": pr["number"], "url": pr["url"], "auto_merge": on, "why": why}
+
+    def _auto_merge(self, pr: dict, head: str) -> tuple[bool, str | None]:
+        """Turn on auto-merge by rebase for `pr` while its head is the commit `head`, unless it is
+        on already: (on, why not)."""
+        if (pr.get("autoMergeRequest") or {}).get("mergeMethod") == "REBASE":
+            return True, None
+        if not pr.get("id"):
+            return False, "GitHub gave no id for the pull request"
+        made = self._gh("api", "graphql", "-f", f"id={pr['id']}", "-f", f"head={head}",
+                        "-f", f"query={AUTO_MERGE}")  # fmt: skip
+        if made.returncode == 0:
+            return True, None
+        return False, made.stderr.strip() or "GitHub refused auto-merge"
 
     def readiness(self) -> list[tuple[str, str, str]]:
         authed = subprocess.run(["gh", "auth", "token"], capture_output=True).returncode == 0
@@ -795,6 +969,11 @@ class Tracker:
         change, on a repo whose default branch is the base branch close lands on (`base`).
         Otherwise close closes it, and `closed_because` says why for a shipped one."""
         if change.get("stage") == "dropped":
+            return False
+        if change.get("pull_request"):
+            # Its `Close` commit is on the base branch already: GitHub closed the issue as the
+            # pull request merged, and close closes one it left open.
+            self.closed_because = "its pull request has merged"
             return False
         branch, why = self._default_branch()
         base = change.get("base")

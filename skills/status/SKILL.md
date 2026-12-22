@@ -62,9 +62,10 @@ waiting on the person.
 `■ Building`, `■ Ready` and `■ Landing`, each with its count, an empty one alone. They are the
 board's columns by the same rule, so a change is under the heading its card is in. `Landing` holds
 the shipped or dropped changes waiting on close, each a `→ /sdlc:close NNN` line (`→
-/sdlc-factory:land NNN` for one a stopped train put back), and a factory landing in flight. While a
-patch round runs on a put-back change, its line is a wait instead, `→ the factory is patching it, in
-patch round <k>: wait for it …`: say it as the wait it is, never as a landing to run.
+/sdlc-factory:land NNN` for one a stopped train put back, and what it waits on, its step and its URL
+for one with a pull request), and a factory landing in flight. While a patch round runs on a put-back
+change, its line is a wait instead, `→ the factory is patching it, in patch round <k>: wait for it
+…`: say it as the wait it is, never as a landing to run.
 
 **`■ Train`, when it shows, comes after the board's states**: the landing train under way, each of
 its changes in order (landed, put back, or at its landing step), then whether its loop is running
@@ -225,7 +226,10 @@ flight gives no step, but for a landing under pick 2, the side file's among them
 2. Landing. A stopped or waiting deploy (a `⧗` line under `■ Needs you`) first, by what its line says
    to do: close refuses every other change while one is open. Then a `→ /sdlc:close NNN` line under
    `Landing`: `/sdlc:close NNN` lands it; a `→ /sdlc-factory:land NNN` line, a change a stopped train
-   put back, lands through the factory. Never a line that says to wait for a patch round.
+   put back, lands through the factory. Never a line that says to wait for a patch round. One that
+   waits on a pull request names its step in its line: give that step, but one only `waiting on
+   review` goes after every other pick's step, as `/sdlc:close NNN`, which finds out whether it has
+   merged.
 3. Every change under `■ Needs you` or `■ Stalled`, though it was touched a moment ago, and a quiet
    one already at `stage: build` or later — finish what's started before opening more. Its command is
    the one its `needs you:`, `stalled at` or `→` line names, and its `⚠` lines are the why.

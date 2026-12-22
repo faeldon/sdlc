@@ -55,6 +55,7 @@ CLOSING_NAMES = {
     "_main_lock",
     "_inherit_lock",
     "cmd_close",
+    "cmd_pr_check",
     "_close_commit",
     "_drop_record",
     "_handoff",
@@ -1260,7 +1261,7 @@ def test_close_keys_are_config_keys() -> None:
     sdlc = _load("sdlc_close_keys", SDLC_PY)
     factory = _load("factory_close_keys", FACTORY_PY)
     keys = factory.landing.CLOSE_KEYS
-    assert len(keys) == 8 and len(set(keys)) == 8, keys
+    assert len(keys) == 9 and len(set(keys)) == 9 and ("git", "land") in keys, keys
     assert keys[-1] == ("release", "remote"), keys
     missing = [f"{s}.{k}" for s, k in keys if k not in sdlc.CONFIG_KEYS.get(s, {})]
     assert not missing, missing
@@ -1571,6 +1572,11 @@ GIT_OVERRIDES = {
     ],
     ("sdlc.py", "_fetch_notes"): ["{'GIT_TERMINAL_PROMPT': '0'}"],
     ("closing.py", "_push"): ["{'GIT_TERMINAL_PROMPT': '0'}"],
+    # 527: a pull request's own reads and its one push, and its `Close` commit made off any index.
+    ("closing.py", "_ask_remote"): ["{'GIT_TERMINAL_PROMPT': '0'}"],
+    ("closing.py", "_push_change"): ["{'GIT_TERMINAL_PROMPT': '0'}"],
+    ("closing.py", "_pr_tree"): ["{'GIT_INDEX_FILE': str(Path(tmp) / 'index')}"],
+    ("closing.py", "_pr_commit"): ["{'GIT_AUTHOR_DATE': proposed}"],
     ("updates.py", "latest_release"): ["{'GIT_TERMINAL_PROMPT': '0'}"],
     # 439: the person's `hosts --fetch`, one host's base branch into its tracking ref.
     ("retro.py", "fetch_host"): ["{'GIT_TERMINAL_PROMPT': '0'}"],
@@ -1590,6 +1596,9 @@ GIT_ENV_GIVEN = {
     ("sdlc.py", "_go_on"): ["git_env(over)"],
     ("sdlc.py", "_fetch_notes"): ["git_env({'GIT_TERMINAL_PROMPT': '0'})"],
     ("closing.py", "_push"): ["sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"],
+    ("closing.py", "_ask_remote"): ["sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"],
+    ("closing.py", "_push_change"): ["sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"],
+    ("closing.py", "_git_bytes"): ["sdlc.git_env(env)"],
     ("updates.py", "latest_release"): ["sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"],
     ("retro.py", "fetch_host"): ["sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"],
     ("landing.py", "_git_run"): ["factory.git_env(env)"] * 2,
@@ -1597,7 +1606,7 @@ GIT_ENV_GIVEN = {
     ("factory.py", "worktree_tree"): ["git_env({'GIT_INDEX_FILE': str(temp)})"],
 }
 # The wrappers that take a caller's overrides and hand them to `git_env()`.
-GIT_FORWARDERS = {"_git_env", "_go_on", "_git_run", "_rebase_settling"}
+GIT_FORWARDERS = {"_git_env", "_go_on", "_git_run", "_git_bytes", "_rebase_settling"}
 
 
 def test_each_git_call_keeps_its_overrides() -> None:
@@ -1655,6 +1664,17 @@ GIT_PASSED = {
         ("git_env", "{'GIT_TERMINAL_PROMPT': '0'}"),
         ("run", "sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"),
     ],
+    ("closing.py", "_ask_remote"): [
+        ("git_env", "{'GIT_TERMINAL_PROMPT': '0'}"),
+        ("run", "sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"),
+    ],
+    ("closing.py", "_push_change"): [
+        ("git_env", "{'GIT_TERMINAL_PROMPT': '0'}"),
+        ("run", "sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"),
+    ],
+    ("closing.py", "_git_bytes"): [("git_env", "env"), ("run", "sdlc.git_env(env)")],
+    ("closing.py", "_pr_tree"): [("_git_bytes", "env")],
+    ("closing.py", "_pr_commit"): [("_git_bytes", "dated")],
     ("updates.py", "latest_release"): [
         ("git_env", "{'GIT_TERMINAL_PROMPT': '0'}"),
         ("run", "sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"),
@@ -1700,7 +1720,7 @@ def _passed(fn: ast.FunctionDef) -> list[tuple[str, ast.expr]]:
                 continue
             if not (env.args or env.keywords):
                 continue
-        elif name not in {*GIT_PASSED_AT, "_git_run", "git_env"}:
+        elif name not in {*GIT_PASSED_AT, "_git_run", "_git_bytes", "git_env"}:
             continue
         if env is not None:
             rows.append((name, env))

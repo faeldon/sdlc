@@ -8221,3 +8221,49 @@ def test_every_single_line_land_blocks_writes_is_an_item_of_its_own() -> None:
         assert (None, single.strip()) in items, (single, items)
     assert ("Person's steps", "upload the build") in items, items
     assert ("Skills' cases", "failed: one") in items, items
+
+
+# ------------------------------------------------------- landing through a pull request (527)
+
+
+def _pr_mode(root: Path) -> None:
+    """Commit `[git] land = "pr"` on the base branch."""
+    (root / ".sdlc").mkdir(exist_ok=True)
+    (root / ".sdlc" / "config.toml").write_text('[git]\nland = "pr"\n', encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "land through a pull request")
+
+
+@pytest.mark.parametrize("step", ["land-check", "land", "land --close"])
+def test_the_factory_never_lands_in_pr_mode(tmp_path, capsys, step) -> None:
+    """527 R28: each refuses before any write, naming the two steps that land a change by hand; a
+    `pr` only the main checkout's own file holds changes nothing."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "one", "one's")
+    (root / ".sdlc").mkdir(exist_ok=True)
+    (root / ".sdlc" / "config.toml").write_text('[git]\nland = "pr"\n', encoding="utf-8")
+    assert factory.landing.pr_mode_refusal(root, ["001"]) is None
+    _pr_mode(root)
+    before = _git(tree, "status", "--porcelain"), _git(root, "for-each-ref")
+    call = {
+        "land-check": (factory.landing.cmd_land_check, root, []),
+        "land": (factory.landing.cmd_land, tree, "001", "person"),
+        "land --close": (factory.landing.cmd_land_close, tree, "001"),
+    }[step]
+    code, out = _run(capsys, *call)
+    assert code == 1 and len(out["refusals"]) == 1, out
+    assert "/sdlc:ship 001, then /sdlc:close 001" in out["refusals"][0]
+    assert "batch" not in out
+    assert (_git(tree, "status", "--porcelain"), _git(root, "for-each-ref")) == before
+
+
+@needs_uv
+def test_a_change_that_turns_pr_mode_on_is_named_at_its_landing(tmp_path, capsys) -> None:
+    """527 R28: `git.land` is a close key, so the landing's question says who sets it."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "sets", "sets'")
+    _sets(tree, '[git]\nland = "pr"\n')
+    _, out = _run(capsys, factory.landing.cmd_land_check, root, [])
+    (entry,) = out["batch"]
+    assert entry.get("commands") == [{"key": "git.land", "base": "unset", "lands": '"pr"'}]
+    assert out["clear"] is False and "git.land" in out["shown"]

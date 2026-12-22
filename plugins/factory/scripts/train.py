@@ -469,6 +469,8 @@ def _train_begin(
 ) -> int:
     if why := factory.by_refusal(main, by):
         return factory.emit({"refusals": [why]}, 1)
+    if why := factory.landing.pr_mode_refusal(main, idents):
+        return factory.emit({"refusals": [why]}, 1)
     state, records = factory.read_train(main), factory.run_records
     at = records.train_state(state, train_running(main))
     if at not in records.TRAIN_LIFECYCLE["begins"]:

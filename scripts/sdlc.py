@@ -139,7 +139,7 @@ HELP_ORDER = (
     "status", "new", "vet", "ship", "next", "undone", "bugs", "inbox-commit", "intake",
     "closes", "preflight", "mark-triaged", "needs-info", "next-entry", "nits", "groups", "checks",
     "findings", "accept", "gate", "cases", "run-cases", "drop", "upgrade", "base", "resolve",
-    "close", "deployed", "sync", "lookup", "config", "readiness", "drift", "record",
+    "close", "deployed", "pr-check", "sync", "lookup", "config", "readiness", "drift", "record",
     "setup-commit", "reset", "update",
     "uninstall", "context", "unreleased", "release", "publish", "retro", "retro-commit", "board",
 )  # fmt: skip
@@ -408,6 +408,10 @@ CONFIG_KEYS: dict[str, dict[str, object]] = {
         # where `archive.target` is github, so a closed change's issue closes as close ends, and
         # none elsewhere (`_resolve_docs`); `[]` leaves every push to /sdlc:publish.
         "push": None,
+        # How close lands a change (527), one of `LAND_MODES`: `local` fast-forwards the base
+        # branch here; `pr` opens a pull request GitHub merges by rebase. Read by close from the
+        # base branch's commit, so a change can't choose its own way in.
+        "land": "local",
         # `status` and close's report suggest a push once this many closed changes sit on the base
         # branch and not on the remote; 0 turns the nudge off.
         "nudge_after_changes": 1,
@@ -480,6 +484,8 @@ INT_MAX = {"timeout": 1800}
 BOOL_KEYS = ("transcripts", "attribution", "close_cleanup_runs")
 # The steps `git.push` may name.
 PUSH_POINTS = ("close", "release")
+# How close lands a change, `[git] land`: here, or through a pull request (527).
+LAND_MODES = ("local", "pr")
 # A `[cases]` table naming one command of its two, which reads as none (313 R2).
 CASES_HALF = "cases.scope and cases.run go together: neither is read"
 # What one `[[release.unit]]` may hold, each key's kind: a list of paths, or a string. The strings
@@ -712,6 +718,11 @@ def _apply_config(cfg: dict, data: dict) -> list[str]:
                     cfg[section][key] = value
                 else:
                     warnings.append(f"git.push must be a list of {' and '.join(PUSH_POINTS)}")
+            elif (section, key) == ("git", "land"):
+                # Kept even when wrong, so close refuses the value by name and never guesses.
+                cfg[section][key] = str(value)
+                if value not in LAND_MODES:
+                    warnings.append(f"git.land must be {' or '.join(LAND_MODES)}, got {value!s}")
             elif key in BOOL_KEYS:
                 if isinstance(value, bool):
                     cfg[section][key] = value
@@ -987,7 +998,8 @@ def cmd_config(root: Path) -> int:
         "metrics": cfg["metrics"],
         # This checkout's lists; ship's `risk` reads the base branch's, which a change can't edit.
         "review": cfg["review"],
-        "git": cfg["git"],
+        # `land` only once it isn't the default, so a host that never set it sees nothing new.
+        "git": {k: v for k, v in cfg["git"].items() if (k, v) != ("land", LAND_MODES[0])},
         # This checkout's; `_limited()` and `_cases_report()` read the base branch's, which a change
         # can't edit.
         "checks": cfg["checks"],
@@ -4978,6 +4990,68 @@ def _write_deploy_record(home: Path, change: str, entry: dict | None) -> str | N
     return None
 
 
+# Each change landing through a pull request (527), by change folder name, in the git common dir:
+# `number` and `url`, the pull request; `commit`, `commits` and `base`, the change's tip, how many
+# commits it has and the base commit it sits on; `close`, its `Close` commit, and `pushed`, the sha
+# last pushed to its branch; `told`, the change's commit whose text the pull request shows;
+# `seen`, the tracker's last answer and when; `approved`, the deploy and cleanup commands the yes
+# covered; `landed`, the merged `Close`, once close began to finish it. Written by close alone,
+# under `_main_lock()`, and gone with the change's branch; `status` and the board only read it.
+PROPOSALS = "sdlc-proposals.json"
+# The commit close last pushed for a change, kept from git's own pruning while the branch here
+# stays at the change's commit.
+PROPOSED_REF = "refs/sdlc/proposed/"
+
+
+def proposals(home: Path) -> dict[str, dict]:
+    """Every proposed change's entry, by change folder name; {} when there is none or the file
+    won't read. Writes nothing."""
+    where = git_common_dir(home)
+    try:
+        data = json.loads((where / PROPOSALS).read_text(encoding="utf-8")) if where else {}
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(v, dict)}
+
+
+# What a person does to a pull request GitHub won't merge by itself: never a squash.
+BY_HAND_MERGE = "Rebase and merge on GitHub"
+
+
+def proposal_said(change: str, entry: dict | None, behind: int | None = None) -> dict | None:
+    """What a shipped change waiting on its pull request waits on, for `status` and the board, from
+    its record alone: `{said, url}`, the words with the next step in them when there is one, and the
+    pull request's link; None with no record. It is what close last saw, never what GitHub says
+    now, so a merge shows only as the wait it was until close reads it, and the wait names close."""
+    if entry is None:
+        return None
+    number, seen, url = change.split("-")[0], entry.get("seen") or {}, entry.get("url")
+    state = run_records.proposal_state(entry, None, False)
+    again = f"/sdlc:close {number}"
+    if state is None:
+        said = f"its pull request isn't open yet: {again}"
+    elif seen.get("problem") == "shape":
+        said = (
+            "merged in a shape that won't count it: "
+            f"`sdlc.py close {number} --unrecorded` finishes it"
+        )
+    elif state == "merged":
+        said = f"merged: {again} finishes it"
+    elif state == "closed":
+        said = f"pull request closed: /sdlc:drop {number} ends it, or reopen it, then {again}"
+    elif seen.get("problem") == "conflict" or seen.get("mergeable") == "conflicting":
+        said = f"conflicts with the base branch: /sdlc:ship {number}, then {again}"
+    elif behind:
+        said = f"waiting on review, behind by {behind}: {again} brings it up to date"
+    elif seen.get("auto_merge") is False:
+        said = f"waiting on review, auto-merge is off: once approved, {BY_HAND_MERGE}, then {again}"
+    else:
+        said = f"waiting on review: {again} once it has merged"
+    return {"said": said, "url": url}
+
+
 def deploy_ended(entry: dict) -> str:
     """How a stopped deploy ended, as the parentheses of its line say it (488 R8), from its own
     fields: `exit <n>`; with no exit, its `why`, after `never ran: ` unless a close had started it
@@ -5151,6 +5225,15 @@ def cmd_deployed(root: Path, ident: str) -> int:
 )
 def cli_deployed(root: Path, home: Path, args) -> int:
     return cmd_deployed(root, args.id)
+
+
+@command(
+    "pr-check",
+    'what this repo needs before [git] land = "pr", each met, unmet or unknown with what to do; '
+    "reads the remote and GitHub and changes nothing; exit 1 when one is unmet",
+)
+def cli_pr_check(root: Path, home: Path, args) -> int:
+    return closing.cmd_pr_check(root)
 
 
 def _vouch(root: Path, folder: Path, path: Path, text: str) -> None:
@@ -6850,9 +6933,9 @@ def _own_untracked(tree: Path, path: Path) -> tuple[list[str], list[str]]:
 
 
 # A dropped change says why under this heading of its intent, and its frontmatter's `dropped_at:`
-# says how far it got: one of these.
+# says how far it got: one of these. `shipped` only of one whose pull request never merged (527).
 DROPPED = "Dropped"
-REACHED = (*(s for s in STAGES if s not in ("shipped", "dropped")), "unknown")
+REACHED = (*(s for s in STAGES if s != "dropped"), "unknown")
 # What `new` writes beside a change's folder, committed with it whether it ships or is dropped.
 STATE_FILES = (LAST_ID,)
 
@@ -6909,12 +6992,39 @@ def _reached_before(tree: Path, rel: str) -> str:
     return "unknown"
 
 
+def _undroppable(home: Path, name: str) -> str | None:
+    """Why the shipped change `name` can't be dropped, or None: one that lands here has landed or
+    is about to, while one waiting on a pull request (527) can still be given up. GitHub is asked
+    now, since a pull request merges without a word here: merged or unreadable is a refusal, never
+    a guess."""
+    entry = proposals(home).get(name)
+    if entry is None:
+        return f"{name} is shipped: close it with /sdlc:close"
+    ref = entry.get("number") or (name if entry.get("pushed") else None)
+    found = tracker(home, load_config(home)[0]) if ref else None
+    if ref is None:
+        return None
+    answer = found.proposal(ref) if hasattr(found, "proposal") else {"why": "no GitHub tracker"}
+    state = answer.get("state", "unknown")
+    if entry.get("number") is None and (state == "unknown" or answer["head"] != entry["pushed"]):
+        return None  # pushed, and no pull request opened yet
+    if state == "merged":
+        return f"{name} landed: its pull request #{answer['number']} merged. Close it: /sdlc:close"
+    if state == "unknown":
+        return (
+            f"{name}'s pull request #{ref} couldn't be read, and one that merged can't be "
+            f"dropped: {answer['why']}. Drop it again once it can be"
+        )
+    return None
+
+
 def cmd_drop(root: Path, ident: str | None, check_only: bool = False) -> int:
     """Record a change as dropped on its own branch: stamp `stage: dropped` and `dropped_at:` in
     place, and commit its folder with the state `new` wrote beside it. Close then lands the record
     on main. The reason is the human's prose, written by /sdlc:drop before this runs: refused
     without it, and refused while anything else in the worktree is uncommitted, which is the
-    human's to commit or discard."""
+    human's to commit or discard. A shipped change is refused too, unless it waits on a pull
+    request that never merged (`_undroppable()`)."""
     if ident is None:
         here = _git(root, "branch", "--show-current") or ""
         ident = here if DIR_RE.match(here) else None
@@ -6945,8 +7055,10 @@ def cmd_drop(root: Path, ident: str | None, check_only: bool = False) -> int:
         reached = _reached_before(tree, f"{rel}/intent.md")
     report["reached"] = reached
 
-    if stage == "shipped":
-        report["refusals"].append(f"{name} is shipped: close it with /sdlc:close")
+    if stage == "shipped" and (why := _undroppable(main_root(root), name)):
+        report["refusals"].append(why)
+    elif stage == "shipped" and (url := proposals(main_root(root))[name].get("url")):
+        report["pull_request"] = url
     if _git(tree, "branch", "--show-current") != name:
         report["refusals"].append(f"{tree} isn't on {name}'s branch: drop it from its worktree")
     if not dropped_reason(text):
@@ -8267,10 +8379,17 @@ def _change_base(
     commit `close` names says on its `Sdlc-Base:` line, or as close keeps it in `BASE_REF` between
     its runs. Before close wrote that, the parent of the commit that first holds its intent, which
     misses any commit the change made before its folder; `rev` is the change's own commit once
-    its branch is gone, as retro reads it. None when nothing says."""
+    its branch is gone, as retro reads it. One landed through a pull request (527) is counted back
+    from its `Close` by its own `commits=`: GitHub may have put it on a newer base than the one its
+    `Sdlc-Base:` line names, whose changes aren't its own. None when nothing says."""
     said: dict = {}
     if close:
         said = metrics.parse_trailers(_git(main, "show", "-s", "--format=%B", close)) or {}
+    via = said.get("landedvia") or {}
+    count = via.get("commits") if via.get("way") == "pr" else None
+    past = f"{close}~{count + 1}" if isinstance(count, int) else None
+    if past and (sha := _git(main, "rev-parse", "--verify", "-q", past)):
+        return sha
     for ref in (said.get("base"), BASE_REF + branch):
         if ref and (sha := _git(main, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}")):
             return sha
@@ -8978,18 +9097,23 @@ def closed_changes(
     """Every change closed on the base branch `trunk` after `since` (all of it when None), oldest
     first, from history alone: each `Close NNN-slug` commit on the base's first-parent line names
     one, and its parent, the change's own commit, holds the intent. First parent only: close
-    fast-forwards, so the base's own line is every change in order. `read=False` skips the
-    intents, for a count. Each record adds the `Close` commit's sha and date (`close_sha`,
-    `close_date`); `sha` is the change's own commit. The release loop reads it from the last tag,
-    the retrospective from its own boundary. No base branch, no changes."""
+    fast-forwards, and a pull request merges by rebase (527), so the base's own line is every
+    change in order. `read=False` skips the intents, for a count. Each record adds the `Close`
+    commit's sha and date (`close_sha`, `close_date`), and `measured_at`, its author date, when
+    close counted the numbers on it: the same moment as a local landing, and the proposal's, not
+    GitHub's merge, for one through a pull request; `sha` is the change's own commit. The release
+    loop reads it from the last tag, the retrospective from its own boundary. No base branch, no
+    changes."""
     if not trunk:
         return []
     span = f"{since}..{trunk}" if since else trunk
-    fmt = "--format=%h%x00%p%x00%cs%x00%cI%x00%s"
+    fmt = "--format=%h%x00%p%x00%cs%x00%cI%x00%aI%x00%s"
     log = _git(home, "log", "--first-parent", "--reverse", fmt, span) or ""
     found = []
     for line in log.splitlines():
-        close_sha, parent, close_date, close_at, subject = (line.split("\x00") + [""] * 4)[:5]
+        close_sha, parent, close_date, close_at, measured_at, subject = (
+            line.split("\x00") + [""] * 5
+        )[:6]
         name = subject[len(CLOSE_PREFIX) :].strip() if subject.startswith(CLOSE_PREFIX) else ""
         if DIR_RE.match(name) and parent:
             at = f"{close_sha}^:{work_rel(home)}/{name}/intent.md"
@@ -9006,7 +9130,13 @@ def closed_changes(
                 rec["findings"] = (own or {}).get("findings")
                 rec["landed"] = (own or {}).get("landed")
             found.append(
-                {**rec, "close_sha": close_sha, "close_date": close_date, "close_at": close_at}
+                {
+                    **rec,
+                    "close_sha": close_sha,
+                    "close_date": close_date,
+                    "close_at": close_at,
+                    "measured_at": measured_at,
+                }
             )
     return found
 
@@ -9837,7 +9967,7 @@ def _fetch_notes(home: Path, remote: str) -> str | None:
     """Fold the remote's publish notes into this repo's; why not, or None. Called only by
     `cmd_publish`, after its approval. A remote with none is nothing to do. Fetched into a mirror,
     never forced, then merged: notes held here and not there (a push the remote refused) are kept,
-    and both sides only ever say `published`, so the merge can't conflict. Like the one push, it
+    and both sides only ever say `published`, so the merge can't conflict. Like every push, it
     never asks: no terminal prompt and stdin closed."""
     if _remote_sha(home, remote, NOTES_REF) is None:
         return None
@@ -10246,9 +10376,20 @@ def _load_board():
     "folder, worktree and branch",
     arg("id", nargs="?", help="the change, e.g. 023 (default: this checkout's)"),
     arg("--check", action="store_true", help="preconditions only, write nothing"),
+    arg(
+        "--unrecorded",
+        action="store_true",
+        help="finish a change its pull request merged in another shape, which nothing counts",
+    ),
+    arg(
+        "--approved",
+        metavar="KEY",
+        help="--check's `approves`, once its question was answered yes: the deploy and cleanup "
+        "commands it named",
+    ),
 )
 def cli_close(root: Path, home: Path, args) -> int:
-    return closing.cmd_close(root, args.id, args.check)
+    return closing.cmd_close(root, args.id, args.check, args.unrecorded, args.approved)
 
 
 @command(
@@ -14248,9 +14389,14 @@ def _close_line(rec: dict, a: dict) -> str:
     """A shipped or dropped change's line, naming `/sdlc:close`, or `/sdlc-factory:land` for one a
     stopped train put back (`put_back()`, 487): marked dropped, or behind the base branch while its
     landing hasn't stopped (a stopped one says so on its `needs you:` line). While a patch round
-    runs on a put-back one, the wait for it in place of both (`patching_step()`, 519)."""
+    runs on a put-back one, the wait for it in place of both (`patching_step()`, 519). One waiting
+    on a pull request says so instead, with its link (`proposal_said()`, 527)."""
     if wait := patching_step(rec | {"stage": rec.get("kind")}):
         return f"    {rec['id']}  {rec['slug']:<28} → {wait}"
+    if waits := rec.get("proposal"):
+        return (
+            f"    {rec['id']}  {rec['slug']:<28} → {waits['said']}  {waits['url'] or ''}".rstrip()
+        )
     mark = "  (dropped)" if rec.get("kind") == "dropped" else ""
     if not mark and rec.get("behind") and not rec.get("needs"):
         mark = f"  (behind {a.get('trunk')} by {rec['behind']}: rebase and ship again)"
@@ -14669,7 +14815,11 @@ def cli_status(root: Path, home: Path, args) -> int:
         reading["needs"] = rec["needs"]
         reading["seen"] = seen_stage(reading, folder, home, a["trunk"])
         rec["column"] = column(reading)
+    proposed = proposals(home)
     for rec in a["ready"]:
+        # One waiting on its pull request (527), from close's record: nothing asks GitHub here.
+        entry = proposed.get(rec["branch"]) if rec["kind"] == "shipped" else None
+        rec["proposal"] = proposal_said(rec["branch"], entry, rec.get("behind"))
         # A shipped change whose landing stopped waits on the person, as on the board. At
         # `shipped`, `needs_of()` reads only `problems`, `land_stop` and `loop_idle` (with `id`): a
         # field it comes to read there must be added to this `reading` too.

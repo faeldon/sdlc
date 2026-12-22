@@ -103,7 +103,8 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py autopilot --p
 
 Leave out `--goal`, `--themes`, `--seeds` and `--level` where the person named none. Pass a goal in
 their own words single-quoted (`--goal '<goal>'`), each `'` in it written as `'\''`, so a `$`, a
-backtick or a `"` in it stays literal. `--preview` writes nothing but, when
+backtick or a `"` in it stays literal. `--preview` answering only
+`refusals` is a stop: say each. It writes nothing but, when
 a ranking is needed or `--seeds` names any, `.sdlc/reports/` with the `.gitignore` that keeps the
 ranking out of git. A `--goal` id the direction doc doesn't hold open is refused: show the refusal and ask again. It prints `goal` (its `source`, `arg`, `title`, `serves`
 and `count`, the candidates in its scope within the bounds: the one stated, or the one proposed,

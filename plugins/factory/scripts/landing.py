@@ -1243,14 +1243,42 @@ def base_cleanup(root: Path) -> str | None:
 # The close keys (452): what decides the host commands `sdlc.py close` runs for a landed change,
 # its deploy and cleanup (read from the base branch before its merge) and its archive, push and
 # the remote it pushes to (read from the main checkout as it starts; `release.remote`, D2), or how
-# its deploy's exit is read (`land_deploy_handover`, read with the deploy, 522), so an earlier
+# its deploy's exit is read (`land_deploy_handover`, read with the deploy, 522), or whether a
+# change lands through a pull request at all (`git.land`, 527), so an earlier
 # change in a batch sets them for a later close. Copies of `sdlc.py`'s `CONFIG_KEYS`
 # names, pinned by a test.
 CLOSE_KEYS = (
     ("commands", "land_deploy"), ("commands", "land_deploy_handover"),
     ("commands", "close_cleanup"), ("commands", "close_cleanup_runs"),
-    ("archive", "target"), ("archive", "command"), ("git", "push"), ("release", "remote"),
+    ("archive", "target"), ("archive", "command"), ("git", "push"), ("git", "land"),
+    ("release", "remote"),
 )  # fmt: skip
+
+# The factory gates and lands on the local base branch, which a pull request's merge moves on the
+# remote instead, so it never lands where the base branch asks for one (527 R28).
+PR_MODE = (
+    'the base branch\'s .sdlc/config.toml sets [git] land = "pr", and the factory only lands on '
+    "the local base branch: land each change by hand, {by_hand}"
+)
+
+
+def pr_mode_refusal(root: Path, idents: list[str]) -> str | None:
+    """Why the factory lands nothing in this repo, or None: the base branch's committed config
+    says `[git] land = "pr"` (527 R28). Read at the branch, as close reads it, so neither the main
+    checkout's own edit nor a change decides it; a config that won't parse is every other reading's
+    to say. `idents` are the changes named in the steps by hand."""
+    base = factory._base(root)
+    text = factory._git(root, "show", f"{base}:{factory.SDLC_CONFIG.as_posix()}") if base else None
+    try:
+        git = tomllib.loads(text or "").get("git")
+    except tomllib.TOMLDecodeError:
+        return None
+    if not isinstance(git, dict) or git.get("land") != "pr":
+        return None
+    steps = [f"/sdlc:ship {i}, then /sdlc:close {i}" for i in idents or ["NNN"]]
+    return PR_MODE.format(by_hand="; ".join(steps))
+
+
 CLOSE_UNSET = "unset"
 CLOSE_SAID = "sets what a close runs: "
 
@@ -1914,6 +1942,8 @@ def cmd_land_check(root: Path, idents: list[str], asking: bool = False) -> int:
         for r in factory.parking.ready(root)
         if not idents or any(factory.names_change(r["change"], i) for i in idents)
     ]
+    if why := pr_mode_refusal(root, [r["change"].split("-")[0] for r in picked]):
+        return factory.emit({"refusals": [why]}, 1)
     batch, left_out, over = [], [], []
     for r in picked:
         worktree = Path(r["worktree"])
@@ -2760,6 +2790,8 @@ def _land_step(root: Path, ident: str, by: str) -> int:
     if refusal:
         return factory.emit({**out, "refusals": [refusal]}, 1)
     out["change"] = folder.name
+    if why := pr_mode_refusal(root, [folder.name.split("-")[0]]):
+        return factory.emit({**out, "refusals": [why]}, 1)
     nits: list[str] = []
     ready_ = _land_readiness(root, folder, by)
     if ready_["refusal"]:
@@ -3200,6 +3232,8 @@ def _land_close_step(root: Path, ident: str) -> int:
     folder, refusal = factory.find_change(root, ident)
     if refusal:
         return factory.emit({"refusals": [refusal]}, 1)
+    if why := pr_mode_refusal(root, [folder.name.split("-")[0]]):
+        return factory.emit({"refusals": [why]}, 1)
     # Before the amend, so the step is in the commit close merges.
     factory._record_land(root, folder, "close")
     # A batch that passed itself closes a change resolved while landing only once its review

@@ -1,0 +1,86 @@
+# Close — through a pull request
+
+`close --check`'s JSON names this way with `land: "pr"`. The base branch moves only on GitHub, so a
+change takes more than one run of close: the first proposes it, a later one finishes it once GitHub
+has merged it, and any between say how it stands or bring it up to date. Everything `SKILL.md` says
+holds but for what is here.
+
+## Step 0
+
+`state` is where the change stands: `null` (nothing proposed yet), `proposed`, `stale` (the base
+branch moved, or the change was shipped again), `merged` or `closed`. `pr` is the pull request:
+`number` and `url`, `approvals`, `checks`, whether `auto_merge` is on and `why` it isn't, and, when
+this run sends them, its `title` and `body` as they will be sent. `question`, `preview` and `asks`
+are Step 2's, and `approves` Step 3's. `deletes` holds what the change itself takes off the main
+checkout's disk from the first run on, since the run that lands it asks nothing. `--check` writes
+and fetches nothing, so its `unknown` can say that the base branch's new commits aren't here to read
+yet: what others' changes delete is then unlisted, and the paths beside it still stand.
+
+A refusal here is said and stopped on as any other is. Four have a way on of their own:
+
+- **Commits only the local base branch has.** No pull request carries them, so close stops until
+  they are on the remote or set aside. The refusal lists them and gives both ways. Never rebase
+  them: a `Drop` merge replayed puts the dropped change's code on the base branch.
+- **A commit on the change's branch on the remote that close didn't push.** Somebody else's work:
+  the refusal lists it. The human decides, and nothing overwrites it.
+- **Work the pull request merged without.** The change was shipped again, and GitHub merged the
+  earlier commits first. The refusal lists what stayed behind and gives the commands that keep it.
+  They are the human's to run or to ask for, before anything else is closed.
+- **Merged by squash, or with a merge commit.** The change is on the base branch, but no release,
+  retro or metric will count it. Say that plainly. `--check` records nothing, so also run Step 3's
+  `close <NNN>`, which the first yes covers: it refuses the same way, changes nothing but the
+  record, and `status` and the board then say it too. Run Step 0 again with `--unrecorded` when the
+  human wants it finished all the same:
+
+  ```bash
+  uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py close <NNN> --unrecorded --check
+  ```
+
+## Step 1
+
+Show the state, the pull request's `url` when it has one, its approvals and checks, and what
+`skipped` lists: the steps this run would take. When the run sends the pull request's text, show its
+`title` and `body` whole, since the team reads them.
+
+## Step 2
+
+The script's `question` covers this run and the ones after it on the same change: once it is
+answered yes, bringing the branch up to date and finishing the change ask nothing more. `asks` is
+`true` again when something it named has changed: the change was shipped again, the deploy or the
+cleanup command is another, or it is finished `--unrecorded`. A drop always asks.
+
+## Step 3
+
+`ExitWorktree` first only when `skipped` lists `remove worktree`: a change that is only proposed
+keeps its worktree, and the session can stay in it. After a yes, give the run the `approves` printed
+with that question, so it runs only the deploy and cleanup the human saw, with `--unrecorded` when
+the question was that one's:
+
+```bash
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py close <NNN> --approved <approves>
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py close <NNN> --unrecorded --approved <approves>
+```
+
+With `asks` `false` there is no `approves`: run close as `SKILL.md` says. Never pass one from an
+earlier question, or one nobody answered. A run that refuses for another deploy or cleanup than the
+last yes named goes back to Step 0, which asks with the new one.
+
+- Exit 0 with `state` `proposed`: the pull request is open and waiting. That is no failure, and the
+  change hasn't landed.
+- Exit 0 with `state` `closed`: somebody closed it unmerged. `next` gives the two ways on, and which
+  is the human's to say.
+- Exit 0 with `remove worktree` in `done`: merged, checked and finished.
+- Exit 1: a step refused, with `done` saying what was. A rerun goes on from there and opens no second
+  pull request. A rebase that conflicts leaves the branch, the remote and the pull request as they
+  were: `/sdlc:ship NNN` resolves it, then close again.
+
+## Step 4
+
+For a change that is waiting, report its `url`, its approvals and checks, and `next` as printed. With
+`auto_merge` `false`, give `why`, and that a person merges it on GitHub with *Rebase and merge*,
+never squash or a merge commit. With `renumbered`, name each register entry filed under another id,
+the old and the new. Say that the worktree and branch stay until it has merged.
+
+For one that is finished, report as `SKILL.md` says, and that nothing was pushed: GitHub moved the
+base branch. With `unrecorded`, repeat what won't be counted, and that `artifacts_kept` names the
+ref that still holds its folder. With `proposal_left`, say its record is still there and why.
