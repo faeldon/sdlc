@@ -4993,7 +4993,8 @@ def _write_deploy_record(home: Path, change: str, entry: dict | None) -> str | N
 # Each change landing through a pull request (527), by change folder name, in the git common dir:
 # `number` and `url`, the pull request; `commit`, `commits` and `base`, the change's tip, how many
 # commits it has and the base commit it sits on; `close`, its `Close` commit, and `pushed`, the sha
-# last pushed to its branch; `told`, the change's commit whose text the pull request shows;
+# last pushed to its branch; `folded`, between a fold of others' commits there (533) and the push of
+# it, the last of them; `told`, the change's commit whose text the pull request shows;
 # `seen`, the tracker's last answer and when; `approved`, the deploy and cleanup commands the yes
 # covered; `landed`, the merged `Close`, once close began to finish it. Written by close alone,
 # under `_main_lock()`, and gone with the change's branch; `status` and the board only read it.
@@ -10385,7 +10386,7 @@ def _load_board():
         "--approved",
         metavar="KEY",
         help="--check's `approves`, once its question was answered yes: the deploy and cleanup "
-        "commands it named",
+        "commands it named, and the commits it named to fold",
     ),
 )
 def cli_close(root: Path, home: Path, args) -> int:

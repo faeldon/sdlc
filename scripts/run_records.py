@@ -1497,15 +1497,16 @@ def moves_to(table: dict, source: str | None, command: str) -> tuple[str | None,
 
 
 # A change landing through a pull request (527), in the same shape. Its record is its entry in
-# `sdlc.py`'s `PROPOSALS`; `stale` is a proposal another change's landing, or a new ship of this
-# one, left behind. `None` is no pull request yet, so a stopped first run is simply run again.
-# `by hand` is a move no command of the plugin makes. `refreshes` holds the states close pushes
-# again from, `finishes` the ones it tidies up from. `tests/test_proposal_lifecycle.py`.
+# `sdlc.py`'s `PROPOSALS`; `stale` is a proposal another change's landing, a new ship of this one or
+# a teammate's commits on its branch (533) left behind. `None` is no pull request yet, so a stopped
+# first run is simply run again. `by hand` is a move no command of the plugin makes. `refreshes`
+# holds the states close pushes again from, `finishes` the ones it tidies up from.
+# `tests/test_proposal_lifecycle.py`.
 PROPOSAL_LIFECYCLE = {
     "states": ("proposed", "stale", "merged", "closed"),
     "transitions": (
         (None, "proposed", "close"),
-        ("proposed", "stale", "by hand"),  # another change landed, or this one was shipped again
+        ("proposed", "stale", "by hand"),  # another landed, this one shipped again, a fixup pushed
         ("stale", "proposed", "close"),
         ("proposed", "merged", "by hand"),  # on GitHub, as each of these four
         ("stale", "merged", "by hand"),
@@ -1526,8 +1527,9 @@ def proposal_state(entry: dict | None, answer: str | None, moved: bool) -> str |
     """A proposed change's state, one of `PROPOSAL_LIFECYCLE`'s, from its `entry` in the record
     (None with none), the tracker's `answer` for its pull request (`open`, `merged`, `closed`, or
     anything else for one not read now, when the record's last reading stands), and whether the
-    base, the change or an unfinished push `moved` it on from what was proposed. An answer that
-    couldn't be read never makes a change merged or closed. Pure: the caller reads all three."""
+    base, the change, a teammate's commits to fold or an unfinished push `moved` it on from what was
+    proposed. An answer that couldn't be read never makes a change merged or closed. Pure: the
+    caller reads all three."""
     if not entry or entry.get("number") is None:
         return None
     if answer not in ("open", "merged", "closed"):

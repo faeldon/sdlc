@@ -189,12 +189,15 @@ and the commands ship runs from a change's worktree to the change's own script
 its `Close` commit and opens a pull request through the tracker's `propose()`; a later one, by
 `run_records.proposal_state()`, waits, brings the branch up to date, or finishes it once GitHub
 merged it by rebase, checking the shape and committing and pushing nothing. The plugin never merges
-or approves one. While it waits, the `Close` commit is only on the remote branch and under
-`PROPOSED_REF`, never on the local branch, whose folder every reader needs. The record,
+or approves one. Plain commits a teammate pushed on top of close's own are folded into the change's
+commit, credited by `Co-authored-by:`, only behind a yes naming each (`_read_fixups()`,
+`_folded()`), so the pull request keeps its one shape; a rewritten branch, a merge or anything in or
+replacing `work_rel()` is refused. While it waits, the `Close` commit is only on the remote branch
+and under `PROPOSED_REF`, never on the local branch, whose folder every reader needs. The record,
 `PROPOSALS` in the git common dir, says how far close got; `status` and the board read it alone,
-never the tracker (`proposal_said()`). `Sdlc-LandedVia` says how many commits to count back from
-the `Close` (`_change_base()`), whose author date is the proposal's day (`measured_at`). One yes
-covers the later runs unless what it named changed: the script words the question and says `asks`
+never the tracker (`proposal_said()`). `Sdlc-LandedVia` says how many commits to count back from the
+`Close` (`_change_base()`), whose author date is the proposal's day (`measured_at`). One yes covers
+the later runs unless what it named changed: the script words the question and says `asks`
 (`_covered()`, `_question()`), and a run records or runs only the deploy and cleanup a yes named
 (`_agreed()`, by the key `--approved` carries). It never finishes over commits the pull request
 merged without (`_unmerged()`). The factory lands nothing this way (`pr_mode_refusal()`).

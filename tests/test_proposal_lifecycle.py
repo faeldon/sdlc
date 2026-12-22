@@ -44,6 +44,8 @@ def host(tmp_path, fake, capsys, monkeypatch) -> Callable[[str | None, str | Non
         if state == "stale" and way == "again":
             (tree / "thing.txt").write_text("the change, better\n", encoding="utf-8")
             pr._git(tree, "commit", "-q", "-a", "-m", "more of it")
+        elif state == "stale" and way == "fixup":
+            pr._fixup(pr._teammate(where, bare), NAME, {"fix.txt": "x\n"}, "Fix it")
         elif state == "stale":
             pr._push_theirs(pr._teammate(where, bare), "main", {"theirs.txt": "x\n"}, "Theirs")
         elif state == "merged":
@@ -64,7 +66,7 @@ WRONG = ("squash", "unrecorded")
 def _state(root: Path) -> str | None:
     """The change's state as close reads it: from its record, the tracker's answer now, and whether
     the remote's base and the change's own commit are the ones proposed (never the commit a drop
-    adds, which proposes nothing)."""
+    adds, which proposes nothing), with nobody else's commit on its branch there."""
     entry = sdlc.proposals(root).get(NAME)
     if entry is None:
         return None
@@ -74,17 +76,27 @@ def _state(root: Path) -> str | None:
     dropped = tree.exists() and sdlc._stage(tree / ".sdlc" / "work" / NAME) == "dropped"
     at = sdlc._git(root, "rev-parse", f"{NAME}~1" if dropped else NAME)
     tip = pr._git(root, "ls-remote", "origin", "refs/heads/main").split()[0]
+    there = pr._git(root, "ls-remote", "origin", f"refs/heads/{NAME}").split()
+    ours = (entry["close"], entry.get("folded") or entry.get("pushed"))
     moved = (tip, at) != (entry["base"], entry["commit"]) or closing._unfinished(entry)
+    moved = moved or bool(there) and there[0] not in ours
     return sdlc.run_records.proposal_state(entry, said.get("state"), moved)
 
 
 # ---------------------------------------------------------------- the reader and the moves
 
 
-@pytest.mark.parametrize("state", STATES)
-def test_a_proposal_put_in_a_state_reads_as_it(host, state) -> None:
-    """R27: each declared state, built from a real record, remote and pull request."""
-    assert _state(host(state)) == state
+# Each state as `host()` builds it, and `stale` a second way: a teammate's fixup (533 R14).
+BUILT = [*((state, None) for state in STATES), ("stale", "fixup")]
+
+
+@pytest.mark.parametrize("state, way", BUILT)
+def test_a_proposal_put_in_a_state_reads_as_it(host, capsys, monkeypatch, state, way) -> None:
+    """R27: each declared state, built from a real record, remote and pull request, read here and
+    by close."""
+    root = host(state, way)
+    assert _state(root) == state
+    assert pr._close(root, "001", capsys, monkeypatch, check_only=True)[1]["state"] == state
 
 
 @pytest.mark.parametrize(
@@ -114,7 +126,7 @@ def test_close_makes_its_declared_moves_and_no_other(host, capsys, monkeypatch) 
     seen. A run that is refused, or that only says how the pull request stands, moves nothing."""
     ways = {
         ("proposed", "close"): ("shipped", "dropped"),
-        ("stale", "close"): ("moved", "again", "dropped"),
+        ("stale", "close"): ("moved", "again", "fixup", "dropped"),
         ("merged", "close"): ("shipped", "dropped", *WRONG),
         ("closed", "close"): ("shipped", "dropped"),
     }
@@ -131,7 +143,10 @@ def test_close_makes_its_declared_moves_and_no_other(host, capsys, monkeypatch) 
         trail[:] = [_state(root)]
         with monkeypatch.context() as m:
             m.setattr(closing, "_save", saving)
-            pr._close(root, "001", capsys, monkeypatch, unrecorded=way == "unrecorded")
+            if way == "fixup":  # nothing is folded without its yes
+                assert pr._yes(root, "001", capsys, monkeypatch)[0] == 0
+            else:
+                pr._close(root, "001", capsys, monkeypatch, unrecorded=way == "unrecorded")
         monkeypatch.chdir(lifecycles.ROOT)
         return [*trail, _state(root)]
 
@@ -353,13 +368,16 @@ def _kept(root: Path) -> tuple[list[str], dict]:
     return [ref for ref in refs if not ref.startswith("refs/remotes/")], pr._record(root)
 
 
-@pytest.mark.parametrize("state", STATES)
-def test_every_reader_says_what_its_cell_does(host, capsys, monkeypatch, state) -> None:
-    """R27: each reader, asked of a proposal in `state`, says its cell, and none of them writes."""
-    root = host(state)
-    before = _kept(root)
+@pytest.mark.parametrize("state, way", BUILT)
+def test_every_reader_says_what_its_cell_does(host, capsys, monkeypatch, state, way) -> None:
+    """R27: each reader, asked of a proposal in `state`, says its cell, and none of them writes. A
+    fixup's `stale` reads as any other's, but that `--check` asks and names the fold (533)."""
+    root = host(state, way)
+    before, readers = _kept(root), dict(READERS)
+    if way == "fixup":
+        readers["closing._check_pr"] = (_checked, {"stale": (True, ["fold", *PROPOSING])})
     wrong = lifecycles.wrong_cells(
-        READERS, state, lambda ask: ask(root, state, capsys, monkeypatch)
+        readers, state, lambda ask: ask(root, state, capsys, monkeypatch)
     )
     assert not wrong, "\n".join(wrong)
     assert _kept(root) == before

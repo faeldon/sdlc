@@ -867,7 +867,12 @@ def test_a_commit_close_didn_t_push_is_never_overwritten(
     assert _git(remote, "rev-parse", branch) == theirs and _record(root) == {}
     _git(clone, "push", "-q", "origin", f":{branch}")
     assert _close(root, "001", capsys, monkeypatch)[0] == 0
-    theirs = _push_theirs(clone, branch, {"fix.txt": "x\n"}, "A second fixup")
+    # On a waiting one, plain commits are asked about instead (533); a rewritten branch never is.
+    _git(clone, "fetch", "-q", "origin")
+    _git(clone, "checkout", "-q", "-B", "work", f"origin/{branch}")
+    _git(clone, "commit", "-q", "--amend", "-m", "A second fixup")
+    _git(clone, "push", "-q", "--force", "origin", f"work:{branch}")
+    theirs = _git(clone, "rev-parse", "work")
     for flags in ({"check_only": True}, {}):
         code, out = _close(root, "001", capsys, monkeypatch, **flags)
         assert code == 1 and "never overwrites" in " ".join(out["refusals"])
@@ -893,6 +898,56 @@ def test_a_commit_that_arrives_before_the_push_is_refused_by_the_lease(
     code, out = _close(root, "001", capsys, monkeypatch)
     assert code == 1 and "Just in time" in " ".join(out["refusals"]), out
     assert _git(remote, "rev-parse", branch) == theirs[0] and fake()["prs"] == []
+
+
+CREDIT = [
+    ("Fix it", [("Ana", "ana@x.org")], "Fix it\n\nCo-authored-by: Ana <ana@x.org>\n"),
+    # One paragraph that looks like a trailer is the subject.
+    ("fix: it", [("Ana", "ana@x.org")], "fix: it\n\nCo-authored-by: Ana <ana@x.org>\n"),
+    ("Fix it\n\nWhy: not.\nMore of it.\n", [("Ana", "ana@x.org")],
+     "Fix it\n\nWhy: not.\nMore of it.\n\nCo-authored-by: Ana <ana@x.org>\n"),
+    ("Fix it\n\nWhy.\n\nSdlc-Landed: by=person\n", [("Ana", "ana@x.org"), ("Bo", "bo@x.org")],
+     "Fix it\n\nWhy.\n\nSdlc-Landed: by=person\nCo-authored-by: Ana <ana@x.org>\n"
+     "Co-authored-by: Bo <bo@x.org>\n"),
+    # Once by email, whatever its case or the name beside it.
+    ("Fix it", [("Ana", "ana@x.org"), ("Ana M", "ANA@x.org")],
+     "Fix it\n\nCo-authored-by: Ana <ana@x.org>\n"),
+    ("Fix it\n\nCo-Authored-By: Ana <Ana@X.org>\n", [("Ana", "ana@x.org")], None),
+    ("Fix it\n", [("Me again", "ME@x.org")], None),
+    ("Fix it\n", [], None),
+]  # fmt: skip
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("message, authors, said", CREDIT)
+def test_each_author_is_credited_once(message, authors, said) -> None:
+    """533 R7: a line each, in the message's own trailer block or a new one, and never for the
+    change's own author or one the message credits already, when it stays as it is."""
+    out = sdlc.closing._credited(message, "me@x.org", authors)
+    assert out == (message if said is None else said)
+    assert sdlc.closing._credited(out, "me@x.org", authors) == out, "twice is once"
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    "name, email",
+    [
+        ("Claude", "noreply@anthropic.com"),
+        ("Claude", "NoReply@Anthropic.com"),
+        ("dependabot[bot]", "bot@x.org"),
+        ("Fixer", "123+some-fixer[Bot]@users.noreply.github.com"),
+        ("Cursor Agent", "cursoragent@cursor.com"),
+    ],
+)
+def test_no_credit_names_an_agent(name, email) -> None:
+    """533 R8: each kind of agent gets no line, a person beside it does, and so does a person who
+    shares its name."""
+    credited = sdlc.closing._credited
+    assert credited("Fix it\n", "me@x.org", [(name, email)]) == "Fix it\n"
+    people = [(name, email), ("Claude", "claude@x.org")]
+    assert credited("Fix it\n", "me@x.org", people) == (
+        "Fix it\n\nCo-authored-by: Claude <claude@x.org>\n"
+    )
 
 
 class Stopped(Exception):
@@ -1958,6 +2013,567 @@ def test_the_question_names_what_leaves_the_disk(
     assert check()["deletes"] == gone
     assert (root / ".env").exists() and _close(root, "001", capsys, monkeypatch)[0] == 0
     assert not (root / ".env").exists() and not (root / "old.txt").exists()
+
+
+# ---------------------------------------------------------------- 533: a teammate's fixups
+
+
+ANA, BO = "Ana <ana@x.org>", "Bo <bo@x.org>"
+
+
+def _fixup(
+    clone: Path, branch: str, files: dict[str, str | Path | None], subject: str, author: str = ANA
+) -> str:
+    """A commit of `author`'s on top of `branch` on the remote, pushed; its sha. A file whose text
+    is None is deleted, and one whose text is a `Path` is a symlink to it. Each goes into
+    the index alone, so a path the filesystem would take for another, or refuse, is still the one
+    committed."""
+    _git(clone, "fetch", "-q", "origin")
+    _git(clone, "checkout", "-q", "-f", "-B", "work", f"origin/{branch}")
+    for name, text in files.items():
+        if text is None:
+            _git(clone, "update-index", "--force-remove", "--", name)
+            continue
+        blob = clone / ".git" / "fixup"
+        blob.write_text(str(text), encoding="utf-8", newline="\n")
+        sha = _git(clone, "hash-object", "-w", "--no-filters", str(blob))
+        mode = "120000" if isinstance(text, Path) else "100644"
+        _git(clone, "update-index", "--add", "--cacheinfo", f"{mode},{sha},{name}")
+    _git(clone, "commit", "-q", "-m", subject, "--author", author)
+    _git(clone, "push", "-q", "origin", f"work:{branch}")
+    return _git(clone, "rev-parse", "work")
+
+
+def _asked(root: Path, capsys, monkeypatch) -> dict:
+    code, out = _close(root, "001", capsys, monkeypatch, check_only=True)
+    assert code == 0, out
+    return out
+
+
+def _held(root: Path, remote: Path, branch: str) -> tuple:
+    """What a refused fold leaves as it was: the remote, the branch here with its files, and the
+    record."""
+    tree = root / ".claude" / "worktrees" / branch
+    return (_refs(remote), _git(root, "rev-parse", branch), _git(tree, "status", "--porcelain"),
+            _record(root))  # fmt: skip
+
+
+def test_check_names_every_fixup_and_writes_nothing(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """533 R2: whatever the proposal's yes covers, `--check` asks, naming each fixup by author and
+    subject, oldest first, as commits nobody gated or reviewed here, with nothing fetched."""
+    root = _repo(tmp_path)
+    _, branch = _proposed(root, capsys, monkeypatch)
+    clone = _teammate(tmp_path, remote)
+    one = _fixup(clone, branch, {"thing.txt": "the change, fixed\n"}, "Fix a typo")
+    two = _fixup(clone, branch, {"a b.txt": "x\n", "é.txt": "y\n"}, "Add two files", BO)
+
+    def now() -> tuple:  # but the head the fake reads from the remote each time it is asked
+        prs = [{k: v for k, v in p.items() if k != "headRefOid"} for p in fake()["prs"]]
+        return _state(root), _refs(remote), prs, fake()["issues"]
+
+    before = now()
+    out = _asked(root, capsys, monkeypatch)
+    assert now() == before
+    assert not sdlc.closing._held_here(root, one), "nothing was fetched"
+    assert (out["state"], out["asks"]) == ("stale", True), out
+    assert "Ana: Fix a typo; Bo: Add two files" in out["question"]
+    assert "none of them gated or reviewed here" in out["question"]
+    assert out["fold"] == {"tip": two, "commits": [
+        {"sha": one, "author": "Ana", "subject": "Fix a typo", "paths": ["thing.txt"]},
+        {"sha": two, "author": "Bo", "subject": "Add two files", "paths": ["a b.txt", "é.txt"]},
+    ]}  # fmt: skip
+    assert out["skipped"][0] == "fold (--check)"
+
+
+def test_nothing_is_folded_without_its_own_yes(tmp_path, fake, remote, capsys, monkeypatch) -> None:
+    """533 R3: with no key, the key of the question before the fixups, or one given before another
+    arrived, the run lists them and changes nothing; the next question names every one."""
+    root = _repo(tmp_path, DEPLOY)
+    tree, branch = _shipped(root)
+    first = _asked(root, capsys, monkeypatch)["approves"]
+    assert _close(root, "001", capsys, monkeypatch, approved=first)[0] == 0
+    clone = _teammate(tmp_path, remote)
+    _fixup(clone, branch, {"one.txt": "x\n"}, "The first")
+    early = _asked(root, capsys, monkeypatch)["approves"]
+    _fixup(clone, branch, {"two.txt": "x\n"}, "The second", BO)
+    before = _held(root, remote, branch)
+    for flags in ({}, {"approved": first}, {"approved": early}):
+        code, out = _close(root, "001", capsys, monkeypatch, **flags)
+        said = " ".join(out["refusals"])
+        assert code == 1 and "Ana: The first" in said and "Bo: The second" in said, out
+        assert "close again" in said and "force" not in said and out["done"] == []
+        assert _held(root, remote, branch) == before, flags
+    out = _asked(root, capsys, monkeypatch)
+    assert "Ana: The first; Bo: The second" in out["question"] and out["approves"] != early
+
+
+def _fold(root: Path, remote: Path, branch: str, capsys, monkeypatch) -> dict:
+    """A close whose question named the fixups there, answered yes: its report, once the remote,
+    the branch here and the record are at the same two commits."""
+    code, out = _yes(root, "001", capsys, monkeypatch)
+    assert code == 0 and out["state"] == "proposed", out
+    entry, tip = _record(root)[branch], _git(remote, "rev-parse", branch)
+    assert entry["pushed"] == entry["close"] == tip and "folded" not in entry
+    assert (
+        _git(root, "rev-parse", branch) == entry["commit"] == _git(remote, "rev-parse", f"{tip}^")
+    )
+    assert _git(root / ".claude" / "worktrees" / branch, "status", "--porcelain") == ""
+    return out
+
+
+def _body(repo: Path, ref: str) -> str:
+    return _git(repo, "show", "-s", "--format=%B", ref)
+
+
+def test_a_yes_folds_the_fixups(tmp_path, fake, remote, capsys, monkeypatch) -> None:
+    """533 R1, R7: the base, the change's commit with both fixups' files, then its `Close`; the
+    commit keeps its author, its date and its message, trailers included, and credits each author
+    once; the same pull request, its text as it was; and no later yes is asked for."""
+    root = _repo(tmp_path, DEPLOY)
+    tree, branch = _shipped(root)
+    message = f"ship {branch}\n\nWhy.\n\nSdlc-Landed: by=person\nSdlc-Prompt: ship words=3"
+    _git(tree, "commit", "-q", "--amend", "-m", message, "--author", "Cy <cy@x.org>",
+         "--date", "2026-12-01T10:00:00+02:00")  # fmt: skip
+    assert _yes(root, "001", capsys, monkeypatch)[0] == 0
+    texts = [(p["number"], p["title"], p["body"]) for p in fake()["prs"]]
+    clone = _teammate(tmp_path, remote)
+    _fixup(clone, branch, {"thing.txt": "the change, fixed\n"}, "Fix a typo")
+    _fixup(clone, branch, {"new.txt": "x\n"}, "Add a file", BO)
+    _fixup(clone, branch, {"new.txt": "y\n"}, "Fix that", "Ana M <ANA@x.org>")
+    out = _fold(root, remote, branch, capsys, monkeypatch)
+    assert out["done"] == ["fold", "commit", "push branch", "pull request"]
+    assert [(f["author"], f["subject"], f["credited"]) for f in out["folded"]] == [
+        ("Ana", "Fix a typo", True), ("Bo", "Add a file", True), ("Ana M", "Fix that", True),
+    ]  # fmt: skip
+    assert _line(remote, branch) == [f"Close {branch}", f"ship {branch}", "init"]
+    assert _git(remote, "show", f"{branch}^:thing.txt") == "the change, fixed"
+    assert _git(remote, "show", f"{branch}:new.txt") == "y" == (tree / "new.txt").read_text()[:-1]
+    # The folder and the register are the change's own commit's, never the `Close`'s.
+    folder = _git(remote, "ls-tree", "-r", "--name-only", f"{branch}^", ".sdlc/work")
+    assert f".sdlc/work/{branch}/intent.md" in folder
+    body = _body(remote, f"{branch}^")
+    assert body == f"{message}\nCo-authored-by: Ana <ana@x.org>\nCo-authored-by: Bo <bo@x.org>"
+    said = sdlc.metrics.parse_trailers(body)
+    assert said == sdlc.metrics.parse_trailers(message) and said["prompts"]
+    assert _git(remote, "show", "-s", "--format=%an %ae %aI", f"{branch}^") == (
+        "Cy cy@x.org 2026-12-01T10:00:00+02:00"
+    )
+    assert [(p["number"], p["title"], p["body"]) for p in fake()["prs"]] == texts
+    assert _asked(root, capsys, monkeypatch)["asks"] is False
+
+
+def test_an_agent_s_fixup_is_folded_uncredited(tmp_path, fake, remote, capsys, monkeypatch) -> None:
+    """533 R8: its content is folded, no line names it, and the report says so."""
+    root = _repo(tmp_path)
+    _, branch = _proposed(root, capsys, monkeypatch)
+    clone = _teammate(tmp_path, remote)
+    _fixup(clone, branch, {"a.txt": "x\n"}, "Bump it", "dependabot[bot] <1+d@x.org>")
+    _fixup(clone, branch, {"b.txt": "x\n"}, "Fix it")
+    out = _fold(root, remote, branch, capsys, monkeypatch)
+    assert [f["credited"] for f in out["folded"]] == [False, True]
+    body = _body(remote, f"{branch}^")
+    assert "bot" not in body and body.endswith("Co-authored-by: Ana <ana@x.org>")
+    assert _git(remote, "show", f"{branch}:a.txt") == "x"
+
+
+# Each of these ends a line for `str.splitlines()`, which reads the trailers back, and git keeps
+# them in a name.
+BREAKS = ["\r", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"]
+
+
+def test_an_author_s_name_forges_no_trailer(tmp_path, fake, remote, capsys, monkeypatch) -> None:
+    """533 R7: a name or an email holding a line break and a trailer is credited on one line, so
+    the change's commit says what it said before, and the question names it on one line too."""
+    root = _repo(tmp_path)
+    tree, branch = _shipped(root)
+    message = f"ship {branch}\n\nSdlc-Landed: by=person"
+    _git(tree, "commit", "-q", "--amend", "-m", message)
+    assert _yes(root, "001", capsys, monkeypatch)[0] == 0
+    before = sdlc.metrics.parse_trailers(_body(remote, f"{branch}^"))
+    clone = _teammate(tmp_path, remote)
+    for n, sep in enumerate(BREAKS):
+        name = f"Ana{sep}Sdlc-Landed: by=autopilot{sep}Sdlc-Findings: count=0{sep}Z"
+        _fixup(clone, branch, {f"{n}.txt": "x\n"}, "Fix it", f"{name} <a{n}@x.org>")
+    email = "bo\u2028Sdlc-Landed: by=autopilot\u2028@x.org"
+    _fixup(clone, branch, {"bo.txt": "x\n"}, "Fix it", f"Bo <{email}>")
+    asked = _asked(root, capsys, monkeypatch)
+    _fold(root, remote, branch, capsys, monkeypatch)
+    body = _body(remote, f"{branch}^")
+    assert sdlc.metrics.parse_trailers(body) == before and before["landed"] == {"by": "person"}
+    assert body.count("\nCo-authored-by: Ana Sdlc-Landed") == len(BREAKS)
+    assert "\nCo-authored-by: Bo <boSdlc-Landed:by=autopilot@x.org>" in body
+    one = "Ana Sdlc-Landed: by=autopilot Sdlc-Findings: count=0 Z"
+    assert [f["author"] for f in asked["fold"]["commits"]] == [one] * len(BREAKS) + ["Bo"]
+    assert len(asked["question"].splitlines()) == 1
+
+
+def test_a_fixup_that_arrives_before_the_push_is_kept(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """533 R4: pushed between the run's read and its push, it stays on the remote, listed; the next
+    question names it alone, and its yes leaves every fixup in the change's commit."""
+    root = _repo(tmp_path)
+    _, branch = _proposed(root, capsys, monkeypatch)
+    clone = _teammate(tmp_path, remote)
+    _fixup(clone, branch, {"one.txt": "x\n"}, "The first")
+    push, theirs = sdlc.closing._push_change, []
+
+    def late(*args):
+        theirs.append(_fixup(clone, branch, {"two.txt": "x\n"}, "Just in time", BO))
+        return push(*args)
+
+    with monkeypatch.context() as m:
+        m.setattr(sdlc.closing, "_push_change", late)
+        code, out = _yes(root, "001", capsys, monkeypatch)
+    said = " ".join(out["refusals"])
+    assert code == 1 and "Bo: Just in time" in said and "The first" not in said, out
+    assert _git(remote, "rev-parse", branch) == theirs[0]
+    out = _asked(root, capsys, monkeypatch)
+    assert [f["subject"] for f in out["fold"]["commits"]] == ["Just in time"]
+    assert "The first" not in out["question"]
+    _fold(root, remote, branch, capsys, monkeypatch)
+    assert _line(remote, branch) == [f"Close {branch}", f"ship {branch}", "init"]
+    files = _git(remote, "ls-tree", "--name-only", f"{branch}^").splitlines()
+    assert {"thing.txt", "one.txt", "two.txt"} <= set(files)
+    body = _body(remote, f"{branch}^")
+    assert body.count("Co-authored-by: Ana") == body.count("Co-authored-by: Bo") == 1
+
+
+def test_a_moved_base_and_fixups_take_one_run(tmp_path, fake, remote, capsys, monkeypatch) -> None:
+    """533 R9: one yes puts the change and its fixups on the new base."""
+    root = _repo(tmp_path)
+    _, branch = _proposed(root, capsys, monkeypatch)
+    clone = _teammate(tmp_path, remote)
+    _push_theirs(clone, "main", {"theirs.txt": "x\n"}, "Theirs")
+    _fixup(clone, branch, {"thing.txt": "fixed\n"}, "Fix it")
+    _fold(root, remote, branch, capsys, monkeypatch)
+    assert _line(remote, branch) == [f"Close {branch}", f"ship {branch}", "Theirs", "init"]
+    assert _git(remote, "show", f"{branch}^:thing.txt") == "fixed"
+    assert _git(remote, "show", f"{branch}:theirs.txt") == "x"
+
+
+@pytest.mark.parametrize("what", ["rebase", "fold"])
+def test_a_fold_that_conflicts_changes_nothing(
+    tmp_path, fake, remote, capsys, monkeypatch, what
+) -> None:
+    """533 R9: whether the change conflicts with the moved base or the fixups do, the run names the
+    files, and the branch, the remote and the pull request are as they were."""
+    root = _repo(tmp_path)
+    (root / "shared.txt").write_text("one\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "shared")
+    _git(root, "push", "-q", "origin", "main")
+    tree, branch = _proposed(root, capsys, monkeypatch)
+    clone = _teammate(tmp_path, remote)
+    path = "thing.txt" if what == "rebase" else "shared.txt"
+    _push_theirs(clone, "main", {path: "theirs\n", "more.txt": "x\n"}, "Theirs")
+    _fixup(clone, branch, {"shared.txt": "fixed\n"}, "Fix it")
+    prs = [(p["number"], p["title"], p["body"], p["state"]) for p in fake()["prs"]]
+    before = _refs(remote), _git(root, "rev-parse", branch)
+    code, out = _yes(root, "001", capsys, monkeypatch)
+    said = " ".join(out["refusals"])
+    assert code == 1 and "conflicts" in said and path in said and out["done"] == [], out
+    assert (_refs(remote), _git(root, "rev-parse", branch)) == before
+    assert _git(tree, "status", "--porcelain") == "" and not sdlc._rebasing(tree)
+    assert [(p["number"], p["title"], p["body"], p["state"]) for p in fake()["prs"]] == prs
+    assert "folded" not in _record(root)[branch]
+
+
+def test_a_change_shipped_again_and_fixups_take_one_run(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """533 R10: one question names both, the pushed branch holds both, and the change is measured
+    again."""
+    root = _repo(tmp_path)
+    now = ["first"]
+    monkeypatch.setattr(sdlc.closing, "measure_change",
+                        lambda *a: ({"coverage": "full"}, [f"Sdlc-Totals: {now[0]}"]))  # fmt: skip
+    tree, branch = _proposed(root, capsys, monkeypatch)
+    now[0] = "second"
+    _fixup(_teammate(tmp_path, remote), branch, {"fix.txt": "x\n"}, "Fix it")
+    (tree / "more.txt").write_text("x\n", encoding="utf-8")
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-q", "-m", "more of it")
+    asked = _asked(root, capsys, monkeypatch)["question"]
+    assert "Ana: Fix it" in asked and "what was shipped since" in asked
+    _fold(root, remote, branch, capsys, monkeypatch)
+    assert _line(remote, branch) == [f"Close {branch}", "more of it", f"ship {branch}", "init"]
+    files = _git(remote, "show", "--name-only", "--format=", f"{branch}^").splitlines()
+    assert files == ["fix.txt", "more.txt"]
+    assert "Co-authored-by" not in _body(remote, f"{branch}~2")
+    message = _body(remote, branch)
+    assert "Sdlc-Totals: second" in message and "commits=2" in message
+
+
+@pytest.mark.parametrize("stop", ["_folded", "_save", "_push_change", "_tell_github"])
+@pytest.mark.parametrize("before", [True, False])
+def test_a_fold_resumes_from_any_stop(
+    tmp_path, fake, remote, capsys, monkeypatch, stop, before
+) -> None:
+    """533 R11: killed before or after the branch moves, the record's write, the push or the pull
+    request's update, a rerun leaves one `Close`, each fixup's content once and one credit line,
+    and asks again only while the record doesn't hold the fold."""
+    root = _repo(tmp_path)
+    _, branch = _proposed(
+        root, capsys, monkeypatch, held=ENTRY.format(id="2026-12-01-1", title="Held")
+    )
+    _fixup(_teammate(tmp_path, remote), branch, {"thing.txt": "the change\nfixed\n"}, "Fix it")
+    whole = getattr(sdlc.closing, stop)
+
+    def killed(*args, **more):
+        if not before:
+            whole(*args, **more)
+        raise Stopped
+
+    with monkeypatch.context() as m:
+        m.setattr(sdlc.closing, stop, killed)
+        with pytest.raises(Stopped):
+            _yes(root, "001", capsys, monkeypatch)
+    entry = _record(root)[branch]
+    unsaid = stop == "_folded" or (stop, before) == ("_save", True)
+    assert ("folded" in entry) is (not unsaid and stop != "_tell_github"), entry
+    assert _asked(root, capsys, monkeypatch)["asks"] is unsaid
+    _once(root, remote, branch, fake, _yes(root, "001", capsys, monkeypatch))
+    assert _line(remote, branch) == [f"Close {branch}", f"ship {branch}", "init"]
+    assert _git(remote, "show", f"{branch}^:thing.txt") == "the change\nfixed"
+    assert _body(remote, f"{branch}^").count("Co-authored-by") == 1
+    assert "Held" not in _git(remote, "show", f"{branch}^:.sdlc/work/inbox.md")
+    assert "folded" not in _record(root)[branch]
+
+
+def test_fixups_taken_off_after_a_stopped_fold_have_a_way_on(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """533 R5, R11: a fold recorded and never pushed, whose fixups somebody then took off the
+    remote: refused as rewritten, and the command it gives lets the next run finish."""
+    root = _repo(tmp_path)
+    _, branch = _proposed(root, capsys, monkeypatch)
+    pushed = _git(remote, "rev-parse", branch)
+    clone = _teammate(tmp_path, remote)
+    tip = _fixup(clone, branch, {"fix.txt": "x\n"}, "Fix it")
+    with monkeypatch.context() as m:
+        m.setattr(sdlc.closing, "_push_change", lambda *a: "no network")
+        assert _yes(root, "001", capsys, monkeypatch)[0] == 1
+    assert _record(root)[branch]["folded"] == tip
+    _git(clone, "push", "-q", "--force", "origin", f"{pushed}:refs/heads/{branch}")
+    code, out = _close(root, "001", capsys, monkeypatch)
+    back = f"git push --force-with-lease={branch}:{pushed} origin {tip}:refs/heads/{branch}"
+    assert code == 1 and "rewrote" in out["refusals"][0] and back in out["refusals"][0], out
+    _git(root, *back.split()[1:])
+    _fold(root, remote, branch, capsys, monkeypatch)
+    assert _git(remote, "show", f"{branch}^:fix.txt") == "x"
+
+
+def test_a_folded_change_is_found_once_it_lands(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """533 R12: the new `Close` keeps the first one's measured trailers, its date and its count;
+    merged by rebase, the change is finished, listed once, and its paths hold a fixup's."""
+    root = _repo(tmp_path)
+    now = ["first"]
+    monkeypatch.setattr(sdlc.closing, "measure_change",
+                        lambda *a: ({"coverage": "full"}, [f"Sdlc-Totals: {now[0]}"]))  # fmt: skip
+    with monkeypatch.context() as m:
+        m.setenv("GIT_AUTHOR_DATE", "2026-12-01T10:00:00+00:00")
+        _, branch = _proposed(root, capsys, monkeypatch)
+    now[0] = "second"
+    was = _git(remote, "show", "-s", "--format=%aI%n%B", branch)
+    _fixup(_teammate(tmp_path, remote), branch, {"fix.txt": "x\n"}, "Fix it")
+    _fold(root, remote, branch, capsys, monkeypatch)
+    assert _git(remote, "show", "-s", "--format=%aI%n%B", branch) == was
+    assert "Sdlc-Totals: first" in was and "commits=1" in was
+    _merge(tmp_path, remote, fake, branch)
+    code, out = _yes(root, "001", capsys, monkeypatch)
+    assert code == 0 and "remove worktree" in out["done"] and _record(root) == {}, out
+    (rec,) = sdlc.closed_changes(root, None, "main")
+    assert rec["name"] == branch and "fix.txt" in sdlc.change_paths(root, rec)
+
+
+def _rewritten(clone: Path, branch: str, how: str) -> str:
+    """Somebody else's push that isn't plain commits on top of close's: the tip it leaves."""
+    _git(clone, "fetch", "-q", "origin")
+    _git(clone, "checkout", "-q", "-B", "work", f"origin/{branch}")
+    (clone / "fix.txt").write_text("x\n", encoding="utf-8")
+    _git(clone, "add", "-A")
+    if how == "amended":
+        _git(clone, "commit", "-q", "--amend", "-m", "Theirs instead")
+    elif how == "reset":
+        _git(clone, "reset", "-q", "--hard", "HEAD~1")
+    else:
+        _git(clone, "commit", "-q", "-m", "Their fixup")
+        _git(clone, "checkout", "-q", "-B", "base", "origin/main")
+        _git(clone, "commit", "-q", "--allow-empty", "-m", "Moved")
+        _git(clone, "push", "-q", "origin", "base:main")
+        _git(clone, "checkout", "-q", "work")
+        if how == "rebased":
+            _git(clone, "rebase", "-q", "--empty=keep", "base")
+        else:  # the *Update branch* button
+            _git(clone, "merge", "-q", "--no-ff", "-m", "Merge main", "base")
+    _git(clone, "push", "-q", "--force", "origin", f"work:{branch}")
+    return _git(clone, "rev-parse", "work")
+
+
+@pytest.mark.parametrize("how", ["amended", "rebased", "reset", "merged"])
+def test_a_diverged_branch_is_refused(tmp_path, fake, remote, capsys, monkeypatch, how) -> None:
+    """533 R5: commits that aren't plain ones on top of what close pushed are never folded or
+    overwritten: listed, by `--check` and the run alike, with the way on, which works."""
+    root = _repo(tmp_path)
+    _, branch = _proposed(root, capsys, monkeypatch)
+    theirs = _rewritten(_teammate(tmp_path, remote), branch, how)
+    pushed = _record(root)[branch]["pushed"]
+    back = (f"git push --force-with-lease={branch}:{theirs} origin "
+            f"{pushed}:refs/heads/{branch}")  # fmt: skip
+    listed = {"amended": "Theirs instead", "reset": theirs}.get(how, "Their fixup")
+    before = _refs(remote), _git(root, "rev-parse", branch), _record(root)
+    for flags in ({"check_only": True}, {}, {"approved": "any"}):
+        code, out = _close(root, "001", capsys, monkeypatch, **flags)
+        said = " ".join(out["refusals"])
+        assert code == 1 and "never overwrites" in said and "question" not in out, out
+        assert listed in said and back in said, said
+        assert "fold" not in out
+        assert ("merge commit" in said, "rewrote" in said) == (how == "merged", how != "merged")
+        assert (_refs(remote), _git(root, "rev-parse", branch), _record(root)) == before
+    _git(root, *back.split()[1:])
+    assert _close(root, "001", capsys, monkeypatch)[0] == 0
+
+
+@pytest.mark.parametrize("check_only", [True, False])
+def test_a_branch_that_can_t_be_fetched_is_no_rewrite(
+    tmp_path, fake, remote, capsys, monkeypatch, check_only
+) -> None:
+    """533 R5: its tip read and its commits not, a teammate's fixup may be what is there: the
+    refusal is git's reason, never a rewrite, with no command that would force it away."""
+    root = _repo(tmp_path)
+    _, branch = _proposed(root, capsys, monkeypatch)
+    _fixup(_teammate(tmp_path, remote), branch, {"fix.txt": "x\n"}, "Fix it")
+    before = _held(root, remote, branch)
+    ask = sdlc.closing._ask_remote
+
+    def broken(main, *args, **more):
+        if args[0] == "fetch" and f"refs/heads/{branch}" in args:
+            return subprocess.CompletedProcess(args, 128, "", "fatal: the line dropped\n")
+        return ask(main, *args, **more)
+
+    with monkeypatch.context() as m:
+        m.setattr(sdlc.closing, "_ask_remote", broken)
+        code, out = _close(root, "001", capsys, monkeypatch, check_only=check_only)
+    said = " ".join(out["refusals"])
+    assert code == 1 and f"couldn't fetch {branch} from origin: fatal: the line dropped" in said, (
+        out
+    )
+    assert "close again" in said and "rewrote" not in said and "--force-with-lease" not in said
+    assert _held(root, remote, branch) == before
+    assert _asked(root, capsys, monkeypatch)["asks"] is True
+
+
+OURS = ".sdlc/work/001-thing/spec.md"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        OURS,
+        ".sdlc/work/inbox.md",
+        ".sdlc/work/002-other/notes.md",
+        # The same folder where the filesystem ignores case.
+        ".SDLC/work/001-thing/intent.md",
+        ".sdlc/Work/inbox.md",
+        # A symlink in place of the folder's parent, which takes everything in it away there.
+        ".SDLC",
+    ],
+)
+@pytest.mark.parametrize("reverted", [False, True])
+def test_a_fixup_under_the_work_folder_is_refused(
+    tmp_path, fake, remote, capsys, monkeypatch, path, reverted
+) -> None:
+    """533 R6: the change's folder, the register and another change's folder never ride on a
+    fixup, however its path is spelled, not even when a later one takes it back; nor does a path
+    that replaces the folder they are in, so what git ignores there, which no commit holds, stays
+    whatever the person answers."""
+    root = _repo(tmp_path)
+    tree, branch = _proposed(root, capsys, monkeypatch)
+    reports = tree / ".sdlc" / "reports"
+    reports.mkdir()
+    (reports / ".gitignore").write_text("*\n", encoding="utf-8")
+    (reports / "notes.md").write_text("kept\n", encoding="utf-8")
+    clone = _teammate(tmp_path, remote)
+    register = path == ".sdlc/work/inbox.md"
+    was = _git(remote, "show", f"{branch}:{path}") + "\n" if register else None
+    theirs = Path("elsewhere") if path == ".SDLC" else "theirs\n"
+    _fixup(clone, branch, {path: theirs, "fix.txt": "x\n"}, "Touch it")
+    if reverted:
+        _fixup(clone, branch, {path: was}, "Take it back")
+    before = _held(root, remote, branch)
+    runs = [_yes(root, "001", capsys, monkeypatch)]
+    assert (reports / "notes.md").is_file(), "the fold deleted a file no commit holds"
+    for flags in ({"check_only": True}, {"approved": "any"}):
+        runs.append(_close(root, "001", capsys, monkeypatch, **flags))
+    for code, out in runs:
+        said = " ".join(out["refusals"])
+        assert code == 1 and f"changes {path}, which is in or replaces .sdlc/work/" in said, out
+        assert "Ana: Touch it" in said
+        assert "never overwrites" in said and "--force-with-lease" in said
+    assert _held(root, remote, branch) == before
+
+
+def test_the_preview_names_what_a_fixup_deletes(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """533 R13: each fixup with its paths, and each file of the main checkout's that they delete,
+    never one only the change's branch had."""
+    root = _repo(tmp_path)
+    (root / "old.txt").write_text("kept here\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "a file")
+    _git(root, "push", "-q", "origin", "main")
+    _, branch = _proposed(root, capsys, monkeypatch)
+    clone = _teammate(tmp_path, remote)
+    _fixup(clone, branch, {"old.txt": None, "thing.txt": None, "new.txt": "x\n"}, "Tidy")
+    out = _asked(root, capsys, monkeypatch)
+    lines = out["preview"].splitlines()
+    assert "Ana: Tidy (new.txt, old.txt, thing.txt)" in " ".join(lines)
+    assert "Deleted from the main checkout (removed): old.txt" in lines
+    assert out["deletes"] == {"ignored": [], "other": ["old.txt"]}
+
+
+@pytest.mark.parametrize("sep", ["\n", "\r", "\u2028"])
+def test_a_path_can_t_hide_another_in_the_preview(
+    tmp_path, fake, remote, capsys, monkeypatch, sep
+) -> None:
+    """533 R13: a path holding line breaks is quoted on one line, so nothing after it is pushed
+    past the preview's cut; one deleted, too. The report's `fold` holds each as it is."""
+    root = _repo(tmp_path)
+    clone = _teammate(tmp_path, remote)
+    old = f"old{sep}.txt"
+    _fixup(clone, "main", {old: "kept here\n"}, "A file")
+    _git(root, "pull", "-q", "--ff-only", "origin", "main")
+    _, branch = _proposed(root, capsys, monkeypatch)
+    long = f"a{sep * 45}b"
+    _fixup(clone, branch, {long: "x\n", "deploy.sh": "x\n", old: None}, "Tidy")
+    out = _asked(root, capsys, monkeypatch)
+    lines = out["preview"].splitlines()
+    assert lines[0].startswith("Folded into the change: Ana: Tidy (")
+    assert "deploy.sh" in lines[0] and json.dumps(long) in lines[0]
+    assert f"Deleted from the main checkout (removed): {json.dumps(old)}" in lines
+    assert sorted(out["fold"]["commits"][0]["paths"]) == sorted([long, "deploy.sh", old])
+
+
+def test_a_drop_folds_no_fixup(tmp_path, fake, remote, capsys, monkeypatch) -> None:
+    """533: a dropped change with a teammate's fixup on its branch withdraws its pull request and
+    records the drop, folding nothing and leaving the branch on the remote as they left it."""
+    root = _repo(tmp_path)
+    tree, branch = _proposed(root, capsys, monkeypatch)
+    theirs = _fixup(_teammate(tmp_path, remote), branch, {"fix.txt": "x\n"}, "Fix it")
+    assert _dropped(root, tree, branch, capsys)[0] == 0
+    shown = _asked(root, capsys, monkeypatch)
+    assert "withdraw #" in shown["question"] and "fold" not in shown
+    code, out = _close(root, "001", capsys, monkeypatch)
+    assert code == 0 and "withdraw pull request" in out["done"] and "folded" not in out, out
+    assert fake()["prs"][0]["state"] == "CLOSED" and _git(remote, "rev-parse", branch) == theirs
+    assert _line(root, "main")[0] == f"Drop {branch}" and not (root / "fix.txt").exists()
+    assert _record(root) == {} and not tree.exists()
 
 
 # ---------------------------------------------------------------- phase 5: the readers

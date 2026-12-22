@@ -1573,7 +1573,16 @@ GIT_OVERRIDES = {
     ("sdlc.py", "_fetch_notes"): ["{'GIT_TERMINAL_PROMPT': '0'}"],
     ("closing.py", "_push"): ["{'GIT_TERMINAL_PROMPT': '0'}"],
     # 527: a pull request's own reads and its one push, and its `Close` commit made off any index.
-    ("closing.py", "_ask_remote"): ["{'GIT_TERMINAL_PROMPT': '0'}"],
+    ("closing.py", "_ask_remote"): ["{'GIT_TERMINAL_PROMPT': '0', **(env or {})}"],
+    # 533: `--check` reads a teammate's commits into a folder of their own, and a fold keeps the
+    # change's own author.
+    ("closing.py", "_read_fixups"): [
+        "{'GIT_OBJECT_DIRECTORY': tmp, 'GIT_ALTERNATE_OBJECT_DIRECTORIES': "
+        "str(sdlc.git_common_dir(c.main) / 'objects')}"
+    ],
+    ("closing.py", "_folded"): [
+        "{'GIT_AUTHOR_NAME': name, 'GIT_AUTHOR_EMAIL': email, 'GIT_AUTHOR_DATE': dated}"
+    ],
     ("closing.py", "_push_change"): ["{'GIT_TERMINAL_PROMPT': '0'}"],
     ("closing.py", "_pr_tree"): ["{'GIT_INDEX_FILE': str(Path(tmp) / 'index')}"],
     ("closing.py", "_pr_commit"): ["{'GIT_AUTHOR_DATE': proposed}"],
@@ -1596,7 +1605,7 @@ GIT_ENV_GIVEN = {
     ("sdlc.py", "_go_on"): ["git_env(over)"],
     ("sdlc.py", "_fetch_notes"): ["git_env({'GIT_TERMINAL_PROMPT': '0'})"],
     ("closing.py", "_push"): ["sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"],
-    ("closing.py", "_ask_remote"): ["sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"],
+    ("closing.py", "_ask_remote"): ["sdlc.git_env({'GIT_TERMINAL_PROMPT': '0', **(env or {})})"],
     ("closing.py", "_push_change"): ["sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"],
     ("closing.py", "_git_bytes"): ["sdlc.git_env(env)"],
     ("updates.py", "latest_release"): ["sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"],
@@ -1606,7 +1615,10 @@ GIT_ENV_GIVEN = {
     ("factory.py", "worktree_tree"): ["git_env({'GIT_INDEX_FILE': str(temp)})"],
 }
 # The wrappers that take a caller's overrides and hand them to `git_env()`.
-GIT_FORWARDERS = {"_git_env", "_go_on", "_git_run", "_git_bytes", "_rebase_settling"}
+GIT_READERS = {"_ask_remote", "_sort_fixups", "_holds", "_read_commit", "_git_said"}  # 533
+GIT_FORWARDERS = {
+    "_git_env", "_go_on", "_git_run", "_git_bytes", "_rebase_settling", *GIT_READERS,
+}  # fmt: skip
 
 
 def test_each_git_call_keeps_its_overrides() -> None:
@@ -1665,9 +1677,16 @@ GIT_PASSED = {
         ("run", "sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"),
     ],
     ("closing.py", "_ask_remote"): [
-        ("git_env", "{'GIT_TERMINAL_PROMPT': '0'}"),
-        ("run", "sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"),
+        ("git_env", "{'GIT_TERMINAL_PROMPT': '0', **(env or {})}"),
+        ("run", "sdlc.git_env({'GIT_TERMINAL_PROMPT': '0', **(env or {})})"),
     ],
+    ("closing.py", "_read_fixups"): [("_ask_remote", "apart"), ("_sort_fixups", "apart")],
+    ("closing.py", "_sort_fixups"): [("_git_said", "env")] * 4
+    + [("_holds", "env"), ("_read_commit", "env")],
+    ("closing.py", "_holds"): [("_git_said", "env")],
+    ("closing.py", "_read_commit"): [("_git_said", "env")],
+    ("closing.py", "_git_said"): [("_git_bytes", "env")],
+    ("closing.py", "_folded"): [("_git_bytes", "authored")],
     ("closing.py", "_push_change"): [
         ("git_env", "{'GIT_TERMINAL_PROMPT': '0'}"),
         ("run", "sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"),
@@ -1720,7 +1739,7 @@ def _passed(fn: ast.FunctionDef) -> list[tuple[str, ast.expr]]:
                 continue
             if not (env.args or env.keywords):
                 continue
-        elif name not in {*GIT_PASSED_AT, "_git_run", "_git_bytes", "git_env"}:
+        elif name not in {*GIT_PASSED_AT, *GIT_READERS, "_git_run", "_git_bytes", "git_env"}:
             continue
         if env is not None:
             rows.append((name, env))

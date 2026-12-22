@@ -363,18 +363,20 @@ review, close opens a pull request instead, and the base branch moves only when 
    uses *Rebase and merge*.
 3. **A later run goes on from where it stands.** Still open, it says how: approvals, checks,
    auto-merge. With the base branch moved, or the change shipped again, it rebases the change, makes
-   its `Close` commit anew and updates the same pull request. Merged, it checks what landed, brings
-   the local base branch up to it, archives the change, runs its deploy and cleanup, and removes the
-   worktree and the branch. It makes no commit then, and pushes nothing. Closed unmerged, it names
-   the two ways on: `/sdlc:drop`, which withdraws a pull request still open, or reopening it.
+   its `Close` commit anew and updates the same pull request. With a teammate's commits on the
+   change's branch, it asks to fold them in (*A teammate's commits*, below). Merged, it checks what
+   landed, brings the local base branch up to it, archives the change, runs its deploy and cleanup,
+   and removes the worktree and the branch. It makes no commit then, and pushes nothing. Closed
+   unmerged, it names the two ways on: `/sdlc:drop`, which withdraws a pull request still open, or
+   reopening it.
 
 One yes covers all of that for the change. Close asks again only when what it named has changed: the
-change was shipped again, or the deploy or cleanup command is another. `close --check` prints
-`approves` with its question, a key to the two commands it named, and the run that follows a yes
-takes it as `--approved <key>`. A finishing run whose commands no yes named refuses before it changes
-anything, however they reached this checkout. The first question's preview also names each file the
-change itself takes off the main checkout's disk when it lands (`deletes`), since the run that does
-it asks nothing.
+change was shipped again, a teammate pushed commits to its branch, or the deploy or cleanup command
+is another. `close --check` prints `approves` with its question, a key to the two commands and the
+commits it named, and the run that follows a yes takes it as `--approved <key>`. A finishing run
+whose commands no yes named refuses before it changes anything, however they reached this checkout.
+The first question's preview also names each file the change itself takes off the main checkout's
+disk when it lands (`deletes`), since the run that does it asks nothing.
 
 `/sdlc:status` and the board show a proposed change under Landing as `waiting on review: /sdlc:close
 NNN once it has merged`, with its URL, from what close last saw; with auto-merge refused or off, that
@@ -398,10 +400,32 @@ request even after the key goes back to `local`. What close keeps between its ru
 `sdlc-proposals.json` in the git common dir and the ref `refs/sdlc/proposed/<NNN-slug>`, both gone
 with the change.
 
+**A teammate's commits.** A reviewer can push a fix straight to the change's branch. The next close
+finds it and asks, whatever an earlier yes covered, naming each commit by author and subject; the
+question's preview adds its paths and any file it deletes, and the report's `fold` holds them all.
+After a yes, close folds them into the change's own commit, makes its `Close` anew and updates the
+same pull request, so it still holds the one shape that gets counted. The commit keeps its author,
+date and message, and gains a `Co-authored-by:` line for each person whose commit went in, never for
+an agent or a bot. A commit that arrives after the question is never folded unnamed: the run
+refuses, and the next question names it.
+
+Close runs neither your gate nor any acceptance check on what it folds, and nobody has reviewed it
+here; your CI runs on the branch it pushes. The fold replaces the teammate's commits on the remote,
+so tell them to take the branch again: `git fetch`, then `git reset --hard <remote>/<NNN-slug>` on a
+clone with nothing of its own.
+
+Close refuses the rest, lists it and never overwrites it: a branch somebody rebased, amended or
+reset, a merge commit (GitHub's *Update branch* button makes one), and a commit that touches
+anything under `.sdlc/work/` or puts a file or link in place of it or of `.sdlc/`, in any mix of
+upper and lower case, even one a later commit takes back. A fold that conflicts with the change
+changes nothing either. The refusal gives the way on: bring what you want into the worktree, ship
+it again, and take the commits off the remote yourself with the command it prints.
+
 **The push.** Close pushes the change's own branch, and nothing else, with a lease that names the
-exact commit it expects there: a commit somebody else pushed is refused, listed and never
-overwritten. `[git] push` doesn't govern it. The branch stays on the remote after the merge unless
-the repo deletes merged branches itself (*Automatically delete head branches* in its settings).
+exact commit it expects there: a commit somebody else pushed is never overwritten, but for one a yes
+named, once its content is in the change's commit. `[git] push` doesn't govern it. The branch stays
+on the remote after the merge unless the repo deletes merged branches itself (*Automatically delete
+head branches* in its settings).
 
 **What GitHub must keep.** A release, the retrospective and the metrics all count a change by its
 own commits followed by its `Close` on the base branch's first-parent line, which only a rebase
@@ -434,8 +458,12 @@ Then land an ordinary change that sets `land = "pr"`.
 - **A release still pushes the base branch,** which a protected one refuses.
 - **The factory doesn't land this way.** `/sdlc-factory:land` and autopilot refuse, and a change the
   factory built is shipped and closed by hand.
-- **A teammate's commits on the change's branch** aren't taken up: close stops on them.
-- **The `Close` commit isn't signed,** so a base branch that requires signed commits won't take it.
+- **GitHub can merge before close folds.** Auto-merge can stay on when somebody with write access
+  pushes, so a teammate's commit can merge as it is, and close then refuses the shape. A rule that
+  dismisses approvals on a new push (*Dismiss stale pull request approvals when new commits are
+  pushed*) leaves time for close to run.
+- **The `Close` commit isn't signed,** nor is the change's own once close folds commits into it, so a
+  base branch that requires signed commits won't take them.
 - **A change is numbered before it is proposed,** so two proposed at once can hold the same register
   id. The second is given the next free one, and close says which.
 

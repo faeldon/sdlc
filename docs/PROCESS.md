@@ -241,11 +241,12 @@ stateDiagram-v2
 ### A change's pull request: `PROPOSAL_LIFECYCLE`
 
 Where the base branch's `[git] land` is `"pr"`, the change's entry in close's record, what GitHub
-says of its pull request, and whether anything moved since close last pushed. It is `proposed`
-while it waits on GitHub, and `stale` once another change landed first, the change was shipped
-again, or a push stopped part way. `merged` and `closed` are GitHub's word, and a closed one
-reopened is proposed again. Close finishes a merged change, and ends one in any other state only
-once it is dropped.
+says of its pull request, and whether anything moved since close last pushed. It is `proposed` while
+it waits on GitHub, and `stale` once another change landed first, the change was shipped again, a
+teammate pushed commits to its branch that close can fold in, or a push stopped part way. `status`
+and the board go by the record alone, so they don't show those commits until close runs. `merged`
+and `closed` are GitHub's word, and a closed one reopened is proposed again. Close finishes a merged
+change, and ends one in any other state only once it is dropped.
 
 ```mermaid
 stateDiagram-v2

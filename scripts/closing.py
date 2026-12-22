@@ -29,16 +29,18 @@ the tests as `sdlc.closing.<name>`. `sdlc` is unbound while this file loads, so 
 at load (a default argument, a module-level statement) may read it.
 
 What it keeps: the core pushes in two functions. `_push()` is never forced, called only by
-`cmd_publish`, and by `cmd_close` and `cmd_release` through `_push_plan()`. `_push_change()` is
-the one forced push, called only by `_propose()`: a change's own branch, never the base's, with a
-lease naming the exact commit expected there. While a change waits on its pull request, its `Close`
-commit is on its remote branch and under `sdlc.PROPOSED_REF` alone, never on the local branch, whose
-folder every reader still needs; `sdlc.PROPOSALS` holds how far close got, so any stop is safe to
-rerun, and close never merges, approves or rebases on GitHub. Close holds `_main_lock()` from its
-merge to its `Close` commit, reentrant within a thread and inherited by a handed-off close through
-`LOCK_HELD_ENV` until that child's `Close` commit, when, asked by `LOCK_RELEASE_ENV`, it says so
-and the parent lets its own lock go; `fcntl` and `msvcrt` are imported only inside the functions
-that need them.
+`cmd_publish`, and by `cmd_close` and `cmd_release` through `_push_plan()`. `_push_change()` is the
+one forced push, called only by `_propose()`: a change's own branch, never the base's, with a lease
+naming the exact commit expected there. That may be a teammate's: plain commits on top of what close
+pushed are folded into the change's own commit first (`_folded()`, 533), only behind a yes that
+named each (`_agreed()`), and any other is refused (`_sort_fixups()`). While a change waits on its
+pull request, its `Close` commit is on its remote branch and under `sdlc.PROPOSED_REF` alone, never
+on the local branch, whose folder every reader still needs; `sdlc.PROPOSALS` holds how far close
+got, so any stop is safe to rerun, and close never merges, approves or rebases on GitHub. Close
+holds `_main_lock()` from its merge to its `Close` commit, reentrant within a thread and inherited
+by a handed-off close through `LOCK_HELD_ENV` until that child's `Close` commit, when, asked by
+`LOCK_RELEASE_ENV`, it says so and the parent lets its own lock go; `fcntl` and `msvcrt` are
+imported only inside the functions that need them.
 The measure step reads a factory run's files on the change's branch through
 `sdlc.run_records` (`scripts/run_records.py`): the git reads are here (`_branch_files()`),
 the parsing is the module's.
@@ -1280,6 +1282,8 @@ class _Close:
         self.remote = ""  # `release.remote`
         self.tip: str | None = None  # the base branch's commit on the remote
         self.remote_branch: str | None = None  # the change's branch on the remote
+        self.fold: dict | None = None  # the fixups there to fold (533), `_sort_fixups()`'s
+        self.foreign: list[str] = []  # the refusal for commits there that can't be folded
         self.shown: dict = {}  # the deploy and cleanup plans `--check` could show
         self.asked: str | None = None  # `--approved`: the commands its question named, a key
         self.verified: str | None = None  # the branch's tip `--unrecorded` checked, at `verify`
@@ -2118,14 +2122,16 @@ def _through_pr(c: _Close) -> bool:
 
 def _close_pr(c: _Close) -> int:
     """Take the change one step further through its pull request, or with `--check` say what that
-    step is and ask its question, writing nothing, not even a fetch.
+    step is and ask its question, writing nothing here: all it fetches is what others pushed to the
+    change's own branch, into a folder it removes (`_read_fixups()`), never the base branch.
 
     One run: refuse what this checkout or the tracker can't do, read the pull request, fetch the
-    base branch, and act on `run_records.proposal_state()`: none or `stale` proposes the change
-    (`_propose()`), `proposed` waits (`_wait()`), `merged` finishes (`_finish()`), `closed` says the
-    two ways on (`_say_closed()`). A dropped change withdraws its pull request first
-    (`_close_dropped()`). Every stop is safe to run again: the record says how far it got, and the
-    remote and GitHub are read before they are written."""
+    base branch, read what others pushed to the change's own (`_read_fixups()`), and act on
+    `run_records.proposal_state()`: none or `stale` proposes the change (`_propose()`), `proposed`
+    waits (`_wait()`), `merged` finishes (`_finish()`), `closed` says the two ways on
+    (`_say_closed()`). A dropped change withdraws its pull request first (`_close_dropped()`). Every
+    stop is safe to run again: the record says how far it got, and the remote and GitHub are read
+    before they are written."""
     c.report["land"] = "pr"  # said on a refusal too, so the skill knows which way this is
     if c.report["refusals"]:
         return _emit(c.report, 1)
@@ -2142,8 +2148,11 @@ def _close_pr(c: _Close) -> int:
         return _refuse(c, why)
     entry = c.entry or {}
     commit = sdlc._git(c.main, "rev-parse", f"refs/heads/{c.branch}")
-    moved = (c.tip, commit) != (entry.get("base"), entry.get("commit")) or _unfinished(entry)
     said = (c.answer or {}).get("state")
+    if said not in ("merged", "closed"):
+        _read_fixups(c)
+    moved = (c.tip, commit) != (entry.get("base"), entry.get("commit")) or _unfinished(entry)
+    moved = moved or c.fold is not None
     c.state = sdlc.run_records.proposal_state(c.entry, said, moved)
     c.report["state"] = c.state
     if c.answer:
@@ -2198,12 +2207,12 @@ def _tracker_refusals(c: _Close) -> list[str]:
     return []
 
 
-def _ask_remote(main: Path, *args: str) -> subprocess.CompletedProcess:
+def _ask_remote(main: Path, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
     """A git command that reads the remote. As a push does, it never asks: no terminal prompt and
     stdin closed, so a remote that wants a password fails at once."""
     return subprocess.run(
         ["git", "-C", str(main), *args], capture_output=True, encoding="utf-8", errors="replace",
-        stdin=subprocess.DEVNULL, env=sdlc.git_env({"GIT_TERMINAL_PROMPT": "0"}),
+        stdin=subprocess.DEVNULL, env=sdlc.git_env({"GIT_TERMINAL_PROMPT": "0", **(env or {})}),
     )  # fmt: skip
 
 
@@ -2217,7 +2226,7 @@ def _remote_tip(c: _Close, branch: str) -> tuple[str | None, str | None]:
 
 
 def _held_here(main: Path, *shas: str | None) -> bool:
-    """Whether every one of `shas` is a commit this repo holds: `--check` never fetches one."""
+    """Whether every one of `shas` is a commit this repo holds: `--check` never brings one in."""
     return all(s and sdlc._git(main, "cat-file", "-e", f"{s}^{{commit}}") is not None
                for s in shas)  # fmt: skip
 
@@ -2296,18 +2305,23 @@ def _commands(plans: dict) -> dict:
     }
 
 
-def _commands_key(commands: dict) -> str:
-    """`commands` as the key `--check` prints with its question and the run takes back in
-    `--approved`, so the run knows which ones the yes was given on."""
-    return hashlib.sha256(json.dumps(commands, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+def _commands_key(commands: dict, fold: dict | None = None) -> str:
+    """`commands`, and the tip of the `fold` the question named with them, as the key `--check`
+    prints with that question and the run takes back in `--approved`, so the run knows what the yes
+    was given on: one tip fixes every commit under it."""
+    named = {**commands, "fold": fold["tip"]} if fold else commands
+    return hashlib.sha256(json.dumps(named, sort_keys=True).encode("utf-8")).hexdigest()[:16]
 
 
 def _agreed(c: _Close, commands: dict) -> bool:
-    """Whether a yes named exactly `commands`: the one just given, when the run carries its key,
-    else the one the record keeps, where none at all is a yes to no command."""
+    """Whether a yes named exactly `commands`, and the fixups to fold when there are any: the one
+    just given, when the run carries its key, else the one the record keeps, which never covers a
+    fold and where none at all is a yes to no command."""
     if c.asked:
-        return c.asked == _commands_key(commands)
-    return commands == ((c.entry or {}).get("approved") or {"deploy": None, "cleanup": None})
+        return c.asked == _commands_key(commands, c.fold)
+    return c.fold is None and commands == (
+        (c.entry or {}).get("approved") or {"deploy": None, "cleanup": None}
+    )
 
 
 def _approving(c: _Close, commands: dict) -> dict:
@@ -2336,32 +2350,160 @@ def _local_ahead(c: _Close) -> list[str]:
     ]
 
 
-def _foreign_commits(c: _Close) -> list[str]:
-    """The refusal for a commit on the change's remote branch that close didn't push, listed; it
-    also sets `c.remote_branch`, the one commit the push's lease names."""
-    entry = c.entry or {}
+def _read_fixups(c: _Close) -> None:
+    """Read the change's branch on the remote into `c.remote_branch`, the one commit the push's
+    lease names, and what others put there since close last pushed into `c.fold` or `c.foreign`
+    (`_sort_fixups()`). A run fetches it; `--check` fetches it into a folder that goes once it is
+    read, with git told to write no ref, no `FETCH_HEAD` and no object here. A fetch that fails is
+    said as that: with the commits unread, nothing can say whose they are, so no command to force
+    them away goes with it."""
+    c.fold, c.foreign = None, []
     c.remote_branch, why = _remote_tip(c, c.branch)
-    if why:
-        return [why]
-    sha = c.remote_branch
-    if sha is None or sha in (entry.get("close"), entry.get("pushed")):
+    sha, ref = c.remote_branch, f"refs/heads/{c.branch}"
+    if why or sha is None or sha in _pushed_last(c):
+        c.foreign = [why] if why else []
+    elif _held_here(c.main, sha):
+        _sort_fixups(c, sha)
+    elif not c.check_only:
+        made = _ask_remote(c.main, "fetch", "-q", c.remote, ref)
+        c.foreign = _unfetched(c, made)
+        if not c.foreign:
+            _sort_fixups(c, sha)
+    else:
+        with tempfile.TemporaryDirectory(prefix="sdlc-close-") as tmp:
+            apart = {
+                "GIT_OBJECT_DIRECTORY": tmp,
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(sdlc.git_common_dir(c.main) / "objects"),
+            }
+            made = _ask_remote(
+                c.main, "fetch", "-q", "--no-write-fetch-head", "--no-tags", "--refmap=",
+                "--no-auto-maintenance", "--no-recurse-submodules", c.remote, ref, env=apart,
+            )  # fmt: skip
+            c.foreign = _unfetched(c, made)
+            if not c.foreign:
+                _sort_fixups(c, sha, env=apart)
+
+
+def _unfetched(c: _Close, made: subprocess.CompletedProcess) -> list[str]:
+    """The refusal for the change's branch when the fetch `made` of it failed, or nothing."""
+    if made.returncode == 0:
         return []
-    if not c.check_only and not _held_here(c.main, sha):
-        _ask_remote(c.main, "fetch", "-q", c.remote, f"refs/heads/{c.branch}")
-    listed = ""
-    if _held_here(c.main, sha):
-        known = [s for s in (entry.get("pushed"), c.tip) if _held_here(c.main, s)]
-        listed = sdlc._git(c.main, "log", "--format=%h %an: %s", sha, "--not", *known) or ""
-    said = "; ".join(listed.splitlines()) or sha
-    back = (f"git push --force-with-lease={c.branch}:{sha} {c.remote} "
-            f"{entry['pushed']}:refs/heads/{c.branch}" if entry.get("pushed")
-            else f"git push --force-with-lease={c.branch}:{sha} {c.remote} "
-            f":refs/heads/{c.branch}")  # fmt: skip
-    return [
-        f"{c.branch} on {c.remote} holds commits close didn't push, which it never overwrites: "
-        f"{said}. Bring what you want to keep into {c.tree} and ship it again, then take them off "
-        f"{c.remote} yourself with `{back}`, and close again"
+    return [f"couldn't fetch {c.branch} from {c.remote}: {made.stderr.strip()}. Nothing there was "
+            "changed; close again once it can be read"]  # fmt: skip
+
+
+def _pushed_last(c: _Close) -> list[str]:
+    """The commits the change's remote branch may be at with nobody else's on it: its `Close`
+    commit, and what close last left or took in there, `folded` until the fold is pushed."""
+    entry = c.entry or {}
+    return [s for s in (entry.get("close"), entry.get("folded") or entry.get("pushed")) if s]
+
+
+def _sort_fixups(c: _Close, sha: str, env: dict | None = None) -> None:
+    """Sort the commits `sha`, the change's remote branch, holds that close didn't push. Plain ones
+    on top of what it last pushed for an open pull request are fixups, `c.fold`: `{tip, start,
+    commits, deletes}`, oldest first, each commit `{sha, author, email, subject, paths}`, and the
+    main checkout's files they delete between them. Any other is `c.foreign`, today's refusal with
+    the reason in front: a rewritten branch, a merge, which would carry other changes' work into
+    this one, or a path in the work folder or in its place (`_overlaps()`), read commit by commit,
+    so one a later commit takes back still counts."""
+    main, rel, why = c.main, sdlc.work_rel(c.main), ""
+    start = next((s for s in _pushed_last(c) if _git_said(
+        main, "merge-base", "--is-ancestor", s, sha, env=env) is not None), None)  # fmt: skip
+    rows = _git_said(main, "rev-list", "--reverse", "--topo-order", "--parents",
+                     f"{start}..{sha}", env=env) if start else ""  # fmt: skip
+    commits: list[dict] = []
+    if (c.entry or {}).get("number") is None:
+        pass  # nothing is proposed, so there is no pull request to push a fixup to
+    elif not rows:
+        why = f"Somebody rewrote {c.branch} on {c.remote} since close pushed it. "
+    elif merge := next((row[:10] for row in rows.splitlines() if row.count(" ") > 1), None):
+        why = f"{merge} is a merge commit, which would put other changes' work into this one. "
+    else:
+        commits = [_read_commit(main, row.split()[0], env=env) for row in rows.splitlines()]
+        for f in commits:
+            held = [p for p in f["paths"] or () if _overlaps(p, rel)]
+            if f["paths"] is None:
+                why = why or f"{f['sha'][:10]} couldn't be read. "
+            elif held:
+                why = why or (f"{f['sha'][:10]} changes {_one_line(held[0])}, which is in or "
+                              f"replaces {rel}/, and close takes nothing there from a pull "
+                              "request. ")  # fmt: skip
+    if commits and not why:
+        gone = _git_said(main, "diff", "--name-only", "-z", "--diff-filter=D", "--find-renames",
+                         start, sha, env=env) or ""  # fmt: skip
+        here = [p for p in gone.split("\0") if p and _holds(main, f"{c.trunk}:{p}")]
+        c.fold = {"tip": sha, "start": start, "commits": commits, "deletes": here}
+        return
+    entry = c.entry or {}
+    known = [s for s in (entry.get("folded"), entry.get("pushed"), c.tip)
+             if s and _holds(main, f"{s}^{{commit}}", env=env)]  # fmt: skip
+    listed = _git_said(main, "log", "--format=%h %an: %s", sha, "--not", *known, env=env) or ""
+    c.foreign = [
+        f"{why}{c.branch} on {c.remote} holds commits close didn't push, which it never "
+        f"overwrites: {'; '.join(listed.splitlines()) or sha}. {_by_hand(c)}"
     ]
+
+
+def _overlaps(path: str, folder: str) -> bool:
+    """Whether a file at `path` is in `folder`, or takes the place of it or of a folder it is in.
+    Case is ignored, since a filesystem that ignores it has one folder for every spelling: a
+    symlink at `.SDLC` there replaces `.sdlc/` with all it holds, what git ignores included."""
+    one, other = f"{path.casefold()}/", f"{folder.casefold()}/"
+    return one.startswith(other) or other.startswith(one)
+
+
+def _holds(main: Path, what: str, env: dict | None = None) -> bool:
+    """Whether git finds the object `what` names, under `env`."""
+    return _git_said(main, "cat-file", "-e", what, env=env) is not None
+
+
+def _read_commit(main: Path, sha: str, env: dict | None = None) -> dict:
+    """A commit's `{sha, author, email, subject, paths}`, a rename as both its paths; `paths` is
+    None when git can't read it, never an empty list. The words are each one line: git keeps a
+    carriage return or a Unicode line break in a name, and one written into the change's message
+    would start a line `metrics.parse_trailers()` reads as a trailer of its own."""
+    said = _git_said(main, "log", "-1", "--no-show-signature", "--no-renames", "--name-only", "-z",
+                     "--format=%an%x00%ae%x00%s", sha, env=env)  # fmt: skip
+    author, email, subject, *paths = (said or "\0\0").split("\0")
+    # Git puts one newline between what it says of the commit and its first path.
+    paths = [p.removeprefix("\n") if i == 0 else p for i, p in enumerate(paths)]
+    return {"sha": sha, "author": " ".join(author.split()), "email": "".join(email.split()),
+            "subject": " ".join(subject.split()),
+            "paths": None if said is None else [p for p in paths if p]}  # fmt: skip
+
+
+def _one_line(path: str) -> str:
+    """`path` as one line shows it: quoted, all but ASCII escaped, when it holds anything that
+    doesn't print, so a name can't add lines to a preview and push others past its cut."""
+    return path if path.isprintable() else json.dumps(path)
+
+
+def _by_hand(c: _Close) -> str:
+    """The way on past commits on the change's remote branch that close won't take: the person's,
+    down to the forced push."""
+    entry = c.entry or {}
+    kept = entry.get("folded") or entry.get("pushed") or ""  # none pushed: the branch goes
+    back = (f"git push --force-with-lease={c.branch}:{c.remote_branch} {c.remote} "
+            f"{kept}:refs/heads/{c.branch}")  # fmt: skip
+    return (f"Bring what you want to keep into {c.tree} and ship it again, then take them off "
+            f"{c.remote} yourself with `{back}`, and close again")  # fmt: skip
+
+
+def _named(fold: dict) -> str:
+    """Each fixup by author and subject, oldest first."""
+    return "; ".join(f"{f['author']}: {f['subject']}" for f in fold["commits"])
+
+
+def _foreign_commits(c: _Close) -> list[str]:
+    """The refusal for what `_read_fixups()` found on the change's remote branch: commits that
+    can't be folded, or, in a run, fixups the yes it carries didn't name."""
+    if c.fold and not c.check_only and not _agreed(c, _commands(c.shown)):
+        return [
+            f"{c.branch} on {c.remote} holds commits close didn't push: {_named(c.fold)}. Nothing "
+            "there was changed: close again, and it asks to fold them into the change's own commit"
+        ]
+    return c.foreign
 
 
 def _proposal_refusals(c: _Close) -> list[str]:
@@ -2403,6 +2545,12 @@ def _git_bytes(main: Path, *args: str, data: bytes | None = None, env: dict | No
     return subprocess.run(
         ["git", "-C", str(main), *args], input=data, capture_output=True, env=sdlc.git_env(env)
     )
+
+
+def _git_said(main: Path, *args: str, env: dict | None = None) -> str | None:
+    """What a git command says, run under `env`, unstripped; None when it fails."""
+    made = _git_bytes(main, *args, env=env)
+    return made.stdout.decode("utf-8", "replace") if made.returncode == 0 else None
 
 
 def _pr_register(c: _Close, at: str) -> tuple[dict, dict[str, str]]:
@@ -2553,6 +2701,82 @@ def _shipped_again(c: _Close) -> bool:
     return not _same_change(c.main, (entry["base"], entry["commit"]), (since, tip))
 
 
+# ------------------------------------------------ a teammate's fixups
+
+# Who is never credited: nothing public names an agent. An address, or a mark any of them carries.
+AGENT_EMAILS = ("noreply@anthropic.com", "cursoragent@cursor.com")
+AGENT_MARK = "[bot]"
+CREDIT_RE = re.compile(r"^co-authored-by:.*<([^<>]*)>\s*$", re.I | re.M)
+TRAILER_LINE_RE = re.compile(r"[A-Za-z0-9-]+:\s|\s+\S")
+
+
+def _an_agent(name: str, email: str) -> bool:
+    """Whether a commit's author is an agent, by address or mark: a person may share its name."""
+    return email.lower() in AGENT_EMAILS or AGENT_MARK in f"{name} {email}".lower()
+
+
+def _credited(message: str, own: str, authors: list[tuple[str, str]]) -> str:
+    """The change's `message` with a `Co-authored-by:` line for each of `authors`, `(name, email)`,
+    in its trailer block when it ends in one, else in a new last paragraph. Each address is credited
+    once, whatever its case, and never an agent, `own` (the change's author) or one the message
+    credits already; with nobody to add, the message as it is. Pure."""
+    held = {own.lower(), *(m.group(1).lower() for m in CREDIT_RE.finditer(message))}
+    lines = []
+    for name, email in authors:
+        if email.lower() not in held and not _an_agent(name, email):
+            held.add(email.lower())
+            lines.append(f"Co-authored-by: {name} <{email}>")
+    if not lines:
+        return message
+    body = message.rstrip("\n")
+    _, many, last = body.rpartition("\n\n")  # a lone paragraph is the subject, never trailers
+    block = many and all(TRAILER_LINE_RE.match(line) for line in last.splitlines())
+    return body + ("\n" if block else "\n\n") + "\n".join(lines) + "\n"
+
+
+def _folded(c: _Close, commit: str) -> tuple[str, str | None]:
+    """(the change's commit with the fixups of `c.fold` in it, why not): `commit`, the change's
+    newest on the base branch, made again with their files, its own author, date and message and
+    their credit lines, and its branch moved to it in its worktree by a reset git refuses when work
+    there would be lost. The files are git's merge of the two since the `start` they sit on, whose
+    tree lacks the change's folder, so that and the register stay the change's own. A fold already
+    in `commit`, which a stopped run leaves, keeps it."""
+    main, fold = c.main, c.fold
+    made = _git_bytes(main, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z",
+                      f"--merge-base={fold['start']}", commit, fold["tip"])  # fmt: skip
+    tree, *both = [p for p in made.stdout.decode("utf-8", "replace").split("\0") if p] or [""]
+    if made.returncode:
+        said = made.stderr.decode("utf-8", "replace").strip()
+        what = f"conflicts in {', '.join(both)}" if both else f"failed: {said}"
+        return "", (f"folding what others pushed to {c.branch} {what}, so nothing was pushed. "
+                    f"{_by_hand(c)}")  # fmt: skip
+    said = _git_said(main, "show", "-s", "--no-show-signature",
+                     "--format=%an%x00%ae%x00%aI%x00%B", commit)  # fmt: skip
+    if said is None:
+        return "", f"{commit} couldn't be read, so nothing was folded into it"
+    name, email, dated, message = said.split("\0", 3)
+    message = message.rstrip("\n") + "\n"
+    credited = _credited(message, email, [(f["author"], f["email"]) for f in fold["commits"]])
+    new = commit
+    if (tree, credited) != (sdlc._git(main, "rev-parse", f"{commit}^{{tree}}"), message):
+        authored = {"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email,
+                    "GIT_AUTHOR_DATE": dated}  # fmt: skip
+        done = _git_bytes(main, "commit-tree", tree, "-p", f"{commit}^", "-F", "-",
+                          data=credited.encode("utf-8"), env=authored)  # fmt: skip
+        if done.returncode:
+            said = done.stderr.decode("utf-8", "replace").strip()
+            return "", f"folding what others pushed failed: git commit-tree: {said}"
+        new = done.stdout.decode("utf-8").strip()
+        if err := sdlc._git_err(c.tree, "reset", "-q", "--keep", new):
+            return "", f"{c.branch} couldn't be moved to its commit with the fixups: {err}"
+    c.report["folded"] = [
+        {"sha": f["sha"], "author": f["author"], "subject": f["subject"],
+         "credited": not _an_agent(f["author"], f["email"])} for f in fold["commits"]
+    ]  # fmt: skip
+    c.report["done"].append("fold")
+    return new, None
+
+
 # ------------------------------------------------ the pull request's text
 
 
@@ -2689,13 +2913,14 @@ def _rebased(c: _Close) -> tuple[str, str | None]:
     if sdlc._git(c.main, "merge-base", "--is-ancestor", c.tip, before) is not None:
         return before, None
     if err := sdlc._git_err(c.tree, "rebase", "-q", c.tip):
+        both = (sdlc._git(c.tree, "diff", "--name-only", "--diff-filter=U") or "").splitlines()
         sdlc._git_err(c.tree, "rebase", "--abort")
         if c.entry:
             _save(c, seen={**(c.entry.get("seen") or {}), "problem": "conflict"})
         return "", (
-            f"rebasing {c.branch} onto {c.trunk} conflicts, so it was aborted and nothing was "
-            f"pushed: {err}. Run /sdlc:ship {_number(c)} to resolve it, then /sdlc:close "
-            f"{_number(c)} again"
+            f"rebasing {c.branch} onto {c.trunk} conflicts{' in ' if both else ''}"
+            f"{', '.join(both)}, so it was aborted and nothing was pushed: {err}. Run /sdlc:ship "
+            f"{_number(c)} to resolve it, then /sdlc:close {_number(c)} again"
         )
     after = sdlc._git(c.tree, "rev-parse", "HEAD") or ""
     if sdlc._git(c.main, "rev-list", "--count", f"{c.tip}..{after}") in (None, "0"):
@@ -2708,11 +2933,12 @@ def _rebased(c: _Close) -> tuple[str, str | None]:
 
 
 def _propose(c: _Close) -> int:
-    """Push the change with its `Close` commit and open its pull request, or, when the base moved or
-    it was shipped again, bring both up to date: the base branch fast-forwarded, the change
-    rebased onto it, a new `Close` made, the branch pushed with its lease, then GitHub told. The
-    record is written before the push and after each step past it, so a rerun picks up from any
-    stop; the lock is held for the writes here, never across the push."""
+    """Push the change with its `Close` commit and open its pull request, or, when the base moved,
+    it was shipped again or others pushed to its branch, bring both up to date: the base branch
+    fast-forwarded, the change rebased onto it, their fixups folded in (`_folded()`), a new `Close`
+    made, the branch pushed with its lease, then GitHub told. The record is written before the push
+    and after each step past it, so a rerun picks up from any stop; the lock is held for the writes
+    here, never across the push."""
     main, report = c.main, c.report
     if refusals := _proposal_refusals(c):
         return _refuse(c, *refusals)
@@ -2731,10 +2957,12 @@ def _propose(c: _Close) -> int:
             main, c.remote, c.branch, entry["close"], c.remote_branch, c.trunk
         )  # fmt: skip
         if err:
+            _read_fixups(c)
             arrived = _foreign_commits(c)
             return _refuse(c, f"pushing {c.branch} failed: {err}. Nothing is lost: close again "
                               "once the cause is fixed", *arrived)  # fmt: skip
         report["done"].append("push branch")
+    c.entry = {k: v for k, v in entry.items() if k != "folded"}  # its fixups are in what is there
     if err := _save(c, pushed=entry["close"]):
         return _refuse(c, err)
     return _tell_github(c)
@@ -2747,7 +2975,12 @@ def _make_proposal(c: _Close, again: bool) -> str | None:
     if held := _open_deploys(c):
         return "; ".join(held)
     old = (c.entry or {}).get("commit")
+    before = sdlc._git(c.tree, "rev-parse", "HEAD") or ""
     commit, why = _rebased(c)
+    if c.fold and not why:
+        commit, why = _folded(c, commit)
+        if why:
+            sdlc._git_err(c.tree, "reset", "-q", "--keep", before)
     if why:
         return why
     if err := _step_verify(c):
@@ -2761,8 +2994,11 @@ def _make_proposal(c: _Close, again: bool) -> str | None:
     told = (c.entry or {}).get("told")
     seen = {k: v for k, v in ((c.entry or {}).get("seen") or {}).items() if k != "problem"}
     c.report["done"].append("commit")
+    # Recorded only once the branch holds them: a stop before this leaves the fixups to be asked
+    # about again, where a record ahead of the branch would have the next push drop them.
+    folded = {"folded": c.fold["tip"]} if c.fold else {}
     # The text the pull request shows is still this change's when only its base moved.
-    return _save(c, **made, **_approving(c, _commands(c.shown)), seen=seen,
+    return _save(c, **made, **folded, **_approving(c, _commands(c.shown)), seen=seen,
                  told=commit if again and told == old else told)  # fmt: skip
 
 
@@ -3100,6 +3336,8 @@ def _question(c: _Close, step: str) -> str:
     b, base, remote, n = c.branch, c.trunk or c.cfg["git"]["base"], c.remote, _number(c)
     pr = f"#{(c.entry or {}).get('number')}"
     tidy = "archive it to its GitHub issue, remove its worktree and delete its branch"
+    named = _named(c.fold) if c.fold else ""
+    shipped = " and with what was shipped since" if step == "fold again" else ""
     later = (
         f"then, on a later /sdlc:close {n}, bring that branch up to date with a leased push if "
         f"{base} has moved, or, once merged, fast-forward {base}, {tidy}"
@@ -3113,6 +3351,12 @@ def _question(c: _Close, step: str) -> str:
             f"Propose {b} again: push what was shipped since to its branch on {remote} with a "
             f"lease and update {pr}, which GitHub merges by rebase once its rules pass; {later}"
         ),
+        "fold": (
+            f"Fold what others pushed to {b}'s branch on {remote} into its own commit, none of "
+            f"them gated or reviewed here: {named}; then bring the branch up to date with "
+            f"{base}{shipped}, push it with a lease and update {pr}, which GitHub merges by "
+            f"rebase once its rules pass; {later}"
+        ),
         "wait": f"Keep {b} waiting on {pr}; {later}",
         "finish": f"Finish {b}, merged as {pr}: fast-forward {base} to {remote}'s, {tidy}",
         "unrecorded": (
@@ -3125,7 +3369,7 @@ def _question(c: _Close, step: str) -> str:
             f'"Drop {b}" commit on {base} that changes no files, then remove its worktree and '
             "delete its branch"
         ),
-    }[step]
+    }[step.removesuffix(" again")]
     if step == "drop":
         push = _push_plan(c.main, c.cfg, "close")
         asked += f", then push {base} to {push['remote']}" if push["on"] else ""
@@ -3142,7 +3386,8 @@ def _question(c: _Close, step: str) -> str:
 
 def _covered(c: _Close, again: bool) -> bool:
     """Whether the yes that proposed the change covers this run whole: the same change, with the
-    deploy and the cleanup that yes named. `--unrecorded` is always a question of its own."""
+    deploy and the cleanup that yes named. `--unrecorded` is always a question of its own, and so
+    is every fold (`_agreed()`)."""
     return (
         not c.tidy
         and sdlc.proposals(c.main).get(c.branch, {}).get("number") is not None
@@ -3153,8 +3398,8 @@ def _covered(c: _Close, again: bool) -> bool:
 
 def _check_pr(c: _Close) -> int:
     """`--check` for a change that lands through a pull request: every refusal the run would give
-    that can be read without a fetch, then its question, whether it needs asking (`asks`), and the
-    question's preview."""
+    that can be read without fetching the base branch, then its question, whether it needs asking
+    (`asks`), and the question's preview."""
     report, table = c.report, sdlc.run_records.PROPOSAL_LIFECYCLE
     if c.state == "closed":
         report["asks"] = False
@@ -3165,6 +3410,11 @@ def _check_pr(c: _Close) -> int:
         report["refusals"] += _proposal_refusals(c)
         step = "again" if c.state else "propose"
         names = ["commit", "push branch", "pull request"]
+        if c.fold:
+            step, names = "fold" if again else "fold again", ["fold", *names]
+            report["fold"] = {"tip": c.fold["tip"], "commits": [
+                {k: v for k, v in f.items() if k != "email"} for f in c.fold["commits"]
+            ]}  # fmt: skip
     elif c.state == "proposed":
         report["refusals"] += _foreign_commits(c)
         step, names = "wait", []
@@ -3195,12 +3445,17 @@ def _check_pr(c: _Close) -> int:
     elif c.state == "proposed":
         lines = [report["next"]]
     # First, so a long pull request never cuts them off.
-    if moves := _base_moves(c):
+    folds = [
+        f"Folded into the change: {f['author']}: {f['subject']} "
+        f"({', '.join(map(_one_line, f['paths']))})"
+        for f in (c.fold or {}).get("commits", [])
+    ]
+    if moves := [*folds, *_base_moves(c)]:
         lines = [*moves, *([""] if lines else []), *lines]
     report["asks"] = not _covered(c, again)
     if report["asks"]:
         report["question"] = _question(c, step)
-        report["approves"] = _commands_key(ran)
+        report["approves"] = _commands_key(ran, c.fold)
         report["preview"] = sdlc._preview_cut("\n".join(lines), None)
     return _emit(report, 0)
 
@@ -3208,8 +3463,9 @@ def _check_pr(c: _Close) -> int:
 def _base_moves(c: _Close) -> list[str]:
     """What this run and the one that finishes the change do to the main checkout, for the preview:
     that the base branch moves, when it does now, and each file its moves delete from the disk,
-    the change's own among them, since the run that lands those asks nothing. `deletes` holds
-    them, with `unknown` beside them while the remote's base branch isn't fetched."""
+    the change's own and a fixup's among them, since the run that lands those asks nothing.
+    `deletes` holds them, with `unknown` beside them while the remote's base branch isn't
+    fetched."""
     moves = c.state != "proposed" and sdlc._git(c.main, "rev-parse", c.trunk) != c.tip
     held = _held_here(c.main, c.tip)
     since = sdlc._git(c.main, "merge-base", c.trunk, c.branch) or c.trunk
@@ -3217,6 +3473,7 @@ def _base_moves(c: _Close) -> list[str]:
     found += [_ff_deletions(c.main, c.tree, c.trunk, c.tip)] if moves and held else []
     gone = {key: sorted({p for each in found for p in each.get(key, [])})
             for key in ("ignored", "other")}  # fmt: skip
+    gone["other"] = sorted({*gone["other"], *(c.fold["deletes"] if c.fold else [])})
     # Another change's removal of a file this one ignores is the one deletion, said once.
     gone["other"] = [p for p in gone["other"] if p not in gone["ignored"]]
     unknown = [each["unknown"] for each in found if "unknown" in each]
@@ -3228,7 +3485,7 @@ def _base_moves(c: _Close) -> list[str]:
     if moves or any(gone.values()) or unknown:
         c.report["deletes"] = {**gone, **({"unknown": "; ".join(unknown)} if unknown else {})}
     for key, why in (("ignored", "now ignored"), ("other", "removed")):
-        said += [f"Deleted from the main checkout ({why}): {p}" for p in gone[key]]
+        said += [f"Deleted from the main checkout ({why}): {_one_line(p)}" for p in gone[key]]
     return said
 
 
