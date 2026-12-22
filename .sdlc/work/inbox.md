@@ -89,3 +89,15 @@ branch that differs from the remote.
 After: 2026-12-21-6
 Theme: landing
 Raised 2026-12-22.
+
+## [2026-12-22-15] [idea] PR landing: release through a pull request
+
+With a protected main, /sdlc:release opens a release PR and tags the merged commit once it lands.
+Today release commits the version bump on main and tags it there, and a team that protects main
+refuses that push. In PR mode (2026-12-21-6) release would commit the bump on a release branch and
+open its PR through the tracker's `propose`; a later run reads `proposal`, and once GitHub has
+merged it, fast-forwards main, tags the merged commit and pushes the tag, so the tag always names
+a commit main holds. `unreleased()` and the notes are read as now, from main's first-parent line.
+After: 2026-12-21-6
+Theme: landing
+Raised 2026-12-22.
