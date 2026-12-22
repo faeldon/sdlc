@@ -1,6 +1,6 @@
 ---
 name: status
-description: Report the current state of this repo's change pipeline (.sdlc/work/ — what's open, at what stage, what's stalled) and recommend the single next action with the command to run. Use when the human asks what's in the SDLC backlog, where a change stands, what to work on next, or what's blocking something. Read-only — it never writes, and hands off to the change that builds a seed (/sdlc-factory:build with the factory enabled, else /sdlc:intent), /sdlc:spec, plan mode or /sdlc:ship. Not for the repo's drift scans; that is /sdlc:health.
+description: Report the current state of this repo's change pipeline (.sdlc/work/ — what's open, at what stage, what's stalled) and give the person's next steps, numbered, each with the command to run. Use when the human asks what's in the SDLC backlog, where a change stands, what to work on next, or what's blocking something. Read-only — it never writes, and hands off to the change that builds a seed (/sdlc-factory:build with the factory enabled, else /sdlc:intent), /sdlc:spec, plan mode or /sdlc:ship. Not for the repo's drift scans; that is /sdlc:health.
 argument-hint: "[change id, e.g. 003 — omit for the whole pipeline]"
 allowed-tools:
   - Read
@@ -14,8 +14,8 @@ disable-model-invocation: true
 
 # Status — where the pipeline stands, and what's next
 
-Stage-agnostic read of `.sdlc/work/`, per the repo's change process. Answers two questions and stops: **what is
-open**, and **what should happen next**.
+Stage-agnostic read of `.sdlc/work/`, per the repo's change process. Answers two questions and stops:
+**where things stand**, and **what's next for the person**.
 
 **This skill is a budget, not just a report.** It exists because answering this from scratch costs
 thousands of tokens — re-reading the process doc for the stage model, the review for what
@@ -23,7 +23,8 @@ shipping involves, and several `intent.md` files to see what each change is wait
 needed to answer the common case is in Step 1's output plus the tables below.
 
 **Do not read the process doc, the review, `.sdlc/work/inbox.md`, or any `intent.md`/`spec.md`/`plan.md`**
-— not "for context", not "to be thorough". Step 1 is the whole input. The one exception is Step 4.
+— not "for context", not "to be thorough". Step 1 is the whole input, but for Step 4 and, where Step 1
+says so, the side file `factory.md`.
 
 **Read-only.** Never write an artifact, never edit frontmatter, never advance a `stage:`, never
 scaffold a folder, and never start implementing whatever it recommends. It reports and hands off.
@@ -43,22 +44,35 @@ That is the entire input. `sdlc.py status` already gives id, tier, stage, age in
 artifacts exist, the title, and the counts of undone items and unresolved open questions — don't
 go looking for any of it elsewhere.
 
+**Only when `status` printed `■ Factory: enabled`**, its second line, `Read` the side file
+`factory.md` (`${CLAUDE_PLUGIN_ROOT}/skills/status/factory.md`) before Step 3: it says how to weigh
+what the factory's changes need, and adds to the report below. Without that line never read it, and
+say nothing of the factory.
+
 **Each open change's line ends with when it was last touched**: `· touched 12m ago`, from its
 branch's own last commit and its worktree's changed files. One untouched for a day reads
 `· quiet, touched 2d ago`. A change that isn't quiet is **in flight**: a session is most likely on
-it already, so it is never the recommendation. A factory run its supervisor stopped reads
-`· stopped, touched 12m ago`, with a `⚠` line per problem and a `→` line, the step that moves it on,
-under its title: it is neither in flight nor merely quiet, but waiting on the person.
+it already, so it is no step for the person, unless it is a landing Step 3's pick 2 names, or is
+under `■ Needs you` or `■ Stalled`: what waits on them waits however lately it was touched. A factory
+run its supervisor stopped reads `· stopped, touched 12m ago`, with a `⚠` line per problem and a `→`
+line, the step that moves it on, under its title: it is neither in flight nor merely quiet, but
+waiting on the person.
 
 **The open changes come under the board's states**, in its order: `■ Planned`, `■ Designing`,
 `■ Building`, `■ Ready` and `■ Landing`, each with its count, an empty one alone. They are the
 board's columns by the same rule, so a change is under the heading its card is in. `Landing` holds
 the shipped or dropped changes waiting on close, each a `→ /sdlc:close NNN` line (`→
-/sdlc-factory:land NNN` for one a stopped train put back), and a factory landing in flight.
+/sdlc-factory:land NNN` for one a stopped train put back), and a factory landing in flight. While a
+patch round runs on a put-back change, its line is a wait instead, `→ the factory is patching it, in
+patch round <k>: wait for it …`: say it as the wait it is, never as a landing to run.
 
-**`■ Stalled`, when it shows, sits just above it**: each factory change left idle at a step its
-supervisor owes, with nothing running on it, and under it `stalled at <step> for <n> minutes:
-/sdlc-factory:build NNN`, the command that takes the step. Quote it as it is.
+**`■ Train`, when it shows, comes after the board's states**: the landing train under way, each of
+its changes in order (landed, put back, or at its landing step), then whether its loop is running
+or, with none, the command that takes it on.
+
+**`■ Stalled`, when it shows, sits just above `■ Needs you`**: each factory change left idle at a
+step its supervisor owes, with nothing running on it, and under it `stalled at <step> for <n>
+minutes: /sdlc-factory:build NNN`, the command that takes the step. Quote it as it is.
 
 **`■ Needs you` is the last section**, the board's last state: each change waiting on the person,
 its line and under it a `needs you:` line saying what it waits for (`decide D2, confirm 3
@@ -110,10 +124,9 @@ If `check` reports `.sdlc/work/ is gitignored`, or an `ignored` problem naming a
 part of a change's folder, the repo isn't set up for the plugin: recommend
 `/sdlc:setup`, which says what else is missing, and stop. `/sdlc:intent` would be refused.
 
-If `.sdlc/work/` doesn't exist or `status` reports nothing open, say so plainly, skip Step 2, and pick
-from Step 3's precedence: unpushed work, a `priority high` line, a due release, retro, then
-`Next up`, and
-`/sdlc:intent` only when none of those apply.
+If `.sdlc/work/` doesn't exist or `status` reports nothing open, say so plainly, skip Step 2, and take
+the steps from Step 3's order of picks: unpushed work, a `priority high` line, a due release, retro,
+then `Next up`, and `/sdlc:intent` only when none of those apply.
 
 **`■ Unpushed` is landed work the remote doesn't have**: closed changes on `main` past its
 remote-tracking ref, with the issues a push closes, once there are `git.nudge_after_changes` of
@@ -147,9 +160,9 @@ Read the stage and tier off the status line; look up the action here. No other s
 | 2 | `intent.md` + `spec.md` + `plan.md` | `/sdlc:spec NNN` for the spec; plan mode for the plan |
 
 `sdlc.py vet --strict` is the authority on mismatches. If it exits non-zero, its problems outrank
-everything in this table — lead the report with them.
+everything in this table: they lead WHERE THINGS STAND, and fixing them is the first step.
 
-**Flags worth calling out**, in this order:
+**Flags worth calling out**, each in its item's own words, in this order:
 
 - **`vet --strict` problems** — a declared stage with no artifact to back it, or an orphan
   `[building]` idea. Always first.
@@ -165,26 +178,57 @@ everything in this table — lead the report with them.
 ## Step 3 — Report
 
 Compact. The status output has already been printed to the human; do not re-list every change line
-by line. Give them what the tool didn't:
+by line. Give them what the tool didn't, in one layout of three parts, in this order. Each part opens
+with its name as a bold line in capitals, with a `---` rule between parts, no `###` heading and no
+checkbox:
 
-1. **One line of shape** — how many open, how many of them in flight, where they're bunched (e.g.
-   "4 open, 3 in flight, the quiet one at `stage: plan`").
-2. **Problems**, if `vet --strict` failed. Otherwise skip the heading entirely.
-3. **Recommended next** — one item, a quiet open change (`NNN-slug`) or a `Next up` line, with a
-   sentence on *why it's the one* (unblocks others, smallest, oldest, already half-built, the
-   milestone it moves, marked high) and the exact command to run.
-4. **Runners-up** — at most two, one line each. One may be a theme from `Themes:` when its entries
-   would go well together as one change.
+```markdown
+**FOCUS PRIORITIES**
 
-Pick the recommendation on this order of precedence, stopping at the first that applies. An open
-change in flight (marked neither `quiet` nor `stopped`) is never picked: say it's in flight in the
-shape line.
+- S2 · finish the drafts milestone · #1
+
+---
+
+**WHERE THINGS STAND**
+
+- **Building**
+  - 012-sort-drafts: its tests are written, touched 12m ago
+- **Next up**
+  - 3 ready to build, 9 waiting on a decision
+
+---
+
+**NEXT FOR YOU**
+
+1. `/sdlc:close 010`: it is shipped, and lands once closed.
+2. `/sdlc:spec 013`: two open questions, and 014 waits on it.
+```
+
+1. **FOCUS PRIORITIES**: the lines under `■ Your instructions` that carry a rank (`#1`), in rank
+   order, one line each: its id, its name (with none, the first line of its words) and its rank.
+   With no ranked line, leave the part out, and its rule.
+2. **WHERE THINGS STAND**: the groups are the board's columns as `status` printed them, in its order,
+   each a top-level bullet with its label in bold, empty ones left out, then **Next up**, the
+   register's. Each item is a nested bullet: what it is, and where it is or what it waits on, a
+   blocker said first. In a long group name the items that bear on a step and count the rest.
+   `vet --strict`'s problems, when it failed, lead the part.
+3. **NEXT FOR YOU**: the person's own steps, numbered 1, 2, 3, so they can say "do 2". Each leads
+   with the exact command, in code: the one `status` printed for it, else Step 2's action, else the
+   answer it asks for. A few words of *why* follow (unblocks others, oldest, already half-built, the
+   milestone it moves, marked high).
+
+**The order of picks** sets the steps' order. Take every pick that applies, not only the first: one
+step for each item under picks 1 to 8, and a change only once, at its highest pick. An open change in
+flight gives no step, but for a landing under pick 2, the side file's among them, and under pick 3.
 
 1. Anything `vet --strict` flags as broken — fix the pipeline before extending it.
-2. A `→ /sdlc:close NNN` line under `Landing` — `/sdlc:close NNN` lands it; a `→
-   /sdlc-factory:land NNN` line, a change a stopped train put back, lands through the factory.
-3. A `stopped` change, or a quiet one already at `stage: build` or later — finish what's started
-   before opening more. A stopped one's command is its own `→` line, and its `⚠` lines are the why.
+2. Landing. A stopped or waiting deploy (a `⧗` line under `■ Needs you`) first, by what its line says
+   to do: close refuses every other change while one is open. Then a `→ /sdlc:close NNN` line under
+   `Landing`: `/sdlc:close NNN` lands it; a `→ /sdlc-factory:land NNN` line, a change a stopped train
+   put back, lands through the factory. Never a line that says to wait for a patch round.
+3. Every change under `■ Needs you` or `■ Stalled`, though it was touched a moment ago, and a quiet
+   one already at `stage: build` or later — finish what's started before opening more. Its command is
+   the one its `needs you:`, `stalled at` or `→` line names, and its `⚠` lines are the why.
 4. A quiet change others are declared to depend on: nothing that reads a thing can be built, or
    pointed at it, until the thing exists.
 5. `Unpushed` — `/sdlc:publish`, from the main checkout: landed work on one machine alone is work
@@ -192,16 +236,18 @@ shape line.
 6. A `Next up` line marked `priority high`, bug or idea — its own command: urgent work goes before
    a release.
 7. `Release due` — `/sdlc:release`, from the main checkout. An `Unreleased` section that says
-   `not due` is a batch still filling: mention it only as a runner-up when the person asks.
+   `not due` is a batch still filling: mention it only when the person asks.
 8. `Retro due` — `/sdlc:retro`, which also settles a milestone with nothing left in its groups.
-9. The first `Ready to build` line, else the first `Needs a decision` line — its own command.
-   Runners-up come from the lines after it.
+9. The first `Ready to build` line, else the first `Needs a decision` line — its own command, then
+   at most two more from the lines after it. One may be a theme from `Themes:` when its entries
+   would go well together as one change.
 
-With none of these, recommend `/sdlc:intent`, which starts a change from the person's own words. Don't invent work to fill the report.
+With none of these, the one step is `/sdlc:intent`, which starts a change from the person's own
+words. Don't invent work to fill the report.
 
 **When `status` printed `■ Setup`, the report's last line is that line, as printed.** It says the
-repo's setup has something to draft since the plugin it last recorded. It is not a recommendation,
-and it changes nothing in the order above.
+repo's setup has something to draft since the plugin it last recorded. It is no step, and it changes
+nothing in the order above.
 
 ## Step 4 — Only if asked: one change in depth
 

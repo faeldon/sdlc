@@ -158,32 +158,31 @@ work gives none.
 
 ### The update
 
-The update has three parts, in this order, each opened by its name as a bold line in capitals,
-with a `---` rule between them and no `###` heading, so the three read apart without a page of
-white space. It uses no checkboxes. What goes in each part is chosen to fit what is being
-reported, which differs by host and by instruction: an instruction may have no milestones, and an
-item may be a change, a seed, a task or a step.
+The update is `/sdlc:status`'s report, so the person reads one layout wherever they ask: the ranked
+instructions, then where things stand, then what's next for them. Its shape is said once, in the
+`sdlc` plugin that `factory.py sdlc-path` finds (the plugin's root is the folder above the `scripts/`
+it names): Step 3 of `skills/status/SKILL.md`, and `skills/status/factory.md` beside it, for a repo
+with the factory. Read both at the session's first update, and again after a context summary.
 
-**Focus priorities.** One line for each ranked instruction, in rank order: its id, its short name
-(its words where it has none) and its rank, then how far along it is, a count or a percentage
-where its parts can be counted (`3 of 8 landed, 38%`), or a short description where they can't.
-Under the lines, one small line says when the counts were read and what was read elsewhere, where
-and when (*Counted and read*). With no ranked instruction, the part is left out.
+What is the supervisor's alone:
 
-**Where things stand.** The changes on the board and the background steps and tasks, in two status
-groups, **In progress** and **Blocked**, each a top-level bullet with its label in bold, its items
-nested bullets under it, and no blank line between the groups. A landing is in progress, said in
-its item; one that needs the person, waits or has stalled is blocked, with what blocks it said
-plainly first, so a blocker or a delay is never buried in a sentence. Each item names what it is,
-the focus item it serves (or none), and where it is or what it waits on. A group with no items is
-left out. Keep it to what bears on a pick: a list the person won't read is no update.
+- **The reads and the order of picks** are the ones above (*What to read*, *The order of picks*),
+  which hold more than status's own. The supervisor also runs a command an instruction's
+  how-to-check words name, which that report only gives.
+- **Background steps and tasks** the session started are items too, among the changes: in progress
+  while they run, blocked once one waits or has stalled. Each item says which ranked instruction it
+  serves, if any.
+- **When the counts were read** goes on one small line under the ranked instructions, or with none
+  ranked, under where things stand, with what was read elsewhere, where and when (*Counted and
+  read*).
+- **A command only the person can run** (outside the session's permissions, or one a step reserved
+  for them) carries `!` before it, as they'd type it.
+- **A step done since the last update** is dropped, and said in the next update's other parts if it
+  matters.
 
-**Next for you.** The person's own steps, numbered 1, 2, 3 in the order of picks, never
-checkboxes, so the person can say "do 2"; a sub-step is indented under its step and numbered 2.1,
-2.2. Each leads with the exact command or answer, in code, then a few words of why. A command only
-the person can run (outside the session's permissions, or one a step reserved for them) carries
-`!` before it, as they'd type it. A step done since the last update is dropped, and said in the
-next update's other parts if it matters.
+Keep it to what bears on a pick: a list the person won't read is no update. What goes in each part
+fits what is being reported: an instruction may have no milestones, and an item may be a change, a
+seed, a task or a step.
 
 ### When nothing changed
 
@@ -212,7 +211,7 @@ The supervisor reuses what Claude Code already has rather than building its own.
 a bounded stretch the person sets ("until 010 lands"), and a self-paced `/loop` may be a fallback
 heartbeat between events: both optional, both the person's to start, never the supervisor's.
 Claude Code's task list is not used: it is off on current models, and it isn't a record the next
-session can read. *Next for you* is a numbered list in the reply's markdown.
+session can read. The update is plain markdown in the reply.
 
 ### After a summary
 

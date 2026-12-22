@@ -67,7 +67,7 @@ import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext, suppress
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import frontmatter
@@ -4443,16 +4443,26 @@ def _stall_reading(home: Path):
     """`(folder, reading) -> dict` for one reading of `status` or the board (435 R9, R10): the
     fields `stalled_of()` reads, `owed` (`run_records.owed()`, only for a factory run at
     `build`), `live` (`busy_held()`, tried only when the record says the step is the
-    supervisor's) and `autopilot_held` (autopilot's run lock, tried once a reading, when the first
-    change autopilot opened is met)."""
+    supervisor's, or there is none) and `autopilot_held` (autopilot's run lock, tried once a
+    reading, when the first change autopilot opened is met). With no owed record that reads (524),
+    a run killed before its first, also `last_step`, the step its `runs/step.md` names, and
+    `halted`, whether it recorded a stop or a park."""
     held: list[bool] = []
 
     def fields(folder: Path, reading: dict) -> dict:
-        out = {"owed": None, "live": None, "autopilot_held": False}
+        out = {"owed": None, "live": None, "autopilot_held": False,
+               "last_step": None, "halted": False}  # fmt: skip
         if reading.get("stage") != "build" or reading.get("mode") != "factory":
             return out
         out["owed"] = run_records.owed(folder)
-        if not out["owed"] or out["owed"]["owed"] != "supervisor":
+        if out["owed"] is None:
+            out["halted"] = any(
+                (folder / name).exists() for name in (run_records.STOPPED, run_records.PARKED)
+            )
+            with suppress(OSError):
+                text = (folder / run_records.STEP).read_text(encoding="utf-8", errors="replace")
+                out["last_step"] = run_records.read_step(text)
+        elif out["owed"]["owed"] != "supervisor":
             return out
         out["live"] = busy_held(home, reading["change"])
         if reading.get("opened_by") == "autopilot":
@@ -4946,16 +4956,71 @@ def deploy_line(change: str, entry: dict, train: bool = False, running: bool = F
     )
 
 
-def _train_order(home: Path) -> list | None:
-    """The factory's train under way, its `order`, read from `run_records.TRAIN_STATE` in the
-    git common dir as `read_train()` reads it, or None with none or one that won't read. Read
-    only: core never writes the train state nor acts on it (463 R8)."""
+def _train_text(home: Path) -> str:
+    """The factory's train state as written, `run_records.TRAIN_STATE` in the git common dir; ""
+    with none, or one that is no text. Read only: core never writes it nor acts on it (463 R8)."""
     common = git_common_dir(home)
     try:
-        text = (common / run_records.TRAIN_STATE).read_text(encoding="utf-8") if common else ""
-    except OSError:
+        return (common / run_records.TRAIN_STATE).read_text(encoding="utf-8") if common else ""
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
+def _train_order(home: Path) -> list | None:
+    """The factory's train under way, its `order`, as `read_train()` reads it, or None with none
+    or one that won't read."""
+    return run_records.train_order(_train_text(home))
+
+
+def train_of(home: Path) -> dict | None:
+    """The factory's train under way as `status` shows it (524), None with none or one that won't
+    read: `changes`, in the train's order, each `change` and `state` (`train_members()`, one the
+    state names no entry for left out) and a live one's `step`, the step it stopped `after` and
+    what it `waits` on, from its own `runs/land-step.md` in its checkout, each None when nothing
+    says; whether a loop is `running` it (`train_run_held()`, tried only with a train); and with
+    none, the `command` that takes it on, for its first live change. It writes nothing."""
+    members = run_records.train_members(_train_text(home))
+    if members is None:
         return None
-    return run_records.train_order(text)
+    trees = {branch: tree for tree, branch in _change_trees(home)}
+    changes = []
+    for member in members:
+        name, step = member["change"], None
+        if member["state"] is None:
+            continue
+        if member["state"] == "live" and name in trees:
+            path = work_dir(trees[name]) / name / run_records.LAND_STEP
+            with suppress(OSError):
+                step = run_records.read_land_step(
+                    path.read_text(encoding="utf-8", errors="replace")
+                )
+        said = {key: (step or {}).get(key) for key in ("step", "after", "waits")}
+        changes.append({**member, **said})
+    running = train_run_held(home)
+    first = next((c["change"] for c in changes if c["state"] == "live"), None)
+    command = f"/sdlc-factory:land {first.split('-')[0]}" if first and not running else None
+    return {"changes": changes, "running": running, "command": command}
+
+
+def _train_lines(train: dict) -> list[str]:
+    """`status`'s Train section under its heading, from `train_of()`'s reading: a line for each
+    change, then whether a loop runs it and, with none, the command that does."""
+    lines = []
+    for i, c in enumerate(train["changes"], 1):
+        if c["state"] != "live":
+            said = {"landed": "landed", "ejected": "put back"}[c["state"]]
+        elif not c["step"]:
+            said = "no step recorded"
+        elif c["step"] in run_records.LAND_STOPS:
+            said = f"stopped at {c['after'] or 'a step'}"
+        else:
+            said = f"at {c['step']}" + (f": {c['waits']}" if c["waits"] else "")
+        lines.append(f"    {i}. {c['change']}  {said}")
+    if train["running"]:
+        return [*lines, "    its loop is running"]
+    if not train["command"]:
+        return [*lines, "    no loop runs it, and nothing in it is left to land"]
+    return [*lines, f"    no loop runs it: {train['command']}"]
 
 
 def deploys_of(home: Path) -> list[dict]:
@@ -6741,9 +6806,18 @@ def _dirty_paths(tree: Path) -> list[str]:
 def _status_entries(tree: Path) -> list[tuple[str, str]]:
     """Each path `git status` lists in `tree` with its two status letters (`XY`: the index's, then
     the tree's), untracked files one by one. Read raw: `_git` strips the leading space a status
-    line starts with."""
+    line starts with. Read-only: with no optional lock, git never rewrites the index it read."""
     made = subprocess.run(
-        ["git", "-C", str(tree), "status", "--porcelain", "-z", "--untracked-files=all"],
+        [
+            "git",
+            "--no-optional-locks",
+            "-C",
+            str(tree),
+            "status",
+            "--porcelain",
+            "-z",
+            "--untracked-files=all",
+        ],
         capture_output=True,
         encoding="utf-8",
         env=git_env(),
@@ -7931,17 +8005,27 @@ def stalled_of(rec: dict) -> dict | None:
     `{step, round, since, by, command}` only at `build`, for a factory run whose owed record says
     the step is the supervisor's, with nothing running on it (`live` false, never unknown), past
     `STALL_MINUTES` since the record's `AT:`, and not a change autopilot opened while its loop runs
-    (R10); else None. It reads nothing itself, the clock included."""
+    (R10); else None. With no owed record (524), a run killed before its first: the step its
+    `last_step` names, else `build`, since it was last touched (`touched_ago`, never unknown), and
+    never one that recorded a stop or a park (`halted`). It reads nothing itself, the clock
+    included."""
     owed = rec.get("owed")
-    if rec.get("stage") != "build" or rec.get("mode") != "factory" or not owed:
+    if rec.get("stage") != "build" or rec.get("mode") != "factory":
         return None
-    if owed.get("owed") != "supervisor" or rec.get("live") is not False:
+    if owed and owed.get("owed") != "supervisor" or rec.get("live") is not False:
         return None
     if rec.get("opened_by") == "autopilot" and rec.get("autopilot_held"):
         return None
     fmt = "%Y-%m-%dT%H:%M:%SZ"
     try:
-        idle = datetime.strptime(rec["now"], fmt) - datetime.strptime(owed["at"], fmt)
+        now = datetime.strptime(rec["now"], fmt)
+        if not owed:
+            if rec.get("halted"):
+                return None
+            step = rec.get("last_step") or {}
+            at = (now - timedelta(seconds=rec["touched_ago"])).strftime(fmt)
+            owed = {"next": step.get("step") or "build", "round": step.get("round"), "at": at}
+        idle = now - datetime.strptime(owed["at"], fmt)
     except (KeyError, TypeError, ValueError):
         return None
     if idle.total_seconds() <= run_records.STALL_MINUTES * 60:
@@ -14111,6 +14195,10 @@ def _close_line(rec: dict, a: dict) -> str:
 
 def print_status(a: dict) -> None:
     print(f"{a['work']} — {len(a['open'])} open, {len(a['changes'])} total   today: {a['today']}")
+    # What the status skill reads its side file for (524): said only when it is enabled, so a host
+    # without the factory is told nothing of it.
+    if a.get("factory"):
+        print("■ Factory: enabled")
 
     states = _by_state(a)
     # A landed change's deploy its close still runs is on its way, under Landing; every other
@@ -14131,6 +14219,12 @@ def print_status(a: dict) -> None:
             print(f"  ⧗ {d['said']}")
         if tildes and tildes[-1] == key:
             print(STATUS_TILDE)
+
+    # The factory's train under way (524): left out with none, which is most of the time.
+    if train := a.get("train"):
+        print(f"\n■ Train: {len(train['changes'])}")
+        for line in _train_lines(train):
+            print(line)
 
     # The steps waiting for the machine's slots (309 R15, 355 R15), each with its kind and weight,
     # in the order freed slots go to them; left out with none waiting, which is most of the time.
@@ -14366,11 +14460,13 @@ def _alive(a: dict, ready: list[dict]) -> list[str]:
     ]
 
 
-def _stalled_changes(root: Path, home: Path, a: dict) -> list[dict]:
+def _stalled_changes(root: Path, home: Path, a: dict, trunk: str | None) -> list[dict]:
     """Each open change in `analyze()`'s order, its `change`, `stage` and `stalled` (435 R11), read
-    as the text `status` reads it: no other field of its reading."""
+    as the text `status` reads it: no other field of its reading. When it was last touched is read
+    only for a run with nothing on it and no owed record (524), the one case that turns on it."""
     stall = _stall_reading(home)
-    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    clock = datetime.now(UTC)
+    now = clock.strftime("%Y-%m-%dT%H:%M:%SZ")
     out = []
     for rec in a["open"]:
         folder = Path(root, rec["dir"])
@@ -14380,6 +14476,9 @@ def _stalled_changes(root: Path, home: Path, a: dict) -> list[dict]:
             "now": now,
         }
         reading |= stall(folder, reading)
+        if reading["owed"] is None and reading["live"] is False:
+            touched = last_touched(root, rec, trunk)
+            reading["touched_ago"] = None if touched is None else clock.timestamp() - touched
         out.append({"change": reading["change"], "stage": rec["stage"],
                     "stalled": stalled_of(reading)})  # fmt: skip
     return out
@@ -14414,16 +14513,19 @@ def cli_status(root: Path, home: Path, args) -> int:
         # And the person's open instructions about the queue (434 R8).
         alive = _alive(a, ready_to_close(root) + held_by_rebase(home))
         lines, _ = instructions(home, cfg["git"]["base"], alive)
-        # And each open change with its `stalled` (435 R11), `stalled_of()`'s, or null.
+        # And each open change with its `stalled` (435 R11), `stalled_of()`'s, or null, and the
+        # train under way as the text shows it, or null (524).
         print(json.dumps({"next_up": {"items": found["items"], "warnings": found["warnings"],
                                       "seeds": found["seeds"], "startable": found["startable"]},
                           "direction": direction_open(home, cfg),
                           "outcomes": outcomes, "instructions": lines,
-                          "changes": _stalled_changes(root, home, a),
-                          "deploys": deploys_of(home)}))  # fmt: skip
+                          "changes": _stalled_changes(root, home, a, cfg["git"]["base"]),
+                          "train": train_of(home), "deploys": deploys_of(home)}))  # fmt: skip
         return 0
     a["ready"] = ready_to_close(root) + held_by_rebase(home)
     a["deploys"] = deploys_of(home)
+    a["factory"] = factory_enabled(home)[0]
+    a["train"] = train_of(home)
     # Unconfigured, status shows only a count, so the intents behind it aren't read.
     cfg = load_config(home)[0]
     a["trunk"] = cfg["git"]["base"]

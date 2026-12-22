@@ -284,8 +284,9 @@ LAND_STEPS = (
 # The lock a `train --run` (`train.py`) holds in the git common dir for its whole life: held by
 # another process, a train in flight is being landed; free, no loop runs it.
 TRAIN_RUN_LOCK = "sdlc-factory-train-run.lock"
-# The train under way, in the git common dir, which `train.py` writes: core reads only whether
-# its `order` names a change, for a landed change's deploy's way on (463).
+# The train under way, in the git common dir, which `train.py` writes: core reads whether its
+# `order` names a change, for a landed change's deploy's way on (463), and each change's state in
+# it, for `status`'s Train section (524), and nothing else.
 TRAIN_STATE = "sdlc-factory-train.json"
 # What the supervisor owes a change at `stage: build`, and since when (435): `runs/owed.md`, which
 # each factory command writes as it ends (`factory.py`'s `_record_owed()`), never read by the loop;
@@ -741,16 +742,36 @@ def in_train(folder: Path, stage: str | None) -> bool:
     return bool(rec and rec["train"])
 
 
-def train_order(text: str) -> list | None:
-    """The train state's `order` from its `text`, exactly when `factory.py`'s `read_train()` would
-    accept it (a dict with a list `order` and a dict `changes`), else None (463 R10). Opens no
-    file: the caller reads `TRAIN_STATE`."""
+def _train_table(text: str) -> dict | None:
+    """The train state's `text` parsed, exactly when `factory.py`'s `read_train()` would accept it:
+    a dict with a list `order` and a dict `changes`; else None."""
     try:
         data = json.loads(text)
     except ValueError:
         return None
     ok = isinstance(data, dict) and isinstance(data.get("order"), list)
-    return data["order"] if ok and isinstance(data.get("changes"), dict) else None
+    return data if ok and isinstance(data.get("changes"), dict) else None
+
+
+def train_order(text: str) -> list | None:
+    """The train state's `order` from its `text`, exactly when `factory.py`'s `read_train()` would
+    accept it (`_train_table()`), else None (463 R10). Opens no file: the caller reads
+    `TRAIN_STATE`."""
+    train = _train_table(text)
+    return train["order"] if train is not None else None
+
+
+def train_members(text: str) -> list[dict] | None:
+    """Each change of the train state's `text`, in its order: its name (`change`) and its `state`,
+    as `member_state()` gives it, None for one with no entry that reads; None for a text
+    `factory.py`'s `read_train()` wouldn't accept (524). An item of the order that is no name is
+    passed over, so a garbled state never raises. Opens no file, as `train_order()`."""
+    train = _train_table(text)
+    if train is None:
+        return None
+    entries = {k: v for k, v in train["changes"].items() if isinstance(v, dict)}
+    names = [n for n in train["order"] if isinstance(n, str)]
+    return [{"change": n, "state": member_state({"changes": entries}, n)} for n in names]
 
 
 def first_build(folder: Path) -> bool:

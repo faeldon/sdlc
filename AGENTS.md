@@ -370,33 +370,33 @@ CONTRIBUTING.md, *The skills' cases*.
 **The factory: `plugins/factory/`.** `sdlc-factory`, optional by being installed or not; its README
 and `factory.py`'s docstring describe it. `sdlc`'s cached copy carries the folder but never loads it
 (`test_sdlc_loads_nothing_from_plugins`), and knows only whether it is enabled, from Claude Code's
-settings files (`factory_enabled()`, `config`'s `factory`, nothing run), for intent's
-`yes, for the factory` and the hand gate. `factory.py` never imports `sdlc.py`, nor `sdlc` runs
-`factory.py`: each reads the other's files with copies of its parsing, pinned by tests, and the
-factory README's *What sdlc reads and writes of the factory's* lists all `sdlc` touches. A run's
-records are the exception, read in `scripts/run_records.py` alone, which both scripts load, the
-factory through `sdlc_path()`, so every factory command needs the `sdlc` of its own version beside
-it. Agents that judge have no Write; only the builder and the resolver edit (the resolver only the
-files a train conflict names), no agent commits, and no agent but the builder runs `checks.md`
-(`test_no_agent_but_the_builder_runs_checks`). `factory.py agent` is the one place the factory
-runs `claude`, and `_run_check()` (`gate`, `check`) the one place it runs a host's command, but for
-`open-seed`'s `worktree_setup`, `shots`' `[ui]` commands and `land-check`'s `[land] probe`, whose
-`SDLC-PROBE:` line is a signal alone. Every child gets `child_env()`, built on `host_env()`, and
-every git call `git_env()`. `landing.py` is the one place it commits, through `sdlc`'s own `ship`
-and `close`, so a host's deploy runs only through close; a batch lands as a train (`train.py`),
-which commits nothing, its `train --run` (`TRAIN_LIFECYCLE`) stopped between steps by `--cancel`.
-No agent edits an approved spec: `move`, `amend` and `rewrite` are its only edits, each fixed, on
-the person's answer; `tell` and `instruct` are the person's writes, refused in an agent's session.
-A gate, build or accept record is a verdict only while the records ledger vouches for it
-(`vouched()`). The landing's WAIT approves itself only when no change carries a risk signal,
-recorded as `Sdlc-Landed: by=auto`, never as the person's. Every heavy step holds its weight of
-`[machine] slots`, on locks in the git common dir, never `sdlc.lock`. The factory's one hook is
-`SessionStart` on `compact`, which prints the supervisor's `prompts/orienting.md` whole, then the
-open instruction lines (`instruct --hook`). The eval and the review write only under
-`.sdlc/reports/`, and never the register. `landing.py`, `train.py`, `patch_round.py`,
-`autopilot.py`, `evidence.py`, `parking.py`, `holding.py`, `machine_pool.py` and `run_state.py` are
-each loaded by path and bound to `factory.py`'s names, each one's docstring its rules, and the
-README's *Mechanism* names each; `STEPS` and the README's table bound every step.
+settings files (`factory_enabled()`, `config`'s `factory`, nothing run), for intent's `yes, for the
+factory`, the hand gate and `status`'s `■ Factory: enabled` (its skill's `factory.md`). `factory.py`
+never imports `sdlc.py`, nor `sdlc` runs `factory.py`: each reads the other's files with copies of
+its parsing, pinned by tests, and the factory README's *What sdlc reads and writes of the factory's*
+lists all `sdlc` touches. A run's records are the exception, read in `scripts/run_records.py` alone,
+which both scripts load, the factory through `sdlc_path()`, so every factory command needs the
+`sdlc` of its own version beside it. Agents that judge have no Write; only the builder and the
+resolver edit (the resolver only the files a train conflict names), no agent commits, and no agent
+but the builder runs `checks.md` (`test_no_agent_but_the_builder_runs_checks`). `factory.py agent`
+is the one place the factory runs `claude`, and `_run_check()` (`gate`, `check`) the one place it
+runs a host's command, but for `open-seed`'s `worktree_setup`, `shots`' `[ui]` commands and
+`land-check`'s `[land] probe`, whose `SDLC-PROBE:` line is a signal alone. Every child gets
+`child_env()`, built on `host_env()`, and every git call `git_env()`. `landing.py` is the one place
+it commits, through `sdlc`'s own `ship` and `close`, so a host's deploy runs only through close; a
+batch lands as a train (`train.py`), which commits nothing, its `train --run` (`TRAIN_LIFECYCLE`)
+stopped between steps by `--cancel`. No agent edits an approved spec: `move`, `amend` and `rewrite`
+are its only edits, each fixed, on the person's answer; `tell` and `instruct` are the person's
+writes, refused in an agent's session. A gate, build or accept record is a verdict only while the
+records ledger vouches for it (`vouched()`). The landing's WAIT approves itself only when no change
+carries a risk signal, recorded as `Sdlc-Landed: by=auto`, never as the person's. Every heavy step
+holds its weight of `[machine] slots`, on locks in the git common dir, never `sdlc.lock`. The
+factory's one hook is `SessionStart` on `compact`, which prints the supervisor's
+`prompts/orienting.md` whole, then the open instruction lines (`instruct --hook`). The eval and the
+review write only under `.sdlc/reports/`, and never the register. `landing.py`, `train.py`,
+`patch_round.py`, `autopilot.py`, `evidence.py`, `parking.py`, `holding.py`, `machine_pool.py` and
+`run_state.py` are each loaded by path and bound to `factory.py`'s names, each one's docstring its
+rules, and the README's *Mechanism* names each; `STEPS` and the README's table bound every step.
 
 **Autopilot: `scripts/autopilot.py`.** `/sdlc-factory:autopilot` is the one mode whose single WAIT
 approves a bounded run in which intents are opened and specs copied and built on unseen. A seed

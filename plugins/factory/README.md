@@ -956,8 +956,8 @@ session reads, not one `factory.py` hands an agent: the build and land skills na
 how the supervisor reads where things stand (`status`, `sweep`, `train`, `instruct --list` and each
 instruction's how-to-check words), picks what comes next, weighs one change or several before a
 seed or an intent and landing now or waiting, and gives
-you an update after every turn that did work, in three parts: your ranked instructions, where
-things stand, and what's next for you. A context summary cuts a skill's text, so the one hook in
+you an update after every turn that did work, in the layout of `/sdlc:status`'s report, which
+defines it: your ranked instructions, where things stand, and what's next for you. A context summary cuts a skill's text, so the one hook in
 the factory's `hooks/hooks.json` runs `factory.py instruct --hook` at a session's start after a summary
 (the `compact` matcher): it prints the file whole, then the open instructions, ranked first, into
 the session's context, writes nothing, and prints nothing inside an agent's own session.
@@ -1250,7 +1250,8 @@ sets a session's effort.
                                 advisory, never vouched and never read by the loop, only by
                                 sweep, /sdlc:status
                                 and the board, which call the change Stalled past ten minutes
-                                idle at a supervisor's step with nothing running on it
+                                idle at a supervisor's step with nothing running on it, as they do
+                                a run with no such record nothing has touched that long
 ```
 
 Beside them, in the git common dir and never in a tree, each `agent` about a change, `gate`,
@@ -1763,12 +1764,15 @@ these, and writes only the three files the hand gate writes for the factory to r
 - **The owed record each factory command leaves as it ends** (`runs/owed.md`) and the busy locks
   each `agent`, `gate`, `check` and `precheck` holds there for its life (`BUSY_GLOB`, tried
   read-only), for `status`'s and the board's Stalled (`stalled_of()`, `busy_held()`, 435), never
-  removing one but the hand gate's own.
+  removing one but the hand gate's own. A missing owed record at `stage: build`, a run that ended
+  before its first, reads `runs/step.md` for the step it was at (`_stall_reading()`, 524).
 - **A run's open defaults in `decisions.md`**, which, at ship's yes alone, it ticks in the
   landing's own form (`cmd_ship()`'s `--confirmed`, 254).
 - **The train's run lock**, for the board and `status` (`train_run_held()`); the train state
   (`TRAIN_STATE`), for a landed change's deploy's way on, whether its `order` names the change
-  (`deploys_of()`, 463); and the train log in the git common dir (`TRAIN_LOG`), for close's split
+  (`deploys_of()`, 463), and for `status`'s Train section, each change's state in it
+  (`run_records.train_members()`), a live one's step read from its `runs/land-step.md`
+  (`train_of()`, 524); and the train log in the git common dir (`TRAIN_LOG`), for close's split
   of `ready_wait` by cause (`_ready_split()`, 308).
 - **The supervisor ledger in the git common dir** (`SUPERVISOR_LEDGER`), for `status`'s and the
   board's *Your instructions* (`instructions()`, 434).

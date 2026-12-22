@@ -59,7 +59,7 @@ def test_stalled_of_only_a_factory_run() -> None:
     assert sdlc.stalled_of(_rec(mode="manual")) is None
 
 
-def test_stalled_of_needs_an_owed_record() -> None:
+def test_stalled_of_needs_an_owed_record_or_a_last_touch() -> None:
     assert sdlc.stalled_of(_rec(owed=None)) is None
 
 
@@ -245,3 +245,127 @@ def test_status_reading_writes_nothing(tmp_path, capsys) -> None:
         holder.communicate("", timeout=30)
     assert sdlc.busy_held(root, NAME) is False
     assert sdlc.busy_held(tmp_path / "nowhere", NAME) is None
+
+
+# ---------------------------------------------------------------- 524: a run with no owed record
+
+
+def _bare(**over) -> dict:
+    """A reading with no owed record that `stalled_of()` calls stalled: a factory change at
+    `build`, touched half an hour ago, nothing running on it, no stop or park recorded."""
+    rec = _rec(owed=None, touched_ago=30 * 60, last_step=None, halted=False)
+    return rec | over
+
+
+def test_stalled_of_reads_a_run_with_no_owed_record() -> None:
+    """524 R3: the last step recorded, else `build`, since the time it was last touched."""
+    assert sdlc.stalled_of(_bare()) == {
+        "step": "build", "round": None, "since": _stamp(30), "by": None,
+        "command": "/sdlc-factory:build 008",
+    }  # fmt: skip
+    found = sdlc.stalled_of(_bare(last_step={"step": "review", "round": 2}))
+    assert (found["step"], found["round"]) == ("review", 2)
+
+
+@pytest.mark.parametrize(
+    "why, over",
+    [
+        ("inside the minutes", {"touched_ago": sdlc.run_records.STALL_MINUTES * 60}),
+        ("its lock held", {"live": True}),
+        ("liveness unknown", {"live": None}),
+        ("the last touch unknown", {"touched_ago": None}),
+        ("a stop or a park recorded", {"halted": True}),
+        ("autopilot's, its loop running", {"opened_by": "autopilot", "autopilot_held": True}),
+        ("past build", {"stage": "test"}),
+        ("built by hand", {"mode": "manual"}),
+        ("no clock", {"now": None}),
+    ],
+)
+def test_stalled_of_leaves_a_run_with_no_owed_record(why, over) -> None:
+    """524 R3: what is never called stalled with no owed record; past the minutes, the first is."""
+    assert sdlc.stalled_of(_bare(**over)) is None, why
+    assert sdlc.stalled_of(_bare(touched_ago=sdlc.run_records.STALL_MINUTES * 60 + 1)) is not None
+
+
+def _killed_repo(tmp_path: Path, minutes: float = 30) -> Path:
+    """Change 008 at `stage: build`, its run killed before its first owed record: `runs/` holds the
+    step it was at, and nothing in its folder was touched for `minutes`."""
+    root = _change(tmp_path, tier=1, stage="build")
+    _gate_config(root, "true")
+    runs = _folder(root) / "runs"
+    runs.mkdir(exist_ok=True)
+    (runs / "step.md").write_text("STEP: gate\nROUND: 1\n", encoding="utf-8")
+    _touched(root, minutes)
+    return root
+
+
+def _touched(root: Path, minutes: float) -> None:
+    at = datetime.now().timestamp() - minutes * 60
+    for path in _folder(root).rglob("*"):
+        os.utime(path, (at, at))
+
+
+def _readings(root: Path, capsys) -> tuple[dict | None, str, dict]:
+    """The change's `stalled` in `--json`, `status`'s text, and its card."""
+    capsys.readouterr()
+    assert sdlc.cli_status(root, root, argparse.Namespace(json=True, all=False)) == 0
+    stalled = json.loads(capsys.readouterr().out)["changes"][0]["stalled"]
+    assert sdlc.cli_status(root, root, argparse.Namespace(all=False)) == 0
+    text = capsys.readouterr().out
+    card = {c["change"]: c for c in sdlc._load_board().state(root)["changes"]}[NAME]
+    return stalled, text, card
+
+
+def test_a_run_killed_before_its_first_record_is_stalled_everywhere(tmp_path, capsys) -> None:
+    """524 R3, R4: `status`, `--json` and the board all call it stalled, at the step recorded,
+    with the command that takes it, and the card's words name the step."""
+    stalled, text, card = _readings(_killed_repo(tmp_path), capsys)
+    body = text.split("■ Stalled: 1", 1)[1].split("\n■ ", 1)[0]
+    assert "stalled at gate for 30 minutes: /sdlc-factory:build 008" in body, text
+    assert "■ Building: 0" in text
+    assert stalled is not None, "`--json` disagrees with the text"
+    assert (stalled["step"], stalled["round"]) == ("gate", 1), stalled
+    assert card["column"] == "stalled" and card["stalled"]["step"] == "gate", card["stalled"]
+    assert card["yours"]["words"] == "Stalled at gate for 30 minutes", card["yours"]
+
+
+@pytest.mark.parametrize("why", ["touched just now", "a lock held", "a stop", "a park"])
+def test_a_run_with_no_record_that_moves_is_stalled_nowhere(tmp_path, capsys, why) -> None:
+    """524 R3, R4: touched inside the minutes, a step running on it, or a stop or park recorded:
+    none of the three readings calls it stalled."""
+    root = _killed_repo(tmp_path)
+    runs, holder = _folder(root) / "runs", None
+    if why == "a stop":
+        (runs / "stopped.md").write_text("STOPPED: rerun\nNEXT: rerun it\n", encoding="utf-8")
+    if why == "a park":
+        (runs / "parked.md").write_text("PARKED: gate\n", encoding="utf-8")
+    _touched(root, 1 if why == "touched just now" else 30)
+    if why == "a lock held":
+        common = Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+        holder = _holding(common / factory.run_records.BUSY_NAME.format(NAME, "held"))
+    try:
+        stalled, text, card = _readings(root, capsys)
+    finally:
+        if holder:
+            holder.communicate("", timeout=30)
+    assert stalled is None and card["stalled"] is None and "■ Stalled" not in text, (why, stalled)
+
+
+def test_reading_a_run_with_no_record_writes_nothing(tmp_path, capsys, monkeypatch) -> None:
+    """524 R8: the reading creates, changes and removes no file in the checkout or the git common
+    dir, and starts no `factory.py`."""
+    root = _killed_repo(tmp_path)
+    common = Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    started, real = [], subprocess.Popen.__init__
+
+    def noting(self, args, *rest, **kwargs):
+        started.append(args if isinstance(args, str) else " ".join(map(str, args)))
+        real(self, args, *rest, **kwargs)
+
+    _git(root, "status", "--porcelain")
+    before = _tree(root, common)
+    monkeypatch.setattr(subprocess.Popen, "__init__", noting)
+    stalled, _, card = _readings(root, capsys)
+    assert stalled and card["stalled"], "the reading under test ran"
+    assert _tree(root, common) == before
+    assert started and not [c for c in started if "factory.py" in c], started

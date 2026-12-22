@@ -529,6 +529,7 @@ def _run(root: Path) -> Path:
     folder = _tree(root) / WORK
     records = {
         "decision.md": "DECISION: READY\n", "runs/step.md": "STEP: review\nROUND: 1\n",
+        "runs/owed.md": f"NEXT: review\nOWED: wait\nBY: verdicts\nAT: {AT}\n",
         "runs/land-step.md": "STEP: gate\n", "runs/spec-draft.md": "Drafted.\n",
         "runs/costs.jsonl": json.dumps({"role": "approver", "started": AT, "ended": AT}) + "\n",
     }  # fmt: skip

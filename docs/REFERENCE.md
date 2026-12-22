@@ -1004,7 +1004,8 @@ other) is a `⚠`, never a `vet` problem.
 
 Each open change's line ends with when it was last touched: its branch's own last commit, or the
 newest file its worktree has changed. One untouched for a day is `quiet`, and `/sdlc:status`
-recommends finishing an open change only once it is: one touched since has a session on it. A
+gives an open change as a step only once it is, or once the change is ready to land, needs the
+person or has stalled: any other touched since has a session on it. A
 factory run its supervisor stopped (`runs/stopped.md`, at `stage: build`) reads `stopped` in place
 of `quiet`, with each problem on a `⚠` line and the step that moves it on, ship it by hand or rerun
 `/sdlc-factory:build NNN`, on a `→` line under its title; once a role's reply has used its mend and
@@ -1032,6 +1033,18 @@ wait for it, or /sdlc-factory:build NNN if its session ended`, with no mark to r
 the landing again once the round is done or stopped. The board's next step says the same, and
 waits for a patch round at `test` too.
 
+`■ Factory: enabled`, on `status`'s second line, says the factory is enabled for this repo
+(`enabledPlugins` in Claude Code's settings files, as `config`'s `factory.enabled` reads them):
+`/sdlc:status` then reads its side file `factory.md`, and adds to its report when to land and what
+overlaps. Without it nothing is printed, and the skill reads nothing more.
+
+`■ Train`, after those states and printed only while a factory's landing train is under way, lists
+its changes in the train's order, each `landed`, `put back` or at its own landing step (`at gate`,
+`at wait: stack on 012-sort-drafts`, `stopped at review`; `no step recorded` before its first), then
+`its loop is running`, or `no loop runs it: /sdlc-factory:land NNN`, for the first change still to
+land. `status --json` gives the same as `train`: `changes` (`change`, `state`, `step`, `after`,
+`waits`), `running` and `command`, or null with no train, or one whose state won't read.
+
 `■ Stalled`, just above Needs you and printed only when it holds a change, lists each factory
 change at `build` left idle at a step only its supervisor takes: its line, and under it `stalled at
 <step> for 25 minutes: /sdlc-factory:build NNN`, how long it has sat (in hours past the hour,
@@ -1041,11 +1054,15 @@ each `agent`, `gate`, `check`, `precheck`, `tell`, `move`, `amend`, `rewrite`, `
 `restart`, `park` and `verdicts --record` writes as it ends) named a step that is the supervisor's (never a decision,
 a written spec awaiting its yes, a park, or a stop already recorded for the person), no `agent`,
 `gate`, `check` or `precheck` holds its busy lock in the git common dir, and more than ten minutes
-have passed since that record. A READY decision never handed back is stalled at `handback`. A live
-step is never stalled: what can't be told (no git common dir) is left under Building. A change
+have passed since that record. A READY decision never handed back is stalled at `handback`. A run
+that ended before it left its first record is stalled too, at the step `runs/step.md` names, else at
+`build`, once nothing has touched the change for more than ten minutes, nothing holds its busy lock
+and it recorded no stop or park. A live
+step is never stalled: what can't be told (no git common dir, or no last touch) is left under
+Building. A change
 autopilot opened is its loop's while that loop runs, and never stalled then. `status --json` gives
 every open change, under `changes`, its `change`, `stage` and `stalled`: an object (`step`,
-`round`, `since`, `by`, `command`) or null. `status` reads the record and tries the locks
+`round`, `since`, `by`, null for a run with no record, `command`) or null. `status` reads the record and tries the locks
 read-only, writing nothing and running no `factory.py`.
 
 `status` ends with `■ Needs you`, which on the board leads the attention band at the top of the

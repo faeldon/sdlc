@@ -251,6 +251,42 @@ def _only_next(root: Path) -> None:
     path.write_text(json.dumps(state), encoding="utf-8", newline="\n")
 
 
+# A train state as `status` may meet it: good, and garbled in each way a reader can meet.
+TRAIN_TEXTS = [
+    json.dumps({"order": ["002-bb", "001-aa", "003-cc"], "changes": {
+        "001-aa": {}, "002-bb": {"landed": "0" * 40}, "003-cc": {"ejected": "its gate is red"}}}),
+    '{"order": ["002-bb", "001-aa"], "changes": {"002-bb": {}}}',
+    '{"order": [], "changes": {}, "base": "main"}',
+    '{"order": ["002-bb"], "changes": {}', '{"order": "002-bb", "changes": {}}',
+    '{"order": ["002-bb"], "changes": []}', '{"order": ["002-bb"]}', '{"changes": {}}',
+    '["002-bb"]', "null", "", "not json",
+]  # fmt: skip
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("text", TRAIN_TEXTS)
+def test_train_members_reads_as_read_train(tmp_path, monkeypatch, text) -> None:
+    """524 R7: `train_members()` accepts exactly the texts `read_train()` accepts, and gives each
+    change of its order the state `member_state()` gives it."""
+    path = tmp_path / records.TRAIN_STATE
+    path.write_text(text, encoding="utf-8", newline="\n")
+    monkeypatch.setattr(factory.train, "train_path", lambda root: path)
+    theirs = factory.read_train(tmp_path)
+    assert records.train_members(text) == (None if theirs is None else [
+        {"change": n, "state": records.member_state(theirs, n)} for n in theirs["order"]
+    ])  # fmt: skip
+
+
+@pytest.mark.portable
+def test_train_members_never_raises_on_a_garbled_entry() -> None:
+    """524 R7: a text `read_train()` accepts whose order holds no name, or whose entry is no table:
+    the reading passes over the first and gives the second no state, where status would stop."""
+    text = '{"order": [1, {}, "002-bb", "001-aa"], "changes": {"002-bb": 1, "001-aa": {}}}'
+    assert records.train_members(text) == [
+        {"change": "002-bb", "state": None}, {"change": "001-aa", "state": "live"}
+    ]  # fmt: skip
+
+
 # ---------------------------------------------------------------- when a train may begin (R10)
 
 
@@ -465,6 +501,15 @@ MEMBER_READERS = {
     "run_records.member_state": (
         lambda root, run: records.member_state(factory.read_train(root), NAME),
         {None: None, "live": "live", "landed": "landed", "ejected": "ejected"}),
+    "run_records.train_members": (
+        lambda root, run: _state_of(records.train_members(_text(root))),
+        {None: None, "live": "live", "landed": "landed", "ejected": "ejected"}),
+    "sdlc.train_of": (
+        lambda root, run: _state_of(sdlc.train_of(root)["changes"]),
+        {None: None, "live": "live", "landed": "landed", "ejected": "ejected"}),
+    "sdlc._train_lines": (
+        lambda root, run: _said_of(root),
+        {None: None, "live": "no step recorded", "landed": "landed", "ejected": "put back"}),
     "train.train_live": (
         lambda root, run: factory.train.train_live(factory.read_train(root)),
         _by_live(["007-below", NAME], ["007-below"])),
@@ -538,6 +583,17 @@ MEMBER_READERS = {
 }  # fmt: skip
 
 
+def _state_of(members: list[dict]) -> str | None:
+    """008's state in a reading of the train's changes; None when the reading leaves it out."""
+    return next((m["state"] for m in members if m["change"] == NAME), None)
+
+
+def _said_of(root: Path) -> str | None:
+    """What `status`'s Train section says of 008, whose landing has recorded no step."""
+    lines = sdlc._train_lines(sdlc.train_of(root))
+    return next((ln.split(NAME)[1].strip() for ln in lines if f" {NAME}  " in ln), None)
+
+
 def _idles(root: Path, run) -> bool:
     """Whether `status` says the landing's loop isn't running, its step recorded in the train."""
     factory._record_land(root, _folder(root), "gate")
@@ -577,6 +633,15 @@ TRAIN_READERS = {
     "run_records.train_order": (
         lambda root, run: bool(records.train_order(_text(root))), TREE_STATES),
     "sdlc._train_order": (lambda root, run: bool(sdlc._train_order(root)), TREE_STATES),
+    "run_records.train_members": (
+        lambda root, run: records.train_members(_text(root)) is not None, TREE_STATES),
+    "sdlc.train_of": (lambda root, run: (sdlc.train_of(root) or {}).get("running"), {
+        None: None, "under way": False, "running": True,
+    }),
+    "sdlc._train_lines": (lambda root, run: _loop_said(root), {
+        None: None, "under way": "no loop runs it: /sdlc-factory:land 007",
+        "running": "its loop is running",
+    }),
     "sdlc.deploys_of": (lambda root, run: _deploy_named(root), TREE_STATES),
     "sdlc.train_run_held": (lambda root, run: sdlc.train_run_held(root), {
         None: False, "under way": False, "running": True,
@@ -620,6 +685,12 @@ def _text(root: Path) -> str:
     return path.read_text(encoding="utf-8") if path.is_file() else ""
 
 
+def _loop_said(root: Path) -> str | None:
+    """The Train section's last line, which says whether a loop runs it; None with no section."""
+    found = sdlc.train_of(root)
+    return sdlc._train_lines(found)[-1].strip() if found else None
+
+
 def _deploy_named(root: Path) -> bool:
     with sdlc.closing._main_lock(root):
         assert sdlc._write_deploy_record(root, NAME, {"state": "stopped", "exit": 3}) is None
@@ -643,7 +714,9 @@ PASSES_ON = {
     "train.run_lock": "takes the run lock, or tries it for `train_running()`",
     "board._entry": "puts `in_train()` on the card, for `_mark_loops()`",
     "board.state": "calls `_mark_loops()` on the cards it made",
-    "sdlc.cli_status": "puts `_loop_reading()`'s answer on each change, for `needs_of()`",
+    "sdlc.cli_status": "puts `_loop_reading()`'s answer on each change, for `needs_of()`, and "
+    "`train_of()`'s in what it shows",
+    "sdlc.print_status": "prints `_train_lines()`",
 }
 # The train's own steps, each on a train it was handed: they choose or take its next step, record
 # it, or read the gates under it. A schedule from many inputs, not a lifecycle's state.
@@ -665,7 +738,7 @@ SCHEDULES = {
 ASKED = {
     "read_train", "train_live", "train_names", "train_running", "train_run_held", "_train_order",
     "train_order", "in_train", "train_state", "member_state", "run_lock", "_loop_reading",
-    "_mark_loops",
+    "_mark_loops", "train_members", "train_of", "_train_lines",
 }  # fmt: skip
 
 

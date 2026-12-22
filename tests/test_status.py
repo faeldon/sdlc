@@ -386,3 +386,168 @@ def test_status_names_the_landing_when_a_train_holds_the_deploy(
     state.write_text('{"order": ["292-open-four"]}', encoding="utf-8")
     got = json.loads(_status(root, capsys, monkeypatch, "--json"))["deploys"]
     assert not any(d["train"] for d in got)
+
+
+# ---------------------------------------------------------------- 524: the factory line, the train
+
+
+def _enabled(root: Path, monkeypatch, on: bool | None) -> None:
+    """An empty home, and the repo's own settings file enabling the factory (`on`), disabling it,
+    or, with None, no file."""
+    home = root.parent / "home"
+    home.mkdir(exist_ok=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    path = root / ".claude" / "settings.json"
+    path.unlink(missing_ok=True)
+    if on is not None:
+        path.parent.mkdir(exist_ok=True)
+        text = json.dumps({"enabledPlugins": {"sdlc-factory@sdlc": on}})
+        path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def test_status_says_the_plugin_is_enabled_right_after_its_first_line(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """524 R1: with the factory enabled for the repo, `■ Factory: enabled` is the second line, once;
+    disabled or named by no settings file, nothing says it."""
+    root = _repo(tmp_path)
+    _enabled(root, monkeypatch, True)
+    lines = _status(root, capsys, monkeypatch).splitlines()
+    assert lines[1] == "■ Factory: enabled" and " open, " in lines[0], lines[:3]
+    assert sum("■ Factory" in ln for ln in lines) == 1
+    for off in (False, None):
+        _enabled(root, monkeypatch, off)
+        assert "■ Factory" not in _status(root, capsys, monkeypatch), off
+
+
+def test_status_without_the_plugin_never_names_it(tmp_path, capsys, monkeypatch) -> None:
+    """524 R2: not enabled, with no run, no supervisor ledger and no train, no line of `status`
+    holds the word, an open change and a register entry listed or not."""
+    root = _repo(tmp_path)
+    (root / ".git" / "sdlc-factory-supervisor.jsonl").unlink()
+    register = root / ".sdlc" / "work" / "inbox.md"
+    register.write_text(
+        "# Inbox\n\n## [2026-12-18-3] [idea] Sort drafts by date\n\nSort them.\n",
+        encoding="utf-8", newline="\n",
+    )  # fmt: skip
+    _enabled(root, monkeypatch, None)
+    for flags in ((), ("--all",)):
+        out = _status(root, capsys, monkeypatch, *flags)
+        assert "reopen-drafts" in out and "Sort drafts by date" in out, out
+        assert "factory" not in out.lower(), out
+
+
+TRAIN = [
+    ("001-aa", {"landed": "0" * 40}, None, "landed"),
+    ("002-bb", {"ejected": "its gate is red"}, "STEP: eject\nAFTER: gate\n", "put back"),
+    ("008-reopen-drafts", {}, "STEP: gate\nTRAIN: 3 of 6\n", "at gate"),
+    ("004-dd", {}, "STEP: wait\nWAITS: stack on 008-reopen-drafts\n",
+     "at wait: stack on 008-reopen-drafts"),
+    ("005-ee", {}, "STEP: stop\nAFTER: review\n", "stopped at review"),
+    ("006-ff", {}, None, "no step recorded"),
+]  # fmt: skip
+
+
+def _train(root: Path, rows=TRAIN) -> Path:
+    """A train of `rows` under way: each change not landed on a branch of its own in a worktree,
+    its landing's last step recorded there."""
+    entries = {}
+    for name, entry, step, _ in rows:
+        entries[name] = entry
+        if "landed" in entry:
+            continue
+        tree = root / ".claude" / "worktrees" / name
+        _git(root, "worktree", "add", "-q", "-b", name, str(tree))
+        folder = tree / ".sdlc" / "work" / name
+        (folder / "runs").mkdir(parents=True, exist_ok=True)
+        ident, _, slug = name.partition("-")
+        text = INTENT.format(id=ident, slug=slug).replace("stage: build", "stage: test")
+        (folder / "intent.md").write_text(text, encoding="utf-8", newline="\n")
+        if step:
+            (folder / "runs" / "land-step.md").write_text(step, encoding="utf-8", newline="\n")
+    state = root / ".git" / sdlc.run_records.TRAIN_STATE
+    order = [name for name, *_ in rows]
+    state.write_text(json.dumps({"order": order, "changes": entries}), encoding="utf-8")
+    return state
+
+
+def _runs_a_loop(root: Path) -> int:
+    """The train's run lock, held as its loop holds it, until the descriptor is closed."""
+    lock = root / ".git" / sdlc.run_records.TRAIN_RUN_LOCK
+    fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
+    assert sdlc._try_lock(fd)
+    return fd
+
+
+def test_status_prints_the_train_and_json_carries_it(tmp_path, capsys, monkeypatch) -> None:
+    """524 R5, R6: with a train under way, `■ Train: <n>` comes after the board's states and lists
+    each change in the train's order, landed, put back or at its landing step with what it waits
+    on, then whether a loop runs it, with the command that takes it for the first live change;
+    `--json`'s `train` holds the same."""
+    root = _repo(tmp_path)
+    _train(root)
+    out = _status(root, capsys, monkeypatch)
+    section = _section(out, "Train")
+    assert section[0] == f"■ Train: {len(TRAIN)}", section
+    said = [ln.split(maxsplit=2)[1:] for ln in section[1 : 1 + len(TRAIN)]]
+    assert said == [[name, words] for name, _, _, words in TRAIN], section
+    assert section[1 + len(TRAIN)].strip() == "no loop runs it: /sdlc-factory:land 008", section
+    assert out.index("■ Landing") < out.index("■ Train") < out.index("■ Problems")
+    train = json.loads(_status(root, capsys, monkeypatch, "--json"))["train"]
+    assert sdlc._train_lines(train) == section[1 : 2 + len(TRAIN)], "the text says what it holds"
+    assert [(c["change"], c["state"]) for c in train["changes"]] == [
+        (name, "landed" if "landed" in e else "ejected" if "ejected" in e else "live")
+        for name, e, *_ in TRAIN
+    ]
+    assert (train["running"], train["command"]) == (False, "/sdlc-factory:land 008")
+    fd = _runs_a_loop(root)
+    try:
+        out = _status(root, capsys, monkeypatch)
+        train = json.loads(_status(root, capsys, monkeypatch, "--json"))["train"]
+    finally:
+        os.close(fd)
+    assert _section(out, "Train")[1 + len(TRAIN)].strip() == "its loop is running"
+    assert (train["running"], train["command"]) == (True, None)
+
+
+def test_status_leaves_the_train_out_with_none(tmp_path, capsys, monkeypatch) -> None:
+    """524 R5, R6: no state file, or one that won't read, bytes that are no text among them: no
+    section, and `train` is null. One with nothing left to land names no command."""
+    root = _repo(tmp_path)
+    state = root / ".git" / sdlc.run_records.TRAIN_STATE
+    for text in (None, b"not json", b'{"order": ["008-reopen-drafts"]}', b"\xff\xfe"):
+        if text is not None:
+            state.write_bytes(text)
+        assert "■ Train" not in _status(root, capsys, monkeypatch), text
+        assert json.loads(_status(root, capsys, monkeypatch, "--json"))["train"] is None, text
+    _train(root, TRAIN[:2])
+    section = _section(_status(root, capsys, monkeypatch), "Train")
+    assert section[3].strip() == "no loop runs it, and nothing in it is left to land", section
+
+
+def test_reading_the_train_writes_nothing(tmp_path, capsys, monkeypatch) -> None:
+    """524 R8: reading a train, its run lock absent, changes no file in the checkout, its worktrees
+    or the git common dir, makes no lock, and starts no `factory.py`."""
+    root = _repo(tmp_path)
+    _train(root)
+    _git(root, "status", "--porcelain")
+
+    def files() -> dict:
+        found = (p for p in root.rglob("*") if p.is_file())
+        return {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in found}
+
+    started, real = [], subprocess.Popen.__init__
+
+    def noting(self, args, *rest, **kwargs):
+        started.append(args if isinstance(args, str) else " ".join(map(str, args)))
+        real(self, args, *rest, **kwargs)
+
+    before = files()
+    monkeypatch.setattr(subprocess.Popen, "__init__", noting)
+    assert "■ Train" in _status(root, capsys, monkeypatch)
+    assert json.loads(_status(root, capsys, monkeypatch, "--json"))["train"]
+    after = files()
+    changed = [p for p in before.keys() | after.keys() if before.get(p) != after.get(p)]
+    assert not changed and not (root / ".git" / sdlc.run_records.TRAIN_RUN_LOCK).exists(), changed
+    assert started and not [c for c in started if "factory.py" in c], started
