@@ -154,3 +154,14 @@ Paths: plugins/factory/scripts/factory.py, plugins/factory/skills/instruct/SKILL
 Cost: S
 Value: low
 Raised by: 531-instruct-skill
+
+## [2026-12-23-1] [bug] The factory's spec edits stop on requirements numbered without R
+
+`requirement_items()` in `plugins/factory/scripts/factory.py` reads a requirement only when it starts `R<n>.` (`REQ_ITEM_RE`). A spec-writer that numbers them as a plain list, `1.` … `25.`, gets specs whose items the factory can't see. So a person's answer that moves, adds, changes or drops a requirement stops the change: `verdicts` reads `D1 changes R25, but spec.md's ## Requirements holds no R25: edit spec.md by hand, then rerun`, even though item 25 is there. It should either read a plain-numbered item as `R<n>`, or the spec-writer and `write-spec` should only ever produce `R<n>.`, so every spec the factory writes is one it can edit.
+
+To see it: a Tier 2 spec whose `## Requirements` items start `1.`, a blocking decision answered `change R1 to: …`, then `factory.py verdicts NNN --head <head>`, which stops with the line above. Met on 2026-12-22 by 535; specs now open number this way in 533, 534 and 537.
+
+Severity: med
+Paths: plugins/factory/scripts/factory.py, plugins/factory/scripts/run_state.py, plugins/factory/agents/spec-writer.md
+Introduced by: 241-requirements-the-factory-checks
+Theme: robustness
