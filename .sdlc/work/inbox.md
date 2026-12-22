@@ -34,24 +34,9 @@ Left undone by 514-tests-502-left, carried forward when it landed: 11 board page
 See .sdlc/work/514-tests-502-left/notes.md in its commit.
 Raised 2026-12-22.
 
-## [2026-12-22-6] [bug] The landing's kept-lines signal clears when a patch round opens, not when it's done
-
-`unbuilt_signals()` in `plugins/factory/scripts/landing.py` stops counting a landing review's kept lines as `unbuilt` as soon as a patch round names that landing round, and it counts a patch round only once it has stopped, never while it runs. So from `factory.py patch NNN` until the round is done, `land-check` shows the change with no `unbuilt` signal. A landing could then commit its worktree mid-edit, or before the fix, and under `land.auto` a change with no other signal would come up clear and land with no question. It should clear the kept lines only once a patch round naming them is vouched done, as the carried-fix check beside it already does, and count a running round as `unbuilt`. To see it, open a patch round on a change a landing ejected for its review, and run `factory.py land-check NNN` before the round is done. Seen with 516: `land-check 516 518` gave no unbuilt or patching signal while its builder was editing. At 516's next landing the question also didn't flag the patch round's paths as unreviewed, though round 1 ran no review (70 lines, no sensitive path); the fix should check whether that is meant. Its tests should build each patch state (running, done, stopped) and check what land-check says of each.
-
-Severity: high
-Paths: plugins/factory/scripts/landing.py
-Introduced by: 456-answers-built-before-landing
-Theme: landing
-
 ## [2026-12-22-4] [idea] Decide whether land_deploy_handover is a landing commands signal
 
 Left undone by 516-cards-say-whats-happening, carried forward when it landed: `landing.py`'s `CLOSE_KEYS` (the keys whose change a landing flags as a `commands` signal) doesn't name `land_deploy_handover`. It decides no command a close runs, only how one exit reads, so the spec left it out; but a change that sets it in a batch changes how a later change's deploy reads in the same train. Worth a look whether it should be a signal too.
-See .sdlc/work/516-cards-say-whats-happening/notes.md in its commit.
-Raised 2026-12-22.
-
-## [2026-12-22-5] [idea] Make status's Landing line say a patch round is running
-
-Left undone by 516-cards-say-whats-happening, carried forward when it landed: `status`'s Landing line for a put-back change still says `→ /sdlc-factory:land NNN` while a patch round runs on it; R16 fixed the board's next step alone. `status` builds that line in `_close_line()`, apart from `board.next_action()`.
 See .sdlc/work/516-cards-say-whats-happening/notes.md in its commit.
 Raised 2026-12-22.
 
@@ -61,3 +46,14 @@ Each lifecycle in the plugin has a reader that works its state out of the change
 After: 2026-12-22-6
 Theme: robustness
 Raised 2026-12-22.
+
+## [2026-12-22-8] [nit] the status skill should say a put-back change's Landing line is a wait while its patch round runs
+
+Left undone by 519-patch-round-lifecycle, filed as a nit when it landed: `skills/status/SKILL.md` still says a put-back change's Landing line is always `→ /sdlc-factory:land NNN`; while a patch round runs it is now the wait for that round. Left out: the spec names the land skill's prose alone, and an edit there puts `/sdlc:status`'s paid cases in scope.
+See .sdlc/work/519-patch-round-lifecycle/notes.md in its commit.
+
+Theme: docs
+Paths: skills/status/SKILL.md
+Cost: S
+Value: med
+Raised by: 519-patch-round-lifecycle
