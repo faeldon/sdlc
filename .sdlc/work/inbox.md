@@ -40,24 +40,6 @@ Cost: S
 Value: med
 Raised by: 520-autopilot-ranking-file-safe (contract)
 
-## [2026-12-22-10] [bug] Clicking a deploy card on the board opens nothing, and the board then misses a change
-
-Found by the review of 521-board-page-tests-under-node.
-pre-existing: scripts/board.html:1940: `paintDeploy()` writes to `$("d-needs")`, but the markup's id is `d-yours` (line 523), so clicking a deploy card throws. This is the same bug as the builder's D2 and the unticked line in `notes.md`, so file it once. The fix is that one word, plus removing the `xfail` on `test_the_deploy_drawer_is_built_by_h`.
-
-Severity: med
-Paths: scripts/board.html, tests/test_board.py
-
-## [2026-12-22-11] [nit] `raises=RuntimeError` accepts any node failure (a syntax error, or a different throw in the drawer), so the `xfail` can hide a second bug.
-
-Raised by the code review of 521-board-page-tests-under-node, round 1: tests/test_board.py:6781: `raises=RuntimeError` accepts any node failure (a syntax error, or a different throw in the drawer), so the `xfail` can hide a second bug. Have it check that the error is the `replaceChildren` of null thrown in `paintDeploy`
-
-Theme: tests
-Paths: tests/test_board.py
-Cost: S
-Value: med
-Raised by: 521-board-page-tests-under-node (correctness)
-
 ## [2026-12-22-12] [idea] /sdlc:status gives the orientation report, with more when the factory is enabled
 
 One command to remember: the person invokes /sdlc:status whether or not the factory is enabled, and gets more when it is, rather than a separate orientation the supervisor gives. Its report becomes WHERE THINGS STAND (in progress, blocked, ready) and NEXT FOR YOU (numbered steps, the person's instructions first), with or without the factory; without it the groups are the board's columns and the register. The data stays in sdlc.py status alone, since an sdlc skill never runs factory.py: add to it what the factory's sweep, train and instruct --list show that status lacks, such as a step whose process is gone without a record and each instruction's how-to-check words. The factory judgment (land now or wait, weighing overlaps, checking each instruction against its own words) goes in a side file of the status skill, read only when config says the factory is enabled, so a host without it reads nothing more. The factory's prompts/orienting.md keeps its hook, and its update section points at status's report, so there is one layout, defined in the core. Nit 2026-12-22-8 edits the same skill and can be taken in.
