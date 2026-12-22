@@ -1258,7 +1258,7 @@ def test_close_keys_are_config_keys() -> None:
     sdlc = _load("sdlc_close_keys", SDLC_PY)
     factory = _load("factory_close_keys", FACTORY_PY)
     keys = factory.landing.CLOSE_KEYS
-    assert len(keys) == 7 and len(set(keys)) == 7, keys
+    assert len(keys) == 8 and len(set(keys)) == 8, keys
     assert keys[-1] == ("release", "remote"), keys
     missing = [f"{s}.{k}" for s, k in keys if k not in sdlc.CONFIG_KEYS.get(s, {})]
     assert not missing, missing

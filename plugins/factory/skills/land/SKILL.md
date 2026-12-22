@@ -44,9 +44,8 @@ included) until the harness says the loop has exited.
 
 **This skill's side files.** What only some runs need lives in files beside this one,
 `${CLAUDE_PLUGIN_ROOT}/skills/land/<file>`, each named below with the condition that reads it. When
-a condition holds, `Read` that file whole before the step it names: what it says is part of this
-skill, as binding as what is written here. A file read before a context summary is read again when
-its condition holds after the summary.
+a condition holds, `Read` that file whole before the step it names: it binds as this one does.
+After a context summary, read it again when its condition holds.
 
 ## Step 0 — The batch (mechanical, no confirmation needed)
 
@@ -81,8 +80,8 @@ a loop landing it now: say so, that `train --cancel` stops it after the step in 
 depends on), or those named: `batch`, each with its `intent` (its `title`, `problem` and
 `outcome`, quoted from its `intent.md`), its decision, the impact its approver proposed,
 the others it `overlaps`, its `signals`, and what the yes approves for it: `checks` (each
-acceptance check's `name` and `command`, and `passed`, true when its acceptance checks already
-passed on the build as it stands, cleared by the build's `precheck`), `person` (each person's step its builder reports
+acceptance check's `name` and `command`, and `passed`, true when its `precheck` passed them on
+the build as it stands), `person` (each person's step its builder reports
 name, `- PERSON:`, for the person to run or confirm, never a check and never run by the loop),
 `cases` (the skills' cases in `scope`, with `cap_usd`,
 the ceiling of its own run, `unread`, why a host's `[cases]` scope didn't read, when it didn't, whether its note says anything of them yet, `noted`, and from that note
@@ -158,11 +157,11 @@ refusing it or not reading (`probe`: the base branch's `[land] probe`, run by `l
 each change from a fresh checkout of the base branch, its reason in the host's words, shown under
 the change as `Host's probe:`, and which autopilot never lands), the base branch's deploy
 (`deploy`), the change's own config setting what a close runs (`commands`: `land_deploy`,
-`close_cleanup`, `close_cleanup_runs`, `archive.target`, `archive.command`, `git.push` or
-`release.remote`, each named with its value on the base and once it lands, or a config that won't
-parse; which autopilot never lands), undone notes, nits to file (and how many fell past the cap of
-5), or `land.auto` off. A
-change landed with paths no review read says so on its commit (`Sdlc-Landed: by=person
+`land_deploy_handover`, `close_cleanup`, `close_cleanup_runs`, `archive.target`,
+`archive.command`, `git.push` or `release.remote`, each with its base and landed values, or a
+config that won't parse; which autopilot never lands), undone notes, nits to file (and
+how many fell past the cap of 5), or `land.auto` off. A change landed with
+paths no review read says so on its commit (`Sdlc-Landed: by=person
 unreviewed=<n>`). A conflict resolved while landing is seen once every reviewer at the run's depth
 passed its landing round; one `sdlc.py resolve` recorded in `conflicts.md`, once the newest
 complete build round's reviewers read its files as they now stand. The script decides both;
@@ -219,8 +218,8 @@ approval, and nothing is written until Step 3. Then Step 3, with `--by person`.
 **First, what the yes approved running**, each command named here and never in a rule this skill
 holds, so the harness asks before each run, for each change in the batch in order:
 
-- for a change with `checks` not `passed` (a change whose checks passed before the yes needs no
-  run here: the train runs them again as stacked), its acceptance checks, through `sdlc.py
+- for a change with `checks` not `passed` (`passed` ones need no run here: the train runs
+  them again as stacked), its acceptance checks, through `sdlc.py
   accept`, the attempt recorded in `.sdlc/work/NNN-slug/build/land-accept.md`:
   `uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py accept <NNN>`
 - for a change whose skills' cases are in scope, or a host's scope `unread`, and still not
@@ -377,7 +376,7 @@ null): `/sdlc-factory:build NNN` asks. An approving hold whose `starts` is true:
 in the supervisor session waiting on it, or with `/sdlc-factory:build NNN` and no question. One
 whose `starts` is false: each of its `why`, and that `/sdlc-factory:build NNN` asks. When an
 item's `instructions` names a line, show its `id` and `words` with the released change before
-saying it may start: it is what the person said about that change. A `released_problem` is said
+saying it may start. A `released_problem` is said
 as it is worded.
 
 ## Out of scope

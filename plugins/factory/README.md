@@ -235,10 +235,11 @@ reviewing, and deciding whether to escalate.
   branch's `close_cleanup_runs` true, the question's details and what it shows name the cleanup each close
   runs as its last step too (`Cleanup after its close:`), beside the deploy and never a signal.
   Since a close reads what it runs from the config an earlier change in the batch already landed,
-  a change whose own `.sdlc/config.toml` sets, changes or removes `land_deploy`, `close_cleanup`,
-  `close_cleanup_runs`, `archive.target`, `archive.command`, `git.push` or `release.remote` (where
-  a close pushes) carries a `commands` signal naming each key with its value on the base and once
-  it lands (`What a close runs, as it sets it:` under the change), measured against where the
+  a change whose own `.sdlc/config.toml` sets, changes or removes `land_deploy`,
+  `land_deploy_handover` (how its deploy's exit is read), `close_cleanup`, `close_cleanup_runs`,
+  `archive.target`, `archive.command`, `git.push` or `release.remote` (where a close pushes) carries
+  a `commands` signal naming each key with its value on the base and once it lands
+  (`What a close runs, as it sets it:` under the change), measured against where the
   change forked, so a key only the base moved is never its; a config that won't parse is the same
   signal, never an exclusion. The
   question then says your yes covers what its changes set taking effect, so such a batch never

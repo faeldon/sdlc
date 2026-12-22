@@ -1241,11 +1241,13 @@ def base_cleanup(root: Path) -> str | None:
 
 # The close keys (452): what decides the host commands `sdlc.py close` runs for a landed change,
 # its deploy and cleanup (read from the base branch before its merge) and its archive, push and
-# the remote it pushes to (read from the main checkout as it starts; `release.remote`, D2), so an
-# earlier change in a batch sets them for a later close. Copies of `sdlc.py`'s `CONFIG_KEYS`
+# the remote it pushes to (read from the main checkout as it starts; `release.remote`, D2), or how
+# its deploy's exit is read (`land_deploy_handover`, read with the deploy, 522), so an earlier
+# change in a batch sets them for a later close. Copies of `sdlc.py`'s `CONFIG_KEYS`
 # names, pinned by a test.
 CLOSE_KEYS = (
-    ("commands", "land_deploy"), ("commands", "close_cleanup"), ("commands", "close_cleanup_runs"),
+    ("commands", "land_deploy"), ("commands", "land_deploy_handover"),
+    ("commands", "close_cleanup"), ("commands", "close_cleanup_runs"),
     ("archive", "target"), ("archive", "command"), ("git", "push"), ("release", "remote"),
 )  # fmt: skip
 CLOSE_UNSET = "unset"

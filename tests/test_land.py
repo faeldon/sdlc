@@ -7566,6 +7566,39 @@ def test_a_change_that_moves_the_push_remote_carries_a_signal(tmp_path, capsys) 
 
 
 @needs_uv
+@pytest.mark.parametrize(
+    ("base", "mine", "was", "lands"),
+    [
+        ("", "land_deploy_handover = [77]\n", "unset", "[77]"),
+        ("land_deploy_handover = []\n", "land_deploy_handover = [77]\n", "[]", "[77]"),
+        ("land_deploy_handover = [77]\n", "", "[77]", "unset"),
+        ("land_deploy_handover = [77]\n", "land_deploy_handover = [77]\n", None, None),
+    ],
+    ids=["sets", "changes", "removes", "as forked"],
+)
+def test_a_change_that_sets_the_handover_codes_carries_a_signal(
+    tmp_path, capsys, base, mine, was, lands
+) -> None:
+    """522: `land_deploy_handover` decides how a later close reads its deploy's exit, so a change
+    that sets, changes or removes it carries a `commands` signal naming it with its base and
+    landed values; one that edits another key and leaves it as it forked carries none."""
+    root = _repo(tmp_path)
+    _config(root, f"[commands]\n{base}")
+    tree = _ready(root, "handover", "handover's")
+    _sets(tree, f"[commands]\n{mine}\n[review]\nsensitive = ['x/']\n")
+    _, out = _run(capsys, factory.landing.cmd_land_check, root, [])
+    [entry] = out["batch"]
+    if was is None:
+        assert "commands" not in entry["signal_kinds"] and "commands" not in entry, entry
+        return
+    key = "commands.land_deploy_handover"
+    assert entry["signal_kinds"] == ["commands"] and out["clear"] is False, entry
+    assert entry["signals"] == [f"sets what a close runs: {key}: {was} → {lands}"]
+    assert entry["commands"] == [{"key": key, "base": was, "lands": lands}]
+    assert f"  - {key}: {was} → {lands}" in out["shown"], out["shown"]
+
+
+@needs_uv
 def test_the_bases_cleanup_is_named_only_when_close_runs_it(tmp_path, capsys) -> None:
     """452 R8: the base's `close_cleanup` is named in the entries (`{id}` filled), `shown` and the
     question only while its `close_cleanup_runs` is true, and is never a signal; unset, or off,

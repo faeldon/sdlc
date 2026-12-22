@@ -148,9 +148,10 @@ the human; the close has landed all the same, and won't run it again. The factor
 question names the cleanup too, beside the deploy, for each change it closes, as autopilot's
 question does for each change it lands; it is never a signal. A change whose own config sets,
 changes or removes a key a close reads for what it runs (these two, `land_deploy`,
-`archive.target`, `archive.command`, `git.push` and `release.remote`, where it pushes) carries a
-`commands` signal at the factory's landing instead, naming each key with its value on the base
-and once it lands, since a later close runs it.
+`land_deploy_handover`, which decides how the deploy's exit is read, `archive.target`,
+`archive.command`, `git.push` and `release.remote`, where it pushes) carries a `commands` signal
+at the factory's landing instead, naming each key with its value on the base and once it lands,
+since a later close reads it.
 
 `commands.land_deploy` names a landed change's deploy, `{id}` its number. Unset by default, and
 then close does nothing new. When the base branch's config from before the merge names it (so a
