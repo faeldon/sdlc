@@ -12,13 +12,6 @@ Theme: landing
 Priority: low
 Raised 2026-12-21; first filed as 2026-10-24-6.
 
-## [2026-12-22-7] [idea] Lifecycle tables: declared states, transitions and cross-lifecycle guards
-
-Each lifecycle in the plugin has a reader that works its state out of the change's records (`patch_state()` for a patch round, the deploy record's `deploying`, `stopped` and `waiting`, the train's reading, `STAGES` for a change), but its transitions and the guards one lifecycle puts on another are never written down in one place: each command checks its own starting states inline, and factory.py's `STARTS` is only part of a transition table. So a reader can forget a state, and a guarded step can ask about the wrong ones, as bug 2026-12-22-6 did when the landing counted a stopped patch round and never a running one. The idea is a small table per lifecycle, beside its reader, declaring its states, each transition as from, to and the command that makes it, and the guards other lifecycles put on it (a change lands only while its patch round is none or done). State stays derived from the records, never stored, so there is no engine and no second copy of the truth. Tests enforce the tables: every reader handles every state, every declared transition happens when its command runs on a fixture in its from-state, and every guarded step refuses in each state its guard refuses. Each table is drawn as a diagram into `docs/PROCESS.md`, pinned by a test so the docs can't drift from the code. Patch round first, then deploys, the train and the change's stages, one lifecycle per change, each only if the one before earned its keep; the build loop's `verdicts` next is a scheduler, and stays out.
-After: 2026-12-22-6
-Theme: robustness
-Raised 2026-12-22.
-
 ## [2026-12-22-8] [nit] the status skill should say a put-back change's Landing line is a wait while its patch round runs
 
 Left undone by 519-patch-round-lifecycle, filed as a nit when it landed: `skills/status/SKILL.md` still says a put-back change's Landing line is always `→ /sdlc-factory:land NNN`; while a patch round runs it is now the wait for that round. Left out: the spec names the land skill's prose alone, and an edit there puts `/sdlc:status`'s paid cases in scope.
