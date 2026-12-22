@@ -12,24 +12,6 @@ Theme: landing
 Priority: low
 Raised 2026-12-21; first filed as 2026-10-24-6.
 
-## [2026-12-22-8] [nit] the status skill should say a put-back change's Landing line is a wait while its patch round runs
-
-Left undone by 519-patch-round-lifecycle, filed as a nit when it landed: `skills/status/SKILL.md` still says a put-back change's Landing line is always `→ /sdlc-factory:land NNN`; while a patch round runs it is now the wait for that round. Left out: the spec names the land skill's prose alone, and an edit there puts `/sdlc:status`'s paid cases in scope.
-See .sdlc/work/519-patch-round-lifecycle/notes.md in its commit.
-
-Theme: docs
-Paths: skills/status/SKILL.md
-Cost: S
-Value: med
-Raised by: 519-patch-round-lifecycle
-
-## [2026-12-22-12] [idea] /sdlc:status gives the orientation report, with more when the factory is enabled
-
-One command to remember: the person invokes /sdlc:status whether or not the factory is enabled, and gets more when it is, rather than a separate orientation the supervisor gives. Its report becomes WHERE THINGS STAND (in progress, blocked, ready) and NEXT FOR YOU (numbered steps, the person's instructions first), with or without the factory; without it the groups are the board's columns and the register. The data stays in sdlc.py status alone, since an sdlc skill never runs factory.py: add to it what the factory's sweep, train and instruct --list show that status lacks, such as a step whose process is gone without a record and each instruction's how-to-check words. The factory judgment (land now or wait, weighing overlaps, checking each instruction against its own words) goes in a side file of the status skill, read only when config says the factory is enabled, so a host without it reads nothing more. The factory's prompts/orienting.md keeps its hook, and its update section points at status's report, so there is one layout, defined in the core. Nit 2026-12-22-8 edits the same skill and can be taken in.
-After: 2026-12-22-7
-Theme: status
-Raised 2026-12-22.
-
 ## [2026-12-22-13] [idea] PR landing: fold a teammate's fixups into the change's commit
 
 In PR mode a reviewer or teammate may push a fixup straight to a change's PR branch. P1
