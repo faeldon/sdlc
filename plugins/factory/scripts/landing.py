@@ -2310,8 +2310,10 @@ def cmd_precheck(root: Path, ident: str) -> int:
     out: dict = {"change": folder.name}
     meta = factory.run_records.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
     path = factory.accept_path(folder)
-    if meta.get("stage") != "build":
-        why = f"{folder.name} is at stage: {meta.get('stage')}: precheck runs only at stage: build"
+    prechecks = factory.run_records.STAGE_LIFECYCLE["prechecks"]
+    if meta.get("stage") not in prechecks:
+        why = (f"{folder.name} is at stage: {meta.get('stage')}: precheck runs only at stage: "
+               f"{' or '.join(prechecks)}")  # fmt: skip
     elif factory.read_decision(folder)[0] is None:
         why = f"{folder.name} has no decision the script reads yet"
     elif not (folder / "checks.md").is_file():
@@ -2668,7 +2670,8 @@ def _land_readiness(root: Path, folder: Path, by: str) -> dict:
     out["persons"] = persons_impact(root, folder)
     out["impact"] = impact = out["persons"] or out["proposed"]
     decision = factory.read_decision(folder)[0]
-    if meta.get("stage") not in ("test", "shipped") or decision is None:
+    lands = factory.run_records.STAGE_LIFECYCLE["lands"]
+    if meta.get("stage") not in lands or decision is None:
         return {**out, "refusal": f"{folder.name} isn't ready: stage test with a decision"}
     if (
         meta.get("stage") == "shipped"

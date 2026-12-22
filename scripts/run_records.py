@@ -1330,6 +1330,149 @@ PATCH_LIFECYCLE = {
     ),
     "lands": (None, "done"),
 }
+# A landed change's deploy (523), in the same shape. Its record (`sdlc.py`'s `DEPLOY_RECORD`) holds
+# `deploying` both while a close runs it and once a close ended before it did, told apart by the
+# close's lock, so `running` is a `deploying` entry whose lock is held. `closes` holds the states
+# of one change's deploy in which another change may close. `tests/test_deploy_lifecycle.py`.
+DEPLOY_LIFECYCLE = {
+    "states": ("running", "deploying", "stopped", "waiting"),
+    "transitions": (
+        (None, "running", "close"),
+        (None, "stopped", "close"),  # its lock couldn't be taken
+        ("running", None, "close"),
+        ("running", "stopped", "close"),
+        ("running", "waiting", "close"),
+        ("running", "deploying", "close"),  # the close ended before the deploy did
+        ("deploying", "running", "close"),  # run again
+        ("deploying", None, "deployed"),
+        ("stopped", None, "deployed"),
+        ("waiting", None, "deployed"),
+    ),
+    "closes": (None,),
+}
+
+
+def deploy_state(entry: dict | None, held: bool) -> str | None:
+    """A landed change's deploy's state, one of `DEPLOY_LIFECYCLE`'s, from its `entry` in the
+    deploy record (None with none) and whether a close holds its lock (`held`), both the caller's
+    to read. A state this plugin never writes reads as its own word, and an entry that names none
+    as `unknown`: neither is ever no deploy."""
+    if entry is None:
+        return None
+    state = str(entry.get("state") or "unknown")
+    return "running" if state == "deploying" and held else state
+
+
+# The landing train (523), as two tables: a train under way can hold a landed change and a live one,
+# so one state can't say both. `TRAIN_LIFECYCLE` is the train's own, `running` while a `train --run`
+# holds its lock; `begins` holds the states a second one may begin in. `MEMBER_LIFECYCLE` is one
+# change's in it; `builds` holds the states a build may start on the change in. How a train ended,
+# stopped or done, and whether a branch was put back are no states: no record of the train says so.
+# `tests/test_train_lifecycle.py`.
+TRAIN_LIFECYCLE = {
+    "states": ("under way", "running"),
+    "transitions": (
+        (None, "under way", "train --begin"),
+        ("under way", "running", "train --run"),
+        ("running", "under way", "train --run"),  # it stopped
+        ("running", "under way", "train --cancel"),
+        ("running", None, "train --run"),  # nothing was left
+        ("under way", None, "train --stop"),
+        ("under way", None, "train"),  # nothing was left
+    ),
+    "begins": (None,),
+}
+MEMBER_LIFECYCLE = {
+    "states": ("live", "landed", "ejected"),
+    "transitions": (
+        (None, "live", "train --begin"),
+        (None, "ejected", "train --begin"),  # it couldn't be brought up to date
+        ("live", "landed", "land --close"),
+        ("live", "ejected", "train --eject"),
+        ("live", None, "train --stop"),
+        ("landed", None, "train --stop"),
+        ("ejected", None, "train --stop"),
+        ("landed", None, "train"),  # the train ended
+        ("ejected", None, "train"),
+    ),
+    "builds": (None, "landed", "ejected"),
+}
+
+
+def train_state(train: dict | None, held: bool) -> str | None:
+    """The landing train's state, one of `TRAIN_LIFECYCLE`'s, from its state file as
+    `read_train()` gives it (None with none, or one that won't read) and whether a `train --run`
+    holds the run lock (`held`), both the caller's to read."""
+    if train is None:
+        return None
+    return "running" if held else "under way"
+
+
+def member_state(train: dict | None, name: str) -> str | None:
+    """Change `name`'s state in `train`, as `read_train()` gives it, one of `MEMBER_LIFECYCLE`'s:
+    None with no train, or one that doesn't name it."""
+    mine = (train or {}).get("changes", {}).get(name)
+    if mine is None:
+        return None
+    return "landed" if mine.get("landed") else "ejected" if mine.get("ejected") else "live"
+
+
+# A change's stage (523), its intent's `stage:` line, which is the state: no function gives it. The
+# states are in the order a change goes through them, `spike` aside, which is entered from any open
+# stage and left to any (nothing records which it came from, so the table can't say `back`). `by
+# hand` is a person's, or a skill's, edit of the line. A hand-built change ships from whatever
+# stage its line says, since nothing moves that line between `plan` and `shipped`. `stays` is each
+# stage a command may run in without moving it. The guards, each read where its step is taken:
+# `starts` (a build) and `holds` by tier and stage, `patches` (a patch round), `prechecks`, `lands`
+# and `closes`; `owes_spec` and `owes_plan` are the stages a Tier 2 owes each file at. Where a
+# restart or an upgrade may begin is `starts_from()`. `tests/test_stage_lifecycle.py`.
+_OPEN = ("plan", "spike", "design", "build", "test", "ship")
+STAGE_LIFECYCLE = {
+    "states": (*_OPEN, "shipped", "dropped"),
+    "transitions": (
+        (None, "plan", "new"),
+        *(
+            (source, to, by)
+            for source, to in (
+                ("plan", "design"), ("plan", "build"), ("design", "build"), ("build", "test"),
+                ("spike", "plan"), ("spike", "design"), ("spike", "build"), ("spike", "test"),
+            )
+            for by in ("stage", "by hand")
+        ),
+        ("test", "ship", "by hand"),
+        ("spike", "ship", "by hand"),
+        *((source, "spike", "by hand") for source in _OPEN if source != "spike"),
+        ("build", "plan", "upgrade"),
+        ("test", "build", "restart"),
+        *((source, "shipped", "ship") for source in _OPEN),
+        *((source, "dropped", "drop") for source in _OPEN),
+        ("shipped", None, "close"),
+        ("dropped", None, "close"),
+    ),
+    "stays": (("plan", "upgrade"),),
+    "starts": ((1, "plan"), (1, "build"), (2, "plan"), (2, "design"), (2, "build")),
+    "holds": ((1, "plan"), (2, "plan"), (2, "design")),
+    "patches": ("test", "shipped"),
+    "prechecks": ("build",),
+    "owes_spec": ("design", "build", "test", "ship", "shipped"),
+    "owes_plan": ("build", "test", "ship", "shipped"),
+    "lands": ("test", "shipped"),
+    "closes": ("shipped", "dropped"),
+}  # fmt: skip
+
+
+def starts_from(table: dict, command: str) -> tuple[str | None, ...]:
+    """The states `command` may run in by lifecycle `table`, in its order: each it moves from, and
+    each its `stays` says it leaves as it is."""
+    moves = {source for source, _, by in table["transitions"] if by == command}
+    stays = {state for state, by in table.get("stays", ()) if by == command}
+    return tuple(s for s in (None, *table["states"]) if s in moves | stays)
+
+
+def moves_to(table: dict, source: str | None, command: str) -> tuple[str | None, ...]:
+    """The states `command` may move `source` to by lifecycle `table`, in its order."""
+    to = {to for at, to, by in table["transitions"] if (at, by) == (source, command)}
+    return tuple(s for s in (None, *table["states"]) if s in to)
 
 
 def patch_reading(folder: Path, ledger: Path | None = None) -> dict | None:

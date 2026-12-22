@@ -199,10 +199,12 @@ def patch_offer(root: Path, folder: Path, stage: str | None) -> tuple[dict | Non
     at `stage: shipped` for a change a train put back (`_unlanded_shipped()`). `words_required`
     when there is nothing to build: no answer, no kept line and no carried fix. A round already
     running is offered again to resume, `running` true."""
+    if stage not in factory.run_records.STAGE_LIFECYCLE["patches"]:
+        return None, None
     if stage == "shipped":
         if not _unlanded_shipped(root, folder):
             return None, f"{folder.name} is shipped and landed: there is nothing to patch"
-    elif stage == "test":
+    else:
         decision, problem = factory.read_decision(folder)
         if problem or decision not in ("READY", "ESCALATE"):
             return None, None  # `restart_state()` says why
@@ -223,8 +225,6 @@ def patch_offer(root: Path, folder: Path, stage: str | None) -> tuple[dict | Non
             reconsider = factory.run_records.reconsider_section(text) is not None and not kept
             if opened or reconsider or not factory.unbuilt_answers(root, folder):
                 return None, None
-    else:
-        return None, None
     asks = factory.patch_asks(root, folder)
     state = factory.patch_state(root, folder)
     running = bool(state and state["state"] == "running")
@@ -314,6 +314,8 @@ def cmd_patch(root: Path, ident: str, words: str | None) -> int:
     folder, refusal = factory.find_change(root, ident)
     if refusal:
         return factory.emit({"refusals": [refusal]}, 1)
+    if why := factory.train_refusal(root, folder):
+        return factory.emit({"refusals": [why]}, 1)
     meta = factory.run_records.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
     patch, why = patch_offer(root, folder, meta.get("stage") or None)
     if patch is None:

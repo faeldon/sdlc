@@ -218,15 +218,46 @@ The pinned-copy tests are not tautological: they assert two copies of a parsing 
 same (AGENTS.md, *The factory*), and each side is a separate definition in its own file, so a
 change to one copy alone fails them.
 
-### A patch round's states
+### The lifecycle tables
 
-`PATCH_LIFECYCLE` in `scripts/run_records.py` declares them once: the states, each transition as
-from, to and the command that makes it, and the states a landing may take. The state itself is
-stored nowhere: `patch_state()` in `factory.py` and `patch_reading()` in `run_records.py` work it
-out from the vouched records on every read. To add a state, edit the declaration, then follow the
-tests it fails in `tests/test_patch_lifecycle.py`: give the state its records in `RECORDS`, and
-each function in `READERS` its cell, what it says of a round in that state. A new function that
-reads the state goes in `READERS` too, or in `PASSES_ON` with why, if it only hands the reading on.
+Five tables in `scripts/run_records.py` declare what the plugin's records go through, each once,
+and `docs/PROCESS.md`'s *Lifecycles* draws them:
+
+| Table | Whose states | Read by | Its tests |
+|---|---|---|---|
+| `STAGE_LIFECYCLE` | a change's, on its `stage:` line | the line itself | `tests/test_stage_lifecycle.py` |
+| `PATCH_LIFECYCLE` | a patch round's | `patch_state()`, `patch_reading()` | `tests/test_patch_lifecycle.py` |
+| `TRAIN_LIFECYCLE` | the landing train's | `train_state()` | `tests/test_train_lifecycle.py` |
+| `MEMBER_LIFECYCLE` | one change's in the train | `member_state()` | `tests/test_train_lifecycle.py` |
+| `DEPLOY_LIFECYCLE` | a landed change's deploy's | `deploy_state()` | `tests/test_deploy_lifecycle.py` |
+
+A table holds its `states`; its `transitions`, each from, to and the command that makes it, or
+`by hand` for an edit a person makes; and its guards. A guard is a key named for a step, holding the
+states the step may go ahead in, so a state nobody thought of is refused. A step with a guard in a
+table reads it from there and never lists the states again. A command no table has a guard for
+still compares the stage itself, as `mark-spec`, `write-spec` and `tell` do. `None` is no record,
+where a move may start or end, and never a state.
+
+Some states are stored: the stage on its line, a deploy's `deploying`, `stopped` or `waiting` in its
+record (`running` is `deploying` with the close's lock held), and a train member's `landed` or
+`ejected` in the train's file. The reader works out every other state from the records and locks on
+each read, and no record gains a field for a table.
+
+To add a state, edit the table, then follow the tests it fails, each of which says what it wants:
+
+- **`tests/test_lifecycles.py`**, over every table: each name is a declared state or a real command
+  with the flags it takes, and `docs/PROCESS.md` holds the diagram the table draws. It prints the
+  one to paste.
+- **The table's own file**: a fixture that puts a real record in the state; each command run in
+  every state, making its declared moves and no other; each guarded step run in every state,
+  refusing those its guard leaves out; and for each function in `READERS` a cell, what it says of
+  the state. A new function that reads the state goes in `READERS`, or in `PASSES_ON` with why, if
+  it only hands the reading on; a scan of the scripts fails on one in neither. For a stage, a
+  function that only asks whether it is one of a few goes in `NAMES`, under the stages its source
+  names and those it doesn't.
+
+A new table is found by its `_LIFECYCLE` name. `tests/lifecycles.py` holds what its test file
+calls, and `tests/test_lifecycles.py` shows each of them failing on a sample.
 
 ## The skills' cases
 

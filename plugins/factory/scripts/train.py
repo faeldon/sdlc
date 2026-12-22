@@ -224,10 +224,8 @@ def write_train(root: Path, state: dict | None) -> None:
 
 def train_live(state: dict) -> list[str]:
     """The changes still in the train, in its order: neither ejected nor landed."""
-    return [
-        n for n in state["order"]
-        if not state["changes"][n].get("ejected") and not state["changes"][n].get("landed")
-    ]  # fmt: skip
+    member_state = factory.run_records.member_state
+    return [n for n in state["order"] if member_state(state, n) == "live"]
 
 
 def train_onto(state: dict, name: str) -> str | None:
@@ -471,7 +469,9 @@ def _train_begin(
 ) -> int:
     if why := factory.by_refusal(main, by):
         return factory.emit({"refusals": [why]}, 1)
-    if (state := factory.read_train(main)) is not None:
+    state, records = factory.read_train(main), factory.run_records
+    at = records.train_state(state, train_running(main))
+    if at not in records.TRAIN_LIFECYCLE["begins"]:
         live = ", ".join(train_live(state)) or "nothing left"
         why = (f"a train is under way ({live}): run train to resume it, or train --stop to put "
                "its changes back")  # fmt: skip

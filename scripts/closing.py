@@ -1185,14 +1185,17 @@ def _deploy_plan(cfg: dict | None, fallback: dict, number: str) -> dict | None:
 
 def _open_deploys(c: _Close) -> list[str]:
     """Close's refusals for another change's open deploy (448 R9, 488 R11): one for each entry in
-    the deploy record that isn't this change's, in any state, a running one included."""
-    found = sdlc.deploy_record(c.main)
-    return [
-        f"{sdlc.deploy_line(name, entry, running=_running(c, name, entry))}; "
-        "no other change closes until then"
-        for name, entry in sorted(found.items())
-        if name != c.branch
-    ]
+    the deploy record that isn't this change's, in every state `DEPLOY_LIFECYCLE`'s `closes`
+    leaves out (523), a running one included."""
+    records, refusals = sdlc.run_records, []
+    for name, entry in sorted(sdlc.deploy_record(c.main).items()):
+        if name == c.branch:
+            continue
+        running = _running(c, name, entry)
+        if records.deploy_state(entry, running) not in records.DEPLOY_LIFECYCLE["closes"]:
+            line = sdlc.deploy_line(name, entry, running=running)
+            refusals.append(f"{line}; no other change closes until then")
+    return refusals
 
 
 def _running(c: _Close, name: str, entry: dict) -> bool:
@@ -1388,7 +1391,7 @@ def _close_refusals(c: _Close) -> bool:
     rerun's state, not a refusal."""
     main, tree, branch, folder, kind = c.main, c.tree, c.branch, c.folder, c.kind
     report = c.report
-    if kind not in ("shipped", "dropped"):
+    if kind not in sdlc.run_records.STAGE_LIFECYCLE["closes"]:
         report["refusals"].append(
             f"{branch} isn't shipped: {folder}/intent.md with stage: shipped is missing. Run "
             "/sdlc:ship first, or /sdlc:drop to drop it."

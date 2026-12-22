@@ -91,8 +91,15 @@ passes it as `trunk`, since `base` already means a boundary or a merge base ther
 would get stuck at that step. A command that writes asks `trunk_refusal()` first.
 
 **Tiers and stages.** Tier 0 gets no folder, Tier 1 an `intent.md`, Tier 2 `intent.md`, `spec.md`
-and `plan.md`. `STAGES`, `TIER_ARTIFACTS`, `SPEC_REQUIRED_FROM` and `PLAN_REQUIRED_FROM` define
-what `vet` requires. A file with two or more lines starting with `<` is an unfilled scaffold.
+and `plan.md`. `run_records.py`'s `STAGE_LIFECYCLE` declares the stages in order, what moves a
+change between them and each step's guard, and `STAGES`, `SPEC_REQUIRED_FROM` and
+`PLAN_REQUIRED_FROM` are read from it: with `TIER_ARTIFACTS`, they define what `vet` requires. It
+and the tables for a patch round (`PATCH_LIFECYCLE`), a train (`TRAIN_LIFECYCLE`, and
+`MEMBER_LIFECYCLE` for each change in it) and a deploy (`DEPLOY_LIFECYCLE`) are where their states,
+moves and guards are declared. A guard a table names is read from it, never listed again inline; a
+command with none there (`mark-spec`, `write-spec`, `tell`) still compares the stage itself:
+CONTRIBUTING.md, *The lifecycle tables*. A file with two or more lines starting with `<` is an
+unfilled scaffold.
 Frontmatter values (`id`, `depends_on:`, issue fields) are read as text (`frontmatter_list()`),
 never through YAML, which reads `012` as octal 10 and `1.10` as 1.1.
 
@@ -171,7 +178,8 @@ same lock, then `stopped` once it ends any way but exit 0, or `waiting` on an ex
 `land_deploy_handover` lists, until it is done or the person's `deployed`; close holds
 `DEPLOY_LOCK` for the deploy's life, which `status` and the board try read-only
 (`deploy_running()`), and a rerun runs it only holding that lock with no `started`
-(`_step_deploy()`). Close refuses another change while the record holds one (`_open_deploys()`).
+(`_step_deploy()`). Close refuses another change while the record holds one (`_open_deploys()`,
+by `DEPLOY_LIFECYCLE`'s `closes`).
 In this repo, close hands itself to `main`'s script and then to the merged one (`_handoff()`),
 and the commands ship runs from a change's worktree to the change's own script
 (`_own_script()`): CONTRIBUTING.md, *When a change lands*.
@@ -376,7 +384,7 @@ runs `claude`, and `_run_check()` (`gate`, `check`) the one place it runs a host
 `SDLC-PROBE:` line is a signal alone. Every child gets `child_env()`, built on `host_env()`, and
 every git call `git_env()`. `landing.py` is the one place it commits, through `sdlc`'s own `ship`
 and `close`, so a host's deploy runs only through close; a batch lands as a train (`train.py`),
-which commits nothing, its `train --run` loop under a run lock that `--cancel` stops between steps.
+which commits nothing, its `train --run` (`TRAIN_LIFECYCLE`) stopped between steps by `--cancel`.
 No agent edits an approved spec: `move`, `amend` and `rewrite` are its only edits, each fixed, on
 the person's answer; `tell` and `instruct` are the person's writes, refused in an agent's session.
 A gate, build or accept record is a verdict only while the records ledger vouches for it

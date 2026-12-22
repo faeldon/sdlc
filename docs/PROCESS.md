@@ -6,7 +6,8 @@ and the **retro loop** that looks across both and sets what comes next. Each sta
 skill, the `sdlc.py` (or `factory.py`) commands the skill runs, what it checks, and what it writes.
 A `WAIT:` node is the skill's one approval: nothing it writes is written before the person's
 yes. `guide/process.md` says why each step is there; `tests/test_feature_map.py` fails when a
-skill, a stage or a WAIT is missing from these maps.
+skill, a stage or a WAIT is missing from these maps. After the loops, *Lifecycles* draws the states
+that a change, its patch round, a landing train and a deploy each go through.
 
 ## The change loop
 
@@ -98,4 +99,135 @@ flowchart TD
   wfreview --> seeds
   wfeval --> report["writes: a report under .sdlc/reports/"]
   seeds --> next["the next /sdlc:intent, or /sdlc-factory:build with the factory on"]
+```
+
+## Lifecycles
+
+What stands between two commands is in one of a few states, each declared once in
+`scripts/run_records.py` with the moves between them and the guards that ask which state it is in.
+Each diagram below is drawn from its table, and `tests/test_lifecycles.py` fails when the two
+differ, printing the one to paste. A start or an end (`[*]`) is no record of it at all. Some
+states are stored: a change's stage on its `stage:` line, a deploy's `deploying`, `stopped` or
+`waiting` in its record, a train member's `landed` or `ejected` in the train's file. The rest, a
+deploy's `running` included, are worked out on each read from the records and locks named here.
+
+### A change's stages: `STAGE_LIFECYCLE`
+
+The `stage:` line of the change's `intent.md` is the state. `plan` is a change opened, `design` a
+Tier 2 whose spec is approved, `build` and `test` one being built and one built and reviewed,
+`ship` one a person marks as being shipped. `spike` is a throwaway, set and left by hand, and
+nothing records which stage it came from. `shipped` is one ship stamped and `dropped` one drop
+stamped, each until close removes its folder. An arrow marked `by hand` is an edit of that line. A
+change built by hand may ship from any stage before `shipped`, since nothing moves its line on the
+way. `upgrade` also runs at `plan`, and leaves the stage there.
+
+```mermaid
+stateDiagram-v2
+    plan
+    spike
+    design
+    build
+    test
+    ship
+    shipped
+    dropped
+    state "plan, design or spike" as any_1
+    state "plan, design, build, test or ship" as any_2
+    state "plan, spike, design, build, test or ship" as any_3
+    [*] --> plan: new
+    plan --> design: stage, by hand
+    spike --> design: stage, by hand
+    any_1 --> build: stage, by hand
+    build --> test: stage, by hand
+    spike --> test: stage, by hand
+    spike --> plan: stage, by hand
+    test --> ship: by hand
+    spike --> ship: by hand
+    any_2 --> spike: by hand
+    build --> plan: upgrade
+    test --> build: restart
+    any_3 --> shipped: ship
+    any_3 --> dropped: drop
+    shipped --> [*]: close
+    dropped --> [*]: close
+```
+
+### A patch round: `PATCH_LIFECYCLE`
+
+The round's records in `build/`, each vouched for by the records ledger, put it in its state: it is
+`running` once its ask record is written, `done` with a done record and `stopped` with a stop
+record.
+
+```mermaid
+stateDiagram-v2
+    running
+    done
+    stopped
+    [*] --> running: patch
+    done --> running: patch
+    stopped --> running: patch
+    running --> done: patch-verdicts --record
+    running --> stopped: patch-verdicts --record
+```
+
+### The landing train: `TRAIN_LIFECYCLE`
+
+The train's state file, `sdlc-factory-train.json` in the git common dir, puts it `under way`, and
+it is `running` while a `train --run` holds the run lock. How a train ended is no state: both ways
+remove the file. After `train --cancel` the step in flight finishes, and the loop ends then.
+
+```mermaid
+stateDiagram-v2
+    state "under way" as under_way
+    running
+    [*] --> under_way: train --begin
+    under_way --> running: train --run
+    running --> under_way: train --run, train --cancel
+    running --> [*]: train --run
+    under_way --> [*]: train --stop, train
+```
+
+### A change in the train: `MEMBER_LIFECYCLE`
+
+The change's own entry in that file: `live` while the train still has it to land, `landed` once it
+is on the base branch, and `ejected` once it was taken out. No build starts on a live one.
+
+```mermaid
+stateDiagram-v2
+    live
+    landed
+    ejected
+    state "live, landed or ejected" as any_1
+    [*] --> live: train --begin
+    [*] --> ejected: train --begin
+    live --> landed: land --close
+    live --> ejected: train --eject
+    any_1 --> [*]: train --stop
+    landed --> [*]: train
+    ejected --> [*]: train
+```
+
+### A landed change's deploy: `DEPLOY_LIFECYCLE`
+
+The change's entry in the deploy record, and its close's deploy lock. Both `running` and
+`deploying` are an entry the close wrote as it began: it is `running` while the lock is held, and
+`deploying` once that close ended before its deploy did, which running close again takes up.
+`stopped` is a deploy that failed, and `waiting` one handed to a person. While a deploy is in any of
+them, no other change closes.
+
+```mermaid
+stateDiagram-v2
+    running
+    deploying
+    stopped
+    waiting
+    state "deploying, stopped or waiting" as any_1
+    [*] --> running: close
+    deploying --> running: close
+    [*] --> stopped: close
+    running --> stopped: close
+    running --> [*]: close
+    running --> waiting: close
+    running --> deploying: close
+    any_1 --> [*]: deployed
 ```

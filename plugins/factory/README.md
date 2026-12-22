@@ -766,7 +766,7 @@ in `/sdlc:status`.
 | `parked` | `build` | its retry, when the gate runs again; its deadline, a `stop` | `[park] deadline` (60 minutes, at most a day) |
 | `direct` | `build` | the builder's report on your direction, or on an answer it asked again, filed where a `decided` one goes and gated again | `AGENT_TIMEOUT` |
 | `precheck` | `build` | `factory.py precheck <NNN>`, which the supervisor or autopilot runs once the decision is in, for a change with a `checks.md`: its acceptance checks run when every command is on the read-only list, else held, an attempt recorded either way on the build as it stands | each check's own run; the loop names it until an attempt is recorded |
-| `handback` | `build` | `factory.py stage <NNN> test`, which the supervisor or autopilot runs once the decision is in | the next step taken: the loop names it until it runs |
+| `handback` | `build` | `factory.py stage <NNN> test`, which the supervisor or autopilot runs once the decision is in; like every `stage`, it makes only a move `STAGE_LIFECYCLE` declares, never one back from `shipped` or `dropped` | the next step taken: the loop names it until it runs |
 | `done` | `test` | nothing: the run has handed the change back | terminal |
 | `stop` | `build` | its way: `ship` after an agent's commit, read it and ship it by hand; `mend`, the run's own `agent --task mend`, shown as `mending` and kept off Needs you until it replies; `reask` once that mend is used, your rerun, whose yes asks that agent once more in a fresh session (a paid run); `hand` once the reask is used too, ship it by hand; `parked` past a park's deadline, free what it waits on and rerun; `rerun` otherwise, fix the cause and rerun, or ship it by hand | you; a mend or a reask, `AGENT_TIMEOUT`; one mend and one reask a role a round |
 
@@ -793,9 +793,12 @@ its session ended`, a wait and never a stop, so no batch holding it approves its
 On a change at `stage: test`, `start --for build` offers a **patch round** in place of a restart:
 always for a READY (with nothing to build, your words are the round's, `yes, <words>`), for an
 ESCALATE whose only reasons are answers to build (nothing open, no `## Reconsider the approach`),
-and at `stage: shipped` for a change a train put back. Its question and preview name each answer
-with your words for it, each kept line, a carried fix and the round's gate and review. After your
-yes, `patch` records what the round is sent and the tree it opens on, `build/patch-<k>.ask.md`,
+and at `stage: shipped` for a change a train put back. While a landing train still has the change
+to land, `start --for build`, `patch` and `restart` refuse, naming the train: finish it or stop it
+first. `fresh` leaves its branch where it is, `held` or refused. A patch round's question and
+preview name each answer with your words for it, each kept line, a carried fix and the round's gate
+and review. After your yes, `patch` records what the round is sent and the tree it opens on,
+`build/patch-<k>.ask.md`,
 then the builder, resumed, builds it and says `- BUILT:` for each answer it built. The base
 branch's `round_check` gates the round's own paths, the run's full-depth reviewers read its diff
 only when it touches a `[review] sensitive` path or passes `[patch] review_lines`, and
@@ -1700,8 +1703,9 @@ listed in this repo's `[review] sensitive` too; it commits nothing, leaving ever
 `landing.py`. The patch round's commands (`patch`, `patch-verdicts`) and their own readers live in
 `scripts/patch_round.py`, loaded and bound the same way, its constants and record readers left in
 `factory.py`, but for its records' names and its lifecycle (`PATCH_LIFECYCLE`), read in
-`run_records.py`. Each docstring is its module's
-rules: change a rule
+`run_records.py`. The train's states and each change's in it (`TRAIN_LIFECYCLE`,
+`MEMBER_LIFECYCLE`) and a change's stages (`STAGE_LIFECYCLE`) are declared there too, and
+`docs/PROCESS.md`'s *Lifecycles* draws them. Each docstring is its module's rules: change a rule
 there, not here.
 
 The build loop's one reading, `loop_state()`, which `verdicts` prints and `agent` builds its

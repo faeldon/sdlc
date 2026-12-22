@@ -1,22 +1,22 @@
 """The patch round's lifecycle (519): `run_records.PATCH_LIFECYCLE` declares its states, what moves
-it from one to the next and which of them a landing may take, and these hold the code to it. A state
-added there and left out of a reader fails here: give it its records in `RECORDS`, and each reader
-its cell in `READERS`."""
+it from one to the next and which of them a landing may take, and these hold the code to it with
+the checks every lifecycle shares (`tests/lifecycles.py`, 523). A state added there and left out of
+a reader fails here: give it its records in `RECORDS`, and each reader its cell in `READERS`."""
 
 from __future__ import annotations
 
 import ast
 from pathlib import Path
 
+import lifecycles
 import pytest
-from factory_helpers import NAME, ROOT, _change, _gate_config, _run, factory, sdlc
+from factory_helpers import NAME, _change, _gate_config, _run, factory, sdlc
 
 # A patch round is the person's: this suite may run inside a builder's own session.
 pytestmark = pytest.mark.usefixtures("as_the_person")
 board = sdlc._load_board()
 LIFECYCLE = factory.run_records.PATCH_LIFECYCLE
-STATES = (None, *LIFECYCLE["states"])
-COMMANDS = sorted({command for _, _, command in LIFECYCLE["transitions"]})
+STATES = lifecycles.states(LIFECYCLE)
 
 # The records that put patch round 1 in each state, each one the ledger vouches for.
 RECORDS = {
@@ -61,7 +61,7 @@ def _state(root: Path, folder: Path) -> str | None:
     return mine and mine["state"]
 
 
-# ---------------------------------------------------------------- the declaration (R9, R10)
+# ------------------------------------------------ the declaration (519's R9, R10)
 
 
 @pytest.mark.parametrize("state", STATES)
@@ -69,19 +69,6 @@ def test_both_readers_give_each_declared_state(tmp_path, state) -> None:
     """R9: a change whose records put its patch round in a declared state reads as that state, by
     `factory.py`'s reader and `run_records.py`'s alike."""
     assert _state(*_at(tmp_path, state)) == state
-
-
-@pytest.mark.portable
-def test_every_transition_names_declared_states_and_a_real_command() -> None:
-    """R9: each transition goes between declared states (from none only to open), by a command
-    `factory.py` registers with the flags it names; and a landing takes only declared states."""
-    for source, to, command in LIFECYCLE["transitions"]:
-        assert source in STATES and to in LIFECYCLE["states"], (source, to, command)
-        name, *flags = command.split()
-        assert name in factory.COMMANDS, command
-        taken = {n for spec in factory.COMMANDS[name].specs for n in spec[1]}
-        assert set(flags) <= taken, command
-    assert set(LIFECYCLE["lands"]) <= set(STATES)
 
 
 def _green(root: Path, folder: Path, capsys) -> None:
@@ -105,23 +92,18 @@ def test_each_command_makes_its_declared_transitions_and_no_other(
     """R10: each declared command, run on a change in each state, ends in a state declared for that
     pair, and leaves the state as it was where none is; every declared transition is reached."""
     monkeypatch.setattr(factory.evidence, "evidence_problems", lambda *a, **k: [])
-    reached = set()
-    for i, state in enumerate(STATES):
-        for command in COMMANDS:
-            declared = {to for source, to, by in LIFECYCLE["transitions"]
-                        if (source, by) == (state, command)}  # fmt: skip
-            for j, way in enumerate(WAYS.get((state, command), (None,))):
-                root, folder = _at(tmp_path / f"{i}-{command.split()[0]}-{j}", state)
-                if way:
-                    way(root, folder, capsys)
-                name, *flags = command.split()
-                args = factory._parser("", True).parse_args([name, "008", *flags])
-                _run(capsys, factory.COMMANDS[name].run, root, args)
-                now = _state(root, folder)
-                assert now in (declared or {state}), (state, command, now)
-                if declared:
-                    reached.add((state, now, command))
-    assert reached == set(LIFECYCLE["transitions"])
+
+    def trail(state: str | None, command: str, way) -> list[str | None]:
+        name, *flags = command.split()
+        root, folder = _at(tmp_path / f"{state}-{name}-{way and way.__name__}", state)
+        seen = [_state(root, folder)]
+        if way:
+            way(root, folder, capsys)
+        args = factory._parser("", True).parse_args([name, "008", *flags])
+        _run(capsys, factory.COMMANDS[name].run, root, args)
+        return [*seen, _state(root, folder)]
+
+    assert lifecycles.wrong_moves(LIFECYCLE, trail, WAYS) == []
 
 
 # ---------------------------------------------------------------- the readers (R11, R12)
@@ -222,20 +204,11 @@ PASSES_ON = {
 }
 
 
-def _missing(lifecycle: dict, readers: dict) -> list[tuple]:
-    """Each reader and state, none included, with no cell."""
-    states = (None, *lifecycle["states"])
-    return [(name, s) for name, (_, cells) in readers.items() for s in states if s not in cells]
-
-
 @pytest.mark.portable
 def test_every_reader_has_a_cell_for_every_state() -> None:
-    """R11: a state declared and left out of a reader is named, as a sample with one more is."""
-    sample = {"one": (None, {None: "", "running": ""}), "two": (None, {None: "", "sampled": ""})}
-    states = {"states": ("running", "sampled")}
-    assert _missing(states, sample) == [("one", "sampled"), ("two", "running")]
-    gone = _missing(LIFECYCLE, READERS)
-    assert not gone, "no cell for " + ", ".join(f"{state} in {name}" for name, state in gone)
+    """R11: a state declared and left out of a reader is named."""
+    gone = lifecycles.missing_cells(LIFECYCLE, READERS)
+    assert not gone, "no cell for " + ", ".join(gone)
 
 
 @pytest.mark.parametrize("state", STATES)
@@ -243,32 +216,19 @@ def test_every_reader_says_what_its_cell_does(tmp_path, capsys, monkeypatch, sta
     """R11: each reader, asked of a change whose patch round is in `state`, says its cell."""
     monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (1, [], STUB, None))
     root, folder = _at(tmp_path, state)
-    said = {name: ask(root, folder, lambda fn, *args: _run(capsys, fn, *args))
-            for name, (ask, _) in READERS.items()}  # fmt: skip
-    assert said == {name: cells.get(state, "no cell") for name, (_, cells) in READERS.items()}
+    wrong = lifecycles.wrong_cells(
+        READERS, state, lambda ask: ask(root, folder, lambda fn, *args: _run(capsys, fn, *args))
+    )
+    assert not wrong, wrong
 
 
-def _reads_the_state(module: str, source: str) -> set[str]:
-    """Each top-level function of script `module` that reads a patch round's state: it calls
+def _reads(module: str, fn: ast.AST) -> bool:
+    """Whether function `fn` of script `module` reads a patch round's state: it calls
     `patch_state()` or `patch_reading()`, or, in `sdlc.py` and `board.py`, which are handed the
     reading, takes a `patch` or `patch_rounds` key."""
-    keys = {"patch", "patch_rounds"} if module in ("sdlc", "board") else set()
-
-    def reads(node: ast.AST) -> bool:
-        if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load):
-            return isinstance(node.slice, ast.Constant) and node.slice.value in keys
-        if not isinstance(node, ast.Call):
-            return False
-        name = getattr(node.func, "attr", getattr(node.func, "id", None))
-        if name == "get" and node.args and isinstance(node.args[0], ast.Constant):
-            return node.args[0].value in keys
-        return name in ("patch_state", "patch_reading")
-
-    return {
-        f"{module}.{fn.name}"
-        for fn in ast.parse(source).body
-        if isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef) and any(map(reads, ast.walk(fn)))
-    }
+    handed = {"patch", "patch_rounds"} if module in ("sdlc", "board") else set()
+    asked = lifecycles.called(fn) & {"patch_state", "patch_reading"}
+    return bool(asked or lifecycles.keys_read(fn) & handed)
 
 
 @pytest.mark.portable
@@ -282,11 +242,13 @@ def test_no_reader_of_the_state_is_left_out_of_the_table() -> None:
         "def written(rec):\n    rec['patch'] = None\n"
         "def other(rec):\n    return rec['stage']\n"
     )
-    assert _reads_the_state("board", sample) == {"board.called", "board.got", "board.taken"}
-    assert _reads_the_state("landing", sample) == {"landing.called"}, "a config's `patch` is none"
-    scripts = [*(ROOT / "scripts").rglob("*.py"), *(ROOT / "plugins/factory/scripts").glob("*.py")]
-    found = set().union(*(_reads_the_state(p.stem, p.read_text("utf-8")) for p in scripts))
-    assert found == set(READERS) | set(PASSES_ON), "give each reader its cells in READERS"
+    found = lifecycles.found_in("board", sample, _reads)
+    assert found == {"board.called", "board.got", "board.taken"}
+    assert lifecycles.found_in("landing", sample, _reads) == {"landing.called"}, (
+        "a config's `patch` is none"
+    )
+    left = lifecycles.unlisted(lifecycles.found_in_scripts(_reads), READERS, PASSES_ON)
+    assert not left, left
 
 
 # ---------------------------------------------------------------- the landing's guard (R13)

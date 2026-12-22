@@ -389,14 +389,16 @@ FABLE_SPEND = (
     "Fable draws on your plan's Fable share, then on usage credits, which a headless session "
     "spends without asking"
 )
-# The stages a factory step moves a change between. `shipped` stays `sdlc ship`'s alone.
-STAGES = ("plan", "design", "build", "test")
+# The stages a factory step moves a change between, those the stage table's `stage` rows move to
+# (523). `shipped` stays `sdlc ship`'s alone.
+STAGES = tuple(
+    s for s in run_records.STAGE_LIFECYCLE["states"]
+    if any((to, by) == (s, "stage") for _, to, by in run_records.STAGE_LIFECYCLE["transitions"])
+)  # fmt: skip
 # What each step may start from: a build alone, since the factory's spec skill was retired (517).
 # A build left at `stage: build` by a run that stopped resumes; a Tier 2 at `plan` starts with the
 # spec-writer's draft, shown before the run's one gate.
-STARTS = {
-    "build": {(2, "plan"), (2, "design"), (2, "build"), (1, "plan"), (1, "build")},
-}
+STARTS = {"build": run_records.STAGE_LIFECYCLE["starts"]}
 # The approver's answer on a `checks.md` changed since the person's yes (`--task land-checks`).
 CHECKS_RE = re.compile(r"^CHECKS: (HARMLESS|ESCALATE)\s*$")
 # A problem in code the change didn't touch: filed for later, never reworked.
@@ -2460,7 +2462,7 @@ SEEN_RE = re.compile(r"^SEEN: (.+?)\s*$")
 HOLD_POLL = 30
 HOLD_WAIT = 6600
 # Where a hold may start: a change no builder has started.
-HOLDS = {(1, "plan"), (2, "plan"), (2, "design")}
+HOLDS = run_records.STAGE_LIFECYCLE["holds"]
 DEP_ID_RE = re.compile(r"[^\s\[\],'\"]+")
 DEP_ITEM_RE = re.compile(r"^\s+-\s*(\S.*?)\s*$")
 NAMED_SPAN_RE = re.compile(r"`([^`\n]+)`")
@@ -2556,6 +2558,22 @@ def cmd_start(root: Path, ident: str, purpose: str, model: str | None = None) ->
     return emit(out, 1 if out["refusals"] else 0)
 
 
+def train_refusal(root: Path, folder: Path) -> str | None:
+    """Why no build may start on change `folder` now, or None: a landing train under way holds it
+    in a state `run_records.MEMBER_LIFECYCLE`'s `builds` leaves out (523 R11). A build under a
+    landing would change what the train stacks, gates and closes. `start`, `patch` and `restart`
+    ask it before they write anything, and `fresh` before it moves the branch; a change the train
+    ejected is asked for as ever."""
+    train_ = read_train(root)
+    at = run_records.member_state(train_, folder.name)
+    if at in run_records.MEMBER_LIFECYCLE["builds"]:
+        return None
+    return (
+        f"{folder.name} is {at} in the landing train under way ({', '.join(train_['order'])}): "
+        "finish it with /sdlc-factory:land, or put its changes back with train --stop, first"
+    )
+
+
 def _start_out(
     root: Path, ident: str, purpose: str, fable: bool = False
 ) -> tuple[dict, Path | None]:
@@ -2605,14 +2623,18 @@ def _start_out(
     # A park the run left (222 R11): reported, with whether it is past its deadline, so the skill
     # clears an expired one after the yes; written by nothing here.
     out["parked"] = parking.park_now(root, folder, cfg, _clock()) if purpose == "build" else None
-    if purpose == "build" and stage in ("test", "shipped") and tier in (1, 2):
+    stages = run_records.STAGE_LIFECYCLE
+    restarts = run_records.starts_from(stages, "restart")
+    if purpose == "build" and (why := train_refusal(root, folder)):
+        out["refusals"].append(why)
+    elif purpose == "build" and stage in (*stages["patches"], *restarts) and tier in (1, 2):
         # Another build round, a patch round (456 R9): a READY, an ESCALATE with only answers to
         # build, or a change a train put back; written only by `patch`, after the yes.
         patch, why = patch_round.patch_offer(root, folder, stage)
         if patch:
             out["patch"] = patch
-        elif stage == "shipped":
-            out["refusals"].append(why or f"{folder.name} is shipped: there is nothing to build")
+        elif stage not in restarts:
+            out["refusals"].append(why or f"{folder.name} is {stage}: there is nothing to build")
         else:
             # An escalated change, sent back: reported here, written only by `restart`, after
             # the yes.
@@ -6967,15 +6989,27 @@ def set_stage(text: str, stage: str, today: str) -> tuple[str, list[str]]:
 
 @memo_call
 def cmd_stage(root: Path, ident: str, stage: str) -> int:
+    """Set change `ident`'s `stage:` line to `stage`, in place, by a move `STAGE_LIFECYCLE`
+    declares for `stage`; any other is refused, writing nothing. At `test`, the handback, it also
+    notes the time in `runs/ready-waits.jsonl` and prints what the run cost."""
     folder, refusal = find_change(root, ident)
     if refusal:
         return emit({"refusals": [refusal]}, 1)
     if stage not in STAGES:
         return emit({"refusals": [f"a factory step sets one of {', '.join(STAGES)}"]}, 1)
     intent = folder / "intent.md"
-    text, unplaced = set_stage(intent.read_text(encoding="utf-8"), stage, date.today().isoformat())
+    was = intent.read_text(encoding="utf-8")
+    text, unplaced = set_stage(was, stage, date.today().isoformat())
     if unplaced:
         return emit({"refusals": [f"intent.md has no {', '.join(unplaced)} line"]}, 1)
+    # Only a move the table declares (523), or the stage it is at already, as a rerun sets it: a
+    # shipped or dropped change never goes back to a build.
+    at = run_records.frontmatter(was).get("stage") or None
+    may = run_records.moves_to(run_records.STAGE_LIFECYCLE, at, "stage")
+    if stage != at and stage not in may:
+        to = " or ".join(may) or "nowhere"
+        why = f"{folder.name} is at stage: {at}, which this moves to {to}, never to {stage}"
+        return emit({"refusals": [why]}, 1)
     intent.write_text(text, encoding="utf-8", newline="\n")
     out = {"change": folder.name, "stage": stage}
     if stage == "test":
@@ -7128,8 +7162,10 @@ def cmd_upgrade(root: Path, ident: str) -> int:
         return emit({"change": state["change"], "refusals": [why]}, 1)
     folder, _ = find_change(root, ident)
     stage = run_records.frontmatter((folder / "intent.md").read_text(encoding="utf-8")).get("stage")
-    if stage not in ("plan", "build"):
-        why = f"upgrade takes a Tier 1 change at stage: plan or build, not stage: {stage}"
+    upgrades = run_records.starts_from(run_records.STAGE_LIFECYCLE, "upgrade")
+    if stage not in upgrades:
+        why = (f"upgrade takes a Tier 1 change at stage: {' or '.join(upgrades)}, not stage: "
+               f"{stage}")  # fmt: skip
         return emit({"change": folder.name, "refusals": [why]}, 1)
     upgrade = state["upgraded"]
     rnd = upgrade["round"] if upgrade else run_records.newest_round(folder) + 1
@@ -7826,9 +7862,13 @@ def cmd_restart(root: Path, ident: str, words: str | None) -> int:
     meta = run_records.frontmatter(intent.read_text(encoding="utf-8"))
     tier = int(meta["tier"]) if meta.get("tier", "").isdigit() else None
     stage = meta.get("stage") or None
-    if stage != "test" or tier not in (1, 2):
-        why = f"restart takes a tier 1 or 2 change at stage: test; {folder.name} is tier {tier} "
-        return emit({"refusals": [why + f"at stage: {stage}"]}, 1)
+    restarts = run_records.starts_from(run_records.STAGE_LIFECYCLE, "restart")
+    if stage not in restarts or tier not in (1, 2):
+        why = (f"restart takes a tier 1 or 2 change at stage: {' or '.join(restarts)}; "
+               f"{folder.name} is tier {tier} at stage: {stage}")  # fmt: skip
+        return emit({"refusals": [why]}, 1)
+    if why := train_refusal(root, folder):
+        return emit({"refusals": [why]}, 1)
     restart, why = restart_state(folder)
     if why:
         return emit({"refusals": [why]}, 1)
@@ -10884,9 +10924,10 @@ def cmd_fresh(root: Path, ident: str) -> int:
     moves; never a stash, a merge of the base or a force) stay in one implementation. Its `state`:
     `current`, `fast-forwarded`, `rebased` or `resolved`, each with the `undo`; `held` for a run
     that stopped part way, or a change `start` offers a patch round (456 R9), whose rounds were
-    gated and reviewed on the base they had; or `refused`,
-    with why, the worktree as `fresh` found it. A real conflict is aborted (`resolve --abort`),
-    left for the person: no agent runs before the run's yes."""
+    gated and reviewed on the base they had; or `refused`, with why, the worktree as `fresh` found
+    it, as for a change not `held` that a landing train still has to land (`train_refusal()`). A
+    real conflict is aborted (`resolve --abort`), left for the person: no agent runs before the
+    run's yes."""
     out: dict = {"change": None, "state": "refused", **behind_base(root), "from": None}
     out.update(head=None, undo=None, refusals=[])
     out["from"] = out["head"] = _git(root, "rev-parse", "--short", "HEAD")
@@ -10919,7 +10960,8 @@ def cmd_fresh(root: Path, ident: str) -> int:
             "on the base they had, so it resumes there, and landing rebases and gates it again"
         ))  # fmt: skip
         return emit(out)
-    if stage in ("test", "shipped") and patch_round.patch_offer(root, folder, stage)[0] is not None:
+    stages = run_records.STAGE_LIFECYCLE
+    if stage in stages["patches"] and patch_round.patch_offer(root, folder, stage)[0] is not None:
         # 456 R9: a patch round builds on the branch as its rounds left it, as a stopped run does.
         out.update(state="held", reason=(
             f"{folder.name} takes a patch round at stage: {stage}: its rounds were gated and "
@@ -10927,7 +10969,7 @@ def cmd_fresh(root: Path, ident: str) -> int:
             "it again"
         ))  # fmt: skip
         return emit(out)
-    if stage == "test" and tier in (1, 2):
+    if stage in run_records.starts_from(stages, "restart") and tier in (1, 2):
         restart, why = restart_state(folder)
         if restart is None:
             return refuse(why)
@@ -10935,6 +10977,8 @@ def cmd_fresh(root: Path, ident: str) -> int:
         allowed = " or ".join(f"tier {t} at stage: {s}" for t, s in sorted(STARTS["build"]))
         here = f"{folder.name} is tier {tier} at stage: {stage}"
         return refuse(f"build starts from {allowed}; {here}")
+    if why := train_refusal(root, folder):
+        return refuse(why)
     state, undo, why = fresh_branch(root, folder.name, out["base"])
     if why:
         return refuse(why)

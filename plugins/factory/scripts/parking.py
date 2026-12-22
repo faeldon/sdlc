@@ -396,7 +396,8 @@ def ready(root: Path) -> list[dict]:
         meta = factory.run_records.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
         decision, _ = factory.read_decision(folder)
         # `shipped` with its worktree still open: a landing stopped after its commit, to finish.
-        if meta.get("stage") not in ("test", "shipped") or decision is None:
+        lands = factory.run_records.STAGE_LIFECYCLE["lands"]
+        if meta.get("stage") not in lands or decision is None:
             continue
         ready.append({
             "change": branch, "worktree": str(path), "decision": decision,

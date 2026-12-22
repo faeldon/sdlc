@@ -805,12 +805,12 @@ def test_the_hand_back_says_what_the_run_cost(tmp_path, capsys) -> None:
     ]
     text = "".join(json.dumps(r) + "\n" for r in rows)
     (folder / "runs" / "costs.jsonl").write_text(text, encoding="utf-8")
+    code, out = _run(capsys, factory.cmd_stage, root, "008", "build")
+    assert "cost" not in out, "only the hand-back reports it"
     code, out = _run(capsys, factory.cmd_stage, root, "008", "test")
     assert code == 0 and out["cost"]["usd"] == 1.375
     assert out["cost"]["by_role"] == {"builder": 1.0, "code": 0.25, "arbiter": 0.125}
     assert out["cost"]["by_model"] == {"opus": 1.0, "sonnet": 0.375}
-    code, out = _run(capsys, factory.cmd_stage, root, "008", "build")
-    assert "cost" not in out, "only the hand-back reports it"
 
 
 def test_an_agent_runs_as_its_own_session_in_the_worktree_and_files_its_reply(

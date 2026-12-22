@@ -967,7 +967,8 @@ def test_seed_spend_is_counted_in_the_change(tmp_path, capsys, monkeypatch) -> N
     tree, change = _change_of(root, out["change"])
     assert {rel: (change / rel).read_bytes() for rel in moved} == moved
     _run(capsys, factory.cmd_write_spec, tree, out["change"][:3])
-    _run(capsys, factory.cmd_stage, tree, out["change"][:3], "design")
+    for stage in ("design", "build"):
+        _run(capsys, factory.cmd_stage, tree, out["change"][:3], stage)
     code, staged = _run(capsys, factory.cmd_stage, tree, out["change"][:3], "test")
     assert code == 0 and staged["cost"]["runs"] == 2, staged
     assert staged["cost"]["by_role"] == {"spec-writer": 0.5}

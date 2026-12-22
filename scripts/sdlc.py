@@ -145,11 +145,35 @@ HELP_ORDER = (
 )  # fmt: skip
 
 
+# The plugin's own files, resolved from this one so they are found whether the plugin is loaded in
+# place or from the plugin cache. Its templates are a default: the section structure a stage owes,
+# with prompts that assume nothing about what the host builds. A host that wants its own prompts
+# puts a file of the same name in `.sdlc/templates/`, and that one wins (`template_path`).
+PLUGIN_DIR = Path(__file__).resolve().parent.parent
+
+
+def _load_run_records():
+    """`scripts/run_records.py`, the one reader of a factory run's files, by path like
+    `metrics.py`, and pure like it: nothing is bound into it. The board and close read it through
+    their binding, as `sdlc.run_records`, so a test's stand-in here reaches them too.
+    `factory.py` loads the same file for itself, through `sdlc_path()` (495)."""
+    spec = importlib.util.spec_from_file_location(
+        "sdlc_run_records", PLUGIN_DIR / "scripts" / "run_records.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+run_records = _load_run_records()
+
 # Stage 6 is "maintain", which loops back to a new intent rather than being a stage a folder sits
 # in — so it has no entry here. `dropped` is terminal and exempt from artifact checks. `spike` is
 # exploration meant to be thrown away: entered from any stage, left by setting the stage it left,
 # owing nothing, and measured apart from rework at close.
-STAGES = ["plan", "spike", "design", "build", "test", "ship", "shipped", "dropped"]
+# The stages, their order, what moves one to the next and each step's guard are declared once, in
+# `run_records.STAGE_LIFECYCLE` (523).
+STAGES = list(run_records.STAGE_LIFECYCLE["states"])
 
 # What each tier owes. Tier 0 never gets a folder at all, so it isn't listed.
 TIER_ARTIFACTS = {
@@ -159,8 +183,8 @@ TIER_ARTIFACTS = {
 
 # A plan is only owed once building has started; requiring it at stage: plan would make every
 # freshly-created Tier 2 folder fail its own check on day one.
-PLAN_REQUIRED_FROM = ["build", "test", "ship", "shipped"]
-SPEC_REQUIRED_FROM = ["design", "build", "test", "ship", "shipped"]
+PLAN_REQUIRED_FROM = run_records.STAGE_LIFECYCLE["owes_plan"]
+SPEC_REQUIRED_FROM = run_records.STAGE_LIFECYCLE["owes_spec"]
 
 # What a change does to the people who receive the next release, judged against the previous one,
 # not by tier: a Tier 1 change can add a feature, a Tier 2 one can be invisible. The
@@ -227,11 +251,6 @@ NIT_VALUES = ("med", "low")
 OPEN_ITEM_RE = re.compile(r"^\s*[-*] \[ \] (.+?)\s*$")
 FENCE_RE = re.compile(r"^\s*(```|~~~)")
 
-# The plugin's own files, resolved from this one so they are found whether the plugin is loaded in
-# place or from the plugin cache. Its templates are a default: the section structure a stage owes,
-# with prompts that assume nothing about what the host builds. A host that wants its own prompts
-# puts a file of the same name in `.sdlc/templates/`, and that one wins (`template_path`).
-PLUGIN_DIR = Path(__file__).resolve().parent.parent
 TEMPLATE_DIR = PLUGIN_DIR / "templates"
 DEFAULTS_DIR = PLUGIN_DIR / "defaults"
 # The plugin's process and review guides, read in place and never copied: a host's doc holds only
@@ -2733,7 +2752,7 @@ def analyze(root: Path, today: date | None = None) -> dict:
             problems.append({"dir": register, "kind": "issue", "detail": detail})
     closing: dict[int, list[str]] = {}
     for rec in changes:
-        if rec["stage"] not in ("shipped", "dropped"):
+        if rec["stage"] not in run_records.STAGE_LIFECYCLE["closes"]:
             for n in rec.get("closes") or []:
                 closing.setdefault(n, []).append(f"{rec['id']}-{rec['slug']}")
     for n, names in sorted(closing.items()):
@@ -2790,7 +2809,7 @@ def analyze(root: Path, today: date | None = None) -> dict:
         "today": today.isoformat(),
         "work": str(work_dir(root)),
         "changes": changes,
-        "open": [r for r in changes if r["stage"] not in ("shipped", "dropped")],
+        "open": [r for r in changes if r["stage"] not in run_records.STAGE_LIFECYCLE["closes"]],
         "building_ideas": ideas,
         "problems": problems,
     }
@@ -3112,7 +3131,7 @@ def render_template(
 # A change's title, as `new` wrote it into the intent's heading: `# NNN — TITLE`.
 TITLE_RE = re.compile(r"^# \d{3,} — (.+?)\s*$", re.M)
 # What `upgrade` takes a Tier 1 change from, and the files it owes as a Tier 2.
-UPGRADE_FROM = ("plan", "build")
+UPGRADE_FROM = run_records.starts_from(run_records.STAGE_LIFECYCLE, "upgrade")
 UPGRADE_SCAFFOLDS = ("spec.md", "plan.md")
 
 
@@ -3164,7 +3183,8 @@ def cmd_upgrade(root: Path, ident: str) -> int:
         report["refusals"].append(f"{branch} has no tier: 1 line to upgrade from")
     elif stage not in UPGRADE_FROM:
         report["refusals"].append(
-            f"{branch} is at stage: {stage}; upgrade takes a Tier 1 change at stage: plan or build"
+            f"{branch} is at stage: {stage}; upgrade takes a Tier 1 change at stage: "
+            f"{' or '.join(UPGRADE_FROM)}"
         )
     missing = [n for n in UPGRADE_SCAFFOLDS if not template_path(home, n)[0].is_file()]
     if missing:
@@ -6258,6 +6278,14 @@ def cmd_ship(
     intent = path / "intent.md"
     if not intent.is_file():
         print(f"⚠  {path.name} has no intent.md — nothing to stamp", file=sys.stderr)
+        return 1
+    # A dropped change lands nothing (523): stamped shipped, its close would merge its code.
+    if _stage(path) == "dropped":
+        print(
+            f"⚠  {path.name} is dropped: /sdlc:close {path.name.split('-')[0]} records it. "
+            "Not stamping.",
+            file=sys.stderr,
+        )
         return 1
     # What the change lacks that its skills write, whoever wrote it (428): before every other
     # refusal, so it is the first thing a model that wrote the change by hand hears.
@@ -9959,22 +9987,6 @@ def _load_metrics():
 
 
 metrics = _load_metrics()
-
-
-def _load_run_records():
-    """`scripts/run_records.py`, the one reader of a factory run's files, by path like
-    `metrics.py`, and pure like it: nothing is bound into it. The board and close read it through
-    their binding, as `sdlc.run_records`, so a test's stand-in here reaches them too.
-    `factory.py` loads the same file for itself, through `sdlc_path()` (495)."""
-    spec = importlib.util.spec_from_file_location(
-        "sdlc_run_records", PLUGIN_DIR / "scripts" / "run_records.py"
-    )
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-run_records = _load_run_records()
 # What `folder_ignores()` asks git about, relative to a change's folder, `/`-separated (335): the
 # files core writes there and a factory run's records, so a host's rule on any part of a folder is
 # named before a change opens. Its top-level names and its folders are a plugin file's (`_ours()`).
