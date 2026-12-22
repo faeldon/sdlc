@@ -1,9 +1,0 @@
-{"session": "9ad5fb1d-843b-4d07-a939-f2f723e7d269", "role": "builder", "model": "opus", "effort": "medium", "model_from": "config"}
-{"session": "cd62de09-2a8c-4deb-8d28-1a77ec54cba8", "role": "code", "model": "sonnet", "effort": "medium", "model_from": "config"}
-{"session": "064ca149-79ba-475b-87d3-4d0fd38c0ee4", "role": "security", "model": "opus", "effort": "high", "model_from": "config"}
-{"session": "6481bb3e-bcf3-4cb9-b3ca-05ef2fe9f7b9", "role": "test", "model": "sonnet", "effort": "medium", "model_from": "config"}
-{"session": "66e2193c-e021-4b13-9272-6d4b237b9617", "role": "behaviour", "model": "sonnet", "effort": "medium", "model_from": "config"}
-{"session": "cf164af7-52f6-402d-94f6-3b73ea47a46c", "role": "docs", "model": "sonnet", "effort": "medium", "model_from": "config"}
-{"session": "ac0750fd-a50d-4cdf-938b-a3bb2bbd3383", "role": "approver", "model": "sonnet", "effort": "medium", "model_from": "config"}
-{"session": "36277f5b-a52c-4c0e-bdc1-ca736ba7ca23", "role": "behaviour", "model": "sonnet", "effort": "medium", "model_from": "config"}
-{"session": "85906e98-8ff9-4432-bc70-8222c2de806b", "role": "behaviour", "model": "sonnet", "effort": "medium", "model_from": "config"}
