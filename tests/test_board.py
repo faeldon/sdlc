@@ -7421,6 +7421,38 @@ def test_a_stopped_landing_being_patched_says_wait_from_its_files(repo) -> None:
     assert words == "Landing stopped at gate · fix it, then land again", words
 
 
+@pytest.mark.portable
+def test_a_put_back_changes_landing_line_follows_its_patch_round(repo, monkeypatch, capsys) -> None:
+    """519 R7, R8: `status`'s Landing line for a change a train put back, behind the base branch,
+    waits for its patch round while one runs, in the words the board's `next` says, with no mark to
+    rebase and ship again; with none, or a done or a stopped one, it names the factory's landing. A
+    change shipped by hand keeps its own line."""
+    folder = _worktree(repo, "033-draft-back", 1, "shipped", commit=["src/back.py"], factory=True)
+    _git(sdlc.checkout_of(folder), "commit", "-q", "--allow-empty", "-m", "Draft back",
+         "-m", f"{factory.run_records.LANDED}: by=person")  # fmt: skip
+    hand = _hand_at_state(repo, "landing")
+    _patch_at(repo, sdlc.checkout_of(folder).parent / hand / ".sdlc" / "work" / hand, 1)
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "main moves")
+
+    def line(ident: str = "033") -> str:
+        landing = _sections(_status(repo, monkeypatch, capsys)[0])["Landing"]
+        [found] = [ln for ln in landing if ln.startswith(f"    {ident}  ")]
+        return found.split(" → ", 1)[1]
+
+    lands = "/sdlc-factory:land 033  (behind main by 1: rebase and ship again)"
+    assert line() == lands, "no round"
+    for k, end in ((1, "done"), (2, "stop"), (3, None)):
+        _patch_at(repo, folder, k)
+        waits = (f"the factory is patching it, in patch round {k}: wait for it, or "
+                 "/sdlc-factory:build 033 if its session ended")  # fmt: skip
+        assert line() == waits == _cards(repo)["033-draft-back"]["next"], "running"
+        if end:
+            _patch_at(repo, folder, k, report=True, gate=GREEN, end=end)
+            assert line() == lands, end
+            assert _cards(repo)["033-draft-back"]["next"] == "/sdlc-factory:land 033", end
+    assert line("067").startswith("/sdlc:close 067"), "never put back"
+
+
 def _cells(row) -> tuple[str, list[str]]:
     """A round row's label and each step cell's text, in order."""
     spans = [n for n in row["kids"] if isinstance(n, dict) and n.get("tag") == "span"]

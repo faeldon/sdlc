@@ -1339,14 +1339,10 @@ def next_action(entry: dict) -> str:
             f"ship is at {ship['step']}: wait for it, or /sdlc:ship {entry['id']} if its session "
             "ended"
         )
-    patching = (entry.get("patch") or {}).get("state") == "running"
-    if patching and (stage == "test" or stage == "shipped" and entry.get("put_back")):
-        # A patch round under way (456 R5, 516 R16), at `test` or on a change a train put back:
-        # the factory's, ahead of the landing it stopped and of `shipped`'s own step.
-        return (
-            f"the factory is patching it, in patch round {entry['patch']['round']}: wait for it, "
-            f"or /sdlc-factory:build {entry['id']} if its session ended"
-        )
+    # A patch round under way, at `test` or on a change a train put back, in `status`'s words (519):
+    # the factory's, ahead of the landing it stopped and of `shipped`'s own step.
+    if step := sdlc.patching_step(entry):
+        return step
     # A landing under way is the factory's, before its commit and after: never the hand-run
     # close or ship, until it stops, when the person takes it on.
     # A change already shipped, as a landing that stopped at its close is, is closed by hand, not

@@ -149,9 +149,9 @@ up to date on the base at `train --begin`, before its first stack, and leaves ou
 conflict git can't settle, for the person), a resolved conflict no
 reviewer has seen, a path changed since the last review round's snapshot (or no snapshot), what
 the build doesn't follow yet (`unbuilt`: an answer no build round built, changes its last landing
-review kept, a fix carried from a landing before the patch round, or a patch round that stopped,
-each naming `/sdlc-factory:build <NNN>`, whose patch round builds them; the landing never edits
-code), acceptance checks not yet `passed` on the build as it stands, a person's step (`person`, which autopilot never lands),
+review kept or a carried fix, until a done patch round names it, a stopped patch round,
+each naming `/sdlc-factory:build <NNN>`, which builds them; or a running patch round, a wait; the
+landing never edits code), acceptance checks not yet `passed` on the build as it stands, a person's step (`person`, which autopilot never lands),
 skills' cases in scope (and any that failed, hit the
 environment, were inconclusive or skipped, or a host scope that didn't read), the host's probe
 refusing it or not reading (`probe`: the base branch's `[land] probe`, run by `land-check` for

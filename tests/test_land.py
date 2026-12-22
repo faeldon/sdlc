@@ -2098,6 +2098,25 @@ def test_a_patch_round_done_before_the_first_landing_goes_into_its_commit(
 
 
 @needs_uv
+def test_a_first_landing_names_no_patched_path_the_base_ignores(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """519 R5: a file a patch round left that the base ignores, which `ship --leave` keeps out of a
+    first landing's commit, isn't in the round's `.amended` record either."""
+    root = _repo(tmp_path)
+    tree = _patched_at_test(root, capsys, monkeypatch, "patched")
+    (tree / "out").mkdir()
+    (tree / "out" / "gate.log").write_text("passed\n", encoding="utf-8")
+    (root / ".gitignore").write_text(".claude/worktrees/\nout/\n", encoding="utf-8", newline="\n")
+    _git(root, "commit", "-q", "-am", "main ignores out/")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert "out/gate.log" not in _git(tree, "ls-tree", "-r", "--name-only", "HEAD").splitlines()
+    amended = factory.patch_path(_folder(tree), 1, "amended")
+    assert amended.read_text(encoding="utf-8") == "patched.txt\n"
+
+
+@needs_uv
 def test_a_patched_landing_whose_commit_failed_keeps_its_paragraph_on_rerun(
     tmp_path, capsys, monkeypatch
 ) -> None:
@@ -5501,6 +5520,97 @@ def test_an_unreviewed_patch_is_unreviewed_at_the_landing(tmp_path, reviewed) ->
 
 
 @needs_uv
+def test_a_put_back_changes_unreviewed_patch_is_a_signal(tmp_path, capsys) -> None:
+    """519 R5: on a change whose landing commit is made, as a train that put it back leaves it, a
+    done patch round that ran no review gives `changed since its last review:` for its own paths,
+    until `land` amends it in. A file the base ignores and the branch's older rules don't is in
+    neither the signal nor the commit: it stays in the worktree, and is no stray to a later round
+    it was there before. A reviewed round gives no signal, nor does an unreviewed one before it; a
+    round whose ask record won't read gives `no snapshot`."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "patched", "patched's one")
+    folder = _folder(tree)
+    assert _run(capsys, factory.landing.cmd_land, tree, "001", "person")[1]["state"] == "committed"
+    (root / ".gitignore").write_text(".claude/worktrees/\nout/\n", encoding="utf-8", newline="\n")
+    _git(root, "commit", "-q", "-am", "main ignores out/")
+
+    def patched(k: int, text: str, reviewed: bool) -> None:
+        ask = f"DIRECTION: R1\nBASE-TREE: {factory.worktree_tree(tree)}\n"
+        ask += "UNTRACKED: out/gate.log\n" if (tree / "out" / "gate.log").exists() else ""
+        factory._vouch(tree, folder, factory.patch_path(folder, k, "ask"), ask)
+        factory.patch_path(folder, k, "ask").write_text(ask, encoding="utf-8", newline="\n")
+        (tree / "patched.txt").write_text(text, encoding="utf-8", newline="\n")
+        (tree / "out").mkdir(exist_ok=True)
+        (tree / "out" / "gate.log").write_text(text, encoding="utf-8")
+        ended = {"round": k, "next": "done", "review": {"due": reviewed}}
+        assert factory.patch_round._record_patch_end(tree, folder, ended) is None
+
+    def unreviewed() -> list[str]:
+        entry = _run(capsys, factory.landing.cmd_land_check, root, [])[1]["batch"][0]
+        kinds = zip(entry["signals"], entry["signal_kinds"], strict=True)
+        return [s for s, kind in kinds if kind == "unreviewed"]
+
+    assert unreviewed() == [], "landed, no patch round"
+    patched(1, "said more\n", reviewed=False)
+    assert unreviewed() == ["changed since its last review: patched.txt"]
+    ask = factory.patch_path(folder, 1, "ask")
+    kept = ask.read_text(encoding="utf-8")
+    garbled = kept + "not a line it holds\n"
+    factory._vouch(tree, folder, ask, garbled)
+    ask.write_text(garbled, encoding="utf-8", newline="\n")
+    assert unreviewed() == ["no snapshot of its last review"], "a round that won't read asks"
+    factory._vouch(tree, folder, ask, kept)
+    ask.write_text(kept, encoding="utf-8", newline="\n")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
+    assert code == 1 and "changed since its last review: patched.txt" in out["refusals"][0], out
+
+    def amended(k: int, text: str) -> None:
+        code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+        assert (code, out["state"]) == (0, "committed"), out
+        assert _git(tree, "show", "HEAD:patched.txt") == text
+        assert "out/gate.log" not in _git(tree, "ls-tree", "-r", "--name-only", "HEAD").splitlines()
+        assert (tree / "out" / "gate.log").is_file(), "left where it is"
+        record = factory.patch_path(folder, k, "amended")
+        assert record.read_text(encoding="utf-8") == "patched.txt\n"
+
+    amended(1, "said more")
+    assert unreviewed() == [], "amended in"
+
+    patched(2, "said again\n", reviewed=False)
+    assert unreviewed() == ["changed since its last review: patched.txt"]
+    patched(3, "said it better\n", reviewed=True)
+    assert unreviewed() == [], "a reviewed round, and what came before it"
+    amended(3, "said it better")
+
+
+@needs_uv
+def test_a_patch_amends_in_a_tracked_file_the_base_ignores(tmp_path, capsys) -> None:
+    """519 R5: a file the landing commit holds always lands, the base ignoring it or not: a patch
+    round that deletes one names it in the signal, and `land` takes the deletion in."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "patched", "patched's one")
+    folder = _folder(tree)
+    (tree / "out").mkdir()
+    (tree / "out" / "kept.txt").write_text("kept\n", encoding="utf-8")
+    _git(tree, "add", "--", "out/kept.txt")
+    assert _run(capsys, factory.landing.cmd_land, tree, "001", "person")[1]["state"] == "committed"
+    (root / ".gitignore").write_text(".claude/worktrees/\nout/\n", encoding="utf-8", newline="\n")
+    _git(root, "commit", "-q", "-am", "main ignores out/")
+    ask, text = factory.patch_path(folder, 1, "ask"), "DIRECTION: R1\nBASE-TREE: "
+    text += f"{factory.worktree_tree(tree)}\n"
+    factory._vouch(tree, folder, ask, text)
+    ask.write_text(text, encoding="utf-8", newline="\n")
+    (tree / "out" / "kept.txt").unlink()
+    ended = {"round": 1, "next": "done", "review": {"due": False}}
+    assert factory.patch_round._record_patch_end(tree, folder, ended) is None
+    assert factory.landing.patch_unreviewed(tree, folder) == ["out/kept.txt"]
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert "out/kept.txt" not in _git(tree, "ls-tree", "-r", "--name-only", "HEAD").splitlines()
+    assert _git(tree, "status", "--porcelain") == ""
+
+
+@needs_uv
 def test_a_hand_edit_after_the_approver_is_a_signal_and_recorded(tmp_path, capsys) -> None:
     """R13, R14: a path that hashes otherwise than in the newest complete build round's snapshot
     was changed after its review. It is a signal, so `auto` is refused. The person's landing says
@@ -6535,7 +6645,7 @@ def test_a_carried_fix_it_cant_vouch_for_is_none(tmp_path, capsys, monkeypatch, 
 
 def test_land_check_signals_or_excludes_a_kept_change(tmp_path, capsys, monkeypatch) -> None:
     """456 R7: a change whose landing review kept changes is an `unbuilt` signal, so the batch is
-    never clear, until a patch round opened since names that round; never an exclusion."""
+    never clear, until a patch round that names that round is done; never an exclusion."""
     L = factory.landing
     root, folder = _checked_alone(tmp_path, monkeypatch)
     code, out = _run(capsys, L.cmd_land_check, root, [])
@@ -6546,14 +6656,86 @@ def test_land_check_signals_or_excludes_a_kept_change(tmp_path, capsys, monkeypa
     said = "the landing review kept 1 change(s) in land-1: /sdlc-factory:build 001 builds them"
     assert entry["signals"] == [said] and entry["signal_kinds"] == ["unbuilt"], entry
     assert out["clear"] is False and not out["excluded"], out
-    ask = factory.patch_path(folder, 1, "ask")
-    ask.parent.mkdir(parents=True, exist_ok=True)
-    kept = f"KEPT: land-1: behaviour: {KEPT_ONE}\nBASE-TREE: {'b' * 40}\n"
-    ask.write_text(kept, encoding="utf-8", newline="\n")
-    real = factory.vouched
-    monkeypatch.setattr(factory, "vouched", lambda r, f, p: p == ask or real(r, f, p))
+    # A round that names it clears it only once it is done (519 R3): running or stopped, it stays.
+    vouch = _patch_records(folder, monkeypatch)
+    names = f"KEPT: land-1: behaviour: {KEPT_ONE}\n"
+    vouch(1, ask=names)
+    signals = _run(capsys, L.cmd_land_check, root, [])[1]["batch"][0]["signals"]
+    assert said in signals, ("running", signals)
+    vouch(1, stop="STOP\nWHY: red\n")
+    signals = _run(capsys, L.cmd_land_check, root, [])[1]["batch"][0]["signals"]
+    assert said in signals, ("stopped", signals)
+    vouch(2, ask=names, done="DONE\nREVIEWED: no\n")
     code, out = _run(capsys, L.cmd_land_check, root, [])
     assert out["batch"][0]["signals"] == [] and out["clear"] is True, out
+
+
+def _patch_records(folder: Path, monkeypatch):
+    """A writer of patch round `k`'s records in change `folder`, `write(k, ask=…, stop=…, done=…)`,
+    each one the ledger vouches for; an ask record's `BASE-TREE:` line is added to it."""
+    written, real = set(), factory.vouched
+
+    def write(k: int, **records: str) -> None:
+        for kind, text in records.items():
+            path = factory.patch_path(folder, k, kind)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            text += f"BASE-TREE: {'b' * 40}\n" if kind == "ask" else ""
+            path.write_text(text, encoding="utf-8", newline="\n")
+            written.add(path)
+
+    monkeypatch.setattr(factory, "vouched", lambda r, f, p: p in written or real(r, f, p))
+    return write
+
+
+def test_a_running_patch_round_is_a_wait_at_the_landing(tmp_path, capsys, monkeypatch) -> None:
+    """519 R1: while a change's newest patch round runs, `land-check` gives it an `unbuilt` signal
+    that says to wait, ahead of its other `unbuilt` ones, so a batch with nothing else to signal is
+    never clear; the change is in the batch, never excluded, and the question holds the words."""
+    L = factory.landing
+    root, folder = _checked_alone(tmp_path, monkeypatch)
+    vouch = _patch_records(folder, monkeypatch)
+    vouch(1, ask="DIRECTION: R1\n")
+    code, out = _run(capsys, L.cmd_land_check, root, [])
+    said = ("patch round 1 is running: wait for it, or /sdlc-factory:build 001 if its session "
+            "ended")  # fmt: skip
+    assert code == 0 and [c["change"] for c in out["batch"]] == ["001-kept"], out
+    entry = out["batch"][0]
+    assert (entry["signals"], entry["signal_kinds"]) == ([said], ["unbuilt"]), entry
+    assert out["clear"] is False and not out["excluded"], out
+    assert said in out["question"], out["question"]
+    _land_round(folder, 1, (KEPT_ONE,), kept=(f"behaviour: {KEPT_ONE}",))
+    (folder / "decisions.md").write_text(
+        "# Decisions\n\n- [x] D1 (code round 1, default): Page at 50? → decided: 100\n",
+        encoding="utf-8",
+    )
+    entry = _run(capsys, L.cmd_land_check, root, [])[1]["batch"][0]
+    assert entry["signals"][0] == said and len(entry["signals"]) == 3, entry
+    assert entry["signal_kinds"] == ["unbuilt"] * 3, entry
+
+
+@needs_uv
+def test_auto_never_lands_a_change_being_patched(tmp_path, capsys) -> None:
+    """519 R2: `land --by auto` on a change whose patch round runs, with no other signal, is
+    refused with the round's, and nothing is committed or written."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "patching", "patching's one")
+    folder = _folder(tree)
+    ask = factory.patch_path(folder, 1, "ask")
+    text = f"DIRECTION: R1\nBASE-TREE: {factory.worktree_tree(tree)}\n"
+    factory._vouch(tree, folder, ask, text)
+    ask.write_text(text, encoding="utf-8", newline="\n")
+
+    def held() -> tuple:
+        files = {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+        return _git(tree, "rev-parse", "HEAD"), _git(tree, "status", "--porcelain"), files
+
+    before = held()
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
+    assert (code, out["state"], out["refusals"]) == (1, "refused", [
+        "the gate is the person's: patch round 1 is running: wait for it, or "
+        "/sdlc-factory:build 001 if its session ended"
+    ]), out  # fmt: skip
+    assert held() == before
 
 
 def test_an_unbuilt_answer_is_a_signal_and_the_batch_never_passes_itself(

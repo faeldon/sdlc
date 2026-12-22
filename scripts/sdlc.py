@@ -7966,6 +7966,22 @@ def decide_step(rec: dict) -> str | None:
     return f"/sdlc-factory:decide {rec['id']}"
 
 
+def patching_step(rec: dict) -> str | None:
+    """The wait for a patch round under way (456 R5, 516 R16, 519), from `patch`
+    (`run_records.patch_reading()`), at `test` or on a change a train put back at `shipped`
+    (`put_back`): the factory's step, ahead of the landing it stopped; None with none running.
+    `status`'s Landing line and the board's next step both say it."""
+    patch, stage = rec.get("patch") or {}, rec.get("stage")
+    if patch.get("state") != "running":
+        return None
+    if not (stage == "test" or stage == "shipped" and rec.get("put_back")):
+        return None
+    return (
+        f"the factory is patching it, in patch round {patch['round']}: wait for it, "
+        f"or /sdlc-factory:build {rec['id']} if its session ended"
+    )
+
+
 def answered(rec: dict) -> bool:
     """An escalation the person has answered: an ESCALATE at `test` that needs nothing more, which
     `needs_of()` allows only with a ledger line, a reason or a `D<n>` reason's ticked line (471),
@@ -14070,7 +14086,10 @@ def culprit_line(reading: dict) -> str | None:
 def _close_line(rec: dict, a: dict) -> str:
     """A shipped or dropped change's line, naming `/sdlc:close`, or `/sdlc-factory:land` for one a
     stopped train put back (`put_back()`, 487): marked dropped, or behind the base branch while its
-    landing hasn't stopped (a stopped one says so on its `needs you:` line)."""
+    landing hasn't stopped (a stopped one says so on its `needs you:` line). While a patch round
+    runs on a put-back one, the wait for it in place of both (`patching_step()`, 519)."""
+    if wait := patching_step(rec | {"stage": rec.get("kind")}):
+        return f"    {rec['id']}  {rec['slug']:<28} → {wait}"
     mark = "  (dropped)" if rec.get("kind") == "dropped" else ""
     if not mark and rec.get("behind") and not rec.get("needs"):
         mark = f"  (behind {a.get('trunk')} by {rec['behind']}: rebase and ship again)"
@@ -14487,6 +14506,12 @@ def cli_status(root: Path, home: Path, args) -> int:
         rec["column"] = column(reading | {"needs": rec["needs"], "mode": None})
         # A shipped change a stopped train put back lands again through the factory (487).
         rec["put_back"] = rec["kind"] == "shipped" and put_back(home, rec["branch"], a["trunk"])
+        # And whether a patch round runs on it (519), read as the board reads it: with no records
+        # ledger, none.
+        where = _ledger_dir(home) if rec["put_back"] else None
+        rec["patch"] = where and run_records.patch_reading(
+            folder, where / run_records.RECORDS_LEDGER
+        )
     # What each open change waits on to land (291), by the one rule the board reads too, and
     # whether a hold recorded it.
     alive = _alive(a, a["ready"])

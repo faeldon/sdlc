@@ -218,6 +218,16 @@ The pinned-copy tests are not tautological: they assert two copies of a parsing 
 same (AGENTS.md, *The factory*), and each side is a separate definition in its own file, so a
 change to one copy alone fails them.
 
+### A patch round's states
+
+`PATCH_LIFECYCLE` in `scripts/run_records.py` declares them once: the states, each transition as
+from, to and the command that makes it, and the states a landing may take. The state itself is
+stored nowhere: `patch_state()` in `factory.py` and `patch_reading()` in `run_records.py` work it
+out from the vouched records on every read. To add a state, edit the declaration, then follow the
+tests it fails in `tests/test_patch_lifecycle.py`: give the state its records in `RECORDS`, and
+each function in `READERS` its cell, what it says of a round in that state. A new function that
+reads the state goes in `READERS` too, or in `PASSES_ON` with why, if it only hands the reading on.
+
 ## The skills' cases
 
 The gate never runs a model, so it can't see a skill that writes before its WAIT or words a

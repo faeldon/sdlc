@@ -421,6 +421,89 @@ def test_a_stopped_reviews_changes_are_offered_as_the_next_rounds_kept(
     assert ask["kept"] == [{"round": "patch-1", "role": "code", "change": "a.py:1: say more"}]
 
 
+def _stop_on_a_red_gate(root: Path, capsys, k: int) -> None:
+    """Patch round `k`, just opened, through its builder's report and three red gates to its stop
+    record; the base branch's gate passes again after."""
+    _gate_config(root, "false")
+    _report(root, k)
+    for _ in range(8):
+        out = _verdicts(root, capsys, record=True)
+        if out["next"] == "gate":
+            _run(capsys, factory.cmd_gate, root, "008", False, False, True)
+        elif out["next"] == "fix":
+            with factory.patch_path(_folder(root), k, "fixes").open("a") as f:
+                f.write("fix\n")
+        else:
+            break
+    assert (out["next"], out["recorded"]) == ("stop", True), out
+    _gate_config(root, "true")
+
+
+def _to_done(root: Path, capsys, k: int) -> None:
+    """Patch round `k`, just opened, through its report and a green gate to its done record."""
+    _report(root, k)
+    assert _run(capsys, factory.cmd_gate, root, "008", False, False, True)[0] == 0
+    assert _verdicts(root, capsys, record=True)["next"] == "done"
+
+
+def test_a_kept_line_is_offered_until_a_done_round_names_it(
+    tmp_path, capsys, no_evidence_check
+) -> None:
+    """519 R4: a landing's kept line whose patch round stopped on a red gate is offered to the next
+    round, which writes it in its ask record; once that one is done, neither `start` nor the
+    landing's signals name it. While a round runs, `start` still lists what it builds."""
+    root = _ready(tmp_path)
+    folder = _folder(root)
+    kept = folder / "reviews" / "land-1"
+    kept.mkdir(parents=True)
+    (kept / "behaviour.md").write_text("VERDICT: CHANGES\n- CHANGE: a.py:1: say more\n", "utf-8")
+    (kept / "verified.md").write_text("- KEPT: behaviour: a.py:1: say more\n", encoding="utf-8")
+    line = "land-1: behaviour: a.py:1: say more"
+    signal = "the landing review kept 1 change(s) in land-1"
+    assert _patch(root, capsys)[1]["kept"] == [line]
+    assert _start(root, capsys)[1]["patch"]["kept"] == [line], "while it runs"
+    _stop_on_a_red_gate(root, capsys, 1)
+    assert _start(root, capsys)[1]["patch"]["kept"] == [line], "after it stopped"
+    assert _patch(root, capsys)[1]["round"] == 2
+    ask = factory.patch_path(folder, 2, "ask").read_text(encoding="utf-8")
+    assert f"KEPT: {line}\n" in ask, ask
+    assert any(signal in s for s in factory.landing.unbuilt_signals(root, folder)), "not done yet"
+    _to_done(root, capsys, 2)
+    assert not any(signal in s for s in factory.landing.unbuilt_signals(root, folder))
+    assert _start(root, capsys)[1]["patch"]["kept"] == [], "a done round built it"
+
+
+def test_a_stopped_rounds_changes_outlive_the_round_sent_to_build_them(
+    tmp_path, capsys, no_evidence_check
+) -> None:
+    """519 R4: the changes a stopped patch round's review asked for are offered again when the
+    round sent to build them stopped too, on a red gate that leaves no review of its own or on its
+    own review's changes, offered beside them; once a round that names them is done, no more."""
+    root = _ready(tmp_path)
+    folder = _folder(root)
+
+    def asked_for(k: int, change: str) -> None:
+        where = factory.patch_path(folder, k, "reviews")
+        where.mkdir(parents=True)
+        (where / "code.md").write_text(f"VERDICT: CHANGES\n- CHANGE: {change}\n", "utf-8")
+        ended = {"round": k, "next": "stop", "why": "the review asked for 1 change(s)"}
+        assert factory.patch_round._record_patch_end(root, folder, ended) is None
+
+    assert _patch(root, capsys)[0] == 0
+    asked_for(1, "a.py:1: say more")
+    line, other = "patch-1: code: a.py:1: say more", "patch-3: code: b.py:2: say why"
+    assert _patch(root, capsys)[1]["kept"] == [line]
+    _stop_on_a_red_gate(root, capsys, 2)
+    assert _start(root, capsys)[1]["patch"]["kept"] == [line]
+    assert _patch(root, capsys)[1]["kept"] == [line]
+    asked_for(3, "b.py:2: say why")
+    assert _patch(root, capsys)[1]["kept"] == [other, line], "both rounds' own review changes"
+    ask = factory.patch_path(folder, 4, "ask").read_text(encoding="utf-8")
+    assert f"KEPT: {other}\nKEPT: {line}\n" in ask, ask
+    _to_done(root, capsys, 4)
+    assert _start(root, capsys)[1]["patch"]["kept"] == []
+
+
 @pytest.mark.portable
 def test_every_patch_step_has_a_readme_row() -> None:
     """R14: the factory README's patch table has one row for each of `PATCH_STEPS`, and no other."""

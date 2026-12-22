@@ -1025,9 +1025,11 @@ Ready` and `■ Landing`, each with its count, and one with nothing under it pri
 lists each shipped or dropped change waiting on close, a stopped rebase's included, on a `→
 /sdlc:close NNN` line, but `→ /sdlc-factory:land NNN` for one a stopped train put back (its
 landing commit on its branch, no `Close` commit for it on the base), which lands again through the
-train's gate, and a factory landing in flight on its change's line. The board's next step says the
-same, but on a put-back change whose patch round runs, where it waits for the round (`the factory
-is patching it, in patch round <k>: …`), as it does at `test`.
+train's gate, and a factory landing in flight on its change's line. While a patch round runs on a
+put-back change, its line is the wait instead, `→ the factory is patching it, in patch round <k>:
+wait for it, or /sdlc-factory:build NNN if its session ended`, with no mark to rebase, and names
+the landing again once the round is done or stopped. The board's next step says the same, and
+waits for a patch round at `test` too.
 
 `■ Stalled`, just above Needs you and printed only when it holds a change, lists each factory
 change at `build` left idle at a step only its supervisor takes: its line, and under it `stalled at
@@ -1241,8 +1243,8 @@ found at fault and lands the rest, and stops at any other ejection, a train stop
 again as stacked or a refused push, recording the stop and the way on in the change's
 `runs/land-step.md`. The landing never edits code: a change whose landing review kept changes, or
 whose build doesn't follow an answer yet (the card's `Answers not built` row, an `unbuilt` signal at the
-landing), goes back to `/sdlc-factory:build NNN`, whose patch round builds them on its branch
-behind the person's yes, its decision standing, and lands after. One loop runs at a time, under a run lock in the git common dir
+landing, as a running patch round is), goes back to `/sdlc-factory:build NNN`, whose patch round
+builds them on its branch behind the person's yes, its decision standing, and lands after. One loop runs at a time, under a run lock in the git common dir
 (`sdlc-factory-train-run.lock`), and `train --cancel` stops it after the step in flight. While
 a loop holds that lock, each train card not stopped says `running unattended: train --run takes
 each step`; the board reads the lock only while a train card is under way, opening it read-only

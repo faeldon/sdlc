@@ -1108,18 +1108,42 @@ def _cases_shown(cases: dict) -> list[str]:
     return lines
 
 
+def _patch_reviewed(folder: Path, k: int) -> bool:
+    """Whether done patch round `k` was reviewed: its done record's `REVIEWED: yes`."""
+    lines = factory.patch_path(folder, k, "done").read_text(encoding="utf-8").splitlines()
+    said = next((m.group(1) for x in lines if (m := factory.PATCH_REVIEWED_RE.match(x))), "no")
+    return said == "yes"
+
+
 def patch_snapshot(root: Path, folder: Path, reviewed: bool = False) -> dict[str, str] | None:
     """The newest done patch round's snapshot (`build/patch-<k>.snapshot`, vouched), or with
     `reviewed` the newest whose done record says `REVIEWED: yes` (456 R17); None with none."""
     for k in sorted(factory.done_patches(root, folder), reverse=True):
-        lines = factory.patch_path(folder, k, "done").read_text(encoding="utf-8").splitlines()
-        said = next((m.group(1) for x in lines if (m := factory.PATCH_REVIEWED_RE.match(x))), "no")
-        if reviewed and said != "yes":
+        if reviewed and not _patch_reviewed(folder, k):
             continue
         path = factory.patch_path(folder, k, "snapshot")
         if factory.vouched(root, folder, path):
             return factory.read_snapshot_file(path)
     return None
+
+
+def patch_unreviewed(root: Path, folder: Path) -> list[str] | None:
+    """The paths of a landed change's done patch rounds that no reviewer read and its landing
+    commit doesn't hold yet (519 R5): each round in `patch_unamended()` that ran no review and is
+    newer than the newest reviewed one, the precedence `patch_snapshot()` gives at `stage: test`,
+    its paths the very list the amend stages (`_patch_item()`), so nothing lands unnamed. None when
+    a round won't read, so the landing asks."""
+    done = factory.done_patches(root, folder)
+    read = max((k for k in done if _patch_reviewed(folder, k)), default=0)
+    asks, paths = factory.patch_asks(root, folder), set()
+    for k in factory.patch_round.patch_unamended(root, folder):
+        if k <= read:
+            continue
+        item, why = _patch_item(root, folder, k, asks.get(k))
+        if why:
+            return None
+        paths.update(item["paths"])
+    return sorted(paths)
 
 
 def land_unreviewed(root: Path, folder: Path, cfg: dict) -> list[str] | None:
@@ -1484,31 +1508,35 @@ def run_probe(worktree: Path, command: str) -> tuple[str, str] | None:
 
 def unbuilt_signals(root: Path, folder: Path) -> list[str]:
     """What the build doesn't follow yet, each an `unbuilt` signal (456 R7), so a batch holding
-    one never passes itself: the answers `unbuilt_answers()` returns; the newest landing round's
-    kept lines (`kept_at_landing()`) while no patch round opened since names that round; a fix
-    carried from an earlier landing (`carried_fix()`) while no done patch round names it as its
-    direction; and a newest patch round that stopped. Each names the patch round as the way on."""
+    one never passes itself: a newest patch round in a state `run_records.PATCH_LIFECYCLE` doesn't
+    let land (519), one running a wait, first, since autopilot's hold quotes the first alone; the
+    answers `unbuilt_answers()` returns; the newest landing round's kept lines (`kept_at_landing()`)
+    and a fix carried from an earlier landing (`carried_fix()`), each until a done patch round's ask
+    record names it; and, last, a newest patch round that stopped. Each names the patch round as
+    the way on."""
     build = f"/sdlc-factory:build {folder.name.split('-', 1)[0]}"
     out = []
     if found := factory.unbuilt_answers(root, folder):
         ids = ", ".join(u["id"] for u in found)
         out.append(f"answers the build doesn't follow: {ids}: {build} builds them")
-    asks = factory.patch_asks(root, folder)
-    if kept := kept_at_landing(folder):
-        named = {k["round"] for ask in asks.values() for k in ask["kept"]}
-        if f"land-{kept['round']}" not in named:
-            out.append(f"the landing review kept {len(kept['lines'])} change(s) in "
-                       f"land-{kept['round']}: {build} builds them")  # fmt: skip
-    if carried := carried_fix(root, folder):
-        done = [
-            k for k in asks if factory.vouched(root, folder, factory.patch_path(folder, k, "done"))
-        ]
-        if not any(carried["ask"] in asks[k]["directions"] for k in done):
-            out.append(f"a fix asked at an earlier landing is carried, {carried['ask']}: {build} "
-                       "builds it")  # fmt: skip
+    asks, done = factory.patch_asks(root, folder), factory.done_patches(root, folder)
+    built = [ask for k, ask in asks.items() if k in done]
+    kept, carried = kept_at_landing(folder), carried_fix(root, folder)
+    if kept and f"land-{kept['round']}" not in {k["round"] for ask in built for k in ask["kept"]}:
+        out.append(f"the landing review kept {len(kept['lines'])} change(s) in "
+                   f"land-{kept['round']}: {build} builds them")  # fmt: skip
+    if carried and not any(carried["ask"] in ask["directions"] for ask in built):
+        out.append(f"a fix asked at an earlier landing is carried, {carried['ask']}: {build} "
+                   "builds it")  # fmt: skip
     state = factory.patch_state(root, folder)
-    if state and state["state"] == "stopped":
-        out.append(f"patch round {state['round']} stopped: {state['why']}: {build} again")
+    if state and state["state"] not in factory.run_records.PATCH_LIFECYCLE["lands"]:
+        said = f"patch round {state['round']}"
+        if state["state"] == "stopped":
+            out.append(f"{said} stopped: {state['why']}: {build} again")
+        elif state["state"] == "running":
+            out.insert(0, f"{said} is running: wait for it, or {build} if its session ended")
+        else:
+            out.insert(0, f"{said} is {state['state']}: {build}")
     return out
 
 
@@ -2346,13 +2374,14 @@ def _unreviewed_at_test(root: Path, folder: Path, cfg: dict) -> list[str] | None
     """`land_unreviewed()` for a change at `stage: test`, before any landing rebase can move a
     file, or one `sdlc.py ship` stamped `shipped` before its commit failed (277): with no commit
     made, no rebase has moved anything either, so a rerun reads what the first attempt read.
-    Nothing for one already landed, its commit made."""
+    For one already landed, its commit made, only what its patch rounds since changed unreviewed
+    (`patch_unreviewed()`, 519), never the snapshot, which a rebase may have left behind."""
     stage = factory.run_records.frontmatter((folder / "intent.md").read_text(encoding="utf-8")).get(
         "stage"
     )
     if stage == "test" or (stage == "shipped" and factory._commit_failed(root, folder)):
         return land_unreviewed(root, folder, cfg)
-    return []
+    return patch_unreviewed(root, folder)
 
 
 def land_message(
@@ -2985,9 +3014,12 @@ def _patch_item(root: Path, folder: Path, k: int, ask: dict | None) -> tuple[dic
     """What done patch round `k`, its ask record `ask` (None when it won't read), puts in the
     landing commit (480): `{k, ask, paths, line, record, text}`, its paths those that differ from
     the ask record's `BASE-TREE` outside the change folders (`_patch_diff()`), kept to the ones the
-    index holds or the worktree still has, its `Patched (patch-<k>): …` paragraph
+    index holds or the worktree still has, less an untracked one the base ignores
+    (`_base_ignored()`, 519), left in the worktree as `ship --leave` leaves it, its
+    `Patched (patch-<k>): …` paragraph
     (`_patched_line()`), and its `build/patch-<k>.amended` record's path and text. The one reading
-    both the first landing commit (`_patch_plan()`) and `_amend_patch()` take. Or why it can't."""
+    the first landing commit (`_patch_plan()`), `_amend_patch()` and the landing's signal
+    (`patch_unreviewed()`) take. Or why it can't."""
     if ask is None:
         return {}, f"patch round {k}'s ask record won't read"
     _, paths = factory.patch_round._patch_diff(root, ask["base"])
@@ -2995,9 +3027,12 @@ def _patch_item(root: Path, folder: Path, k: int, ask: dict | None) -> tuple[dic
         return {}, f"git couldn't read patch round {k}'s diff or the worktree's status"
     # A path git never tracked and now gone (an untracked file there as the round opened,
     # removed since) differs from the round's tree but has nothing to stage.
-    listed = factory._git_z(root, "ls-files", "-z", "--", *paths) if paths else None
-    tracked = set(listed or [])
-    paths = [p for p in paths if p in tracked or (root / p).exists()]
+    listed = factory._git_z(root, "ls-files", "-z", "--", *paths) if paths else []
+    if listed is None:
+        return {}, f"git couldn't read which of patch round {k}'s paths it tracks"
+    tracked = set(listed)
+    left = _base_ignored(root, [p for p in paths if p not in tracked])
+    paths = [p for p in paths if p in tracked or p not in left and (root / p).exists()]
     return {
         "k": k, "ask": ask, "paths": paths, "line": _patched_line(folder, k, ask),
         "record": factory.patch_path(folder, k, "amended"),
@@ -3036,7 +3071,8 @@ def _amend_patch(root: Path, folder: Path) -> str | None:
     built since (`patch_unamended()`) into it (R18): its paths staged with the folder, and a
     `Patched (patch-<k>): …` paragraph (`_patched_line()`) put just before the message's last
     paragraph, its trailers, once. Refused, naming them, while an untracked path outside the folder
-    that the ask record listed as there before the round is still there. `build/patch-<k>.amended`,
+    that the ask record listed as there before the round is still there, but for one the base
+    ignores (`_base_ignored()`), which an earlier amend may have left. `build/patch-<k>.amended`,
     vouched, names the paths, so a rerun amends nothing twice. A round done before the first
     landing commit is taken in by that commit itself, from the same reading (`_patch_item()`,
     480), each round here read after the one before it is staged. Why not, or None."""
@@ -3050,8 +3086,8 @@ def _amend_patch(root: Path, folder: Path) -> str | None:
         entries = _status_entries(root)
         if entries is None:
             return f"git couldn't read patch round {k}'s diff or the worktree's status"
-        there = set(untracked_outside(entries, root, folder))
-        if strays := sorted(set(ask["untracked"]) & there):
+        there = sorted(set(ask["untracked"]) & set(untracked_outside(entries, root, folder)))
+        if strays := sorted(set(there) - _base_ignored(root, there)):
             return ("untracked outside the change's folder, there before patch round "
                     f"{k} opened: {', '.join(strays)}")  # fmt: skip
         message = factory._git(root, "log", "-1", "--format=%B") or ""

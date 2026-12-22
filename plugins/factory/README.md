@@ -249,9 +249,10 @@ reviewing, and deciding whether to escalate.
   in flight, and one loop runs at a time, under a run lock in the git common dir. **The landing
   never edits code.** A change ejected because its landing review kept changes is built again by
   a patch round (below): `/sdlc-factory:build NNN` offers the kept lines, and its next landing is
-  never clear until a patch round opened since names them (an `unbuilt` signal). The same holds
+  never clear until a done patch round names them (an `unbuilt` signal). The same holds
   for an answer the build doesn't follow, a fix an earlier landing carried
-  (`runs/land-fix-carried`), and a patch round that stopped. A train that ejects or stops a
+  (`runs/land-fix-carried`), a running patch round, whose signal says to wait for it, and one that
+  stopped. A train that ejects or stops a
   change puts it back at its commit as it was before the train, its landing records back in its
   folder; a done patch round on it is amended into that commit (`Patched (patch-<k>): …`) when
   the next train names `commit` for it, before the train records its pre-train commit, so a later
@@ -270,7 +271,7 @@ reviewing, and deciding whether to escalate.
   signal** (a sensitive or irreversible path, `impact: major`, an ESCALATE, an open or assumed
   decision, a finding no person has read, a default the approver settled, an issue someone filed, a resolved conflict no reviewer
   has seen, a path no review read, what the build doesn't follow yet (an answer, changes the last
-  landing review kept, a carried fix, a stopped patch round), acceptance checks not already
+  landing review kept, a carried fix, a running or a stopped patch round), acceptance checks not already
   passed on the build as it stands, a person's step, a change at least `[land] behind` commits
   behind the base branch, skills' cases in
   scope (and any that failed, hit the sandbox, were inconclusive or skipped, or a host scope
@@ -778,10 +779,15 @@ An answer you give at `stage: test`, through `/sdlc-factory:decide`, is one no b
 and a change its landing review kept changes in, or that carries a fix from an earlier landing,
 waits on code no one has written. Each is **unbuilt**: an answer no builder report says
 `- BUILT: D<n>` for since it was raised (or, for a run from before that rule, no builder was sent
-in the loop), a kept landing line no patch round has named since, a carried fix no done patch round
+in the loop), a kept landing line no done patch round has named, a carried fix no done patch round
 made. `ask`, `/sdlc:status` and the board name them (`build answers D<n>`, the card's
 `Answers not built · build it first`), the landing gives an `unbuilt` signal for each, so a batch
 holding one never approves itself, and the way on is `/sdlc-factory:build NNN`.
+
+A patch round is `running` from `patch` until `patch-verdicts --record` ends it `done` or
+`stopped`, and a change lands clear only with none, or a done one. While it runs the landing's
+first `unbuilt` signal is `patch round <k> is running: wait for it, or /sdlc-factory:build NNN if
+its session ended`, a wait and never a stop, so no batch holding it approves itself.
 
 On a change at `stage: test`, `start --for build` offers a **patch round** in place of a restart:
 always for a READY (with nothing to build, your words are the round's, `yes, <words>`), for an
@@ -793,10 +799,13 @@ then the builder, resumed, builds it and says `- BUILT:` for each answer it buil
 branch's `round_check` gates the round's own paths, the run's full-depth reviewers read its diff
 only when it touches a `[review] sensitive` path or passes `[patch] review_lines`, and
 `patch-verdicts --record` ends it, `done` or `stop`. No arbiter runs: changes a reviewer asks for
-stop the round, and the next one offers them as kept. No approver runs either: `decision.md`,
+stop the round, and the next one offers them as kept. A kept line is offered to every round until
+one that names it is done, so the round after one that stopped may find some already built, and
+its report says so. No approver runs either: `decision.md`,
 `spec.md`, the stage and every archived decision stay as they were, and autopilot never opens or
 steps a patch round. A done round's `BUILT` lines count; a round that reads as unreviewed leaves
-its paths in the landing's `unreviewed` signal. The landing then commits the patch with the rest
+its paths in the landing's `unreviewed` signal, on a change a train put back too, until its landing
+commit takes them in. The landing then commits the patch with the rest
 of the change, or, for a change a train put back, amends it into the landing commit. A round
 done before its first landing goes into that landing's own commit, with its `Patched
 (patch-<k>): …` paragraph and its `build/patch-<k>.amended` record, so one `land` takes it and
@@ -1525,7 +1534,8 @@ excludes or the train stops on; one with an acceptance check the read-only list 
 skills' cases in scope, since neither runs unattended; one your `[land] probe` refuses or can't
 read, which only you weigh; one whose own diff sets what a close runs (a `commands` signal), held
 as `it sets what a close runs: only the person's yes lands it`; one with an `unbuilt` signal (an
-answer, kept change, carried fix or stopped patch round the build doesn't follow yet), held as
+answer, kept change or carried fix the build doesn't follow yet, or a running or stopped patch
+round), held as
 `an answer, kept change or patch round the build doesn't follow yet: <the signal>; only the
 person's patch round builds it`, since autopilot never runs a patch round; an open finding (`- FINDING:`), which no person has seen, held as `a
 finding no person has seen: D<n>`; a blocking line autopilot itself answered `add a requirement:`,
@@ -1686,7 +1696,8 @@ code that moves a host's branches, live in `scripts/train.py`, loaded and bound 
 listed in this repo's `[review] sensitive` too; it commits nothing, leaving every commit to
 `landing.py`. The patch round's commands (`patch`, `patch-verdicts`) and their own readers live in
 `scripts/patch_round.py`, loaded and bound the same way, its constants and record readers left in
-`factory.py`, but for its records' names, read in `run_records.py`. Each docstring is its module's
+`factory.py`, but for its records' names and its lifecycle (`PATCH_LIFECYCLE`), read in
+`run_records.py`. Each docstring is its module's
 rules: change a rule
 there, not here.
 

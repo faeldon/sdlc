@@ -161,23 +161,21 @@ def patch_reviews(folder: Path, k: int, roles: list[str]) -> dict[str, dict]:
 
 def patch_kept(root: Path, folder: Path, asks: dict[int, dict]) -> list[str]:
     """The kept lines a patch round is offered (R9), `<round>: <role>: <change>`: the newest
-    landing round's kept lines (`landing.kept_at_landing()`) while no ask names that round, and
-    the changes a stopped patch round's review asked for while no later ask names that round."""
-    named = {kept["round"] for ask in asks.values() for kept in ask["kept"]}
+    landing round's kept lines (`landing.kept_at_landing()`), then the changes each stopped patch
+    round's review asked for, newest first, each until a done round's ask names that round (519
+    R4): a round that stopped, or still runs, may not have built them, so they are offered again."""
+    done = factory.done_patches(root, folder)
+    named = {kept["round"] for k, ask in asks.items() if k in done for kept in ask["kept"]}
     out = []
     seen = factory.landing.kept_at_landing(folder)
     if seen and f"land-{seen['round']}" not in named:
         out += [f"land-{seen['round']}: {line}" for line in seen["lines"]]
     for k in sorted(asks, reverse=True):
-        if not factory.vouched(root, folder, factory.patch_path(folder, k, "stop")):
-            break
-        if f"patch-{k}" in named:
-            break
+        stopped = factory.vouched(root, folder, factory.patch_path(folder, k, "stop"))
+        if not stopped or f"patch-{k}" in named:
+            continue
         reviews = patch_reviews(folder, k, list(factory.run_records.REVIEWERS))
-        asked = [f"patch-{k}: {role}: {c}" for role, r in reviews.items() for c in r["changes"]]
-        if asked:
-            out += asked
-            break
+        out += [f"patch-{k}: {role}: {c}" for role, r in reviews.items() for c in r["changes"]]
     return out
 
 

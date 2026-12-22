@@ -1313,6 +1313,25 @@ def _done_patches(folder: Path, ledger: Path | None) -> set[int]:
     return done
 
 
+# A patch round's lifecycle (519), declared here once: its states, what moves it from one to the
+# next (from, to, the factory command), and the states a landing may take. `None` is no round, as
+# both readers of the state, `patch_reading()` and `factory.py`'s `patch_state()`, give it, so it is
+# no state of its own. Nothing stores the state: it is worked out from the vouched records on every
+# read. Every function that reads it answers for each state in `tests/test_patch_lifecycle.py`'s
+# table.
+PATCH_LIFECYCLE = {
+    "states": ("running", "done", "stopped"),
+    "transitions": (
+        (None, "running", "patch"),
+        ("done", "running", "patch"),
+        ("stopped", "running", "patch"),
+        ("running", "done", "patch-verdicts --record"),
+        ("running", "stopped", "patch-verdicts --record"),
+    ),
+    "lands": (None, "done"),
+}
+
+
 def patch_reading(folder: Path, ledger: Path | None = None) -> dict | None:
     """The newest patch round whose ask record `ledger` vouches for, `{round, state, why}`: a copy
     of `factory.py`'s `patch_state()`, pinned; None with none, or with no ledger (456 R4)."""
