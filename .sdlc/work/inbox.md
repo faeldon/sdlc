@@ -66,24 +66,6 @@ After: 2026-12-21-6
 Theme: landing
 Raised 2026-12-22.
 
-## [2026-12-22-27] [idea] An instruct skill for the queue, and the board's panel named for it
-
-The person's instructions about the queue are recorded only when they say them to a supervisor
-that has read build's words.md, so nothing in the / menu says they exist. The how-to-check words
-and the short name the supervisor drafts are written as shown, with no question asked, though they
-decide how the line is judged later. A /sdlc-factory:instruct skill would take the person's words,
-draft the name, check, rank and the changes or seeds it names, and record the line behind one WAIT
-whose preview is the line as it will be recorded. Bare, it lists the open lines; it re-ranks and
-closes one too, each behind a yes. It belongs to the factory, since the ledger, hold and tell are
-factory.py's and core never runs it. The rules in build's words.md (Words about the queue) move
-into the skill, words.md pointing to it, so plain words to the supervisor follow the same rules and
-ask the same question. A hold or a tell that carries an instruction is still recorded first.
-In the same change, the board's instructions panel, titled "Focus priorities" in board.html's
-instructionsBand() though it lists standing lines as well as ranked ones, is retitled "Your
-instructions", the name status already gives that list.
-Theme: factory
-Raised 2026-12-22.
-
 ## [2026-12-22-19] [nit] Quote closing keywords in the intent's prose in the PR body
 
 Left undone by 527-land-through-a-pull-request, filed as a nit when it landed: The pull request's body is the intent, and GitHub reads its closing keywords there as in a commit: an intent whose prose says "fixes #12" closes that issue on the merge, whatever its `closes:` line says. Quoting such words in the body would stop it.
@@ -161,3 +143,14 @@ Paths: tests/test_skills.py
 Cost: S
 Value: med
 Raised by: 527-land-through-a-pull-request (correctness)
+
+## [2026-12-22-28] [nit] `instruct --set` can't clear a line's check words or name
+
+Left undone by 531-instruct-skill, filed as a nit when it landed: `factory.py instruct --set` can replace a line's how-to-check words or its name but never clear one: an empty file is skipped. The instruct skill says so and offers a close and a new line. A `--clear check|name` would do it, if anyone wants it.
+See .sdlc/work/531-instruct-skill/notes.md in its commit.
+
+Theme: robustness
+Paths: plugins/factory/scripts/factory.py, plugins/factory/skills/instruct/SKILL.md
+Cost: S
+Value: low
+Raised by: 531-instruct-skill
