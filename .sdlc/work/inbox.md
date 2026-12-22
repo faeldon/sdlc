@@ -2,19 +2,6 @@
 
 Seeds, not a backlog. `/sdlc:intent` promotes one into a change.
 
-## [2026-12-22-13] [idea] PR landing: fold a teammate's fixups into the change's commit
-
-In PR mode a reviewer or teammate may push a fixup straight to a change's PR branch. P1
-(2026-12-21-6) refuses such a branch, naming the commits it didn't write. This lets close take them:
-it fetches the branch, fast-forwards the local one when the remote is ahead (refusing when they have
-diverged), and folds the teammate's commits into the change's commit before regenerating the `Close`
-commit, so the PR still holds one change commit and its `Close`, as `closed_changes()` reads them.
-The fold rewrites the branch, so it goes out through P1's `--force-with-lease` push of the change's
-own branch. The design discussion of 2026-12-22 is in 2026-12-21-6's notes.
-After: 2026-12-21-6
-Theme: landing
-Raised 2026-12-22.
-
 ## [2026-12-22-14] [idea] PR landing: pick a change up from its remote branch
 
 `sdlc.py checkout NNN` makes a worktree from `origin/NNN-slug`, so a change in review can be
