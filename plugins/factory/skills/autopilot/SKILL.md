@@ -115,9 +115,9 @@ a seed with an `Issue:` line only when `--seeds` names it, narrowed to the goal)
 `path`, whether a candidate nobody ranked makes one `needed`, its `hash`, `lines` and `problems`),
 `land_auto`, `warnings`, the `question` to ask and `shown`, what its yes approves, which opens
 with the goal and the alternatives, then the bounds, the budgets and the guards, then the ranking:
-its first 20 seeds, and how many more the file holds. A `goal` of null (no goal
-to propose; `question` is null too) means asking the person for one and running `--preview` again with it: there is no question to
-ask yet.
+its first 20 seeds, and how many more the file holds, with how many of those you judged in scope,
+when any. A `goal` of null (no goal to propose; `question` is null too) means asking the person for
+one and running `--preview` again with it: there is no question to ask yet.
 
 **The ranking.** When `ranking.needed` is true, or the person named seeds, draft the run's
 ranking yourself, from your reading of the person's instruction: one order across every

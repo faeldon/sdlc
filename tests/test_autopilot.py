@@ -928,7 +928,9 @@ def test_a_long_ranking_never_hides_the_bounds(
         return 0, data, json.dumps(data)
 
     monkeypatch.setattr(factory, "_sdlc", sdlc)
-    lines = [f"{n}. {i} — normal — judged — why {n}" for n, i in enumerate(ids, 1)]
+    # Judged above the cut, named below it, so the line counts none judged (526).
+    lines = [f"{n}. {i} — normal — {'judged' if n <= 20 else 'named'} — why {n}"
+             for n, i in enumerate(ids, 1)]  # fmt: skip
     path = _ranking(root, "\n".join(lines) + "\n")
 
     def previewed(seeds: list[str]) -> dict:
@@ -955,6 +957,19 @@ def test_a_long_ranking_never_hides_the_bounds(
     assert code == 0 and [r["seed"] for r in begun["ranking"]] == ids, begun
     _ranking(root, "\n".join(lines[:20]) + "\n")
     assert "- … " not in previewed(ids[:20])["shown"], "20 seeds are shown whole"
+
+
+def test_a_cut_ranking_says_how_many_it_hides_were_judged() -> None:
+    """526: past the cut, the last line counts the seeds the supervisor judged in scope among the
+    cut ones alone, never those shown above it."""
+    judged = {1, 2, 3, 21, 24, 27, 30}
+    lines = [{"seed": f"2026-11-22-{n}", "place": n, "priority": "normal",
+              "by": "judged" if n in judged else "named", "why": f"why {n}"}
+             for n in range(1, 31)]  # fmt: skip
+    ranking = {"path": ".sdlc/reports/autopilot-ranking.md", "lines": lines}
+    assert ap.ranking_block(ranking)[-1] == (
+        "- … 10 more (4 judged in scope by the supervisor) in .sdlc/reports/autopilot-ranking.md"
+    )
 
 
 def test_the_preview_asks_nothing_without_a_needed_ranking(

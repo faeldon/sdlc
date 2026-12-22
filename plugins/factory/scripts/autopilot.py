@@ -543,13 +543,16 @@ def ranking_lines(lines: list[dict]) -> list[str]:
 
 def ranking_block(ranking: dict) -> list[str]:
     """`shown`'s block of the ranking, its first `RANKING_SHOWN` seeds and how many more its file
-    holds (520); empty with no ranking. A view alone: the hash and `lines` stay the whole's."""
+    holds (520), with how many of those the supervisor judged in scope, when any (526); empty with
+    no ranking. A view alone: the hash and `lines` stay the whole's."""
     lines = ranking_lines(ranking["lines"])
     if not lines:
         return []
     more = len(lines) - RANKING_SHOWN
+    judged = sum(r["by"] == "judged" for r in ranking["lines"][RANKING_SHOWN:])
+    said = f" ({judged} {RANKED_BY['judged']})" if judged else ""
     return [RANK_HEAD, *lines[:RANKING_SHOWN],
-            *([f"- … {more} more in {ranking['path']}"] if more > 0 else [])]  # fmt: skip
+            *([f"- … {more} more{said} in {ranking['path']}"] if more > 0 else [])]  # fmt: skip
 
 
 # ---------------------------------------------------------------- the goal (231)

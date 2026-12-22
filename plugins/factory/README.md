@@ -1511,15 +1511,16 @@ and writes it to `.sdlc/reports/autopilot-ranking.md` in the main checkout (igno
 `.gitignore` `--preview` leaves there when a ranking is needed or `--seeds` names any, the one thing
 it writes, and the run's own: never written to the register, so a seed the run leaves unbuilt stays
 as unranked as it was). `--preview` reads it into `ranking` and `shown`, which gives the bounds,
-budgets and guards first, then the ranking's first 20 seeds and how many more the file holds; it
-asks nothing while a needed ranking is missing or has a problem, and offers `change the ranking`,
-which approves nothing; `--begin --ranking <hash>` fixes the ranking the preview showed into the
-run's state, refusing one that changed since, and removes the file. The run builds in that order,
-and its summary lists the ranking it ran under. A priority only informs the order and the planner:
-nothing branches on `low`. A seed whose `Issue:` line names a public issue only when `--seeds` names
-it, since its text is an outsider's and nobody reads it before it is built. Such a seed is opened
-with the `closes:` line `/sdlc:intent` writes, so its landing carries the `issue` signal and the
-issue is closed; one whose `Issue:` line can't be read is held before any agent runs.
+budgets and guards first, then the ranking's first 20 seeds and how many more the file holds, with
+how many of those the supervisor judged in scope, when any; it asks nothing while a needed ranking
+is missing or has a problem, and offers `change the ranking`, which approves nothing;
+`--begin --ranking <hash>` fixes the ranking the preview showed into the run's state, refusing one
+that changed since, and removes the file. The run builds in that order, and its summary lists the
+ranking it ran under. A priority only informs the order and the planner: nothing branches on `low`.
+A seed whose `Issue:` line names a public issue only when `--seeds` names it, since its text is an
+outsider's and nobody reads it before it is built. Such a seed is opened with the `closes:` line
+`/sdlc:intent` writes, so its landing carries the `issue` signal and the issue is closed; one whose
+`Issue:` line can't be read is held before any agent runs.
 
 **What it holds**, unlanded, with nothing that depends on it built: a change touching the code
 the run runs, whatever `guards` says, where the plugin is read in place from the repo it lands
