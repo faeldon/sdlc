@@ -123,3 +123,14 @@ To see it: a Tier 2 change whose spec.md holds a fenced block with two lines sta
 Severity: high
 Paths: scripts/sdlc.py
 Theme: robustness
+
+## [2026-12-23-9] [bug] A train ejects a change whose refusal was fixed inside its uncommitted folder
+
+After a landing command refuses a change, `train.py`'s reading retries the step only when `_worktree_print()` in `plugins/factory/scripts/train.py` says the worktree changed since. The print hashes `HEAD`, the status entries and `git diff --binary HEAD`. A change's own folder is untracked until its commit, so its status entry is one `??` line for the whole folder and `git diff HEAD` holds none of its contents: an edit to `spec.md` or any file in it leaves the print as it was. The reading then says "nothing in its worktree changed since it refused" and names `eject`, and the change leaves the train though its cause is gone. The print should hash the untracked files' contents too (the change's folder at least, `runs/` still left out).
+
+To see it: a train whose `commit` step refuses on a fault in the change's folder (an unfilled-looking `spec.md`), fix that file, then `factory.py train`, which still names `eject`. Met on 2026-12-23 by 537, left out of its train after its spec was fixed.
+
+Severity: high
+Paths: plugins/factory/scripts/train.py
+Introduced by: 400-landing-keeps-fix-and-retries-refusal
+Theme: landing
