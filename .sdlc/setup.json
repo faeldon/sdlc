@@ -5,6 +5,7 @@
     "archive.target",
     "cases.run",
     "cases.scope",
+    "checks.timeout",
     "commands.build",
     "commands.build_when",
     "commands.check",
@@ -82,7 +83,7 @@
   },
   "templates": {
     "changelog.md": "sha256:48b581908d580275",
-    "checks.md": "sha256:cf1155146a4722fb",
+    "checks.md": "sha256:4462fa717054c6c2",
     "direction.md": "sha256:d20b7597c9e2f776",
     "findings.md": "sha256:3184b40a834fcc2f",
     "inbox.md": "sha256:77c328fccf86dfd3",

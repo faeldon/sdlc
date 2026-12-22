@@ -99,6 +99,9 @@ attribution = false                         # unset until setup asks: false hide
 push = ["close", "release"]                 # optional: the steps that push main, inside their own approval; unset = both with archive.target github, else []
 nudge_after_changes = 1                     # the default: status says Unpushed once this many closed changes aren't on the remote; 0 = off
 
+[checks]
+timeout = 300                               # the default: seconds one acceptance check may run, 1 to 1800; read from the base branch
+
 [cases]
 scope = "./cases scope {base} {checkout}"   # optional, with run: offline and free, the cases a change's diff calls for, as JSON
 run = "./cases run {base} {checkout} {out}" # optional, with scope: paid, behind run-cases' prompt; ends with its Skill evals note
@@ -1258,7 +1261,8 @@ on: fix what it names, then `/sdlc-factory:land`, or by hand `/sdlc:ship` before
 `/sdlc:close` after. After the landing's yes no session acts on it: `factory.py train --run`,
 started in the background by `/sdlc-factory:land`, takes each step itself, ejects a change the gate
 found at fault and lands the rest, and stops at any other ejection, a train stop, checks to run
-again as stacked or a refused push, recording the stop and the way on in the change's
+again as stacked (its own run of them ran out of time, or they changed since the yes) or a
+refused push, recording the stop and the way on in the change's
 `runs/land-step.md`. The landing never edits code: a change whose landing review kept changes, or
 whose build doesn't follow an answer yet (the card's `Answers not built` row, an `unbuilt` signal at the
 landing, as a running patch round is), goes back to `/sdlc-factory:build NNN`, whose patch round
@@ -1409,9 +1413,19 @@ holds and the reading: they make, take or remove none.
 
 A change may keep its **acceptance checks** in `.sdlc/work/NNN-slug/checks.md`: proof that only a
 deliberate revert could break, which the suite shouldn't carry forever. Each `## ` section is one
-check holding one `sh` block, which passes when it exits 0 within 300 seconds and leaves the
+check holding one `sh` block, which passes when it exits 0 within its time limit and leaves the
 working tree as it found it. `sdlc.py checks NNN` lists them and runs nothing; `sdlc.py accept NNN`
-runs each from the change's checkout root. Every check `accept` runs is told `SDLC_BASE`, the
+runs each from the change's checkout root. The limit is `[checks] timeout`, whole seconds from 1 to
+1800, 300 when unset, read from the base branch's committed config, so a change can't raise the
+default it is judged under. A check sets its own, longer or shorter, with one line of its section
+outside any fence, `Timeout: 600`, in the same range; any other value, or a second such line, is a
+problem in the file, and the limit is never off. `checks`, `accept` and `preflight` give each
+check's `timeout` and whether its own line set it (`timeout_set`). A check past its limit is
+stopped with everything it started and is never a pass, but it isn't a failure either: `accept`
+marks it `timed_out`, and the whole run too when nothing but timeouts kept it from passing. The
+factory's record, `build/land-accept.md`, then says `Verdict: FAIL` with a `Timed out: <name>
+(<n>s)` line under it, and a train that meets one as stacked stops, asking you to run it again or
+raise the limit. Every check `accept` runs is told `SDLC_BASE`, the
 commit the change's own work sits on: its merge base with the base branch, or, while a landing
 train has it stacked, the commit below its own, which the factory passes as
 `accept --base <commit>` (refused unless it is an ancestor of `HEAD`). With no base found the
@@ -2242,7 +2256,8 @@ the distinct red gates over a prefix of more than one change, which a train must
 once though every change in the prefix names it, with `per_change`; `base_moves`, each change's last
 `MOVES:` (a train change's is its train's: the moves seen while landing, not a train total), with
 `per_change` and the changes with any; `accept_stops`, the attempts in `build/land-accept.md` a
-person ran (at the landing's Step 3, or behind a train's `accept` stop), each a stop for the
+person ran (at the landing's Step 3, behind a train's `accept` stop, or after a check that ran out
+of time as stacked), each a stop for the
 person, with `per_change` and the changes with any (an attempt run unasked isn't counted: the
 build's `precheck`'s, run or held, marked `By: precheck`; the train loop's, on a change as stacked,
 `By: train`; autopilot's, before its train, `By: autopilot`; a loop's attempt recorded before its

@@ -193,7 +193,10 @@ def sdlc_stand_in(factory, sdlc):
     file `factory.sdlc_path()` names (R2), under the env the real call gives its child (R1)."""
     real = factory._sdlc
 
-    def _sdlc(args: list[str], cwd: Path, *, pinned: bool = False, cpus: int | None = None):
+    def _sdlc(
+        args: list[str], cwd: Path, *, pinned: bool = False, cpus: int | None = None,
+        timeout: int | None = None,
+    ):  # fmt: skip
         path, why = factory.sdlc_path()
         if path is None:
             return 1, None, why or ""

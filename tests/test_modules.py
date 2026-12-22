@@ -145,6 +145,8 @@ LANDING_NAMES = {
     # land-checks` asks before it runs and hashes the file it files a judgement of.
     "checks_clearance",
     "checks_sha",
+    # 529 R15: a check's own limit in the landing's words, which the approver's prompt gives too.
+    "limit_said",
     # 308 R7: the landing's acceptance checks cleared before ready, beside `_accept_state()`.
     "cmd_precheck",
     # 415: what can never land, by 405's `_base_ignored()`, which a round's snapshot leaves out.
@@ -2460,6 +2462,13 @@ GATE_RECORDS = [
     "Exit: 0\n\nLast 80 lines of its output:\n\n    Scope: full\n\n## Attempt 2\n\n"
     "Verdict: PASS\nCommand: ./check.sh\nExit: 0\n\nLast 80 lines of its output:\n\n"
     "    Scope: round\n",
+    # 529: a check out of time, named in the attempt's header; a `Timed out:` line a check printed
+    # is indented, so never read as the record's.
+    "ACCEPT: FAIL\n\n## Attempt 1\n\nVerdict: FAIL\nBuild: abc\nBy: train\n"
+    "Timed out: The tables match (300s), It builds (5s)\n\n"
+    "- The tables match: timed out after 300s\n    Timed out: nothing (1s)\n\n"
+    "## Attempt 2\n\nVerdict: FAIL\nBuild: abc\n\n- It broke: exit 1, failed\n"
+    "    Timed out: The tables match (300s)\n",
 ]
 
 
@@ -2503,19 +2512,24 @@ def test_park_records_read_back_what_the_factory_writes() -> None:
 
 @pytest.mark.parametrize("text", GATE_RECORDS)
 def test_both_gate_readers_read_the_command_and_tail_alike(tmp_path, text) -> None:
-    """187 R19: `read_gate_attempts()` reads each attempt's command, scope (321 R7) and output
-    tail as `factory.py`'s `read_gate_file()` does, so the board's badge says what the factory
-    would."""
+    """187 R19: `read_gate_attempts()` reads each attempt's command, scope (321 R7), the checks
+    that ran out of time (529 R9) and output tail as `factory.py`'s `read_gate_file()` does, so
+    the board's badge says what the factory would."""
     records = _load("run_records_gate", RECORDS_PY)
     factory = _load("run_records_gate_theirs", FACTORY_PY)
     path = tmp_path / "gate.md"
     path.write_text(text, encoding="utf-8", newline="\n")
     theirs = factory.read_gate_file(path)["attempts"]
     ours = records.read_gate_attempts(text)
-    keys = ("verdict", "build", "exit", "command", "scope", "tail")
+    keys = ("verdict", "build", "exit", "command", "scope", "timed_out", "tail")
     # What only the factory reads, the tree and changed paths a landing may reuse (484 R1), aside.
     assert [{k: a[k] for k in keys} for a in ours] == [{k: a[k] for k in keys} for a in theirs]
     assert all("Exit: 7" not in str(a["exit"]) for a in ours), "a tail line is never the record's"
+    named = [a["timed_out"] for a in ours]
+    if text.startswith("ACCEPT: "):
+        assert named == ["The tables match (300s), It builds (5s)", None], named
+    else:
+        assert set(named) == {None}, named
 
 
 def test_land_ask_re_reads_the_factorys_path(tmp_path) -> None:

@@ -145,6 +145,7 @@ READS_CONFIG = {
         "work.register",
         "review.sensitive",
         "review.irreversible",
+        "checks.timeout",
     ],
     "sdlc:close": [
         "commands.close_list",

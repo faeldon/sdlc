@@ -150,12 +150,12 @@ may have touched what they check. They are `preflight`'s `checks` part from Step
 nothing.
 
 With none listed, say "no acceptance checks" and go on. Otherwise show each check's name and its
-command, as listed, with each line of the part's `warnings` naming it, and only then run `sdlc.py accept <NNN> --shipping`, the same way. It has no rule here on
+command, as listed, with its limit when its own line sets it (`timeout_set`: `limit <timeout>s`) and each line of the part's `warnings` naming it, and only then run `sdlc.py accept <NNN> --shipping`, the same way (in the background when their `timeout`s add up past ten minutes). It has no rule here on
 purpose: an agent may have written those commands, so the person sees them above and answers the
 prompt it raises. It runs each from the checkout root and must exit 0. A check fails when its
-command exits non-zero, times out, or leaves the working tree changed (`left`). **A failure stops
+command exits non-zero or leaves the working tree changed (`left`). **A failure stops
 here, as a failing gate does:** report each failing check's name, `output` and `left`. A problem in
-`checks.md` itself, which the `checks` part reports, stops here too.
+`checks.md` itself, which the `checks` part reports, stops here too. **So does a check with `timed_out` true, reported as timed out at its limit, never as failed,** with its two ways on: run `accept` again, never unasked (a check can be a paid build), or raise the limit, by a `Timeout: <seconds>` line in its section or `checks.timeout` in the base branch's config (at most 1800).
 
 **Then the skills' own cases,** in `cases.md`, when `branches` names it.
 
@@ -467,7 +467,7 @@ so rather than commit it.
 ## Step 7 — Report and stop
 
 Report: the commit sha and subject, which checks ran and their results, each acceptance check by
-name and its result (or that the change has none), whether the slow gate ran and what it said, how many findings there were by rank and pass and what became of each, the fixes made inside the yes and what the rerun said of them, whether the diff was deep and the fresh reviewer ran (and how many of its findings held), which passes `branches` named (security, behaviour, UI, UX) ran or were skipped and why, the bugs filed by id, which context docs were updated (or
+name and its result, passed, failed or timed out (or that the change has none), whether the slow gate ran and what it said, how many findings there were by rank and pass and what became of each, the fixes made inside the yes and what the rerun said of them, whether the diff was deep and the fresh reviewer ran (and how many of its findings held), which passes `branches` named (security, behaviour, UI, UX) ran or were skipped and why, the bugs filed by id, which context docs were updated (or
 that none needed it), the release impact recorded, each undone item and where it went (the seed's
 title, or dropped and why), the nits recorded and retired by id, and anything else deliberately
 deferred. Be explicit that nothing was pushed and nothing was deployed.

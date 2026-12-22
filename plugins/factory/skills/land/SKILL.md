@@ -80,7 +80,7 @@ a loop landing it now: say so, that `train --cancel` stops it after the step in 
 depends on), or those named: `batch`, each with its `intent` (its `title`, `problem` and
 `outcome`, quoted from its `intent.md`), its decision, the impact its approver proposed,
 the others it `overlaps`, its `signals`, and what the yes approves for it: `checks` (each
-acceptance check's `name` and `command`, and `passed`, true when its `precheck` passed them on
+acceptance check's `name` and `command`, its own `timeout` if it sets one, and `passed`, true when its `precheck` passed them on
 the build as it stands), `person` (each person's step its builder reports
 name, `- PERSON:`, for the person to run or confirm, never a check and never run by the loop),
 `cases` (the skills' cases in `scope`, with `cap_usd`,
@@ -118,7 +118,7 @@ Step 2, records what that question shows and names the file holding it whole); a
 Show the batch in its order. Open each change with what it is, its `intent` quoted as the script
 gives it, never summarised: its name and `title`, then its Problem and its Outcome. Then its
 decision, its impact, the changes it overlaps (where a rebase may conflict), and each signal.
-Under each change, what the yes approves for it, each part only when it has one: each acceptance check's name and its command, as written, and that it passed on the build as it stands when `passed`; each person's step, as written,
+Under each change, what the yes approves for it, each part only when it has one: each acceptance check's name and its command, as written, its limit if it sets one, and that it passed on the build as it stands when `passed`; each person's step, as written,
 which the person runs or confirms before answering (a step they couldn't do is `leave one out`);
 the skills' cases in scope and their cap (`at most $<cap_usd>`, a paid run, or `cap unknown`
 when a host's scope is `unread` and its `cap_usd` null); each undone item and its
@@ -333,7 +333,8 @@ commands, and only one loop runs at a time (the run lock). The steps:
   round (`--task land-mend --role <role>`).
 - **`accept`**: the change's acceptance checks again on its commit as stacked (`accept <NNN>`),
   only while the reading clears them, read again from `checks.md` just before the run; a check
-  that fails is the landing round's to read, an ejection with `cause` `review`.
+  that fails is the landing round's to read, an ejection with `cause` `review`. One only
+  out of time stops there too, for the person to run again (`resume.md`).
 - **`checks`**: a `checks.md` changed since the yes whose every added or edited command passes the
   read-only list: the approver, in a fresh session, judges the changes (`agent <NNN> --task
   land-checks`), its reply filed in `.sdlc/work/NNN-slug/build/land-<n>.checks.md` under the hash
@@ -365,7 +366,7 @@ archived), ejected (why, in the script's words; whether the loop made it on a ga
 changes its landing review kept, `/sdlc-factory:build <NNN>`, whose patch round builds them,
 then `/sdlc-factory:land <NNN>`; otherwise `/sdlc-factory:land <NNN>` once fixed, and `/sdlc:ship <NNN>`
 from its worktree only where the reason says `ship it by hand`), put back by a stop,
-excluded, or not reached. For a landed change, each acceptance check and its result (and again as stacked), the
+excluded, or not reached. For a landed change, each acceptance check and its result, passed, failed or timed out (and again as stacked), the
 cases' score or why they were skipped (run before any stack), each undone item's disposition and
 where it went (the seed's id, in the register once it closed), and each decision confirmed. Say
 what was pushed, or that nothing was, and that nothing was tagged.

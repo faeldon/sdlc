@@ -996,9 +996,11 @@ def _step_change(tmp_path: Path, monkeypatch, kind: str, slots: int = 6) -> tupl
         (folder / "decision.md").write_text("DECISION: READY\n\nIt holds.\n", encoding="utf-8")
     _stage(folder, "test" if kind == "accept" else "build")
 
-    def sdlc(args, cwd, *, pinned=False, cpus=None):
+    def sdlc(args, cwd, *, pinned=False, cpus=None, timeout=None):
         if args[0] == "preflight":
             return 0, {"checks": {"checks": [{"name": "It holds", "command": "true"}]}}, ""
+        if args[0] == "checks":  # what the checks may take (529 R14), read before they run
+            return 0, {"checks": [{"name": "It holds", "command": "true", "timeout": 300}]}, ""
         told.append(str(cpus))
         return 0, dict(PASSED), ""
 

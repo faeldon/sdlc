@@ -1478,6 +1478,74 @@ def test_failing_acceptance_checks_as_stacked_eject_only_that_change(tmp_path, c
     assert len([s for s in _first_parent(root) if s.startswith("Close ")]) == 1
 
 
+def _slow_once_stacked(tmp_path: Path) -> tuple[Path, list[Path], Path]:
+    """Two ready changes, aa and bb; bb's check passes alone and, once aa is under it, outlives
+    the second it asks for until `warm` exists, as a check does whose first build is slow."""
+    root, trees = _three(tmp_path, check="true", n=2)
+    warm = tmp_path / "warm"
+    (_folder(trees[1]) / "checks.md").write_text(
+        "# Checks\n\n> Acceptance checks.\n\n## The tables match\n\nTimeout: 1\n\n"
+        f"```sh\ntest ! -f aa.txt || test -f '{warm.as_posix()}' || sleep 5\n```\n",
+        encoding="utf-8",
+    )
+    return root, trees, warm
+
+
+@needs_uv
+@pytest.mark.parametrize("then", ["run it again", "leave it out"])
+def test_a_stacked_check_out_of_time_pauses_the_train(tmp_path, capsys, monkeypatch, then) -> None:
+    """529 R11, R12: change 2's check passes alone and runs out of time once stacked: the loop
+    stops with cause `review`, ejecting nothing, and says it ran out of time, which check, its
+    limit and the record, never that it failed or to ship it by hand; its way on is that rerun
+    first, then leaving it out. A rerun that passes lands both with no ejection; the landing
+    rerun instead leaves change 2 out, as any review stop does."""
+    root, trees, warm = _slow_once_stacked(tmp_path)
+    fake_claude(tmp_path, monkeypatch)
+    _to_the_stack(root, capsys, trees)
+    code, out, _ = _loop(root, capsys)
+    assert code == 1 and not out["ejected"], out
+    stopped = out["stopped"]
+    two = trees[1].name
+    assert (stopped["next"], stopped["cause"], stopped["change"]) == ("eject", "review", two), out
+    why = stopped["reason"]
+    for said in ("ran out of time", "The tables match (1s)", "build/land-accept.md",
+                 "run them again", "raise the limit"):  # fmt: skip
+        assert said in why, why
+    assert "failed" not in why and "ship it by hand" not in why, why
+    way = stopped["way_on"]
+    assert way.startswith("factory.py accept 002, then rerun /sdlc-factory:land"), way
+    assert way.index("factory.py accept 002") < way.index("leave 002 out"), way
+    if then == "run it again":
+        warm.write_text("", encoding="utf-8")
+        code, ran = _run(capsys, factory.cmd_accept, trees[1], "002")
+        assert (code, ran["verdict"], ran["timed_out"]) == (0, "PASS", False), ran
+        code, out, _ = _loop(root, capsys)
+        assert (code, out.get("done")) == (0, True) and not out["ejected"], out
+        assert out["landed"] == [t.name for t in trees], out
+        return
+    code, ejected = _run(capsys, factory.train.cmd_train, root, eject=two)
+    assert code == 0 and ejected["cause"] == "review", ejected
+    code, out, _ = _loop(root, capsys)
+    assert (code, out["landed"]) == (0, [trees[0].name]), out
+    assert [(e["change"], e["reason"]) for e in out["ejected"]] == [(two, why)], out
+
+
+@needs_uv
+def test_a_timeout_beside_another_fault_isnt_only_a_rerun(tmp_path, capsys, monkeypatch) -> None:
+    """529 R12: with another problem in the round, running the checks again wouldn't land the
+    change, so the reading gives no timeout to run again and the way on doesn't offer it."""
+    root, trees, _ = _slow_once_stacked(tmp_path)
+    _to_the_stack(root, capsys, trees)
+    late = drive_train(factory, root, capsys, until=lambda r: r.get("next") == "eject")[-1]
+    assert late["timed_out"] == "The tables match (1s)", late
+    monkeypatch.setattr(factory, "edit_problems", lambda root, folder: ["an agent edited spec.md"])
+    code, both = _run(capsys, factory.train.cmd_train, root)
+    assert both["next"] == "eject" and not both.get("timed_out"), both
+    assert "ran out of time" in both["reason"] and "edited spec.md" in both["reason"], both
+    stopped = factory.train._run_plan(root, both)[1]
+    assert "factory.py accept" not in stopped["way_on"], stopped
+
+
 @pytest.mark.parametrize(
     ("entry", "given"),
     [
@@ -4228,6 +4296,45 @@ def test_the_approvers_answer_decides_a_changed_check(
     assert (found["clear"], found["step"]) == (clear, step), found
     assert said in found["why"] and "checks.md changed since the yes" in found["why"], found
     assert found["changed"] == [current[1]] and found["off_list"] == [], found
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    ("before", "after", "told"),
+    [
+        (None, 600, 'Its file: "test -f bb.txt" (limit 600s)'),
+        (600, 900, 'Its file: "test -f bb.txt" (limit 900s)'),
+        (600, None, 'Its file: "test -f bb.txt"'),
+        (None, None, None),
+        (600, 600, None),
+    ],
+    ids=["added", "changed", "removed", "never-had-one", "kept"],
+)
+def test_a_changed_limit_is_a_changed_check(tmp_path, monkeypatch, before, after, told) -> None:
+    """529 R15: a check whose own `Timeout:` line was added, changed or removed since the yes is
+    an edited check: the approver judges it, told the limit, before it runs unattended. An entry
+    from before 529 holds no limits, and reads as a check that set none; a check whose limit is
+    the repo's is never edited by the repo's moving."""
+    own = {} if after is None else {"timeout": after}
+    current = [{**APPROVED[0], "timeout": 1200, "timeout_set": False, **own}]
+    if own:
+        current[0]["timeout_set"] = True
+    other = {"name": "Says it", "command": "grep -q bb bb.txt", "timeout": 1200,
+             "timeout_set": False}  # fmt: skip
+    tree, folder, mine = _judging(tmp_path, monkeypatch, [*current, other])
+    kept = {"name": other["name"], "command": other["command"]}
+    mine["checks"] = [{**APPROVED[0], **({} if before is None else {"timeout": before})}, kept]
+    found = factory.landing.checks_clearance(tree, folder, mine)
+    assert found["changed"] == ([{**APPROVED[0], **own}] if told else []), found
+    assert (found["clear"], found["step"]) == (False, "checks"), found
+    if told is None:
+        return
+    monkeypatch.setattr(factory.train, "train_names", lambda root, folder: ({}, mine))
+    prompt = factory._land_task(tree, folder, "land-checks", "approver")[0]
+    assert f"Added or edited: {told}. Removed" in prompt, prompt
+    assert prompt.count(f"(limit {before}s)") == (0 if before is None else 2), prompt
+    _judged(folder, "CHECKS: HARMLESS\n\nIt only reads.\n")
+    assert factory.landing.checks_clearance(tree, folder, mine)["clear"], "read-only, and judged"
 
 
 @pytest.mark.portable

@@ -412,6 +412,12 @@ CONFIG_KEYS: dict[str, dict[str, object]] = {
         # branch and not on the remote; 0 turns the nudge off.
         "nudge_after_changes": 1,
     },
+    # A change's acceptance checks (`checks.md`), read from the base branch's config.
+    "checks": {
+        # Seconds one check may run, 1 to 1800 (`INT_MAX`), when its own `Timeout:` line sets none.
+        # Never off: a hung check is stopped rather than holding ship or a train (529).
+        "timeout": 300,
+    },
     # A host's own skills' cases (313), read only from the base branch's config, both or neither.
     "cases": {
         # Offline and free by the host's contract, run for a change by `preflight`, `ship`,
@@ -464,9 +470,12 @@ LIST_KEYS = (*DOC_LISTS, "version_files", *COMMAND_LISTS, *REVIEW_LISTS, *KIND_L
 # Every key that holds a whole number, with its least value where that isn't 0.
 INT_KEYS = (
     "after_releases", "due_after_changes", "due_after_days", "idle_minutes", "stop_allowance",
-    "nudge_after_changes",
+    "nudge_after_changes", "timeout",
 )  # fmt: skip
-INT_MIN = {"idle_minutes": 1}
+INT_MIN = {"idle_minutes": 1, "timeout": 1}
+# The most one may hold, where there is a most: a check's limit stops at the gate's and the
+# deploy's, so a typo never holds a landing for hours.
+INT_MAX = {"timeout": 1800}
 # Every key that holds true or false.
 BOOL_KEYS = ("transcripts", "attribution", "close_cleanup_runs")
 # The steps `git.push` may name.
@@ -691,11 +700,13 @@ def _apply_config(cfg: dict, data: dict) -> list[str]:
                     what = "commands" if key in COMMAND_LISTS else "paths"
                     warnings.append(f"{section}.{key} must be a list of {what}")
             elif key in INT_KEYS:
-                least = INT_MIN.get(key, 0)
-                if isinstance(value, int) and not isinstance(value, bool) and value >= least:
+                least, most = INT_MIN.get(key, 0), INT_MAX.get(key)
+                whole = isinstance(value, int) and not isinstance(value, bool)
+                if whole and value >= least and (most is None or value <= most):
                     cfg[section][key] = value
                 else:
-                    warnings.append(f"{section}.{key} must be a whole number, {least} or more")
+                    span = f"{least} or more" if most is None else f"from {least} to {most}"
+                    warnings.append(f"{section}.{key} must be a whole number, {span}")
             elif key == "push":
                 if isinstance(value, list) and all(v in PUSH_POINTS for v in value):
                     cfg[section][key] = value
@@ -977,7 +988,9 @@ def cmd_config(root: Path) -> int:
         # This checkout's lists; ship's `risk` reads the base branch's, which a change can't edit.
         "review": cfg["review"],
         "git": cfg["git"],
-        # This checkout's; `_cases_report()` reads the base branch's, which a change can't edit.
+        # This checkout's; `_limited()` and `_cases_report()` read the base branch's, which a change
+        # can't edit.
+        "checks": cfg["checks"],
         "cases": cfg["cases"],
         # Whether intent may offer to hand the change to the factory: settings files alone.
         "factory": dict(zip(("enabled", "scope"), factory_enabled(home), strict=True)),
@@ -1911,8 +1924,14 @@ def open_items(folder: Path) -> list[dict]:
 # sees the commands and answers a prompt before they run.
 CHECKS = "checks.md"
 SH_FENCE_RE = re.compile(r"^\s*(```|~~~)\s*sh\s*$")
-CHECK_TIMEOUT = 300  # seconds for one check; a hung one fails rather than holds ship
 CHECK_OUTPUT_LINES = 40
+# A check's own time limit, a line of its section outside any fence, over the repo's `[checks]
+# timeout` and within the same range (529).
+CHECK_LIMIT_RE = re.compile(r"^Timeout:\s*(.*?)\s*$")
+CHECK_LIMIT_RULE = (
+    f"`Timeout:` must be a whole number of seconds from {INT_MIN['timeout']} to "
+    f"{INT_MAX['timeout']}"
+)
 # A check naming `merge-base` as a word compares against the merge base, which takes in the
 # change below once a landing train stacks this one (511): warned, never refused.
 MERGE_BASE_RE = re.compile(r"(?<![\w-])merge-base(?![\w-])")
@@ -1926,8 +1945,9 @@ MERGE_BASE_WARNING = (
 def acceptance(folder: Path) -> dict:
     """A change's acceptance checks, in file order, what's wrong with its checks.md, and the
     `warnings`, one for each check naming `merge-base` (`MERGE_BASE_RE`), which never refuse.
-    Never raises: an unreadable or malformed file is a problem, and a section with one is left
-    out."""
+    A check whose section sets its own limit holds it as `timeout`; `_limited()` fills in the
+    rest. Never raises: an unreadable or malformed file is a problem, and a section with one is
+    left out."""
     path = folder / CHECKS
     out: dict = {"path": CHECKS, "exists": path.is_file(), "checks": [], "problems": [],
                  "warnings": []}  # fmt: skip
@@ -1941,7 +1961,7 @@ def acceptance(folder: Path) -> dict:
     if is_unfilled(path):
         out["problems"].append(f"{CHECKS} is still the template: fill it or delete it")
         return out
-    sections: list[tuple[str | None, list[str]]] = [(None, [])]
+    sections: list[tuple[str | None, list[str], list[str]]] = [(None, [], [])]
     fence: list[str] | None = None
     sh = False
     for line in text.splitlines():
@@ -1956,12 +1976,14 @@ def acceptance(folder: Path) -> dict:
         if fence is not None:
             fence.append(line)
         elif line.startswith("## "):
-            sections.append((line[3:].strip(), []))
+            sections.append((line[3:].strip(), [], []))
+        elif m := CHECK_LIMIT_RE.match(line):
+            sections[-1][2].append(m.group(1))
     if fence is not None:
         out["problems"].append(f"{CHECKS}: a fenced block is never closed")
         return out
     seen: set[str] = set()
-    for name, blocks in sections:
+    for name, blocks, limits in sections:
         if name is None:
             if blocks:
                 out["problems"].append(f"{CHECKS}: an `sh` block above the first `## ` check")
@@ -1971,14 +1993,47 @@ def acceptance(folder: Path) -> dict:
             wrong.append("its name is used twice")
         if len(blocks) != 1:
             wrong.append(f"holds {len(blocks)} `sh` blocks, not one")
+        limit = _check_limit(limits[0]) if limits else None
+        if len(limits) > 1:
+            wrong.append(f"holds {len(limits)} `Timeout:` lines, not one: {CHECK_LIMIT_RULE}")
+        elif limits and limit is None:
+            wrong.append(CHECK_LIMIT_RULE)
         seen.add(name)
         if wrong:
             out["problems"] += [f"{CHECKS}: ## {name}: {w}" for w in wrong]
             continue
-        out["checks"].append({"name": name, "command": blocks[0]})
+        own = {} if limit is None else {"timeout": limit}
+        out["checks"].append({"name": name, "command": blocks[0], **own})
         if MERGE_BASE_RE.search(blocks[0]):
             out["warnings"].append(f"{CHECKS}: ## {name}: {MERGE_BASE_WARNING}")
     return out
+
+
+def _check_limit(text: str) -> int | None:
+    """The seconds a `Timeout:` line asks for, or None when it isn't a whole number in the range
+    `[checks] timeout` may hold: the limit can be raised, never turned off."""
+    if not re.fullmatch(r"[0-9]{1,9}", text):
+        return None
+    seconds = int(text)
+    return seconds if INT_MIN["timeout"] <= seconds <= INT_MAX["timeout"] else None
+
+
+def _limited(root: Path, path: Path) -> dict:
+    """`acceptance()` with each check's `timeout`, the seconds that apply to it, and
+    `timeout_set`, whether its own line set it. The rest take `[checks] timeout` from the base
+    branch's committed config (`_config_at()`), as the gate takes its command, so a change can't
+    raise the default it is judged under; the shipped default with no base or one that won't
+    parse."""
+    found = acceptance(path)
+    home = main_root(root)
+    trunk = load_config(home)[0]["git"]["base"]
+    cfg = (_config_at(home, f"refs/heads/{trunk}") if trunk else None) or CONFIG_KEYS
+    default = cfg["checks"]["timeout"]
+    found["checks"] = [
+        {**c, "timeout": c.get("timeout", default), "timeout_set": "timeout" in c}
+        for c in found["checks"]
+    ]
+    return found
 
 
 # A change's review findings: each `## F<n>. [rank] [pass] title` section of its findings.md, which
@@ -3808,7 +3863,7 @@ def cmd_checks(root: Path, ident: str) -> int:
     path = _one_change(root, ident)
     if path is None:
         return 1
-    found = _checks_report(path)
+    found = _checks_report(root, path)
     print(json.dumps(found, indent=2, ensure_ascii=False))
     return 1 if found["problems"] else 0
 
@@ -3822,9 +3877,9 @@ def cli_checks(root: Path, home: Path, args) -> int:
     return cmd_checks(root, args.id)
 
 
-def _checks_report(path: Path) -> dict:
-    """A change's acceptance checks, for `checks` and `preflight`."""
-    return {"change": path.name, **acceptance(path)}
+def _checks_report(root: Path, path: Path) -> dict:
+    """A change's acceptance checks, each with its limit, for `checks` and `preflight`."""
+    return {"change": path.name, **_limited(root, path)}
 
 
 def _findings_report(path: Path) -> dict:
@@ -3903,20 +3958,22 @@ def _accept_base(root: Path, checkout: Path, given: str | None) -> tuple[str | N
 
 def cmd_accept(root: Path, ident: str, base: str | None = None) -> int:
     """Run a change's acceptance checks from its checkout root, each through `sh -c`, and say
-    which pass. A check passes when it exits 0 within CHECK_TIMEOUT and leaves the working tree as
-    it found it: ship commits that tree. Each is told `SDLC_BASE` (`_accept_base()`, over any
-    value inherited), or has it taken out when no base is found; a `base` that names no ancestor
-    of `HEAD` is refused before any check runs. Never in ALLOW_RULES or a skill's allowed-tools,
-    since an agent may have written the commands: a person sees them listed and answers a prompt
-    first."""
+    which pass. A check passes when it exits 0 within its limit (`_limited()`) and leaves the
+    working tree as it found it: ship commits that tree. One stopped at its limit is `timed_out`,
+    and so is a run that only timeouts kept from passing (529). Each is told `SDLC_BASE`
+    (`_accept_base()`, over any value inherited), or has it taken out when no base is found; a
+    `base` that names no ancestor of `HEAD` is refused before any check runs. Never in ALLOW_RULES
+    or a skill's allowed-tools, since an agent may have written the commands: a person sees them
+    listed and answers a prompt first."""
     path = _one_change(root, ident)
     if path is None:
         return 1
-    found = acceptance(path)
+    found = _limited(root, path)
     checkout = checkout_of(path)
     sha, refused = _accept_base(root, checkout, base)
     if refused:
-        report = {"change": path.name, "checks": [], "passed": False, "base": None}
+        report = {"change": path.name, "checks": [], "passed": False, "timed_out": False,
+                  "base": None}  # fmt: skip
         print(json.dumps({**report, "problems": [refused], "warnings": found["warnings"]},
                          indent=2, ensure_ascii=False))  # fmt: skip
         return 1
@@ -3933,6 +3990,7 @@ def cmd_accept(root: Path, ident: str, base: str | None = None) -> int:
     for check in found["checks"]:
         # Per check, so one that leaves the tree changed fails alone.
         before = _status_lines(checkout)
+        limit, timed_out = check["timeout"], False
         start = datetime.now(UTC)
         try:
             # In a process group of its own, so a timeout ends all it started (458).
@@ -3947,11 +4005,11 @@ def cmd_accept(root: Path, ident: str, base: str | None = None) -> int:
                 env=host_env(env),
                 **_own_group(),
             )
-            stdout, stderr = _communicate_whole(proc, CHECK_TIMEOUT)
+            stdout, stderr = _communicate_whole(proc, limit)
             code, output = proc.returncode, (stdout or "") + (stderr or "")
         except subprocess.TimeoutExpired as e:
-            code = None
-            output = f"{text(e.stdout)}{text(e.stderr)}\ntimed out after {CHECK_TIMEOUT}s"
+            code, timed_out = None, True
+            output = f"{text(e.stdout)}{text(e.stderr)}\ntimed out after {limit}s"
         except OSError as e:
             code, output = None, f"didn't run: {e}"
         seconds = round((datetime.now(UTC) - start).total_seconds(), 1)
@@ -3962,13 +4020,20 @@ def cmd_accept(root: Path, ident: str, base: str | None = None) -> int:
                 "command": check["command"],
                 "exit": code,
                 "passed": code == 0 and not left,
+                "timed_out": timed_out,
+                "timeout": limit,
+                "timeout_set": check["timeout_set"],
                 "seconds": seconds,
                 "left": left,
                 "output": "\n".join(output.splitlines()[-CHECK_OUTPUT_LINES:]),
             }
         )
     passed = not found["problems"] and all(r["passed"] for r in results)
-    report = {"change": path.name, "checks": results, "passed": passed, "base": sha}
+    slow = not passed and not found["problems"] and all(
+        r["passed"] or r["timed_out"] for r in results
+    )  # fmt: skip
+    report = {"change": path.name, "checks": results, "passed": passed, "timed_out": slow,
+              "base": sha}  # fmt: skip
     print(json.dumps({**report, "problems": found["problems"], "warnings": found["warnings"]},
                      indent=2, ensure_ascii=False))  # fmt: skip
     return 0 if passed else 1
@@ -11793,7 +11858,7 @@ def cmd_preflight(root: Path, ident: str) -> int:
         "undone": _undone_report(root, path),
         "nits": _nits_report(root, path, None),
         "closes": _closes_report(root, path),
-        "checks": _checks_report(path),
+        "checks": _checks_report(root, path),
         "findings": _findings_report(path),
         "risk": _risk_report(root, path),
         "context": _context_report(checkout, trunk),

@@ -626,8 +626,9 @@ def warnings_by_check(checks: list[dict], warnings: list[str]) -> dict[str, str]
 def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | None = None) -> dict:
     """What the batch's yes approves for change `folder`, each part empty when it has none: its
     acceptance checks, each `passed` when its accept record is a vouched, current `PASS`
-    (`_accept_state()`, 308 R11; after a refused commit too, 308 D3), and its `warning`, the
-    line `sdlc.py` wrote of it, else None (`warnings_by_check()`, 511 R7), its person's steps
+    (`_accept_state()`, 308 R11; after a refused commit too, 308 D3), its `warning`, the
+    line `sdlc.py` wrote of it, else None (`warnings_by_check()`, 511 R7), and its `timeout` when
+    it sets its own (`own_limit()`, 529), its person's steps
     (`factory.person_steps()`, never a check), its skills' cases with the cap, its undone notes,
     each with its whole text (`note_items()`) and the disposition the approver proposed for its
     first line or its whole text (a seed titled by the note's first sentence when none was; a bug
@@ -690,7 +691,7 @@ def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | No
     warned = warnings_by_check(checks, (pre.get("checks") or {}).get("warnings") or [])
     return {
         "checks": [{"name": c["name"], "command": c["command"], "passed": passed,
-                    "warning": warned.get(c["name"])} for c in checks],
+                    "warning": warned.get(c["name"]), **own_limit(c)} for c in checks],
         "person": factory.person_steps(folder),
         "cases": _cases_part(root or folder.parents[2], folder, pre["cases"])
         if _cases_due(pre) else {},
@@ -846,11 +847,11 @@ def land_blocks(batch: list[dict]) -> list[str]:
     """Each change's block of what the batch's question calls `as shown`, for the dialog to show
     beside its yes: each change by its name and intent's title, its approver's impact (or none
     proposed) right under it (275 R1), then each part `land_parts()` gives it, only those it
-    has: its checks (each passed one saying so, and a check's `warning` on the line after its
-    command, 511 R7), its person's steps, its cases and their cap,
-    the host's probe's signal (`Host's probe:`, 365 R9), its deploy and the base's cleanup (448
-    R12, 452 R8), each close key its own config sets (`What a close runs, as it sets it:`, 452
-    R6), each undone note with its disposition,
+    has: its checks (one that sets its own limit saying it, 529 R16, each passed one saying so,
+    and a check's `warning` on the line after its command, 511 R7), its person's steps, its cases
+    and their cap, the host's probe's signal (`Host's probe:`, 365 R9), its deploy and the base's
+    cleanup (448 R12, 452 R8), each close key its own config sets (`What a close runs, as it
+    sets it:`, 452 R6), each undone note with its disposition,
     each assumed decision with what the build assumed and the approver's reason
     (`_assumed_shown()`), each default the approver settled with its reason, its `How to
     recover:` lines, the agents' nits to file, by their `shown` line, the approver's notes
@@ -869,7 +870,7 @@ def land_blocks(batch: list[dict]) -> list[str]:
             f"  Impact: {impact} (its approver's)" if impact else "  Impact: none proposed"
         )
         lines += listed("Acceptance checks", [
-            f"{k['name']}: {k['command']}"
+            f"{k['name']}: {k['command']}{limit_said(k)}"
             + (" (passed on the build as it stands)" if k.get("passed") else "")
             + (f"\n  warning: {k['warning']}" if k.get("warning") else "")
             for k in c["checks"]
@@ -2194,16 +2195,30 @@ def checks_sha(folder: Path) -> str | None:
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
 
 
+def own_limit(check: dict) -> dict:
+    """`{"timeout": <seconds>}` for a check, as `sdlc.py` gives it, whose own `Timeout:` line set
+    its limit, else empty (529 R15): the repo's default is no part of a check, so moving it never
+    makes an unchanged one read as edited."""
+    return {"timeout": check["timeout"]} if check.get("timeout_set") else {}
+
+
+def limit_said(check: dict) -> str:
+    """` (limit <n>s)` for a check that sets its own limit (`own_limit()`), else nothing."""
+    return f" (limit {check['timeout']}s)" if check.get("timeout") else ""
+
+
 def _checks_now(folder: Path, tree: Path) -> tuple[list[dict], str | None]:
     """Each acceptance check as `sdlc.py preflight` gives it (`acceptance()`, the parser `sdlc.py
-    accept` runs them with), `name` and `command`; or why they can't be read."""
+    accept` runs them with), `name`, `command` and the `timeout` it sets, if it does
+    (`own_limit()`); or why they can't be read."""
     pre, said = _preflight(folder, tree)
     if pre is None:
         return [], f"preflight couldn't be read: {said.strip()[-300:]}"
     part = pre.get("checks") or {}
     if part.get("problems"):
         return [], "; ".join(part["problems"])
-    return [{"name": c["name"], "command": c["command"]} for c in part.get("checks") or []], None
+    return [{"name": c["name"], "command": c["command"], **own_limit(c)}
+            for c in part.get("checks") or []], None  # fmt: skip
 
 
 # The approver's judgement of a changed `checks.md`, `build/land-<n>.checks.md`: the first line,
@@ -2239,7 +2254,8 @@ def checks_clearance(tree: Path, folder: Path, mine: dict) -> dict:
     (185 R2–R8), from its entry `mine` in the train: `clear`, the `step` to name (`accept`, or
     `checks` for the approver's judgement), `why`, and what changed. Clear `as approved` when
     `checks.md` hashes to the `checks_sha` the yes covered (`train --begin`); otherwise the checks
-    added or edited (`changed`: a name and command not among the approved) must each pass
+    added or edited (`changed`: a name, command and own limit not among the approved, 529 R15)
+    must each pass
     `read_only_command()` (`off_list` names those that don't, which stops it before any agent),
     and the approver's judgement of the file as it stands (`read_checks_record()`, current when
     its `Judged:` hash is the file's) must open `CHECKS: HARMLESS`: missing or stale, `checks`;
@@ -2258,11 +2274,14 @@ def checks_clearance(tree: Path, folder: Path, mine: dict) -> dict:
     current, problem = _checks_now(folder, tree)
     if problem:
         return {**out, "why": f"{CHANGED}, and its checks can't be read: {problem}"}
-    pairs = {(c["name"], c["command"]) for c in approved}
-    now = {(c["name"], c["command"]) for c in current}
+
+    def key(check: dict) -> tuple:
+        return check["name"], check["command"], check.get("timeout")
+
+    before, now = {key(c) for c in approved}, {key(c) for c in current}
     out["current"] = current
-    out["changed"] = [c for c in current if (c["name"], c["command"]) not in pairs]
-    out["removed"] = [c for c in approved if (c["name"], c["command"]) not in now]
+    out["changed"] = [c for c in current if key(c) not in before]
+    out["removed"] = [c for c in approved if key(c) not in now]
     for c in out["changed"]:
         if why := read_only_command(c["command"], tree):
             out["off_list"].append({**c, "why": why})
@@ -2282,14 +2301,20 @@ def checks_clearance(tree: Path, folder: Path, mine: dict) -> dict:
     return {**out, "why": f"{CHANGED}, and the approver didn't clear it: {said}"}
 
 
-def _accept_state(root: Path, folder: Path, settled: bool = False) -> str | None:
-    """The latest accept attempt's verdict when it ran on the build as it stands, else None.
-    `settled` reads a landing round already reviewed, as `_land_gate_state()` does: its verdict
-    stands whatever `HEAD` is now, which the landing's own record and later rebases move."""
+def _accept_last(root: Path, folder: Path, settled: bool = False) -> dict | None:
+    """The latest accept attempt (`factory.read_gate_file()`) when it ran on the build as it
+    stands, else None. `settled` reads a landing round already reviewed, as `_land_gate_state()`
+    does: its verdict stands whatever `HEAD` is now, which the landing's own record and later
+    rebases move."""
     record = factory.read_gate_file(factory.accept_path(folder)) or {"attempts": []}
     last = record["attempts"][-1] if record["attempts"] else None
     ran_on = last and (settled or last["build"] == factory.accept_build(root, folder))
-    return last["verdict"] if ran_on else None
+    return last if ran_on else None
+
+
+def _accept_state(root: Path, folder: Path, settled: bool = False) -> str | None:
+    """`_accept_last()`'s verdict, else None."""
+    return (_accept_last(root, folder, settled) or {}).get("verdict")
 
 
 def cmd_precheck(root: Path, ident: str) -> int:
@@ -3592,7 +3617,10 @@ def _land_verdicts_step(root: Path, ident: str, record: bool) -> int:
 def land_verdict(root: Path, folder: Path, cfg: dict, n: int, settled: bool = False) -> dict:
     """Landing round `n`'s verdicts and the step it takes next, as `land-verdicts` emits them for
     the round under way: the one reading of whether a landing review passed, which
-    `resolution_signals()` asks too, `settled` (see `_land_gate_state()`)."""
+    `resolution_signals()` asks too, `settled` (see `_land_gate_state()`). Its `timed_out` names
+    the acceptance checks that ran out of time when nothing else failed among them, else None: a
+    problem still, worded apart from a failure, since running them again may be all it needs
+    (529 R11)."""
     path = folder / "reviews" / f"land-{n}"
     # Every reviewer at the run's depth only for a resolved conflict (456 R19): an old fix's ask
     # file is read as none, since the landing never edits code.
@@ -3670,13 +3698,21 @@ def land_verdict(root: Path, folder: Path, cfg: dict, n: int, settled: bool = Fa
     # So are its acceptance checks, on its commit as rebased, after the gate and before review.
     has_checks = (folder / "checks.md").is_file()
     accept = _accept_state(root, folder, settled) if has_checks else "PASS"
-    if accept == "FAIL":
+    late = accept == "FAIL" and _accept_last(root, folder, settled)
+    timed_out = late["timed_out"] if late else None
+    where = factory.accept_path(folder).relative_to(folder).as_posix()
+    if timed_out:
         problems.append(
-            f"its acceptance checks failed on the change as rebased, in "
-            f"{factory.accept_path(folder).relative_to(folder).as_posix()}: ship it by hand"
+            f"its acceptance checks ran out of time on the change as rebased: {timed_out}, in "
+            f"{where}: run them again, or raise the limit ([checks] timeout on the base branch, or "
+            "the check's own Timeout: line)"
+        )
+    elif accept == "FAIL":
+        problems.append(
+            f"its acceptance checks failed on the change as rebased, in {where}: ship it by hand"
         )
     out = {"change": folder.name, "round": n, "reviews": reviews, "missing": missing,
-           "resolved": resolved, "gate": gate, "accept": accept,
+           "resolved": resolved, "gate": gate, "accept": accept, "timed_out": timed_out,
            "problems": problems, "mend": [], "reask": []}  # fmt: skip
     asks = any(r["verdict"] == "CHANGES" for r in reviews.values())
     replied = bool(problems) and set(problems) <= replies

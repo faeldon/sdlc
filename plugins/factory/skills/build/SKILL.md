@@ -634,7 +634,8 @@ running, the person's, or still within its minutes is left as it is.
 
      Its acceptance checks can take minutes, so run it with `run_in_background`, and read its
      JSON when it exits. It runs them through `sdlc.py accept` only when every command is on the script's
-     read-only list, recording `verdict` `PASS` or `FAIL` in `build/land-accept.md`; otherwise it
+     read-only list, recording `verdict` `PASS` or `FAIL` in `build/land-accept.md`, with `timed_out`
+     true when checks only ran out of time, which finds no fault in the build; otherwise it
      runs nothing and records a held attempt with why (`held`). Either way it exits 0, and the
      landing runs any check not passed, as it always has. A refusal (exit 1, `refusals`) is a stop
      for the change, reported; it stays at `stage: build`. Never run `factory.py accept` here: it
@@ -691,7 +692,8 @@ Say `NNN-slug is ready to land (READY|ESCALATE)`, leading with ESCALATE when tha
 and report: the depth it ran at and why, the rounds it took, each round's gate attempts and their
 verdicts (or that no gate is configured), each round's verdicts by reviewer and
 how many changes the arbiter kept and dropped, the decision and its first reason, its acceptance
-checks as `precheck` left them (passed, failed, or held and why, or that it has none), the decisions
+checks as `precheck` left them (passed, failed, timed out and at what limit, or held and why, or
+that it has none), the decisions
 the person made during the run and those still assumed (by id, with the default the build rests
 on; a line marked `→ superseded by D<m>` is no assumption, shown as one line beside D<m>, the
 default that replaced it, never counted as open), the defaults the approver settled, apart from

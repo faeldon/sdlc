@@ -2853,6 +2853,10 @@ TAIL_RE = re.compile(r"^Last \d+ lines of its output:\s*$")
 # A round check's attempt (321), or a landing's run of `land_rest` (484 R10): the line after
 # `Command:`; an attempt without it is full.
 SCOPE_RE = re.compile(r"^Scope: (round|land_rest)\s*$")
+# An accept attempt's checks that ran out of time, `<name> (<n>s)` each, in one that failed for
+# nothing else (529): the `Verdict: FAIL` above it stands, so a reader of verdicts alone still
+# reads checks that haven't passed.
+TIMED_OUT_RE = re.compile(r"^Timed out: (.+?)\s*$")
 # The record, in the change's folder: beside the factory's round files, and matched by none of
 # their readers (`round-*`, `*.gate.md`).
 HAND_GATE = Path("build") / "gate.md"
@@ -2928,17 +2932,17 @@ def read_gate_attempts(text: str) -> list[dict]:
     """A gate record's attempts, oldest first, each its verdict, build, exit, seconds and slot
     wait (`waited`, None for an attempt from before the `Waited:` line), the command it ran
     (`command`, None before the `Command:` line), its `scope` (`round` for a round check's
-    attempt, `land_rest` for a landing's remainder, else `full`) and its output's tail,
-    unindented (`tail`, [] for
-    none), read by line as `factory.py`'s `read_gate_file()` reads one: the output is indented,
-    so a line of it never reads as the record's."""
+    attempt, `land_rest` for a landing's remainder, else `full`), the acceptance checks that ran
+    out of time (`timed_out`, as `TIMED_OUT_RE` reads them, else None) and its output's tail,
+    unindented (`tail`, [] for none), read by line as `factory.py`'s `read_gate_file()` reads one:
+    the output is indented, so a line of it never reads as the record's."""
     attempts: list[dict] = []
     in_tail = False
     for line in text.splitlines():
         if line.startswith("## Attempt "):
             attempts.append(
                 {"verdict": None, "build": None, "exit": None, "seconds": None, "waited": None,
-                 "command": None, "scope": "full", "tail": []}
+                 "command": None, "scope": "full", "timed_out": None, "tail": []}
             )  # fmt: skip
             in_tail = False
         elif in_tail and line.startswith("    "):
@@ -2947,6 +2951,8 @@ def read_gate_attempts(text: str) -> list[dict]:
             attempts[-1]["command"] = line[len("Command: ") :].strip()
         elif attempts and (m := SCOPE_RE.match(line)):
             attempts[-1]["scope"] = m.group(1)
+        elif attempts and (m := TIMED_OUT_RE.match(line)):
+            attempts[-1]["timed_out"] = m.group(1)
         elif attempts and TAIL_RE.match(line):
             in_tail = True
         elif attempts and (m := ATTEMPT_VERDICT_RE.match(line)):

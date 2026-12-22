@@ -7,7 +7,7 @@ summary has happened. Its sections add to `SKILL.md`'s Step 3.
 
 **The loop stops at the first of these**, exits, and changes nothing more: an ejection with any other
 `cause` (`review`: a landing review that kept a change, a reply still unreadable after its one
-mend, acceptance checks failing as stacked; `refusal`: a landing command's own), a train `stop`
+mend, acceptance checks failing or running out of time as stacked; `refusal`: a landing command's own), a train `stop`
 (the base branch moved past `land.moves`, the first change at fault twice in a row, a worktree
 gone, a red build at the tip), `accept` when its acceptance checks aren't cleared (`checks.md` changed since
 the yes, and the read-only list or the approver didn't clear it: the reason says which), a
@@ -42,6 +42,13 @@ for, and this skill runs that one command, then the loop again in the background
   builds them, then lands; otherwise the person lands it later with
   `/sdlc-factory:land <NNN>` once fixed, and `/sdlc:ship` from its worktree only where the reason
   says `ship it by hand`.
+  One whose acceptance checks only ran out of time (`timed_out`, each with its limit) had a rerun
+  of them first in the stop's way on, since nothing was found wrong with it. When the person asks
+  for that, run `factory.py accept <NNN>` instead of the `--eject`, as `SKILL.md`'s Step 3 says,
+  behind the harness's prompt, and never unasked: a check can be a paid build. Once it passes, the
+  loop goes on with the change and lands it with no ejection. Timed out again, say so, and that the
+  limit can be raised: `[checks] timeout` on the base branch, or a `Timeout: <seconds>` line in the
+  check's section, which makes it a changed check.
 - `stop`: every change not landed goes back to its pre-train commit, and the train ends; then
   Step 4, without the loop:
 

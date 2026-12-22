@@ -672,11 +672,11 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
         out["problems"].append(why)
         return done("stop", reason=why)
 
-    def ejecting(name: str, why: str, cause: str) -> int:
+    def ejecting(name: str, why: str, cause: str, **more) -> int:
         """The change at fault, and why (R16): `gate`, the first red prefix's last change;
         `review`, a landing round that stops; `refusal`, a landing command's own."""
         state["changes"][name].update(fault=why, fault_cause=cause)
-        return done("eject", name, reason=why, cause=cause)
+        return done("eject", name, reason=why, cause=cause, **more)
 
     live = train_live(state)
     if not live:
@@ -769,7 +769,10 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
         if verdict["next"] == "pass":
             continue
         if verdict["next"] == "stop":
-            return ejecting(name, "; ".join(verdict["problems"]), "review")
+            # Only checks out of time, alone in the round: running them again may land it (529 R12).
+            only = verdict["timed_out"] if len(verdict["problems"]) == 1 else None
+            late = {"timed_out": only} if only else {}
+            return ejecting(name, "; ".join(verdict["problems"]), "review", **late)
         if verdict["next"] == "accept":
             # Run again as stacked: by the loop itself only while cleared (185 R2–R8).
             cleared = factory.landing.checks_clearance(tree, folder, state["changes"][name])
@@ -1672,9 +1675,12 @@ def _run_plan(main: Path, reading: dict) -> tuple[list | None, dict | None]:
             f"run git status in its worktree, then {RERUN}",
         )
     if nxt == "eject" and reading.get("cause") not in RUN_EJECTS:
+        # Checks that only ran out of time may pass a second run, which is the person's to choose:
+        # one can be a paid build (529 R12). A passing one is read as any other, and lands it.
+        again = f"factory.py accept {num}, then {RERUN}; or " if reading.get("timed_out") else ""
         return stop(
             reading.get("reason") or f"the train names a fault in {name}",
-            f"{RERUN} to leave {num} out and go on, or {PUT_BACK}",
+            f"{again}{RERUN} to leave {num} out and go on, or {PUT_BACK}",
         )
     if nxt not in RUN_STEPS or not name or not reading.get("worktree"):
         return stop(f"the loop can't take the step {nxt!r}", f"run train, then {RERUN} by hand")

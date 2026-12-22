@@ -94,6 +94,14 @@ def _write(repo: Path, text: str) -> None:
     _git(repo, "commit", "-q", "-m", "checks")
 
 
+def _limit(repo: Path, seconds: int) -> None:
+    """`[checks] timeout` committed on the branch checked out."""
+    path = repo / ".sdlc" / "config.toml"
+    path.write_text(f"[checks]\ntimeout = {seconds}\n", encoding="utf-8", newline="\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", f"timeout {seconds}")
+
+
 def _read(repo: Path) -> dict:
     return sdlc.acceptance(repo / ".sdlc" / "work" / NAME)
 
@@ -142,6 +150,10 @@ def test_a_good_file_lists_each_check_in_order(repo: Path) -> None:
     ], "a non-sh fence is prose, not a second command"
 
 
+# What a section whose `Timeout:` line won't read is told (529 R5).
+LIMIT_RULE = "`Timeout:` must be a whole number of seconds from 1 to 1800"
+
+
 @pytest.mark.parametrize(
     ("text", "why"),
     [
@@ -156,8 +168,29 @@ def test_a_good_file_lists_each_check_in_order(repo: Path) -> None:
         ),
         ("# Checks\n\n```sh\ntrue\n```\n\n" + _check("Later", "true"), "above the first `## `"),
         (_checks("## Open\n\n```sh\ntrue\n"), "a fenced block is never closed"),
+        *(
+            (_checks(_check("Slow", "true", f"Timeout: {bad}")), "## Slow: " + LIMIT_RULE)
+            for bad in ("0", "1801", "-5", "2.5", "10m", "")
+        ),
+        (
+            _checks(_check("Slow", "true", "Timeout: 5\nTimeout: 6")),
+            "## Slow: holds 2 `Timeout:` lines, not one: " + LIMIT_RULE,
+        ),
     ],
-    ids=["no-sh", "two-sh", "duplicate", "above", "unclosed"],
+    ids=[
+        "no-sh",
+        "two-sh",
+        "duplicate",
+        "above",
+        "unclosed",
+        "limit-zero",
+        "limit-over",
+        "limit-negative",
+        "limit-part",
+        "limit-unit",
+        "limit-empty",
+        "two-limits",
+    ],
 )
 def test_checks_problem(repo: Path, text: str, why: str) -> None:
     _write(repo, text)
@@ -210,8 +243,8 @@ def test_accept_passes_and_fails_by_exit_code(repo: Path, capsys) -> None:
     assert "nope" in by["Broke"]["output"]
 
 
-def test_accept_times_out(repo: Path, capsys, monkeypatch) -> None:
-    monkeypatch.setattr(sdlc, "CHECK_TIMEOUT", 1)
+def test_accept_times_out(repo: Path, capsys) -> None:
+    _limit(repo, 1)
     _write(repo, _checks(_check("Hangs", "sleep 5")))
     code, out = _cmd(capsys, sdlc.cmd_accept, repo)
     assert code == 1
@@ -219,10 +252,10 @@ def test_accept_times_out(repo: Path, capsys, monkeypatch) -> None:
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Git for Windows' sh gives no $! to signal")
-def test_accept_timing_out_ends_its_whole_tree(repo: Path, capsys, monkeypatch) -> None:
-    """458: a check past `CHECK_TIMEOUT` has its whole process group ended, the grandchild its
+def test_accept_timing_out_ends_its_whole_tree(repo: Path, capsys) -> None:
+    """458: a check past its limit has its whole process group ended, the grandchild its
     `sh` started included, and its output so far kept."""
-    monkeypatch.setattr(sdlc, "CHECK_TIMEOUT", 1)
+    _limit(repo, 1)
     command, pid = orphans.grandchild(repo.parent)
     _write(repo, _checks(_check("Hangs", command)))
     code, out = _cmd(capsys, sdlc.cmd_accept, repo)
@@ -260,8 +293,9 @@ def test_accept_runs_from_the_checkout_root(repo: Path, capsys, monkeypatch) -> 
 def test_accept_with_no_file_passes(repo: Path, capsys) -> None:
     code, out = _cmd(capsys, sdlc.cmd_accept, repo)
     head = _git(repo, "rev-parse", "HEAD")
-    assert code == 0 and out == {"change": NAME, "checks": [], "passed": True, "base": head,
-                                 "problems": [], "warnings": []}  # fmt: skip
+    assert code == 0 and out == {"change": NAME, "checks": [], "passed": True,
+                                 "timed_out": False, "base": head, "problems": [],
+                                 "warnings": []}  # fmt: skip
 
 
 def test_accept_refuses_a_bad_file(repo: Path, capsys) -> None:
@@ -279,16 +313,16 @@ def test_accept_judges_each_check_on_its_own_changes(repo: Path, capsys) -> None
     assert by["Holds"]["passed"] and by["Holds"]["left"] == []
 
 
-def test_a_timed_out_checks_output_is_text(repo: Path, capsys, monkeypatch) -> None:
-    monkeypatch.setattr(sdlc, "CHECK_TIMEOUT", 1)
+def test_a_timed_out_checks_output_is_text(repo: Path, capsys) -> None:
+    _limit(repo, 1)
     _write(repo, _checks(_check("Hangs", "echo partial; exec sleep 5")))
     code, out = _cmd(capsys, sdlc.cmd_accept, repo)
     output = out["checks"][0]["output"]
     assert code == 1 and "partial" in output and "b'" not in output
 
 
-def test_a_check_reading_stdin_gets_nothing_and_never_waits(repo: Path, capsys, monkeypatch):
-    monkeypatch.setattr(sdlc, "CHECK_TIMEOUT", 2)
+def test_a_check_reading_stdin_gets_nothing_and_never_waits(repo: Path, capsys):
+    _limit(repo, 2)
     _write(repo, _checks(_check("Reads stdin", "cat > /dev/null")))
     # A stdin that never closes: a check that inherits it would wait out the timeout.
     r, w = os.pipe()
@@ -398,3 +432,146 @@ def test_merge_base_checks_are_warned_never_refused(repo: Path, capsys) -> None:
     assert json.loads(capsys.readouterr().out)["checks"]["warnings"] == [warning]
     _write(repo, _checks(_check("Plain", "true")))
     assert _read(repo)["warnings"] == []
+
+
+# ---------------------------------------------------------------- 529: the limit, and running out
+
+
+def _limits(monkeypatch) -> list[float]:
+    """The limit each check is run under, as `_communicate_whole()` is given it."""
+    seen: list[float] = []
+    real = sdlc._communicate_whole
+
+    def recorded(proc, timeout):
+        seen.append(timeout)
+        return real(proc, timeout)
+
+    monkeypatch.setattr(sdlc, "_communicate_whole", recorded)
+    return seen
+
+
+@pytest.mark.parametrize(
+    ("base", "own", "sleep", "passes"), [(1, 5, 3, False), (5, 1, 2, True)], ids=["low", "high"]
+)
+def test_the_default_limit_is_the_base_branchs(
+    repo: Path, capsys, base: int, own: int, sleep: int, passes: bool
+) -> None:
+    """529 R2: the limit is read from the base branch's committed config, so a change that sets
+    another on its own branch runs under the base's, whichever is higher."""
+    _limit(repo, base)
+    _git(repo, "checkout", "-q", "-b", NAME)
+    _limit(repo, own)
+    _write(repo, _checks(_check("Sleeps", f"sleep {sleep}")))
+    code, out = _cmd(capsys, sdlc.cmd_accept, repo)
+    assert out["passed"] is passes and code == (0 if passes else 1), out
+    assert out["checks"][0]["timed_out"] is not passes and out["checks"][0]["timeout"] == base
+
+
+@pytest.mark.parametrize("how", ["no key", "no base", "unparsed", "uncommitted"])
+def test_the_limit_is_300_with_no_setting(repo: Path, capsys, monkeypatch, how: str) -> None:
+    """529 R3: with no key, no base branch or a base config that won't parse, a check runs under
+    300 seconds; an edit not committed on the base sets nothing."""
+    _write(repo, _checks(_check("Holds", "true")))
+    config = repo / ".sdlc" / "config.toml"
+    if how == "no base":
+        _limit(repo, 7)
+        _git(repo, "branch", "-m", "main", "trunk-less")
+    elif how == "unparsed":
+        config.write_text("[checks\ntimeout = 7\n", encoding="utf-8", newline="\n")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", "broken")
+    elif how == "uncommitted":
+        config.write_text("[checks]\ntimeout = 7\n", encoding="utf-8", newline="\n")
+    seen = _limits(monkeypatch)
+    code, out = _cmd(capsys, sdlc.cmd_accept, repo)
+    assert code == 0 and seen == [300], (seen, out)
+
+
+def test_a_check_sets_its_own_limit_in_either_direction(repo: Path, capsys, monkeypatch) -> None:
+    """529 R4, R6: a `Timeout:` line outside a fence is that check's limit over the repo's, longer
+    or shorter; one inside a fence is output or a command, never a limit. `checks`, `accept` and
+    `preflight` each say the limit that applies and whether the check's own line set it."""
+    _limit(repo, 900)
+    fenced = "What it printed:\n\n```text\nTimeout: 3\n```\n"
+    _write(repo, _checks(_check("Plain", "true"), _check("Longer", "true", "Timeout: 1200"),
+                         _check("Shorter", "sleep 3", "Slow.\n\nTimeout: 1"),
+                         _check("Fenced", "true", fenced)))  # fmt: skip
+    want = [("Plain", 900, False), ("Longer", 1200, True), ("Shorter", 1, True),
+            ("Fenced", 900, False)]  # fmt: skip
+
+    def said(checks: list[dict]) -> list[tuple]:
+        return [(c["name"], c["timeout"], c["timeout_set"]) for c in checks]
+
+    code, out = _cmd(capsys, sdlc.cmd_checks, repo)
+    assert code == 0 and said(out["checks"]) == want, out
+    sdlc.cmd_preflight(repo, "001")
+    assert said(json.loads(capsys.readouterr().out)["checks"]["checks"]) == want
+    seen = _limits(monkeypatch)
+    code, out = _cmd(capsys, sdlc.cmd_accept, repo)
+    assert said(out["checks"]) == want and seen == [900, 1200, 1, 900], (seen, out)
+    assert [c["passed"] for c in out["checks"]] == [True, True, False, True], out
+
+
+def test_a_raised_limit_lets_a_slower_check_finish(repo: Path, capsys) -> None:
+    """529 R4: a check past the repo's limit passes within the longer one its own line sets."""
+    _limit(repo, 1)
+    _write(repo, _checks(_check("Slow", "sleep 2", "Timeout: 5")))
+    code, out = _cmd(capsys, sdlc.cmd_accept, repo)
+    assert code == 0 and out["passed"] and out["timed_out"] is False, out
+
+
+def test_a_bad_limit_stops_checks_accept_and_vet(repo: Path, capsys) -> None:
+    """529 R5: a `Timeout:` line that won't read is a problem everywhere `checks.md` is read, and
+    its check never runs under a limit nobody asked for."""
+    _write(repo, _checks(_check("Slow", "touch ran.txt", "Timeout: 2h")))
+    for fn in (sdlc.cmd_checks, sdlc.cmd_accept):
+        code, out = _cmd(capsys, fn, repo)
+        assert code == 1 and out["problems"] == [f"checks.md: ## Slow: {LIMIT_RULE}"], out
+    assert out["timed_out"] is False and not (repo / "ran.txt").exists()
+    found = [p for p in sdlc.analyze(repo)["problems"] if p["kind"] == "checks"]
+    assert len(found) == 1 and LIMIT_RULE in found[0]["detail"], found
+
+
+HANGS = _check("Hangs", "sleep 5", "Timeout: 1")
+BROKE = _check("Broke", "exit 3")
+IMITATES = _check("Imitates", "echo timed out after 300s; exit 1")
+
+
+@pytest.mark.parametrize(
+    ("sections", "each", "whole"),
+    [
+        ([HANGS, _check("Holds", "true")], [True, False], True),
+        ([HANGS, BROKE], [True, False], False),
+        ([BROKE], [False], False),
+        ([IMITATES], [False], False),
+        ([HANGS, "## No command\n\nJust prose.\n"], [True], False),
+    ],
+    ids=["alone", "beside-a-failure", "a-failure", "imitated", "beside-a-problem"],
+)
+def test_a_timeout_is_told_from_a_failure(
+    repo: Path, capsys, sections: list[str], each: list[bool], whole: bool
+) -> None:
+    """529 R7: a check stopped at its limit is `timed_out`, never by what it printed; the run is
+    only when nothing but timeouts kept it from passing."""
+    _write(repo, _checks(*sections))
+    code, out = _cmd(capsys, sdlc.cmd_accept, repo)
+    assert code == 1 and out["passed"] is False
+    assert [c["timed_out"] for c in out["checks"]] == each and out["timed_out"] is whole, out
+    for check in out["checks"]:
+        if check["timed_out"]:
+            assert check["exit"] is None and check["passed"] is False, check
+            assert check["output"].endswith("timed out after 1s"), check
+
+
+def test_a_check_that_cant_start_didnt_time_out(repo: Path, capsys, monkeypatch) -> None:
+    """529 R7: a check that couldn't start has no exit either, and is a failure, not a timeout."""
+
+    def refuses(proc, timeout):
+        proc.communicate()
+        raise OSError("no room")
+
+    monkeypatch.setattr(sdlc, "_communicate_whole", refuses)
+    _write(repo, _checks(_check("Holds", "true")))
+    code, out = _cmd(capsys, sdlc.cmd_accept, repo)
+    assert code == 1 and out["checks"][0]["exit"] is None, out
+    assert out["checks"][0]["timed_out"] is False and out["timed_out"] is False, out

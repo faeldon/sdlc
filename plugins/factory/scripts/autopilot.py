@@ -1494,9 +1494,15 @@ def landing_due(state: dict, batch: int) -> list[str]:
     return ready
 
 
+# Why a change whose own acceptance checks ran out of time is held.
+CHECKS_TIMED_OUT = "its acceptance checks timed out"
+
+
 def land_batch(main: Path, state: dict, names: list[str]) -> dict:
     """Land `names` as a train by autopilot: each one's read-only checks run first (`accept`),
-    unless its accept record is already a current `PASS` (`precheck`'s, 308), then
+    unless its accept record is already a current `PASS` (`precheck`'s, 308); one whose checks ran
+    out of time is held, there or in that record, and never run again (529 R13): only the person
+    weighs another run. Then
     `land-check` (a change it excludes, or one with skills' cases in scope, a person's step,
     a signal from the host's probe, 365 R10, a config of its own that sets what a close runs,
     a `commands` signal, 452 R10, or what the build doesn't follow yet, an `unbuilt` signal,
@@ -1514,10 +1520,14 @@ def land_batch(main: Path, state: dict, names: list[str]) -> dict:
             factory.landing._checks_now(folder, tree)[0]
             and factory.landing._accept_state(tree, folder) != "PASS"
         ):
+            if (factory.landing._accept_last(tree, folder) or {}).get("timed_out"):
+                held[name] = CHECKS_TIMED_OUT
+                continue
             result = run_step(main, commands("accept", num=name.split("-")[0])[0], tree)
             results.append(result)
             if _failed(result) or (result["out"] or {}).get("verdict") not in (None, "PASS"):
-                held[name] = "its acceptance checks didn't pass"
+                late = (result["out"] or {}).get("timed_out")
+                held[name] = CHECKS_TIMED_OUT if late else "its acceptance checks didn't pass"
     left = [n for n in names if n not in held]
     if not left:
         return {"held": held, "landed": [], "results": results, "kinds": kinds}

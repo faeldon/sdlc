@@ -202,6 +202,26 @@ def test_metrics_reads_transcripts_by_default_and_a_host_can_turn_it_off(tmp_pat
     assert "metrics.idle_minutes must be a whole number, 1 or more" in out["warnings"]
 
 
+def test_the_check_limit_is_whole_seconds_within_a_range(tmp_path: Path, capsys):
+    """529 R1: `[checks] timeout` is 300 by default and any whole number from 1 to 1800; any other
+    value is a warning naming the key and the range, and the limit stays 300."""
+    _, out = _config(tmp_path, capsys)
+    assert out["checks"] == {"timeout": 300}
+    host = tmp_path / ".sdlc"
+    host.mkdir()
+    toml = host / "config.toml"
+    for good in (1, 600, 1800):
+        toml.write_text(f"[checks]\ntimeout = {good}\n", encoding="utf-8")
+        _, out = _config(tmp_path, capsys)
+        assert out["checks"]["timeout"] == good
+        assert not any("checks" in w for w in out["warnings"]), out["warnings"]
+    for bad in ("0", "-5", "1801", "true", '"600"', "2.5"):
+        toml.write_text(f"[checks]\ntimeout = {bad}\n", encoding="utf-8")
+        _, out = _config(tmp_path, capsys)
+        assert out["checks"]["timeout"] == 300, bad
+        assert "checks.timeout must be a whole number, from 1 to 1800" in out["warnings"], bad
+
+
 def test_land_deploy_is_a_known_key_unset_by_default(tmp_path: Path, capsys):
     """448 R1: `[commands] land_deploy`, the deploy close runs after a change lands, is null until a
     host names it, and naming it draws no unknown-key warning."""

@@ -830,6 +830,25 @@ def test_a_merge_base_check_is_warned_at_the_landing(tmp_path, capsys) -> None:
 
 
 @needs_uv
+def test_the_landing_shows_a_limit_a_check_sets(tmp_path, capsys) -> None:
+    """529 R16: the question shows a check's own limit right after its command; one that sets none
+    reads as it did, whatever the repo's default."""
+    root = _repo(tmp_path)
+    _config(root, "[checks]\ntimeout = 900\n")
+    tree = _ready(root, "slow", "slow's one")
+    (_folder(tree) / "checks.md").write_text(
+        CHECKS + "\n" + _named("The tables match", "true", "Timeout: 1200"), encoding="utf-8"
+    )
+    code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert "  - It runs: true\n  - The tables match: true (limit 1200s)" in batch["shown"]
+    assert batch["batch"][0]["checks"] == [
+        {"name": "It runs", "command": "true", "passed": False, "warning": None},
+        {"name": "The tables match", "command": "true", "passed": False, "warning": None,
+         "timeout": 1200},
+    ]  # fmt: skip
+
+
+@needs_uv
 def test_land_check_shows_each_changes_checks_cases_notes_decisions_and_recovery(
     tmp_path, capsys, monkeypatch
 ) -> None:
@@ -2806,7 +2825,8 @@ def test_factory_accept_records_sdlc_accepts_verdict(tmp_path, capsys) -> None:
     assert record.read_text(encoding="utf-8").startswith("ACCEPT: PASS\n")
     assert factory.read_gate_file(record)["attempts"] == [
         {"verdict": "PASS", "build": build, "exit": None, "command": None, "scope": "full",
-         "worktree": None, "changed": None, "untracked": 0, "reused": None, "tail": []}
+         "worktree": None, "changed": None, "untracked": 0, "reused": None, "timed_out": None,
+         "tail": []}
     ]  # fmt: skip
     assert factory.accept_build(tree, folder) == build, "the record is outside what it records"
 
@@ -2896,6 +2916,120 @@ def test_precheck_runs_read_only_checks_and_marks_no_landing(tmp_path, capsys) -
     ]
     assert len(rows) == 2 and {r["cause"] for r in rows} == {"checks"}
     assert all(r["since"] <= r["until"] for r in rows)
+
+
+def _named(name: str, command: str, why: str = "") -> str:
+    """A `checks.md` section, `why` its prose."""
+    return f"## {name}\n\n{why}\n\n```sh\n{command}\n```\n"
+
+
+@needs_uv
+@pytest.mark.parametrize("cmd", ["accept", "precheck"])
+def test_a_check_out_of_time_is_recorded_as_timed_out(tmp_path, capsys, cmd) -> None:
+    """529 R8: a run only a timeout kept from passing is a `FAIL` whose header names each check
+    that ran out and its limit, and whose check line says so; `accept` and `precheck` both say it
+    in their JSON, and `precheck` still exits 0. One real failure and the header line is gone,
+    the timed-out check's own line as it was. The next attempt that passes says neither."""
+    root = _repo(tmp_path)
+    slow = [_named("It hangs", "tail -f README.md", "Timeout: 1"),
+            _named("So does it", "tail -f README.md", "Timeout: 2")]  # fmt: skip
+    tree, folder = _at_build(root, "slow", "# Checks\n\n> x.\n\n" + "\n".join(slow))
+    fn, code_ = (factory.cmd_accept, 1) if cmd == "accept" else (factory.landing.cmd_precheck, 0)
+    code, out = _run(capsys, fn, tree, "001")
+    assert (code, out["verdict"], out["timed_out"]) == (code_, "FAIL", True), out
+    record = folder / "build" / "land-accept.md"
+    text = record.read_text(encoding="utf-8")
+    by = "By: precheck\n" if cmd == "precheck" else ""
+    head = (f"ACCEPT: FAIL\n\n## Attempt 1\n\nVerdict: FAIL\nBuild: "
+            f"{factory.accept_build(tree, folder)}\n{by}"
+            "Timed out: It hangs (1s), So does it (2s)\n\n"
+            "- It hangs: timed out after 1s\n")  # fmt: skip
+    assert text.startswith(head) and "\n- So does it: timed out after 2s\n" in text, text
+    assert "exit None" not in text and factory.vouched(tree, folder, record)
+    [attempt] = factory.read_gate_file(record)["attempts"]
+    assert attempt["timed_out"] == "It hangs (1s), So does it (2s)", attempt
+
+    broke = _named("It broke", "grep -q nowhere README.md")
+    (folder / "checks.md").write_text(f"# Checks\n\n> x.\n\n{slow[0]}\n{broke}", encoding="utf-8")
+    code, out = _run(capsys, fn, tree, "001")
+    assert (code, out["verdict"], out["timed_out"]) == (code_, "FAIL", False), out
+    second = record.read_text(encoding="utf-8").split("## Attempt 2")[1]
+    assert "Timed out:" not in second and "- It hangs: timed out after 1s\n" in second, second
+    assert "- It broke: exit 1, failed\n" in second, second
+    assert factory.read_gate_file(record)["attempts"][1]["timed_out"] is None
+
+
+@needs_uv
+def test_a_record_with_no_timeout_reads_as_it_did(tmp_path, capsys) -> None:
+    """529 R10: with no check out of time, a passing and a failing attempt are byte for byte what
+    they were before a check could time out."""
+    root = _repo(tmp_path)
+    tree, folder = _at_build(root, "plain", CHECKS.replace("true", "echo three"))
+    first = factory.accept_build(tree, folder)
+    assert _run(capsys, factory.cmd_accept, tree, "001")[0] == 0
+    record = folder / "build" / "land-accept.md"
+    passed = (
+        f"## Attempt 1\n\nVerdict: PASS\nBuild: {first}\n\n- It runs: exit 0, passed\n    three\n"
+    )
+    assert record.read_text(encoding="utf-8") == f"ACCEPT: PASS\n\n{passed}"
+    (folder / "checks.md").write_text(
+        CHECKS.replace("true", "touch left.txt; exit 3") + _named("Holds", "true"), "utf-8"
+    )
+    second = factory.accept_build(tree, folder)
+    assert _run(capsys, factory.cmd_accept, tree, "001")[0] == 1
+    assert record.read_text(encoding="utf-8") == (
+        f"ACCEPT: FAIL\n\n{passed}\n## Attempt 2\n\nVerdict: FAIL\nBuild: {second}\n\n"
+        "- It runs: exit 3, failed, left ?? left.txt\n    (no output)\n"
+        "- Holds: exit 0, passed\n    (no output)\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("listed", "limit"),
+    [
+        ([1800, 1800, 1800], 3 * 1800 + 600),
+        ([300], 3600),
+        (None, 3600),
+    ],
+    ids=["three-raised", "one-default", "unread"],
+)
+def test_an_accept_is_given_the_time_its_checks_may_take(
+    tmp_path, monkeypatch, listed, limit
+) -> None:
+    """529 R14: the outer limit on `sdlc.py accept` is the larger of `SDLC_TIMEOUT` and the sum of
+    its checks' own limits and ten minutes, so it never cuts off checks each within its limit; it
+    stays `SDLC_TIMEOUT` when the checks can't be read."""
+    folder = tmp_path / ".sdlc" / "work" / "001-x"
+    folder.mkdir(parents=True)
+    given = {}
+
+    def fake(args, cwd, *, pinned=False, cpus=None, timeout=None):
+        if args[0] == "checks":
+            found = None if listed is None else {"checks": [{"timeout": n} for n in listed]}
+            return (0 if found else 1), found, ""
+        given[args[0]] = timeout
+        return 1, None, "stopped here"
+
+    monkeypatch.setattr(factory, "_sdlc", fake)
+    monkeypatch.setattr(factory, "accept_base", lambda root, folder: None)
+    assert "stopped here" in factory._accept_attempt(tmp_path, folder, "f0f0")[1]
+    assert given == {"accept": limit}
+
+
+def test_sdlc_is_run_under_the_time_it_is_given(tmp_path, monkeypatch) -> None:
+    """529 R14: `_sdlc()` hands its `timeout` to the process it starts, an hour without one."""
+    seen = []
+
+    def run(argv, **kwargs):
+        seen.append(kwargs["timeout"])
+        return subprocess.CompletedProcess(argv, 0, "{}", "")
+
+    monkeypatch.setattr(factory, "sdlc_path", lambda: (tmp_path / "sdlc.py", None))
+    monkeypatch.setattr(factory.subprocess, "run", run)
+    real = getattr(factory._sdlc, "__wrapped__", factory._sdlc)
+    real(["accept", "001"], tmp_path, timeout=6000)
+    real(["ship", "001"], tmp_path)
+    assert seen == [6000, factory.SDLC_TIMEOUT] and factory.SDLC_TIMEOUT == 3600
 
 
 @needs_uv
@@ -4417,7 +4551,12 @@ def test_a_rebased_change_runs_its_checks_again_before_its_review(tmp_path, caps
     (tree / "broken.txt").write_text("", encoding="utf-8")
     assert _run(capsys, factory.cmd_accept, tree, "001")[0] == 1
     code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
-    assert out["next"] == "stop" and "build/land-accept.md" in out["problems"][0], out
+    assert out["next"] == "stop", out
+    # 529 R11: a real failure keeps its sentence word for word, beside a timeout's own.
+    assert out["problems"] == [
+        "its acceptance checks failed on the change as rebased, in build/land-accept.md: ship it "
+        "by hand"
+    ], out
 
 
 def _train(root: Path, capsys, trees: list[Path], by: str = "auto") -> None:

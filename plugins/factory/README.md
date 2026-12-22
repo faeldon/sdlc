@@ -218,8 +218,9 @@ reviewing, and deciding whether to escalate.
   only by paths (a patch round's, amended in) that `build_when` and `[review] sensitive` both miss, on the same
   base commit with the same changes in the same order (its build record says `build: reused from
   land-<n>`, and the loop's output says so), and stops only where you're needed (any other ejection, a train stop, a red
-  build, checks changed since your yes that the script's read-only list and the approver haven't
-  both cleared, a refused push, a deploy that stopped, a command or agent that fails), naming
+  build, acceptance checks that ran out of time as stacked, checks changed since your yes that the
+  script's read-only list and the approver haven't both cleared, a refused push, a deploy that
+  stopped, a command or agent that fails), naming
   why and the way on. When the base branch names `[commands] land_deploy`, each change's
   `sdlc.py close` runs its deploy after its close (the factory runs none of its own), every
   change carries a `deploy` signal so the batch never passes itself, and the question's details name
@@ -287,7 +288,10 @@ reviewing, and deciding whether to escalate.
   it, and a rebased change runs its acceptance checks again, by the loop itself: unattended only
   for the commands your yes showed, or, for one changed since, when every added or edited command
   passes the read-only list and the approver judges it harmless, its
-  judgement filed in `build/land-<n>.checks.md`; the approver's word alone never runs one), and the
+  judgement filed in `build/land-<n>.checks.md`; the approver's word alone never runs one; a check
+  stopped at its time limit, the repo's `[checks] timeout` or its own `Timeout:` line, shown beside
+  it, is no failure: the loop stops, ejecting nothing, and its way on is `factory.py accept <NNN>`
+  again, which lands the change if it passes, or leaving it out), and the
   skills' cases with their cost cap (a host's own, from its `[cases]` scope, or a scope that
   failed to read), run before the question through `factory.py cases`, behind
   the same prompt, so it shows each case that failed (with its failing graders and its traces),
@@ -765,7 +769,7 @@ in `/sdlc:status`.
 | `spec` | `plan` or `design` | your yes to the upgraded change's spec | you |
 | `parked` | `build` | its retry, when the gate runs again; its deadline, a `stop` | `[park] deadline` (60 minutes, at most a day) |
 | `direct` | `build` | the builder's report on your direction, or on an answer it asked again, filed where a `decided` one goes and gated again | `AGENT_TIMEOUT` |
-| `precheck` | `build` | `factory.py precheck <NNN>`, which the supervisor or autopilot runs once the decision is in, for a change with a `checks.md`: its acceptance checks run when every command is on the read-only list, else held, an attempt recorded either way on the build as it stands | each check's own run; the loop names it until an attempt is recorded |
+| `precheck` | `build` | `factory.py precheck <NNN>`, which the supervisor or autopilot runs once the decision is in, for a change with a `checks.md`: its acceptance checks run when every command is on the read-only list, else held, an attempt recorded either way on the build as it stands, one that ran out of time as timed out | each check's own run; the loop names it until an attempt is recorded |
 | `handback` | `build` | `factory.py stage <NNN> test`, which the supervisor or autopilot runs once the decision is in; like every `stage`, it makes only a move `STAGE_LIFECYCLE` declares, never one back from `shipped` or `dropped` | the next step taken: the loop names it until it runs |
 | `done` | `test` | nothing: the run has handed the change back | terminal |
 | `stop` | `build` | its way: `ship` after an agent's commit, read it and ship it by hand; `mend`, the run's own `agent --task mend`, shown as `mending` and kept off Needs you until it replies; `reask` once that mend is used, your rerun, whose yes asks that agent once more in a fresh session (a paid run); `hand` once the reask is used too, ship it by hand; `parked` past a park's deadline, free what it waits on and rerun; `rerun` otherwise, fix the cause and rerun, or ship it by hand | you; a mend or a reask, `AGENT_TIMEOUT`; one mend and one reask a role a round |
@@ -1129,7 +1133,8 @@ sets a session's effort.
   build/land-<n>.untracked      the untracked paths outside the folder as a fix at landing
                                 opened round land-<n>, so the fix's own new files are told from
                                 strays; read only while the records ledger vouches for it
-  build/land-accept.md          the acceptance checks a landing ran, in a gate record's shape;
+  build/land-accept.md          the acceptance checks a landing ran, in a gate record's shape,
+                                with Timed out: <name> (<n>s) under a FAIL that only timeouts made;
                                 read only while the records ledger vouches for it
   runs/land-train.md            a train change's record of its train: GATE: <prefix> <verdict>
                                 <commit> <file> for each gate it took part in
@@ -1537,7 +1542,9 @@ be built by breaking a contract (`- CONTRACT:`) or would be far simpler with one
 approver's ESCALATE that asks to reconsider the approach or gives a `gate` reason; an open default
 a reviewer or the approver raised that no later builder round says it built (`- BUILT: D<n>`,
 outside a code fence), which answering would land unbuilt; a `verdicts` stop; one `land-check`
-excludes or the train stops on; one with an acceptance check the read-only list refuses, or with
+excludes or the train stops on; one whose own acceptance checks failed, or ran out of time, which it
+never runs again (`its acceptance checks timed out`); one with an acceptance check the read-only
+list refuses, or with
 skills' cases in scope, since neither runs unattended; one your `[land] probe` refuses or can't
 read, which only you weigh; one whose own diff sets what a close runs (a `commands` signal), held
 as `it sets what a close runs: only the person's yes lands it`; one with an `unbuilt` signal (an

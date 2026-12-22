@@ -461,6 +461,40 @@ def test_land_batch_skips_a_current_pass(tmp_path, monkeypatch) -> None:
     assert got["held"] == {} and got["landed"] == [passed, plain]
 
 
+def test_autopilot_holds_a_check_out_of_time_and_never_reruns_it(tmp_path, monkeypatch) -> None:
+    """529 R13: a change whose own `accept` ran out of time is held saying so, one that failed in
+    the words it was; one whose record on the build as it stands already says it ran out of time
+    (`precheck`'s) is held with nothing run again. Each is only the person's to run again."""
+    late, broke, before = "008-late", "009-broke", "010-before"
+    names = [late, broke, before]
+    state = {"changes": {n: {"worktree": str(tmp_path)} for n in names}}
+    check = [{"name": "It builds", "command": "true"}]
+    monkeypatch.setattr(factory.landing, "_checks_now", lambda folder, tree: (check, None))
+    monkeypatch.setattr(factory, "accept_build", lambda root, folder: "f0f0")
+    record = tmp_path / ".sdlc" / "work" / before / "build" / "land-accept.md"
+    record.parent.mkdir(parents=True)
+    record.write_text(
+        "ACCEPT: FAIL\n\n## Attempt 1\n\nVerdict: FAIL\nBuild: f0f0\nBy: precheck\n"
+        "Timed out: It builds (300s)\n\n- It builds: timed out after 300s\n",
+        encoding="utf-8",
+    )
+    calls: list[list[str]] = []
+
+    def step(main, argv, cwd):
+        calls.append(list(argv))
+        out = {"verdict": "FAIL", "timed_out": argv[1] == "008"}
+        return {"argv": list(argv), "code": 1, "out": out, "said": ""}
+
+    monkeypatch.setattr(ap, "run_step", step)
+    got = ap.land_batch(tmp_path, state, names)
+    assert calls == [["accept", "008"], ["accept", "009"]], calls
+    assert got["held"] == {
+        late: "its acceptance checks timed out",
+        broke: "its acceptance checks didn't pass",
+        before: "its acceptance checks timed out",
+    }, got["held"]
+
+
 def test_autopilot_takes_precheck(tmp_path, capsys, monkeypatch) -> None:
     """308 R10: `precheck`, which `verdicts` names before `handback`, is a step autopilot takes
     with its one command, never a hold; the change then hands back and lands."""

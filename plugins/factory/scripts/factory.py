@@ -5283,7 +5283,8 @@ def read_gate_file(path: Path) -> dict | None:
     check's attempt, `land_rest` for a landing's remainder, else `full`), the tree it ran on
     (`worktree`), its changed paths' digest (`changed`), the attempt it stands on (`reused`), each
     None when absent (484 R1), how many paths outside the change folders were untracked as it ran
-    (`untracked`, 0 when absent), and its output's tail, unindented ([] for none)."""
+    (`untracked`, 0 when absent), the acceptance checks that ran out of time (`timed_out`, None
+    when absent, 529), and its output's tail, unindented ([] for none)."""
     if not path.is_file():
         return None
     attempts: list[dict] = []
@@ -5293,7 +5294,8 @@ def read_gate_file(path: Path) -> dict | None:
         if line.startswith("## Attempt "):
             attempts.append({"verdict": None, "build": None, "exit": None, "command": None,
                              "scope": "full", "worktree": None, "changed": None,
-                             "untracked": 0, "reused": None, "tail": []})  # fmt: skip
+                             "untracked": 0, "reused": None, "timed_out": None,
+                             "tail": []})  # fmt: skip
             in_tail = False
         elif in_tail and line.startswith("    "):
             attempts[-1]["tail"].append(line[4:])
@@ -5309,6 +5311,8 @@ def read_gate_file(path: Path) -> dict | None:
             attempts[-1]["untracked"] = int(m.group(1))
         elif attempts and (m := REUSED_LINE_RE.match(line)):
             attempts[-1]["reused"] = m.group(1)
+        elif attempts and (m := run_records.TIMED_OUT_RE.match(line)):
+            attempts[-1]["timed_out"] = m.group(1)
         elif attempts and run_records.TAIL_RE.match(line):
             in_tail = True
         elif attempts and (m := run_records.ATTEMPT_VERDICT_RE.match(line)):
@@ -10017,7 +10021,9 @@ def _land_task(root: Path, folder: Path, task: str, role: str) -> tuple[str, Pat
             return f"the train names no judgement of {folder.name}'s checks: {cleared['why']}"
 
         def listed(checks: list[dict]) -> str:
-            return "; ".join(f"{c['name']}: {json.dumps(c['command'])}" for c in checks) or "none"
+            return "; ".join(
+                f"{c['name']}: {json.dumps(c['command'])}{landing.limit_said(c)}" for c in checks
+            ) or "none"  # fmt: skip
 
         main = prompt_part(
             "land-checks", "main", approved=listed(cleared["approved"]),
@@ -10779,6 +10785,9 @@ PROMPTS_DIR = FACTORY_ROOT / "prompts"
 # as the train runs each step (`landing.py`'s `_run_one()`).
 FACTORY_SCRIPT = Path(__file__).resolve()
 SDLC_TIMEOUT = 3600
+# What `accept_timeout()` allows an `accept` beyond its checks' own limits: starting `uv`, git's
+# reads, and ending a check that ran out.
+ACCEPT_SPARE = 600
 # The variable that stops `sdlc.py`'s own-script handoff: a copy of its `OWN_SCRIPT_ENV`, pinned.
 OWN_SCRIPT_ENV = "SDLC_OWN_SCRIPT"
 # The environment a landing step runs `sdlc.py` in: without a flag that would stop close handing
@@ -10849,13 +10858,15 @@ def read_cases_note(folder: Path) -> dict | None:
 
 
 def _sdlc(
-    args: list[str], cwd: Path, *, pinned: bool = False, cpus: int | None = None
-) -> tuple[int, dict | None, str]:
+    args: list[str], cwd: Path, *, pinned: bool = False, cpus: int | None = None,
+    timeout: int | None = None,
+) -> tuple[int, dict | None, str]:  # fmt: skip
     """Run `sdlc.py <args>` of this factory's own version from `cwd`, and return its exit, its
     JSON when it printed one, and its output. Text mode in UTF-8, no shell, nothing on stdin.
     `pinned` stops `sdlc.py` handing the command to a change's own `scripts/` (`OWN_SCRIPT_ENV`),
     so this version answers it too; `cpus`, a step's share of the machine, is set as `SDLC_CPUS`
-    over any value already there, for the acceptance checks `accept` runs (355 R11)."""
+    over any value already there, for the acceptance checks `accept` runs (355 R11); `timeout`,
+    the seconds it may take, `SDLC_TIMEOUT` without one."""
     path, why = sdlc_path()
     if path is None:
         return 1, None, why or ""
@@ -10870,7 +10881,7 @@ def _sdlc(
     try:
         done = subprocess.run(
             [*argv, str(path), *args], cwd=cwd, capture_output=True, encoding="utf-8",
-            errors="replace", stdin=subprocess.DEVNULL, env=env, timeout=SDLC_TIMEOUT,
+            errors="replace", stdin=subprocess.DEVNULL, env=env, timeout=timeout or SDLC_TIMEOUT,
         )  # fmt: skip
     except (OSError, subprocess.TimeoutExpired) as e:
         return 1, None, f"sdlc.py {args[0]} couldn't run: {e}"
@@ -11229,18 +11240,32 @@ def accept_base(root: Path, folder: Path) -> str | None:
     return named[1].get("on") or None
 
 
+def accept_timeout(root: Path, folder: Path) -> int:
+    """The seconds `sdlc.py accept` may take on change `folder` (529 R14): what its checks' limits
+    add up to, as `sdlc.py checks` gives them, and `ACCEPT_SPARE`, never under `SDLC_TIMEOUT`, so
+    checks each within its limit are never cut off with nothing recorded. `SDLC_TIMEOUT` when
+    they can't be read."""
+    _, found, _ = _sdlc(["checks", folder.name], root)
+    limits = sum(c.get("timeout") or 0 for c in (found or {}).get("checks") or [])
+    return max(SDLC_TIMEOUT, limits + ACCEPT_SPARE)
+
+
 def _accept_attempt(
     root: Path, folder: Path, build: str, by: str | None = None, cpus: int | None = None
 ) -> tuple[dict, str | None]:
     """Run change `folder`'s acceptance checks through `sdlc.py accept`, told `cpus` as their
     `SDLC_CPUS` and the train's base for them as `--base` (`accept_base()`), and add the attempt
     on `build` to `build/land-accept.md`, vouched: what `cmd_accept()` and `cmd_precheck()` both
-    run, each holding its weight in the machine's pool. `sdlc.py accept`'s JSON with the
-    `verdict`, `attempt` and `to`; or why nothing was recorded."""
+    run, each holding its weight in the machine's pool. A check stopped at its limit is recorded
+    as timed out, and a run that only timeouts kept from passing names them in its header (529
+    R8). `sdlc.py accept`'s JSON with the `verdict`, `attempt` and `to`; or why nothing was
+    recorded."""
     path = accept_path(folder)
     base = accept_base(root, folder)
     told = ["--base", base] if base else []
-    code, found, said = _sdlc(["accept", folder.name, *told], root, cpus=cpus)
+    code, found, said = _sdlc(
+        ["accept", folder.name, *told], root, cpus=cpus, timeout=accept_timeout(root, folder)
+    )
     if found is None:
         return {}, f"sdlc.py accept: {said.strip()[-500:]}"
     verdict = "PASS" if code == 0 and found.get("passed") else "FAIL"
@@ -11248,15 +11273,21 @@ def _accept_attempt(
     # one rewritten meanwhile would be vouched along with this attempt.
     if why := _unvouched_refusal(root, folder, path):
         return {}, why.replace("nothing was run", "this attempt was not recorded")
-    lines = []
+    lines, late = [], []
     for check in found.get("checks") or []:
-        mark = "passed" if check.get("passed") else "failed"
+        mark = f"exit {check.get('exit')}, {'passed' if check.get('passed') else 'failed'}"
+        if check.get("timed_out"):
+            mark = f"timed out after {check.get('timeout')}s"
+            late.append(f"{check.get('name')} ({check.get('timeout')}s)")
         left = f", left {', '.join(check['left'])}" if check.get("left") else ""
-        lines.append(f"- {check.get('name')}: exit {check.get('exit')}, {mark}{left}\n")
+        lines.append(f"- {check.get('name')}: {mark}{left}\n")
         output = _placeholders(str(check.get("output") or ""), root).rstrip().splitlines()
         lines += [f"    {line}\n" for line in output[-GATE_TAIL:]] or ["    (no output)\n"]
     lines += [f"- problem: {_placeholders(str(w), root)}\n" for w in found.get("problems") or []]
-    attempt, why = _write_accept(root, folder, verdict, f"Verdict: {verdict}", build, lines, by)
+    timed_out = ", ".join(late) if found.get("timed_out") else None
+    attempt, why = _write_accept(
+        root, folder, verdict, f"Verdict: {verdict}", build, lines, by, timed_out
+    )
     if why:
         return {}, why
     return {**found, "verdict": verdict, "attempt": attempt,
@@ -11271,16 +11302,19 @@ def _write_accept(
     build: str,
     lines: list[str],
     by: str | None = None,
+    timed_out: str | None = None,
 ) -> tuple[int, str | None]:
     """Add an attempt to `build/land-accept.md`, vouched before it is written: `ACCEPT: <head>`
     first, the latest, the attempts before it as they were, then `## Attempt <n>` with its `mark`
     line (`Verdict: PASS`, `Verdict: FAIL`, or a held attempt's `Held: <why>`, which no reader
     takes for a verdict), its `Build:`, `by` (`PRECHECK_BY`, `TRAIN_BY` or `AUTOPILOT_BY`) when
-    given, and `lines`. The attempt's number, or why nothing was written."""
+    given, its `Timed out:` line when `timed_out` names the checks that ran out of time
+    (`run_records.TIMED_OUT_RE`), and `lines`. The attempt's number, or why nothing was written."""
     path = accept_path(folder)
     attempt = len((read_gate_file(path) or {"attempts": []})["attempts"]) + 1
     by_line = f"{by}\n" if by else ""
-    section = f"## Attempt {attempt}\n\n{mark}\nBuild: {build}\n{by_line}\n" + (
+    late = f"Timed out: {timed_out}\n" if timed_out else ""
+    section = f"## Attempt {attempt}\n\n{mark}\nBuild: {build}\n{by_line}{late}\n" + (
         "".join(lines) or "- no checks\n"
     )
     earlier = path.read_text(encoding="utf-8").partition("\n")[2] if path.is_file() else ""
