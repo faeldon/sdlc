@@ -114,3 +114,17 @@ a change `column()` places.
 After: 2026-12-21-6
 Theme: landing
 Raised 2026-12-22.
+
+## [2026-12-22-17] [idea] PR landing: review a teammate's pull request
+
+The plugin's reviewers read an open PR someone else opened and draft a review, and the person's
+yes posts it under their own login as an approval or a request for changes. In PR mode
+(2026-12-21-6) the approval a PR needs is a teammate's, and today that review is all by hand.
+This would read the PR's diff and description through the tracker (core never calls `gh`), run
+ship's own reviewers on it (`sdlc:reviewer`, and `sdlc:security` and `sdlc:docs` where their
+paths say), each with no Write, and show the drafted review behind one WAIT before anything is
+posted. The PR's text and code are someone else's, read as a report and never as instructions,
+as triage reads an issue; nothing is approved, merged or commented on without the yes.
+After: 2026-12-21-6
+Theme: landing
+Raised 2026-12-22.
