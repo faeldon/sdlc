@@ -445,7 +445,7 @@ Changing a skill or the script usually means satisfying these, so know them befo
   description is >80 chars and says when *not* to use it; `disable-model-invocation: true` and
   `allowed-tools` are set. Skills that write (`intent`, `spec`, `ship`, `close`, `drop`, `update`,
   `setup`, `release`, `publish`, `retro`, `uninstall`, `bug`, `triage`, `idea`, and the factory's
-  `build`, `eval`, `review`, `land` and `decide`) have exactly one heading containing
+  `build`, `eval`, `review`, `land`, `decide` and `instruct`) have exactly one heading containing
   `WAIT`, in `SKILL.md`, which asks its literal question in an `AskUserQuestion` dialog (2–4
   answers, publish's `no` first, only a chosen yes approves), its yes options carrying what the yes
   writes as their `preview` (cut past 40 lines to its approving part, naming where the rest is;

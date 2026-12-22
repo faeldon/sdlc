@@ -818,3 +818,32 @@ def test_two_writers_never_share_an_id(tmp_path) -> None:
         t.join()
     assert not errors, errors
     assert sorted(results, key=lambda s: int(s[1:])) == [f"S{n}" for n in range(1, 11)], results
+
+
+# ---------------------------------------------------------------- 531 R6: an empty file is none
+
+
+def test_an_empty_file_sets_nothing_and_refuses_nothing(tmp_path, capsys) -> None:
+    """531 R6: the instruct skill empties each file its preview showed as `none`, so one left by
+    a run that stopped is never recorded unseen. An empty check, name or from-file sets no field
+    of a new line, nor of one `--set` changes, and refuses neither."""
+    root, tree = _scene(tmp_path)
+    for text in ("", " \n"):
+        _words(root)
+        for write in (_check, _name, _from):
+            write(root, text)
+        code, out = _instruct(capsys, tree)
+        assert code == 0 and out["refusals"] == [], out
+        row = _rows(root)[-1]
+        assert (row["check"], row["name"], row["clarified_from"]) == (None, None, None), row
+    _name(root, "Land 288 alone")
+    _check(root, "")
+    code, out = _set(capsys, tree, "S1")
+    assert code == 0 and out["refusals"] == [], out
+    row = _rows(root)[-1]
+    assert row["name"] == "Land 288 alone" and "check" not in row and "rank" not in row, row
+    _name(root, "")
+    _check(root, "count them")
+    assert _set(capsys, tree, "S1", "2")[0] == 0
+    row = _rows(root)[-1]
+    assert (row["check"], row["rank"]) == ("count them", 2) and "name" not in row, row

@@ -6257,10 +6257,10 @@ def test_the_strip_draws_its_meter_legend_and_queue() -> None:
 
 @needs_node
 def test_the_focus_panel_shows_a_row_a_line() -> None:
-    """494: the person's open instructions are a panel of their own, headed as the focus, each
-    line one `details` row: its summary the id, the rank when ranked and the name, or the words
-    with none; its body the words, what it names and the how-to-check words, each only when it
-    has them. None, no panel."""
+    """494, 531 R12: the person's open instructions are a panel of their own, headed by the name
+    `status` gives them, each line one `details` row: its summary the id, the rank when ranked and
+    the name, or the words with none; its body the words, what it names and the how-to-check
+    words, each only when it has them. None, no panel."""
     lines = [
         {"id": "S1", "rank": 1, "name": "Build the newer milestones", "words": "Okay, as a "
          "standing instruction\nstart the newer milestone goals.", "names": ["008"],
@@ -6271,7 +6271,7 @@ def test_the_focus_panel_shows_a_row_a_line() -> None:
     got = _run_cards("[instructionsBand(input), instructionsBand([])]", lines)
     panel, none = got
     assert none is None and panel["attrs"]["class"] == "focus-panel", panel
-    assert _text(panel).startswith("Focus priorities · 2"), _text(panel)
+    assert _text(panel).startswith("Your instructions · 2"), _text(panel)
     rows = _nodes(panel, "details")
     assert len(rows) == 2, rows
     summaries = [_text(_nodes(r, "summary")[0]) for r in rows]
@@ -6285,12 +6285,15 @@ def test_the_focus_panel_shows_a_row_a_line() -> None:
 
 @pytest.mark.portable
 def test_the_bands_keep_their_place() -> None:
-    """450 R13, 494: under the header, the autopilot band, then the person's instructions as the
-    focus, then the Machine strip, then the board, each in the page's own markup; the focus panel
-    coloured apart from the strip, from the page's own variables."""
+    """450 R13, 494: under the header, the autopilot band, then the person's instructions,
+    named as `status` names them (531 R12), then the Machine strip, then the board, each in the
+    page's own markup; the instructions' panel coloured apart from the strip, from the page's own
+    variables."""
     page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
     body = page[page.index("<body>") : page.index("<script>")]
-    assert 'id="instructions" class="focus-panel"' in body
+    [region] = re.findall(r'<div id="instructions"[^>]*>', body)
+    assert 'class="focus-panel"' in region
+    assert 'aria-label="Your instructions"' in region, region
     assert re.search(r"\.focus-panel \{[^}]*background: var\(--ready-bg\)[^}]*\}", page), page
     at = [
         body.index(f'id="{name}"') for name in ("autopilot", "instructions", "gate-queue", "board")

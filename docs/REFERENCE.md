@@ -2683,30 +2683,32 @@ in the change's `decisions.md`.
 - **Instructions about the queue.** What the person says about the queue rather than one
   running change (*land 430 alone first*, *hold 431 until we've read 430*) is a line of the
   supervisor ledger, `sdlc-factory-supervisor.jsonl` in the git common dir, beside the train's
-  state and the records ledger, never in a tree. The supervisor writes the words, of any length,
-  to `.sdlc/reports/instruction.md` in the main checkout, and any how-to-check words to
+  state and the records ledger, never in a tree. `/sdlc-factory:instruct <words>` records one,
+  behind one question whose preview is the line as it will be recorded; a supervisor told one in
+  plain words follows the same skill in its own session. After the yes, the skill writes the words,
+  of any length, to `.sdlc/reports/instruction.md` in the main checkout, any how-to-check words to
   `.sdlc/reports/instruction-check.md` beside it, and any short name to
-  `.sdlc/reports/instruction-name.md`, and `factory.py instruct [--rank <n>] [--names <ids>]`
-  appends `{"kind": "line", "id": "S<n>", "at", "by": "person", "words", "names", "until": null,
-  "points": [], "rank", "check", "name", "clarified_from"}`, under its own lock: `rank` a whole
-  number of at least 1 or null, `check` the how-to-check words, stored as given and never run, or
-  null, `name` one line shown in place of the words, or null (a line written before names has none,
-  and reads so), and `clarified_from` null. With `--clarified`, `words` is a text the person
+  `.sdlc/reports/instruction-name.md`, a file whose part is none left empty, and `factory.py
+  instruct [--rank <n>] [--names <ids>]` appends `{"kind": "line", "id": "S<n>", "at", "by":
+  "person", "words", "names", "until": null, "points": [], "rank", "check", "name",
+  "clarified_from"}`, under its own lock: `rank` a whole number of at least 1 or null, `check` the
+  how-to-check words, stored as given and never run, or null, `name` one line shown in place of the
+  words, or null (a line written before names has none, and reads so), and `clarified_from` null.
+  With `--clarified`, `words` is a text the person
   approved as shown and `clarified_from` their own words, from `.sdlc/reports/instruction-from.md`;
   a from-file missing, empty or holding the same words with it, or holding words without it, is
   refused. A row from before has no `clarified_from`, and reads as null.
   `instruct --set S<n> --rank <n|none>`, with or without the check or name file, appends `{"kind":
   "set", "id", "at", "by": "person"}` with the `rank`, `check` or `name` it gives, the latest
-  winning per field. `instruct
-  --close S<n>` appends a `close` row, and a line written before ranks whose `until` is
-  `lands:<NNN>` reads closed once that change's `Close` commit is on the base branch, never by a
-  rewrite. `instruct --list` prints the open lines, ranked first. `/sdlc:status` lists them under
-  *Your instructions* (and `status --json` as `instructions`, each with `rank`, `check` and
-  `name` and `clarified_from`, which the text prints as `clarified from:`), the board in a *Focus
-  priorities* panel above the Machine strip, a `details` row a line, each read through
-  `scripts/run_records.py`, the one reader of a run's records, which both scripts load, the
-  factory through `sdlc_path()`, and never written; an old `lands:` line whose change was dropped
-  is `stale`. The ledger records and never
+  winning per field. `instruct --close S<n>` appends a `close` row, and a line written before ranks
+  whose `until` is `lands:<NNN>` reads closed once that change's `Close` commit is on the base
+  branch, never by a rewrite. `instruct --list` prints the open lines, ranked first. `/sdlc:status`
+  lists them under *Your instructions* (and `status --json` as `instructions`, each with `rank`,
+  `check` and `name` and `clarified_from`, which the text prints as `clarified from:`), the board in
+  a panel of the same name above the Machine strip, a `details` row a line, each read through
+  `scripts/run_records.py`, the one reader of a run's records, which both scripts load, the factory
+  through `sdlc_path()`, and never written; an old `lands:` line whose change was dropped is
+  `stale`. The ledger records and never
   acts. `instruct`, `--set` and `--close` refuse inside an agent's session, as `tell` does. The
   one hook in the factory's `hooks/hooks.json`, `SessionStart` with the `compact` matcher, runs `instruct --hook` after a
   context summary: it prints `prompts/orienting.md` whole, then the open lines, into the

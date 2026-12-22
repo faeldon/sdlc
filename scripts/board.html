@@ -161,7 +161,7 @@ body.autopilot { border: 3px solid var(--stop); min-height: 100vh; }
 .autopilot-band.quiet { color: var(--muted); }
 .autopilot-band a { color: var(--accent); }
 /* The person's instructions about the queue (434), a panel of their own above the Machine strip,
-   headed as the focus (494): a row a line, its name on one line, the rest when it is opened. */
+   headed as `status` names them (531): a row a line, its name on one line, the rest when opened. */
 .focus-panel {
   display: flex; flex-direction: column; gap: 2px; padding: 8px 16px; font-size: 13px;
   background: var(--ready-bg); border-bottom: 1px solid var(--line);
@@ -509,7 +509,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   <button class="switch" id="theme" type="button" aria-pressed="false" aria-label="Dark theme" title="Dark theme">☾</button>
 </header>
 <div id="autopilot" class="autopilot-band" hidden></div>
-<div id="instructions" class="focus-panel" role="region" aria-label="Focus priorities" hidden></div>
+<div id="instructions" class="focus-panel" role="region" aria-label="Your instructions" hidden></div>
 <div id="gate-queue" class="strip" role="region" aria-label="Machine" hidden></div>
 <main class="board" id="board"></main>
 <div class="scrim" id="scrim" hidden></div>
@@ -1546,15 +1546,15 @@ function waitingRows(changes) {
 }
 
 // The person's open instructions about the queue (434 R9), from `st.instructions` alone, a panel
-// of their own headed as the focus (494), in the order the ledger's reading gives, ranked first
-// (485 R11): each line one `details` row, its summary the id, its rank when ranked and its name,
-// or its words with none; opened, the person's words with their line breaks, and only the parts
-// it has: what it names, an old line's condition and pointers, its how-to-check words. Every node
-// by h().
+// of their own (494) headed as `status` names them (531), in the order the ledger's reading gives,
+// ranked first (485 R11): each line one `details` row, its summary the id, its rank when ranked and
+// its name, or its words with none; opened, the person's words with their line breaks, and only the
+// parts it has: what it names, an old line's condition and pointers, its how-to-check words. Every
+// node by h().
 function instructionsBand(lines) {
   if (!lines || !lines.length) return null;
   return h("div", { class: "focus-panel" },
-    h("strong", { class: "focus-head" }, `Focus priorities · ${lines.length}`),
+    h("strong", { class: "focus-head" }, `Your instructions · ${lines.length}`),
     ...lines.map((i) => h("details", { class: "instruction" },
       h("summary", {}, i.id, i.rank ? h("strong", {}, ` #${i.rank}`) : null, " ", i.name || i.words),
       h("div", { class: "instruction-body" },

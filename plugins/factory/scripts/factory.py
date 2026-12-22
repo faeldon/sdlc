@@ -7492,12 +7492,13 @@ def cli_tell(root: Path, args) -> int:
 # `read_instructions()`, `instruction_state()`).
 SUPERVISOR_LOCK = "sdlc-factory-supervisor.lock"
 SUPERVISOR_LOCK_WAIT = 30.0
-# Where the build skill puts the person's words for `instruct`, with `Write`, in the main
-# checkout: an instruction may name no change yet, and `.sdlc/reports/` ignores itself.
+# Where the instruct skill puts the person's words for `instruct`, with `Write`, in the main
+# checkout, once they said yes to the line as shown (531): an instruction may name no change yet,
+# and `.sdlc/reports/` ignores itself.
 INSTRUCTION_FILE = Path(".sdlc") / "reports" / "instruction.md"
-# And the how-to-check words the supervisor drafted and showed the person, beside it (485 R4).
+# And the how-to-check words that skill drafted and the person approved, beside it (485 R4).
 INSTRUCTION_CHECK_FILE = Path(".sdlc") / "reports" / "instruction-check.md"
-# And the short name the supervisor drafted and showed the person, one line, beside them (494).
+# And the short name it drafted and the person approved, one line, beside them (494).
 INSTRUCTION_NAME_FILE = Path(".sdlc") / "reports" / "instruction-name.md"
 # And the person's own words, when `INSTRUCTION_FILE` holds a text they approved as shown (497 R6).
 INSTRUCTION_FROM_FILE = Path(".sdlc") / "reports" / "instruction-from.md"

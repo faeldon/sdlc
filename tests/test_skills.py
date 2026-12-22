@@ -108,6 +108,7 @@ GATED = {
     "sdlc-factory:land",
     "sdlc-factory:decide",
     "sdlc-factory:autopilot",
+    "sdlc-factory:instruct",
 }
 
 # Every config key a skill reads, by skill. A skill that stops naming its key has gone back to
@@ -226,6 +227,7 @@ READS_CONFIG = {
     "sdlc-factory:land": ["factory.land", "factory.land.moves"],
     "sdlc-factory:decide": [],
     "sdlc-factory:autopilot": ["factory.land"],
+    "sdlc-factory:instruct": [],
 }
 
 
@@ -235,7 +237,7 @@ def test_skills_were_found() -> None:
     more = {"publish", "retro", "drop", "uninstall", "bug", "triage", "idea", "dashboard", "update"}
     assert {f"sdlc:{n}" for n in names | more} | {
         "sdlc-factory:build", "sdlc-factory:eval", "sdlc-factory:review", "sdlc-factory:land",
-        "sdlc-factory:decide", "sdlc-factory:autopilot",
+        "sdlc-factory:decide", "sdlc-factory:autopilot", "sdlc-factory:instruct",
     } == set(BY_ID)  # fmt: skip
 
 
@@ -337,6 +339,7 @@ PREVIEW_NAMES = {
     "sdlc-factory:land": ["`land-check --asking`'s `preview`"],
     "sdlc-factory:decide": ["each answer"],
     "sdlc-factory:autopilot": ["`autopilot --preview`'s `shown`"],
+    "sdlc-factory:instruct": ["the line exactly as it will be recorded"],
 }
 
 
@@ -3077,3 +3080,147 @@ def test_setup_drafts_a_factory_key_removal() -> None:
     for said in ("`.sdlc/factory.toml`", "`deprecated`", "`proposed`", "its `fix`"):
         assert said in drafts, said
     assert "a `factory` entry's `proposed`" in _steps("setup")["5"]
+
+
+# ---------------------------------------------------------------- the instruct skill (531)
+
+INSTRUCT = "sdlc-factory:instruct"
+INSTRUCTION_FILES = [
+    f".sdlc/reports/{name}.md"
+    for name in ("instruction", "instruction-check", "instruction-name", "instruction-from")
+]
+INSTRUCT_QUESTIONS = [
+    ("Record this instruction as shown?", "yes / edit it / no"),
+    ("Record this instruction, clarified or in your own words?",
+     "yes, clarified / yes, my own words / edit it / no"),
+    ("Change <S<n>> as shown?", "yes / edit it / no"),
+    ("Close <S<n>> as shown?", "yes / no"),
+]  # fmt: skip
+
+
+def _instruct_around_the_wait() -> tuple[str, str]:
+    """The instruct skill's text before its WAIT heading, and from the step after the WAIT on."""
+    text = frontmatter.load(BY_ID[INSTRUCT]).content
+    before, after = re.split(r"(?m)^#+ .*WAIT.*$", text, maxsplit=1)
+    return before, re.split(r"(?m)^(?=## )", after, maxsplit=1)[1]
+
+
+def _instruct_calls(text: str) -> list[str]:
+    """What follows `factory.py instruct` in each bash command of `text` that runs it."""
+    calls = [c.partition("factory.py instruct")[1:] for c in _block_commands(text)]
+    return [rest.strip() for found, rest in calls if found]
+
+
+def test_instruct_can_run_only_config_and_instruct() -> None:
+    """531 R2: the skill's tools are exactly these, so it can never run `hold` or `tell`."""
+    prefix = 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py '
+    assert sorted(frontmatter.load(BY_ID[INSTRUCT])["allowed-tools"]) == sorted(
+        ["Read", "Write", "AskUserQuestion", f"{prefix}config *)", f"{prefix}instruct *)"]
+    )
+
+
+def test_instruct_writes_nothing_before_its_wait() -> None:
+    """531 R3: before the WAIT heading no text tells the skill to `Write`, and the one form of
+    `instruct` it runs is `--list`."""
+    before, _ = _instruct_around_the_wait()
+    assert not re.search(r"\bWrite\b", before), "a `Write` before the yes"
+    assert _instruct_calls(before) == ["--list"]
+
+
+def test_instruct_previews_every_part_of_the_line() -> None:
+    """531 R4: a new line's preview holds each part `instruct` records under its own label, an
+    empty one shown as `none`."""
+    wait = _wait_section(INSTRUCT)
+    preview = re.search(r"```\n(name: .*?)```", wait, re.S)
+    assert preview, "the WAIT shows no preview of a new line"
+    labels = [line.partition(":")[0] for line in preview[1].splitlines()]
+    assert labels == ["name", "words", "rank", "names", "check", "clarified from"]
+    assert "A part with nothing in it is shown as `none`" in " ".join(wait.split())
+
+
+def test_instruct_asks_four_questions_and_no_other() -> None:
+    """531 R5: each write has its own question, word for word, and `edit it` asks again."""
+    text = frontmatter.load(BY_ID[INSTRUCT]).content
+    assert GATE_QUESTION_RE.findall(text) == INSTRUCT_QUESTIONS
+    assert GATE_QUESTION_RE.findall(_wait_section(INSTRUCT)) == INSTRUCT_QUESTIONS
+    said = "`edit it` changes any part and asks again"
+    assert said in " ".join(_wait_section(INSTRUCT).split())
+
+
+def test_instruct_writes_every_file_the_command_reads() -> None:
+    """531 R6: a file an earlier run left would be recorded unseen, so the step after the yes
+    writes all four, each the preview showed as `none` left empty; a change writes its two."""
+    _, after = _instruct_around_the_wait()
+    step = " ".join(re.split(r"(?m)^## ", after)[1].split())
+    assert [f for f in INSTRUCTION_FILES if f"`{f}`" not in step] == []
+    assert "main checkout" in step
+    assert "Leave empty each file whose part the preview showed as `none`" in step
+    change = step.split("For a change", 1)[1]
+    assert "the check and name files" in change and "the unchanged one empty" in change
+
+
+def test_instruct_runs_each_form_and_puts_no_words_on_a_command_line() -> None:
+    """531 R7: every form of `instruct` the skill needs is in a bash block, and a block's only
+    placeholders are a rank, ids and a line's id."""
+    text = frontmatter.load(BY_ID[INSTRUCT]).content
+    assert sorted(_instruct_calls(text)) == sorted([
+        "--list",
+        "--rank <n> --names <ids>",
+        "--clarified --rank <n> --names <ids>",
+        "--set <S<n>> --rank <n>",
+        "--close <S<n>>",
+    ])  # fmt: skip
+    for cmd in _block_commands(text):
+        held = re.findall(r"<S<n>>|<[^<>]*>", cmd)
+        assert set(held) <= {"<n>", "<ids>", "<S<n>>"}, cmd
+
+
+def test_instruct_with_no_words_lists_and_stops() -> None:
+    """531 R8: a bare `/sdlc-factory:instruct` is a read."""
+    before, _ = _instruct_around_the_wait()
+    step = " ".join(before.split("\n## Step 0", 1)[1].split("\n## ", 1)[0].split())
+    assert "**With no words**, show the open lines, ranked first" in step
+    assert "and stop there: no question, and nothing written" in step
+
+
+def test_instruct_names_the_step_that_acts() -> None:
+    """531 R9: the ledger never acts, so a hold, a direction or a seed's wait is recorded first,
+    by its own step, which the skill names and never runs."""
+    before, _ = _instruct_around_the_wait()
+    parts = [" ".join(p.split()) for p in re.split(r"(?m)^## ", before)]
+    [part] = [p for p in parts if all(w in p for w in ("`hold`", "`tell`", "`After:`"))]
+    assert "recorded first" in part and "The ledger line alone stops nothing" in part
+    # D1: `start` offers a hold only on a change that already waits, before any builder.
+    hold = part.split("- **A run that must wait**", 1)[1].split(" - **", 1)[0]
+    assert "offers one only when the change already waits on another" in hold
+    assert "no builder has started" in hold
+    assert "Otherwise record the line, and say that it stops nothing" in hold
+
+
+def test_instruct_says_which_line_holds_a_rank() -> None:
+    """531 D2: a rank another open line holds is said for a re-rank as for a new line, so two
+    lines never share one without the person hearing it."""
+    before, _ = _instruct_around_the_wait()
+    flat = " ".join(before.split())
+    new, change = flat.split("**For a new line**", 1)[1].split("**For a change to a line**", 1)
+    assert "When another open line holds that rank, say which" in new
+    assert "When another open line holds the new rank, say which" in change.split(" ## ", 1)[0]
+
+
+def test_only_the_instruct_skill_says_how_an_instruction_is_recorded() -> None:
+    """531 R10: no other skill, side files included, runs `instruct` but to list, or names a file
+    it reads; build's *Words about the queue* has the skill read whole and followed in place."""
+    form = re.compile(r"instruct --(?!list\b)[a-z]+")
+    for name, skill in BY_ID.items():
+        if name == INSTRUCT:
+            continue
+        text = _skill_text(skill)
+        assert set(_instruct_calls(text)) <= {"--list"}, name
+        assert not form.search(text), name
+        assert not re.search(r"\binstruction[a-z-]*\.md\b", text), name
+    words = (BY_ID["sdlc-factory:build"].parent / "words.md").read_text(encoding="utf-8")
+    part = words.split("\n## Words about the queue\n", 1)[1].split("\n## ", 1)[0]
+    flat = " ".join(part.split())
+    assert "`Read` `${CLAUDE_PLUGIN_ROOT}/skills/instruct/SKILL.md` whole" in flat
+    assert "follow it in place, from its Step 0" in flat
+    assert _instruct_calls(part) == ["--list"]

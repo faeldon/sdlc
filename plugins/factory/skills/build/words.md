@@ -76,59 +76,16 @@ clarified option `Write` the approved text to `runs/tell.md` and their words to
 
 When the person tells you something about the queue rather than one running change (*hold 431
 until we've read 430's design*, *land 430 alone first*, *refactor the deploy handling*), it is an
-instruction, and it goes in the supervisor ledger, in the git common dir, where it outlives this
-session's context. Record it only on the person's words or on a text they approved as shown,
-never on a reading of yours they didn't approve. Record the mechanism first where one
-carries its effect: a hold through `hold` (`hold.md`), a direction through `tell`, a
-seed's wait as an `After:` line through the register's skills. Then `Write` their words, as they
-gave them and of any length, to `.sdlc/reports/instruction.md` in the main checkout. Draft
-how-to-check words from what the repo already has (a command, a file, a count `status` gives),
-show them to the person beside their words, and `Write` them, as shown, to
-`.sdlc/reports/instruction-check.md` there; with none, write no file. Draft a short name too, one
-line that says what it is for (*Build the newer milestones*), show it beside the words with the
-check, and `Write` it, as shown, to `.sdlc/reports/instruction-name.md` there: the board and the
-update show it in place of the words, which are kept as given. Then run:
+instruction: a line of the supervisor ledger, in the git common dir, where it outlives this
+session's context. So is a word on a line already there: its rank, its name, how to check it, or
+that it is done.
 
-```bash
-uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py instruct --rank <n> --names <ids>
-```
-
-When their words lean on what a later session can't see (as *A clarified text* under *Words for
-a running change* says), you may offer a clarified text instead. Show the clarified text, their
-words and the how-to-check words in one `AskUserQuestion` dialog, its options recording the
-clarified text or their own words, each previewing the line it records; a typed correction is
-shown again, and a dismissed or empty answer records nothing. On the clarified option, `Write` the
-clarified text to `.sdlc/reports/instruction.md`, their words, as they gave them, to
-`.sdlc/reports/instruction-from.md`, and the how-to-check words to their file, then run:
-
-```bash
-uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py instruct --clarified --rank <n> --names <ids>
-```
-
-The line's `words` is the clarified text, and its `clarified_from` their words. It refuses a
-from-file that is missing, empty or the same as the clarified text, and a plain `instruct` while
-the from-file still holds words.
-
-`--rank` is the rank the person gave it, 1 at the top, which makes it a focus item; leave it out
-for a standing instruction, applied as written. `--names` is the change numbers and seed ids it
-names, comma-separated, left out when it names none: `start` shows a line beside each change or
-seed it names. It appends a line with the next `S<n>` and removes the files it read. Say back the
-`id`, `name`, `words`, `rank`, `check` and `clarified_from` it reports, exactly. Never put the words
-on a command line, never record words they neither gave nor approved as shown, and never edit the
-ledger. A refusal is reported, and nothing is written.
-When the person re-ranks a line (`none` unranks it), or gives it new how-to-check words through
-the check file, or a new name through the name file (a line written with none, too, once they
-have seen the name you drafted), leaving `--rank` out when the rank stays:
-
-```bash
-uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py instruct --set <S<n>> --rank <n>
-```
-
-When the person says a line is done (you may propose it, never decide it):
-
-```bash
-uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py instruct --close <S<n>>
-```
+The instruct skill holds the rules for recording one, and nothing here repeats them. `Read`
+`${CLAUDE_PLUGIN_ROOT}/skills/instruct/SKILL.md` whole and follow it in place, from its Step 0,
+its question included: never send the person off to type the command, and never record a line, or
+a change to one, that they haven't seen as it will be recorded and said yes to. Where it has a hold
+or a direction recorded first, record it here, by this skill's own rules: `hold.md`, or *Words for a
+running change*, above.
 
 Read the open lines, ranked first, with:
 
@@ -137,4 +94,4 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py instruct --li
 ```
 
 A `stale` line, written before ranks, names a `lands:` change that was dropped: ask the person
-whether to close it.
+whether to close it, as that skill asks.

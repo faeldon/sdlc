@@ -198,8 +198,9 @@ show them all, for the person to read whenever they want.
 
 ### How to check
 
-How an instruction's words, how-to-check words and short name are drafted, shown and recorded is
-the build skill's *Words about the queue* (`skills/build/words.md`). At each update the supervisor
+How an instruction's words, how-to-check words and short name are drafted, shown, approved and
+recorded is the instruct skill's (`/sdlc-factory:instruct`, `skills/instruct/SKILL.md`), which the
+supervisor follows in place when the person gives one in plain words. At each update the supervisor
 follows the how-to-check words to say where the instruction stands. They may name any command or
 file, outside the repo included. Nothing guards what it runs or reads: the repo's own scripts
 refuse what they should, every command still runs behind the session's permissions, and the

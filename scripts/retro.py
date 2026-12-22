@@ -4020,6 +4020,7 @@ SKILL_RUNS = {
     "sdlc-factory:build": "supervised",
     "sdlc-factory:decide": "outside",
     "sdlc-factory:eval": "outside",
+    "sdlc-factory:instruct": "outside",
     "sdlc-factory:land": "supervised",
     "sdlc-factory:review": "outside",
 }
