@@ -1,8 +1,9 @@
-"""The board, driven in a real browser: what `tests/test_board.py` can only read in the page's
-source. The drawer's keyboard behaviour; a card's one row and the drawer's Yours section, where a
-stop's and a card's problems are listed (457), a stop early's reasons folded (283) and a fold the
-person opened kept open across a poll (260); and the register's seeds view (287 R9). Each runs
-against `scripts/board.html` as `board.py` serves it (read against both by 339). Playwright is a
+"""The board, driven in a real browser: what `tests/test_board.py`'s stand-in DOM, which lays
+nothing out and moves no focus by itself, can't show. The drawer's keyboard behaviour; a card's one
+row and the drawer's Yours section, where a stop's and a card's problems are listed (457), a stop
+early's reasons folded (283) and a fold the person opened kept open across a poll (260); and the
+register's seeds view (287 R9). Each runs against `scripts/board.html` as `board.py` serves it
+(read against both by 339). Playwright is a
 `dev`-group dependency of this repo alone; no plugin script declares or imports it. Without the
 library or its Chromium the test skips, saying which, so
 `./check.sh` stays green on a machine that has neither (docs/CONTRIBUTING.md, *The gate*)."""
