@@ -12,22 +12,6 @@ Theme: landing
 Priority: low
 Raised 2026-12-21; first filed as 2026-10-24-6.
 
-## [2026-12-22-1] [idea] Make `.sdlc/reports/` and its `.gitignore` before autopilot's ranking file is written
-
-Left undone by 513-autopilot-takes-scoped-seeds, carried forward when it landed: The ranking file is ignored only through the `.gitignore` that `factory._reports()` writes in `.sdlc/reports/`. Any factory step makes it, but `--preview` is pinned to write nothing, so a host where no factory step has run yet would see `.sdlc/reports/autopilot-ranking.md` untracked until `--begin` removes it. A later change could have `factory.py config` (Step 0) or the skill make the folder with its `.gitignore` first.
-See .sdlc/work/513-autopilot-takes-scoped-seeds/notes.md in its commit.
-Raised 2026-12-22.
-
-## [2026-12-22-2] [nit] the `shown` ranking block is uncapped and sits before `Bounds:`, so a long ranking can push the bounds and guards past the dialog's 40-line cut
-
-Raised by the security review of 513-autopilot-takes-scoped-seeds, round 1: plugins/factory/scripts/autopilot.py:2161: the `shown` ranking block is uncapped and sits before `Bounds:`, so a long ranking can push the bounds and guards past the dialog's 40-line cut
-
-Theme: robustness
-Paths: plugins/factory/scripts/autopilot.py
-Cost: S
-Value: med
-Raised by: 513-autopilot-takes-scoped-seeds (contract)
-
 ## [2026-12-22-3] [idea] Run the board's outside-the-harness page-text tests under node with a fuller stand-in DOM
 
 Left undone by 514-tests-502-left, carried forward when it landed: 11 board page-text tests are kept: outside the harness, and 4 rewritten ones keep a part outside the harness (the table above). They read `render()`, `poll()`, `say()`, `columnOrder()`, `trapTab()`, `paint()`, `show()` and the drawer's openers, which `_run_cards()` doesn't load. Running them needs a fuller stand-in DOM (`$`, `document`, `window`, `fetch`, `localStorage`), or `_drawer()` for `paint()` and `show()`. Carry it to a seed, or drop it.
@@ -57,3 +41,13 @@ Paths: skills/status/SKILL.md
 Cost: S
 Value: med
 Raised by: 519-patch-round-lifecycle
+
+## [2026-12-22-9] [nit] the "… more" line gives only a count, so a cut seed the supervisor `judged` in scope, rather than the person `named`, isn't flagged in the dialog; say how many of the cut ones are judged, e.g.
+
+Raised by the security review of 520-autopilot-ranking-file-safe, round 1: plugins/factory/scripts/autopilot.py:551: the "… more" line gives only a count, so a cut seed the supervisor `judged` in scope, rather than the person `named`, isn't flagged in the dialog; say how many of the cut ones are judged, e.g. `- … 10 more (4 judged in scope by the supervisor) in <path>`
+
+Theme: robustness
+Paths: plugins/factory/scripts/autopilot.py
+Cost: S
+Value: med
+Raised by: 520-autopilot-ranking-file-safe (contract)
