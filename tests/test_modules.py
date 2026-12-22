@@ -85,6 +85,10 @@ CLOSING_NAMES = {
     "_close_preview",
     "_close_steps",
     "_run_close_steps",
+    # 534: a release's own ending through a pull request.
+    "_ReleasePr",
+    "_release_pr",
+    "_forget_release",
 }
 
 # 312 R1: the update check. The readers of the plugin's installs, which `retro.py` and
@@ -1437,8 +1441,8 @@ def test_every_host_command_gets_child_env() -> None:
 
 # 332 R4: the core's host commands today, each a `_sh(...)` child, by the function it is in.
 CORE_HOST_CHILDREN = {
-    "cmd_lookup", "cmd_accept", "cmd_gate", "_host_scope", "_run_host_cases", "cmd_release",
-    "cmd_publish", "_evidence", "_step_cleanup", "archive",
+    "cmd_lookup", "cmd_accept", "cmd_gate", "_host_scope", "_run_host_cases",
+    "_run_release_command", "cmd_publish", "_evidence", "_step_cleanup", "archive",
 }  # fmt: skip
 # R5: the script's re-runs of itself, each building its child's environment from `host_env()`.
 CORE_RERUNS = {"_handoff", "_run_own"}
@@ -1620,6 +1624,8 @@ GIT_OVERRIDES = {
     ("closing.py", "_push_change"): ["{'GIT_TERMINAL_PROMPT': '0'}"],
     ("closing.py", "_pr_tree"): ["{'GIT_INDEX_FILE': str(Path(tmp) / 'index')}"],
     ("closing.py", "_pr_commit"): ["{'GIT_AUTHOR_DATE': proposed}"],
+    # 534: a release's commit, made off any index as that one is.
+    ("closing.py", "_release_commit"): ["{'GIT_INDEX_FILE': str(Path(tmp) / 'index')}"],
     ("updates.py", "latest_release"): ["{'GIT_TERMINAL_PROMPT': '0'}"],
     # 537: a pull request's files on an index of their own, and the tracker's fetch of it.
     ("pull_review.py", "_write_tree"): [
@@ -1734,6 +1740,7 @@ GIT_PASSED = {
     ("closing.py", "_git_bytes"): [("git_env", "env"), ("run", "sdlc.git_env(env)")],
     ("closing.py", "_pr_tree"): [("_git_bytes", "env")],
     ("closing.py", "_pr_commit"): [("_git_bytes", "dated")],
+    ("closing.py", "_release_commit"): [("_git_bytes", "env")],
     ("updates.py", "latest_release"): [
         ("git_env", "{'GIT_TERMINAL_PROMPT': '0'}"),
         ("run", "sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"),
@@ -2136,6 +2143,8 @@ KEPT_APART = {
     ("evidence.py", "REPLY_RE"): "evidence's matches a builder report's or a reviewer's reply's "
     "path, a patch round's included, and splits it; the module's only a round or landing "
     "reviewer's reply, for the board's note",
+    ("holding.py", "release_state"): "holding's is whether an approving hold starts its run now; "
+    "the module's where a release's pull request stands (534)",
 }
 
 

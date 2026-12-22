@@ -745,6 +745,33 @@ def test_a_pull_request_s_question_is_the_script_s() -> None:
     ]
 
 
+def test_a_release_s_pull_request_question_is_the_script_s() -> None:
+    """534 R18: under release's one WAIT heading, a release that lands through a pull request asks
+    what `release --check` worded, whole, is skipped only on the script's `asks: false`, and after
+    a yes runs with the key that question gave; the skill words none of it. A local release's
+    question is as it was."""
+    text = (ROOT / "skills" / "release" / "SKILL.md").read_text(encoding="utf-8")
+    side = (ROOT / "skills" / "release" / "pull-request.md").read_text(encoding="utf-8")
+    assert len(re.findall(r"^#+ .*WAIT", text + side, re.M)) == 1
+    wait = " ".join(_wait_section("sdlc:release").split())
+    assert "When the JSON's `land` is `pr`, ask its `question` instead, word for word" in wait
+    assert "its `preview` as the `preview`" in wait
+    assert "Only when its `asks` is `false` is there nothing to ask" in wait
+    assert "`Release <next>: set it in <files>, commit" in wait, "a local release's own"
+    assert "release --approved <approves>" in side and "`pull-request.md`" in text
+    # Worded once, by the script: every kind it asks, none of them in the skill.
+    body = _function(
+        (ROOT / "scripts" / "closing.py").read_text(encoding="utf-8"), "_release_question"
+    )
+    for words in ("afresh: ", "again, in place of the", "Finish {", "on a branch of its own",
+                  "does the rest without asking", "merged as"):  # fmt: skip
+        assert words in body, words
+        assert words not in " ".join((text + side).split()), words
+    # A merged release has no tag yet, which `unreleased` alone reads as one to make by hand.
+    step0 = " ".join(text.split("## Step 0")[1].split("## Step 1")[0].split())
+    assert step0.index("`in_flight`") < step0.index("Three answers mean")
+
+
 def _function(source: str, name: str) -> str:
     return source.split(f"\ndef {name}(")[1].split("\ndef ")[0]
 
@@ -769,6 +796,11 @@ def _defining(sources: list[str], name: str) -> str:
 LEASE = "f\"--force-with-lease={ref}:{expected or ''}\""
 
 
+# Who may call `_push_change()`: close's proposal, of a change's own branch, and release's (534), of
+# `sdlc-release`, which its finish deletes.
+LEASED_CALLERS = {"_propose", "_propose_release", "_drop_release_branch"}
+
+
 def _push_faults(sources: list[str]) -> list[str]:
     """What is wrong with the core's pushes: more than `_push()`'s, unforced, and
     `_push_change()`'s, forced only by a lease that names a commit; or another caller of that."""
@@ -783,7 +815,7 @@ def _push_faults(sources: list[str]) -> list[str]:
         faults.append(f"_push() forces: {call.strip()}")
     if leased.count(LEASE) != 1 or re.search(r"""["']-(-force|f["'])""", leased.replace(LEASE, "")):
         faults.append("_push_change() forces without its lease")
-    if callers := _callers_of(sources, "_push_change") - {"_propose"}:
+    if callers := _callers_of(sources, "_push_change") - LEASED_CALLERS:
         faults.append(f"_push_change() is called by {sorted(callers)}")
     return faults
 
@@ -827,8 +859,8 @@ def test_only_the_named_steps_push() -> None:
     """The production gate: no skill pushes, and the script pushes in two functions. `_push()`,
     never forced, is called by publish behind its own approval, and by close and release only when
     `git.push` names them, behind the question each already asks. `_push_change()` (527), leased,
-    of the change's own branch, is called by close alone, when the change lands through a pull
-    request. Ship never pushes."""
+    is called by close, of the change's own branch, and by release (534), of `sdlc-release`, when
+    the repo lands through a pull request. Ship never pushes."""
     for skill in SKILLS:
         rules = [r for r in _bash_rules(skill) if "push" in r]
         pushes = [c for c in _block_commands(_skill_text(skill)) if "git push" in c]
@@ -839,16 +871,20 @@ def test_only_the_named_steps_push() -> None:
     # one outside.
     sources = _core_sources()
     assert _push_faults(sources) == []
-    assert _callers_of(sources, "_push_change") == {"_propose"}
+    assert _callers_of(sources, "_push_change") == LEASED_CALLERS
     assert _callers_of(sources, "_propose") == {"_close_pr"}
     assert _callers_of(sources, "_close_pr") == {"cmd_close"}
+    assert _callers_of(sources, "_propose_release") == {"_release_pr"}
+    assert _callers_of(sources, "_release_pr") == {"cmd_release"}
 
     # Close pushes in its own `push` step (172), which only its run of the steps calls, once
-    # `_close_preview()` has read `git.push` through `_push_plan()`.
+    # `_close_preview()` has read `git.push` through `_push_plan()`. Release pushes the tags of one
+    # its pull request landed in `_push_tags()`, which only the finish calls.
     callers = _callers_of(sources, "_push")
-    assert callers == {"cmd_publish", "_step_push", "cmd_release"}, callers
+    assert callers == {"cmd_publish", "_step_push", "cmd_release", "_push_tags"}, callers
+    assert _callers_of(sources, "_push_tags") == {"_finish_release"}
     assert _callers_of(sources, "_step_push") == {"_run_close_steps"}
-    for name in ("_close_preview", "cmd_release"):
+    for name in ("_close_preview", "_release_plan", "_push_tags"):
         text = _defining(sources, name)
         assert "_push_plan(" in _function(text, name), f"{name} pushes without git.push"
 

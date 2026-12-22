@@ -96,7 +96,7 @@ irreversible = ["migrations/"]              # optional: paths a revert doesn't u
 [git]
 base = "master"                             # optional: the branch changes start from and land on; unset = detected
 attribution = false                         # unset until setup asks: false hides the agent's lines, true keeps them
-land = "local"                              # the default: close lands on the local base branch; "pr" = through a pull request
+land = "local"                              # the default: close and release land on the local base branch; "pr" = through a pull request
 push = ["close", "release"]                 # optional: the steps that push main, inside their own approval; unset = both with archive.target github, else []
 nudge_after_changes = 1                     # the default: status says Unpushed once this many closed changes aren't on the remote; 0 = off
 
@@ -173,14 +173,14 @@ ran its own steps and hands the rest to you. It is read from the same base confi
 `sdlc-deploy.json` in the git common dir (state like the caches, in no checkout), holds facts in
 three states:
 
-- `deploying`, from the `Close` commit, written under the same lock, until the command returns,
-  with its `command` and when (`at`). Through a pull request the `Close` commit is made when the
-  change is proposed, and the record only once it has merged, by the close that finishes it
-  (`record landing`). Close holds a lock of its own for the deploy's whole life,
+- `deploying`, from the `Close` commit, written under the main lock close holds for that commit,
+  until the command returns, with its `command` and when (`at`). Through a pull request the `Close`
+  commit is made when the change is proposed, and the record only once it has merged, by the close
+  that finishes it (`record landing`). Close holds a lock of its own for the deploy's whole life,
   `sdlc-deploy.<NNN-slug>.lock` in the git common dir. `status` and the board try it read-only,
-  never creating it: held is a deploy still running; free, with no outcome written, is a close
-  that stopped before its deploy finished, and the way on is to rerun `/sdlc:close <NNN>`. No
-  clock decides which.
+  never creating it: held is a deploy still running; free, with no outcome written, is a close that
+  stopped before its deploy finished, and the way on is to rerun `/sdlc:close <NNN>`. No clock
+  decides which.
 - `stopped`: it ended any way but exit 0, or never ran. It keeps its `command`, its `exit` (null
   when there is none: a timeout, or a deploy that never ran), its last line (`line`: the last
   non-empty line of stderr, else of stdout) and the tail of what it printed: the last 20
@@ -436,6 +436,9 @@ record. The `Close` commit carries `Sdlc-LandedVia: way=pr commits=<n>`; its aut
 the change was proposed, where its measured time ends, and its committer date the day it landed. The
 retrospective reports how many changes landed this way and their median wait between the two.
 
+**A release goes the same way,** from the next `/sdlc:release` on: *Releases*, *Through a pull
+request*.
+
 **To switch,** run `sdlc.py pr-check`, which `/sdlc:setup` offers on a repo tracked on GitHub. It
 changes nothing and lists each of these as `met`, `unmet` or `unknown`, with what to do:
 
@@ -452,11 +455,10 @@ Then land an ordinary change that sets `land = "pr"`.
 **Its limits:**
 
 - **Commits only the local base branch has stop it.** `/sdlc:idea`, `/sdlc:bug`, `/sdlc:triage`,
-  setup, a retrospective, a release and a `Drop` still commit there, and no pull request carries
-  them. Close lists them: `/sdlc:publish` pushes them where the remote takes a push; where it
+  setup, a retrospective and a `Drop` still commit there, and no pull request carries them. Close
+  and release list them: `/sdlc:publish` pushes them where the remote takes a push; where it
   doesn't, set them aside with `git branch <name> <base>`, then `git reset --keep <remote>/<base>`.
   Register entries set aside this way are out of the register until you bring them back.
-- **A release still pushes the base branch,** which a protected one refuses.
 - **The factory doesn't land this way.** `/sdlc-factory:land` and autopilot refuse, and a change the
   factory built is shipped and closed by hand.
 - **GitHub can merge before close folds.** Auto-merge can stay on when somebody with write access
@@ -1960,7 +1962,8 @@ needs a unit. A unit held by its own problem (a bad `impact:` among its changes,
 is named, and the others still release. In a changelog two units share, each unit's section is
 headed `<name> <version>`, in config order. `/sdlc:publish` pushes each unit's current tag and runs
 each unit's `publish`. A tag the remote lacks may have only `Release …` commits after it, another
-unit's release. `config` warns of a unit with no `name` or one used twice, no `paths` or
+unit's release (with `[git] land = "pr"`, landed work may follow it too: *Through a pull request*,
+below). `config` warns of a unit with no `name` or one used twice, no `paths` or
 `version_files`, a version file two units name, a `tag` without `{version}` or with a placeholder
 other than `{version}` and `{name}`, two units whose tags could match one another's, and
 `release.version_files` set beside units, and `release` and `publish` refuse until it is fixed.
@@ -1988,6 +1991,47 @@ changes. In a repo with units, each shim names the unit whose version removes it
 "reader"`, and is due against that unit's version alone; one with no `unit`, or naming no unit,
 is a problem that holds every unit, and `unit =` in a repo without units is a problem too. A path kept for good (the no-manifest drift, and whatever reads what history holds,
 which never migrates) is not a shim and has no entry.
+
+**Through a pull request: `[git] land = "pr"`.** Where changes land that way, so does a release, and
+no run of it pushes the base branch:
+
+1. **The first run proposes it.** It sets the files and runs `after_bump` and `prepare` in the main
+   checkout as above, makes the `Release X.Y.Z` commit on the remote's tip without moving a branch,
+   and puts the checkout back. It pushes that commit as `sdlc-release` and opens a pull request,
+   with the notes, that GitHub merges by rebase once its rules pass. No tag is made yet. The local
+   base branch must be where the remote's is: behind, release names the `git pull --ff-only`; with
+   commits of its own, it lists them.
+2. **While it waits,** a run says how the pull request stands. With the base branch moved and the
+   plan the same, it makes the commit again, running those commands again, and updates the same
+   pull request, asking nothing. With another version, unit or landed change, `release --check`
+   asks again. A bare run keeps the `--version` and `--unit` the release was proposed with.
+3. **Once GitHub has merged it,** the next run brings the local base branch to the remote's, tags
+   the merged commit with the approved notes, pushes the tag when `git.push` names `release`,
+   deletes `sdlc-release` from the remote, and runs none of the host's commands.
+
+One question covers all three. `release --check` words it, writing and fetching nothing, and prints
+`approves`, a key to the plan it named, which the run after a yes takes as `--approved <key>`.
+
+- **A change that lands after the proposal and before the merge** isn't in the changelog. Release
+  finds it, tags nothing, and asks once more, naming it with its impact; after that yes the tag's
+  notes list it too.
+- **Merged by squash, with a merge commit or with another commit as its head,** nothing is tagged.
+  The refusal gives the `git tag -a` command for the merged commit, and once that tag is made,
+  release does the rest.
+- **Closed unmerged,** it counts as no release: the next run asks to propose it afresh, or makes a
+  local one if the key is back at `local`.
+- **A commit on `sdlc-release` that release didn't push** is listed and never overwritten.
+- **A file only your disk has** is never proposed: a changelog or version file nobody committed is
+  refused first, and so is a file that was untracked before the release and `after_bump` staged.
+- **What `prepare` built** is noted on the tag only when the merged commit holds the files it was
+  built from. Otherwise `prepared_stale` says so, and publish shows nothing prepared.
+
+There is no `undo`. `/sdlc:status` shows the release in place of the next one's line, and says no
+release due for what it carries, from what release last saw, never asking GitHub. What release keeps between its runs is `sdlc-release.json` in
+the git common dir and the ref `refs/sdlc/proposed/sdlc-release`, both gone with the release, and a
+release already proposed finishes this way even after the key goes back to `local`. As the base
+branch moves without you here, publish pushes a tag the remote lacks although landed work follows
+it, once the remote's base branch is where yours is.
 
 ## Retrospectives
 

@@ -21,6 +21,12 @@ in history, takes the highest as the bump, and makes one local commit and one ta
 and the tag to `release.remote`, never forced; otherwise nothing leaves the machine here, and
 `/sdlc:publish` pushes behind its own approval. Publish still runs the host's publish command.
 
+**A repo can land through pull requests instead.** With `[git] land = "pr"` on the base branch,
+`main` moves only on GitHub: release pushes its commit to `sdlc-release` and opens a pull request,
+and a later run, once GitHub has merged it, makes the tag. The JSON says so with `land: "pr"`, and
+`pull-request.md`, beside this file, says what each step does then. The plugin never merges or
+approves one.
+
 **History is the source.** Close removes each change's folder from `main`, but the change's own
 commit still holds its intent, and the `Close NNN-slug` commit after it names the change. The
 boundary is the tag for the version the files hold now, so a release is always "everything since
@@ -51,6 +57,9 @@ that unit alone, and `untouched`, the landed changes whose diff touches no unit'
 release nothing and block nothing. Each change lists its `units`. The top-level `problems` hold
 every unit; a unit's own hold that unit alone, and the others still release. With an argument
 naming a unit, `<unit>`, that unit is the release.
+
+When `in_flight` is set, a release is waiting on its pull request: read `pull-request.md` and go on
+to Step 1. Otherwise, with `config`'s `git.land` at `pr`, read it before Step 1 all the same.
 
 Three answers mean there is nothing to approve yet. Say which and stop:
 
@@ -121,6 +130,11 @@ pushed.`, with units `…and tag each, then push <git.base> and each tag to <rem
 release reaches whoever installs from the remote. With `cases`, say where the
 skills' cases stand before the options: `…with the skills' cases last run in full <date>, <passed
 or the cases that failed>` or `…with the skills' cases never run in full`.
+
+When the JSON's `land` is `pr`, ask its `question` instead, word for word, with its `preview` as the
+`preview` of each yes option: the script words it from what that run and the ones after it do. Only
+when its `asks` is `false` is there nothing to ask, since an earlier yes covers the run: say so, and
+go on to Step 3.
 
 Ask it with `AskUserQuestion`: the text before its parentheses as the question, each answer in them
 an option in that order, labelled as written, `header` the skill's name, and the notes exactly as

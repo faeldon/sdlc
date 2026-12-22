@@ -43,14 +43,14 @@ skill says `main`, it means that branch.
 `unpushed`, what `main` holds that the remote doesn't (its commits, the closed changes and the
 issues a push closes), and every refusal: not the main checkout, not on `main` or uncommitted
 changes, no tag for the current version (`/sdlc:release` first), `main` moved past a tag the
-remote doesn't have yet (changes were closed after the release; release again so they are in it),
-or no such remote. Once the tag is on the remote, `main` past it is landed work, pushed alone. With no
+remote doesn't have yet (changes were closed after the release; release again so they are in it;
+with `git.land` at `pr`, only while the remote's `main` isn't where this one is), or no such remote. Once the tag is on the remote, `main` past it is landed work, pushed alone. With no
 `release.version_files` there is no version, tag or command (each null): `will_run` is at most
 `push <git.base>`, and the question is the push-only one below.
 With `config`'s `release.unit` listing units, `publish --check` gives `units`: each unit's
 `name`, `version`, `tag`, `command` and `prepared`. Its steps are `push tag <tag>` for each unit's
 tag and `publish command <unit>` for each unit's command, and a unit tag the remote lacks may have
-only `Release …` commits after it, another unit's release.
+only `Release …` commits after it, another unit's release, unless `git.land` is `pr` as above.
 `will_run` names the steps a yes would run, and `already` those the remote or the notes show done:
 `push <git.base>`, `push tag`, `publish command`, and `push notes` with the command. With
 `will_run` empty there is nothing to publish: say so and stop, with no question.

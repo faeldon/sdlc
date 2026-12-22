@@ -105,6 +105,7 @@ graph LR
 - **`/sdlc:release`**: proposes a version from the closed changes' impacts, bumps, writes the notes and tags. Specified: `skills/release/SKILL.md`. Depends on: `impact`, `landed`.
 - **`/sdlc:publish`**: pushes the release and its tag, then runs the host's publish command. Specified: `skills/publish/SKILL.md`. Depends on: `/sdlc:release`.
 - **`release units`**: `[[release.unit]]`, the parts of a repo released apart, each on its own version, tag and changelog section, from the landed changes whose diff touches its paths. Specified: `docs/REFERENCE.md`. Depends on: `/sdlc:release`, `landed`.
+- **`proposed release`**: a release waiting on its pull request, where `[git] land = "pr"`: `/sdlc:release` pushed its commit as `sdlc-release` and opened the pull request, GitHub merges it by rebase, and a later release tags the merged commit. It has no tag until then. Specified: `docs/REFERENCE.md`. Depends on: `/sdlc:release`, `proposed change`.
 - **`/sdlc:retro`**: runs the retrospective's passes over history and commits the direction doc, the register and its report. Specified: `skills/retro/SKILL.md`. Depends on: `retro`, `surface`.
 - **`/sdlc:setup`**: sets a repo up for the plugin, or refreshes what an update changed under it, and commits what it wrote behind its one yes. Specified: `skills/setup/SKILL.md`. Depends on: `drift`, `process doc`.
 - **`/sdlc:uninstall`**: takes setup's files and lines back out of a repo. Specified: `skills/uninstall/SKILL.md`. Depends on: `/sdlc:setup`.

@@ -68,6 +68,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext, suppress
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import frontmatter
@@ -750,6 +751,14 @@ def _config_at(home: Path, ref: str) -> dict | None:
     except tomllib.TOMLDecodeError:
         return None
     return cfg
+
+
+def _base_land(home: Path, cfg: dict) -> str:
+    """`[git] land` as the base branch's commit holds it, for release and publish, so no edit that
+    isn't committed there decides where they push."""
+    trunk = cfg["git"]["base"]
+    at = _config_at(home, f"refs/heads/{trunk}") if trunk else None
+    return at["git"]["land"] if at else LAND_MODES[0]
 
 
 def _resolve_docs(root: Path, cfg: dict, chosen: set[str]) -> dict:
@@ -5051,6 +5060,62 @@ def proposal_said(change: str, entry: dict | None, behind: int | None = None) ->
     else:
         said = f"waiting on review: {again} once it has merged"
     return {"said": said, "url": url}
+
+
+# The release landing through a pull request (534), one at a time, in the git common dir: `number`
+# and `url`, the pull request; `base` and `commit`, the release commit and the base branch's it
+# sits on; `pushed`, the sha last pushed to `RELEASE_BRANCH`; `told`, the plan whose text the pull
+# request shows; `subject` and `plan`, each unit's part with what `prepare` printed; `approved`, the
+# key of the plan a yes covered, and `late`, the changes it named that landed after the proposal;
+# `asked`, the `version` and `unit` it was proposed with; `was`, what the commit still pushed holds
+# while its replacement isn't; `seen`, the tracker's last answer and when. Written by release alone,
+# under `_main_lock()`, and gone with the release; `status` only reads it.
+RELEASE_RECORD = "sdlc-release.json"
+# The one branch a release is pushed as, whatever its version: a version that changes while it waits
+# keeps its pull request. Never a local branch: `PROPOSED_REF` keeps its commit.
+RELEASE_BRANCH = "sdlc-release"
+
+
+def release_proposal(home: Path) -> dict | None:
+    """The release in flight's record, or None when there is none or the file won't read."""
+    where = git_common_dir(home)
+    try:
+        data = json.loads((where / RELEASE_RECORD).read_text(encoding="utf-8")) if where else None
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) and data else None
+
+
+def release_unfinished(entry: dict) -> bool:
+    """Whether a proposal's last run stopped before its commit was pushed or its text sent."""
+    return (entry.get("pushed"), entry.get("told")) != (entry.get("commit"), entry.get("approved"))
+
+
+def release_said(home: Path, trunk: str | None) -> dict | None:
+    """What a release in flight waits on, for `status`, from its record and the base branch here:
+    `{subject, units, said, url}`, or None with none. What release last saw, never what GitHub says
+    now, so every wait names release, which asks."""
+    entry = release_proposal(home)
+    if entry is None:
+        return None
+    seen, again = entry.get("seen") or {}, "/sdlc:release"
+    tip = _git(home, "rev-parse", "--verify", "-q", f"refs/heads/{trunk}")
+    moved = tip != entry.get("base") or release_unfinished(entry)
+    said = {
+        None: f"its pull request isn't open yet: {again} opens it",
+        "proposed": f"waiting on review: {again} once it has merged",
+        "stale": f"waiting on review, and {trunk} has moved or its last push didn't finish: "
+        f"{again} brings it up to date, or tags it once merged",
+        "merged": f"merged: {again} finishes it",
+        "closed": f"its pull request was closed: {again} starts it afresh",
+    }[state := run_records.release_state(entry, None, moved)]
+    if state == "proposed" and seen.get("auto_merge") is False:
+        said = f"waiting on review, auto-merge is off: once approved, {BY_HAND_MERGE}, then {again}"
+    elif state == "merged" and seen.get("problem") == "shape":
+        said = f"merged in a way release can't tag by itself: {again} gives the way on"
+    units = [p["name"] for p in entry.get("plan") or []]
+    return {"subject": entry.get("subject") or "A release", "units": units, "said": said,
+            "url": entry.get("url")}  # fmt: skip
 
 
 def deploy_ended(entry: dict) -> str:
@@ -9501,11 +9566,15 @@ def _lean(records: list[dict], metrics: bool) -> list[dict]:
 
 def cmd_unreleased(root: Path, metrics: bool = False) -> int:
     """The changes since the last release, as JSON, each one's measured numbers only with
-    `metrics`. Writes nothing."""
+    `metrics`, and with a release waiting on its pull request, `in_flight`, what `status` says of
+    it: once merged and not finished, its version has no tag, which `missing` alone would have a
+    person make by hand (534). Writes nothing."""
     home = main_root(root)
     cfg, _, parsed = load_config(home)
     out = unreleased(home, cfg)
     out["changes"] = _lean(out["changes"], metrics)
+    if said := release_said(home, cfg["git"]["base"]):
+        out["in_flight"] = said
     print(json.dumps(out, indent=2, ensure_ascii=False))
     return 0 if parsed else 1
 
@@ -9624,26 +9693,38 @@ def _pick_units(
     return picks, refusals, held
 
 
-def cmd_release(
-    root: Path,
-    check_only: bool = False,
-    version: str | None = None,
-    metrics: bool = False,
-    unit: str | None = None,
-) -> int:
-    """Bump the version files, add the changelog section, commit `Release X.Y.Z` and tag it. All
-    local: undone with `git tag -d` and `git reset --keep HEAD~1` until publish pushes it. Every
-    refusal is found before anything is written. In a repo with units, every unit with something
-    to release (or the one `unit` names) is made in that one commit, `Release <name> <v>, …`,
-    each with its own tag."""
-    home = main_root(root)
-    cfg, _, parsed = load_config(home)
+class _Release:
+    """What a release's two endings share: the units it makes (`picks`, each with its version, tag,
+    notes and commands) and the report every step writes into. `holders` is where each pick's
+    `prepared` and `note_error` go: the report itself for the implicit unit, as before units, else
+    the unit's own entry under `units`."""
+
+    def __init__(
+        self, home: Path, cfg: dict, picks: list[dict], report: dict, holders: list[dict]
+    ) -> None:
+        self.home, self.cfg, self.picks, self.report = home, cfg, picks, report
+        self.holders = holders
+        self.created: list[str] = []  # files its edits wrote that weren't there
+        self.strays: set[str] = set()  # what was untracked as the first `after_bump` ran
+        self.bumped = False  # whether an `after_bump` has run
+
+    @property
+    def subject(self) -> str:
+        """The release commit's: `Release X.Y.Z`, or `Release <name> <v>, …` with units."""
+        named = [f"{p['name']} {p['next']}" if p["name"] else p["next"] for p in self.picks]
+        return "Release " + ", ".join(named)
+
+
+def _release_plan(
+    home: Path, cfg: dict, refused: list[str], version: str | None, unit: str | None, metrics: bool
+) -> _Release:
+    """What a release would make, its report's `refusals` holding why it can't, `refused` first:
+    read-only. The plan is shown with a refusal found only once it was made (its tag exists, a
+    command's brace), and not with one found before."""
     named = named_units(cfg)
     u = unreleased(home, cfg)
     github = ids_mode(home, cfg) == "github"
-    refusals = _release_refusals(root, home, cfg)
-    if not parsed:
-        refusals.append(f"{HOST_DIR}/config.toml won't parse")
+    refusals = list(refused)
     held: list[str] = []
     early = list(refusals)
     if named:
@@ -9658,8 +9739,6 @@ def cmd_release(
         )
         refusals += said
         picks = [pick] if pick else []
-        # As before units: the plan is shown with a refusal found only once it was made (its tag
-        # exists, a command's brace), and not with one found before.
         early += [r for r in said if pick is None]
     # Every picked unit's version files, then the changelogs, each once; the implicit unit's
     # even when refused, as before units.
@@ -9681,31 +9760,11 @@ def cmd_release(
         "skipped": [],
         "undo": None,
     }
-
-    def emit(code: int) -> int:
-        print(json.dumps(report, indent=2, ensure_ascii=False))
-        return code
-
-    # Where each pick's `prepared` and `note_error` go: the report itself for the implicit unit,
-    # as before units, else the unit's own entry under `units`.
-    holders: list[dict] = []
+    holders = [report] * len(picks)
     if named:
-        report["units"] = []
-        for p in picks:
-            entry = {k: p[k] for k in ("name", "version", "next", "bump", "tag")}
-            entry["files"] = [
-                *p["unit"]["version_files"],
-                *([p["unit"]["changelog"]] if p["unit"]["changelog"] else []),
-            ]
-            entry["changes"] = [c["name"] for c in p["changes"]]
-            entry["notes"] = p["notes"]
-            entry.update({k: p[k] for k in ("after_bump", "prepare") if k in p})
-            report["units"].append(entry)
-            holders.append(entry)
+        report["units"] = holders = [_unit_entry(p) for p in picks]
         report["held"] = held
         report["untouched"] = [c["name"] for c in u["untouched"]]
-    else:
-        holders = [report] * len(picks)
     if picks and not (refusals if named else early):
         tags = [p["tag"] for p in picks]
         report["undo"] = f"git tag -d {' '.join(tags)} && git reset --keep HEAD~1"
@@ -9714,205 +9773,249 @@ def cmd_release(
         else:
             (p,) = picks
             report.update(next=p["next"], tag=p["tag"], notes=p["notes"])
-            for key in ("after_bump", "prepare"):
-                if key in p:
-                    report[key] = p[key]
+            report.update({k: p[k] for k in ("after_bump", "prepare") if k in p})
         if any("after_bump" in p for p in picks):
             report["untracked"] = []
         report["push"] = closing._push_plan(home, cfg, "release")
-    if refusals or not picks:
+    return _Release(home, cfg, picks, report, holders)
+
+
+def _unit_entry(p: dict) -> dict:
+    """One picked unit as the report's `units` shows it."""
+    entry = {k: p[k] for k in ("name", "version", "next", "bump", "tag")}
+    log = p["unit"]["changelog"]
+    entry["files"] = [*p["unit"]["version_files"], *([log] if log else [])]
+    entry["changes"] = [c["name"] for c in p["changes"]]
+    entry["notes"] = p["notes"]
+    entry.update({k: p[k] for k in ("after_bump", "prepare") if k in p})
+    return entry
+
+
+# ------------------------------------------------ the steps that edit files, for either ending
+
+
+def _step_label(p: dict, step: str) -> str:
+    return f"{p['name']}: {step}" if p["name"] else step
+
+
+def _release_edits(rel: _Release) -> list[tuple[str, object]]:
+    """The steps that leave the release's files as its commit holds them, each its name and a call
+    that returns why it failed, or None: the version files, the changelogs, `after_bump`, then
+    `prepare`. The two that run a host's command put everything back when they fail."""
+    logs: dict[str, list[dict]] = {}
+    for p in rel.picks:
+        if p["unit"]["changelog"]:
+            logs.setdefault(p["unit"]["changelog"], []).append(p)
+    pairs = list(zip(rel.picks, rel.holders, strict=True))
+    return [
+        *((_step_label(p, "version files"), partial(_bump_files, rel, p)) for p in rel.picks),
+        *(("changelog", partial(_add_section, rel, f, mine)) for f, mine in logs.items()),
+        *((_step_label(p, "after bump"), partial(_after_bump, rel, p))
+          for p in rel.picks if "after_bump" in p),
+        *((_step_label(p, "prepare"), partial(_prepare, rel, p, h))
+          for p, h in pairs if "prepare" in p),
+    ]  # fmt: skip
+
+
+def _bump_files(rel: _Release, p: dict) -> None:
+    for rel_path in p["unit"]["version_files"]:
+        path = rel.home / rel_path
+        text = path.read_bytes().decode("utf-8")
+        path.write_bytes(write_version(text, p["next"]).encode("utf-8"))
+
+
+def _add_section(rel: _Release, rel_path: str, mine: list[dict]) -> None:
+    """Add this release's section to one changelog. Several units naming one file each get their
+    own, named `<name> <version>`, in config order from the top: each goes right after the
+    marker, so the last is first."""
+    shared = sum(1 for x in release_units(rel.cfg) if x["changelog"] == rel_path) > 1
+    path = rel.home / rel_path
+    if not path.is_file():
+        rel.created.append(rel_path)
+    text = path.read_bytes().decode("utf-8") if path.is_file() else "# Changelog\n"
+    today = date.today().isoformat()
+    for p in reversed(mine):
+        heading = f"{p['name']} {p['next']}" if shared and p["name"] else p["next"]
+        text = with_changelog(text, changelog_section(rel.home, heading, p["notes"], today))
+    path.write_bytes(text.encode())
+
+
+def _restore_release(rel: _Release, built: bool = False) -> None:
+    """Put the release's files back as HEAD has them, so a rerun finds the base branch clean and
+    the same release to make. A new file `after_bump` staged is left untracked and listed,
+    whichever step failed: only the release's own files are, never what `prepare` built. Once a
+    commit off the checkout holds them (`built`), each file HEAD lacks goes from the disk instead,
+    where it would stop the fast-forward that brings that commit in."""
+    home, report = rel.home, rel.report
+    _put_back(home, report["files"])
+    gone = list(rel.created)
+    if built and report["files"]:
+        out = _git(home, "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", *report["files"])
+        known = set((out or "").split("\0"))
+        gone += [f for f in report["files"] if f not in known]
+    for rel_path in gone:
+        (home / rel_path).unlink(missing_ok=True)
+    if "untracked" in report:
+        now = _untracked(home)
+        left = {p for p in report["files"] if p in now}
+        report["untracked"] = sorted(set(report["untracked"]) | left)
+
+
+def _run_release_command(home: Path, command: str, what: str) -> tuple[str, str | None]:
+    """(what a host's `after_bump` or `prepare` printed, why it failed, or None)."""
+    try:
+        ran = subprocess.run(
+            _sh(command), cwd=home, capture_output=True, encoding="utf-8", errors="replace",
+            timeout=AFTER_BUMP_TIMEOUT, stdin=subprocess.DEVNULL, env=host_env(),
+        )  # fmt: skip
+    except subprocess.TimeoutExpired:
+        return "", f"{what} timed out after {AFTER_BUMP_TIMEOUT}s"
+    except OSError as e:
+        return "", f"{what} didn't run: {e}"
+    if ran.returncode != 0:
+        why = ran.stderr.strip()[:500] or "no output"
+        return "", f"{what} exited {ran.returncode}: {why}"
+    return ran.stdout, None
+
+
+def _release_key(p: dict, key: str) -> str:
+    return f"release.unit {p['name']}: {key}" if p["name"] else f"release.{key}"
+
+
+def _tracked_changes(home: Path) -> list[str]:
+    """Each tracked file changed now, against HEAD, so one a command staged is seen as well as one
+    it only changed."""
+    out = _git(home, "diff", "--name-only", "-z", "HEAD") or ""
+    return [p for p in out.split("\0") if p]
+
+
+def _after_bump(rel: _Release, p: dict) -> str | None:
+    """Run the unit's `after_bump`. The checkout had no uncommitted tracked changes
+    (`_release_refusals`), so every tracked file changed now beyond the release's own is the
+    command's. New untracked files are listed, never committed: they may be anything the command
+    leaves behind."""
+    home, report = rel.home, rel.report
+    before = _untracked(home)
+    if not rel.bumped:
+        rel.strays, rel.bumped = before, True
+    _, err = _run_release_command(home, p["after_bump"], _release_key(p, "after_bump"))
+    report["files"] += [f for f in _tracked_changes(home) if f not in report["files"]]
+    if err:
+        _restore_release(rel)
+    # After restoring, which leaves a new file the command staged untracked.
+    report["untracked"] = sorted(set(report["untracked"]) | (_untracked(home) - before))
+    return err
+
+
+def _prepare(rel: _Release, p: dict, holder: dict) -> str | None:
+    """Run the unit's `prepare`: a build, never part of the release commit, so every tracked file
+    it changes is put back and refused, and the commit still holds only what the release meant."""
+    home, report = rel.home, rel.report
+    before = set(_tracked_changes(home))
+    # The release's own files are changed already, so a further edit shows only in their text.
+    held = {f: _read_bytes(home / f) for f in report["files"]}
+    what = _release_key(p, "prepare")
+    said, err = _run_release_command(home, p["prepare"], what)
+    others = set(_tracked_changes(home)) - before - set(report["files"])
+    touched = sorted(others | {f for f, b in held.items() if _read_bytes(home / f) != b})
+    if others:
+        _put_back(home, sorted(others))
+    if touched:
+        err = err or (
+            f"{what} changed tracked files: {', '.join(touched)}; build into an "
+            "untracked or ignored path"
+        )
+    if err:
+        _restore_release(rel)
+        return err
+    holder["prepared"] = _tail(said)
+    return None
+
+
+def _note_prepared(home: Path, tag: str, holder: dict) -> None:
+    """Keep what `prepare` printed on the tag, for publish to show. The tag exists by now, so a
+    failure can't stop a release that a rerun would refuse: it is said, and publish shows nothing
+    prepared."""
+    text = holder.get("prepared") or "(no output)"
+    if err := _git_err(home, "notes", "--ref", PREPARED_REF, "add", "-f", "-m", text, tag):
+        holder["note_error"] = err
+
+
+def _make_tag(home: Path, made: list[str], name: str, notes: str, at: str = "HEAD") -> str | None:
+    """Tag the commit `at` with a unit's notes: why not, or None. No release is left half tagged:
+    one that fails takes the ones this run `made` before it with it."""
+    if err := _git_err(home, "tag", "-a", name, "-m", name, "-m", notes, at):
+        for tag in made:
+            _git_err(home, "tag", "-d", tag)
+        made.clear()
+        return err
+    made.append(name)
+    return None
+
+
+# ------------------------------------------------ the release
+
+
+def cmd_release(
+    root: Path,
+    check_only: bool = False,
+    version: str | None = None,
+    metrics: bool = False,
+    unit: str | None = None,
+    approved: str | None = None,
+) -> int:
+    """Bump the version files, add the changelog section, commit `Release X.Y.Z` and tag it. All
+    local: undone with `git tag -d` and `git reset --keep HEAD~1` until publish pushes it. Every
+    refusal is found before anything is written. In a repo with units, every unit with something
+    to release (or the one `unit` names) is made in that one commit, `Release <name> <v>, …`,
+    each with its own tag.
+
+    With `[git] land = "pr"` on the base branch, or a release already proposed, the commit goes
+    through a pull request instead (`closing._release_pr()`), and a later run tags what GitHub
+    merged; `approved` is that way's flag."""
+    home = main_root(root)
+    cfg, _, parsed = load_config(home)
+    refused = _release_refusals(root, home, cfg)
+    if not parsed:
+        refused.append(f"{HOST_DIR}/config.toml won't parse")
+    land, in_flight = _base_land(home, cfg), release_proposal(home) is not None
+    if land != LAND_MODES[0] or in_flight:
+
+        def plan(version: str | None, unit: str | None) -> _Release:
+            return _release_plan(home, cfg, [], version, unit, metrics)
+
+        r = closing._ReleasePr(home, cfg, land, check_only, approved)
+        code = closing._release_pr(r, refused, plan, (version, unit))
+        if code is not None:
+            return code
+    rel = _release_plan(home, cfg, refused, version, unit, metrics)
+    report, refusals = rel.report, rel.report["refusals"]
+
+    def emit(code: int) -> int:
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+        return code
+
+    if refusals or not rel.picks:
         return emit(1)
-
-    created: list[str] = []  # files the release wrote that weren't there, which restore removes
-    made_tags: list[str] = []
-
-    def label(p: dict, step: str) -> str:
-        return f"{p['name']}: {step}" if p["name"] else step
-
-    def key_name(p: dict, key: str) -> str:
-        return f"release.unit {p['name']}: {key}" if p["name"] else f"release.{key}"
-
-    def bump(p: dict):
-        def run() -> str | None:
-            for rel_path in p["unit"]["version_files"]:
-                path = home / rel_path
-                text = path.read_bytes().decode("utf-8")
-                path.write_bytes(write_version(text, p["next"]).encode("utf-8"))
-            return None
-
-        return run
-
-    def changelog(rel_path: str, mine: list[dict]):
-        # Several units naming one file each get their own section, named `<name> <version>`,
-        # in config order from the top: each goes right after the marker, so the last is first.
-        shared = sum(1 for x in release_units(cfg) if x["changelog"] == rel_path) > 1
-
-        def run() -> str | None:
-            path = home / rel_path
-            if not path.is_file():
-                created.append(rel_path)
-            text = path.read_bytes().decode("utf-8") if path.is_file() else "# Changelog\n"
-            today = date.today().isoformat()
-            for p in reversed(mine):
-                heading = f"{p['name']} {p['next']}" if shared and p["name"] else p["next"]
-                text = with_changelog(text, changelog_section(home, heading, p["notes"], today))
-            path.write_bytes(text.encode())
-            return None
-
-        return run
-
-    def restore() -> None:
-        # Put the files back, so a rerun finds main clean and the same release to make.
-        _put_back(home, report["files"])
-        for rel_path in created:
-            (home / rel_path).unlink(missing_ok=True)
-        # Putting back leaves a new file after-bump staged untracked, whichever step failed: only
-        # the release's own files are added, never what `prepare` built.
-        if "untracked" in report:
-            now = _untracked(home)
-            left = {p for p in report["files"] if p in now}
-            report["untracked"] = sorted(set(report["untracked"]) | left)
-
-    def after_bump(p: dict):
-        def run() -> str | None:
-            # Main had no uncommitted tracked changes (`_release_refusals`), so every tracked
-            # file changed now beyond the release's own is the command's. New untracked files are
-            # listed, never committed: they may be anything the command leaves behind.
-            before = _untracked(home)
-            what = key_name(p, "after_bump")
-            err = None
-            try:
-                ran = subprocess.run(
-                    _sh(p["after_bump"]), cwd=home, capture_output=True, encoding="utf-8",
-                    errors="replace", timeout=AFTER_BUMP_TIMEOUT, stdin=subprocess.DEVNULL,
-                    env=host_env(),
-                )  # fmt: skip
-                if ran.returncode != 0:
-                    why = ran.stderr.strip()[:500] or "no output"
-                    err = f"{what} exited {ran.returncode}: {why}"
-            except subprocess.TimeoutExpired:
-                err = f"{what} timed out after {AFTER_BUMP_TIMEOUT}s"
-            except OSError as e:
-                err = f"{what} didn't run: {e}"
-            # Against HEAD, so a file the command staged is seen as well as one it only changed.
-            changed = (_git(home, "diff", "--name-only", "-z", "HEAD") or "").split("\0")
-            report["files"] += [f for f in changed if f and f not in report["files"]]
-            if err:
-                restore()
-            # After restore, which leaves a new file the command staged untracked.
-            report["untracked"] = sorted(set(report["untracked"]) | (_untracked(home) - before))
-            return err
-
-        return run
-
-    def tracked_changes() -> set[str]:
-        return {p for p in (_git(home, "diff", "--name-only", "-z", "HEAD") or "").split("\0") if p}
-
-    def prepare(p: dict, holder: dict):
-        def run() -> str | None:
-            # A build, never part of the release commit: every tracked file it changes is put
-            # back and refused, so the commit still holds only what the release meant.
-            before = tracked_changes()
-            # The release's own files are changed already, so a further edit shows only in their
-            # text.
-            held_bytes = {f: _read_bytes(home / f) for f in report["files"]}
-            what = key_name(p, "prepare")
-            err = None
-            try:
-                ran = subprocess.run(
-                    _sh(p["prepare"]), cwd=home, capture_output=True, encoding="utf-8",
-                    errors="replace", timeout=AFTER_BUMP_TIMEOUT, stdin=subprocess.DEVNULL,
-                    env=host_env(),
-                )  # fmt: skip
-                if ran.returncode != 0:
-                    why = ran.stderr.strip()[:500] or "no output"
-                    err = f"{what} exited {ran.returncode}: {why}"
-                else:
-                    holder["prepared"] = _tail(ran.stdout)
-            except subprocess.TimeoutExpired:
-                err = f"{what} timed out after {AFTER_BUMP_TIMEOUT}s"
-            except OSError as e:
-                err = f"{what} didn't run: {e}"
-            others = tracked_changes() - before - set(report["files"])
-            touched = sorted(
-                others | {f for f, b in held_bytes.items() if _read_bytes(home / f) != b}
-            )
-            if others:
-                _put_back(home, sorted(others))
-            if touched:
-                err = err or (
-                    f"{what} changed tracked files: {', '.join(touched)}; build into an "
-                    "untracked or ignored path"
-                )
-            if err:
-                holder.pop("prepared", None)
-                restore()
-            return err
-
-        return run
-
-    def note(p: dict, holder: dict):
-        def run() -> str | None:
-            # The tag exists now, so a failure here can't stop a release that a rerun would
-            # refuse: it is said, and publish shows nothing prepared.
-            text = holder.get("prepared") or "(no output)"
-            err = _git_err(home, "notes", "--ref", PREPARED_REF, "add", "-f", "-m", text, p["tag"])
-            if err:
-                holder["note_error"] = err
-            return None
-
-        return run
-
-    subject = (
-        "Release " + ", ".join(f"{p['name']} {p['next']}" for p in picks)
-        if named
-        else f"Release {picks[0]['next']}"
-    )
 
     def commit() -> str | None:
         err = _git_err(home, "add", "--", *report["files"]) or _git_err(
-            home, "commit", "-q", "-m", subject, "-m", report["notes"]
+            home, "commit", "-q", "-m", rel.subject, "-m", report["notes"]
         )
         if err:
-            restore()
+            _restore_release(rel)
         return err
 
-    def tag(p: dict):
-        def run() -> str | None:
-            err = _git_err(home, "tag", "-a", p["tag"], "-m", p["tag"], "-m", p["notes"])
-            if err:
-                # No tag is left half made: the ones this run made go too, and the commit stays
-                # for `undo`.
-                for t in made_tags:
-                    _git_err(home, "tag", "-d", t)
-                made_tags.clear()
-                return err
-            made_tags.append(p["tag"])
-            return None
-
-        return run
-
-    logs: dict[str, list[dict]] = {}
-    for p in picks:
-        if p["unit"]["changelog"]:
-            logs.setdefault(p["unit"]["changelog"], []).append(p)
+    made: list[str] = []
+    prepared = [(p, h) for p, h in zip(rel.picks, rel.holders, strict=True) if "prepare" in p]
     steps = [
-        *((label(p, "version files"), bump(p)) for p in picks),
-        *(("changelog", changelog(f, mine)) for f, mine in logs.items()),
-        *((label(p, "after bump"), after_bump(p)) for p in picks if "after_bump" in p),
-        *(
-            (label(p, "prepare"), prepare(p, h))
-            for p, h in zip(picks, holders, strict=True)
-            if "prepare" in p
-        ),
+        *_release_edits(rel),
         ("commit", commit),
-        *((label(p, "tag"), tag(p)) for p in picks),
-        *(
-            (label(p, "note"), note(p, h))
-            for p, h in zip(picks, holders, strict=True)
-            if "prepare" in p
-        ),
-    ]
+        *((_step_label(p, "tag"), partial(_make_tag, home, made, p["tag"], p["notes"]))
+          for p in rel.picks),
+        *((_step_label(p, "note"), partial(_note_prepared, home, p["tag"], h))
+          for p, h in prepared),
+    ]  # fmt: skip
     # In this plugin's repo, what release's question says of the skills' cases: advice, never a
     # refusal.
     if (cases := _release_cases(home)) is not None:
@@ -9921,16 +10024,18 @@ def cmd_release(
         report["skipped"] = [f"{name} (--check)" for name, _ in steps]
         return emit(0)
     for i, (name, step) in enumerate(steps):
-        err = step()
-        if err:
+        if err := step():
             report["skipped"] = [n for n, _ in steps[i:]]
             refusals.append(f"{name} failed: {err}")
             return emit(1)
         report["done"].append(name)
+    if in_flight:
+        # One whose pull request was closed, with the key back at `local`: this release is it.
+        closing._forget_release(home, report)
     if report["push"]["on"]:
         # The release is made either way: a push that fails is said, and publish finishes it.
         trunk = cfg["git"]["base"]
-        for ref in (f"refs/heads/{trunk}", *(f"refs/tags/{p['tag']}" for p in picks)):
+        for ref in (f"refs/heads/{trunk}", *(f"refs/tags/{p['tag']}" for p in rel.picks)):
             if err := closing._push(home, report["push"]["remote"], ref):
                 report["push_failed"] = f"{err}; /sdlc:publish pushes it"
                 break
@@ -9948,9 +10053,12 @@ def cmd_release(
     arg("--version", help="release as X.Y.Z instead of the computed version"),
     arg("--unit", help="release this one release unit alone, in a repo with [[release.unit]]"),
     arg("--metrics", action="store_true", help=METRICS_HELP),
+    arg("--approved", help="the key `--check` gave with its question, through a pull request"),
 )
 def cli_release(root: Path, home: Path, args) -> int:
-    return cmd_release(root, args.check, args.version, args.metrics, args.unit)
+    return cmd_release(
+        root, args.check, args.version, args.metrics, args.unit, approved=args.approved
+    )
 
 
 def _remote_sha(home: Path, remote: str, ref: str) -> str | None:
@@ -9987,6 +10095,11 @@ def _fetch_notes(home: Path, remote: str) -> str | None:
 def _pushed(home: Path, remote: str, ref: str) -> bool:
     """Whether the remote holds `ref` as this repo does: a rerun's push is skipped, not repeated."""
     return _remote_sha(home, remote, ref) == _git(home, "rev-parse", ref)
+
+
+def _holds(home: Path, branch: str, sha: str) -> bool:
+    """Whether `branch` here holds the commit `sha`."""
+    return _git_err(home, "merge-base", "--is-ancestor", sha, branch) is None
 
 
 def _unpushed(home: Path, cfg: dict) -> dict | None:
@@ -10040,12 +10153,23 @@ def _nudge(home: Path, cfg: dict) -> dict | None:
     return found if found and found["changes"] >= n else None
 
 
+def _tag_may_trail(home: Path, cfg: dict) -> bool:
+    """Whether a tag the remote lacks may go although the base branch has moved past it: where
+    changes land through a pull request the base moves without this checkout, so it may once the
+    remote's base branch is where the one here is, as nothing but the tag is left to push (534)."""
+    trunk = cfg["git"]["base"]
+    through_pr = bool(trunk) and _base_land(home, cfg) == "pr"
+    return through_pr and _pushed(home, cfg["release"]["remote"], f"refs/heads/{trunk}")
+
+
 def _publish_unit(
-    home: Path, cfg: dict, unit: dict, trunk: str | None, remote: str, refusals: list[str]
-) -> dict | None:
+    home: Path, cfg: dict, unit: dict, trunk: str | None, remote: str, refusals: list[str],
+    may_trail: bool = False,
+) -> dict | None:  # fmt: skip
     """One release unit's part of a publish: its version, tag, `prepared` note and command as it
     will run, adding to `refusals` what stands in the way. A unit tag the remote lacks may have
-    `Release …` commits after it, another unit's release (R11), and nothing else."""
+    `Release …` commits after it, another unit's release (R11), and nothing else, unless
+    `may_trail` (`_tag_may_trail()`)."""
     name = unit["name"]
     version, problems = read_versions(
         home, cfg, unit["version_files"], f"release.unit {name}: version_files"
@@ -10065,7 +10189,8 @@ def _publish_unit(
         refusals.append(f"{name}: no tag {tag}: run /sdlc:release first")
     elif trunk and not _pushed(home, remote, tag_ref):
         after = _git(home, "log", "--format=%s", f"{tagged}..{trunk}") or ""
-        if any(not line.startswith("Release ") for line in after.splitlines()):
+        others = any(not line.startswith("Release ") for line in after.splitlines())
+        if others and not (may_trail and _holds(home, trunk, tagged)):
             refusals.append(
                 f"{name}: {trunk} has moved past {tag}: publish a release before closing more "
                 "changes onto it, or release again"
@@ -10082,7 +10207,8 @@ def cmd_publish(root: Path, check_only: bool = False) -> int:
     Never forced, so a remote that has moved is refused. A rerun skips what the remote already has
     and a publish command that already succeeded. Once the tag is on the remote, the base branch
     may have moved past it: what landed since is pushed alone, the retry for a push close or
-    release couldn't make. While the tag isn't, a base branch past it is refused. With no
+    release couldn't make. While the tag isn't, a base branch past it is refused, unless changes
+    land through a pull request and the remote's is there too (`_tag_may_trail()`). With no
     `release.version_files` there is no tag: the base branch is pushed alone. With a command,
     the remote's `published` notes are read first and this repo's pushed after, so a second clone
     skips an upload; a refused notes push is reported, never a failed publish."""
@@ -10110,13 +10236,14 @@ def cmd_publish(root: Path, check_only: bool = False) -> int:
     # is all there is, the push a release's tag being out leaves alone.
     named = named_units(cfg)
     versioned = bool(rel["version_files"]) or bool(named)
+    may_trail = versioned and _tag_may_trail(home, cfg)
     tag = tag_ref = None
     pubs: list[dict] = []  # each unit's tag and command, the implicit unit's alone before units
     if named:
         refusals += unit_problems(cfg)
         report["units"] = []
         for unit in named:
-            pub = _publish_unit(home, cfg, unit, trunk, remote, refusals)
+            pub = _publish_unit(home, cfg, unit, trunk, remote, refusals, may_trail)
             if pub:
                 report["units"].append({k: v for k, v in pub.items() if k != "tag_ref"})
                 pubs.append(pub)
@@ -10137,6 +10264,7 @@ def cmd_publish(root: Path, check_only: bool = False) -> int:
         if tagged is None:
             refusals.append(f"no tag {tag}: run /sdlc:release first")
         elif (trunk and tagged != _git(home, "rev-parse", trunk)
+              and not (may_trail and _holds(home, trunk, tagged))
               and not _pushed(home, remote, tag_ref)):  # fmt: skip
             # Once the tag is on the remote, what follows it is landed work, pushed alone.
             refusals.append(
@@ -14291,12 +14419,13 @@ def _context_of(root: Path, listed: list[str], rows: list[tuple[str, str, str | 
     return {"docs": [{"path": p, "why": why} for p, why in docs.items()], "stale": stale}
 
 
-def _print_units(rel: dict, a: dict) -> None:
-    """Status's Unreleased line for each release unit: its plan, or what stands in its way."""
+def _print_units(rel: dict, a: dict, in_flight: list) -> None:
+    """Status's Unreleased line for each release unit: its plan, or what stands in its way. None
+    for one the release `in_flight` holds, which has its own line."""
     for problem in rel["problems"]:
         print(f"    ⚠  {problem}")
     width = max(len(u["name"]) for u in rel["units"])
-    for u in rel["units"]:
+    for u in [u for u in rel["units"] if u["name"] not in in_flight]:
         head = f"    {u['name']:<{width}}  "
         shared = set(rel["problems"])
         own = [p for p in u["problems"] if p not in shared]
@@ -14537,10 +14666,22 @@ def print_status(a: dict) -> None:
     # Left out where releasing isn't set up and nothing has landed: most repos, most of the time.
     rel = a.get("release")
     shims = rel.get("deprecations", {}) if rel else {}
-    if rel and (rel["changes"] or not rel["configure"] or any(shims.values())):
-        print(f"\n■ Unreleased: {len(rel['changes'])}")
+    said = a.get("release_said")
+    if rel and (rel["changes"] or not rel["configure"] or any(shims.values()) or said):
+        # A release merged and not finished has no tag yet, so what is counted and listed since
+        # the last one would be every change that ever landed.
+        untagged = said and any(
+            u["missing"] for u in rel.get("units", [rel]) if u.get("name") in said["units"]
+        )
+        changes = [] if untagged else rel["changes"]
+        print("\n■ Unreleased" + ("" if untagged else f": {len(changes)}"))
+        if said:
+            # In place of the next release's line, and of the hint that would tag it by hand (534).
+            print(f"    {said['subject']}  → {said['said']}  {said['url'] or ''}".rstrip())
         if "units" in rel:
-            _print_units(rel, a)
+            _print_units(rel, a, said["units"] if said else [])
+        elif said:
+            pass
         elif rel["configure"]:
             print("    set release.version_files in .sdlc/config.toml to release them")
         elif rel["missing"]:
@@ -14559,8 +14700,8 @@ def print_status(a: dict) -> None:
         for kind, state in SHIM_STATES.items():
             for s in shims.get(kind, []):
                 print(f"    ⚠  shim {s['name']}{state}: remove in {s['remove_in']} ({s['where']})")
-        untouched = rel.get("untouched") or []
-        for c in [c for c in rel["changes"] if c not in untouched]:
+        untouched = [] if untagged else rel.get("untouched") or []
+        for c in [c for c in changes if c not in untouched]:
             landed = "" if c["closed"] else "  (landed, not closed)"
             units = f"  {', '.join(c['units'])}" if c.get("units") else ""
             print(f"    {c['id']}  {c['slug']:<28} {c['impact'] or '?'}{units}{landed}")
@@ -14655,10 +14796,13 @@ def print_status(a: dict) -> None:
         print(f"\n■ Unpushed: {unpushed_line(up)}  /sdlc:publish")
     if nudge := a.get("cases_nudge"):
         print(f"\n■ Skill evals: {nudge}")
+    # Not for what a release in flight carries: its own line, under Unreleased, says what is next.
+    in_flight = said["units"] if said else []
     rdue = (rel or {}).get("due")
-    if rdue and rdue["due"]:
+    if rdue and rdue["due"] and None not in in_flight:
         print(f"\n■ Release due: {'; '.join(rdue['why'])}  /sdlc:release")
-    dues = [u for u in (rel or {}).get("units") or [] if (u.get("due") or {}).get("due")]
+    dues = [u for u in (rel or {}).get("units") or []
+            if (u.get("due") or {}).get("due") and u["name"] not in in_flight]  # fmt: skip
     if dues:
         why = "; ".join(f"{u['name']}: {', '.join(u['due']['why'])}" for u in dues)
         print(f"\n■ Release due: {why}  /sdlc:release")
@@ -14905,6 +15049,7 @@ def cli_status(root: Path, home: Path, args) -> int:
     open_ids = [f"{r['id']}-{r['slug']}" for r in a["open"]]
     versioned = bool(cfg["release"]["version_files"]) or bool(named_units(cfg))
     a["release"] = unreleased(home, cfg, open_ids, read=versioned)
+    a["release_said"] = release_said(home, a["trunk"])
     rel_cfg = cfg["release"]
     a["release_due_after"] = (rel_cfg["due_after_changes"], rel_cfg["due_after_days"])
     a["retro_due"] = retro_due(home, cfg)

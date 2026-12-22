@@ -137,7 +137,8 @@ off or failed; `/sdlc:publish` pushes them.
 **A release is recommended only when it is due**: `■ Release due` names why (a major change,
 `release.due_after_changes` changes of minor impact or higher, or the oldest unreleased close
 `release.due_after_days` old). Below that, the `Unreleased` line says `not due` and how far off
-it is; `/sdlc:release` still works whenever the person chooses.
+it is; `/sdlc:release` still works whenever the person chooses. A release waiting on its pull request
+has a line there instead, `Release X.Y.Z  → …`, with what it waits on and its URL.
 
 ## Step 2 — Map each open change to its next action
 
@@ -240,7 +241,9 @@ flight gives no step, but for a landing under pick 2, the side file's among them
 6. A `Next up` line marked `priority high`, bug or idea — its own command: urgent work goes before
    a release.
 7. `Release due` — `/sdlc:release`, from the main checkout. An `Unreleased` section that says
-   `not due` is a batch still filling: mention it only when the person asks.
+   `not due` is a batch still filling: mention it only when the person asks. A release's own `→` line
+   there gives this step too, `/sdlc:release`, whether or not one is due, but one only `waiting on
+   review` goes after every other pick's step.
 8. `Retro due` — `/sdlc:retro`, which also settles a milestone with nothing left in its groups.
 9. The first `Ready to build` line, else the first `Needs a decision` line — its own command, then
    at most two more from the lines after it. One may be a theme from `Themes:` when its entries

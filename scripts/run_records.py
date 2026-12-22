@@ -1539,6 +1539,39 @@ def proposal_state(entry: dict | None, answer: str | None, moved: bool) -> str |
     return "stale" if moved else "proposed"
 
 
+# A release landing through a pull request (534), in the same shape. Its record is `sdlc.py`'s
+# `RELEASE_RECORD`, one release at a time; `stale` is a base that moved, an unfinished push, or
+# another plan than the approved one. `None` is no pull request yet. `begins` holds the states with
+# no release in flight, where one is proposed afresh, or made here when the key says so; `refreshes`
+# the ones whose commit is made again, `finishes` the ones that are tagged.
+# `tests/test_release_lifecycle.py`.
+RELEASE_LIFECYCLE = {
+    "states": ("proposed", "stale", "merged", "closed"),
+    "transitions": (
+        (None, "proposed", "release"),
+        ("proposed", "stale", "by hand"),  # the base branch moved
+        ("proposed", "stale", "release"),  # another version or unit, its commit not pushed yet
+        ("stale", "proposed", "release"),
+        ("proposed", "merged", "by hand"),  # on GitHub, as each of these five
+        ("stale", "merged", "by hand"),
+        ("proposed", "closed", "by hand"),
+        ("stale", "closed", "by hand"),
+        ("closed", "proposed", "by hand"),
+        ("merged", None, "release"),
+        ("closed", None, "release"),  # begun again, through a new pull request or here
+    ),
+    "begins": (None, "closed"),
+    "refreshes": ("stale",),
+    "finishes": ("merged",),
+}
+
+
+def release_state(entry: dict | None, answer: str | None, moved: bool) -> str | None:
+    """A proposed release's state, one of `RELEASE_LIFECYCLE`'s, read as `proposal_state()` reads a
+    change's: an answer that couldn't be read never makes it merged or closed."""
+    return proposal_state(entry, answer, moved)
+
+
 def patch_reading(folder: Path, ledger: Path | None = None) -> dict | None:
     """The newest patch round whose ask record `ledger` vouches for, `{round, state, why}`: a copy
     of `factory.py`'s `patch_state()`, pinned; None with none, or with no ledger (456 R4)."""

@@ -83,8 +83,8 @@ from beside it, and by `factory.py` from beside the `sdlc.py` of its own version
 `sdlc_path()` names. A record is parsed there alone: no factory script defines a name it defines,
 but the pairs `tests/test_modules.py` lists in `KEPT_APART`. `closing.py`, `landing.py` and
 `train.py` are apart so `[review] sensitive` can name them: a function lives there when it is
-close's, the push's, the lock's, the landing's or the train's, or only code there calls it
-(`tests/test_modules.py`). Each module's docstring is its contract.
+close's, the push's, the lock's, a release's through a pull request, the landing's or the train's,
+or only code there calls it (`tests/test_modules.py`). Each module's docstring is its contract.
 
 **The base branch: `git.base`.** `main` in this file means the base branch a host names in
 `[git] base`, or that `_resolve_trunk()` detects (`main`, else `origin/HEAD`'s branch). The code
@@ -97,13 +97,13 @@ and `plan.md`. `run_records.py`'s `STAGE_LIFECYCLE` declares the stages in order
 change between them and each step's guard, and `STAGES`, `SPEC_REQUIRED_FROM` and
 `PLAN_REQUIRED_FROM` are read from it: with `TIER_ARTIFACTS`, they define what `vet` requires. It
 and the tables for a patch round (`PATCH_LIFECYCLE`), a train (`TRAIN_LIFECYCLE`, and
-`MEMBER_LIFECYCLE` for each change in it), a deploy (`DEPLOY_LIFECYCLE`) and a change's pull request
-(`PROPOSAL_LIFECYCLE`) are where their states, moves and guards are declared. A guard a table names
-is read from it, never listed again inline; a command with none there (`mark-spec`, `write-spec`,
-`tell`) still compares the stage itself: CONTRIBUTING.md, *The lifecycle tables*. A file with two or
-more lines starting with `<` is an unfilled scaffold.
-Frontmatter values (`id`, `depends_on:`, issue fields) are read as text (`frontmatter_list()`),
-never through YAML, which reads `012` as octal 10 and `1.10` as 1.1.
+`MEMBER_LIFECYCLE` for each change in it), a deploy (`DEPLOY_LIFECYCLE`), a change's pull request
+(`PROPOSAL_LIFECYCLE`) and a release's (`RELEASE_LIFECYCLE`) are where their states, moves and
+guards are declared. A guard a table names is read from it, never listed again inline; a command
+with none there (`mark-spec`, `write-spec`, `tell`) still compares the stage itself:
+CONTRIBUTING.md, *The lifecycle tables*. A file with two or more lines starting with `<` is an
+unfilled scaffold. Frontmatter values (`id`, `depends_on:`, issue fields) are read as text
+(`frontmatter_list()`), never through YAML, which reads `012` as octal 10 and `1.10` as 1.1.
 
 **`.sdlc/work/` is committed, one folder per branch.** A change's folder lives on its branch, in
 its worktree at `.claude/worktrees/NNN-slug`, from `new` until close removes it from `main` in a
@@ -160,33 +160,27 @@ nothing until `--begin` takes it, only by the hash `--preview` showed, and remov
 and never a merge of `main` into the branch, which close would put on `main`'s first-parent line,
 where `closed_changes()` walks. `cmd_base()`, `cmd_resolve()`.
 
-**Closing: `cmd_close()`,** in `scripts/closing.py` with `_main_lock()` and `_push()`. Every
-git step is one git refuses when something would be lost, and a rerun resumes where a failed
-step stopped. A refused push is `push_failed` and a failed cleanup
-`cleanup_failed`, never a failed close: the change has landed. The `Close` commit removes the folder
-and, in the same commit, files and retires the change's register entries (`_close_commit()`,
-`register_plan()`), so its first parent is still the change's commit. Close holds `_main_lock()`
-from its merge to that commit (reentrant within a thread, `_lock_depth()`; a handoff inherits it
-through `LOCK_HELD_ENV` until the child's `Close` commit, when the child, asked by
-`LOCK_RELEASE_ENV`, says so and the parent lets go, `_hand_back()`), so no `File` commit comes
-between the two, and refuses a branch carrying another change's commits (`_carries_others()`),
-which a stopped train leaves. The host's
-`close_cleanup` is read from the base branch's config as it was before the merge (`_config_at()`),
-so a change can't turn on its own, and it is the one thing close deletes beyond the change's own
-folder, worktree and branch, only behind the question's yes. The host's `land_deploy`, read the
-same way, is the one host command close runs for a landed change (`_step_deploy()`), once, after
-the push and before the cleanup, never retried, nothing read into what it prints but a handover
-exit's one `command` line: `stopped` is a report key, never a failed close. Its record,
-`DEPLOY_RECORD` in the git common dir, holds it `deploying` from the `Close` commit, under the
-same lock (through a pull request, from the close that finds it merged), then `stopped` once it
-ends any way but exit 0, or `waiting` on an exit the base's `land_deploy_handover` lists, until it
-is done or the person's `deployed`; close holds `DEPLOY_LOCK` for the deploy's life, which `status`
-and the board try read-only (`deploy_running()`), and a rerun runs it only holding that lock with no
-`started` (`_step_deploy()`). Close refuses another change while the record holds one
-(`_open_deploys()`, by `DEPLOY_LIFECYCLE`'s `closes`).
-In this repo, close hands itself to `main`'s script and then to the merged one (`_handoff()`),
-and the commands ship runs from a change's worktree to the change's own script
-(`_own_script()`): CONTRIBUTING.md, *When a change lands*.
+**Closing: `cmd_close()`,** in `scripts/closing.py` with `_main_lock()` and `_push()`. Every git
+step is one git refuses when something would be lost, and a rerun resumes where a failed step
+stopped. A refused push is `push_failed` and a failed cleanup `cleanup_failed`, never a failed
+close: the change has landed. The `Close` commit removes the folder and, in the same commit, files
+and retires the change's register entries (`_close_commit()`, `register_plan()`), so its first
+parent is still the change's commit. Close holds `_main_lock()` from its merge to that commit
+(reentrant within a thread; a handoff inherits it until the child's `Close` commit, `_hand_back()`),
+so no `File` commit comes between the two, and refuses a branch carrying another change's commits
+(`_carries_others()`), which a stopped train leaves. The host's `close_cleanup` is read from the
+base branch's config as it was before the merge (`_config_at()`), so a change can't turn on its own,
+and it is the one thing close deletes beyond the change's own folder, worktree and branch, only
+behind the question's yes. The host's `land_deploy`, read the same way, is the one host command
+close runs for a landed change (`_step_deploy()`), once, after the push and before the cleanup,
+never retried, nothing read into what it prints but a handover exit's one `command` line: `stopped`
+is a report key, never a failed close. Its record, `DEPLOY_RECORD` in the git common dir, holds it
+`deploying`, `stopped` or `waiting` until it is done or the person's `deployed`, and a rerun runs it
+only holding `DEPLOY_LOCK`, held for the deploy's life, with no `started`. Close refuses another
+change while the record holds one (`_open_deploys()`, by `DEPLOY_LIFECYCLE`'s `closes`):
+REFERENCE.md, *Configuration*. In this repo, close hands itself to `main`'s script and then to the
+merged one (`_handoff()`), and the commands ship runs from a change's worktree to the change's own
+script (`_own_script()`): CONTRIBUTING.md, *When a change lands*.
 
 **Landing through a pull request: `_close_pr()`,** where the base branch's `[git] land` is `"pr"`
 (`_through_pr()`, read as the deploy is). A first run of close pushes the change's own branch with
@@ -220,7 +214,12 @@ never sees a dropped change; `dropped_changes()` gives them to `retro`.
 into the release commit, which is safe only because `_release_refusals()` refuses a main checkout
 with uncommitted tracked changes: loosen that and the release commit sweeps up unrelated work. A
 shim in `sdlc.py`, a `RETIRED_KEYS` entry included, gets an entry in `.sdlc/deprecations.toml`; a
-path kept for good (whatever reads what history holds) is not a shim. REFERENCE.md, *Releases*.
+path kept for good (whatever reads what history holds) is not a shim. Where the base branch's `[git]
+land` is `"pr"`, or a release is already proposed, `cmd_release()` hands it to
+`closing._release_pr()` (534), which pushes `sdlc-release` alone and, by
+`run_records.release_state()`, waits, makes the commit again or tags what GitHub merged: only a
+commit the remote's base branch holds, merged as it was proposed. A run on another plan than the one
+`RELEASE_RECORD` says a yes covered asks first (`_release_agreed()`). REFERENCE.md, *Releases*.
 
 **Retrospectives: `retro()`.** Read-only but for its report, and bounded by the newest
 `Retrospective YYYY-MM-DD` commit, which only `cmd_retro_commit` writes, holding the direction
@@ -237,16 +236,13 @@ matches are questions, never counted. Its `surface` is built from the code (`COM
 `CONFIG_KEYS`, the skill folders), never a list kept by hand, and an item no record could show is
 `unmeasured`, never `unused`; `docs/FEATURES.md` and `docs/PROCESS.md` are the maps of it,
 checked against the code by `tests/test_feature_map.py`. In the plugin's own repo alone, with a
-gitignored `.sdlc/hosts.local`, it also reads the listed host repos' history, by git reads alone,
-at the newer of each base branch and its remote-tracking ref (`read_host()`), into `hosts`
-(`hosts_figures()`): counts and fixed words only, never a host's name or path, and never pooled
-with this repo's figures; `sdlc.py hosts` alone prints paths, to the terminal, and is in neither
-`READ_ONLY` nor `ALLOW_RULES`, and the person's `sdlc.py hosts --fetch` is the one write to a host,
-its remote-tracking base alone (`fetch_host()`); nor is `sdlc.py harness` (`cmd_harness()`), run
-by the person alone, which writes only its ignored snapshot of what this Claude Code install
-offers under `.sdlc/reports/` and makes a paid call only with `--probe`, the snapshots `retro`'s
-`harness` reads as files (`harness_figures()`). `scripts/retro.py`'s docstring; REFERENCE.md,
-*Retrospectives* and *The product doc*.
+gitignored `.sdlc/hosts.local`, it also reads the listed host repos' history, by git reads alone
+(`read_host()`), into `hosts`: counts and fixed words only, never a host's name or path, and never
+pooled with this repo's figures. The person alone runs `sdlc.py hosts`, which prints paths, to the
+terminal, and whose `--fetch` is the one write to a host, its remote-tracking base alone, and
+`sdlc.py harness`, which writes only its ignored snapshot and makes a paid call only with `--probe`:
+neither is in `READ_ONLY` or `ALLOW_RULES`. `scripts/retro.py`'s docstring; CONTRIBUTING.md, *How a
+change is made here*; REFERENCE.md, *Retrospectives* and *The product doc*.
 
 **The board: `scripts/board.py`.** It writes nothing, `stage:` included, serves `127.0.0.1`
 alone, and is in neither `READ_ONLY` nor `ALLOW_RULES`: no model starts a server unasked. A change
@@ -258,18 +254,14 @@ run at `stage: test`, and only there, where its green record clears the approver
 reasons (`needs_of()`). Its columns name the state of the work, the same for either tool, by
 `column()`, which lives in `sdlc.py` beside `needs_of()` and `seen_stage()`, so `status` prints its
 sections by the same rule without loading the board. It reads a factory run's files through
-`scripts/run_records.py`, as `status`, the hand gate, close and the factory itself do, and the
-page builds every node with `textContent`, never
-from a string of HTML. Its register is one `next_up()` call, as `status` makes it, reshaped and
-never ranked again (`register()`), and a seed group the factory drafts before any change exists
-is a card of its own from its folder under `.sdlc/reports/seeds/` (`seed_drafts()`), never a
-change, so it enters neither `column()` nor `needs_of()`. Its `/state.json` names its repo by
-`repo_id`, a hash of the main checkout's path, so a second `board` calls a port's board its own only
-when the ids match (`cmd_board()`); a train card says it runs unattended only while another process
-holds the train's run lock, which the board opens read-only, never creating it, and tries only while
-a train is under way, and with it free the card is under Needs you, its loop not running, as
-`status` reads it (`train_run_held()`, which both ask). Its docstring; REFERENCE.md,
-*`.sdlc/work/` and worktrees* (The board).
+`scripts/run_records.py`, as `status`, the hand gate, close and the factory itself do, and the page
+builds every node with `textContent`, never from a string of HTML. Its register is one `next_up()`
+call, as `status` makes it, reshaped and never ranked again (`register()`), and a seed group the
+factory drafts is a card, never a change, so it enters neither `column()` nor `needs_of()`
+(`seed_drafts()`). A second `board` calls a port's board its own only when their `repo_id`s match
+(`cmd_board()`), and a train card says it runs unattended only while another process holds the
+train's run lock, opened read-only and never created (`train_run_held()`, which `status` asks too).
+Its docstring; REFERENCE.md, *`.sdlc/work/` and worktrees* (The board).
 
 **The register: `inbox_entries()`.** `.sdlc/work/inbox.md` is the one register of change requests.
 Every entry is a seed, and its tag is its kind (`[idea]`, `[bug]` or `[nit]`), so say "seed" for any
@@ -471,11 +463,14 @@ Changing a skill or the script usually means satisfying these, so know them befo
   must run its script's `config` and name the config keys listed in `READS_CONFIG`.
 - **Only the named steps push** (`tests/test_skills.py::test_only_the_named_steps_push`): no
   skill has a `push` rule or runs `git push`; the core's two git pushes are in `closing.py`.
-  `_push()`, never forced, is called only by `cmd_publish`, and by `cmd_close` and `cmd_release`
-  through `_push_plan()`, so each pushes only when `git.push` names it, behind the question it
-  already asks. `_push_change()`, the one forced push, is called only by close's `_propose()`, for
-  a change that lands through a pull request: its own branch alone, with a lease naming the exact
-  commit expected there. Ship never pushes.
+  `_push()`, never forced, is called only by `cmd_publish`, and through `_push_plan()` by
+  `cmd_close`, `cmd_release` and, for the tags of a release its pull request landed, release's
+  `_push_tags()`, so each pushes only when `git.push` names it, behind the question it already
+  asks. `_push_change()`, the one forced push, is called only where the repo lands through a pull
+  request: by close's `_propose()`, for the change's own branch alone, and by release's
+  `_propose_release()` and `_drop_release_branch()`, for `sdlc-release` alone, which the second
+  deletes. Each names in its lease the exact commit expected there, and the base branch is always
+  refused. Ship never pushes.
 - **Narrow `allowed-tools`** (`tests/test_skills.py`): a skill's `allowed-tools` *grants* each tool
   without a prompt for the turn that runs it; it restricts nothing. So no skill lists plain `Bash`:
   each lists a `Bash(...)` rule per command it runs, written exactly as the skill runs it (quotes

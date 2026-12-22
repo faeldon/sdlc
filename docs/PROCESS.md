@@ -73,6 +73,8 @@ flowchart TD
   release["/sdlc:release<br/>calls: config, unreleased, release<br/>proposes the version from the highest impact"]
   release --> wrelease["WAIT: /sdlc:release"]
   wrelease --> tagged["writes: the version files, the changelog, a Release commit and its tag"]
+  wrelease -.->|git.land is pr| prrelease["a pull request, waiting on review<br/>GitHub merges it by rebase; a later release tags the merged commit"]
+  prrelease --> tagged
   tagged --> publish["/sdlc:publish<br/>calls: config, publish"]
   publish --> wpublish["WAIT: /sdlc:publish"]
   wpublish --> users["pushes the base branch and the tag, never forced; runs the host's publish command"]
@@ -267,4 +269,31 @@ stateDiagram-v2
     stale --> closed: by hand
     closed --> proposed: by hand
     any_1 --> [*]: close
+```
+
+### A release's pull request: `RELEASE_LIFECYCLE`
+
+Where the base branch's `[git] land` is `"pr"`, release's own record, what GitHub says of its pull
+request, and whether anything moved since release last pushed. It is `proposed` while it waits on
+GitHub, and `stale` once the base branch moved, another version or unit was asked for, or a run
+stopped part way: release then makes its commit again. `merged` and `closed` are GitHub's word.
+Release tags a merged one and is done with it. A closed one counts as none in flight, so the next
+release starts afresh, and reopened it is proposed again.
+
+```mermaid
+stateDiagram-v2
+    proposed
+    stale
+    merged
+    closed
+    [*] --> proposed: release
+    stale --> proposed: release
+    proposed --> stale: by hand, release
+    proposed --> merged: by hand
+    stale --> merged: by hand
+    proposed --> closed: by hand
+    stale --> closed: by hand
+    closed --> proposed: by hand
+    merged --> [*]: release
+    closed --> [*]: release
 ```

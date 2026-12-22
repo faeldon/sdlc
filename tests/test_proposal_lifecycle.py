@@ -337,6 +337,7 @@ PASSES_ON = {
     "board._entry": "puts `proposal_said()` in `/state.json`, for `next_action()` and the page",
     "closing.cmd_close": "sends a change to `_close_pr()` or `_close_here()` by `_through_pr()`",
     "closing._save": "the one writer: reads the record to keep its other entries",
+    "run_records.release_state": "a release's (534), held by `test_release_lifecycle.py`",
     "closing._forget_proposal": "takes the entry out, whatever its state, and keeps the others",
 }
 ASKED = {"proposals", "proposal_state", "proposal_said", "_undroppable", "_through_pr"}
