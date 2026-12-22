@@ -101,3 +101,16 @@ a commit main holds. `unreleased()` and the notes are read as now, from main's f
 After: 2026-12-21-6
 Theme: landing
 Raised 2026-12-22.
+
+## [2026-12-22-16] [idea] PR landing: the board and status for teams
+
+In PR mode the board and status show each proposed change's PR state (in review, CI checks,
+mergeable, behind its base) and teammates' branches and PRs that have no local worktree. P1
+(2026-12-21-6) shows a proposed change's Landing line from the local record alone, so a person
+can't see from the board whether their PR is approved, red or out of date, or what others have
+open. This reads it through the tracker under a cache, as `base_ci()` reads the base branch's CI,
+never on every poll of the board, and shows a branch with no worktree as a card of its own, never
+a change `column()` places.
+After: 2026-12-21-6
+Theme: landing
+Raised 2026-12-22.
