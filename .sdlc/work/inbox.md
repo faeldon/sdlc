@@ -12,12 +12,6 @@ Theme: landing
 Priority: low
 Raised 2026-12-21; first filed as 2026-10-24-6.
 
-## [2026-12-22-3] [idea] Run the board's outside-the-harness page-text tests under node with a fuller stand-in DOM
-
-Left undone by 514-tests-502-left, carried forward when it landed: 11 board page-text tests are kept: outside the harness, and 4 rewritten ones keep a part outside the harness (the table above). They read `render()`, `poll()`, `say()`, `columnOrder()`, `trapTab()`, `paint()`, `show()` and the drawer's openers, which `_run_cards()` doesn't load. Running them needs a fuller stand-in DOM (`$`, `document`, `window`, `fetch`, `localStorage`), or `_drawer()` for `paint()` and `show()`. Carry it to a seed, or drop it.
-See .sdlc/work/514-tests-502-left/notes.md in its commit.
-Raised 2026-12-22.
-
 ## [2026-12-22-4] [idea] Decide whether land_deploy_handover is a landing commands signal
 
 Left undone by 516-cards-say-whats-happening, carried forward when it landed: `landing.py`'s `CLOSE_KEYS` (the keys whose change a landing flags as a `commands` signal) doesn't name `land_deploy_handover`. It decides no command a close runs, only how one exit reads, so the spec left it out; but a change that sets it in a batch changes how a later change's deploy reads in the same train. Worth a look whether it should be a signal too.
@@ -51,3 +45,21 @@ Paths: plugins/factory/scripts/autopilot.py
 Cost: S
 Value: med
 Raised by: 520-autopilot-ranking-file-safe (contract)
+
+## [2026-12-22-10] [bug] Clicking a deploy card on the board opens nothing, and the board then misses a change
+
+Found by the review of 521-board-page-tests-under-node.
+pre-existing: scripts/board.html:1940: `paintDeploy()` writes to `$("d-needs")`, but the markup's id is `d-yours` (line 523), so clicking a deploy card throws. This is the same bug as the builder's D2 and the unticked line in `notes.md`, so file it once. The fix is that one word, plus removing the `xfail` on `test_the_deploy_drawer_is_built_by_h`.
+
+Severity: med
+Paths: scripts/board.html, tests/test_board.py
+
+## [2026-12-22-11] [nit] `raises=RuntimeError` accepts any node failure (a syntax error, or a different throw in the drawer), so the `xfail` can hide a second bug.
+
+Raised by the code review of 521-board-page-tests-under-node, round 1: tests/test_board.py:6781: `raises=RuntimeError` accepts any node failure (a syntax error, or a different throw in the drawer), so the `xfail` can hide a second bug. Have it check that the error is the `replaceChildren` of null thrown in `paintDeploy`
+
+Theme: tests
+Paths: tests/test_board.py
+Cost: S
+Value: med
+Raised by: 521-board-page-tests-under-node (correctness)
