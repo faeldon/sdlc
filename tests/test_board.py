@@ -6766,12 +6766,19 @@ def test_a_waiting_deploy_card_and_drawer_say_its_yours() -> None:
     assert "deploy · waiting on you" in _text(meta) and "exit 77" in _text(meta)
 
 
+@pytest.mark.portable
+def test_every_id_the_script_looks_up_is_in_the_markup() -> None:
+    """525: each `$("<id>")` in the page's script names an id its markup has, so a renamed id fails
+    here even where no test drives the line that looks it up."""
+    page = (ROOT / "scripts" / "board.html").read_text(encoding="utf-8")
+    _, script = _page_parts()
+    ids = set(re.findall(r'\sid="([^"]+)"', page[page.index("<body>") : page.index("<script>")]))
+    looked_up = set(re.findall(r'(?<![\w$])\$\("([^"]+)"\)', script))
+    assert "d-yours" in looked_up, "the pattern reads the page's lookups"
+    assert looked_up <= ids, f"no such id: {sorted(looked_up - ids)}"
+
+
 @needs_node
-@pytest.mark.xfail(
-    raises=RuntimeError,
-    strict=True,
-    reason="paintDeploy() writes to #d-needs, which the page no longer has, and throws",
-)
 def test_the_deploy_drawer_is_built_by_h() -> None:
     """463 R13: a click on a deploy card opens its drawer, with no file list and no Raw toggle, a
     tail line, the host's raw output, shown as text; a poll repaints it, saying so once the entry
@@ -6802,14 +6809,27 @@ def test_the_deploy_drawer_is_built_by_h() -> None:
 
 
 @needs_node
-def test_closing_a_deploys_drawer_returns_to_its_card() -> None:
-    """463 R13: closing a deploy's drawer returns focus to the deploy's card. The drawer is set
-    open here, not clicked open, while the test above can't pass."""
+def test_a_deploys_drawer_keeps_nothing_of_the_change_before_it() -> None:
+    """525: a deploy's drawer opened after a change's shows none of that change's row."""
     drive = """
       render(input);
-      $("scrim").hidden = $("drawer").hidden = false;
-      open = { deploy: "291-open-three", change: null, files: [] };
-      $("d-close").focus();
+      openDrawer("008-change");
+      const before = $("d-row").textContent;
+      press("Escape");
+      $("board").querySelector("[data-deploy]").click();
+      return [before, $("d-row").textContent];
+    """
+    st = _state(_card("008", "building"), deploys=[DEPLOYS["stopped"]])
+    before, after = _run_page(drive, st)
+    assert before and after == "", (before, after)
+
+
+@needs_node
+def test_closing_a_deploys_drawer_returns_to_its_card() -> None:
+    """463 R13: closing a deploy's drawer returns focus to the deploy's card."""
+    drive = """
+      render(input);
+      $("board").querySelector('[data-deploy="291-open-three"]').click();
       press("Escape");
       return [$("drawer").hidden, $("scrim").hidden, document.activeElement.dataset.deploy];
     """

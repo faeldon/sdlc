@@ -1925,6 +1925,7 @@ function openDeploy(name) {
   open = { deploy: name, change: null, files: [] };
   asking++;
   $("drawer").classList.remove("left");
+  $("d-row").replaceChildren();
   $("d-links").replaceChildren("");
   $("d-files").hidden = true;
   $("d-raw").hidden = true;
@@ -1937,7 +1938,7 @@ function paintDeploy() {
   const d = (shown.deploys || []).find((x) => x.change === open.deploy);
   $("d-title").textContent = `Deploy of ${open.deploy}`;
   $("d-meta").replaceChildren(...(d ? deployMeta(d) : []));
-  $("d-needs").replaceChildren(d ? h("div", {}, d.said) : "");
+  $("d-yours").replaceChildren(d ? h("div", {}, d.said) : "");
   $("d-doc").replaceChildren(h("div", { class: "deploy-view" }, d ? deployView(d)
     : h("p", { class: "empty" }, `No open deploy for ${open.deploy} now.`)));
 }
