@@ -75,3 +75,21 @@ as triage reads an issue; nothing is approved, merged or commented on without th
 After: 2026-12-21-6
 Theme: landing
 Raised 2026-12-22.
+
+## [2026-12-22-27] [idea] An instruct skill for the queue, and the board's panel named for it
+
+The person's instructions about the queue are recorded only when they say them to a supervisor
+that has read build's words.md, so nothing in the / menu says they exist. The how-to-check words
+and the short name the supervisor drafts are written as shown, with no question asked, though they
+decide how the line is judged later. A /sdlc-factory:instruct skill would take the person's words,
+draft the name, check, rank and the changes or seeds it names, and record the line behind one WAIT
+whose preview is the line as it will be recorded. Bare, it lists the open lines; it re-ranks and
+closes one too, each behind a yes. It belongs to the factory, since the ledger, hold and tell are
+factory.py's and core never runs it. The rules in build's words.md (Words about the queue) move
+into the skill, words.md pointing to it, so plain words to the supervisor follow the same rules and
+ask the same question. A hold or a tell that carries an instruction is still recorded first.
+In the same change, the board's instructions panel, titled "Focus priorities" in board.html's
+instructionsBand() though it lists standing lines as well as ranked ones, is retitled "Your
+instructions", the name status already gives that list.
+Theme: factory
+Raised 2026-12-22.
