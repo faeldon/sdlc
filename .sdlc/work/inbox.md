@@ -121,3 +121,19 @@ Severity: high
 Paths: plugins/factory/scripts/train.py
 Introduced by: 400-landing-keeps-fix-and-retries-refusal
 Theme: landing
+
+## [2026-12-23-10] [idea] PR landing: each person's register and retrospectives on a branch of their own
+
+When a team lands through pull requests, each person's register and retrospective reports live
+on their own register branch (sdlc/register/<login>) in the shared repo, never on the base
+branch: inbox-commit, close and retro commit there, retro proposes direction and product doc
+edits as a pull request, change numbers come from GitHub issues, and working alone is unchanged.
+In PR mode every shared file on a protected base is trouble today: register ids from
+`next_entry_ids()` collide across clones, inbox.md conflicts between branches, and the register
+and retrospective commits can't land on a protected base at all. Change branches then carry only
+the change. Retro's inputs stay shared (each `Close` commit's trailers, `Sdlc-Fixes:` included);
+only the register's own figures and retro's record become personal. Triage warns, never hides,
+when an issue is already claimed by a change or triaged by someone else. Forks and handing over a
+change midway were weighed and left out.
+Theme: landing
+Raised 2026-12-23.
