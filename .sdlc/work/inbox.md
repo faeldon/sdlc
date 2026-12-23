@@ -149,3 +149,16 @@ branches alone, without making any of them shared files again.
 After: 2026-12-23-10
 Theme: landing
 Raised 2026-12-23.
+
+## [2026-12-23-12] [idea] Seed notes written when an idea or bug is filed
+
+/sdlc:idea and /sdlc:bug keep the entry short (title, a few lines of what and why, a bug's way
+to see it, its key lines) and write the seed's design notes to an ignored
+.sdlc/reports/notes/<id>.md when there is more than the entry says: a summary of what was
+discussed and decided, or the supervisor's reading marked as such, shown in the filing question
+so the yes confirms it; /sdlc-factory:build and /sdlc:intent pick them up for the spec. Today
+notes are written only on the factory's seed path at build time, when the discussion may be gone
+from the session. A seed nothing was discussed about, and an obvious one, gets no notes; notes
+stay uncommitted as 486 decided, and a retired seed's notes go with it.
+Theme: register
+Raised 2026-12-23.
