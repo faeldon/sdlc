@@ -940,9 +940,9 @@ context. `/sdlc-factory:instruct <words>` records one. It drafts a short name (*
 milestones*), how-to-check words from what the repo has, the rank if you gave one, and the changes
 and seeds your words name, then asks one question that shows the line as it will be recorded:
 nothing is written before your yes, and `edit it` changes any part. The same skill renames, re-ranks
-(`--rank S<n> <n|none>`) or closes (`--close S<n>`) a line, or gives it new how-to-check words, each
-behind its own question; with no words it lists the open lines and writes nothing. You can also just
-tell the supervisor in plain words: it follows the same rules, and asks the same question, in its
+(`--rank S<n> <n|none>`) or closes (`--close S<n>`) a line, or gives it new how-to-check words or
+none, each behind its own question; with no words it lists the open lines and writes nothing. You
+can also just tell the supervisor in plain words: it follows the same rules, and asks the same question, in its
 own session. An instruction that needs a hold or a direction has that recorded first, by its own
 step. The build question offers a hold only when the change already waits on another and no builder
 has started on it; otherwise the line is recorded alone, and stops nothing.
@@ -962,7 +962,8 @@ holding words without it, is refused. A ranked
 line (1 at the top) is a focus item, which the supervisor's update leads with; an unranked one is a
 standing instruction, applied as written. `instruct --set S<n> --rank <n|none>` re-ranks a line, or,
 with the check file or the name file written, gives it new how-to-check words or a new name: a `set`
-row, the latest winning, nothing earlier rewritten. `instruct --close S<n>` ends a line when you say
+row, the latest winning, nothing earlier rewritten. `--clear check` or `--clear name`, or both, sets
+that part to none, and is refused beside a file that gives it new words. `instruct --close S<n>` ends a line when you say
 so, and a line written before ranks whose `until` is `lands:<NNN>` still reads closed once that
 change's `Close` commit is on the base branch: read, never written, so the file only grows.
 `instruct --list` prints the open lines, ranked first, writing nothing. `/sdlc:status` shows them
@@ -990,8 +991,9 @@ blocking decision whose first option is `add a requirement: <the requirement, wo
 checkable>`. When your answer starts with those words, `verdicts` names `amend` (after a `move`,
 before an `upgrade`), and `factory.py amend` makes one fixed edit to `spec.md`. It adds one line
 after the last item of `## Requirements`, `R<k>. <your words> (added by D<n>)`, `<k>` the next
-number, and edits nothing else and commits nothing. The `(added by D<n>)` mark is both its record and
-what a rerun finds, so a rerun adds nothing. The builder is then resumed with your answer, and
+number (`<k>.` where the spec numbers its requirements `1.`, `2.`, with no `R<n>` item: each is
+read as `R<n>`, and a move, a change or a drop keeps its plain number), and edits nothing else and
+commits nothing. The `(added by D<n>)` mark is both its record and what a rerun finds, so a rerun adds nothing. The builder is then resumed with your answer, and
 the next review checks the new requirement with the rest, since reviewers read `spec.md` as it
 stands. Only your answer amends the spec: never an agent, never the supervisor's own reading, and
 never autopilot, whose answer of that kind holds the change.

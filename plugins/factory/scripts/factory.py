@@ -483,6 +483,21 @@ REWRITE_MARKS_RE = re.compile(
 )
 # A requirement's first line in `## Requirements`: a list marker and `**` may come before `R<n>.`.
 REQ_ITEM_RE = re.compile(r"^(\s*(?:\d+\.\s+|[-*]\s+)?(\*\*)?(R\d+)\.(?(2)\*\*)?)\s*(.*)$")
+# A requirement's first line in a section with no `R<n>` item, as the template's scaffold numbers it
+# (539): a top-level `<n>.`, the shape `metrics.requirements()` falls back to.
+REQ_PLAIN_RE = re.compile(r"^((\d+)\.)\s+(.*)$")
+# An id that only labels what follows it: `R3.`, `R3:`, `R3)`, bold and closed, `**R3**`, or opening
+# a bold title, `**R3. Title.**` (its `**` captured), so every `<n>.` line `REQ_ITEM_RE` reads has
+# one, but for a number, `R2.5`. It is what makes a `<n>.` line an `R<n>` item, and what
+# `_plain_words()` takes off an edit's words, so no words an edit writes there can make it one.
+REQ_LABEL = r"(?:\*\*R\d+[.:)]?\*\*|(\*\*)?R\d+\.(?!\d)|R\d+[:)](?!\d))"
+# An `R<n>` item in any shape (`REQ_ID_RE`'s, but never prose that opens `R3 says`), its line not
+# indented unless a list marker opens it: a section holding one is never plain (`_plain_section()`).
+REQ_SHAPE_RE = re.compile(
+    rf"^(?:\s*\d+\.\s+{REQ_LABEL}|(?:\s*[-*]\s+)?(?:\*\*)?R\d+(?:[.:)]|\*\*|\s+\())"
+)
+# A line that starts another item of a plain section, where an indented `R<n>.` is wrapped prose.
+PLAIN_START_RE = re.compile(r"^\s*(?:\d+\.\s|[-*]\s)")
 # A line that starts another item, any list marker or a requirement's id, ending the one before.
 ITEM_START_RE = re.compile(r"^\s*(?:\d+\.\s|[-*]\s|(?:\*\*)?R\d+\.)")
 # A Markdown heading of any level, which ends an item too.
@@ -3378,18 +3393,22 @@ def amend_spec(text: str, words: str, decision: str) -> tuple[str, str] | None:
     """`text` with one requirement added by `decision` (378 R12), and its id: `R<k>. <words>
     (added by D<n>)`, `<k>` one past the highest `R<n>` id starting any line of `## Requirements`
     (`REQ_ID_RE`, every shape, so a nit's `**R21**` counts too), its prefix the last item's
-    with the id changed (its list marker and bold kept), on its own line right after the last
-    item's block (the item and any lines straight after it, up to a blank line or a heading, so
-    its sub-bullets stay its own). None when `## Requirements` holds no item."""
+    with the id changed (its list marker and bold kept), or on a plain-numbered spec `<k>.`, one
+    past the highest item (539), on its own line right after the last item's block (the item and
+    any lines straight after it, up to a blank line or a heading, so its sub-bullets stay its own).
+    None when `## Requirements` holds no item."""
     items = requirement_items(text)
     if not items:
         return None
     last, lines = items[-1], text.splitlines(keepends=True)
     head = next(i for i, x in enumerate(lines) if x.rstrip() == "## Requirements")
     end = next((i for i in range(head + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
-    ids = [int(m.group(1)) for x in lines[head + 1 : end] if (m := REQ_ID_RE.match(x))]
-    k = 1 + max(ids)
-    prefix = re.sub(r"R\d+", f"R{k}", last["prefix"], count=1)
+    if last["plain"]:
+        k = 1 + max(int(x["id"][1:]) for x in items)
+        prefix, words = f"{k}.", _plain_words(words)
+    else:
+        k = 1 + max(int(m.group(1)) for x in lines[head + 1 : end] if (m := REQ_ID_RE.match(x)))
+        prefix = re.sub(r"R\d+", f"R{k}", last["prefix"], count=1)
     at = last["end"]
     while at < end and lines[at].strip() and not HEADING_LINE_RE.match(lines[at]):
         at += 1
@@ -3399,20 +3418,43 @@ def amend_spec(text: str, words: str, decision: str) -> tuple[str, str] | None:
     return "".join(lines), f"R{k}"
 
 
+def _plain_words(words: str) -> str:
+    """`words` for an item of a plain-numbered spec: without any label they open with
+    (`REQ_LABEL`), which would make the list read as an `R<n>` one, its other items gone (539).
+    The `**` of a bold title the label opens stays (`**R2. The list** reads` is `**The list**
+    reads`), as does an id that is part of the sentence (`R2 (the list) reads`)."""
+    while m := re.match(rf"{REQ_LABEL}[.:)]?\s*", words):
+        words = (m.group(1) or "") + words[m.end() :]
+    return words
+
+
+def _plain_section(section: list[str]) -> bool:
+    """Whether a `## Requirements` section is plain-numbered (539): it has a top-level `<n>.` item
+    and no `R<n>` item (`REQ_SHAPE_RE`). An indented line that opens with an id and no list marker
+    is an item only before the first `<n>.` one; after it, it is an item's own wrapped text."""
+    first = next((i for i, x in enumerate(section) if REQ_PLAIN_RE.match(x)), None)
+    return first is not None and not any(
+        REQ_SHAPE_RE.match(x.lstrip() if i < first else x) for i, x in enumerate(section)
+    )
+
+
 def requirement_items(text: str) -> list[dict]:
     """`spec.md`'s `## Requirements` items, each its id, its first and past-last line (in
     `text.splitlines(keepends=True)`), its prefix (marker and `R<n>.`), its text with the prefix
     dropped and its lines joined by single spaces, and whether it is `moved` or `dropped` (its
     text ends `(dropped by D<n>)`, 517 R10). An item runs on until a blank line, a line starting
-    another item, or a heading of any level."""
+    another item, or a heading of any level. In a plain-numbered section (`_plain_section()`),
+    each top-level `<n>.` item is `R<n>`, its prefix `<n>.` and `plain` true (539)."""
     lines = text.splitlines(keepends=True)
     start = next((i for i, x in enumerate(lines) if x.rstrip() == "## Requirements"), None)
     if start is None:
         return []
     end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    plain = _plain_section(lines[start + 1 : end])
+    item_re, start_re = (REQ_PLAIN_RE, PLAIN_START_RE) if plain else (REQ_ITEM_RE, ITEM_START_RE)
     items, i = [], start + 1
     while i < end:
-        m = REQ_ITEM_RE.match(lines[i].rstrip("\r\n"))
+        m = item_re.match(lines[i].rstrip("\r\n"))
         if not m:
             i += 1
             continue
@@ -3420,12 +3462,13 @@ def requirement_items(text: str) -> list[dict]:
         while (
             j < end
             and lines[j].strip()
-            and not (ITEM_START_RE.match(lines[j]) or HEADING_LINE_RE.match(lines[j]))
+            and not (start_re.match(lines[j]) or HEADING_LINE_RE.match(lines[j]))
         ):
             j += 1
-        words = [m.group(4).strip()] + [x.strip() for x in lines[i + 1 : j]]
+        ident = f"R{m.group(2)}" if plain else m.group(3)
+        words = [m.group(3 if plain else 4).strip()] + [x.strip() for x in lines[i + 1 : j]]
         body = " ".join(w for w in words if w)
-        items.append({"id": m.group(3), "start": i, "end": j, "prefix": m.group(1),
+        items.append({"id": ident, "start": i, "end": j, "prefix": m.group(1), "plain": plain,
                       "text": body, "moved": body.startswith(MOVED),
                       "dropped": rewrite_marks(body)["kind"] == "drop"})  # fmt: skip
         i = j
@@ -3464,24 +3507,28 @@ def rewrite_spec(
     requirement's id, its sub-bullets among them) made one line, its prefix as written. A change
     is `<prefix> <words>`, a drop `<prefix> ~~<the block's text, marks aside>~~`; either then any
     `(added by D<m>)` the item had, then `(changed by D<n>)` or `(dropped by D<n>)`, the mark
-    a rerun finds. Every other byte is kept. None when the spec holds not exactly one unmoved item
-    for it."""
+    a rerun finds. Every other byte is kept. On a plain-numbered spec the block ends at the next
+    top-level `<n>.` item instead (539). None when the spec holds not exactly one unmoved item for
+    it."""
     found = [x for x in requirement_items(text) if x["id"] == requirement]
     if len(found) != 1 or found[0]["moved"]:
         return None
     item, lines = found[0], text.splitlines(keepends=True)
     head = next(i for i, x in enumerate(lines) if x.rstrip() == "## Requirements")
     end = next((i for i in range(head + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
-    at = item["end"]
+    at, next_re = item["end"], REQ_PLAIN_RE if item["plain"] else REQ_ID_RE
     while (
         at < end
         and lines[at].strip()
-        and not (HEADING_LINE_RE.match(lines[at]) or REQ_ID_RE.match(lines[at]))
+        and not (HEADING_LINE_RE.match(lines[at]) or next_re.match(lines[at]))
     ):
         at += 1
     block = " ".join(w for w in [item["text"], *(x.strip() for x in lines[item["end"] : at])] if w)
     marks = rewrite_marks(block)
-    new = f"~~{marks['body']}~~" if kind == "drop" else words
+    if kind == "drop":
+        new = f"~~{marks['body']}~~"
+    else:
+        new = _plain_words(words) if item["plain"] else words
     added = f" {marks['added']}" if marks["added"] else ""
     mark = dropped_by(decision) if kind == "drop" else changed_by(decision)
     ending = "\n" if lines[at - 1].endswith("\n") else ""
@@ -7717,13 +7764,14 @@ def cmd_instruct(root: Path, names: str | None, rank: str | None, clarified: boo
 
 
 @memo_call
-def cmd_instruct_set(root: Path, ident: str, rank: str | None) -> int:
+def cmd_instruct_set(root: Path, ident: str, rank: str | None, clear: tuple[str, ...] = ()) -> int:
     """`instruct --set S<n>` (485 R5): append a `set` row holding only what was given, `--rank
     <n>` or `--rank none`, the how-to-check words from `INSTRUCTION_CHECK_FILE`, the short name
-    from `INSTRUCTION_NAME_FILE` (494), or any of them, then remove the files it read; the latest
-    `set` row wins per field and nothing earlier is rewritten. Refused, writing nothing, in an
-    agent's session, with nothing to set or a bad rank, and, under the ledger's lock, for an id
-    with no line or a closed one."""
+    from `INSTRUCTION_NAME_FILE` (494), each part `clear` names (`check`, `name`) as null (539), or
+    any of them, then remove the files it read; the latest `set` row wins per field and nothing
+    earlier is rewritten. Refused, writing nothing, in an agent's session, with nothing to set, a
+    bad rank or a part both cleared and in its file, and, under the ledger's lock, for an id with
+    no line or a closed one."""
     if why := _agent_refusal("instruct --set"):
         return emit({"refusals": [why]}, 1)
     ranked, why = _rank_refusal(rank, clear=True)
@@ -7735,9 +7783,15 @@ def cmd_instruct_set(root: Path, ident: str, rank: str | None) -> int:
         return emit({"refusals": [why]}, 1)
     given = ({"rank": ranked} if rank is not None else {}) | ({"check": check} if check else {})
     given |= {"name": name} if name else {}
+    read = {"check": INSTRUCTION_CHECK_FILE, "name": INSTRUCTION_NAME_FILE}
+    if both := [k for k in read if k in clear and k in given]:
+        why = [f"--clear {k}, but {read[k].as_posix()} holds a new one: empty it, or leave out "
+               f"--clear {k}" for k in both]  # fmt: skip
+        return emit({"refusals": why}, 1)
+    given |= dict.fromkeys(clear)
     if not given:
-        files = f"{INSTRUCTION_CHECK_FILE.as_posix()} or {INSTRUCTION_NAME_FILE.as_posix()}"
-        why = f"nothing to set: give --rank, or write {files}"
+        files = " or ".join(f.as_posix() for f in read.values())
+        why = f"nothing to set: give --rank or --clear, or write {files}"
         return emit({"refusals": [why]}, 1)
 
     def refuse(rows: list[dict]) -> str | None:
@@ -7752,7 +7806,6 @@ def cmd_instruct_set(root: Path, ident: str, rank: str | None) -> int:
         return emit({"refusals": [str(e)]}, 1)
     except OSError as e:
         return emit({"refusals": [f"the supervisor ledger couldn't take the set: {e}"]}, 1)
-    read = {"check": INSTRUCTION_CHECK_FILE, "name": INSTRUCTION_NAME_FILE}
     _remove_read(root, *(f for k, f in read.items() if k in given))
     return emit({"set": ident, **given, "refusals": []})
 
@@ -7833,12 +7886,14 @@ def cmd_instruct_list(root: Path) -> int:
     exclusive(
         arg("--close", metavar="S<n>", help="close an open line, as the person says"),
         arg("--list", action="store_true", help="print the open lines, writing nothing"),
-        arg("--set", metavar="S<n>", help="re-rank a line, or give it new how-to-check words"),
+        arg("--set", metavar="S<n>", help="re-rank a line, or change its check words or name"),
         arg("--hook", action="store_true", help="after a context summary: point the session "
             "back to prompts/orienting.md and the open lines, writing nothing"),
     ),
     arg("--names", help="the change numbers or seed ids it names, comma-separated (optional)"),
     arg("--rank", help="1 at the top; with --set, `none` unranks it"),
+    arg("--clear", action="append", choices=("check", "name"), help="with --set, the part to set "
+        "to none; give it twice for both"),
     arg("--clarified", action="store_true", help="the words file holds a text the person "
         "approved as shown, and .sdlc/reports/instruction-from.md their own words"),
 )  # fmt: skip
@@ -7846,8 +7901,9 @@ def cli_instruct(root: Path, args) -> int:
     alone = args.list or args.close or args.hook
     if alone and (args.names is not None or args.rank is not None or args.clarified) or (
         args.set and (args.names is not None or args.clarified)
-    ):  # fmt: skip
-        why = "--names, --rank and --clarified go with a new line; --set takes --rank alone"
+    ) or (args.clear and not args.set):  # fmt: skip
+        why = ("--names, --rank and --clarified go with a new line; --set takes --rank and "
+               "--clear alone")  # fmt: skip
         return emit({"refusals": [why]}, 1)
     if args.hook:
         return cmd_instruct_hook(root)
@@ -7856,7 +7912,7 @@ def cli_instruct(root: Path, args) -> int:
     if args.close:
         return cmd_instruct_close(root, args.close)
     if args.set:
-        return cmd_instruct_set(root, args.set, args.rank)
+        return cmd_instruct_set(root, args.set, args.rank, tuple(args.clear or ()))
     return cmd_instruct(root, args.names, args.rank, args.clarified)
 
 

@@ -69,9 +69,9 @@ person's words lean on what it can't see (*that one*, *as I said above*), draft 
 that stands alone, for them to choose or not. Otherwise their words are recorded as given.
 
 **For a change to a line**, only its rank, its how-to-check words and its name can change, and the
-last two can be replaced but not removed. When another open line holds the new rank, say which; that
-line isn't moved. For anything else, offer to close the line and record a new one, each behind its
-own question.
+last two can be replaced or cleared. When another open line holds the new rank, say which; that line
+isn't moved. For anything else, offer to close the line and record a new one, each behind its own
+question.
 
 ## An effect that belongs to another step
 
@@ -157,11 +157,12 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py instruct --cl
 ```
 
 **For a change**, `Write` the check and name files, the changed one as approved and the unchanged one
-empty (both, for a new rank alone), then run this, leaving out `--rank` when the rank stays; `none`
-unranks the line:
+empty (both, for a new rank alone), a cleared one empty too, then run this, leaving out `--rank`
+when the rank stays; `none` unranks the line. Pass `--clear` once for each part the preview showed
+changed to `none`, its `<part>` being `check` or `name`, and leave it out when there is none:
 
 ```bash
-uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py instruct --set <S<n>> --rank <n>
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py instruct --set <S<n>> --rank <n> --clear <part>
 ```
 
 **For a close**, there is no file to write:

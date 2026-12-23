@@ -2942,6 +2942,147 @@ def test_amend_after_a_drop_numbers_past_it() -> None:
     assert "R3. ~~A draft" in dropped, dropped
 
 
+# ---------------------------------------------------- a spec numbered `1.`, `2.`, `3.` (539)
+
+
+def _plain(spec: str) -> str:
+    """`spec` with each `R<n>.` item's marker written `<n>.`, as the template's scaffold has it."""
+    return re.sub(r"(?m)^R(\d+)\. ", r"\1. ", spec)
+
+
+PLAIN_SPEC = _plain(MOVE_SPEC)
+
+
+@pytest.mark.portable
+def test_a_plain_list_reads_as_requirements() -> None:
+    """539: with no `R<n>` item, each top-level `<n>.` item is `R<n>`, its marker the prefix, the
+    same items close measures; an indented list, a bare marker and a line of prose opening with
+    another requirement's id are none."""
+    spec = PLAIN_SPEC.replace(
+        "judged by eye at 375 pixels wide.\n",
+        "judged by eye, as\n  R1 says:\n  1. at 375 pixels wide\n4.\n",
+    )
+    items = factory.requirement_items(spec)
+    assert [(x["id"], x["prefix"]) for x in items] == [("R1", "1."), ("R2", "2."), ("R3", "3.")]
+    assert items[1]["text"] == "The drafts list reads well on a phone, judged by eye, as R1 says:"
+    assert list(sdlc.metrics.requirements(spec)) == ["R1", "R2", "R3"]
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    "first, ids",
+    [("R1. ", ["R1"]), ("  R1. ", ["R1"]), ("3. R3. ", ["R3"]), ("- **R1.** ", ["R1"]),
+     ("1. **R1. Saving.** ", ["R1"]), ("R1: ", []), ("  R1: ", []),
+     ("3. R3: ", []), ("**R1** ", []), ("- R1 (nit a). ", [])],
+)  # fmt: skip
+def test_a_plain_list_beside_an_id_is_no_requirement(first, ids) -> None:
+    """539: a section holding any `R<n>` item, in whatever shape, reads as it did before: its
+    plain lists are its items' own."""
+    spec = f"## Requirements\n\n{first}Saving keeps:\n1. one draft\n2. its date\n"
+    assert [x["id"] for x in factory.requirement_items(spec)] == ids
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("said", ["R1) does.", "R1 (saving) does.", "R1: it does.", "R1. Then."])
+def test_a_wrapped_line_opening_with_an_id_is_its_items_own(said) -> None:
+    """539: an indented line under a plain item is its text whatever id it opens with, so it never
+    decides how the section reads or cuts its item short, and each edit takes it along."""
+    spec = PLAIN_SPEC.replace("  judged by eye at 375 pixels wide.\n", f"  judged as\n   {said}\n")
+    items = factory.requirement_items(spec)
+    text = f"The drafts list reads well on a phone, judged as {said}"
+    assert [x["id"] for x in items] == ["R1", "R2", "R3"], items
+    assert items[1]["text"] == text
+    moved = _plain(MOVED_SPEC).replace("judged by eye at 375 pixels wide.", f"judged as {said}")
+    assert factory.move_spec(spec, "R2", "D1") == moved
+    assert factory.rewrite_spec(spec, "R2", "change", CHANGE_WORDS, "D1") == _plain(CHANGED_SPEC)
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    "words, kept",
+    [
+        ("R2 (the list) reads well.", None),
+        ("**R2 (the list)** reads well.", None),
+        ("R1 (save) also keeps the date.", None),
+        ("**R2: the list** reads well.", None),
+        ("R2** reads well.", None),
+        ("R2.5 is the least ratio.", None),
+        ("R2) The list reads well.", "The list reads well."),
+        ("R2.The list reads well.", "The list reads well."),
+        ("R2. **R2**: The list reads well.", "The list reads well."),
+        ("**R2. The list** reads well.", "**The list** reads well."),
+        ("R2. **R2. The list** reads well.", "**The list** reads well."),
+        ("**R2.5 is** the least ratio.", None),
+    ],
+)
+def test_no_words_an_edit_writes_unread_a_plain_list(words, kept) -> None:
+    """539: whatever id the person's words open with, a changed and an added item leave every item
+    read under its own number, the words whole but for a bare id that only labels them."""
+    kept = kept or words
+    changed = factory.rewrite_spec(PLAIN_SPEC, "R2", "change", words, "D1")
+    items = factory.requirement_items(changed)
+    assert [x["id"] for x in items] == ["R1", "R2", "R3"], changed
+    assert items[1]["text"] == f"{kept} (changed by D1)"
+    added, ident = factory.amend_spec(PLAIN_SPEC, words, "D1")
+    items = factory.requirement_items(added)
+    assert ident == "R4" and [x["id"] for x in items] == ["R1", "R2", "R3", "R4"], added
+    assert items[3]["text"] == f"{kept} (added by D1)"
+
+
+@pytest.mark.portable
+def test_move_keeps_a_plain_number() -> None:
+    """539: a moved item keeps its `<n>.`, every other byte as `move` leaves an `R<n>.` spec."""
+    assert factory.move_spec(PLAIN_SPEC, "R2", "D1") == _plain(MOVED_SPEC)
+
+
+@pytest.mark.portable
+def test_amend_adds_a_plain_number_to_a_plain_list() -> None:
+    """539: the added item is `<k>.`, one past the highest wherever that stands, and never an
+    `R<k>.`, even when the words open with an id of their own."""
+    want = (_plain(AMENDED_SPEC), "R4")
+    assert factory.amend_spec(PLAIN_SPEC, AMEND_WORDS, "D1") == want
+    assert factory.amend_spec(PLAIN_SPEC, f"R4. {AMEND_WORDS}", "D1") == want
+    out = factory.amend_spec(PLAIN_SPEC.replace("\n1. Saving", "\n9. Saving"), AMEND_WORDS, "D1")
+    assert out[1] == "R10" and f"\n10. {AMEND_WORDS} (added by D1)\n" in out[0], out
+    # An id a plain item's words cite is no requirement of this spec, so it counts for nothing.
+    cited = PLAIN_SPEC.replace("  judged by eye", "  as\n  R30 says, judged by eye")
+    assert factory.amend_spec(cited, AMEND_WORDS, "D1")[1] == "R4"
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("ident", ["", "R2. ", "R2: ", "**R2.** ", "**R2**: "])
+def test_change_keeps_a_plain_number(ident) -> None:
+    """539: a changed item keeps its `<n>.` and the item straight under it, and words that open
+    with an id of their own never turn the list into an `R<n>.` one. Its sub-list, and a wrapped
+    line there opening with an id, are its own."""
+    want, words = _plain(CHANGED_SPEC), ident + CHANGE_WORDS
+    assert factory.rewrite_spec(PLAIN_SPEC, "R2", "change", words, "D1") == want
+    nested = PLAIN_SPEC.replace("375 pixels wide.\n", "375 pixels:\n  - wide, as\n    R1 says\n")
+    assert factory.rewrite_spec(nested, "R2", "change", words, "D1") == want
+
+
+@pytest.mark.portable
+def test_drop_keeps_a_plain_number() -> None:
+    """539: a dropped item keeps its `<n>.` before its struck words, and reads as dropped."""
+    out = factory.rewrite_spec(PLAIN_SPEC, "R2", "drop", None, "D1")
+    assert out == _plain(DROPPED_SPEC)
+    assert [x["dropped"] for x in factory.requirement_items(out)] == [False, True, False]
+
+
+@pytest.mark.portable
+def test_verdicts_reads_past_a_change_on_a_plain_list(tmp_path, capsys) -> None:
+    """539: `change R2 to:` on a plain-numbered spec names `rewrite`, which makes it, and the run
+    goes on: no stop to edit spec.md by hand."""
+    root = _amend_run(tmp_path, CHANGE_LINE, PLAIN_SPEC)
+    out = _verdicts(root, capsys)
+    want = {"decision": "D1", "requirement": "R2", "kind": "change", "words": CHANGE_WORDS}
+    assert (out["next"], out["rewriting"]) == ("rewrite", want), out
+    assert _rewrite(root, capsys)[0] == 0
+    spec = root / ".sdlc" / "work" / NAME / "spec.md"
+    assert spec.read_bytes() == _plain(CHANGED_SPEC).encode("utf-8")
+    assert _verdicts(root, capsys)["next"] == "review"
+
+
 @pytest.mark.portable
 def test_changing_an_added_requirement_never_adds_it_again(tmp_path, capsys) -> None:
     """517 R13: an item whose `(added by D<n>)` is followed by a change's mark still counts as

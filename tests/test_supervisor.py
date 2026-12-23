@@ -63,8 +63,8 @@ def _instruct(capsys, tree: Path, names: str | None = "288", rank: str | None = 
     return _run(capsys, factory.cmd_instruct, tree, names, rank, clarified)
 
 
-def _set(capsys, tree: Path, ident: str, rank: str | None = None) -> tuple:
-    return _run(capsys, factory.cmd_instruct_set, tree, ident, rank)
+def _set(capsys, tree: Path, ident: str, rank: str | None = None, *clear: str) -> tuple:
+    return _run(capsys, factory.cmd_instruct_set, tree, ident, rank, clear)
 
 
 def _old_line(root: Path, ident: str, words: str, names: list[str], until: str,
@@ -169,7 +169,7 @@ def test_no_flag_takes_the_persons_words() -> None:
     ap = factory._parser("x", True)
     sub = next(a for a in ap._actions if a.dest == "cmd").choices["instruct"]
     flags = sorted(o for a in sub._actions for o in a.option_strings if o not in ("-h", "--help"))
-    want = ["--clarified", "--close", "--hook", "--list", "--names", "--rank", "--set"]
+    want = ["--clarified", "--clear", "--close", "--hook", "--list", "--names", "--rank", "--set"]
     assert flags == want, flags
     assert not hasattr(factory, "POINT_RE") and not hasattr(factory, "_point_refusal")
 
@@ -177,12 +177,13 @@ def test_no_flag_takes_the_persons_words() -> None:
 @pytest.mark.parametrize("argv", [
     ["--list", "--names", "8"], ["--close", "S1", "--rank", "1"], ["--hook", "--rank", "1"],
     ["--set", "S1", "--names", "8"], ["--set", "S1", "--clarified"], ["--list", "--clarified"],
-    ["--close", "S1", "--clarified"], ["--hook", "--clarified"],
+    ["--close", "S1", "--clarified"], ["--hook", "--clarified"], ["--clear", "check"],
+    ["--list", "--clear", "name"], ["--close", "S1", "--clear", "check"],
 ])  # fmt: skip
 def test_the_forms_that_take_no_line_refuse_its_flags(tmp_path, capsys, monkeypatch, argv) -> None:
     """485 R6, 497 R6: `--names`, `--rank` and `--clarified` go with a new line: refused with
     `--list`, `--close` or `--hook`, and `--names` or `--clarified` with `--set`, writing nothing
-    and leaving the words file."""
+    and leaving the words file. `--clear` goes with `--set` alone (539)."""
     root, tree = _scene(tmp_path)
     path = _words(root)
     monkeypatch.chdir(root)
@@ -412,6 +413,76 @@ def test_set_reranks_and_never_rewrites(tmp_path, capsys, monkeypatch) -> None:
         code, out = _set(capsys, tree, ident, rank)
         assert code == 1 and out["refusals"], (why, out)
         assert _bytes(root) == before, why
+
+
+# ---------------------------------------------------------------- 539: --set --clear
+
+
+def _named_line(root: Path, tree: Path, capsys) -> None:
+    """S1, with a name and how-to-check words."""
+    _words(root)
+    _name(root, "Land 288 alone")
+    _check(root, "count what landed")
+    assert _instruct(capsys, tree)[0] == 0
+
+
+@pytest.mark.parametrize("clear", [("check",), ("name",), ("check", "name")], ids="+".join)
+def test_clear_sets_a_part_to_none(tmp_path, capsys, monkeypatch, clear) -> None:
+    """539: `--set S<n> --clear <part>`, given once or twice, sets each part it names to none and
+    no other, over a file left empty for it; `--list` then shows the part as null."""
+    root, tree = _scene(tmp_path)
+    _named_line(root, tree, capsys)
+    first = _bytes(root)
+    empty = _check(root, "")
+    monkeypatch.chdir(root)
+    argv = [x for part in clear for x in ("--clear", part)]
+    monkeypatch.setattr(factory.sys, "argv", ["factory.py", "instruct", "--set", "S1", *argv])
+    capsys.readouterr()
+    assert factory.main() == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "set": "S1", **dict.fromkeys(clear), "refusals": []
+    }  # fmt: skip
+    row = _rows(root)[-1]
+    assert {k: v for k, v in row.items() if k in ("rank", "check", "name")} == dict.fromkeys(clear)
+    assert _bytes(root).startswith(first), "the ledger only grows"
+    assert empty.exists() == ("check" not in clear)
+    (line,) = _run(capsys, factory.cmd_instruct_list, tree)[1]["instructions"]
+    was = {"check": "count what landed", "name": "Land 288 alone"}
+    assert {k: line[k] for k in was} == was | dict.fromkeys(clear), line
+
+
+def test_clear_goes_with_what_else_is_set(tmp_path, capsys) -> None:
+    """539: one `--set` can clear a part, replace the other from its file and re-rank."""
+    root, tree = _scene(tmp_path)
+    _named_line(root, tree, capsys)
+    _name(root, "Land 288 first")
+    assert _set(capsys, tree, "S1", "2", "check")[0] == 0
+    (line,) = _run(capsys, factory.cmd_instruct_list, tree)[1]["instructions"]
+    assert (line["check"], line["name"], line["rank"]) == (None, "Land 288 first", 2), line
+
+
+@pytest.mark.parametrize("case", ["check file", "name file", "no line", "closed", "agent"])
+def test_clear_refuses_and_writes_nothing(tmp_path, capsys, monkeypatch, case) -> None:
+    """539: `--clear` is refused beside a file that sets the same part, which is left, and, as
+    `--set` is, for an id with no line, a closed line and in an agent's session."""
+    root, tree = _scene(tmp_path)
+    _named_line(root, tree, capsys)
+    part, ident, why = "check", "S1", case
+    path = None
+    if case == "check file":
+        path, why = _check(root, "count again"), "--clear check"
+    elif case == "name file":
+        part, path, why = "name", _name(root, "Another name"), "--clear name"
+    elif case == "no line":
+        ident = "S9"
+    elif case == "closed":
+        assert _run(capsys, factory.cmd_instruct_close, tree, "S1")[0] == 0
+    else:
+        monkeypatch.setenv(factory.AGENT_SESSION_ENV, "1")
+    before = _bytes(root)
+    code, out = _set(capsys, tree, ident, None, part)
+    assert code == 1 and why in out["refusals"][0], out
+    assert _bytes(root) == before and (path is None or path.exists())
 
 
 # ---------------------------------------------------------------- R5: closing by the person

@@ -72,7 +72,8 @@ edit `spec.md` yourself.
 
 - **`amend`**: the person's answer to `amending`'s `decision` adds a requirement to the spec.
   The script makes one fixed edit to `spec.md`: one line after the last item of
-  `## Requirements`, `R<k>. <the words> (added by D<n>)`, `<k>` the next number. It commits
+  `## Requirements`, `R<k>. <the words> (added by D<n>)`, `<k>` the next number (`<k>.` on a spec
+  whose requirements are numbered `1.`, `2.`, with no `R<n>` item). It commits
   nothing, and a rerun finds the requirement there and adds nothing. Then the builder carries on
   with the answer, and the next review checks the new requirement with the rest. A refusal from
   either is a stop for the change, reported.

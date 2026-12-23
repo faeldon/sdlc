@@ -3251,18 +3251,28 @@ def test_instruct_writes_every_file_the_command_reads() -> None:
 
 def test_instruct_runs_each_form_and_puts_no_words_on_a_command_line() -> None:
     """531 R7: every form of `instruct` the skill needs is in a bash block, and a block's only
-    placeholders are a rank, ids and a line's id."""
+    placeholders are a rank, ids, a line's id and the part `--clear` names (539)."""
     text = frontmatter.load(BY_ID[INSTRUCT]).content
     assert sorted(_instruct_calls(text)) == sorted([
         "--list",
         "--rank <n> --names <ids>",
         "--clarified --rank <n> --names <ids>",
-        "--set <S<n>> --rank <n>",
+        "--set <S<n>> --rank <n> --clear <part>",
         "--close <S<n>>",
     ])  # fmt: skip
     for cmd in _block_commands(text):
         held = re.findall(r"<S<n>>|<[^<>]*>", cmd)
-        assert set(held) <= {"<n>", "<ids>", "<S<n>>"}, cmd
+        assert set(held) <= {"<n>", "<ids>", "<S<n>>", "<part>"}, cmd
+
+
+def test_instruct_clears_a_part_its_preview_showed_as_none() -> None:
+    """539: a part changed to `none` is passed as `--clear`, never a close and a new line."""
+    before, after = _instruct_around_the_wait()
+    change = " ".join(before.split("**For a change to a line**", 1)[1].split())
+    assert "replaced or cleared" in change and "but not removed" not in change
+    step = " ".join(after.split("**For a change**", 1)[1].split("**For a close**", 1)[0].split())
+    assert "`--clear` once for each part the preview showed changed to `none`" in step
+    assert "`check` or `name`" in step
 
 
 def test_instruct_with_no_words_lists_and_stops() -> None:

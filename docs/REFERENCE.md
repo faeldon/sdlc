@@ -2860,7 +2860,8 @@ in the change's `decisions.md`.
   refused. A row from before has no `clarified_from`, and reads as null.
   `instruct --set S<n> --rank <n|none>`, with or without the check or name file, appends `{"kind":
   "set", "id", "at", "by": "person"}` with the `rank`, `check` or `name` it gives, the latest
-  winning per field. `instruct --close S<n>` appends a `close` row, and a line written before ranks
+  winning per field; `--clear check` or `--clear name`, or both, gives that part as null, refused
+  beside a file that holds words for it. `instruct --close S<n>` appends a `close` row, and a line written before ranks
   whose `until` is `lands:<NNN>` reads closed once that change's `Close` commit is on the base
   branch, never by a rewrite. `instruct --list` prints the open lines, ranked first. `/sdlc:status`
   lists them under *Your instructions* (and `status --json` as `instructions`, each with `rank`,
@@ -2905,7 +2906,8 @@ in the change's `decisions.md`.
   comes back as a blocking decision offering `add a requirement: <words>`. The person's answer
   starting with those words makes `verdicts` name `amend`, and `factory.py amend NNN` adds one line
   to `spec.md`'s `## Requirements`, `R<k>. <words> (added by D<n>)`, editing nothing else, before
-  the builder resumes. It is the second fixed edit of an approved spec beside `move`, made only on
+  the builder resumes. A spec with no `R<n>` item, its requirements numbered `1.`, `2.`, reads each
+  as `R<n>`, and the added line is `<k>.`; `move` and `rewrite` keep an item's plain number too. It is the second fixed edit of an approved spec beside `move`, made only on
   the person's answer, never an agent's or autopilot's.
 
 Autopilot never answers a finding, and holds a change carrying an open one (`a finding no person has
