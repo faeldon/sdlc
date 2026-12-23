@@ -182,3 +182,9 @@ To see it: a change at `stage: shipped` that hasn't closed, whose `idea:` names 
 Severity: med
 Paths: scripts/sdlc.py
 Theme: register
+
+## [2026-12-23-15] [idea] Warn when open changes together push AGENTS.md's Architecture section past its cap
+
+`test_agents_md_architecture_stays_a_map` caps AGENTS.md's `## Architecture` section at 400 lines. Each open change can fit under it alone, yet fail it once they stack: a train then ejects the later one at its gate, and someone trims the map by hand before it can land. `start` or `land-check` could add up the open changes' net lines in that section and warn before the train, so the trim is made in one change while it is still being built. Seen 2026-12-23, when 533, 534, 535 and 537 added 19 lines to a 394-line section and 534 was ejected.
+Theme: landing
+Raised 2026-12-23.
