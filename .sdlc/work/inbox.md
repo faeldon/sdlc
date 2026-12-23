@@ -15,28 +15,6 @@ After: 2026-12-21-6
 Theme: landing
 Raised 2026-12-22.
 
-## [2026-12-22-28] [nit] `instruct --set` can't clear a line's check words or name
-
-Left undone by 531-instruct-skill, filed as a nit when it landed: `factory.py instruct --set` can replace a line's how-to-check words or its name but never clear one: an empty file is skipped. The instruct skill says so and offers a close and a new line. A `--clear check|name` would do it, if anyone wants it.
-See .sdlc/work/531-instruct-skill/notes.md in its commit.
-
-Theme: robustness
-Paths: plugins/factory/scripts/factory.py, plugins/factory/skills/instruct/SKILL.md
-Cost: S
-Value: low
-Raised by: 531-instruct-skill
-
-## [2026-12-23-1] [bug] The factory's spec edits stop on requirements numbered without R
-
-`requirement_items()` in `plugins/factory/scripts/factory.py` reads a requirement only when it starts `R<n>.` (`REQ_ITEM_RE`). A spec-writer that numbers them as a plain list, `1.` … `25.`, gets specs whose items the factory can't see. So a person's answer that moves, adds, changes or drops a requirement stops the change: `verdicts` reads `D1 changes R25, but spec.md's ## Requirements holds no R25: edit spec.md by hand, then rerun`, even though item 25 is there. It should either read a plain-numbered item as `R<n>`, or the spec-writer and `write-spec` should only ever produce `R<n>.`, so every spec the factory writes is one it can edit.
-
-To see it: a Tier 2 spec whose `## Requirements` items start `1.`, a blocking decision answered `change R1 to: …`, then `factory.py verdicts NNN --head <head>`, which stops with the line above. Met on 2026-12-22 by 535; specs now open number this way in 533, 534 and 537.
-
-Severity: med
-Paths: plugins/factory/scripts/factory.py, plugins/factory/scripts/run_state.py, plugins/factory/agents/spec-writer.md
-Introduced by: 241-requirements-the-factory-checks
-Theme: robustness
-
 ## [2026-12-23-2] [idea] Defuse a linked issue URL after a closing keyword if GitHub follows it
 
 Left undone by 532-pr-landing-hardening, carried forward when it landed: `defused()` quotes a reference that stands right after a closing keyword. A link whose text is words, "fixes [the crash](https://github.com/o/r/issues/12)", has the words between the two, so its URL is left as it is. Whether GitHub closes an issue by such a link can't be told offline: try it beside the quoted reference in the throwaway repo the spec's Verification names.
@@ -176,3 +154,20 @@ Seen 2026-12-23 on 540: the transcript shows the pytest run without the cd, 4 pa
 Severity: med
 Paths: plugins/factory/scripts/evidence.py
 Theme: evidence
+
+## [2026-12-23-18] [nit] metrics.requirements() counts an indented wrapped id line as a requirement
+
+Left undone by 539-plain-numbered-requirements, filed as a nit when it landed: `metrics.requirements()` (`scripts/metrics.py`) counts an indented wrapped line opening `R1.`, `R1)` or `R1:` as an `R<n>` item, so close's `requirements=` for a plain-numbered spec holding one is wrong (1 instead of 3). The factory's reader no longer does; the two agree on every other plain spec tried.
+See .sdlc/work/539-plain-numbered-requirements/notes.md in its commit.
+
+Theme: correctness
+Paths: scripts/metrics.py
+Cost: S
+Value: low
+Raised by: 539-plain-numbered-requirements
+
+## [2026-12-23-19] [idea] A numbered item with open bold past its R<n> id is read as a plain list
+
+Left undone by 539-plain-numbered-requirements, carried forward when it landed: code: [correctness] plugins/factory/scripts/factory.py:496: the rework narrowed `REQ_SHAPE_RE` on a `<n>.` line to `REQ_LABEL`, which needs either no bold or closed bold around just the id. So `1. **R1. Saving.** Keeps a draft.` no longer counts as an `R<n>` item, although `REQ_ITEM_RE` reads it.
+See .sdlc/work/539-plain-numbered-requirements/notes.md in its commit.
+Raised 2026-12-23.
