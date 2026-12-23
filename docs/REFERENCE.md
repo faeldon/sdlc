@@ -1769,7 +1769,11 @@ The change's own commit is the copy that counts; a tracker is where people read 
 optional. `archive.target` chooses one, loaded only then: with `none`, no tracker code runs and
 nothing needs `gh`. Only Tier 1 and 2 changes reach one: Tier 0 has no folder and no issue.
 
-- **`github`**: one issue per change, labelled `sdlc`, `tier: N`, `stage: <stage>`
+- **`github`**: it needs `gh` and a remote on github.com. A remote whose host is an SSH alias from
+  your `~/.ssh/config` (`git@github-work:o/r.git`) counts when `ssh -G` gives its `hostname` as
+  `github.com` or `ssh.github.com`, GitHub's port-443 host; that reads your configuration and
+  connects to nothing. One issue per change,
+  labelled `sdlc`, `tier: N`, `stage: <stage>`
   and, once ship settles it, `impact: <impact>`, and assigned to whoever opened it. The body is
   rendered from `templates/issue.md`: a table of the frontmatter, the intent's Problem and Outcome,
   then each artifact in its own collapsed section. It is rewritten after the approvals of

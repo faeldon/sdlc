@@ -67,6 +67,15 @@ CLOSING_PAIR_RE = re.compile(
 CI_RED = ("failure", "timed_out", "startup_failure")
 CI_FIELDS = "databaseId,workflowName,status,conclusion,url,headSha"
 CI_LIMIT = 50
+# A remote ssh reaches, `ssh://[user@]host[:port]/path` or git's `[user@]host:path`: its host and
+# its path. A host never starts with a dash, so ssh can't read one as an option.
+SSH_URL_RE = re.compile(
+    r"(?:ssh://(?:[^@/]*@)?(?P<host>\w[\w.-]*)(?::\d+)?/+"
+    r"|(?:[^@/:]+@)?(?P<alias>\w[\w.-]*):(?!//)/*)(?P<path>.+)"
+)
+SSH_TIMEOUT = 5
+# The hosts an alias's `ssh -G` hostname may name to be GitHub's: its own, and its port-443 one.
+GITHUB_SSH_HOSTS = ("github.com", "ssh.github.com")
 
 
 # A pull request as `proposal()` reads it (527).
@@ -144,6 +153,8 @@ class Tracker:
         self.closed_because: str | None = None
         # Set by `archive()`: each issue on the change's `closes:` line it couldn't close or let go.
         self.closes_errors: list[str] = []
+        # Each host `_ssh_host()` has asked ssh about, and what it said.
+        self._ssh_hosts: dict[str, str] = {}
 
     # ------------------------------------------------------------ plumbing
 
@@ -161,15 +172,52 @@ class Tracker:
 
     def unavailable(self) -> str | None:
         """Why this tracker can't run here, or None. Reads no network: whether `gh` is installed
-        and a remote points at GitHub."""
+        and a remote points at GitHub, by its URL or by the SSH alias in it."""
         if not shutil.which("gh"):
             return "gh isn't installed"
-        remotes = subprocess.run(
+        remotes = self._remotes()
+        if any("github.com" in part for remote in remotes for part in remote):
+            return None
+        if any(self._alias_path(url) for _, url, _ in remotes):
+            return None
+        return "no remote on github.com"
+
+    def _remotes(self) -> list[tuple[str, str, str]]:
+        """Each line of `git remote -v`: the remote's name, its URL as git rewrites it
+        (`insteadOf`), and `fetch` or `push`."""
+        out = subprocess.run(
             ["git", "-C", str(self.home), "remote", "-v"], capture_output=True, encoding="utf-8"
         )
-        if "github.com" not in (remotes.stdout if remotes.returncode == 0 else ""):
-            return "no remote on github.com"
-        return None
+        lines = out.stdout.splitlines() if out.returncode == 0 else []
+        found = (re.fullmatch(r"([^\t]*)\t(.*) \((fetch|push)\)(?: \[.*\])?", x) for x in lines)
+        return [(m[1], m[2], m[3]) for m in found if m]
+
+    def _alias_path(self, url: str) -> str | None:
+        """The path of `url` where its host is an SSH alias of github.com's, or of
+        `ssh.github.com`, GitHub's port-443 host, else None."""
+        m = SSH_URL_RE.fullmatch(url)
+        if not m or self._ssh_host(m["host"] or m["alias"]) not in GITHUB_SSH_HOSTS:
+            return None
+        return m["path"]
+
+    def _ssh_host(self, host: str) -> str:
+        """The host ssh would connect to for `host`, by the `HostName` in the person's ssh
+        configuration, or `host` itself where ssh can't say. `ssh -G` reads the configuration and
+        connects to nothing; each host is asked once."""
+        if host not in self._ssh_hosts:
+            self._ssh_hosts[host] = host.lower()
+            if ssh := shutil.which("ssh"):
+                try:
+                    out = subprocess.run(
+                        [ssh, "-G", host], capture_output=True, encoding="utf-8",
+                        errors="replace", stdin=subprocess.DEVNULL, timeout=SSH_TIMEOUT,
+                    )  # fmt: skip
+                except (OSError, subprocess.TimeoutExpired):
+                    return self._ssh_hosts[host]
+                said = re.search(r"^hostname (\S+)$", out.stdout, re.M)
+                if out.returncode == 0 and said:
+                    self._ssh_hosts[host] = said[1].lower()
+        return self._ssh_hosts[host]
 
     def ci(self, branch: str, sha: str, timeout: float) -> dict:
         """CI on commit `sha` of `branch`: `{"state", "runs", "why"}`, each run `{name, status,
@@ -393,15 +441,16 @@ class Tracker:
         return out
 
     def _remote_of(self, repo: str) -> str | None:
-        """The remote of this checkout that fetches from `repo` (`owner/name`) on GitHub."""
-        out = subprocess.run(
-            ["git", "-C", str(self.home), "remote", "-v"], capture_output=True, encoding="utf-8"
-        )
-        at = re.compile(rf"(?<![\w-])github\.com(?::\d+)?[:/]+{re.escape(repo)}(?:\.git)?/?", re.I)
-        for line in out.stdout.splitlines():
-            name, _, rest = line.partition("\t")
-            url = rest.partition(" (fetch)")[0]
-            if url != rest and (m := at.search(url)) and m.end() == len(url):
+        """The remote of this checkout that fetches from `repo` (`owner/name`) on GitHub: one whose
+        URL says github.com, else one whose host is an SSH alias of it."""
+        path = rf"{re.escape(repo)}(?:\.git)?/?"
+        at = re.compile(rf"(?<![\w-])github\.com(?::\d+)?[:/]+{path}\Z", re.I)
+        fetched = [(name, url) for name, url, way in self._remotes() if way == "fetch"]
+        for name, url in fetched:
+            if at.search(url):
+                return name
+        for name, url in fetched:
+            if re.fullmatch(path, self._alias_path(url) or "", re.I):
                 return name
         return None
 

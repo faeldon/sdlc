@@ -335,7 +335,7 @@ def test_a_tracker_short_of_any_method_it_calls_is_refused(host) -> None:
         ("https://github.com.example.org/o/r.git", False),
     ],
 )  # fmt: skip
-def test_the_remote_is_known_in_every_form_people_have(host, url, ours) -> None:
+def test_the_remote_is_known_in_every_form_people_have(host, ssh, url, ours) -> None:
     """R3: SSH, `ssh://` and HTTPS, with `.git` and without, are the pull request's repo; another
     repo, or another host whose name holds GitHub's, isn't."""
     host.pull({"src/drafts.py": EDITED})
@@ -343,6 +343,136 @@ def test_the_remote_is_known_in_every_form_people_have(host, url, ours) -> None:
     seen = sdlc.tracker(host.root, sdlc.load_config(host.root)[0]).pull(URL)
     assert ("why" not in seen) == ours, seen
     assert ours or "no remote" in seen["why"]
+
+
+# `ssh -G <host>`, as ssh prints it for a config with these aliases; each call is a line of its log.
+FAKE_SSH = """\
+#!/bin/sh
+echo "$*" >> "$FAKE_SSH_LOG"
+case "$2" in
+  github-work|github.com-work) name=github.com ;;
+  gitlab-work) name=gitlab.com ;;
+  ssh443-work) name=ssh.github.com ;;
+  spoof-work) name=notgithub.com ;;
+  broken) echo "hostname github.com"; exit 255 ;;
+  *) name=$2 ;;
+esac
+printf 'host %s\\nuser git\\nhostname %s\\nport 22\\n' "$2" "$name"
+"""
+
+
+@pytest.fixture
+def ssh(host):
+    """The fake `ssh` on PATH; returns a reader for the calls made to it."""
+    log, fake = host.tmp / "ssh.log", host.tmp / "bin" / "ssh"
+    fake.write_text(FAKE_SSH, encoding="utf-8", newline="\n")
+    fake.chmod(0o755)
+    host.monkeypatch.setenv("FAKE_SSH_LOG", str(log))
+    return lambda: log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+
+
+def _tracker(host: Host):
+    return sdlc.tracker(host.root, sdlc.load_config(host.root)[0])
+
+
+def _readings(host: Host) -> tuple[bool, bool]:
+    """Whether each reader of the remotes knows one as GitHub's: `pull()` and `unavailable()`."""
+    seen, away = _tracker(host).pull(URL), _tracker(host).unavailable()
+    assert "why" not in seen or "no remote" in seen["why"], seen
+    assert away in (None, "no remote on github.com")
+    return "why" not in seen, away is None
+
+
+@pytest.mark.parametrize(
+    "url, ours",
+    [
+        ("git@github-work:o/r.git", (True, True)),
+        ("github-work:o/r", (True, True)),
+        ("git@github-work:/O/R.git", (True, True)),
+        ("ssh://git@github-work/o/r.git", (True, True)),
+        ("ssh://github-work:22/o/r", (True, True)),
+        ("git@github.com-work:o/r.git", (True, True)),
+        ("git@ssh443-work:o/r.git", (True, True)),
+        ("git@github-work:o/r2.git", (False, True)),
+        ("git@github-work:x/o/r.git", (False, True)),
+        ("git@gitlab-work:o/r.git", (False, False)),
+        ("git@spoof-work:o/r.git", (False, False)),
+        ("git@broken:o/r.git", (False, False)),
+        ("git@example.org:o/r.git", (False, False)),
+        ("https://github-work/o/r.git", (False, False)),
+        ("/srv/github-work:o/r.git", (False, False)),
+    ],
+)
+def test_an_ssh_alias_is_the_host_ssh_says_it_is(host, ssh, url, ours) -> None:
+    """An alias whose `ssh -G` hostname is github.com or ssh.github.com is GitHub's to both
+    readers; one naming another host, one `ssh` can't read and a URL ssh never sees aren't."""
+    host.pull({"src/drafts.py": EDITED})
+    _git(host.root, "remote", "set-url", "origin", url)
+    assert _readings(host) == ours
+
+
+@pytest.mark.parametrize("url", ["git@github.com:o/r.git", "git@github-work:o/r.git"])
+def test_a_partial_clone_s_remote_is_read(host, ssh, url) -> None:
+    """`git remote -v` ends a partial clone's fetch line with its filter, `[blob:none]`."""
+    host.pull({"src/drafts.py": EDITED})
+    _git(host.root, "remote", "set-url", "origin", url)
+    _git(host.root, "config", "remote.origin.promisor", "true")
+    _git(host.root, "config", "remote.origin.partialclonefilter", "blob:none")
+    assert "(fetch) [blob:none]" in _git(host.root, "remote", "-v")
+    assert _readings(host) == (True, True)
+
+
+def test_a_remote_on_github_never_asks_ssh(host, ssh) -> None:
+    """A remote that says github.com is read as it always was, even beside an alias of the same
+    repo that comes first."""
+    host.pull({"src/drafts.py": EDITED})
+    _git(host.root, "remote", "set-url", "origin", "git@github-work:o/r.git")
+    _git(host.root, "remote", "add", "upstream", "git@github.com:o/r.git")
+    assert _tracker(host)._remote_of("o/r") == "upstream"
+    assert _tracker(host).unavailable() is None
+    assert ssh() == []
+
+
+def test_each_host_is_asked_once_and_only_for_its_configuration(host, ssh) -> None:
+    """Two remotes on one host, read twice over, are one `ssh -G`, which connects to nothing."""
+    host.pull({"src/drafts.py": EDITED})
+    _git(host.root, "remote", "set-url", "origin", "git@gitlab-work:o/r.git")
+    _git(host.root, "remote", "add", "other", "ssh://git@gitlab-work/o/r.git")
+    tracker = _tracker(host)
+    assert tracker.unavailable() == "no remote on github.com"
+    assert "no remote" in tracker.pull(URL)["why"]
+    assert ssh() == ["-G gitlab-work"]
+
+
+def test_a_host_that_reads_as_an_option_is_never_given_to_ssh(host, ssh) -> None:
+    host.pull({"src/drafts.py": EDITED})
+    _git(host.root, "config", "remote.origin.url", "ssh://-Fwork/o/r.git")
+    assert _readings(host) == (False, False)
+    assert ssh() == []
+
+
+@pytest.mark.parametrize("how", ["absent", "hangs", "unrunnable"])
+def test_with_no_ssh_to_ask_a_remote_is_read_as_written(host, ssh, how) -> None:
+    """No `ssh` on the path, one that answers too late or one that won't start: the alias stays
+    unknown and nothing raises."""
+    host.pull({"src/drafts.py": EDITED})
+    _git(host.root, "remote", "set-url", "origin", "git@github-work:o/r.git")
+    module = sdlc._tracker_module("github")
+    fake = host.tmp / "bin" / "ssh"
+    if how == "absent":
+        which = module.shutil.which
+        host.monkeypatch.setattr(
+            module.shutil, "which", lambda name, *a: None if name == "ssh" else which(name, *a)
+        )
+    elif how == "hangs":
+        host.monkeypatch.setattr(module, "SSH_TIMEOUT", 0.2)
+        # It would say github.com, too late: only the timeout leaves the alias unknown.
+        late = "#!/bin/sh\nsleep 3\necho 'hostname github.com'\n"
+        fake.write_text(late, encoding="utf-8", newline="\n")
+    else:
+        fake.write_text("#!/nonexistent/sh\n", encoding="utf-8", newline="\n")
+    assert _readings(host) == (False, False)
+    assert how != "absent" or ssh() == []
 
 
 def test_a_draft_pull_request_is_read_and_said_to_be_one(host) -> None:
