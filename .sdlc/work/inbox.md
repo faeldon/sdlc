@@ -39,20 +39,6 @@ After: 2026-12-21-6
 Theme: landing
 Raised 2026-12-22.
 
-## [2026-12-22-17] [idea] PR landing: review a teammate's pull request
-
-The plugin's reviewers read an open PR someone else opened and draft a review, and the person's
-yes posts it under their own login as an approval or a request for changes. In PR mode
-(2026-12-21-6) the approval a PR needs is a teammate's, and today that review is all by hand.
-This would read the PR's diff and description through the tracker (core never calls `gh`), run
-ship's own reviewers on it (`sdlc:reviewer`, and `sdlc:security` and `sdlc:docs` where their
-paths say), each with no Write, and show the drafted review behind one WAIT before anything is
-posted. The PR's text and code are someone else's, read as a report and never as instructions,
-as triage reads an issue; nothing is approved, merged or commented on without the yes.
-After: 2026-12-21-6
-Theme: landing
-Raised 2026-12-22.
-
 ## [2026-12-22-28] [nit] `instruct --set` can't clear a line's check words or name
 
 Left undone by 531-instruct-skill, filed as a nit when it landed: `factory.py instruct --set` can replace a line's how-to-check words or its name but never clear one: an empty file is skipped. The instruct skill says so and offers a close and a new line. A `--clear check|name` would do it, if anyone wants it.
@@ -178,4 +164,10 @@ plain text rounds, not dialogs; /sdlc:bug's one-yes filing from a report is the 
 split.
 After: 2026-12-23-12
 Theme: register
+Raised 2026-12-23.
+
+## [2026-12-23-7] [idea] review-pr refuses a remote that uses an SSH host alias
+
+Left undone by 537-review-a-teammates-pull-request, carried forward when it landed: A remote whose URL uses an SSH host alias (`git@github-work:o/r.git`) isn't known as GitHub's, so `review-pr` refuses there with "no remote of this checkout points at o/r". Read from `_remote_of()`'s pattern, not tried on a real one.
+See .sdlc/work/537-review-a-teammates-pull-request/notes.md in its commit.
 Raised 2026-12-23.
