@@ -1915,12 +1915,21 @@ def open_questions(body: str) -> int:
 
 
 def is_unfilled(path: Path) -> bool:
-    """True if this artifact is still mostly the scaffold it was created from."""
+    """True if this artifact is still mostly the scaffold it was created from. A prompt line inside
+    a fenced code block is an example, not a prompt, so fences are skipped, as `open_items()` skips
+    them; but not in `checks.md`, whose fence is the check itself and holds a prompt until it's
+    written."""
     try:
         text = path.read_text(encoding="utf-8")
     except OSError:
         return False
-    return len(PROMPT_RE.findall(text)) >= UNFILLED_THRESHOLD
+    prompts, fenced = 0, False
+    for line in text.splitlines():
+        if FENCE_RE.match(line):
+            fenced = not fenced
+        elif PROMPT_RE.match(line) and (not fenced or path.name == CHECKS):
+            prompts += 1
+    return prompts >= UNFILLED_THRESHOLD
 
 
 def open_items(folder: Path) -> list[dict]:

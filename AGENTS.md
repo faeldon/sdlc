@@ -101,9 +101,9 @@ and the tables for a patch round (`PATCH_LIFECYCLE`), a train (`TRAIN_LIFECYCLE`
 (`PROPOSAL_LIFECYCLE`) and a release's (`RELEASE_LIFECYCLE`) are where their states, moves and
 guards are declared. A guard a table names is read from it, never listed again inline; a command
 with none there (`mark-spec`, `write-spec`, `tell`) still compares the stage itself:
-CONTRIBUTING.md, *The lifecycle tables*. A file with two or more lines starting with `<` is an
-unfilled scaffold. Frontmatter values (`id`, `depends_on:`, issue fields) are read as text
-(`frontmatter_list()`), never through YAML, which reads `012` as octal 10 and `1.10` as 1.1.
+CONTRIBUTING.md, *The lifecycle tables*. A file with two or more lines starting with `<` outside a
+code fence is an unfilled scaffold. Frontmatter values (`id`, `depends_on:`, issue fields) are read
+as text (`frontmatter_list()`), never through YAML, which reads `012` as octal 10 and `1.10` as 1.1.
 
 **`.sdlc/work/` is committed, one folder per branch.** A change's folder lives on its branch, in
 its worktree at `.claude/worktrees/NNN-slug`, from `new` until close removes it from `main` in a

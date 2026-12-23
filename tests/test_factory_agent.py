@@ -1412,12 +1412,19 @@ def test_write_spec_refuses_and_writes_nothing(tmp_path, capsys, case, why) -> N
 
 
 @pytest.mark.portable
-def test_the_scaffold_rule_is_sdlc_s_own() -> None:
+def test_the_scaffold_rule_is_sdlc_s_own(tmp_path: Path) -> None:
     """`write-spec` never writes over a person's text: its copy of `is_unfilled()`'s rule."""
     assert factory.PROMPT_RE.pattern == sdlc.PROMPT_RE.pattern
     assert factory.UNFILLED_THRESHOLD == sdlc.UNFILLED_THRESHOLD
-    for text in (SCAFFOLD, "<one>\n", "plain\n", "<a>\n<b>\n<c>\n"):
-        assert factory._scaffold(text) == (len(sdlc.PROMPT_RE.findall(text)) >= 2), text
+    assert factory.FENCE_RE.pattern == sdlc.FENCE_RE.pattern
+    fenced = "```\n<a>\n<b>\n```\n"
+    spec = tmp_path / "spec.md"
+    for text, scaffold in (
+        (SCAFFOLD, True), ("<one>\n", False), ("plain\n", False), ("<a>\n<b>\n<c>\n", True),
+        (fenced, False), (f"<c>\n{fenced}", False), (f"<c>\n{fenced}<d>\n", True),
+    ):  # fmt: skip
+        spec.write_text(text, encoding="utf-8", newline="\n")
+        assert factory._scaffold(text) == sdlc.is_unfilled(spec) == scaffold, text
 
 
 def test_a_revision_reaches_the_same_spec_writer_through_the_ledger(tmp_path, capsys, claude):

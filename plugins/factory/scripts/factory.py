@@ -7097,14 +7097,21 @@ def cli_urgent(root: Path, args) -> int:
 
 
 # `sdlc.py`'s scaffold rule, copied (never imported) and pinned by `tests/test_factory_agent.py`:
-# a file with this many lines opening a `<…>` prompt is still the template it was scaffolded from.
+# a file with this many lines opening a `<…>` prompt outside a fence (`FENCE_RE`) is still the
+# template it was scaffolded from. Its exception for `checks.md` isn't copied: only a spec is read.
 PROMPT_RE = re.compile(r"^<[^>]", re.M)
 UNFILLED_THRESHOLD = 2
 
 
 def _scaffold(text: str) -> bool:
     """Whether `text` is still a scaffold, as `sdlc.py`'s `is_unfilled()` reads one."""
-    return len(PROMPT_RE.findall(text)) >= UNFILLED_THRESHOLD
+    prompts, fenced = 0, False
+    for line in text.splitlines():
+        if FENCE_RE.match(line):
+            fenced = not fenced
+        elif PROMPT_RE.match(line) and not fenced:
+            prompts += 1
+    return prompts >= UNFILLED_THRESHOLD
 
 
 @memo_call

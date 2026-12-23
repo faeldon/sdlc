@@ -194,6 +194,33 @@ def test_is_unfilled_tolerates_one_stray_bracket(tmp_path: Path) -> None:
     assert not sdlc.is_unfilled(p)
 
 
+def test_is_unfilled_skips_a_fenced_example(tmp_path: Path) -> None:
+    """A written spec that shows a layout with placeholder lines is written: ship refused one."""
+    p = tmp_path / "spec.md"
+    p.write_text(
+        "# 001 — x · spec\n\nThe report's layout:\n\n```markdown\n<what the review says>\n"
+        "<each finding>\n```\n\n1. R1. It works.\n",
+        encoding="utf-8",
+    )
+    assert not sdlc.is_unfilled(p)
+
+
+def test_is_unfilled_counts_the_prompts_around_a_fence(tmp_path: Path) -> None:
+    p = tmp_path / "spec.md"
+    p.write_text(
+        "# 001 — x · spec\n\n<what it is>\n\n```\n<an example>\n```\n\n<the requirements>\n",
+        encoding="utf-8",
+    )
+    assert sdlc.is_unfilled(p)
+
+
+def test_is_unfilled_reads_the_checks_template_s_fenced_prompt(tmp_path: Path) -> None:
+    """In `checks.md` the fence holds the check itself, so its prompt there counts."""
+    p = tmp_path / "checks.md"
+    p.write_text((REPO / "templates" / "checks.md").read_text(encoding="utf-8"), encoding="utf-8")
+    assert sdlc.is_unfilled(p)
+
+
 # ---------------------------------------------------------------- check / analyze
 
 

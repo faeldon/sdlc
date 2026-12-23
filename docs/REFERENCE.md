@@ -750,8 +750,9 @@ own context pass leaves "does it now say something false?" to it.
 and so does `direction.md`, the sections `/sdlc:retro` fills. The plugin's are generic. A repo's
 own can add the sections its domain needs and prompts in its own words; keep the placeholders
 (`NNN`, `SLUG`, `TITLE`, `YYYY-MM-DD`) and the frontmatter, which `sdlc.py` reads. Prompt lines
-start with `<`: two or more left in a file is how `sdlc.py status` tells a scaffold nobody has
-written from a real artifact.
+start with `<`: two or more left in a file, outside any code fence, is how `sdlc.py status` tells a
+scaffold nobody has written from a real artifact. In `checks.md` a prompt inside the fence counts
+too, since the fence is the check itself.
 
 The intent's `## Adds or removes` asks what a change adds or patches, and whether removing or
 changing something underneath would do it instead (`guide/process.md`, *What a change could remove
