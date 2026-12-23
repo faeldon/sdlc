@@ -63,16 +63,6 @@ Cost: S
 Value: med
 Raised by: 532-pr-landing-hardening (correctness)
 
-## [2026-12-23-8] [bug] A spec with a fenced example of placeholders reads as an unfilled template
-
-`is_unfilled()` in `scripts/sdlc.py` counts every line matching `PROMPT_RE` (`^<[^>]`) and calls the file a scaffold at `UNFILLED_THRESHOLD` (2) or more, fenced code blocks included. A written spec whose example shows a layout with placeholder lines such as `<what the review says overall>` inside a ``` fence is read as the template, so `artifact_gaps()` reports "spec.md is still the template" and `sdlc.py ship` refuses to stamp it. `status` marks it `spec~` all along. It should skip fenced blocks, as `open_items()` beside it already does.
-
-To see it: a Tier 2 change whose spec.md holds a fenced block with two lines starting `<`, then `sdlc.py ship NNN`, which refuses. Met on 2026-12-23 by 537, whose landing stopped at its commit step until the three lines were indented.
-
-Severity: high
-Paths: scripts/sdlc.py
-Theme: robustness
-
 ## [2026-12-23-10] [idea] PR landing: each person's register and retrospectives on a branch of their own
 
 When a team lands through pull requests, each person's register and retrospective reports live
@@ -168,3 +158,12 @@ Paths: scripts/closing.py
 Cost: S
 Value: med
 Raised by: 534-release-through-a-pull-request (correctness)
+
+## [2026-12-23-16] [nit] `_scaffold_left()` still reads prompt lines inside a fence
+
+A written spec whose fenced example quotes one of the spec template's own prompt lines word for word is still refused as `template text left`. The case 540 fixed, the author's own placeholder lines, is done.
+Theme: robustness
+Paths: scripts/sdlc.py
+Cost: S
+Value: low
+Raised by: 540-fenced-prompts-arent-a-scaffold (correctness)
