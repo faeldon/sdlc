@@ -1,0 +1,16 @@
+{"session": "e0e338af-82b7-47a3-81ff-f6dc2e62054e", "role": "spec-writer", "model": "opus", "effort": "high", "model_from": "config"}
+{"session": "c3891442-5203-4abf-8401-6d28889458c6", "role": "builder", "model": "opus", "effort": "high", "model_from": "config"}
+{"session": "d34b74d5-c85c-4176-abcb-cc09049c0a3a", "role": "security", "model": "opus", "effort": "high", "model_from": "config"}
+{"session": "661f8d3f-429e-4192-816a-58e1ee9e9fcd", "role": "code", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "3513bebc-5046-47a3-bda1-53f89cb7bad9", "role": "test", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "22f97897-2d53-42d1-aea7-b19f623c6d6e", "role": "behaviour", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "c54a3bc2-96fb-471a-b059-50ed71463479", "role": "docs", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "1d5c1c28-7397-439b-8ec0-b3d6e331d455", "role": "arbiter", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "0eadbdd3-50b1-429f-83d8-f37bb69881df", "role": "security", "model": "opus", "effort": "high", "model_from": "config"}
+{"session": "734ddb01-e01d-49b1-b9e2-c6f9804ec43b", "role": "code", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "72b97d53-61ac-4ebd-9b38-fae1b85d3722", "role": "test", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "454147e9-4e59-4d01-8aea-78c2432047ba", "role": "behaviour", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "a944405b-3f15-4064-8289-2dce61e5360d", "role": "docs", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "ecb05ca8-aff0-4558-ba81-e357b45e1651", "role": "approver", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "1d0f8242-ec81-4b19-a095-92024f581265", "role": "resolver", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "617de6f5-acbc-4001-a321-372f04ce0707", "role": "code", "model": "sonnet", "effort": "medium", "model_from": "config"}

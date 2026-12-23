@@ -94,6 +94,9 @@ flowchart TD
   idea["/sdlc:idea<br/>calls: config, status, next-entry, inbox-commit"] --> widea["WAIT: /sdlc:idea"]
   bug["/sdlc:bug<br/>calls: config, bugs, next-entry, inbox-commit"] --> wbug["WAIT: /sdlc:bug"]
   triage["/sdlc:triage<br/>calls: config, intake, bugs, next-entry, inbox-commit, mark-triaged, needs-info, sync"] --> wtriage["WAIT: /sdlc:triage"]
+  pull["a teammate's pull request, where changes land through them"] --> reviewpr
+  reviewpr["/sdlc:review-pr<br/>calls: config, review-pr<br/>ship's reviewers on its diff"] --> wreviewpr["WAIT: /sdlc:review-pr"]
+  wreviewpr --> posted["posts: one review, as the person"]
   feval["/sdlc-factory:eval<br/>calls: config, escapes, score, report-dir<br/>replays reviewers on escaped bugs"] --> wfeval["WAIT: /sdlc-factory:eval"]
   freview["/sdlc-factory:review<br/>calls: config, slice, report-dir<br/>reviews code no change touched"] --> wfreview["WAIT: /sdlc-factory:review"]
   written --> seeds["inbox.md: seeds"]

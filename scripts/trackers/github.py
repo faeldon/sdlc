@@ -10,7 +10,9 @@ Where the default branch isn't the base branch close lands on (`change["base"]`)
 itself.
 
 Loaded by path from `sdlc.py` (`tracker()`), only when `archive.target = "github"`, and by
-`upstream_tracker()`, whatever the target, to file a bug on the plugin's own repo. It never
+`upstream_tracker()`, whatever the target, to file a bug on the plugin's own repo. It also reads a
+teammate's pull request and posts the review the person said yes to (`pull()`, `review()`,
+`reviewed()`, for `scripts/pull_review.py`). It never
 imports `sdlc.py` and never reads `work/` or `.sdlc/`: what it needs crosses as a `change` dict.
 Only the stdlib and the script's PEP 723 dependencies are available here.
 """
@@ -18,6 +20,7 @@ Only the stdlib and the script's PEP 723 dependencies are available here.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -71,6 +74,8 @@ PR_FIELDS = (
     "number,url,state,headRefOid,mergeCommit,latestReviews,statusCheckRollup,mergeable,"
     "autoMergeRequest"
 )
+# A pull request as `pull()` reads it, to review it (537).
+PULL_FIELDS = "number,url,state,title,body,author,baseRefName,headRefOid,isDraft,autoMergeRequest"
 # What the repo allows, each `proposal(None)` key by GitHub's name for it.
 ALLOWS = {
     "rebase": "rebaseMergeAllowed", "squash": "squashMergeAllowed",
@@ -340,6 +345,119 @@ class Tracker:
         if made.returncode == 0:
             return True, None
         return False, made.stderr.strip() or "GitHub refused auto-merge"
+
+    # ------------------------------------------------------------ reviewing a pull request
+    #
+    # A teammate's, read for `sdlc.py review-pr` and reviewed on the person's yes (537).
+
+    PULL_LINK_RE = re.compile(
+        r"https?://github\.com/([\w.-]+/[\w.-]+)/pull/([1-9]\d*)(?:[/?#].*)?", re.I
+    )
+
+    def pull(self, ref: str, into: tuple[str, str] | None = None) -> dict:
+        """The pull request `ref` (its number or its link) as GitHub has it now: `{repo, number,
+        url, author, title, body, state, base, head, draft, auto_merge}`, `head` its tip's commit,
+        or `{why}` when it can't be read or no remote here is its repo's. With `into`, two ref
+        names, it also fetches the head into the first and the base branch into the second, and
+        moves no other ref."""
+        ref = ref.strip()
+        link = self.PULL_LINK_RE.fullmatch(ref)
+        if not link and not re.fullmatch(r"#?[1-9]\d*", ref):
+            return {"why": f"{ref!r} is neither a pull request's number nor a link to one"}
+        if link and not self._remote_of(link[1]):
+            return {"why": f"no remote of this checkout points at {link[1]}"}
+        named = f"https://github.com/{link[1]}/pull/{link[2]}" if link else ref.lstrip("#")
+        seen = self._gh("pr", "view", named, "--json", PULL_FIELDS)
+        try:
+            pr = json.loads(seen.stdout) if seen.returncode == 0 else {}
+            url, number, base = pr["url"], pr["number"], pr["baseRefName"]
+            repo = self.PULL_LINK_RE.fullmatch(url)[1]
+            out = {
+                "repo": repo, "number": number, "url": url, "title": pr.get("title") or "",
+                # GitHub shows a deleted account as `ghost`.
+                "author": (pr.get("author") or {}).get("login") or "ghost",
+                "body": pr.get("body") or "", "state": pr["state"].lower(), "base": base,
+                "head": pr["headRefOid"], "draft": bool(pr.get("isDraft")),
+                "auto_merge": bool(pr.get("autoMergeRequest")),
+            }  # fmt: skip
+        except (ValueError, KeyError, TypeError, AttributeError):
+            said = seen.stderr.strip() or "gh pr view gave no pull request"
+            return {"why": f"couldn't read pull request {ref}: {said}"}
+        remote = self._remote_of(repo)
+        if not remote:
+            return {"why": f"no remote of this checkout points at {repo}"}
+        if into:
+            specs = (f"+refs/pull/{number}/head:{into[0]}", f"+refs/heads/{base}:{into[1]}")
+            if why := self._fetch(remote, *specs):
+                return {"why": f"couldn't fetch pull request #{number} from {remote}: {why}"}
+        return out
+
+    def _remote_of(self, repo: str) -> str | None:
+        """The remote of this checkout that fetches from `repo` (`owner/name`) on GitHub."""
+        out = subprocess.run(
+            ["git", "-C", str(self.home), "remote", "-v"], capture_output=True, encoding="utf-8"
+        )
+        at = re.compile(rf"(?<![\w-])github\.com(?::\d+)?[:/]+{re.escape(repo)}(?:\.git)?/?", re.I)
+        for line in out.stdout.splitlines():
+            name, _, rest = line.partition("\t")
+            url = rest.partition(" (fetch)")[0]
+            if url != rest and (m := at.search(url)) and m.end() == len(url):
+                return name
+        return None
+
+    def _fetch(self, remote: str, *specs: str) -> str | None:
+        """Fetch `specs` alone: None, or what git said. No tracking ref, tag, `FETCH_HEAD` or
+        remote `HEAD` moves, nothing is pruned, and no hook runs, whatever the person's config
+        says; and git never asks for a password."""
+        # git 2.50 leaves the remote's `HEAD` alone on a fetch that names its refspecs, with
+        # `followRemoteHEAD` or without: it is said for a git that doesn't.
+        try:
+            out = subprocess.run(
+                ["git", "-C", str(self.home), "-c", f"core.hooksPath={os.devnull}",
+                 "-c", f"remote.{remote}.followRemoteHEAD=never", "fetch", "--quiet", "--refmap=",
+                 "--no-tags", "--no-write-fetch-head", "--no-prune", "--no-recurse-submodules",
+                 "--no-auto-maintenance", remote, *specs],
+                capture_output=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
+                env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+            )  # fmt: skip
+        except OSError as e:
+            return str(e)
+        return (out.stderr.strip() or f"git exited {out.returncode}") if out.returncode else None
+
+    def review(self, repo: str, number: int, payload: dict) -> tuple[str | None, str | None]:
+        """Post one review of pull request `number` of `repo` under `gh`'s login, `payload` as
+        GitHub's API takes it: (its URL, None), or (None, why). The one call that reviews."""
+        made = self._gh(
+            "api", f"repos/{repo}/pulls/{number}/reviews", "--method", "POST", "--input", "-",
+            stdin=json.dumps(payload),
+        )  # fmt: skip
+        if made.returncode != 0:
+            return None, made.stderr.strip() or made.stdout.strip() or "gh couldn't post the review"
+        try:
+            return json.loads(made.stdout).get("html_url") or "", None
+        except (ValueError, AttributeError):
+            return "", None  # posted: only its URL is missing
+
+    def reviewed(self, repo: str, number: int, marker: str) -> tuple[str | None, str | None]:
+        """(the URL of the login's own review of the pull request whose body holds `marker`, None),
+        (None, None) with none, or (None, why) when they can't be listed."""
+        login = self.login()
+        if not login:
+            return None, "couldn't read the gh login"
+        out = self._gh(
+            "api", "--paginate", f"repos/{repo}/pulls/{number}/reviews?per_page=100",
+            "--jq", ".[] | {user: .user.login, body, url: .html_url}",
+        )  # fmt: skip
+        if out.returncode != 0:
+            return None, out.stderr.strip() or "gh couldn't list the reviews"
+        try:
+            rows = [json.loads(line) for line in out.stdout.splitlines() if line.strip()]
+        except ValueError:
+            return None, "gh's list of reviews didn't parse"
+        for r in rows:
+            if marker in (r.get("body") or "") and r.get("user") == login:
+                return r.get("url") or "", None
+        return None, None
 
     def readiness(self) -> list[tuple[str, str, str]]:
         authed = subprocess.run(["gh", "auth", "token"], capture_output=True).returncode == 0

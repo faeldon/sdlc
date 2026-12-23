@@ -43,8 +43,8 @@ partway is finished.
 **A repo can land through pull requests instead.** With `[git] land = "pr"` on the base branch,
 `main` moves only on GitHub: close pushes the change's branch with its `Close` commit and opens a
 pull request, and a later run, once GitHub has merged it, does the rest. The JSON says so with
-`land: "pr"`, and `pull-request.md`, beside this file, says what each step does then. The plugin
-never merges or approves one.
+`land: "pr"`, and `pull-request.md`, beside this file, says what each step does then. Close never
+merges or approves one.
 
 **Everything it runs refuses rather than forces.** `merge --ff-only` won't merge a `main` that has
 moved, `git worktree remove` won't remove uncommitted work, `git branch -d` won't delete an

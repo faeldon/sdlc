@@ -419,6 +419,27 @@ if args[:2] == ["api", "graphql"]:
             done(1)
         one["autoMergeRequest"] = {"mergeMethod": "REBASE" if "REBASE" in asked else "?"}
         done(out="{}")
+asked = next((a for a in args if a.split("?")[0].endswith("/reviews")), None)
+if args[0] == "api" and asked:
+    # A pull request's reviews (537): each a line, as the tracker's `--jq` leaves it; or one
+    # posted, kept with the JSON it was sent as. `review-sent` posts it and loses the answer.
+    owner, name, _, number, _ = asked.split("?")[0].removeprefix("repos/").split("/")
+    page = f"https://github.com/{owner}/{name}/pull/{number}"
+    one = next(p for p in st["prs"] if p["url"] == page)
+    held = one.setdefault("reviews", [])
+    if "--input" not in args:  # a read
+        if pr_fails("reviewed"):
+            done(1)
+        done(out="\n".join(json.dumps({k: r[k] for k in ("user", "body", "url")}) for r in held))
+    if pr_fails("review"):
+        done(1)
+    sent = json.load(sys.stdin)
+    url = f"{page}#pullrequestreview-{len(held) + 1}"
+    held.append({"user": os.environ.get("FAKE_GH_USER", "me"), "body": sent["body"], "url": url,
+                 "sent": sent})
+    if pr_fails("review-sent"):
+        done(1)
+    done(out=json.dumps({"html_url": url}))
 if args[0] == "api":
     # Lists from the state, as the `--jq` the tracker passes would leave them.
     for kind in ("milestones", "assignees"):
@@ -510,7 +531,7 @@ if args[0] == "pr":
             "statusCheckRollup": [], "mergeable": "MERGEABLE", "autoMergeRequest": None,
         })
         done(out=url)
-    one = next((p for p in prs if str(p["number"]) == args[2]), None) or next(
+    one = next((p for p in prs if args[2] in (str(p["number"]), p["url"])), None) or next(
         (p for p in reversed(prs) if p["headRefName"] == args[2]), None)
     if one is None:
         print("no pull requests found", file=sys.stderr)

@@ -4011,6 +4011,7 @@ SKILL_RUNS = {
     "sdlc:publish": "outside",
     "sdlc:release": "outside",
     "sdlc:retro": "outside",
+    "sdlc:review-pr": "outside",
     "sdlc:setup": "outside",
     "sdlc:status": "outside",
     "sdlc:triage": "outside",

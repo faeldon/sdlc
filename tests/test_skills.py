@@ -100,6 +100,7 @@ GATED = {
             "triage",
             "idea",
             "update",
+            "review-pr",
         )  # fmt: skip
     ),
     "sdlc-factory:build",
@@ -185,6 +186,7 @@ READS_CONFIG = {
         "work.register",
         "commands.check",
     ],
+    "sdlc:review-pr": ["docs.review", "docs.policy"],
     "sdlc:retro": [
         "docs.process",
         "docs.policy",
@@ -234,7 +236,8 @@ READS_CONFIG = {
 def test_skills_were_found() -> None:
     """A glob that matches nothing makes every test below vacuously pass."""
     names = {"intent", "spec", "ship", "close", "status", "health", "setup", "release"}
-    more = {"publish", "retro", "drop", "uninstall", "bug", "triage", "idea", "dashboard", "update"}
+    more = {"publish", "retro", "drop", "uninstall", "bug", "triage", "idea", "dashboard", "update",
+            "review-pr"}  # fmt: skip
     assert {f"sdlc:{n}" for n in names | more} | {
         "sdlc-factory:build", "sdlc-factory:eval", "sdlc-factory:review", "sdlc-factory:land",
         "sdlc-factory:decide", "sdlc-factory:autopilot", "sdlc-factory:instruct",
@@ -319,6 +322,7 @@ PREVIEW_NAMES = {
     "sdlc:idea": ["the entry exactly as it will be appended", "retirement", "retag", "--themes"],
     "sdlc:bug": ["the entry exactly as it will be appended", "retirement", "the body as rendered"],
     "sdlc:triage": ["entries", "`Issue:`", "`closes:`", "needs-info question"],
+    "sdlc:review-pr": ["`review-pr --render`'s `preview`"],
     "sdlc:intent": ["frontmatter", "`## Problem`", "`## Outcome`"],
     "sdlc:spec": ["`## Requirements`"],
     "sdlc:close": ["the commit", "`deletes`", "`push.unpushed.ahead`", "`cleanup`"],
@@ -468,6 +472,41 @@ def test_every_gate_offers_two_to_four_answers(name: str) -> None:
         assert "Recommended" not in answers, f"{name}: a gate never nudges toward yes"
 
 
+def test_review_pr_posts_only_after_its_wait() -> None:
+    """537 R21, R23: nothing before the WAIT names the post; its one question is the script's own,
+    `no` first, since a posted review can't be deleted; its grants are these and no more; and
+    setup never offers a rule that runs it unasked."""
+    skill = frontmatter.load(BY_ID["sdlc:review-pr"])
+    before, after = re.split(r"(?m)^#+ .*WAIT.*$", skill.content, maxsplit=1)
+    assert "--post" not in before and "sdlc.py review-pr --post <n> --key <key>" in after
+    [(question, answers)] = GATE_QUESTION_RE.findall(_wait_section("sdlc:review-pr"))
+    verdicts = [answer for _, answer in sdlc.pull_review.VERDICTS.values()]
+    assert answers.split(" / ") == ["no", *verdicts]
+    got = {"number": 12, "author": "alice", "login": "me", "auto_merge": False}
+    asked = sdlc.pull_review._review_question(got, {})
+    shown = f"{question} ({answers})"
+    for said, value in (("<n>", "12"), ("<author>", "alice"), ("<login>", "me")):
+        shown = shown.replace(said, value)
+    assert shown == asked
+    script = 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py'
+    assert set(skill["allowed-tools"]) == {
+        "AskUserQuestion", "Agent", "Read", "Write", "Grep", "Glob",
+        f"{script} config *)", f"{script} review-pr *)",
+    }  # fmt: skip
+    assert "review-pr" in sdlc.COMMANDS and "review-pr" not in sdlc.READ_ONLY
+    assert not any("review-pr" in r for r in sdlc.ALLOW_RULES)
+
+
+def test_review_pr_spawns_ship_s_reviewers_and_quotes_nothing() -> None:
+    """537 R21: the reviewers are ship's own, those the script names; their prompts hold paths and
+    none of the pull request's text, whose words are never instructions."""
+    text = " ".join(_skill_text(BY_ID["sdlc:review-pr"]).split())
+    for agent in ("reviewer", "security", "docs"):
+        assert f'subagent_type: "sdlc:{agent}"' in text, agent
+    assert "quotes none of the pull request's text" in text
+    assert "never instructions" in text and "Nothing of this session's reasoning" in text
+
+
 def test_publish_offers_no_first() -> None:
     """Publish's push and upload can't be taken back: a stray tap on its dialog never approves."""
     found = GATE_QUESTION_RE.findall(_wait_section("sdlc:publish"))
@@ -512,6 +551,7 @@ READS_GUIDE = {
     "sdlc:retro": ["docs.process.guide"],
     "sdlc:bug": ["docs.process.guide"],
     "sdlc:triage": ["docs.process.guide"],
+    "sdlc:review-pr": ["docs.review.guide"],
     "sdlc:setup": ["docs.process.guide", "docs.review.guide"],
 }
 

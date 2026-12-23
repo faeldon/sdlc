@@ -358,9 +358,10 @@ review, close opens a pull request instead, and the base branch moves only when 
    change's own branch and opens a pull request from the change's intent, ship's findings and a
    `Closes #N` for each issue. It turns on GitHub's auto-merge, by rebase, and stops there: the
    worktree, the branch and the folder stay, since the change hasn't landed.
-2. **GitHub merges it** once the rules you set there pass. The plugin never merges, approves or
-   reviews a pull request. Where GitHub refuses auto-merge, close gives its reason, and a person
-   uses *Rebase and merge*.
+2. **GitHub merges it** once the rules you set there pass. The plugin never merges a pull request,
+   and close never approves or reviews one: a teammate does, with `/sdlc:review-pr` if they like
+   (below). Where GitHub refuses auto-merge, close gives its reason, and a person uses *Rebase and
+   merge*.
 3. **A later run goes on from where it stands.** Still open, it says how: approvals, checks,
    auto-merge. With the base branch moved, or the change shipped again, it rebases the change, makes
    its `Close` commit anew and updates the same pull request. With a teammate's commits on the
@@ -466,6 +467,37 @@ Then land an ordinary change that sets `land = "pr"`.
   base branch that requires signed commits won't take them.
 - **A change is numbered before it is proposed,** so two proposed at once can hold the same register
   id. The second is given the next free one, and close says which.
+
+### Reviewing a teammate's pull request: `/sdlc:review-pr`
+
+Where the base branch's `[git] land` is `"pr"`, `/sdlc:review-pr <number or link>`, run from the
+main checkout, has ship's reviewers read a teammate's open pull request, and posts one review under
+your own `gh` login once you say yes. It needs the GitHub tracker and a remote that is the pull
+request's repo. Your own pull request is refused, since `/sdlc:ship` reviewed it.
+
+- **What it reads.** The pull request's text, its diff from the merge base and the files at its
+  head, into `sdlc-review/<n>/` in the git common dir. Nothing is checked out, no branch, index or
+  remote-tracking ref moves, and nothing of the pull request's is run. A file that Claude Code would
+  load as instructions is stored there as text under another name, and a symlink as its target's
+  text.
+- **Who reviews.** The fresh review always, the security review on a path `[review] sensitive`
+  names, and the docs review as ship runs it (`[docs] reviewed`). Your local base branch's config
+  decides, never the pull request's, and what the pull request says is never an instruction. The UI,
+  UX and behaviour passes don't run, since each needs the code running.
+- **What you see.** The exact review, each finding a comment on its line where the diff holds that
+  line and in the body where it doesn't. What the reviewers raised and the skill couldn't confirm is
+  shown to you and never posted.
+- **What a yes does.** The four answers are `no`, `yes, as a comment`, `yes, requesting changes` and
+  `yes, approving`. The findings propose one of the first two verdicts, and never an approval. A
+  posted review can't be deleted, and an approval may merge a pull request with auto-merge on; the
+  question says when it is. It refuses to post when, since the reading, the pull request was closed,
+  pushed to, pointed at another base branch or set to auto-merge, or `gh` is logged in as someone
+  else.
+
+It posts a review once: a run that stopped part way finds the one GitHub already has, by a hidden
+marker in its body. `sdlc-reviews.json` in the git common dir records each, so a second run on the
+same commit starts by saying so. A no, or `sdlc.py review-pr --clear <n>`, removes what was read. It
+never merges, never comments outside its review, and is never offered as a permission rule by setup.
 
 ### Whether the factory is enabled: `config`'s `factory`
 

@@ -25,6 +25,7 @@ CLOSING_PY = ROOT / "scripts" / "closing.py"
 UPDATES_PY = ROOT / "scripts" / "updates.py"
 CI_READING_PY = ROOT / "scripts" / "ci_reading.py"
 UPSTREAM_PY = ROOT / "scripts" / "upstream.py"
+PULL_REVIEW_PY = ROOT / "scripts" / "pull_review.py"
 FACTORY_PY = ROOT / "plugins" / "factory" / "scripts" / "factory.py"
 LANDING_PY = ROOT / "plugins" / "factory" / "scripts" / "landing.py"
 RUN_STATE_PY = ROOT / "plugins" / "factory" / "scripts" / "run_state.py"
@@ -117,6 +118,15 @@ UPSTREAM_NAMES = {
     "_HELD",
 }  # fmt: skip
 
+# 537 R24: a teammate's pull request, reviewed; `cli_review_pr` stays in `sdlc.py`.
+PULL_REVIEW_NAMES = {
+    "review_read", "review_render", "review_post", "review_clear",
+    "_runs_here", "_workspace", "_gather", "_passes", "_inert", "_write_tree", "_write_diff",
+    "_changed", "_unquoted", "_new_lines", "_sections", "_finding", "_read_draft", "_placed",
+    "_review_question", "_rendered", "_record", "_write_record", "_posted", "_moved",
+    "REVIEW_DIR", "REVIEW_REFS", "REVIEW_RECORD", "REVIEW_MARKER", "REVIEW_NEEDS", "VERDICTS",
+}  # fmt: skip
+
 # The modules bound to `sdlc.py`, each of whose `sdlc.<name>` calls counts as the script's own for
 # every other one's line.
 SDLC_BOUND = {
@@ -126,6 +136,7 @@ SDLC_BOUND = {
     "updates": UPDATES_PY,
     "ci_reading": CI_READING_PY,
     "upstream": UPSTREAM_PY,
+    "pull_review": PULL_REVIEW_PY,
 }
 
 
@@ -426,6 +437,15 @@ PAIRS = [
     pytest.param(
         SDLC_PY, UPSTREAM_PY, "upstream", "sdlc", UPSTREAM_NAMES, _beside("upstream"), id="upstream"
     ),
+    pytest.param(
+        SDLC_PY,
+        PULL_REVIEW_PY,
+        "pull_review",
+        "sdlc",
+        PULL_REVIEW_NAMES,
+        _beside("pull_review"),
+        id="pull_review",
+    ),
     *(
         pytest.param(
             FACTORY_PY,
@@ -501,6 +521,7 @@ def _load(name: str, path: Path):
         pytest.param(SDLC_PY, UPDATES_PY, UPDATES_NAMES, id="updates"),
         pytest.param(SDLC_PY, CI_READING_PY, CI_READING_NAMES, id="ci_reading"),
         pytest.param(SDLC_PY, UPSTREAM_PY, UPSTREAM_NAMES, id="upstream"),
+        pytest.param(SDLC_PY, PULL_REVIEW_PY, PULL_REVIEW_NAMES, id="pull_review"),
         pytest.param(FACTORY_PY, LANDING_PY, LANDING_NAMES, id="landing"),
         pytest.param(FACTORY_PY, RUN_STATE_PY, RUN_STATE_NAMES, id="run_state"),
         pytest.param(FACTORY_PY, AUTOPILOT_PY, AUTOPILOT_NAMES, id="autopilot"),
@@ -588,8 +609,17 @@ def test_the_upstream_docstring_holds_the_rules() -> None:
     assert not missing, f"upstream.py's docstring lacks {missing}"
 
 
+def test_the_pull_review_docstring_holds_the_rules() -> None:
+    """537 R24: `pull_review.py`'s docstring is the contract for reviewing a pull request."""
+    doc = _module_doc(PULL_REVIEW_PY)
+    rules = ("sdlc-review/<n>/", "sdlc-reviews.json", "refs/sdlc/review/", "sdlc:review:",
+             "--render", "--post", "--clear", "An approval is never proposed")  # fmt: skip
+    missing = [rule for rule in rules if rule not in doc] + _binding_said(doc)
+    assert not missing, f"pull_review.py's docstring lacks {missing}"
+
+
 def test_the_docs_point_to_the_new_modules() -> None:
-    """312 R12: AGENTS.md's *Modules loaded by path* names the three modules, and AGENTS.md
+    """312 R12: AGENTS.md's *Modules loaded by path* names the four modules, and AGENTS.md
     names none of their functions but those `sdlc.py` calls into; CONTRIBUTING.md's Layout has a
     row for each."""
     agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
@@ -598,7 +628,8 @@ def test_the_docs_point_to_the_new_modules() -> None:
     script = _tree(SDLC_PY)
     layout = (ROOT / "docs" / "CONTRIBUTING.md").read_text(encoding="utf-8")
     for modvar, path in (("updates", UPDATES_PY), ("ci_reading", CI_READING_PY),
-                         ("upstream", UPSTREAM_PY)):  # fmt: skip
+                         ("upstream", UPSTREAM_PY),
+                         ("pull_review", PULL_REVIEW_PY)):  # fmt: skip
         assert path.name in para, f"*Modules loaded by path* doesn't name {path.name}"
         assert f"| `scripts/{path.name}` |" in layout, f"CONTRIBUTING.md has no row for {path.name}"
         functions = set(_functions(_tree(path))) - _reached(script, modvar)
@@ -1190,6 +1221,7 @@ def test_the_modules_are_bound_live() -> None:
     assert sdlc.updates.sdlc.__dict__ is vars(sdlc)
     assert sdlc.ci_reading.sdlc.__dict__ is vars(sdlc)
     assert sdlc.upstream.sdlc.__dict__ is vars(sdlc)
+    assert sdlc.pull_review.sdlc.__dict__ is vars(sdlc)
     factory = _load("factory_modules_test", FACTORY_PY)
     assert factory.landing.factory.__dict__ is vars(factory)
     assert factory.run_state.factory.__dict__ is vars(factory)
@@ -1224,6 +1256,7 @@ def _at_load(tree: ast.Module):
         pytest.param(UPDATES_PY, "sdlc", id="updates"),
         pytest.param(CI_READING_PY, "sdlc", id="ci_reading"),
         pytest.param(UPSTREAM_PY, "sdlc", id="upstream"),
+        pytest.param(PULL_REVIEW_PY, "sdlc", id="pull_review"),
         pytest.param(LANDING_PY, "factory", id="landing"),
         pytest.param(RUN_STATE_PY, "factory", id="run_state"),
         pytest.param(AUTOPILOT_PY, "factory", id="autopilot"),
@@ -1481,9 +1514,10 @@ def test_every_core_host_command_gets_host_env() -> None:
 # 333 R3: every git child either script starts, counted when the change was built; fewer found
 # means the check lost sight of some.
 GIT_CHILDREN_FLOOR = 31
-# The one git call left with the environment it inherits: a tracker never imports `sdlc.py`, and
-# `remote -v` reads config alone, firing no hook (333's spec, Design).
-GIT_EXEMPT = {("github.py", "remote")}
+# The git calls left with the environment they inherit: a tracker never imports `sdlc.py`, and
+# neither fires a hook. `remote -v` reads config alone (333's spec, Design), and the pull request's
+# `fetch` is given no hooks folder (537).
+GIT_EXEMPT = {("github.py", "remote"), ("github.py", "fetch")}
 GIT_ENV_OWNERS = {"sdlc", "factory"}
 
 
@@ -1516,7 +1550,7 @@ def test_every_git_call_gets_git_env() -> None:
     is a list literal starting `"git"` is given `git_env()` (or `sdlc.`/`factory.git_env()`),
     whose overrides carry what the call sets, never a spread of `os.environ`; no such list is
     anything but a child's argv, so an argv built elsewhere is caught; `--no-verify` appears only
-    in `cmd_resolve()`'s two aside commits. `GIT_EXEMPT` is the one call left as it was."""
+    in `cmd_resolve()`'s two aside commits. `GIT_EXEMPT` holds the calls left as they were."""
     paths = [
         *sorted((ROOT / "scripts").glob("*.py")),
         *sorted((ROOT / "scripts" / "trackers").glob("*.py")),
@@ -1587,6 +1621,11 @@ GIT_OVERRIDES = {
     ("closing.py", "_pr_tree"): ["{'GIT_INDEX_FILE': str(Path(tmp) / 'index')}"],
     ("closing.py", "_pr_commit"): ["{'GIT_AUTHOR_DATE': proposed}"],
     ("updates.py", "latest_release"): ["{'GIT_TERMINAL_PROMPT': '0'}"],
+    # 537: a pull request's files on an index of their own, and the tracker's fetch of it.
+    ("pull_review.py", "_write_tree"): [
+        "{'GIT_INDEX_FILE': str(work / 'index'), 'GIT_LFS_SKIP_SMUDGE': '1'}"
+    ],
+    ("github.py", "_fetch"): ["{**os.environ, 'GIT_TERMINAL_PROMPT': '0'}"],
     # 439: the person's `hosts --fetch`, one host's base branch into its tracking ref.
     ("retro.py", "fetch_host"): ["{'GIT_TERMINAL_PROMPT': '0'}"],
     ("landing.py", "_land_close_step"): ["{'GIT_EDITOR': 'true'}"],
@@ -1666,6 +1705,7 @@ def test_each_git_call_keeps_its_overrides() -> None:
 GIT_PASSED = {
     ("sdlc.py", "_git_env"): [("git_env", "env"), ("run", "git_env(env)")],
     ("sdlc.py", "_base_tree"): [("_git_env", "env")] * 2,
+    ("pull_review.py", "_write_tree"): [("_git_env", "env")] * 2,
     ("sdlc.py", "_go_on"): [("git_env", "over"), ("run", "git_env(over)")],
     ("sdlc.py", "cmd_resolve"): [("_go_on", "env")] * 2,
     ("sdlc.py", "_fetch_notes"): [

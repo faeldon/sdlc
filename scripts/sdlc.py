@@ -10361,6 +10361,20 @@ def _load_upstream():
 upstream = _load_upstream()
 
 
+def _load_pull_review():
+    """`scripts/pull_review.py`, a teammate's pull request reviewed on a yes, bound like closing."""
+    spec = importlib.util.spec_from_file_location(
+        "sdlc_pull_review", PLUGIN_DIR / "scripts" / "pull_review.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.sdlc = _Names(globals())
+    return mod
+
+
+pull_review = _load_pull_review()
+
+
 def _load_board():
     """`scripts/board.py`, the dashboard's server, bound like retro but loaded only when `board`
     runs: no other command pays for it."""
@@ -11830,16 +11844,21 @@ def _docs_list_at(home: Path, trunk: str | None) -> list[str]:
     return out
 
 
-def _docs_applies(checkout: Path, listed: list[str], changed: list[str]) -> str | None:
+def _docs_applies(
+    checkout: Path, listed: list[str], changed: list[str], files: list[str] | None = None
+) -> str | None:
     """Why the docs review doesn't apply to a diff touching `changed` (the change folder left
     out), or None when it does: (a) a changed path is a listed doc, (b) a listed doc names a
     changed path or its file name, (c) a `CLAUDE.md` or `AGENTS.md` sits above one, or (e) one
     lies outside `tests/`. `factory.py`'s `docs_review()` is the same rule, with (d), an earlier
-    round's, which ship has none of."""
+    round's, which ship has none of. `files` are the paths `checkout` holds, for a tree git can't
+    list (`pull_review.py`'s)."""
     if risk_paths(changed, listed):
         return None
-    files = _git(checkout, "ls-files", "--cached", "--others", "--exclude-standard") or ""
-    docs = [p for p in risk_paths(files.splitlines(), listed) if (checkout / p).is_file()]
+    if files is None:
+        said = _git(checkout, "ls-files", "--cached", "--others", "--exclude-standard") or ""
+        files = said.splitlines()
+    docs = [p for p in risk_paths(files, listed) if (checkout / p).is_file()]
     names = {p for c in changed for p in (c, PurePosixPath(c).name)}
     for doc in docs:
         text = (checkout / doc).read_text(encoding="utf-8", errors="replace")
@@ -13951,6 +13970,35 @@ def cli_upstream(root: Path, home: Path, args) -> int:
     return code
 
 
+@command(
+    "review-pr",
+    "read a teammate's pull request for ship's reviewers, as JSON: --render shows the drafted "
+    "review, --post posts it",
+    arg("ref", nargs="?", help="the pull request to read: its number, or its link"),
+    exclusive(
+        arg("--render", type=int, metavar="N", help="the draft as each verdict would post it"),
+        arg("--post", type=int, metavar="N", help="post the review --render showed under --key"),
+        arg("--clear", type=int, metavar="N", help="remove what reading it wrote; posts nothing"),
+    ),
+    arg("--key", help="the key --render printed with the review the person saw"),
+)
+def cli_review_pr(root: Path, home: Path, args) -> int:
+    if sum(map(bool, (args.ref, args.render, args.post, args.clear))) != 1:
+        return _refused("name one: a pull request to read, --render, --post or --clear")
+    if args.post and not args.key:
+        return _refused("--post sends only the review --render showed: pass its --key")
+    if args.render:
+        out = pull_review.review_render(root, args.render)
+    elif args.post:
+        out = pull_review.review_post(root, args.post, args.key)
+    elif args.clear:
+        out = pull_review.review_clear(root, args.clear)
+    else:
+        out = pull_review.review_read(root, args.ref)
+    print(json.dumps(out, indent=2, ensure_ascii=False))
+    return 1 if "refusals" in out else 0
+
+
 def _tracked(home: Path, rel: str) -> list[str]:
     return [p for p in (_git(home, "ls-files", "--", rel) or "").splitlines() if p]
 
@@ -14204,8 +14252,16 @@ def _context_report(root: Path, base: str | None) -> dict | None:
     if found is None:
         return None
     mb, rows = found
+    out = {"base": base, "merge_base": mb, "changed": len(rows)}
+    return out | _context_of(root, cfg["docs"]["context"], rows)
+
+
+def _context_of(root: Path, listed: list[str], rows: list[tuple[str, str, str | None]]) -> dict:
+    """`context`'s `docs` and `stale` for the files in folder `root`, whose changes are `rows`
+    (`changed_paths()`'s shape), over the `listed` context docs. It asks git nothing, so a pull
+    request's tree is read as a checkout is (`pull_review.py`)."""
     docs: dict[str, str] = {}
-    for rel in cfg["docs"]["context"]:
+    for rel in listed:
         if (root / rel).is_file():
             docs.setdefault(rel, "docs.context")
     for _, path, to in rows:
@@ -14232,14 +14288,7 @@ def _context_report(root: Path, base: str | None) -> dict | None:
                             "to": to,
                         }
                     )
-    out = {
-        "base": base,
-        "merge_base": mb,
-        "changed": len(rows),
-        "docs": [{"path": p, "why": why} for p, why in docs.items()],
-        "stale": stale,
-    }
-    return out
+    return {"docs": [{"path": p, "why": why} for p, why in docs.items()], "stale": stale}
 
 
 def _print_units(rel: dict, a: dict) -> None:

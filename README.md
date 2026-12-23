@@ -21,6 +21,7 @@ plan.
 | `/sdlc:idea` | when you think of something for later: file it in the inbox, or edit or retire one (`--retire <id> <reason>` retires one straight away) |
 | `/sdlc:bug` | when something shipped is broken: file it with a severity, or retire or retag one (`--retire <id> <reason>` and `--retag <id> <tag>` do it straight away); in another repo, a bug in the plugin itself goes to the plugin's issues, after you see exactly what is sent |
 | `/sdlc:triage` | when people have filed GitHub issues: check each, then file, attach or close it |
+| `/sdlc:review-pr` | when a teammate's pull request waits on you, in a repo that lands through them: ship's reviewers draft one review, and your yes, which picks the verdict, posts it as you |
 | `/sdlc:health` | now and then: run the repo's scans and route every finding |
 | `/sdlc:release` | when `/sdlc:status` says Release due: the version they add up to, committed and tagged |
 | `/sdlc:publish` | after release, or when status says Unpushed: push `main` (and the tag), then run your publish command |

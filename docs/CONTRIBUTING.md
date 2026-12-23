@@ -381,6 +381,7 @@ agent wrote it: no `Co-Authored-By` naming Claude, no session links (`AGENTS.md`
 | `scripts/updates.py` | the update check, the session-start hook's line and `update`'s steps, loaded by `sdlc.py` like `closing.py`; its docstring is the contract |
 | `scripts/ci_reading.py` | CI on the base branch's tip, read through the tracker and cached, loaded by `sdlc.py` like `closing.py`; its docstring is the contract |
 | `scripts/upstream.py` | a host's bug in the plugin, rendered from an allowlist and filed on the plugin's repo, loaded by `sdlc.py` like `closing.py`; its docstring is the contract |
+| `scripts/pull_review.py` | a teammate's pull request read into the git common dir, its drafted review rendered, and posted once, for `/sdlc:review-pr`; loaded by `sdlc.py` like `closing.py`; its docstring is the contract |
 | `scripts/trackers/` | one module per tracker, loaded by path only when `archive.target` names it |
 | `scripts/metrics.py` | what a change cost, measured at close |
 | `scripts/indicators.py` | what the retrospective's architecture pass counts, from git's output |
@@ -447,6 +448,22 @@ first two, and close refuses a tracker without them by name:
   adds `closing()`'s lines. Pure, and a second pass changes nothing;
 - `owns(change)`: why the issue with the change's number isn't the one it was numbered from, or
   None: a pull request that says `Closes #N` closes it as it merges. Read before a first proposal.
+
+`/sdlc:review-pr` needs five more, and refuses a tracker without them:
+
+- `pull(ref, into=None)`: one pull request by its number or its link: `{repo, number, url, author,
+  title, body, state, base, head, draft, auto_merge}`, or `{why}` when it can't be read or no remote
+  here is its repo's. With `into`, two ref names, it also fetches the head into the first and the
+  base branch into the second, and moves no other ref;
+- `review(repo, number, payload)`: post one review under the login, exactly as core rendered it:
+  `(url, None)` or `(None, why)`. The one call that reviews;
+- `reviewed(repo, number, marker)`: the login's own review whose body holds `marker`, as
+  `(url, None)`, `(None, None)` with none, or `(None, why)`. Core asks before it sends again after
+  a post that stopped;
+- `upstream_unavailable()`: why the tracker can't be used here, such as `gh` missing or not logged
+  in, or None. Reads no network;
+- `login()`: the login a review posts as, or None when it can't be read. Read once with the pull
+  request and again before the post.
 
 A tracker that reads the issues people file has `intake()`. The commands that read or mark issues
 go through `_intake_tracker()`, which refuses a tracker without it: `intake` (`intake()`,
