@@ -172,3 +172,13 @@ Raised 2026-12-23.
 Left undone by 537-review-a-teammates-pull-request, carried forward when it landed: A remote whose URL uses an SSH host alias (`git@github-work:o/r.git`) isn't known as GitHub's, so `review-pr` refuses there with "no remote of this checkout points at o/r". Read from `_remote_of()`'s pattern, not tried on a real one.
 See .sdlc/work/537-review-a-teammates-pull-request/notes.md in its commit.
 Raised 2026-12-23.
+
+## [2026-12-23-14] [bug] Next up offers to build a seed whose change is shipped but not closed
+
+`next_up()` in `scripts/sdlc.py` counts a seed as taken only when one of the changes it is given names it on its `idea:` or `fixes:` line. `status` gives it its `open` list (`scripts/sdlc.py:2879`), which leaves out every change at `stage: shipped` or `dropped`. So a change waiting on its close, or put back by a landing train, frees its seed: the seed is listed as ready, or `next in series`, with `/sdlc-factory:build <id>` beside it, and following that command would open a second change for work already shipped. A seed whose change is shipped should still read as being built until close removes it.
+
+To see it: a change at `stage: shipped` that hasn't closed, whose `idea:` names a seed, then `sdlc.py status --all`, which lists the seed under Next up with a build command. Met on 2026-12-23 with 2026-12-22-14 (535, put back by a train) and 2026-12-22-15 (534, in its train).
+
+Severity: med
+Paths: scripts/sdlc.py
+Theme: register
