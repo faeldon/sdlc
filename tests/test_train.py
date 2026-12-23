@@ -3417,6 +3417,76 @@ def test_a_refusal_records_its_worktree_print(tmp_path, capsys) -> None:
 
 
 @needs_uv
+def test_a_refusal_fixed_in_the_uncommitted_folder_is_retried(tmp_path, capsys) -> None:
+    """538 (#530): a `commit` refused on the change's own `intent.md`, untracked until that step,
+    reads `eject` until the file is edited, then names `commit` again, and the landing commits."""
+    root = _repo(tmp_path, "true")
+    tree = _ready(root, "lone", {"lone.txt": "lone\n"})
+    intent = _folder(tree) / "intent.md"
+    whole = intent.read_text(encoding="utf-8")
+    broken = "".join(ln for ln in whole.splitlines(True) if not ln.startswith("origin:"))
+    assert broken != whole
+    _begin(root, capsys, "person")
+    intent.write_text(broken, encoding="utf-8", newline="\n")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert code == 1 and "origin" in " ".join(out["refusals"]), out
+    refused = _train_entry(root, tree.name)["failed_print"]
+    code, reading = _run(capsys, factory.train.cmd_train, root)
+    assert (reading["next"], reading["cause"]) == ("eject", "refusal"), reading
+    intent.write_text(whole, encoding="utf-8", newline="\n")
+    assert factory.train._worktree_print(tree, _folder(tree)) != refused
+    code, reading = _run(capsys, factory.train.cmd_train, root)
+    assert (reading["next"], reading["change"]) == ("commit", tree.name), reading
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+
+
+@needs_uv
+def test_the_worktree_print_reads_untracked_files_and_never_runs(tmp_path) -> None:
+    """538: an edit to any untracked file, a stray's included, changes the print; one under the
+    change's `runs/` doesn't, nor does what a link points at, only where it points. A nested
+    repo, which git lists as a directory, still leaves a print."""
+    root = _repo(tmp_path, "true")
+    tree = _ready(root, "lone", {"lone.txt": "lone\n"})
+    folder = _folder(tree)
+    away = tmp_path / "away.txt"
+    away.write_text("outside\n", encoding="utf-8")
+    (tree / "link").symlink_to(away)
+    (tree / "dangling").symlink_to(tmp_path / "nowhere")
+    (tree / "nested").mkdir()
+    _git(tree / "nested", "init", "-q")
+    (tree / "nested" / "inside.txt").write_text("its own\n", encoding="utf-8")
+    assert ("??", "nested/") in factory.landing._status_entries(tree), "listed as a directory"
+    factory._record_land(tree, folder, "stop", ["one line"])
+
+    def now() -> str:
+        said = factory.train._worktree_print(tree, folder)
+        assert said
+        return said
+
+    first = now()
+    factory._record_land(tree, folder, "stop", ["another line"])
+    away.write_text("edited outside\n", encoding="utf-8")
+    assert now() == first
+    (tree / "lone.txt").write_text("edited\n", encoding="utf-8")
+    second = now()
+    assert second != first
+    (tree / "link").unlink()
+    (tree / "link").symlink_to(tmp_path / "nowhere")
+    assert now() != second
+
+
+@needs_uv
+def test_the_worktree_print_is_none_when_a_listed_file_is_gone(tmp_path, monkeypatch) -> None:
+    """538: an untracked file git listed that can't be read leaves nothing to compare (400 R11)."""
+    root = _repo(tmp_path, "true")
+    tree = _ready(root, "lone", {"lone.txt": "lone\n"})
+    entries = [*factory.landing._status_entries(tree), ("??", "gone.txt")]
+    monkeypatch.setattr(factory.landing, "_status_entries", lambda root: entries)
+    assert factory.train._worktree_print(tree, _folder(tree)) is None
+
+
+@needs_uv
 @pytest.mark.parametrize("how", ["no-print", "unreadable"])
 def test_a_refusal_with_no_print_stays_an_eject(tmp_path, capsys, monkeypatch, how) -> None:
     """400 R11: a refusal with no `failed_print` (a state written before it was kept), or a print

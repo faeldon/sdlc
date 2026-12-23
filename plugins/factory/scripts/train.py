@@ -254,9 +254,12 @@ def train_names(root: Path, folder: Path) -> tuple[dict, dict] | None:
 
 def _worktree_print(tree: Path, folder: Path) -> str | None:
     """A print of change `folder`'s worktree `tree` as a refusal leaves it (400 R7): sha256 over
-    its `HEAD`, its `_status_entries()` and `git diff --binary HEAD`, the change's `runs/` left out
-    of both, since every refusal rewrites `runs/land-step.md` and a reading writes into other
-    changes' copies. None when git can't read one of them."""
+    its `HEAD`, its `_status_entries()`, `git diff --binary HEAD` and the contents of each
+    untracked file, which that diff leaves out: the change's own folder is untracked until the
+    train's `commit` (538). A link is read as where it points, a directory (a nested repo) as its
+    path alone. The change's `runs/` is left out of all of them, since every refusal rewrites
+    `runs/land-step.md` and a reading writes into other changes' copies. None when git, or an
+    untracked file, can't be read."""
     runs = folder.relative_to(tree).as_posix() + "/runs"
     head = factory._git(tree, "rev-parse", "HEAD")
     entries = factory.landing._status_entries(tree)
@@ -271,10 +274,20 @@ def _worktree_print(tree: Path, folder: Path) -> str | None:
     if diff.returncode:
         return None
     digest = hashlib.sha256(f"{head}\0".encode())
-    for xy, path in sorted(entries):
-        if not path.startswith(runs + "/"):
-            digest.update(f"{xy} {path}\0".encode())
+    kept = [(xy, path) for xy, path in sorted(entries) if not path.startswith(runs + "/")]
+    for xy, path in kept:
+        digest.update(f"{xy} {path}\0".encode())
     digest.update(b"\0" + diff.stdout)
+    try:
+        for path in (path for xy, path in kept if xy == "??"):
+            at = tree / path
+            if at.is_symlink():
+                held = os.fsencode(os.readlink(at))
+            else:
+                held = b"" if at.is_dir() else at.read_bytes()
+            digest.update(f"{path}\0".encode() + held + b"\0")
+    except OSError:
+        return None
     return digest.hexdigest()
 
 
