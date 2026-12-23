@@ -137,3 +137,15 @@ when an issue is already claimed by a change or triaged by someone else. Forks a
 change midway were weighed and left out.
 Theme: landing
 Raised 2026-12-23.
+
+## [2026-12-23-11] [idea] PR landing: a team retrospective across every register branch
+
+A team retrospective that reads every sdlc/register/* branch (open bugs, retired bugs, seed
+follow-through, each person's reports) into one summary across the team. Once each person's
+register and retrospectives live on their own branch (2026-12-23-10), a person's retro sees only
+their own register figures, while what every landed change records is already shared on the base
+branch. This gathers the personal parts back together for the team, by git reads of those
+branches alone, without making any of them shared files again.
+After: 2026-12-23-10
+Theme: landing
+Raised 2026-12-23.
