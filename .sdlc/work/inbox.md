@@ -172,3 +172,13 @@ Paths: scripts/sdlc.py
 Cost: S
 Value: low
 Raised by: 541-shipped-change-holds-its-seed
+
+## [2026-12-23-21] [idea] Handback prints the facts for landing now or with others
+
+At handback (`stage NNN test`, and a patch round's `done`), print the facts orienting.md's
+*Landing now or waiting* weighs: the other changes within a step of ready and their steps,
+overlaps with them, the measured landing-gate time and the machine's load. Then the supervisor's
+land-now, land-together or wait recommendation can't be skipped. Seen 2026-12-23, when 539's
+patch round finished and was reported ready alone while 541 was minutes from READY.
+Theme: landing
+Raised 2026-12-23.
