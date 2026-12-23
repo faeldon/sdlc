@@ -106,6 +106,7 @@ To see it: a train whose `commit` step refuses on a fault in the change's folder
 Severity: high
 Paths: plugins/factory/scripts/train.py
 Introduced by: 400-landing-keeps-fix-and-retries-refusal
+Issue: #530
 Theme: landing
 
 ## [2026-12-23-10] [idea] PR landing: each person's register and retrospectives on a branch of their own
