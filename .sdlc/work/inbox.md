@@ -99,12 +99,6 @@ After: 2026-12-23-12
 Theme: register
 Raised 2026-12-23.
 
-## [2026-12-23-7] [idea] review-pr refuses a remote that uses an SSH host alias
-
-Left undone by 537-review-a-teammates-pull-request, carried forward when it landed: A remote whose URL uses an SSH host alias (`git@github-work:o/r.git`) isn't known as GitHub's, so `review-pr` refuses there with "no remote of this checkout points at o/r". Read from `_remote_of()`'s pattern, not tried on a real one.
-See .sdlc/work/537-review-a-teammates-pull-request/notes.md in its commit.
-Raised 2026-12-23.
-
 ## [2026-12-23-15] [idea] Warn when open changes together push AGENTS.md's Architecture section past its cap
 
 `test_agents_md_architecture_stays_a_map` caps AGENTS.md's `## Architecture` section at 400 lines. Each open change can fit under it alone, yet fail it once they stack: a train then ejects the later one at its gate, and someone trims the map by hand before it can land. `start` or `land-check` could add up the open changes' net lines in that section and warn before the train, so the trim is made in one change while it is still being built. Seen 2026-12-23, when 533, 534, 535 and 537 added 19 lines to a 394-line section and 534 was ejected.
@@ -200,3 +194,14 @@ bitter-lesson remarks, to adopt it as philosophy, remove scaffolding by default,
 retro's figures rather than run A/B experiments.
 Theme: simplification
 Raised 2026-12-23.
+
+## [2026-12-23-22] [nit] The board shows no issue links for a remote reached through an SSH alias
+
+Left undone by 542-github-remote-through-ssh-alias, filed as a nit when it landed: The board builds its issue links from the remote's URL by its own pattern (`GITHUB_RE` in `scripts/board.py`, `_issue_base()`), so a repo reached through an SSH alias shows no issue links. Read from the code, not tried.
+See .sdlc/work/542-github-remote-through-ssh-alias/notes.md in its commit.
+
+Theme: robustness
+Paths: scripts/board.py
+Cost: S
+Value: low
+Raised by: 542-github-remote-through-ssh-alias
