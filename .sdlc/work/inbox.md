@@ -182,3 +182,21 @@ land-now, land-together or wait recommendation can't be skipped. Seen 2026-12-23
 patch round finished and was reported ready alone while 541 was minutes from READY.
 Theme: landing
 Raised 2026-12-23.
+
+## [2026-12-23-23] [idea] A simple-harness design rule in AGENTS.md and the review
+
+Add a design rule to AGENTS.md and a failure class to .sdlc/REVIEW.md so every change applies the
+simple-harness principles. Keep what controls what the model may do (the person's yes at each
+stage that writes, the named pushes, the records ledger, risk read from the base branch); remove
+what dictates how it thinks or organises its work; give a model facts or a tool rather than more
+prose when it misses a step; use a Claude Code built-in (background sessions, `claude agents`,
+messages between sessions, worktrees, plan mode) where one covers the job, keeping a script only
+where it is a guard; and a change that adds a prescription says why a fact, a tool or a built-in
+wouldn't do. The review's cost-and-simplification pass gains the class "a prescription added where
+a fact, a tool or a built-in would do". The rule points at the product doc's Principles section
+rather than restating it, and keeps AGENTS.md's Architecture section under its line cap, so it is
+built once the retro has written that section. Decided 2026-12-23, after Boris Cherny's
+bitter-lesson remarks, to adopt it as philosophy, remove scaffolding by default, and watch the
+retro's figures rather than run A/B experiments.
+Theme: simplification
+Raised 2026-12-23.
