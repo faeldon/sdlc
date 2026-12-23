@@ -105,16 +105,6 @@ Left undone by 537-review-a-teammates-pull-request, carried forward when it land
 See .sdlc/work/537-review-a-teammates-pull-request/notes.md in its commit.
 Raised 2026-12-23.
 
-## [2026-12-23-14] [bug] Next up offers to build a seed whose change is shipped but not closed
-
-`next_up()` in `scripts/sdlc.py` counts a seed as taken only when one of the changes it is given names it on its `idea:` or `fixes:` line. `status` gives it its `open` list (`scripts/sdlc.py:2879`), which leaves out every change at `stage: shipped` or `dropped`. So a change waiting on its close, or put back by a landing train, frees its seed: the seed is listed as ready, or `next in series`, with `/sdlc-factory:build <id>` beside it, and following that command would open a second change for work already shipped. A seed whose change is shipped should still read as being built until close removes it.
-
-To see it: a change at `stage: shipped` that hasn't closed, whose `idea:` names a seed, then `sdlc.py status --all`, which lists the seed under Next up with a build command. Met on 2026-12-23 with 2026-12-22-14 (535, put back by a train) and 2026-12-22-15 (534, in its train).
-
-Severity: med
-Paths: scripts/sdlc.py
-Theme: register
-
 ## [2026-12-23-15] [idea] Warn when open changes together push AGENTS.md's Architecture section past its cap
 
 `test_agents_md_architecture_stays_a_map` caps AGENTS.md's `## Architecture` section at 400 lines. Each open change can fit under it alone, yet fail it once they stack: a train then ejects the later one at its gate, and someone trims the map by hand before it can land. `start` or `land-check` could add up the open changes' net lines in that section and warn before the train, so the trim is made in one change while it is still being built. Seen 2026-12-23, when 533, 534, 535 and 537 added 19 lines to a 394-line section and 534 was ejected.
@@ -171,3 +161,14 @@ Raised by: 539-plain-numbered-requirements
 Left undone by 539-plain-numbered-requirements, carried forward when it landed: code: [correctness] plugins/factory/scripts/factory.py:496: the rework narrowed `REQ_SHAPE_RE` on a `<n>.` line to `REQ_LABEL`, which needs either no bold or closed bold around just the id. So `1. **R1. Saving.** Keeps a draft.` no longer counts as an `R<n>` item, although `REQ_ITEM_RE` reads it.
 See .sdlc/work/539-plain-numbered-requirements/notes.md in its commit.
 Raised 2026-12-23.
+
+## [2026-12-23-20] [nit] status's Bugs figures should count a shipped, unclosed change's fix as being built
+
+Left undone by 541-shipped-change-holds-its-seed, filed as a nit when it landed: pre-existing: scripts/sdlc.py:15373: `status`'s `■ Bugs` figures still read `a["open"]` alone, so a bug whose fix has shipped but not closed is still counted as open and pointed at `/sdlc:bug`, while Next up now counts it as being built.
+See .sdlc/work/541-shipped-change-holds-its-seed/notes.md in its commit.
+
+Theme: robustness
+Paths: scripts/sdlc.py
+Cost: S
+Value: low
+Raised by: 541-shipped-change-holds-its-seed
