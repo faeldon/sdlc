@@ -3687,6 +3687,81 @@ def test_next_up_rows_carry_their_entry_lines(tmp_path: Path, monkeypatch) -> No
     assert nit["cost"] == "S" and nit["issues"] == [] and nit["after"] == []
 
 
+# ---------------------------------------------------------------- 541: what holds a seed
+
+
+def _seed_taken(tmp_path: Path, monkeypatch, stage: str) -> Path:
+    """A register of two seeds, the second after the first, and two nits, with a change at `stage`
+    in its worktree whose `idea:` names the first seed and the first nit."""
+    monkeypatch.setattr(sdlc, "factory_enabled", lambda home: (False, None))
+    root = _repo(tmp_path)
+    nit = (
+        "Theme: drafts\nPaths: `scripts/drafts.py`\nCost: S\nValue: low\n"
+        "Raised by: 001-reopen-drafts (correctness)\n\n"
+    )
+    register = root / ".sdlc" / "work" / "inbox.md"
+    register.parent.mkdir(parents=True)
+    register.write_text(
+        "# Ideas\n\nSeeds, not a backlog.\n\n"
+        "## [2026-10-01-1] [idea] Reopen drafts\n\nWhy.\n\n"
+        "## [2026-10-02-1] [idea] Share drafts\n\nWhy.\nAfter: 2026-10-01-1\n\n"
+        f"## [2026-10-03-1] [nit] A small thing in drafts\n\n{nit}"
+        f"## [2026-10-03-2] [nit] Another small thing\n\n{nit}",
+        encoding="utf-8",
+        newline="\n",
+    )
+    tree = root / ".claude" / "worktrees" / "009-reopen-drafts"
+    _git(root, "worktree", "add", "-q", "-b", "009-reopen-drafts", str(tree), "main")
+    fm = _fm(id="009", slug="reopen-drafts", stage=stage, idea="[2026-10-01-1, 2026-10-03-1]")
+    _change(tree, "009-reopen-drafts", fm)
+    return root
+
+
+def _status(root: Path, monkeypatch, capsys, *flags: str) -> str:
+    monkeypatch.chdir(root)
+    monkeypatch.setattr("sys.argv", ["sdlc.py", "status", *flags])
+    sdlc.main()
+    return capsys.readouterr().out
+
+
+def test_a_shipped_change_holds_its_seeds_until_close(tmp_path: Path, monkeypatch, capsys) -> None:
+    """541: a change shipped and not closed holds each seed and nit it names, as an open one does,
+    in `status`, `status --all` and `status --json`; `analyze()`'s `open` still leaves it out."""
+    root = _seed_taken(tmp_path, monkeypatch, "shipped")
+    a = sdlc.analyze(root)
+    assert a["open"] == [] and [r["id"] for r in a["holding"]] == ["009"]
+
+    found = sdlc.next_up(root, sdlc.load_config(root)[0], a["holding"], date(2026, 10, 25))
+    standing = found["seeds"]["2026-10-01-1"]
+    assert (standing["state"], standing["change"]) == ("building", "009-reopen-drafts"), standing
+    listed = [r["id"] for r in found["items"]] + [r["id"] for g in found["all"] for r in g["items"]]
+    assert "2026-10-01-1" not in listed, listed
+    assert [b["id"] for b in found["building"]] == ["2026-10-01-1"]
+    # The seed after it reads as it does behind an open change: taken, so it can be opened, with a
+    # wait on the change until its close.
+    after = found["seeds"]["2026-10-02-1"]
+    assert (after["state"], after["depends_on"]) == ("ready", ["009"]), after
+    assert found["startable"] == 2, "the seed after it and the nit no change takes"
+
+    said = json.loads(_status(root, monkeypatch, capsys, "--json"))["next_up"]
+    assert said["seeds"] == found["seeds"] and said["startable"] == 2, said
+    text = _status(root, monkeypatch, capsys, "--all")
+    assert "1 being built" in text and "Reopen drafts — 009-reopen-drafts" in text, text
+    assert "/sdlc:intent 2026-10-01-1" not in text, text
+
+
+def test_a_dropped_change_frees_its_seed(tmp_path: Path, monkeypatch, capsys) -> None:
+    """541: a dropped change, not yet closed, holds nothing: its seed is ready to build again."""
+    root = _seed_taken(tmp_path, monkeypatch, "dropped")
+    assert sdlc.analyze(root)["holding"] == []
+    said = json.loads(_status(root, monkeypatch, capsys, "--json"))["next_up"]
+    standing = said["seeds"]["2026-10-01-1"]
+    assert (standing["state"], standing["change"]) == ("ready", None), standing
+    assert "2026-10-01-1" in [r["id"] for r in said["items"]], said["items"]
+    assert said["seeds"]["2026-10-02-1"]["state"] == "waiting"
+    assert said["startable"] == 3, "the seed and both nits"
+
+
 # ---------------------------------------------------------------- 291: a held change's wait
 
 

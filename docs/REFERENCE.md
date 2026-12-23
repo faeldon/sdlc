@@ -1123,7 +1123,9 @@ exists) names that draft, `held by seed <lead>'s draft`, never a command build w
 a draft's lead names build for the draft's whole group. A seed being built is never listed: one an
 open change names on its `idea:` or `fixes:` line, which is all intent writes for it (the register
 is never edited on the change's branch, so an inbox commit on the base branch never conflicts with
-it), or one carrying the `[building]` tag older versions wrote. `status` counts them, `status --all`
+it), or one carrying the `[building]` tag older versions wrote. A change that has shipped holds its
+seeds and nits the same way until its close takes them out of the register; a dropped one holds
+none. `status` counts them, `status --all`
 lists each with its change (or `tagged [building]`), and `sdlc.py bugs` and `sdlc.py nits` give each
 entry a `building` key, the open change's folder name or null. `nits` also gives each a `taken_by`
 key, the open change that takes it on a `Nits taken in:` line or a held `Retire` line, else null.
@@ -1450,8 +1452,8 @@ common dir, opened read-only and never created, the lock tried only when the sta
 the run ends, the band says when and why, with a link to its `summary.md`, for a day; a run whose
 loop died says it was interrupted. A card autopilot opened carries an `autopilot` mark. The
 header's Seeds button counts the seeds you could start now (each ready idea and bug, and each
-open nit, that no open change builds: `status --json`'s `next_up.startable`, while the themes
-`/sdlc:status` prints still list every open seed), and a click on it opens the register in a
+open nit, that no change holds, whether open or shipped and not yet closed: `status --json`'s
+`next_up.startable`, while the themes `/sdlc:status` prints still list every open seed), and a click on it opens the register in a
 drawer from the left as `status --all` ranks and groups it, never ranked again. Its filters, `All`,
 `Ready to build` and `Needs a decision`, each with its count, show the seeds of that group, a nit
 counted ready; the one `status` recommends next is named at the top, its command with a copy

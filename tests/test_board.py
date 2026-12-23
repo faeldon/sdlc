@@ -5072,7 +5072,8 @@ def _register(root: Path) -> None:
 
 def _status_next(root: Path) -> dict:
     a = sdlc.analyze(root)
-    return sdlc.next_up(root, sdlc.load_config(root)[0], a["open"], date.fromisoformat(a["today"]))
+    cfg = sdlc.load_config(root)[0]
+    return sdlc.next_up(root, cfg, a["holding"], date.fromisoformat(a["today"]))
 
 
 @pytest.mark.portable
@@ -5104,6 +5105,25 @@ def test_the_register_is_status_s_ranking(repo, monkeypatch) -> None:
     assert "command" not in held[0][1]
     assert len(rows) + len(held) == total, "the drawer still lists every open entry"
     json.dumps(reg)
+
+
+@pytest.mark.portable
+def test_the_register_leaves_out_a_shipped_changes_seed(repo, monkeypatch) -> None:
+    """541: a seed a shipped change names is held until its close: out of the board's count and
+    its groups, as `status` leaves it out."""
+    monkeypatch.setattr(sdlc, "factory_enabled", lambda home: (False, None))
+    _register(repo)
+    before = board.state(repo)["register"]
+    assert before["next"]["id"] == "2026-11-02-1"
+    _write(
+        repo / ".sdlc" / "work" / "009-title" / "intent.md",
+        "---\nid: 009\nslug: title\ntier: 1\nstage: shipped\ncreated: 2026-11-04\n"
+        "updated: 2026-11-04\nidea: 2026-11-02-1\n---\n\n# 009 — title\n",
+    )
+    reg = board.state(repo)["register"]
+    assert reg["count"] == before["count"] - 1, (reg["count"], before["count"])
+    assert "2026-11-02-1" not in [r["id"] for g in reg["groups"] for r in g["items"]]
+    assert reg["count"] == _status_next(repo)["startable"]
 
 
 @pytest.mark.portable

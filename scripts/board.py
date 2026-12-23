@@ -242,15 +242,15 @@ def _waited_since(card: dict) -> tuple[float | None, str | None]:
 
 
 def register(root: Path, home: Path, cfg: dict) -> dict:
-    """The register as `status` ranks it (287): one `next_up()` call on the open changes `status`
-    passes it, reshaped and never re-ranked. `count` is its `startable` (455 R2: the ready ideas
-    and bugs and the open nits no open change or seed draft takes, never a waiting seed),
-    `groups` its `all`, in order, each nit row given the `ready` group, so the drawer still lists
-    every open entry, and `next` its first item, or None. A register that won't read is a
-    `problem`, never a 500."""
+    """The register as `status` ranks it (287): one `next_up()` call on the changes `status`
+    passes it (`analyze()`'s `holding`), reshaped and never re-ranked. `count` is its `startable`
+    (455 R2: the ready ideas and bugs and the open nits no change or seed draft holds, never a
+    waiting seed), `groups` its `all`, in order, each nit row given the `ready` group, so the
+    drawer still lists every open entry, and `next` its first item, or None. A register that won't
+    read is a `problem`, never a 500."""
     try:
         a = sdlc.analyze(root)
-        found = sdlc.next_up(home, cfg, a["open"], date.fromisoformat(a["today"]))
+        found = sdlc.next_up(home, cfg, a["holding"], date.fromisoformat(a["today"]))
     except Exception as e:
         return {"problem": f"the register couldn't be read: {e}"}
     # Every nit row is ready, as `status` counts nits under `READY_RULES` (450 R3): copied, so

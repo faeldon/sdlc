@@ -1183,7 +1183,8 @@ def test_status_json_carries_each_seeds_standing(tmp_path: Path, capsys, monkeyp
     assert data["startable"] == 2, data["startable"]
     assert data["seeds"]["2026-10-02-1"]["depends_on"] == ["009"]
     a = sdlc.analyze(root)
-    want = sdlc.next_up(root, sdlc.load_config(root)[0], a["open"], date.fromisoformat(a["today"]))
+    cfg = sdlc.load_config(root)[0]
+    want = sdlc.next_up(root, cfg, a["holding"], date.fromisoformat(a["today"]))
     assert json.dumps(data["items"]) == json.dumps(want["items"])
 
 

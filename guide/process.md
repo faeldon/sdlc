@@ -62,9 +62,9 @@ kind, which says where it came from:
 | `[nit]` | a finding approved unfixed | `/sdlc:ship`, or the factory's landing |
 
 An open change's `idea:` line marks the seed it builds as taken, and its `fixes:` line each bug it
-fixes; nothing edits the register for it. `[building]` is the tag older versions wrote on an idea
-a change was building, still read as being built. A `[seed]` tag, from before ideas had their
-own, reads as `[idea]`.
+fixes, until its close; nothing edits the register for it. `[building]` is the tag older versions
+wrote on an idea a change was building, still read as being built. A `[seed]` tag, from before
+ideas had their own, reads as `[idea]`.
 
 #### Change types
 

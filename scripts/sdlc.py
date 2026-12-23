@@ -2895,6 +2895,9 @@ def analyze(root: Path, today: date | None = None) -> dict:
         "work": str(work_dir(root)),
         "changes": changes,
         "open": [r for r in changes if r["stage"] not in run_records.STAGE_LIFECYCLE["closes"]],
+        # What holds a register seed, for `next_up()` alone (541): the open changes and those
+        # shipped and not yet closed, whose `Close` commit takes the seed out of the register.
+        "holding": [r for r in changes if r["stage"] != "dropped"],
         "building_ideas": ideas,
         "problems": problems,
     }
@@ -11375,16 +11378,18 @@ def seed_command(
     return f"/sdlc:intent {refs}"
 
 
-def next_up(home: Path, cfg: dict, open_changes: list[dict], today: date) -> dict:
+def next_up(home: Path, cfg: dict, holding: list[dict], today: date) -> dict:
     """What to work on once the open changes are done, from the main checkout's ideas, nits and
     direction doc, ordered by NEXT_RULES. Read-only, and a missing file adds nothing. Also the
-    open milestones with nothing left in their groups, and `After:` lines that can never be met."""
+    open milestones with nothing left in their groups, and `After:` lines that can never be met.
+    `holding` is `analyze()`'s: the changes that hold a seed, the open ones and those shipped, which
+    hold theirs until close takes the seed out of the register (541)."""
     ideas = [e for e in inbox_entries(home) if not is_nit(e)]
     nits = nit_entries(home)[0]
     doc = direction_items(_direction_text(home, cfg))
     named = [
         (ref, f"{r['id']}-{r['slug']}")
-        for r in open_changes
+        for r in holding
         for ref in [*ideas_of(r), *(r.get("fixes") or [])]
     ]
     holder = {e["title"]: next((c for ref, c in named if ref_matches(ref, e)), None) for e in ideas}
@@ -11392,7 +11397,7 @@ def next_up(home: Path, cfg: dict, open_changes: list[dict], today: date) -> dic
     states = {e["title"]: "building" for e in ideas if is_building(e) or e["title"] in building}
     # What takes an `After:` seed (294 R2): the first open change naming it that isn't dropped,
     # which close will remove, whatever a dropped one names before it.
-    live = {f"{r['id']}-{r['slug']}" for r in open_changes if r.get("stage") != "dropped"}
+    live = {f"{r['id']}-{r['slug']}" for r in holding if r.get("stage") != "dropped"}
     taker = {
         e["title"]: next((c for ref, c in named if c in live and ref_matches(ref, e)), None)
         for e in ideas
@@ -11524,7 +11529,7 @@ def next_up(home: Path, cfg: dict, open_changes: list[dict], today: date) -> dic
 
     done = []
     if milestones:
-        open_names = [f"{r['id']}-{r['slug']}" for r in open_changes]
+        open_names = [f"{r['id']}-{r['slug']}" for r in holding]
         verdicts = _milestone_verdicts(
             home, doc["items"], open_names, cfg["git"]["base"], history()
         )
@@ -15223,7 +15228,7 @@ def cli_status(root: Path, home: Path, args) -> int:
         # the product doc's open outcome ids, null with no doc: the `serves:` an intent autopilot
         # opens may name (253).
         cfg = load_config(home)[0]
-        found = next_up(home, cfg, a["open"], date.fromisoformat(a["today"]))
+        found = next_up(home, cfg, a["holding"], date.fromisoformat(a["today"]))
         product = product_doc(home, cfg)
         outcomes = None if product is None else [
             i["id"] for i in product["items"] if i["status"] == "open"
@@ -15372,7 +15377,7 @@ def cli_status(root: Path, home: Path, args) -> int:
     a["unpushed"] = _nudge(home, cfg)
     a["cases_nudge"] = cases_nudge(_cases_report(home, None))
     # Here, not in `analyze()`: `vet` never reads the registers for what comes next.
-    a["next_up"] = next_up(home, cfg, a["open"], date.fromisoformat(a["today"]))
+    a["next_up"] = next_up(home, cfg, a["holding"], date.fromisoformat(a["today"]))
     words = severities(home, cfg)
     fixing = {f for r in a["open"] for f in r.get("fixes") or []}
     bugs = [b for b in bug_entries(home, words)[0] if b["id"] not in fixing]
