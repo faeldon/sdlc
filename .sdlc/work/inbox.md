@@ -205,3 +205,17 @@ Paths: scripts/board.py
 Cost: S
 Value: low
 Raised by: 542-github-remote-through-ssh-alias
+
+## [2026-12-23-24] [idea] A major release is the person's decision, never added up from changes
+
+Today a change's `impact: major` (anything renamed, removed or moved) makes the next release a
+major one, so retiring one skill made 2.2.0 a computed 3.0.0. A major version should mark a
+release that changes what the product is to its users: a new direction, or a body of capability
+that changes how they use it. Rename the change impact `major` to `breaking`, which raises the
+minor version and leads the release notes under Breaking changes, and make a major only ever a
+person's `/sdlc:release X.0.0`, planned in the direction doc's Next major release, which release
+shows beside the version it proposes. History's `impact: major` is read as `breaking` for good.
+This follows EffVer (JAX, Zarr, Matplotlib) and Django's practice of scheduled removals; the draft
+wordings are kept with the supervisor.
+Theme: release
+Raised 2026-12-23.
