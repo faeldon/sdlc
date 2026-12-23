@@ -162,3 +162,20 @@ from the session. A seed nothing was discussed about, and an obvious one, gets n
 stay uncommitted as 486 decided, and a retired seed's notes go with it.
 Theme: register
 Raised 2026-12-23.
+
+## [2026-12-23-13] [idea] Grill an unclear idea before filing it, and split one into several seeds
+
+/sdlc:idea offers a grilling before filing an idea that is ambiguous or complex and wasn't
+discussed: rounds of the decisions that can be settled now, each with a recommended answer that
+yes accepts, facts looked up by read-only agents rather than asked, stopping when nothing is open
+or the person says file now, its answers written into the seed's notes as the person's; and when
+a grilled or discussed idea is better as several seeds, it recommends the split with why, and one
+yes files them all, each with its After: line and its own notes. Today a thin idea is filed as
+told, so the spec-writer guesses what it leaves open, and a discussion that ends in several seeds
+is filed one /sdlc:idea run at a time, the After: ids typed by hand. The grilling follows the
+design-tree method of Matt Pocock's grilling skill; it is offered, never forced, and runs in
+plain text rounds, not dialogs; /sdlc:bug's one-yes filing from a report is the model for the
+split.
+After: 2026-12-23-12
+Theme: register
+Raised 2026-12-23.
