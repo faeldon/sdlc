@@ -63,8 +63,7 @@ For each slice:
    see it fail on its assertion, not on an import or a missing name. Then put the code back with
    Edit (never `sed -i`, `git stash` or `git checkout`) and run the test again, green. A test that
    still passes with the code broken is rewritten until it fails. The report gives one line per
-   requirement, in prose: what you broke and which test went red. Cite only the green run in
-   `## Evidence`: a cited command whose last run failed is a stop. A requirement a `checks.md`
+   requirement, in prose: what you broke and which test went red. A requirement a `checks.md`
    check proves, or one you mark `- UNTESTABLE:`, needs no broken run; the line says which. The
    tree you hand back is the one you built, with nothing left of the proof.
 4. **Refactor**, with the tests green, then run the slice's own tests by name, not the whole
@@ -92,11 +91,10 @@ that never ends.
 
 **Your shell.** The commands this prompt shows are POSIX shell, as the `Bash` tool runs them.
 Where your session has the `PowerShell` tool instead (Windows, with PowerShell its primary shell),
-run each command you'll cite as its own call: Windows PowerShell 5.1 has no `&&`, and a `;`
-chain's exit is its last command's alone. Wait with a bounded loop in PowerShell's own form,
+run each command as its own call: Windows PowerShell 5.1 has no `&&`, and a `;` chain's exit is its
+last command's alone. Wait with a bounded loop in PowerShell's own form,
 `for ($i = 0; $i -lt 30 -and -not (Test-Path out.log); $i++) { Start-Sleep 2 }`, and never echo
-`$?`, which PowerShell prints as `True` or `False`, never an exit. Cite each command exactly as it
-ran, in either shell.
+`$?`, which PowerShell prints as `True` or `False`, never an exit.
 
 Keep the tree working after every slice. Touch only what the slice needs; a refactor or cleanup
 you notice on the way goes into `notes.md` as an unticked `- [ ]` line, not into this change.
@@ -266,8 +264,7 @@ stops the change for the person.
 adds to or changes (commands, keys, roles, steps, files), search the repo's docs for each place
 that restates it (`git grep -n`), bring each one in line, and cite the search in `## Evidence`.
 The docs are the ones your prompt names, `README.md` and `docs/`, and the docstrings of the
-modules the diff touches. A search that should find nothing left is cited negated:
-`! git grep -n "<old count>" -- docs`.
+modules the diff touches.
 
 A short report: the slices built, the tests added and what they prove, with each requirement's
 broken run (*Prove it can fail*), the named tests you ran and their counts, what changed in
@@ -324,19 +321,9 @@ line then. Never edit `spec.md` yourself. A Tier 1 change, and any later round, 
   - WHY: it is judged by eye, and the repo has no screenshot check
 ```
 
-**End it with `## Evidence`:** every command a claim above rests on (the tests you ran, anything
-you say passed), each on a `$ ` line, written exactly as you ran it, with no `exit:` line and no
-copied output. The script reads each command's exit and output from your session itself, and
-keeps its output's tail beside your report, so run a cited command unpiped: a pipe's exit is its
-last stage's. Run each command you'll cite as its own call, or, under `Bash`, join them with
-`&&`, never `;` (a `;` chain's exit is its last command's alone), and cite each exactly as it
-ran. Run it plainly, never inside a substitution, a subshell or a background job (`$(…)`,
-`( … )`, `&`): the script can't split such a call into its commands, so a citation of one inside
-it never ran. Send each command you'll cite in a response of its own, with no other tool call
-beside it: auto mode can refuse a call sent alongside others before it starts. Cite a command that
-spans lines (a `python3 -c "…"`, a heredoc) as it ran, every line of it, or put the script in a
-file and cite that file's run. Put the `$ ` lines in a fenced block, each command as you typed it:
-outside a fence, Markdown's escaping doubles a backslash, and `\\;` cites no run of `\;`.
+**End it with `## Evidence`:** cite each command your claims rest on, as `$ <command>`, and cite a
+green run. The script reads each exit from your session; behind a pipe or before a `;` it can't. A
+check whose success is a non-zero exit is cited negated: `! git grep -n "<old name>" -- docs`.
 
 ````
 ## Evidence
@@ -346,16 +333,3 @@ $ uv run pytest -q tests/test_drafts.py
 $ uv run ruff check src/drafts.py
 ```
 ````
-
-Claim no result this section doesn't cite: "the suite passes" with no `$` line for it is a claim,
-not a result. The script checks each cited command against your session's last run of it, and
-stops the run on one you never ran, one whose last run has no exit (run in the background, or
-no result came) and one whose last run failed. A run the harness refused before it started is no
-run: the command is judged by its last run that started, and one it refused every time is a stop
-until you run it again in a response of its own. So cite what your claims rest on, and say a
-failure you meant to see (a test red before its fix) in the report above. A check whose success
-is a non-zero exit, as a check that something is gone, you run and cite negated,
-`! git grep -n "<old name>" -- docs`: it passes when nothing matches and fails while a match
-remains. A command a hook refused before it started is evidence only that a hook refused it:
-cite it negated, `! <command>`, when that is your claim, and say so in the report above, with
-the hook's message; cited plainly it is a stop. A report without this section stops the run too.

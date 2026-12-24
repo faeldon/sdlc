@@ -9915,9 +9915,8 @@ MEND_MARKERS = (
     (evidence.EVIDENCE_CITES_NOTHING, "no-evidence"), (evidence.EVIDENCE_NO_RECORD, "no-record"),
     (evidence.READ_NOT_RUN, "read-cited"), (evidence.CITED_REFUSED, "refused"),
     (evidence.CITED_HOOK_REFUSED, "hook-refused"),
-    (evidence.CITED_COPIED, "copied"), (evidence.CITED_NEVER_RAN, "never-run"),
-    (evidence.CITED_NO_EXIT, "no-exit"), (evidence.CITED_PART_RUN, "part-run"),
-    (evidence.CITED_RED_RUN, "red-run"),
+    (evidence.CITED_NEVER_RAN, "never-run"), (evidence.CITED_NO_EXIT, "no-exit"),
+    (evidence.CITED_PART_RUN, "part-run"), (evidence.CITED_RED_RUN, "red-run"),
 )  # fmt: skip
 
 

@@ -2,8 +2,8 @@
 
 Every builder report, resolver report and behaviour check (`EVIDENCE_ROLES`, the reviewers that
 run the change being `RUNS_THE_CHANGE`) ends with `## Evidence`: each command its claims rest on,
-cited as `$ <command>`, exactly as it ran it (`cited_commands()`). The agent never copies an exit
-or output, and the reply's own `exit:` lines and copied output are never read (244).
+cited as `$ <command>` (`cited_commands()`). The agent never copies an exit or output, and the
+reply's own `exit:` lines and copied output are never read (244).
 
 The record. After each run, `agent` reads every shell call (`Bash` or `PowerShell`, `SHELL_TOOLS`,
 330) the session ran itself from its own
@@ -26,16 +26,31 @@ vouched for in the records ledger before it is written (`factory._vouch()`), and
 script didn't write is never added to.
 
 The judgement (`_judged()`, the one judge, whose problems' words `evidence_problems()` gives and
-whose never-ran findings `never_ran_findings()` gives, 490). Each citation is checked against the
-record's latest run that started of that exact command (refused runs below), runs of whitespace
-aside, an echoed exit
-(`; echo "exit: $?"`) dropped and a credential, and a host's `[evidence] redact` match, redacted
-as the record redacts it, the record's own calls redacted the same way, so one written before a
-pattern was set still matches: one never run,
-one whose last run has no exit, and, for the builder and the resolver, one that exited non-zero, is
-a problem naming the command, and its mend names each. A `$ ` line no call ran but a call printed
-is copied output, not a citation. For a role in `RUNS_THE_CHANGE` the behaviour check's failing
-command is its finding, never a stop. A file read never run (one `cat`, `head`, `tail` or
+whose never-ran findings `never_ran_findings()` gives, 490). A citation is matched by what ran, not
+by how it is worded (550): the first of these readings that finds a run judges it.
+
+1. As written (`_expected_run()`): a call that is that command, or holds it as one of its commands
+   or several in a row with the same separators between (`command_parts()`), never one that only
+   holds its words. Its latest run is judged, whole or as a part whose exit the call tells, so a
+   green `fix && X` clears an earlier red `X`.
+2. Without its leading `cd <dir>`, whatever the directory, as in 1 (`_bare_cd()`): where the
+   session was is never read. Then as the commands of its `&&`, `;` or newline chain, a pipeline one
+   of them (`_chain()`): run only when each was, each judged by its own latest run and named against
+   the chain. A chain holding `||` or led by `! ` is never split.
+3. Inside a call the script can't split, at a command's place (`_inside_run()`, `_nested()`): a
+   `$(…)`'s, a subshell's, a background job's. Its exit is never told. Words that are an argument,
+   or a line of a heredoc's body, are no run.
+4. As a call the harness refused (below); else, when a call printed that `$ ` line, as copied
+   output, no citation; else never run.
+
+A run with no exit is a problem, and, for the builder and the resolver, so are one that exited
+non-zero and one whose exit its call doesn't tell (`_part_exit()`); each names the command, and its
+mend names each. For a role in `RUNS_THE_CHANGE` the behaviour check's failing command is its
+finding, never a stop. Set aside in every match: runs of whitespace, an echoed exit
+(`; echo "exit: $?"`), a `2>&1` the call's command has and the citation's hasn't, and how many
+backslashes stand together (`_unescaped()`), which Markdown's escaping doubles. A credential, and a
+host's `[evidence] redact` match, is redacted in both as the record redacts it, so a record written
+before a pattern was set still matches. A file read never run (one `cat`, `head`, `tail` or
 `sed -n`) is refused in words saying a file read with the Read tool is no command (278).
 
 Paths (300). A reply is read through `_own_folder()` then `_placeholders()`, as the record was
@@ -45,46 +60,6 @@ only (`_cloned()`): a bare `<path-to-clone>` in a citation may stand for the mai
 change's own worktree under `.claude/worktrees/`, while a citation that spells out a worktree
 names only that worktree's runs, so it never borrows a run in the main checkout or another
 change's worktree.
-
-A `cd` home (305, 322). A citation no call ran as written, led by `cd <dir> && ` with `<dir>`
-the session's own checkout (`_own_checkout()`: its path as the record writes it, or a bare
-`<path-to-clone>`), is judged as the rest of its chain (`_home_cd()`) against the calls that ran
-at home (`_home_calls()`): each `## Run` starts there, a call that moves elsewhere leaves it, where
-a recorded bare `<path-to-clone>` is the main checkout alone, so a worktree's session that ran
-there left home, and the harness's `Shell cwd was reset to <own>` as a call's last line of output
-(`CWD_RESET`), or a move only home, brings it back. A move with no reset line keeps it away. A
-`cd` into any other directory still has to have run. A rest that matches a call whole counts as
-its run when the call started at home, whatever `cd` it makes after (441, `_home_run()`): the
-whole match repeats each move it made. A part of such a call is never read as run at home.
-
-A move inside the checkout (337, D1). A call that exited non-zero, made at home, whose every move
-is home or plainly inside the checkout (`_inside()`: a path under it, or a relative one with no
-`..` part, no leading `~` or `-`, no `$`, backtick, backslash or `:` drive, and no other
-checkout's `.claude/worktrees/`), leaves the session at home: every committed record shows such a
-call's move never carrying into the next, as 327's `cd <own>/.sdlc/work/<name> && cat …; ls
-spec.md` didn't. The call itself still didn't run at home. The same move in a call that exited 0,
-or with no exit, or whose non-zero exit is only an echoed one (`; echo "exit: $?"`, the shell call
-itself exiting 0), takes the session away as before:
-the records show it carrying as often as not, and a failed move outside the checkout is read as
-before too, but for one into a scratch directory.
-
-A move into a scratch directory (544). A failed call's move plainly under the system temp folder,
-`<tmp>/…` as the record writes it (`_scratch()`), leaves the session at home as one inside the
-checkout does: 540's behaviour record holds, in each of its three runs, a
-`cd <tmp>/…/host && … vet --strict` that exited 1 with no reset line, then a bare pytest naming the
-worktree's own `tests/…`, which passed. The harness resets a failed call's directory without saying
-so. That record shows `<tmp>` alone, so a failed move into any other folder outside the checkout,
-another change's worktree and the main checkout included, still takes the session away.
-
-A copied reply (337). A mending session (`mend`, `reask`, `land-mend`, `land-reask`) writes its
-reply over the one it answers, so before it does, `agent` keeps that reply's citations as a
-digest (`citations_digest()`) on the new run's header line, `Replaced: <digest>` after `Task:`,
-which every reader of calls skips (`record_runs()` reads it). A reply whose citations have that
-very digest, none of which any run of the latest run's session ran (whole, as a part, or as the
-rest of a `cd` home, `_copied()`), repeats the reply it replaced: each citation that would be
-refused as never ran is refused in the copied words instead (`CITED_COPIED`), and every other
-problem reads as before. A record with no `Replaced:` line, a session that ran any citation itself
-(a resumed builder's mend included) and citations that differ are judged as ever.
 
 Refused runs (322). A call the harness refused before its command started, an auto mode
 classifier's denial or its no-verdict for a call sent beside others, known by those words
@@ -105,55 +80,29 @@ latest run, it passes a citation led by `! `, whose claim is that it doesn't run
 for any other, for every role, in words saying a hook refused it (`CITED_HOOK_REFUSED`). Only a
 call refused whole counts: a citation that is one part of a refused call is still a problem.
 
-Doubled backslashes (402). A citation matching no run, started or refused, as written is read once
-more with each `\\\\` as `\\` (`_undoubled()`), as Markdown's escaping writes a command that held
-one, and judged against the run that reading matches, if any. One level, and one way: a citation
-that matches as written is judged as written, and a run of `\\\\` is never matched by a citation
-of `\\`.
+A part's exit (249, 263). A call is split at its `|`, `;`, `&&`, `||` and newlines
+(`command_parts()`, quotes respected; a heredoc split around, its body kept with the command that
+opens it, 352; a `#` comment ending at its newline, its text no part, 356; a line holding only
+whitespace adding none, 414). The call's exit is a part's own only for the last stage of the last
+command, or of any command in a trailing `&&` run when the call exited 0, so `pytest … | tail` never
+passes a failed pytest, and its refusal says to run it unpiped or after `set -o pipefail`, under
+which every stage is read as the last, but for a `! ` citation's earlier stage a non-zero exit,
+which a later stage may have given (300). Several commands in a row pass only when the call tells
+the exit of each; a last one known red is red whatever came before it.
 
-Parts of a call (249, 263). A citation no call ran whole counts as run when it is one stage of a
-`|` pipeline or one command of a `;`, `&&` or `||` chain in a call that ran (`command_parts()`,
-quotes respected; a substitution, subshell, here-string or background `&` never split, and a
-heredoc split around, its body kept with the command that opens it and the commands before and
-after it, on its line or others, parts of their own, 352; a `#` comment ending at its newline,
-its text no part, 356; a line holding only whitespace, outside a heredoc's body or an open
-quote, ending a part as a comment-only line does and adding none, 414), but for the
-builder and the resolver only where that call's exit is the part's own: the last stage of the last
-command, or of any command in a trailing `&&` run when the call exited 0, so `pytest … | tail`
-never passes a failed pytest, and its refusal says to run it unpiped or after `set -o pipefail`,
-under which every stage is read as the last, but for a `! ` citation's earlier stage a non-zero
-exit, which a later stage may have given (300). A citation is judged by its latest run, whole or
-as a part whose exit the call tells, so a green `fix && X` clears an earlier red `X`.
-
-A call kept whole (473). A citation no call ran, whole, as a part or as the rest of a `cd` home,
-that is a whole-word run inside a call `command_parts()` kept whole (`_unsplit_run()`, the reason
-`_split()`'s: a substitution, a subshell, a here-string, a heredoc it can't read, a background
-`&`, a `|&`, an open quote or an empty command), is still never run, and its refusal says so
-(`CITED_UNSPLIT`): it names that call, the reason, and to run the command on its own. Only the
-words change: nothing refused passes, and a copied reply's refusal (above) still comes first.
-
-A chain read as its commands (490 R8). A citation no call ran, whole, as a part or as the rest of
-a `cd` home, and no call printed, that joins two or more commands by `&&` alone and isn't led by
-`! ` (`_and_chain()`), is judged as its commands, each as a citation of its own: whole, as a part,
-read undoubled, and, in a chain led by a `cd` home, as run at home. Each one's problem (no exit, a
-red run for the builder and the resolver, a part whose exit doesn't tell, a hook's refusal, every
-run refused) is named against the chain, `` `<chain>`: `<command>`: `` before its own words, and
-the chain passes when each command does. Only `&&` claims that each command passed: a chain with
-any command never run, one joined by `;`, `||` or a newline, one holding `|`, one led by `! `, one
-`command_parts()` keeps whole, and one holding any other `cd`, `pushd` or `popd`, whose commands
-after it ran elsewhere, is still never run. Each command is judged by its latest run, as any
-citation is, so the runs a chain stands for may be of different trees. A copied reply's check
-(`_ran_in()`, `_copied()`) reads such a chain the same way.
+A mending session (`mend`, `reask`, `land-mend`, `land-reask`) writes its reply over the one it
+answers, so its run's header keeps that reply's citations as a digest (`citations_digest()`),
+`Replaced: <digest>` after `Task:` (337), which every reader of calls skips.
 
 Never-ran shapes (490 R1, R6). Each citation refused as never ran is a finding too
 (`never_ran_findings()`): the citation and the calls its refusal names, as it quotes them, and its
-shape (`_never_ran_shape()`), the first that holds of `inside` (it ran inside a call kept whole),
-`pipe` (it holds a `|` and its text before the first `|` ran, whole, as a part or as the rest of a
-`cd` home), `chain` (two or more commands with no `|`, each of which ran), `cd` (it starts with
-`cd`), `alike` (a call starts with its first word, the refusal's `it ran …`) and `unseen`, in
-`factory.py`'s `NEVER_RAN_SHAPES` order. A file read cited and a copied reply's refusal are none.
-`agent` writes each finding of a never-run mend to `runs/never-ran.jsonl`, for the retrospective;
-nothing in a run reads it.
+shape (`_never_ran_shape()`), the first that holds of `inside` (a call whose commands the script
+can't read holds its words, for an open quote or a heredoc it can't read, `_unread_run()`), `pipe`
+(it holds a `|` and its text before the first `|` ran), `chain` (two or more commands with no `|`,
+each of which ran, joined by `||` or led by `! `), `cd` (it starts with `cd`), `alike` (a call
+starts with its first word, the refusal's `it ran …`) and `unseen`, in `factory.py`'s
+`NEVER_RAN_SHAPES` order. A file read cited is none. `agent` writes each finding of a never-run
+mend to `runs/never-ran.jsonl`, for the retrospective; nothing in a run reads it.
 
 Quoted words (477). A command holding a `$'…'` word or a non-ASCII space keys by its words as
 the shell reads them (`_command_words()`): a `$'…'` word by its value, bash's ANSI-C escapes
@@ -164,14 +113,9 @@ with a quote left open, keys as ever. A refusal shows each non-ASCII space as it
 (`_shown()`).
 
 Multi-line citations (263). A citation whose quote or heredoc is still open at a line's end, or
-whose line ends in `\\`, reads on through the lines after it, as the shell would.
-
-Lines after a heredoc (544 R1). A citation that holds a heredoc may go on after its closing line,
-as 542's `cat > "$S/e2e.py" <<'EOF' … EOF` then `uv run … "$S/e2e.py"`, one call, did. The lines
-after it, up to the next `$ ` line, fence or `## ` heading (`_cited()`), are more of the command
-when the session ran it with all of them, and the citation is judged by that run. Else they are
-pasted output, and it is judged through its heredoc's closing line alone, so one no call ran
-either way is still never run. A copied reply's digest is of the citations read through that line.
+whose line ends in `\\`, reads on through the lines after it, as the shell would. The lines after a
+heredoc's closing one are output: a citation read that far is the first commands of the call that
+ran it.
 
 Negation (255). A citation led by `! ` expects the command after it to exit non-zero, run bare or
 negated, so a check that something is gone passes when nothing matches and fails while a match
@@ -480,40 +424,30 @@ def read_evidence_record(text: str) -> list[dict]:
 # only by a mending task over a reply that had `## Evidence`. `read_evidence_record()` skips it, as
 # every line before a run's first call.
 REPLACED = "Replaced: "
-RUN_FIELD_RE = re.compile(r"^(Session|Task|Replaced): (.*)$")
-
-
-def record_runs(text: str) -> list[dict]:
-    """Each `## Run` of an evidence record, oldest first, as `{"run", "session", "task",
-    "replaced"}`, a run with no call included: its header read back (337 R6), `replaced` None
-    when it has no `Replaced:` line."""
-    runs: list[dict] = []
-    header = False
-    for line in _lines(text):
-        if line.startswith("## Run "):
-            runs.append({"run": len(runs) + 1, "session": None, "task": None, "replaced": None})
-            header = True
-        elif line.startswith("### Call "):
-            header = False
-        elif header and (m := RUN_FIELD_RE.match(line)):
-            runs[-1][m.group(1).lower()] = m.group(2).strip()
-    return runs
 
 
 def citations_digest(cited: list[str]) -> str:
     """The digest a reply's citations are known by (337 R6): the first 16 hex characters of a
-    sha256 over its distinct `_command_key()`s, sorted and newline-joined, so order, repeats and
-    runs of whitespace aside, the same citations give the same digest."""
-    keys = sorted({_command_key(command) for command in cited})
+    sha256 over the distinct words of each (`_command_words()`), sorted and newline-joined, so
+    order, repeats and runs of whitespace aside, the same citations give the same digest."""
+    keys = sorted({" ".join(_command_words(command)) for command in cited})
     return hashlib.sha256("\n".join(keys).encode("utf-8")).hexdigest()[:16]
 
 
+BACKSLASHES_RE = re.compile(r"\\+")
+
+
+def _unescaped(text: str) -> str:
+    """`text` with each run of backslashes as one (550 R6): Markdown's escaping doubles them."""
+    return BACKSLASHES_RE.sub(r"\\", text)
+
+
 def _command_key(command: str) -> str:
-    """A command as a citation matches it: runs of whitespace collapsed, and an echoed exit
-    (`ECHO_EXIT_RE`) dropped, so a citation with or without it names the same call (R3, R8), and
-    any credential redacted as the record redacts it, so a citation still names its call. Its
-    words are `_command_words()`'s (477)."""
-    return " ".join(_command_words(command))
+    """A command as a citation matches it: runs of whitespace collapsed, an echoed exit
+    (`ECHO_EXIT_RE`) dropped, so a citation with or without it names the same call (R3, R8), any
+    credential redacted as the record redacts it, and each run of backslashes one (`_unescaped()`).
+    Its words are `_command_words()`'s (477)."""
+    return _unescaped(" ".join(_command_words(command)))
 
 
 # The whitespace `str.split()` breaks on that is ASCII (477): the runs a key collapses, inside
@@ -648,176 +582,20 @@ def _shown(text: str) -> str:
     return "".join(f"\\u{ord(c):04x}" if c.isspace() and c != " " else c for c in spaced)
 
 
-def _undoubled(key: str) -> str:
-    """Citation `key` with one level of doubled backslashes undone, each `\\\\` read as `\\`
-    (402): the text Markdown's escaping makes of a command that held a `\\`. Read only when `key`
-    as written matches no run, and never the other way."""
-    return key.replace("\\\\", "\\")
-
-
 # The main checkout's root as `factory._placeholders()` writes it, where no worktree's place under
 # it follows: the one mark a citation may write for this change's own worktree too (300).
 # `factory.py`'s `CLONE_MARK`, pinned by `tests/test_modules.py`.
 BARE_CLONE = "<path-to-clone>"
 BARE_CLONE_RE = re.compile(rf"{re.escape(BARE_CLONE)}(?!/\.claude/worktrees/)")
-# The system temp folder as `_placeholders()` writes it (544): `run_records.py`'s `TMP_MARK`, pinned
-# by the same test.
-BARE_TMP = "<tmp>"
 
 
-def _cloned(key: str, name: str | None) -> list[str]:
-    """The keys citation `key` names a run by (300): itself, and, when it writes a bare
+def _cloned(text: str, name: str) -> list[str]:
+    """The commands citation `text` names a run by (300): itself, and, when it writes a bare
     `<path-to-clone>` (`BARE_CLONE_RE`), the same with each written as change `name`'s own
     worktree, `<path-to-clone>/.claude/worktrees/<name>`. One way only: a citation that spells
     out a worktree names only that worktree's runs, and another change's worktree is never its."""
-    if not name or not BARE_CLONE_RE.search(key):
-        return [key]
-    return [key, BARE_CLONE_RE.sub(f"<path-to-clone>/.claude/worktrees/{name}", key)]
-
-
-# A citation's leading `cd <dir> && ` (305), and every `cd`, `pushd` or `popd` a call runs, at its
-# start or after a separator or an opening subshell.
-LEADING_CD_RE = re.compile(r"""^cd\s+("[^"]*"|'[^']*'|[^\s;&|]+)\s*&&\s*(?=\S)""")
-CD_MOVES_RE = re.compile(r"(?:^|[;&|({\n]|\b(?:then|do|else)\b)\s*(?:cd|pushd|popd)\b([^;&|)}\n]*)")
-
-
-def _home(arg: str, own: set[str]) -> bool:
-    """Whether `arg`, the text after a `cd`, names one of the checkout forms `own` and nothing
-    else, quotes and a trailing `/` aside."""
-    try:
-        words = shlex.split(arg)
-    except ValueError:
-        return False
-    return len(words) == 1 and (words[0].rstrip("/") or "/") in own
-
-
-def _own_checkout(root: Path) -> str:
-    """The session's own checkout, `root`, as a record writes it once read through
-    `_placeholders()` (305): `<path-to-clone>` for the main checkout, `<path-to-clone>/.claude/
-    worktrees/<name>` for a worktree. A citation may also write it as the bare `<path-to-clone>`
-    (`_cloned()`, 300), a record never: there the bare mark is the main checkout alone."""
-    return factory._placeholders(root.as_posix(), root)
-
-
-def _home_cd(key: str, own: set[str]) -> str | None:
-    """Citation `key` without its leading `cd <dir> && ` (a `! ` kept before the rest), when
-    `<dir>` is one of the session's own checkout forms `own` (305); else None."""
-    negated = key.startswith(NEGATED)
-    body = key.removeprefix(NEGATED) if negated else key
-    m = LEADING_CD_RE.match(body)
-    if not m or not _home(m.group(1), own):
-        return None
-    return (NEGATED if negated else "") + body[m.end() :]
-
-
-# The harness's last line of a call's result after a `cd` out of the session's working
-# directories, which the next call doesn't inherit (322 R6), as 313's round-3 behaviour record
-# holds it: `Shell cwd was reset to <dir>`.
-CWD_RESET = "Shell cwd was reset to "
-
-
-def _inside(arg: str, own: str) -> bool:
-    """Whether `arg`, the text after a `cd`, `pushd` or `popd` made at home, plainly names a
-    folder inside the session's own checkout `own` (337 R1, R3): one word, either a path under
-    `own` as the record writes it or a relative path with no `..` part, no leading `/`, `~`, `-`
-    or `<`, and no `$` or backtick, neither ever under another checkout's `.claude/worktrees/`. A
-    bare move, one `shlex` can't split, and a `PowerShell` path (a backslash, which POSIX `shlex`
-    reads away, or a `:` drive or provider outside `own/`) are never inside."""
-    if "\\" in arg:
-        return False
-    try:
-        words = shlex.split(arg)
-    except ValueError:
-        return False
-    if len(words) != 1:
-        return False
-    path = words[0].rstrip("/")
-    if path.startswith(f"{own}/"):
-        rest = path[len(own) + 1 :]
-    elif path and not path.startswith(("/", "~", "-", "<")) and ":" not in path:
-        rest = path
-    else:
-        return False
-    parts = rest.split("/")
-    worktree = any(parts[i : i + 2] == [".claude", "worktrees"] for i in range(len(parts)))
-    return not (worktree or ".." in parts or "$" in rest or "`" in rest)
-
-
-def _scratch(arg: str) -> bool:
-    """Whether `arg`, the text after a `cd`, `pushd` or `popd`, plainly names a folder under the
-    system temp folder as the record writes it, `<tmp>/…` (544): one word with no `..` part and no
-    `$`, backtick or backslash. The main checkout and the session's own are marked first, so
-    neither, nor a worktree under the main one, is ever written so."""
-    try:
-        words = shlex.split(arg)
-    except ValueError:
-        return False
-    if len(words) != 1 or not words[0].startswith(f"{BARE_TMP}/"):
-        return False
-    return ".." not in words[0].split("/") and not any(c in arg for c in "$`\\")
-
-
-def _home_calls(calls: list[dict], own: str) -> list[dict]:
-    """The calls of `calls` (refused ones already left out) that ran from the session's own
-    checkout `own`, as the record writes it (305, 322 R6): those that started there
-    (`_home_walk()`) and every `cd`, `pushd` or `popd` of which (`CD_MOVES_RE`) names `own`, one
-    into the main checkout a move when the session ran in a worktree."""
-    return _home_walk(calls, own)[1]
-
-
-def _home_walk(calls: list[dict], own: str) -> tuple[list[dict], list[dict]]:
-    """`(started, home)`: the calls of `calls` (refused ones already left out) that started at the
-    session's own checkout `own`, whatever they moved to after (441), and of those the ones whose
-    every move names `own` (`_home_calls()`). Each `## Run` starts at home. After a call, the
-    session is home again when its output's last line is `CWD_RESET` naming `own`, or it moved
-    only home; it stays home when it was there and the call exited non-zero with every move home,
-    inside the checkout (`_inside()`, 337 D1: the committed records show a failed call's move
-    never carrying) or into a scratch directory under `<tmp>` (`_scratch()`, 544: 540's record
-    shows the same there, with no reset line); else a move elsewhere leaves it away.
-    Conservative: a `cd` elsewhere in a subshell or a brace group counts as a move too, a call
-    with no exit is read as one that moved, and any other move with no reset line keeps the
-    session away, the harness's rule not guessed."""
-    started, home, run, at_home = [], [], None, True
-    for call in calls:
-        if call["run"] != run:
-            run, at_home = call["run"], True
-        args = [m.group(1) for m in CD_MOVES_RE.finditer(call["command"])]
-        moves = [_home(arg, {own}) for arg in args]
-        if at_home:
-            started.append(call)
-            if all(moves):
-                home.append(call)
-        lines = [line for line in call["output"].splitlines() if line.strip()]
-        # An echoed exit is the command's: the shell call itself exited 0, so its move carried.
-        failed = call["exit"] not in (None, 0) and not ECHO_EXIT_RE.search(call["command"])
-        if lines and lines[-1].strip() == f"{CWD_RESET}{own}":
-            at_home = True
-        elif (
-            at_home
-            and failed
-            and all(h or _inside(a, own) or _scratch(a) for h, a in zip(moves, args, strict=True))
-        ):
-            pass
-        elif moves:
-            at_home = all(moves)
-    return started, home
-
-
-def _home_run(
-    calls: list[dict], rest: str, own: str, name: str
-) -> tuple[dict | None, tuple[dict, int | None, bool] | None, bool]:
-    """`_expected_run()` of `rest`, the citation after its `cd` home (`_home_cd()`), among the
-    calls that ran at home (`_home_calls()`) and those that started at home and ran as `rest`
-    whole (441): a whole match repeats every `cd` the call made, so it claims nothing the call
-    didn't run, while a part after a move elsewhere is never read as run at home."""
-    started, home = _home_walk(calls, own)
-    at_home = {id(call) for call in home}
-    found = [
-        call
-        for call in started
-        if id(call) in at_home or _expected_run([call], rest, name)[0] is not None
-    ]
-    return _expected_run(found, rest, name)
+    own = BARE_CLONE_RE.sub(f"{BARE_CLONE}/.claude/worktrees/{name}", text)
+    return list(dict.fromkeys((text, own)))
 
 
 HEREDOC_RE = re.compile(r"<<(-?)\s*(['\"]?)([A-Za-z_][\w.-]*)\2")
@@ -869,43 +647,27 @@ def cited_commands(text: str) -> list[str] | None:
     """The commands a reply's `## Evidence` cites, in order, each once: every `$ <command>` line
     from the heading to the next `## ` heading outside a fence, or the reply's end, read on
     through the lines after it while it is still open (`_still_open()`: a `\\` at its end, a
-    quote or a heredoc not yet closed, 263). One that holds a heredoc ends here at its closing
-    line: whether the lines after it are more of the command or its pasted output only the
-    session's calls tell, so `_judged()` reads those too (`_cited()`, 544 R1). None when the reply
-    has no `## Evidence`."""
-    cited = _cited(text)
-    return None if cited is None else list(dict.fromkeys(command for command, _ in cited))
-
-
-def _cited(text: str) -> list[tuple[str, str]] | None:
-    """`cited_commands()`'s citations, each as `(command, longer)`, a pair once: `longer` is a
-    command that holds a heredoc with the lines after its closing one, up to the next `$ ` line,
-    fence line or `## ` heading outside a fence (544 R1), and `command` itself for any other."""
+    quote or a heredoc not yet closed, 263). The lines after that are output, never read. None
+    when the reply has no `## Evidence`."""
     lines = _lines(text)
     stripped = [line.strip() for line in lines]
     if EVIDENCE not in stripped:
         return None
     cited: list[str] = []
-    after: list[str] = []
-    fence, going_on, trailing = None, False, False
+    fence, going_on = None, False
     for line in lines[stripped.index(EVIDENCE) + 1 :]:
         s = line.strip()
         if going_on:
             cited[-1] += "\n" + line
             going_on = _still_open(cited[-1])
-            continue
-        if s.startswith(("```", "~~~")):
+        elif s.startswith(("```", "~~~")):
             fence = None if fence and s.startswith(fence) else (fence or s[:3])
-            trailing = False
         elif fence is None and line.startswith("## "):
             break
         elif s.startswith("$ "):
             cited.append(s[2:])
-            after.append("")
-            going_on, trailing = _still_open(cited[-1]), True
-        elif trailing and s and HEREDOC_RE.search(cited[-1]):
-            after[-1] += "\n" + line
-    return list(dict.fromkeys((c, c + a) for c, a in zip(cited, after, strict=True) if c.strip()))
+            going_on = _still_open(cited[-1])
+    return list(dict.fromkeys(command for command in cited if command.strip()))
 
 
 def _heredoc_end(command: str, at: int, ends: list[tuple[str, bool, bool]]) -> int | None:
@@ -1126,70 +888,135 @@ def _part_exit(
     return None
 
 
-def _part_run(
-    calls: list[dict], key: str, negated: bool = False
-) -> tuple[dict, int | None, bool] | None:
-    """The last call one of whose parts (`command_parts()`, an echoed exit dropped first) has
-    `key`, with or without a `2>&1` that only merges its output, and whose exit tells that part's
-    (`_part_exit()`, `negated` for a `! ` citation's bare command, 300), else the last such call at
-    all (263): `(call, known, piped)`, `known` the
-    part's own exit as the call tells it, None when it doesn't or the call has none, `piped` when
-    the part is a pipeline's earlier stage with no pipefail (`_piped()`). None when no call has
-    such a part. A call whose one part is its whole text has no part but itself, matched whole;
-    one whose comment `command_parts()` dropped (356) has its lone part, with the call's exit."""
-    untelling = None
-    for call in reversed(calls):
-        text = ECHO_EXIT_RE.sub("", call["command"])
-        parts = command_parts(text)
-        if len(parts) == 1 and parts[0][1] == text.strip():
-            continue
-        for i in reversed(range(len(parts))):
-            words = _command_words(parts[i][1])
-            if key in (" ".join(words), " ".join(w for w in words if w != "2>&1")):
-                exit = call["exit"]
-                known = None if exit is None else _part_exit(parts, i, exit, negated)
-                piped = _piped(parts, i)
-                if known is not None:
-                    return call, known, piped
-                untelling = untelling or (call, None, piped)
-    return untelling
-
-
 NEGATED = "! "
+# How a citation's run was found: the call; whether the call is the citation, not only a holder of
+# it; the citation's own exit as the call tells it, None when it doesn't; whether a pipe hides it
+# (`_piped()`); and whether the citation expects it non-zero.
+Run = tuple[dict, bool, "int | None", bool, bool]
 
 
-def _expected_run(
-    calls: list[dict], key: str, name: str | None = None
-) -> tuple[dict | None, tuple[dict, int | None, bool] | None, bool]:
-    """The record's latest run of citation `key` (255, 263): `(call, part, flip)`, `call` the last
-    call run whole as `key` and `part` None, or `call` None and `part` the last call with `key` as
-    a part, as `_part_run()` gives it, whichever ran later; a part whose exit the call doesn't
-    tell never outranks a whole run, and is found only when no whole run is. A citation led by
-    `NEGATED` expects the command after it to exit non-zero, so it matches a run of that command
-    too, `flip` True when the run found is one. A bare `<path-to-clone>` in it may stand for
-    change `name`'s own worktree too (`_cloned()`, 300)."""
-    bare = key.removeprefix(NEGATED).strip() if key.startswith(NEGATED) else None
-    keys = {k: False for k in _cloned(key, name)}
-    keys.update({k: True for k in (_cloned(bare, name) if bare else [])})
-    order = {id(call): i for i, call in enumerate(calls)}
-    whole = None
+def _keys(text: str) -> set[str]:
+    """The keys command `text` of a call is matched by: its own, and that without a `2>&1`, which
+    only merges its output."""
+    words = _command_words(text)
+    return {_unescaped(" ".join(words)), _unescaped(" ".join(w for w in words if w != "2>&1"))}
+
+
+def _rows(parts: list[tuple[str, str]], cited: list[tuple[str, str]]) -> list[int]:
+    """Where `cited`, a citation's parts, ends in a call's `parts`, the last place first: the same
+    commands in a row, the same separators between them (550 R1)."""
+    want, seps = [_command_key(text) for _, text in cited], [sep for sep, _ in cited[1:]]
+    held = [_keys(text) for _, text in parts]
+    n = len(cited)
+    return [
+        first + n - 1
+        for first in reversed(range(len(parts) - n + 1))
+        if n
+        and [sep for sep, _ in parts[first + 1 : first + n]] == seps
+        and all(key in keys for key, keys in zip(want, held[first:], strict=False))
+    ]
+
+
+def _run_in(call: dict, text: str, flip: bool) -> Run | None:
+    """How `call` ran citation `text` as written (550 R1): it is that command, or, split into its
+    parts (`command_parts()`, an echoed exit dropped first), holds it as one or several in a row.
+    Several take the exit of the last (`_part_exit()`, `flip` for a `! ` citation's bare command,
+    300), told as what was expected only when the call tells the exit of each (550 R7), since one
+    before it may have failed or never run; the latest place whose exit is told wins (263). None
+    when it ran no such command."""
+    ran, cited = (ECHO_EXIT_RE.sub("", t) for t in (call["command"], text))
+    if _command_key(ran) == _command_key(cited):
+        return call, True, call["exit"], False, flip
+    parts, wanted = command_parts(ran), command_parts(cited)
+    untold = None
+    for last in _rows(parts, wanted):
+        if len(wanted) == len(parts):
+            return call, True, call["exit"], False, flip
+        row = [j for j in range(last - len(wanted) + 1, last) if parts[j + 1][0] != "|"]
+        exit = call["exit"]
+        told = [None if exit is None else _part_exit(parts, j, exit, flip) for j in [*row, last]]
+        known = told[-1]
+        if known is not None and (None not in told or _flipped(known, flip)):
+            return call, False, known, False, flip
+        untold = untold or (call, False, None, _piped(parts, last), flip)
+    return untold
+
+
+def _named(text: str, name: str) -> list[tuple[str, bool]]:
+    """The commands citation `text` names a run by, each with whether its run is expected non-zero:
+    itself, and, led by `NEGATED`, the command after it (255), a bare `<path-to-clone>` in either
+    standing for change `name`'s own worktree too (`_cloned()`, 300)."""
+    text = text.strip()
+    bare = _cloned(text.removeprefix(NEGATED).strip(), name) if text.startswith(NEGATED) else []
+    return [(t, False) for t in _cloned(text, name)] + [(t, True) for t in bare]
+
+
+def _expected_run(calls: list[dict], text: str, name: str) -> Run | None:
+    """The latest of `calls` that ran citation `text` as written (255, 263, 550 R1), whole or as
+    commands in a row whose exit the call tells; else the latest that holds it untold, which never
+    outranks one that tells. None when none did."""
+    named, untold = _named(text, name), None
     for call in reversed(calls):
-        flip = keys.get(_command_key(call["command"]))
-        if flip is not None:
-            whole = (call, flip)
-            break
-    found = [(run, keys[k]) for k in keys if (run := _part_run(calls, k, keys[k])) is not None]
-    telling = [(run, flip) for run, flip in found if run[1] is not None]
-    if telling:
-        part, flip = max(telling, key=lambda x: order[id(x[0][0])])
-        if whole is None or order[id(part[0])] > order[id(whole[0])]:
-            return None, part, flip
-    if whole is not None:
-        return whole[0], None, whole[1]
-    if not found:
-        return None, None, False
-    part, flip = max(found, key=lambda x: order[id(x[0][0])])
-    return None, part, flip
+        for form, flip in named:
+            run = _run_in(call, form, flip)
+            if run and (run[1] or run[2] is not None):
+                return run
+            untold = untold or run
+    return untold
+
+
+# A citation's leading `cd <dir>` (550 R2), `<dir>` one word however it is quoted.
+LEADING_CD_RE = re.compile(
+    r"""\A(! )?\s*cd\s+(?:"[^"]*"|'[^']*'|\\.|[^\s;&|"'\\])+[ \t]*(?:&&|;|\n)\s*(?=[^\s;&|])"""
+)
+
+
+def _bare_cd(text: str) -> list[str]:
+    """Citation `text`, and it without its leading `cd <dir>` (550 R2), a `! ` before it kept: each
+    as it is written, then with each run of backslashes one (`_unescaped()`, R6), since a doubled
+    `\\;` splits where its command didn't."""
+    texts = (text.strip(), _unescaped(text.strip()))
+    return list(dict.fromkeys([*texts, *(LEADING_CD_RE.sub(r"\1", t, count=1) for t in texts)]))
+
+
+def _chain(text: str) -> list[str]:
+    """Citation `text`'s commands when it joins two or more by `&&`, `;` or a newline (550 R4), a
+    pipeline one of them, an echoed exit dropped; empty for any other, one led by `! `, which
+    negates its first alone, included."""
+    parts = (_nested(ECHO_EXIT_RE.sub("", text)) or [[]])[-1]
+    if text.startswith(NEGATED) or not {sep for sep, _ in parts} <= {"", "&&", ";", "|"}:
+        return []
+    units: list[str] = []
+    for sep, part in parts:
+        if sep != "|":
+            units.append(part)
+            continue
+        # A heredoc's body follows the whole line that opens it, never the stage alone.
+        line, newline, body = units[-1].partition("\n")
+        opens = bool(HEREDOC_RE.search(line))
+        units[-1] = f"{line} | {part}{newline}{body}" if opens else f"{units[-1]} | {part}"
+    return units if len(units) > 1 else []
+
+
+def _found(calls: list[dict], refused: list[dict], text: str, name: str) -> list[tuple[str, Run]]:
+    """The runs citation `text` is judged by, each `(command, run)`, by the first reading that
+    finds one: as written (550 R1, R3); without its leading `cd <dir>` (R2); as the commands of its
+    chain, each of which ran (R4). `command` is `""` but for a chain's. A call of `refused` is a
+    run only where none of `calls` is."""
+
+    def run(command: str) -> Run | None:
+        return _expected_run(calls, command, name) or _expected_run(refused, command, name)
+
+    forms = _bare_cd(text)
+    for form in forms:
+        if one := run(form):
+            return [("", one)]
+    for form in forms:
+        commands = [] if LEADING_CD_RE.match(form) else _chain(form)
+        runs = [run(command) for command in commands]
+        if commands and all(runs):
+            return list(zip(commands, runs, strict=True))
+    return []
 
 
 def _flipped(exit: int, flip: bool) -> str | None:
@@ -1212,14 +1039,9 @@ CITED_RED_RUN = "its last run exited"
 CITED_REFUSED = "the harness refused every run of it before it started"
 # A plain citation of a call a hook refused whole (402, `_hook_refused()`).
 CITED_HOOK_REFUSED = "a hook refused its last run before it started"
-# A never-ran citation inside a call `command_parts()` kept whole (473, `_unsplit_run()`): said
-# after `CITED_NEVER_RAN`'s words, so its mend's cause stays `never-run`, with the reason.
+# A never-ran citation inside a call the script can't read (473, `_unread_run()`): said after
+# `CITED_NEVER_RAN`'s words, so its mend's cause stays `never-run`, with the reason.
 CITED_UNSPLIT = "which the script can't split into its commands"
-# A never-ran citation of a copied reply (337 R7, `_copied()`), said in words of its own.
-CITED_COPIED = (
-    "the session ran none of what it cites, and the reply repeats the one it replaced: run each "
-    "command in this session and cite those runs"
-)
 
 
 # The harness's words for a Bash call it refused before the command started (322 R1), each the
@@ -1280,59 +1102,113 @@ def _reads_a_file(command: str) -> bool:
     return len(operands) > (words[0] == "sed")
 
 
-def _refused_why(refusals: list[dict], key: str, rest: str | None, name: str) -> str | None:
-    """The `why` of the latest refused call (`_refused()`) that ran citation `key`, or, for one
-    led by a `cd` home, the `rest` after it (`_home_cd()`), whole or as a part, as
-    `_expected_run()` finds it (322 R3); None when no refused call did."""
-    for cited in (key, rest):
-        if cited is None:
+SEPARATOR_RE = re.compile(r"&&|\|\||\|&|[|&;\n]")
+
+
+def _nested(command: str) -> list[list[tuple[str, str]]] | None:
+    """Every command in a call, one `_split()` keeps whole included, as `command_parts()` gives a
+    call's (550 R5): a list of parts for each `$(…)`, backtick, `( … )` and `<( … )` in it, then,
+    last, the call's own. Quoted text, a comment, a heredoc's body and a parenthesis inside a word
+    (an array's, a function's) hold none. None when the script can't tell a command from text: a
+    quote or a bracket left open, or a heredoc it can't read."""
+    levels: list[list[tuple[str, str]]] = []
+    pending: list[tuple[str, bool, bool]] = []
+    opener: tuple[dict, int] | None = None
+
+    def level(start: int, closer: str, runs: bool = True) -> dict:
+        return {"start": start, "closer": closer, "runs": runs, "quote": "", "sep": "", "parts": []}
+
+    def cut(end: int, sep: str = "") -> None:
+        # An empty command (a blank line, one a comment took) leaves the separator before it.
+        if text := command[top["start"] : end].strip():
+            top["parts"].append((top["sep"], text))
+            top["sep"] = sep
+        top["start"] = end + len(sep)
+
+    def close(end: int) -> None:
+        cut(end)
+        levels.extend([top["parts"]] if top["runs"] else [])
+        stack.pop()
+
+    stack, i, n = [level(0, "")], 0, len(command)
+    while i < n:
+        top, ch = stack[-1], command[i]
+        quote, before = top["quote"], command[i - 1 : i]
+        if quote == "'" or (quote == "$" and ch != "\\"):
+            top["quote"] = "" if ch == "'" else quote
+        elif ch == "\\":
+            i += 1
+        elif ch == "`" and top["closer"] == "`" and not quote:
+            close(i)
+        elif ch == "`" or command.startswith("$(", i):
+            i += ch == "$"
+            stack.append(level(i + 1, "`" if ch == "`" else ")", command[i : i + 2] != "(("))
+        elif quote:
+            top["quote"] = "" if ch == quote else quote
+        elif ch in "'\"" or command.startswith(ANSI_C_OPEN, i):
+            top["quote"] = ch
+            i += ch == "$"
+        elif ch == "(":
+            starts = top["runs"] and not command[top["start"] : i].strip()
+            stack.append(level(i + 1, ")", starts or before in ("<", ">")))
+        elif ch == ")":
+            if top["closer"] != ")":
+                return None
+            close(i)
+        elif command.startswith("<<<", i):
+            i += 2
+        elif command.startswith("<<", i):
+            if not (m := HEREDOC_RE.match(command, i)) or "\n" in m.group(0):
+                return None
+            if pending and opener != (top, len(top["parts"])):
+                return None
+            pending.append((m.group(3), m.group(1) == "-", bool(m.group(2))))
+            opener, i = (top, len(top["parts"])), m.end()
             continue
-        call, part, _ = _expected_run(refusals, cited, name)
-        if call is not None or part is not None:
-            return (call or part[0])["why"]
+        elif ch == "\n" and pending:
+            end = _heredoc_end(command, i + 1, pending)
+            if end is None or opener[0] is not top:
+                return None
+            pending.clear()
+            # The body is the text of the command that opens it, never of one after it on its line.
+            if (k := opener[1]) < len(top["parts"]):
+                cut(i, ";")
+                top["parts"][k] = (top["parts"][k][0], top["parts"][k][1] + command[i:end])
+                top["start"] = end
+            i = end
+            continue
+        elif ch == "#" and (i == top["start"] or before.isspace()):
+            cut(i, ";")
+            i = command.find("\n", i) if "\n" in command[i:] else n
+            top["start"] = i
+            continue
+        elif ch == "&" and (command[i + 1 : i + 2] == ">" or before in ("<", ">")):
+            pass
+        elif m := SEPARATOR_RE.match(command, i):
+            cut(i, m.group(0).replace("\n", ";"))
+            i = m.end() - 1
+        i += 1
+    top = stack[-1]
+    if len(stack) > 1 or top["quote"] or pending:
+        return None
+    close(n)
+    return levels
+
+
+def _inside_run(calls: list[dict], text: str, name: str) -> Run | None:
+    """The latest of `calls` that `_split()` kept whole and that holds citation `text` at a
+    command's place (`_nested()`, 550 R5), its exit untold, or None: read for a citation no other
+    reading finds, with its leading `cd <dir>` or without."""
+    forms = dict.fromkeys(f for t in _bare_cd(text) for f in _named(t, name))
+    wanted = [((_nested(form) or [command_parts(form)])[-1], flip) for form, flip in forms]
+    for call in reversed(calls):
+        ran = ECHO_EXIT_RE.sub("", call["command"])
+        if _split(ran)[1]:
+            for level in _nested(ran) or ():
+                for cited, flip in wanted:
+                    if _rows(level, cited):
+                        return call, False, None, False, flip
     return None
-
-
-def _ran_in(calls: list[dict], key: str, own: str, name: str) -> bool:
-    """Whether `calls` ran citation `key`, whole, as a part, or, for one led by a `cd` home, as
-    the rest of it at home (`_home_cd()`, `_home_calls()`)."""
-    call, part, _ = _expected_run(calls, key, name)
-    if call is not None or part is not None:
-        return True
-    rest = _home_cd(key, {own, BARE_CLONE})
-    if rest is not None:
-        call, part, _ = _home_run(calls, rest, own, name)
-        if call is not None or part is not None:
-            return True
-    # A chain joined by `&&` alone ran when each of its commands did (490 R8, R10).
-    chain = _and_chain(key, {own, BARE_CLONE})
-    return chain is not None and all(_ran_in(calls, k, own, name) for _, k in chain)
-
-
-# The words that move a shell: a chain holding one is never read as its commands (490 R8).
-MOVES = ("cd", "pushd", "popd")
-
-
-def _and_chain(key: str, own: set[str]) -> list[tuple[str, str]] | None:
-    """Citation `key`'s commands, when it is two or more joined by `&&` alone and isn't led by
-    `! ` (490 R8): the one chain the judge reads as its commands, since only `&&` claims each of
-    them passed. Each is `(command, key)`, the key the one to look it up by: the command itself,
-    or, in a chain led by a `cd` home (`_home_cd()`, the session's own checkout forms `own`), the
-    command after that same `cd <dir> && `, so it is judged as run at home. None for any other
-    citation: one joined by `;`, `||` or a newline, one holding `|`, one `_split()` keeps whole,
-    one command alone (after a `cd` home included), and one holding any other move (`MOVES`),
-    whose commands after it ran elsewhere."""
-    if key.startswith(NEGATED):
-        return None
-    lead = ""
-    if (m := LEADING_CD_RE.match(key)) and _home(m.group(1), own):
-        lead, key = m.group(0), key[m.end() :]
-    parts, reason = _split(key)
-    if reason is not None or len(parts) < 2 or any(sep != "&&" for sep, _ in parts[1:]):
-        return None
-    if any(text.split()[0] in MOVES for _, text in parts):
-        return None
-    return [(_command_key(text), lead + _command_key(text)) for _, text in parts]
 
 
 # A citation's whole-word edges inside a call's text (473): its start or end, whitespace, or a
@@ -1340,39 +1216,20 @@ def _and_chain(key: str, own: set[str]) -> list[tuple[str, str]] | None:
 WORD_EDGE = r"\s;&|()`'\"<>"
 
 
-def _unsplit_run(calls: list[dict], key: str, name: str) -> tuple[dict, str] | None:
-    """The latest of `calls` that `command_parts()` kept whole (`_split()`) and whose text holds
-    citation `key`, a `! ` citation's bare command, as a whole-word run (`WORD_EDGE`), any bare
-    `<path-to-clone>` read as `_cloned()` reads it (473): `(call, reason)`. None when no call
-    does. Read only for a citation no call ran, to say why: it never makes one pass."""
-    bare = key.removeprefix(NEGATED).strip() if key.startswith(NEGATED) else key
+def _unread_run(calls: list[dict], text: str, name: str) -> tuple[dict, str] | None:
+    """The latest of `calls` the script can't read the commands of (`_nested()`) whose text holds
+    citation `text`, a `! ` citation's bare command, as a whole-word run (473): `(call, reason)`.
+    Read only for a citation no call ran, to say why: it never makes one pass."""
     found = [
-        re.compile(rf"(?<![^{WORD_EDGE}]){re.escape(k)}(?![^{WORD_EDGE}])")
-        for k in _cloned(bare, name)
-        if k
+        re.compile(rf"(?<![^{WORD_EDGE}]){re.escape(_command_key(t))}(?![^{WORD_EDGE}])")
+        for t in _cloned(text.removeprefix(NEGATED).strip(), name)
     ]
     for call in reversed(calls):
-        reason = _split(ECHO_EXIT_RE.sub("", call["command"]))[1]
-        if reason and any(f.search(_command_key(call["command"])) for f in found):
+        ran = ECHO_EXIT_RE.sub("", call["command"])
+        reason = _split(ran)[1]
+        if reason and _nested(ran) is None and any(f.search(_command_key(ran)) for f in found):
             return call, reason
     return None
-
-
-def _copied(
-    text: str, calls: list[dict], cited: list[tuple[str, str]], own: str, name: str
-) -> bool:
-    """Whether a reply citing `cited` (`_cited()`'s pairs), its record's `text` and its started
-    `calls`, is copied (337 R7, R8): the record's latest run names, by `Replaced:`, the digest of
-    these very citations (`citations_digest()`, of each `command`), and no call of a run of that
-    run's session ran any of them, read either way (544 R1).
-    A record with no such line, from before 337 included, is never copied."""
-    runs = record_runs(text)
-    if not cited or not runs or runs[-1]["replaced"] != citations_digest([c for c, _ in cited]):
-        return False
-    session = runs[-1]["session"]
-    sessions = {run["run"] for run in runs if run["session"] == session}
-    own_calls = [call for call in calls if call["run"] in sessions]
-    return not any(_ran_in(own_calls, _command_key(c), own, name) for pair in cited for c in pair)
 
 
 def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[str]:
@@ -1384,8 +1241,8 @@ def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[
 def never_ran_findings(root: Path, folder: Path, reply: Path, role: str) -> list[dict]:
     """Each citation of the reply at `reply` that `_judged()` refused as never ran (490 R1, R5),
     as `{"cited", "shape", "named"}`: the citation and the calls its refusal names, as the refusal
-    quotes them, and its shape (`_never_ran_shape()`). None for a file read cited (`read-cited`)
-    or a copied reply's refusal (`copied`), whose refusals say other words."""
+    quotes them, and its shape (`_never_ran_shape()`). None for a file read cited (`read-cited`),
+    whose refusal says other words."""
     return [item["never_ran"] for item in _judged(root, folder, reply, role) if item["never_ran"]]
 
 
@@ -1399,30 +1256,28 @@ SHAPE_ALIKE = "alike"
 SHAPE_UNSEEN = "unseen"
 
 
-def _ran_as_cited(calls: list[dict], text: str, own: str, name: str) -> bool:
-    """Whether `calls` ran `text` (`_ran_in()`), or it with each `2>&1`, which only merges its
-    output, left out (490 R6)."""
-    bare = " ".join(w for w in _command_words(text) if w != "2>&1")
-    return _ran_in(calls, _command_key(text), own, name) or _ran_in(calls, bare, own, name)
+def _never_ran_shape(calls: list[dict], text: str, name: str, inside: bool) -> str:
+    """The shape of citation `text`, which `calls` never ran (490 R6), the first that holds:
+    `inside` (`inside`, a call the script can't read held it), `pipe` (it holds a `|` stage and its
+    text before the first `|` ran), `chain` (two or more commands, no `|`, each of which ran), `cd`
+    (it starts with `cd`), `alike` (a call starts with its first word, as the refusal's `it ran …`
+    names them), else `unseen`. A `2>&1`, which only merges output, is left out of either. Pure."""
 
+    def ran(command: str) -> bool:
+        merged = " ".join(w for w in _command_words(command) if w != "2>&1")
+        return any(_found(calls, [], c, name) for c in (command, merged))
 
-def _never_ran_shape(calls: list[dict], key: str, own: str, name: str, inside: bool) -> str:
-    """The shape of citation `key`, which `calls` never ran (490 R6), the first that holds:
-    `inside` (`inside`, a call kept whole held it), `pipe` (it holds a `|` stage and its text
-    before the first `|` ran, whole, as a part or as the rest of a `cd` home), `chain` (two or
-    more commands, no `|`, each of which ran), `cd` (it starts with `cd`), `alike` (a call starts
-    with its first word, as the refusal's `it ran …` names them), else `unseen`. Pure."""
     if inside:
         return SHAPE_INSIDE
-    bare = key.removeprefix(NEGATED) if key.startswith(NEGATED) else key
+    bare = text.removeprefix(NEGATED)
     parts, reason = _split(bare)
     seps = [sep for sep, _ in parts]
     if reason is None and "|" in seps:
         before = parts[0][1] + "".join(f" {s} {t}" for s, t in parts[1 : seps.index("|")])
-        if _ran_as_cited(calls, before, own, name):
+        if ran(before):
             return SHAPE_PIPE
     elif reason is None and len(parts) > 1:
-        if all(_ran_as_cited(calls, text, own, name) for _, text in parts):
+        if all(ran(part) for _, part in parts):
             return SHAPE_CHAIN
     first = bare.split()[:1]
     if first == ["cd"]:
@@ -1432,22 +1287,45 @@ def _never_ran_shape(calls: list[dict], key: str, own: str, name: str, inside: b
     return SHAPE_UNSEEN
 
 
+def _wrong(text: str, run: Run, role: str) -> str | None:
+    """What's wrong with `run`, the run citation `text` of `role`'s reply is judged by, in the words
+    after its `` `<citation>`: ``; None when it did what was expected."""
+    call, whole, known, piped, flip = run
+    why, shown = call["why"], _shown(call["command"])
+    if _refused(call):
+        return (f"{CITED_REFUSED} ({why}): run it again in a response of its own, with no other "
+                "call beside it")  # fmt: skip
+    if _hook_refused(call):
+        # Only a call refused whole is a refusal of the citation, and the run of a `! ` one, which
+        # claims it doesn't run (402).
+        if not whole:
+            return f"{CITED_HOOK_REFUSED} ({why}), as part of `{shown}`: run it on its own"
+        if text.startswith(NEGATED):
+            return None
+        return (f"{CITED_HOOK_REFUSED} ({why}): cite it led by `! ` if your claim is that it "
+                "doesn't run, else cite a run that started")  # fmt: skip
+    if call["exit"] is None:
+        return f"{CITED_NO_EXIT} ({why})"
+    if role in RUNS_THE_CHANGE:
+        return None
+    if known is not None:
+        return _flipped(known, flip)
+    if piped:
+        return (f"{CITED_PART_RUN} `{shown}`, whose exit is its pipe's last stage's: run it "
+                "unpiped, or after `set -o pipefail`")  # fmt: skip
+    # `&&` tells a part's exit only when it is 0, which `!` refuses (300).
+    join = "" if text.startswith(NEGATED) else ", or join it with `&&`"
+    return (f"{CITED_PART_RUN} `{shown}`, whose exit doesn't tell for it: run it on its "
+            f"own{join}")  # fmt: skip
+
+
 def _judged(root: Path, folder: Path, reply: Path, role: str) -> list[dict]:
     """What's wrong with the evidence of the reply at `reply`, by `role` (244 R7): the one judge,
     one `{"text", "never_ran"}` a problem, `never_ran` None but for a citation refused as never
-    ran, then `{"cited", "shape", "named"}` (490 R5). With the reply's record there and vouched for
-    (`evidence_record()`, `vouched()`), each command its `## Evidence` cites is checked against
-    the record's last run of it (R8): never run, run with no exit, or, for the builder and the
-    resolver alone, exited non-zero; its `exit:` lines and copied output are never read, and a
-    `$ ` line that never ran but that a call printed is copied output. A citation no call ran
-    whole counts as run when it is a part of one (`_part_run()`, 249), for the builder and the
-    resolver only where that call's exit tells the part's (`_part_exit()`); the latest of a whole
-    run and a telling part run is the one judged (263). A citation led by `! `
-    expects a non-zero exit of the command after it, which the builder may have run bare or
-    negated (`_expected_run()`, 255). A file read never run (`_reads_a_file()`) is refused
-    in words saying a file read with the Read tool is no command (278). With no record it can
-    trust, or with its latest run's write failed (`unrecorded()`), the reply is one problem naming
-    the record, its own lines never read (280). Each problem starts with the reply's path."""
+    ran, then `{"cited", "shape", "named"}` (490 R5). With no record it can trust, or with its
+    latest run's write failed (`unrecorded()`), the reply is one problem naming the record, its own
+    lines never read (280). Each problem starts with the reply's path. The module's docstring says
+    how a citation is judged."""
     where = reply.relative_to(folder).as_posix()
     text = reply.read_text(encoding="utf-8")
     record = evidence_record(folder, reply)
@@ -1461,139 +1339,53 @@ def _judged(root: Path, folder: Path, reply: Path, role: str) -> list[dict]:
     if not factory.vouched(root, folder, record):
         return [_problem(f"{where}: its {EVIDENCE_NO_RECORD}{named}, isn't one the script wrote: "
                          f"{unchecked}")]  # fmt: skip
-    record_text = record.read_text(encoding="utf-8")
     # The host's own shapes (354), on the record's calls and on each citation alike: a citation of
     # the command as it ran still names its call, and a record written before a pattern was set,
     # which holds the command raw, still matches the citation it matched then.
     shapes = factory.evidence_redact(root)
-    recorded = redacted_calls(read_evidence_record(record_text), shapes)
+    recorded = redacted_calls(read_evidence_record(record.read_text(encoding="utf-8")), shapes)
     calls = [call for call in recorded if not _refused(call)]
     refusals = [call for call in recorded if _refused(call)]
-    cited = _cited(factory._placeholders(factory._own_folder(text, folder.name), root))
+    cited = cited_commands(factory._placeholders(factory._own_folder(text, folder.name), root))
     if cited is None:
         return [_problem(f"{where} {EVIDENCE_NO_SECTION}: each command your claims rest on, as "
                          "`$ <command>`")]  # fmt: skip
-    cited = [(_redacted(command, shapes), _redacted(longer, shapes)) for command, longer in cited]
     printed = {_command_key(line) for call in recorded for line in _lines(call["output"])}
-    last = {_command_key(call["command"]): call for call in calls}
-    own = _own_checkout(root)
+    ran = dict.fromkeys(_command_key(call["command"]) for call in reversed(calls))
     problems: list[dict] = []
-    citing, cited_home = 0, {own, BARE_CLONE}
-    copied = _copied(record_text, calls, cited, own, folder.name)
-
-    def lookup(key: str) -> tuple:
-        """Citation `key`'s run, `(key, rest, call, part, flip, why)`: as `_expected_run()` finds
-        it, else as the rest of a `cd` home, `why` the latest refusal's when only refused calls
-        ran it (322)."""
-        call, part, flip = _expected_run(calls, key, folder.name)
-        rest = _home_cd(key, cited_home) if call is None and part is None else None
-        if rest is not None:
-            found = _home_run(calls, rest, own, folder.name)
-            if found[0] is not None or found[1] is not None:
-                key, (call, part, flip) = rest, found
-        unrun = call is None and part is None
-        why = _refused_why(refusals, key, rest, folder.name) if unrun else None
-        return key, rest, call, part, flip, why
-
-    def said(key: str, call: dict | None, part: tuple | None, flip: bool, why: str | None):
-        """What's wrong with citation `key`'s run, as `lookup()` found one, in the words after
-        its `` `<citation>`: ``; None when it did what was expected."""
-        if why is not None:
-            return (f"{CITED_REFUSED} ({why}): run it again in a response of its own, with no "
-                    "other call beside it")  # fmt: skip
-        if part is not None:
-            call, known, piped = part
-            whole = _shown(call["command"])
-            if _hook_refused(call):
-                # Only a call refused whole is a refusal of the citation (402).
-                return (f"{CITED_HOOK_REFUSED} ({call['why']}), as part of `{whole}`: run it on "
-                        "its own")  # fmt: skip
-            if call["exit"] is None:
-                return f"{CITED_NO_EXIT} ({call['why']})"
-            if role in RUNS_THE_CHANGE:
-                return None
-            if known is None and piped:
-                return (f"{CITED_PART_RUN} `{whole}`, whose exit is its pipe's last stage's: run "
-                        "it unpiped, or after `set -o pipefail`")  # fmt: skip
-            if known is None:
-                # `&&` tells a part's exit only when it is 0, which `!` refuses (300).
-                join = "" if key.startswith(NEGATED) else ", or join it with `&&`"
-                return (f"{CITED_PART_RUN} `{whole}`, whose exit doesn't tell for it: run it on "
-                        f"its own{join}")  # fmt: skip
-            return _flipped(known, flip)
-        if _hook_refused(call):
-            # A hook's refusal is the run of a `! ` citation, which claims it doesn't run (402).
-            if key.startswith(NEGATED):
-                return None
-            return (f"{CITED_HOOK_REFUSED} ({call['why']}): cite it led by `! ` if your claim is "
-                    "that it doesn't run, else cite a run that started")  # fmt: skip
-        if call["exit"] is None:
-            return f"{CITED_NO_EXIT} ({call['why']})"
-        return None if role in RUNS_THE_CHANGE else _flipped(call["exit"], flip)
-
-    def found(written: str) -> tuple:
-        """`lookup()` of citation key `written`, and, matching nothing as written, of it read once
-        with `\\\\` as `\\` (402)."""
-        run = lookup(written)
-        if run[2:4] == (None, None) and run[5] is None and _undoubled(written) != written:
-            undone = lookup(_undoubled(written))
-            if undone[2:4] != (None, None) or undone[5] is not None:
-                return undone
-        return run
-
-    seen: set[str] = set()
-    for command, longer in cited:
-        written = _command_key(command)
-        key, rest, call, part, flip, why = found(written)
-        if longer != command:
-            # The lines after a heredoc are more of the command when a call ran them so, or, with
-            # the command alone never run, was refused so; else they are pasted output (544 R1).
-            more = found(_command_key(longer))
-            if more[2:4] != (None, None) or (more[5] and (call, part, why) == (None, None, None)):
-                command, written = longer, _command_key(longer)
-                key, rest, call, part, flip, why = more
-        if command in seen:
-            continue
-        seen.add(command)
-        unrun = call is None and part is None
-        if unrun and why is None and _command_key(f"$ {command}") in printed:
+    citing = 0
+    for command in dict.fromkeys(_redacted(command, shapes) for command in cited):
+        shown = _shown(command)
+        runs = _found(calls, [], command, folder.name)
+        if not runs and (inside := _inside_run(calls, command, folder.name)):
+            runs = [("", inside)]
+        runs = runs or _found(calls, refusals, command, folder.name)
+        if not runs and _command_key(f"$ {command}") in printed:
             continue
         citing += 1
-        shown = _shown(command)
-        if not unrun or why is not None:
-            if wrong := said(key, call, part, flip, why):
-                problems.append(_problem(f"{where}: `{shown}`: {wrong}"))
+        for part, run in runs:
+            if wrong := _wrong(part or command, run, role):
+                at = f"`{shown}`: `{_shown(part)}`" if part else f"`{shown}`"
+                problems.append(_problem(f"{where}: {at}: {wrong}"))
+        if runs:
             continue
-        # 490 R8: a chain joined by `&&` alone, each of whose commands ran, is judged as them,
-        # each part's problem named against the chain; with any part never run it never ran.
-        chain = _and_chain(written, cited_home)
-        runs = [found(k) for _, k in chain or ()]
-        if chain and all(r[2:4] != (None, None) or r[5] is not None for r in runs):
-            for (p, _), (k, _, c, pt, fl, w) in zip(chain, runs, strict=True):
-                if wrong := said(k, c, pt, fl, w):
-                    problems.append(_problem(f"{where}: `{shown}`: `{_shown(p)}`: {wrong}"))
-            continue
-        if copied:
-            problems.append(_problem(f"{where}: `{shown}`: {CITED_COPIED}"))
-            continue
-        inside = _unsplit_run(calls, key, folder.name)
-        if inside:
-            whole = _shown(inside[0]["command"])
+        unread = _unread_run(calls, command, folder.name)
+        if unread:
+            whole = _shown(unread[0]["command"])
             named_calls = [whole]
             words = (f"{CITED_NEVER_RAN} on its own: it ran inside `{whole}`, {CITED_UNSPLIT} "
-                     f"({inside[1]}): run it on its own and cite that run")  # fmt: skip
+                     f"({unread[1]}): run it on its own and cite that run")  # fmt: skip
         else:
-            first = key.removeprefix(NEGATED).split()[:1]
-            alike = [k for k in dict.fromkeys(reversed(last))
-                     if k.removeprefix(NEGATED).split()[:1] == first]  # fmt: skip
+            first = command.removeprefix(NEGATED).split()[:1]
+            alike = [k for k in ran if k.removeprefix(NEGATED).split()[:1] == first]
             named_calls = [_shown(k) for k in alike[:3]]
-            ran = f"; it ran {', '.join(f'`{k}`' for k in named_calls)}" if alike else ""
-            words = f"{CITED_NEVER_RAN}{ran}"
-        if not inside and _reads_a_file(command):
+            words = CITED_NEVER_RAN
+            words += f"; it ran {', '.join(f'`{k}`' for k in named_calls)}" if alike else ""
+        if not unread and _reads_a_file(command):
             # A file read cited (278) is the `read-cited` stop, never a never-ran record (490 R2).
             problems.append(_problem(f"{where}: `{shown}`: {words}; {READ_NOT_RUN}"))
             continue
-        shape = _never_ran_shape(calls, key, own, folder.name, bool(inside))
+        shape = _never_ran_shape(calls, command, folder.name, bool(unread))
         finding = {"cited": shown, "shape": shape, "named": named_calls}
         problems.append(_problem(f"{where}: `{shown}`: {words}", finding))
     if not citing:

@@ -717,16 +717,16 @@ spec.
   against the spec and decided like any, its round limit counted from P. Nothing is moved by
   hand. A change is upgraded once and never back, and `fresh` holds an upgraded run where it is.
 - **Shown, not said.** Every builder report, resolver report and behaviour check ends with
-  `## Evidence`: each command its claims rest on, cited as `$ <command>`, exactly as it ran it.
-  The agent never copies an exit or output: after each run, `agent` writes every shell call the
-  session ran, from its own stream, into the reply's evidence record (`build/round-<N>.evidence.md`
-  and its kin), credentials redacted and vouched for in the records ledger, and the script checks
-  each citation against that record (`evidence_problems()`), never the reply's own lines. A
-  citation the check refuses is a stop, and its mend names each one; a behaviour check's failing
-  command is its finding instead. The rules the check applies (a chain's parts, the lines after a
-  cited heredoc, `set -o pipefail`, a `! ` citation, a run the harness refused before it started, a
-  `cd` home after a trip elsewhere, a failed call's move inside the checkout or into a scratch
-  directory, a copied reply, a record never written) are `scripts/evidence.py`'s docstring.
+  `## Evidence`: each command its claims rest on, cited as `$ <command>`. The agent never copies an
+  exit or output: after each run, `agent` writes every shell call the session ran, from its own
+  stream, into the reply's evidence record (`build/round-<N>.evidence.md` and its kin),
+  credentials redacted and vouched for in the records ledger, and the script checks each
+  citation against that record (`evidence_problems()`), never the reply's own lines. A citation the
+  check refuses is a stop, and its mend names each one; a behaviour check's failing command is its
+  finding instead. A citation is matched by what ran, not by how it is worded: by a call that is
+  that command or holds it as one or more of its commands, whatever folder a `cd` before it names.
+  The rules (whose exit a chain tells, `set -o pipefail`, a `! ` citation, a run the harness refused
+  before it started, a record never written) are `scripts/evidence.py`'s docstring.
   A shell call is a `Bash` one, or a `PowerShell` one where Windows gives a session
   that tool instead: each agent that runs commands lists both, the check reads both alike, and
   close counts each by its own name (`Bash:git:push`, `PowerShell:git:push`). A verdict or

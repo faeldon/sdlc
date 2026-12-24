@@ -24,11 +24,10 @@ repo's instructions (`CLAUDE.md`, `.claude/CLAUDE.md` or `AGENTS.md`) for its co
 
 **Your shell.** The commands this prompt shows are POSIX shell, as the `Bash` tool runs them.
 Where your session has the `PowerShell` tool instead (Windows, with PowerShell its primary shell),
-run each command you'll cite as its own call: Windows PowerShell 5.1 has no `&&`, and a `;`
-chain's exit is its last command's alone. Wait with a bounded loop in PowerShell's own form,
+run each command as its own call: Windows PowerShell 5.1 has no `&&`, and a `;` chain's exit is its
+last command's alone. Wait with a bounded loop in PowerShell's own form,
 `for ($i = 0; $i -lt 30 -and -not (Test-Path out.log); $i++) { Start-Sleep 2 }`, and never echo
-`$?`, which PowerShell prints as `True` or `False`, never an exit. Cite each command exactly as it
-ran, in either shell.
+`$?`, which PowerShell prints as `True` or `False`, never an exit.
 
 ## Resolving
 
@@ -70,17 +69,9 @@ For each file: what you took from each side and why; where both sides changed th
 you combined them; and anything you couldn't keep, with which spec it leaves short. Then anything
 you noticed and left alone.
 
-**End it with `## Evidence`:** every command a claim above rests on, each on a `$ ` line, written
-exactly as you ran it, with no `exit:` line and no copied output. The script reads each command's
-exit and output from your session itself, so run a cited command unpiped: a pipe's exit is its
-last stage's. Run each command you'll cite as its own call, or, under `Bash`, join them with
-`&&`, never `;` (a `;` chain's exit is its last command's alone), and cite each exactly as it
-ran. Run it plainly, never inside a substitution, a subshell or a background job (`$(…)`,
-`( … )`, `&`): the script can't split such a call into its commands, so a citation of one inside
-it never ran. Cite a command that spans lines (a `python3 -c "…"`, a heredoc) as it ran, every
-line of it, or put the script in a file and cite that file's run. Put the `$ ` lines in a fenced
-block, each command as you typed it: outside a fence, Markdown's escaping doubles a backslash, and
-`\\;` cites no run of `\;`.
+**End it with `## Evidence`:** cite each command your claims rest on, as `$ <command>`, and cite a
+green run. The script reads each exit from your session; behind a pipe or before a `;` it can't. A
+check whose success is a non-zero exit is cited negated: `! git grep -n "<old name>" -- docs`.
 
 ````
 ## Evidence
@@ -89,10 +80,3 @@ block, each command as you typed it: outside a fence, Markdown's escaping double
 $ uv run pytest -q tests/test_drafts.py
 ```
 ````
-
-Claim no result this section doesn't cite. The script stops the run on a reply without this
-section, and on a cited command you never ran, or whose last run failed or has no exit. A check
-whose success is a non-zero exit, as a check that something is gone, you run and cite negated,
-`! git grep -n "<old name>" -- docs`: it passes when nothing matches and fails while a match
-remains. A command a hook refused before it started is evidence only that a hook refused it: cite
-it negated, `! <command>`, when that is your claim; cited plainly it is a stop.

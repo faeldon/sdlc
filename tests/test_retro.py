@@ -4045,11 +4045,14 @@ def test_autonomy_counts_read_each_mend_cause() -> None:
         "decision.md": READY,
         "runs/mended": "builder 1\nbuilder 1 reask\nbehaviour land-1\napprover 2\n",
         "runs/mend-causes": "builder 1 never-run,no-exit\nbuilder 1 reask red-run\n"
-        "behaviour land-1 read-cited\ncode 3 no-record\napprover 2 made-up,also-made-up\n",
+        "behaviour land-1 read-cited,copied\ncode 3 no-record\napprover 2 made-up,also-made-up\n",
     }
     counts = fr.autonomy_counts(*_run(mixed))
     assert counts["mends"] == {"build": 2, "landing": 1}
-    assert counts["causes"] == {"never-run": 1, "no-exit": 1, "read-cited": 1, "other": 1}
+    # `copied` is no stop's cause since 550, and an earlier change's still counts as itself.
+    assert counts["causes"] == {
+        "never-run": 1, "no-exit": 1, "read-cited": 1, "copied": 1, "other": 1
+    }  # fmt: skip
     assert counts["roles"] == {"builder": 1, "behaviour": 1, "approver": 1}
     plain = fr.autonomy_counts(*_run({"decision.md": READY}))
     assert (plain["causes"], plain["roles"]) == ({}, {})

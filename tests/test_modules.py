@@ -313,25 +313,24 @@ EVIDENCE_NAMES = {
     "REPLY_RE", "RECORD_EXIT_RE", "REDACTED", "SECRET_NAME", "SECRET_SHAPES",
     "_redacted", "redacted_calls", "_record_evidence", "_note_unrecorded", "unrecorded",
     "evidence_record", "_indented", "evidence_run_text", "read_evidence_record",
-    "write_evidence_record", "REPLACED", "RUN_FIELD_RE", "record_runs", "citations_digest",
-    "_command_key", "BARE_CLONE", "BARE_CLONE_RE", "_cloned", "LEADING_CD_RE", "CD_MOVES_RE",
-    "BARE_TMP", "_scratch",
-    "_home", "_own_checkout", "_home_cd", "CWD_RESET", "_home_calls", "_home_walk",
-    "_home_run", "HEREDOC_RE", "_still_open",
-    "cited_commands", "_cited",
+    "write_evidence_record", "REPLACED", "citations_digest",
+    "_command_key", "BARE_CLONE", "BARE_CLONE_RE", "_cloned", "HEREDOC_RE", "_still_open",
+    "cited_commands",
     "_heredoc_end", "command_parts",
-    "_pipefail", "_piped", "_part_exit", "_part_run", "NEGATED", "_expected_run", "_flipped",
+    "_pipefail", "_piped", "_part_exit", "NEGATED", "_expected_run", "_flipped",
     "EVIDENCE_NO_SECTION", "EVIDENCE_CITES_NOTHING", "EVIDENCE_NO_RECORD",
     "CITED_NEVER_RAN", "CITED_NO_EXIT", "CITED_PART_RUN", "CITED_RED_RUN",
-    "CITED_REFUSED", "CITED_COPIED", "REFUSED_BEFORE_RUN", "NOT_EXECUTED", "_refused",
-    "_refused_why", "_not_executed",
-    "_ran_in", "_copied",
+    "CITED_REFUSED", "REFUSED_BEFORE_RUN", "NOT_EXECUTED", "_refused",
+    "_not_executed",
     "FILE_READERS", "READ_NOT_RUN", "_reads_a_file", "evidence_problems",
     "EXIT_CODE_RE", "ECHO_EXIT_RE", "_result_text", "session_calls", "_read_result",
-    # 490: one judgement, its never-ran findings and their shapes, and the `&&` chain's reading.
+    # 490: one judgement, its never-ran findings and their shapes.
     "_judged", "_problem", "never_ran_findings", "SHAPE_INSIDE", "SHAPE_PIPE", "SHAPE_CHAIN",
-    "SHAPE_CD", "SHAPE_ALIKE", "SHAPE_UNSEEN", "_ran_as_cited", "_never_ran_shape", "MOVES",
-    "_and_chain",
+    "SHAPE_CD", "SHAPE_ALIKE", "SHAPE_UNSEEN", "_never_ran_shape",
+    # 550: the readings a citation's run is looked up by.
+    "BACKSLASHES_RE", "_unescaped", "Run", "_keys", "_rows", "_run_in", "_named", "LEADING_CD_RE",
+    "_bare_cd", "_chain", "_found", "SEPARATOR_RE", "_nested", "_inside_run", "WORD_EDGE",
+    "_unread_run", "_wrong",
 }  # fmt: skip
 
 # 293 R1: the park (the host's busy answer, the record and its two moves) and readiness.
@@ -2779,11 +2778,10 @@ def test_preview_cut_keeps_forty_lines(script: Path) -> None:
 
 
 def test_the_evidence_marks_are_the_factorys() -> None:
-    """305, 544: the marks the evidence check reads a session's own checkout and a scratch
-    directory by are the ones `_placeholders()` writes."""
+    """305: the mark the evidence check reads a checkout by is the one `_placeholders()`
+    writes."""
     factory = _load("factory_clone_mark", FACTORY_PY)
     assert factory.evidence.BARE_CLONE == factory.run_records.CLONE_MARK
-    assert factory.evidence.BARE_TMP == factory.run_records.TMP_MARK
 
 
 def test_the_bands_figures_are_autopilots(tmp_path) -> None:

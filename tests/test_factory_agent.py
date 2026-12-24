@@ -2218,15 +2218,6 @@ def _stop(folder: Path, cause: str) -> tuple[str, list[str]]:
     if cause == "never-run":
         _cited(folder, report, "uv run pytest -q tests/test_a.py", [_call("./check.sh")])
         return "builder", judged(report, "builder")
-    if cause == "copied":
-        # 337 R7: a fresh reask that ran one read and repeated the reply it replaced.
-        cited = "uv run pytest -q tests/test_a.py"
-        reply = _cited(folder, check, cited, [_call("git diff")])
-        digest = factory.replaced_digest(reply)
-        factory.evidence.write_evidence_record(
-            root, folder, reply, "s-reask", "reask", [_call("cat intent.md", 1)], digest
-        )
-        return "behaviour", judged(check, "behaviour")
     if cause == "no-exit":
         _cited(folder, report, "./check.sh", [_call("./check.sh", None)])
         return "builder", judged(report, "builder")
@@ -2280,7 +2271,10 @@ def _stop(folder: Path, cause: str) -> tuple[str, list[str]]:
 
 
 @pytest.mark.portable
-@pytest.mark.parametrize("cause", [c for c in factory.run_records.MEND_CAUSE_NAMES if c != "other"])
+# 550 R14: `copied` is a cause only an earlier change's record holds.
+@pytest.mark.parametrize(
+    "cause", [c for c in factory.run_records.MEND_CAUSE_NAMES if c not in ("copied", "other")]
+)
 def test_each_mend_cause_comes_from_its_own_stop(tmp_path, cause) -> None:
     """290 R3, R4: each problem a mend answers, made by the real function that makes it, is named
     by its own cause; a citation of a file read with Read is `read-cited`, never `never-run`."""
@@ -2379,9 +2373,8 @@ def test_a_mending_session_records_what_it_replaced(tmp_path, capsys, monkeypatc
     assert code == 0, out
     assert _run_headers(record)[-1][1:] == ["Task: reask", f"Replaced: {digest}"]
     calls = factory.evidence.read_evidence_record(record.read_text(encoding="utf-8"))
-    runs = factory.evidence.record_runs(record.read_text(encoding="utf-8"))
-    assert [(r["task"], r["replaced"]) for r in runs] == [
-        ("build", None), ("mend", None), ("reask", digest)
+    assert [h[1:] for h in _run_headers(record)] == [
+        ["Task: build"], ["Task: mend"], ["Task: reask", f"Replaced: {digest}"]
     ]  # fmt: skip
     assert calls == [], "no run made a call"
 
@@ -2468,7 +2461,8 @@ def test_a_never_ran_mend_records_each_refused_citation(tmp_path, capsys, monkey
 @pytest.mark.portable
 def test_only_a_never_ran_refusal_is_recorded(tmp_path, capsys, monkeypatch) -> None:
     """490 R2: a mend whose causes are others writes no line, and of a stop's citations only the
-    never-ran ones get one: never a file read cited (`read-cited`) nor a copied reply's."""
+    never-ran ones get one: never a file read cited (`read-cited`). A reply that repeats the one
+    it replaced, its session having run none of it, is never ran like any other (550 R14)."""
     ev = factory.evidence
     root = _change(tmp_path)
     folder = root / ".sdlc" / "work" / NAME
@@ -2493,7 +2487,7 @@ def test_only_a_never_ran_refusal_is_recorded(tmp_path, capsys, monkeypatch) -> 
     found = ev.never_ran_findings(root, folder, target, "builder")
     assert [f["cited"] for f in found] == ["make"], found
     assert len(ev.evidence_problems(root, folder, target, "builder")) == 2
-    # A copied reply's refusals are `copied`, never never ran.
+    # A reply that repeats the one it replaced.
     target.write_text("Built.\n\n## Evidence\n\n$ make\n", encoding="utf-8")
     record = ev.evidence_record(folder, target)
     record.unlink()
@@ -2501,8 +2495,10 @@ def test_only_a_never_ran_refusal_is_recorded(tmp_path, capsys, monkeypatch) -> 
     ev.write_evidence_record(
         root, folder, target, "s-c", "reask", [], ev.citations_digest(["make"])
     )
-    assert ev.CITED_COPIED in ev.evidence_problems(root, folder, target, "builder")[0]
-    assert ev.never_ran_findings(root, folder, target, "builder") == []
+    found = ev.never_ran_findings(root, folder, target, "builder")
+    assert [f["cited"] for f in found] == ["make"], found
+    problems = ev.evidence_problems(root, folder, target, "builder")
+    assert factory.mend_causes("builder", problems) == ["never-run"], problems
 
 
 @pytest.mark.portable

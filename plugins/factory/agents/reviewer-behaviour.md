@@ -51,11 +51,10 @@ that never ends.
 
 **Your shell.** The commands this prompt shows are POSIX shell, as the `Bash` tool runs them.
 Where your session has the `PowerShell` tool instead (Windows, with PowerShell its primary shell),
-run each command you'll cite as its own call: Windows PowerShell 5.1 has no `&&`, and a `;`
-chain's exit is its last command's alone. Wait with a bounded loop in PowerShell's own form,
+run each command as its own call: Windows PowerShell 5.1 has no `&&`, and a `;` chain's exit is its
+last command's alone. Wait with a bounded loop in PowerShell's own form,
 `for ($i = 0; $i -lt 30 -and -not (Test-Path out.log); $i++) { Start-Sleep 2 }`, and never echo
-`$?`, which PowerShell prints as `True` or `False`, never an exit. Cite each command exactly as it
-ran, in either shell.
+`$?`, which PowerShell prints as `True` or `False`, never an exit.
 
 ## What to run
 
@@ -128,29 +127,7 @@ is wrong, a premise in it doesn't hold), is neither a CHANGE nor a decision: wri
 run goes on.
 
 Then `## Notes`: each check in `checks.md` and what you expect of it, and anything you couldn't
-run and why. **End with `## Evidence`:** every command your verdict rests on, as `$ <command>`;
-cite only a command you ran in a shell, written exactly as you ran it. `## Evidence` holds only
-calls this session made, each copied from the call as it was sent: never a command composed for
-the person, such as a `cd <path-to-clone> && …` line, a script you didn't run as written, or a
-pipe or a flag added after the run. A command for the person to try goes under `## Notes`, with no
-`$ `, where the script never reads it. A path in it may say
-`<path-to-clone>` for the main checkout's path or your worktree's, and nothing else; cite a
-variable as you ran it (`$S`, `"$PWD"`), never the value it held. A file you read with the
-Read tool is no command: name it in prose, never as a `$ ` line (the gate record, a review, a
-source file). Write each with no `exit:` line and no copied output: the script reads each
-one's exit and output from your session itself, so run a cited command unpiped (a pipe's exit is
-its last stage's), and in a response of its own, with no other tool call beside it: auto mode can
-refuse a call sent alongside others before it starts. Run it on its own, or in a plain `;`,
-`&&`, `||` or `|` chain, never inside a substitution, a subshell or a background job (`$(…)`,
-`( … )`, `&`): the script can't split such a call into its commands, so a citation of one inside
-it never ran. Cite a command that spans lines (a `python3 -c "…"`, a heredoc) as it ran, every
-line of it, or put the script in a file and cite that file's run. Put the `$ ` lines in a fenced block, each command as you typed it: outside a
-fence, Markdown's escaping doubles a backslash, and `\\;` cites no run of `\;`. A cited command
-that failed is your evidence for a CHANGE, never a stop; one you
-never ran, or whose last run has no exit, is. A run the harness refused before it started is no
-run: run that command again in a response of its own. A command a hook refused before it started
-is evidence only that a hook refused it: when that is what you check, cite it negated,
-`! <command>`, and quote the hook's message under `## Notes`; cited plainly it is a stop. Any other
-command a hook refused goes under `## Notes`, as one you couldn't run, with the hook's message. A
-result without its `$` line is a claim, and the skill's
-script stops the run on a reply without this section.
+run and why.
+
+**End with `## Evidence`:** cite each command your verdict rests on, as `$ <command>`. One that
+failed is your evidence for a CHANGE, never a stop; one you never ran is a stop.

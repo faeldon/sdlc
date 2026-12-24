@@ -306,9 +306,9 @@ EXEMPTIONS = ("owes no `exit:`", "owe no `exit:`", "unless it is a read", "needs
 
 @pytest.mark.portable
 def test_no_agent_prompt_lets_a_read_leave_its_exit_off() -> None:
-    """215, 244 R12: no prompt, the mend's included, says a read may leave its `exit:` off; since
-    244 every agent whose reply ends with `## Evidence` cites each command exactly as it ran it,
-    the script reading its exit from the session, and the gate record is named in prose (290)."""
+    """215, 244 R12: no prompt, the mend's included, says a read may leave its `exit:` off; each
+    agent whose reply ends with `## Evidence`, and the mend, asks for that section, the script
+    reading each exit from the session, and the gate record is named in prose (290)."""
     prompts = sorted((FACTORY / "agents").glob("*.md")) + [FACTORY / "prompts" / "mend.md"]
     owing = []
     for path in prompts:
@@ -317,7 +317,7 @@ def test_no_agent_prompt_lets_a_read_leave_its_exit_off() -> None:
             assert said not in text, f"{path.name} says {said!r}"
         if "with `## Evidence`" in text:
             owing.append(path.name)
-            assert "exactly as you ran it" in text, path.name
+            assert "as `$ <command>`" in text, path.name
     assert owing == ["builder.md", "resolver.md", "reviewer-behaviour.md"], owing
     behaviour = " ".join((FACTORY / "agents" / "reviewer-behaviour.md").read_text("utf-8").split())
     # 290 R9: the gate record is named in prose alone, never a `cat` to cite (2026-12-07-5).
@@ -326,7 +326,7 @@ def test_no_agent_prompt_lets_a_read_leave_its_exit_off() -> None:
     assert "in a shell" not in after.split("A file you read")[0], after
     assert "cite it as you ran it" not in behaviour
     mend = (FACTORY / "prompts" / "mend.md").read_text(encoding="utf-8")
-    assert "exactly as you ran it" in mend
+    assert "Run each command named again, then reply again, the whole reply" in mend
 
 
 def test_only_the_newest_report_owes_evidence(tmp_path, capsys) -> None:

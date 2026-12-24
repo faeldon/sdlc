@@ -306,10 +306,10 @@ run is stopped, its problems and the way on, for the board and `/sdlc:status`;
 `build/round-<N>.files` by `snapshot`; `decisions.md` for the calls the agents raise; `notes.md` for
 what the rounds don't resolve; with a `restart`, `decision-<n>.md` and `build/round-<R>.restart.md`
 by `restart`. Say that the run will ask them about any blocking decision, and that every builder
-report and behaviour check must end with its `## Evidence` (each command its claims rest on, cited
-as it ran it, which the script checks against what the session ran), or the change stops: the
-behaviour check runs the spec's end-to-end path, and reads `checks.md`
-without running it, which `/sdlc:ship` does under a prompt.
+report and behaviour check must end with its `## Evidence` (each command its claims rest on, which
+the script checks against what the session ran), or the change stops: the behaviour check runs the
+spec's end-to-end path, and reads `checks.md` without running it, which `/sdlc:ship` does under a
+prompt.
 
 ## Step 2 — WAIT for explicit approval
 
