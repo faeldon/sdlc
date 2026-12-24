@@ -57,6 +57,7 @@ RESET = (
     ("board", "_HISTORY"),
     ("board", "_PULLS"),
     ("board", "_PULLS_READING"),
+    ("board", "_ISSUES"),
     ("retro", "_READERS"),
 )
 # The module-level names bound to an empty value that are no cache, each with its reason;

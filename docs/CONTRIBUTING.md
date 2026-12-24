@@ -426,7 +426,10 @@ valid. `sdlc.py` loads it by path and calls `make(home, cfg)`, which returns an 
   always with a `why`); never `red` for what it couldn't read. Each run is `{name, status,
   conclusion, url}`. `base_ci()` calls it, for `status`, ship's `preflight` and its question, and
   caches the reading in `sdlc-ci.json` in the git common dir (`CI_CACHE`). A tracker without it
-  reads no CI, and nothing new is shown.
+  reads no CI, and nothing new is shown;
+- `issues_url(url)`, optional: what an issue's number goes after to link it, for the repo a git
+  remote's `url` names, or None when that isn't on the tracker's host. Reads no network. The board
+  calls it, once per URL, where the tracker numbers changes; without it no card links its issue.
 
 A tracker whose host has pull requests also has these, all optional. `[git] land = "pr"` needs the
 first two, and close and release refuse a tracker without them by name:

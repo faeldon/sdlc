@@ -563,16 +563,62 @@ def test_the_board_reads_a_verdict_and_a_decision_after_prose(tmp_path) -> None:
 
 @pytest.mark.portable
 def test_a_change_s_issue_link_is_built_from_the_remote_only_when_github_numbers_it(
-    repo, monkeypatch
+    repo,
 ) -> None:
     _git(repo, "remote", "add", "origin", "git@github.com:someone/drafts.git")
     cfg = sdlc.load_config(repo)[0]
     assert board._issue_base(repo, cfg) is None, "local numbering has no issue to link"
-    monkeypatch.setattr(sdlc, "ids_mode", lambda home, cfg: "github")
+    _write(repo / ".sdlc" / "config.toml", '[archive]\ntarget = "github"\n')
+    cfg = sdlc.load_config(repo)[0]
     assert board._issue_base(repo, cfg) == "https://github.com/someone/drafts/issues/"
     assert (
         _cards(repo)["002-draft-history"]["issue"] == "https://github.com/someone/drafts/issues/2"
     )
+
+
+# `ssh -G <host>` for a config with two aliases; each call is a line of its log.
+FAKE_SSH = """\
+#!/bin/sh
+echo "$*" >> "$FAKE_SSH_LOG"
+case "$2" in
+  gh-work) name=github.com ;;
+  gitlab-work) name=gitlab.com ;;
+  *) name=$2 ;;
+esac
+printf 'host %s\\nhostname %s\\n' "$2" "$name"
+"""
+
+
+@pytest.mark.parametrize(
+    "url, linked, asked",
+    [
+        ("git@gh-work:o/r.git", True, ["-G gh-work"]),
+        ("ssh://git@gh-work:22/o/r", True, ["-G gh-work"]),
+        ("git@github.com:o/r.git", True, []),
+        ("ssh://git@github.com:22/o/r", True, []),
+        ("https://github.com/o/r", True, []),
+        ("git@gitlab-work:o/r.git", False, ["-G gitlab-work"]),
+        ("https://notgithub.com/o/r.git", False, []),
+        ("git@gh-work:x/o/r.git", False, ["-G gh-work"]),
+    ],
+)
+def test_the_issue_link_reads_the_remote_as_the_tracker_does(
+    repo, tmp_path, monkeypatch, url, linked, asked
+) -> None:
+    """547: an SSH alias of github.com's links as github.com does, and another host has no link.
+    `ssh` is asked for its configuration alone, once however often the page polls."""
+    log, fake = tmp_path / "ssh.log", tmp_path / "bin" / "ssh"
+    _write(fake, FAKE_SSH)
+    fake.chmod(0o755)
+    monkeypatch.setenv("FAKE_SSH_LOG", str(log))
+    monkeypatch.setenv("PATH", f"{fake.parent}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(board, "_ISSUES", {}, raising=False)
+    _git(repo, "remote", "add", "origin", url)
+    _write(repo / ".sdlc" / "config.toml", '[archive]\ntarget = "github"\n')
+    for _ in range(2):
+        issue = _cards(repo)["002-draft-history"]["issue"]
+        assert issue == ("https://github.com/o/r/issues/2" if linked else None)
+    assert (log.read_text(encoding="utf-8").splitlines() if log.exists() else []) == asked
 
 
 # ---------------------------------------------------------------- the server

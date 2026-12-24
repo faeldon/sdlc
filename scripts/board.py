@@ -92,7 +92,6 @@ HOST = "127.0.0.1"
 # What `/state.json` carries so a second `board` knows the port is already a board's.
 MARKER = "sdlc"
 CLOSED = ("shipped", "dropped")
-GITHUB_RE = re.compile(r"github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$")
 
 # A factory card's step track: the six positions of a round, and where each step the record names
 # sits on it (`fix` is the gate, fixing; `parked` the gate, waiting on a host resource; `direct`
@@ -162,6 +161,10 @@ _HISTORY_LOCK = threading.Lock()
 _PULLS: dict[str, dict] = {}
 _PULLS_READING: set[str] = set()
 _PULLS_LOCK = threading.Lock()
+
+# The issue links' base by the remote's URL, None for one with none (`_issue_base()`), kept because
+# the page polls every two seconds and an SSH alias is read by running `ssh`.
+_ISSUES: dict[str, str | None] = {}
 
 
 # ---------------------------------------------------------------- the state
@@ -501,15 +504,19 @@ def _on_board(root: Path, rebasing: set[str] | None = None) -> list[Path]:
 
 def _issue_base(home: Path, cfg: dict) -> str | None:
     """`https://github.com/<owner>/<repo>/issues/` when changes take their GitHub issue's number,
-    read from the remote's URL: nothing records an issue's link, and no call is made for one."""
+    read from the remote's URL by the tracker, which knows an SSH alias of GitHub's (547): nothing
+    records an issue's link, and no call to the network is made for one. A URL is asked about once,
+    so a changed `~/.ssh/config` shows once the board restarts."""
     try:
         if sdlc.ids_mode(home, cfg) != "github":
             return None
     except Exception:
         return None
     url = sdlc._git(home, "remote", "get-url", cfg["release"]["remote"] or "origin") or ""
-    m = GITHUB_RE.search(url)
-    return f"https://github.com/{m.group(1)}/{m.group(2)}/issues/" if m else None
+    if url not in _ISSUES:
+        found = sdlc.tracker(home, cfg)
+        _ISSUES[url] = found.issues_url(url) if hasattr(found, "issues_url") else None
+    return _ISSUES[url]
 
 
 def _entry(

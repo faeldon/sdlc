@@ -407,6 +407,36 @@ def test_no_closing_pair_survives_defusing(shape, ref) -> None:
             assert out.replace("`", "") == text.replace("`", "") and defused(out) == out
 
 
+ISSUE = "https://github.com/o/r/issues/12"
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    "text, sent",
+    [
+        ("Fixes:\n- #12", "Fixes:\n- `#12`"),
+        ("Fixes:\n+ #12", "Fixes:\n+ `#12`"),
+        ("Fixes:\n* #12", "Fixes:\n* `#12`"),
+        ("Fixes:\n1. #12", "Fixes:\n1. `#12`"),
+        ("Fixes:\n1) #12", "Fixes:\n1) `#12`"),
+        ("Fixes:\r\n\r\n  - #12", "Fixes:\r\n\r\n  - `#12`"),
+        ("> Fixes:\n> - #12", "> Fixes:\n> - `#12`"),
+        ("Fixes:\n- 1. #12", "Fixes:\n- 1. `#12`"),
+        ("fixes&nbsp;#12", "fixes&nbsp;`#12`"),
+        ("fixes&#160;&#xA0;#12", "fixes&#160;&#xA0;`#12`"),
+        (f"fixes [the bug]({ISSUE})", f"fixes [the bug](`{ISSUE}`)"),
+        (f"fixes [the [old] bug](<{ISSUE}>)", f"fixes [the [old] bug](<`{ISSUE}`>)"),
+        (f"fixes [#12]({ISSUE})", f"fixes [`#12`](`{ISSUE}`)"),
+    ],
+)
+def test_a_pair_apart_by_a_marker_an_entity_or_a_link_is_defused(text, sent) -> None:
+    """547: a list marker at a line start, an HTML entity and a link's text stand between a keyword
+    and its reference as white space does, and a second pass still adds nothing."""
+    defused = sdlc._tracker_module("github").Tracker.defused
+    assert defused(text) == sent
+    assert defused(sent) == sent
+
+
 @pytest.mark.portable
 @pytest.mark.parametrize(
     "text",
@@ -414,6 +444,8 @@ def test_no_closing_pair_survives_defusing(shape, ref) -> None:
         "see #12", "the fix for drafts", "## Fix\n\nA fixed width.\n", "prefixes #12",
         "closing #12", "fixture/repo#12", "fix #12abc", "fixes `#12`", "close it, as #12 says",
         "Fixed: 12 of them", "https://github.com/o/fix/issues/12", "",
+        "the fix - #12", "a fix 1. #12", "Fix:\n1.5 #12", "Fix:\n- see #12", "fix & #12",
+        "fixes [the bug](#12)", "fixes [the bug](https://example.com) in #12",
     ],
 )  # fmt: skip
 def test_prose_with_no_pair_is_sent_as_it_is(text) -> None:

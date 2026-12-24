@@ -1817,7 +1817,7 @@ nothing needs `gh`. Only Tier 1 and 2 changes reach one: Tier 0 has no folder an
 - **`github`**: it needs `gh` and a remote on github.com. A remote whose host is an SSH alias from
   your `~/.ssh/config` (`git@github-work:o/r.git`) counts when `ssh -G` gives its `hostname` as
   `github.com` or `ssh.github.com`, GitHub's port-443 host; that reads your configuration and
-  connects to nothing. One issue per change,
+  connects to nothing. The board links each change's issue by the same rule. One issue per change,
   labelled `sdlc`, `tier: N`, `stage: <stage>`
   and, once ship settles it, `impact: <impact>`, and assigned to whoever opened it. The body is
   rendered from `templates/issue.md`: a table of the frontmatter, the intent's Problem and Outcome,

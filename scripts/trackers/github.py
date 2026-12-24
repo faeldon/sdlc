@@ -53,12 +53,16 @@ REFERENCE = (
 )
 # One already in backticks, which `defused()` leaves alone, or a closing keyword, what stands after
 # it, and the reference right behind (532). Between them it takes white space, a colon, markdown's
-# marks and an HTML tag, and it errs towards a match: that costs a pair of backticks, where a miss
-# closes somebody's issue.
+# marks, an HTML tag or entity, a list's markers at a line start, and a link's text before a URL
+# (547), and it errs towards a match: that costs a pair of backticks, where a miss closes somebody's
+# issue.
+LIST_MARKERS = r"[\r\n](?:[ \t>*]*(?:[-+]|[0-9]{1,9}[.)])(?=\s))+"
+ENTITY = r"&(?:[a-z][a-z0-9]*|#[0-9]+|#x[0-9a-f]+);"
+LINK_TEXT = r"\[(?:[^\[\]]|\[[^\[\]]*\])*\]\((?=\s*<?https?://)"
 CLOSING_PAIR_RE = re.compile(
     rf"`{REFERENCE}`"
     r"|((?<![a-z0-9])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?![a-z0-9])"
-    rf"(?:\\?[\s:*_~\[(<>]|<[/!a-z][^<>]*>)+)({REFERENCE})",
+    rf"(?:\\?[\s:*_~\[(<>]|<[/!a-z][^<>]*>|{LIST_MARKERS}|{ENTITY}|{LINK_TEXT})+)({REFERENCE})",
     re.I,
 )
 # A workflow run's conclusions that make CI red: a clear failure, and a workflow that failed to
@@ -74,6 +78,9 @@ SSH_URL_RE = re.compile(
     r"|(?:[^@/:]+@)?(?P<alias>\w[\w.-]*):(?!//)/*)(?P<path>.+)"
 )
 SSH_TIMEOUT = 5
+# A repo's path in a remote, `owner/name`, and a remote whose URL says github.com itself.
+REPO_PATH = r"(?P<repo>[^/\s]+/[^/\s]+?)(?:\.git)?/?"
+GITHUB_URL_RE = re.compile(rf"(?<![\w-])github\.com(?::\d+)?[:/]+{REPO_PATH}\Z", re.I)
 # The hosts an alias's `ssh -G` hostname may name to be GitHub's: its own, and its port-443 one.
 GITHUB_SSH_HOSTS = ("github.com", "ssh.github.com")
 
@@ -374,8 +381,13 @@ class Tracker:
         pull request that quotes somebody's prose closes nothing by it: "fixes #12" becomes
         "fixes `#12`". The same everywhere, a code span and a fence included, since telling a real
         one from a stray backtick takes a markdown parser: a backtick always comes between the two.
-        A second pass changes nothing. Pure, so it is tested on every platform."""
-        return CLOSING_PAIR_RE.sub(lambda m: f"{m[1]}`{m[2]}`" if m[1] else m[0], text)
+        A second pass changes nothing: this makes passes until one does, since a link can hold a
+        reference in its text and another as its URL. Pure, so it is tested on every platform."""
+        while True:
+            out = CLOSING_PAIR_RE.sub(lambda m: f"{m[1]}`{m[2]}`" if m[1] else m[0], text)
+            if out == text:
+                return out
+            text = out
 
     def propose(self, change: dict) -> dict:
         """Open a pull request from the pushed `change["branch"]` into `change["base"]`, or bring
@@ -492,16 +504,29 @@ class Tracker:
     def _remote_of(self, repo: str) -> str | None:
         """The remote of this checkout that fetches from `repo` (`owner/name`) on GitHub: one whose
         URL says github.com, else one whose host is an SSH alias of it."""
-        path = rf"{re.escape(repo)}(?:\.git)?/?"
-        at = re.compile(rf"(?<![\w-])github\.com(?::\d+)?[:/]+{path}\Z", re.I)
         fetched = [(name, url) for name, url, way in self._remotes() if way == "fetch"]
-        for name, url in fetched:
-            if at.search(url):
-                return name
-        for name, url in fetched:
-            if re.fullmatch(path, self._alias_path(url) or "", re.I):
-                return name
+        for read in (self._named_repo, self._alias_repo):
+            for name, url in fetched:
+                if (read(url) or "").lower() == repo.lower():
+                    return name
         return None
+
+    def _named_repo(self, url: str) -> str | None:
+        """The `owner/name` of a remote whose URL says github.com, else None."""
+        m = GITHUB_URL_RE.search(url)
+        return m["repo"] if m else None
+
+    def _alias_repo(self, url: str) -> str | None:
+        """The `owner/name` of a remote whose host is an SSH alias of GitHub's, else None."""
+        m = re.fullmatch(REPO_PATH, self._alias_path(url) or "")
+        return m["repo"] if m else None
+
+    def issues_url(self, url: str) -> str | None:
+        """What the number of an issue of the repo a remote's `url` names goes after to link it, or
+        None where that isn't a repo on GitHub, by its URL or by the SSH alias in it. Reads no
+        network."""
+        repo = self._named_repo(url) or self._alias_repo(url)
+        return f"https://github.com/{repo}/issues/" if repo else None
 
     def _fetch(self, remote: str, *specs: str) -> str | None:
         """Fetch `specs` alone: None, or what git said. No tracking ref, tag, `FETCH_HEAD` or
