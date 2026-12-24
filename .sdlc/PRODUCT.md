@@ -17,6 +17,21 @@ review before it lands. A process that fixes that by adding paperwork gets aband
 job is to make each change's why, design and review checkable, in the host's own repo, at a cost
 the person running it keeps paying.
 
+## Principles
+
+How the plugin is built, above any one outcome. A change that goes against one says why.
+
+- **The saddle, not the steering.** Keep what controls what the model may do: the person's yes at
+  each stage that writes, the named pushes, the records ledger, risk read from the base branch.
+  Remove what dictates how it thinks or organises its work.
+- **Facts and tools over instructions.** Where a model keeps missing a step, give it the facts or a
+  tool that makes the step plain, not more prose telling it to take it.
+- **Claude Code's own first.** Where a built-in covers the job, use it: background sessions and
+  `claude agents`, messages between sessions, worktrees, plan mode. Keep a script only where it is
+  a guard: a refusal, a vouched record, a permission.
+- **Delete before adding.** Each new model is a prompt to remove scaffolding. A change that adds a
+  prescription says why a fact, a tool or a built-in wouldn't do.
+
 ## Outcomes
 
 - O1. **First closed change.** A repo that has never seen the plugin gets from `/sdlc:setup` to its
@@ -50,6 +65,8 @@ the person running it keeps paying.
   the overhead is too high, or the tier rule is wrong.
 - The factory saves stops without costing trust: people approve its runs as readily as their own
   builds.
+- Removing a prescription costs no rise in escapes, rework or stops. The retro's figures after each
+  removal are what would break this; a removal that moves one the wrong way is put back.
 
 ## Horizon
 

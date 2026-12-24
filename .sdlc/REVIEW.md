@@ -108,3 +108,11 @@ Does the change stay inside the invariants in `AGENTS.md` (`[docs] policy`), und
 exception.
 
 Two apply everywhere:
+
+## Pass 3 — Cost and simplification
+
+- **A prescription added where a fact, a tool or a built-in would do.** It goes against the
+  *Principles* in `.sdlc/PRODUCT.md`, and shows here as a skill step telling the model to work out
+  what a script could print, a side file restating a docstring, or a script doing what Claude Code
+  already does and guarding nothing. Ask what would do instead, unless the change's intent or spec
+  says why none would.

@@ -43,6 +43,12 @@ session with no reinstall. A marketplace registered from GitHub is a copy in
 `plugin.json` is bumped and `claude plugin update` runs. `pyproject.toml` is not a package
 (`package = false`); it only gives the tests an environment.
 
+## Design rule
+
+Apply the *Principles* in `.sdlc/PRODUCT.md` to every change; they are said there alone. A change
+that adds a prescription (prose telling the model what to do, a fixed step, a script doing a
+built-in's job) says in its intent or spec why a fact, a tool or a built-in wouldn't do.
+
 ## Architecture
 
 This is the map: the boundaries, and the rules no one function shows. Each rule's detail is said
