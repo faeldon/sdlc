@@ -9,16 +9,6 @@ See .sdlc/work/532-pr-landing-hardening/notes.md in its commit.
 Theme: landing
 Raised 2026-12-23.
 
-## [2026-12-23-3] [nit] the characters allowed between keyword and reference leave out list markers, so "Fixes:\n- #12" and "Fixes:\n1.
-
-Raised by the security review of 532-pr-landing-hardening, round 1: scripts/trackers/github.py:57: the characters allowed between keyword and reference leave out list markers, so "Fixes:\n- #12" and "Fixes:\n1. #12" are sent unquoted, as are `fixes&nbsp;#12` and `fixes [the bug](https://github.com/o/r/issues/12)`. I don't know that GitHub closes an issue from any of these, but the comment says the pattern errs towards a match. Allow `-`, `+` and `\d+[.)]` at a line start, and add these shapes to the person's throwaway-repo check
-
-Theme: robustness
-Paths: scripts/trackers/github.py
-Cost: S
-Value: med
-Raised by: 532-pr-landing-hardening (contract)
-
 ## [2026-12-23-4] [nit] the R9 test adds its commit only after `_step_unrecorded` has returned, so moving the `c.verified` read below `_unmerged()` would still pass, although a commit made during the checks could then be lost; add a case that commits from inside `_unmerged`
 
 Raised by the test review of 532-pr-landing-hardening, round 1: tests/test_pull_request.py:1508: the R9 test adds its commit only after `_step_unrecorded` has returned, so moving the `c.verified` read below `_unmerged()` would still pass, although a commit made during the checks could then be lost; add a case that commits from inside `_unmerged`
@@ -96,17 +86,6 @@ land-now, land-together or wait recommendation can't be skipped. Seen 2026-12-23
 patch round finished and was reported ready alone while 541 was minutes from READY.
 Theme: landing
 Raised 2026-12-23.
-
-## [2026-12-23-22] [nit] The board shows no issue links for a remote reached through an SSH alias
-
-Left undone by 542-github-remote-through-ssh-alias, filed as a nit when it landed: The board builds its issue links from the remote's URL by its own pattern (`GITHUB_RE` in `scripts/board.py`, `_issue_base()`), so a repo reached through an SSH alias shows no issue links. Read from the code, not tried.
-See .sdlc/work/542-github-remote-through-ssh-alias/notes.md in its commit.
-
-Theme: robustness
-Paths: scripts/board.py
-Cost: S
-Value: low
-Raised by: 542-github-remote-through-ssh-alias
 
 ## [2026-12-24-1] [idea] Cut the evidence check's citation rules to what a guard needs
 
@@ -231,3 +210,34 @@ Paths: docs/CONTRIBUTING.md
 Cost: S
 Value: low
 Raised by: 549-simple-harness-rule
+
+## [2026-12-24-14] [nit] Quote a reference after a closing keyword and a task-list box
+
+Left undone by 547-closing-list-markers-and-board-alias, filed as a nit when it landed: A task list's box between the marker and the reference (`Fixes:\n- [ ] #12`) is still sent unquoted: the intent names list markers alone. Not tried on GitHub either.
+See .sdlc/work/547-closing-list-markers-and-board-alias/notes.md in its commit.
+
+Theme: robustness
+Paths: scripts/trackers/github.py
+Cost: S
+Value: med
+Raised by: 547-closing-list-markers-and-board-alias
+
+## [2026-12-24-15] [nit] a task-list box between the marker and the reference (`Fixes:\n- [ ] #12`) is still sent unquoted (I ran it).
+
+Raised by the code review of 547-closing-list-markers-and-board-alias, round 1: scripts/trackers/github.py:64: a task-list box between the marker and the reference (`Fixes:\n- [ ] #12`) is still sent unquoted (I ran it). The class takes `[` but not `]`, and the pattern is meant to err towards a match. Allow `\[[ xX]\]` after a list marker and add a case. `notes.md` already records this, and I haven't checked whether GitHub closes on this shape
+
+Theme: robustness
+Paths: scripts/trackers/github.py
+Cost: S
+Value: med
+Raised by: 547-closing-list-markers-and-board-alias (correctness)
+
+## [2026-12-24-16] [nit] a task-list box after a list marker (`Fixes:\n- [ ] #12`, `- [x] #12`) is still sent unquoted; let `LIST_MARKERS` take an optional `\[[ xX]\]` after the marker, with a test for each
+
+Raised by the security review of 547-closing-list-markers-and-board-alias, round 1: scripts/trackers/github.py:59: a task-list box after a list marker (`Fixes:\n- [ ] #12`, `- [x] #12`) is still sent unquoted; let `LIST_MARKERS` take an optional `\[[ xX]\]` after the marker, with a test for each
+
+Theme: robustness
+Paths: scripts/trackers/github.py
+Cost: S
+Value: med
+Raised by: 547-closing-list-markers-and-board-alias (contract)
