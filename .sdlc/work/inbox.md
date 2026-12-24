@@ -152,17 +152,6 @@ Cost: S
 Value: low
 Raised by: 549-simple-harness-rule
 
-## [2026-12-24-14] [nit] Quote a reference after a closing keyword and a task-list box
-
-Left undone by 547-closing-list-markers-and-board-alias, filed as a nit when it landed: A task list's box between the marker and the reference (`Fixes:\n- [ ] #12`) is still sent unquoted: the intent names list markers alone. Not tried on GitHub either.
-See .sdlc/work/547-closing-list-markers-and-board-alias/notes.md in its commit.
-
-Theme: robustness
-Paths: scripts/trackers/github.py
-Cost: S
-Value: med
-Raised by: 547-closing-list-markers-and-board-alias
-
 ## [2026-12-24-17] [idea] The register behind one interface, filed through the script
 
 Every read and write of the register goes through `sdlc.py`: `/sdlc:idea`, `/sdlc:bug` and `/sdlc:triage` file, edit and retire entries by a script command instead of `Edit`, and close and the factory's landing reach it the same way. No behaviour changes; it is the base a GitHub-issues register plugs into, for teams landing through pull requests.
@@ -223,3 +212,13 @@ Today setup never asks about `[git] land`: a first setup only mentions it in its
 After: 2026-12-24-23
 Theme: landing
 Raised 2026-12-24.
+
+## [2026-12-24-26] [nit] nothing guards the reason `*` is named only with a box.
+
+Raised by the test review of 556-task-box-closing-reference, round 1: tests/test_pull_request.py:445: nothing guards the reason `*` is named only with a box. With `*` added back to `[-+*]`, every case here should still give the same output, but matching `"fix\n" + "* " * 20 + "x"` took 0.8 s in my trial and grew about fourfold per two more stars. A case in `test_prose_with_no_pair_is_sent_as_it_is` with a long run such as `"Fix:\n" + "* " * 40 + "x"` would hang on that regression
+
+Theme: tests
+Paths: tests/test_pull_request.py
+Cost: S
+Value: med
+Raised by: 556-task-box-closing-reference (correctness)
