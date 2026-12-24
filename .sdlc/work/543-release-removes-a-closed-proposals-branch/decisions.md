@@ -1,6 +1,0 @@
-# Decisions
-
-- [x] D1 (approver round 2, look): `scripts/closing.py: _leave_proposal()`, the commit kept when the branch can't be read (F5, test reviewer) — If the record's `pushed` and `commit` differ, the ref keeps `pushed` although the remote may hold `commit`. The next proposal then refuses release's own commit, which falls short of R9 in that case. It isn't in `notes.md`, so choose: accept it, file it, or send it back. → decided: accepted as built
-  - RISK: low: it needs an unrecorded remake and an unreadable remote together; the next proposal stops and names a command to run by hand, and nothing is overwritten.
-- [x] D2 (approver round 2, look): `scripts/sdlc.py: _after_bump()`, the `ls-files --others -z` listing (F2, security reviewer) — `_git()` doesn't catch `UnicodeDecodeError`, so one non-UTF-8 file name, even an ignored one, would crash a release through a pull request after its version files are edited. A rerun would then meet uncommitted tracked changes. It isn't in `notes.md`, and the fix is small. → decided: fix: read the untracked listing in _after_bump() with errors="replace" (or catch UnicodeDecodeError) so a non-UTF-8 file name can't crash the release after its version files are edited
-  - RISK: low: it needs a non-UTF-8 name (possible on Linux) in a repo with `after_bump`; the person would have to restore the edited files by hand.
