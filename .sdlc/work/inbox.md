@@ -49,20 +49,6 @@ patch round finished and was reported ready alone while 541 was minutes from REA
 Theme: landing
 Raised 2026-12-23.
 
-## [2026-12-24-1] [idea] Cut the evidence check's citation rules to what a guard needs
-
-The evidence check stops a builder report or behaviour check whose cited command doesn't match, as
-cited, a call the session ran. Each never-ran stop so far was answered by reading one more shape
-(337, 402, 414, 441, 473, 477, then 481 and 490 under M33), and spurious stops rose all the same,
-to 0.81 per change from 0.67 (47 in 33 of 58 changes), never ran 23 of them and the behaviour
-check 22 of those. Bug 2026-12-23-17 is the `cd` shape, and 540 was shipped by hand over it. Keep
-the guard, a claim resting on a command that ran and its exit, and drop the rules on how a citation
-is worded, matching a cited command to the session's own calls by what ran. Watch escapes, rework
-and stops at the next retrospective, and put the rules back if one rises.
-After: 2026-12-23-23
-Theme: simplification
-Raised by the retrospective of 2026-12-24.
-
 ## [2026-12-24-2] [idea] Cut orienting.md and the build skill to a goal and the facts the scripts print
 
 The supervisor's prose is the plugin's largest: the build skill's SKILL.md is 12,744 tokens and
