@@ -2,19 +2,6 @@
 
 Seeds, not a backlog. `/sdlc:intent` promotes one into a change.
 
-## [2026-12-22-16] [idea] PR landing: the board and status for teams
-
-In PR mode the board and status show each proposed change's PR state (in review, CI checks,
-mergeable, behind its base) and teammates' branches and PRs that have no local worktree. P1
-(2026-12-21-6) shows a proposed change's Landing line from the local record alone, so a person
-can't see from the board whether their PR is approved, red or out of date, or what others have
-open. This reads it through the tracker under a cache, as `base_ci()` reads the base branch's CI,
-never on every poll of the board, and shows a branch with no worktree as a card of its own, never
-a change `column()` places.
-After: 2026-12-21-6
-Theme: landing
-Raised 2026-12-22.
-
 ## [2026-12-23-2] [idea] Defuse a linked issue URL after a closing keyword if GitHub follows it
 
 Left undone by 532-pr-landing-hardening, carried forward when it landed: `defused()` quotes a reference that stands right after a closing keyword. A link whose text is words, "fixes [the crash](https://github.com/o/r/issues/12)", has the words between the two, so its URL is left as it is. Whether GitHub closes an issue by such a link can't be told offline: try it beside the quoted reference in the throwaway repo the spec's Verification names.
