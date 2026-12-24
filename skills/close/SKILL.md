@@ -59,7 +59,8 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py config
 
 With no number, it takes the worktree this session is in. From the main checkout with no number,
 run `sdlc.py status` instead and ask which of the changes whose `→` line under **Landing** names
-`/sdlc:close` to close: one `waiting on review` too, since only close learns that it merged.
+`/sdlc:close` to close: one that says `once it has merged` too, since GitHub may have merged it since
+that line was read, and only close finishes it.
 
 The JSON names the change, its worktree and branch, the main checkout, every refusal, and where the
 change will be mirrored: `archive.target`, and `archive.kept_because` when there is nowhere to

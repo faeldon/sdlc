@@ -3335,6 +3335,38 @@ def remote_changes(home: Path, cfg: dict) -> list[str]:
     return sorted((n for n in names if n not in ended), key=lambda n: (_number(n), n))
 
 
+def remote_proposals(root: Path, cfg: dict, listing: dict | None) -> tuple[list[dict], str | None]:
+    """(each teammate's change whose pull request is open, for `status` and the board, by number:
+    `{change, title, said, url, command}`; why some may be missing, or None), from the `listing`
+    `pr_reading.py` holds, None where nothing is read. One is a change's when its branch has a
+    change's name, no folder here is its own, and the base branch holds no `Close` or `Drop` of it:
+    never by its tip, a `Close` commit, which holds no folder. It is no change here, so it is never
+    given to `column()` or `needs_of()`. Reads local refs, never the network."""
+    if listing is None:
+        return [], None
+    note = None
+    if listing.get("state") == "unknown":
+        note = f"GitHub's open pull requests couldn't be read: {listing.get('why')}"
+    elif listing.get("state") == "unread":
+        note = "GitHub's open pull requests aren't read yet"
+    elif listing.get("more"):
+        most = pr_reading.PR_LIMIT
+        note = f"only the newest {most} of GitHub's open pull requests were read"
+    listed = {p.get("branch") or "": p for p in listing.get("open") or []}
+    theirs = {name: p for name, p in listed.items() if DIR_RE.match(name)}
+    if theirs:
+        here = {d.name for d in change_dirs(root)}
+        theirs = {name: p for name, p in theirs.items() if name not in here}
+    if theirs:  # after the folders: it walks the base branch's whole history, at each board poll
+        ended = _ended_on_base(main_root(root), cfg)
+        theirs = {name: p for name, p in theirs.items() if name not in ended}
+    return [
+        {"change": name, "title": p.get("title"), "said": proposal_facts(p), "url": p.get("url"),
+         "command": f"sdlc.py checkout {name.split('-', 1)[0]}"}
+        for name, p in sorted(theirs.items(), key=lambda one: (_number(one[0]), one[0]))
+    ], note  # fmt: skip
+
+
 def _elsewhere_proposal(home: Path, cfg: dict, name: str, entry: dict) -> tuple[dict | None, str]:
     """(the proposal `entry` with its pull request's `url`, and `told`, the commit whose text that
     shows, when GitHub's head for it is the `Close` commit; the line that says so, or why it
@@ -5333,15 +5365,66 @@ def proposals(home: Path) -> dict[str, dict]:
 BY_HAND_MERGE = "Rebase and merge on GitHub"
 
 
-def proposal_said(change: str, entry: dict | None, behind: int | None = None) -> dict | None:
-    """What a shipped change waiting on its pull request waits on, for `status` and the board, from
-    its record alone: `{said, url}`, the words with the next step in them when there is one, and the
-    pull request's link; None with no record. It is what close last saw, never what GitHub says
-    now, so a merge shows only as the wait it was until close reads it, and the wait names close."""
+def proposal_facts(reading: dict, behind: int | None = None) -> str:
+    """What GitHub says of an open pull request, from its tracker's `reading`, as `status` and the
+    board list it: the review first, then its checks, a conflict, whether it is behind its base (by
+    `behind`, where this checkout can count it) and auto-merge off. It names no step and no change.
+    Pure."""
+    approvals = reading.get("approvals") or 0
+    if reading.get("changes_requested"):
+        facts = ["changes requested"] + ([f"approved by {approvals}"] if approvals else [])
+    elif reading.get("approved"):
+        facts = [f"approved by {approvals}" if approvals else "approved"]
+    else:
+        facts = ["in review"] + ([f"approved by {approvals} so far"] if approvals else [])
+    checks = {"passing": "passing", "failing": "failing", "pending": "running"}
+    if word := checks.get(reading.get("checks")):
+        facts.append(f"checks {word}")
+    if reading.get("mergeable") == "conflicting":
+        facts.append("conflicts with its base")
+    if behind or reading.get("behind"):
+        facts.append("behind its base" + (f" by {behind}" if behind else ""))
+    if reading.get("auto_merge") is False:
+        facts.append("auto-merge is off")
+    return ", ".join(facts)
+
+
+def _proposal_step(number: str, reading: dict, behind: int | None) -> str:
+    """The one step an open pull request's `reading` leaves the person, the first that applies: a
+    conflict, changes requested, checks failing, behind, auto-merge off, else the wait. Pure."""
+    again, mended = f"/sdlc:close {number}", f"/sdlc:ship {number} and /sdlc:close {number}"
+    if reading.get("mergeable") == "conflicting":
+        return f"/sdlc:ship {number}, then {again}"
+    if reading.get("changes_requested"):
+        return f"make them, then {mended}"
+    if reading.get("checks") == "failing":
+        return f"fix them, then {mended}"
+    if behind or reading.get("behind"):
+        return f"{again} brings it up to date"
+    if reading.get("auto_merge") is False:
+        first = "" if reading.get("approved") else "once approved, "
+        if not first and reading.get("checks") == "pending":
+            first = "once its checks pass, "
+        return f"{first}{BY_HAND_MERGE}, then {again}"
+    return f"{again} once it has merged"
+
+
+def proposal_said(
+    change: str, entry: dict | None, behind: int | None = None, reading: dict | None = None
+) -> dict | None:
+    """What a shipped change waiting on its pull request waits on, for `status` and the board:
+    `{said, url}`, the words with the next step in them, and the pull request's link; None with no
+    record. `reading` is what GitHub says of it now, as `pr_reading.py` gives it. With none it is
+    the record's alone, what close last saw; so it is when only close knows what stopped it (no
+    pull request recorded, a wrong merge, a rebase that conflicted), and when the reading couldn't
+    be made, which the words then say."""
     if entry is None:
         return None
     number, seen, url = change.split("-")[0], entry.get("seen") or {}, entry.get("url")
-    state = run_records.proposal_state(entry, None, False)
+    if entry.get("number") is None or seen.get("problem") in ("shape", "conflict"):
+        reading = None
+    now = (reading or {}).get("state")
+    state = run_records.proposal_state(entry, now, False)
     again = f"/sdlc:close {number}"
     if state is None and url:
         # A checkout's own entry (535): close reads the number, and asks, the first time it runs.
@@ -5357,6 +5440,8 @@ def proposal_said(change: str, entry: dict | None, behind: int | None = None) ->
         said = f"merged: {again} finishes it"
     elif state == "closed":
         said = f"pull request closed: /sdlc:drop {number} ends it, or reopen it, then {again}"
+    elif now == "open":
+        said = f"{proposal_facts(reading, behind)}: {_proposal_step(number, reading, behind)}"
     elif seen.get("problem") == "conflict" or seen.get("mergeable") == "conflicting":
         said = f"conflicts with the base branch: /sdlc:ship {number}, then {again}"
     elif behind:
@@ -5365,6 +5450,10 @@ def proposal_said(change: str, entry: dict | None, behind: int | None = None) ->
         said = f"waiting on review, auto-merge is off: once approved, {BY_HAND_MERGE}, then {again}"
     else:
         said = f"waiting on review: {again} once it has merged"
+    if now == "unknown":
+        said += f" (GitHub couldn't be read: {reading.get('why')})"
+    elif now == "unread":
+        said += " (not read yet)"
     return {"said": said, "url": url}
 
 
@@ -10787,6 +10876,20 @@ def _load_ci_reading():
 ci_reading = _load_ci_reading()
 
 
+def _load_pr_reading():
+    """`scripts/pr_reading.py`, what GitHub says of a proposed change now, bound like closing."""
+    spec = importlib.util.spec_from_file_location(
+        "sdlc_pr_reading", PLUGIN_DIR / "scripts" / "pr_reading.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.sdlc = _Names(globals())
+    return mod
+
+
+pr_reading = _load_pr_reading()
+
+
 def _load_upstream():
     """`scripts/upstream.py`, a bug in the plugin filed on its own repo, bound like closing."""
     spec = importlib.util.spec_from_file_location(
@@ -13192,7 +13295,8 @@ def _task_names(root: Path) -> list[tuple[str, str]]:
 # changes when it updates; a plugin can't ship permission rules of its own. Nothing that writes
 # is here: new, ship and close keep asking, and so does accept, which runs a change's own checks.
 # A state cache in the git common dir, in no checkout, is not a write here: `status` and
-# `preflight` keep the base's CI reading in `CI_CACHE`. One host command runs under them:
+# `preflight` keep the base's CI reading in `CI_CACHE`, and `status` each proposed change's in
+# `pr_reading.PR_CACHE`. One host command runs under them:
 # `preflight` runs a host's `[cases] scope` (313), offline and free by the host's contract, with no
 # prompt, from a fresh checkout of the base branch's tip (`_base_tree()`, 325), the change's
 # checkout passed as `{checkout}`, so the code it runs is the base branch's, never the change's;
@@ -14930,11 +15034,19 @@ def print_status(a: dict) -> None:
         for line in _train_lines(train):
             print(line)
 
-    # A change whose branch is on the remote with no checkout here (535): left out with none.
-    if on_remote := a.get("on_remote"):
+    # A change whose branch is on the remote with no checkout here (535), with what GitHub says of
+    # its pull request when it has one open (536), one never fetched included; and why some may be
+    # missing. Left out with neither.
+    theirs = {p["change"]: p for p in a.get("remote_proposals") or []}
+    on_remote = sorted({*(a.get("on_remote") or []), *theirs}, key=lambda n: (_number(n), n))
+    if on_remote or a.get("remote_note"):
         print(f"\n■ On the remote: {len(on_remote)}")
         for name in on_remote:
-            print(f"    {name} → sdlc.py checkout {name.split('-', 1)[0]}")
+            line = f"→ sdlc.py checkout {name.split('-', 1)[0]}"
+            p = theirs.get(name)
+            print(f"    {name}  {p['said']} {line}  {p['url']}" if p else f"    {name} {line}")
+        if a.get("remote_note"):
+            print(f"    {a['remote_note']}")
 
     # The steps waiting for the machine's slots (309 R15, 355 R15), each with its kind and weight,
     # in the order freed slots go to them; left out with none waiting, which is most of the time.
@@ -15331,10 +15443,16 @@ def cli_status(root: Path, home: Path, args) -> int:
         reading["seen"] = seen_stage(reading, folder, home, a["trunk"])
         rec["column"] = column(reading)
     proposed = proposals(home)
+    # What GitHub says of each now (536), asked at most once in `pr_reading.PR_EVERY`.
+    shipped = [rec["branch"] for rec in a["ready"] if rec["kind"] == "shipped"]
+    said_now = pr_reading.for_status(home, cfg, shipped)
+    listing = said_now.get(pr_reading.LISTING)
+    a["remote_proposals"], a["remote_note"] = remote_proposals(root, cfg, listing)
     for rec in a["ready"]:
-        # One waiting on its pull request (527), from close's record: nothing asks GitHub here.
-        entry = proposed.get(rec["branch"]) if rec["kind"] == "shipped" else None
-        rec["proposal"] = proposal_said(rec["branch"], entry, rec.get("behind"))
+        # One waiting on its pull request (527), from close's record and that reading.
+        name = rec["branch"]
+        entry = proposed.get(name) if rec["kind"] == "shipped" else None
+        rec["proposal"] = proposal_said(name, entry, rec.get("behind"), said_now.get(name))
         # A shipped change whose landing stopped waits on the person, as on the board. At
         # `shipped`, `needs_of()` reads only `problems`, `land_stop` and `loop_idle` (with `id`): a
         # field it comes to read there must be added to this `reading` too.

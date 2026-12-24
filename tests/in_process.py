@@ -55,6 +55,8 @@ RESET = (
     ("factory", "_MAIN_CHECKOUTS"),
     ("factory", "_BASE_FILES"),
     ("board", "_HISTORY"),
+    ("board", "_PULLS"),
+    ("board", "_PULLS_READING"),
     ("retro", "_READERS"),
 )
 # The module-level names bound to an empty value that are no cache, each with its reason;

@@ -37,6 +37,7 @@ CORE = [
     REPO / "scripts" / "closing.py",
     REPO / "scripts" / "updates.py",
     REPO / "scripts" / "ci_reading.py",
+    REPO / "scripts" / "pr_reading.py",
     REPO / "scripts" / "upstream.py",
     REPO / "scripts" / "pull_review.py",
 ]
@@ -2066,7 +2067,7 @@ def test_the_source_guards_reach_the_new_modules() -> None:
     from test_work_folder import CORE as WORK_CORE
     from test_work_folder import _work_paths
 
-    for name in ("updates.py", "ci_reading.py", "upstream.py", "pull_review.py"):
+    for name in ("updates.py", "ci_reading.py", "pr_reading.py", "upstream.py", "pull_review.py"):
         path = REPO / "scripts" / name
         assert path in CORE and path in WORK_CORE, f"{name} is outside a guard's reach"
         text = path.read_text(encoding="utf-8")

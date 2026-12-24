@@ -24,6 +24,7 @@ SDLC_PY = ROOT / "scripts" / "sdlc.py"
 CLOSING_PY = ROOT / "scripts" / "closing.py"
 UPDATES_PY = ROOT / "scripts" / "updates.py"
 CI_READING_PY = ROOT / "scripts" / "ci_reading.py"
+PR_READING_PY = ROOT / "scripts" / "pr_reading.py"
 UPSTREAM_PY = ROOT / "scripts" / "upstream.py"
 PULL_REVIEW_PY = ROOT / "scripts" / "pull_review.py"
 FACTORY_PY = ROOT / "plugins" / "factory" / "scripts" / "factory.py"
@@ -114,6 +115,13 @@ CI_READING_NAMES = {
     "CI_CACHE", "CI_EVERY", "CI_FRESH", "CI_TIMEOUT", "CI_STATES", "CI_FAILED",
 }  # fmt: skip
 
+# 536: what GitHub says of a proposed change's pull request.
+PR_READING_NAMES = {
+    "reader", "asked", "load", "newest", "due", "refresh", "shown", "for_status", "_at", "_ask",
+    "_unknown", "PR_CACHE", "PR_EVERY", "PR_TIMEOUT", "PR_LIMIT", "PR_STATES", "LISTING",
+    "WHY_MAX", "UNREAD",
+}  # fmt: skip
+
 # 312 R3: upstream bugs; `cli_upstream` stays in `sdlc.py`.
 UPSTREAM_NAMES = {
     "upstream_tracker", "_upstream_path", "upstream_info", "parse_upstream_input",
@@ -143,6 +151,7 @@ SDLC_BOUND = {
     "closing": CLOSING_PY,
     "updates": UPDATES_PY,
     "ci_reading": CI_READING_PY,
+    "pr_reading": PR_READING_PY,
     "upstream": UPSTREAM_PY,
     "pull_review": PULL_REVIEW_PY,
 }
@@ -443,6 +452,15 @@ PAIRS = [
         id="ci_reading",
     ),
     pytest.param(
+        SDLC_PY,
+        PR_READING_PY,
+        "pr_reading",
+        "sdlc",
+        PR_READING_NAMES,
+        _beside("pr_reading"),
+        id="pr_reading",
+    ),
+    pytest.param(
         SDLC_PY, UPSTREAM_PY, "upstream", "sdlc", UPSTREAM_NAMES, _beside("upstream"), id="upstream"
     ),
     pytest.param(
@@ -528,6 +546,7 @@ def _load(name: str, path: Path):
         pytest.param(SDLC_PY, CLOSING_PY, CLOSING_NAMES, id="closing"),
         pytest.param(SDLC_PY, UPDATES_PY, UPDATES_NAMES, id="updates"),
         pytest.param(SDLC_PY, CI_READING_PY, CI_READING_NAMES, id="ci_reading"),
+        pytest.param(SDLC_PY, PR_READING_PY, PR_READING_NAMES, id="pr_reading"),
         pytest.param(SDLC_PY, UPSTREAM_PY, UPSTREAM_NAMES, id="upstream"),
         pytest.param(SDLC_PY, PULL_REVIEW_PY, PULL_REVIEW_NAMES, id="pull_review"),
         pytest.param(FACTORY_PY, LANDING_PY, LANDING_NAMES, id="landing"),
@@ -608,6 +627,15 @@ def test_the_ci_reading_docstring_holds_the_rules() -> None:
     assert not missing, f"ci_reading.py's docstring lacks {missing}"
 
 
+def test_the_pr_reading_docstring_holds_the_rules() -> None:
+    """536: `pr_reading.py`'s docstring is the pull request reading's contract."""
+    doc = _module_doc(PR_READING_PY)
+    rules = ("sdlc-pull-requests.json", "proposal()", "unknown", "PR_EVERY", "PR_TIMEOUT",
+             "never reads a reading made here", "The board writes nothing")  # fmt: skip
+    missing = [rule for rule in rules if rule not in doc] + _binding_said(doc)
+    assert not missing, f"pr_reading.py's docstring lacks {missing}"
+
+
 def test_the_upstream_docstring_holds_the_rules() -> None:
     """312 R11: `upstream.py`'s docstring is upstream bugs' contract."""
     doc = _module_doc(UPSTREAM_PY)
@@ -636,7 +664,7 @@ def test_the_docs_point_to_the_new_modules() -> None:
     script = _tree(SDLC_PY)
     layout = (ROOT / "docs" / "CONTRIBUTING.md").read_text(encoding="utf-8")
     for modvar, path in (("updates", UPDATES_PY), ("ci_reading", CI_READING_PY),
-                         ("upstream", UPSTREAM_PY),
+                         ("pr_reading", PR_READING_PY), ("upstream", UPSTREAM_PY),
                          ("pull_review", PULL_REVIEW_PY)):  # fmt: skip
         assert path.name in para, f"*Modules loaded by path* doesn't name {path.name}"
         assert f"| `scripts/{path.name}` |" in layout, f"CONTRIBUTING.md has no row for {path.name}"
@@ -1228,6 +1256,7 @@ def test_the_modules_are_bound_live() -> None:
     assert sdlc.closing.sdlc.__dict__ is vars(sdlc)
     assert sdlc.updates.sdlc.__dict__ is vars(sdlc)
     assert sdlc.ci_reading.sdlc.__dict__ is vars(sdlc)
+    assert sdlc.pr_reading.sdlc.__dict__ is vars(sdlc)
     assert sdlc.upstream.sdlc.__dict__ is vars(sdlc)
     assert sdlc.pull_review.sdlc.__dict__ is vars(sdlc)
     factory = _load("factory_modules_test", FACTORY_PY)
@@ -1263,6 +1292,7 @@ def _at_load(tree: ast.Module):
         pytest.param(CLOSING_PY, "sdlc", id="closing"),
         pytest.param(UPDATES_PY, "sdlc", id="updates"),
         pytest.param(CI_READING_PY, "sdlc", id="ci_reading"),
+        pytest.param(PR_READING_PY, "sdlc", id="pr_reading"),
         pytest.param(UPSTREAM_PY, "sdlc", id="upstream"),
         pytest.param(PULL_REVIEW_PY, "sdlc", id="pull_review"),
         pytest.param(LANDING_PY, "factory", id="landing"),
@@ -2802,11 +2832,12 @@ def test_agents_md_names_every_state_write() -> None:
     """245 R19: AGENTS.md names the ship marker among the writes made with no WAIT (251 R17: with
     its review rounds)."""
     agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-    for name in ("SHIP_MARKER", "UPDATE_CACHE", "CI_CACHE"):
+    for name in ("SHIP_MARKER", "UPDATE_CACHE", "CI_CACHE", "PR_CACHE"):
         assert name in agents, name
     updates = agents[agents.index("**Updates:") :]
     updates = " ".join(updates[: updates.index("\n\n")].split())
-    assert "SHIP_MARKER" in updates and "three writes made with no WAIT" in updates
+    assert "SHIP_MARKER" in updates and "four writes made with no WAIT" in updates
+    assert "PR_CACHE" in updates
     # 251 R17: the marker also holds ship's review rounds, and a deep diff's blobs are said.
     assert "review rounds" in updates and "hash-object -w" in updates
 

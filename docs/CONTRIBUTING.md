@@ -381,6 +381,7 @@ agent wrote it: no `Co-Authored-By` naming Claude, no session links (`AGENTS.md`
 | `scripts/closing.py` | close, the push and the main lock, loaded by `sdlc.py` like `retro.py`; apart so `[review] sensitive` names them, and a change touching it is reviewed in depth |
 | `scripts/updates.py` | the update check, the session-start hook's line and `update`'s steps, loaded by `sdlc.py` like `closing.py`; its docstring is the contract |
 | `scripts/ci_reading.py` | CI on the base branch's tip, read through the tracker and cached, loaded by `sdlc.py` like `closing.py`; its docstring is the contract |
+| `scripts/pr_reading.py` | what GitHub says of a proposed change's pull request, and which others are open into the base branch, read through the tracker and cached, for `status` and the board, loaded by `sdlc.py` like `closing.py`; its docstring is the contract |
 | `scripts/upstream.py` | a host's bug in the plugin, rendered from an allowlist and filed on the plugin's repo, loaded by `sdlc.py` like `closing.py`; its docstring is the contract |
 | `scripts/pull_review.py` | a teammate's pull request read into the git common dir, its drafted review rendered, and posted once, for `/sdlc:review-pr`; loaded by `sdlc.py` like `closing.py`; its docstring is the contract |
 | `scripts/trackers/` | one module per tracker, loaded by path only when `archive.target` names it |
@@ -437,11 +438,21 @@ first two, and close and release refuse a tracker without them by name:
   the host's reason when it won't merge by itself, never a failure; `error` why there is no pull
   request. A None `title` leaves an open one's text alone. With `withdraw`, a reason, it closes the
   open one with that comment, `number` None when none was open. It never merges, approves or reviews, and never opens a second;
-- `proposal(ref)`: one pull request read by number or branch: `{number, url, state, head, sha,
-  approvals, checks, mergeable, auto_merge, why}`, `state` being `open`, `merged`, `closed` or
-  `unknown`, which is what an unreadable one is, always with a `why`. With `ref` None, what the repo
-  allows: `{rebase, squash, merge, auto_merge, delete_branch, signed_in, why}`, each None when it
-  couldn't be read. `delete_branch` is whether the host deletes a merged branch itself;
+- `proposal(ref, timeout=None)`: one pull request read by number or branch: `{number, url, state,
+  head, sha, approvals, approved, changes_requested, checks, mergeable, behind, auto_merge, why}`,
+  `state` being `open`, `merged`, `closed` or `unknown`, which is what an unreadable one is, or one
+  that took more than `timeout` seconds, always with a `why`. `approved` and `changes_requested` are
+  the host's verdict on the reviews (with none required, the reviews'), and `behind` whether the
+  branch must be updated before it can merge. Close calls it with no `timeout`; `pr_reading.py`, for
+  `status` and the board, with one, and caches the reading in `sdlc-pull-requests.json` in the git
+  common dir (`PR_CACHE`). With `ref` None, what the repo allows: `{rebase, squash, merge,
+  auto_merge, delete_branch, signed_in, why}`, each None when it couldn't be read. `delete_branch`
+  is whether the host deletes a merged branch itself;
+- `open_proposals(base, limit, timeout)`: the repo's own open pull requests into `base`, a fork's
+  left out, from one listing of the newest `limit`: `{open, more, why}`, each of `open` in
+  `proposal()`'s shape with its `branch` and `title`, `more` whether the limit cut it, and `why` when
+  it couldn't be read. `pr_reading.py` alone calls it, within `timeout` seconds and cached beside the
+  others, for the teammates' changes `status` and the board show; a tracker without it shows none;
 - `closing(numbers)`: the lines that close those issues as the pull request holding them merges,
   since the keyword is the host's: core puts them at the top of its text. Reads no network;
 - `defused(text)`: `text` with nothing left in it that the host would close an issue by, and the rest

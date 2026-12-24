@@ -1130,14 +1130,17 @@ def test_status_shows_the_release_in_flight(
     tmp_path, fake, remote, capsys, monkeypatch, units
 ) -> None:
     """R19: in each state, the release, its link and the next command in place of the next-release
-    line, from the record alone: no call of `gh`, and no hand tag for a merged one."""
+    line, from the record alone: no call of `gh` but the one list of the open pull requests `status`
+    makes for teammates' changes (536), never a look at the release's own, and no hand tag for a
+    merged one."""
     root = _units(tmp_path) if units else _repo(tmp_path)
     name = "Release reader 0.5.0, writer 0.4.3" if units else "Release 0.5.0"
 
     def said(*words: str) -> None:
         calls = len(fake()["calls"])
         out = _said(root, capsys, monkeypatch)
-        assert not [c for c in fake()["calls"][calls:] if c[0] in ("pr", "api")]
+        asked = [c for c in fake()["calls"][calls:] if c[0] in ("pr", "api")]
+        assert not [c for c in asked if c[:3] != ["pr", "list", "--base"]], asked
         lines = [line for line in out.splitlines() if name in line]
         assert len(lines) == 1 and all(w in lines[0] for w in ("/sdlc:release", *words)), out
         assert "git tag" not in out and "since v" not in out and "no tag" not in out, out

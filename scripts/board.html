@@ -104,6 +104,15 @@ main.board { display: flex; flex-direction: column; gap: 18px; padding: 16px; }
   font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
 }
 .divider::before, .divider::after { content: ""; height: 1px; flex: 1; background: var(--line); }
+/* Teammates' pull requests (536), under the flow: each a card that opens nothing, in no count. */
+.remote { padding: 0 16px 16px; }
+.remote .cards { grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); }
+.remote-card {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
+  overflow-wrap: anywhere;
+}
+.remote-card a { color: var(--accent); }
+.remote-note { color: var(--muted); font-size: 12px; margin: 8px 2px 0; }
 @media (max-width: 1100px) {
   .flow { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
@@ -512,6 +521,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 <div id="instructions" class="focus-panel" role="region" aria-label="Your instructions" hidden></div>
 <div id="gate-queue" class="strip" role="region" aria-label="Machine" hidden></div>
 <main class="board" id="board"></main>
+<section class="remote" id="remote" aria-label="On the remote" hidden></section>
 <div class="scrim" id="scrim" hidden></div>
 <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="d-title" hidden>
   <div class="d-head">
@@ -1370,6 +1380,25 @@ function autopilotBand(a) {
       `${a.calls} call${a.calls === 1 ? "" : "s"} to review`));
 }
 
+// Teammates' pull requests (536), from `st.remote_changes` and `st.remote_note` alone: a card for
+// each, its title, what GitHub says of it, its link where that is https, and the command that makes
+// its worktree here; then why some may be missing. None with nothing to say. Every node by h().
+function remoteSection(theirs, note) {
+  if (!theirs.length && !note) return [];
+  return [
+    h("div", { class: "col-head" }, h("h2", {}, "On the remote"),
+      h("span", { class: "who" }, "Teammates' open pull requests"),
+      h("span", { class: "count" }, theirs.length || "")),
+    h("div", { class: "cards" }, theirs.map((c) => h("div", { class: "remote-card" },
+      h("div", { class: "card-top" }, h("span", { class: "num" }, c.change)),
+      h("div", {}, c.title),
+      h("div", { class: "meta" }, h("span", {}, c.said),
+        /^https:\/\//.test(c.url || "") ? h("a", { href: c.url, target: "_blank", rel: "noopener noreferrer" },
+          "Pull request") : null),
+      copyable(c.command)))),
+    h("p", { class: "remote-note", hidden: !note }, note)];
+}
+
 // Why a step waits for the machine (359), in the words `status` says (`sdlc.py`'s `CAUSE_WORDS`).
 const CAUSE_WORDS = { slots: "slots full", memory: "memory pressure", cpu: "cores busy", unknown: "cause unknown" };
 
@@ -1580,6 +1609,7 @@ let last = "";
 let lastBand = "";
 let lastQueue = "";
 let lastInstructions = "";
+let lastRemote = "";
 let changes = [];
 let shown = null;
 function render(st) {
@@ -1618,6 +1648,15 @@ function render(st) {
     lastInstructions = toldSaid;
     $("instructions").replaceChildren(...(told ? told.childNodes : []));
     $("instructions").hidden = !told;
+  }
+  // Its own element, drawn again only when what it holds changes, so a link in it keeps focus.
+  const theirs = [st.remote_changes || [], st.remote_note || null];
+  const remoteKey = JSON.stringify(theirs);
+  if (remoteKey !== lastRemote) {
+    lastRemote = remoteKey;
+    const drawn = remoteSection(...theirs);
+    $("remote").replaceChildren(...drawn);
+    $("remote").hidden = !drawn.length;
   }
   // The register's count, and its view while it is open, follow every poll: the button says
   // `Seeds` and the count, and is named by the count in words (450 R5).
@@ -2021,9 +2060,9 @@ $("d-doc").addEventListener("click", (e) => {
   if (open) { show(open.change, a.dataset.path); $("d-pane").focus(); }
 });
 // A copy button anywhere in the drawer, the register's view or a change's Yours section (457
-// R12), copies its command; its feedback goes to its label and title and the drawer's live
-// region, its icon kept (455 R27).
-$("drawer").addEventListener("click", (e) => {
+// R12), or On the remote (536), copies its command; its feedback goes to its label and title and
+// the drawer's live region, its icon kept (455 R27).
+function copyFrom(e) {
   const copy = e.target.closest("[data-copy]");
   if (!copy) return;
   const said = (words) => {
@@ -2033,7 +2072,8 @@ $("drawer").addEventListener("click", (e) => {
   };
   (navigator.clipboard ? navigator.clipboard.writeText(copy.dataset.copy) : Promise.reject(new Error("no clipboard")))
     .then(() => said("Copied"), () => said("Copy failed"));
-});
+}
+for (const id of ["drawer", "remote"]) $(id).addEventListener("click", copyFrom);
 $("d-raw").addEventListener("click", () => { raw = !raw; paint(); });
 $("d-close").addEventListener("click", closeDrawer);
 $("scrim").addEventListener("click", closeDrawer);

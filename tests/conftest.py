@@ -307,8 +307,15 @@ args = sys.argv[1:]
 st["calls"].append(args)
 
 
+def save():
+    # By a replace, so a test that reads the state while a call runs never sees half of it.
+    with open(f"{path}.{os.getpid()}", "w") as f:
+        json.dump(st, f)
+    os.replace(f"{path}.{os.getpid()}", path)
+
+
 def done(code=0, out=None):
-    json.dump(st, open(path, "w"))
+    save()
     if out is not None:
         print(out)
     sys.exit(code)
@@ -357,6 +364,22 @@ def pr_fails(what):
         print("boom", file=sys.stderr)
         return True
     return False
+
+
+def pr_waits():
+    # A `pr` call hangs while the file FAKE_GH_HOLD_PR names exists (536), its call kept first, so
+    # one killed by a timeout is still counted; then it answers from the state as it is by then.
+    global st
+    held = os.environ.get("FAKE_GH_HOLD_PR")
+    if not held or not os.path.exists(held):
+        return
+    import time
+    save()
+    for _ in range(3000):
+        if not os.path.exists(held):
+            break
+        time.sleep(0.01)
+    st = json.load(open(path))
 
 
 def pr_shape(p):
@@ -508,14 +531,20 @@ if args[:2] == ["issue", "edit"]:
         i[field] = have + [x for x in every(f"--add-{noun}") if x not in have]
     done()
 if args[0] == "pr":
+    pr_waits()
     prs = st.setdefault("prs", [])
     if pr_fails(args[1]):
         done(1)
     if args[1] == "list":
-        want = args[args.index("--head") + 1]
-        done(out=json.dumps([
-            pr_shape(p) for p in prs if p["headRefName"] == want and p["state"] == "OPEN"
-        ]))
+        found = [p for p in prs if p["state"] == "OPEN"]
+        if "--head" in args:
+            found = [p for p in found if p["headRefName"] == args[args.index("--head") + 1]]
+        else:
+            # Newest first, as gh lists them, of the one base asked for.
+            want = args[args.index("--base") + 1]
+            found = [p for p in reversed(found) if p["baseRefName"] == want]
+            found = found[: int(args[args.index("--limit") + 1])]
+        done(out=json.dumps([pr_shape(p) for p in found]))
     if args[1] == "create":
         n = top() + len(prs) + 1000
         head = args[args.index("--head") + 1]
@@ -595,6 +624,7 @@ def gh(tmp_path: Path, monkeypatch):
     monkeypatch.delenv("FAKE_GH_NOAUTH", raising=False)
     monkeypatch.delenv("FAKE_GH_SLEEP", raising=False)
     monkeypatch.delenv("FAKE_GH_FAIL_PR", raising=False)
+    monkeypatch.delenv("FAKE_GH_HOLD_PR", raising=False)
     monkeypatch.delenv("FAKE_GH_REMOTE", raising=False)
     return lambda: (
         json.loads(state.read_text(encoding="utf-8"))

@@ -335,6 +335,7 @@ PASSES_ON = {
     "sdlc.cli_status": "puts `proposal_said()` in what `print_status()` and `--json` show",
     "sdlc.cmd_drop": "says `_undroppable()`'s refusal, and names the pull request of one it lets",
     "board._entry": "puts `proposal_said()` in `/state.json`, for `next_action()` and the page",
+    "pr_reading.asked": "names each change whose pull request has a number, for GitHub to be asked",
     "closing.cmd_close": "sends a change to `_close_pr()` or `_close_here()` by `_through_pr()`",
     "closing._save": "the one writer: reads the record to keep its other entries",
     "run_records.release_state": "a release's (534), held by `test_release_lifecycle.py`",

@@ -2702,12 +2702,12 @@ def _said(root: Path, capsys, monkeypatch) -> tuple[str, dict]:
 def test_status_and_the_board_say_what_a_proposed_change_waits_on(
     tmp_path, fake, remote, capsys, monkeypatch
 ) -> None:
-    """R26: under Landing, from the record alone, no call to the tracker for it: waiting, then each
-    reading close left behind with its own next step."""
+    """R26: under Landing, while GitHub can't be read (536): waiting, then each reading close left
+    behind with its own next step."""
     root = _repo(tmp_path)
     _, branch = _proposed(root, capsys, monkeypatch)
     url = fake()["prs"][0]["url"]
-    calls = len(fake.ran("pr"))
+    monkeypatch.setenv("FAKE_GH_FAIL_PR", "view")
     record = root / ".git" / "sdlc-proposals.json"
     entry = _record(root)[branch]
     for seen, words, step in (
@@ -2725,7 +2725,6 @@ def test_status_and_the_board_say_what_a_proposed_change_waits_on(
         assert card["column"] == "landing" and words in card["proposal"]["said"], card
         assert card["proposal"]["url"] == url and (step is None or step in card["next"])
         assert card["next"] == card["proposal"]["said"]
-    assert len(fake.ran("pr")) == calls
 
 
 def test_a_local_close_is_shown_as_before(tmp_path, fake, remote, capsys, monkeypatch) -> None:

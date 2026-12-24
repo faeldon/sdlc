@@ -43,6 +43,13 @@ file `/file` serves. `instructions` is the person's open instructions about the 
 lists them (`sdlc.instructions()`, 434), ranked first, each with its `rank` and `check` (485)
 and `name` (494) and `clarified_from` (497), the first of which the page shows in a panel above the
 Machine strip and the second it doesn't: the supervisor ledger read, never locked or written.
+A proposed change's card says what GitHub says of its pull request now (`pull_readings()`, 536):
+the newer of `status`'s cache, read and never written, and this process's own memory, which one
+background thread refreshes at most once in `pr_reading.PR_EVERY`, through the tracker, so no poll
+waits for the network. It is the one call the board makes, and a reload of this file starts that
+memory again. `remote_changes` is each teammate's change open there with no folder here, from the
+same reading's listing (`sdlc.remote_proposals()`), and `remote_note` why some may be missing: a
+card in a section of its own under the flow, never a change.
 `deploys` is each landed change's open deploy, as `status` lists them (`sdlc.deploys_of()`, 448,
 488): the deploy record read, never written, and each deploy's lock tried read-only, never made;
 each a card, never a change, the page puts in Landing while its close runs it and in the attention
@@ -149,6 +156,13 @@ NOTES = "notes.md"
 _HISTORY: dict[tuple[str, str], tuple[str, dict]] = {}
 _HISTORY_LOCK = threading.Lock()
 
+# What GitHub said of each proposed change, and its listing (536), by main checkout, as
+# `pr_reading.newest()` gives it: this process's own, never written. And the main checkouts whose
+# reading is under way.
+_PULLS: dict[str, dict] = {}
+_PULLS_READING: set[str] = set()
+_PULLS_LOCK = threading.Lock()
+
 
 # ---------------------------------------------------------------- the state
 
@@ -165,15 +179,20 @@ def state(root: Path) -> dict:
     rebasing = sdlc.rebasing_branches(home)
     # Autopilot's run lock tried once a state read, at the first change it opened (435 R10).
     stall = sdlc._stall_reading(home)
+    folders = _on_board(root, rebasing)
+    pulls = pull_readings(home, cfg, [f.name for f in folders if sdlc._stage(f) == "shipped"])
     changes = [
         _entry(root, home, f, trunk, issues, now, history, rebasing=f.name in rebasing,
-               stall=stall)
-        for f in _on_board(root, rebasing)
+               stall=stall, pull=pulls.get(f.name))
+        for f in folders
     ]  # fmt: skip
     _mark_loops(home, changes)
     _mark_waits(changes, now)
     queue = sdlc.gate_queue(home)
     _mark_machine_waits(changes, queue)
+    # Teammates' changes (536 R16): never among `changes`, so in no column, count or need.
+    listing = pulls.get(sdlc.pr_reading.LISTING)
+    remote_changes, remote_note = sdlc.remote_proposals(root, cfg, listing)
     return {
         "board": MARKER, "repo": home.name, "repo_id": _repo_id(home), "trunk": trunk, "at": now,
         "changes": changes, "autopilot": autopilot_band(home, now),
@@ -185,7 +204,39 @@ def state(root: Path) -> dict:
         # Each landed change's open deploy (448 R11), as `status` lists them: a card under Needs
         # you, never a change, so it enters neither `column()` nor `needs_of()`.
         "deploys": sdlc.deploys_of(home),
+        "remote_changes": remote_changes, "remote_note": remote_note,
     }  # fmt: skip
+
+
+def pull_readings(home: Path, cfg: dict, names: list[str]) -> dict[str, dict | None]:
+    """What GitHub says of each proposed change in `names` (536), and its listing of the open ones,
+    from what is held now: the newer of `status`'s cache and this board's own memory. It never
+    waits: where one is due it starts one background reading, none while another runs, for a later
+    poll to show. {} where nothing is read."""
+    reading = sdlc.pr_reading
+    found = reading.reader(home, cfg)
+    entries = reading.asked(home, cfg, found, names) if found else {}
+    if not entries:
+        return {}
+    key = str(home)
+    with _PULLS_LOCK:
+        held = _PULLS[key] = reading.newest(entries, reading.load(home), _PULLS.get(key, {}))
+        if key not in _PULLS_READING and reading.due(entries, held):
+            _PULLS_READING.add(key)
+            args = (key, found, entries, held)
+            threading.Thread(target=_read_pulls, args=args, daemon=True).start()
+    return {name: reading.shown(entry, held.get(name)) for name, entry in entries.items()}
+
+
+def _read_pulls(key: str, found, entries: dict, held: dict) -> None:
+    """Read what is due again and keep it in memory: `pull_readings()`'s one thread."""
+    got = held
+    try:
+        got = sdlc.pr_reading.refresh(found, entries, held)
+    finally:
+        with _PULLS_LOCK:
+            _PULLS[key] = {**_PULLS.get(key, {}), **got}
+            _PULLS_READING.discard(key)
 
 
 def _open_names(changes: list[dict]) -> list[str]:
@@ -450,7 +501,7 @@ def _on_board(root: Path, rebasing: set[str] | None = None) -> list[Path]:
 
 def _issue_base(home: Path, cfg: dict) -> str | None:
     """`https://github.com/<owner>/<repo>/issues/` when changes take their GitHub issue's number,
-    read from the remote's URL: nothing records an issue's link, and the board makes no call."""
+    read from the remote's URL: nothing records an issue's link, and no call is made for one."""
     try:
         if sdlc.ids_mode(home, cfg) != "github":
             return None
@@ -471,9 +522,11 @@ def _entry(
     history: dict | None = None,
     rebasing: bool = False,
     stall=None,
+    pull: dict | None = None,
 ) -> dict:
     """One change's card. A file that can't be read is a `problems` line, never a crash. `stall`
-    is the state read's `sdlc._stall_reading()`, one of its own when none is given."""
+    is the state read's `sdlc._stall_reading()`, one of its own when none is given; `pull` what
+    GitHub says of its pull request, `pull_readings()`'s."""
     problems: list[str] = []
 
     def read(what: str, fn, default):
@@ -522,10 +575,11 @@ def _entry(
     entry["put_back"] = rec["stage"] == "shipped" and read(
         "its branch", lambda: sdlc.put_back(home, name, trunk), False
     )
-    # What it waits on through a pull request (527), as `status` says it, from close's record.
+    # What it waits on through a pull request (527), as `status` says it, from close's record and
+    # what GitHub says now (536): words alone, so no reading moves a card.
     entry["proposal"] = read(
         "its proposal",
-        lambda: sdlc.proposal_said(name, sdlc.proposals(home).get(name), entry["behind"])
+        lambda: sdlc.proposal_said(name, sdlc.proposals(home).get(name), entry["behind"], pull)
         if rec["stage"] == "shipped" else None,
         None,
     )  # fmt: skip

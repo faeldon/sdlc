@@ -73,8 +73,11 @@ or, with none, the command that takes it on.
 
 **`■ On the remote`, when it shows, comes after that**: each change whose branch is on the remote with
 no checkout here, as last fetched, and the `sdlc.py checkout NNN` that makes its worktree on this
-machine. It may be a teammate's, in progress on theirs, so it is no step: name the command when the
-person asks to go on with that change.
+machine; for one whose pull request is open, also what GitHub says of it and its link. It may be a
+teammate's, in progress on theirs, so it is information, never a step, whatever its pull request
+waits on: name the command when the person asks to go on with that change. A last line saying GitHub's
+open pull requests couldn't be read, aren't read yet or were cut at a limit means some may be
+missing: say so.
 
 **`■ Stalled`, when it shows, sits just above `■ Needs you`**: each factory change left idle at a
 step its supervisor owes, with nothing running on it, and under it `stalled at <step> for <n>
@@ -233,9 +236,10 @@ flight gives no step, but for a landing under pick 2, the side file's among them
    to do: close refuses every other change while one is open. Then a `→ /sdlc:close NNN` line under
    `Landing`: `/sdlc:close NNN` lands it; a `→ /sdlc-factory:land NNN` line, a change a stopped train
    put back, lands through the factory. Never a line that says to wait for a patch round. One that
-   waits on a pull request names its step in its line: give that step, but one only `waiting on
-   review` goes after every other pick's step, as `/sdlc:close NNN`, which finds out whether it has
-   merged.
+   waits on a pull request says what GitHub says of it and names its step in its line: give that step,
+   the person's. One whose step is `/sdlc:close NNN once it has merged` is a wait on GitHub, and goes
+   after every other pick's step. `(GitHub couldn't be read: …)` or `(not read yet)` after a line
+   means it is what close last saw: say so.
 3. Every change under `■ Needs you` or `■ Stalled`, though it was touched a moment ago, and a quiet
    one already at `stage: build` or later — finish what's started before opening more. Its command is
    the one its `needs you:`, `stalled at` or `→` line names, and its `⚠` lines are the why.

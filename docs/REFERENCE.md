@@ -379,9 +379,24 @@ whose commands no yes named refuses before it changes anything, however they rea
 The first question's preview also names each file the change itself takes off the main checkout's
 disk when it lands (`deletes`), since the run that does it asks nothing.
 
-`/sdlc:status` and the board show a proposed change under Landing as `waiting on review: /sdlc:close
-NNN once it has merged`, with its URL, from what close last saw; with auto-merge refused or off, that
-a person merges it on GitHub. They never ask GitHub, so run close to find out whether it merged.
+`/sdlc:status` and the board show a proposed change under Landing with what GitHub says of its pull
+request, the one step that moves it on, and its URL: `approved by 2, checks passing: /sdlc:close NNN
+once it has merged`. The facts are the review (`in review`, `approved by <n>`, `changes requested`),
+its CI (`checks passing`, `checks running` or `checks failing`), `conflicts with its base`, `behind
+its base` and `auto-merge is off`, or that it merged or was closed. Where several ask for something
+the step is the first of: resolve the conflict, make the changes, fix what CI found, bring it up to
+date, merge it by hand, wait. GitHub says a branch is behind only where the base branch requires it
+to be up to date; elsewhere the line says so once this checkout holds the newer base.
+
+They read it through the tracker: `status` and a running board each ask for a pull request at most
+once every five minutes (so at most twice with both in use), and again at once after close pushes,
+and as often for one list of the pull requests open into the base branch, the newest 100, for the
+teammates' changes among them (`■ On the remote`, *`.sdlc/work/` and worktrees*). `status` gives all its reads ten seconds together and keeps them in
+`sdlc-pull-requests.json` in the git common dir, in no checkout. The board writes nothing: it uses
+that cache, or its own reading in memory when newer, which it refreshes in the background, so a page
+never waits for GitHub. A pull request that couldn't be read keeps what close last saw, with
+`(GitHub couldn't be read: <why>)` after it, or `(not read yet)`. Close never uses these readings:
+it makes its own. With `land = "local"`, or a tracker that reads no pull requests, none is made.
 
 GitHub acts on a closing keyword anywhere in a pull request's text, so close quotes the reference
 after each one in the intent's prose and in a finding's title: "fixes #12" is sent as
@@ -1213,10 +1228,16 @@ its changes in the train's order, each `landed`, `put back` or at its own landin
 land. `status --json` gives the same as `train`: `changes` (`change`, `state`, `step`, `after`,
 `waits`), `running` and `command`, or null with no train, or one whose state won't read.
 
-`■ On the remote`, after that and printed only when it holds a change, lists each change whose
-branch is on the remote with no checkout here and no `Close` or `Drop` on the base branch, as
-`NNN-slug → sdlc.py checkout NNN`. It reads what was last fetched and never fetches, so a branch
-pushed since shows after a `git fetch`.
+`■ On the remote`, after that and printed only when it holds a change or a reason below, lists each
+change whose branch is on the remote with no checkout here and no `Close` or `Drop` on the base
+branch, as `NNN-slug → sdlc.py checkout NNN`. It reads what was last fetched and never fetches, so a
+branch pushed since shows after a `git fetch`. Where `[git] land = "pr"`, a branch whose pull request
+is open also has what GitHub says of it and its link, `NNN-slug  approved by 1, checks passing →
+sdlc.py checkout NNN  <link>`, one never fetched included, but none whose change has a folder here.
+The board shows those with a pull request, a card each with its title, in a section of its own under
+the flow, `On the remote`. None is counted as open work here, in either place. When the list of pull
+requests couldn't be read, isn't read yet or was cut at the newest 100, the section says so, so a
+missing one is never taken for none (*Landing through a pull request* says how often it is read).
 
 `■ Stalled`, just above Needs you and printed only when it holds a change, lists each factory
 change at `build` left idle at a step only its supervisor takes: its line, and under it `stalled at

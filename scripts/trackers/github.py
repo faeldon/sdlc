@@ -81,10 +81,12 @@ GITHUB_SSH_HOSTS = ("github.com", "ssh.github.com")
 # A pull request as `proposal()` reads it (527).
 PR_FIELDS = (
     "number,url,state,headRefOid,mergeCommit,latestReviews,statusCheckRollup,mergeable,"
-    "autoMergeRequest"
+    "autoMergeRequest,reviewDecision,mergeStateStatus"
 )
 # A pull request as `pull()` reads it, to review it (537).
 PULL_FIELDS = "number,url,state,title,body,author,baseRefName,headRefOid,isDraft,autoMergeRequest"
+# And as `open_proposals()` lists the open ones (536).
+PR_LISTED = f"{PR_FIELDS},headRefName,title,isCrossRepository"
 # What the repo allows, each `proposal(None)` key by GitHub's name for it.
 ALLOWS = {
     "rebase": "rebaseMergeAllowed", "squash": "squashMergeAllowed",
@@ -123,6 +125,33 @@ def checks_state(rollup: list[dict]) -> str:
     if any(s not in (*PR_PENDING, *PR_PASSED) for s in said):
         return "failing"
     return "pending" if any(s in PR_PENDING for s in said) else "passing"
+
+
+def proposal_of(pr: dict) -> dict:
+    """One pull request, from GitHub's own fields to what `proposal()` says of it, for that call
+    and the listing alike, so the two can't disagree. Where the repo requires no review GitHub gives
+    no decision, and the reviews themselves decide. Pure."""
+    auto = (pr.get("autoMergeRequest") or {}).get("mergeMethod")
+    reviews = [r.get("state") for r in pr.get("latestReviews") or []]
+    decision = pr.get("reviewDecision")
+    refused = decision == "CHANGES_REQUESTED" if decision else "CHANGES_REQUESTED" in reviews
+    approved = decision == "APPROVED" if decision else "APPROVED" in reviews and not refused
+    return {
+        "number": pr["number"],
+        "url": pr["url"],
+        "state": str(pr["state"]).lower(),
+        "head": pr.get("headRefOid"),
+        "sha": (pr.get("mergeCommit") or {}).get("oid"),
+        "approvals": reviews.count("APPROVED"),
+        "approved": approved,
+        "changes_requested": refused,
+        "checks": checks_state(pr.get("statusCheckRollup") or []),
+        "mergeable": str(pr.get("mergeable") or "unknown").lower(),
+        "behind": pr.get("mergeStateStatus") == "BEHIND",
+        "auto_merge": auto == "REBASE",
+        "why": f"auto-merge is on with {auto}, not REBASE" if auto not in (None, "REBASE")
+        else None,
+    }  # fmt: skip
 
 
 def ci_state(runs: list[dict]) -> tuple[str, str | None]:
@@ -254,41 +283,61 @@ class Tracker:
         state, why = ci_state(runs)
         return {"state": state, "runs": runs, "why": why}
 
-    def proposal(self, ref: int | str | None) -> dict:
+    def _read(self, *args: str, timeout: float | None = None) -> tuple[object, str]:
+        """What a `gh` call that prints JSON answered, or None with why: it failed, ran past
+        `timeout` seconds, wouldn't start or printed something else. Reads the network."""
+        name = " ".join(["gh", *args[:2]])
+        try:
+            out = self._gh(*args, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return None, f"{name} timed out after {timeout:.0f}s"
+        except OSError as e:
+            return None, f"{name} failed: {e}"
+        try:
+            return (json.loads(out.stdout) if out.returncode == 0 else None), out.stderr.strip()
+        except ValueError:
+            return None, f"{name} printed no JSON"
+
+    def proposal(self, ref: int | str | None, timeout: float | None = None) -> dict:
         """The pull request `ref` (its number, or its branch) as GitHub has it now: `{number, url,
-        state, head, sha, approvals, checks, mergeable, auto_merge, why}`. `state` is `open`,
-        `merged`, `closed` or, whenever it can't be read, `unknown` with `why`; `head` is the
-        branch's tip and `sha` the commit it merged as; `auto_merge` is on only by rebase. With
-        `ref` None, what the repo allows instead: `{rebase, squash, merge, auto_merge,
-        delete_branch, signed_in, why}`, each None when it can't be read; `delete_branch` is
-        whether GitHub deletes a merged branch itself."""
+        state, head, sha, approvals, approved, changes_requested, checks, mergeable, behind,
+        auto_merge, why}`. `state` is `open`, `merged`, `closed` or, whenever it can't be read or
+        `timeout` seconds run out, `unknown` with `why`; `head` is the branch's tip and `sha` the
+        commit it merged as; `approved` and `changes_requested` are GitHub's verdict on the
+        reviews, `behind` whether the branch must be updated before it can merge, and `auto_merge`
+        is on only by rebase. With `ref` None, what the repo allows instead: `{rebase, squash,
+        merge, auto_merge, delete_branch, signed_in, why}`, each None when it can't be read;
+        `delete_branch` is whether GitHub deletes a merged branch itself."""
         if ref is None:
             return self._allows()
-        seen = self._gh("pr", "view", str(ref), "--json", PR_FIELDS)
-        try:
-            pr = json.loads(seen.stdout) if seen.returncode == 0 else None
-        except json.JSONDecodeError:
-            pr = None
-        state = str((pr or {}).get("state") or "").lower()
-        if not isinstance(pr, dict) or state not in ("open", "merged", "closed"):
-            why = seen.stderr.strip() or f"gh pr view gave no state for {ref}"
-            return {"number": None, "url": None, "state": "unknown", "head": None, "sha": None,
-                    "approvals": None, "checks": None, "mergeable": None, "auto_merge": None,
-                    "why": why}  # fmt: skip
-        auto = (pr.get("autoMergeRequest") or {}).get("mergeMethod")
+        pr, why = self._read("pr", "view", str(ref), "--json", PR_FIELDS, timeout=timeout)
+        state = str(pr.get("state") or "").lower() if isinstance(pr, dict) else ""
+        if state not in ("open", "merged", "closed"):
+            blank = dict.fromkeys(proposal_of({"number": None, "url": None, "state": None}))
+            why = why or f"gh pr view gave no state for {ref}"
+            return {**blank, "state": "unknown", "why": why}
+        return proposal_of(pr)
+
+    def open_proposals(self, base: str, limit: int, timeout: float) -> dict:
+        """This repo's own open pull requests into `base`, a fork's left out, from one listing of
+        the newest `limit` within `timeout` seconds: `{open, more, why}`, each of `open` in
+        `proposal()`'s shape with its `branch` and `title`, `more` whether the limit cut the
+        listing. One that can't be read is none, with `why`. Reads the network."""
+        rows, why = self._read(
+            "pr", "list", "--base", base, "--state", "open", "--limit", str(limit + 1),
+            "--json", PR_LISTED, timeout=timeout,
+        )  # fmt: skip
+        if not isinstance(rows, list):
+            return {"open": [], "more": False, "why": why or "gh pr list printed no list"}
         return {
-            "number": pr["number"],
-            "url": pr["url"],
-            "state": state,
-            "head": pr.get("headRefOid"),
-            "sha": (pr.get("mergeCommit") or {}).get("oid"),
-            "approvals": sum(r.get("state") == "APPROVED" for r in pr.get("latestReviews") or []),
-            "checks": checks_state(pr.get("statusCheckRollup") or []),
-            "mergeable": str(pr.get("mergeable") or "unknown").lower(),
-            "auto_merge": auto == "REBASE",
-            "why": f"auto-merge is on with {auto}, not REBASE" if auto not in (None, "REBASE")
-            else None,
-        }  # fmt: skip
+            "open": [
+                {**proposal_of(p), "branch": p.get("headRefName"), "title": p.get("title")}
+                for p in rows[:limit]
+                if not p.get("isCrossRepository")
+            ],
+            "more": len(rows) > limit,
+            "why": None,
+        }
 
     def _allows(self) -> dict:
         # `gh` fills `{owner}` and `{repo}` in from the checkout's own remote.

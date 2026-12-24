@@ -8018,3 +8018,96 @@ def test_the_builds_line_names_ids_alone(repo) -> None:
     assert _text(pill) == "patching · fixing", "a collapsed card says it too"
     for words in ("Page the drafts", "hundred and twenty", "say it louder"):
         assert words not in text, words
+
+
+# ---------------------------------------------------------------- 536: teammates' pull requests
+
+
+THEIRS = {"change": "012-sort-drafts", "title": "Sort the drafts",
+          "said": "approved by 1, checks passing", "url": "https://github.com/o/r/pull/12",
+          "command": "sdlc.py checkout 012"}  # fmt: skip
+
+
+@needs_node
+def test_the_remote_section_shows_each_teammate_s_pull_request() -> None:
+    """536 R15, R18: under the flow, in a section of its own: a card with the title, the state, the
+    link and the command, whose button copies it; why some may be missing, with or without a card;
+    and no section when there is nothing to say."""
+    note = "GitHub's open pull requests couldn't be read: boom"
+    states = [
+        _state(),
+        _state(remote_changes=[THEIRS], remote_note=None),
+        _state(remote_changes=[], remote_note=note),
+        _state(remote_changes=[], remote_note=None),
+    ]
+    drive = """
+      const drawn = input.map((st) => { render(st); return copyOf($("remote")); });
+      render(input[1]);
+      const copied = [];
+      navigator.clipboard = { writeText: async (t) => { copied.push(t); } };
+      $("remote").querySelector("[data-copy]").click();
+      await tick();
+      const ids = document.body.children.map((n) => n.id);
+      return [drawn, copied, $("remote").querySelector("[data-copy]").title,
+              ids.indexOf("remote") - ids.indexOf("board")];
+    """
+    [none, one, failed, gone], copied, title, after = _run_page(drive, states)
+    assert "hidden" in none["attrs"] and "hidden" in gone["attrs"] and after == 1
+    assert "hidden" not in one["attrs"] and one["attrs"]["aria-label"] == "On the remote"
+    assert _text(_nodes(one, "h2")) == "On the remote"
+    [card] = _classed(one, "remote-card")
+    for words in ("012-sort-drafts", "Sort the drafts", "approved by 1, checks passing"):
+        assert words in _text(card), words
+    [link] = _nodes(card, "a")
+    assert link["attrs"]["href"] == THEIRS["url"] and _text(link) == "Pull request"
+    assert _text(_nodes(card, "code")) == THEIRS["command"] and copied == [THEIRS["command"]]
+    assert title == "Copied"
+    assert "hidden" not in failed["attrs"] and note in _text(failed)
+    assert not _classed(failed, "remote-card")
+
+
+@needs_node
+def test_a_teammate_s_title_and_link_are_never_markup() -> None:
+    """536 R17: a title holding markup is text, and only an `https://` address is a link."""
+    title = "<img src=x onerror=alert(1)>"
+    urls = [THEIRS["url"], "javascript:alert(1)", "http://github.com/o/r/pull/12",
+            "https:evil", '"><b>', None]  # fmt: skip
+    theirs = [{**THEIRS, "title": title, "url": u} for u in urls]
+    drive = """render(input); return copyOf($("remote"));"""
+    tree = _run_page(drive, _state(remote_changes=theirs, remote_note="<b>cut</b>"))
+    assert [a["attrs"]["href"] for a in _nodes(tree, "a")] == [THEIRS["url"]]
+    assert _text(tree).count(title) == len(urls) and "<b>cut</b>" in _text(tree)
+    assert not _nodes(tree, "img") and not _nodes(tree, "b")
+
+
+@needs_node
+def test_the_remote_section_keeps_focus_between_polls() -> None:
+    """536 R17: a poll that changes nothing in the section keeps its nodes, so a link in it keeps
+    focus, whatever else the poll changes; one that changes a state draws it again."""
+    now = _state(remote_changes=[THEIRS], remote_note=None)
+    busy = {**now, "changes": [_card("008", "building")], "at": READ_AT + 60}
+    failing = {**now, "remote_changes": [{**THEIRS, "said": "in review, checks failing"}]}
+    drive = """
+      render(input[0]);
+      const link = $("remote").querySelector("a");
+      link.focus();
+      return input.map((st) => { render(st); return document.activeElement === link; });
+    """
+    assert _run_page(drive, [now, busy, failing]) == [True, True, False]
+
+
+@needs_node
+def test_a_teammate_s_change_is_in_no_count() -> None:
+    """536 R16: with one shown, the header's open count, each state's, `N in flow` and the board's
+    cards are as they are without it."""
+    cards = [_card("008", "building"), _card("011", "landing"), _card("009", "needs-you")]
+    drive = """
+      return input.map((st) => {
+        last = "";
+        render(st);
+        return ["totals", "states", "board"].map((id) => copyOf($(id)));
+      });
+    """
+    bare, shown = _run_page(drive, [_state(*cards),
+                                    _state(*cards, remote_changes=[THEIRS])])  # fmt: skip
+    assert shown == bare and "2 in flow" in _text(bare[2]) and _text(bare[0]) == "3 open"

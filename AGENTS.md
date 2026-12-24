@@ -66,13 +66,14 @@ answers to the guides, read block by block (`doc_units()`). REFERENCE.md, *The d
 *Templates*.
 
 **Modules loaded by path.** `retro.py`, `board.py`, `closing.py`, `updates.py`, `ci_reading.py`,
-`upstream.py`, `pull_review.py`, `metrics.py`, `indicators.py`, `run_records.py` and the trackers
-are loaded by path, never imported: `uv run --script` and the tests put different directories on
-`sys.path`.
+`upstream.py`, `pull_review.py`, `pr_reading.py`, `metrics.py`, `indicators.py`, `run_records.py`
+and the trackers are loaded by path, never imported: `uv run --script` and the tests put different
+directories on `sys.path`.
 `retro.py`, `board.py`, `closing.py`, `updates.py` (the update check), `ci_reading.py` (the base
-branch's CI), `upstream.py` (a bug filed on the plugin's repo) and `pull_review.py` (a teammate's
-pull request, reviewed) are bound to a live view of `sdlc.py`'s globals and call what they share as
-`sdlc.<name>`, so a test's stand-in reaches them;
+branch's CI), `pr_reading.py` (a proposed change's pull request as GitHub has it), `upstream.py` (a
+bug filed on the plugin's repo) and `pull_review.py` (a teammate's pull request, reviewed) are bound
+to a live view of `sdlc.py`'s globals and call what they share as `sdlc.<name>`, so a test's
+stand-in reaches them;
 `board.py` loads only when `board` runs. The factory's `landing.py`, `train.py` and
 `patch_round.py` are bound the same way to `factory.py`'s, as `factory.<name>`, and reach each
 other through it (`factory.train.<name>`). `metrics.py`, `indicators.py` and `run_records.py`
@@ -194,16 +195,18 @@ yes naming each (`_read_fixups()`, `_folded()`), so the pull request keeps its o
 rewritten branch, a merge or anything in or replacing `work_rel()` is refused. While it waits, the
 `Close` commit is only on the remote branch and under `PROPOSED_REF`, never on the local branch,
 whose folder every reader needs. The record, `PROPOSALS` in the git common dir, says how far close
-got; `status` and the board read it alone, never the tracker (`proposal_said()`). Close writes
-it, and one command beside it: `sdlc.py checkout`, which makes a change's worktree on another
-machine from its remote branch (`cmd_checkout()`), rebuilds it from the `Close` commit there
-(`proposed_entry()`, `adopt_proposal()`), never with the pull request's number, so the first close
-on that machine asks. `Sdlc-LandedVia` says how many commits to count back from the `Close`
-(`_change_base()`), whose author date is the proposal's day (`measured_at`). One yes covers the
-later runs unless what it named changed: the script words the question and says `asks`
-(`_covered()`, `_question()`), and a run records or runs only the deploy and cleanup a yes named
-(`_agreed()`, by the key `--approved` carries). It never finishes over commits the pull request
-merged without (`_unmerged()`). The factory lands nothing this way (`pr_mode_refusal()`).
+got, and close decides from it and its own reading alone; `status` and the board also say what
+GitHub says now (`proposal_said()`), each reading the tracker at most once in `PR_EVERY`
+(`scripts/pr_reading.py`), and list teammates' open ones, never as changes here
+(`remote_proposals()`). Close writes it, and one command beside it: `sdlc.py checkout`, which makes
+a change's worktree on another machine from its remote branch (`cmd_checkout()`), rebuilds it from
+the `Close` commit there (`proposed_entry()`, `adopt_proposal()`), never with the pull request's
+number, so the first close on that machine asks. `Sdlc-LandedVia` says how many commits to count
+back from the `Close` (`_change_base()`), whose author date is the proposal's day (`measured_at`).
+One yes covers the later runs unless what it named changed: the script words the question and says
+`asks` (`_covered()`, `_question()`), and a run records or runs only the deploy and cleanup a yes
+named (`_agreed()`, by the key `--approved` carries). It never finishes over commits the pull
+request merged without (`_unmerged()`). The factory lands nothing this way (`pr_mode_refusal()`).
 REFERENCE.md, *Landing through a pull request*; `closing.py`'s docstring.
 
 **Dropping.** `/sdlc:drop` writes the reason; `sdlc.py drop` stamps `stage: dropped` and commits
@@ -322,22 +325,24 @@ always, never an update; the line is the release's, else setup's (`setup_nudge()
 (`scripts/updates.py`) is one `git ls-remote` on the running manifest's `repository` and one `claude
 plugin list --json` (`plugin_installs()`, its one reader), at most once a day: the answer is cached
 in `sdlc-update.json` in the git common dir (`UPDATE_CACHE`). That cache and the base branch's CI
-reading, `sdlc-ci.json` (`CI_CACHE`, `base_ci()`, which `status` and `preflight` write), and ship's
+reading, `sdlc-ci.json` (`CI_CACHE`, `base_ci()`, which `status` and `preflight` write), each
+proposed change's pull request as GitHub has it, `sdlc-pull-requests.json` (`PR_CACHE`, which
+`status` writes and the board only reads), and ship's
 marker of the step a ship by hand is at, `sdlc-ship.<NNN-slug>.json` (`SHIP_MARKER`, written by
 `base`, `resolve`, `preflight`, `accept` and `findings` only with `--shipping`, removed by `ship`,
 read by `shipping_of()` for the board and `status`, and holding ship's review rounds, which
 `findings --shipping` records and `preflight --fixes` and the question read, `review_rounds_of()`),
-are the three writes made with no WAIT outside the ten above, since each is state like the main
+are the four writes made with no WAIT outside the ten above, since each is state like the main
 lock, not an artifact, and dirties no checkout; on a deep diff a round also keeps each path's
 content as an unreferenced blob (`hash-object -w`), which `git gc` prunes. The factory makes one
 more write of that kind: `land-check --asking`, run once in the land skill's Step 2, records what
 that question shows in the git common dir (`LAND_SHOWN`, `write_shown()`, 510), so the next question
 leads with what changed; it is refused in an agent's session and under autopilot. `status` reads
 only the update cache (`update_nudge()`), and reaches the tracker for CI at most once in `CI_EVERY`
-per tip; a copy read in place (`in_place()`, its root has `.git`) is never checked or told. `update`
-writes and reaches the network, so it is not in `READ_ONLY`. `/sdlc:update` runs the `claude plugin`
-steps the script lists behind its WAIT, and setup stops on `update --installed`'s `restart_first`.
-REFERENCE.md, *After an update*.
+per tip, and for pull requests once in `PR_EVERY`; a copy read in place (`in_place()`, its root has
+`.git`) is never checked or told. `update` writes and reaches the network, so it is not in
+`READ_ONLY`. `/sdlc:update` runs the `claude plugin` steps the script lists behind its WAIT, and
+setup stops on `update --installed`'s `restart_first`. REFERENCE.md, *After an update*.
 
 **Output checks: `artifact_gaps()`.** A plain request is the person's consent to the step it
 names, so no hook stands between a model and a skill's step; the script checks what a step
