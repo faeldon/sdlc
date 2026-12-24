@@ -427,11 +427,21 @@ ISSUE = "https://github.com/o/r/issues/12"
         (f"fixes [the bug]({ISSUE})", f"fixes [the bug](`{ISSUE}`)"),
         (f"fixes [the [old] bug](<{ISSUE}>)", f"fixes [the [old] bug](<`{ISSUE}`>)"),
         (f"fixes [#12]({ISSUE})", f"fixes [`#12`](`{ISSUE}`)"),
+        *(
+            (f"Fixes:\n{marker} {box} {ref}", f"Fixes:\n{marker} {box} `{ref}`")
+            for marker in ("-", "+", "*", "1.", "1)", "> -", "> *", "  -", "  *", "- 1.", "* -")
+            for box in ("[ ]", "[x]", "[X]")
+            for ref in ("#12", "o/r#12", "gh-12", ISSUE)
+        ),
+        ("> Fixes:\r\n>\r\n> - [ ] #12", "> Fixes:\r\n>\r\n> - [ ] `#12`"),
+        (f"Fixes:\n- [x]({ISSUE})", f"Fixes:\n- [x](`{ISSUE}`)"),
+        (f"Fixes:\n- [ ] [the bug]({ISSUE})", f"Fixes:\n- [ ] [the bug](`{ISSUE}`)"),
     ],
 )
 def test_a_pair_apart_by_a_marker_an_entity_or_a_link_is_defused(text, sent) -> None:
     """547: a list marker at a line start, an HTML entity and a link's text stand between a keyword
-    and its reference as white space does, and a second pass still adds nothing."""
+    and its reference as white space does, and a second pass still adds nothing. 556: so does a
+    task list's box after the marker, and a link whose text is `x` is still a link."""
     defused = sdlc._tracker_module("github").Tracker.defused
     assert defused(text) == sent
     assert defused(sent) == sent
@@ -446,6 +456,7 @@ def test_a_pair_apart_by_a_marker_an_entity_or_a_link_is_defused(text, sent) -> 
         "Fixed: 12 of them", "https://github.com/o/fix/issues/12", "",
         "the fix - #12", "a fix 1. #12", "Fix:\n1.5 #12", "Fix:\n- see #12", "fix & #12",
         "fixes [the bug](#12)", "fixes [the bug](https://example.com) in #12",
+        "see\n- [ ] #12", "Fix:\n- [ ] see #12", "Fix:\n- [y] #12", "the fix [ ] #12",
     ],
 )  # fmt: skip
 def test_prose_with_no_pair_is_sent_as_it_is(text) -> None:

@@ -53,10 +53,15 @@ REFERENCE = (
 )
 # One already in backticks, which `defused()` leaves alone, or a closing keyword, what stands after
 # it, and the reference right behind (532). Between them it takes white space, a colon, markdown's
-# marks, an HTML tag or entity, a list's markers at a line start, and a link's text before a URL
-# (547), and it errs towards a match: that costs a pair of backticks, where a miss closes somebody's
-# issue.
-LIST_MARKERS = r"[\r\n](?:[ \t>*]*(?:[-+]|[0-9]{1,9}[.)])(?=\s))+"
+# marks, an HTML tag or entity, a list's markers at a line start, each with a task's box after it or
+# none (556), and a link's text before a URL (547), and it errs towards a match: that costs a pair
+# of backticks, where a miss closes somebody's issue. A `*` marker is one of markdown's marks
+# already, so it is named only with a box: named alone too, a run of them would match in many ways,
+# slowly.
+TASK_BOX = r"[ \t]+\[[ xX]\](?=\s)"
+LIST_MARKERS = (
+    rf"[\r\n](?:[ \t>*]*(?:(?:[-+]|[0-9]{{1,9}}[.)])(?:{TASK_BOX}|(?=\s))|\*{TASK_BOX}))+"
+)
 ENTITY = r"&(?:[a-z][a-z0-9]*|#[0-9]+|#x[0-9a-f]+);"
 LINK_TEXT = r"\[(?:[^\[\]]|\[[^\[\]]*\])*\]\((?=\s*<?https?://)"
 CLOSING_PAIR_RE = re.compile(
