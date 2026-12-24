@@ -102,34 +102,12 @@ Cost: S
 Value: low
 Raised by: 540-fenced-prompts-arent-a-scaffold (correctness)
 
-## [2026-12-23-18] [nit] metrics.requirements() counts an indented wrapped id line as a requirement
-
-Left undone by 539-plain-numbered-requirements, filed as a nit when it landed: `metrics.requirements()` (`scripts/metrics.py`) counts an indented wrapped line opening `R1.`, `R1)` or `R1:` as an `R<n>` item, so close's `requirements=` for a plain-numbered spec holding one is wrong (1 instead of 3). The factory's reader no longer does; the two agree on every other plain spec tried.
-See .sdlc/work/539-plain-numbered-requirements/notes.md in its commit.
-
-Theme: correctness
-Paths: scripts/metrics.py
-Cost: S
-Value: low
-Raised by: 539-plain-numbered-requirements
-
 ## [2026-12-23-19] [idea] A numbered item with open bold past its R<n> id is read as a plain list
 
 Left undone by 539-plain-numbered-requirements, carried forward when it landed: code: [correctness] plugins/factory/scripts/factory.py:496: the rework narrowed `REQ_SHAPE_RE` on a `<n>.` line to `REQ_LABEL`, which needs either no bold or closed bold around just the id. So `1. **R1. Saving.** Keeps a draft.` no longer counts as an `R<n>` item, although `REQ_ITEM_RE` reads it.
 See .sdlc/work/539-plain-numbered-requirements/notes.md in its commit.
 Theme: correctness
 Raised 2026-12-23.
-
-## [2026-12-23-20] [nit] status's Bugs figures should count a shipped, unclosed change's fix as being built
-
-Left undone by 541-shipped-change-holds-its-seed, filed as a nit when it landed: pre-existing: scripts/sdlc.py:15373: `status`'s `■ Bugs` figures still read `a["open"]` alone, so a bug whose fix has shipped but not closed is still counted as open and pointed at `/sdlc:bug`, while Next up now counts it as being built.
-See .sdlc/work/541-shipped-change-holds-its-seed/notes.md in its commit.
-
-Theme: robustness
-Paths: scripts/sdlc.py
-Cost: S
-Value: low
-Raised by: 541-shipped-change-holds-its-seed
 
 ## [2026-12-23-21] [idea] Handback prints the facts for landing now or with others
 
@@ -170,20 +148,6 @@ Paths: scripts/board.py
 Cost: S
 Value: low
 Raised by: 542-github-remote-through-ssh-alias
-
-## [2026-12-23-24] [idea] A major release is the person's decision, never added up from changes
-
-Today a change's `impact: major` (anything renamed, removed or moved) makes the next release a
-major one, so retiring one skill made 2.2.0 a computed 3.0.0. A major version should mark a
-release that changes what the product is to its users: a new direction, or a body of capability
-that changes how they use it. Rename the change impact `major` to `breaking`, which raises the
-minor version and leads the release notes under Breaking changes, and make a major only ever a
-person's `/sdlc:release X.0.0`, planned in the direction doc's Next major release, which release
-shows beside the version it proposes. History's `impact: major` is read as `breaking` for good.
-This follows EffVer (JAX, Zarr, Matplotlib) and Django's practice of scheduled removals; the draft
-wordings are kept with the supervisor.
-Theme: release
-Raised 2026-12-23.
 
 ## [2026-12-24-1] [idea] Cut the evidence check's citation rules to what a guard needs
 
@@ -299,3 +263,14 @@ Raised 2026-12-24.
 Left undone by 543-release-removes-a-closed-proposals-branch, carried forward when it landed: A tracked name that isn't UTF-8 still raises in `_tracked_changes()` (`scripts/sdlc.py`), which reads `git diff --name-only -z` through `_git()`: an `after_bump` that stages such a file (`git add -A`) stops a release, local or through a pull request, with its files edited. It was so before 543. Reading it with replacement characters isn't enough: the paths go back to git to be added and put back, so they have to round-trip.
 See .sdlc/work/543-release-removes-a-closed-proposals-branch/notes.md in its commit.
 Raised 2026-12-24.
+
+## [2026-12-24-11] [nit] say close, not ship, deletes a fixed bug's register entry
+
+Left undone by 546-major-release-is-the-persons-decision, filed as a nit when it landed: pre-existing: [context] docs/REFERENCE.md:1027: it says `sdlc.py ship` deletes a fixed bug's register entry with the fix. Ship edits nothing in the register and only reports "close retires bug …"; `/sdlc:close` deletes the entry in the `Close` commit, as REFERENCE.md:976-982 already says. The edit is to replace "`sdlc.py ship` deletes it with the fix, and `/sdlc:close` writes" with "`/sdlc:close` deletes it in the `Close` commit and writes".
+See .sdlc/work/546-major-release-is-the-persons-decision/notes.md in its commit.
+
+Theme: docs
+Paths: docs/REFERENCE.md
+Cost: S
+Value: med
+Raised by: 546-major-release-is-the-persons-decision
