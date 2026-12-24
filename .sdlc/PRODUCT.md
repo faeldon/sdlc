@@ -37,6 +37,10 @@ the person running it keeps paying.
 - O6. **Trusted autonomy.** A factory-built change stops its person only for what needs them, and
   escapes no more often than one built by hand. Measured by: stops above target and the escape
   rate, factory against manual, per window
+- O7. **Simple harness.** The plugin dictates less with each release: what it says to the model
+  shrinks, and what Claude Code does itself is no longer done by the plugin. Measured by: the
+  tokens of every SKILL.md, side file, agent prompt and orienting.md per release, and the plugin
+  parts replaced by a built-in
 
 ## Bets
 

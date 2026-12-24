@@ -28,50 +28,54 @@
 
 ## Since the last retrospective
 
-- G7 carried: 117 of 117 changes this window were factory-built, and 122 of the 126 the five listed
-  hosts closed (one machine's sample). 3 of 117 landings approved themselves. What's left is trust:
-  escapes rose (G9).
-- G8 carried: a Tier 1 change costs less, a median $2.99 (n 59) from $4.64, a Tier 2 more, $12.50
-  (n 58) from $9.70, and stops sit under O3's target (Tier 2 median 3 against 4, Tier 1 1). A gate
-  round takes 473 seconds (n 190) against 383, but its wait fell from 254 to 10.
-- G9 carried: spurious stops fell from 1.23 to 0.67 per change, but escapes rose from 0.02 to 0.09
-  per change (11 of 117; 0.06 against 0.04 counted by close), all from Tier 2 factory changes, and
-  no escaping change's review named its bug.
-- G10 carried: no change landed by autopilot this window (0 of 117).
-- M24 dropped: its seeds shipped (237, 310, 336, 339, 348) and a gate's wait fell from 254 to 10
-  seconds, but a round still takes 473; at 6% of lead time the gate is no longer the lever.
-- M25 dropped: its seeds shipped through the supervised factory, so no theme was left for
-  autopilot's first run; G10 carries the aim.
-- M31 done: 337, then 402, 414, 441, 473 and 477; spurious stops 0.67 per change from 1.23, never
-  ran 47 of 78 from 41 of 54. The rest is M33's.
-- M32 done: 338 moved the hold and wait code into `holding.py`.
+- G7 carried: 58 of 59 changes this window were factory-built, and 2 of the 3 the host repos
+  closed (one machine's sample). No landing approved itself (0 of 58: 57 the person's, 1 shipped
+  by hand), so what's left is a batch clear enough to land without asking.
+- G8 carried: a Tier 1 change costs a median $2.53 (n 25) from $2.99, a Tier 2 $14.47 (n 34) from
+  $12.50, and a Tier 2's stops rose to a median 4.5 against O3's target of 4 (Tier 1 2.5). A gate
+  round takes 345 seconds (n 80) from 473, since rounds run `./check.sh --round`.
+- G9 carried: spurious stops rose to 0.81 per change from 0.67 (47 in 33 of 58 changes), never
+  ran 23 of them and the behaviour check 22 of those. Escapes by report date rose to 0.12 per
+  change from 0.08, but 6 of the 7 came from changes closed before this window; this window's own
+  changes have escaped at 0.02 (1 of 59) so far, none yet past the 28-day horizon.
+- G10 carried: no change landed by autopilot this window (0 of 58).
+- M33 revised → M36: its seeds shipped (481, 490), yet spurious stops rose to 0.81 per change, never
+  ran 23 of 47. Reading one more citation shape after each stop hasn't held; M36 removes the
+  citation rules instead.
+- M34 carried: its seeds shipped (489, 492, 493). By report date escapes are 0.12 per change (7 of
+  59), 6 of them from changes closed before the window; by close this window's are 0.02 (1 of 59).
+  What's left is reading this window's changes by close once they pass the horizon.
+- M35 done: 491, 500 and 495 moved the machine, train, patch-round and record code out;
+  `factory.py` shrank from 15,285 to 13,815 lines.
 
 ## Where we are
 
-117 changes closed in nine days (336–479), every one through the factory and all measured, and
-two releases went out, v1.15.0 and v2.0.0 today, a median of 1.7 days after each change landed.
-Claude Code moved from 2.1.332 to 2.1.353, Fable and Haiku runs appeared, and the plugin moved from
-1.13.0 to 2.0.0 underneath, so read every trend below as a hint.
+59 changes closed in under four days (480–542), 58 through the factory, 1 by hand, all measured,
+and two releases went out, v2.1.0 and v2.2.0, a median of 0.9 days after each change landed.
+Claude Code moved from 2.1.347 to 2.1.357, Opus 5.6 and Sonnet 5.6 runs appeared, and the plugin
+moved from 2.0.0 to 2.1.0 underneath, so read every trend below as a hint.
 
-- **Delivery:** the median factory lead time is 182 minutes (n 117), 108 at Tier 1 and 272 at
-  Tier 2. Idle is 36% of it, ready and waiting 29%, agents 22%, landing 9%; 92% of the ready wait
-  has no timed cause. Two changes ran at once at the median, three at most.
-- **Gate:** a round's median is 473 seconds (n 190) and the landing tip's 494 (n 81), but a gate
-  waits a median of 10 seconds for the machine, from 254.
-- **Stops and decisions:** questions rose from 0.55 to 0.69 per change (18 blocking, 43 defaults,
-  20 looks); the person kept 41 of 43 defaults. Spurious stops are 0.67 per change, never ran 47
-  of 78 of them, 37 the behaviour check's.
-- **Review and escapes:** 11 escapes from 9 changes, all Tier 2 and factory-built, 456 the source
-  of two found today (480, 483); 32 of the window's bugs tied to no change. The test review raised
-  74 important findings in 59 changes, most a requirement with no test that would fail.
-- **Cost:** $999 in all; 16% of it waste, $108 of that rework, more than half of it test and docs
-  rounds. Builds pass first time at 43% at Tier 1 and 8% at Tier 2.
-- **Code:** code grew from 49,305 to 63,187 lines and tests from 79,390 to 108,092. `factory.py`
-  (15,285, +4,501) and `sdlc.py` (14,362, +1,920) are the largest; `factory_records.py` was touched
-  by 26 changes, `landing.py` and `AGENTS.md` by 27, `sdlc.py` by 36.
-- **Nits:** none open.
-- **Users:** the plugin ran in five host repos on this machine, which closed 126 changes, 122 of them
-  factory-built; 11 of this window's changes came from findings there, among them #474 and #482.
+- **Delivery:** the median factory lead time is 183.5 minutes (n 58), 102 at Tier 1 and 288.5 at
+  Tier 2. Agents are 29% of it, ready and waiting 27%, landing 27%, idle 14%; 59% of the ready
+  wait has no timed cause. Three changes ran at once at the median, six at most.
+- **Gate:** a round's median is 345 seconds (n 80) from 473, waiting 25 for the machine; the
+  landing tip's is 438 (n 49) from 494.
+- **Stops and decisions:** questions are 0.71 per change (41: 5 blocking, 15 defaults, 21 looks),
+  and the person kept 13 of 15 defaults. Spurious stops are 0.81 per change, never ran 23 of 47.
+- **Review and escapes:** 7 escapes reported, all from Tier 2 factory changes, and no escaping
+  change's review named its bug; 9 of the window's bugs are tied to no change. The test review
+  raised the most important findings in round 1 (17), then docs (14) and code (11).
+- **Cost:** $658 in all, $582 of it Tier 2; 17% of it waste, $87 of that rework.
+- **Code:** code grew from 63,187 to 70,360 lines and tests from 108,092 to 128,293.
+  `scripts/closing.py` more than doubled, 1,844 to 4,374, with landing and releasing through a pull
+  request; `sdlc.py` grew 1,071 lines to 15,433. `docs/REFERENCE.md` was touched by 20 changes and
+  `landing.py` by 16 within two days.
+- **Prose:** the build skill is the largest at 12,744 tokens, with 11,062 more in its seven side
+  files, and `orienting.md` is printed whole after every summary.
+- **Nits:** 7 open, 5 of them robustness, none older than a day.
+- **Users:** nine host repos on this machine were read; they closed 3 changes this window, 2
+  factory-built, all Tier 1. 7 of this window's changes came from findings there.
+- **Follow-through:** all 12 seeds and 3 milestones the last retrospective set were done.
 
 ## Goals
 
@@ -84,18 +88,24 @@ Claude Code moved from 2.1.332 to 2.1.353, Fable and Haiku runs appeared, and th
   its escapes and stops are read beside the hand-built changes' (O6)
 - G10. Autopilot runs a bounded goal unattended, and what it lands is read beside the supervised
   factory's: its stops, escapes and cost (O3, O6)
+- G11. The plugin dictates less with each release: it keeps what controls what a model may do,
+  removes what dictates how it works, and leaves to Claude Code what Claude Code does itself, with
+  escapes, rework and stops watched after each removal (O7, O5)
 
 ## Milestones
 
-### M33. A false stop is rare
+### M36. The factory's first prescriptions are removed
 
-The evidence check reads a quoted, escaped or piped call as the shell ran it, and the commonest
-never-ran shape left is found and fixed. Spurious stops fall under 0.3 per change, and never ran
-under a third of them.
+The design rule is in AGENTS.md and the review, and the first prescriptions are removed one at a
+time, each watched at the next retrospective and put back if escapes, rework or stops rise: the
+evidence check's citation rules, `orienting.md`'s and the build skill's how-to-think prose, the
+fixed reviewer panel at light depth, and a required `plan.md` at Tier 2. `factory.py agent` is
+weighed against Claude Code's background sessions and messages. Spurious stops fall under 0.3 per
+change once the citation rules go.
 
-Groups: 481, 2026-12-20-7
+Groups: 2026-12-23-23, 2026-12-24-1, 2026-12-24-2, 2026-12-24-3, 2026-12-24-4, 2026-12-24-5
 
-Serves: G9, O3
+Serves: G11, O7
 
 ### M34. Escapes fall back under 0.05 per change
 
@@ -107,14 +117,9 @@ Groups: 2026-12-20-9, 2026-12-20-8, 2026-12-20-10
 
 Serves: G9, O6
 
-### M35. The factory's machine, landing and record code each have their own module
+### ~~M33. A false stop is rare~~ Revised → M36: its seeds shipped (481, 490), but spurious stops rose to 0.81 per change; the citation rules are removed rather than read one more shape at a time
 
-The machine slot and admission code leaves `factory.py`, `landing.py`'s train and patch rounds
-leave `landing.py`, and core reads a run's records without copying each rule by hand.
-
-Groups: 2026-12-20-12, 2026-12-20-13, 2026-12-20-14
-
-Serves: G8, G9
+### ~~M35. The factory's machine, landing and record code each have their own module~~ Done: 491, 500 and 495; `factory.py` 15,285 to 13,815 lines
 
 ### ~~M24. The gate stays quick with two at once~~ Dropped: its seeds shipped and a gate's wait fell from 254 to 10 seconds, but a round still takes 473; at 6% of lead time the gate is no longer the lever
 
@@ -164,34 +169,42 @@ Serves: G8, G9
 
 ## Proposed intents
 
-None proposed.
+- I1. Add the simple-harness principles and their bet to the product doc
 
 ## Next major release
 
-None planned: 2.0.0 went out today. 2026-12-20-17, retiring `sdlc-factory:spec` and `lookup`,
-would be the next one's if it is built.
+None planned. 517 retired `sdlc-factory:spec` in 2.2.0, a minor release by the person's call, and
+546, building now, makes every major release the person's decision, never added up from the
+changes' impacts. A major would mark a release that changes how the plugin is used: G11's
+removals, once they settle, could be one.
 
 ## Dropped findings
 
-- **The work mix** (the Value insight): debt 43%, fixes 31%, capability 26%, no process work; with
-  every recommendation of the last retrospective followed through, the balance is the person's
-  call, not a seed.
-- **The none-serving `tests` theme** (6 changes serve no outcome): the suite's speed is this repo's
-  own gate, which G8 already names; not an aim for users.
-- **Repeats beyond the three seeded** (44 paths touched by 3 or more changes within 7 days): the
-  rest are `sdlc.py`, the shared docs and the skills every feature passes through, touched because
-  the work is there, not churn; `factory_records.py`, `landing.py` and `AGENTS.md` are seeded.
-- **Rework questions:** 267 blame matches, most 355's and 359's machine lines taken on by their own
-  follow-ups inside the window: planned, and M35 takes the machine code's seam.
-- **A test-times pass:** the timed suite ran out its 600 seconds while three factory runs held the
-  machine; 2026-12-20-18 takes the drifted tests, and the next retrospective times the suite on an
-  idle machine.
-- **The rules added** (one required field, the intent's `## Adds or removes`, from 430): too new to
-  weigh against the stops.
-- **The three largest skills** (retro, ship, intent): no deterministic step found in them before,
-  and no new one in this window's changes; not read again.
-- **Spend outliers** (349, 362 and others): test-harness and revert changes with few code lines,
-  whose size explains them.
-- **One commit outside a change** (207a4a8a, the adoption test reading no global git config): a
-  single fix, not a pattern.
-- **Nits:** none open.
+- **The release-rate rise** (escapes 0.12 per change by report date, from 0.08, n 59): 6 of the 7
+  came from changes closed before the window, whose review M34's seeds have since changed, and
+  this window's own changes escaped at 0.02 (1 of 59) against 0.09 (10 of 117) before. Tightening
+  the review now would answer the last window's changes; M34 reads them by close next time.
+- **`closing.py` more than doubled** (1,844 to 4,374 lines): the growth is landing and releasing
+  through a pull request, whose last changes (536, 543) are still landing; weigh a split once S2
+  is done, beside the module's churn then.
+- **The tier mix** (34 of 59 Tier 2, against the bet that most changes are Tier 1): this window's
+  Tier 2s are mostly pull-request landing, which changes what a host's records mean and is always
+  Tier 2; read again next window.
+- **The landing share** (27% of lead time, from 9%): it includes the trains' tip gates and
+  resolves, and no cause inside it is timed; 2026-12-23-21 takes the ready wait beside it.
+- **Repeats** (28 paths touched by 3 or more changes within 7 days): `landing.py` (16) was split
+  by M35 in this window; the rest are `sdlc.py`, the shared docs and the skills every feature
+  passes through, touched because the work is there.
+- **Rework questions** (147 blame matches): most are 491's, 495's and 500's module moves taking
+  over lines earlier changes wrote, planned under M35, not undeclared fixes.
+- **A test-times pass:** the timed suite ran out its 600 seconds again while factory runs held the
+  machine; 2026-12-24-6 takes the drifted tests, and no test is named for its time.
+- **The rule added** (the review bullet "A new rule blind to a kind already there", 489): too new
+  to weigh against the stops.
+- **Spend outliers** (502, 503, 506, 508 and others): test, shim-removal and status changes with
+  few code lines, whose size explains them.
+- **`Bash:uv` errors** (149 of 1,412 calls, 0.11): mostly a test run red before its code, the
+  builder's test-first step.
+- **The three largest skills** (build, intent, ship): build's is M36's (2026-12-24-2); intent's
+  and ship's hold no deterministic step their scripts don't already take.
+- **Nits:** 7 open, none past the threshold, the oldest a day old.

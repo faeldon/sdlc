@@ -19,6 +19,7 @@ Raised 2026-12-22.
 
 Left undone by 532-pr-landing-hardening, carried forward when it landed: `defused()` quotes a reference that stands right after a closing keyword. A link whose text is words, "fixes [the crash](https://github.com/o/r/issues/12)", has the words between the two, so its URL is left as it is. Whether GitHub closes an issue by such a link can't be told offline: try it beside the quoted reference in the throwaway repo the spec's Verification names.
 See .sdlc/work/532-pr-landing-hardening/notes.md in its commit.
+Theme: landing
 Raised 2026-12-23.
 
 ## [2026-12-23-3] [nit] the characters allowed between keyword and reference leave out list markers, so "Fixes:\n- #12" and "Fixes:\n1.
@@ -154,6 +155,7 @@ Raised by: 539-plain-numbered-requirements
 
 Left undone by 539-plain-numbered-requirements, carried forward when it landed: code: [correctness] plugins/factory/scripts/factory.py:496: the rework narrowed `REQ_SHAPE_RE` on a `<n>.` line to `REQ_LABEL`, which needs either no bold or closed bold around just the id. So `1. **R1. Saving.** Keeps a draft.` no longer counts as an `R<n>` item, although `REQ_ITEM_RE` reads it.
 See .sdlc/work/539-plain-numbered-requirements/notes.md in its commit.
+Theme: correctness
 Raised 2026-12-23.
 
 ## [2026-12-23-20] [nit] status's Bugs figures should count a shipped, unclosed change's fix as being built
@@ -193,6 +195,7 @@ built once the retro has written that section. Decided 2026-12-23, after Boris C
 bitter-lesson remarks, to adopt it as philosophy, remove scaffolding by default, and watch the
 retro's figures rather than run A/B experiments.
 Theme: simplification
+Priority: high
 Raised 2026-12-23.
 
 ## [2026-12-23-22] [nit] The board shows no issue links for a remote reached through an SSH alias
@@ -219,3 +222,87 @@ This follows EffVer (JAX, Zarr, Matplotlib) and Django's practice of scheduled r
 wordings are kept with the supervisor.
 Theme: release
 Raised 2026-12-23.
+
+## [2026-12-24-1] [idea] Cut the evidence check's citation rules to what a guard needs
+
+The evidence check stops a builder report or behaviour check whose cited command doesn't match, as
+cited, a call the session ran. Each never-ran stop so far was answered by reading one more shape
+(337, 402, 414, 441, 473, 477, then 481 and 490 under M33), and spurious stops rose all the same,
+to 0.81 per change from 0.67 (47 in 33 of 58 changes), never ran 23 of them and the behaviour
+check 22 of those. Bug 2026-12-23-17 is the `cd` shape, and 540 was shipped by hand over it. Keep
+the guard, a claim resting on a command that ran and its exit, and drop the rules on how a citation
+is worded, matching a cited command to the session's own calls by what ran. Watch escapes, rework
+and stops at the next retrospective, and put the rules back if one rises.
+After: 2026-12-23-23
+Theme: simplification
+Raised by the retrospective of 2026-12-24.
+
+## [2026-12-24-2] [idea] Cut orienting.md and the build skill to a goal and the facts the scripts print
+
+The supervisor's prose is the plugin's largest: the build skill's SKILL.md is 12,744 tokens and
+its seven side files 11,062 more, and `orienting.md` (12,509 bytes) is printed whole after every
+summary. The build skill was edited by 8 of the window's 59 changes and `orienting.md` by 7. Much
+of it says how to weigh and word what the scripts already print (status, sweep, verdicts, start's
+question). Cut `orienting.md` to the goal and the reads, and the build skill's steps to what the
+script doesn't already decide, keeping every WAIT and every guard. O7 measures these tokens per
+release; watch stops and escapes at the next retrospective.
+After: 2026-12-24-1
+Theme: simplification
+Raised by the retrospective of 2026-12-24.
+
+## [2026-12-24-3] [idea] Let the builder lay out its own review at light depth
+
+At light depth the factory runs a fixed panel (code and behaviour, test for a Tier 2, docs when a
+path calls for it) whatever the diff holds. Reviewers were the window's most runs after the
+builder (at Tier 2, behaviour 103, code 63, test 63, docs 59, security 49). Let the builder name
+the reviewers its diff needs at light depth, the script keeping the full panel for a sensitive path
+and refusing a list that leaves out one a rule requires. Watch escapes at the next retrospective,
+now 0.12 per change by report date, and put the panel back if they rise.
+After: 2026-12-24-2
+Theme: simplification
+Raised by the retrospective of 2026-12-24.
+
+## [2026-12-24-4] [idea] Make plan.md the builder's choice at Tier 2
+
+A Tier 2 change must have a `plan.md` (`TIER_ARTIFACTS`), which under the factory the builder
+writes and no person reads before it builds. Requiring the file dictates how the builder organises
+its work. Make it optional for a factory build, kept where the builder writes one, with vet and the
+board reading its absence as sound; the spec stays required. It changes what a Tier 2 needs, so it
+is a Tier 2 change itself.
+After: 2026-12-24-3
+Theme: simplification
+Raised by the retrospective of 2026-12-24.
+
+## [2026-12-24-5] [idea] Weigh factory.py agent against Claude Code's background sessions
+
+`factory.py agent` starts every agent as a headless claude session, files its reply and keeps its
+session for resuming. Claude Code now offers background sessions, `claude agents` and messages
+between sessions, which may do part of that. Evaluate which parts a built-in covers and which are
+guards to keep (the vouched records, the HEAD check, the machine slots). No snapshot of Claude
+Code's built-ins was taken this window, so take one with `sdlc.py harness --probe` first. An
+evaluation, never a swap.
+After: 2026-12-23-23
+Theme: simplification
+Raised by the retrospective of 2026-12-24.
+
+## [2026-12-24-6] [idea] Look again at ten tests their code moved past
+
+Ten tests' code changed in 9 to 12 later changes since each was last touched: test_factory_sweep
+and test_factory_depth (last 517), test_prompts (511), test_deploy (516), test_factory_seed,
+test_lifecycles and test_patch_lifecycle (523), test_metrics (518), test_patch_round (519) and
+in_process (529). Look again at each in one change (merge, rewrite, move or delete it), whose
+review decides. The timed suite again ran out its 600 seconds while factory runs held the
+machine, so no test is named for its time.
+Theme: tests
+Raised by the retrospective of 2026-12-24.
+
+## [2026-12-24-7] [idea] A check never greps a multi-word phrase as one line of prose
+
+The test review's commonest important finding this window was a check that couldn't fail: 16 of
+its 17. Four were a multi-word phrase grepped against one line of a doc, which breaks on a rewrap
+or can't fail (524 F2, 529 F4, 533 F5 fixed, 511 F3 answered wrong), and the same shape is a nit in
+three of the five reviews of changes that escaped (241 F5, 456 F8, 488 F4). Make it a refusal the
+script makes rather than a finding a reviewer keeps raising: vet, or land-check, flags a
+`checks.md` command that greps a phrase of several words in a `.md` file.
+Theme: tests
+Raised by the retrospective of 2026-12-24.
