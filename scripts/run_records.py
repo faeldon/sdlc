@@ -3093,10 +3093,12 @@ def placeholders(text: str, root: Path, main: Path) -> str:
 
 def _marked(text: str, path: Path, mark: str) -> str:
     """`text` with `path` written as `mark`, as given and resolved, in its POSIX form too, only as
-    a whole path: never inside a longer one."""
+    a whole path: never inside a longer one, nor right after a mark, whose path it is part of
+    (548), so a text marked twice reads as it did once. Any other `>`, a redirect's, is no mark."""
     forms = {str(path), path.as_posix(), str(path.resolve()), path.resolve().as_posix()}
+    marks = "".join(f"(?<!{re.escape(m)})" for m in (CLONE_MARK, HOME_MARK, TMP_MARK, USER_MARK))
     for form in sorted(forms - {"", "/", "."}, key=len, reverse=True):
-        text = re.sub(rf"(?<![\w.-]){re.escape(form)}(?![\w-])", mark, text)
+        text = re.sub(rf"(?<![\w.-]){marks}{re.escape(form)}(?![\w-])", mark, text)
     return text
 
 

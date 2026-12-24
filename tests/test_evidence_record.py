@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -2172,10 +2173,16 @@ def test_a_failed_call_s_move_away_still_leaves(tmp_path) -> None:
         assert len(found) == 1 and factory.evidence.CITED_NEVER_RAN in found[0], into
 
 
-def test_a_failed_call_s_move_into_a_scratch_directory_moves_nothing(tmp_path) -> None:
+@pytest.mark.parametrize("temp", [None, "/tmp"], ids=["own-temp", "linux-temp"])
+def test_a_failed_call_s_move_into_a_scratch_directory_moves_nothing(
+    tmp_path, monkeypatch, temp
+) -> None:
     """544: 540's shape. A scratch-repo step that moved under `<tmp>` and exited non-zero, with no
     reset line, leaves the session at home, so the command run bare after it, cited led by a `cd`
-    home, is judged by that run's own exit. The step itself still didn't run at home."""
+    home, is judged by that run's own exit. The step itself still didn't run at home. The same
+    whether the temp folder is this machine's own or Linux's `/tmp` (548)."""
+    if temp:
+        monkeypatch.setattr(tempfile, "tempdir", temp)
     step = "perl -ni -e 'print unless /^```/' spec.md && uv run sdlc.py vet --strict"
     home = f"cd <path-to-clone>/.claude/worktrees/{NAME} && {PYTEST}"
     for into in ("<tmp>/tmp.a1/host", '"<tmp>/tmp.a1/a host/"'):

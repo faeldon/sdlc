@@ -459,6 +459,49 @@ def test_a_path_is_marked_only_as_a_whole_path(tmp_path, monkeypatch) -> None:
     assert filed == f"<tmp>/x and <tmp>, then /var{temp}/y and {temp}foo/z\n", filed
 
 
+def _temp_at_tmp(tmp_path: Path, monkeypatch, resolved: str) -> Path:
+    """A change's checkout on a machine whose temp folder is `/tmp`, which resolves to `resolved`,
+    whatever this machine's own is."""
+    real = Path.resolve
+
+    def resolve(self: Path, strict: bool = False) -> Path:
+        return Path(resolved) if self == Path("/tmp") else real(self, strict)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+    monkeypatch.setattr(tempfile, "tempdir", "/tmp")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    return _change(tmp_path)
+
+
+def test_a_path_right_after_a_mark_is_not_marked_again(tmp_path, monkeypatch) -> None:
+    """548: with the temp folder at `/tmp`, as on Linux, `mktemp -d`'s `/tmp/tmp.a1` is marked
+    once however often its text is, and a path after any other mark is part of that mark's."""
+    root = _temp_at_tmp(tmp_path, monkeypatch, "/tmp")
+    once = factory._placeholders("cd /tmp/tmp.a1/host\n", root)
+    assert once == "cd <tmp>/tmp.a1/host\n"
+    assert factory._placeholders(once, root) == once
+    for kept in ("<path-to-clone>/tmp/x", "<home>/tmp/x", "<tmp>/pytest-of-<user>/tmp.a1"):
+        assert factory._placeholders(kept, root) == kept
+
+
+def test_a_temp_folder_with_two_spellings_is_marked_once(tmp_path, monkeypatch) -> None:
+    """548: on a Mac with `TMPDIR=/tmp`, `/tmp` is a link to `/private/tmp`: a path marked by the
+    longer spelling isn't marked again by the shorter."""
+    root = _temp_at_tmp(tmp_path, monkeypatch, "/private/tmp")
+    text = "/private/tmp/tmp.a1 and /tmp/tmp.a1\n"
+    assert factory._placeholders(text, root) == "<tmp>/tmp.a1 and <tmp>/tmp.a1\n"
+
+
+def test_a_redirect_s_path_is_still_marked(tmp_path, monkeypatch) -> None:
+    """548: only a mark's own `>` keeps the path after it: a redirect's doesn't, nor does a line's
+    start, a space, a quote or an `=`."""
+    root = _temp_at_tmp(tmp_path, monkeypatch, "/tmp")
+    text = "/tmp/a >/tmp/b 2>>/tmp/c '/tmp/d' \"/tmp/e\" F=/tmp/f /var/tmp/g /tmpfoo\n"
+    assert factory._placeholders(text, root) == (
+        "<tmp>/a ><tmp>/b 2>><tmp>/c '<tmp>/d' \"<tmp>/e\" F=<tmp>/f /var/tmp/g /tmpfoo\n"
+    )
+
+
 def test_every_reply_is_filed_without_this_machine_s_paths(
     tmp_path, capsys, claude, monkeypatch
 ) -> None:

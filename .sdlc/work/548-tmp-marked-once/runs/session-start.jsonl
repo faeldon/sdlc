@@ -1,0 +1,4 @@
+{"session": "4bc2f171-1bf4-4da3-ad71-c184066a9557", "role": "builder", "model": "opus", "effort": "medium", "model_from": "config"}
+{"session": "76755654-9377-45f5-a4bd-ef5a2d955cfe", "role": "behaviour", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "a3d586b9-0fe6-4936-b55d-6e4f1f4741a2", "role": "approver", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "f53111fd-29c3-4d49-a0dc-8a0332426cc7", "role": "behaviour", "model": "sonnet", "effort": "medium", "model_from": "config"}
