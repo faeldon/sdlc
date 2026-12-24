@@ -57,19 +57,6 @@ After: 2026-12-23-10
 Theme: landing
 Raised 2026-12-23.
 
-## [2026-12-23-12] [idea] Seed notes written when an idea or bug is filed
-
-/sdlc:idea and /sdlc:bug keep the entry short (title, a few lines of what and why, a bug's way
-to see it, its key lines) and write the seed's design notes to an ignored
-.sdlc/reports/notes/<id>.md when there is more than the entry says: a summary of what was
-discussed and decided, or the supervisor's reading marked as such, shown in the filing question
-so the yes confirms it; /sdlc-factory:build and /sdlc:intent pick them up for the spec. Today
-notes are written only on the factory's seed path at build time, when the discussion may be gone
-from the session. A seed nothing was discussed about, and an obvious one, gets no notes; notes
-stay uncommitted as 486 decided, and a retired seed's notes go with it.
-Theme: register
-Raised 2026-12-23.
-
 ## [2026-12-23-13] [idea] Grill an unclear idea before filing it, and split one into several seeds
 
 /sdlc:idea offers a grilling before filing an idea that is ambiguous or complex and wasn't
@@ -92,15 +79,6 @@ Raised 2026-12-23.
 `test_agents_md_architecture_stays_a_map` caps AGENTS.md's `## Architecture` section at 400 lines. Each open change can fit under it alone, yet fail it once they stack: a train then ejects the later one at its gate, and someone trims the map by hand before it can land. `start` or `land-check` could add up the open changes' net lines in that section and warn before the train, so the trim is made in one change while it is still being built. Seen 2026-12-23, when 533, 534, 535 and 537 added 19 lines to a 394-line section and 534 was ejected.
 Theme: landing
 Raised 2026-12-23.
-
-## [2026-12-23-16] [nit] `_scaffold_left()` still reads prompt lines inside a fence
-
-A written spec whose fenced example quotes one of the spec template's own prompt lines word for word is still refused as `template text left`. The case 540 fixed, the author's own placeholder lines, is done.
-Theme: robustness
-Paths: scripts/sdlc.py
-Cost: S
-Value: low
-Raised by: 540-fenced-prompts-arent-a-scaffold (correctness)
 
 ## [2026-12-23-19] [idea] A numbered item with open bold past its R<n> id is read as a plain list
 
