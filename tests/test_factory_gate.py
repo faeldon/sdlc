@@ -40,6 +40,7 @@ from factory_helpers import (
     _load,
     _main_moves,
     _on_main,
+    _recorded,
     _round,
     _run,
     _verdicts,
@@ -1357,22 +1358,336 @@ def test_a_ctrl_c_ends_the_whole_tree(tmp_path) -> None:
     assert proc.wait(timeout=10) is not None
 
 
+# ---------------------------------------------------- a check stands for the round's gate (559)
+
+
+def _counted(tmp_path: Path, then: str = "true") -> tuple[str, Path]:
+    """A check command that adds a line to a file outside the repo each time it runs, and `then`
+    after it; and that file."""
+    ran = tmp_path / "ran"
+    return f'echo ran >> "{ran.as_posix()}"; {then}', ran
+
+
+def _times(ran: Path) -> int:
+    return len(ran.read_text(encoding="utf-8").splitlines()) if ran.exists() else 0
+
+
+def _checked(root: Path, capfd, code: int = 0) -> None:
+    assert factory.cmd_check(root, "008") == code, capfd.readouterr()
+    capfd.readouterr()
+
+
+def _snapped(root: Path, capfd, n: int = 1) -> dict:
+    code, out = _run(capfd, factory.cmd_snapshot, root, "008", n)
+    assert code == 0 and (root / out["snapshot"]).is_file(), out
+    return out
+
+
+def _ledger(root: Path) -> Path:
+    return Path(factory._slot_dir(root)) / factory.run_records.RECORDS_LEDGER
+
+
+def _check_rows(root: Path) -> list[dict]:
+    path = _ledger(root)
+    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    return [row for row in map(json.loads, lines) if "check" in row]
+
+
+def _attempts(root: Path, name: str = "round-1.gate.md") -> list[dict]:
+    path = root / ".sdlc" / "work" / NAME / "build" / name
+    return (factory.read_gate_file(path) or {"attempts": []})["attempts"]
+
+
+def test_a_check_records_what_it_ran_in_the_ledger(tmp_path, capfd) -> None:
+    """559 R1: a green and a red `check` each append one ledger row, with what it ran, on which
+    tree and for how long, that vouches for no record and is no person's or `closes:` row."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    red = tmp_path / "red"
+    command = f'test ! -e "{red.as_posix()}"'
+    _gate_config(root, command)
+    (root / "new.txt").write_text("new\n", encoding="utf-8")
+    _checked(root, capfd)
+    tree = factory.worktree_tree(root)
+    red.touch()
+    _checked(root, capfd, 1)
+    rows = _check_rows(root)
+    assert len(rows) == 2, rows
+    green, failed = rows
+    keys = {"change", "check", "exit", "command", "tree", "untracked", "seconds", "python", "at"}
+    for row, verdict, code in ((green, "PASS", "0"), (failed, "FAIL", "1")):
+        assert set(row) == keys, row
+        assert (row["change"], row["check"], row["exit"]) == (NAME, verdict, code), row
+        assert (row["command"], row["untracked"]) == (command, 1), row
+        assert row["seconds"] >= 0 and row["python"], row
+        assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", row["at"]), row
+    moved = _git(root, "diff-tree", "-r", "--name-only", green["tree"], tree).splitlines()
+    assert all(p.startswith(f".sdlc/work/{NAME}/runs/") for p in moved), moved
+    assert "new.txt" in _git(root, "ls-tree", "-r", "--name-only", green["tree"]).splitlines()
+    record = folder / "build" / "round-1.gate.md"
+    record.parent.mkdir()
+    for row in rows:
+        record.write_text(json.dumps(row) + "\n", encoding="utf-8")
+        assert not factory.vouched(root, folder, record)
+    assert factory.person_rows(root, folder) == [] and factory.recorded_closes(folder) == []
+
+
+@pytest.mark.parametrize("case", ["exit", "timeout", "edits"])
+def test_only_a_pass_by_the_gates_rule_counts(tmp_path, capfd, monkeypatch, case) -> None:
+    """559 R2: a check that exits non-zero, runs past `GATE_TIMEOUT` or edits a tracked file is a
+    `FAIL` row, and the round's gate is still owed after the report and its snapshot."""
+    root = _change(tmp_path)
+    command = {"exit": "exit 3", "timeout": "exec sleep 5", "edits": "echo more >> README.md"}
+    _gate_config(root, command[case])
+    if case == "timeout":
+        monkeypatch.setattr(factory, "GATE_TIMEOUT", 0.5)
+    _checked(root, capfd, {"exit": 3, "timeout": 1, "edits": 0}[case])
+    [row] = _check_rows(root)
+    said = {"exit": "3", "timeout": "timeout", "edits": "0"}[case]
+    assert (row["check"], row["exit"]) == ("FAIL", said), row
+    _build_report(root, 1)
+    gate = _snapped(root, capfd)["gate"]
+    assert gate["taken"] is False and "fail" in gate["why"], gate
+    assert _verdicts(root, capfd)["next"] == "gate" and _attempts(root) == []
+
+
+def test_a_check_whose_row_cant_be_written_says_so_and_counts_for_nothing(tmp_path, capfd) -> None:
+    """559 R3: with a ledger nothing can append to, `check` keeps its code and its output, says so
+    in one stderr line, and nothing counts."""
+    root = _change(tmp_path)
+    _gate_config(root, "echo base-ran")
+    _ledger(root).mkdir()
+    assert factory.cmd_check(root, "008") == 0
+    said = capfd.readouterr()
+    assert said.out == "base-ran\n", said
+    lines = [x for x in said.err.splitlines() if "counts for nothing" in x]
+    assert len(lines) == 1 and lines[0].startswith(f"{NAME}: "), said.err
+    _ledger(root).rmdir()
+    _build_report(root, 1)
+    assert "gate" not in _snapped(root, capfd)
+    assert _verdicts(root, capfd)["next"] == "gate"
+
+
 @pytest.mark.portable
-def test_a_green_check_writes_nothing_and_never_clears_the_gate(tmp_path, capfd) -> None:
-    """155 R5: a green `check` writes no record, leaves the folder as it was, and `verdicts`
-    still asks for the gate: the script's gate stays the one proof of the suite."""
+def test_a_green_check_is_taken_as_the_rounds_gate(tmp_path, capfd) -> None:
+    """559 R3, R4, R5, R6: a green `check` writes no gate record; once the builder has reported,
+    the round's snapshot takes it as a vouched `PASS` in the gate's shape, `From: check` in the
+    place of `Seconds:` and `Waited:`, and the round goes to review, the command run once."""
+    root = _change(tmp_path)
+    command, ran = _counted(tmp_path)
+    _gate_config(root, command)
+    folder = root / ".sdlc" / "work" / NAME
+    (root / "README.md").write_text("built\n", encoding="utf-8")
+    (root / "new.txt").write_text("new\n", encoding="utf-8")
+    before = {k: v for k, v in _files(folder).items() if not k.startswith("runs/")}
+    _checked(root, capfd)
+    after = {k: v for k, v in _files(folder).items() if not k.startswith("runs/")}
+    assert after == before, "only the machine's own rows"
+    _build_report(root, 1)
+    assert _verdicts(root, capfd)["next"] == "gate", "nothing counts until the snapshot"
+    out = _snapped(root, capfd)
+    record = folder / "build" / "round-1.gate.md"
+    taken = {"taken": True, "attempt": 1, "to": record.relative_to(root).as_posix()}
+    assert out.get("gate") == taken, out
+    assert _verdicts(root, capfd)["next"] == "review"
+    assert _times(ran) == 1, "the check ran once, and no gate ran it again"
+    assert factory.vouched(root, folder, record)
+
+    [row] = _check_rows(root)
+    [attempt] = _attempts(root)
+    assert (attempt["verdict"], attempt["exit"], attempt["command"]) == ("PASS", "0", command)
+    assert attempt["build"] == factory.build_hash(folder, 1)
+    assert (attempt["scope"], attempt["worktree"]) == ("full", row["tree"])
+    assert (attempt["untracked"], attempt["source"]) == (1, "check")
+    text = record.read_text(encoding="utf-8")
+    assert text.startswith("GATE: PASS\n\n## Attempt 1\n\nVerdict: PASS\n"), text
+    assert f"\nFrom: check, {row['seconds']}s, ended {row['at']}\n" in text, text
+    assert "Seconds:" not in text and "Waited:" not in text, text
+    assert len(attempt["tail"]) == 1 and "the session that ran the check" in attempt["tail"][0]
+
+
+def test_a_check_is_never_added_to_a_record_the_script_didnt_write(tmp_path, capfd) -> None:
+    """559 R6: over a hand-written gate record nothing is taken, and the file is left as it is."""
     root = _change(tmp_path)
     _gate_config(root, "true")
+    _checked(root, capfd)
     _build_report(root, 1)
-    rel = ".sdlc/work/" + NAME
+    record = root / ".sdlc" / "work" / NAME / "build" / "round-1.gate.md"
+    mine = "GATE: FAIL\n\n## Attempt 1\n\nVerdict: FAIL\nExit: 1\n"
+    record.write_text(mine, encoding="utf-8")
+    gate = _snapped(root, capfd)["gate"]
+    assert gate["taken"] is False and "round-1.gate.md" in gate["why"], gate
+    assert record.read_text(encoding="utf-8") == mine
+
+
+def _edit(root: Path, path: str) -> None:
+    file = root / path
+    before = file.read_text(encoding="utf-8") if file.is_file() else ""
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(before + "edited\n", encoding="utf-8")
+
+
+OWN = f".sdlc/work/{NAME}"
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["README.md", "-README.md", "new.txt", f"{OWN}/plan.md", f"{OWN}/notes.md", f"{OWN}/checks.md"],
+)
+def test_an_edit_after_the_check_voids_it(tmp_path, capfd, path) -> None:
+    """559 R7, R13: a tracked file edited or deleted, a new untracked file, or an edit to the
+    change's own notes after the check, and the gate runs: the snapshot names what differs."""
+    root = _change(tmp_path)
+    _gate_config(root, "true")
+    _checked(root, capfd)
+    if path.startswith("-"):
+        path = path[1:]
+        (root / path).unlink()
+    else:
+        _edit(root, path)
+    _build_report(root, 1)
+    gate = _snapped(root, capfd)["gate"]
+    assert set(gate) == {"taken", "why"} and gate["taken"] is False, gate
+    assert path in gate["why"], gate
+    assert _verdicts(root, capfd)["next"] == "gate" and _attempts(root) == []
+
+
+def test_what_the_script_writes_since_leaves_it_good(tmp_path, capfd) -> None:
+    """559 R7: the change's `build/` and `runs/` and its `decisions.md`, which the script and the
+    person write between the check and the snapshot, leave the check good."""
+    root = _change(tmp_path)
+    _gate_config(root, "true")
+    _checked(root, capfd)
+    for path in ("build/extra.md", "runs/costs.jsonl", "decisions.md"):
+        _edit(root, f"{OWN}/{path}")
+    _build_report(root, 1)
+    assert _snapped(root, capfd)["gate"]["taken"] is True
+
+
+def test_a_file_staged_since_the_check_voids_it(tmp_path, capfd) -> None:
+    """559 R8: a check reading git's index never saw a file untracked as it ran, so staging it
+    since voids the check, though the tree is the same."""
+    root = _change(tmp_path)
+    _gate_config(root, "true")
+    (root / "new.txt").write_text("new\n", encoding="utf-8")
+    _checked(root, capfd)
+    _git(root, "add", "new.txt")
+    _build_report(root, 1)
+    gate = _snapped(root, capfd)["gate"]
+    assert gate["taken"] is False and "untracked" in gate["why"], gate
     assert _verdicts(root, capfd)["next"] == "gate"
-    before = _git(root, "status", "--porcelain", "--untracked-files=all", "--", rel)
-    capfd.readouterr()
-    assert factory.cmd_check(root, "008") == 0
-    assert _git(root, "status", "--porcelain", "--untracked-files=all", "--", rel) == before
-    assert not list((root / rel / "build").glob("*.gate.md"))
-    capfd.readouterr()
+
+
+@pytest.mark.parametrize("since", ["red check", "red gate", "green gate"])
+def test_only_the_newest_run_counts(tmp_path, capfd, since) -> None:
+    """559 R9: a green check is never taken after a later red one on the same tree, nor after the
+    round's gate has run since, whichever way it went."""
+    root = _change(tmp_path)
+    red = tmp_path / "red"
+    _gate_config(root, f'test ! -e "{red.as_posix()}"')
+    _checked(root, capfd)
+    _build_report(root, 1)
+    if since.startswith("red"):
+        red.touch()
+    if since == "red check":
+        _checked(root, capfd, 1)
+    else:
+        assert _gate(root, capfd)[0] == (1 if since == "red gate" else 0)
+    ran = [a["verdict"] for a in _attempts(root)]
+    assert _snapped(root, capfd)["gate"]["taken"] is False
+    assert [a["verdict"] for a in _attempts(root)] == ran, "no attempt was added"
+    if since == "red check":
+        assert _verdicts(root, capfd)["next"] == "gate"
+
+
+def test_a_check_is_taken_once(tmp_path, capfd) -> None:
+    """559 R9: a check already taken is spent: a report added to since, a new build, is gated."""
+    root = _change(tmp_path)
+    _gate_config(root, "true")
+    _checked(root, capfd)
+    _build_report(root, 1)
+    assert _snapped(root, capfd)["gate"]["taken"] is True
+    _fixed(root)
+    assert _snapped(root, capfd)["gate"]["taken"] is False
+    assert len(_attempts(root)) == 1 and _verdicts(root, capfd)["next"] == "gate"
+
+
+def test_a_check_after_a_red_gate_is_the_next_attempt(tmp_path, capfd) -> None:
+    """559 R4, R9: a check run after the round's red gate, on the fix, is the round's second
+    attempt, the first left as it was."""
+    root = _change(tmp_path)
+    red = tmp_path / "red"
+    red.touch()
+    _gate_config(root, f'test ! -e "{red.as_posix()}"')
+    _build_report(root, 1)
+    assert _gate(root, capfd)[0] == 1
+    red.unlink()
+    _checked(root, capfd)
+    _fixed(root)
+    assert _snapped(root, capfd)["gate"]["attempt"] == 2
+    assert [(a["verdict"], a["source"]) for a in _attempts(root)] == [
+        ("FAIL", None), ("PASS", "check")]  # fmt: skip
+    assert _verdicts(root, capfd)["next"] == "review"
+
+
+def test_a_check_of_another_command_is_not_taken(tmp_path, capfd) -> None:
+    """559 R10: the base branch's `[commands] check` changed since, so what ran isn't the gate."""
+    root = _change(tmp_path)
+    _gate_config(root, "true")
+    _checked(root, capfd)
+    _gate_config(root, "true && true")
+    _build_report(root, 1)
+    gate = _snapped(root, capfd)["gate"]
+    assert gate["taken"] is False and "[commands] check" in gate["why"], gate
     assert _verdicts(root, capfd)["next"] == "gate"
+
+
+def test_a_whole_check_satisfies_a_round_check_round(tmp_path, capfd) -> None:
+    """559 R11: with `round_check` set, a green whole `check` is taken as a full attempt, naming
+    `check`'s command, and `round_check` never runs."""
+    root = _change(tmp_path)
+    fast = tmp_path / "fast-ran"
+    _round_config(root, "true", f'touch "{fast.as_posix()}"')
+    _checked(root, capfd)
+    _build_report(root, 1)
+    assert _snapped(root, capfd)["gate"]["taken"] is True
+    lines = _attempt_lines(root / ".sdlc" / "work" / NAME)
+    assert "Command: true" in lines and not [x for x in lines if x.startswith("Scope:")], lines
+    assert _verdicts(root, capfd)["next"] == "review" and not fast.exists()
+
+
+def test_a_report_that_claims_a_check_counts_for_nothing(tmp_path, capfd) -> None:
+    """559 R12: a report saying the check passed, and citing it, with no check the script ran."""
+    root = _change(tmp_path)
+    _gate_config(root, "true")
+    line = f"uv run --quiet --script {factory.FACTORY_SCRIPT.as_posix()} check 008"
+    folder = root / ".sdlc" / "work" / NAME / "build"
+    folder.mkdir()
+    text = f"The whole check passed.\nFrom: check, 9.0s, ended now\n\n## Evidence\n\n$ {line}\n"
+    (folder / "round-1.md").write_text(text, encoding="utf-8")
+    _recorded(folder / "round-1.md")
+    assert "gate" not in _snapped(root, capfd), "R13: no check row, no key"
+    assert _verdicts(root, capfd)["next"] == "gate"
+
+
+def test_a_landing_gate_and_a_reviewed_round_take_no_check(tmp_path, capfd) -> None:
+    """559 R14: after a green check on the same tree, `gate --land` still runs its command, and a
+    snapshot of a round that has a review, or of an older round, takes nothing."""
+    root = _change(tmp_path)
+    command, ran = _counted(tmp_path)
+    _gate_config(root, command)
+    _build_report(root, 1)
+    _checked(root, capfd)
+    (root / OWN / "reviews" / "land-1").mkdir(parents=True)
+    assert _run(capfd, factory.cmd_gate, root, "008", True)[0] == 0
+    assert _times(ran) == 2 and _attempts(root, "land-1.gate.md")[0]["source"] is None
+    _checked(root, capfd)
+    _build_report(root, 2)
+    assert "newest" in _snapped(root, capfd, 1)["gate"].get("why", "")
+    _round(root, 2)
+    _checked(root, capfd)
+    assert "review" in _snapped(root, capfd, 2)["gate"].get("why", "")
+    assert _attempts(root) == [] and _attempts(root, "round-2.gate.md") == []
 
 
 def test_the_builders_prompts_name_the_check_command(tmp_path, capsys) -> None:

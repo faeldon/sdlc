@@ -1548,13 +1548,17 @@ def _gate_spreads(read: list[dict], recs: list[dict] | None = None) -> dict:
     (321), apart; an attempt without a `Waited:` line counts in `seconds` alone. With `recs`,
     each change's record, `core_seconds` is each attempt's seconds times its change's cores,
     over the attempts whose cores are known (372 R11), and `by_class` the same figures per
-    machine class when the attempts span two or more (R10)."""
+    machine class when the attempts span two or more (R10). The round gates' `from_check` is how
+    many attempts were taken from a `factory.py check` (559), whose time is the builder's own and
+    in neither spread."""
     out = {}
     for kind in ("round", "land", "round_check"):
         attempts = _kind_attempts(read, recs, kind)
         core = [g["seconds"] * cores for _, (g, cores) in attempts
                 if g["seconds"] is not None and cores]  # fmt: skip
         out[kind] = {**_gate_figure([a for _, a in attempts]), "core_seconds": _spread(core)}
+        if kind == "round":
+            out[kind]["from_check"] = sum(1 for _, (g, _) in attempts if g["source"] == "check")
         split = _by_class(attempts, _gate_figure)
         if split:
             out[kind]["by_class"] = split
@@ -3073,9 +3077,11 @@ def _pipeline_speed_text(pipeline: dict | None, window: dict) -> str:
             g = gates[kind]
             core = g.get("core_seconds")
             per_core = f"; core-seconds {_spread_text(core, '')}" if core and core["n"] else ""
+            taken = g.get("from_check")
+            more = f"; {taken} more taken from a check" if taken else ""
             lines.append(
                 f"- {said.capitalize()} gates, {side}: {_spread_text(g['seconds'])}{per_core}; "
-                f"slot wait {_spread_text(g['wait'])}."
+                f"slot wait {_spread_text(g['wait'])}{more}."
             )
             for group, f in (g.get("by_class") or {}).items():
                 lines.append(

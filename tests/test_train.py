@@ -5245,6 +5245,35 @@ def test_a_train_of_one_reuses_its_round_gate(tmp_path, capsys) -> None:
 
 
 @needs_uv
+def test_a_train_of_one_reuses_a_round_gate_taken_from_a_check(tmp_path, capfd) -> None:
+    """559 R15: a lone change whose round gate was taken from a `check` lands on it as on any
+    green round attempt: its landing record a reused PASS, the host's command run once in all."""
+    ran = tmp_path / "ran"
+    root = _repo(tmp_path, check=f'echo ran >> "{ran.as_posix()}"')
+    _commit(root, {"aa.txt": "before\n"}, "aa.txt on the base")
+    tree = _ready(root, "aa", {"aa.txt": "aa\n"})
+    folder, num = _folder(tree), tree.name.split("-")[0]
+    # The round as it was before its reviews: a check counts only for an unreviewed one.
+    reviews = folder / "reviews"
+    reviews.rename(tmp_path / "reviews")
+    assert factory.cmd_check(tree, num) == 0
+    capfd.readouterr()
+    code, out = _run(capfd, factory.cmd_snapshot, tree, num, 1)
+    assert code == 0 and out["gate"]["taken"] is True, out
+    (tmp_path / "reviews").rename(reviews)
+    _file_an_idea(root, capfd, 1)
+    _begin(root, capfd)
+    readings = drive_train(factory, root, capfd)
+    last = readings[-1]
+    assert last["next"] == "done" and last["landed"] == [tree.name], last
+    assert "gate" not in [r["next"] for r in readings], [r["next"] for r in readings]
+    text = _git(root, "show", f"{_closes(root)[tree.name]}:.sdlc/work/{tree.name}/"
+                              "build/land-1.gate.md")  # fmt: skip
+    assert "Exit: reused\n" in text and "Reused: round-1 attempt 1, tree " in text, text
+    assert ran.read_text(encoding="utf-8").splitlines() == ["ran"]
+
+
+@needs_uv
 def test_a_train_of_two_never_reuses_the_tips_round_gate(tmp_path, capsys) -> None:
     """484 R5: in a train of two, the tip's stack holds the first change's code and folder, so
     its own round gate, green on its own tree, never stands for the landing gate."""

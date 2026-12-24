@@ -363,7 +363,17 @@ spec.
   changed paths (`SDLC_CHANGED`) and merge base (`SDLC_FORK`), its attempt marked `Scope: round`;
   a path holding a newline, a list past 16 KB or no merge base runs `check`. Each round attempt
   records the tree it ran on (`Worktree:`) and a round check's the digest of its changed paths
-  (`Changed:`). `factory.py check` always runs `check`, and so does the landing's tip gate, but
+  (`Changed:`). A green `factory.py check` stands for the round's gate when nothing has changed
+  since: `factory.py snapshot`, run after every builder report, takes it as the attempt, vouched as
+  any is, with a `From: check, <seconds>s, ended <UTC time>` line where a gate's `Seconds:` and
+  `Waited:` stand, so its time, already the builder's, is counted once. It satisfies a
+  `round_check` round too, as a full attempt. Any path that differs since voids it, but for the
+  change's own `build/`, `runs/` and `decisions.md`, which the script and you write in between; so
+  does a file staged since, a later red `check`, a gate run since, or a new `[commands] check` on
+  the base branch, and the gate then runs as it would have. What `snapshot` prints says which
+  (`gate`). No landing or patch round's gate is ever taken from one. The check ran in the session
+  that called it, so a variable that session set reached the host's command; the `From:` line says
+  where the pass came from. `factory.py check` always runs `check`, and so does the landing's tip gate, but
   for a change alone on the base whose round gate passed on the tree that lands, but for the
   register and its own folder (the base moved by the register alone, no conflict resolved, no
   `[commands] build` due, and no path outside the change folders untracked as the round ran,
@@ -425,7 +435,7 @@ spec.
   once it holds its slots. A step waits at most `SLOT_WAIT` (an hour): past it, a build round's gate
   records no attempt and parks the change on `gate slot` (below), and a landing's gate stops the
   train; a `check` exits 1, an agent session (or a UI review's screenshots) reports a problem naming
-  the machine's slots, and a `precheck` or `accept` refuses, these three recording nothing. An
+  the machine's slots, and a `precheck` or `accept` refuses, these three leaving no record. An
   agent's command, per command, is the one exception: it prints nothing of its wait and gives up
   after 5 minutes (below). A gate run by hand (`sdlc.py gate`) takes a gate's weight from the same
   pool, waiting at most 30 minutes; its ticket says why it waits (`slots` or `memory`), and while
@@ -643,8 +653,10 @@ spec.
   the reviewers read the gate's record rather than run the suite again. A full run an agent still
   wants goes through `factory.py check NNN`, which its prompt names: the base branch's `[commands]
   check` in the change's worktree, holding a gate's weight in the machine's pool less what the
-  agent's own session (or, per command, the command that runs it) holds, its output and exit the command's. It records nothing, so it never
-  stands in for the gate.
+  agent's own session (or, per command, the command that runs it) holds, its output and exit the
+  command's. Once it ends, the script adds one row to the records ledger: its verdict by the gate's
+  own rule, and the tree it ran on. A green one with nothing edited since is taken as the round's
+  gate (`From: check`, above), so a run made last costs no second one.
 - **Proved before it is handed back.** Before each report the builder breaks the code each new
   requirement's test covers, sees that test fail on its assertion, puts the code back and runs it
   green again, citing only the green run; and it `git grep`s the docs for every count or list its
@@ -1661,7 +1673,8 @@ waited out (`park --wait`) or cleared past its deadline (`park --clear`); a Tier
 to Tier 2 on your answer (`upgrade`, through `sdlc`'s own
 `upgrade`); the gate itself, the base branch's check run on each build and recorded attempt by
 attempt (`gate`), its `[commands] build` once at a landing train's tip (`gate --land --build`, into
-`build/land-<n>.build.md`), and an agent's full run of the check that records nothing (`check`),
+`build/land-<n>.build.md`), and an agent's full run of the check, one row in the records ledger,
+which `snapshot` may take as the round's attempt (`check`, `take_check()`),
 through one function (`_run_check()`), the only places it runs a host's command (but for
 `open-seed`, which runs `[commands] worktree_setup` once after build's yes, the question naming it,
 and never under autopilot, `_run_setup()`, and `shots`, which starts `[ui] serve` and runs

@@ -6115,6 +6115,44 @@ def test_pipeline_gates_by_window(tmp_path: Path) -> None:
     assert gates["previous"]["land"]["seconds"] == {"n": 0, "median": None, "p85": None}
 
 
+def _from_check(i: int) -> str:
+    """Attempt `i` as `factory.py snapshot` takes one from a `check` (559)."""
+    return (
+        f"\n## Attempt {i}\n\nVerdict: PASS\nCommand: true\nBuild: abc124\nExit: 0\n"
+        "Python: python3\nFrom: check, 570.0s, ended 2026-10-06T10:00:00Z\nTree: unchanged\n\n"
+        "Last 80 lines of its output:\n\n    in the session that ran the check\n"
+    )
+
+
+def test_a_gate_from_a_check_is_told_apart(tmp_path: Path) -> None:
+    """559 R17: a round attempt taken from a `check` moves `from_check` alone, in this window and
+    the last: the gates' seconds and waits are what they are without it, and the report's round
+    line names the count only when there is one."""
+    found, texts = [], []
+    for taken in ("", _from_check(2)):
+        where = tmp_path / ("with" if taken else "without")
+        where.mkdir()
+        root = _repo(where)
+        gate = _gate_file(("FAIL", 10.0, 1.0)) + taken
+        _factory(root, "001-old-run", {"decision.md": READY, "build/round-1.gate.md": gate})
+        _retrospective(root, "2026-10-05", "# Direction\n")
+        _factory(root, "002-reopen-drafts", {
+            "decision.md": READY, "build/round-1.gate.md": gate,
+            "build/land-1.gate.md": _gate_file(("PASS", 50.0, 5.0)),
+        }, closed="2026-10-06")  # fmt: skip
+        out = _retro(root)
+        found.append(out["pipeline"]["gates"])
+        texts.append(sdlc.retro._pipeline_speed_text(out["pipeline"], {}))
+    for side in ("window", "previous"):
+        without, with_one = (dict(g[side]["round"]) for g in found)
+        assert (without.pop("from_check"), with_one.pop("from_check")) == (0, 1), side
+        assert with_one == without and without["seconds"]["n"] == 1, side
+        assert "from_check" not in found[1][side]["land"]
+    assert [t.count("taken from a check") for t in texts] == [0, 2], texts
+    [line] = [x for x in texts[1].splitlines() if x.startswith("- Round gates, this window")]
+    assert "1 more taken from a check" in line, line
+
+
 def test_pipeline_red_gate_rate(tmp_path: Path) -> None:
     """175 R4: a build is red when any attempt of its round gate failed: one red-then-green build
     and one green build is a rate of 0.5."""

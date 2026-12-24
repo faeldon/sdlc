@@ -2549,8 +2549,8 @@ def resolved_files(text: str) -> list[str]:
 def pipeline_counts(show, listing) -> dict | None:
     """The pipeline's raw figures from what a run left in the change's commit, for the
     retrospective's `pipeline` (175): `gates`, each gate attempt (`gate_kind()`: a round's or a
-    landing's, never the hand gate's) as its `kind`, `seconds`, `waited`, `verdict` and `scope`
-    (321); `scoped`, whether any round attempt ran a round check; `builds`,
+    landing's, never the hand gate's) as its `kind`, `seconds`, `waited`, `verdict`, `scope`
+    (321) and `source` (559); `scoped`, whether any round attempt ran a round check; `builds`,
     each round gate file with attempts, whether any failed; `landed`, whether `LAND_STEP` exists,
     and `moves`, its last `MOVES:`; `ejections`, `EJECTIONS`' rows by cause, and
     `gate_ejections`, those whose cause is `gate`; `train_gates`, each
@@ -2573,7 +2573,7 @@ def pipeline_counts(show, listing) -> dict | None:
         attempts = read_gate_attempts(show(path) or "")
         gates += [
             {"kind": kind, "seconds": a["seconds"], "waited": a["waited"], "verdict": a["verdict"],
-             "scope": a["scope"]}
+             "scope": a["scope"], "source": a["source"]}
             for a in attempts
         ]  # fmt: skip
         if kind == "round" and attempts:
@@ -2996,6 +2996,10 @@ SCOPE_RE = re.compile(r"^Scope: (round|land_rest|bisect)\s*$")
 # nothing else (529): the `Verdict: FAIL` above it stands, so a reader of verdicts alone still
 # reads checks that haven't passed.
 TIMED_OUT_RE = re.compile(r"^Timed out: (.+?)\s*$")
+# A round's attempt taken from a `factory.py check` run on the same tree (559), where a gate's
+# `Seconds:` and `Waited:` stand: how long that run took and when it ended. Those two lines are
+# left out, since its time is already the builder's own and its wait `MACHINE_WAITS`' row.
+FROM_CHECK_RE = re.compile(r"^From: (check), \d+(?:\.\d+)?s, ended \S+\s*$")
 # The record, in the change's folder: beside the factory's round files, and matched by none of
 # their readers (`round-*`, `*.gate.md`).
 HAND_GATE = Path("build") / "gate.md"
@@ -3019,7 +3023,10 @@ RECORD_PROBES = (
 # wrote, and of the lists a landing reads as one, `build/land-<k>.untracked`, `runs/unrecorded`
 # and `runs/unrun` (`_vouch()`, 298 R3, R4, 421), in the git common dir beside the train's state
 # and the gate slots, outside every worktree, so an agent editing the change's folder can't vouch
-# for a record it wrote itself. A record is read as a verdict only while `vouched()`. Lines are
+# for a record it wrote itself. A record is read as a verdict only while `vouched()`. The factory
+# keeps three rows of its own there that vouch for nothing, which core never reads: a person's
+# write of `decisions.md` (`from`), what an intent `closes`, and what a `check` ran (`check`, 559),
+# which `factory.py snapshot` may take as a round's attempt, vouched then as any is. Lines are
 # never rewritten: a `train --eject`'s `reset --keep` back to an older version still reads.
 # `sdlc.py gate` appends the hand gate's line through `ledger_line()`, as the factory does. It
 # guards against a write in a worktree, never one into the git common dir itself.
@@ -3072,7 +3079,8 @@ def read_gate_attempts(text: str) -> list[dict]:
     wait (`waited`, None for an attempt from before the `Waited:` line), the command it ran
     (`command`, None before the `Command:` line), its `scope` (`round` for a round check's
     attempt, `land_rest` for a landing's remainder, else `full`), the acceptance checks that ran
-    out of time (`timed_out`, as `TIMED_OUT_RE` reads them, else None) and its output's tail,
+    out of time (`timed_out`, as `TIMED_OUT_RE` reads them, else None), its `source` (`check` for
+    one taken from a `factory.py check`, 559, else None) and its output's tail,
     unindented (`tail`, [] for none), read by line as `factory.py`'s `read_gate_file()` reads one:
     the output is indented, so a line of it never reads as the record's."""
     attempts: list[dict] = []
@@ -3081,7 +3089,7 @@ def read_gate_attempts(text: str) -> list[dict]:
         if line.startswith("## Attempt "):
             attempts.append(
                 {"verdict": None, "build": None, "exit": None, "seconds": None, "waited": None,
-                 "command": None, "scope": "full", "timed_out": None, "tail": []}
+                 "command": None, "scope": "full", "timed_out": None, "source": None, "tail": []}
             )  # fmt: skip
             in_tail = False
         elif in_tail and line.startswith("    "):
@@ -3092,6 +3100,8 @@ def read_gate_attempts(text: str) -> list[dict]:
             attempts[-1]["scope"] = m.group(1)
         elif attempts and (m := TIMED_OUT_RE.match(line)):
             attempts[-1]["timed_out"] = m.group(1)
+        elif attempts and (m := FROM_CHECK_RE.match(line)):
+            attempts[-1]["source"] = m.group(1)
         elif attempts and TAIL_RE.match(line):
             in_tail = True
         elif attempts and (m := ATTEMPT_VERDICT_RE.match(line)):

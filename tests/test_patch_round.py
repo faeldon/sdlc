@@ -282,6 +282,24 @@ def test_the_patch_gate_runs_round_check_on_its_own_paths(tmp_path, capsys) -> N
     assert code == 1 and "never with --land" in out["refusals"][0]
 
 
+def test_a_patch_gate_runs_after_a_green_check(tmp_path, capfd, no_evidence_check) -> None:
+    """559 R14: a green `check` on the same tree stands for no patch round's gate: `verdicts` asks
+    for it, the snapshot of the build round takes nothing, and `gate --patch` runs its command."""
+    ran = tmp_path / "ran"
+    root = _ready(tmp_path, check=f'echo ran >> "{ran.as_posix()}"')
+    assert _patch(root, capfd)[0] == 0
+    _report(root, 1, "D1")
+    assert factory.cmd_check(root, "008") == 0
+    capfd.readouterr()
+    code, out = _run(capfd, factory.cmd_snapshot, root, "008", 1)
+    assert code == 0 and out["gate"]["taken"] is False, out
+    assert _verdicts(root, capfd)["next"] == "gate"
+    assert _run(capfd, factory.cmd_gate, root, "008", False, False, True)[0] == 0
+    assert ran.read_text(encoding="utf-8").splitlines() == ["ran", "ran"]
+    [attempt] = factory.read_gate_file(factory.patch_path(_folder(root), 1, "gate"))["attempts"]
+    assert attempt["source"] is None and attempt["exit"] == "0", attempt
+
+
 # ---------------------------------------------------------------- R13: when it is reviewed
 
 

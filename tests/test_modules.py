@@ -2705,6 +2705,13 @@ GATE_RECORDS = [
     "Exit: 0\n\nLast 80 lines of its output:\n\n    Scope: full\n\n## Attempt 2\n\n"
     "Verdict: PASS\nCommand: ./check.sh\nExit: 0\n\nLast 80 lines of its output:\n\n"
     "    Scope: round\n",
+    # 559: an attempt taken from a `check`; the same line in a gate's own tail is never read.
+    "GATE: PASS\n\n## Attempt 1\n\nVerdict: FAIL\nCommand: ./check.sh\nBuild: abc\nExit: 1\n"
+    "Seconds: 3.0\nWaited: 0\n\nLast 80 lines of its output:\n\n"
+    "    From: check, 9.0s, ended 2026-12-24T10:00:00Z\n\n## Attempt 2\n\nVerdict: PASS\n"
+    "Command: ./check.sh\nBuild: abd\nExit: 0\nPython: python3\n"
+    "From: check, 571.3s, ended 2026-12-24T10:09:31Z\nTree: unchanged\n\n"
+    "Last 80 lines of its output:\n\n    in the session that ran the check\n",
     # 529: a check out of time, named in the attempt's header; a `Timed out:` line a check printed
     # is indented, so never read as the record's.
     "ACCEPT: FAIL\n\n## Attempt 1\n\nVerdict: FAIL\nBuild: abc\nBy: train\n"
@@ -2756,15 +2763,15 @@ def test_park_records_read_back_what_the_factory_writes() -> None:
 @pytest.mark.parametrize("text", GATE_RECORDS)
 def test_both_gate_readers_read_the_command_and_tail_alike(tmp_path, text) -> None:
     """187 R19: `read_gate_attempts()` reads each attempt's command, scope (321 R7), the checks
-    that ran out of time (529 R9) and output tail as `factory.py`'s `read_gate_file()` does, so
-    the board's badge says what the factory would."""
+    that ran out of time (529 R9), its `source` (559 R16) and output tail as `factory.py`'s
+    `read_gate_file()` does, so the board's badge says what the factory would."""
     records = _load("run_records_gate", RECORDS_PY)
     factory = _load("run_records_gate_theirs", FACTORY_PY)
     path = tmp_path / "gate.md"
     path.write_text(text, encoding="utf-8", newline="\n")
     theirs = factory.read_gate_file(path)["attempts"]
     ours = records.read_gate_attempts(text)
-    keys = ("verdict", "build", "exit", "command", "scope", "timed_out", "tail")
+    keys = ("verdict", "build", "exit", "command", "scope", "timed_out", "source", "tail")
     # What only the factory reads, the tree and changed paths a landing may reuse (484 R1), aside.
     assert [{k: a[k] for k in keys} for a in ours] == [{k: a[k] for k in keys} for a in theirs]
     assert all("Exit: 7" not in str(a["exit"]) for a in ours), "a tail line is never the record's"
@@ -2773,6 +2780,8 @@ def test_both_gate_readers_read_the_command_and_tail_alike(tmp_path, text) -> No
         assert named == ["The tables match (300s), It builds (5s)", None], named
     else:
         assert set(named) == {None}, named
+    sources = [a["source"] for a in ours]
+    assert sources == ([None, "check"] if "571.3s" in text else [None] * len(ours)), sources
 
 
 def test_land_ask_re_reads_the_factorys_path(tmp_path) -> None:
@@ -3227,6 +3236,23 @@ def test_round_gates_count_only_rounds_up_to_ready() -> None:
     # Ready before any approver row ended: no round, no gate.
     got = records.idle_waits(*_branch(files), _at("10:00"))
     assert (got["gate"], got["slot"]) == (0.0, 0.0)
+
+
+def test_a_gate_from_a_check_adds_no_idle_time() -> None:
+    """559 R17: an attempt taken from a `check` ran inside the builder's own time, so
+    `idle_waits()` adds none of it, while the gate attempt beside it still counts."""
+    records = _load("run_records_from_check", RECORDS_PY)
+    head = "# Gate\n\n## Attempt 1\n\nVerdict: FAIL\nSeconds: 120\nWaited: 60\n"
+    taken = (
+        "\n## Attempt 2\n\nVerdict: PASS\nExit: 0\n"
+        "From: check, 570.0s, ended 2026-10-01T10:20:00Z\nTree: unchanged\n"
+    )
+    assert records.read_gate_attempts(head + taken)[1]["source"] == "check"
+    costs = _cost("approve", "approver", "10:30", "10:35", 1)
+    for text in (head, head + taken):
+        files = {"runs/costs.jsonl": costs, "build/round-1.gate.md": text}
+        got = records.idle_waits(*_branch(files), _at("11:00"))
+        assert (got["gate"], got["slot"]) == (120.0, 60.0), text
 
 
 def test_unbuilt_copies_agree_on_a_look_fix(tmp_path, capsys) -> None:

@@ -52,6 +52,8 @@ Every command prints JSON and writes only where its name says: `decisions` to `d
 `upgrade` its record to `build/round-<P>.upgraded.md` (and, through `sdlc.py upgrade`, the tier and
 stage to `intent.md` and the scaffolds a Tier 2 owes),
 `gate` its attempt to `build/round-<N>.gate.md` (with its `Seconds:` and its slot wait, `Waited:`),
+`snapshot` a hash of the build to `build/round-<N>.files`, and a green `check` of that same tree to
+the round's gate record (`From: check`, `take_check()`),
 `verdicts --record` a stop to `runs/stopped.md` (or removes it once the run is clear) and the step
 it read, with since when and its depth (`DEPTH:`), to `runs/step.md`, which `agent --task mend`
 writes as it starts (`_record_mend()`),
@@ -77,7 +79,8 @@ takes the train's steps itself through those same commands, holding a lock on
 run, moves the change's own branch onto the base through `sdlc.py base` and `resolve`, and
 commits nothing that stays. `gate` also holds a lock on a slot file,
 `sdlc-factory-gate-<k>.lock` in the git common dir, made once and never written, and so does
-`check`, an agent's full run of the same command, which writes nothing; `sdlc.py gate`,
+`check`, an agent's full run of the same command, which writes no file of the change's but the
+machine's rows, and one row in the records ledger there, which `snapshot` reads; `sdlc.py gate`,
 the gate run by hand, takes the same lock files while this plugin is enabled. A command about
 one change runs in its worktree, found from the main checkout when the supervisor runs there
 (`change_root()`).
@@ -5273,7 +5276,9 @@ def cmd_snapshot(root: Path, ident: str, n: int) -> int:
     """Write `build/round-<N>.files`: a hash of every path the change touches as round `n`'s build
     left it, so the next round's reviewers read what the rework changed, but a path that can never
     land (`landing._unlanded()`, 415), a gate's output the base ignores. A file in the change's
-    folder, never a commit, a stash or anything under `.git/`."""
+    folder, never a commit, a stash or anything under `.git/`. The build is whole once this is
+    written, so a green `check` that ran on it is then taken as the round's gate attempt, `gate`
+    in what it prints saying so, or why not (`take_check()`, 559)."""
     folder, refusal = find_change(root, ident)
     if refusal:
         return emit({"refusals": [refusal]}, 1)
@@ -5286,8 +5291,11 @@ def cmd_snapshot(root: Path, ident: str, n: int) -> int:
     path = snapshot_path(folder, n)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("".join(lines), encoding="utf-8", newline="\n")
-    rel = path.relative_to(root).as_posix()
-    return emit({"change": folder.name, "snapshot": rel, "paths": len(lines)})
+    out = {"change": folder.name, "snapshot": path.relative_to(root).as_posix(),
+           "paths": len(lines)}  # fmt: skip
+    if (gate := take_check(root, folder, n, base)) is not None:
+        out["gate"] = gate
+    return emit(out)
 
 
 @command(
@@ -5340,8 +5348,9 @@ def read_gate_file(path: Path) -> dict | None:
     (`changed`), the attempt it stands on (`reused`), each None when absent (484 R1), the red
     attempt a bisect was told (`bisects`, None when absent, 564 R6), how many paths outside the
     change folders were untracked as it ran (`untracked`, 0 when absent), the acceptance checks
-    that ran out of time (`timed_out`, None when absent, 529), and its output's tail, unindented
-    ([] for none)."""
+    that ran out of time (`timed_out`, None when absent, 529), its `source` (`check` for a round's
+    attempt taken from a `check`, `take_check()`, 559, else None), and its output's tail,
+    unindented ([] for none)."""
     if not path.is_file():
         return None
     attempts: list[dict] = []
@@ -5352,7 +5361,7 @@ def read_gate_file(path: Path) -> dict | None:
             attempts.append({"verdict": None, "build": None, "exit": None, "command": None,
                              "scope": "full", "worktree": None, "changed": None,
                              "untracked": 0, "reused": None, "timed_out": None,
-                             "bisects": None, "tail": []})  # fmt: skip
+                             "bisects": None, "source": None, "tail": []})  # fmt: skip
             in_tail = False
         elif in_tail and line.startswith("    "):
             attempts[-1]["tail"].append(line[4:])
@@ -5372,6 +5381,8 @@ def read_gate_file(path: Path) -> dict | None:
             attempts[-1]["bisects"] = m.group(1)
         elif attempts and (m := run_records.TIMED_OUT_RE.match(line)):
             attempts[-1]["timed_out"] = m.group(1)
+        elif attempts and (m := run_records.FROM_CHECK_RE.match(line)):
+            attempts[-1]["source"] = m.group(1)
         elif attempts and run_records.TAIL_RE.match(line):
             in_tail = True
         elif attempts and (m := run_records.ATTEMPT_VERDICT_RE.match(line)):
@@ -5774,6 +5785,150 @@ def record_closes(root: Path, folder: Path) -> None:
     value = _working_closes(folder)
     if value is not None and value not in recorded_closes(folder):
         _append_ledger(root, _closes_line(folder.name, value))
+
+
+# The ledger's fourth row (559): what `check` ran, once its command ended (`_record_check()`), as
+# `{"change", "check": "PASS"|"FAIL", "exit", "command", "tree", "untracked", "seconds",
+# "python", "at"}`. With no `record` or `sha256` it vouches for nothing, and is no verdict of its
+# own: `take_check()` alone reads it, for the round's gate attempt. The factory's alone.
+
+
+def newest_check(root: Path, folder: Path) -> tuple[dict | None, bool]:
+    """Change `folder`'s newest check row, None without one, and whether the ledger vouched for a
+    round's gate record of the change after it. The ledger's order is the only clock: an older
+    pass never overrules a newer gate, and a check taken once, which vouches for a record too, is
+    spent. A line that won't parse is skipped."""
+    where = _slot_dir(root)
+    try:
+        lines = (
+            (where / run_records.RECORDS_LEDGER).read_text(encoding="utf-8").splitlines()
+            if where
+            else []
+        )
+    except (OSError, UnicodeDecodeError):
+        return None, False
+    newest, gated = None, False
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(row, dict) or row.get("change") != folder.name:
+            continue
+        if "check" in row:
+            newest, gated = row, False
+        elif run_records.gate_kind(str(row.get("record")).removeprefix("build/")) == "round":
+            gated = True
+    return newest, gated
+
+
+def _untracked_count(root: Path) -> int | None:
+    """How many paths outside the change folders are untracked, which a check reading git's index
+    can't see until they are committed (484), by the landing's own reader, every change folder
+    exempt (515 R2); None when git can't say."""
+    entries = landing._status_entries(root)
+    if entries is None:
+        return None
+    return len(landing.untracked_outside(entries, root, root / work_rel(root)))
+
+
+def _check_stale(root: Path, folder: Path, n: int, base: str, row: dict, gated: bool) -> str | None:
+    """Why the check `row` can't stand for round `n`'s gate, or None when it can (559): the round
+    is the newest build round, unreviewed; the check passed, by the base branch's `[commands]
+    check` as it is now, with no round gate recorded since; and the worktree is as it was, but for
+    what the script and the person write between a check and the snapshot (the change's own
+    `build/` and `runs/`, and its `decisions.md`), nothing untracked then being staged now."""
+    if n != build_round(folder):
+        return f"round {n} isn't the newest build round"
+    if any((folder / "reviews" / f"round-{n}").glob("*.md")):
+        return f"round {n} has a review already"
+    if row["check"] != "PASS":
+        return f"the newest check failed (exit {row.get('exit')})"
+    if gated:
+        return "a round's gate was recorded after the check"
+    if row.get("command") != _base_check(root, base):
+        return "the base branch's [commands] check isn't the command the check ran"
+    path = gate_path(folder, n)
+    if _unvouched_refusal(root, folder, path):
+        return f"{path.relative_to(folder).as_posix()} isn't a record the script wrote"
+    then, now = row.get("tree"), worktree_tree(root)
+    moved = None
+    if then and now:
+        moved = _git_z(root, "diff-tree", "-r", "--name-only", "-z", "--no-renames", then, now)
+    if moved is None:
+        return "git can't compare the worktree with the tree the check ran on"
+    own = f"{work_rel(root)}/{folder.name}/"
+    written = (f"{own}build/", f"{own}runs/")
+    moved = [p for p in moved if not p.startswith(written) and p != f"{own}decisions.md"]
+    if moved:
+        more = f" and {len(moved) - 5} more" if len(moved) > 5 else ""
+        return f"changed since the check: {', '.join(moved[:5])}{more}"
+    unseen = _untracked_count(root)
+    if unseen is None or unseen != row.get("untracked"):
+        return "what is untracked isn't what was as the check ran"
+    return None
+
+
+def take_check(root: Path, folder: Path, n: int, base: str) -> dict | None:
+    """Take change `folder`'s newest `check` as round `n`'s gate attempt when it can stand for it
+    (`_check_stale()`, 559), so the gate doesn't run the same command on the same tree again:
+    `{taken, attempt, to}`, or `{taken: False, why}`; None with no check on record. Read from the
+    script's own row, never from a reply. The attempt is the gate's, with a `From: check` line in
+    the place of `Seconds:` and `Waited:`, which would count the builder's own time twice, and no
+    output: `check` prints its own to the session that ran it."""
+    row, gated = newest_check(root, folder)
+    if row is None:
+        return None
+    try:
+        why = _check_stale(root, folder, n, base, row, gated)
+    except OSError as e:
+        why = f"the worktree couldn't be compared with the check's: {e}"
+    if why:
+        return {"taken": False, "why": why}
+    unseen = f"Untracked: {row['untracked']}\n" if row["untracked"] else ""
+    lines = (
+        f"Command: {row['command']}\nWorktree: {row['tree']}\n{unseen}"
+        f"Build: {build_hash(folder, n)}\nExit: {row['exit']}\nPython: {row['python']}\n"
+        f"From: check, {row['seconds']}s, ended {row['at']}\nTree: unchanged\n"
+    )
+    tail = "    its output went to the session that ran the check\n"
+    path = gate_path(folder, n)
+    try:
+        attempt, why = _add_attempt(root, folder, path, "GATE", "PASS", lines, tail)
+    except OSError as e:
+        why = f"couldn't write {path.relative_to(folder).as_posix()}: {e}"
+    if why:
+        return {"taken": False, "why": why}
+    parking.drop_gate_park(folder)
+    return {"taken": True, "attempt": attempt, "to": path.relative_to(root).as_posix()}
+
+
+def _add_attempt(
+    root: Path, folder: Path, path: Path, head: str, verdict: str, lines: str, tail: str
+) -> tuple[int, str | None]:
+    """Add an attempt to the gate record at `path`, `lines` its fields after the verdict and
+    `tail` its output, indented: the one writer of an attempt, for `gate` and `take_check()`. Its
+    number, and why the ledger couldn't vouch for it, with nothing written, or None. The caller
+    has refused a record the script didn't write (`_unvouched_refusal()`)."""
+    attempt = len((read_gate_file(path) or {"attempts": []})["attempts"]) + 1
+    section = (
+        f"## Attempt {attempt}\n\nVerdict: {verdict}\n{lines}\n"
+        f"Last {GATE_TAIL} lines of its output:\n\n{tail}"
+    )
+    # The first line is the latest verdict; the attempts before it stay as they were.
+    earlier = path.read_text(encoding="utf-8").partition("\n")[2] if path.is_file() else ""
+    earlier = earlier.rstrip("\n") + "\n" if earlier.strip() else ""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = f"{head}: {verdict}\n{earlier}\n{section}"
+    # Vouched before it is written: a stop between the two leaves a hash no file holds, never a
+    # record the ledger doesn't.
+    try:
+        _vouch(root, folder, path, text)
+    except OSError as e:
+        rel = path.relative_to(folder).as_posix()
+        return attempt, f"couldn't vouch for {rel}, so wrote nothing: {e}"
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return attempt, None
 
 
 def _unvouched_refusal(root: Path, folder: Path, path: Path) -> str | None:
@@ -6706,14 +6861,29 @@ def _stamp_of(when: datetime) -> str:
     return when.strftime(run_records.STAMP_FORMAT)
 
 
+def _record_check(root: Path, folder: Path, ran: dict) -> None:
+    """Append `check`'s ledger row for change `folder`: what it `ran`, the `python` its command
+    found and when it ended (559 R1). A ledger that can't take it is one line on stderr, and the
+    check then counts for nothing."""
+    row = {"change": folder.name, **ran,
+           "python": _placeholders(python_found(child_env()), root), "at": _utc_now()}  # fmt: skip
+    try:
+        _append_ledger(root, json.dumps(row) + "\n")
+    except OSError as e:
+        print(f"{folder.name}: this check couldn't be recorded, so it counts for nothing: {e}",
+              file=sys.stderr, flush=True)  # fmt: skip
+
+
 @memo_call
 def cmd_check(root: Path, ident: str) -> int:
     """Run the base branch's `[commands] check` in the change's worktree, as `gate` does, holding
     a gate's weight in the machine's pool while it runs, less what the agent session that runs it
     already holds (`MACHINE_HELD`, 355 R7), its output straight through and its exit code
     the command's: an agent's full run of the suite, waiting its turn with the gates. Writes
-    only the machine's own records (its wait's and use's rows, 359, 360, into a factory run's
-    `runs/`) and proves nothing to the script: the gate's record stays the one proof of a build.
+    the machine's own records (its wait's and use's rows, 359, 360, into a factory run's
+    `runs/`) and, once the command ends, one row in the records ledger: its verdict by the gate's
+    own rule, and the tree it ran on (`_record_check()`, 559). No gate record: `snapshot` takes a
+    green one as the round's gate attempt, only while nothing has changed since (`take_check()`).
     With the base branch's `[park] exit` set, the output is caught and printed once the command
     ends, so a busy answer's lines can be read: its code is returned unchanged, with one
     `busy:` line on stderr (222 R14). A wait for a slot past `SLOT_WAIT` exits 1 (R12)."""
@@ -6743,19 +6913,29 @@ def cmd_check(root: Path, ident: str) -> int:
             record=folder,
         ):
             sys.stdout.flush()
+            # What the gate reads of the tree, before and after. A file that goes away as it is
+            # read leaves a None, which never counts, and never costs the caller the exit code.
+            _git_forget()
+            tree = unseen = before = after = None
+            with suppress(OSError):
+                tree, unseen = worktree_tree(root), _untracked_count(root)
+                before = _landing_hashes(root, base)
+            start, done = time.monotonic(), None
             try:
                 done = _run_check(root, command, catch, cpus)
             except subprocess.TimeoutExpired:
                 print(f"{folder.name}: timed out after {GATE_TIMEOUT}s", file=sys.stderr,
                       flush=True)  # fmt: skip
-                return 1
             except OSError as e:
                 print(f"{folder.name}: didn't run: {e}", file=sys.stderr, flush=True)
                 return 1
+            seconds = round(time.monotonic() - start, 1)
+            with suppress(OSError):
+                after = _landing_hashes(root, base)
     except SlotWaitExpired as e:
         print(f"{folder.name}: {e}, so the check didn't run", file=sys.stderr, flush=True)
         return 1
-    if catch:
+    if catch and done is not None:
         sys.stdout.write(done.stdout or "")
         sys.stdout.flush()
         sys.stderr.write(done.stderr or "")
@@ -6764,12 +6944,18 @@ def cmd_check(root: Path, ident: str) -> int:
         )
         if busy:
             print(f"{folder.name}: {parking.busy_line(busy)}", file=sys.stderr, flush=True)
-    return done.returncode
+    passed = done is not None and done.returncode == 0 and before is not None and after == before
+    _record_check(root, folder, {
+        "check": "PASS" if passed else "FAIL",
+        "exit": "timeout" if done is None else str(done.returncode), "command": command,
+        "tree": tree, "untracked": unseen, "seconds": seconds,
+    })  # fmt: skip
+    return 1 if done is None else done.returncode
 
 
 @command(
     "check",
-    "the base branch's check, in a gate slot, recording nothing",
+    "the base branch's check, in a gate slot, which a round's gate may stand on",
     arg("id"),
 )
 def cli_check(root: Path, args) -> int:
@@ -6880,11 +7066,7 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
                 # The tree a round's attempt ran on (484 R1): a PASS leaves it as it found it, so
                 # the tree taken before the run is the tree that passed. A landing's records none.
                 ran_on = None if land else worktree_tree(root)
-                # What a check reading git's index can't see until it is committed (484), by the
-                # landing's own reader, every change folder exempt (515 R2); 0 when git can't say.
-                unseen = 0 if land else len(landing.untracked_outside(
-                    landing._status_entries(root) or [], root, root / work_rel(root)
-                ))  # fmt: skip
+                unseen = 0 if land else _untracked_count(root) or 0
                 before = _landing_hashes(root, base)
                 start = time.monotonic()
                 try:
@@ -6926,7 +7108,6 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
     if why := _unvouched_refusal(root, folder, path):
         why = why.replace("nothing was run", "this attempt was not recorded")
         return emit({"change": folder.name, "refusals": [why]}, 1)
-    attempt = len((read_gate_file(path) or {"attempts": []})["attempts"]) + 1
     output = _placeholders(output, root)
     # The `python` the check's `PATH` finds first, so an interpreter not the host's shows (332).
     python = _placeholders(python_found(child_env()), root)
@@ -6948,27 +7129,14 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
         said += f"Changed: {changed_digest(extra['SDLC_CHANGED'])}\n"
     if rest is not None:
         said += f"Reused: {rest['from']}\n"
-    section = (
-        f"## Attempt {attempt}\n\nVerdict: {verdict}\nCommand: {command}\n{said}"
-        f"Build: {built}\nExit: {exit_text}\nPython: {python}\nSeconds: {seconds}\n"
-        f"Waited: {waited}\n"
-        f"Tree: {tree}\n\n"
-        f"Last {GATE_TAIL} lines of its output:\n\n{tail}"
+    lines = (
+        f"Command: {command}\n{said}Build: {built}\nExit: {exit_text}\nPython: {python}\n"
+        f"Seconds: {seconds}\nWaited: {waited}\nTree: {tree}\n"
     )
-    # The first line is the latest verdict; the attempts before it stay as they were.
-    earlier = path.read_text(encoding="utf-8").partition("\n")[2] if path.is_file() else ""
-    earlier = earlier.rstrip("\n") + "\n" if earlier.strip() else ""
-    path.parent.mkdir(parents=True, exist_ok=True)
     head = "BUILD" if build else "GATE"
-    text = f"{head}: {verdict}\n{earlier}\n{section}"
-    # Vouched before it is written: a stop between the two leaves a hash no file holds, never a
-    # record the ledger doesn't.
-    try:
-        _vouch(root, folder, path, text)
-    except OSError as e:
-        why = f"couldn't vouch for {path.relative_to(folder).as_posix()}, so wrote nothing: {e}"
+    attempt, why = _add_attempt(root, folder, path, head, verdict, lines, tail)
+    if why:
         return emit({"change": folder.name, "refusals": [why]}, 1)
-    path.write_text(text, encoding="utf-8", newline="\n")
     if not land and not patch:
         # An attempt that wasn't busy ends a build round's park (R5), never an agent's (475 R7).
         parking.drop_gate_park(folder)

@@ -79,6 +79,12 @@ gate with a gate's share of the machine, waiting its turn, and counts the share 
 already holds. Run it in the foreground with your shell tool's longest timeout; never a bare
 `[commands] check` or the test runner with no test named.
 
+A green `check` with no edit after it is taken as the round's gate: once you have reported, the
+script records it in `build/round-N.gate.md` (`From: check`) and the gate doesn't run again. Any
+edit after it voids it, `plan.md`, `notes.md` and `checks.md` included, as does staging a file, and
+the gate then runs as it would have; a red `check` counts for nothing. So when you want a full run,
+run it last, once everything but your report is written.
+
 Other builds share this machine. Keep what you run within your share of it, the number of cores
 your session is told in `SDLC_CPUS`: a test runner's workers, or a build's jobs, no more than
 that. The whole check runs only through the `check` command your prompt names.
@@ -252,8 +258,9 @@ before the report (*The lists your docs restate*).
 Before any reviewer reads your build, `factory.py` runs the repo's gate on it itself, the base
 branch's `[commands] check` (or its `[commands] round_check` when set, the attempt marked
 `Scope: round`), and records each attempt in
-`.sdlc/work/NNN-slug/build/round-N.gate.md`. That file is the gate's record; your own run of it is a
-check along the way. When it is red, the supervisor resumes you naming that file: fix what its
+`.sdlc/work/NNN-slug/build/round-N.gate.md`. That file is the gate's record. A green run of the
+`check` command, with nothing edited since, is recorded there in the gate's place (`From: check`);
+any other run of yours is a check along the way. When it is red, the supervisor resumes you naming that file: fix what its
 output shows, in the change's code (never the gate's own config), and report as you would any round.
 Your report is added to the round's, and the gate runs again. Two fixes a round; a third red gate
 stops the change for the person.

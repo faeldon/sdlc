@@ -745,11 +745,12 @@ build round's gate in `check`'s place: a narrower check of what the round change
 round's changed paths in `SDLC_CHANGED` (one a line) and the merge base in `SDLC_FORK`, falling
 back to `check` when a path holds a newline, the list passes 16 KB, or there is no merge base. It
 is read from the base branch alone, and ship, the hand gate and `factory.py check` still run
-`check`. So does a factory landing's gate, but for a change alone on the base whose round gate
-passed on the tree that lands, but for the register and its own folder (the base moved by the
-register alone, no conflict resolved while stacking, no `[commands] build` due, and no path
-outside the change folders untracked as the round ran, since a check reading `git ls-files`
-never saw it): that gate is
+`check`. A green `factory.py check` with nothing edited since stands for the round's gate, whichever
+of the two it would run, its attempt marked `From: check`. A factory landing's gate runs `check`
+too, but for a change alone on the base whose round gate passed on the tree that lands, but for
+the register and its own folder (the base moved by the register alone, no conflict resolved while
+stacking, no `[commands] build` due, and no path outside the change folders untracked as the round
+ran, since a check reading `git ls-files` never saw it): that gate is
 reused and nothing runs, or, where the round ran `round_check`, `commands.land_rest` runs in
 `check`'s place, told the same `SDLC_CHANGED` (checked by digest) and `SDLC_FORK`. `land_rest` is
 your contract that `round_check` and `land_rest` together check what `check` does, on the same tree
@@ -2639,7 +2640,9 @@ retrospective before it) give the `round` and `land` gates' attempts, each its `
 `wait` (the slot wait and any memory wait before it, each attempt's `Waited:` line) as `n`, `median`
 and nearest-rank `p85`, and `round_check` the same over the round attempts that ran
 `commands.round_check` (their `Scope: round` line); an attempt from before `Waited:` counts in
-`seconds` alone, and the hand gate's `build/gate.md` is in neither. `machine` is those changes'
+`seconds` alone, and the hand gate's `build/gate.md` is in neither. The round gates' `from_check`
+counts the attempts taken from a `factory.py check` (their `From: check` line, *Configuration*),
+which are in neither `seconds` nor `wait`: that run's time is the builder's own. `machine` is those changes'
 waits for the machine, by step and by cause, from `runs/machine-waits.jsonl`, and `use` what
 each kind of step used against the share it was given, from `runs/machine-use.jsonl` (*Metrics*),
 each step's `cpu_per_run` its CPU seconds over its runs. Each change's machine is its `Close`
