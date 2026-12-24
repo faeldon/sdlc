@@ -2,13 +2,6 @@
 
 Seeds, not a backlog. `/sdlc:intent` promotes one into a change.
 
-## [2026-12-23-2] [idea] Defuse a linked issue URL after a closing keyword if GitHub follows it
-
-Left undone by 532-pr-landing-hardening, carried forward when it landed: `defused()` quotes a reference that stands right after a closing keyword. A link whose text is words, "fixes [the crash](https://github.com/o/r/issues/12)", has the words between the two, so its URL is left as it is. Whether GitHub closes an issue by such a link can't be told offline: try it beside the quoted reference in the throwaway repo the spec's Verification names.
-See .sdlc/work/532-pr-landing-hardening/notes.md in its commit.
-Theme: landing
-Raised 2026-12-23.
-
 ## [2026-12-23-13] [idea] Grill an unclear idea before filing it, and split one into several seeds
 
 /sdlc:idea offers a grilling before filing an idea that is ambiguous or complex and wasn't
