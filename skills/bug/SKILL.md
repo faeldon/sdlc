@@ -23,9 +23,11 @@ beside the seeds, tagged `[bug]` and given a severity, so `/sdlc:status` puts it
 or retags an entry that was filed as the wrong kind. It never fixes anything: the fix is a change,
 opened with the command `status` names, which links it with `fixes:`.
 
-**It writes one file, the inbox, and commits it alone.** Everything else is the script's. A bug
-in the plugin, met in a host, is the one exception: it goes to the plugin's own repo as a public
-issue, from an input file in the git common dir, and nothing in the host is committed.
+**It commits one file, the inbox, alone.** When there is more to a bug than its entry says, it also
+writes the design notes, one file git ignores, for the change that fixes it. Everything else is the
+script's. A bug in the plugin, met in a host, is the one exception: it goes to the plugin's own
+repo as a public issue, from an input file in the git common dir, and nothing in the host is
+committed.
 
 ## Step 0 — See what's there (mechanical, no confirmation needed)
 
@@ -140,12 +142,13 @@ For a new bug in the host's own work (or any bug, in the plugin's own repo), tak
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py next-entry
 ```
 
-Show the entry exactly as it will be appended:
+Show the entry exactly as it will be appended. Keep it short: a title, two to four lines of what
+and why, how to see it, and its key lines. The reasoning goes in the design notes, below:
 
 ```
 ## [<id>] [bug] <title: what's broken, in a few words>
 
-<What happens, and what should happen instead. How to see it.>
+<What happens, and what should happen instead, two to four lines. How to see it.>
 
 Severity: <one of severities>
 Paths: <path>, <path>
@@ -157,6 +160,37 @@ Origin: <host, only when the person's account says it was found in another repo>
 
 The `Origin: host` line says the bug was found using the plugin in another repo, never which
 one; an intent fixing it proposes it as its `origin:`. A bug found here gets no line.
+
+**The design notes.** Ask yourself, for each new entry, whether there is more than the entry says.
+The session that held the discussion may be gone by the time the bug is fixed, so this is when it
+is kept:
+
+| What came before filing | Notes |
+|---|---|
+| A discussion | What was decided and why, what was turned down and why, examples, and the person's words where they matter |
+| Nothing, and the fix is obvious | None |
+| Nothing, and the bug is clear but its fix not trivial | Your own reading of it |
+
+Draft them in prose, under a heading and one line saying where they come from, which tells the
+spec's writer whose word they are. Never give your own reading as the person's words:
+
+```
+# <id> — <title>
+
+> From a discussion with the person on <today's date>.
+```
+
+or, for your own reading:
+
+```
+> The supervisor's reading, not discussed; shown in the filing question on <today's date>.
+```
+
+Show them whole, beside the entry. They are never committed, so they may hold what the public entry
+can't, but never a password, token or key: they are plain text, and a later session reads them.
+Several bugs from one discussion each get notes that stand alone, with what they share repeated.
+Only a new entry gets notes: a retirement and a retag write none. A bug from a review
+report gets them only when the person discussed it, and a bug in the plugin, met in a host, never.
 
 **A bug in the plugin.** `Write` the file `upstream`'s `input` names, these headings and nothing
 else, each followed by its text as told:
@@ -185,9 +219,10 @@ filed before: give its URL and stop. When `upstream`'s `available` is false, say
 the body and `new_issue_url` to paste it there by hand, and stop: nothing is filed, and the bug is
 done.
 
-For a retirement, the entry and its reason; for a retag, the heading and lines as they become.
-From a report, take every id in one call, `next-entry --count <n>` with `<n>` the bugs picked, and
-show each entry as above with its own id, `[?]` replaced.
+For a retirement, the entry and its reason, and that its design notes, if it has any, are removed
+with it; for a retag, the heading and lines as they become. From a report, take every id in one
+call, `next-entry --count <n>` with `<n>` the bugs picked, and show each entry as above with its own
+id, `[?]` replaced.
 
 ## Step 4 — WAIT for explicit approval
 
@@ -195,9 +230,14 @@ Ask literally, with the entry's id and what happens to it:
 
 > `Append this bug to .sdlc/work/inbox.md as <id> and commit it as "File <id>"? (yes / edit it / no)`
 
+With design notes, ask instead:
+
+> `Append this bug to .sdlc/work/inbox.md as <id>, commit it as "File <id>" and keep its notes, uncommitted, in .sdlc/reports/notes/<id>.md? (yes / edit it / no)`
+
 For a retirement: `Remove <id> from .sdlc/work/inbox.md as <reason> and commit it as "Retire <id>"? (yes / no)`;
 for a retag: `Retag <id> as [<tag>] and commit it as "Update <id>"? (yes / no)`; from a report:
-`Append these <n> bugs to .sdlc/work/inbox.md as <ids> and commit them as "File <ids>"? (yes / edit them / no)`;
+`Append these <n> bugs to .sdlc/work/inbox.md as <ids> and commit them as "File <ids>"? (yes / edit them / no)`,
+or, when any has design notes, `Append these <n> bugs to .sdlc/work/inbox.md as <ids>, commit them as "File <ids>" and keep the notes of <ids with notes>, uncommitted, in .sdlc/reports/notes/<id>.md? (yes / edit them / no)`;
 for a bug in the plugin, with `upstream`'s `repo` and `login`:
 `File this bug publicly on <owner/name> as <login>? Anyone can read it. (yes / edit it / no)`,
 its dialog's `preview` the body as rendered. On `edit it`, rewrite the input file, render it again,
@@ -205,15 +245,16 @@ show it, and ask again.
 
 Ask it with `AskUserQuestion`: the text before its parentheses as the question, each answer in them
 an option in that order, labelled as written, `header` the skill's name, and the entry exactly as it
-will be appended (for a retirement, the entry and its reason; for a retag, the heading and lines as
-they become; from a report, every entry; for a bug in the plugin, the body as rendered) as the
-`preview` of each yes option. A preview past 40 lines keeps its approving part and ends "… <k> more
-lines in <path>", or "… <k> more lines, shown above" when no file holds them yet. Only a chosen
-`yes` (or `yes, …`), or a yes typed in Other, approves; dismissed, empty, timed out or refused is a
-no. If the tool is unavailable or refused, ask the same text, answers in parentheses, right after
-what the preview holds, and stop.
+will be appended, then its design notes when it has any (for a retirement, the entry and its
+reason; for a retag, the heading and lines as they become; from a report, every entry; for a bug in
+the plugin, the body as rendered) as the `preview` of each yes option. A preview past 40 lines keeps
+its approving part and ends "… <k> more lines in <path>", or "… <k> more lines, shown above" when no
+file holds them yet. Only a chosen `yes` (or `yes, …`), or a yes typed in Other, approves;
+dismissed, empty, timed out or refused is a no. If the tool is unavailable or refused, ask the same
+text, answers in parentheses, right after what the preview holds, and stop.
 
-**Write nothing until the human says yes.** Approval is for this entry only.
+**Write nothing until the human says yes,** the notes included. Approval is for this entry and the
+notes shown with it only.
 
 ## Step 5 — Write and record it
 
@@ -238,27 +279,33 @@ place. If it doesn't exist, `Write` it at that path first from `templates["inbox
 `config`, as it is, then append. Then:
 
 ```bash
-uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py inbox-commit <id> --reason <id>=<reason>
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py inbox-commit <id> --reason <id>=<reason> --notes <id>
 ```
 
-The `<id>` only from a change's worktree (every id, from a report), and `--reason` only for a
-retirement. The report stays where it was: it is ignored, and the person may delete it. From the main
-checkout the script commits the inbox alone, and refuses before writing anything if anything else
-there is uncommitted, or an entry is gone without a reason. From a worktree it files the entry it
-names into the main checkout's register and commits it there, refusing if the main checkout has
-anything uncommitted or isn't on `git.base`, then puts the entry back as it was in the worktree,
-which gets it from `git.base` when it next comes up to date. On a refusal, say what it printed and
-stop. It never pushes.
+The `<id>` only from a change's worktree (every id, from a report), `--reason` only for a
+retirement, and `--notes` only for a new entry whose design notes were approved, once for each. The
+report stays where it was: it is ignored, and the person may delete it. From the main checkout the
+script commits the inbox alone, and refuses before writing anything if anything else there is
+uncommitted, or an entry is gone without a reason. From a worktree it files the entry it names into
+the main checkout's register and commits it there, refusing if the main checkout has anything
+uncommitted or isn't on `git.base`, then puts the entry back as it was in the worktree, which gets
+it from `git.base` when it next comes up to date. On a refusal, say what it printed and stop. It
+never pushes.
+
+**Then the notes, once it is committed.** `Write` each as approved to the `path` that `notes` in
+its report gives for the id, in the main checkout from anywhere. A null `path` means git wouldn't
+ignore them there: write none, and give its `why`. For a retirement, `notes_removed` names the entry
+whose notes went with it, and `notes_failed` any the script couldn't remove.
 
 ## Step 6 — Report and stop
 
 For a bug in the plugin: the issue's URL, and that it is followed there; nothing is filed in the
 register.
 
-Give the commit, the entry's id and severity, and the next action: the command `status`
-names for it when the human wants it fixed now, which starts the change that builds it
-(`/sdlc-factory:build` with the factory enabled, `/sdlc:intent` otherwise), or nothing, and
-`/sdlc:status` puts it forward by severity.
+Give the commit, the entry's id and severity, where its notes are when it has any, and the next
+action: the command `status` names for it when the human wants it fixed now, which starts the change
+that builds it (`/sdlc-factory:build` with the factory enabled, `/sdlc:intent` otherwise), or
+nothing, and `/sdlc:status` puts it forward by severity.
 
 ## Out of scope
 

@@ -296,6 +296,7 @@ def test_a_review_in_work_is_read_in_the_checkout_it_runs_in(tmp_path: Path, cap
         "ignored": False,
         "ignores": [],
         "register": str(tree / ".sdlc" / "work" / "inbox.md"),
+        "notes": str(root / ".sdlc" / "reports" / "notes"),
     }
 
 

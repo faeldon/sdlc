@@ -845,10 +845,11 @@ on a line of its own naming the skill step that supplies it:
 - **`sync`**, before any tracker is reached, with a tracker or without one, and **`ship`**, before
   it stamps or stages anything: the intent's `origin:` (`host` or `self`), its `serves:` when the
   repo has a product doc, a filled `## Problem` and `## Outcome`, a Tier 1's `## Approach`, and no
-  line of the intent template's `<…>` prompts left in it. A Tier 2's `spec.md` once its stage owes
-  one (from `design`), and always at ship: written, no template prompt line, and at least one
-  numbered requirement under `## Requirements`; its `plan.md` once its stage owes one (from
-  `build`), and always at ship, written, but while the factory is still writing it.
+  line of the intent template's `<…>` prompts left in it outside a code fence. A Tier 2's
+  `spec.md` once its stage owes one (from `design`), and always at ship: written, no template
+  prompt line outside a fence, and at least one numbered requirement under `## Requirements`; its
+  `plan.md` once its stage owes one (from `build`), and always at ship, written, but while the
+  factory is still writing it.
 - **`close`**, the same at ship's bar, and each entry the change's `entries.md` holds, only before
   its merge: a rerun past the merge finishes, and a dropped change is never checked.
 - **`inbox-commit`**, each entry it files or changes: a `[bug]`'s `Severity:` (one of the process
@@ -1047,6 +1048,28 @@ Either skill retires an entry straight away, with no other question, given
 for a bug, each taking only its own kind's reasons. `/sdlc:bug --retag <id> <tag>` retags a bug as
 an `idea`, or an idea as a `bug`, the same way, asking only for a new bug's severity; a nit is
 never retagged. A bare id still asks whether to edit (or retag) or retire it.
+
+**Design notes, kept when an entry is filed.** An entry is short and committed; the discussion
+behind it is neither. When there is more than the entry says, `/sdlc:idea` and `/sdlc:bug` draft
+design notes with it: what was decided and turned down, and why, or the supervisor's own reading
+where nothing was discussed, a line under the heading saying which. The filing question shows them
+whole, and after the yes they are written to `.sdlc/reports/notes/<id>.md` in the main checkout,
+the folder `sdlc.py config`'s `work.notes` names. They are never committed, never on an issue, and
+read by neither `status`, the board nor the retrospective, so they stay on the machine that filed
+them.
+
+| When | The notes |
+|---|---|
+| Filing: `inbox-commit --notes <id>`, once for each entry with notes | after its commit, makes the ignored folder and reports under `notes` the `path` to write each to; a null `path` with its `why` where git wouldn't ignore it. Refused for an id the commit doesn't file |
+| Retiring an entry | removed once the `Retire` commit is made, named in `notes_removed`, or in `notes_failed` when the file couldn't be removed |
+| `/sdlc:intent` takes the seed: `sdlc.py take-notes <NNN>` | the notes of every id on the change's `idea:` and `fixes:` lines move to `.sdlc/reports/notes.md` in the change's worktree, joined, after any already there; `/sdlc:spec` reads them |
+| `/sdlc-factory:build <id>` takes it | copied into the seed folder's `notes.md`, added to there, and moved to the same place in the worktree by `open-seed`, which removes the filed ones; a no leaves them |
+| The change is dropped | put back for each of its seeds the register still holds, which `drop --check` and `drop` name in `notes` |
+| The change lands | any still filed for an entry its `Close` took out of the register are removed: `notes_removed`, `notes_failed`, never a failed close |
+
+An edit or a retag leaves them as they are. `take-notes` refuses an id that names no single open
+change, a shipped or dropped change and a checkout whose git doesn't ignore the path; rerun, it
+changes no text.
 
 **Where a change came from.** An intent may say on an `origin:` line where its finding came
 from: `origin: host`, found using what the repo makes in another repo, or `origin: self`, found

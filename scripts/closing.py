@@ -4,12 +4,13 @@ What lives here is where a mistake costs a host its work or its history: `cmd_cl
 merge, the `Close` commit, the register's entries filed and retired in it, the measure step's
 trailers, the cleanup, the handoff to the merged script), run as named steps (`_step_merge()` …
 `_step_cleanup()`, each taking the `_Close` that holds what they share, listed by
-`_close_steps()` and run under the lock by `_run_close_steps()`), `_main_lock()` and its family
-(`_lock_path()`, `_lock_depth()`, `_inherit_lock()`, `LOCK_HELD_ENV`, `LOCK_RELEASE_ENV`,
-`_hand_back()`), and `_push()` with `_push_plan()`. Landing through a pull request (527, `[git]
-land = "pr"`) is here too, from `_through_pr()` down: `cmd_close()` hands such a change to
-`_close_pr()`, which proposes it (`_propose()`), waits on it, or finishes it once GitHub merged
-it (`_finish()`, whose steps are `_finish_steps()`). A local close runs none of it, and
+`_close_steps()` and run under the lock by `_run_close_steps()`, which then tells the issues and
+removes the filed notes of what the change retired, `_step_remove_notes()`), `_main_lock()` and
+its family (`_lock_path()`, `_lock_depth()`, `_inherit_lock()`, `LOCK_HELD_ENV`,
+`LOCK_RELEASE_ENV`, `_hand_back()`), and `_push()` with `_push_plan()`. Landing through a pull
+request (527, `[git] land = "pr"`) is here too, from `_through_pr()` down: `cmd_close()` hands such
+a change to `_close_pr()`, which proposes it (`_propose()`), waits on it, or finishes it once GitHub
+merged it (`_finish()`, whose steps are `_finish_steps()`). A local close runs none of it, and
 `cmd_pr_check()` says what a repo needs first. A release through one (534) is here for the same
 reason, from `_release_pr()` down: `sdlc.cmd_release()` hands it a `_ReleasePr` and the plan, and it
 proposes (`_propose_release()`), waits (`_wait_release()`) or tags what GitHub merged
@@ -1651,6 +1652,7 @@ def _run_close_steps(c: _Close, steps: list[tuple[str, object]]) -> int:
                 hold.close()
                 _hand_back(main)
                 _step_tell_issues(c)
+                _step_remove_notes(c)
             if name == "merge" and c.own_repo and _merged_scripts(main, before, trunk):
                 # The rest runs as the code this merge brought, which says when its `Close`
                 # commit is made, and this hold is let go then (`_hand_back()`).
@@ -1808,6 +1810,23 @@ def _step_tell_issues(c: _Close) -> None:
         marked = sdlc.mark_issues(c.main, found)
         if marked["done"] or marked["failed"]:
             c.report["intake"] = marked
+
+
+def _step_remove_notes(c: _Close) -> None:
+    """Remove the design notes still filed (545) for a seed or bug the change names, which it never
+    took: autopilot opened it, or it was built with none. With the host's `close_cleanup`, which
+    alone waits on the question's yes naming it, they are all close deletes beyond the change's own
+    folder, worktree and branch. Only once the committed register has let the entry go, and never
+    when that can't be read: no history has a copy. A drop never comes here. A file that won't go is
+    a report key, never a refusal: the change has landed."""
+    rel = sdlc.work_rel(c.main)
+    named = sdlc.seeds_named(
+        sdlc._git(c.main, "show", f"{c.branch}:{rel}/{c.branch}/intent.md") or ""
+    )
+    register = sdlc._git(c.main, "show", f"HEAD:{rel}/{sdlc.INBOX}") if named else None
+    if register is not None:
+        held = {e["id"] for e in sdlc.parse_entries(register)}
+        c.report.update(sdlc.remove_filed_notes(c.main, [i for i in named if i not in held]))
 
 
 def _step_record(c: _Close) -> str | None:

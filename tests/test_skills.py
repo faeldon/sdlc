@@ -319,8 +319,19 @@ def test_every_wait_asks_in_a_dialog(name: str) -> None:
 # What each WAIT's preview names, by a word or two of R9's table (210), or, where a script renders
 # it, that script's output (R8), so a skill can't word its own.
 PREVIEW_NAMES = {
-    "sdlc:idea": ["the entry exactly as it will be appended", "retirement", "retag", "--themes"],
-    "sdlc:bug": ["the entry exactly as it will be appended", "retirement", "the body as rendered"],
+    "sdlc:idea": [
+        "the entry exactly as it will be appended",
+        "design notes",
+        "retirement",
+        "retag",
+        "--themes",
+    ],
+    "sdlc:bug": [
+        "the entry exactly as it will be appended",
+        "design notes",
+        "retirement",
+        "the body as rendered",
+    ],
     "sdlc:triage": ["entries", "`Issue:`", "`closes:`", "needs-info question"],
     "sdlc:review-pr": ["`review-pr --render`'s `preview`"],
     "sdlc:intent": ["frontmatter", "`## Problem`", "`## Outcome`"],

@@ -3637,11 +3637,33 @@ AUTOPILOT_STATE = "sdlc-factory-autopilot.json"
 # Where the eval and the review write, uncommitted: a folder that ignores itself, so a run never
 # dirties a checkout and needs nothing of setup.
 REPORTS = Path(".sdlc") / "reports"
+# The supervisor's design notes, never committed. A seed's, `<id>.md` in this folder of the main
+# checkout, are written when it is filed (545), beside `SEEDS` and never in it, where each folder
+# reads as a draft, and never in the register: they move with the change that takes the seed and
+# are removed with the entry. A change's are one file in its own checkout (486), which its spec
+# runs read. Only the functions `test_nothing_else_names_the_notes` lists touch either.
+FILED_NOTES = REPORTS / "notes"
+CHANGE_NOTES = REPORTS / "notes.md"
 # The two files of a run's report folder the board serves, by the names its route takes.
 AUTOPILOT_FILES = ("escalations", "summary")
 # `autopilot.py`'s weight for a signal kind its weights don't name.
 RISK_OTHER = 1
 AUTOPILOT_TIME = "%Y-%m-%dT%H:%M:%SZ"
+
+
+def joined_notes(texts: list[str]) -> str:
+    """Several design notes as one text, in the order given, a blank line between them, one alone
+    byte for byte. A text the joined ones already hold whole is skipped, so notes that several
+    seeds repeat are kept once and joining again changes nothing. Compared by whole lines: a short
+    text inside a longer line isn't held, since the file it came from is removed after."""
+    out = ""
+    for text in texts:
+        body = text.strip("\n")
+        if not out.strip("\n"):
+            out = text
+        elif body and f"\n{body}\n" not in "\n" + out.strip("\n") + "\n":
+            out = out.rstrip("\n") + "\n\n" + text
+    return out
 
 
 def review_debt(state: dict) -> dict:

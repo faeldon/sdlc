@@ -37,7 +37,8 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py config
 Joined with `;`, not `&&`: both checks exit 1 here, as they should before the reason exists, and
 the commands after them still have to run. With no number, both take the worktree this session
 is in. `drop --check` names the stage the
-change reached, the paths it will commit, and its refusals. Its refusal about a missing
+change reached, the paths it will commit, `notes` (the seeds its design notes go back to, for
+whoever builds them later), and its refusals. Its refusal about a missing
 `## Dropped` section is expected here: Step 3 writes it. Any other refusal stands: a shipped
 change goes to `/sdlc:close`, unless it was proposed through a pull request (`[git] land = "pr"`)
 that never merged, which `drop --check` then names as `pull_request`; and uncommitted work outside the change's folder is the human's to
@@ -63,9 +64,9 @@ stand alone.
 ## Step 2 — Show it
 
 Show the human: the change, the stage it reached, its `pull_request` when it has one, the section,
-the paths that will be committed
-on its branch, where it will be mirrored (or why it won't be), and every refusal other than the
-missing section. **If there are any, stop here** and say what each needs.
+the paths that will be committed on its branch, the seeds its design notes go back to when `notes`
+names any, where it will be mirrored (or why it won't be), and every refusal other than the missing
+section. **If there are any, stop here** and say what each needs.
 
 ## Step 3 — WAIT for explicit approval
 
@@ -82,11 +83,12 @@ planned, `.
 
 Ask it with `AskUserQuestion`: the text before its parentheses as the question, each answer in them
 an option in that order, labelled as written, `header` the skill's name, and the `## Dropped`
-section as it will be written and the paths committed as the `preview` of each yes option. A preview
-past 40 lines keeps its approving part and ends "… <k> more lines in <path>", or "… <k> more lines,
-shown above" when no file holds them yet. Only a chosen `yes` (or `yes, …`), or a yes typed in
-Other, approves; dismissed, empty, timed out or refused is a no. If the tool is unavailable or
-refused, ask the same text, answers in parentheses, right after what the preview holds, and stop.
+section as it will be written, the paths committed and, when `notes` names any, the line `Design
+notes go back to: <ids>` as the `preview` of each yes option. A preview past 40 lines keeps its
+approving part and ends "… <k> more lines in <path>", or "… <k> more lines, shown above" when no
+file holds them yet. Only a chosen `yes` (or `yes, …`), or a yes typed in Other, approves;
+dismissed, empty, timed out or refused is a no. If the tool is unavailable or refused, ask the same
+text, answers in parentheses, right after what the preview holds, and stop.
 
 **Do nothing more until the human says yes.** Approval is for this change only.
 
@@ -100,8 +102,9 @@ refused, ask the same text, answers in parentheses, right after what the preview
    uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py drop <NNN>
    ```
 
-   It stamps `stage: dropped` and `dropped_at:`, and commits the folder. Exit 1: report its
-   refusals exactly and stop.
+   It puts the design notes back at `.sdlc/reports/notes/<id>.md` in the main checkout for each seed
+   the register still holds, stamps `stage: dropped` and `dropped_at:`, and commits the folder. Exit
+   1: report its refusals exactly and stop.
 3. If this session is in the change's worktree, call `ExitWorktree` with `action: "keep"`, so the
    session is back in the main checkout before its worktree goes. Never `"remove"`: that deletes
    the branch whether or not anything keeps its commits. If it answers `No-op: there is no active
@@ -122,9 +125,9 @@ refused, ask the same text, answers in parentheses, right after what the preview
 
 ## Step 5 — Report and stop
 
-Report the stage it reached, what `done` lists, where it was mirrored (`archive.location`) or why
-it wasn't, its pull request withdrawn if it was, and where the session is now. Be explicit that nothing was pushed and nothing was
-forced.
+Report the stage it reached, what `done` lists, the seeds its design notes went back to, where it
+was mirrored (`archive.location`) or why it wasn't, its pull request withdrawn if it was, and where
+the session is now. Be explicit that nothing was pushed and nothing was forced.
 
 ## Out of scope
 

@@ -1316,3 +1316,335 @@ def test_a_dropped_change_gives_its_seed_back(tmp_path: Path, capsys) -> None:
     _inbox(root)
     code, out = _commit(root, capsys, "2026-10-01-1=declined")
     assert code == 0, out
+
+
+# ---------------------------------------------------------------- 545: a seed's filed notes
+#
+# `.sdlc/reports/notes/<id>.md` in the main checkout: written by the filing skill once
+# `inbox-commit --notes <id>` named the path, moved by `take-notes` to the worktree of the change
+# that takes the seed, put back by `drop`, and removed with the entry. Never committed.
+
+FILED = Path(".sdlc") / "reports" / "notes"
+IN_TREE = Path(".sdlc") / "reports" / "notes.md"
+ONE, TWO, THREE = "2026-10-01-1", "2026-10-02-1", "2026-10-05-1"
+
+
+def _notes(root: Path, ident: str, text: str | None = None) -> Path:
+    """Filed notes for `ident`, as the skill writes them once `inbox-commit` named the path."""
+    path = sdlc._reports_dir(root) / "notes" / f"{ident}.md"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(text or f"# {ident}\n\nWhy {ident}.\n", encoding="utf-8", newline="\n")
+    return path
+
+
+def _filed(root: Path) -> dict[str, str]:
+    """Each filed notes file's text, by the id it is for."""
+    return {p.stem: p.read_bytes().decode("utf-8") for p in sorted((root / FILED).glob("*.md"))}
+
+
+def _status(root: Path) -> str:
+    return _git(root, "status", "--porcelain", "--untracked-files=all")
+
+
+def _commit_notes(root: Path, capsys, *notes: str, ids=(), reasons=()) -> tuple[int, dict]:
+    code = sdlc.cmd_inbox_commit(root, list(ids), list(reasons), notes=list(notes))
+    return code, json.loads(capsys.readouterr().out)
+
+
+def test_config_names_the_filed_notes_folder(tmp_path: Path, capsys) -> None:
+    """R1: `work.notes` is the main checkout's folder from every checkout, and nothing is made."""
+    root = _repo(tmp_path, _idea(ONE, "One"))
+    tree = _tree(root)
+    want = (sdlc.main_root(root) / FILED).resolve()
+    for checkout in (root, tree):
+        sdlc.cmd_config(checkout)
+        said = Path(json.loads(capsys.readouterr().out)["work"]["notes"])
+        assert said.is_absolute() and said.resolve() == want, checkout
+    assert not (root / ".sdlc" / "reports").exists() and not (tree / ".sdlc" / "reports").exists()
+
+
+@pytest.mark.parametrize("where", ["main", "worktree"])
+def test_inbox_commit_names_where_the_notes_go(tmp_path: Path, capsys, where) -> None:
+    """R2: once the entry is committed, `--notes <id>` makes the ignored folder in the main
+    checkout and gives the path to write, writing no notes itself, from either checkout."""
+    root = _repo(tmp_path, _idea(ONE, "One"))
+    checkout = root if where == "main" else _tree(root)
+    _tree_inbox(checkout, _idea(ONE, "One"), _idea(TWO, "Two"), _idea(THREE, "Three"))
+    ids = () if where == "main" else (TWO, THREE)
+    code, out = _commit_notes(checkout, capsys, TWO, THREE, ids=ids)
+    assert code == 0 and out["commit"] == f"File {TWO}, {THREE}", out
+    assert [(n["id"], n["why"]) for n in out["notes"]] == [(TWO, None), (THREE, None)]
+    for note in out["notes"]:
+        path = Path(note["path"])
+        assert path.is_absolute()
+        assert path.resolve() == (root / FILED / f"{note['id']}.md").resolve()
+    assert (root / ".sdlc" / "reports" / ".gitignore").read_text(encoding="utf-8") == "*\n"
+    assert (root / FILED).is_dir() and _filed(root) == {}
+    assert _status(root) == "" and not (checkout != root and (checkout / FILED).exists())
+
+
+def test_inbox_commit_refuses_notes_for_what_it_doesnt_file(tmp_path: Path, capsys) -> None:
+    """R2: an id this commit doesn't file (updated, retired or unknown) is refused before
+    anything is written."""
+    root = _repo(tmp_path, _idea(ONE, "One"), _idea(TWO, "Two"))
+    _inbox(root, _idea(ONE, "One, sharper"), _idea(THREE, "Three"))
+    head = _git(root, "rev-parse", "HEAD")
+    for ident in (ONE, TWO, "2026-10-09-9", "../../x"):
+        code, out = _commit_notes(root, capsys, ident, reasons=[f"{TWO}=declined"])
+        assert code == 1 and out["refusals"] == [
+            f"--notes {ident}: this commit files no entry by that id"
+        ], out
+        assert "notes" not in out
+    assert _git(root, "rev-parse", "HEAD") == head and not (root / ".sdlc" / "reports").exists()
+
+
+def test_inbox_commit_gives_no_path_git_doesnt_ignore(tmp_path: Path, capsys) -> None:
+    """R2: with a `.gitignore` there that ignores nothing, the commit stands, the path is null and
+    the report says why, so no notes are written where a commit could take them."""
+    root = _repo(tmp_path, _idea(ONE, "One"))
+    (root / ".sdlc" / "reports").mkdir()
+    (root / ".sdlc" / "reports" / ".gitignore").write_text("# kept\n", "utf-8", newline="\n")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "reports are tracked here")
+    _inbox(root, _idea(ONE, "One"), _idea(TWO, "Two"))
+    code, out = _commit_notes(root, capsys, TWO)
+    assert code == 0 and _git(root, "log", "-1", "--format=%s") == f"File {TWO}", out
+    (note,) = out["notes"]
+    assert (note["id"], note["path"]) == (TWO, None) and "ignore" in note["why"], out
+
+
+def test_inbox_commit_without_notes_is_as_before(tmp_path: Path, capsys) -> None:
+    """R3: triage, retro, ship and the landing pass no `--notes`: no folder, no key."""
+    root = _repo(tmp_path, _idea(ONE, "One"), _idea(TWO, "Two"))
+    _inbox(root, _idea(ONE, "One"), _idea(THREE, "Three"))
+    code, out = _commit(root, capsys, f"{TWO}=declined")
+    assert code == 0, out
+    assert sorted(out) == ["commit", "done", "entries", "refusals", "sha", "triaged"]
+    assert not (root / ".sdlc" / "reports").exists()
+
+
+@pytest.mark.parametrize("case", ["retired", "refused", "git-refuses", "retagged", "stuck"])
+def test_a_retirement_removes_the_seeds_notes(tmp_path: Path, capsys, case: str) -> None:
+    """R4: the retired entry's notes go once its commit is made; a refusal, a commit git refuses
+    and an `Update` leave every byte; a file that won't go is said, never a refusal."""
+    root = _repo(tmp_path, _idea(ONE, "One"), _bug(TWO, "Two"))
+    kept = {ONE: "# One\r\n\nBytes kept.", TWO: "# Two\n"}
+    for ident, text in kept.items():
+        _notes(root, ident).write_bytes(text.encode("utf-8"))
+    if case == "retagged":
+        _inbox(root, _bug(ONE, "One"), _bug(TWO, "Two"))
+        code, out = _commit(root, capsys)
+        assert code == 0 and out["commit"] == f"Update {ONE}", out
+        assert _filed(root) == kept and "notes_removed" not in out
+        return
+    _inbox(root, _bug(TWO, "Two"))
+    if case == "refused":
+        code, out = _commit(root, capsys)
+        assert code == 1 and _filed(root) == kept, out
+        return
+    if case == "git-refuses":
+        hook = root / ".git" / "hooks" / "pre-commit"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8", newline="\n")
+        hook.chmod(0o755)
+    if case == "stuck":
+        (root / FILED / f"{ONE}.md").unlink()
+        (root / FILED / f"{ONE}.md").mkdir()
+    code, out = _commit(root, capsys, f"{ONE}=declined")
+    if case == "git-refuses":
+        assert code == 1 and "git commit failed" in out["refusals"][0], out
+        assert _filed(root) == kept and "notes_removed" not in out
+    elif case == "stuck":
+        assert code == 0 and out["refusals"] == [] and "notes_removed" not in out, out
+        assert ONE in str(out.get("notes_failed")) and (root / FILED / f"{ONE}.md").exists()
+    else:
+        assert code == 0 and out.get("notes_removed") == [ONE] and "notes_failed" not in out, out
+        assert _filed(root) == {TWO: kept[TWO]}
+
+
+def test_filed_notes_never_dirty_the_checkout(tmp_path: Path, capsys) -> None:
+    """R5: with filed notes there, git's status is what it was, a later `inbox-commit` goes on,
+    and no commit holds them."""
+    root = _repo(tmp_path, _idea(ONE, "One"))
+    before = _status(root)
+    _inbox(root, _idea(ONE, "One"), _idea(TWO, "Two"))
+    code, out = _commit_notes(root, capsys, TWO)
+    assert code == 0, out
+    Path(out["notes"][0]["path"]).write_text("# Two\n\nWhy.\n", encoding="utf-8", newline="\n")
+    assert _status(root) == before == ""
+    _inbox(root, _idea(ONE, "One"), _idea(TWO, "Two"), _idea(THREE, "Three"))
+    code, out = _commit(root, capsys)
+    assert code == 0 and out["commit"] == f"File {THREE}", out
+    assert ".sdlc/reports" not in _git(root, "log", "--all", "--name-only", "--format=")
+    assert _filed(root) == {TWO: "# Two\n\nWhy.\n"}
+
+
+@pytest.mark.portable
+def test_notes_join_whole_texts_once() -> None:
+    """545, the join: in order, a blank line between, one text byte for byte, and a text already
+    held whole skipped, by whole lines, so a short one inside a longer line is never lost."""
+    join = sdlc.run_records.joined_notes
+    a, b = "# A\n\nKeep it.\n", "# B\n\nDrop it.\n"
+    assert join([]) == "" and join(["x\r\n\n\n"]) == "x\r\n\n\n"
+    assert join([a, b]) == "# A\n\nKeep it.\n\n# B\n\nDrop it.\n"
+    assert join([join([a, b]), a, b]) == join([a, b]) == join([join([a, b])] * 2)
+    assert join([a, ""]) == a == join(["", a])
+    assert join(["Keep it all.\n", "Keep it"]) == "Keep it all.\n\nKeep it"
+
+
+def _opened(root: Path, idea: str = "", fixes: str = "", stage: str = "build") -> tuple[Path, Path]:
+    """Change 001-x, open in its worktree, its intent naming `idea` and `fixes`."""
+    tree = _tree(root)
+    folder = tree / ".sdlc" / "work" / "001-x"
+    folder.mkdir()
+    text = INTENT.format(id="001", slug="x").replace("stage: shipped", f"stage: {stage}")
+    text = text.replace("idea:\n", f"idea: {idea}\n" if idea else "idea:\n")
+    text = text.replace("depends_on:\n", "depends_on:\n" + (f"fixes: {fixes}\n" if fixes else ""))
+    (folder / "intent.md").write_text(text, encoding="utf-8", newline="\n")
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-q", "-m", "open 001")
+    return tree, folder
+
+
+def _take(root: Path, capsys, ident: str = "001") -> tuple[int, dict]:
+    code = sdlc.cmd_take_notes(root, ident)
+    return code, json.loads(capsys.readouterr().out)
+
+
+def _held_notes(tree: Path) -> str:
+    return (tree / IN_TREE).read_bytes().decode("utf-8")
+
+
+@pytest.mark.parametrize("case", ["one", "group", "existing", "stopped", "none"])
+def test_take_notes_moves_a_changes_filed_notes(
+    tmp_path: Path, capsys, monkeypatch, case: str
+) -> None:
+    """R6: the notes of the seeds on the change's `idea:` and `fixes:` lines, joined, become the
+    change's, and the filed files go; notes already there stay first, a rerun changes nothing, and
+    with none filed nothing is written."""
+    root = _repo(tmp_path, _idea(ONE, "One"), _bug(TWO, "Two"), _idea(THREE, "Three"))
+    group = case in ("group", "stopped")
+    tree, _ = _opened(root, f"[{ONE}, {TWO}]" if group else ONE, f"[{TWO}]" if group else "")
+    one, two = "# One\r\n\nBytes kept.", "# Two\n\nWhy two.\n"
+    other = _notes(root, THREE)
+    if case != "none":
+        _notes(root, ONE).write_bytes(one.encode("utf-8"))
+    if group:
+        _notes(root, TWO, two)
+    if case == "existing":
+        sdlc._reports_dir(tree)
+        (tree / IN_TREE).write_text("# Already here\n", encoding="utf-8", newline="\n")
+    if case == "none":
+        code, out = _take(tree, capsys)
+        assert code == 0 and out["refusals"] == [], out
+        assert (out["notes"], out["path"]) == ([], None)
+        assert not (tree / ".sdlc" / "reports").exists() and other.is_file()
+        return
+    want = {"one": one, "existing": f"# Already here\n\n{one}"}.get(case, f"{one}\n\n{two}")
+    if case == "stopped":
+
+        def stop(home, ids):
+            raise KeyboardInterrupt
+
+        with monkeypatch.context() as m:
+            m.setattr(sdlc, "remove_filed_notes", stop)
+            with pytest.raises(KeyboardInterrupt):
+                sdlc.cmd_take_notes(root, "001")
+        assert _held_notes(tree) == want and sorted(_filed(root)) == [ONE, TWO, THREE]
+    code, out = _take(root, capsys)
+    assert code == 0 and out["refusals"] == [], out
+    assert out["change"] == "001-x" and out["notes"] == ([ONE, TWO] if group else [ONE])
+    assert Path(out["path"]).resolve() == (tree / IN_TREE).resolve()
+    assert _held_notes(tree) == want and list(_filed(root)) == [THREE], "another seed's stay"
+    code, out = _take(root, capsys)
+    assert code == 0 and out["notes"] == [] and _held_notes(tree) == want
+    assert _status(tree) == "" == _status(root)
+
+
+def test_take_notes_refuses_and_is_never_preapproved(tmp_path: Path, capsys) -> None:
+    """R7: an id naming no one open change, a dropped or shipped one, and a target git doesn't
+    ignore move nothing; and it writes, so no rule allows it without a prompt. An `idea:` that
+    isn't a register id is never made into a path."""
+    root = _repo(tmp_path, _idea(ONE, "One"))
+    tree, folder = _opened(root, f"[{ONE}, ../../../stray]")
+    (root / "stray.md").write_text("not notes\n", encoding="utf-8", newline="\n")
+    _notes(root, ONE)
+    kept = _filed(root)
+    intent = folder / "intent.md"
+    text = intent.read_text(encoding="utf-8")
+    code, out = _take(root, capsys, "009")
+    assert code == 1 and "no single" in out["refusals"][0], out
+    for stage in ("dropped", "shipped"):
+        intent.write_text(text.replace("stage: build", f"stage: {stage}"), "utf-8", newline="\n")
+        code, out = _take(root, capsys)
+        assert code == 1 and stage in out["refusals"][0], out
+    intent.write_text(text, encoding="utf-8", newline="\n")
+    (tree / ".sdlc" / "reports").mkdir()
+    ignore = tree / ".sdlc" / "reports" / ".gitignore"
+    ignore.write_text("# kept\n", encoding="utf-8", newline="\n")
+    code, out = _take(root, capsys)
+    assert code == 1 and "ignore" in out["refusals"][0], out
+    assert _filed(root) == kept and not (tree / IN_TREE).exists()
+    ignore.write_text("*\n", encoding="utf-8", newline="\n")
+    code, out = _take(root, capsys)
+    assert code == 0 and out["notes"] == [ONE] and (root / "stray.md").is_file(), out
+    assert "take-notes" in sdlc.COMMANDS and "take-notes" not in sdlc.READ_ONLY
+    assert not any("take-notes" in rule for rule in sdlc.ALLOW_RULES)
+
+
+def _drop(root: Path, capsys, check: bool = False) -> tuple[int, dict]:
+    code = sdlc.cmd_drop(root, "001", check)
+    return code, json.loads(capsys.readouterr().out)
+
+
+def test_a_drop_puts_the_notes_back(tmp_path: Path, capsys, monkeypatch) -> None:
+    """R8: each seed the change names that the register still holds gets the change's whole notes
+    at its filed path, after any there, before the stamp; `--check` says so and writes nothing, a
+    failed write stamps nothing, and a rerun changes no text."""
+    root = _repo(tmp_path, _idea(ONE, "One"), _bug(TWO, "Two"))
+    tree, folder = _opened(root, f"[{ONE}, {THREE}]", f"[{TWO}]")
+    whole = "# One\n\nWhy one.\n\n# Two\n\nWhy two.\n"
+    sdlc._reports_dir(tree)
+    (tree / IN_TREE).write_text(whole, encoding="utf-8", newline="\n")
+    intent = folder / "intent.md"
+    unstamped = intent.read_text(encoding="utf-8")
+    code, out = _drop(root, capsys, check=True)
+    assert code == 1 and out["notes"] == [ONE, TWO], "said before the reason is written too"
+    unstamped += "\n## Dropped\n\nAnother change covers it.\n"
+    intent.write_text(unstamped, encoding="utf-8", newline="\n")
+    code, out = _drop(root, capsys, check=True)
+    assert code == 0 and out["notes"] == [ONE, TWO] and not (root / FILED).exists(), out
+
+    head = _git(tree, "rev-parse", "HEAD")
+    real = sdlc.write_notes
+
+    def full(path, text):
+        if path.stem == TWO:
+            raise OSError("no space left")
+        real(path, text)
+
+    with monkeypatch.context() as m:
+        m.setattr(sdlc, "write_notes", full)
+        code, out = _drop(root, capsys)
+    assert code == 1 and "no space left" in out["refusals"][0] and out["done"] == [], out
+    assert intent.read_text(encoding="utf-8") == unstamped
+    assert _git(tree, "rev-parse", "HEAD") == head
+
+    _notes(root, TWO, "# Said since\n")
+    for _ in range(2):
+        code, out = _drop(root, capsys)
+        assert code == 0 and out["notes"] == [ONE, TWO], out
+        assert _filed(root) == {ONE: whole, TWO: f"# Said since\n\n{whole}"}
+    assert "stage: dropped" in intent.read_text(encoding="utf-8")
+    assert _status(root) == "" and ".sdlc/reports" not in _git(tree, "show", "--name-only")
+
+
+def test_a_drop_with_no_notes_says_none(tmp_path: Path, capsys) -> None:
+    """R8: a change with no notes drops as it did, making no folder."""
+    root = _repo(tmp_path, _idea(ONE, "One"))
+    _, folder = _opened(root, ONE)
+    intent = folder / "intent.md"
+    text = intent.read_text(encoding="utf-8") + "\n## Dropped\n\nNo need.\n"
+    intent.write_text(text, encoding="utf-8", newline="\n")
+    code, out = _drop(root, capsys)
+    assert code == 0 and out["notes"] == [] and not (root / ".sdlc" / "reports").exists(), out

@@ -230,6 +230,30 @@ def test_a_spec_with_one_prompt_line_left_is_a_gap(tmp_path: Path) -> None:
 
 
 @pytest.mark.portable
+@pytest.mark.parametrize(
+    ("name", "old", "line", "field"),
+    [
+        ("spec.md", "Local storage.\n",
+         "<How it works. The pieces and how they connect, the data each one owns, what happens on "
+         "the edge", "spec"),
+        ("intent.md", "Drafts vanish when the tab closes.\n",
+         "- **Contracts:** <any invariant in the repo's policy doc this comes near, or \"none\">",
+         "intent scaffold"),
+    ],
+    ids=["spec", "intent"],
+)  # fmt: skip
+def test_a_fenced_prompt_line_is_no_gap(tmp_path: Path, name, old, line, field) -> None:
+    """545 R24: a template's prompt line quoted word for word inside a code fence is an example, as
+    `is_unfilled()` reads it; the same line outside the fence, after it included, is still a gap."""
+    gap = [(field, f"template text left: `{line[:60]}…`")]
+    folder = _change(tmp_path, 2)
+    _edit(folder, name, old, f"{old}\n```markdown\n{line}\n```\n")
+    assert _gaps(folder) == []
+    _edit(folder, name, f"{line}\n```\n", f"{line}\n```\n\n{line}\n")
+    assert _gaps(folder) == gap
+
+
+@pytest.mark.portable
 def test_a_spec_with_no_numbered_requirement_is_a_gap(tmp_path: Path) -> None:
     folder = _change(tmp_path, 2)
     _edit(folder, "spec.md", "R1. A reopened tab", "A reopened tab")

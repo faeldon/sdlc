@@ -148,10 +148,10 @@ checkout. Its record, `UPSTREAM_RECORD`, is written only after the yes, and an u
 enters the host's issue records (`upstream_send()`). And `/sdlc:review-pr`'s workspace in the git
 common dir (`REVIEW_DIR`): the pull request as read and the review drafted of it, which sends
 nothing and dirties no checkout. And the factory's seed path,
-`/sdlc-factory:build <register id> …`, which drafts a seed group's intent, the supervisor's
-design notes of the discussion it was designed in (`notes.md`, never committed: `open-seed` moves
-them to the worktree's ignored `.sdlc/reports/notes.md`, 486), a Tier 2's spec (the
-spec-writer's run) and the hashes of what its question shows in `.sdlc/reports/seeds/<lead>/`,
+`/sdlc-factory:build <register id> …`, which drafts a seed group's intent, its design notes
+(`notes.md`, never committed: `seed` starts it from the ones kept when the seeds were filed, 545,
+and `open-seed` moves it to the worktree's ignored `.sdlc/reports/notes.md`, 486), a Tier 2's spec
+(the spec-writer's run) and the hashes of what its question shows in `.sdlc/reports/seeds/<lead>/`,
 which ignores itself, and makes no branch, worktree, issue, commit or number and runs no host
 command until `open-seed` runs after the yes, refusing a draft, the notes, group or setup command
 that changed since it was shown (`cmd_seed()`, `cmd_open_seed()`). And the factory's
@@ -177,8 +177,8 @@ parent is still the change's commit. Close holds `_main_lock()` from its merge t
 so no `File` commit comes between the two, and refuses a branch carrying another change's commits
 (`_carries_others()`), which a stopped train leaves. The host's `close_cleanup` is read from the
 base branch's config as it was before the merge (`_config_at()`), so a change can't turn on its own,
-and it is the one thing close deletes beyond the change's own folder, worktree and branch, only
-behind the question's yes. The host's `land_deploy`, read the same way, is the one host command
+and runs only behind the question's yes: with `_step_remove_notes()`, all close deletes beyond the
+change's folder, worktree and branch. `land_deploy`, read the same way, is the one host command
 close runs for a landed change (`_step_deploy()`), once, after the push and before the cleanup,
 never retried, nothing read into what it prints but a handover exit's one `command` line: `stopped`
 is a report key, never a failed close. Its record, `DEPLOY_RECORD` in the git common dir, holds it
@@ -285,10 +285,10 @@ branch in the main checkout, so an entry never rides on a change's branch, where
 it and every landing would conflict on it. What ship and the factory's landing file or retire is
 held in the change's `entries.md` (`held_entries()`, the factory's copies pinned), and close commits
 it into the register only inside the `Close` commit, under the same `_main_lock()`; `ship` refuses
-an uncommitted register edit, and `drop` a held entry. `sdlc.py` only reads nits, and the skills
-write them. Release, publish and measuring never read the register
-(`test_release_publish_and_measuring_never_read_the_register`). Entries, bugs, nits and their
-ranking: REFERENCE.md, *`.sdlc/work/` and worktrees*.
+an uncommitted register edit, and `drop` a held entry. Design notes are never in it (`FILED_NOTES`,
+`test_nothing_else_names_the_notes`). `sdlc.py` only reads nits, and the skills write them. Release,
+publish and measuring never read it (`test_release_publish_and_measuring_never_read_the_register`).
+Entries, bugs, nits and their ranking: REFERENCE.md, *`.sdlc/work/` and worktrees*.
 
 **Intake: `recorded_issues()`.** Each issue the repo records has exactly one record (an entry's
 `Issue:` line, a change's `closes:` line, or an `Sdlc-Triaged:` trailer), and `recorded_issues()`
@@ -355,8 +355,8 @@ names, so no hook stands between a model and a skill's step; the script checks w
 publishes or commits instead, wherever it was written. `sync`, `ship` and `close` (before its
 merge, never on a dropped change or a rerun past it) refuse a change whose intent lacks what its
 skill writes (`origin:`, `serves:` with a product doc, a filled Problem, Outcome and a Tier 1's
-Approach, no template prompt line) or whose Tier 2 spec or plan is unwritten, and `inbox-commit`
-and close refuse a filed or changed register entry that lacks its kind's lines
+Approach, no template prompt line outside a fence) or whose Tier 2 spec or plan is unwritten, and
+`inbox-commit` and close refuse a filed or changed register entry that lacks its kind's lines
 (`entry_problems()`), each before its first write and each gap naming the skill step that
 supplies it (`GAP_STEPS`, pinned to the skills by `tests/test_output_checks.py`); `vet` reports
 the same gaps. Close's `measure` records the stages run outside their skill as `Sdlc-ByHand`

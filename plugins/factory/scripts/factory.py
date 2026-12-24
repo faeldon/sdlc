@@ -2546,9 +2546,9 @@ def cmd_start(root: Path, ident: str, purpose: str, model: str | None = None) ->
     it still starts by itself once they land (421). Never under autopilot, which asks nothing.
     `model` `fable` shows the run with the builder on Fable (454 R8), recorded by `fable` after the
     yes, never here. A build that may start gives `notes`, the design notes' absolute
-    path in this checkout (`CHANGE_NOTES`), whether they exist and their lines, having made
-    `.sdlc/reports/` ignore itself first, so notes the supervisor writes there are never
-    committed (486 R7); null otherwise."""
+    path in this checkout (`run_records.CHANGE_NOTES`), whether they exist and their lines,
+    having made `.sdlc/reports/` ignore itself first, so notes the supervisor writes there are
+    never committed (486 R7); null otherwise."""
     out, folder = _start_out(root, ident, purpose, fable=model == FABLE)
     released = out.get("released")
     asks = released and not released["starts"] and not only_waiting(released["why"])
@@ -2569,7 +2569,8 @@ def cmd_start(root: Path, ident: str, purpose: str, model: str | None = None) ->
     out["notes"] = None
     if purpose == "build" and not out["refusals"]:
         _reports(root)
-        out["notes"] = _notes(root / CHANGE_NOTES, str(root.resolve() / CHANGE_NOTES))
+        rel = run_records.CHANGE_NOTES
+        out["notes"] = _notes(root / rel, str(root.resolve() / rel))
     return emit(out, 1 if out["refusals"] else 0)
 
 
@@ -9592,7 +9593,8 @@ def _task_prompt(
         return _reask_prompt(root, folder, state, role, head, rel)
     # The design notes in the change's checkout (486 R4): a draft and a revision end with them,
     # never a recheck.
-    notes = notes_part(root / CHANGE_NOTES, CHANGE_NOTES.as_posix()) if task == "spec" else ""
+    kept = run_records.CHANGE_NOTES
+    notes = notes_part(root / kept, kept.as_posix()) if task == "spec" else ""
     if task == "spec" and revise:
         words = read_revision(folder, revise)
         if words is None:
@@ -10315,7 +10317,7 @@ def cmd_agent(
     if (revise or recheck) and task != "spec":
         return emit({"refusals": ["--revise and --recheck are for --task spec"]}, 1)
     # Design notes git doesn't ignore never reach a session, which a commit could then take (486).
-    if task == "spec" and (why := notes_refusal(root, root / CHANGE_NOTES)):
+    if task == "spec" and (why := notes_refusal(root, root / run_records.CHANGE_NOTES)):
         return emit({"refusals": [why]}, 1)
     planned = _task(root, folder, state, task, role, decided, revise, recheck)
     if isinstance(planned, str):
@@ -10541,8 +10543,8 @@ def cmd_agent(
     out.update(to=target.relative_to(root).as_posix() if target else None, exit=code)
     if task == "spec":
         # The notes the prompt named, if any (486 R5): never on a recheck.
-        sent = (root / CHANGE_NOTES).is_file() and (bool(revise) or not recheck)
-        out["notes"] = CHANGE_NOTES.as_posix() if sent else None
+        sent = (root / run_records.CHANGE_NOTES).is_file() and (bool(revise) or not recheck)
+        out["notes"] = run_records.CHANGE_NOTES.as_posix() if sent else None
     if note:
         out["note"] = note
     if problem:
@@ -11823,11 +11825,12 @@ SEED_MOVES = (
     run_records.SESSION_STARTS,
 )
 # The supervisor's design notes of the discussion a change was designed in (486), never
-# committed: a seed's in its folder, then a change's in its worktree's `.sdlc/reports/`, where its
-# spec-writer runs, which ignores itself. Read by the spec-writer alone; the script only counts
-# their lines, hashes them for `shown` and moves them, never reading what they say.
+# committed: a seed's in its folder, which `seed` starts from the ones filed with each of its
+# entries (`run_records.FILED_NOTES`, 545), then a change's in its worktree's `.sdlc/reports/`
+# (`run_records.CHANGE_NOTES`), where its spec-writer runs, which ignores itself. Read by the
+# spec-writer alone; the script only joins them, counts their lines, hashes them for `shown` and
+# moves them, never reading what they say.
 SEED_NOTES = "notes.md"
-CHANGE_NOTES = run_records.REPORTS / "notes.md"
 
 
 def _notes(path: Path, shown: str) -> dict:
@@ -11837,6 +11840,24 @@ def _notes(path: Path, shown: str) -> dict:
         return {"path": shown, "exists": False, "lines": None}
     text = path.read_text(encoding="utf-8", errors="replace")
     return {"path": shown, "exists": True, "lines": len(text.splitlines())}
+
+
+def filed_notes(main: Path, ident: str) -> Path:
+    """Where the notes filed with seed `ident` are, in the main checkout (545), as `sdlc.py`'s
+    `filed_notes()` names them. `ident` is always a register id."""
+    return main / run_records.FILED_NOTES / f"{ident}.md"
+
+
+def remove_filed_notes(main: Path, ids: list[str]) -> list[str]:
+    """Remove the notes filed with each of `ids`, and only those; why each that wouldn't go
+    didn't. Never raises: close removes what is left once the change lands."""
+    failed = []
+    for ident in ids:
+        try:
+            filed_notes(main, ident).unlink(missing_ok=True)
+        except OSError as e:
+            failed.append(f"{ident}'s notes are still at {filed_notes(main, ident)}: {e}")
+    return failed
 
 
 def notes_part(path: Path, rel: str) -> str:
@@ -12170,14 +12191,17 @@ def _other_folders(main: Path, lead: str, ids: list[str]) -> list[str]:
 def cmd_seed(root: Path, ids: list[str] | str, discard: bool = False) -> int:
     """Prepare the private draft folder of the seed group `ids` (one or more register ids, a
     repeat once, the first its lead), `.sdlc/reports/seeds/<lead>/`, writing only its `entry.md`,
-    every entry's text in the order given, and say what the skill drafts its intent from; or, with
-    `discard` and the lead alone, remove that folder and nothing else, refused once `open-seed`
-    made the change. Refused whole, writing nothing, for a batch, an id that isn't an open seed or
-    an open, unclaimed nit, an `Issue:` line that isn't `#N`, an id another seed folder holds, a
-    lead's folder holding another group, a checkout that isn't the main one on the base branch,
-    and a repo whose `.sdlc/work/` is ignored. A `commands.worktree_setup` is named, never run.
-    The register is never edited. Its `offered_nits` are the open nits on the paths the entries
-    name, the group's own left out (`offered_nits()`, 371 R12)."""
+    every entry's text in the order given, and its `notes.md` (below), and say what the skill
+    drafts its intent from; or, with `discard` and the lead alone, remove that folder and nothing
+    else, refused once `open-seed` made the change. Refused whole, writing nothing, for a batch, an
+    id that isn't an open seed or an open, unclaimed nit, an `Issue:` line that isn't `#N`, an id
+    another seed folder holds, a lead's folder holding another group, a checkout that isn't the
+    main one on the base branch, and a repo whose `.sdlc/work/` is ignored. A
+    `commands.worktree_setup` is named, never run. The register is never edited. Its `offered_nits`
+    are the open nits on the paths the entries name, the group's own left out (`offered_nits()`,
+    371 R12). The design notes filed with the group's entries, joined in the order given, start the
+    folder's `notes.md` when it has none, the filed ones left as they are, and `notes` says where
+    it is, whether it exists and its lines (545)."""
     main = main_checkout(root)
     ids = list(dict.fromkeys([ids] if isinstance(ids, str) else ids))
     ident = ids[0]
@@ -12261,6 +12285,14 @@ def cmd_seed(root: Path, ids: list[str] | str, discard: bool = False) -> int:
     folder.mkdir(parents=True, exist_ok=True)
     text = "\n".join(texts[i] for i in ids)
     (folder / run_records.SEED_ENTRY).write_text(text, encoding="utf-8", newline="\n")
+    # The notes filed with the group's entries start the folder's own (545), byte for byte; one
+    # already there was added to since, so it is kept.
+    notes = folder / SEED_NOTES
+    filed = [p for i in ids if (p := filed_notes(main, i)).is_file()]
+    if filed and not notes.is_file():
+        texts_filed = [p.read_bytes().decode("utf-8", errors="surrogateescape") for p in filed]
+        joined = run_records.joined_notes(texts_filed)
+        notes.write_text(joined, encoding="utf-8", errors="surrogateescape", newline="\n")
     group = _group_fields(entries)
     # The open nits on the entries' paths, for a Tier 1's Approach to take in (371 R12).
     offered, why_offered = offered_nits(main, _base(main), [text], ids)
@@ -12271,7 +12303,7 @@ def cmd_seed(root: Path, ids: list[str] | str, discard: bool = False) -> int:
         worktree_setup=_base_setup(main), depends_on=group_depends(ids, seeds),
         warnings=[w for i in ids for w in after_warnings(i, seeds)]
         + ([why_offered] if why_offered else []),
-        offered_nits=offered,
+        offered_nits=offered, notes=_notes(notes, notes.relative_to(main).as_posix()),
     )  # fmt: skip
     return emit(out)
 
@@ -12942,9 +12974,10 @@ def cmd_open_seed(root: Path, seed: str) -> int:
     (`seeded_intent()`, the group on `idea:`, `fixes:` and `closes:`), a Tier 2's spec draft moved
     into the change's `runs/` (`seeded_spec()`), the spec-writer's run records and the revisions'
     words moved (`SEED_MOVES`), the design notes moved to the worktree's ignored
-    `.sdlc/reports/notes.md` (`CHANGE_NOTES`, never the change's folder, 486 R10), the closes
-    recorded in the ledger, `sdlc.py sync` run (a failure reported, never a refusal), and the
-    seed folder removed last. A change to the notes since `start` refuses, as a draft's does."""
+    `.sdlc/reports/notes.md` (`run_records.CHANGE_NOTES`, never the change's folder, 486 R10) and
+    the ones filed with the group's entries removed (545), the closes recorded in the ledger,
+    `sdlc.py sync` run (a failure reported, never a refusal), and the seed folder removed last. A
+    change to the notes since `start` refuses, as a draft's does."""
     main = main_checkout(root)
     folder = seed_folder(main, seed)
     out: dict = {"seed": seed, "change": None, "worktree": None, "head": None, "issue": None,
@@ -13031,13 +13064,18 @@ def cmd_open_seed(root: Path, seed: str) -> int:
             _vouch(main, change, change / run_records.SESSION_STARTS, trusted)
     # The design notes go to the worktree's ignored `.sdlc/reports/`, where the change's later
     # spec runs read them, never into its folder, which is committed (486 R10). A rerun finds
-    # them moved.
+    # them moved. The ones filed with the group's entries are in them, and go once they are there
+    # (545); the folder's go last, so a rerun after any stop finds what is left to do. What is at
+    # the target goes first: a link the base branch tracks there would be written through.
     notes = folder / SEED_NOTES
     if notes.is_file():
-        target = tree / CHANGE_NOTES
         _reports(tree)
+        target = tree / run_records.CHANGE_NOTES
         target.unlink(missing_ok=True)
-        shutil.move(notes, target)
+        shutil.copyfile(notes, target)
+        if failed := remove_filed_notes(main, [e["id"] for e in _group_of(folder)]):
+            out["notes_failed"] = failed
+        notes.unlink()
     try:
         record_closes(main, change)
     except OSError as e:

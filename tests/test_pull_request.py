@@ -482,9 +482,11 @@ def remote(tmp_path, monkeypatch) -> Path:
     return _bare(tmp_path)
 
 
-def _shipped(root: Path, slug: str = "thing", held: str = "", closes: str = "") -> tuple[Path, str]:
+def _shipped(
+    root: Path, slug: str = "thing", held: str = "", closes: str = "", fixes: str = ""
+) -> tuple[Path, str]:
     """A change opened in its worktree, shipped and committed there, as /sdlc:ship leaves it, with
-    `held` in its entries.md and `closes` on its intent."""
+    `held` in its entries.md, and `closes` and `fixes` on its intent."""
     assert sdlc.cmd_new(root, slug, 1, None, worktree=True) == 0
     branch = next(b for _, b in sdlc.worktrees(root) if b.endswith(f"-{slug}"))
     tree = root / ".claude" / "worktrees" / branch
@@ -493,6 +495,8 @@ def _shipped(root: Path, slug: str = "thing", held: str = "", closes: str = "") 
     text = text.replace("impact:\n", "impact: none\n", 1)
     if closes:
         text = text.replace("origin:", f"closes: {closes}\norigin:", 1)
+    if fixes:
+        text = text.replace("origin:", f"fixes: {fixes}\norigin:", 1)
     (folder / "intent.md").write_text(text, encoding="utf-8")
     if held:
         (folder / "entries.md").write_text(f"# Entries\n\n{held}", encoding="utf-8")
@@ -1330,6 +1334,27 @@ def test_a_merged_change_is_finished(tmp_path, fake, remote, capsys, monkeypatch
     assert out["archive"]["location"] == issue["url"]
     changes = sdlc.closed_changes(root, None, "main")
     assert [c["name"] for c in changes] == [branch]
+
+
+def test_a_merged_change_s_seeds_lose_their_filed_notes(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """545 R9: notes left for a bug the change fixes stay while its pull request waits, the
+    register here still holding the bug, and go once a close finishes it."""
+    root = _repo(tmp_path)
+    bug = "## [2026-12-01-5] [bug] Drafts vanish\n\nThey do.\n\nSeverity: high\n"
+    (root / ".sdlc" / "work" / "inbox.md").write_text(f"# Register\n\n{bug}", encoding="utf-8")
+    _git(root, "commit", "-qam", "File 2026-12-01-5")
+    _git(root, "push", "-q", "origin", "main")
+    notes = sdlc._reports_dir(root) / "notes" / "2026-12-01-5.md"
+    notes.parent.mkdir()
+    notes.write_text("# Drafts vanish\n", encoding="utf-8")
+    _, branch = _proposed(root, capsys, monkeypatch, fixes="[2026-12-01-5]")
+    assert notes.is_file(), "proposed, and not landed"
+    _merge(tmp_path, remote, fake, branch)
+    code, out = _close(root, "001", capsys, monkeypatch)
+    assert code == 0 and out["state"] == "merged", out
+    assert out.get("notes_removed") == ["2026-12-01-5"] and not notes.exists(), out
 
 
 def test_two_commits_and_a_moved_base(tmp_path, fake, remote, capsys, monkeypatch) -> None:

@@ -49,6 +49,13 @@ say so: a Tier 1 change's design belongs in its intent's **Approach** section, a
 it is exactly the overhead the tier rule exists to prevent. Offer to promote it to Tier 2 if the
 human thinks it has grown.
 
+Then read the change's design notes, `.sdlc/reports/notes.md` in the same checkout, when it exists:
+the reasoning, the turned-down options and the examples from when its seeds were filed, which the
+intent only sums up. The line under each heading says whose word it is. Notes from a discussion
+hold what the person decided. A supervisor's reading is a proposal, not the person's decision:
+weigh it like any other option, and ask where it is theirs to settle. The file is ignored and the
+spec isn't, so carry its conclusions into the spec and nothing private.
+
 ## Step 1 — Read what constrains it
 
 Before designing anything, read the constraints that already exist. This is the step that makes a

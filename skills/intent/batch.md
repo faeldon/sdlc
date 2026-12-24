@@ -30,7 +30,8 @@ own, with its interview.
 
 ## Step 1
 
-No interview: each group's entries and words are its answers, as a brief's are. Draft each
+No interview: each group's entries, their design notes and its words are its answers, as a brief's
+are. Read the notes of every id in every group, as Step 0 reads one change's. Draft each
 Problem from its entries' own prose and its words, quoted rather than rephrased. A question only
 the person can answer goes in that intent's Open questions. Propose each group's `serves:` and
 `origin:` lines as a single run does, from its entries first.
@@ -44,7 +45,8 @@ Tier 2 leaves it for its spec to weigh. List no other nits; the batch took what 
 
 Draft every intent in full, as a single run drafts one, and show them in `order`, a section a
 change: its slug and tier, its `serves:`, `origin:`, `idea:`, `fixes:` (each bug), `closes:` (each
-entry's `Issue:` numbers) and `depends_on:` lines, then its body. A `depends_on:` line shows the
+entry's `Issue:` numbers) and `depends_on:` lines, the ids whose design notes it takes, then its
+body. A `depends_on:` line shows the
 group it waits on by slug, `depends_on: [landing-fixes]`, until Step 5 has its number. Leave out a
 group `created` holds with `drafted` true, and say it was made by an earlier run; one with `drafted`
 false is drafted and shown like the rest, its number already given.
@@ -66,7 +68,8 @@ for one with `drafted` false skipping only 2, `new`, at the paths of the change 
 2. Create it with `new`, as a single run does, and run `worktree_setup` for it.
 3. Write its intent and its frontmatter lines at the paths `new` printed, in its own worktree,
    as a single run answered `yes, for the factory` writes them. The register is never edited.
-4. `sync` it.
+4. `take-notes` with its number, as a single run does.
+5. `sync` it.
 
 Never `EnterWorktree`. **A refusal from `new` stops the run there:** the changes made so far are
 complete, each with its worktree, issue and intent. The same command run again shows them as

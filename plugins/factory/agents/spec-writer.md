@@ -21,10 +21,11 @@ The prompt names the change folder (`.sdlc/work/NNN-slug/`) and the worktree. Re
 
 1. `.sdlc/work/NNN-slug/intent.md`: the Problem, Outcome, Affected, Constraints and Open questions,
    in a person's words. It is the brief. Don't re-argue it.
-   When the prompt points to design notes, read them next, as they stand now: the supervisor's
-   reading of the person's discussion the change was designed in, the decisions and why, the
-   options turned down and why, and examples, which the person was shown. They are never
-   committed, and you read them only when the prompt names them.
+   When the prompt points to design notes, read them next, as they stand now: the decisions and
+   why, the options turned down and why, and examples, written by a supervisor and shown to the
+   person. The line under each heading says whose word that part is: a discussion with the person,
+   or the supervisor's own reading, a proposal to weigh and never the person's decision. They are
+   never committed, and you read them only when the prompt names them.
 2. `.sdlc/work/NNN-slug/spec.md`: the scaffold. Its section headings and their `<...>` prompts are
    the shape you return, in this repo's own template.
 3. The repo's policy doc (`docs.policy` in `.sdlc/config.toml`, else `CLAUDE.md`, or `AGENTS.md`

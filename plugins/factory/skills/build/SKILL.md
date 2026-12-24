@@ -244,16 +244,17 @@ Tier 1 its `## Approach` too, which is the spec its builder builds to. With a `r
 what it is for. The machinery comes after it, so a run is approved for its purpose.
 
 **The design notes.** When the change was designed in discussion with the person beyond what its
-intent says, `Write` the notes to `start`'s `notes.path` (`.sdlc/reports/notes.md` in the change's
-worktree, which `start` made ignore itself) after `fresh` and before the spec-writer starts, in
-prose: the decisions and why, the options turned down and why, examples, and the person's words
-where they matter. Show them in the same turn, named as the supervisor's reading of the talk, not
-the person's words. They are kept, ignored, in the change's worktree for its later spec runs (a
-revision, a restart, an upgrade, a released hold), never committed, and close removes them with
-the worktree. With `notes.exists`, they are there already: show them, and correct them only as
-the person says. Writing them is a named write before this skill's WAIT, by a named exception to
-confirm-before-writing, as the `decisions.md` revise line is: an ignored file in the change's own
-worktree that decides nothing. A change with nothing discussed has none.
+intent says, `Write` the notes to `start`'s `notes.path` (the worktree's ignored
+`.sdlc/reports/notes.md`) after `fresh` and before the spec-writer starts, in prose: the decisions
+and why, the options turned down and why, examples, and the person's words where they matter, under
+a heading and `> From a discussion with the person on <today's date>.`. Show them in the same turn,
+each part named by its source line. They stay in the worktree for its later spec runs (a revision,
+a restart, an upgrade, a released hold), never committed, and close removes them with it. With
+`notes.exists`, they are there already, perhaps filed with the seeds: show them, add what was
+discussed since after them, never in their place, and correct them only as the person says. Writing
+them before this skill's WAIT is a named exception to confirm-before-writing, as the
+`decisions.md` revise line is: an ignored file that decides nothing. A change with nothing
+discussed has none.
 
 With `spec` true, first draft the spec, in the background:
 

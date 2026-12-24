@@ -21,7 +21,9 @@ goes in `.sdlc/work/inbox.md` as a seed, tagged `[idea]`, so `/sdlc:status` can 
 the command `status` names, which opens the change that builds it. This skill files one, edits one, or retires
 one nobody will build. It never builds anything.
 
-**It writes one file, the inbox, and commits it alone.** Everything else is the script's.
+**It commits one file, the inbox, alone.** When there is more to an idea than its entry says, it
+also writes the design notes, one file git ignores, for the spec that is written later. Everything
+else is the script's.
 
 ## Step 0 — See what's there (mechanical, no confirmation needed)
 
@@ -113,12 +115,13 @@ For a new idea, take its id:
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py next-entry
 ```
 
-Show the entry exactly as it will be appended:
+Show the entry exactly as it will be appended. Keep it short: a title, two to four lines of what
+and why, and its key lines. The reasoning goes in the design notes, below:
 
 ```
 ## [<id>] [idea] <title: what it would do, in a few words>
 
-<What it is and why it's worth doing, in the person's words.>
+<What it is and why it's worth doing, in the person's words, two to four lines.>
 After: <id, only when it follows another seed>
 Theme: <theme, unless the person dropped it>
 Priority: <high or low, only when the person said so>
@@ -129,8 +132,39 @@ Raised <today's date>.
 The `Origin: host` line says the idea was found using the plugin in another repo, never which
 one; an intent taking the seed proposes it as its `origin:`. An idea found here gets no line.
 
-For an edit, the entry as it becomes; for a retirement, the entry and its reason. For `--themes`,
-one table, a row per entry, which the person may change, drop or merge any row of:
+**The design notes.** Ask yourself, for each new entry, whether there is more than the entry says.
+The session that held the discussion may be gone by the time the idea is built, so this is when it
+is kept:
+
+| What came before filing | Notes |
+|---|---|
+| A discussion | What was decided and why, what was turned down and why, examples, and the person's words where they matter |
+| Nothing, and the idea is obvious | None |
+| Nothing, and the idea is clear but not trivial | Your own reading of it |
+
+Draft them in prose, under a heading and one line saying where they come from, which tells the
+spec's writer whose word they are. Never give your own reading as the person's words:
+
+```
+# <id> — <title>
+
+> From a discussion with the person on <today's date>.
+```
+
+or, for your own reading:
+
+```
+> The supervisor's reading, not discussed; shown in the filing question on <today's date>.
+```
+
+Show them whole, beside the entry. They are never committed, so they may hold what the public entry
+can't, but never a password, token or key: they are plain text, and a later session reads them.
+Several ideas from one discussion each get notes that stand alone, with what they share repeated.
+Only a new entry gets notes: an edit, a retirement and `--themes` write none.
+
+For an edit, the entry as it becomes; for a retirement, the entry and its reason, and that its
+design notes, if it has any, are removed with it. For `--themes`, one table, a row per entry, which
+the person may change, drop or merge any row of:
 
 ```
 id             kind  title                                          theme
@@ -144,6 +178,10 @@ Ask literally, with the entry's id and what happens to it:
 
 > `Append this idea to .sdlc/work/inbox.md as <id> and commit it as "File <id>"? (yes / edit it / no)`
 
+With design notes, ask instead:
+
+> `Append this idea to .sdlc/work/inbox.md as <id>, commit it as "File <id>" and keep its notes, uncommitted, in .sdlc/reports/notes/<id>.md? (yes / edit it / no)`
+
 For an edit: `Change <id> in .sdlc/work/inbox.md as shown and commit it as "Update <id>"? (yes / no)`; for a
 retirement: `Remove <id> from .sdlc/work/inbox.md as <reason> and commit it as "Retire <id>"? (yes / no)`;
 for `--themes`: `Add these <n> Theme: lines to .sdlc/work/inbox.md and commit them as "Update
@@ -151,16 +189,16 @@ for `--themes`: `Add these <n> Theme: lines to .sdlc/work/inbox.md and commit th
 
 Ask it with `AskUserQuestion`: the text before its parentheses as the question, each answer in them
 an option in that order, labelled as written, `header` the skill's name, and the entry exactly as it
-will be appended (for an edit, the entry as it becomes; for a retirement, the entry and its reason;
-for a retag, the heading and lines as they become; for `--themes`, the table) as the `preview` of
-each yes option. A preview past 40 lines keeps its approving part and ends "… <k> more lines
-in <path>", or "… <k> more lines, shown above" when no file holds them yet. Only a chosen `yes` (or
-`yes, …`), or a yes typed in Other, approves; dismissed, empty, timed out or refused is a no. If the
-tool is unavailable or refused, ask the same text, answers in parentheses, right after what the
-preview holds, and stop.
+will be appended, then its design notes when it has any (for an edit, the entry as it becomes; for
+a retirement, the entry and its reason; for a retag, the heading and lines as they become; for
+`--themes`, the table) as the `preview` of each yes option. A preview past 40 lines keeps its
+approving part and ends "… <k> more lines in <path>", or "… <k> more lines, shown above" when no
+file holds them yet. Only a chosen `yes` (or `yes, …`), or a yes typed in Other, approves;
+dismissed, empty, timed out or refused is a no. If the tool is unavailable or refused, ask the same
+text, answers in parentheses, right after what the preview holds, and stop.
 
-**Write nothing until the human says yes.** Approval is for this entry only, or for `--themes`, the
-rows shown.
+**Write nothing until the human says yes,** the notes included. Approval is for this entry and the
+notes shown with it only, or for `--themes`, the rows shown.
 
 ## Step 5 — Write and record it
 
@@ -175,22 +213,28 @@ append. For `--themes`, add `Theme: <theme>` to each approved entry after its la
 line, or after its prose when it has none, and change nothing else. Then:
 
 ```bash
-uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py inbox-commit <id> --reason <id>=<reason>
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py inbox-commit <id> --reason <id>=<reason> --notes <id>
 ```
 
-The `<id>` only from a change's worktree, and `--reason` only for a retirement. From the main
-checkout the script commits the inbox alone, and refuses before writing anything if anything else
-there is uncommitted, or an entry is gone without a reason. From a worktree it files the entry it
-names into the main checkout's register and commits it there, refusing if the main checkout has
-anything uncommitted or isn't on `git.base`, then puts the entry back as it was in the worktree,
-which gets it from `git.base` when it next comes up to date. On a refusal, say what it printed and
-stop. It never pushes.
+The `<id>` only from a change's worktree, `--reason` only for a retirement, and `--notes` only for
+a new entry whose design notes were approved. From the main checkout the script commits the inbox
+alone, and refuses before writing anything if anything else there is uncommitted, or an entry is
+gone without a reason. From a worktree it files the entry it names into the main checkout's
+register and commits it there, refusing if the main checkout has anything uncommitted or isn't on
+`git.base`, then puts the entry back as it was in the worktree, which gets it from `git.base` when
+it next comes up to date. On a refusal, say what it printed and stop. It never pushes.
+
+**Then the notes, once it is committed.** `Write` them as approved to the `path` that `notes` in
+its report gives for the id, in the main checkout from anywhere. A null `path` means git wouldn't
+ignore them there: write none, and give its `why`. For a retirement, `notes_removed` names the entry
+whose notes went with it, and `notes_failed` any the script couldn't remove.
 
 ## Step 6 — Report and stop
 
-Give the commit, the entry's id, and the next action: the command `status` names for it when the human
-wants it built now, which starts the change that builds it (`/sdlc-factory:build` with the factory
-enabled, `/sdlc:intent` otherwise), or nothing, and `/sdlc:status` puts it forward.
+Give the commit, the entry's id, where its notes are when it has any, and the next action: the
+command `status` names for it when the human wants it built now, which starts the change that builds
+it (`/sdlc-factory:build` with the factory enabled, `/sdlc:intent` otherwise), or nothing, and
+`/sdlc:status` puts it forward.
 
 ## Out of scope
 

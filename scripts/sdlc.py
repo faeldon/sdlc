@@ -994,6 +994,9 @@ def cmd_config(root: Path) -> int:
             # Each rule that ignores part of a change's folder, `folder_ignores()`'s hits (335).
             "ignores": ignores,
             "register": str(register_path(work_dir(root))),
+            # Where a seed's design notes are, by its id: the main checkout's, from any checkout,
+            # named whether or not the folder is there (545).
+            "notes": str(home / run_records.FILED_NOTES),
         },
         "commands": cfg["commands"],
         "docs": docs,
@@ -1741,13 +1744,21 @@ def prompt_lines(template: str) -> set[str]:
 
 
 def _scaffold_left(text: str, root: Path, name: str) -> list[str]:
-    """The lines of `text` that are a line of `name`'s resolved template prompt, word for word."""
+    """The lines of `text` that are a line of `name`'s resolved template prompt, word for word. One
+    inside a fenced code block is an example, not a prompt, so fences are skipped, as
+    `is_unfilled()` skips them (545)."""
     try:
         template = template_path(root, name)[0].read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return []
     prompts = prompt_lines(template)
-    return [ln.strip() for ln in _body(text).splitlines() if ln.strip() in prompts]
+    found, fenced = [], False
+    for line in _body(text).splitlines():
+        if FENCE_RE.match(line):
+            fenced = not fenced
+        elif not fenced and line.strip() in prompts:
+            found.append(line.strip())
+    return found
 
 
 def _gap_line(line: str, n: int = 60) -> str:
@@ -7501,7 +7512,9 @@ def cmd_drop(root: Path, ident: str | None, check_only: bool = False) -> int:
     on main. The reason is the human's prose, written by /sdlc:drop before this runs: refused
     without it, and refused while anything else in the worktree is uncommitted, which is the
     human's to commit or discard. A shipped change is refused too, unless it waits on a pull
-    request that never merged (`_undroppable()`)."""
+    request that never merged (`_undroppable()`). Before the stamp, the change's design notes go
+    back to each seed it names that the register still holds (`notes_to_return()`, 545), whose ids
+    are the report's `notes`, under `check_only` too."""
     if ident is None:
         here = _git(root, "branch", "--show-current") or ""
         ident = here if DIR_RE.match(here) else None
@@ -7559,8 +7572,14 @@ def cmd_drop(root: Path, ident: str | None, check_only: bool = False) -> int:
             + ", ".join(stray)
         )
     report["paths"] = [p for p in dirty if p not in stray]
+    home = main_root(root)
+    report["notes"] = notes_to_return(home, tree, text)
     if report["refusals"] or check_only:
         return emit(1 if report["refusals"] else 0)
+    # Before the stamp, which opens the seeds again: a failure can still stop the drop here.
+    if report["notes"] and (why := return_notes(home, tree, report["notes"])):
+        report["refusals"].append(why)
+        return emit(1)
 
     stamped, unplaced = stamp_dropped(text, date.today().isoformat(), reached)
     if unplaced:
@@ -11964,12 +11983,180 @@ def _triage_verdicts(
     return trailers, body, numbers
 
 
+# A seed's design notes (545): `run_records.FILED_NOTES`, one ignored file a seed in the main
+# checkout, which the filing skill writes once `inbox-commit --notes` named its path. This script
+# only moves and removes them, whole, never reading what they say, and never commits one.
+
+
+def filed_notes(home: Path, ident: str) -> Path:
+    """Where seed `ident`'s notes are. `ident` is always a register id (`ENTRY_ID_RE`): the
+    register's own, or one `seeds_named()` read."""
+    return home / run_records.FILED_NOTES / f"{ident}.md"
+
+
+def read_notes(path: Path) -> str:
+    """The notes at `path`, every byte kept, a line ending or a byte that isn't UTF-8 included;
+    "" when there are none."""
+    if not path.is_file():
+        return ""
+    return path.read_bytes().decode("utf-8", errors="surrogateescape")
+
+
+def write_notes(path: Path, text: str) -> None:
+    """Write notes `read_notes()` read, byte for byte, by a file beside `path` and `os.replace()`,
+    so a write that stops leaves what was there: no history has a copy. Raises `OSError`."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8", errors="surrogateescape", newline="\n")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def seeds_named(intent: str) -> list[str]:
+    """The seeds an intent's `idea:` and `fixes:` lines name by register id, each once, in order.
+    A title, which an older intent may hold, has no notes and never becomes a path."""
+    named = [*intent_ideas(intent), *(frontmatter_list(intent, "fixes") or [])]
+    return [i for i in dict.fromkeys(named) if ENTRY_ID_RE.match(i)]
+
+
+def notes_unignored(checkout: Path, rel: Path) -> str | None:
+    """Why notes can't go at `rel` in `checkout`: git doesn't ignore it, so a commit could take
+    them. None when it does. `.sdlc/reports/` is made to ignore itself first (`_reports_dir()`)."""
+    _reports_dir(checkout)
+    if _git(checkout, "check-ignore", "-q", rel.as_posix()) is not None:
+        return None
+    return (
+        f"git doesn't ignore {rel.as_posix()} in {checkout}, so a commit could take the notes: "
+        f"make {REPORTS}/.gitignore hold `*`, and `git rm --cached` the file if it is tracked"
+    )
+
+
+def notes_paths(home: Path, ids: list[str]) -> list[dict]:
+    """For each seed `ids` names, just filed, where to write its notes: `path`, absolute, its
+    folder made; or null, with `why`, when git doesn't ignore it or the folder can't be made. The
+    entry is committed by now, so neither is a refusal."""
+    out = []
+    for ident in ids:
+        path, why = filed_notes(home, ident), None
+        try:
+            why = notes_unignored(home, run_records.FILED_NOTES / path.name)
+            if why is None:
+                path.parent.mkdir(exist_ok=True)
+        except OSError as e:
+            why = f"{run_records.FILED_NOTES.as_posix()} can't be made: {e}"
+        out.append({"id": ident, "path": None if why else str(path), "why": why})
+    return out
+
+
+def remove_filed_notes(home: Path, ids: list[str]) -> dict:
+    """Remove the filed notes of each seed `ids` names, and only those: `notes_removed`, the ids
+    whose file went, and `notes_failed`, why one didn't, each key only when it holds something, so
+    a report with no notes reads as it always did. Never raises."""
+    removed, failed = [], []
+    for ident in ids:
+        path = filed_notes(home, ident)
+        try:
+            path.unlink()
+            removed.append(ident)
+        except FileNotFoundError:
+            continue
+        except OSError as e:
+            failed.append(f"{ident}'s notes are still at {path}: {e}")
+    found = {"notes_removed": removed, "notes_failed": failed}
+    return {k: v for k, v in found.items() if v}
+
+
+def cmd_take_notes(root: Path, ident: str) -> int:
+    """Move the filed notes of the seeds an open change takes, on its intent's `idea:` and
+    `fixes:` lines, into its own checkout as `run_records.CHANGE_NOTES`, where its spec runs read
+    them (545): joined after any already there (`joined_notes()`), and the filed files removed
+    only once that is written, so a rerun after any stop changes no text. The report gives the ids
+    taken (`notes`) and the `path` written; with none filed it writes nothing and exits 0.
+    Refused, moving nothing, for an id naming no single change, one shipped or dropped, and a
+    target git doesn't ignore. It writes, so it is in neither `READ_ONLY` nor `ALLOW_RULES`."""
+    home = main_root(root)
+    report: dict = {"change": None, "notes": [], "path": None, "refusals": []}
+
+    def emit(code: int) -> int:
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+        return code
+
+    folder = _one_change(root, ident)
+    if folder is None:
+        report["refusals"].append(f"{ident!r} names no single change folder")
+        return emit(1)
+    report["change"] = folder.name
+    text = (folder / "intent.md").read_text(encoding="utf-8")
+    stage = (frontmatter_list(text, "stage") or [""])[0]
+    if stage in ("shipped", "dropped"):
+        report["refusals"].append(f"{folder.name} is {stage}: nothing there would read the notes")
+        return emit(1)
+    ids = [i for i in seeds_named(text) if filed_notes(home, i).is_file()]
+    if not ids:
+        return emit(0)
+    tree = checkout_of(folder)
+    target = tree / run_records.CHANGE_NOTES
+    try:
+        if why := notes_unignored(tree, run_records.CHANGE_NOTES):
+            report["refusals"].append(why)
+            return emit(1)
+        had = read_notes(target)
+        joined = run_records.joined_notes([had, *(read_notes(filed_notes(home, i)) for i in ids)])
+        if joined != had:
+            write_notes(target, joined)
+    except OSError as e:
+        report["refusals"].append(f"the notes weren't moved, and are where they were: {e}")
+        return emit(1)
+    report.update(notes=ids, path=str(target), **remove_filed_notes(home, ids))
+    return emit(0)
+
+
+@command(
+    "take-notes",
+    "move the filed design notes of the seeds a change takes into its worktree",
+    arg("id", help="the change, e.g. 023"),
+)
+def cli_take_notes(root: Path, home: Path, args) -> int:
+    return cmd_take_notes(root, args.id)
+
+
+def notes_to_return(home: Path, tree: Path, intent: str) -> list[str]:
+    """The seeds that get a dropped change's notes back: each its intent names that the register
+    still holds, none when the change's checkout `tree` has no notes. Writes nothing."""
+    if not read_notes(tree / run_records.CHANGE_NOTES).strip():
+        return []
+    held = {e["id"] for e in inbox_entries(home)}
+    return [i for i in seeds_named(intent) if i in held]
+
+
+def return_notes(home: Path, tree: Path, ids: list[str]) -> str | None:
+    """Put a change's notes, whole, back at the filed path of each seed `ids` names, after any
+    there, for `drop`: later edits may have mixed a group's parts, so none is taken out. Why it
+    couldn't, or None; joining again changes no text, so a rerun finishes one that stopped."""
+    text = read_notes(tree / run_records.CHANGE_NOTES)
+    try:
+        for ident in ids:
+            path = filed_notes(home, ident)
+            if why := notes_unignored(home, run_records.FILED_NOTES / path.name):
+                return why
+            had = read_notes(path)
+            joined = run_records.joined_notes([had, text])
+            if joined != had:
+                write_notes(path, joined)
+    except OSError as e:
+        return f"the change's notes couldn't be put back for its seeds: {e}"
+    return None
+
+
 def cmd_inbox_commit(
     root: Path,
     ids: list[str] | None = None,
     reasons: list[str] | None = None,
     triaged: list[str] | None = None,
     whys: list[str] | None = None,
+    notes: list[str] | None = None,
 ) -> int:
     """Record what /sdlc:idea, /sdlc:bug or /sdlc:triage wrote: one commit of the register alone,
     on the base branch in the main checkout, its subject `File <id>`, `Retire <id>` or `Update
@@ -11985,7 +12172,12 @@ def cmd_inbox_commit(
     the base branch; once committed there, those entries go back to HEAD in the worktree, which
     gets them from the base branch when it next comes up to date. The whole run holds the lock
     `claim()` takes, so two sessions filing at once keep both entries. Every refusal is found
-    before anything is written."""
+    before anything is written.
+
+    `notes` names the entries this commit files that have design notes (545): once it is made,
+    the report's `notes` gives where each goes (`notes_paths()`), for the skill to write, and an id
+    it doesn't file is refused. A retired entry's notes are removed after its commit
+    (`remove_filed_notes()`). The commit never holds one."""
     home = main_root(root)
     cfg, _, _ = load_config(home)
     register = register_path(work_dir(home))
@@ -12006,7 +12198,8 @@ def cmd_inbox_commit(
     if in_tree and triaged:
         refusals.append(f"triage's verdicts are recorded from the main checkout ({home})")
     state = {"cfg": cfg, "register": register, "rel": rel, "ids": ids, "in_tree": in_tree,
-             "reasons": reasons, "triaged": triaged, "whys": whys}  # fmt: skip
+             "reasons": reasons, "triaged": triaged, "whys": whys,
+             "notes": list(dict.fromkeys(notes or []))}  # fmt: skip
     with closing._main_lock(home):
         return emit(_inbox_commit(root, home, state, report))
 
@@ -12023,9 +12216,11 @@ def cmd_inbox_commit(
         help="<N>=<verdict>[:<ref>], for each issue triage closes: " + "|".join(TRIAGE_VERDICTS),
     ),
     arg("--why", action="append", default=[], help="<N>=<one line>, the reason a verdict gives"),
-)
+    arg("--notes", action="append", default=[], metavar="ID",
+        help="an entry this commit files that has design notes: report where to write them"),
+)  # fmt: skip
 def cli_inbox_commit(root: Path, home: Path, args) -> int:
-    return cmd_inbox_commit(root, args.ids, args.reason, args.triaged, args.why)
+    return cmd_inbox_commit(root, args.ids, args.reason, args.triaged, args.why, args.notes)
 
 
 def _open_claims(home: Path) -> list[tuple[str, str]]:
@@ -12235,6 +12430,8 @@ def _inbox_commit(root: Path, home: Path, state: dict, report: dict) -> int:
             reason_lines.append(f"Reason {k}: {given[k]}")
     unused = [k for k in given if k not in actions["Retire"]]
     refusals += [f"--reason {k}: no entry by that id was removed" for k in unused]
+    refusals += [f"--notes {k}: this commit files no entry by that id"
+                 for k in state["notes"] if k not in actions["File"]]  # fmt: skip
     if refusals:
         return 1
     parts = [f"{s} {', '.join(i)}" for s, i in actions.items() if i]
@@ -12274,6 +12471,9 @@ def _inbox_commit(root: Path, home: Path, state: dict, report: dict) -> int:
             _splice_entries(tree_text, tree_head, ids), encoding="utf-8", newline="\n"
         )
         report["done"].append("worktree")
+    report.update(remove_filed_notes(home, actions["Retire"]))
+    if state["notes"]:
+        report["notes"] = notes_paths(home, state["notes"])
     return 0
 
 

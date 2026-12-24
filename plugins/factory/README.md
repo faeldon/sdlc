@@ -1292,9 +1292,11 @@ git, and `open-seed` moves what the change keeps into it:
 .sdlc/reports/seeds/<id>/
   entry.md                      the register entry, as seed read it
   intent.md                     the supervisor's draft intent, NNN for its number
-  notes.md                      the supervisor's design notes of the discussion, when there was
-                                one, read by the spec-writer; open-seed moves them to the
-                                worktree's ignored .sdlc/reports/notes.md, never committed
+  notes.md                      the design notes, when there are any: seed starts it from the ones
+                                kept when the seeds were filed (.sdlc/reports/notes/<id>.md), and
+                                the supervisor adds what was discussed since; read by the
+                                spec-writer; open-seed moves them to the worktree's ignored
+                                .sdlc/reports/notes.md, never committed, and removes the filed ones
   decisions.md                  - [x] R<n> (person, revise): lines, the words of a revision
   spec.md                       the spec template's scaffold, NNN kept, which the spec-writer fills
   runs/spec-draft.md            the spec-writer's draft; moved into the change's runs/ with the
@@ -1767,7 +1769,8 @@ for a run's records: those are read in `scripts/run_records.py` alone, which bot
 the factory through `sdlc_path()`, so every factory command, not only `fresh`, `upgrade` and the
 landing, needs the `sdlc` of its own version beside it and runs no command without it; and no
 other core file names a record (`tests/test_modules.py`). Of the factory's, `sdlc` reads only
-these, and writes only the three files the hand gate writes for the factory to read:
+these, and writes only the three files the hand gate writes for the factory to read, and the design
+notes both keep:
 
 - **The files a run leaves in a change's folder**, among them `runs/ready-waits.jsonl`'s
   `precheck` rows and its handback row, which close reads from the branch for `wait_handed`
@@ -1808,6 +1811,11 @@ these, and writes only the three files the hand gate writes for the factory to r
   `escalations.md` and `summary.md`), for the board's band (`autopilot_band()`).
 - **A seed group's private folder**, `.sdlc/reports/seeds/<lead>/`, for the board's seed cards
   (`seed_drafts()`).
+- **The design notes**, at `run_records.py`'s two paths. The ones kept when a seed is filed,
+  `.sdlc/reports/notes/<id>.md` in the main checkout, are core's: the factory's `seed` reads them
+  and its `open-seed` removes them. A change's, `.sdlc/reports/notes.md` in its worktree, are
+  written by `open-seed` or by core's `take-notes`, read by the spec-writer, and put back by core's
+  `drop` for each seed the register still holds.
 - **The base branch's `[ui]` and the screenshot sets** under `.sdlc/reports/shots/<change>/`, for
   ship's UI review (`_ui_at()`, `_current_shots()`).
 - **Its skill folders' names and `factory.py`'s `@command` names**, as text, for the

@@ -695,7 +695,7 @@ PROSE = (
     "build from that version, and name it",
     "don't name the version the person approved",
     "so you are asked once more, in a fresh session",
-    "the supervisor's reading of that talk",
+    "the supervisor's own reading",
 )
 
 

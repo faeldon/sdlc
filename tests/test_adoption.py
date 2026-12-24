@@ -189,6 +189,7 @@ def test_a_bare_repo_runs_a_change_from_new_to_close(tmp_path: Path, trunk: str)
         "ignored": False,
         "ignores": [],
         "register": str(root / ".sdlc" / "work" / "inbox.md"),
+        "notes": str(root / ".sdlc" / "reports" / "notes"),
     }
     assert out["git"] == {"base": trunk, "base_source": "detected", "attribution": None,
                           "push": [], "nudge_after_changes": 1}  # fmt: skip

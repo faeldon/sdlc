@@ -21,6 +21,7 @@ allowed-tools:
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py lookup *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py nits *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py groups *)'
+  - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py take-notes *)'
 disable-model-invocation: true
 ---
 
@@ -63,6 +64,14 @@ no change has taken yet) or `building` (an open change already takes it) is name
 reason, each `After:` seed with whether a change has taken it, and the run stops; so does an id
 the register has no entry for at all (no entry has that id). A `ready` seed's `depends_on` (the numbers of the changes that took its `After:` seeds) goes
 on the draft's `depends_on:` line, the group's numbers once each, shown in Step 3.
+
+**Its design notes, before you draft anything.** Filing may have kept more than the entry says: for
+every id the change takes, a batch's groups included, `Read` `<work.notes>/<id>.md` (`work.notes`
+from `config`) when it exists. The line under its heading says whose word it is: notes from a
+discussion hold what the person decided, so don't ask it again; a supervisor's reading is a
+proposal. Draft the Problem and the Outcome from both, and leave the reasoning in the notes, which
+Step 5 moves to the change for its spec. The intent is committed and the notes never are, so carry
+nothing private across.
 
 **An argument that is a proposed intent's id** (`I3`, as a retrospective's report names it) takes
 that proposal from the direction doc: read `direction.intents` from the same `status --json`, and
@@ -216,7 +225,9 @@ Show the `reworks:` line too when Step 1 named an earlier change, the `proposed:
 when the argument was a proposed intent's id, and the `idea:` line when the
 change takes several seeds, `idea: [2026-10-24-4, 2026-11-12-2]`. When the seed or bug the change takes on has an `Issue:` line, show a `closes:` line with every
 number on it, bare: `Issue: #12, #15` becomes `closes: [12, 15]`. Those are the issues people
-filed for it, which the change closes when it lands.
+filed for it, which the change closes when it lands. When a seed it takes has design notes, name
+them above the draft, `design notes: <id>, <id>`, each with whose word they are, and say the change
+takes them with it, uncommitted.
 
 Write in the repo's register: concrete, naming real files, real components and real incidents, and
 explaining *why* and not only *what*. Prefer "the export job reads every order twice when a refund
@@ -339,6 +350,18 @@ If a seed or bug it takes has an `Issue:` line, add the `closes:` line Step 3 sh
 `depends_on:`, every number of each, so the issues they were filed from close with the change. `/sdlc:ship`
 asks about each one before it does, and the `sync` below makes each a sub-issue of the change's
 issue and comments on it that the change took it on, so its filer follows the change from now.
+
+Then move the design notes of the seeds the written intent names into the change's checkout, where
+its spec reads them:
+
+```bash
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py take-notes <NNN>
+```
+
+It reads the ids from the intent's `idea:` and `fixes:` lines, writes the notes to the ignored
+`.sdlc/reports/notes.md` in the change's worktree, and removes the filed ones. With none filed it
+writes nothing. If it refuses, say so in Step 6 with what it printed: the notes stay where they
+were filed, and it can be rerun.
 
 Then mirror the written intent to the change's issue, which until now says only that it was
 opened. With no tracker, or a change that gets its issue at close, it says there is nothing to

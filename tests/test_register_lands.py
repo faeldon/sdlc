@@ -8,6 +8,7 @@ import importlib.util
 import json
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import intents
 import pytest
@@ -441,3 +442,45 @@ def test_a_failed_close_commit_keeps_another_sessions_register_edit(
     assert _git(root, "diff", "--cached", "--name-only") == ""
     assert (root / ".sdlc" / "work" / folder.name / "intent.md").is_file()
     assert _git(root, "status", "--porcelain") == f"M {INBOX}"
+
+
+@pytest.mark.parametrize("case", ["landed", "none", "stuck", "dropped"])
+def test_close_removes_the_notes_of_what_it_retires(tmp_path, capsys, monkeypatch, case) -> None:
+    """545 R9: notes still filed for the seed and the bug a landed change names go once the
+    `Close` commit took them out of the register, another seed's never; a dropped change's stay,
+    a file that won't go is a report key and never a failed close, and with none left the report
+    has no key for them. The pull request's way is in `tests/test_pull_request.py`."""
+    register = REGISTER + "\n## [2026-10-01-5] [bug] Drafts vanish\n\nThey do.\n\nSeverity: low\n"
+    root = _repo(tmp_path, register)
+    tree, folder = _open(root, "reopen", "2026-10-01-2", "fixes: [2026-10-01-5]\n")
+    filed = sdlc._reports_dir(root) / "notes"
+    filed.mkdir()
+    ids = [] if case == "none" else ["2026-10-01-2", "2026-10-01-5"]
+    for ident in [*ids, "2026-10-01-1"]:
+        (filed / f"{ident}.md").write_text(f"# {ident}\n", encoding="utf-8", newline="\n")
+    if case == "stuck":
+        (filed / "2026-10-01-5.md").unlink()
+        (filed / "2026-10-01-5.md").mkdir()
+    if case == "dropped":
+        intent = folder / "intent.md"
+        text = intent.read_text(encoding="utf-8") + "\n## Dropped\n\nNot needed.\n"
+        intent.write_text(text, encoding="utf-8", newline="\n")
+        assert sdlc.cmd_drop(tree, "001") == 0
+    else:
+        _ship(root, tree, folder)
+        early = SimpleNamespace(main=root, branch=folder.name, report={})
+        sdlc.closing._step_remove_notes(early)
+        assert early.report == {}, "the register still holds both entries"
+    monkeypatch.chdir(root)
+    code, out = _close(root, "001", capsys)
+    assert code == 0 and "delete branch" in out["done"], out
+    left = sorted(p.stem for p in filed.iterdir())
+    if case == "dropped":
+        assert left == ["2026-10-01-1", *ids] and "notes_removed" not in out
+    elif case == "stuck":
+        assert out.get("notes_removed") == ["2026-10-01-2"], out
+        assert left == ["2026-10-01-1", ids[1]]
+        assert "2026-10-01-5" in str(out.get("notes_failed")) and out["refusals"] == []
+    else:
+        assert left == ["2026-10-01-1"] and out.get("notes_removed", []) == ids
+        assert not {"notes_removed", "notes_failed"} & set(out) or case == "landed"

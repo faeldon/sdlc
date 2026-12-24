@@ -23,7 +23,7 @@ flowchart TD
   setup --> wsetup["WAIT: /sdlc:setup"]
   uninstall["/sdlc:uninstall<br/>calls: config, uninstall<br/>removes what setup wrote"] --> wuninstall["WAIT: /sdlc:uninstall"]
   seeds["inbox.md: seeds"] --> intent
-  intent["/sdlc:intent<br/>calls: config, status, next, lookup, groups, nits, new, sync"]
+  intent["/sdlc:intent<br/>calls: config, status, next, lookup, groups, nits, new, take-notes, sync"]
   intent --> wintent["WAIT: /sdlc:intent"]
   wintent --> plan["stage: plan<br/>writes: intent.md, the branch and its worktree"]
   plan -->|Tier 2| spec["/sdlc:spec<br/>calls: config, mark-spec, vet, lookup, nits, status, sync"]

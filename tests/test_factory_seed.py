@@ -2095,7 +2095,7 @@ def test_a_change_spec_run_reads_the_notes(tmp_path, capsys, claude) -> None:
     `notes` is null."""
     root = _change(tmp_path, tier=2, stage="plan")
     folder = root / ".sdlc" / "work" / NAME
-    assert factory.CHANGE_NOTES.as_posix() == CHANGE_NOTES
+    assert factory.run_records.CHANGE_NOTES.as_posix() == CHANGE_NOTES
     code, out = _run(capsys, factory.cmd_agent, root, "008", "spec", None, None)
     assert code == 0 and out["notes"] is None, out
     today = claude()[-1]["argv"][1]
@@ -2306,41 +2306,194 @@ def test_a_worktree_with_notes_is_removed_by_a_plain_remove(tmp_path) -> None:
         assert tree.exists() is not ignored
 
 
+# ---------------------------------------------------------------- 545: the notes filed with a seed
+
+FILED_NOTES = ".sdlc/reports/notes"
+
+
+def _file_notes(root: Path, ident: str, text: str) -> Path:
+    """Filed notes for `ident`, as the filing skill leaves them."""
+    path = factory._reports(root) / "notes" / f"{ident}.md"
+    path.parent.mkdir(exist_ok=True)
+    path.write_bytes(text.encode("utf-8"))
+    return path
+
+
+@needs_uv
+@pytest.mark.parametrize("case", ["one", "group", "gap", "none"])
+def test_seed_starts_from_the_filed_notes(tmp_path, capsys, case) -> None:
+    """545 R10: `seed` writes the group's filed notes, joined in the order given, to the folder's
+    `notes.md` and says where it is; an id with none adds nothing, a group with none gets no file,
+    and the filed ones stay as they are."""
+    root = _host(tmp_path)
+    ids = {"one": [IDEA], "none": [IDEA]}.get(case, [FILED, IDEA])
+    idea, filed = "# Keep\r\n\nKept whole.", "# Show\n\nList them.\n"
+    if case != "none":
+        _file_notes(root, IDEA, idea)
+    if case == "group":
+        _file_notes(root, FILED, filed)
+    _file_notes(root, BUG, "# Not this one's\n")
+    before = _tree(root)
+    code, out = _run(capsys, factory.cmd_seed, root, ids)
+    assert code == 0 and out["refusals"] == [], out
+    rel = f"{SEEDS}/{ids[0]}/notes.md"
+    if case == "none":
+        assert out["notes"] == {"path": rel, "exists": False, "lines": None}
+        assert not (root / rel).exists()
+    else:
+        want = f"{filed}\n{idea}" if case == "group" else idea
+        assert (root / rel).read_bytes() == want.encode("utf-8")
+        assert out["notes"] == {"path": rel, "exists": True, "lines": len(want.splitlines())}
+    assert _outside(before, _tree(root), ids[0]) == {}, "the filed notes stay as they are"
+
+
+@needs_uv
+def test_seed_keeps_the_notes_it_has_and_discard_keeps_the_filed_ones(tmp_path, capsys) -> None:
+    """545 R11: a second `seed` never overwrites the folder's notes, which the supervisor added to,
+    and `--discard` removes the folder's alone."""
+    root = _host(tmp_path)
+    filed = _file_notes(root, IDEA, NOTES)
+    _run(capsys, factory.cmd_seed, root, IDEA)
+    _with_notes(root / SEEDS / IDEA, NOTES + "\nSaid since.\n")
+    code, out = _run(capsys, factory.cmd_seed, root, IDEA)
+    assert code == 0 and out["notes"]["lines"] == 5, out
+    assert (root / SEED_NOTES).read_text(encoding="utf-8") == NOTES + "\nSaid since.\n"
+    code, out = _run(capsys, factory.cmd_seed, root, IDEA, True)
+    assert code == 0 and out["discarded"] is True and not (root / SEEDS / IDEA).exists(), out
+    assert filed.read_text(encoding="utf-8") == NOTES
+
+
+@needs_uv
+@pytest.mark.parametrize("case", ["moved", "group", "stopped", "refused", "no-notes"])
+def test_open_seed_removes_the_filed_notes(tmp_path, capsys, monkeypatch, case) -> None:
+    """545 R12: once the folder's notes are in the change's worktree, the group's filed ones go,
+    every id's and not the lead's alone, after a stop between the two as well; a refused
+    `open-seed` removes none, and a folder with no notes leaves them for close."""
+    root, folder = _seeded(tmp_path, capsys, 1)
+    filed = _file_notes(root, IDEA, NOTES)
+    other = _file_notes(root, BUG, "# Not this one's\n")
+    second = _file_notes(root, FILED, "# Show\n")
+    if case == "group":
+        _run(capsys, factory.cmd_seed, root, IDEA, True)
+        code, out = _run(capsys, factory.cmd_seed, root, [IDEA, FILED])
+        assert code == 0, out
+        (folder / "intent.md").write_text(_draft(1), encoding="utf-8", newline="\n")
+    if case != "no-notes":
+        _with_notes(folder, NOTES + "\nSaid since.\n")
+    code, out = _run(capsys, factory.cmd_seed_start, root, IDEA, "build")
+    assert code == 0, out
+    if case == "refused":
+        _with_notes(folder)
+        code, out = _run(capsys, factory.cmd_open_seed, root, IDEA)
+        assert code == 1 and filed.is_file() and (folder / "notes.md").is_file(), out
+        return
+    if case == "stopped":
+
+        def stop(main, ids):
+            raise KeyboardInterrupt
+
+        with monkeypatch.context() as m:
+            m.setattr(factory, "remove_filed_notes", stop)
+            with pytest.raises(KeyboardInterrupt):
+                factory.cmd_open_seed(root, IDEA)
+        assert filed.is_file()
+    code, out = _run(capsys, factory.cmd_open_seed, root, IDEA)
+    assert code == 0 and out["refusals"] == [], out
+    tree, _ = _change_of(root, out["change"])
+    if case == "no-notes":
+        assert filed.is_file() and not (tree / CHANGE_NOTES).exists()
+    else:
+        assert not filed.exists()
+        assert (tree / CHANGE_NOTES).read_text(encoding="utf-8") == NOTES + "\nSaid since.\n"
+    assert second.exists() is (case != "group"), "the group's go, and a seed's outside it stays"
+    assert other.is_file() and not folder.exists()
+
+
+@needs_uv
+def test_open_seed_never_writes_the_notes_through_a_link(tmp_path, capsys) -> None:
+    """545: a link the base branch tracks at the worktree's notes path is replaced, never written
+    through to the file it names, outside the worktree."""
+    root = _host(tmp_path)
+    outside = tmp_path / "outside.md"
+    outside.write_text("not notes\n", encoding="utf-8", newline="\n")
+    link = root / CHANGE_NOTES
+    link.parent.mkdir(parents=True)
+    link.symlink_to(outside)
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "a link where the notes go")
+    code, out = _run(capsys, factory.cmd_seed, root, IDEA)
+    assert code == 0, out
+    folder = root / SEEDS / IDEA
+    (folder / "intent.md").write_text(_draft(1), encoding="utf-8", newline="\n")
+    _with_notes(folder)
+    code, out = _run(capsys, factory.cmd_seed_start, root, IDEA, "build")
+    assert code == 0, out
+    code, out = _run(capsys, factory.cmd_open_seed, root, IDEA)
+    assert code == 0 and out["refusals"] == [], out
+    tree, _ = _change_of(root, out["change"])
+    assert outside.read_text(encoding="utf-8") == "not notes\n"
+    assert not (tree / CHANGE_NOTES).is_symlink()
+    assert (tree / CHANGE_NOTES).read_text(encoding="utf-8") == NOTES
+
+
 NOTES_RE = re.compile(
-    r"CHANGE_NOTES|SEED_NOTES|reports/notes|notes_part|notes_refusal|(?i:design notes)"
+    r"CHANGE_NOTES|SEED_NOTES|FILED_NOTES|reports/notes|notes_part|notes_refusal|filed_notes"
+    r"|joined_notes|(?i:design notes)"
 )
-# The code that may name the notes (486 R12): the seed and spec code, and its three helpers.
+# The code that may name the notes, by script and top-level name: the seed and spec code (486 R12),
+# and what files, moves, puts back and removes a seed's (545 R14). "" is the module's docstring.
 NOTES_CODE = {
-    "seed_spec_prompt", "cmd_seed_spec", "_task_prompt", "cmd_agent", "cmd_seed_start",
-    "cmd_start", "_shown_refusals", "cmd_open_seed", "_notes", "notes_part", "notes_refusal",
+    FACTORY_PY: {
+        "seed_spec_prompt", "cmd_seed_spec", "_task", "_task_prompt", "cmd_agent", "cmd_seed",
+        "cmd_seed_start", "seed_preview", "cmd_start", "_shown_refusals", "cmd_open_seed",
+        "SEED_NOTES", "_notes", "notes_part", "notes_refusal", "filed_notes",
+        "remove_filed_notes",
+    },
+    ROOT / "scripts" / "run_records.py": {"FILED_NOTES", "CHANGE_NOTES", "joined_notes"},
+    ROOT / "scripts" / "sdlc.py": {
+        "cmd_config", "filed_notes", "read_notes", "write_notes", "notes_unignored", "notes_paths",
+        "remove_filed_notes", "seeds_named", "cmd_inbox_commit", "cli_inbox_commit",
+        "_inbox_commit", "cmd_take_notes", "cli_take_notes", "notes_to_return", "return_notes",
+        "cmd_drop",
+    },
+    ROOT / "scripts" / "closing.py": {"_step_remove_notes"},
 }  # fmt: skip
+
+
+def _names_notes(path: Path) -> set[str]:
+    """Each top-level name of a script whose lines, the comment above it included, name the
+    notes."""
+    import ast
+
+    text = path.read_text(encoding="utf-8")
+    ends = []
+    for node in ast.parse(text).body:
+        target = node.targets[0] if isinstance(node, ast.Assign) else node
+        ends.append((node.end_lineno, getattr(target, "name", None) or getattr(target, "id", "")))
+    return {
+        next((name for end, name in ends if end >= n), "")
+        for n, line in enumerate(text.splitlines(), 1) if NOTES_RE.search(line)
+    }  # fmt: skip
 
 
 @pytest.mark.portable
 def test_nothing_else_names_the_notes() -> None:
-    """486 R12: no prompt file but the spec's, no agent's definition but the spec-writer's (502
-    R18), no core script (the board, the factory records and the trackers included), and neither
-    `landing.py` nor `autopilot.py` names the notes; in `factory.py`, only the seed and spec code
-    uses the names that hold them."""
-    import ast
-
+    """486 R12, 545 R14: no prompt file but the spec's, no agent's definition but the
+    spec-writer's (502 R18), and no script but the four `NOTES_CODE` lists names the notes: not
+    the board, the retrospective, a tracker, `landing.py` or `autopilot.py`. Each of the four names
+    them only in the code listed."""
     prompts = FACTORY_PY.parent.parent / "prompts"
     agents = FACTORY_PY.parent.parent / "agents"
     files = [p for p in prompts.glob("*.md") if p.name != "spec.md"]
     files += [p for p in agents.glob("*.md") if p.name != "spec-writer.md"]
     assert agents / "builder.md" in files
-    files += list((ROOT / "scripts").rglob("*.py"))
-    files += [p for p in FACTORY_PY.parent.glob("*.py") if p != FACTORY_PY]
+    files += [p for p in (ROOT / "scripts").rglob("*.py") if p not in NOTES_CODE]
+    files += [p for p in FACTORY_PY.parent.glob("*.py") if p not in NOTES_CODE]
     assert FACTORY_PY.parent / "landing.py" in files and FACTORY_PY.parent / "autopilot.py" in files
-    assert ROOT / "scripts" / "board.py" in files
+    assert ROOT / "scripts" / "board.py" in files and ROOT / "scripts" / "retro.py" in files
+    assert ROOT / "scripts" / "trackers" / "github.py" in files
     named = [p.name for p in files if NOTES_RE.search(p.read_text(encoding="utf-8"))]
     assert named == []
-    helpers = {"CHANGE_NOTES", "SEED_NOTES", "_notes", "notes_part", "notes_refusal"}
-    tree = ast.parse(FACTORY_PY.read_text(encoding="utf-8"))
-    users = {
-        node.name
-        for node in tree.body
-        if isinstance(node, ast.FunctionDef)
-        and any(isinstance(n, ast.Name) and n.id in helpers for n in ast.walk(node))
-    }
-    assert users and users <= NOTES_CODE, users - NOTES_CODE
+    for path, allowed in NOTES_CODE.items():
+        users = _names_notes(path)
+        assert users and users <= allowed, (path.name, users - allowed)

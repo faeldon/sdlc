@@ -30,7 +30,9 @@ and `origin`), the lead's `kind` and `title`, and the group's `idea` (its ideas 
 (its bugs), `nits` (its nits), `closes` (every `Issue:` number), `origin` (`host` when any entry
 says `Origin: host`), with `intent_template`, `outcomes` (each open outcome's `id` and `name`, null
 with no product doc), `ids_from`, `base`, `depends_on` (the numbers of the open changes that took
-the group's `After:` seeds, empty when none) and `warnings` (show each). **If there are refusals,
+the group's `After:` seeds, empty when none), `notes` (`path`, `exists` and `lines` of
+`<folder>/notes.md`, which it starts from the design notes kept when the seeds were filed, and
+never overwrites) and `warnings` (show each). **If there are refusals,
 show them and stop.** It
 refuses the whole group, writing nothing, from anywhere but the main checkout on the base branch,
 for an id that isn't an open seed (each refusal says why: it waits on `After:` seeds no change has
@@ -60,14 +62,18 @@ one, and a Tier 2's Problem names each nit id, so the spec-writer puts them on i
 `Nits taken in:` line: `start` refuses drafts that drop one. Keep `NNN` as it is: the number
 exists only once `new` claims it.
 
-**The design notes.** When the seed was designed in discussion with the person beyond what its
-register entry says, also `Write` `<folder>/notes.md`, before S3 and S4, in prose: the decisions
-and why, the options turned down and why, examples (a rendered output, a sample), and the
-person's words where they matter. The intent holds the conclusions; the notes hold the reasoning
-and the examples the spec-writer would otherwise never see, and it reads them, told so by its
-prompt. A seed with nothing discussed has none. They are never committed: `open-seed` moves them
-to the change's worktree's ignored `.sdlc/reports/notes.md`, never into its folder, where its later
-spec runs read them.
+**The design notes.** Start from the `notes.md` that `seed` wrote: with `seed`'s `notes.exists`,
+`Read` `<folder>/notes.md` before drafting the intent. The line under each heading says whose word
+it is, a discussion with the person or a supervisor's reading, and stays as it is. When the seed
+was discussed with the person since, beyond what its entry and those notes say, add that to
+`<folder>/notes.md`, before S3 and S4, in prose, under a heading and the line `> From a discussion
+with the person on <today's date>.`: the decisions and why, the options turned down and why,
+examples (a rendered output, a sample), and the person's words where they matter. With no notes
+filed, `Write` the file the same way. The intent holds the conclusions; the notes hold the
+reasoning and the examples the spec-writer would otherwise never see, and it reads them, told so by
+its prompt. A seed with nothing filed and nothing discussed has none. They are never committed:
+`open-seed` moves them to the change's worktree's ignored `.sdlc/reports/notes.md`, never into its
+folder, where its later spec runs read them, and removes the filed ones.
 
 **S3. For a Tier 2, draft the spec**, in the background, and end the turn
 (`<id>: spec-writer started`):
@@ -106,10 +112,10 @@ Then show, naming the seeds:
 the draft intent, its `serves:` and `origin:` lines each with where it came from in a comment,
 as `/sdlc:intent`'s Step 3 shows them (`serves: [O3]  # proposed from <id>: O3 (Few stops)`,
 `origin: self  # proposed from <id>` or `# inferred`); with `start`'s `notes.exists`, the design
-notes shown whole, beside the draft intent, named as the supervisor's reading of the talk and not
-the person's words (the preview names them in one line, `notes.path` and `notes.lines`); for a
-Tier 2 with a spec draft, the spec draft and its questions; then the run, as Step 1 shows it for a
-change. Say that the only spend so
+notes shown whole, beside the draft intent, written by a supervisor and each part named by its own
+source line, a discussion or a reading nobody discussed (the preview names them in one line,
+`notes.path` and `notes.lines`); for a Tier 2 with a spec draft, the spec draft and its questions;
+then the run, as Step 1 shows it for a change. Say that the only spend so
 far is the spec-writer's run (with `hold_only`, there has been no spend: no spec-writer ran, and
 the spec is drafted once the hold is released), and that nothing exists yet but the seed folder.
 Then ask Step 2's question.
@@ -127,7 +133,8 @@ leaves the spec draft unused; then S4 again. `draft the spec now` (offered when 
 run S3, then S4 again, which asks the ordinary question with the spec and the hold. The draft
 `intent.md`, `<folder>/notes.md` and `<folder>/decisions.md` are the only files this session writes
 before the yes, all in the seed folder, each deciding nothing. **A no** (a dismissed dialog, a typed no, or `no` on a
-Tier 1) removes the seed folder and nothing else; the seed stays in the register:
+Tier 1) removes the seed folder and nothing else; the seed stays in the register, and the notes
+filed with it stay where they are:
 
 ```bash
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py seed <id> --discard
@@ -151,7 +158,9 @@ showed it, or one of the group is no longer open: show the refusal and stop. Oth
 `/sdlc:intent`'s Step 5 does; writes the approved intent as the change's `intent.md` with its number
 and the group on its `idea:`, `fixes:` and `closes:` lines, moves a Tier 2's spec draft into the
 change's `runs/` with the scaffold's frontmatter, and the spec-writer's run records and
-`decisions.md` with it, records its `closes:`, syncs the issue and removes the seed folder. It gives
+`decisions.md` with it, records its `closes:`, syncs the issue, removes the design notes filed with
+the group once the change has them (`notes_failed` names any it couldn't) and removes the seed
+folder. It gives
 `change`, its `worktree`, `head`, the `issue` it opened and `setup` (its `command`, `exit` and
 `output`'s tail, or `skipped` on a rerun after it ran) with `setup_ok`: show the setup's result, and
 a failed one with its exit and output, then carry on, as intent does; a failed `sync` is reported,

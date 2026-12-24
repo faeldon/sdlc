@@ -5204,6 +5204,21 @@ def test_a_seed_folder_shows_a_card_until_it_opens(served) -> None:
 
 
 @pytest.mark.portable
+def test_filed_notes_are_no_seed_card(repo) -> None:
+    """545 R13: the notes filed with a seed, in `.sdlc/reports/notes/`, beside the seed folders and
+    never among them, give the board no card and change none it shows."""
+    records = sdlc.run_records
+    _seed_folder(repo, "2026-11-06-1", "1")
+    before = records.seed_drafts(repo, 0.0), _drafts(repo)
+    assert list(before[1]) == ["2026-11-06-1"]
+    for ident in ("2026-11-06-1", "2026-11-07-1"):
+        _write(repo / records.FILED_NOTES / f"{ident}.md", f"# {ident}\n\n## [{ident}] [idea] x\n")
+    # A folder that looks like a draft, were the notes read as the seeds are.
+    _write(repo / records.FILED_NOTES / "2026-11-08-1" / "entry.md", "## [2026-11-08-1] [idea] x\n")
+    assert (records.seed_drafts(repo, 0.0), _drafts(repo)) == before
+
+
+@pytest.mark.portable
 def test_a_seed_card_says_whether_its_spec_writer_runs_or_its_draft_waits(repo) -> None:
     """287 R5, R6: a card's state is `intent` with no draft, `specifying` while the newest
     spec-writer session has no costs row and is younger than AGENT_TIMEOUT (`since` its sessions
