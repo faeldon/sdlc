@@ -2111,15 +2111,22 @@ READ_ONLY_REFUSED = frozenset(">`$\\(){}<")
 GLOBS = frozenset("*?[")
 
 
-def _simple_commands(text: str) -> tuple[list[str], str | None]:
+def _simple_commands(text: str, comments: bool = True) -> tuple[list[str], str | None]:
     """`text` split into its simple commands on `&&`, `||`, `|`, `;` and newlines outside quotes,
     or why it can't be: a character `READ_ONLY_REFUSED` names outside single quotes, a lone `&`,
-    an unquoted glob past a command's first character, or a quote left open."""
+    an unquoted glob past a command's first character, or a quote left open. It reads a comment as
+    the shell does: an unquoted `#` that starts a word (first in `text`, or after a space, a tab,
+    a newline or a separator) runs to the next newline, which still splits, and is left out of its
+    command, so a quote inside it opens nothing. With `comments` off, a `#` is always text."""
     parts, quote, i = [""], None, 0
     while i < len(text):
         ch = text[i]
         if quote == "'":
             quote = None if ch == "'" else quote
+        elif comments and ch == "#" and not quote and (i == 0 or text[i - 1] in " \t\n;|&"):
+            end = text.find("\n", i)
+            i = len(text) if end < 0 else end
+            continue
         elif ch in READ_ONLY_REFUSED or (ch == "&" and text[i : i + 2] != "&&"):
             return [], f"`{ch}` outside single quotes"
         elif quote == '"':
@@ -2170,13 +2177,16 @@ def read_only_command(text: str, checkout: Path) -> str | None:
     glued to a short option), is absolute, starts `~`, has a `..` component, or names an existing
     path that resolves outside `checkout`. That last rule sees only the paths the words name: a
     symlink out met by a program walking the tree itself is refused only by the grep flags above,
-    grep being the one program on the list that can follow a link as it recurses. It never runs
+    grep being the one program on the list that can follow a link as it recurses. `text` must pass
+    read both ways, its comments left out as the shell does and then kept as text, so a comment
+    hides no command and none makes a check pass that its words had refused (562). It never runs
     anything, and never judges intent: `cat .env` passes, which is why the approver reads it
     too."""
     parts, why = _simple_commands(text)
     if why:
         return why
-    for part in parts:
+    as_text, text_why = _simple_commands(text, comments=False)
+    for part in parts + as_text:
         try:
             words = shlex.split(part, posix=True)
         except ValueError as e:
@@ -2216,7 +2226,7 @@ def read_only_command(text: str, checkout: Path) -> str | None:
             for value in values:
                 if value and (why := _path_refusal(value, checkout)):
                     return why
-    return None
+    return text_why
 
 
 def checks_sha(folder: Path) -> str | None:

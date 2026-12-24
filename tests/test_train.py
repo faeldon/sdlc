@@ -4049,6 +4049,11 @@ READ_ONLY_PASSES = [
     "ugrep -rnOmd keep src",
     "ugrep -r --file-extension=md keep src",
     "ugrep -q keep README.md",
+    # 562: a comment is read as the shell reads it, and a `#` inside a word or quotes is text.
+    "grep -q keep README.md # the keep line",
+    "true # first\ngrep -q keep README.md # second",
+    "grep -q a#b README.md",
+    "grep -q '# keep' README.md",
 ]
 
 READ_ONLY_REFUSALS = [
@@ -4128,6 +4133,21 @@ READ_ONLY_REFUSALS = [
     ("/usr/local/bin/ugrep -r -O md keep src", "/usr/local/bin/ugrep"),
     ("cat 'unclosed", "quote"),
     ("cat README.md &&", "empty"),
+    # 562: a quote inside a comment opens nothing, so the command on the next line is judged.
+    ("true # it's\nrm -rf x\n# '", "`rm`"),
+    ("true # it's\nrm -rf x # '", "`rm`"),
+    ("true # it's\nrm -rf x\ntrue # '\n", "`rm`"),
+    ('true # say "\nrm -rf x\n# "', "`rm`"),
+    ("true\t#it's\nrm -rf x\n#'", "`rm`"),
+    ("true;# it's\nrm -rf x\n# '", "empty"),
+    ("true # it's\r\nrm -rf x\r\n# '", "`rm`"),
+    ("true && # it's\nrm -rf x\n# '", "empty"),
+    ("# it's\nrm -rf x\n# '", "empty"),
+    # 562: what was refused for its comment's text before comments were read stays refused.
+    ("true # it's", "quote"),
+    ("cat README.md # see (this)", "("),
+    ("cat README.md # one; two", "`two`"),
+    ("cat README.md # not /etc/passwd", "/etc/passwd"),
 ]
 
 
@@ -4164,6 +4184,27 @@ def test_read_only_command(tmp_path, command, named) -> None:
             "`--config` makes grep (ugrep) run a program, write a file, or read options or file "
             "names from one"
         ), why
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    "command, parts",
+    [
+        ("true # it's; rm\ncat x", ["true ", "cat x"]),
+        ("true #", ["true "]),
+        ("true|#a\ncat x", ["true", "", "cat x"]),
+        ("grep a#b x; true", ["grep a#b x", " true"]),
+        ("grep ''# x; true", ["grep ''# x", " true"]),
+        ("grep ' # ' x; true", ["grep ' # ' x", " true"]),
+        ('grep " # " x; true', ['grep " # " x', " true"]),
+        # The shell's blanks are a space and a tab alone: after any other, `#` is in a word.
+        ("grep \v# x; true", ["grep \v# x", " true"]),
+    ],
+)
+def test_simple_commands_reads_a_comment_as_the_shell_does(command, parts) -> None:
+    """562: an unquoted `#` that starts a word runs to the end of its line, which still splits;
+    one inside a word or quotes is a character."""
+    assert factory.landing._simple_commands(command) == (parts, None), command
 
 
 CHECKS_HEAD = "# Checks\n\n> Acceptance checks.\n"
