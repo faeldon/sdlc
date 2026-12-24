@@ -211,13 +211,3 @@ Paths: scripts/trackers/github.py
 Cost: S
 Value: med
 Raised by: 547-closing-list-markers-and-board-alias
-
-## [2026-12-24-16] [nit] a task-list box after a list marker (`Fixes:\n- [ ] #12`, `- [x] #12`) is still sent unquoted; let `LIST_MARKERS` take an optional `\[[ xX]\]` after the marker, with a test for each
-
-Raised by the security review of 547-closing-list-markers-and-board-alias, round 1: scripts/trackers/github.py:59: a task-list box after a list marker (`Fixes:\n- [ ] #12`, `- [x] #12`) is still sent unquoted; let `LIST_MARKERS` take an optional `\[[ xX]\]` after the marker, with a test for each
-
-Theme: robustness
-Paths: scripts/trackers/github.py
-Cost: S
-Value: med
-Raised by: 547-closing-list-markers-and-board-alias (contract)
