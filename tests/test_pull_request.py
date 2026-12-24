@@ -1639,24 +1639,34 @@ def test_unrecorded_finishes_after_a_refresh_that_stopped(
     assert _record(root) == {}
 
 
-@pytest.mark.parametrize("after", ["_step_unrecorded", "_step_record_landing"])
+@pytest.mark.parametrize("after", ["_unmerged", "_step_unrecorded", "_step_record_landing"])
 def test_a_commit_after_unrecorded_verified_is_never_lost(
     tmp_path, fake, remote, capsys, monkeypatch, after
 ) -> None:
-    """532 R9: a commit that reaches the branch once it was checked: the branch isn't moved off it
-    or deleted, and close says it stopped there."""
+    """532 R9: a commit that reaches the branch once it was checked, or while the rest of the checks
+    run: the branch isn't moved off it or deleted, and close says it stopped there."""
     root = _repo(tmp_path)
     tree, branch = _proposed(root, capsys, monkeypatch)
     _merge(tmp_path, remote, fake, branch, "squash")
     whole, made = getattr(sdlc.closing, after), []
+    verify = sdlc.closing._step_unrecorded
 
     def late(c):
         err = whole(c)
         made.append(_more(tree))
         return err
 
+    def during(c):
+        # Only this step's `_unmerged()`: the ones before it run before `verify` reads the branch.
+        with monkeypatch.context() as inner:
+            inner.setattr(sdlc.closing, after, late)
+            return verify(c)
+
     with monkeypatch.context() as m:
-        m.setattr(sdlc.closing, after, late)
+        if after == "_unmerged":
+            m.setattr(sdlc.closing, "_step_unrecorded", during)
+        else:
+            m.setattr(sdlc.closing, after, late)
         code, out = _yes(root, "001", capsys, monkeypatch, unrecorded=True)
     assert code == 1 and "delete branch failed" in " ".join(out["refusals"]), out
     assert _git(root, "rev-parse", branch) == made[0]
