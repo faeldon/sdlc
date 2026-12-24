@@ -112,12 +112,6 @@ script makes rather than a finding a reviewer keeps raising: vet, or land-check,
 Theme: tests
 Raised by the retrospective of 2026-12-24.
 
-## [2026-12-24-9] [idea] Keep a leftover commit known as release's own when a proposal is killed before its record is written
-
-Left undone by 543-release-removes-a-closed-proposals-branch, carried forward when it landed: A proposal that replaces a leftover commit, killed between moving `refs/sdlc/proposed/sdlc-release` to its new commit and writing the record (`_make_release()` in `scripts/closing.py`), loses what said the leftover was release's own: the next run refuses it as a commit release didn't push, with the command that removes it. Nothing is lost or overwritten. Writing the record before moving the ref would close it, but a rerun that finds its commit already made would then have to set the ref too.
-See .sdlc/work/543-release-removes-a-closed-proposals-branch/notes.md in its commit.
-Raised 2026-12-24.
-
 ## [2026-12-24-10] [idea] A tracked name that isn't UTF-8 still raises in `_tracked_changes()` (`scripts/sdlc.py`), which reads `git diff --name-only -z` through `_git()`: an `after_bump` that stages such a file (`git add -A`) stops a release, local or through a pull request, with its files edited.
 
 Left undone by 543-release-removes-a-closed-proposals-branch, carried forward when it landed: A tracked name that isn't UTF-8 still raises in `_tracked_changes()` (`scripts/sdlc.py`), which reads `git diff --name-only -z` through `_git()`: an `after_bump` that stages such a file (`git add -A`) stops a release, local or through a pull request, with its files edited. It was so before 543. Reading it with replacement characters isn't enough: the paths go back to git to be added and put back, so they have to round-trip.
@@ -257,3 +251,14 @@ Raised 2026-12-24.
 Severity: high
 Paths: plugins/factory/scripts/landing.py
 Theme: robustness
+
+## [2026-12-25-1] [nit] Release's question names the leftover it replaces after a stopped proposal too
+
+Left undone by 557-release-leftover-kept-through-a-kill, filed as a nit when it landed: `_release_question()` names a leftover commit it replaces ("in place of `abc1234`") only with no release record. A proposal stopped after its record and before its push, then asked again on another plan, replaces the leftover without the question naming it. Read in the code, not run; the same before 557.
+See .sdlc/work/557-release-leftover-kept-through-a-kill/notes.md in its commit.
+
+Theme: robustness
+Paths: scripts/closing.py, tests/test_release_pull_request.py
+Cost: S
+Value: low
+Raised by: 557-release-leftover-kept-through-a-kill
