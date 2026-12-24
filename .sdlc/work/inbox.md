@@ -262,3 +262,17 @@ Paths: scripts/closing.py, tests/test_release_pull_request.py
 Cost: S
 Value: low
 Raised by: 557-release-leftover-kept-through-a-kill
+
+## [2026-12-25-5] [idea] Drop citation syntax from the reviewers' evidence check
+
+The script already records every command a review session ran, so for a reviewer check that the
+session ran at least one command and that any command its `## Evidence` names ran, instead of
+parsing `$ <command>` lines. Keep the stricter citation check for the builder and the resolver,
+where a green run matters. On 2026-12-25 two behaviour reviewers wrote their evidence as list
+items, `` - `$ uv run … tune` — exit 0 ``, which `cited_commands()` in
+`plugins/factory/scripts/evidence.py` skips, since it reads only lines starting with `$ `; both
+changes stopped, at a mend and then a reask, though each review had plainly run real commands.
+Reading one more citation shape is the pattern M33 found doesn't hold; this removes the shape rule
+for reviewers instead, as M36 removes prescriptions.
+Theme: simplification
+Raised 2026-12-25.
