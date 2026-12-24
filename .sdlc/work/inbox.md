@@ -192,7 +192,7 @@ Raised 2026-12-24.
 
 ## [2026-12-24-20] [idea] Retro reads the issue register's history
 
-After a repo moves its register to issues, the retrospective reads filed, retired, fixed and escaped from issue events, team-wide, and git history for the windows before, saying where it switched.
+After a repo moves its register to issues, the retrospective reads filed, retired, fixed and escaped from issue events, team-wide, and git history for the windows before, saying where it switched. It also counts the changes dropped through a pull request: since 554, such a drop leaves no Drop commit, only its issue closed as not planned with its reason and the stage it reached, so the retrospective reads those from the issue, and says their measured time and tokens are unrecorded rather than zero.
 After: 2026-12-24-18
 Theme: register
 Raised 2026-12-24.
