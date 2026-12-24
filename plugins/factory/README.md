@@ -351,8 +351,8 @@ spec.
 - **Built on current code.** Before its spec-writer or its question, `/sdlc-factory:build NNN`
   runs `factory.py fresh`, which brings the change's branch up to the base branch through `sdlc`'s
   own `base` (and its `resolve` when the base changed what the change's uncommitted work changes),
-  and shows how far behind it was, what moved
-  and the undo. Only the change's own branch moves; never a stash, a merge of the base or a force. A
+  and shows what moved and the undo, or, for a run it holds, how far behind the base it is. Only the
+  change's own branch moves; never a stash, a merge of the base or a force. A
   real conflict is aborted and left for you (`/sdlc:ship` resolves it), and a run that stopped part
   way at `stage: build` is held where it was: its rounds were reviewed on that base, and landing
   rebases and gates it again.
@@ -978,14 +978,14 @@ and reminds, and never acts: a line that should stop a run does it through `hold
 take your words on their command line.
 
 **The supervisor keeps you oriented.** `plugins/factory/prompts/orienting.md` is the first prompt a
-session reads, not one `factory.py` hands an agent: the build and land skills name it, and it says
-how the supervisor reads where things stand (`status`, `sweep`, `train`, `instruct --list` and each
-instruction's how-to-check words), picks what comes next, weighs one change or several before a
-seed or an intent and landing now or waiting, and gives
-you an update after every turn that did work, in the layout of `/sdlc:status`'s report, which
-defines it: your ranked instructions, where things stand, and what's next for you. A context summary cuts a skill's text, so the one hook in
-the factory's `hooks/hooks.json` runs `factory.py instruct --hook` at a session's start after a summary
-(the `compact` matcher): it prints the file whole, then the open instructions, ranked first, into
+session reads, not one `factory.py` hands an agent: the build and land skills name it. It holds the
+supervisor's goal, the reads that start each update (`status`, `sweep`, `train`, `instruct --list`
+and each instruction's how-to-check words), when to give one, and the few facts only the session
+knows, such as a background task it started. You get an update after every turn that did work, in the
+layout of `/sdlc:status`'s report, which defines it and the order of picks: your ranked
+instructions, where things stand, and what's next for you. A context summary cuts a skill's text, so
+the one hook in the factory's `hooks/hooks.json` runs `factory.py instruct --hook` at a session's
+start after a summary (the `compact` matcher): it prints the file whole, then the open instructions, ranked first, into
 the session's context, writes nothing, and prints nothing inside an agent's own session.
 
 **A direction that adds scope becomes a requirement.** At Tier 2, a direction that asks for what no

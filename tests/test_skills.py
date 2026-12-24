@@ -1616,7 +1616,8 @@ def test_ship_s_skill_stays_under_its_budget() -> None:
 
 
 # 508 R8: each ceiling in bytes, the size the split left rounded up to the next 500.
-FACTORY_BUDGETS = {"sdlc-factory:build": 51_000, "sdlc-factory:land": 33_000}
+# 552 R3: build's came down from 51,000 when its prose was cut to 31,466 bytes.
+FACTORY_BUDGETS = {"sdlc-factory:build": 31_500, "sdlc-factory:land": 33_000}
 
 
 def test_the_factory_build_and_land_skills_stay_under_their_budgets() -> None:
@@ -1627,6 +1628,191 @@ def test_the_factory_build_and_land_skills_stay_under_their_budgets() -> None:
     for name, ceiling in FACTORY_BUDGETS.items():
         size = BY_ID[name].stat().st_size
         assert size <= ceiling, f"{name}'s SKILL.md is {size} bytes, past its {ceiling}"
+
+
+# 552 R1, R2: the most bytes `orienting.md`, and the build skill's eight files together, may take.
+ORIENTING_BUDGET = 6_000
+BUILD_SKILL_BUDGET = 62_500
+
+
+def test_the_supervisor_s_prose_stays_under_its_budgets() -> None:
+    """552 R1, R2: every supervisor session reads `orienting.md`, printed whole after each context
+    summary, and the build skill with the side files its run needs, so neither regrows unseen. At
+    the fork point `orienting.md` was 12,509 bytes and the build skill's eight files 96,029; the
+    cut left 2,521 and 58,167."""
+    orienting = (FACTORY / "prompts" / "orienting.md").stat().st_size
+    assert orienting <= ORIENTING_BUDGET, f"orienting.md is {orienting} bytes"
+    skill = BY_ID["sdlc-factory:build"]
+    size = sum(p.stat().st_size for p in [skill, *_side_files(skill)])
+    assert size <= BUILD_SKILL_BUDGET, f"the build skill's files are {size} bytes"
+
+
+# 552 R4, R6: the build skill's guards, each in the file that holds it, and the opening words of
+# the condition in `SKILL.md` that reads each side file. A cut that needs one of these changed asks
+# the person first.
+BUILD_GUARDS = {
+    "SKILL.md": [
+        # the overview
+        "It never builds, reviews or edits code",
+        "The supervisor never lands or ships anything",
+        "No agent commits, pushes or merges, and a change stops if its `HEAD` moves",
+        # Steps 0 and 1
+        "If there are refusals, show them and stop.",
+        "If `fresh` refuses, show its refusal and stop.",
+        "It is a write before this skill's WAIT, by a named exception",
+        "never stashes, merges the base or forces",
+        "it is the `--head` every `verdicts` is given",
+        "an ignored file that decides nothing",
+        # Step 2
+        "then asks the same dialog again from the same `start` output",
+        "It writes nothing and approves nothing.",
+        "never read `on Fable` as direction words",
+        "is the hold, never a `yes, <words>` direction",
+        "Do nothing more for this change until the person says yes.",
+        "Approval is for this run only.",
+        "Words never go in a command line",
+        "It is the one write before this WAIT, by a named exception",
+        # Step 3
+        "Do what its `next` says, and nothing else",
+        "never two changes' in one dialog",
+        "Never answer a decision yourself, and never tick one the person didn't answer.",
+        "never patch a verdict in, and never reset a commit",
+        "Never write the evidence or the verdict yourself",
+        "a second mend in a round is refused",
+        "This run never does: report it and leave it.",
+        "Never write, edit or delete `runs/stopped.md` yourself",
+        "Never run `factory.py accept` here",
+        # Step 4 and Out of scope
+        "Never start either yourself.",
+        "Editing a review, verification or decision an agent returned, or writing one when an "
+        "agent didn't.",
+        # the conditions that read the side files
+        "When the person gives words for a change at `stage: build` that answer no question asked",
+        "Given register ids rather than a change",
+        "With `--model fable` among the arguments, or once `start` gives a `restart`, `upgraded`, "
+        "`reask` or `fable`",
+        "Once `start` gives `patch`",
+        "Once `start` gives a `hold`, or a `released` that isn't null",
+        "Once `start` gives a `parked`, `gate` prints `verdict` `BUSY`, `agent` prints `parked`",
+        "When the person's answer to a `decide` question needs clarifying",
+    ],
+    "answers.md": [
+        "Only the person's answer upgrades a change",
+        "Only the person's answer moves a requirement",
+        "Only the person's answer adds a requirement",
+        "Only the person's answer changes or drops a requirement",
+        "you never edit `spec.md` yourself",
+        "Nothing builds on the spec before that yes.",
+    ],
+    "hold.md": [
+        "nothing builds on a spec the person hasn't read",
+        "start no agent yet",
+        "a no leaves nothing approved",
+    ],
+    "park.md": ["Start no agent and run no gate"],
+    "patch-round.md": [
+        "a plain yes builds nothing",
+        "words never go on the command line, only their id",
+    ],
+    "rerun.md": [
+        "Never pass the flag unasked, and never under autopilot.",
+        "A plain `yes` runs no `fable`",
+        "Never run a reask `start` didn't show.",
+        "The words never go on the command line, only their id.",
+    ],
+    "seed.md": [
+        "The path makes no worktree, branch, issue, commit or number before the yes",
+        "never work the numbers out yourself",
+        "each deciding nothing",
+        "show the refusal and stop",
+    ],
+    "words.md": [
+        "Never put the words on a command line, never record words they neither gave nor approved "
+        "as shown, and never add your own reading of them unasked",
+        "A dismissed or empty answer records nothing",
+        "that they haven't seen as it will be recorded and said yes to",
+    ],
+}
+
+
+def test_the_build_skill_keeps_its_guards() -> None:
+    """552 R4, R6: a cut to the build skill keeps each guard in its file, in the same words, and
+    each side file read on the same condition."""
+    skill = BY_ID["sdlc-factory:build"]
+    assert set(BUILD_GUARDS) == {p.name for p in [skill, *_side_files(skill)]}
+    gone = []
+    for name, guards in BUILD_GUARDS.items():
+        text = " ".join((skill.parent / name).read_text(encoding="utf-8").split())
+        gone += [f"{name}: {words}" for words in guards if words not in text]
+    assert not gone, gone
+
+
+# 552 R5: every `factory.py` command in the build skill's bash blocks, side files included.
+BUILD_COMMANDS = {
+    "config",
+    "start <NNN> --for build",
+    "fresh <NNN>",
+    "agent <NNN> --task spec",
+    "agent <NNN> --task spec --recheck",
+    "agent <NNN> --task spec --revise <R1>",
+    "write-spec <NNN>",
+    "stage <NNN> design",
+    "stage <NNN> build",
+    "sweep",
+    "agent <NNN> --task build",
+    "snapshot <NNN> --round <N>",
+    "decisions <NNN>",
+    "verdicts <NNN> --head <head> --record",
+    "gate <NNN>",
+    "agent <NNN> --task fix",
+    "agent <NNN> --task decided --decision <D1>",
+    "agent <NNN> --task direct",
+    "agent <NNN> --task review --role <role>",
+    "agent <NNN> --task arbitrate",
+    "agent <NNN> --task rework",
+    "carry <NNN>",
+    "agent <NNN> --task approve",
+    "precheck <NNN>",
+    "stage <NNN> test",
+    "agent <NNN> --task mend --role <a role in mend>",
+    "ready",
+    "move <NNN>",
+    "agent <NNN> --task decided --decision <D>",
+    "amend <NNN>",
+    "rewrite <NNN>",
+    "upgrade <NNN>",
+    "hold <NNN> --release",
+    "hold <NNN> --on <hold.on> --approves <hold.approves> --run <hold.run>",
+    "hold <NNN> --on <hold.on>",
+    "hold <NNN> --wait",
+    "park <NNN> --clear",
+    "park <NNN> --wait",
+    "patch <NNN> --words <R1>",
+    "patch-verdicts <NNN>",
+    "patch-verdicts <NNN> --record",
+    "start <NNN> --for build --model fable",
+    "fable <NNN>",
+    "restart <NNN> --words <R1>",
+    "agent <NNN> --task reask --role <a role in reask>",
+    "seed <id> [<id> …]",
+    "agent <id> --task spec",
+    "start <id> --for build",
+    "seed <id> --discard",
+    "open-seed <id>",
+    "tell <NNN> --to direction",
+    "tell <NNN> --to direction --clarified",
+    "tell <NNN> --to <D>",
+    "instruct --list",
+}
+
+
+def test_the_build_skill_runs_the_same_commands() -> None:
+    """552 R5: a cut to the build skill's prose drops no command it runs and adds none."""
+    commands = _block_commands(_skill_text(BY_ID["sdlc-factory:build"]))
+    script = 'uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py '
+    assert [c for c in commands if not c.startswith(script)] == []
+    ran = {c.removeprefix(script) for c in commands}
+    assert ran == BUILD_COMMANDS, ran ^ BUILD_COMMANDS
 
 
 def test_ship_skill_names_untracked_and_add() -> None:
