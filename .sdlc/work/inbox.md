@@ -118,15 +118,6 @@ Cost: S
 Value: low
 Raised by: 540-fenced-prompts-arent-a-scaffold (correctness)
 
-## [2026-12-23-17] [bug] The evidence check reads a cited `cd <own worktree> && X` as never run
-
-The factory's evidence check reads a behaviour reviewer's cited `cd <its own worktree> && X` as a command never run, though the session ran X itself from that worktree and X passed. It should match the command after a `cd` to the change's own worktree when that `cd` is a citation's first step.
-Seen 2026-12-23 on 540: the transcript shows the pytest run without the cd, 4 passed, and the cited copy with the cd has no result, so the stop said never ran. Its mend and its reask were both spent on it, and 540 had to be shipped by hand. It is the second behaviour stop on how a command was cited rather than on what it found.
-
-Severity: med
-Paths: plugins/factory/scripts/evidence.py
-Theme: evidence
-
 ## [2026-12-23-18] [nit] metrics.requirements() counts an indented wrapped id line as a requirement
 
 Left undone by 539-plain-numbered-requirements, filed as a nit when it landed: `metrics.requirements()` (`scripts/metrics.py`) counts an indented wrapped line opening `R1.`, `R1)` or `R1:` as an `R<n>` item, so close's `requirements=` for a plain-numbered spec holding one is wrong (1 instead of 3). The factory's reader no longer does; the two agree on every other plain spec tried.
