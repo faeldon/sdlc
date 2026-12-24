@@ -123,7 +123,6 @@ READS_CONFIG = {
         "docs.project",
         "docs.product",
         "git.base",
-        "work.register",
         "factory.enabled",
         "work.ignores",
     ],
@@ -177,13 +176,13 @@ READS_CONFIG = {
         "git.base",
     ],  # fmt: skip
     "sdlc:health": ["commands.scan", "docs.health"],
-    "sdlc:bug": ["docs.process", "git.base", "work.register"],
-    "sdlc:idea": ["git.base", "work.register"],
+    "sdlc:bug": ["docs.process", "git.base", "work.edits"],
+    "sdlc:idea": ["git.base", "work.edits"],
     "sdlc:triage": [
         "archive.target",
         "docs.process",
         "git.base",
-        "work.register",
+        "work.edits",
         "commands.check",
     ],
     "sdlc:review-pr": ["docs.review", "docs.policy"],
@@ -194,7 +193,7 @@ READS_CONFIG = {
         "docs.context",
         "docs.product",
         "retro.evidence",
-        "work.register",
+        "work.edits",
         "review.sensitive",
         "review.irreversible",
     ],
@@ -945,12 +944,12 @@ def test_release_skill_lines_stay_short() -> None:
 
 
 def test_intent_takes_a_theme_s_seeds_as_one_change() -> None:
-    """062 R7: several ids name several seeds; the `idea:` line lists them all, so ship deletes
+    """062 R7: several ids name several seeds; the `idea:` line lists them all, so close deletes
     every one."""
     text = " ".join((ROOT / "skills" / "intent" / "SKILL.md").read_text(encoding="utf-8").split())
     assert "several ids name several, a theme's seeds taken as one change" in text
     assert "`idea: [2026-10-24-4, 2026-11-12-2]`" in text
-    assert "`sdlc.py ship` deletes each entry by it" in text
+    assert "`/sdlc:close` deletes each entry by it in the `Close` commit" in text
 
 
 def test_intent_never_edits_the_register() -> None:
@@ -1015,14 +1014,15 @@ def test_no_skill_reads_the_file_pairs_rework_left_behind(skill: Path) -> None:
 def test_retro_reranks_the_register_behind_its_one_approval() -> None:
     """064 R2–R4: the direction pass proposes the changed `Priority:` and `Theme:` lines, never a
     nit's or a built entry's, names retire candidates without removing them, asks in its one
-    question, and writes each line in place."""
+    question, and gives each line to the script, which sets it in place."""
     steps = _steps("retro")
     assert "**re-rank the register**" in steps["2"] and "only the lines that change" in steps["2"]
     assert "reusing a theme already in use when one fits" in steps["2"]
     assert "Never a nit or an entry being built" in steps["2"]
     assert "retire candidate" in steps["2"] and "`/sdlc:idea <id>`" in steps["2"]
     assert "set these <M> priority and theme lines in .sdlc/work/inbox.md" in steps["5"]
-    assert "set each approved `Priority:` and `Theme:` line in place" in steps["6"]
+    assert "a `Set <id> Priority:` or `Set <id> Theme:` line for each approved one" in steps["6"]
+    assert "sdlc.py retro-commit --from <file>" in steps["6"]
     assert "changed beyond its `Priority:` and `Theme:` lines" in steps["6"]
     assert "retire candidate with `/sdlc:idea <id>`" in steps["7"]
 
@@ -1106,6 +1106,7 @@ def test_retro_proposes_review_changes_as_seeds_and_never_writes_them() -> None:
         'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py config *)',
         'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py retro *)',
         'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py retro-commit *)',
+        'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py entries *)',
         'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py next-entry *)',
     ]
 
@@ -1257,17 +1258,85 @@ def test_bug_shows_the_upstream_body_before_its_wait() -> None:
 
 
 def test_idea_files_by_the_script_from_any_checkout() -> None:
-    """An idea's id comes from `next-entry` and its commit from `inbox-commit`, which takes the
-    entry's id from a change's worktree; it retires only with an idea's reasons, and names no
+    """An idea's id comes from `next-entry` and its commit from `inbox-commit`, given the approved
+    edit as a file from any checkout (553); it retires only with an idea's reasons, and names no
     host."""
     text = (ROOT / "skills" / "idea" / "SKILL.md").read_text(encoding="utf-8")
     flat = " ".join(text.split())
-    assert "sdlc.py next-entry" in text and "sdlc.py inbox-commit <id>" in text
+    assert "sdlc.py next-entry" in text and "sdlc.py inbox-commit --from <file>" in text
     assert "`duplicate`, `superseded` or `declined`" in flat
     assert "names no host" in flat
     for skill in ("bug", "idea"):
         body = (ROOT / "skills" / skill / "SKILL.md").read_text(encoding="utf-8")
         assert "Run it from any checkout" in body, skill
+
+
+# 553: the skills that change the register give the script the approved text as a file, and read
+# the register from the script too.
+FILES_THROUGH_THE_SCRIPT = ("idea", "bug", "triage", "retro")
+HANDLES_RE = re.compile(r"\b(?:Edit|Write|Read)\b|\b(?:edit|write|read) (?:to |from )?the register")
+THE_REGISTER_RE = re.compile(r"\bregister\b|inbox\.md|work\.register")
+
+
+def _handles_the_register(text: str) -> list[str]:
+    """The sentences of a skill's `text` that pair editing, writing or reading with the register,
+    a WAIT's quoted question aside: a sentence ends at its stop, a blank line or a list item."""
+    prose = re.sub(r"```.*?```", "", text, flags=re.S)
+    prose = re.sub(r"^> .*$", "", prose, flags=re.M)
+    parts = re.split(r"(?<=[.:;?!])\s+|\n\s*\n|\n\s*(?:[-*]|\d+\.)\s", prose)
+    flat = (" ".join(p.split()) for p in parts)
+    return [p for p in flat if HANDLES_RE.search(p) and THE_REGISTER_RE.search(p)]
+
+
+@pytest.mark.parametrize("name", FILES_THROUGH_THE_SCRIPT)
+def test_no_filing_skill_handles_the_register_itself(name: str) -> None:
+    """553 R17: no sentence of the four, side files included, has the model edit, write or read
+    the register: the script prints it and changes it."""
+    assert _handles_the_register(_skill_text(ROOT / "skills" / name / "SKILL.md")) == []
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "Read the register, the file `config`'s `work.register` names. If one covers it, stop.",
+        "Then:\n\n`Edit` the register as approved: append it.",
+        "1. `Edit` the register: append each.\n2. Commit.",
+        "If it isn't there, `Write` `.sdlc/work/inbox.md` first.",
+        "Before you draft, read the register once.",
+    ],
+)
+def test_the_register_scan_finds_the_old_wording(said: str) -> None:
+    """553 R17, the control: the sentences the skills had each fail the scan."""
+    assert len(_handles_the_register(said)) == 1
+
+
+@pytest.mark.parametrize("name", ["idea", "bug"])
+def test_filing_an_entry_needs_no_edit_tool(name: str) -> None:
+    """553 R17: `/sdlc:idea` and `/sdlc:bug` change no file in place, so neither is given `Edit`."""
+    tools = frontmatter.load(ROOT / "skills" / name / "SKILL.md")["allowed-tools"]
+    assert "Edit" not in tools and "Write" in tools
+
+
+@pytest.mark.parametrize("name", [*FILES_THROUGH_THE_SCRIPT, "intent"])
+def test_the_register_is_read_through_the_script(name: str) -> None:
+    """553 R18: each reads the main checkout's entries with `sdlc.py entries`, before its WAIT."""
+    skill = ROOT / "skills" / name / "SKILL.md"
+    run = 'uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py entries'
+    assert f"Bash({run} *)" in _bash_rules(skill)
+    before = re.split(r"^## Step \d+ — WAIT.*$", frontmatter.load(skill).content, flags=re.M)[0]
+    assert any(c.startswith(run) for c in _block_commands(before)), name
+
+
+@pytest.mark.parametrize("name", FILES_THROUGH_THE_SCRIPT)
+def test_the_edit_file_is_written_only_after_the_yes(name: str) -> None:
+    """553 R19: the edit file, and the command that takes it, are named in no step before the WAIT
+    ends, so nothing is written before the yes."""
+    text = frontmatter.load(ROOT / "skills" / name / "SKILL.md").content
+    steps = re.split(r"^(?=## Step )", text, flags=re.M)
+    wait = next(n for n, step in enumerate(steps) if "WAIT" in step.splitlines()[0])
+    before, after = "".join(steps[: wait + 1]), "".join(steps[wait + 1 :])
+    assert "`work.edits`" in after and "--from <file>" in after
+    assert "work.edits" not in before and "--from" not in before
 
 
 def test_idea_retires_a_nit() -> None:

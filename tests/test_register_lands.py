@@ -207,7 +207,7 @@ def test_a_close_rerun_files_each_entry_once(tmp_path, capsys, monkeypatch) -> N
     assert code == 0, out
     assert _register(root).count("[2026-10-02-1]") == 1
     assert "Reopen drafts" not in _register(root)
-    plan = sdlc.closing.register_plan(_register(root), "", sdlc.held_entries(f"# t\n\n{entry}"))
+    plan = sdlc.closing.register_plan(root, "", sdlc.held_entries(f"# t\n\n{entry}"))
     assert plan["skipped"] == ["2026-10-02-1"] and plan["file"] == []
 
 
@@ -336,7 +336,7 @@ def _shipped_with_a_held_entry(tmp_path: Path) -> tuple[Path, Path, str]:
     tree, folder = _open(root, "reopen", "2026-10-01-2")
     _held(folder, _entry("2026-10-02-1", "Page the drafts"))
     _ship(root, tree, folder)
-    planned = sdlc.closing._branch_register_plan(root, folder.name, REGISTER)["text"]
+    planned = sdlc.closing._branch_register_plan(root, folder.name, "main")["text"]
     return root, folder, planned
 
 
@@ -393,11 +393,12 @@ def test_close_leaves_a_register_it_cannot_merge_into_and_says_why(
         _another_session_writes(monkeypatch, lambda b: b + b"\n" + LATE.encode("utf-8"))
         real = sdlc.closing._branch_register_plan
 
-        def racing(main, branch, register):
-            if LATE in register:  # close's plan on the working copy: a third edit lands
+        def racing(main, branch, at=None):
+            plan = real(main, branch, at)
+            if at is None:  # close's plan on the working copy: a third edit lands after its read
                 reg = main / INBOX
                 reg.write_bytes(reg.read_bytes() + b"\nThe other session, still typing.\n")
-            return real(main, branch, register)
+            return plan
 
         monkeypatch.setattr(sdlc.closing, "_branch_register_plan", racing)
     monkeypatch.chdir(root)
@@ -484,3 +485,145 @@ def test_close_removes_the_notes_of_what_it_retires(tmp_path, capsys, monkeypatc
     else:
         assert left == ["2026-10-01-1"] and out.get("notes_removed", []) == ids
         assert not {"notes_removed", "notes_failed"} & set(out) or case == "landed"
+
+
+# ---------------------------------------------------------------- 553 R13: another backend
+
+KEPT = ".sdlc/work/register.json"
+
+
+class _Kept:
+    """A stand-in backend of `register_of()`'s four calls: the entries as JSON, each one's text by
+    its id, in a path of its own. `calls` notes who reached it."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def _held(self, root: Path, at: str | None) -> dict[str, str] | None:
+        if at is None:
+            path = root / KEPT
+            return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+        text = sdlc._git(root, "show", f"{at}:{KEPT}")
+        return json.loads(text) if text else None
+
+    def read(self, root: Path, at: str | None = None) -> str | None:
+        self.calls.append("read")
+        held = self._held(root, at)
+        return None if held is None else "\n".join(held.values())
+
+    def plan(self, home: Path, edits: dict, at: str | None = None, landing: bool = False) -> dict:
+        self.calls.append("plan")
+        was = self._held(home, at) or {}
+        now, chunks = dict(was), edits["chunks"]
+        gone = [i for i in edits["retire"] if i not in now]
+        retired = [i for i in edits["retire"] if now.pop(i, None) is not None]
+        for i, key, value in edits["set"]:
+            kept = [ln for ln in now[i].splitlines() if not ln.startswith(f"{key}:")]
+            now[i] = "\n".join([*kept, *([f"{key}: {value}"] if value else [])]) + "\n"
+        now.update({i: chunks[i] for i in edits["update"]})
+        skipped = [i for i in edits["file"] if now.get(i) == chunks[i]]
+        clash = [i for i in edits["file"] if i in now and i not in skipped]
+        filed = [i for i in edits["file"] if i not in now]
+        now.update({i: chunks[i] for i in filed})
+        entries = [sdlc.parse_entries("\n".join(held.values())) for held in (was, now)]
+        updated = [*edits["update"], *(i for i, _, _ in edits["set"])]
+        return {"file": filed, "update": updated, "retire": retired, "gone": gone,
+                "skipped": skipped, "clash": clash, "refusals": [f"{i} is taken" for i in clash],
+                "before": entries[0], "after": entries[1], "held": now}  # fmt: skip
+
+    def write(self, home: Path, plan: dict):
+        self.calls.append("write")
+        path = home / KEPT
+        was = path.read_bytes()
+        path.write_text(self.files(plan)[KEPT], encoding="utf-8", newline="\n")
+        return (lambda: path.write_bytes(was)), None
+
+    def files(self, plan: dict) -> dict[str, str]:
+        self.calls.append("files")
+        return {KEPT: json.dumps(plan["held"], indent=1) + "\n"}
+
+
+def _keeping(root: Path) -> dict[str, str]:
+    return json.loads((root / KEPT).read_text(encoding="utf-8"))
+
+
+def test_a_second_backend_needs_no_edit_to_a_caller(tmp_path, capsys, monkeypatch) -> None:
+    """553 R13: with another backend behind `register_of()`, `entries`, `inbox-commit --from`,
+    `retro-commit --from` and a whole close each reach it, and nothing opens or makes
+    `inbox.md`."""
+    root = _repo(tmp_path)
+    first = {f"2026-10-01-{n}": _entry(f"2026-10-01-{n}", f"Draft {n}") for n in (1, 2, 3)}
+    _git(root, "rm", "-q", INBOX)
+    (root / ".sdlc" / "work").mkdir(parents=True)
+    (root / KEPT).write_text(json.dumps(first, indent=1) + "\n", encoding="utf-8", newline="\n")
+    (root / ".sdlc" / "DIRECTION.md").write_text("# Direction\n", encoding="utf-8", newline="\n")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "another backend")
+    kept, opened = _Kept(), []
+    monkeypatch.setattr(sdlc, "register_of", lambda where: kept)
+    for name in ("read", "plan", "write", "files"):
+
+        def refused(*a, _name=name, **k):
+            raise AssertionError(f"register_file.{_name}() was called")
+
+        monkeypatch.setattr(sdlc.register_file, name, refused)
+    for name in ("read_text", "read_bytes", "write_text", "write_bytes", "open"):
+        real = getattr(Path, name)
+
+        def noted(self, *a, _real=real, **k):
+            if self.name == "inbox.md" and ".sdlc" in self.parts:
+                opened.append(str(self))
+            return _real(self, *a, **k)
+
+        monkeypatch.setattr(Path, name, noted)
+    monkeypatch.chdir(root)
+
+    def edits(name: str, text: str) -> Path:
+        path = root / sdlc.REGISTER_EDITS / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+        return path
+
+    def reached() -> set[str]:
+        calls, kept.calls = set(kept.calls), []
+        return calls
+
+    capsys.readouterr()
+    assert sdlc.cmd_entries(root, ["2026-10-01-2"]) == 0
+    assert capsys.readouterr().out.rstrip("\n") == first["2026-10-01-2"].rstrip("\n")
+    assert reached() == {"read"}
+
+    seed = _entry("2026-10-02-1", "Page the drafts")
+    asked = edits(
+        "a.md", f"Retire 2026-10-01-3: declined\nSet 2026-10-01-1 Theme: drafts\n\n{seed}"
+    )
+    assert sdlc.cmd_inbox_commit(root, source=asked) == 0, capsys.readouterr().out
+    assert _git(root, "log", "-1", "--format=%s") == (
+        "File 2026-10-02-1; Retire 2026-10-01-3; Update 2026-10-01-1"
+    )
+    assert _git(root, "show", "--name-only", "--format=", "HEAD") == KEPT
+    assert list(_keeping(root)) == ["2026-10-01-1", "2026-10-01-2", "2026-10-02-1"]
+    assert {"plan", "write", "files"} <= reached()
+
+    day = sdlc.date(2026, 10, 24)
+    seed = _entry("2026-10-24-1", "Name drafts")
+    asked = edits("b.md", f"Set 2026-10-01-1 Priority: high\n\n{seed}")
+    assert sdlc.retro.cmd_retro_commit(root, day, asked) == 0, capsys.readouterr().out
+    assert KEPT in _git(root, "show", "--name-only", "--format=", "HEAD").splitlines()
+    assert "Priority: high" in _keeping(root)["2026-10-01-1"] and "2026-10-24-1" in _keeping(root)
+    assert {"plan", "write", "files"} <= reached()
+
+    tree, folder = _open(root, "reopen", "2026-10-01-2")
+    _held(folder, _entry("2026-10-25-1", "Held to close"))
+    _ship(root, tree, folder)
+    reached()
+    code, out = _close(root, "001", capsys)
+    assert code == 0 and "register_left" not in out, out
+    assert _git(root, "log", "-1", "--format=%s") == f"Close {folder.name}"
+    assert KEPT in _git(root, "show", "--name-only", "--format=", "HEAD").splitlines()
+    assert "2026-10-01-2" not in _keeping(root) and "2026-10-25-1" in _keeping(root)
+    assert _git(root, "status", "--porcelain") == ""
+    assert {"plan", "write", "files"} <= reached()
+
+    assert opened == [] and not (root / INBOX).exists(), opened
+    assert INBOX not in _git(root, "ls-files").splitlines()

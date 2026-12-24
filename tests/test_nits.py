@@ -242,9 +242,9 @@ def _releasable(tmp_path: Path) -> Path:
 
 
 def _register_guarded(monkeypatch, root: Path) -> list[str]:
-    """Stand-ins that raise for the register's three readers, and a guard that raises on any
-    open of the register's file; each read also noted in the list returned, so a caller that
-    swallows the error is still caught."""
+    """Stand-ins that raise for the register's three readers and its backend's `read()`, and a
+    guard that raises on any open of the register's file; each read also noted in the list
+    returned, so a caller that swallows the error is still caught."""
     import builtins
     import os
 
@@ -257,7 +257,8 @@ def _register_guarded(monkeypatch, root: Path) -> list[str]:
 
     for name in ("inbox_entries", "nit_entries", "bug_entries"):
         monkeypatch.setattr(sdlc, name, lambda *a, _n=name, **k: refuse(_n))
-    real_open, real_read = builtins.open, Path.read_text
+    monkeypatch.setattr(sdlc.register_file, "read", lambda *a, **k: refuse("register_file.read"))
+    real_open, real_read, real_bytes = builtins.open, Path.read_text, Path.read_bytes
 
     def guarded_open(file, *a, **k):
         if isinstance(file, (str, os.PathLike)) and Path(file).resolve() == register:
@@ -269,8 +270,14 @@ def _register_guarded(monkeypatch, root: Path) -> list[str]:
             refuse(f"read_text {self}")
         return real_read(self, *a, **k)
 
+    def guarded_bytes(self):
+        if self.resolve() == register:
+            refuse(f"read_bytes {self}")
+        return real_bytes(self)
+
     monkeypatch.setattr(builtins, "open", guarded_open)
     monkeypatch.setattr(Path, "read_text", guarded_read)
+    monkeypatch.setattr(Path, "read_bytes", guarded_bytes)
     return reads
 
 

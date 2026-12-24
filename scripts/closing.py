@@ -236,73 +236,35 @@ def _hand_back(home: Path) -> None:
     print(f"{RELEASE_LINE}{token}", file=sys.stderr, flush=True)
 
 
-def _without_entry(lines: list[str], start: int) -> list[str]:
-    """`lines` without the entry whose heading is line `start`, through the line before the next
-    `## ` (or the end): no blank line left trailing the one before it when it was the last."""
-    end = next((n for n in range(start + 1, len(lines)) if lines[n].startswith("## ")), len(lines))
-    before, after = lines[:start], lines[end:]
-    if not after:
-        while before and not before[-1].strip():
-            before.pop()
-    return before + after
-
-
-def register_plan(register: str, intent: str, held: dict) -> dict:
-    """What close makes of the register text `register` for a change whose intent is `intent`,
-    holding `held` (`held_entries()`): every seed its `idea:` names (by id or title, as ship
-    matches them), every bug its `fixes:` names and every nit a `Retire` line names, removed, then
-    each held entry appended, every other line byte for byte. Returns the new `text`, the refs
-    retired (`retire`), the ids filed (`file`), what was already gone (`gone`), the held entries
-    the register holds word for word already (`skipped`, a rerun's), and `refusals`: a held file
-    that can't be read, a title naming two entries, a held id the register holds otherwise."""
-    plan: dict = {"text": register, "retire": [], "file": [], "gone": [], "skipped": [],
-                  "refusals": [f"{sdlc.ENTRIES}: {p}" for p in held["problems"]]}  # fmt: skip
-    lines = register.splitlines(keepends=True)
-    spans = sdlc._entry_spans(lines)
-    starts: list[int] = []
+def register_plan(main: Path, intent: str, held: dict, at: str | None = None) -> dict:
+    """What close makes of `main`'s register, now or at the commit `at`, for a change whose intent
+    is `intent`, holding `held` (`held_entries()`): the backend's `plan()` as a landing, so a rerun
+    is read as one, with every seed its `idea:` names (by id or title, as ship matches them), every
+    bug its `fixes:` names and every nit a `Retire` line names, retired, and each held entry filed.
+    `retire` and `gone` name each as the change does, and `refusals` adds a held file that can't be
+    read and a title naming two entries."""
+    refusals = [f"{sdlc.ENTRIES}: {p}" for p in held["problems"]]
+    entries = sdlc.parse_entries(sdlc.register_of(main).read(main, at) or "")
+    named: list[tuple[str, str | None]] = []
     for idea in sdlc.intent_ideas(intent):
-        found = [n for n, line in enumerate(lines)
-                 if (h := sdlc._heading_entry(line.rstrip("\n")))
-                 and sdlc.ref_matches(idea, h)]  # fmt: skip
+        found = [e["id"] for e in entries if sdlc.ref_matches(idea, e)]
         if len(found) > 1:
-            plan["refusals"].append(
+            refusals.append(
                 f"the register has {len(found)} entries named {sdlc.entry_ref(idea)[1]!r}: retitle "
                 "one, or name the seed by its id"
             )
-        elif found:
-            plan["retire"].append(idea)
-            starts.append(found[0])
         else:
-            plan["gone"].append(idea)
+            named.append((idea, found[0] if found else None))
     by_id = [f for f in sdlc.frontmatter_list(intent, "fixes") or [] if sdlc.ENTRY_ID_RE.match(f)]
     by_id += [i for i, _ in held["retire"]]
-    for i in dict.fromkeys(by_id):
-        if i in spans:
-            plan["retire"].append(i)
-            starts.append(spans[i][0])
-        else:
-            plan["gone"].append(i)
-    for start in sorted(set(starts), reverse=True):
-        lines = _without_entry(lines, start)
-    text = "".join(lines)
-    left = sdlc._entry_spans(lines)
-    for i in held["ids"]:
-        chunk = held["chunks"].get(i, "")
-        if i in left:
-            s, e = left[i]
-            if "".join(lines[s:e]).rstrip("\n") + "\n" == chunk:
-                plan["skipped"].append(i)
-            else:
-                plan["refusals"].append(
-                    f"{sdlc.ENTRIES} holds {i}, which the register holds with other text: give the "
-                    "held entry a new id from `next-entry`"
-                )
-            continue
-        text = text.rstrip("\n")
-        text = f"{text}\n\n{chunk}" if text else chunk
-        plan["file"].append(i)
-    plan["text"] = text
-    return plan
+    named += [(i, i) for i in dict.fromkeys(by_id)]
+    edits = sdlc.register_edits(
+        retire=dict.fromkeys(i for _, i in named if i), file=held["ids"], chunks=held["chunks"]
+    )
+    plan = sdlc.register_of(main).plan(main, edits, at, landing=True)
+    gone = [ref for ref, i in named if i is None or i in plan["gone"]]
+    return {**plan, "retire": [ref for ref, _ in named if ref not in gone], "gone": gone,
+            "refusals": refusals + plan["refusals"]}  # fmt: skip
 
 
 def _close_times(main: Path, trunk: str) -> dict[str, datetime]:
@@ -922,14 +884,14 @@ def _drop_record(
     return None
 
 
-def _branch_register_plan(main: Path, branch: str, register: str) -> dict:
-    """`register_plan()` for the shipped change on `branch`, against the register text
-    `register`: its intent and its `entries.md` as the change's own commit holds them, so what
+def _branch_register_plan(main: Path, branch: str, at: str | None = None) -> dict:
+    """`register_plan()` for the shipped change on `branch`, on the register as it is now or at the
+    commit `at`: its intent and its `entries.md` as the change's own commit holds them, so what
     lands is what was shipped, never a worktree's later edit."""
     rel = f"{sdlc.work_rel(main)}/{branch}"
     intent = sdlc._git(main, "show", f"{branch}:{rel}/intent.md") or ""
     held = sdlc._git(main, "show", f"{branch}:{rel}/{sdlc.ENTRIES}")
-    return register_plan(register, intent, sdlc.held_entries(held or ""))
+    return register_plan(main, intent, sdlc.held_entries(held or ""), at)
 
 
 def _close_message(
@@ -956,80 +918,61 @@ def _close_commit(
 ) -> str | None:
     """Remove the change's folder from `main` in a commit of its own, with the change's register
     edits (`_branch_register_plan()`): why not, or None. Under `_main_lock()`, which
-    `inbox-commit` takes, the register committed is the plan run on `HEAD`'s committed copy,
-    staged as a blob, never `git add` of the file, so an edit another session made to the working
-    copy and hasn't committed yet never rides in a `Close` commit (243). The working copy gets
-    close's edits beside that one, for the other session's `inbox-commit` to file alone; when the
-    plan refuses on it, or it changed while close read it, it is left as it was, and `left` (the
-    report) says why under `register_left`. A folder `main` no longer tracks was removed by an
-    earlier run, register and all, which is done, so a rerun writes no second set of trailers or
-    entries. `trailers` end the message, where git reads them as trailers; `closes`, the
-    tracker's line for closing its issue on the push, ends the paragraph before."""
+    `inbox-commit` takes, the register committed is the plan run on `HEAD`'s committed copy, its
+    `files()` staged as blobs, never `git add` of one, so an edit another session made to the
+    working copy and hasn't committed yet never rides in a `Close` commit (243). The working copy
+    gets close's edits beside that one, the plan run on it, for the other session's `inbox-commit`
+    to file alone; when the plan refuses on it, or it changed while close read it, it is left as it
+    was, and `left` (the report) says why under `register_left`. A folder `main` no longer tracks
+    was removed by an earlier run, register and all, which is done, so a rerun writes no second set
+    of trailers or entries. `trailers` end the message, where git reads them as trailers; `closes`,
+    the tracker's line for closing its issue on the push, ends the paragraph before."""
     folder = f"{sdlc.work_rel(main)}/{branch}"
     if not sdlc._git(main, "ls-files", folder):
         return None
     said = f"Its artifacts are in {sha}" + (f", and archived to {where}." if where else ".")
-    register = sdlc.register_path(sdlc.work_dir(main))
-    reg = f"{sdlc.work_rel(main)}/{register.name}"
+    register = sdlc.register_of(main)
 
     def git(*args: str, data: bytes | None = None) -> subprocess.CompletedProcess:
-        # Bytes in and out where a blob is read or written, so no newline is translated.
+        # Bytes in and out where a blob is written, so no newline is translated.
         return subprocess.run(["git", "-C", str(main), *args], input=data, capture_output=True,
                               env=sdlc.git_env())  # fmt: skip
 
-    def read() -> str | None:
-        return register.read_text(encoding="utf-8") if register.is_file() else None
-
     with _main_lock(main):
-        shown = git("show", f"HEAD:{reg}")
-        head = shown.stdout.decode("utf-8") if shown.returncode == 0 else ""
-        plan = _branch_register_plan(main, branch, head)
+        plan = _branch_register_plan(main, branch, "HEAD")
         if plan["refusals"]:
             return "; ".join(plan["refusals"])
-        work = read()
-        if work == head or (work is None and shown.returncode != 0):
-            text, why = plan["text"], None
-        else:
-            other = _branch_register_plan(main, branch, work or "")
-            text, why = other["text"], None
-            if other["refusals"]:
-                why = "; ".join(other["refusals"])
-            elif read() != work:
-                why = "it changed while close read it"
-        wrote = why is None and text != (work or "")
-        if wrote:
-            register.parent.mkdir(parents=True, exist_ok=True)
-            register.write_text(text, encoding="utf-8", newline="\n")
-        elif why is not None and left is not None:
-            left["register_left"] = (
-                f"{reg} has uncommitted edits close left as they were ({why}); its `Close` "
-                "commit holds close's edits on the committed register"
-            )
         # Staged whenever there is a register, even unchanged, so the index holds close's text
         # and nothing another session may have staged meanwhile.
-        staged = shown.returncode == 0 or plan["text"] != ""
+        staged = register.files(plan)
+        beside = _branch_register_plan(main, branch)
+        put_back, why = None, "; ".join(beside["refusals"])
+        if not why:
+            put_back, why = register.write(main, beside)
+        if why and left is not None:
+            left["register_left"] = (
+                f"the register has uncommitted edits close left as they were ({why}); its `Close` "
+                "commit holds close's edits on the committed one"
+            )
 
         def undo(step: str, err: bytes | str) -> str:
             # Put the folder, the index and the working register back as close found them, or
             # the rerun that finishes this would find main dirty, and the other session's edit
             # would be lost.
-            sdlc._git(main, "reset", "-q", "HEAD", "--", folder, *([reg] if staged else []))
+            sdlc._git(main, "reset", "-q", "HEAD", "--", folder, *staged)
             sdlc._git(main, "checkout", "-q", "--", folder)
-            if wrote and work is None:
-                register.unlink(missing_ok=True)
-            elif wrote:
-                register.write_text(work, encoding="utf-8", newline="\n")
+            if put_back is not None:
+                put_back()
             why = err.decode("utf-8", "replace") if isinstance(err, bytes) else err
             return f"git {step} failed: {why.strip()}"
 
         steps: list[list[str]] = []
-        if staged:
-            made = git("hash-object", "-w", "--stdin", "--path", reg,
-                       data=plan["text"].encode("utf-8"))  # fmt: skip
+        for path, text in staged.items():
+            made = git("hash-object", "-w", "--stdin", "--path", path, data=text.encode("utf-8"))
             blob = made.stdout.decode("utf-8").strip()
             if made.returncode or not blob:
                 return undo("hash-object", made.stderr or made.stdout)
-            steps.append(["update-index", "--add", "--cacheinfo", f"100644,{blob},{reg}"])
+            steps.append(["update-index", "--add", "--cacheinfo", f"100644,{blob},{path}"])
         steps += [
             ["rm", "-r", "-q", folder],
             ["commit", "-q", *_close_message(branch, said, closes, trailers)],
@@ -1491,10 +1434,7 @@ def _close_refusals(c: _Close) -> bool:
     if kind == "shipped" and not (
         landed and not sdlc._git(main, "ls-files", f"{sdlc.work_rel(main)}/{branch}")
     ):
-        reg = f"{sdlc.work_rel(main)}/{sdlc.register_path(sdlc.work_dir(main)).name}"
-        planned = _branch_register_plan(
-            main, branch, sdlc._git(main, "show", f"{trunk}:{reg}") or ""
-        )
+        planned = _branch_register_plan(main, branch, trunk)
         report["register"] = {k: planned[k] for k in ("file", "retire", "gone")}
         report["refusals"] += [f"register: {r}" for r in planned["refusals"]]
     return bool(report["refusals"])
@@ -1823,7 +1763,7 @@ def _step_remove_notes(c: _Close) -> None:
     named = sdlc.seeds_named(
         sdlc._git(c.main, "show", f"{c.branch}:{rel}/{c.branch}/intent.md") or ""
     )
-    register = sdlc._git(c.main, "show", f"HEAD:{rel}/{sdlc.INBOX}") if named else None
+    register = sdlc.register_of(c.main).read(c.main, "HEAD") if named else None
     if register is not None:
         held = {e["id"] for e in sdlc.parse_entries(register)}
         c.report.update(sdlc.remove_filed_notes(c.main, [i for i in named if i not in held]))
@@ -2619,21 +2559,11 @@ def _pr_register(c: _Close, at: str) -> tuple[dict, dict[str, str]]:
     so one the register gives to another entry takes its day's next free one instead of a refusal,
     and what the change's own held entries say of it follows."""
     main, rel = c.main, sdlc.work_rel(c.main)
-    shown = _git_bytes(main, "show", f"{at}:{rel}/{sdlc.INBOX}")
-    register = shown.stdout.decode("utf-8") if shown.returncode == 0 else ""
     intent = sdlc._git(main, "show", f"{c.branch}:{rel}/{c.branch}/intent.md") or ""
     text = sdlc._git(main, "show", f"{c.branch}:{rel}/{c.branch}/{sdlc.ENTRIES}") or ""
     held = sdlc.held_entries(text)
-    # What is left once the change's own are retired, since one of those ids may be filed again.
-    lines = register_plan(register, intent, {**held, "ids": []})["text"].splitlines(keepends=True)
-    spans = sdlc._entry_spans(lines)
     renamed: dict[str, str] = {}
-    for i in held["ids"]:
-        if i not in spans:
-            continue
-        s, e = spans[i]
-        if "".join(lines[s:e]).rstrip("\n") + "\n" == held["chunks"].get(i, ""):
-            continue  # this very entry, filed by an earlier run
+    for i in register_plan(main, intent, held, at)["clash"]:
         day = i.rsplit("-", 1)[0]
         taken = sum(old.rsplit("-", 1)[0] == day for old in renamed)
         renamed[i] = sdlc.next_entry_ids(main, day, taken + 1)[-1]
@@ -2643,27 +2573,28 @@ def _pr_register(c: _Close, at: str) -> tuple[dict, dict[str, str]]:
         chunks = {renamed.get(i, i): olds.sub(lambda m: renamed[m.group()], chunk)
                   for i, chunk in held["chunks"].items()}  # fmt: skip
         held = {**held, "ids": [renamed.get(i, i) for i in held["ids"]], "chunks": chunks}
-    return register_plan(register, intent, held), renamed
+    return register_plan(main, intent, held, at), renamed
 
 
-def _pr_tree(main: Path, commit: str, folder: str, reg: str, text: str) -> tuple[str, str | None]:
-    """(the tree of `commit` without `folder` and with the register `reg` reading `text`, why not):
+def _pr_tree(main: Path, commit: str, folder: str, files: dict[str, str]) -> tuple[str, str | None]:
+    """(the tree of `commit` without `folder` and with each of `files`, a path's text, why not):
     built in an index of its own, so no checkout and no other session's index is touched."""
     with tempfile.TemporaryDirectory(prefix="sdlc-close-") as tmp:
         env = {"GIT_INDEX_FILE": str(Path(tmp) / "index")}
         listed = _git_bytes(main, "ls-tree", "-r", "-z", "--name-only", commit, "--", folder)
-        blob = _git_bytes(main, "hash-object", "-w", "--stdin", data=text.encode("utf-8"))
-        sha = blob.stdout.decode("utf-8").strip()
         steps: list[tuple[list[str], bytes | None]] = [(["read-tree", commit], None)]
         steps.append((["update-index", "--force-remove", "-z", "--stdin"], listed.stdout))
-        if text:
-            steps.append((["update-index", "--add", "--cacheinfo", f"100644,{sha},{reg}"], None))
+        made = listed
+        for path, text in files.items():
+            if not made.returncode:
+                made = _git_bytes(main, "hash-object", "-w", "--stdin", data=text.encode("utf-8"))
+            blob = f"100644,{made.stdout.decode('utf-8', 'replace').strip()},{path}"
+            steps.append((["update-index", "--add", "--cacheinfo", blob], None))
         steps.append((["write-tree"], None))
-        made = blob
         for args, data in steps:
             made = _git_bytes(main, *args, data=data, env=env) if not made.returncode else made
-        if made.returncode or listed.returncode:
-            said = (listed if listed.returncode else made).stderr.decode("utf-8", "replace")
+        if made.returncode:
+            said = made.stderr.decode("utf-8", "replace")
             return "", f"building its `Close` commit's files failed: {said.strip()}"
         return made.stdout.decode("utf-8").strip(), None
 
@@ -2690,14 +2621,13 @@ def _pr_commit(c: _Close, commit: str, again: bool) -> tuple[dict, str | None]:
     if all(entry.get(k) == v for k, v in made.items()) and _held_here(main, entry.get("close")):
         return {**made, "close": entry["close"]}, None
     folder = f"{sdlc.work_rel(main)}/{branch}"
-    reg = f"{sdlc.work_rel(main)}/{sdlc.INBOX}"
     plan, renamed = _pr_register(c, commit)
     if plan["refusals"]:
         return {}, "; ".join(plan["refusals"])
     c.report["register"] = {k: plan[k] for k in ("file", "retire", "gone")}
     if renamed:
         c.report["renumbered"] = renamed
-    tree, why = _pr_tree(main, commit, folder, reg, plan["text"])
+    tree, why = _pr_tree(main, commit, folder, sdlc.register_of(main).files(plan))
     if why:
         return {}, why
     if again:

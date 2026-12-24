@@ -65,7 +65,7 @@ import time
 import tomllib
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, nullcontext, suppress
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
@@ -137,11 +137,11 @@ def _parser(description: str, required: bool) -> argparse.ArgumentParser:
 
 
 HELP_ORDER = (
-    "status", "new", "checkout", "vet", "ship", "next", "undone", "bugs", "inbox-commit", "intake",
-    "closes", "preflight", "mark-triaged", "needs-info", "next-entry", "nits", "groups", "checks",
-    "findings", "accept", "gate", "cases", "run-cases", "drop", "upgrade", "base", "resolve",
-    "close", "deployed", "pr-check", "sync", "lookup", "config", "readiness", "drift", "record",
-    "setup-commit", "reset", "update",
+    "status", "new", "checkout", "vet", "ship", "next", "undone", "bugs", "entries", "inbox-commit",
+    "intake", "closes", "preflight", "mark-triaged", "needs-info", "next-entry", "nits", "groups",
+    "checks", "findings", "accept", "gate", "cases", "run-cases", "drop", "upgrade", "base",
+    "resolve", "close", "deployed", "pr-check", "sync", "lookup", "config", "readiness", "drift",
+    "record", "setup-commit", "reset", "update",
     "uninstall", "context", "unreleased", "release", "publish", "retro", "retro-commit", "board",
 )  # fmt: skip
 
@@ -985,8 +985,8 @@ def cmd_config(root: Path) -> int:
     out = {
         "config_file": f"{HOST_DIR}/config.toml" if cfg_file.is_file() else None,
         # This checkout's: a change's folder is committed on its branch, in its worktree.
-        # The file entries go in, `.sdlc/work/inbox.md`, named so a skill never starts a second
-        # register beside the one being read.
+        # `register` is where the entries are, `.sdlc/work/inbox.md`, to name in a question or a
+        # refusal: a skill reads them with `entries` and files them with `inbox-commit --from`.
         "work": {
             "dir": str(work_dir(root)),
             "rel": work_rel(root),
@@ -997,6 +997,8 @@ def cmd_config(root: Path) -> int:
             # Where a seed's design notes are, by its id: the main checkout's, from any checkout,
             # named whether or not the folder is there (545).
             "notes": str(home / run_records.FILED_NOTES),
+            # Where a filing skill writes its edit file, for `--from`: the main checkout's too.
+            "edits": str(home / REGISTER_EDITS),
         },
         "commands": cfg["commands"],
         "docs": docs,
@@ -1642,7 +1644,7 @@ def load_change(
         rec["errors"].append(f"opened_by: must be {'|'.join(OPENED_BY)}, got {opened_by!r}")
     rec["opened_by"] = opened_by[0] if opened_by == list(OPENED_BY) else None
     # The bugs a change fixes, by id, each an open `[bug]` in its own checkout's register until
-    # ship removes it with the fix.
+    # close removes it in the `Close` commit.
     rec["fixes"] = frontmatter_list(text, "fixes") or []
     if rec["fixes"] and rec["stage"] not in ("shipped", "dropped"):
         open_bugs = {e["id"] for e in inbox_entries(checkout_of(path)) if is_bug(e)}
@@ -2320,17 +2322,15 @@ def _age_days(rec: dict, today: date) -> int | None:
 
 
 def inbox_entries(root: Path) -> list[dict]:
-    """Every entry in the register (`register_path()`): its id, its tag as
-    written (`status`), its title, the titles its `After:` line names, its body lines by key, and
-    its other lines as `text`. A closed entry is deleted once its change ships; history keeps it.
-    Fenced lines are skipped, so a template's example is never an entry. A file that can't be read
-    holds none: `nit_entries()` says why."""
-    path = register_path(work_dir(root))
+    """Every entry in the register (`register_of()`): its id, its tag as written (`status`), its
+    title, the titles its `After:` line names, its body lines by key, and its other lines as `text`.
+    A closed entry is deleted once its change ships; history keeps it. Fenced lines are skipped, so
+    a template's example is never an entry. A register that can't be read holds none:
+    `nit_entries()` says why."""
     try:
-        text = path.read_text(encoding="utf-8") if path.is_file() else ""
+        return parse_entries(register_of(root).read(root) or "")
     except (OSError, UnicodeDecodeError):
         return []
-    return parse_entries(text)
 
 
 def parse_entries(text: str) -> list[dict]:
@@ -2440,10 +2440,8 @@ def nit_entries(root: Path) -> tuple[list[dict], list[str]]:
     """Every open nit, the register's `[nit]` entries, and what about them can't be read. A retired
     nit is deleted by the ship that retires it; history keeps it. Its raised date is its id's, and
     who raised it is its `Raised by: NNN-slug (pass)` line."""
-    path = register_path(work_dir(root))
     try:
-        if path.is_file():
-            path.read_text(encoding="utf-8")
+        register_of(root).read(root)
     except (OSError, UnicodeDecodeError) as e:
         return [], [f"can't be read: {e}"]
     nits: list[dict] = []
@@ -2975,6 +2973,19 @@ def cli_next(root: Path, home: Path, args) -> int:
     return 0
 
 
+def _register_texts(checkout: Path) -> list[str]:
+    """What `checkout` holds of the register, uncommitted edits included: its own, and each
+    change's `entries.md` there, which close files. One that can't be read is left out."""
+    held = sorted(work_dir(checkout).glob(f"*/{ENTRIES}"))
+    readers = [lambda: register_of(checkout).read(checkout) or ""]
+    readers += [partial(path.read_text, encoding="utf-8") for path in held]
+    texts = []
+    for read in readers:
+        with suppress(OSError, UnicodeDecodeError):
+            texts.append(read())
+    return texts
+
+
 def next_entry_ids(home: Path, day: str, count: int = 1) -> list[str]:
     """The next `count` register ids for entries dated `day` (`YYYY-MM-DD-n`): one past the highest
     `n` that day in the register of every checkout of the repo, uncommitted edits included, and in
@@ -2985,12 +2996,7 @@ def next_entry_ids(home: Path, day: str, count: int = 1) -> list[str]:
     heading = re.compile(rf"^[+-]?##\s*\[{re.escape(day)}-(\d+)\]")
     texts = []
     for checkout in dict.fromkeys([main_root(home), *(p for p, _ in worktrees(home))]):
-        # The register, and what each change there holds to file at close (`ENTRIES`).
-        for path in [work_dir(checkout) / INBOX, *work_dir(checkout).glob(f"*/{ENTRIES}")]:
-            try:
-                texts.append(path.read_text(encoding="utf-8"))
-            except (OSError, UnicodeDecodeError):
-                continue
+        texts += _register_texts(checkout)
     paths = [f"{w}/{name}" for w in (WORK, HISTORY_WORK) for name in (INBOX, OLD_INBOX)]
     paths.append(f"{WORK}/*/{ENTRIES}")
     log = _git(home, "log", "--all", "-p", "--format=", "-G", rf"\[{day}-", "--", *paths)
@@ -7106,7 +7112,8 @@ def cmd_ship(
     # Each seed the change took, a theme's several or the one: every one found before anything
     # is written, so an ambiguous name refuses with nothing deleted.
     ideas = register_path(path.parent)
-    seeds: dict[str, list[int]] = {idea: _seed_lines(ideas, idea) for idea in named}
+    entries = register_of(root).read(checkout_of(path)) or ""
+    seeds: dict[str, list[int]] = {idea: _seed_lines(entries, idea) for idea in named}
     for idea, lines in seeds.items():
         if len(lines) > 1:
             print(
@@ -7217,7 +7224,7 @@ def cmd_ship(
         else:
             print(f"  no seed to retire: {reg} has no entry named {entry_ref(idea)[1]!r}")
     for fixed in frontmatter_list(stamped, "fixes") or []:
-        if ENTRY_ID_RE.match(fixed) and _seed_lines(ideas, fixed):
+        if ENTRY_ID_RE.match(fixed) and _seed_lines(entries, fixed):
             print(f"  close retires bug {fixed} from {reg}")
         else:
             print(f"  no bug to retire: {reg} has no entry {fixed}")
@@ -7278,23 +7285,22 @@ def _seed_title(text: str) -> str:
     return title.split(" → work/")[0].strip()
 
 
-def _seed_lines(ideas: Path, idea: str) -> list[int]:
-    """The line numbers (from 0) of the register's headings the `idea:` names, by id or title; []
-    with no `idea:` or no file."""
-    if not idea.strip() or not ideas.is_file():
+def _seed_lines(entries: str, idea: str) -> list[int]:
+    """The line numbers (from 0) of the headings the `idea:` names in the register's text, by id or
+    title; [] with no `idea:`."""
+    if not idea.strip():
         return []
-    lines = ideas.read_text(encoding="utf-8").splitlines()
     return [
         n
-        for n, line in enumerate(lines)
+        for n, line in enumerate(entries.splitlines())
         if (heading := _heading_entry(line)) and ref_matches(idea, heading)
     ]
 
 
-def _entry_spans(lines: list[str]) -> dict[str, tuple[int, int]]:
-    """Each entry's lines in a register, by id: from its heading through the line before the next
-    `## ` outside a fence, or the end."""
-    spans: dict[str, tuple[int, int]] = {}
+def _entry_spans(lines: list[str]) -> list[tuple[str, int, int]]:
+    """Each entry in a register's or an edit file's lines, in order: its id, and its lines from its
+    heading through the line before the next `## ` outside a fence, or the end."""
+    spans: list[tuple[str, int, int]] = []
     current: tuple[str, int] | None = None
     fenced = False
     for n, line in enumerate(lines):
@@ -7303,41 +7309,12 @@ def _entry_spans(lines: list[str]) -> dict[str, tuple[int, int]]:
         if fenced or not line.startswith("## "):
             continue
         if current:
-            spans[current[0]] = (current[1], n)
+            spans.append((*current, n))
         heading = _heading_entry(line.rstrip("\n"))
         current = (heading["id"], n) if heading else None
     if current:
-        spans[current[0]] = (current[1], len(lines))
+        spans.append((*current, len(lines)))
     return spans
-
-
-def _splice_entries(target: str, source: str, ids: list[str]) -> str:
-    """`target` with each of `ids` as `source` has it: replaced in place, appended at the end when
-    only `source` has it, removed when only `target` does. Every other line stays byte for
-    byte."""
-    lines = target.splitlines(keepends=True)
-    src = source.splitlines(keepends=True)
-    src_spans = _entry_spans(src)
-    for i in ids:
-        chunk: list[str] | None = None
-        if i in src_spans:
-            s, e = src_spans[i]
-            chunk = ("".join(src[s:e]).rstrip("\n") + "\n").splitlines(keepends=True)
-        spans = _entry_spans(lines)
-        if i in spans:
-            s, e = spans[i]
-            before, after = lines[:s], lines[e:]
-            if chunk is not None:
-                lines = before + chunk + (["\n"] if after else []) + after
-                continue
-            if not after:  # the last entry: no blank line left trailing the one before it
-                while before and not before[-1].strip():
-                    before.pop()
-            lines = before + after
-        elif chunk is not None:
-            text = "".join(lines).rstrip("\n")
-            lines = (text + "\n\n").splitlines(keepends=True) + chunk if text else chunk
-    return "".join(lines)
 
 
 # What a change files and retires in the register, held in its own folder until close lands it
@@ -7347,11 +7324,13 @@ ENTRIES = "entries.md"
 RETIRE_LINE_RE = re.compile(r"^Retire (\d{4}-\d{2}-\d{2}-\d+):\s*(.*)$")
 
 
-def held_entries(text: str) -> dict:
+def held_entries(text: str, verb: Callable[[int, str], None] | None = None) -> dict:
     """A change's `entries.md` as close reads it: each `Retire` line before the first entry, as
     (id, reason); each entry's id in order, and its lines (`chunks`) as close appends them; and
     `problems`, what makes the file unreadable (a stray line before the first entry, a `## ` line
-    that isn't an entry's heading, an id held twice), each naming its line."""
+    that isn't an entry's heading, an id held twice), each naming its line. `verb` takes each
+    line before the first entry that is no `Retire`, to read or refuse (`edit_file()`); without
+    one, as for a change's file, such a line is a problem."""
     lines = text.splitlines(keepends=True)
     out: dict = {"retire": [], "ids": [], "chunks": {}, "problems": []}
     fenced, seen = False, False
@@ -7364,25 +7343,140 @@ def held_entries(text: str) -> dict:
         if line.startswith("## "):
             heading = _heading_entry(line)
             if heading is None:
-                out["problems"].append(f"line {n}: a `## ` line that isn't an entry's heading")
+                out["problems"].append(
+                    f"line {n}: a `## ` line that isn't an entry's heading: write "
+                    "`## [<id>] [<kind>] <title>`, or fence it"
+                )
             elif heading["id"] in out["ids"]:
-                out["problems"].append(f"line {n}: {heading['id']} is held twice")
+                out["problems"].append(
+                    f"line {n}: {heading['id']} is held twice: keep one, or take a new id from "
+                    "`next-entry`"
+                )
             else:
                 out["ids"].append(heading["id"])
             seen = True
         elif not seen and line.strip() and not line.startswith(("# ", ">")):
             if m := RETIRE_LINE_RE.match(line.strip()):
                 out["retire"].append((m.group(1), m.group(2).strip()))
+            elif verb:
+                verb(n, line.strip())
             else:
                 out["problems"].append(
                     f"line {n}: neither a `Retire <id>: <reason>` line nor an entry"
                 )
-    spans = _entry_spans(lines)
-    for i in out["ids"]:
-        if i in spans:
-            s, e = spans[i]
-            out["chunks"][i] = "".join(lines[s:e]).rstrip("\n") + "\n"
+    for i, start, end in _entry_spans(lines):
+        out["chunks"][i] = "".join(lines[start:end]).rstrip("\n") + "\n"
     return out
+
+
+# An edit file's own lines, beside `Retire`: the entry below that replaces the one of its id, and
+# one line of an entry set, or removed when nothing follows the colon.
+UPDATE_LINE_RE = re.compile(r"^Update (\d{4}-\d{2}-\d{2}-\d+)$")
+SET_LINE_RE = re.compile(r"^Set (\d{4}-\d{2}-\d{2}-\d+) ([A-Z][A-Za-z ]*):\s*(.*)$")
+SETTABLE = ("Priority", "Theme", "Issue")
+
+
+def register_edits(
+    retire: Iterable[str] = (),
+    update: Iterable[str] = (),
+    sets: Iterable[tuple[str, str, str]] = (),
+    file: Iterable[str] = (),
+    chunks: dict[str, str] | None = None,
+) -> dict:
+    """What a backend's `plan()` takes: the ids to retire, update and file, each `(id, key, value)`
+    to set, and by id the text of each entry updated or filed. None at all is no edit."""
+    return {"retire": list(retire), "update": list(update), "set": list(sets),
+            "file": list(file), "chunks": chunks or {}}  # fmt: skip
+
+
+def edit_file(text: str) -> dict:
+    """An edit file, as `inbox-commit --from` and `retro-commit --from` read it: `edits`
+    (`register_edits()`), each retirement's `reasons`, and `problems`, each naming its line or its
+    entry. It is a change's `entries.md` (`held_entries()`) with two more lines before the first
+    entry: `Update <id>`, whose entry below replaces the one there, and `Set <id> <key>: <value>`,
+    a SETTABLE line. Refused here is what no register could take: a line that is none of these, one
+    id under two operations, and text that wouldn't read back whole (`_lost_lines()`)."""
+    update: dict[str, int] = {}
+    sets: list[tuple[str, str, str]] = []
+    problems: list[str] = []
+
+    def verb(n: int, line: str) -> None:
+        if m := UPDATE_LINE_RE.match(line):
+            if m.group(1) in update:
+                problems.append(f"line {n}: `{line}` is there twice: keep one")
+            update[m.group(1)] = n
+        elif m := SET_LINE_RE.match(line):
+            ident, key, value = m.group(1), m.group(2), m.group(3).strip()
+            if key not in SETTABLE:
+                problems.append(
+                    f"line {n}: Set takes {', '.join(SETTABLE)}, got {key}: — change any other "
+                    "with `Update <id>`"
+                )
+            elif key == "Issue" and not value:
+                problems.append(
+                    f"line {n}: Issue: needs a value, since an entry keeps its issues: give each, "
+                    "as `#12, #15`"
+                )
+            elif any((i, k) == (ident, key) for i, k, _ in sets):
+                problems.append(f"line {n}: {ident}'s {key}: is set twice: keep one")
+            else:
+                sets.append((ident, key, value))
+        else:
+            problems.append(
+                f"line {n}: not an edit: before the first entry, a line is `Retire <id>: "
+                f"<reason>`, `Set <id> <{'|'.join(SETTABLE)}>: <value>` or `Update <id>`, and an "
+                "entry starts `## [<id>] [<kind>] <title>`, outside a fence"
+            )
+
+    held = held_entries(text, verb)
+    problems = held["problems"] + problems + _lost_lines(text)
+    problems += [f"line {n}: `Update {i}` has no entry below: add the whole entry as it becomes"
+                 for i, n in update.items() if i not in held["chunks"]]  # fmt: skip
+    edits = register_edits(
+        [i for i, _ in held["retire"]],
+        [i for i in update if i in held["chunks"]],
+        sets,
+        [i for i in held["ids"] if i not in update and i in held["chunks"]],
+        held["chunks"],
+    )
+    named = Counter([*edits["retire"], *update, *edits["file"], *{i for i, _, _ in sets}])
+    problems += [f"{i} is named by two operations: keep one, and to change more than one line use "
+                 "`Update <id>` alone" for i, n in named.items() if n > 1]  # fmt: skip
+    if not named and not problems:
+        problems.append("it names nothing to file, change or retire: add an entry, or a `Retire`, "
+                        "`Set` or `Update` line")  # fmt: skip
+    return {"edits": edits, "reasons": {i: r for i, r in held["retire"] if r}, "problems": problems}
+
+
+def _lost_lines(text: str) -> list[str]:
+    """What in an edit file's entries `parse_entries()` would drop or misread once they are in the
+    register: a line starting with `#`, which ends an entry, a key line given twice, whose second
+    is never read, an edit's own line, which below an entry's heading would be filed as its prose
+    and edit nothing, and a fence left open, which takes in every entry after it."""
+    found: list[str] = []
+    ident, keys, fenced, opened = "", set(), False, 0
+    for n, line in enumerate(text.splitlines(), 1):
+        if FENCE_RE.match(line):
+            fenced, opened = not fenced, n
+        elif fenced:
+            continue
+        elif line.startswith("## "):  # one that isn't an entry's is `held_entries()`' to refuse
+            ident, keys = (_heading_entry(line) or {}).get("id", ""), set()
+        elif ident and line.startswith("#"):
+            found.append(f"line {n}: {ident}: a line starting with `#` ends the entry: fence it")
+        elif ident and any(
+            verb.match(line.strip()) for verb in (RETIRE_LINE_RE, SET_LINE_RE, UPDATE_LINE_RE)
+        ):
+            found.append(f"line {n}: {ident}: `{line.strip()}` is this entry's text here, not an "
+                         "edit: move it above the first entry, or fence it")  # fmt: skip
+        elif ident and (m := BODY_RE.match(line.strip())):
+            if m.group(1) in keys:
+                found.append(f"line {n}: {ident}: a second `{m.group(1)}:` line is never read: "
+                             "keep one")  # fmt: skip
+            keys.add(m.group(1))
+    if ident and fenced:
+        found.append(f"line {opened}: {ident}: the fence opened here is never closed: close it")
+    return found
 
 
 def _stage_change(
@@ -10970,6 +11064,27 @@ def _load_closing():
 closing = _load_closing()
 
 
+def _load_register_file():
+    """`scripts/register_file.py`, the register kept as a file, bound like closing: the one code
+    in `scripts/` that reads or writes it, apart so `[review] sensitive` can name it."""
+    spec = importlib.util.spec_from_file_location(
+        "sdlc_register_file", PLUGIN_DIR / "scripts" / "register_file.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.sdlc = _Names(globals())
+    return mod
+
+
+register_file = _load_register_file()
+
+
+def register_of(root: Path):
+    """The backend that holds the register of the repo `root` is in, with the four calls
+    `scripts/register_file.py`'s docstring gives: the one place one is chosen."""
+    return register_file
+
+
 def _load_updates():
     """`scripts/updates.py`, the update check, bound like closing: apart so a change to it reads
     that file alone."""
@@ -11123,9 +11238,11 @@ def cli_harness(root: Path, home: Path, args) -> int:
     "retro-commit",
     "commit the direction doc, the inbox and the report as `Retrospective <date>`, the insights "
     "draft rendered into the report",
-)
+    arg("--from", dest="source", type=Path, metavar="FILE",
+        help="its seeds to file, and Set lines for the re-rank"),
+)  # fmt: skip
 def cli_retro_commit(root: Path, home: Path, args) -> int:
-    return retro.cmd_retro_commit(root)
+    return retro.cmd_retro_commit(root, source=args.source)
 
 
 @command(
@@ -12150,29 +12267,56 @@ def return_notes(home: Path, tree: Path, ids: list[str]) -> str | None:
     return None
 
 
+# Where a filing skill writes its edit file, in the main checkout: one a run, named by its first id,
+# under the reports folder, which ignores itself, and removed once its commit is made.
+REGISTER_EDITS = f"{REPORTS}/register"
+
+
+def read_edits(home: Path, source: Path) -> tuple[dict | None, list[str]]:
+    """The edit file at `source` (`edit_file()`), and why it can't be used, each naming the file.
+    `.sdlc/reports/` is made to ignore itself first (`_reports_dir()`), so the file never counts
+    as a stray change."""
+    _reports_dir(home)
+    try:
+        read = edit_file(source.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError) as e:
+        return None, [f"{source} can't be read: {e}"]
+    return read, [f"{source.name}: {p}" for p in read["problems"]]
+
+
+def drop_edit_file(home: Path, source: Path) -> None:
+    """Remove an edit file whose commit is made, when it is under REGISTER_EDITS: a file kept
+    anywhere else is the person's. One that won't go is ignored by git and harms nothing."""
+    if source.resolve().is_relative_to((home / REGISTER_EDITS).resolve()):
+        with suppress(OSError):
+            source.unlink()
+
+
 def cmd_inbox_commit(
     root: Path,
-    ids: list[str] | None = None,
     reasons: list[str] | None = None,
     triaged: list[str] | None = None,
     whys: list[str] | None = None,
     notes: list[str] | None = None,
+    source: Path | None = None,
 ) -> int:
-    """Record what /sdlc:idea, /sdlc:bug or /sdlc:triage wrote: one commit of the register alone,
-    on the base branch in the main checkout, its subject `File <id>`, `Retire <id>` or `Update
-    <id>` for each entry added, removed or changed. A removed entry needs `--reason <id>=<word>`,
-    one of its kind's RETIRE_REASONS: a bug's goes on an `Sdlc-Retired:` trailer, any other's on a
-    `Reason <id>:` body line; an entry being built, or a nit an open change takes in
-    (`_nit_claims()`), is never removed here. Each
-    `--triaged` verdict adds an `Sdlc-Triaged:` trailer, and `Triage #N` to the subject; with
-    nothing else to record, the commit is empty.
+    """File, change and retire entries: one commit of the register alone, on the base branch in the
+    main checkout, its subject `File <id>`, `Retire <id>` or `Update <id>` for each entry added,
+    removed or changed. Every refusal is found before anything is written, and the whole run holds
+    the lock `claim()` takes, so two sessions filing at once keep both entries.
 
-    From a change's worktree it files only the entries `ids` names, as the worktree's register
-    has them against its own HEAD, into the main checkout's register, which must be clean and on
-    the base branch; once committed there, those entries go back to HEAD in the worktree, which
-    gets them from the base branch when it next comes up to date. The whole run holds the lock
-    `claim()` takes, so two sessions filing at once keep both entries. Every refusal is found
-    before anything is written.
+    With `source`, an edit file (`edit_file()`), it makes the edits itself, through the register's
+    backend (`register_of()`), on what the main checkout holds, which must have nothing uncommitted;
+    so it gives the same commit from a change's worktree, whose own copy it never touches. When git
+    refuses the commit, the register and the index are put back and the file is kept; once it is
+    made, the file is removed (`drop_edit_file()`). Without `source` it records an edit made to the
+    register by hand, from the main checkout alone, or the verdicts by themselves.
+
+    A removed entry needs a reason, one of its kind's RETIRE_REASONS, on the file's `Retire` line
+    or as `--reason <id>=<word>`: a bug's goes on an `Sdlc-Retired:` trailer, any other's on a
+    `Reason <id>:` body line; an entry being built, or a nit an open change takes in
+    (`_nit_claims()`), is never removed here. Each `--triaged` verdict adds an `Sdlc-Triaged:`
+    trailer, and `Triage #N` to the subject; with nothing else to record, the commit is empty.
 
     `notes` names the entries this commit files that have design notes (545): once it is made,
     the report's `notes` gives where each goes (`notes_paths()`), for the skill to write, and an id
@@ -12180,35 +12324,31 @@ def cmd_inbox_commit(
     (`remove_filed_notes()`). The commit never holds one."""
     home = main_root(root)
     cfg, _, _ = load_config(home)
-    register = register_path(work_dir(home))
-    rel = f"{work_rel(home)}/{register.name}"
     report: dict = {"commit": None, "entries": [], "refusals": [], "done": []}
     refusals = report["refusals"]
-    ids = list(dict.fromkeys(i.strip() for i in ids or [] if i.strip()))
     in_tree = root.resolve() != home.resolve()
-
-    def emit(code: int) -> int:
-        print(json.dumps(report, indent=2, ensure_ascii=False))
-        return code
-
-    if in_tree and not ids:
-        refusals.append("from a change's worktree, name the entries to file: inbox-commit <id>…")
-    if ids and not in_tree:
-        refusals.append("from the main checkout it records the whole register: name no entries")
+    if in_tree and source is None:
+        refusals.append("from a change's worktree, give the edits: inbox-commit --from <file>")
     if in_tree and triaged:
         refusals.append(f"triage's verdicts are recorded from the main checkout ({home})")
-    state = {"cfg": cfg, "register": register, "rel": rel, "ids": ids, "in_tree": in_tree,
-             "reasons": reasons, "triaged": triaged, "whys": whys,
-             "notes": list(dict.fromkeys(notes or []))}  # fmt: skip
+    if source is not None and reasons:
+        refusals.append("with --from, a reason is on the file's `Retire <id>: <reason>` line")
+    state = {"cfg": cfg, "reasons": reasons, "triaged": triaged, "whys": whys,
+             "notes": list(dict.fromkeys(notes or [])), "source": source}  # fmt: skip
     with closing._main_lock(home):
-        return emit(_inbox_commit(root, home, state, report))
+        code = _inbox_commit(home, state, report)
+    if source is not None and code == 0:
+        drop_edit_file(home, source)
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+    return code
 
 
 @command(
     "inbox-commit",
     "commit the inbox alone, as File, Retire or Update <id>",
-    arg("ids", nargs="*", help="from a change's worktree, the entries to file on the base branch"),
-    arg("--reason", action="append", default=[], help="<id>=<word>, for each entry removed"),
+    arg("--from", dest="source", type=Path, metavar="FILE",
+        help="the edits to make: entries to file, and Update, Set and Retire lines"),
+    arg("--reason", action="append", default=[], help="<id>=<word>, for one removed by hand"),
     arg(
         "--triaged",
         action="append",
@@ -12220,7 +12360,37 @@ def cmd_inbox_commit(
         help="an entry this commit files that has design notes: report where to write them"),
 )  # fmt: skip
 def cli_inbox_commit(root: Path, home: Path, args) -> int:
-    return cmd_inbox_commit(root, args.ids, args.reason, args.triaged, args.why, args.notes)
+    return cmd_inbox_commit(root, args.reason, args.triaged, args.why, args.notes, args.source)
+
+
+def cmd_entries(root: Path, ids: list[str]) -> int:
+    """The main checkout's register entries exactly as written, all or those `ids` names, in the
+    register's order, from any checkout, so a skill drafts an edit on what the base branch holds.
+    An id it doesn't hold prints nothing and exits 1, as a register it can't read does. Writes
+    nothing."""
+    home = main_root(root)
+    try:
+        lines = (register_of(home).read(home) or "").splitlines(keepends=True)
+    except (OSError, UnicodeDecodeError) as e:
+        print(f"⚠  the register can't be read: {e}", file=sys.stderr)
+        return 1
+    spans = _entry_spans(lines)
+    if missing := [i for i in ids if i not in {ident for ident, _, _ in spans}]:
+        print(f"⚠  the register has no entry {_and(missing)}", file=sys.stderr)
+        return 1
+    for ident, start, end in spans:
+        if not ids or ident in ids:
+            sys.stdout.write("".join(lines[start:end]))
+    return 0
+
+
+@command(
+    "entries",
+    "the main checkout's inbox entries exactly as written; writes nothing",
+    arg("ids", nargs="*", help="these entries alone, e.g. 2026-10-01-2"),
+)
+def cli_entries(root: Path, home: Path, args) -> int:
+    return cmd_entries(root, args.ids)
 
 
 def _open_claims(home: Path) -> list[tuple[str, str]]:
@@ -12315,82 +12485,61 @@ def _as_written(entry: dict | None) -> dict | None:
     return entry and {k: v for k, v in entry.items() if k != "after"}
 
 
-def _inbox_commit(root: Path, home: Path, state: dict, report: dict) -> int:
+def _inbox_commit(home: Path, state: dict, report: dict) -> int:
     """`cmd_inbox_commit()`'s work, under its lock: the exit code, with `report` filled in.
     `state` is what the command resolved before taking the lock."""
-    cfg, register, rel = state["cfg"], state["register"], state["rel"]
-    ids, in_tree = state["ids"], state["in_tree"]
+    cfg, source = state["cfg"], state["source"]
     reasons, triaged, whys = state["reasons"], state["triaged"], state["whys"]
     refusals = report["refusals"]
+    register, edits, given = register_of(home), register_edits(), {}
+    if source is not None:
+        read, why = read_edits(home, source)
+        refusals += why
+        edits, given = (read["edits"], read["reasons"]) if read else (edits, given)
+    for r in reasons or []:
+        ident, _, word = r.partition("=")
+        given[ident.strip()] = word.strip()
     trunk = cfg["git"]["base"]
     if why := trunk_refusal(home, trunk, cfg["git"]["base_source"]):
         refusals.append(why)
     elif _git(home, "branch", "--show-current") != trunk:
         refusals.append(f"the main checkout ({home}) isn't on {trunk}")
-    tracked = _git(home, "-c", "core.quotePath=false", "diff", "--name-only", "HEAD") or ""
-    untracked = (
-        _git(home, "-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard") or ""
-    )
-    changed = sorted({p for p in (*tracked.splitlines(), *untracked.splitlines()) if p})
-    stray = [p for p in changed if p != rel]
-    if in_tree and changed:
+    try:
+        if source is None and register.read(home) is None:
+            raise FileNotFoundError("there is none")
+        plan = register.plan(home, edits)
+    except (OSError, UnicodeDecodeError) as e:
+        refusals.append(f"the register can't be read: {e}")
+        return 1
+    own = list(register.files(plan))
+    changed = uncommitted(home)
+    stray = [p for p in changed if p not in own]
+    if source is not None and changed:
         refusals.append(
             f"the main checkout ({home}) has uncommitted changes: " + ", ".join(changed)
         )
     elif stray:
-        refusals.append(f"only {rel} may be uncommitted; also changed: " + ", ".join(stray))
-    elif not changed and not triaged and not in_tree:
-        refusals.append(f"nothing to record: {rel} is unchanged")
+        refusals.append(f"only {_and(own)} may be uncommitted; also changed: " + ", ".join(stray))
+    elif source is None and not changed and not triaged:
+        refusals.append(f"nothing to record: {_and(own)} is unchanged")
+    refusals += plan["refusals"]
     verdicts, why_lines, numbers = _triage_verdicts(triaged or [], whys or [], refusals)
-    given: dict[str, str] = {}
-    for r in reasons or []:
-        ident, _, word = r.partition("=")
-        given[ident.strip()] = word.strip()
 
-    head_text = _git(home, "show", f"HEAD:{rel}") or ""
-    try:
-        main_text = register.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as e:
-        refusals.append(f"{rel} can't be read: {e}")
-        main_text = head_text
-    new_text = main_text
-    tree_register = register_path(work_dir(root))
-    tree_text = tree_head = ""
-    if in_tree:
-        tree_rel = f"{work_rel(root)}/{tree_register.name}"
-        tree_head = _git(root, "show", f"HEAD:{tree_rel}") or ""
-        try:
-            tree_text = tree_register.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as e:
-            refusals.append(f"{tree_rel} can't be read: {e}")
-            tree_text = tree_head
-        was = {e["id"]: e for e in parse_entries(tree_head)}
-        now = {e["id"]: e for e in parse_entries(tree_text)}
-        on_main = {e["id"] for e in parse_entries(main_text)}
-        for i in ids:
-            if _as_written(was.get(i)) == _as_written(now.get(i)):
-                refusals.append(f"{i}: this worktree's {tree_rel} doesn't change it")
-            elif i not in was and i in on_main:
-                refusals.append(f"{i} is already in the main checkout's {rel}")
-            elif i in was and i not in on_main:
-                refusals.append(f"{i} isn't in the main checkout's {rel}")
-        new_text = _splice_entries(main_text, tree_text, ids)
-
-    before = {e["id"]: e for e in parse_entries(head_text)}
-    after = {e["id"]: e for e in parse_entries(new_text)}
+    before = {e["id"]: e for e in parse_entries(register.read(home, "HEAD") or "")}
+    after = {e["id"]: e for e in plan["after"]}
     actions: dict[str, list[str]] = {s: [] for s in INBOX_SUBJECTS}
     trailers: list[str] = []
     reason_lines: list[str] = []
     for k in after:
         if k not in before:
             actions["File"].append(k)
-        elif _as_written(after[k]) != _as_written(before[k]):
+        # An edit to a fenced line alone changes nothing `parse_entries()` reads, so the plan says.
+        elif _as_written(after[k]) != _as_written(before[k]) or k in plan["update"]:
             actions["Update"].append(k)
     # Each entry filed or changed holds what its skill writes (428); an older one is left alone.
     touched = [after[k] for k in (*actions["File"], *actions["Update"])]
     words = severities(home, cfg) if any(is_bug(e) for e in touched) else []
-    everyone = parse_entries(new_text)
-    for found in entry_problems(touched, words, everyone).values():
+    for found in entry_problems(touched, words, plan["after"]).values():
         refusals.extend(found)
     claims: list[tuple[str, str]] | None = None
     gone_nits = [k for k, e in before.items() if k not in after and entry_kind(e) == "nit"]
@@ -12415,11 +12564,13 @@ def _inbox_commit(root: Path, home: Path, state: dict, report: dict) -> int:
                 "or /sdlc:drop says why not"
             )
         elif k not in given:
-            refusals.append(f"{k} is removed with no reason: give --reason {k}=<word>")
+            ask = f"--reason {k}=<word>" if source is None else f"`Retire {k}: <reason>`"
+            refusals.append(f"{k} is removed with no reason: give {ask}")
         elif given[k] not in allowed:
+            said = f"--reason {k}={given[k]}" if source is None else f"Retire {k}: {given[k]}"
             refusals.append(
-                f"--reason {k}={given[k]}: a{'n' if kind == 'idea' else ''} {kind}'s reason is "
-                f"one of {'|'.join(allowed)}"
+                f"{said}: a{'n' if kind == 'idea' else ''} {kind}'s reason is one of "
+                f"{'|'.join(allowed)}"
             )
         elif kind == "bug":
             severity = (e["fields"].get("Severity") or "unset").replace(" ", "-")
@@ -12428,7 +12579,7 @@ def _inbox_commit(root: Path, home: Path, state: dict, report: dict) -> int:
             )
         else:
             reason_lines.append(f"Reason {k}: {given[k]}")
-    unused = [k for k in given if k not in actions["Retire"]]
+    unused = [k for k in given if k not in actions["Retire"]] if source is None else []
     refusals += [f"--reason {k}: no entry by that id was removed" for k in unused]
     refusals += [f"--notes {k}: this commit files no entry by that id"
                  for k in state["notes"] if k not in actions["File"]]  # fmt: skip
@@ -12439,7 +12590,7 @@ def _inbox_commit(root: Path, home: Path, state: dict, report: dict) -> int:
         parts.append(f"{TRIAGE_SUBJECT} " + ", ".join(f"#{n}" for n in numbers))
     subject = "; ".join(parts)
     if not subject:
-        refusals.append(f"nothing to record: {rel} changed, but no entry did")
+        refusals.append(f"nothing to record: {_and(own)} changed, but no entry did")
         return 1
     report["commit"] = subject
     report["entries"] = [{"action": s, "id": i} for s, found in actions.items() for i in found]
@@ -12448,33 +12599,38 @@ def _inbox_commit(root: Path, home: Path, state: dict, report: dict) -> int:
     body = why_lines + reason_lines
     message = ["-m", subject] + (["-m", "\n".join(body)] if body else [])
     message += ["-m", "\n".join(trailers)] if trailers else []
-    steps = [["add", "--", rel], ["commit", "-q", *message, "--", rel]]
-    if not changed and not in_tree:
+    steps = [["add", "--", *own], ["commit", "-q", *message, "--", *own]]
+    if source is None and not changed:
         steps = [["commit", "-q", "--allow-empty", *message]]
-    if in_tree:
-        register.parent.mkdir(parents=True, exist_ok=True)
-        register.write_text(new_text, encoding="utf-8", newline="\n")
+    undo, why = register.write(home, plan)
+    if why:
+        refusals.append(f"the register wasn't written: {why}")
+        return 1
     for args in steps:
         made = subprocess.run(
             ["git", "-C", str(home), *args], capture_output=True, encoding="utf-8", env=git_env()
         )
         if made.returncode != 0:
             refusals.append(f"git {args[0]} failed: {made.stderr.strip()}")
-            if in_tree:
-                _git(home, "reset", "-q", "--", rel)
-                register.write_text(main_text, encoding="utf-8", newline="\n")
+            if source is not None:
+                undo()
+                _git(home, "reset", "-q", "--", *own)
             return 1
     report["done"].append("commit")
     report["sha"] = _git(home, "rev-parse", "--short", "HEAD")
-    if in_tree:
-        tree_register.write_text(
-            _splice_entries(tree_text, tree_head, ids), encoding="utf-8", newline="\n"
-        )
-        report["done"].append("worktree")
     report.update(remove_filed_notes(home, actions["Retire"]))
     if state["notes"]:
         report["notes"] = notes_paths(home, state["notes"])
     return 0
+
+
+def uncommitted(home: Path) -> list[str]:
+    """Every path in `home` that git shows as changed or untracked, ignored ones left out, sorted:
+    by name, since porcelain's columns don't survive `_git()`'s strip."""
+    names = ("-c", "core.quotePath=false")
+    tracked = _git(home, *names, "diff", "--name-only", "HEAD") or ""
+    untracked = _git(home, *names, "ls-files", "--others", "--exclude-standard") or ""
+    return sorted({p for p in (*tracked.splitlines(), *untracked.splitlines()) if p})
 
 
 # ---------------------------------------------------------------- intake
@@ -12531,17 +12687,11 @@ def recorded_issues(home: Path, committed_only: bool = False) -> dict[int, dict]
     cfg = load_config(home)[0]
     trunk = cfg["git"]["base"]
     register = f"{work_rel(home)}/{register_path(work_dir(home)).name}"
-    texts = [_git(home, "show", f"{trunk}:{register}") or ""] if trunk else []
+    texts = [register_of(home).read(home, trunk) or ""] if trunk else []
     if not committed_only:
         for checkout in dict.fromkeys([home, *(p for p, _ in worktrees(home))]):
-            # The register, and each change's held entries: a seed split off at ship is its
-            # issue's record from then, filed at close.
-            work = work_dir(checkout)
-            for path in [register_path(work), *sorted(work.glob(f"*/{ENTRIES}"))]:
-                try:
-                    texts.append(path.read_text(encoding="utf-8"))
-                except (OSError, UnicodeDecodeError):
-                    continue
+            # Held entries too: a seed split off at ship is its issue's record from then.
+            texts += _register_texts(checkout)
     out: dict[int, dict] = {}
     for text in texts:
         for e in parse_entries(text):
@@ -13098,7 +13248,7 @@ def cmd_ship_question(root: Path, ident: str, context: bool, nits: bool,
     passes = _passes_said(_passes_report(root, path, found_risk), found["passes"])
     question, why = ship_question(
         f"{rel}/{path.name}", load_change(path, home).get("closes") or [],
-        cfg["archive"]["target"], context, nits, closing, split, f"{rel}/inbox.md", bugs,
+        cfg["archive"]["target"], context, nits, closing, split, f"{rel}/{INBOX}", bugs,
         risk["sensitive"], bool(risk["irreversible"]), found["fresh"], found["entries"],
         found["cases"], conflicts_resolved(path), passes,
         ci_reading.base_ci(home, cfg, ci_reading.CI_FRESH),

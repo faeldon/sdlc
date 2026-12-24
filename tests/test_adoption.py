@@ -190,6 +190,7 @@ def test_a_bare_repo_runs_a_change_from_new_to_close(tmp_path: Path, trunk: str)
         "ignores": [],
         "register": str(root / ".sdlc" / "work" / "inbox.md"),
         "notes": str(root / ".sdlc" / "reports" / "notes"),
+        "edits": str(root / ".sdlc" / "reports" / "register"),
     }
     assert out["git"] == {"base": trunk, "base_source": "detected", "attribution": None,
                           "push": [], "nudge_after_changes": 1}  # fmt: skip
@@ -311,14 +312,18 @@ def test_a_bare_repo_files_a_bug_and_closes_the_change_that_fixes_it(tmp_path: P
     /sdlc:close run, from filing to the `Sdlc-Fixes:` line retro counts."""
     root = _bare(tmp_path)
     bug_id = _run(root, "next-entry").stdout.strip()
-    (root / ".sdlc" / "work").mkdir(parents=True)
-    (root / ".sdlc" / "work" / "inbox.md").write_text(
-        f"# Inbox\n\n## [{bug_id}] [bug] The report loses its last row\n\nIt does.\n\n"
+    edits = Path(json.loads(_run(root, "config").stdout)["work"]["edits"]) / f"{bug_id}.md"
+    edits.parent.mkdir(parents=True)
+    edits.write_text(
+        f"## [{bug_id}] [bug] The report loses its last row\n\nIt does.\n\n"
         "Severity: high\nPaths: report.txt\n",
         encoding="utf-8",
+        newline="\n",
     )
-    filed = _run(root, "inbox-commit")
+    filed = _run(root, "inbox-commit", "--from", str(edits))
     assert filed.returncode == 0, filed.stdout + filed.stderr
+    assert not edits.exists() and _git(root, "status", "--porcelain") == ""
+    assert bug_id in _run(root, "entries", bug_id).stdout
     assert _git(root, "log", "-1", "--format=%s") == f"File {bug_id}"
     assert "■ Bugs: 1 open (high 1)" in _run(root, "status").stdout
 

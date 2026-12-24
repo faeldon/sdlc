@@ -1,14 +1,14 @@
 ---
 name: idea
-description: File an idea in .sdlc/work/inbox.md, or edit or retire one, or retire a nit — takes the idea in the person's own words, checks the register for one that already covers it, drafts the entry with an id from next-entry (and an After line when it follows another seed), and after one approval commits the inbox alone on the base branch as "File <id>", "Update <id>" or "Retire <id>". Use from any checkout, a change's worktree included, when someone has an idea for later; `--themes`, from the main checkout, proposes a Theme line for every idea and bug lacking one, when status says many do; `--retire <id> <reason> [why]` retires that entry straight away, with no edit-or-retire question. Not for something already broken (/sdlc:bug files it), not for building the idea (the command status names opens the change that builds it), and never for editing code.
+description: File an idea in .sdlc/work/inbox.md, or edit or retire one, or retire a nit — takes the idea in the person's own words, checks the register for one that already covers it, drafts the entry with an id from next-entry (and an After line when it follows another seed), and after one approval commits the inbox alone on the base branch as "File <id>", "Update <id>" or "Retire <id>". Use from any checkout, a change's worktree included, when someone has an idea for later; `--themes` proposes a Theme line for every idea and bug lacking one, when status says many do; `--retire <id> <reason> [why]` retires that entry straight away, with no edit-or-retire question. Not for something already broken (/sdlc:bug files it), not for building the idea (the command status names opens the change that builds it), and never for editing code.
 argument-hint: "[the idea, an entry's id to edit or retire, --retire <id> <reason> [why], or --themes]"
 allowed-tools:
   - AskUserQuestion
   - Read
   - Write
-  - Edit
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py config *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py status *)'
+  - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py entries *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py next-entry *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py inbox-commit *)'
 disable-model-invocation: true
@@ -28,21 +28,20 @@ else is the script's.
 ## Step 0 — See what's there (mechanical, no confirmation needed)
 
 ```bash
-uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py config
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py config && \
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py entries
 ```
 
 Run it from any checkout: ideas come up in the middle of other work. The commit in Step 5 always
-lands on `git.base` from `config`, in the main checkout. When `config`'s `work.dir` is inside
-`.claude/worktrees/`, the session is in a change's worktree: note it, since Step 5 then names the
-entry it files.
+lands on `git.base` from `config`, in the main checkout.
 
 **What the argument is**, read in this order: `--retire <id> <reason> [why]` is that entry to
 retire (Step 2); `--themes`, alone, is the themes pass (Step 2); an entry's id alone
 (`2026-10-01-2`) is that entry to edit or retire; anything else, a word like `themes` or
 `retire` included, is a new idea in the person's words. No idea starts with `--`.
 
-Read the register, the file `config`'s `work.register` names. If an entry already covers the idea,
-say which and ask whether to sharpen that one instead: one idea, one entry.
+`entries` prints every open entry as the main checkout holds it. If one already covers the idea, say
+which and ask whether to sharpen that one instead: one idea, one entry.
 
 ## Step 1 — Take the idea in the person's words
 
@@ -88,24 +87,22 @@ When the argument is an entry's id, or the human wants one changed or gone:
   it, naming the change.
 
 **Themes for what has none**, when the argument is `--themes` (status says `N ideas and bugs have
-no theme`). Only from the main checkout: when `work.dir` is inside `.claude/worktrees/`, say that
-a worktree's copy of each entry may be older than the main checkout's, which filing from here
-would put back, and stop. Otherwise, see what is being built:
+no theme`). See what is being built:
 
 ```bash
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py status --all
 ```
 
-Under *Next up*, its `N being built` line lists each entry an open change's `idea:` or `fixes:`
-line names (or, in an older register, the `[building]` tag), one `<id> <title> — <change>` line
-each. From the register you read in Step 0, take every `[idea]` and `[bug]` with no `Theme:` line,
-leaving out each entry that list names: status counts no theme for a seed being built, and its
-change takes it out of the register at ship. With no *Next up* section, no idea or bug is open but those being built, and there is nothing
-to propose: say so and stop. Propose a theme for each:
-a word the register's `Theme:` lines already hold, nits' included, the one closest to the entry;
-a new one only where none fits, one word or a short kebab-case phrase, and the same new word for
-the entries that share it. This touches a `[bug]` only to add its `Theme:`, the one edit of a bug
-that isn't `/sdlc:bug`'s. Skip Step 1.
+Under *Next up*, its `N being built` line lists each entry an open change's `idea:` or `fixes:` line
+names (or, in an older register, the `[building]` tag), one `<id> <title> — <change>` line each.
+From Step 0's `entries`, take every `[idea]` and `[bug]` with no `Theme:` line, leaving out each
+entry that list names: status counts no theme for a seed being built, and its change takes it out of
+the register at ship. With no *Next up* section, no idea or bug is open but those being built, and
+there is nothing to propose: say so and stop. Propose a theme for each: a word the register's
+`Theme:` lines already hold, nits' included, the one closest to the entry; a new one only where none
+fits, one word or a short kebab-case phrase, and the same new word for the entries that share it.
+This touches a `[bug]` only to add its `Theme:`, the one edit of a bug that isn't `/sdlc:bug`'s.
+Skip Step 1.
 
 ## Step 3 — Draft and show it
 
@@ -202,27 +199,24 @@ notes shown with it only, or for `--themes`, the rows shown.
 
 ## Step 5 — Write and record it
 
-**The register is the file `config`'s `work.register` names:** `.sdlc/work/inbox.md` in this
-checkout. Write entries there, never into a second file beside it, which would hide every entry the
-first one holds.
+`Write` what was approved to `<id>.md` in the folder `config`'s `work.edits` names (`--themes`: the
+first id's):
 
-`Edit` the register as approved: append a new entry after the last one, change an edited one in
-place, or delete a retired one from its heading to the line before the next `## `. If it doesn't
-exist, `Write` it at that path first from `templates["inbox.md"]` in `config`, as it is, then
-append. For `--themes`, add `Theme: <theme>` to each approved entry after its last `Key: value`
-line, or after its prose when it has none, and change nothing else. Then:
+- **a new idea:** the entry, as shown;
+- **an edit:** an `Update <id>` line, a blank line, then the entry as it becomes;
+- **a retirement:** a `Retire <id>: <reason>` line;
+- **`--themes`:** a `Set <id> Theme: <theme>` line for each approved row.
+
+Then:
 
 ```bash
-uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py inbox-commit <id> --reason <id>=<reason> --notes <id>
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py inbox-commit --from <file> --notes <id>
 ```
 
-The `<id>` only from a change's worktree, `--reason` only for a retirement, and `--notes` only for
-a new entry whose design notes were approved. From the main checkout the script commits the inbox
-alone, and refuses before writing anything if anything else there is uncommitted, or an entry is
-gone without a reason. From a worktree it files the entry it names into the main checkout's
-register and commits it there, refusing if the main checkout has anything uncommitted or isn't on
-`git.base`, then puts the entry back as it was in the worktree, which gets it from `git.base` when
-it next comes up to date. On a refusal, say what it printed and stop. It never pushes.
+`--notes` only for a new entry whose design notes were approved. From any checkout, the script makes
+the edit in the main checkout, commits the inbox alone and removes the file. It refuses, writing
+nothing, an edit that doesn't fit what is there, and a main checkout with anything uncommitted or
+not on `git.base`. On a refusal, say what it printed and stop. It never pushes.
 
 **Then the notes, once it is committed.** `Write` them as approved to the `path` that `notes` in
 its report gives for the id, in the main checkout from anywhere. A null `path` means git wouldn't

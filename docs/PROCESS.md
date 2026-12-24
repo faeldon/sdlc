@@ -23,7 +23,7 @@ flowchart TD
   setup --> wsetup["WAIT: /sdlc:setup"]
   uninstall["/sdlc:uninstall<br/>calls: config, uninstall<br/>removes what setup wrote"] --> wuninstall["WAIT: /sdlc:uninstall"]
   seeds["inbox.md: seeds"] --> intent
-  intent["/sdlc:intent<br/>calls: config, status, next, lookup, groups, nits, new, take-notes, sync"]
+  intent["/sdlc:intent<br/>calls: config, status, entries, next, lookup, groups, nits, new, take-notes, sync"]
   intent --> wintent["WAIT: /sdlc:intent"]
   wintent --> plan["stage: plan<br/>writes: intent.md, the branch and its worktree"]
   plan -->|Tier 2| spec["/sdlc:spec<br/>calls: config, mark-spec, vet, lookup, nits, status, sync"]
@@ -88,14 +88,14 @@ after two releases or one major; the skills that file seeds run whenever somethi
 ```mermaid
 flowchart TD
   history["history since the last Retrospective commit: Close and Drop commits, releases, trailers"] --> retro
-  retro["/sdlc:retro<br/>calls: config, retro, next-entry, retro-commit<br/>five passes: cost, architecture, process, product, direction"]
+  retro["/sdlc:retro<br/>calls: config, retro, entries, next-entry, retro-commit<br/>five passes: cost, architecture, process, product, direction"]
   retro --> insights["retro --insights<br/>one sdlc:insight agent per synthesis question, all at once"]
   insights --> wretro["WAIT: /sdlc:retro"]
   wretro --> written["writes: the direction doc, the product doc's outcomes, seeds, the insights draft and the experience draft, the report with its Insights and Experience; one Retrospective commit, never the drafts"]
   health["/sdlc:health<br/>calls: config, vet<br/>tiers each finding"] --> idea
-  idea["/sdlc:idea<br/>calls: config, status, next-entry, inbox-commit"] --> widea["WAIT: /sdlc:idea"]
-  bug["/sdlc:bug<br/>calls: config, bugs, next-entry, inbox-commit"] --> wbug["WAIT: /sdlc:bug"]
-  triage["/sdlc:triage<br/>calls: config, intake, bugs, next-entry, inbox-commit, mark-triaged, needs-info, sync"] --> wtriage["WAIT: /sdlc:triage"]
+  idea["/sdlc:idea<br/>calls: config, entries, status, next-entry, inbox-commit"] --> widea["WAIT: /sdlc:idea"]
+  bug["/sdlc:bug<br/>calls: config, bugs, entries, next-entry, inbox-commit"] --> wbug["WAIT: /sdlc:bug"]
+  triage["/sdlc:triage<br/>calls: config, entries, intake, bugs, next-entry, inbox-commit, mark-triaged, needs-info, sync"] --> wtriage["WAIT: /sdlc:triage"]
   pull["a teammate's pull request, where changes land through them"] --> reviewpr
   reviewpr["/sdlc:review-pr<br/>calls: config, review-pr<br/>ship's reviewers on its diff"] --> wreviewpr["WAIT: /sdlc:review-pr"]
   wreviewpr --> posted["posts: one review, as the person"]

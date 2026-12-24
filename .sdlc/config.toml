@@ -32,8 +32,9 @@ attribution = false
 [review]
 # Changes here get the deep review. The manifests decide what installs. The shared settings hold
 # the permissions and attribution. The trackers touch a host's GitHub. check.sh and the workflows
-# are the gates themselves, local and CI. Close, the push, the main lock and the factory's landing
-# are where a mistake costs a host's work or history.
+# are the gates themselves, local and CI. Close, the push, the main lock, the register's own code
+# (which close files through) and the factory's landing are where a mistake costs a host's work or
+# history.
 sensitive = [
   ".claude-plugin/",
   ".claude/settings.json",
@@ -41,6 +42,7 @@ sensitive = [
   "check.sh",
   ".github/workflows/",
   "scripts/closing.py",
+  "scripts/register_file.py",
   "plugins/factory/scripts/landing.py",
   "plugins/factory/scripts/autopilot.py",
   "plugins/factory/scripts/train.py",

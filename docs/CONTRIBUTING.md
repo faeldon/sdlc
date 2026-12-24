@@ -384,6 +384,7 @@ agent wrote it: no `Co-Authored-By` naming Claude, no session links (`AGENTS.md`
 | `scripts/pr_reading.py` | what GitHub says of a proposed change's pull request, and which others are open into the base branch, read through the tracker and cached, for `status` and the board, loaded by `sdlc.py` like `closing.py`; its docstring is the contract |
 | `scripts/upstream.py` | a host's bug in the plugin, rendered from an allowlist and filed on the plugin's repo, loaded by `sdlc.py` like `closing.py`; its docstring is the contract |
 | `scripts/pull_review.py` | a teammate's pull request read into the git common dir, its drafted review rendered, and posted once, for `/sdlc:review-pr`; loaded by `sdlc.py` like `closing.py`; its docstring is the contract |
+| `scripts/register_file.py` | the register kept as a file, `.sdlc/work/inbox.md`: the one code in `scripts/` that reads or writes it (the factory's scripts have their own readers, and a train's `drop_entries()` edits it), and today's one backend of `sdlc.py`'s `register_of()`; loaded by `sdlc.py` like `closing.py`; its docstring is the contract a second backend keeps |
 | `scripts/trackers/` | one module per tracker, loaded by path only when `archive.target` names it |
 | `scripts/metrics.py` | what a change cost, measured at close |
 | `scripts/indicators.py` | what the retrospective's architecture pass counts, from git's output |

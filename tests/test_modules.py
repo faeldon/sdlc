@@ -27,6 +27,7 @@ CI_READING_PY = ROOT / "scripts" / "ci_reading.py"
 PR_READING_PY = ROOT / "scripts" / "pr_reading.py"
 UPSTREAM_PY = ROOT / "scripts" / "upstream.py"
 PULL_REVIEW_PY = ROOT / "scripts" / "pull_review.py"
+REGISTER_FILE_PY = ROOT / "scripts" / "register_file.py"
 FACTORY_PY = ROOT / "plugins" / "factory" / "scripts" / "factory.py"
 LANDING_PY = ROOT / "plugins" / "factory" / "scripts" / "landing.py"
 RUN_STATE_PY = ROOT / "plugins" / "factory" / "scripts" / "run_state.py"
@@ -143,6 +144,9 @@ PULL_REVIEW_NAMES = {
     "REVIEW_DIR", "REVIEW_REFS", "REVIEW_RECORD", "REVIEW_MARKER", "REVIEW_NEEDS", "VERDICTS",
 }  # fmt: skip
 
+# 553: the register kept as a file, one backend of `sdlc.register_of()`: its four calls.
+REGISTER_FILE_NAMES = {"read", "plan", "write", "files"}
+
 # The modules bound to `sdlc.py`, each of whose `sdlc.<name>` calls counts as the script's own for
 # every other one's line.
 SDLC_BOUND = {
@@ -154,6 +158,7 @@ SDLC_BOUND = {
     "pr_reading": PR_READING_PY,
     "upstream": UPSTREAM_PY,
     "pull_review": PULL_REVIEW_PY,
+    "register_file": REGISTER_FILE_PY,
 }
 
 
@@ -472,6 +477,15 @@ PAIRS = [
         _beside("pull_review"),
         id="pull_review",
     ),
+    pytest.param(
+        SDLC_PY,
+        REGISTER_FILE_PY,
+        "register_file",
+        "sdlc",
+        REGISTER_FILE_NAMES,
+        _beside("register_file"),
+        id="register_file",
+    ),
     *(
         pytest.param(
             FACTORY_PY,
@@ -549,6 +563,7 @@ def _load(name: str, path: Path):
         pytest.param(SDLC_PY, PR_READING_PY, PR_READING_NAMES, id="pr_reading"),
         pytest.param(SDLC_PY, UPSTREAM_PY, UPSTREAM_NAMES, id="upstream"),
         pytest.param(SDLC_PY, PULL_REVIEW_PY, PULL_REVIEW_NAMES, id="pull_review"),
+        pytest.param(SDLC_PY, REGISTER_FILE_PY, REGISTER_FILE_NAMES, id="register_file"),
         pytest.param(FACTORY_PY, LANDING_PY, LANDING_NAMES, id="landing"),
         pytest.param(FACTORY_PY, RUN_STATE_PY, RUN_STATE_NAMES, id="run_state"),
         pytest.param(FACTORY_PY, AUTOPILOT_PY, AUTOPILOT_NAMES, id="autopilot"),
@@ -654,6 +669,82 @@ def test_the_pull_review_docstring_holds_the_rules() -> None:
     assert not missing, f"pull_review.py's docstring lacks {missing}"
 
 
+def test_the_register_file_docstring_holds_the_rules() -> None:
+    """553: `register_file.py`'s docstring is the contract a second backend keeps."""
+    doc = _module_doc(REGISTER_FILE_PY)
+    rules = ("register_of()", "`read(root, at=None)`", "`write(home, plan)`", "`files(plan)`",
+             "`plan(home, edits, at=None, landing=False)`", "sibling")  # fmt: skip
+    missing = [rule for rule in rules if rule not in doc] + _binding_said(doc)
+    assert not missing, f"register_file.py's docstring lacks {missing}"
+
+
+# 553 R12: what else in `scripts/` names the register's file, and why it may. None opens it.
+HISTORY = "reads what a commit held, which stays a file whatever the backend"
+NAMES_IT = "names the path in a message or a report"
+LEAVES_OUT = "leaves the path out of what it counts"
+NAMES_THE_REGISTER = {
+    ("sdlc.py", "INBOX"): "the file's name itself",
+    ("sdlc.py", "DOC_TEMPLATES"): "the name of the template a new register starts from",
+    ("sdlc.py", "register_path"): "the path itself, which the backend and the messages read",
+    ("sdlc.py", "cmd_config"): "`config`'s `work.register` key",
+    ("sdlc.py", "load_change"): NAMES_IT,
+    ("sdlc.py", "analyze"): NAMES_IT,
+    ("sdlc.py", "_nits_report"): NAMES_IT,
+    ("sdlc.py", "cmd_bugs"): NAMES_IT,
+    ("sdlc.py", "cmd_ship"): NAMES_IT,
+    ("sdlc.py", "recorded_issues"): NAMES_IT,
+    ("sdlc.py", "cmd_ship_question"): NAMES_IT,
+    ("sdlc.py", "next_entry_ids"): HISTORY,
+    ("sdlc.py", "retired_entries"): HISTORY,
+    ("closing.py", "fix_trailers"): HISTORY,
+    ("retro.py", "_register_at"): HISTORY,
+    ("retro.py", "_seed_follow"): HISTORY,
+    ("retro.py", "_restored"): HISTORY,
+    ("retro.py", "_bug_texts_at"): HISTORY,
+    ("retro.py", "_is_process"): LEAVES_OUT,
+    ("retro.py", "_rework"): LEAVES_OUT,
+    ("retro.py", "_spend"): LEAVES_OUT,
+    ("retro.py", "_skip"): LEAVES_OUT,
+}
+
+
+def _names_the_register(source: str) -> set[str]:
+    """Each top-level function, class or assignment in `source` whose code, docstrings aside,
+    holds `INBOX`, `register_path` or a string with `inbox.md` in it."""
+    found = set()
+    for top in ast.parse(source).body:
+        prose = {
+            id(node.body[0].value)
+            for node in ast.walk(top)
+            if isinstance(node, ast.FunctionDef | ast.ClassDef)
+            and isinstance(node.body[0], ast.Expr)
+        }
+        for node in ast.walk(top):
+            said = getattr(node, "id", None) or getattr(node, "attr", None)
+            if isinstance(node, ast.Constant) and id(node) not in prose:
+                said = "INBOX" if "inbox.md" in str(node.value) else None
+            if said in ("INBOX", "register_path"):
+                found.add(getattr(top, "name", None) or ast.unparse(top.targets[0]))
+    return found
+
+
+def test_only_the_backend_opens_the_register_s_file() -> None:
+    """553 R12: `register_file.py` alone reads or writes the current register's file; everything
+    else in `scripts/` that names it is listed with its reason."""
+    found = {
+        (path.name, name)
+        for path in sorted((ROOT / "scripts").rglob("*.py"))
+        if path != REGISTER_FILE_PY
+        for name in _names_the_register(path.read_text(encoding="utf-8"))
+    }
+    assert not found - set(NAMES_THE_REGISTER), (
+        f"read and write the register through `register_of()`: {found - set(NAMES_THE_REGISTER)}"
+    )
+    assert not set(NAMES_THE_REGISTER) - found, "listed and no longer naming it"
+    planted = 'def peek(root):\n    return (root / ".sdlc/work/inbox.md").read_text()\n'
+    assert _names_the_register(planted) == {"peek"}, "the control"
+
+
 def test_the_docs_point_to_the_new_modules() -> None:
     """312 R12: AGENTS.md's *Modules loaded by path* names the four modules, and AGENTS.md
     names none of their functions but those `sdlc.py` calls into; CONTRIBUTING.md's Layout has a
@@ -665,7 +756,8 @@ def test_the_docs_point_to_the_new_modules() -> None:
     layout = (ROOT / "docs" / "CONTRIBUTING.md").read_text(encoding="utf-8")
     for modvar, path in (("updates", UPDATES_PY), ("ci_reading", CI_READING_PY),
                          ("pr_reading", PR_READING_PY), ("upstream", UPSTREAM_PY),
-                         ("pull_review", PULL_REVIEW_PY)):  # fmt: skip
+                         ("pull_review", PULL_REVIEW_PY),
+                         ("register_file", REGISTER_FILE_PY)):  # fmt: skip
         assert path.name in para, f"*Modules loaded by path* doesn't name {path.name}"
         assert f"| `scripts/{path.name}` |" in layout, f"CONTRIBUTING.md has no row for {path.name}"
         functions = set(_functions(_tree(path))) - _reached(script, modvar)
@@ -1259,6 +1351,7 @@ def test_the_modules_are_bound_live() -> None:
     assert sdlc.pr_reading.sdlc.__dict__ is vars(sdlc)
     assert sdlc.upstream.sdlc.__dict__ is vars(sdlc)
     assert sdlc.pull_review.sdlc.__dict__ is vars(sdlc)
+    assert sdlc.register_file.sdlc.__dict__ is vars(sdlc)
     factory = _load("factory_modules_test", FACTORY_PY)
     assert factory.landing.factory.__dict__ is vars(factory)
     assert factory.run_state.factory.__dict__ is vars(factory)
@@ -1295,6 +1388,7 @@ def _at_load(tree: ast.Module):
         pytest.param(PR_READING_PY, "sdlc", id="pr_reading"),
         pytest.param(UPSTREAM_PY, "sdlc", id="upstream"),
         pytest.param(PULL_REVIEW_PY, "sdlc", id="pull_review"),
+        pytest.param(REGISTER_FILE_PY, "sdlc", id="register_file"),
         pytest.param(LANDING_PY, "factory", id="landing"),
         pytest.param(RUN_STATE_PY, "factory", id="run_state"),
         pytest.param(AUTOPILOT_PY, "factory", id="autopilot"),

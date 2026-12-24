@@ -12,6 +12,7 @@ allowed-tools:
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py config *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py intake *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py bugs *)'
+  - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py entries *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py next-entry *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py inbox-commit *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py needs-info *)'
@@ -37,6 +38,7 @@ run that stops halfway is finished by the next one and never files anything twic
 
 ```bash
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py config && \
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py entries && \
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py intake
 ```
 
@@ -45,12 +47,12 @@ anywhere else. If `config`'s `work.dir` is inside `.claude/worktrees/`, stop and
 `config`'s `archive.target` isn't `github`, or `intake` reports `unavailable`, say why and stop:
 there is nothing to read.
 
-`intake` prints:
+`entries` prints every open entry. `intake` prints:
 - **`issues`**: the open issues no change claims (no `sdlc` label) that triage hasn't labelled.
   One whose `filed` names a record (an entry's id, a change, a verdict) was recorded by a run that
   stopped before it marked it: it needs only Step 5's `mark-triaged`, never a second record. One
-  also flagged `uncommitted` stopped before its commit: its entry is in the register but not
-  committed, so Step 5's `inbox-commit` comes first, and `mark-triaged` after it. One flagged
+  also flagged `uncommitted` isn't committed yet: Step 5's `inbox-commit`, with no file, comes
+  first. One flagged
   `replied` was waiting on its author, who has answered.
 - **`dangling`**: open issues labelled `triaged` that nothing in the repo records anymore. Offer each
   to be triaged again, as if new. An issue an unpushed commit closes (`waits_on_push: true`) is
@@ -184,21 +186,17 @@ only.
 
 ## Step 5 — Write and record it
 
-**The register is the file `config`'s `work.register` names.** Write entries there, never into a
-second file beside it.
-
-1. `Edit` the register: append each new entry after the last one, and add each related issue to its
-   entry's `Issue:` line, after the numbers there. If the register doesn't exist, `Write` it at that
-   path first from `templates["inbox.md"]` in `config`, as it is.
-2. Commit the register and the verdicts, one `--triaged` per closing verdict, and a `--why` for
-   each but `resolved`:
+1. `Write` the approved entries to `<first id>.md` in the folder `config`'s `work.edits` names: a
+   `Set <id> Issue: <old and new numbers>` line for each related issue's entry, a blank line, then
+   each new entry, as shown. With verdicts alone, write no file, and leave `--from` out below.
+2. Commit them, one `--triaged` per closing verdict, and a `--why` for each but `resolved`:
 
    ```bash
-   uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py inbox-commit --triaged <N>=<verdict>[:<ref>] --why <N>=<reason>
+   uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py inbox-commit --from <file> --triaged <N>=<verdict>[:<ref>] --why <N>=<reason>
    ```
 
-   With only verdicts and no entries, the commit is empty, `Triage #N`. It refuses before writing
-   anything if anything else in the main checkout is uncommitted: say what it printed and stop.
+   With only verdicts, the commit is empty, `Triage #N`. A refusal writes nothing, as when
+   anything there is uncommitted: say what it printed and stop.
 3. `Edit` each covered change's intent, at the `intent` path `intake` gave, to add the issue's
    number to its `closes:` line under `depends_on:` (`closes: [54]`, bare numbers). That edit stays
    in the change's worktree, uncommitted: its ship commits it.

@@ -884,7 +884,10 @@ def test_a_held_id_the_base_gives_away_is_filed_under_the_next(
     message = _git(remote, "show", "-s", "--format=%B", branch)
     assert "Filed 2026-12-01-1 as 2026-12-01-4" in message
     held = sdlc.held_entries(first)
-    plan = sdlc.closing.register_plan(f"# Register\n\n{theirs}", "", held)
+    base = tmp_path / "base"
+    (base / ".sdlc" / "work").mkdir(parents=True)
+    (base / ".sdlc" / "work" / "inbox.md").write_text(f"# Register\n\n{theirs}", "utf-8")
+    plan = sdlc.closing.register_plan(base, "", held)
     assert plan["refusals"] and "give the held entry a new id" in plan["refusals"][0]
 
 

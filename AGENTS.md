@@ -71,27 +71,25 @@ writes itself, overridable in `.sdlc/templates/`. A host's process and review do
 answers to the guides, read block by block (`doc_units()`). REFERENCE.md, *The docs* and
 *Templates*.
 
-**Modules loaded by path.** `retro.py`, `board.py`, `closing.py`, `updates.py`, `ci_reading.py`,
-`upstream.py`, `pull_review.py`, `pr_reading.py`, `metrics.py`, `indicators.py`, `run_records.py`
-and the trackers are loaded by path, never imported: `uv run --script` and the tests put different
-directories on `sys.path`.
-`retro.py`, `board.py`, `closing.py`, `updates.py` (the update check), `ci_reading.py` (the base
-branch's CI), `pr_reading.py` (a proposed change's pull request as GitHub has it), `upstream.py` (a
-bug filed on the plugin's repo) and `pull_review.py` (a teammate's pull request, reviewed) are bound
-to a live view of `sdlc.py`'s globals and call what they share as `sdlc.<name>`, so a test's
-stand-in reaches them;
-`board.py` loads only when `board` runs. The factory's `landing.py`, `train.py` and
-`patch_round.py` are bound the same way to `factory.py`'s, as `factory.<name>`, and reach each
-other through it (`factory.train.<name>`). `metrics.py`, `indicators.py` and `run_records.py`
-are pure: no subprocess and no import of `sdlc.py`; the board, close and retro reach
-`run_records.py` through their binding, as `sdlc.run_records`. `run_records.py` is the one reader
-of a factory run's records (495), loaded by both scripts with nothing bound into it: by `sdlc.py`
-from beside it, and by `factory.py` from beside the `sdlc.py` of its own version that
-`sdlc_path()` names. A record is parsed there alone: no factory script defines a name it defines,
-but the pairs `tests/test_modules.py` lists in `KEPT_APART`. `closing.py`, `landing.py` and
-`train.py` are apart so `[review] sensitive` can name them: a function lives there when it is
-close's, the push's, the lock's, a release's through a pull request, the landing's or the train's,
-or only code there calls it (`tests/test_modules.py`). Each module's docstring is its contract.
+**Modules loaded by path.** The trackers and every other module in `scripts/` are loaded by path,
+never imported: `uv run --script` and the tests put different directories on `sys.path`. `retro.py`,
+`board.py`, `closing.py`, `updates.py` (the update check), `ci_reading.py` (the base branch's CI),
+`pr_reading.py` (a proposed change's pull request as GitHub has it), `upstream.py` (a bug filed on
+the plugin's repo), `pull_review.py` (a teammate's pull request, reviewed) and `register_file.py`
+(the register as a file) are bound to a live view of `sdlc.py`'s globals and call what they share as
+`sdlc.<name>`, so a test's stand-in reaches them; `board.py` loads only when `board` runs. The
+factory's `landing.py`, `train.py` and `patch_round.py` are bound the same way to `factory.py`'s, as
+`factory.<name>`, and reach each other through it (`factory.train.<name>`). `metrics.py`,
+`indicators.py` and `run_records.py` are pure: no subprocess and no import of `sdlc.py`; the board,
+close and retro reach `run_records.py` through their binding, as `sdlc.run_records`.
+`run_records.py` is the one reader of a factory run's records (495), loaded by both scripts with
+nothing bound into it: by `sdlc.py` from beside it, and by `factory.py` from beside the `sdlc.py` of
+its own version that `sdlc_path()` names. A record is parsed there alone: no factory script defines
+a name it defines, but the pairs `tests/test_modules.py` lists in `KEPT_APART`. `closing.py`,
+`landing.py` and `train.py` are apart so `[review] sensitive` can name them: a function lives there
+when it is close's, the push's, the lock's, a release's through a pull request, the landing's or the
+train's, or only code there calls it (`tests/test_modules.py`). Each module's docstring is its
+contract.
 
 **The base branch: `git.base`.** `main` in this file means the base branch a host names in
 `[git] base`, or that `_resolve_trunk()` detects (`main`, else `origin/HEAD`'s branch). The code
@@ -279,16 +277,18 @@ Its docstring; REFERENCE.md, *`.sdlc/work/` and worktrees* (The board).
 Every entry is a seed, and its tag is its kind (`[idea]`, `[bug]` or `[nit]`), so say "seed" for any
 entry and "idea" for the kind. Ids come from `next_entry_ids()`, a space of their own, never a
 change number. A reference is an id, bare, or a title, quoted (`ref_matches()`, `same_ref()`);
-titles are read for good, but never match an entry by title alone. `inbox-commit`
-(`cmd_inbox_commit()`) is the only code that commits the register on its own, always on the base
-branch in the main checkout, so an entry never rides on a change's branch, where a drop would lose
-it and every landing would conflict on it. What ship and the factory's landing file or retire is
-held in the change's `entries.md` (`held_entries()`, the factory's copies pinned), and close commits
-it into the register only inside the `Close` commit, under the same `_main_lock()`; `ship` refuses
+titles are read for good, but never match an entry by title alone. `sdlc.py` reads and changes the
+current register through one interface, the backend `register_of()` names, today `register_file.py`
+(the factory reads the file itself, and a train's `drop_entries()` edits it): a skill reads with
+`entries` and hands `inbox-commit --from` the approved text, never opening the file. `inbox-commit`
+(`cmd_inbox_commit()`) is the only code that commits the register alone, always on the base branch
+in the main checkout, so an entry never rides on a change's branch, where a drop would lose it and
+every landing would conflict on it. Release, publish and measuring never read it
+(`test_release_publish_and_measuring_never_read_the_register`). What ship and the factory's landing
+file or retire is held in the change's `entries.md` (`held_entries()`, the factory's copies pinned),
+and close commits it only inside the `Close` commit, under the same `_main_lock()`; `ship` refuses
 an uncommitted register edit, and `drop` a held entry. Design notes are never in it (`FILED_NOTES`,
-`test_nothing_else_names_the_notes`). `sdlc.py` only reads nits, and the skills write them. Release,
-publish and measuring never read it (`test_release_publish_and_measuring_never_read_the_register`).
-Entries, bugs, nits and their ranking: REFERENCE.md, *`.sdlc/work/` and worktrees*.
+`test_nothing_else_names_the_notes`). REFERENCE.md, *`.sdlc/work/` and worktrees*.
 
 **Intake: `recorded_issues()`.** Each issue the repo records has exactly one record (an entry's
 `Issue:` line, a change's `closes:` line, or an `Sdlc-Triaged:` trailer), and `recorded_issues()`

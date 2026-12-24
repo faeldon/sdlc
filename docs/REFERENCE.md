@@ -776,14 +776,14 @@ instead*). It is optional: nothing reads it, so an intent written before it, or 
 without it, reads as before. The spec's *Alternatives rejected* prompt weighs the same subtraction
 whenever the intent names an addition.
 
-`inbox.md` here replaces what `.sdlc/work/inbox.md` starts as, when `/sdlc:retro` or `/sdlc:ship`
-first adds a seed to a repo with none, and `notes.md` what a change's `notes.md` starts as, when a
-skill or the factory first writes one. None has prompts: its note carries the rules. `checks.md`
-is what a change's acceptance checks start as; its one example section's prompts make an untouched
-copy a scaffold, which `sdlc.py vet` reports rather than runs. `findings.md` is the shape of the
-file `/sdlc:ship` writes its review's findings into; an override keeps its `## F<n>. [rank]
-[pass] title` headings and `Evidence:`, `Class:`, `Disposition:` and `Reason:` lines, which
-`sdlc.py` counts.
+`inbox.md` here replaces what `.sdlc/work/inbox.md` starts as, when `inbox-commit --from` or
+`retro-commit --from` files the first entry in a repo with none (close, filing a change's held
+entries, starts it with no template), and `notes.md` what a change's `notes.md` starts as, when a
+skill or the factory first writes one. None has prompts: its note carries the rules. `checks.md` is
+what a change's acceptance checks start as; its one example section's prompts make an untouched copy
+a scaffold, which `sdlc.py vet` reports rather than runs. `findings.md` is the shape of the file
+`/sdlc:ship` writes its review's findings into; an override keeps its `## F<n>. [rank] [pass] title`
+headings and `Evidence:`, `Class:`, `Disposition:` and `Reason:` lines, which `sdlc.py` counts.
 
 `changelog.md` here replaces the section `/sdlc:release` adds to `release.changelog`. Its
 placeholders are `{{version}}`, `{{date}}` and `{{notes}}`, filled as plain text, so a brace in a
@@ -1007,9 +1007,9 @@ process doc's "Seeds, and the changes they become" says what each is, and the ch
 into). Any other tag reads as an idea, and `[seed]`, what ideas were tagged before they had their
 own, does so for good. It was `.sdlc/work/ideas.md` before 1.2.0; since 1.4.0 that file, and a host
 template `.sdlc/templates/ideas.md`, are not read at all. `sdlc.py config`'s `work.register` names
-the inbox, and every skill that writes an entry writes there, never a second file. The findings
-`/sdlc:ship`, or the factory's landing, approved unfixed are entries there too,
-tagged `[nit]`, each with `Theme:`, `Paths:`, `Cost:`, `Value:` and `Raised by: NNN-slug (pass)`
+the inbox. No skill opens it: `sdlc.py entries` prints it, and `sdlc.py inbox-commit --from` files,
+changes and retires what it holds (below). The findings `/sdlc:ship`, or the factory's landing,
+approved unfixed are entries there too, tagged `[nit]`, each with `Theme:`, `Paths:`, `Cost:`, `Value:` and `Raised by: NNN-slug (pass)`
 lines under the process doc's rubric, offered by `/sdlc:intent` and `/sdlc:spec` to a change on
 the same paths, retired by the ship whose diff fixes it, and counted by theme and age by
 `/sdlc:retro`. A factory approver's undone note filed as a nit has a bare `Raised by: NNN-slug`,
@@ -1022,32 +1022,74 @@ an entry it can't read.
 `Paths:` and, once someone confirms it, `Introduced by: NNN-slug` lines. The severity words are the
 process doc's, from the `- **severity:**` bullet in its section headed `Bugs…`, most severe first
 (`high` · `med` · `low` when it has none). `/sdlc:bug` files one, retires one that needs no fix
-(`duplicate`, `not-a-bug`, `wontfix` or `cant-reproduce`) or retags one filed as the wrong kind,
-or, given the path of a report `/sdlc-factory:review` wrote, files the proposed bugs the person
-picks from it, each with its own id, behind one approval, and `sdlc.py inbox-commit` commits the
-inbox alone, on the base branch in the main checkout, as `File <id>`, `Retire <id>` or `Update
-<id>`, a retired bug's `Sdlc-Retired:` trailer saying why. `/sdlc:idea` files, edits or retires an
-idea the same way, its reasons `duplicate`, `superseded` or `declined`, written as a `Reason <id>:`
-line. Both run from any checkout: from a change's worktree, `inbox-commit <id>` files the entry it
-names into the main checkout's register, which must be clean and on the base branch, so it never
-waits on the change's branch, and the worktree gets it when it next comes up to date. `/sdlc:idea`
-also retires a nit, as `duplicate`, `stale` or `wontfix`, written as a `Reason <id>:` line, but
-never one an open change takes in (by id on its `Nits taken in:` line, or on a `Retire` line of its
-`entries.md`), which its change retires at ship. An entry an open change builds or fixes (its
-`idea:` or `fixes:` line) is never retired this way.
+(`duplicate`, `not-a-bug`, `wontfix` or `cant-reproduce`) or retags one filed as the wrong kind, or,
+given the path of a report `/sdlc-factory:review` wrote, files the proposed bugs the person picks
+from it, each with its own id, behind one approval. A retired bug's `Sdlc-Retired:` trailer says
+why. `/sdlc:idea` files, edits or retires an idea the same way, its reasons `duplicate`,
+`superseded` or `declined`, written as a `Reason <id>:` line. `/sdlc:idea` also retires a nit, as
+`duplicate`, `stale` or `wontfix`, written as a `Reason <id>:` line, but never one an open change
+takes in (by id on its `Nits taken in:` line, or on a `Retire` line of its `entries.md`), which its
+change retires at ship. An entry an open change builds or fixes (its `idea:` or `fixes:` line) is
+never retired this way.
 `sdlc.py bugs` lists them (`--touching <path>…` to narrow), and `--introduced <path>…` names the
 closed change that last touched each path, a candidate for `Introduced by:` and never written
 without a person's word. `vet` reports a bug with no id, a severity outside the words, or an
 `Introduced by:` that names no change, and `status` prints a `■ Bugs` line. A change that fixes one
 names it on a `fixes: [<id>]` line in its intent (`/sdlc:intent <id>` writes it); `status` leaves
-it out while the change is open, `sdlc.py ship` deletes it with the fix, and `/sdlc:close` writes
-an `Sdlc-Fixes:` trailer for it on the `Close` commit.
+it out while the change is open, and `/sdlc:close` deletes it in the `Close` commit, with an
+`Sdlc-Fixes:` trailer for it.
 
 Either skill retires an entry straight away, with no other question, given
 `--retire <id> <reason> [why]`: `/sdlc:idea --retire` for an idea or a nit, `/sdlc:bug --retire`
 for a bug, each taking only its own kind's reasons. `/sdlc:bug --retag <id> <tag>` retags a bug as
 an `idea`, or an idea as a `bug`, the same way, asking only for a new bug's severity; a nit is
 never retagged. A bare id still asks whether to edit (or retag) or retire it.
+
+**Filing, changing and retiring an entry.** `sdlc.py entries [<id>…]` prints the main checkout's
+entries exactly as written, all or those named, from any checkout, and exits 1 for an id that isn't
+there. `sdlc.py inbox-commit --from <file>` makes the edits in one file and commits the inbox alone,
+on the base branch in the main checkout, as one commit: `File <id>`, `Update <id>`, `Retire <id>`,
+or a mix. It gives the same commit from a change's worktree, whose own copy of the inbox it never
+touches and which gets the entry when it next comes up to date. An edit file holds, in this order:
+
+```
+Retire 2026-10-02-1: duplicate
+Set 2026-10-03-1 Priority: high
+Set 2026-10-03-2 Theme:
+Update 2026-10-04-1
+
+## [2026-10-04-1] [idea] The entry as it becomes
+
+Its whole text.
+
+## [2026-10-05-1] [idea] A new entry
+
+Its whole text.
+```
+
+| Line or block | What it does |
+|---|---|
+| `Retire <id>: <reason>` | deletes the entry, for one of its kind's reasons |
+| `Set <id> <key>: <value>` | puts one `Priority:`, `Theme:` or `Issue:` line in place of the entry's own, or adds it; with no value it removes a `Priority:` or `Theme:` line |
+| `Update <id>`, with an entry of that id below | replaces the whole entry where it stands: an edit or a retag |
+| an entry block with no `Update` line | files it, after the last one there |
+
+An entry is copied as it stands, so what a skill's question showed is what is committed. The first
+entry in a repo with no inbox starts it from the `inbox.md` template. Every refusal comes before
+anything is written: an id filed twice, or one changed or retired that isn't there; an edit that
+changes nothing; two operations on one id; a line that is none of these, or a `Retire`, `Set` or
+`Update` line below the first entry, where it would be that entry's text; an entry that wouldn't
+read back whole (a line starting with `#` or a key line given twice, outside a fence, or a fence
+left open); what *Output checks* refuses; and a main checkout with anything uncommitted, the inbox
+included. When git refuses the commit, the inbox is put back and the file stays for a rerun.
+
+The filing skills write their file, after the yes, in the folder `sdlc.py config`'s `work.edits`
+names: `.sdlc/reports/register/` in the main checkout, which git ignores, and where the file is
+removed once its commit is made. Without `--from`, `inbox-commit` records an edit you made to the
+inbox by hand, in the main checkout alone, an entry you deleted needing `--reason <id>=<reason>`;
+from a change's worktree it refuses. `sdlc.py` reaches the inbox through one interface,
+`register_of()`, whose one backend today is `scripts/register_file.py`; the factory's scripts still
+read the file themselves, and a train's `drop_entries()` edits a checkout's copy.
 
 **Design notes, kept when an entry is filed.** An entry is short and committed; the discussion
 behind it is neither. When there is more than the entry says, `/sdlc:idea` and `/sdlc:bug` draft
@@ -1201,8 +1243,8 @@ Below
 them, `Themes:` counts each theme's open entries by kind (nits of every cost included), the theme
 with the best-ranked line first and `(no theme)` last, then how many seeds wait on an `After:`.
 With five or more open ideas and bugs lacking a `Theme:`, a line names `/sdlc:idea --themes`, which
-proposes one for each behind a single approval, from the main checkout, and commits them as one
-`Update <id>, …`.
+proposes one for each behind a single approval, from any checkout, and commits them in the main
+checkout as one `Update <id>, …`.
 An open milestone whose grouped changes and seeds are all closed says so, for `/sdlc:retro` to
 settle, and an `After:` line that can never be met (it names nothing, or seeds that wait on each
 other) is a `⚠`, never a `vet` problem.
@@ -2647,9 +2689,10 @@ is one, and appends the seeds. It also re-ranks the register for the new directi
 approval sets `Priority: high` or `low`, removes a `Priority:` that no longer holds, and gives an
 unthemed entry a `Theme:`, on open ideas and bugs only (never a nit, or an entry being built), and
 names the seeds it judges no longer wanted for you to retire with `/sdlc:idea`. `sdlc.py
-retro-commit` commits those files and nothing else, as the next retrospective's boundary, and
-refuses a register entry removed or changed beyond those two lines. With them it commits a report
-it writes itself, `.sdlc/retros/<date>.md`, rendered from `templates/retro.md`: its figures from
+retro-commit` commits those files and nothing else, as the next retrospective's boundary.
+`retro-commit --from <file>` makes the seeds' and the re-rank's edits itself, from an edit file
+(*Filing, changing and retiring an entry*, above), and removes the file. Either way it refuses a
+register entry removed or changed beyond those two lines. With them it commits a report it writes itself, `.sdlc/retros/<date>.md`, rendered from `templates/retro.md`: its figures from
 history, and its *Insights* from the answers approved at the retrospective's question.
 After the window's sentence it opens with the scorecard (`## Scorecard`): the Value band (work mix,
 time to users, follow-through), the pillar table, and the Trust band (the *Coverage* lines, *What

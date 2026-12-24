@@ -185,11 +185,10 @@ def test_check_reports_an_id_used_twice(tmp_path: Path) -> None:
     ]
 
 
-def test_ship_finds_the_seed_by_id_or_by_title(tmp_path: Path) -> None:
+def test_ship_finds_the_seed_by_id_or_by_title() -> None:
     text = "# Inbox\n\n" + _entry("2026-10-01-1", "Keep drafts") + _entry("2026-10-01-2", "Other")
-    register = _work(tmp_path, "inbox.md", text) / ".sdlc" / "work" / "inbox.md"
-    assert sdlc._seed_lines(register, "2026-10-01-2") == [6]
-    assert sdlc._seed_lines(register, "Keep drafts") == [2]
+    assert sdlc._seed_lines(text, "2026-10-01-2") == [6]
+    assert sdlc._seed_lines(text, "Keep drafts") == [2]
 
 
 def _next(root: Path, open_changes: list[dict] | None = None) -> dict:

@@ -6,9 +6,9 @@ allowed-tools:
   - AskUserQuestion
   - Read
   - Write
-  - Edit
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py config *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py bugs *)'
+  - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py entries *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py next-entry *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py inbox-commit *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py upstream *)'
@@ -34,13 +34,12 @@ committed.
 ```bash
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py config && \
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py bugs && \
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py entries && \
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py upstream
 ```
 
 Run it from any checkout: a bug turns up at any stage of a change. The commit in Step 5 always lands
-on `git.base` from `config`, in the main checkout. When `config`'s `work.dir` is inside
-`.claude/worktrees/`, the session is in a change's worktree: note it, since Step 5 then names the
-entry it files.
+on `git.base` from `config`, in the main checkout.
 
 **What the argument is**, read in this order: `--retire <id> <reason> [why]` is that entry to
 retire, and `--retag <id> <tag>` that entry to retag (Step 2); an entry's id alone (`2026-10-01-2`) is that entry to retire or retag; a path to
@@ -49,9 +48,10 @@ included, is a new bug in the person's words. No bug starts with `--`.
 
 `bugs` lists the open bugs and `severities`, the process doc's words for how bad one is (`docs.process`,
 its section on bugs, else the plugin's guide, `docs.process.guide`), most severe first. If the bug is already listed, say which and stop: one bug,
-one entry. `upstream` says whether a bug in the plugin can be filed on the plugin's repo from here:
-`own_repo`, `available` and `why`, the `repo` (from the plugin's manifest, never typed), the `gh`
-`login`, the `input` file, and `new_issue_url`.
+one entry. `entries` prints every open entry as the main checkout holds it. `upstream` says whether
+a bug in the plugin can be filed on the plugin's repo from here: `own_repo`, `available` and `why`,
+the `repo` (from the plugin's manifest, never typed), the `gh` `login`, the `input` file, and
+`new_issue_url`.
 
 ## Step 1 — Ask what broke
 
@@ -79,10 +79,10 @@ Ask only about what the human hasn't said:
 
 Don't ask for these two; propose the first and take the second only when it's said:
 
-- **Its theme**: a word the register's entries already use in their `Theme:` lines (`Read` the
-  file `config`'s `work.register` names), the one closest to the bug, or a new one when none
-  fits. Status groups entries by it. The person may change it or drop it. A bug filed without
-  one may get it later from `/sdlc:idea --themes`, the one edit of a bug that isn't this skill's.
+- **Its theme**: a word the open entries already use in their `Theme:` lines, the one closest to the
+  bug, or a new one when none fits. Status groups entries by it. The person may change it or drop
+  it. A bug filed without one may get it later from `/sdlc:idea --themes`, the one edit of a bug
+  that isn't this skill's.
 - **Its priority**, only when the person says it's more urgent than its severity
   (`Priority: high`) or can wait (`Priority: low`). Status puts high before everything else, low
   after it; with no line, a bug ranks by its severity.
@@ -124,11 +124,11 @@ When the argument is an entry's id, or the human wants one gone or moved:
   asked for. A `[bug]` that becomes an `[idea]` loses its `Severity:` and `Introduced by:` lines.
   An `[idea]` (or an older `[seed]`) that becomes a `[bug]` needs a `Severity:` line: ask for one
   of `severities`, never pick it. A `[nit]` is never retagged: say so and stop.
-- **Retire** a bug that needs no fix: the reason is one of `duplicate`, `not-a-bug`, `wontfix`
-  or `cant-reproduce`, said with a line on why. A bug fixed by a change is never retired here:
-  `/sdlc:ship` removes it with the fix. An entry with an `Issue:` line was filed from those
-  issues, which stay open and labelled: say so in Step 6, and that each is closed by hand on the
-  tracker, with the same reason.
+- **Retire** a bug that needs no fix: the reason is one of `duplicate`, `not-a-bug`, `wontfix` or
+  `cant-reproduce`, said with a line on why. A bug fixed by a change is never retired here:
+  `/sdlc:close` removes it in the change's `Close` commit. An entry with an `Issue:` line was filed
+  from those issues, which stay open and labelled: say so in Step 6, and that each is closed by hand
+  on the tracker, with the same reason.
 - **Retag** an entry filed as the wrong kind: a `[bug]` that is really a request becomes a
   `[idea]`, and an `[idea]` (or an older `[seed]`) that describes something broken becomes a
   `[bug]` with its `Severity:` line, its lines changing as `--retag` above says. Its id stays the
@@ -220,7 +220,7 @@ the body and `new_issue_url` to paste it there by hand, and stop: nothing is fil
 done.
 
 For a retirement, the entry and its reason, and that its design notes, if it has any, are removed
-with it; for a retag, the heading and lines as they become. From a report, take every id in one
+with it; for a retag, the whole entry as it becomes. From a report, take every id in one
 call, `next-entry --count <n>` with `<n>` the bugs picked, and show each entry as above with its own
 id, `[?]` replaced.
 
@@ -246,7 +246,7 @@ show it, and ask again.
 Ask it with `AskUserQuestion`: the text before its parentheses as the question, each answer in them
 an option in that order, labelled as written, `header` the skill's name, and the entry exactly as it
 will be appended, then its design notes when it has any (for a retirement, the entry and its
-reason; for a retag, the heading and lines as they become; from a report, every entry; for a bug in
+reason; for a retag, the whole entry as it becomes; from a report, every entry; for a bug in
 the plugin, the body as rendered) as the `preview` of each yes option. A preview past 40 lines keeps
 its approving part and ends "… <k> more lines in <path>", or "… <k> more lines, shown above" when no
 file holds them yet. Only a chosen `yes` (or `yes, …`), or a yes typed in Other, approves;
@@ -269,28 +269,24 @@ files twice. It refuses a key the input no longer renders to: render it again, s
 again. With `filed` null, it filed nothing: say its `why`, and show the body and `new_issue_url` to
 paste it there by hand. Nothing in the host is written or committed; skip to Step 6.
 
-**The register is the file `config`'s `work.register` names:** `.sdlc/work/inbox.md`. Write
-entries there, never into a second file beside it, which would hide every entry the first one
-holds.
+`Write` what was approved to `<id>.md` in the folder `config`'s `work.edits` names (several bugs: the
+first id's):
 
-`Edit` the register as approved: append a new entry after the last one, delete a retired one from
-its heading to the line before the next `## `, or change a retagged one's heading and lines in
-place. If it doesn't exist, `Write` it at that path first from `templates["inbox.md"]` in
-`config`, as it is, then append. Then:
+- **a new bug:** the entry, as shown; from a report, every one, a blank line between;
+- **a retirement:** a `Retire <id>: <reason>` line;
+- **a retag:** an `Update <id>` line, a blank line, then the whole entry as it becomes.
+
+Then:
 
 ```bash
-uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py inbox-commit <id> --reason <id>=<reason> --notes <id>
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py inbox-commit --from <file> --notes <id>
 ```
 
-The `<id>` only from a change's worktree (every id, from a report), `--reason` only for a
-retirement, and `--notes` only for a new entry whose design notes were approved, once for each. The
-report stays where it was: it is ignored, and the person may delete it. From the main checkout the
-script commits the inbox alone, and refuses before writing anything if anything else there is
-uncommitted, or an entry is gone without a reason. From a worktree it files the entry it names into
-the main checkout's register and commits it there, refusing if the main checkout has anything
-uncommitted or isn't on `git.base`, then puts the entry back as it was in the worktree, which gets
-it from `git.base` when it next comes up to date. On a refusal, say what it printed and stop. It
-never pushes.
+`--notes` only for a new entry whose design notes were approved, once for each. The report stays
+where it was: it is ignored, and the person may delete it. From any checkout, the script makes the
+edit in the main checkout, commits the inbox alone and removes the file. It refuses, writing
+nothing, an edit that doesn't fit what is there, and a main checkout with anything uncommitted or
+not on `git.base`. On a refusal, say what it printed and stop. It never pushes.
 
 **Then the notes, once it is committed.** `Write` each as approved to the `path` that `notes` in
 its report gives for the id, in the main checkout from anywhere. A null `path` means git wouldn't

@@ -20,6 +20,7 @@ allowed-tools:
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py sync *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py lookup *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py nits *)'
+  - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py entries *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py groups *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py take-notes *)'
 disable-model-invocation: true
@@ -40,19 +41,20 @@ common way to get this wrong is to helpfully start building once the intent is c
 ```bash
 cd "$(git rev-parse --show-toplevel)" && \
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py status && \
-uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py config
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py config && \
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py entries
 ```
 
 `config` names the repo's process doc (`docs.process`) and its policy doc (`docs.policy`). Read the
 process if it isn't already in context — specifically its tier table and its always-Tier-2 rules,
 since Step 2 depends on them: the plugin's guide first (`docs.process.guide`, when `config` gives
-one), then the repo's doc, whose blocks stand in for the guide's of the same heading or lead and
-add to the rest. If neither exists, use the tiers in Step 2 as they stand and say so. Skim
-the register, the file `config`'s `work.register` names, if there is one, for a seed that matches what the human is describing; an
-argument that is an entry's id (`2026-10-01-2`, as `/sdlc:status` prints it) names that entry, and
-several ids name several, a theme's seeds taken as one change (`status --all` prints the command
-for each theme): draft one Problem covering them all. For an argument of register ids, also read
-each one's standing:
+one), then the repo's doc, whose blocks stand in for the guide's of the same heading or lead and add
+to the rest. If neither exists, use the tiers in Step 2 as they stand and say so. Skim what
+`entries` printed, every open entry of the register, for a seed that matches what the human is
+describing; an argument that is an entry's id (`2026-10-01-2`, as `/sdlc:status` prints it) names
+that entry, and several ids name several, a theme's seeds taken as one change (`status --all` prints
+the command for each theme): draft one Problem covering them all. For an argument of register ids,
+also read each one's standing:
 
 ```bash
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py status --json
@@ -335,16 +337,17 @@ line and any `reworks:` line under `depends_on:`, exactly as shown in Step 3.
 
 If the change came from a `.sdlc/work/inbox.md` seed: set `idea:` in the frontmatter to that entry's
 id, written bare (`idea: 2026-10-01-2` for `## [2026-10-01-2] [idea] Keep drafts`), or, from
-several, to every id as a list (`idea: [2026-10-24-4, 2026-11-12-2]`): `sdlc.py ship` deletes each
-entry by it. That line is all that marks a seed taken: `status`, `bugs`, `nits` and `groups` read
-it from the open change. Leave the register itself alone, the entry's tag and prose included: an
-edit to it on the change's branch would conflict with every inbox commit on the base branch.
+several, to every id as a list (`idea: [2026-10-24-4, 2026-11-12-2]`): `/sdlc:close` deletes each
+entry by it in the `Close` commit. That line is all that marks a seed taken: `status`, `bugs`,
+`nits` and `groups` read it from the open change. Leave the register itself alone, the entry's tag
+and prose included: an edit to it on the change's branch would conflict with every inbox commit on
+the base branch.
 
-If the change fixes a `[bug]` entry, the one its argument named or any the human says it fixes:
-add `fixes: [<id>, <id>]` under `depends_on:`, each bug's id, and draft the Problem from the
-entry's own description and repro. Leave the entry as it is, tag and all: `status` leaves out a
-bug an open change fixes, `sdlc.py ship` deletes it with the fix, and `/sdlc:close` records it on
-the `Close` commit as an `Sdlc-Fixes:` trailer, which is how `/sdlc:retro` counts it fixed.
+If the change fixes a `[bug]` entry, the one its argument named or any the human says it fixes: add
+`fixes: [<id>, <id>]` under `depends_on:`, each bug's id, and draft the Problem from the entry's own
+description and repro. Leave the entry as it is, tag and all: `status` leaves out a bug an open
+change fixes, and `/sdlc:close` deletes it in the `Close` commit, which records it as an
+`Sdlc-Fixes:` trailer, which is how `/sdlc:retro` counts it fixed.
 
 If a seed or bug it takes has an `Issue:` line, add the `closes:` line Step 3 showed under
 `depends_on:`, every number of each, so the issues they were filed from close with the change. `/sdlc:ship`

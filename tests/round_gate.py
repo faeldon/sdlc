@@ -25,7 +25,11 @@ _LANDING = (
 TRIGGERS: dict[str, tuple[str, ...]] = {
     "tests/test_train.py": ("tests/test_train.py", *_LANDING),
     "tests/test_land.py": ("tests/test_land.py", *_LANDING),
-    "tests/test_retro.py": ("tests/test_retro.py", "scripts/retro.py"),
+    "tests/test_retro.py": (
+        "tests/test_retro.py",
+        "scripts/retro.py",
+        "scripts/register_file.py",
+    ),  # fmt: skip
 }
 # What those files import or load that brings none of their tests back, and why. Each is shared
 # with test files that always run, which catch most of a change to it there, and the landing's

@@ -7084,16 +7084,16 @@ def insight_answers(
     return [got[t] for t in known if t in got], problems
 
 
-def _draft_answers(home: Path, cfg: dict, day: date) -> tuple[list[dict] | None, list[str]]:
+def _draft_answers(
+    home: Path, cfg: dict, day: date, entries: list[dict]
+) -> tuple[list[dict] | None, list[str]]:
     """The answers in `day`'s insights draft, against this retrospective's questions and the
-    register as it stands; None, with no problem, when there is no draft."""
+    register's `entries`; None, with no problem, when there is no draft."""
     path = home / insights_rel(day)
     if not path.is_file():
         return None, []
     questions, _ = insight_questions(home, cfg)
-    register = sdlc.register_path(sdlc.work_dir(home))
-    text = register.read_text(encoding="utf-8") if register.is_file() else ""
-    ids = {e["id"] for e in sdlc.parse_entries(text) if e["id"]}
+    ids = {e["id"] for e in entries if e["id"]}
     return insight_answers(path.read_text(encoding="utf-8"), questions, ids)
 
 
@@ -7142,7 +7142,7 @@ def cmd_retro(
     cfg, _, parsed = sdlc.load_config(home)
     if report:
         # A draft there is previewed as `retro-commit` would render it; nothing is written.
-        answers, _ = _draft_answers(home, cfg, date.today())
+        answers, _ = _draft_answers(home, cfg, date.today(), sdlc.inbox_entries(home))
         experience, _ = _draft_experience(home, date.today())
         print(retro_report(home, cfg, date.today(), answers, experience), end="")
         return 0 if parsed else 1
@@ -7158,18 +7158,18 @@ def cmd_retro(
 RERANK_KEYS = ("Priority", "Theme")
 
 
-def register_drift(old: str, new: str) -> list[str]:
-    """What a retrospective did to the register beyond re-ranking: each entry the committed text
+def register_drift(old: list[dict], new: list[dict]) -> list[str]:
+    """What a retrospective did to the register beyond re-ranking: each entry the committed one
     held that is gone, or changed in more than its `RERANK_KEYS` lines (its heading, tag, prose,
     or any other key line). Entries added are a retrospective's seeds, and fine."""
-    after = {e["id"]: e for e in sdlc.parse_entries(new) if e["id"]}
+    after = {e["id"]: e for e in new if e["id"]}
 
     def kept(e: dict) -> tuple:
         rest = {k: v for k, v in e["fields"].items() if k not in RERANK_KEYS}
         return e["status"], e["title"], e["text"], rest
 
     problems = []
-    for e in sdlc.parse_entries(old):
+    for e in old:
         if not e["id"]:
             continue
         if e["id"] not in after:
@@ -7180,23 +7180,54 @@ def register_drift(old: str, new: str) -> list[str]:
     return problems
 
 
-def cmd_retro_commit(root: Path, today: date | None = None) -> int:
+def _register_plan(home: Path, cfg: dict, source: Path | None) -> tuple[dict, list[str]]:
+    """The register as a retrospective leaves it: its backend's plan, of the edit file `source`
+    (`sdlc.edit_file()`) when given, else of nothing, for an edit made by hand; and why it can't be
+    committed. Entries it had are only re-ranked (`register_drift()`), and one a file adds holds
+    what its kind's skill writes (`sdlc.entry_problems()`)."""
+    register, edits, refusals = sdlc.register_of(home), sdlc.register_edits(), []
+    if source is not None:
+        read, refusals = sdlc.read_edits(home, source)
+        edits = read["edits"] if read else edits
+        named = [f"Update {i}" for i in edits["update"]] + [f"Retire {i}" for i in edits["retire"]]
+        refusals += [f"{line}: a retrospective files seeds and sets their rank; /sdlc:idea or "
+                     "/sdlc:bug does the rest" for line in named]  # fmt: skip
+    plan = register.plan(home, edits)
+    refusals += plan["refusals"]
+    if not refusals:
+        before = sdlc.parse_entries(register.read(home, "HEAD") or "")
+        refusals += register_drift(before, plan["after"])
+    if source is not None:
+        ranked = {i for i, _, _ in edits["set"]}
+        refusals += sdlc.priority_problems([e for e in plan["after"] if e["id"] in ranked])
+        seeds = [e for e in plan["after"] if e["id"] in plan["file"]]
+        words = sdlc.severities(home, cfg)
+        for found in sdlc.entry_problems(seeds, words, plan["after"]).values():
+            refusals += found
+    return plan, refusals
+
+
+def cmd_retro_commit(root: Path, today: date | None = None, source: Path | None = None) -> int:
     """Record a retrospective: one commit, `Retrospective YYYY-MM-DD`, holding the direction doc,
     the register, the product doc's outcomes, and the report it writes itself, and nothing else,
-    so main is never left dirty. The day's insights draft (`insights_rel()`), when there is one, is
+    so main is never left dirty. `source` is an edit file with its seeds and re-rank, which this
+    makes itself through the register's backend (553); without one, the register is committed as
+    it was edited by hand. The day's insights draft (`insights_rel()`), when there is one, is
     rendered into the report's `{{insights}}`, never committed, and removed once the commit is
     made (189 R6); the day's experience draft (`experience_rel()`) the same way, into
     `{{experience}}` (190 R5).
-    Every refusal is found before anything is written, the draft's problems included."""
+    Every refusal is found before anything is written, the draft's problems included. It holds
+    `closing._main_lock()` from its reading to its commit, so no other session's filing comes
+    between them."""
     home = sdlc.main_root(root)
+    with sdlc.closing._main_lock(home):
+        return _retro_commit(root, home, today or date.today(), source)
+
+
+def _retro_commit(root: Path, home: Path, day: date, source: Path | None) -> int:
+    """`cmd_retro_commit()`'s work, under its lock."""
     cfg, _, _ = sdlc.load_config(home)
-    stamp = (today or date.today()).isoformat()
-    allowed = {
-        cfg["docs"]["direction"],
-        f"{sdlc.work_rel(home)}/{sdlc.register_path(sdlc.work_dir(home)).name}",
-    }
-    if cfg["docs"]["product"]:
-        allowed.add(cfg["docs"]["product"])
+    stamp = day.isoformat()
     report: dict = {
         "commit": f"{sdlc.RETRO_PREFIX}{stamp}",
         "paths": [],
@@ -7209,6 +7240,17 @@ def cmd_retro_commit(root: Path, today: date | None = None) -> int:
         print(json.dumps(report, indent=2, ensure_ascii=False))
         return code
 
+    # First: it makes sure git ignores an edit file, before what git shows is read.
+    register = sdlc.register_of(home)
+    try:
+        plan, problems = _register_plan(home, cfg, source)
+    except (OSError, UnicodeDecodeError) as e:
+        refusals.append(f"the register can't be read: {e}")
+        return emit(1)
+    held = list(register.files(plan))
+    allowed = {cfg["docs"]["direction"], *held}
+    if cfg["docs"]["product"]:
+        allowed.add(cfg["docs"]["product"])
     if root.resolve() != home.resolve():
         refusals.append(f"run it from the main checkout ({home}), not a change's worktree")
     trunk = cfg["git"]["base"]
@@ -7216,16 +7258,9 @@ def cmd_retro_commit(root: Path, today: date | None = None) -> int:
         refusals.append(why)
     elif sdlc._git(home, "branch", "--show-current") != trunk:
         refusals.append(f"the main checkout ({home}) isn't on {trunk}")
-    # Staged, unstaged and untracked, by name: porcelain's columns don't survive `_git`'s strip.
-    tracked = sdlc._git(home, "-c", "core.quotePath=false", "diff", "--name-only", "HEAD") or ""
-    untracked = (
-        sdlc._git(home, "-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard")
-        or ""
-    )
-    changed = sorted({p for p in (*tracked.splitlines(), *untracked.splitlines()) if p})
+    changed = sdlc.uncommitted(home)
     # The report is the script's to write, below, once nothing refuses; one already there was
     # written by hand, or by a retrospective today.
-    day = today or date.today()
     report_at = report_rel(day)
     if (home / report_at).exists():
         refusals.append(f"{report_at} already exists: retro-commit writes the report itself")
@@ -7238,7 +7273,12 @@ def cmd_retro_commit(root: Path, today: date | None = None) -> int:
             f"only {' and '.join(sorted(allowed))} may be uncommitted; also changed: "
             + ", ".join(stray)
         )
-    elif not changed:
+    elif source is not None and (theirs := [p for p in held if p in changed]):
+        refusals.append(
+            f"{' and '.join(theirs)} has uncommitted edits: commit them with `inbox-commit` or "
+            "undo them first, since --from makes its own"
+        )
+    elif not changed and source is None:
         refusals.append(f"nothing to record: {' and '.join(sorted(allowed))} are unchanged")
     last = sdlc.last_retrospective(home, trunk)
     if last and last["date"] == stamp:
@@ -7263,25 +7303,28 @@ def cmd_retro_commit(root: Path, today: date | None = None) -> int:
         refusals += [f"{key} doc: {p}" for p in new["problems"]]
     # The register: a retrospective appends seeds and re-ranks, and nothing else; an entry leaves
     # through ship, /sdlc:idea or /sdlc:bug, never through a retro.
-    register = f"{sdlc.work_rel(home)}/{sdlc.register_path(sdlc.work_dir(home)).name}"
-    committed = sdlc._git(home, "show", f"HEAD:{register}")
-    if committed is not None:
-        path = home / register
-        refusals += register_drift(
-            committed, path.read_text(encoding="utf-8") if path.is_file() else ""
-        )
-    answers, problems = _draft_answers(home, cfg, day)
+    refusals += problems
+    answers, problems = _draft_answers(home, cfg, day, plan["after"])
     refusals += problems
     experience, problems = _draft_experience(home, day)
     refusals += problems
     if refusals:
         return emit(1)
+    # The register is written before the report, which counts the entries it holds.
+    undo, why = register.write(home, plan) if source is not None else (lambda: None, None)
+    if why:
+        refusals.append(f"the register wasn't written: {why}")
+        return emit(1)
+    own = held if source is not None else []
     path = home / report_at
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        retro_report(home, cfg, day, answers, experience), encoding="utf-8", newline="\n"
-    )
-    changed = sorted({*changed, report_at})
+    try:
+        text = retro_report(home, cfg, day, answers, experience)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+    except BaseException:
+        undo()
+        raise
+    changed = sorted({*changed, *own, report_at})
     report["paths"] = changed
     for args in (["add", "--", *changed], ["commit", "-q", "-m", report["commit"], "--", *changed]):
         made = subprocess.run(
@@ -7291,6 +7334,8 @@ def cmd_retro_commit(root: Path, today: date | None = None) -> int:
         if made.returncode != 0:
             refusals.append(f"git {args[0]} failed: {made.stderr.strip()}")
             path.unlink(missing_ok=True)
+            undo()
+            sdlc._git(home, "reset", "-q", "--", *own, report_at)
             return emit(1)
     report["done"].append("commit")
     report["sha"] = sdlc._git(home, "rev-parse", "--short", "HEAD")
@@ -7301,4 +7346,6 @@ def cmd_retro_commit(root: Path, today: date | None = None) -> int:
     if experience is not None:
         (home / felt_at).unlink(missing_ok=True)
         report["done"].append("experience draft removed")
+    if source is not None:
+        sdlc.drop_edit_file(home, source)
     return emit(0)

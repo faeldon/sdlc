@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from datetime import UTC, date, datetime
@@ -40,6 +41,7 @@ CORE = [
     REPO / "scripts" / "pr_reading.py",
     REPO / "scripts" / "upstream.py",
     REPO / "scripts" / "pull_review.py",
+    REPO / "scripts" / "register_file.py",
 ]
 
 
@@ -2093,7 +2095,8 @@ def test_the_source_guards_reach_the_new_modules() -> None:
     from test_work_folder import CORE as WORK_CORE
     from test_work_folder import _work_paths
 
-    for name in ("updates.py", "ci_reading.py", "pr_reading.py", "upstream.py", "pull_review.py"):
+    for name in ("updates.py", "ci_reading.py", "pr_reading.py", "upstream.py", "pull_review.py",
+                 "register_file.py"):  # fmt: skip
         path = REPO / "scripts" / name
         assert path in CORE and path in WORK_CORE, f"{name} is outside a guard's reach"
         text = path.read_text(encoding="utf-8")
@@ -2552,7 +2555,11 @@ def _seeded(tmp_path: Path, idea: str, ideas: str = IDEAS) -> tuple[Path, Path]:
 def _planned(idea: str, ideas: str = IDEAS, held: str = "", fixes: str = "") -> dict:
     """What close would make of `ideas` for a change whose `idea:` is `idea`, holding `held`."""
     intent = _fm(stage="shipped", idea=idea, **({"fixes": fixes} if fixes else {}))
-    return sdlc.closing.register_plan(ideas, intent, sdlc.held_entries(held))
+    with tempfile.TemporaryDirectory() as tmp:
+        register = Path(tmp) / ".sdlc" / "work" / "inbox.md"
+        register.parent.mkdir(parents=True)
+        register.write_text(ideas, encoding="utf-8", newline="\n")
+        return sdlc.closing.register_plan(Path(tmp), intent, sdlc.held_entries(held))
 
 
 def _staged(root: Path) -> list[str]:

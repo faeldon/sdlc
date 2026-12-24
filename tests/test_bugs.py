@@ -1,7 +1,7 @@
 """Bugs: `[bug]` entries in work/inbox.md, weighed by the process doc's severity words. `bugs` lists
 them and names the change that last touched a path, `vet` audits them, `status` puts them first,
-and `inbox-commit` records what /sdlc:bug or /sdlc:idea wrote, on main, from the main checkout or
-for the entries a change's worktree names."""
+and `inbox-commit` records what /sdlc:bug or /sdlc:idea wrote, on main: an edit made there by hand,
+or one it is given as a file (553), from any checkout."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from pathlib import Path
 
 import intents
 import pytest
+from register_forms import both_forms, record, said
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -281,50 +282,57 @@ def _commit(root: Path, capsys, *reasons: str) -> tuple[int, dict]:
     return code, json.loads(capsys.readouterr().out)
 
 
-def test_inbox_commit_files_a_new_bug(tmp_path: Path, capsys) -> None:
+@both_forms
+def test_inbox_commit_files_a_new_bug(tmp_path: Path, capsys, form) -> None:
     root = _repo(tmp_path, _bug("2026-10-01-1", "One"))
     _inbox(root, _bug("2026-10-01-1", "One"), _bug("2026-10-02-1", "Two"))
-    code, out = _commit(root, capsys)
+    code, out = record(sdlc, form, root, capsys)
     assert code == 0, out
     assert _git(root, "log", "-1", "--format=%s") == "File 2026-10-02-1"
     assert _git(root, "status", "--short") == ""
 
 
-def test_inbox_commit_updates_a_retagged_entry(tmp_path: Path, capsys) -> None:
+@both_forms
+def test_inbox_commit_updates_a_retagged_entry(tmp_path: Path, capsys, form) -> None:
     root = _repo(tmp_path, _bug("2026-10-01-1", "One"))
     _inbox(root, "## [2026-10-01-1] [seed] One\n\nIt's a request after all.\n\n")
-    assert _commit(root, capsys)[0] == 0
+    assert record(sdlc, form, root, capsys)[0] == 0
     assert _git(root, "log", "-1", "--format=%s") == "Update 2026-10-01-1"
 
 
-def test_inbox_commit_retires_with_a_reason_and_a_trailer(tmp_path: Path, capsys) -> None:
+@both_forms
+def test_inbox_commit_retires_with_a_reason_and_a_trailer(tmp_path: Path, capsys, form) -> None:
     root = _repo(tmp_path, _bug("2026-10-01-1", "One"), _bug("2026-10-02-1", "Two", "low"))
     _inbox(root, _bug("2026-10-01-1", "One"))
-    code, out = _commit(root, capsys)
-    assert code == 1 and out["refusals"] == [
-        "2026-10-02-1 is removed with no reason: give --reason 2026-10-02-1=<word>"
-    ]
-    code, out = _commit(root, capsys, "2026-10-02-1=duplicate")
+    code, out = record(sdlc, form, root, capsys)
+    assert code == 1 and "2026-10-02-1" in out["refusals"][0], out
+    if form == "hand":
+        assert out["refusals"] == [
+            "2026-10-02-1 is removed with no reason: give --reason 2026-10-02-1=<word>"
+        ]
+    _inbox(root, _bug("2026-10-01-1", "One"))
+    code, out = record(sdlc, form, root, capsys, "2026-10-02-1=duplicate")
     assert code == 0, out
     body = _git(root, "log", "-1", "--format=%B")
     assert body.startswith("Retire 2026-10-02-1")
     assert "Sdlc-Retired: 2026-10-02-1 severity=low reported=2026-10-02 reason=duplicate" in body
 
 
-def test_inbox_commit_retires_an_entry_another_waits_on(tmp_path: Path, capsys) -> None:
+@both_forms
+def test_inbox_commit_retires_an_entry_another_waits_on(tmp_path: Path, capsys, form) -> None:
     """Bug 2026-11-17-17: an `After:` naming the retired entry reads as its title before and as
     its id after, but the waiting entry's own lines never changed, so it is no `Update`; an edit
     to its `After:` line still is one."""
     waits = "## [2026-10-02-1] [idea] Two\n\nWhat it's for.\n\nAfter: 2026-10-01-1\n\n"
     root = _repo(tmp_path, _idea("2026-10-01-1", "One"), waits)
     _inbox(root, waits)
-    code, out = _commit(root, capsys, "2026-10-01-1=declined")
+    code, out = record(sdlc, form, root, capsys, "2026-10-01-1=declined")
     assert code == 0, out
     assert _git(root, "log", "-1", "--format=%s") == "Retire 2026-10-01-1"
     assert out["entries"] == [{"action": "Retire", "id": "2026-10-01-1"}]
 
     _inbox(root, waits.replace("After: 2026-10-01-1", "After: 2026-10-09-1"))
-    code, out = _commit(root, capsys)
+    code, out = record(sdlc, form, root, capsys)
     assert code == 0 and out["commit"] == "Update 2026-10-02-1", out
 
 
@@ -348,7 +356,8 @@ def _idea(entry_id: str, title: str, tag: str = "idea") -> str:
     return f"## [{entry_id}] [{tag}] {title}\n\nWhat it's for.\n\n"
 
 
-def test_inbox_commit_retires_by_the_entry_s_kind(tmp_path: Path, capsys) -> None:
+@both_forms
+def test_inbox_commit_retires_by_the_entry_s_kind(tmp_path: Path, capsys, form) -> None:
     """An idea retires as duplicate, superseded or declined, a bug by its own four, a nit as
     duplicate, stale or wontfix (230 R7), and an entry being built never here."""
     root = _repo(
@@ -359,33 +368,43 @@ def test_inbox_commit_retires_by_the_entry_s_kind(tmp_path: Path, capsys) -> Non
         _idea("2026-10-04-1", "Four", "building"),
     )
     _inbox(root, _bug("2026-10-01-1", "One"))
-    code, out = _commit(
-        root, capsys, "2026-10-02-1=wontfix", "2026-10-03-1=declined", "2026-10-04-1=declined"
+    code, out = record(
+        sdlc,
+        form,
+        root,
+        capsys,
+        "2026-10-02-1=wontfix",
+        "2026-10-03-1=declined",
+        "2026-10-04-1=declined",
     )
-    assert code == 1 and out["refusals"] == [
+    refused = [
         "--reason 2026-10-02-1=wontfix: an idea's reason is one of duplicate|superseded|declined",
         "--reason 2026-10-03-1=declined: a nit's reason is one of duplicate|stale|wontfix",
         "2026-10-04-1 is being built: its change removes it at ship, or /sdlc:drop says why not",
     ]
+    assert code == 1 and out["refusals"] == [said(form, r) for r in refused]
     _inbox(
         root,
         _bug("2026-10-01-1", "One"),
         _idea("2026-10-03-1", "Three", "nit"),
         _idea("2026-10-04-1", "Four", "building"),
     )
-    code, out = _commit(root, capsys, "2026-10-02-1=superseded")
+    code, out = record(sdlc, form, root, capsys, "2026-10-02-1=superseded")
     assert code == 0, out
     body = _git(root, "log", "-1", "--format=%B")
     assert body.startswith("Retire 2026-10-02-1")
     assert "Reason 2026-10-02-1: superseded" in body and "Sdlc-Retired:" not in body
     _inbox(root, _idea("2026-10-03-1", "Three", "nit"), _idea("2026-10-04-1", "Four", "building"))
-    code, out = _commit(root, capsys, "2026-10-01-1=superseded")
+    code, out = record(sdlc, form, root, capsys, "2026-10-01-1=superseded")
     assert code == 1 and out["refusals"] == [
-        "--reason 2026-10-01-1=superseded: a bug's reason is one of "
-        "duplicate|not-a-bug|wontfix|cant-reproduce"
+        said(
+            form,
+            "--reason 2026-10-01-1=superseded: a bug's reason is one of "
+            "duplicate|not-a-bug|wontfix|cant-reproduce",
+        )
     ]
     _inbox(root, _bug("2026-10-01-1", "One"), _idea("2026-10-04-1", "Four", "building"))
-    code, out = _commit(root, capsys, "2026-10-03-1=stale")
+    code, out = record(sdlc, form, root, capsys, "2026-10-03-1=stale")
     assert code == 0, out
     body = _git(root, "log", "-1", "--format=%B")
     assert body.startswith("Retire 2026-10-03-1")
@@ -408,7 +427,10 @@ def _taking(root: Path, name: str, approach: str, stage: str = "build", held: st
     _git(root, "commit", "-q", "-m", f"open {name}")
 
 
-def test_inbox_commit_never_retires_a_nit_an_open_change_takes_in(tmp_path: Path, capsys) -> None:
+@both_forms
+def test_inbox_commit_never_retires_a_nit_an_open_change_takes_in(
+    tmp_path: Path, capsys, form
+) -> None:
     """230 R8: a nit an open change names on a `Nits taken in:` line, or holds a `Retire` line
     for in its entries.md, is refused, naming the change; one named in prose, or by a dropped
     change, is retired."""
@@ -419,23 +441,23 @@ def test_inbox_commit_never_retires_a_nit_an_open_change_takes_in(tmp_path: Path
     _taking(root, "003-gone", "Nits taken in: 2026-10-04-1", stage="dropped")
     _inbox(root)
     reasons = [f"2026-10-0{i}-1=stale" for i in range(1, 5)]
-    code, out = _commit(root, capsys, *reasons)
+    code, out = record(sdlc, form, root, capsys, *reasons)
     assert code == 1 and out["refusals"] == [
         "2026-10-01-1 is taken in by 001-keep-drafts: its change retires it at ship",
         "2026-10-02-1 is taken in by 002-trim-logs: its change retires it at ship",
     ]
     _inbox(root, nits[0], nits[1])
-    code, out = _commit(root, capsys, *reasons[2:])
+    code, out = record(sdlc, form, root, capsys, *reasons[2:])
     assert code == 0, out
     assert _git(root, "log", "-1", "--format=%s") == "Retire 2026-10-03-1, 2026-10-04-1"
 
 
+@both_forms
 def test_inbox_commit_never_retires_what_an_open_change_builds_or_fixes(
-    tmp_path: Path, capsys
+    tmp_path: Path, capsys, form
 ) -> None:
     """Nothing tags a taken entry, so main's register still reads `[idea]`: an open change's
-    `idea:` and `fixes:` lines are what say an entry is taken. Ids given from the
-    main checkout are refused, since it records the whole register."""
+    `idea:` and `fixes:` lines are what say an entry is taken."""
     root = _repo(tmp_path, _idea("2026-10-01-1", "One"), _bug("2026-10-02-1", "Two"))
     folder = root / ".sdlc" / "work" / "001-keep-drafts"
     folder.mkdir()
@@ -446,23 +468,18 @@ def test_inbox_commit_never_retires_what_an_open_change_builds_or_fixes(
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "open 001")
     _inbox(root)
-    code, out = _commit(root, capsys, "2026-10-01-1=declined", "2026-10-02-1=wontfix")
+    code, out = record(sdlc, form, root, capsys, "2026-10-01-1=declined", "2026-10-02-1=wontfix")
     assert code == 1 and out["refusals"] == [
         "2026-10-01-1 is being built by 001-keep-drafts: its change removes it at ship, "
         "or /sdlc:drop says why not",
         "2026-10-02-1 is being built by 001-keep-drafts: its change removes it at ship, "
         "or /sdlc:drop says why not",
     ]
-    code = sdlc.cmd_inbox_commit(root, ["2026-10-01-1"], ["2026-10-01-1=declined"])
-    out = json.loads(capsys.readouterr().out)
-    assert code == 1
-    assert out["refusals"][0] == (
-        "from the main checkout it records the whole register: name no entries"
-    )
 
 
+@both_forms
 def test_inbox_commit_never_retires_a_seed_named_second_on_an_open_change(
-    tmp_path: Path, capsys
+    tmp_path: Path, capsys, form
 ) -> None:
     """062 R6: a change that takes a theme's seeds holds every one, not just the first."""
     root = _repo(tmp_path, _idea("2026-10-01-1", "One"), _idea("2026-10-02-1", "Two"))
@@ -475,7 +492,7 @@ def test_inbox_commit_never_retires_a_seed_named_second_on_an_open_change(
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "open 001")
     _inbox(root, _idea("2026-10-01-1", "One"))
-    code, out = _commit(root, capsys, "2026-10-02-1=declined")
+    code, out = record(sdlc, form, root, capsys, "2026-10-02-1=declined")
     assert code == 1 and out["refusals"] == [
         "2026-10-02-1 is being built by 001-keep-drafts: its change removes it at ship, "
         "or /sdlc:drop says why not",
@@ -502,76 +519,96 @@ def _tree_inbox(tree: Path, *entries: str) -> None:
     )
 
 
-def _file(tree: Path, capsys, *ids: str, reasons: tuple[str, ...] = ()) -> tuple[int, dict]:
-    code = sdlc.cmd_inbox_commit(tree, list(ids), list(reasons))
+def _edit_file(root: Path, text: str) -> Path:
+    path = root / ".sdlc" / "reports" / "register" / "edit.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return path
+
+
+def _file(tree: Path, capsys, text: str) -> tuple[int, dict]:
+    """`inbox-commit --from` on `text`, run from `tree`, the file where the skills write it."""
+    code = sdlc.cmd_inbox_commit(tree, source=_edit_file(sdlc.main_root(tree), text))
     return code, json.loads(capsys.readouterr().out)
 
 
-def test_a_worktree_files_the_entries_it_names_on_main(tmp_path: Path, capsys) -> None:
-    """A new idea from a change's worktree lands on main alone; the worktree's own edits stay, and
-    the filed entry leaves its diff until it comes up to date."""
+def test_a_worktree_files_its_edits_on_main(tmp_path: Path, capsys) -> None:
+    """An edit given from a change's worktree lands on main alone; the worktree's own copy of the
+    register, edited or not, is never read or written."""
     root = _repo(tmp_path, _idea("2026-10-01-1", "One"), _bug("2026-10-02-1", "Two"))
     tree = _tree(root)
-    _tree_inbox(
-        tree,
-        _idea("2026-10-01-1", "One", "building"),
-        _bug("2026-10-02-1", "Two"),
-        _idea("2026-10-05-1", "Five"),
-    )
-    code, out = _file(tree, capsys, "2026-10-05-1")
+    _tree_inbox(tree, _idea("2026-10-01-1", "One", "building"), _bug("2026-10-02-1", "Two"))
+    own = (tree / ".sdlc" / "work" / "inbox.md").read_bytes()
+    code, out = _file(tree, capsys, _idea("2026-10-05-1", "Five"))
     assert code == 0, out
     assert _git(root, "log", "-1", "--format=%s") == "File 2026-10-05-1"
     assert _git(root, "show", "--name-only", "--format=", "HEAD") == ".sdlc/work/inbox.md"
     assert _git(root, "status", "--short") == ""
     on_main = (root / ".sdlc" / "work" / "inbox.md").read_text(encoding="utf-8")
     filed = _idea("2026-10-05-1", "Five").rstrip("\n") + "\n"
-    assert on_main.endswith(_bug("2026-10-02-1", "Two") + filed)
-    in_tree = (tree / ".sdlc" / "work" / "inbox.md").read_text(encoding="utf-8")
-    assert "[building] One" in in_tree and "Five" not in in_tree
-    _tree_inbox(tree, _idea("2026-10-01-1", "One", "building"))
-    code, out = _file(tree, capsys, "2026-10-02-1", reasons=("2026-10-02-1=not-a-bug",))
+    assert on_main.endswith(_bug("2026-10-02-1", "Two") + filed) and "[building]" not in on_main
+    code, out = _file(tree, capsys, "Retire 2026-10-02-1: not-a-bug\n")
     assert code == 0, out
     assert _git(root, "log", "-1", "--format=%s") == "Retire 2026-10-02-1"
     assert "2026-10-02-1" not in (root / ".sdlc" / "work" / "inbox.md").read_text(encoding="utf-8")
-    assert "[bug] Two" in (tree / ".sdlc" / "work" / "inbox.md").read_text(encoding="utf-8")
+    assert (tree / ".sdlc" / "work" / "inbox.md").read_bytes() == own
 
 
-def test_a_worktree_updates_an_entry_in_place_on_main(tmp_path: Path, capsys) -> None:
-    root = _repo(tmp_path, _idea("2026-10-01-1", "One"), _idea("2026-10-02-1", "Two"))
-    tree = _tree(root)
-    _tree_inbox(tree, _idea("2026-10-01-1", "One, sharper"), _idea("2026-10-02-1", "Two"))
-    code, out = _file(tree, capsys, "2026-10-01-1")
-    assert code == 0, out
-    assert _git(root, "log", "-1", "--format=%s") == "Update 2026-10-01-1"
-    assert (root / ".sdlc" / "work" / "inbox.md").read_text(encoding="utf-8") == (
-        "# Inbox\n\n" + _idea("2026-10-01-1", "One, sharper") + _idea("2026-10-02-1", "Two")
-    )
-    assert _git(tree, "status", "--short") == ""
-
-
-def test_a_worktree_refuses_what_it_cant_file(tmp_path: Path, capsys) -> None:
+def test_a_worktree_files_nothing_without_a_file(tmp_path: Path, capsys, monkeypatch) -> None:
+    """553 R16: the form that named a worktree's own entries is gone. Without `--from` it says to
+    pass one, whatever the worktree's register holds, and an id is no argument."""
     root = _repo(tmp_path, _idea("2026-10-01-1", "One"))
     tree = _tree(root)
     _tree_inbox(tree, _idea("2026-10-01-1", "One"), _idea("2026-10-05-1", "Five"))
-    code, out = _file(tree, capsys)
-    assert code == 1 and out["refusals"] == [
-        "from a change's worktree, name the entries to file: inbox-commit <id>…"
-    ]
-    code, out = _file(tree, capsys, "2026-10-01-1")
-    assert code == 1 and out["refusals"] == [
-        "2026-10-01-1: this worktree's .sdlc/work/inbox.md doesn't change it"
-    ]
+    code = sdlc.cmd_inbox_commit(tree)
+    out = json.loads(capsys.readouterr().out)
+    assert code == 1 and out["refusals"][0] == (
+        "from a change's worktree, give the edits: inbox-commit --from <file>"
+    )
+    # The main checkout's own uncommitted edit is as safe: a worktree's run never files it.
+    _inbox(root, _idea("2026-10-01-1", "One"), _idea("2026-10-06-1", "Six"))
+    assert sdlc.cmd_inbox_commit(tree) == 1
+    monkeypatch.chdir(tree)
+    monkeypatch.setattr("sys.argv", ["sdlc.py", "inbox-commit", "2026-10-05-1"])
+    with pytest.raises(SystemExit) as raised:
+        sdlc.main()
+    assert raised.value.code == 2
+    assert _git(root, "log", "--format=%s", "main") == "init"
+    assert "Five" in (tree / ".sdlc" / "work" / "inbox.md").read_text(encoding="utf-8")
+
+
+@both_forms
+def test_inbox_commit_refuses_a_stray_path_and_another_branch(tmp_path: Path, capsys, form) -> None:
+    """553 R6: neither form commits beside someone else's uncommitted file, or off the base."""
+    root = _repo(tmp_path, _idea("2026-10-01-1", "One"))
+    head = _git(root, "rev-parse", "HEAD")
+    entries = _idea("2026-10-01-1", "One"), _idea("2026-10-05-1", "Five")
+    _inbox(root, *entries)
     (root / "README.md").write_text("someone's draft\n", encoding="utf-8")
-    code, out = _file(tree, capsys, "2026-10-05-1")
+    code, out = record(sdlc, form, root, capsys)
     assert code == 1 and out["refusals"] == [
-        f"the main checkout ({root.resolve()}) has uncommitted changes: README.md"
+        "only .sdlc/work/inbox.md may be uncommitted; also changed: README.md"
+        if form == "hand"
+        else f"the main checkout ({root.resolve()}) has uncommitted changes: README.md"
     ]
     (root / "README.md").unlink()
     _git(root, "checkout", "-q", "-b", "elsewhere")
-    code, out = _file(tree, capsys, "2026-10-05-1")
+    _inbox(root, *entries)
+    code, out = record(sdlc, form, root, capsys)
     assert code == 1 and out["refusals"] == [f"the main checkout ({root.resolve()}) isn't on main"]
-    assert _git(root, "log", "--format=%s", "main") == "init"
-    assert "Five" in (tree / ".sdlc" / "work" / "inbox.md").read_text(encoding="utf-8")
+    assert _git(root, "rev-parse", "HEAD") == head
+
+
+@both_forms
+def test_inbox_commit_refuses_a_malformed_verdict(tmp_path: Path, capsys, form) -> None:
+    """553 R6: a `--triaged` or `--why` that can't be read stops either form."""
+    root = _repo(tmp_path)
+    _inbox(root, _idea("2026-10-05-1", "Five"))
+    more = {"triaged": ["12=maybe"], "whys": ["what"]}
+    code, out = record(sdlc, form, root, capsys, **more)
+    assert code == 1 and len(out["refusals"]) >= 2, out
+    assert any("12=maybe" in r for r in out["refusals"]), out
+    assert _git(root, "log", "--format=%s") == "init"
 
 
 @pytest.mark.portable
@@ -579,11 +616,11 @@ def test_inbox_commit_waits_for_the_lock_claim_takes(tmp_path: Path) -> None:
     """Two sessions filing at once: the second waits until the first lets go."""
     root = _repo(tmp_path, _idea("2026-10-01-1", "One"))
     tree = _tree(root)
-    _tree_inbox(tree, _idea("2026-10-01-1", "One"), _idea("2026-10-05-1", "Five"))
+    edits = _edit_file(root, _idea("2026-10-05-1", "Five"))
     done = threading.Event()
     with sdlc.closing._main_lock(root):
         worker = threading.Thread(
-            target=lambda: (sdlc.cmd_inbox_commit(tree, ["2026-10-05-1"]), done.set())
+            target=lambda: (sdlc.cmd_inbox_commit(tree, source=edits), done.set())
         )
         worker.start()
         assert not done.wait(0.5)
@@ -674,9 +711,8 @@ def test_close_retires_each_bug_the_change_fixes_and_nothing_else(tmp_path: Path
     ]
     root = _repo(tmp_path, *entries)
     folder = _fixing(root, "2026-10-01-1, 2026-10-01-3, 2026-10-01-9")
-    register = (root / ".sdlc" / "work" / "inbox.md").read_text(encoding="utf-8")
     plan = sdlc.closing.register_plan(
-        register, (folder / "intent.md").read_text("utf-8"), sdlc.held_entries("")
+        root, (folder / "intent.md").read_text("utf-8"), sdlc.held_entries("")
     )
     assert plan["retire"] == ["2026-10-01-1", "2026-10-01-3"] and plan["gone"] == ["2026-10-01-9"]
     assert plan["text"] == "# Inbox\n\n" + entries[1].rstrip("\n") + "\n", "no gap trailing"
@@ -1249,7 +1285,7 @@ def test_fixes_names_bugs_by_id_never_by_title(tmp_path: Path) -> None:
     assert "fixes: 'One' isn't an id: name each bug by its YYYY-MM-DD-n" in errors
     intent = (root / ".sdlc" / "work" / "001-keep-drafts" / "intent.md").read_text("utf-8")
     register = (root / ".sdlc" / "work" / "inbox.md").read_text(encoding="utf-8")
-    plan = sdlc.closing.register_plan(register, intent, sdlc.held_entries(""))
+    plan = sdlc.closing.register_plan(root, intent, sdlc.held_entries(""))
     assert plan["retire"] == [] and plan["text"] == register, "a title retires nothing"
 
 
@@ -1274,8 +1310,7 @@ def test_close_retires_an_untagged_seed_its_idea_line_names(tmp_path: Path, ref)
     folder = _fixing(root, "")
     intent = folder / "intent.md"
     text = intent.read_text(encoding="utf-8").replace("idea:\n", f"idea: {ref}\n")
-    register = (root / ".sdlc" / "work" / "inbox.md").read_text(encoding="utf-8")
-    plan = sdlc.closing.register_plan(register, text, sdlc.held_entries(""))
+    plan = sdlc.closing.register_plan(root, text, sdlc.held_entries(""))
     assert plan["text"] == "# Inbox\n\n" + _idea("2026-10-02-1", "Two"), "every other as it was"
 
 
@@ -1346,8 +1381,8 @@ def _status(root: Path) -> str:
     return _git(root, "status", "--porcelain", "--untracked-files=all")
 
 
-def _commit_notes(root: Path, capsys, *notes: str, ids=(), reasons=()) -> tuple[int, dict]:
-    code = sdlc.cmd_inbox_commit(root, list(ids), list(reasons), notes=list(notes))
+def _commit_notes(root: Path, capsys, *notes: str, source=None) -> tuple[int, dict]:
+    code = sdlc.cmd_inbox_commit(root, notes=list(notes), source=source)
     return code, json.loads(capsys.readouterr().out)
 
 
@@ -1369,9 +1404,8 @@ def test_inbox_commit_names_where_the_notes_go(tmp_path: Path, capsys, where) ->
     checkout and gives the path to write, writing no notes itself, from either checkout."""
     root = _repo(tmp_path, _idea(ONE, "One"))
     checkout = root if where == "main" else _tree(root)
-    _tree_inbox(checkout, _idea(ONE, "One"), _idea(TWO, "Two"), _idea(THREE, "Three"))
-    ids = () if where == "main" else (TWO, THREE)
-    code, out = _commit_notes(checkout, capsys, TWO, THREE, ids=ids)
+    edits = _edit_file(root, _idea(TWO, "Two") + _idea(THREE, "Three"))
+    code, out = _commit_notes(checkout, capsys, TWO, THREE, source=edits)
     assert code == 0 and out["commit"] == f"File {TWO}, {THREE}", out
     assert [(n["id"], n["why"]) for n in out["notes"]] == [(TWO, None), (THREE, None)]
     for note in out["notes"]:
@@ -1383,19 +1417,20 @@ def test_inbox_commit_names_where_the_notes_go(tmp_path: Path, capsys, where) ->
     assert _status(root) == "" and not (checkout != root and (checkout / FILED).exists())
 
 
-def test_inbox_commit_refuses_notes_for_what_it_doesnt_file(tmp_path: Path, capsys) -> None:
+@both_forms
+def test_inbox_commit_refuses_notes_for_what_it_doesnt_file(tmp_path: Path, capsys, form) -> None:
     """R2: an id this commit doesn't file (updated, retired or unknown) is refused before
     anything is written."""
     root = _repo(tmp_path, _idea(ONE, "One"), _idea(TWO, "Two"))
-    _inbox(root, _idea(ONE, "One, sharper"), _idea(THREE, "Three"))
     head = _git(root, "rev-parse", "HEAD")
     for ident in (ONE, TWO, "2026-10-09-9", "../../x"):
-        code, out = _commit_notes(root, capsys, ident, reasons=[f"{TWO}=declined"])
+        _inbox(root, _idea(ONE, "One, sharper"), _idea(THREE, "Three"))
+        code, out = record(sdlc, form, root, capsys, f"{TWO}=declined", notes=[ident])
         assert code == 1 and out["refusals"] == [
             f"--notes {ident}: this commit files no entry by that id"
         ], out
         assert "notes" not in out
-    assert _git(root, "rev-parse", "HEAD") == head and not (root / ".sdlc" / "reports").exists()
+    assert _git(root, "rev-parse", "HEAD") == head and not (root / FILED).exists()
 
 
 def test_inbox_commit_gives_no_path_git_doesnt_ignore(tmp_path: Path, capsys) -> None:

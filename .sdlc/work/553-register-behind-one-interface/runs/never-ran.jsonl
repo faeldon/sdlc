@@ -1,0 +1,9 @@
+{"mend": "behaviour 1", "reply": "reviews/round-1/behaviour.md", "cited": "s inbox-commit --from <file> (from a worktree and from the main checkout, including the refusal and failing-hook cases)", "shape": "unseen", "named": []}
+{"mend": "behaviour 1", "reply": "reviews/round-1/behaviour.md", "cited": "s entries [<id>…]", "shape": "unseen", "named": []}
+{"mend": "behaviour 1", "reply": "reviews/round-1/behaviour.md", "cited": "s inbox-commit (from a worktree)", "shape": "unseen", "named": []}
+{"mend": "behaviour 1", "reply": "reviews/round-1/behaviour.md", "cited": "s retro-commit --from <file>", "shape": "unseen", "named": []}
+{"mend": "behaviour land-4", "reply": "reviews/land-4/behaviour.md", "cited": "uv run --group dev pytest -q -n 2 tests/test_register_edits.py tests/test_register_lands.py (89 passed)", "shape": "unseen", "named": []}
+{"mend": "behaviour land-4", "reply": "reviews/land-4/behaviour.md", "cited": "uv run --quiet --script scripts/sdlc.py config | grep -qF '\"scripts/register_file.py\"' (matched)", "shape": "unseen", "named": []}
+{"mend": "behaviour land-4", "reply": "reviews/land-4/behaviour.md", "cited": "wc -c skills/{idea,bug,triage,retro}/SKILL.md, against `git show b0ff63e:skills/<name>/SKILL.md`", "shape": "unseen", "named": []}
+{"mend": "behaviour land-4", "reply": "reviews/land-4/behaviour.md", "cited": "grep and flatten checks, by hand, on docs/REFERENCE.md, AGENTS.md, docs/CONTRIBUTING.md, docs/PROCESS.md and the three skills named in R23", "shape": "unseen", "named": []}
+{"mend": "behaviour land-4 reask", "reply": "reviews/land-4/behaviour.md", "cited": "grep and flatten checks, by hand, on docs/REFERENCE.md, AGENTS.md, docs/CONTRIBUTING.md, docs/PROCESS.md and the three skills named in R23", "shape": "unseen", "named": []}

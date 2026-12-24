@@ -8,6 +8,7 @@ fixtures under a fake HOME, so nothing here reads the machine's own.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import json
 import os
@@ -901,7 +902,8 @@ def test_retro_lists_the_entries_it_may_rerank(tmp_path: Path) -> None:
 def test_a_retro_only_reranks_and_appends_to_the_register(edit, problem) -> None:
     """064 R5: a retrospective sets `Priority:` and `Theme:` lines and appends its seeds; an entry
     leaves, or is rewritten, through /sdlc:idea or ship, never through a retro."""
-    got = sdlc.retro.register_drift(REGISTER, edit(REGISTER))
+    before, after = sdlc.parse_entries(REGISTER), sdlc.parse_entries(edit(REGISTER))
+    got = sdlc.retro.register_drift(before, after)
     if problem is None:
         assert got == []
     else:
@@ -918,6 +920,187 @@ def test_retro_commit_refuses_a_register_entry_it_removed(tmp_path: Path, capsys
     assert sdlc.retro.cmd_retro_commit(root, date(2026, 10, 24)) == 1
     refusals = json.loads(capsys.readouterr().out)["refusals"]
     assert refusals == ["2026-10-24-1 was removed: retire it with /sdlc:idea, not a retro"]
+
+
+# 553 R15: a retrospective's seeds and re-rank, given as an edit file.
+
+RETRO_DAY = date(2026, 10, 24)
+SEED = "## [2026-10-24-1] [idea] Name drafts\n\nThe retrospective found it.\n"
+
+
+def _retro_from(root: Path, capsys, text: str) -> tuple[int, dict]:
+    path = root / ".sdlc" / "reports" / "register" / "2026-10-24.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    capsys.readouterr()
+    code = sdlc.retro.cmd_retro_commit(root, RETRO_DAY, path)
+    return code, json.loads(capsys.readouterr().out)
+
+
+def _ranked(tmp_path: Path, goals: bool = True) -> Path:
+    """A repo with REGISTER committed, and, with `goals`, a direction doc the day's retrospective
+    has edited."""
+    root = _repo(tmp_path)
+    _direction(root)
+    (root / ".sdlc" / "work" / "inbox.md").write_text(REGISTER, encoding="utf-8", newline="\n")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "seed")
+    if goals:
+        (root / ".sdlc" / "DIRECTION.md").write_text("# Direction\n\nNew.\n", encoding="utf-8")
+    return root
+
+
+def test_retro_commit_makes_a_files_edits_in_its_own_commit(tmp_path: Path, capsys) -> None:
+    """553 R15: the seeds and the re-rank land in the one `Retrospective` commit, with the other
+    files, the report counts them as it would a hand edit, and the file is gone after."""
+    root = _ranked(tmp_path)
+    edits = f"Set 2026-10-01-1 Priority: high\nSet 2026-10-05-1 Priority:\n\n{SEED}"
+    code, out = _retro_from(root, capsys, edits)
+    assert code == 0, out
+    want = REGISTER.replace("Theme: drafts\n", "Theme: drafts\nPriority: high\n")
+    want = want.replace("Priority: low\n", "").rstrip("\n") + f"\n\n{SEED}"
+    assert (root / ".sdlc" / "work" / "inbox.md").read_text(encoding="utf-8") == want
+    assert _git(root, "log", "-1", "--format=%s") == "Retrospective 2026-10-24"
+    assert _git(root, "log", "--format=%s").count("\n") == 2, "one commit over the two there"
+    assert _git(root, "show", "--name-only", "--format=", "HEAD").split() == out["paths"] == [
+        ".sdlc/DIRECTION.md", ".sdlc/retros/2026-10-24.md", ".sdlc/work/inbox.md",
+    ]  # fmt: skip
+    assert _git(root, "status", "--short") == ""
+    assert not (root / ".sdlc" / "reports" / "register" / "2026-10-24.md").exists()
+
+
+def test_retro_commit_records_a_rerank_alone(tmp_path: Path, capsys) -> None:
+    """553 R15: a file is something to record, with no other file changed."""
+    root = _ranked(tmp_path, goals=False)
+    code, out = _retro_from(root, capsys, "Set 2026-10-02-1 Theme: drafts\n")
+    assert code == 0 and ".sdlc/work/inbox.md" in out["paths"], out
+
+
+@pytest.mark.parametrize(
+    "edits, why",
+    [
+        ("Update 2026-10-01-1\n\n## [2026-10-01-1] [idea] Else\n\nNo.\n", "Update 2026-10-01-1"),
+        ("Retire 2026-10-01-1: declined\n", "Retire 2026-10-01-1"),
+        ("Set 2026-10-01-1 Issue: 12\n", "2026-10-01-1 changed beyond"),
+        ("Set 2026-10-01-1 Priority: huge\n", "Priority must be one of"),
+        ("Set 2026-10-09-1 Priority: high\n", "2026-10-09-1 isn't in the register"),
+        ("## [2026-10-24-1] [bug] No severity\n\nIt breaks.\n", "no `Severity:` line"),
+        ("Set 2026-10-01-1 Colour: red\n", "2026-10-24.md: line 1"),
+    ],
+)
+def test_retro_commit_refuses_an_edit_that_isnt_its_own(tmp_path: Path, capsys, edits, why) -> None:
+    """553 R15: a retrospective files seeds and re-ranks; an entry is changed or retired through
+    /sdlc:idea or /sdlc:bug, and a refusal leaves the register, `HEAD` and the file."""
+    root = _ranked(tmp_path)
+    head = _git(root, "rev-parse", "HEAD")
+    code, out = _retro_from(root, capsys, edits)
+    assert code == 1 and any(why in r for r in out["refusals"]), out
+    assert _git(root, "rev-parse", "HEAD") == head
+    assert (root / ".sdlc" / "work" / "inbox.md").read_text(encoding="utf-8") == REGISTER
+    assert not (root / ".sdlc" / "retros" / "2026-10-24.md").exists()
+    assert (root / ".sdlc" / "reports" / "register" / "2026-10-24.md").is_file()
+
+
+def test_retro_commit_never_takes_a_hand_edit_beside_a_file(tmp_path: Path, capsys) -> None:
+    """553 R15: with a file, a register someone else is editing is refused and left alone."""
+    root = _ranked(tmp_path)
+    register = root / ".sdlc" / "work" / "inbox.md"
+    theirs = REGISTER + "\n## [2026-10-23-1] [idea] Theirs\n\nHalf wri"
+    register.write_text(theirs, encoding="utf-8", newline="\n")
+    code, out = _retro_from(root, capsys, SEED)
+    assert code == 1 and any(".sdlc/work/inbox.md" in r for r in out["refusals"]), out
+    assert register.read_text(encoding="utf-8") == theirs
+
+
+def test_an_insight_may_name_a_seed_the_same_file_files(tmp_path: Path, capsys) -> None:
+    """553 R15: insights are checked on the register as it will be, so a Disposition may name a
+    seed the file files, and one naming a seed nothing holds is still refused."""
+    root = _ranked(tmp_path)
+    _draft(root, RETRO_DAY, Speed={"Disposition": "seed 2026-10-24-1"})
+    code, out = _retro_from(root, capsys, SEED.replace("2026-10-24-1", "2026-10-24-2"))
+    assert code == 1 and "2026-10-24-1, which the register doesn't hold" in str(out["refusals"])
+    code, out = _retro_from(root, capsys, SEED)
+    assert code == 0, out
+
+
+def test_a_failed_retro_commit_puts_the_register_back(tmp_path: Path, capsys) -> None:
+    """553 R15: git refusing the commit leaves the register and its place in the index as they
+    were and no report, so the same file goes through on a rerun."""
+    root = _ranked(tmp_path)
+    hook = root / ".git" / "hooks" / "pre-commit"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8", newline="\n")
+    hook.chmod(0o755)
+    code, out = _retro_from(root, capsys, SEED)
+    assert code == 1 and "git commit failed" in out["refusals"][0], out
+    assert (root / ".sdlc" / "work" / "inbox.md").read_text(encoding="utf-8") == REGISTER
+    assert _git(root, "status", "--porcelain").strip().split() == ["M", ".sdlc/DIRECTION.md"]
+    source = root / ".sdlc" / "reports" / "register" / "2026-10-24.md"
+    assert source.is_file()
+    hook.unlink()
+    assert sdlc.retro.cmd_retro_commit(root, RETRO_DAY, source) == 0, capsys.readouterr().out
+
+
+def test_a_report_that_fails_puts_the_register_back(tmp_path: Path, capsys, monkeypatch) -> None:
+    """553 R15: the register is written before the report, so a report that raises takes the
+    register's edit back with it, and leaves the file for a rerun."""
+    root = _ranked(tmp_path)
+    register = root / ".sdlc" / "work" / "inbox.md"
+    seen: list[str] = []
+
+    def broken(*_a, **_k):
+        seen.append(register.read_text(encoding="utf-8"))
+        raise RuntimeError("no report")
+
+    monkeypatch.setattr(sdlc.retro, "retro_report", broken)
+    with pytest.raises(RuntimeError, match="no report"):
+        _retro_from(root, capsys, SEED)
+    assert len(seen) == 1 and SEED in seen[0], "the register was written first"
+    assert register.read_text(encoding="utf-8") == REGISTER
+    assert _git(root, "status", "--porcelain").strip().split() == ["M", ".sdlc/DIRECTION.md"]
+    assert (root / ".sdlc" / "reports" / "register" / "2026-10-24.md").is_file()
+
+
+def test_retro_commit_says_why_it_cant_read_the_register(tmp_path: Path, capsys) -> None:
+    """553 R15: a register that isn't UTF-8 is a refusal, as `inbox-commit` gives, never a
+    traceback."""
+    root = _ranked(tmp_path)
+    (root / ".sdlc" / "work" / "inbox.md").write_bytes(b"\xff\xfe\n")
+    head = _git(root, "rev-parse", "HEAD")
+    code, out = _retro_from(root, capsys, SEED)
+    assert code == 1 and "the register can't be read: " in out["refusals"][0], out
+    assert _git(root, "rev-parse", "HEAD") == head
+
+
+def test_retro_commit_holds_the_lock_from_its_reading_to_its_commit(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """553 R15: another session's filing waits for the whole of it, so neither loses an entry."""
+    root = _ranked(tmp_path)
+    held: list[str] = []
+    real, lock = sdlc.retro.retro_report, sdlc.closing._main_lock
+
+    @contextlib.contextmanager
+    def watched(home):
+        with lock(home):
+            held.append("in")
+            yield
+            held.append(_git(root, "log", "-1", "--format=%s"))
+
+    def report(*a, **k):
+        held.append("report")
+        return real(*a, **k)
+
+    monkeypatch.setattr(sdlc.closing, "_main_lock", watched)
+    monkeypatch.setattr(sdlc.retro, "retro_report", report)
+    real_read = sdlc.register_file.read
+    monkeypatch.setattr(
+        sdlc.register_file, "read", lambda *a: (held.append("read"), real_read(*a))[1]
+    )
+    code, out = _retro_from(root, capsys, SEED)
+    assert code == 0, out
+    assert held[0] == "in" and held[-1] == "Retrospective 2026-10-24", held
+    assert "read" in held and "report" in held
 
 
 def test_it_commits_the_direction_doc_and_the_seeds_and_nothing_else(tmp_path, capsys) -> None:

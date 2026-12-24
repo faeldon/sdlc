@@ -89,6 +89,7 @@ CORE = [
     ROOT / "scripts" / "pr_reading.py",
     ROOT / "scripts" / "upstream.py",
     ROOT / "scripts" / "pull_review.py",
+    ROOT / "scripts" / "register_file.py",
 ]
 
 

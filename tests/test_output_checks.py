@@ -5,12 +5,12 @@ supplies it. Close's refusals of the same gaps are `tests/test_archive.py`'s."""
 from __future__ import annotations
 
 import importlib.util
-import json
 import re
 import subprocess
 from pathlib import Path
 
 import pytest
+from register_forms import both_forms, record
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -424,17 +424,12 @@ def _write_register(root: Path, *entries: str) -> None:
     (root / ".sdlc" / "work" / "inbox.md").write_text(text, "utf-8", newline="\n")
 
 
-def _inbox_commit(root: Path, capsys) -> tuple[int, dict]:
-    capsys.readouterr()
-    code = sdlc.cmd_inbox_commit(root)
-    return code, json.loads(capsys.readouterr().out)
-
-
-def test_inbox_commit_refuses_a_bug_without_severity(tmp_path, capsys) -> None:
+@both_forms
+def test_inbox_commit_refuses_a_bug_without_severity(tmp_path, capsys, form) -> None:
     root = _register(tmp_path)
     _write_register(root, "## [2026-10-02-1] [bug] It breaks\n\nWhat happens.\n")
     head = _git(root, "rev-parse", "HEAD")
-    code, out = _inbox_commit(root, capsys)
+    code, out = record(sdlc, form, root, capsys)
     assert code == 1
     assert out["refusals"] == [
         "2026-10-02-1 has no `Severity:` line: /sdlc:bug Step 3 — Draft and show it (Severity:) "
@@ -443,14 +438,15 @@ def test_inbox_commit_refuses_a_bug_without_severity(tmp_path, capsys) -> None:
     assert _git(root, "rev-parse", "HEAD") == head
 
 
-def test_inbox_commit_refuses_a_nit_without_raised_by(tmp_path, capsys) -> None:
+@both_forms
+def test_inbox_commit_refuses_a_nit_without_raised_by(tmp_path, capsys, form) -> None:
     root = _register(tmp_path)
     nit = (
         "## [2026-10-04-1] [nit] Rename a helper\n\nIts name says less than it does.\n\n"
         "Theme: naming\nPaths: scripts/sdlc.py\nCost: S\nValue: low\n"
     )
     _write_register(root, nit)
-    code, out = _inbox_commit(root, capsys)
+    code, out = record(sdlc, form, root, capsys)
     assert code == 1
     assert out["refusals"] == [
         "2026-10-04-1 has no `Raised by: NNN-slug (pass)` line: /sdlc:ship Step 4 — Present "
@@ -458,10 +454,11 @@ def test_inbox_commit_refuses_a_nit_without_raised_by(tmp_path, capsys) -> None:
     ]
 
 
-def test_inbox_commit_refuses_an_entry_with_no_description(tmp_path, capsys) -> None:
+@both_forms
+def test_inbox_commit_refuses_an_entry_with_no_description(tmp_path, capsys, form) -> None:
     root = _register(tmp_path)
     _write_register(root, "## [2026-10-03-1] [idea] Keep drafts longer\n")
-    code, out = _inbox_commit(root, capsys)
+    code, out = record(sdlc, form, root, capsys)
     assert code == 1
     assert out["refusals"] == [
         "2026-10-03-1 has no line of description: /sdlc:idea Step 3 — Draft and show it ([idea]) "
@@ -469,19 +466,21 @@ def test_inbox_commit_refuses_an_entry_with_no_description(tmp_path, capsys) -> 
     ]
 
 
-def test_an_older_broken_entry_never_blocks_filing_a_good_one(tmp_path, capsys) -> None:
+@both_forms
+def test_an_older_broken_entry_never_blocks_filing_a_good_one(tmp_path, capsys, form) -> None:
     old = "## [2026-09-01-1] [bug] An old one\n\nIt broke long ago.\n"
     root = _register(tmp_path, old)
     _write_register(root, old, GOOD_IDEA)
-    code, out = _inbox_commit(root, capsys)
+    code, out = record(sdlc, form, root, capsys)
     assert code == 0, out
     assert _git(root, "log", "-1", "--format=%s") == "File 2026-10-03-1\n"
 
 
-def test_a_good_bug_files(tmp_path, capsys) -> None:
+@both_forms
+def test_a_good_bug_files(tmp_path, capsys, form) -> None:
     root = _register(tmp_path)
     _write_register(root, GOOD_BUG)
-    assert _inbox_commit(root, capsys)[0] == 0
+    assert record(sdlc, form, root, capsys)[0] == 0
 
 
 # ---------------------------------------------------------------- R8: what the factory writes

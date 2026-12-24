@@ -11,6 +11,7 @@ allowed-tools:
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py config *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py retro *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py retro-commit *)'
+  - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py entries *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py next-entry *)'
 disable-model-invocation: true
 ---
@@ -250,10 +251,14 @@ What `retro` gives:
   and how each is measured, and the bets, and the Horizon: the long-term ideas the person sees
   coming, which nothing counts. This is what "the right work" means here.
 - **The context docs** (`docs.context`): what a session is told about the repo.
-- **`.sdlc/work/inbox.md`**: the seeds, so a finding that is already a seed is dropped as a duplicate.
+- **The open entries**, printed below, so a finding already a seed is dropped as a duplicate.
 - **Three skills at most**: the three largest by `est_tokens` in `prose.skills` (or by `tokens` sum
   when measured), plus any the argument names. They sit next to this one, in the plugin's
   `skills/` folder.
+
+```bash
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py entries
+```
 
 ## Step 2 — Five passes
 
@@ -522,15 +527,13 @@ it again and ask again.
 
 ## Step 6 — Write and record it
 
-`Write` the direction doc at the `docs.direction` path, `Edit` the product doc's outcome lines as
-approved, and `Edit` the register: set each approved `Priority:` and `Theme:` line in place in
-its entry's body (added, replaced or removed, nothing else of the entry touched), then append the
-seeds after its last entry. If it doesn't
-exist, `Write` it at that path first from `templates["inbox.md"]` in `config`, as it is, then
-append. **The register is the file `config`'s `work.register` names:** `.sdlc/work/inbox.md`.
-Write entries there, never into a second file beside it, which would hide every entry the first
-one holds. Then `Write` the approved insights to `.sdlc/retros/<today>.insights.md`, one block
-per question, its title as the heading and each field on its own line, every `seed` with its id:
+`Write` the direction doc at the `docs.direction` path, and `Edit` the product doc's outcome lines
+as approved. `Write` the re-rank and the seeds to `<today>.md` in the folder `config`'s `work.edits`
+names: a `Set <id> Priority:` or `Set <id> Theme:` line for each approved one, with its new value or
+none to remove it, then a blank line and each seed, as shown. With neither, write no file and leave
+`--from` out below. Then `Write` the approved insights to `.sdlc/retros/<today>.insights.md`, one
+block per question, its title as the heading and each field on its own line, every `seed` with its
+id:
 
 ```
 ## Speed
@@ -546,7 +549,7 @@ one line, `Answer: <the answer>`, verbatim, exactly as chosen or typed: never pa
 With no answer, write no file. Then:
 
 ```bash
-uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py retro-commit
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py retro-commit --from <file>
 ```
 
 It writes the report at `report` itself, from history and the insights draft, and commits it with
