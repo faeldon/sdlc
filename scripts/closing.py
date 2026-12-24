@@ -3863,7 +3863,9 @@ def _propose_release(r: _ReleasePr) -> int:
     """Make the release commit on the base branch's tip and open its pull request, or bring the
     open one up to date. The record is written before the push and after each step past it, so a
     rerun goes on from any stop, and a commit already made for this base and this plan is the one
-    that goes."""
+    that goes. It is written before the ref moves too: until it names the leftover a closed release
+    left, the ref alone does (`_release_foreign()`), and a rerun moves a ref a stop left behind
+    (557)."""
     entry = r.entry or {}
     r.report["refusals"] += _release_unready(r)
     made = (entry.get("base"), entry.get("approved")) == (r.tip, r.key)
@@ -3881,6 +3883,9 @@ def _propose_release(r: _ReleasePr) -> int:
     if why := _save_release(r, **begun) if made else _make_release(r, edits, begun):
         return _refuse(r, why)
     commit, branch = r.entry["commit"], sdlc.RELEASE_BRANCH
+    if err := sdlc._git_err(r.main, "update-ref", sdlc.PROPOSED_REF + branch, commit):
+        return _refuse(r, f"the release's commit is made, but its ref couldn't be moved to it: "
+                          f"{err}. Nothing is lost: release again")  # fmt: skip
     if r.remote_branch != commit:
         if err := _push_change(r.main, r.remote, branch, commit, r.remote_branch, r.trunk):
             return _refuse(r, f"pushing {branch} failed: {err}. Nothing is lost: release again "
@@ -3908,8 +3913,6 @@ def _make_release(r: _ReleasePr, edits: list, begun: dict) -> str | None:
                 "release: commit it, ignore it or move it away, or have the command stage only its "
                 "own files, and release again")  # fmt: skip
     commit, why = _release_commit(r)
-    ref = sdlc.PROPOSED_REF + sdlc.RELEASE_BRANCH
-    why = why or sdlc._git_err(r.main, "update-ref", ref, commit)
     sdlc._restore_release(r.plan, built=not why)
     if why:
         return why

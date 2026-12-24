@@ -1436,6 +1436,74 @@ def test_the_ref_keeps_the_commit_that_is_on_the_branch(
     assert _branch(remote) == _record(root)["commit"] != tip
 
 
+def _stopped_over_a_leftover(tmp_path, fake, capsys, monkeypatch, stop, before) -> tuple[Path, str]:
+    """A proposal killed before or after its `stop`, its record or its ref's move, over the branch a
+    closed release left with no record: the repo, and the commit still on the remote's branch."""
+    root, left, _ = _closed(tmp_path, capsys, fake)
+    assert "branch_left" in _release(root, capsys)[1] and _record(root) is None
+    _back_to_pr(root)
+    key = _check(root, capsys)["approves"]
+    with monkeypatch.context() as m:
+        if stop == "record":
+            _killed(m, closing, "_save_release", before, lambda r, **more: "commit" in more)
+        else:
+            _killed(m, sdlc, "_git_err", before,
+                    lambda _, *args: args[:2] == ("update-ref", REF))  # fmt: skip
+        with pytest.raises(Stopped):
+            _release(root, capsys, approved=key)
+    return root, left
+
+
+@pytest.mark.parametrize("before", [True, False])
+@pytest.mark.parametrize("stop", ["record", "ref"])
+def test_a_proposal_stopped_over_a_leftover_still_replaces_it(
+    tmp_path, fake, remote, capsys, monkeypatch, stop, before
+) -> None:
+    """557: killed on either side of its record or its ref's move, the rerun knows the leftover for
+    release's own and replaces it, with one commit and one pull request; a commit the record names
+    is the one that goes, and the ref ends on it."""
+    root, left = _stopped_over_a_leftover(tmp_path, fake, capsys, monkeypatch, stop, before)
+    assert _branch(remote) == left and _open(fake) == []
+    made = (_record(root) or {}).get("commit")
+    assert (made is None) is ((stop, before) == ("record", True))
+    code, out = _release(root, capsys)
+    assert code == 0 and out["state"] == "proposed" and not out["refusals"], out
+    assert ("commit" in out["done"]) is (made is None)
+    (one,) = _open(fake)
+    entry = _record(root)
+    assert entry["number"] == one["number"] and entry["commit"] == (made or entry["commit"])
+    assert _branch(remote) == entry["commit"] == _git(root, "rev-parse", REF) != left
+    assert pr._line(remote, BRANCH).count("Release 0.5.1") == 1
+
+
+def test_a_ref_that_can_t_be_moved_is_moved_by_the_rerun(tmp_path, fake, remote, capsys) -> None:
+    """557: git refusing the ref stops the run before its push, and the rerun sends the commit
+    already made."""
+    root = _repo(tmp_path)
+    lock = root / ".git" / f"{REF}.lock"
+    lock.parent.mkdir(parents=True)
+    lock.touch()
+    _refused(root, capsys, "Nothing is lost", ".lock")
+    made = _record(root)["commit"]
+    assert _branch(remote) is None and _git(root, "status", "--porcelain") == ""
+    lock.unlink()
+    code, out = _release(root, capsys)
+    assert code == 0 and "commit" not in out["done"], out
+    assert _branch(remote) == made == _git(root, "rev-parse", REF) and len(_open(fake)) == 1
+
+
+@pytest.mark.parametrize("before", [True, False])
+@pytest.mark.parametrize("stop", ["record", "ref"])
+def test_a_commit_pushed_over_a_leftover_after_a_stop_is_refused(
+    tmp_path, fake, remote, capsys, monkeypatch, stop, before
+) -> None:
+    """557: whatever the stop left, a commit release never pushed is refused with its command."""
+    root, _ = _stopped_over_a_leftover(tmp_path, fake, capsys, monkeypatch, stop, before)
+    theirs = pr._push_theirs(pr._teammate(tmp_path, remote), BRANCH, {"a.txt": "x"}, "A fixup")
+    _refused(root, capsys, "A fixup", "never overwrites", "git push --force-with-lease")
+    assert _branch(remote) == theirs and _open(fake) == []
+
+
 def test_a_commit_on_top_of_a_leftover_still_stops_the_next_proposal(
     tmp_path, fake, remote, capsys
 ) -> None:
