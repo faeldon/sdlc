@@ -1234,6 +1234,68 @@ def test_a_multi_line_citation_reads_as_it_ran(tmp_path) -> None:
     ]
 
 
+# 542's landing behaviour check, its script and paths shortened: a chain that writes a script with
+# a heredoc, then runs it on the line after `EOF`, all one call.
+E2E = (
+    'S=/opt/e2e; mkdir "$S" && git init -q "$S/repo" && cat > "$S/e2e.py" <<\'EOF\'\n'
+    "import sys\nfor url in sys.argv:\n    print(url)\nEOF"
+)
+E2E_RUN = 'uv run --quiet --no-project python -I -B "$S/e2e.py" "$S" "$PWD"'
+
+
+def test_a_citation_going_on_after_its_heredoc_names_its_call(tmp_path) -> None:
+    """544 R1: 542's shape. A citation whose lines go on after its heredoc's `EOF` names the one
+    call that ran all of it, with that call's exit, up to the next `$ ` line, fence or `## `
+    heading, led by a `cd` home or not; one no call ran as cited is still refused."""
+    whole = f"{E2E}\n{E2E_RUN}"
+    ran = [_call(whole, 0, "a url"), _call("git status", 0)]
+
+    def of(evidence: str, calls: list[dict], role: str = "builder") -> list[str]:
+        rel = "reviews/round-1/behaviour.md" if role == "behaviour" else "build/round-1.md"
+        return _judged(tmp_path, rel, f"Done.\n\n## Evidence\n\n{evidence}", calls, role=role)
+
+    for evidence in (
+        f"```\n$ {whole}\n$ git status\n```\n\nThat is all of it.\n",
+        f"```\n$ git status\n$ {whole}\n```\n\nThat is all of it.\n",
+        f"$ {whole}\n\n## More\n\nWords.\n",
+        f"$ cd <path-to-clone> && {whole}\n",
+    ):
+        assert of(evidence, ran) == [], evidence
+        assert of(evidence, ran, "behaviour") == [], evidence
+    # Its exit is the call's, for the builder; a refused or unfinished run says so.
+    assert "its last run exited 3" in of(f"$ {whole}\n", [_call(whole, 3)])[0]
+    found = of(f"$ {whole}\n", [_call(whole, None, why="it ran in the background")], "behaviour")
+    assert len(found) == 1 and factory.evidence.CITED_NO_EXIT in found[0], found
+    refused = _call(whole, None, why=f"{factory.evidence.REFUSED_BEFORE_RUN[0]} x")
+    found = of(f"$ {whole}\n", [refused], "behaviour")
+    assert len(found) == 1 and factory.evidence.CITED_REFUSED in found[0], found
+    # No call ran it as cited: the line after differs, is missing, or ran in a call of its own.
+    for calls in (
+        [_call(f"{E2E}\n{E2E_RUN} --other", 0)],
+        [_call(f"{E2E}\n{E2E_RUN}\ngit status", 0)],
+        [_call(E2E_RUN, 0)],
+        [],
+    ):
+        for role in ("builder", "behaviour"):
+            found = of(f"$ {whole}\n", calls, role)
+            assert len(found) == 1 and factory.evidence.CITED_NEVER_RAN in found[0], (calls, found)
+
+
+def test_output_pasted_under_a_heredoc_citation_breaks_nothing(tmp_path) -> None:
+    """544 R1: lines after a cited heredoc that no call ran are pasted output, as ever: the
+    citation is read through its `EOF`, a quote they leave open takes no citation after it, and
+    one cited twice with other output is refused once."""
+    ran = [_call(E2E, 0), _call("git status", 0)]
+    pasted = "it didn't fail\n"
+    reply = f"Done.\n\n## Evidence\n\n```\n$ {E2E}\n{pasted}$ git status\n```\n"
+    assert _judged(tmp_path, "build/round-1.md", reply, ran) == []
+    assert factory.evidence.cited_commands(reply) == [E2E, "git status"]
+    found = _judged(tmp_path, "build/round-1.md", reply, ran[:1])
+    assert len(found) == 1 and "`git status`" in found[0], found
+    twice = f"Done.\n\n## Evidence\n\n$ {E2E}\n{pasted}$ {E2E}\n"
+    assert len(_judged(tmp_path, "build/round-1.md", twice, [_call("ls", 0)])) == 1
+
+
 def test_the_latest_run_wins_whole_or_part(tmp_path) -> None:
     """263: a citation is judged by its latest run, whole or as a part whose exit the call tells:
     a later green `fix && X` clears an earlier red `X`, a later red `X` fails an earlier green
@@ -1983,6 +2045,15 @@ def test_a_copied_reply_is_named_copied(tmp_path) -> None:
     assert "ran none" in words and "replaced" in words and "this session" in words, words
 
 
+def test_a_session_that_ran_a_heredoc_citation_whole_copied_nothing(tmp_path) -> None:
+    """544 R1, 337 R8: a session that ran a citation going on after its heredoc ran it itself, so
+    a reply with the same citations as the one it replaced isn't copied."""
+    cited = [f"{E2E}\n{E2E_RUN}", DIFF]
+    replaced = [E2E, DIFF]
+    found = _replied(tmp_path, cited, [("s-2", "reask", [_call(cited[0], 0)])], replaced)
+    assert len(found) == 1 and factory.evidence.CITED_NEVER_RAN in found[0], found
+
+
 def test_a_reply_is_copied_only_when_its_session_ran_none_of_it(tmp_path) -> None:
     """337 R8: a reply is judged as today, never named copied, when its session ran a cited
     command itself, when its citations differ from the reply it replaced, when its record holds
@@ -2099,6 +2170,47 @@ def test_a_failed_call_s_move_away_still_leaves(tmp_path) -> None:
         found = _judged(tmp_path, "build/round-1.md", f"Done.\n\n## Evidence\n\n$ {home}\n",
                         [_call(f"cd {into} && false", 1), _call(PYTEST, 0)])  # fmt: skip
         assert len(found) == 1 and factory.evidence.CITED_NEVER_RAN in found[0], into
+
+
+def test_a_failed_call_s_move_into_a_scratch_directory_moves_nothing(tmp_path) -> None:
+    """544: 540's shape. A scratch-repo step that moved under `<tmp>` and exited non-zero, with no
+    reset line, leaves the session at home, so the command run bare after it, cited led by a `cd`
+    home, is judged by that run's own exit. The step itself still didn't run at home."""
+    step = "perl -ni -e 'print unless /^```/' spec.md && uv run sdlc.py vet --strict"
+    home = f"cd <path-to-clone>/.claude/worktrees/{NAME} && {PYTEST}"
+    for into in ("<tmp>/tmp.a1/host", '"<tmp>/tmp.a1/a host/"'):
+        moving = _call(f"cd {into} && {step}", 1, "001: spec.md is unfilled")
+        assert _tree_runs(tmp_path, home, [moving, _call(PYTEST, 0, "4 passed")]) == [], into
+        found = _tree_runs(tmp_path, home, [moving, _call(PYTEST, 1)])
+        assert len(found) == 1 and "its last run exited 1" in found[0], (into, found)
+        found = _tree_runs(tmp_path, f"cd <path-to-clone> && {step}", [moving])
+        assert len(found) == 1 and factory.evidence.CITED_NEVER_RAN in found[0], (into, found)
+
+
+def test_a_scratch_move_that_may_have_carried_still_leaves(tmp_path) -> None:
+    """544: with no reset line, a move under `<tmp>` still takes the session away when its call
+    exited 0, gave no exit or only echoed a non-zero one, when it isn't plainly under `<tmp>`, and
+    when the call moved elsewhere too; a failed one made while away brings nothing home; and a
+    failed move into another change's worktree or the main checkout reads as before."""
+    main = tmp_path / "repo"
+    home = f"cd <path-to-clone> && {PYTEST}"
+    scratch = "cd <tmp>/tmp.a1/host"
+    for before in (
+        [_call(f"{scratch} && true", 0)],
+        [_call(f"{scratch} && {ABSENT}", None, why="it ran in the background")],
+        [_call(f'{scratch} && false; echo "exit: $?"', 1, "exit: 1")],
+        [_call("cd <tmp>/../x && false", 1)],
+        [_call("cd <tmp>/$X && false", 1)],
+        [_call("cd <tmp>/`pwd` && false", 1)],
+        [_call("cd <tmp>/a\\b && false", 1)],
+        [_call("cd <tmp>x/y && false", 1)],
+        [_call(f"{scratch} && cd /opt/x && false", 1)],
+        [_call("cd /opt/x", 0), _call(f"{scratch} && false", 1)],
+        [_call(f"cd {main}/.claude/worktrees/002-other && false", 1)],
+        [_call(f"cd {main} && false", 1)],
+    ):
+        found = _tree_runs(tmp_path, home, [*before, _call(PYTEST, 0)])
+        assert len(found) == 1 and factory.evidence.CITED_NEVER_RAN in found[0], (before, found)
 
 
 REAL = "327-round-selector-runs-script"

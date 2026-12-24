@@ -723,10 +723,10 @@ spec.
   and its kin), credentials redacted and vouched for in the records ledger, and the script checks
   each citation against that record (`evidence_problems()`), never the reply's own lines. A
   citation the check refuses is a stop, and its mend names each one; a behaviour check's failing
-  command is its finding instead. The rules the check applies (a chain's parts,
-  `set -o pipefail`, a `! ` citation, a run the harness refused before it started, a `cd` home
-  after a trip elsewhere, a failed call's move inside the checkout, a copied reply, a record never
-  written) are `scripts/evidence.py`'s docstring.
+  command is its finding instead. The rules the check applies (a chain's parts, the lines after a
+  cited heredoc, `set -o pipefail`, a `! ` citation, a run the harness refused before it started, a
+  `cd` home after a trip elsewhere, a failed call's move inside the checkout or into a scratch
+  directory, a copied reply, a record never written) are `scripts/evidence.py`'s docstring.
   A shell call is a `Bash` one, or a `PowerShell` one where Windows gives a session
   that tool instead: each agent that runs commands lists both, the check reads both alike, and
   close counts each by its own name (`Bash:git:push`, `PowerShell:git:push`). A verdict or

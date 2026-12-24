@@ -66,7 +66,15 @@ spec.md` didn't. The call itself still didn't run at home. The same move in a ca
 or with no exit, or whose non-zero exit is only an echoed one (`; echo "exit: $?"`, the shell call
 itself exiting 0), takes the session away as before:
 the records show it carrying as often as not, and a failed move outside the checkout is read as
-before too.
+before too, but for one into a scratch directory.
+
+A move into a scratch directory (544). A failed call's move plainly under the system temp folder,
+`<tmp>/…` as the record writes it (`_scratch()`), leaves the session at home as one inside the
+checkout does: 540's behaviour record holds, in each of its three runs, a
+`cd <tmp>/…/host && … vet --strict` that exited 1 with no reset line, then a bare pytest naming the
+worktree's own `tests/…`, which passed. The harness resets a failed call's directory without saying
+so. That record shows `<tmp>` alone, so a failed move into any other folder outside the checkout,
+another change's worktree and the main checkout included, still takes the session away.
 
 A copied reply (337). A mending session (`mend`, `reask`, `land-mend`, `land-reask`) writes its
 reply over the one it answers, so before it does, `agent` keeps that reply's citations as a
@@ -157,6 +165,13 @@ with a quote left open, keys as ever. A refusal shows each non-ASCII space as it
 
 Multi-line citations (263). A citation whose quote or heredoc is still open at a line's end, or
 whose line ends in `\\`, reads on through the lines after it, as the shell would.
+
+Lines after a heredoc (544 R1). A citation that holds a heredoc may go on after its closing line,
+as 542's `cat > "$S/e2e.py" <<'EOF' … EOF` then `uv run … "$S/e2e.py"`, one call, did. The lines
+after it, up to the next `$ ` line, fence or `## ` heading (`_cited()`), are more of the command
+when the session ran it with all of them, and the citation is judged by that run. Else they are
+pasted output, and it is judged through its heredoc's closing line alone, so one no call ran
+either way is still never run. A copied reply's digest is of the citations read through that line.
 
 Negation (255). A citation led by `! ` expects the command after it to exit non-zero, run bare or
 negated, so a check that something is gone passes when nothing matches and fails while a match
@@ -645,6 +660,9 @@ def _undoubled(key: str) -> str:
 # `factory.py`'s `CLONE_MARK`, pinned by `tests/test_modules.py`.
 BARE_CLONE = "<path-to-clone>"
 BARE_CLONE_RE = re.compile(rf"{re.escape(BARE_CLONE)}(?!/\.claude/worktrees/)")
+# The system temp folder as `_placeholders()` writes it (544): `run_records.py`'s `TMP_MARK`, pinned
+# by the same test.
+BARE_TMP = "<tmp>"
 
 
 def _cloned(key: str, name: str | None) -> list[str]:
@@ -725,6 +743,20 @@ def _inside(arg: str, own: str) -> bool:
     return not (worktree or ".." in parts or "$" in rest or "`" in rest)
 
 
+def _scratch(arg: str) -> bool:
+    """Whether `arg`, the text after a `cd`, `pushd` or `popd`, plainly names a folder under the
+    system temp folder as the record writes it, `<tmp>/…` (544): one word with no `..` part and no
+    `$`, backtick or backslash. The main checkout and the session's own are marked first, so
+    neither, nor a worktree under the main one, is ever written so."""
+    try:
+        words = shlex.split(arg)
+    except ValueError:
+        return False
+    if len(words) != 1 or not words[0].startswith(f"{BARE_TMP}/"):
+        return False
+    return ".." not in words[0].split("/") and not any(c in arg for c in "$`\\")
+
+
 def _home_calls(calls: list[dict], own: str) -> list[dict]:
     """The calls of `calls` (refused ones already left out) that ran from the session's own
     checkout `own`, as the record writes it (305, 322 R6): those that started there
@@ -738,11 +770,13 @@ def _home_walk(calls: list[dict], own: str) -> tuple[list[dict], list[dict]]:
     session's own checkout `own`, whatever they moved to after (441), and of those the ones whose
     every move names `own` (`_home_calls()`). Each `## Run` starts at home. After a call, the
     session is home again when its output's last line is `CWD_RESET` naming `own`, or it moved
-    only home; it stays home when it was there and the call exited non-zero with every move home
-    or inside the checkout (`_inside()`, 337 D1: the committed records show a failed call's move
-    never carrying); else a move elsewhere leaves it away. Conservative: a `cd` elsewhere in a
-    subshell or a brace group counts as a move too, a call with no exit is read as one that moved,
-    and a move with no reset line keeps the session away, the harness's rule not guessed."""
+    only home; it stays home when it was there and the call exited non-zero with every move home,
+    inside the checkout (`_inside()`, 337 D1: the committed records show a failed call's move
+    never carrying) or into a scratch directory under `<tmp>` (`_scratch()`, 544: 540's record
+    shows the same there, with no reset line); else a move elsewhere leaves it away.
+    Conservative: a `cd` elsewhere in a subshell or a brace group counts as a move too, a call
+    with no exit is read as one that moved, and any other move with no reset line keeps the
+    session away, the harness's rule not guessed."""
     started, home, run, at_home = [], [], None, True
     for call in calls:
         if call["run"] != run:
@@ -761,7 +795,7 @@ def _home_walk(calls: list[dict], own: str) -> tuple[list[dict], list[dict]]:
         elif (
             at_home
             and failed
-            and all(h or _inside(a, own) for h, a in zip(moves, args, strict=True))
+            and all(h or _inside(a, own) or _scratch(a) for h, a in zip(moves, args, strict=True))
         ):
             pass
         elif moves:
@@ -835,13 +869,25 @@ def cited_commands(text: str) -> list[str] | None:
     """The commands a reply's `## Evidence` cites, in order, each once: every `$ <command>` line
     from the heading to the next `## ` heading outside a fence, or the reply's end, read on
     through the lines after it while it is still open (`_still_open()`: a `\\` at its end, a
-    quote or a heredoc not yet closed, 263). None when the reply has no `## Evidence`."""
+    quote or a heredoc not yet closed, 263). One that holds a heredoc ends here at its closing
+    line: whether the lines after it are more of the command or its pasted output only the
+    session's calls tell, so `_judged()` reads those too (`_cited()`, 544 R1). None when the reply
+    has no `## Evidence`."""
+    cited = _cited(text)
+    return None if cited is None else list(dict.fromkeys(command for command, _ in cited))
+
+
+def _cited(text: str) -> list[tuple[str, str]] | None:
+    """`cited_commands()`'s citations, each as `(command, longer)`, a pair once: `longer` is a
+    command that holds a heredoc with the lines after its closing one, up to the next `$ ` line,
+    fence line or `## ` heading outside a fence (544 R1), and `command` itself for any other."""
     lines = _lines(text)
     stripped = [line.strip() for line in lines]
     if EVIDENCE not in stripped:
         return None
     cited: list[str] = []
-    fence, going_on = None, False
+    after: list[str] = []
+    fence, going_on, trailing = None, False, False
     for line in lines[stripped.index(EVIDENCE) + 1 :]:
         s = line.strip()
         if going_on:
@@ -850,12 +896,16 @@ def cited_commands(text: str) -> list[str] | None:
             continue
         if s.startswith(("```", "~~~")):
             fence = None if fence and s.startswith(fence) else (fence or s[:3])
+            trailing = False
         elif fence is None and line.startswith("## "):
             break
         elif s.startswith("$ "):
             cited.append(s[2:])
-            going_on = _still_open(cited[-1])
-    return list(dict.fromkeys(c for c in cited if c.strip()))
+            after.append("")
+            going_on, trailing = _still_open(cited[-1]), True
+        elif trailing and s and HEREDOC_RE.search(cited[-1]):
+            after[-1] += "\n" + line
+    return list(dict.fromkeys((c, c + a) for c, a in zip(cited, after, strict=True) if c.strip()))
 
 
 def _heredoc_end(command: str, at: int, ends: list[tuple[str, bool, bool]]) -> int | None:
@@ -1308,18 +1358,21 @@ def _unsplit_run(calls: list[dict], key: str, name: str) -> tuple[dict, str] | N
     return None
 
 
-def _copied(text: str, calls: list[dict], cited: list[str], own: str, name: str) -> bool:
-    """Whether a reply citing `cited`, its record's `text` and its started `calls`, is copied
-    (337 R7, R8): the record's latest run names, by `Replaced:`, the digest of these very
-    citations (`citations_digest()`), and no call of a run of that run's session ran any of them.
+def _copied(
+    text: str, calls: list[dict], cited: list[tuple[str, str]], own: str, name: str
+) -> bool:
+    """Whether a reply citing `cited` (`_cited()`'s pairs), its record's `text` and its started
+    `calls`, is copied (337 R7, R8): the record's latest run names, by `Replaced:`, the digest of
+    these very citations (`citations_digest()`, of each `command`), and no call of a run of that
+    run's session ran any of them, read either way (544 R1).
     A record with no such line, from before 337 included, is never copied."""
     runs = record_runs(text)
-    if not cited or not runs or runs[-1]["replaced"] != citations_digest(cited):
+    if not cited or not runs or runs[-1]["replaced"] != citations_digest([c for c, _ in cited]):
         return False
     session = runs[-1]["session"]
     sessions = {run["run"] for run in runs if run["session"] == session}
     own_calls = [call for call in calls if call["run"] in sessions]
-    return not any(_ran_in(own_calls, _command_key(c), own, name) for c in cited)
+    return not any(_ran_in(own_calls, _command_key(c), own, name) for pair in cited for c in pair)
 
 
 def evidence_problems(root: Path, folder: Path, reply: Path, role: str) -> list[str]:
@@ -1416,11 +1469,11 @@ def _judged(root: Path, folder: Path, reply: Path, role: str) -> list[dict]:
     recorded = redacted_calls(read_evidence_record(record_text), shapes)
     calls = [call for call in recorded if not _refused(call)]
     refusals = [call for call in recorded if _refused(call)]
-    cited = cited_commands(factory._placeholders(factory._own_folder(text, folder.name), root))
+    cited = _cited(factory._placeholders(factory._own_folder(text, folder.name), root))
     if cited is None:
         return [_problem(f"{where} {EVIDENCE_NO_SECTION}: each command your claims rest on, as "
                          "`$ <command>`")]  # fmt: skip
-    cited = [_redacted(command, shapes) for command in cited]
+    cited = [(_redacted(command, shapes), _redacted(longer, shapes)) for command, longer in cited]
     printed = {_command_key(line) for call in recorded for line in _lines(call["output"])}
     last = {_command_key(call["command"]): call for call in calls}
     own = _own_checkout(root)
@@ -1488,9 +1541,20 @@ def _judged(root: Path, folder: Path, reply: Path, role: str) -> list[dict]:
                 return undone
         return run
 
-    for command in cited:
+    seen: set[str] = set()
+    for command, longer in cited:
         written = _command_key(command)
         key, rest, call, part, flip, why = found(written)
+        if longer != command:
+            # The lines after a heredoc are more of the command when a call ran them so, or, with
+            # the command alone never run, was refused so; else they are pasted output (544 R1).
+            more = found(_command_key(longer))
+            if more[2:4] != (None, None) or (more[5] and (call, part, why) == (None, None, None)):
+                command, written = longer, _command_key(longer)
+                key, rest, call, part, flip, why = more
+        if command in seen:
+            continue
+        seen.add(command)
         unrun = call is None and part is None
         if unrun and why is None and _command_key(f"$ {command}") in printed:
             continue

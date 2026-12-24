@@ -1,0 +1,3 @@
+# Decisions
+
+- [x] R1 (person, direction): Also fix the evidence reader for a cited command that holds a heredoc and goes on after it: 542's landing behaviour review (its worktree's reviews/land-1/behaviour.md, 2026-12-23) cited one `$ ` command that writes a script with `cat > "$S/e2e.py" <<'EOF'`, ends the heredoc with `EOF`, then runs `uv run ... "$S/e2e.py"` on the next line, all one shell call; the reader ended the cited command at the `EOF` line, so it matched nothing the session ran, and the reply was refused after its mend and again from a fresh session. Make that citation match the one call that ran it, with its exit, add a test in tests/test_evidence.py with this shape, and keep refusing a citation that matches no call.

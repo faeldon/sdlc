@@ -315,9 +315,10 @@ EVIDENCE_NAMES = {
     "evidence_record", "_indented", "evidence_run_text", "read_evidence_record",
     "write_evidence_record", "REPLACED", "RUN_FIELD_RE", "record_runs", "citations_digest",
     "_command_key", "BARE_CLONE", "BARE_CLONE_RE", "_cloned", "LEADING_CD_RE", "CD_MOVES_RE",
+    "BARE_TMP", "_scratch",
     "_home", "_own_checkout", "_home_cd", "CWD_RESET", "_home_calls", "_home_walk",
     "_home_run", "HEREDOC_RE", "_still_open",
-    "cited_commands",
+    "cited_commands", "_cited",
     "_heredoc_end", "command_parts",
     "_pipefail", "_piped", "_part_exit", "_part_run", "NEGATED", "_expected_run", "_flipped",
     "EVIDENCE_NO_SECTION", "EVIDENCE_CITES_NOTHING", "EVIDENCE_NO_RECORD",
@@ -2777,11 +2778,12 @@ def test_preview_cut_keeps_forty_lines(script: Path) -> None:
     assert cut == forty + "\n… 2 more lines, shown above"
 
 
-def test_the_evidence_clone_mark_is_the_factorys() -> None:
-    """305: the bare mark the evidence check reads a session's own checkout by is the one
-    `_placeholders()` writes."""
+def test_the_evidence_marks_are_the_factorys() -> None:
+    """305, 544: the marks the evidence check reads a session's own checkout and a scratch
+    directory by are the ones `_placeholders()` writes."""
     factory = _load("factory_clone_mark", FACTORY_PY)
     assert factory.evidence.BARE_CLONE == factory.run_records.CLONE_MARK
+    assert factory.evidence.BARE_TMP == factory.run_records.TMP_MARK
 
 
 def test_the_bands_figures_are_autopilots(tmp_path) -> None:
