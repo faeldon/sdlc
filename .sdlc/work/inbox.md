@@ -9,34 +9,6 @@ See .sdlc/work/532-pr-landing-hardening/notes.md in its commit.
 Theme: landing
 Raised 2026-12-23.
 
-## [2026-12-23-10] [idea] PR landing: each person's register and retrospectives on a branch of their own
-
-When a team lands through pull requests, each person's register and retrospective reports live
-on their own register branch (sdlc/register/<login>) in the shared repo, never on the base
-branch: inbox-commit, close and retro commit there, retro proposes direction and product doc
-edits as a pull request, change numbers come from GitHub issues, and working alone is unchanged.
-In PR mode every shared file on a protected base is trouble today: register ids from
-`next_entry_ids()` collide across clones, inbox.md conflicts between branches, and the register
-and retrospective commits can't land on a protected base at all. Change branches then carry only
-the change. Retro's inputs stay shared (each `Close` commit's trailers, `Sdlc-Fixes:` included);
-only the register's own figures and retro's record become personal. Triage warns, never hides,
-when an issue is already claimed by a change or triaged by someone else. Forks and handing over a
-change midway were weighed and left out.
-Theme: landing
-Raised 2026-12-23.
-
-## [2026-12-23-11] [idea] PR landing: a team retrospective across every register branch
-
-A team retrospective that reads every sdlc/register/* branch (open bugs, retired bugs, seed
-follow-through, each person's reports) into one summary across the team. Once each person's
-register and retrospectives live on their own branch (2026-12-23-10), a person's retro sees only
-their own register figures, while what every landed change records is already shared on the base
-branch. This gathers the personal parts back together for the team, by git reads of those
-branches alone, without making any of them shared files again.
-After: 2026-12-23-10
-Theme: landing
-Raised 2026-12-23.
-
 ## [2026-12-23-13] [idea] Grill an unclear idea before filing it, and split one into several seeds
 
 /sdlc:idea offers a grilling before filing an idea that is ambiguous or complex and wasn't
@@ -211,3 +183,57 @@ Paths: scripts/trackers/github.py
 Cost: S
 Value: med
 Raised by: 547-closing-list-markers-and-board-alias
+
+## [2026-12-24-17] [idea] The register behind one interface, filed through the script
+
+Every read and write of the register goes through `sdlc.py`: `/sdlc:idea`, `/sdlc:bug` and `/sdlc:triage` file, edit and retire entries by a script command instead of `Edit`, and close and the factory's landing reach it the same way. No behaviour changes; it is the base a GitHub-issues register plugs into, for teams landing through pull requests.
+Theme: register
+Raised 2026-12-24.
+
+## [2026-12-24-18] [idea] A register on GitHub issues, for repos on the GitHub tracker
+
+An opt-in backend: each idea and bug an issue labelled by kind, theme and priority, with `After:` as GitHub's "blocked by"; nits one issue per theme, each nit a comment; a seed's notes a comment approved at filing. Reads are cached, close's register step becomes safe to rerun, and building a seed turns its issue into the change's issue.
+After: 2026-12-24-17
+Theme: register
+Raised 2026-12-24.
+
+## [2026-12-24-19] [idea] Triage with the issue register labels and grills, never copies
+
+With seeds on issues, an issue someone filed and a seed the plugin filed are the same object. Triage labels it, asks its author what is unclear, and records its verdict on the issue itself, so a teammate's machine never offers it again.
+After: 2026-12-24-18
+Theme: register
+Raised 2026-12-24.
+
+## [2026-12-24-20] [idea] Retro reads the issue register's history
+
+After a repo moves its register to issues, the retrospective reads filed, retired, fixed and escaped from issue events, team-wide, and git history for the windows before, saying where it switched.
+After: 2026-12-24-18
+Theme: register
+Raised 2026-12-24.
+
+## [2026-12-24-21] [idea] Move a repo's register to GitHub issues in one approved step
+
+A command, `sdlc.py register --to github`, behind one yes listing every entry: each open entry filed as an issue, an old-id-to-issue map so a rerun files nothing twice, every `After:`, `Groups:` and `idea:` line naming an old id rewritten, and `inbox.md` taken out of the tree in the same change.
+After: 2026-12-24-18
+Theme: register
+Raised 2026-12-24.
+
+## [2026-12-24-22] [idea] The retrospective, setup's commit and a drop's record go through a pull request
+
+Where `[git] land` is `"pr"`, a protected base takes none of the commits these make on the local base today. Each goes up as its own pull request, as release does now, so each developer's retrospective proposes its direction and product edits where code is reviewed.
+Theme: landing
+Raised 2026-12-24.
+
+## [2026-12-24-23] [idea] Landing through pull requests requires the issue register, and pr-check covers a switch from solo
+
+A repo that starts solo and later turns on `land = "pr"` is the common path. `pr-check` adds the register on issues (or the command that moves it), GitHub's next issue number above every change number history used, and the factory's refusal of pull-request mode.
+After: 2026-12-24-21, 2026-12-24-22
+Theme: landing
+Raised 2026-12-24.
+
+## [2026-12-24-24] [idea] The factory lands through pull requests
+
+`/sdlc-factory:land` and autopilot refuse a repo whose `[git] land` is `"pr"`, so a solo user who built with the factory loses its landing the day they switch. The train proposes each change through close's pull-request path and finishes it once GitHub merges.
+After: 2026-12-24-17
+Theme: landing
+Raised 2026-12-24.
