@@ -89,7 +89,7 @@ CLOSING_NAMES = {
     # 534: a release's own ending through a pull request.
     "_ReleasePr",
     "_release_pr",
-    "_forget_release",
+    "_leave_proposal",
     # 535: what `checkout` asks of close: the remote, and the record of a proposal made elsewhere.
     "_ask_remote",
     "proposed_entry",

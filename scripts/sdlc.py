@@ -5464,7 +5464,9 @@ def proposal_said(
 # key of the plan a yes covered, and `late`, the changes it named that landed after the proposal;
 # `asked`, the `version` and `unit` it was proposed with; `was`, what the commit still pushed holds
 # while its replacement isn't; `seen`, the tracker's last answer and when. Written by release alone,
-# under `_main_lock()`, and gone with the release; `status` only reads it.
+# under `_main_lock()`, and gone with the release; `status` only reads it. When a release made here
+# after a closed pull request leaves `RELEASE_BRANCH` on the remote, `PROPOSED_REF` alone stays, on
+# release's own commit there, so the next proposal replaces it (543).
 RELEASE_RECORD = "sdlc-release.json"
 # The one branch a release is pushed as, whatever its version: a version that changes while it waits
 # keeps its pull request. Never a local branch: `PROPOSED_REF` keeps its commit.
@@ -9940,10 +9942,23 @@ def _release_refusals(root: Path, home: Path, cfg: dict) -> list[str]:
     return refusals
 
 
+def _others(home: Path, *flags: str) -> set[str] | None:
+    """The files git doesn't track, by path from the repo root, the ignored ones too without
+    `--exclude-standard`; None when git can't say. Read while a release's files stand edited, so a
+    name that isn't UTF-8 has its odd bytes replaced, where `_git()` would raise (543)."""
+    try:
+        made = subprocess.run(
+            ["git", "-C", str(home), "ls-files", "--others", *flags, "-z"], capture_output=True,
+            encoding="utf-8", errors="replace", check=True, env=git_env(),
+        )  # fmt: skip
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return None
+    return {p for p in made.stdout.split("\0") if p}
+
+
 def _untracked(home: Path) -> set[str]:
     """The untracked files git doesn't ignore, by path from the repo root."""
-    out = _git(home, "ls-files", "--others", "--exclude-standard", "-z") or ""
-    return {p for p in out.split("\0") if p}
+    return _others(home, "--exclude-standard") or set()
 
 
 def _put_back(home: Path, paths: list[str]) -> None:
@@ -10108,6 +10123,8 @@ class _Release:
         self.created: list[str] = []  # files its edits wrote that weren't there
         self.strays: set[str] = set()  # what was untracked as the first `after_bump` ran
         self.bumped = False  # whether an `after_bump` has run
+        self.proposed = False  # whether it goes through a pull request, off this checkout
+        self.here: set[str] | None = None  # for such a one, `strays` with what git ignored too
 
     @property
     def subject(self) -> str:
@@ -10246,7 +10263,10 @@ def _restore_release(rel: _Release, built: bool = False) -> None:
     the same release to make. A new file `after_bump` staged is left untracked and listed,
     whichever step failed: only the release's own files are, never what `prepare` built. Once a
     commit off the checkout holds them (`built`), each file HEAD lacks goes from the disk instead,
-    where it would stop the fast-forward that brings that commit in."""
+    where it would stop the fast-forward that brings that commit in. A release through a pull
+    request that failed (`proposed`) removes such a new file too, or its rerun would refuse it as
+    the person's: only one git shows now and that wasn't here before the command, ignored or not
+    (543)."""
     home, report = rel.home, rel.report
     _put_back(home, report["files"])
     gone = list(rel.created)
@@ -10259,6 +10279,10 @@ def _restore_release(rel: _Release, built: bool = False) -> None:
     if "untracked" in report:
         now = _untracked(home)
         left = {p for p in report["files"] if p in now}
+        if rel.here is not None:
+            for rel_path in left - rel.here:
+                (home / rel_path).unlink(missing_ok=True)
+            left &= rel.here
         report["untracked"] = sorted(set(report["untracked"]) | left)
 
 
@@ -10299,6 +10323,10 @@ def _after_bump(rel: _Release, p: dict) -> str | None:
     before = _untracked(home)
     if not rel.bumped:
         rel.strays, rel.bumped = before, True
+        if rel.proposed:
+            # A new `.gitignore` the command writes can show a file git ignored until then. A list
+            # git couldn't give stays None, and nothing is removed by it.
+            rel.here = _others(home)
     _, err = _run_release_command(home, p["after_bump"], _release_key(p, "after_bump"))
     report["files"] += [f for f in _tracked_changes(home) if f not in report["files"]]
     if err:
@@ -10373,7 +10401,8 @@ def cmd_release(
 
     With `[git] land = "pr"` on the base branch, or a release already proposed, the commit goes
     through a pull request instead (`closing._release_pr()`), and a later run tags what GitHub
-    merged; `approved` is that way's flag."""
+    merged. `approved` is the key of what the question named: that way's plan, or, here, the
+    branch a closed pull request left, which this release deletes (`closing._leave_proposal()`)."""
     home = main_root(root)
     cfg, _, parsed = load_config(home)
     refused = _release_refusals(root, home, cfg)
@@ -10391,6 +10420,8 @@ def cmd_release(
             return code
     rel = _release_plan(home, cfg, refused, version, unit, metrics)
     report, refusals = rel.report, rel.report["refusals"]
+    if in_flight and r.leftover:
+        report["leftover"] = r.leftover
 
     def emit(code: int) -> int:
         print(json.dumps(report, indent=2, ensure_ascii=False))
@@ -10422,7 +10453,10 @@ def cmd_release(
     if (cases := _release_cases(home)) is not None:
         report["cases"] = cases
     if check_only:
-        report["skipped"] = [f"{name} (--check)" for name, _ in steps]
+        names = [name for name, _ in steps]
+        if in_flight and r.leftover and r.leftover["deletes"]:
+            names.append("delete branch")
+        report["skipped"] = [f"{name} (--check)" for name in names]
         return emit(0)
     for i, (name, step) in enumerate(steps):
         if err := step():
@@ -10432,7 +10466,7 @@ def cmd_release(
         report["done"].append(name)
     if in_flight:
         # One whose pull request was closed, with the key back at `local`: this release is it.
-        closing._forget_release(home, report)
+        closing._leave_proposal(r, report)
     if report["push"]["on"]:
         # The release is made either way: a push that fails is said, and publish finishes it.
         trunk = cfg["git"]["base"]
@@ -10454,7 +10488,11 @@ def cmd_release(
     arg("--version", help="release as X.Y.Z instead of the computed version"),
     arg("--unit", help="release this one release unit alone, in a repo with [[release.unit]]"),
     arg("--metrics", action="store_true", help=METRICS_HELP),
-    arg("--approved", help="the key `--check` gave with its question, through a pull request"),
+    arg(
+        "--approved",
+        help="the key `--check` gave with what its question named: a "
+        "release through a pull request, or the branch a closed one left (`leftover`)",
+    ),
 )
 def cli_release(root: Path, home: Path, args) -> int:
     return cmd_release(

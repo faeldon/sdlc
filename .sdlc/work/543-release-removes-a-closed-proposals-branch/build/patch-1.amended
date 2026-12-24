@@ -1,0 +1,2 @@
+scripts/sdlc.py
+tests/test_release_pull_request.py

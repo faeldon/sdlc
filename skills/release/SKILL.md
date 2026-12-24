@@ -98,6 +98,11 @@ changes, its `notes`, its `tag` and its `files`), then `held` (the units left ou
 each says what it needs (the main checkout, on `main`, committed; a tag that doesn't exist yet;
 something with an impact other than `none`).
 
+When `leftover` is in the output, an earlier release's pull request ended without merging and left
+its branch, `sdlc-release`, on the remote. Show `leftover.deletes`, what this release will also
+delete, or, when that is null, `leftover.why` the branch stays and the `leftover.command` that
+removes it, which the human runs.
+
 When `cases` is in the output (only in this plugin's own repo), show when the skills' cases last
 ran in full (`last_full`: its run, whether it `passed`, any `failed`, and the Claude Code version
 it ran on, beside `claude`, the one installed now), or that they never have. With two or more runs
@@ -127,7 +132,9 @@ what it changes, commit "Release <next>"…`. With `prepare` set, say it after t
 <prepare> to build what publish will upload, commit "Release <next>"…`. With `push.on`, end
 with `…and tag it <tag>, then push <git.base> and <tag> to <remote>?` in place of `Nothing is
 pushed.`, with units `…and tag each, then push <git.base> and each tag to <remote>?`: a pushed
-release reaches whoever installs from the remote. With `cases`, say where the
+release reaches whoever installs from the remote. With `leftover.deletes` set, end it with `…, and
+<leftover.deletes>?`, the script's words as they are, and put them in each yes option's `preview`
+too: the branch is deleted only on a yes that named it. With `cases`, say where the
 skills' cases stand before the options: `…with the skills' cases last run in full <date>, <passed
 or the cases that failed>` or `…with the skills' cases never run in full`.
 
@@ -154,7 +161,9 @@ is a new plan: run Step 1 again with `--version` and ask again.
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py release
 ```
 
-With `--unit <unit>` and `--version X.Y.Z` exactly as approved, if either was. Exit 0 is `done`:
+With `--unit <unit>` and `--version X.Y.Z` exactly as approved, if either was, and
+`--approved <leftover.approves>` only after a yes to a question that named `leftover.deletes`:
+without it the release is made and the branch stays. Exit 0 is `done`:
 the version files, the changelog when configured, the `after_bump` command when configured, the
 `prepare` command when configured, the commit, the tag (one per unit, with units), the `note` of
 what was prepared, and `push` when it pushed. A failed push never fails the release:
@@ -174,6 +183,10 @@ Report the version, the commit and tag, the notes, and what was prepared (`prepa
   it is pushed, `git tag -d <tag> && git reset --keep HEAD~1` takes the release back, a command
   the human runs, not this skill. Say plainly that nothing was pushed, and end with
   **`/sdlc:publish`**, now or once the release has been looked at.
+
+With `delete branch` in `done`, say the branch a closed pull request left is gone from the remote.
+With `branch_left`, say it as printed: why the branch is still there, and the one command that
+removes it, the human's to run. The release is made either way.
 
 If the output's `retro_due.due` is true, add one line after it: a retrospective is due, its `why`,
 and **`/sdlc:retro`** once this release is published. Don't run it: that's the human's call.

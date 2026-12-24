@@ -772,6 +772,29 @@ def test_a_release_s_pull_request_question_is_the_script_s() -> None:
     assert step0.index("`in_flight`") < step0.index("Three answers mean")
 
 
+def test_release_deletes_a_leftover_only_on_the_yes_that_named_it() -> None:
+    """543 R12: the branch a closed pull request left is shown in Step 1, named in the one WAIT's
+    question and its preview in the script's words, deleted by a key given only after that yes, and
+    reported when it stays."""
+    text = (ROOT / "skills" / "release" / "SKILL.md").read_text(encoding="utf-8")
+    assert len(re.findall(r"^#+ .*WAIT", text, re.M)) == 1
+    parts = [
+        " ".join(p.split()) for p in re.split(r"^## (?:Step \d|Out of scope)", text, flags=re.M)
+    ]
+    show, ask, run, report = parts[2:6]
+    for name in ("`leftover`", "`leftover.deletes`", "`leftover.why`", "`leftover.command`"):
+        assert name in show, name
+    assert "end it with `…, and <leftover.deletes>?`" in ask
+    assert "put them in each yes option's `preview` too" in ask
+    assert "only on a yes that named it" in ask
+    assert (
+        "`--approved <leftover.approves>` only after a yes to a question that named "
+        "`leftover.deletes`" in run
+    )
+    assert "leftover.approves" not in show + ask + report
+    assert "`branch_left`" in report and "`delete branch` in `done`" in report
+
+
 def _function(source: str, name: str) -> str:
     return source.split(f"\ndef {name}(")[1].split("\ndef ")[0]
 
@@ -797,7 +820,7 @@ LEASE = "f\"--force-with-lease={ref}:{expected or ''}\""
 
 
 # Who may call `_push_change()`: close's proposal, of a change's own branch, and release's (534), of
-# `sdlc-release`, which its finish deletes.
+# `sdlc-release`, which its finish deletes, or the local release after a closed one (543).
 LEASED_CALLERS = {"_propose", "_propose_release", "_drop_release_branch"}
 
 
@@ -859,8 +882,9 @@ def test_only_the_named_steps_push() -> None:
     """The production gate: no skill pushes, and the script pushes in two functions. `_push()`,
     never forced, is called by publish behind its own approval, and by close and release only when
     `git.push` names them, behind the question each already asks. `_push_change()` (527), leased,
-    is called by close, of the change's own branch, and by release (534), of `sdlc-release`, when
-    the repo lands through a pull request. Ship never pushes."""
+    is called by close, of the change's own branch, and by release (534), of `sdlc-release`, for
+    what lands through a pull request, or was closed there (543 R13), whose branch only
+    `_leave_proposal()` deletes, once it has read `git.push`. Ship never pushes."""
     for skill in SKILLS:
         rules = [r for r in _bash_rules(skill) if "push" in r]
         pushes = [c for c in _block_commands(_skill_text(skill)) if "git push" in c]
@@ -876,6 +900,9 @@ def test_only_the_named_steps_push() -> None:
     assert _callers_of(sources, "_close_pr") == {"cmd_close"}
     assert _callers_of(sources, "_propose_release") == {"_release_pr"}
     assert _callers_of(sources, "_release_pr") == {"cmd_release"}
+    drops = _callers_of(sources, "_drop_release_branch")
+    assert drops == {"_finish_release", "_leave_proposal"}, drops
+    assert _callers_of(sources, "_leave_proposal") == {"cmd_release"}
 
     # Close pushes in its own `push` step (172), which only its run of the steps calls, once
     # `_close_preview()` has read `git.push` through `_push_plan()`. Release pushes the tags of one
@@ -884,7 +911,7 @@ def test_only_the_named_steps_push() -> None:
     assert callers == {"cmd_publish", "_step_push", "cmd_release", "_push_tags"}, callers
     assert _callers_of(sources, "_push_tags") == {"_finish_release"}
     assert _callers_of(sources, "_step_push") == {"_run_close_steps"}
-    for name in ("_close_preview", "_release_plan", "_push_tags"):
+    for name in ("_close_preview", "_release_plan", "_push_tags", "_leave_proposal"):
         text = _defining(sources, name)
         assert "_push_plan(" in _function(text, name), f"{name} pushes without git.push"
 

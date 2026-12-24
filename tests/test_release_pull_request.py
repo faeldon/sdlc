@@ -5,6 +5,7 @@ and the merges GitHub makes are `test_pull_request.py`'s; a landed change is bui
 from __future__ import annotations
 
 import json
+import re
 import shlex
 import shutil
 import subprocess
@@ -319,10 +320,96 @@ def test_a_stray_file_after_bump_stages_is_never_taken(tmp_path, fake, remote, c
     assert _git(root, "status", "--porcelain", "--untracked-files=no") == ""
     assert _refs(remote) == before and _record(root) is None
     (root / "mine.txt").unlink()
-    (root / "lock.txt").unlink()
     assert _release(root, capsys)[0] == 0
     added = _git(remote, "show", "--diff-filter=A", "--name-only", "--format=", BRANCH)
     assert added.splitlines() == ["CHANGELOG.md", "lock.txt"]
+
+
+@pytest.mark.parametrize("fails", ["after_bump", "prepare", "commit", "stray"])
+def test_a_failed_proposal_removes_what_after_bump_created(
+    tmp_path, fake, remote, capsys, monkeypatch, fails
+) -> None:
+    """543 R15: a new file `after_bump` staged goes as the rest is put back, whichever step failed,
+    so the rerun isn't refused for it and proposes once the cause is fixed."""
+    fixed, mine = tmp_path / "fixed", "mine.txt"
+    until = f"test -e {shlex.quote(str(fixed))}"
+    bump = "mkdir -p gen && echo new > gen/lock.txt && git add -A"
+    more = f'after_bump = "{bump}{f" && {until}" if fails == "after_bump" else ""}"\n'
+    more += f'prepare = "{until}"\n' if fails == "prepare" else ""
+    root = _repo(tmp_path, _config(more=LOG + more))
+    before = _refs(remote)
+    said = {"commit": "commit failed", "stray": mine}.get(fails, "exited 1")
+    with monkeypatch.context() as m:
+        if fails == "commit":
+            m.setattr(closing, "_release_commit", lambda r: ("", "commit failed: no"))
+        elif fails == "stray":
+            (root / mine).write_text("my own\n", encoding="utf-8")
+        out = _refused(root, capsys, said)
+    assert not (root / "gen" / "lock.txt").exists()
+    assert "gen/lock.txt" not in out["untracked"]
+    status = _git(root, "status", "--porcelain")
+    assert status == ("?? mine.txt" if fails == "stray" else ""), status
+    assert _refs(remote) == before and _record(root) is None
+    fixed.touch()
+    (root / mine).unlink(missing_ok=True)
+    code, out = _release(root, capsys)
+    assert code == 0 and out["state"] == "proposed", out
+    added = _git(remote, "show", "--diff-filter=A", "--name-only", "--format=", BRANCH)
+    assert added.splitlines() == ["CHANGELOG.md", "gen/lock.txt"]
+
+
+@pytest.mark.parametrize("why", ["untracked", "ignored", "shown"])
+def test_a_failed_proposal_keeps_what_may_be_the_person_s(
+    tmp_path, fake, remote, capsys, why
+) -> None:
+    """543 R16: a file here before the release stays, whether git showed it, ignored it and the
+    command forced it in, or ignored it until the command's own new `.gitignore`."""
+    bump = {"untracked": "git add -A", "ignored": "git add -f conf/my.env",
+            "shown": "echo '!my.env' > conf/.gitignore && git add -A"}[why]  # fmt: skip
+    root = _repo(tmp_path, _config(more=LOG + f'after_bump = "{bump} && exit 3"\n'))
+    if why != "untracked":
+        (root / ".gitignore").write_text(".claude/worktrees/\n*.env\n", encoding="utf-8")
+        _git(root, "commit", "-q", "-am", "Ignore env files")
+        _git(root, "push", "-q", "origin", "main")
+    mine = root / "conf" / "my.env"
+    mine.parent.mkdir()
+    mine.write_text("my own\n", encoding="utf-8")
+    _refused(root, capsys, "exited 3")
+    assert mine.exists() and mine.read_text(encoding="utf-8") == "my own\n"
+    assert _git(root, "status", "--porcelain", "--untracked-files=no") == ""
+    assert not (root / "conf" / ".gitignore").exists()
+
+
+@pytest.mark.parametrize("ignored", [True, False])
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_name_that_isn_t_utf_8_never_stops_a_proposal(
+    tmp_path, fake, remote, capsys, monkeypatch, ignored, fails
+) -> None:
+    """543 D2: an untracked file whose name isn't UTF-8, ignored or not, is read as the release's
+    files stand edited: it goes on, or puts them back when its command fails. The name is added to
+    what git lists, as bytes, since not every disk takes one."""
+    bump = "echo new > lock.txt && git add lock.txt" + (" && exit 3" if fails else "")
+    root = _repo(tmp_path, _config(more=LOG + f'after_bump = "{bump}"\n'))
+    run, added = subprocess.run, []
+
+    def listing(args, *rest, **more):
+        others = isinstance(args, list) and {"ls-files", "--others"} <= set(args)
+        if not others or (ignored and "--exclude-standard" in args):
+            return run(args, *rest, **more)
+        encoding, errors = more.pop("encoding"), more.pop("errors", None)
+        made = run(args, *rest, **more)
+        added.append(args)
+        made.stdout = (made.stdout + b"caf\xe9.log\0").decode(encoding, errors or "strict")
+        made.stderr = made.stderr.decode(encoding, errors or "strict")
+        return made
+
+    with monkeypatch.context() as m:
+        m.setattr(subprocess, "run", listing)
+        code, out = _release(root, capsys)
+    assert added and code == (1 if fails else 0), out
+    assert ("exited 3" in " ".join(out["refusals"])) is fails and out["untracked"] == []
+    assert _git(root, "status", "--porcelain") == "" and not (root / "lock.txt").exists()
+    assert (_record(root) is None) is fails
 
 
 def _set_config(root: Path, text: str) -> None:
@@ -980,20 +1067,333 @@ def test_a_closed_pull_request_reopened_is_waited_on_again(tmp_path, fake, remot
         assert code == 0 and out["state"] == "proposed" and out["pr"]["number"] == n, out
 
 
+def _closed(tmp_path: Path, capsys, fake, config: str | None = None) -> tuple[Path, str, int]:
+    """A release proposed, closed without merging, and the key back at `local`: the repo, the
+    commit left on the remote's branch and the pull request's number."""
+    root = _repo(tmp_path)
+    _yes(root, capsys)
+    left, n = _record(root)["commit"], _shut(fake)
+    _set_config(root, config or _config("local"))
+    return root, left, n
+
+
+def _branch(remote: Path) -> str | None:
+    """The commit the release's branch is at on the remote."""
+    refs = dict(ref.split() for ref in _refs(remote).splitlines())
+    return refs.get(f"refs/heads/{BRANCH}")
+
+
+def _removed_by_its_command(root: Path, remote: Path, said: str) -> None:
+    """The one command `branch_left` prints takes the branch off the remote."""
+    commands = re.findall(r"`(git push [^`]+)`", said)
+    assert len(commands) == 1 and _branch(remote) is not None, said
+    subprocess.run(shlex.split(commands[0]), cwd=root, check=True, capture_output=True)
+    assert _branch(remote) is None
+
+
+def _made_here(root: Path) -> None:
+    """The local release is made, and nothing says one is in flight."""
+    assert _tags(root)["v0.5.0"] == _git(root, "rev-parse", "main")
+    assert _record(root) is None and sdlc.release_proposal(root) is None
+
+
 def test_a_closed_one_with_the_key_at_local_is_released_here(
     tmp_path, fake, remote, capsys
 ) -> None:
-    """R15: the next release is a local one, and the record goes once it is made, never before."""
-    root = _repo(tmp_path)
-    _yes(root, capsys)
-    _shut(fake)
-    _set_config(root, _config("local"))
+    """R15: the next release is a local one, and the record goes once it is made, never before. 543
+    R3, R9: with no yes for the branch it left, that stays, and the ref that knows its commit."""
+    root, left, _ = _closed(tmp_path, capsys, fake)
     code, out = _release(root, capsys, check_only=True)
     assert code == 0 and not NEW_KEYS & set(out) and _record(root) is not None, out
     code, out = _release(root, capsys)
     assert code == 0 and "commit" in out["done"], out
-    assert _tags(root)["v0.5.0"] == _git(root, "rev-parse", "main")
-    assert _record(root) is None and REF not in _refs(root)
+    _made_here(root)
+    assert _branch(remote) == left == _git(root, "rev-parse", REF)
+
+
+def test_a_closed_one_s_branch_is_deleted_on_the_yes_that_named_it(
+    tmp_path, fake, remote, capsys
+) -> None:
+    """543 R1: `--check` names the branch the closed pull request left, and a run given its key
+    makes the local release and deletes it."""
+    root, left, n = _closed(tmp_path, capsys, fake)
+    shown = _check(root, capsys)
+    said = shown["leftover"]
+    assert said["deletes"] == (
+        f"delete {BRANCH} from origin, where #{n}, closed without merging, left it"
+    )
+    assert (said["branch"], said["remote"], said["sha"], said["number"], said["why"]) == (
+        BRANCH, "origin", left, n, None,
+    )  # fmt: skip
+    assert "delete branch (--check)" in shown["skipped"]
+    code, out = _release(root, capsys, approved=said["approves"])
+    assert code == 0 and "delete branch" in out["done"] and "branch_left" not in out, out
+    _made_here(root)
+    assert _branch(remote) is None and REF not in _refs(root)
+    assert _tags(remote)["v0.5.0"] == _git(remote, "rev-parse", "main")
+
+
+@pytest.mark.parametrize("when", ["before", "after", "last"])
+def test_a_commit_somebody_pushed_is_never_deleted(
+    tmp_path, fake, remote, capsys, monkeypatch, when
+) -> None:
+    """543 R2: pushed before `--check`, after it, or between the branch's last reading and the
+    deletion, whose lease refuses it: the release is made, the branch stays and the commit is
+    listed. R11: the ref never takes it for release's own, so the next proposal is refused."""
+    root, left, _ = _closed(tmp_path, capsys, fake)
+    clone = pr._teammate(tmp_path, remote)
+
+    def theirs() -> str:
+        return pr._push_theirs(clone, BRANCH, {"a.txt": "x"}, "Their fixup")
+
+    if when == "before":
+        tip = theirs()
+    said = _check(root, capsys)["leftover"]
+    assert (said["deletes"] is None) is (when == "before") is (said["approves"] is None)
+    if when == "after":
+        tip = theirs()
+    elif when == "last":
+        push, pushed = closing._push_change, []
+
+        def late(*args):
+            pushed.append(theirs())
+            return push(*args)
+
+        monkeypatch.setattr(closing, "_push_change", late)
+    code, out = _release(root, capsys, approved=said["approves"])
+    if when == "last":
+        (tip,) = pushed
+    assert code == 0 and "delete branch" not in out["done"], out
+    _made_here(root)
+    assert _branch(remote) == tip
+    assert "Their fixup" in out["branch_left"] and "release again" not in out["branch_left"]
+    assert "Release 0.5.0" not in out["branch_left"], "release's own commit isn't theirs"
+    assert _git(root, "rev-parse", REF) == left != tip
+    _back_to_pr(root)
+    _refused(root, capsys, "Their fixup", "never overwrites")
+    assert _branch(remote) == tip and _record(root) is None
+    _removed_by_its_command(root, remote, out["branch_left"])
+
+
+@pytest.mark.parametrize("how", ["on top", "rebased", "on a remake"])
+def test_only_their_commits_are_listed(tmp_path, fake, remote, capsys, monkeypatch, how) -> None:
+    """543 R2, R5: neither release's own commit, though its push was never recorded, nor the base
+    branch's is listed as one somebody else pushed."""
+    root = _repo(tmp_path)
+    if how == "on a remake":
+        _yes(root, capsys)
+        _register(root)
+    with monkeypatch.context() as m:
+        _killed(m, closing, "_push_change", False)
+        with pytest.raises(Stopped):
+            _release(root, capsys)
+    entry = _record(root)
+    assert entry["pushed"] != entry["commit"] == _branch(remote)
+    if how == "on a remake":
+        _shut(fake)
+    _set_config(root, _config("local"))
+    clone = pr._teammate(tmp_path, remote)
+    if how == "rebased":
+        _git(clone, "checkout", "-q", "-B", "work", "origin/main")
+        _git(clone, "commit", "-q", "--allow-empty", "-m", "Their fixup")
+        _git(clone, "push", "-q", "--force", "origin", f"work:{BRANCH}")
+    else:
+        pr._push_theirs(clone, BRANCH, {"a.txt": "x"}, "Their fixup")
+    tip = _branch(remote)
+    code, out = _release(root, capsys)
+    assert code == 0 and _branch(remote) == tip, out
+    listed = out["branch_left"].split("didn't push: ")[1].split(". Keep what")[0]
+    assert listed.endswith(": Their fixup") and ";" not in listed, listed
+    _removed_by_its_command(root, remote, out["branch_left"])
+
+
+@pytest.mark.parametrize("key", [None, "0123456789abcdef"])
+def test_no_branch_is_deleted_without_its_yes(tmp_path, fake, remote, capsys, key) -> None:
+    """543 R3: no key, or one of another question."""
+    root, left, _ = _closed(tmp_path, capsys, fake)
+    assert _check(root, capsys)["leftover"]["deletes"]
+    code, out = _release(root, capsys, approved=key)
+    assert code == 0 and "delete branch" not in out["done"] and _branch(remote) == left, out
+    _made_here(root)
+    assert "no yes named" in out["branch_left"]
+    _removed_by_its_command(root, remote, out["branch_left"])
+
+
+def test_git_push_off_deletes_nothing(tmp_path, fake, remote, capsys) -> None:
+    """543 R4: `git.push` without release: `--check` says why the branch stays, and a run with the
+    key it would have had pushes nothing at all."""
+    root, _, _ = _closed(tmp_path, capsys, fake)
+    key = _check(root, capsys)["leftover"]["approves"]
+    _set_config(root, _config("local").replace("[git]\n", "[git]\npush = []\n"))
+    before = _refs(remote)
+    said = _check(root, capsys)["leftover"]
+    assert said["deletes"] is None and said["approves"] is None
+    assert "git.push doesn't name release" in said["why"]
+    code, out = _release(root, capsys, approved=key)
+    assert code == 0 and _refs(remote) == before, out
+    _made_here(root)
+    assert "git.push doesn't name release" in out["branch_left"]
+    _removed_by_its_command(root, remote, out["branch_left"])
+
+
+def test_a_remote_that_refuses_deletions_keeps_the_branch(tmp_path, fake, remote, capsys) -> None:
+    """543 R5: what the remote said is why, and the command works once it allows them."""
+    root, left, _ = _closed(tmp_path, capsys, fake)
+    _git(remote, "config", "receive.denyDeletes", "true")
+    key = _check(root, capsys)["leftover"]["approves"]
+    code, out = _release(root, capsys, approved=key)
+    assert code == 0 and _branch(remote) == left and "push" in out["done"], out
+    _made_here(root)
+    assert "couldn't be deleted" in out["branch_left"]
+    _git(remote, "config", "receive.denyDeletes", "false")
+    _removed_by_its_command(root, remote, out["branch_left"])
+
+
+@pytest.mark.parametrize("why", ["gone", "unread"])
+def test_a_leftover_never_stops_a_local_release(tmp_path, fake, remote, capsys, why) -> None:
+    """543 R6: a branch somebody deleted already is no news; one that can't be read is said, and
+    the release is made either way."""
+    root, left, _ = _closed(tmp_path, capsys, fake)
+    if why == "gone":
+        _git(remote, "branch", "-D", BRANCH)
+    else:
+        _git(root, "remote", "set-url", "origin", str(tmp_path / "github.com" / "o" / "none.git"))
+    shown = _check(root, capsys)
+    code, out = _release(root, capsys, approved="0123456789abcdef")
+    assert code == 0 and "tag" in out["done"], out
+    _made_here(root)
+    if why == "gone":
+        assert not {"leftover", "branch_left"} & (set(shown) | set(out))
+        assert REF not in _refs(root)
+    else:
+        assert shown["leftover"]["deletes"] is None and shown["leftover"]["command"] is None
+        assert "couldn't read" in shown["leftover"]["why"]
+        assert "couldn't read" in out["branch_left"]
+        assert _git(root, "rev-parse", REF) == left == _branch(remote)
+
+
+@pytest.mark.parametrize("theirs", [False, True])
+def test_check_of_a_closed_one_writes_nothing(tmp_path, fake, remote, capsys, theirs) -> None:
+    """543 R7: nothing here, on the remote or on GitHub, a commit of somebody else's there
+    unfetched included."""
+    root, _, _ = _closed(tmp_path, capsys, fake)
+    if theirs:
+        pr._push_theirs(pr._teammate(tmp_path, remote), BRANCH, {"a.txt": "x"}, "A fixup")
+    before = _all(root), _refs(remote), fake()["prs"]
+    assert _check(root, capsys)["leftover"]
+    assert (_all(root), _refs(remote), fake()["prs"]) == before
+
+
+def test_a_push_the_record_missed_is_still_release_s_own(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """543 R6, R9: a proposal stopped between its push and recording it, the branch unreadable as
+    the local release is made: the ref still names the commit that went."""
+    root = _repo(tmp_path)
+    with monkeypatch.context() as m:
+        _killed(m, closing, "_push_change", False)
+        with pytest.raises(Stopped):
+            _release(root, capsys)
+    left = _record(root)["commit"]
+    assert _record(root)["pushed"] is None and _branch(remote) == left
+    _set_config(root, _config("local"))
+    _git(root, "remote", "set-url", "origin", str(tmp_path / "github.com" / "o" / "none.git"))
+    code, out = _release(root, capsys)
+    assert code == 0 and "couldn't read" in out["branch_left"], out
+    _made_here(root)
+    assert REF in _refs(root) and _git(root, "rev-parse", REF) == left
+
+
+def test_a_proposal_with_no_pull_request_keeps_its_branch(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """543 R8: a proposal stopped after its push has no pull request GitHub could say is closed, so
+    its branch is left and said."""
+    root = _repo(tmp_path)
+    with monkeypatch.context() as m:
+        _killed(m, closing, "_tell_release", True)
+        with pytest.raises(Stopped):
+            _release(root, capsys)
+    left = _record(root)["pushed"]
+    assert _record(root)["number"] is None and _branch(remote) == left
+    _set_config(root, _config("local"))
+    said = _check(root, capsys)["leftover"]
+    assert said["deletes"] is None and said["approves"] is None and "pull request" in said["why"]
+    code, out = _release(root, capsys, approved="0123456789abcdef")
+    assert code == 0 and _branch(remote) == left, out
+    _made_here(root)
+    _removed_by_its_command(root, remote, out["branch_left"])
+
+
+def _back_to_pr(root: Path) -> None:
+    """The key at `pr` again, and another change landed."""
+    _set_config(root, _config())
+    _land(root, "002-more", "patch", "More")
+
+
+@pytest.mark.parametrize("deleted", [True, False])
+def test_the_next_proposal_goes_on_after_a_closed_one(
+    tmp_path, fake, remote, capsys, deleted
+) -> None:
+    """543 R9, R10: the local release after a closed pull request deleted the branch or left it;
+    the next proposal doesn't stop on release's own commit, and names it when it replaces one."""
+    root, left, n = _closed(tmp_path, capsys, fake)
+    key = _check(root, capsys)["leftover"]["approves"] if deleted else None
+    code, out = _release(root, capsys, approved=key)
+    assert code == 0 and ("branch_left" in out) is not deleted, out
+    _back_to_pr(root)
+    before = _all(root), _refs(remote)
+    asked = _check(root, capsys)["question"]
+    assert (_all(root), _refs(remote)) == before
+    named = f"in place of `{left[:7]}`, which an earlier release left there"
+    assert (named in asked) is not deleted and ("in place of" in asked) is not deleted, asked
+    out = _yes(root, capsys)
+    assert out["state"] == "proposed", out
+    (one,) = _open(fake)
+    assert one["number"] == _record(root)["number"] != n and one["title"] == "Release 0.5.1"
+    made = _record(root)["commit"]
+    assert _branch(remote) == made == _git(root, "rev-parse", REF) != left
+
+
+def test_the_ref_keeps_the_commit_that_is_on_the_branch(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """543 R9: a remake pushed and never recorded, so the branch is at the record's `commit` and
+    `pushed` is the one before it: the ref names what is there, and the next proposal goes on."""
+    root = _repo(tmp_path)
+    _yes(root, capsys)
+    _land(root, "003-other", "patch", "Other")
+    key = _check(root, capsys)["approves"]
+    with monkeypatch.context() as m:
+        _killed(m, closing, "_push_change", False)
+        with pytest.raises(Stopped):
+            _release(root, capsys, approved=key)
+    entry, tip = _record(root), _branch(remote)
+    assert entry["commit"] == tip != entry["pushed"] and entry["pushed"]
+    _shut(fake)
+    _set_config(root, _config("local"))
+    code, out = _release(root, capsys)
+    assert code == 0 and "branch_left" in out, out
+    _made_here(root)
+    assert _git(root, "rev-parse", REF) == tip == _branch(remote)
+    _back_to_pr(root)
+    assert _yes(root, capsys)["state"] == "proposed"
+    assert _branch(remote) == _record(root)["commit"] != tip
+
+
+def test_a_commit_on_top_of_a_leftover_still_stops_the_next_proposal(
+    tmp_path, fake, remote, capsys
+) -> None:
+    """543 R11: a teammate's commit on the branch a closed release left is refused, listed alone,
+    and never overwritten."""
+    root, _, _ = _closed(tmp_path, capsys, fake)
+    assert "branch_left" in _release(root, capsys)[1]
+    theirs = pr._push_theirs(pr._teammate(tmp_path, remote), BRANCH, {"a.txt": "x"}, "A fixup")
+    _back_to_pr(root)
+    _refused(root, capsys, "never overwrites", check_only=True)
+    out = _refused(root, capsys, "A fixup", "never overwrites")
+    assert "Release 0.5.0" not in " ".join(out["refusals"]), "release's own commit isn't theirs"
+    assert _branch(remote) == theirs and _record(root) is None and _open(fake) == []
 
 
 # ---------------------------------------------------------------- units

@@ -2094,7 +2094,13 @@ One question covers all three. `release --check` words it, writing and fetching 
   The refusal gives the `git tag -a` command for the merged commit, and once that tag is made,
   release does the rest.
 - **Closed unmerged,** it counts as no release: the next run asks to propose it afresh, or makes a
-  local one if the key is back at `local`.
+  local one if the key is back at `local`. That local release also deletes the `sdlc-release` its
+  pull request left on the remote. `release --check` reports it as `leftover`, whose `deletes` the
+  question names and whose `approves` the run takes as `--approved <key>`. The branch stays, and
+  `branch_left` says why and gives the one command that removes it, when no yes named the deletion,
+  `git.push` doesn't name `release`, somebody else pushed to the branch, no pull request of the
+  release is known to be closed, or the remote refuses. The release is made either way, and the
+  next one through a pull request replaces the commit release left there, naming it in its question.
 - **A commit on `sdlc-release` that release didn't push** is listed and never overwritten.
 - **A file only your disk has** is never proposed: a changelog or version file nobody committed is
   refused first, and so is a file that was untracked before the release and `after_bump` staged.
@@ -2103,10 +2109,12 @@ One question covers all three. `release --check` words it, writing and fetching 
 
 There is no `undo`. `/sdlc:status` shows the release in place of the next one's line, and says no
 release due for what it carries, from what release last saw, never asking GitHub. What release keeps between its runs is `sdlc-release.json` in
-the git common dir and the ref `refs/sdlc/proposed/sdlc-release`, both gone with the release, and a
-release already proposed finishes this way even after the key goes back to `local`. As the base
-branch moves without you here, publish pushes a tag the remote lacks although landed work follows
-it, once the remote's base branch is where yours is.
+the git common dir and the ref `refs/sdlc/proposed/sdlc-release`, both gone with the release, but
+for the ref when a local release leaves a closed one's branch on the remote: it stays until the next
+proposal, which knows the branch's commit by it, in this clone alone. A release already proposed
+finishes this way even after the key goes back to `local`. As the base branch moves without you
+here, publish pushes a tag the remote lacks although landed work follows it, once the remote's base
+branch is where yours is.
 
 ## Retrospectives
 

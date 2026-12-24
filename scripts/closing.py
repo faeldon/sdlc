@@ -13,7 +13,8 @@ it (`_finish()`, whose steps are `_finish_steps()`). A local close runs none of 
 `cmd_pr_check()` says what a repo needs first. A release through one (534) is here for the same
 reason, from `_release_pr()` down: `sdlc.cmd_release()` hands it a `_ReleasePr` and the plan, and it
 proposes (`_propose_release()`), waits (`_wait_release()`) or tags what GitHub merged
-(`_finish_release()`), or gives the release back to be made locally. This repo lists the file in
+(`_finish_release()`), or gives the release back to be made locally, which ends a closed one with
+`_leave_proposal()` (543). This repo lists the file in
 `[review] sensitive`, read from the base branch, so a change touching it is reviewed at full depth
 with the security reviewer, while a change elsewhere in `sdlc.py` can stay light.
 
@@ -35,18 +36,19 @@ What it keeps: the core pushes in two functions. `_push()` is never forced, call
 `cmd_publish`, and by `cmd_close`, `cmd_release` and `_push_tags()` through `_push_plan()`.
 `_push_change()` is the one forced push, called by `_propose()` for a change's own branch, and by
 `_propose_release()` and `_drop_release_branch()` for `sdlc.RELEASE_BRANCH`: never the base's, with
-a lease naming the exact commit expected there. On a change's branch that may be a teammate's:
-plain commits on top of what close pushed are folded into the change's own commit first
-(`_folded()`, 533), only behind a yes that named each (`_agreed()`), and any other is refused
-(`_sort_fixups()`). While a change waits on its pull request, its `Close` commit is on its remote
-branch and under `sdlc.PROPOSED_REF` alone, never on the local branch, whose folder every reader
-still needs; `sdlc.PROPOSALS` holds how far close got, so any stop is safe to rerun, and close never
-merges, approves or rebases on GitHub. `sdlc.py checkout` (535) writes that record too, on another
-machine: `proposed_entry()` reads it back from the `Close` commit close made, and
-`adopt_proposal()` keeps it. Close holds `_main_lock()` from its merge to its `Close`
-commit, reentrant within a thread and inherited by a handed-off close through `LOCK_HELD_ENV` until
-that child's `Close` commit, when, asked by `LOCK_RELEASE_ENV`, it says so and the parent lets its
-own lock go; `fcntl` and `msvcrt` are imported only inside the functions that need them.
+a lease naming the exact commit expected there. The branch a closed pull request left is deleted
+only by the local release after it, on a yes that named it and with `git.push` naming release. On a
+change's branch that may be a teammate's: plain commits on top of what close pushed are folded into
+the change's own commit first (`_folded()`, 533), only behind a yes that named each (`_agreed()`),
+and any other is refused (`_sort_fixups()`). While a change waits on its pull request, its `Close`
+commit is on its remote branch and under `sdlc.PROPOSED_REF` alone, never on the local branch, whose
+folder every reader still needs; `sdlc.PROPOSALS` holds how far close got, so any stop is safe to
+rerun, and close never merges, approves or rebases on GitHub. `sdlc.py checkout` (535) writes that
+record too, on another machine: `proposed_entry()` reads it back from the `Close` commit close made,
+and `adopt_proposal()` keeps it. Close holds `_main_lock()` from its merge to its `Close` commit,
+reentrant within a thread and inherited by a handed-off close through `LOCK_HELD_ENV` until that
+child's `Close` commit, when, asked by `LOCK_RELEASE_ENV`, it says so and the parent lets its own
+lock go; `fcntl` and `msvcrt` are imported only inside the functions that need them.
 The measure step reads a factory run's files on the change's branch through
 `sdlc.run_records` (`scripts/run_records.py`): the git reads are here (`_branch_files()`),
 the parsing is the module's.
@@ -2365,15 +2367,17 @@ def _local_ahead(c: _Close) -> list[str]:
     ]
 
 
-def _others_commits(c, branch: str, sha: str, pushed: str | None) -> tuple[str, str]:
+def _others_commits(
+    c, branch: str, sha: str, pushed: str | None, *ours: str | None
+) -> tuple[str, str]:
     """(the commits somebody else put on the remote's `branch`, now at `sha`, listed; the command
-    that puts it back to what was `pushed` here, or takes it off the remote). `--check` never
-    fetches them, so it may name the tip alone."""
+    that puts it back to what was `pushed` here, or takes it off the remote). What `ours` hold is
+    not somebody else's either. `--check` never fetches them, so it may name the tip alone."""
     if not c.check_only and not _held_here(c.main, sha):
         _ask_remote(c.main, "fetch", "-q", c.remote, f"refs/heads/{branch}")
     listed = ""
     if _held_here(c.main, sha):
-        known = [s for s in (pushed, c.tip) if _held_here(c.main, s)]
+        known = [s for s in (pushed, c.tip, *ours) if _held_here(c.main, s)]
         listed = sdlc._git(c.main, "log", "--format=%h %an: %s", sha, "--not", *known) or ""
     back = (f"git push --force-with-lease={branch}:{sha} {c.remote} "
             f"{pushed or ''}:refs/heads/{branch}")  # fmt: skip
@@ -3624,6 +3628,7 @@ class _ReleasePr:
         self.key = ""  # what a yes to this run covers, `_release_covers()`'s
         self.late: list[dict] = []  # what landed after the proposal and before its merge
         self.due: list[dict] = []  # the merged release's units whose tag isn't made
+        self.leftover: dict | None = None  # the branch a closed one left, `_release_leftover()`'s
         self.report: dict = {
             "version": None, "next": None, "tag": None, "files": [], "changes": [], "notes": "",
             "refusals": [], "done": [], "skipped": [], "undo": None, "land": "pr",
@@ -3662,7 +3667,10 @@ def _release_pr(r: _ReleasePr, refused: list[str], plan, flags: tuple) -> int | 
     said = (r.answer or {}).get("state")
     r.stands = sdlc.run_records.release_state(r.entry, said, False)
     if r.stands in table["begins"] and r.land != "pr":
-        return None if r.land == sdlc.LAND_MODES[0] else _refuse(r, unknown)
+        if r.land != sdlc.LAND_MODES[0]:
+            return _refuse(r, unknown)
+        r.leftover = _release_leftover(r)
+        return None
     if why := _read_base(r):
         return _refuse(r, why)
     if r.stands in table["finishes"]:
@@ -3673,6 +3681,7 @@ def _release_pr(r: _ReleasePr, refused: list[str], plan, flags: tuple) -> int | 
         flags = (asked.get("version"), asked.get("unit"))
     r.plan = plan(*flags)
     r.plan.asked = {"version": flags[0], "unit": flags[1]}
+    r.plan.proposed = True
     r.plan.report.update({k: r.report[k] for k in ("land", "pr") if k in r.report}, undo=None)
     r.report = r.plan.report
     r.key = _release_covers(r, _release_units(r.plan))
@@ -3784,15 +3793,18 @@ def _release_agreed(r: _ReleasePr) -> bool:
 
 def _release_foreign(r: _ReleasePr) -> list[str]:
     """The refusal for a commit on `sdlc-release` that release didn't push, listed; it also sets
-    `r.remote_branch`, the one commit the push's lease names."""
+    `r.remote_branch`, the one commit the push's lease names. With no release in flight, the commit
+    its ref names is release's own too: a closed one's, left there by the local release after it."""
     entry, branch = r.entry or {}, sdlc.RELEASE_BRANCH
     r.remote_branch, why = _remote_tip(r, branch)
     if why:
         return [why]
-    sha = r.remote_branch
-    if sha in (None, entry.get("commit"), entry.get("pushed")):
+    sha, pushed = r.remote_branch, entry.get("pushed")
+    if not entry:
+        pushed = sdlc._git(r.main, "rev-parse", "--verify", "-q", sdlc.PROPOSED_REF + branch)
+    if sha in (None, entry.get("commit"), pushed):
         return []
-    said, back = _others_commits(r, branch, sha, entry.get("pushed"))
+    said, back = _others_commits(r, branch, sha, pushed)
     return [
         f"{branch} on {r.remote} holds commits release didn't push, which it never overwrites: "
         f"{said}. Keep what you want of them on a branch of its own, then take them off "
@@ -4157,8 +4169,9 @@ def _push_tags(r: _ReleasePr) -> None:
 
 
 def _drop_release_branch(r: _ReleasePr) -> None:
-    """Delete the release's branch on the remote, unless GitHub did: with a lease naming the merged
-    commit's own proposal, so a commit anyone pushed there since is left and said."""
+    """Delete the release's branch on the remote, unless GitHub did: with a lease naming the commit
+    release itself pushed, so a commit anyone pushed there since is left and said. Called once a
+    release has merged, and by the local release after a closed one, on a yes that named it."""
     if why := _release_foreign(r):
         r.report["branch_left"] = why[0]
     elif r.remote_branch:
@@ -4167,6 +4180,68 @@ def _drop_release_branch(r: _ReleasePr) -> None:
             r.report["branch_left"] = f"{branch} couldn't be deleted from {r.remote}: {err}"
         else:
             r.report["done"].append("delete branch")
+
+
+def _release_leftover(r: _ReleasePr) -> dict | None:
+    """The branch a proposal that ended unmerged left on the remote, as the local release after it
+    is about to be made (543), or None with none there: `deletes`, the words its question adds,
+    and `approves`, the key a yes to them gives back; or `why` it stays. Its `command` removes it,
+    None when it couldn't be read. Deleted only when the commit there is release's own, GitHub said
+    its pull request is closed (it has a `number`), and `git.push` names release."""
+    entry, branch, remote = r.entry or {}, sdlc.RELEASE_BRANCH, r.remote
+    foreign = _release_foreign(r)
+    sha, number = r.remote_branch, entry.get("number")
+    if sha is None and not foreign:
+        return None
+    left = {"branch": branch, "remote": remote, "sha": sha, "number": number}
+    push, why, command = _push_plan(r.main, r.cfg, "release"), None, None
+    if sha is None:
+        why = " ".join(foreign[0].split())
+    else:
+        command = f"git push --force-with-lease={branch}:{sha} {remote} :refs/heads/{branch}"
+        if foreign:
+            # The remote's base isn't read on this path (`r.tip`), so the one here stands for it. A
+            # push the record missed leaves release's own commit as its `commit` alone.
+            ours = (entry.get("commit"), f"refs/heads/{r.trunk}")
+            said, _ = _others_commits(r, branch, sha, entry.get("pushed"), *ours)
+            why = (f"it holds commits release didn't push: {said}. Keep what you want of them on a "
+                   "branch of its own first")  # fmt: skip
+        elif number is None:
+            why = "release knows no pull request of it, so none that GitHub says is closed"
+        elif not push["on"]:
+            why = push["off_because"]
+    deletes = None if why else (
+        f"delete {branch} from {remote}, where #{number}, closed without merging, left it"
+    )  # fmt: skip
+    approves = _commands_key(left) if deletes else None
+    return {**left, "deletes": deletes, "why": why, "command": command, "approves": approves}
+
+
+def _leave_proposal(r: _ReleasePr, report: dict) -> None:
+    """End a proposal that never merged, its release now made here (543), in that release's
+    `report`: delete the branch it left when the yes named that and `git.push` names release, else
+    say why it stays and what removes it, and forget the proposal. Nothing here fails the release,
+    which is made."""
+    r.report, left, keep = report, r.leftover, None
+    if left:
+        why = left["why"] or "no yes named its deletion"
+        agreed = left["approves"] is not None and r.asked == left["approves"]
+        if agreed and _push_plan(r.main, r.cfg, "release")["on"]:
+            _drop_release_branch(r)
+            why = report.pop("branch_left", None)
+            if why:  # read again: a commit pushed since is why, and the command names the tip now
+                left = _release_leftover(r)
+                why = left and (left["why"] or " ".join(why.split()))
+        if why:
+            entry = r.entry or {}
+            # A run stopped between its push and recording it leaves `commit` alone.
+            ours = [s for s in (entry.get("pushed"), entry.get("commit")) if s]
+            keep = left["sha"] if left["sha"] in ours else next(iter(ours), None)
+            where = "may still be" if left["command"] is None else "is still"
+            report["branch_left"] = f"{left['branch']} {where} on {left['remote']}: {why}"
+            if left["command"]:
+                report["branch_left"] += f". Remove it with `{left['command']}`"
+    _forget_release(r.main, report, keep)
 
 
 def _save_release(r: _ReleasePr, **more) -> str | None:
@@ -4184,9 +4259,10 @@ def _save_release(r: _ReleasePr, **more) -> str | None:
     return None
 
 
-def _forget_release(main: Path, report: dict) -> None:
+def _forget_release(main: Path, report: dict, keep: str | None = None) -> None:
     """Remove the release's record and its ref: a failure is said, never refused, since the release
-    is over."""
+    is over. With `keep`, release's own commit on a branch left on the remote, the ref stays on it,
+    so the next proposal knows it for release's own (`_release_foreign()`)."""
     common = sdlc.git_common_dir(main)
     try:
         with _main_lock(main):
@@ -4195,7 +4271,9 @@ def _forget_release(main: Path, report: dict) -> None:
     except OSError as e:
         report["proposal_left"] = f"its record couldn't be removed: {e}"
     ref = sdlc.PROPOSED_REF + sdlc.RELEASE_BRANCH
-    if sdlc._git(main, "rev-parse", "--verify", "-q", ref):
+    if keep:
+        sdlc._git(main, "update-ref", ref, keep)
+    elif sdlc._git(main, "rev-parse", "--verify", "-q", ref):
         sdlc._git(main, "update-ref", "-d", ref)
 
 
@@ -4230,6 +4308,8 @@ def _release_question(r: _ReleasePr) -> str:
     elif entry.get("number"):
         asked = f"{subject} again, in place of the {entry['subject']} {pr} proposes: "
         how = f"with a lease and update {pr}, into {base}"
+    elif not entry and r.remote_branch:
+        how = f"in place of `{r.remote_branch[:7]}`, which an earlier release left there, {how}"
     asked += f"set it in {' and '.join(files)}, " if len(units) == 1 else (
         f"set them in {' and '.join(files)}, ")  # fmt: skip
     asked += "".join(f"run {command}, " for command in ran)

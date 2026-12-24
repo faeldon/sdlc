@@ -68,7 +68,8 @@ last yes named goes back to Step 1, which asks.
   nothing is released: no tag was made.
 - Exit 0 with `state` `merged`: the merged commit is tagged, and the release is made.
 - Exit 1: a step refused, with `done` saying what was. A rerun goes on from there, and opens no
-  second pull request or tag. The files are put back when a command or the commit failed.
+  second pull request or tag. The files are put back when a command or the commit failed, and a new
+  file `after_bump` staged is removed, so the rerun makes it again.
 
 ## Step 4
 

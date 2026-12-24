@@ -474,11 +474,13 @@ Changing a skill or the script usually means satisfying these, so know them befo
   `_push()`, never forced, is called only by `cmd_publish`, and through `_push_plan()` by
   `cmd_close`, `cmd_release` and, for the tags of a release its pull request landed, release's
   `_push_tags()`, so each pushes only when `git.push` names it, behind the question it already
-  asks. `_push_change()`, the one forced push, is called only where the repo lands through a pull
-  request: by close's `_propose()`, for the change's own branch alone, and by release's
-  `_propose_release()` and `_drop_release_branch()`, for `sdlc-release` alone, which the second
-  deletes. Each names in its lease the exact commit expected there, and the base branch is always
-  refused. Ship never pushes.
+  asks. `_push_change()`, the one forced push, is called only for what lands, or was proposed,
+  through a pull request: by close's `_propose()`, for the change's own branch alone, and by
+  release's `_propose_release()` and `_drop_release_branch()`, for `sdlc-release` alone, which the
+  second deletes: once a release has merged, or, in the local release made after its pull request
+  was closed unmerged (`_leave_proposal()`), when `git.push` names release and the question named
+  the deletion. Each names in its lease the exact commit expected there, and the base branch is
+  always refused. Ship never pushes.
 - **Narrow `allowed-tools`** (`tests/test_skills.py`): a skill's `allowed-tools` *grants* each tool
   without a prompt for the turn that runs it; it restricts nothing. So no skill lists plain `Bash`:
   each lists a `Bash(...)` rule per command it runs, written exactly as the skill runs it (quotes
