@@ -222,3 +222,30 @@ Paths: tests/test_pull_request.py
 Cost: S
 Value: med
 Raised by: 556-task-box-closing-reference (correctness)
+
+## [2026-12-24-27] [idea] A builder's own whole check counts as its round's gate when the tree hasn't changed
+
+A builder may run `factory.py check <n>` itself, and nothing caps it or reuses what it proves: `cmd_check` proves nothing to the script, so the factory then gates the same tree again. A host measured a builder run it twice in one change, about 9.5 minutes each, the first waiting for gate slots, and then the round's own gate ran on the same build. Either take a green `check` on a tree unchanged since as the round's gate attempt, recorded and vouched as the gate's own, or cap `check` at one a round with a line saying why. Only builder.md's wording stands in the way today.
+Theme: machine
+Origin: host
+Raised 2026-12-24.
+
+## [2026-12-24-28] [idea] A read-only command an agent runs takes no machine slot
+
+Under per-command slots every Bash call an agent runs takes its slot while it runs, `sed`, `grep` and `cat` included, and agents together hold at most the pool less a gate's weight plus one. A host running three or four builds beside a landing's check measured its trivial reads at a p90 of 26 to 36 seconds, 94 of them taking 27 minutes in one builder, 7 over a minute, and one heredoc hitting the 420 s timeout. A command the script's read-only list passes (`READ_ONLY`) holds nothing heavy, so `command-run` could run it at once without taking a slot, as it runs a harness hook.
+Theme: machine
+Origin: host
+Raised 2026-12-24.
+
+## [2026-12-24-29] [idea] Setup tunes a host's sdlc settings from what its history shows
+
+`/sdlc:setup tune`: a read-only `sdlc.py tune` prints each config key with its value, its default and the figures that bear on it, `unmeasured` where no record holds one; the skill's short prompt gives the goal (changes done faster without weakening review) and proposes config edits behind setup's one question, host code changes as seeds, and plugin gaps upstream.
+Theme: machine
+Raised 2026-12-24.
+
+## [2026-12-24-30] [idea] The factory tunes its own settings from what its runs show
+
+`/sdlc-factory:tune`: `factory.py tune` prints the factory's settings in `.sdlc/factory.toml` (slots, reviewers, rounds, light depth, models, efforts, `round_check` and `land_rest`) beside its runs' figures, reading the core's through its copies; the same short prompt and the same three outlets.
+After: 2026-12-24-29
+Theme: machine
+Raised 2026-12-24.
