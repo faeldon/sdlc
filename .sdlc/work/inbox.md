@@ -233,25 +233,6 @@ script makes rather than a finding a reviewer keeps raising: vet, or land-check,
 Theme: tests
 Raised by the retrospective of 2026-12-24.
 
-## [2026-12-24-8] [bug] A temp path marked twice reads as <tmp><tmp>, so 544's scratch rule fails on Linux
-
-CI's Linux job is red on main at a08be7b: tests/test_evidence_record.py::test_a_failed_call_s_move_into_a_scratch_directory_moves_nothing
-fails, the only failure of 8938. `run_records._marked()` writes the temp folder as `<tmp>` only as
-a whole path, but a path that directly follows a mark already written still matches, so with the
-temp folder at `/tmp` the text `<tmp>/tmp.a1/host` becomes `<tmp><tmp>.a1/host`. The same happens
-on a Mac with TMPDIR=/tmp, where `/private/tmp/tmp.XYZ` is marked through `/private/tmp` and then
-again through `/tmp`. 544's `_scratch()` then sees no `<tmp>/` path, and a citation led by a `cd`
-home is refused as never run: on a Linux host, the `mktemp -d` shape 544 was built for. The
-whole-path rule dates from 148-gate-records-redact-tmp; nothing leaned on it until 544. The
-landing's gate runs on a Mac whose temp folder is under /var/folders, so it never sees the case.
-To see it: TMPDIR=/tmp uv run --group dev pytest -q tests/test_evidence_record.py::test_a_failed_call_s_move_into_a_scratch_directory_moves_nothing
-What should happen: marking a text twice changes nothing, so `<tmp>/tmp.a1/host` stays as it is.
-
-Severity: med
-Paths: scripts/run_records.py, tests/test_evidence_record.py
-Introduced by: 544-failed-scratch-move-stays-home
-Theme: evidence
-
 ## [2026-12-24-9] [idea] Keep a leftover commit known as release's own when a proposal is killed before its record is written
 
 Left undone by 543-release-removes-a-closed-proposals-branch, carried forward when it landed: A proposal that replaces a leftover commit, killed between moving `refs/sdlc/proposed/sdlc-release` to its new commit and writing the record (`_make_release()` in `scripts/closing.py`), loses what said the leftover was release's own: the next run refuses it as a commit release didn't push, with the command that removes it. Nothing is lost or overwritten. Writing the record before moving the ref would close it, but a rerun that finds its commit already made would then have to set the ref too.
