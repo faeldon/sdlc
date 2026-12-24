@@ -249,3 +249,11 @@ Raised 2026-12-24.
 After: 2026-12-24-29
 Theme: machine
 Raised 2026-12-24.
+
+## [2026-12-24-31] [bug] A comment with an apostrophe hides a command from the read-only list
+
+`landing.read_only_command()` passes a check whose comment holds an apostrophe and a later command: `true # it's`, then `rm -rf x`, then `# '`, one per line, returns None (read-only), while `rm -rf x` alone is refused. The splitter reads the apostrophe as opening a quote that runs to the last line, so the command between is never judged. The list decides which acceptance checks `precheck` and the landing loop run with no person present, and an agent may have written `checks.md`. Seen on 2026-12-24 by calling the function on that text; found by the spec of 560-read-only-commands-hold-no-slot, whose own slot rule refuses a word starting with `#`.
+
+Severity: high
+Paths: plugins/factory/scripts/landing.py
+Theme: robustness
