@@ -318,6 +318,17 @@ def test_each_unit_bumps_from_its_own_changes(tmp_path: Path) -> None:
 
 
 @pytest.mark.portable
+def test_a_breaking_change_bumps_a_unit_as_a_minor(tmp_path: Path) -> None:
+    """546 R6: by the same rule as a repo without units."""
+    root = _repo(tmp_path)
+    _close(root, "002-writer", ["writer/a.txt"], "breaking")
+    units = {e["name"]: e for e in sdlc.unreleased(root, _cfg(root))["units"]}
+    assert (units["writer"]["bump"], units["writer"]["next"]) == ("minor", "2.4.0")
+    assert units["writer"]["due"]["why"] == ["breaking change 002"]
+    assert units["reader"]["next"] is None
+
+
+@pytest.mark.portable
 def test_a_unit_without_its_tag_gets_its_own_hint(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     _git(root, "tag", "-d", "writer/v2.3.0")
@@ -415,6 +426,22 @@ def test_release_makes_every_unit_in_one_commit(tmp_path: Path, capsys) -> None:
     assert sorted(changed) == ["CHANGELOG.md", "bumped.log", "reader/pkg.json", "writer/pkg.json"]
     assert out["undo"] == "git tag -d reader/v1.1.0 writer/v2.3.1 && git reset --keep HEAD~1"
     assert _git(root, "status", "--porcelain") == ""
+
+
+@pytest.mark.portable
+def test_the_next_major_release_is_shown_once_for_the_repo(tmp_path: Path, capsys) -> None:
+    """546 R13: beside the units, never on one of them."""
+    root = _repo(tmp_path)
+    doc = "# Direction\n\n## Next major release\n\nShared drafts.\n"
+    (root / ".sdlc" / "DIRECTION.md").write_text(doc, encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "direction")
+    _close(root, "002-reader", ["reader/a.txt"], "minor")
+    capsys.readouterr()
+    assert sdlc.cmd_release(root, True) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["next_major"] == {"path": ".sdlc/DIRECTION.md", "text": "Shared drafts."}
+    assert [u["name"] for u in out["units"]] == ["reader"] and "next_major" not in out["units"][0]
 
 
 @pytest.mark.portable

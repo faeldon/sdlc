@@ -332,7 +332,7 @@ the line comes out, or the fix goes in.
 diff of its doc, or "no update needed" and why. A doc left saying something false is an
 **Important** finding, not a nit.
 
-**Release impact.** Propose the change's `impact:` (`major`, `minor`, `patch` or `none`) with
+**Release impact.** Propose the change's `impact:` (`breaking`, `minor`, `patch` or `none`) with
 one line of reason, judged from the diff by the process doc's account of releases, if it has one:
 what someone holding the previous release has to do differently, can newly do, or merely gets
 better. `none` when nothing anyone receives in a release changed. Never infer it from the tier.

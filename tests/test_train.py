@@ -1147,11 +1147,11 @@ def test_train_begin_stores_the_persons_impact(tmp_path, capsys) -> None:
         root,
         begin=names,
         by="person",
-        impacts=["001=major", "2=minor"],
+        impacts=["001=breaking", "2=minor"],
     )
     assert (code, out["state"]) == (0, "begun"), out
     changes = json.loads(_state_file(root).read_text(encoding="utf-8"))["changes"]
-    assert changes[names[0]]["impact"] == "major"
+    assert changes[names[0]]["impact"] == "breaking"
     assert "impact" not in changes[names[1]], "the approver's minor: no change"
     assert "impact" not in changes[names[2]]
 
@@ -1175,9 +1175,10 @@ def test_train_begin_refuses_an_impact_not_by_person(tmp_path, capsys, monkeypat
     "impacts, said",
     [
         (["003=minor"], "isn't in the batch"),
-        (["001=huge"], "isn't one of major, minor, patch, none"),
-        (["001"], "isn't one of major, minor, patch, none"),
-        (["001=major", "1=patch"], "two impacts"),
+        (["001=major"], "isn't one of breaking, minor, patch, none"),
+        (["001=huge"], "isn't one of breaking, minor, patch, none"),
+        (["001"], "isn't one of breaking, minor, patch, none"),
+        (["001=breaking", "1=patch"], "two impacts"),
     ],
 )
 def test_train_begin_refuses_an_impact_outside_the_batch_or_the_values(
@@ -1202,7 +1203,7 @@ def test_train_begin_refuses_an_impact_outside_the_batch_or_the_values(
         root,
         begin=[trees[0].name],
         by="person",
-        impacts=["001=major", "001=major"],
+        impacts=["001=breaking", "001=breaking"],
     )
     assert code == 0, "the same value twice is one value"
 

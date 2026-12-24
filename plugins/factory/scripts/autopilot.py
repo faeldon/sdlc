@@ -66,7 +66,7 @@ DEBT_WEIGHTS = {"default": 1, "look": 2, "blocking": 3, "spec": 2, "intent": 1}
 
 # Change risk's weight for each signal kind (R26), every other kind 1, and the factors a landing
 # is multiplied by when its close pushed and when its train held more than one change:
-# `[autopilot.risk_weights]`. `impact` weighs 3 only for a major impact.
+# `[autopilot.risk_weights]`. `impact` weighs 3 only for a breaking impact.
 RISK_WEIGHTS = {"sensitive": 3, "impact": 3, "escalated": 3, "resolved": 2, "unbuilt": 3,
                 "unreviewed": 2, "issue": 2}  # fmt: skip
 # The kinds the landing no longer gives, since it never edits code (456 R7): a host's weight for

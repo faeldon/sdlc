@@ -1696,11 +1696,11 @@ def test_land_shown_names_each_changes_impact() -> None:
     title = {"title": "Drafts are paged", "problem": "p", "outcome": "o"}
     check = {"name": "It runs", "command": "true"}
     shown = factory.landing.land_shown(
-        [_entry("007-a", intent=title, impact="major", checks=[check]), _entry("008-b")]
+        [_entry("007-a", intent=title, impact="breaking", checks=[check]), _entry("008-b")]
     )
     assert shown == (
         "007-a — Drafts are paged\n"
-        "  Impact: major (its approver's)\n"
+        "  Impact: breaking (its approver's)\n"
         "  Acceptance checks:\n"
         "  - It runs: true\n"
         "\n"
@@ -1776,10 +1776,10 @@ def test_a_batch_landed_with_a_changed_impact_stamps_it(tmp_path, capsys) -> Non
     """275 R4: the person's impact, stored on the change's train entry, is the one its commit's
     `intent.md` reads; the approver's `decision.md` is left as it was."""
     root = _repo(tmp_path)
-    tree = _ready(root, "stamped", "stamped's one", impact="major")
+    tree = _ready(root, "stamped", "stamped's one", impact="breaking")
     _given(root, capsys, tree, "001=minor")
     assert _landed_impact(tree) == "minor"
-    assert factory.landing.read_impact(_folder(tree)) == "major", "the approver's record stands"
+    assert factory.landing.read_impact(_folder(tree)) == "breaking", "the approver's record stands"
 
 
 @needs_uv
@@ -1787,15 +1787,15 @@ def test_a_batch_landed_without_a_change_keeps_the_approvers(tmp_path, capsys) -
     """275 R4, R5: with no impact given, or one equal to the approver's, the commit reads the
     approver's, and its trailer is today's, byte for byte."""
     root = _repo(tmp_path)
-    for slug, given in (("kept", ()), ("same", ("002=major",))):
-        tree = _ready(root, slug, f"{slug}'s one", impact="major")
+    for slug, given in (("kept", ()), ("same", ("002=breaking",))):
+        tree = _ready(root, slug, f"{slug}'s one", impact="breaking")
         code, out = _run(capsys, factory.train.cmd_train, root, begin=[tree.name], by="person",
                          impacts=list(given))  # fmt: skip
         assert code == 0, out
         num = tree.name.split("-")[0]
         code, out = _run(capsys, factory.landing.cmd_land, tree, num, "person")
         assert (code, out["state"]) == (0, "committed"), out
-        assert _landed_impact(tree) == "major"
+        assert _landed_impact(tree) == "breaking"
         assert _git(tree, "log", "-1", "--format=%B").splitlines()[-1] == "Sdlc-Landed: by=person"
         factory.train.write_train(root, None)
 
@@ -1805,10 +1805,10 @@ def test_a_changed_impact_is_recorded_on_sdlc_landed(tmp_path, capsys) -> None:
     """275 R5: the commit says whose impact it is, `impact=` and `proposed=` after `by=` and
     before any `unreviewed=`."""
     root = _repo(tmp_path)
-    tree = _ready(root, "recorded", "recorded's one", impact="major")
+    tree = _ready(root, "recorded", "recorded's one", impact="breaking")
     _given(root, capsys, tree, "1=minor")
     body = _git(tree, "log", "-1", "--format=%B")
-    assert body.splitlines()[-1] == "Sdlc-Landed: by=person impact=minor proposed=major", body
+    assert body.splitlines()[-1] == "Sdlc-Landed: by=person impact=minor proposed=breaking", body
     message = factory.landing.land_message(
         tree, _folder(tree), "person", False, (), ["README.md"], persons="patch", proposed=None
     )
@@ -1837,12 +1837,39 @@ def test_a_persons_impact_lands_a_change_with_none_proposed(tmp_path, capsys) ->
 
 
 @needs_uv
+def test_an_impact_major_left_in_flight_lands_as_breaking(tmp_path, capsys) -> None:
+    """546 R3: an approver's `- IMPACT: major`, and a person's `major` on a train begun before
+    `breaking`, each read as it: the signal, the commit's `intent.md` and its trailer."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "approved", "approved's one", impact="major")
+    code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    entry = batch["batch"][0]
+    assert entry["impact"] == "breaking" and "impact: breaking" in entry["signals"], entry
+    assert batch["clear"] is False
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert _landed_impact(tree) == "breaking"
+    tree = _ready(root, "given", "given's one", impact="patch")
+    code, out = _run(capsys, factory.train.cmd_train, root, begin=[tree.name], by="person",
+                     impacts=["002=minor"])  # fmt: skip
+    assert code == 0, out
+    train = factory.read_train(root)
+    train["changes"][tree.name]["impact"] = "major"
+    factory.train.write_train(root, train)
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "002", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert _landed_impact(tree) == "breaking"
+    body = _git(tree, "log", "-1", "--format=%B")
+    assert body.splitlines()[-1] == "Sdlc-Landed: by=person impact=breaking proposed=patch", body
+
+
+@needs_uv
 def test_a_changed_impact_never_clears_a_batch(tmp_path, capsys) -> None:
-    """275 R7: the signals read only the approver's `decision.md`: an approver's `major` stays
-    `impact: major`, the batch not clear and `land --by auto` refused, whatever the person gave;
+    """275 R7: the signals read only the approver's `decision.md`: an approver's `breaking` stays
+    `impact: breaking`, the batch not clear and `land --by auto` refused, whatever the person gave;
     and no self-approving `--begin` carries an impact."""
     root = _repo(tmp_path)
-    tree = _ready(root, "major", "major's one", impact="major")
+    tree = _ready(root, "breaking", "breaking's one", impact="breaking")
     code, out = _run(capsys, factory.train.cmd_train, root, begin=[tree.name], by="auto",
                      impacts=["001=minor"])  # fmt: skip
     assert code == 1 and "--by person" in out["refusals"][0], out
@@ -1851,11 +1878,11 @@ def test_a_changed_impact_never_clears_a_batch(tmp_path, capsys) -> None:
     assert code == 0, out
     code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
     entry = batch["batch"][0]
-    assert "impact: major" in entry["signals"] and "impact" in entry["signal_kinds"], entry
-    assert (entry["impact"], batch["clear"]) == ("major", False)
+    assert "impact: breaking" in entry["signals"] and "impact" in entry["signal_kinds"], entry
+    assert (entry["impact"], batch["clear"]) == ("breaking", False)
     code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
     assert code == 1 and "the gate is the person's" in out["refusals"][0], out
-    assert "impact: major" in out["refusals"][0]
+    assert "impact: breaking" in out["refusals"][0]
 
 
 LAND_SKILL = ROOT / "plugins" / "factory" / "skills" / "land" / "SKILL.md"
@@ -2026,7 +2053,7 @@ def test_a_rerun_after_a_failed_commit_keeps_the_persons_impact(tmp_path, capsys
     """275 R4, R5: the rerun after a failed commit (`_commit_failed()`) writes the trailer the
     first run would have, `impact=` and `proposed=` included, on the impact the first run set."""
     root = _repo(tmp_path)
-    tree = _ready(root, "retried", "retried's one", impact="major")
+    tree = _ready(root, "retried", "retried's one", impact="breaking")
     code, out = _run(capsys, factory.train.cmd_train, root, begin=[tree.name], by="person",
                      impacts=["001=minor"])  # fmt: skip
     assert code == 0, out
@@ -2037,7 +2064,7 @@ def test_a_rerun_after_a_failed_commit_keeps_the_persons_impact(tmp_path, capsys
     code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
     assert (code, out["state"]) == (0, "committed"), out
     message = _git(tree, "log", "-1", "--format=%B")
-    assert message.splitlines()[-1] == "Sdlc-Landed: by=person impact=minor proposed=major"
+    assert message.splitlines()[-1] == "Sdlc-Landed: by=person impact=minor proposed=breaking"
     assert _landed_impact(tree) == "minor"
 
 
@@ -7871,8 +7898,8 @@ def _shown_files(root: Path) -> tuple[Path, Path]:
 
 
 def _signalled(root: Path, slug: str) -> Path:
-    """A ready change whose `impact: major` is a signal, so its batch is never clear."""
-    return _ready(root, slug, f"{slug}'s one", impact="major")
+    """A ready change whose `impact: breaking` is a signal, so its batch is never clear."""
+    return _ready(root, slug, f"{slug}'s one", impact="breaking")
 
 
 def _note(tree: Path, *notes: str) -> None:
@@ -8100,7 +8127,7 @@ def test_an_item_carries_its_parts_head() -> None:
     line is an item of its own, never another item's continuation, and heads the items under it."""
     lines = [
         "001-a — a title",
-        "  Impact: major (its approver's)",
+        "  Impact: breaking (its approver's)",
         "  Person's steps:",
         "  - upload the build",
         "  to the store",
@@ -8110,7 +8137,7 @@ def test_an_item_carries_its_parts_head() -> None:
     ]
     assert factory.landing.block_items(lines) == [
         (None, "001-a — a title"),
-        (None, "Impact: major (its approver's)"),
+        (None, "Impact: breaking (its approver's)"),
         ("Person's steps", "upload the build to the store"),
         (None, "Skills' cases (at most $5): one, two"),
         ("Skills' cases", "failed: one (grader)"),
@@ -8177,7 +8204,7 @@ def test_land_check_names_a_line_gone_and_one_changed(tmp_path, capsys) -> None:
 def test_two_copies_of_an_item_count_as_two() -> None:
     """510 R4: multiples count: an item shown twice and now once is one gone, never unchanged;
     shown once and now three times, two added, each under its head."""
-    block = ["001-a", "  Impact: major (its approver's)", "  How to recover:"]
+    block = ["001-a", "  Impact: breaking (its approver's)", "  How to recover:"]
     twice = [*block, "  - revert it", "  - revert it"]
     record = {"asked": "T0", "batch": ["001-a"],
               "changes": {"001-a": {"asked": "T0", "lines": twice}}}  # fmt: skip
@@ -8202,7 +8229,7 @@ def test_every_single_line_land_blocks_writes_is_an_item_of_its_own() -> None:
     entry = _entry(
         "001-a",
         intent={"title": "a title"},
-        impact="major",
+        impact="breaking",
         person=["upload the build"],
         cases={"scope": ["one"], "cap_usd": 5, "failed": [{"case": "one", "graders": []}]},
         probe="refused: the probe said no",

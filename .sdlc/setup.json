@@ -1,5 +1,5 @@
 {
-  "version": "2.1.0",
+  "version": "2.2.0",
   "config_keys": [
     "archive.command",
     "archive.target",
@@ -62,7 +62,7 @@
     "process": {
       "path": ".sdlc/SDLC.md",
       "layout": "answers",
-      "guide": "sha256:617737440202663e"
+      "guide": "sha256:ce4d71956a8da292"
     },
     "review": {
       "path": ".sdlc/REVIEW.md",
@@ -85,7 +85,7 @@
   "templates": {
     "changelog.md": "sha256:48b581908d580275",
     "checks.md": "sha256:4462fa717054c6c2",
-    "direction.md": "sha256:d20b7597c9e2f776",
+    "direction.md": "sha256:f43c89be7895fdec",
     "findings.md": "sha256:3184b40a834fcc2f",
     "inbox.md": "sha256:77c328fccf86dfd3",
     "intent.md": "sha256:1bd32d8e78bddd67",

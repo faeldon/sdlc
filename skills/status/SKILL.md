@@ -142,7 +142,7 @@ remote-tracking ref, with the issues a push closes, once there are `git.nudge_af
 them. Read locally, so it is as fresh as the last push or fetch. It appears when close's push is
 off or failed; `/sdlc:publish` pushes them.
 
-**A release is recommended only when it is due**: `■ Release due` names why (a major change,
+**A release is recommended only when it is due**: `■ Release due` names why (a breaking change,
 `release.due_after_changes` changes of minor impact or higher, or the oldest unreleased close
 `release.due_after_days` old). Below that, the `Unreleased` line says `not due` and how far off
 it is; `/sdlc:release` still works whenever the person chooses. A release waiting on its pull request

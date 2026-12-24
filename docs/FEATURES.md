@@ -141,7 +141,7 @@ graph LR
 
 ## Impacts
 
-- **`impact: major`**: someone holding the previous release has to change what they do. Specified: `guide/process.md`. Depends on: `impact`.
+- **`impact: breaking`**: someone holding the previous release has to change what they do. Specified: `guide/process.md`. Depends on: `impact`.
 - **`impact: minor`**: they can do something new. Specified: `guide/process.md`. Depends on: `impact`.
 - **`impact: patch`**: they do the same things, working or described better. Specified: `guide/process.md`. Depends on: `impact`.
 - **`impact: none`**: they receive nothing different. Specified: `guide/process.md`. Depends on: `impact`.

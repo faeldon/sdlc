@@ -153,10 +153,10 @@ Each is off, or at a sensible default, until you turn it on. `docs/REFERENCE.md`
 - **A product doc** (`.sdlc/PRODUCT.md`). Who the users are and the outcomes you're after, by id.
   Every change then says which outcome it serves, and retrospectives ask whether the work moved
   them. `/sdlc:setup` drafts it for a product, and `/sdlc:setup product` adds it later.
-- **Releases.** Each change records at ship whether it is a `major`, `minor`, `patch` or no change
-  for your users. `/sdlc:release` proposes the version the closed changes add up to, bumps your
-  version files, commits and tags it, and in a GitHub repo pushes it; `/sdlc:publish` runs your
-  publish command, and pushes whatever release didn't.
+- **Releases.** Each change records at ship whether it is a `breaking`, `minor`, `patch` or no
+  change for your users. `/sdlc:release` proposes the version the closed changes add up to (a major
+  version is only ever one you name), bumps your version files, commits and tags it, and in a GitHub
+  repo pushes it; `/sdlc:publish` runs your publish command, and pushes whatever release didn't.
 - **Retrospectives.** After a couple of releases, `/sdlc:status` says **Retro due**.
   `/sdlc:retro` looks across what shipped (cost, architecture, process, product, direction), rewrites
   the direction doc (`.sdlc/DIRECTION.md`) and turns findings into seeds in `.sdlc/work/inbox.md`. It

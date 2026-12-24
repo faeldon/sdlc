@@ -1526,6 +1526,21 @@ def test_sync_renders_the_issue_and_swaps_only_its_own_labels(tmp_path, gh, caps
     assert issue["state"] == "OPEN"
 
 
+def test_sync_takes_off_the_impact_major_label_it_once_set(tmp_path, gh, capsys) -> None:
+    """546 R5: a change whose `impact: major` now reads `breaking` carries that label alone, and a
+    host's own `impact: high` stays."""
+    root = _repo(tmp_path)
+    folder = _open(root)
+    state = gh()
+    state["issues"][0]["labels"] += [{"name": "impact: major"}, {"name": "impact: high"}]
+    _put(state)
+    _set(folder, "impact:\n", "impact: major\n")
+    code, out = _sync(root, capsys, "001")
+    assert code == 0, out
+    names = {lb["name"] for lb in gh()["issues"][0]["labels"] if lb["name"].startswith("impact")}
+    assert names == {"impact: breaking", "impact: high"}
+
+
 def test_sync_retitles_the_issue_after_the_intent_is_retitled(tmp_path, gh, capsys) -> None:
     root = _repo(tmp_path)
     folder = _open(root)

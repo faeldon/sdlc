@@ -191,7 +191,8 @@ SPEC_REQUIRED_FROM = run_records.STAGE_LIFECYCLE["owes_spec"]
 # not by tier: a Tier 1 change can add a feature, a Tier 2 one can be invisible. The
 # host repo's process doc says what each means; `ship` refuses without one, so every change reaching
 # a release has said it while the diff was in front of someone.
-IMPACTS = ("major", "minor", "patch", "none")
+# `run_records.impact_now()` reads the `major` an older change recorded as `breaking`.
+IMPACTS = ("breaking", "minor", "patch", "none")
 # Where a change's finding came from, on its intent's `origin:` line: `host`, found using what this
 # repo makes in another repo, or `self`, found working on this one (a retrospective, a review
 # finding or a nit included). The line names a class, never a host; a change without it is
@@ -353,7 +354,7 @@ CONFIG_KEYS: dict[str, dict[str, object]] = {
         "deprecations": ".sdlc/deprecations.toml",
         # When `status` says a release is due, rather than only listing what's unreleased: this
         # many changes of impact minor or higher, or the oldest unreleased close this many days
-        # old. A major change is always due. 0 turns that rule off.
+        # old. A breaking change is always due. 0 turns that rule off.
         "due_after_changes": 5,
         "due_after_days": 14,
         # Release units, `[[release.unit]]`: each releases on its own version from the landed
@@ -1571,7 +1572,7 @@ def load_change(
     rec["ideas"] = intent_ideas(intent.read_text(encoding="utf-8"))
     rec["idea"] = (rec["ideas"] or [""])[0]
     # Empty until /sdlc:ship settles it.
-    rec["impact"] = str(post.get("impact") or "")
+    rec["impact"] = run_records.impact_now(str(post.get("impact") or ""))
     if rec["impact"] and rec["impact"] not in IMPACTS:
         rec["errors"].append(f"impact must be one of {'|'.join(IMPACTS)}, got {rec['impact']!r}")
     for line in (post.content or "").splitlines():
@@ -7071,6 +7072,17 @@ def cmd_ship(
         impact, named = str(post.get("impact") or ""), intent_ideas(intent.read_text("utf-8"))
     except Exception:  # malformed YAML: `vet` reports it; ship refuses below like any other gap
         impact, named = "", []
+    if _stage(path) == "shipped":
+        impact = run_records.impact_now(impact)  # stamped before `breaking`: a rerun, not a call
+    elif impact in run_records.IMPACT_WAS:
+        print(
+            f"⚠  {path.name}/intent.md: `impact: {impact}` is now "
+            f"`impact: {run_records.impact_now(impact)}`: write that, and re-run. A major version "
+            "is the person's to name at release (/sdlc:release X.0.0), never a change's. Not "
+            "stamping.",
+            file=sys.stderr,
+        )
+        return 1
     if impact not in IMPACTS:
         print(
             f"⚠  {path.name}/intent.md: impact must be one of {'|'.join(IMPACTS)}, got "
@@ -9241,8 +9253,13 @@ def _tracker_change(home: Path, folder: Path, sha: str | None = None) -> dict:
         "body": "",
         "comments": [],
         "error": None,
-        # The labels a tracker may set or remove.
-        "vocabulary": {"tier": list(TIER_ARTIFACTS), "stage": STAGES, "impact": list(IMPACTS)},
+        # The labels a tracker may set or remove: an impact's old name too, which nothing sets any
+        # more, so the next sync takes that label off.
+        "vocabulary": {
+            "tier": list(TIER_ARTIFACTS),
+            "stage": STAGES,
+            "impact": [*IMPACTS, *run_records.IMPACT_WAS],
+        },
         # The issue fields the project doc turns on, as the intent sets them; a tracker mirrors
         # these exactly and never reads or writes one that isn't here.
         "fields": {name: rec["fields"].get(name, []) for name in project_doc(home, cfg)[0]},
@@ -9358,8 +9375,10 @@ def _tail(text: str) -> str:
     return kept[-PREPARED_CHARS:]
 
 
-# Lowest first, so the index is the rank. `none` is listed in a release but never bumps it.
-BUMPS = ("patch", "minor", "major")
+# The parts the changes can add up to, lowest first, so the index is the rank: a `breaking` change
+# counts as a `minor`, `none` is listed in a release but never bumps it, and a major version is
+# only ever the one a person names (`--version`).
+BUMPS = ("patch", "minor")
 CLOSE_PREFIX = "Close "
 # A dropped change's record on main: a merge that keeps main's tree (`_drop_record`).
 DROP_PREFIX = "Drop "
@@ -9493,17 +9512,13 @@ def shims_due(shims: list[dict], current: str | None, nxt: str | None) -> tuple[
 
 
 def next_version(version: str, impacts: list[str]) -> tuple[str | None, str | None]:
-    """(the part bumped, the new version) for these impacts; (None, None) when none counts. Below
-    1.0.0 a `major` is released as `minor`: 1.0.0 is its own decision, made with `--version`."""
-    counted = [i for i in impacts if i in BUMPS]
+    """(the part bumped, the new version) for these impacts; (None, None) when none counts. Never
+    a major version, whatever the impacts: that one is a person's decision (546)."""
+    counted = [part for i in impacts if (part := "minor" if i == "breaking" else i) in BUMPS]
     if not counted:
         return None, None
     part = max(counted, key=BUMPS.index)
     major, minor, patch = _semver(version)
-    if part == "major" and major == 0:
-        part = "minor"
-    if part == "major":
-        return part, f"{major + 1}.0.0"
     if part == "minor":
         return part, f"{major}.{minor + 1}.0"
     return part, f"{major}.{minor}.{patch + 1}"
@@ -9528,7 +9543,7 @@ def _change_record(name: str, text: str | None, sha: str, closed: bool, read: bo
         rec["problems"].append(f"{name}: its commit {sha} has no readable intent.md")
         return rec
     rec["tier"] = post.get("tier")
-    rec["impact"] = str(post.get("impact") or "")
+    rec["impact"] = run_records.impact_now(str(post.get("impact") or ""))
     rec["created"] = str(post.get("created") or "")
     rec["ideas"] = intent_ideas(text or "")
     rec["idea"] = (rec["ideas"] or [""])[0]
@@ -9597,7 +9612,10 @@ def closed_changes(
                 )
                 own = metrics.parse_trailers(_git(home, "show", "-s", "--format=%B", parent))
                 rec["findings"] = (own or {}).get("findings")
-                rec["landed"] = (own or {}).get("landed")
+                if landed := (own or {}).get("landed"):
+                    was = {k: landed[k] for k in ("impact", "proposed") if k in landed}
+                    now = {k: run_records.impact_now(v) for k, v in was.items()}
+                    rec["landed"] = {**landed, **now}
             found.append(
                 {
                     **rec,
@@ -9855,17 +9873,17 @@ def unreleased(home: Path, cfg: dict, open_ids: list[str] | None = None, read: b
 
 def release_due(changes: list[dict], rel: dict, today: date) -> dict:
     """Whether the unreleased batch is big or old enough that `status` recommends releasing it:
-    any `major`, `due_after_changes` changes of impact minor or higher, or the oldest close
+    any `breaking`, `due_after_changes` changes of impact minor or higher, or the oldest close
     `due_after_days` old. A change landed but not closed has no close date and no age. Never
     refuses anything: `/sdlc:release` runs whenever a person chooses."""
-    counted = [c for c in changes if c.get("impact") in ("major", "minor")]
+    counted = [c for c in changes if c.get("impact") in ("breaking", "minor")]
     dates = sorted(c["close_date"] for c in changes if c.get("close_date"))
     oldest = _days_between(dates[0], today.isoformat()) if dates else None
     n, days = rel["due_after_changes"], rel["due_after_days"]
     why = []
-    majors = [c["id"] for c in changes if c.get("impact") == "major"]
-    if majors:
-        why.append(f"major change {', '.join(majors)}")
+    breaking = [c["id"] for c in changes if c.get("impact") == "breaking"]
+    if breaking:
+        why.append(f"breaking change {', '.join(breaking)}")
     if n and len(counted) >= n:
         why.append(f"{len(counted)} changes of minor impact or higher")
     if days and oldest is not None and oldest >= days:
@@ -9873,13 +9891,48 @@ def release_due(changes: list[dict], rel: dict, today: date) -> dict:
     return {"due": bool(why), "why": why, "minor": len(counted), "oldest": oldest}
 
 
+# The notes' headings, there only when a change is `breaking`. Bold, not `###`: `git tag -a -m`
+# strips each line opening with `#`, and `gh release create --notes-from-tag` reads that message.
+BREAKING_HEAD = "**Breaking changes**"
+OTHER_HEAD = "**Other changes**"
+
+
+def release_note(c: dict, github: bool) -> str:
+    """A change's one line: its number, title and impact, and its issue when GitHub numbers it."""
+    line = f"- {c['id']} {c['title'] or c['slug']} ({c['impact']})"
+    return line + (f" #{int(c['id'])}" if github else "")
+
+
+def _notes(breaking: list[str], others: list[str]) -> str:
+    """The notes of these lines: the breaking ones first, each group under its heading, or the
+    plain list with none breaking."""
+    if not breaking:
+        return "\n".join(others)
+    groups = ((BREAKING_HEAD, breaking), (OTHER_HEAD, others))
+    return "\n\n".join(f"{head}\n\n" + "\n".join(lines) for head, lines in groups if lines)
+
+
 def release_notes(changes: list[dict], github: bool) -> str:
-    """One line per change: its number, title and impact, and its issue when GitHub numbers it."""
-    return "\n".join(
-        f"- {c['id']} {c['title'] or c['slug']} ({c['impact']})"
-        + (f" #{int(c['id'])}" if github else "")
-        for c in changes
-    )
+    """One line per change (`release_note()`), the breaking ones first (`_notes()`)."""
+    return late_notes("", [{"impact": c["impact"], "note": release_note(c, github)}
+                           for c in changes])  # fmt: skip
+
+
+def late_notes(notes: str, late: list[dict]) -> str:
+    """`notes` with each `late` change's `note` added to its group: a `breaking` one's under the
+    one breaking heading, any other's after everything else. Notes with no heading are all other
+    changes, as are those a release before 546 made."""
+    breaking: list[str] = []
+    others: list[str] = []
+    into = others
+    for line in notes.splitlines():
+        if line in (BREAKING_HEAD, OTHER_HEAD):
+            into = breaking if line == BREAKING_HEAD else others
+        elif line:
+            into.append(line)
+    for c in late:
+        (breaking if c["impact"] == "breaking" else others).append(c["note"])
+    return _notes(breaking, others)
 
 
 # The line a host's changelog marks where releases go with: each new section goes right after it.
@@ -10133,6 +10186,19 @@ class _Release:
         return "Release " + ", ".join(named)
 
 
+def next_major(home: Path, cfg: dict) -> dict | None:
+    """The direction doc's *Next major release*, `{path, text}` as written, which release's person
+    sees beside the version proposed (546): a fact, never compared with the batch. None with no doc
+    that reads, or a section that is absent, empty or still the template's prompt."""
+    try:
+        text = _section(_direction_text(home, cfg), "Next major release")
+    except (OSError, ValueError):
+        return None
+    if not text or re.fullmatch(r"<[^<>]+>", text):
+        return None
+    return {"path": cfg["docs"]["direction"], "text": text}
+
+
 def _release_plan(
     home: Path, cfg: dict, refused: list[str], version: str | None, unit: str | None, metrics: bool
 ) -> _Release:
@@ -10173,6 +10239,7 @@ def _release_plan(
         "files": files,
         "changes": _lean(changes if named else u["changes"], metrics),
         "notes": "",
+        "next_major": next_major(home, cfg),
         "refusals": refusals,
         "done": [],
         "skipped": [],
@@ -13682,6 +13749,8 @@ TEMPLATE_READS: dict[str, dict[str, tuple[str, ...]]] = {
     "issue.md": {"placeholders": ("{{artifacts}}",)},
     # `{{date}}` is left out: a host's changelog may not date its releases.
     "changelog.md": {"placeholders": ("{{version}}", "{{notes}}")},
+    # `release --check` shows this section beside the version it proposes.
+    "direction.md": {"headings": ("Next major release",)},
     # The board's plan hint counts the paths this section names.
     "plan.md": {"headings": ("Files to change",)},
     # The report's scorecard, spend and indicators views (`retro.render_report()`); the next
@@ -15535,7 +15604,8 @@ def cli_status(root: Path, home: Path, args) -> int:
     # Here, not in `analyze()`: `vet` never reads the registers for what comes next.
     a["next_up"] = next_up(home, cfg, a["holding"], date.fromisoformat(a["today"]))
     words = severities(home, cfg)
-    fixing = {f for r in a["open"] for f in r.get("fixes") or []}
+    # As Next up holds its seed: a fix that has shipped is being built until close retires it.
+    fixing = {f for r in a["holding"] for f in r.get("fixes") or []}
     bugs = [b for b in bug_entries(home, words)[0] if b["id"] not in fixing]
     a["bugs"] = bugs_summary(bugs, words, date.fromisoformat(a["today"]))
     a["setup"] = setup_nudge(root)

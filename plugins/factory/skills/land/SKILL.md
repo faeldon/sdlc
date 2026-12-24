@@ -142,7 +142,7 @@ question: it says how its cases run before the question, and again before the tr
 
 **With `clear` true, the WAIT approves itself.** Say so, `the batch is clear: landing without
 asking`, and go to Step 3 with `--by auto`. A signal is anything the plugin's rules don't let it
-decide alone: a sensitive or irreversible path, `impact: major` or none proposed, an ESCALATE, a
+decide alone: a sensitive or irreversible path, `impact: breaking` or none proposed, an ESCALATE, a
 decision still open or assumed, an issue someone filed (`closes:`), a branch at least `[land]
 behind` commits behind the base branch (`behind`, with the paths both changed: the yes brings it
 up to date on the base at `train --begin`, before its first stack, and leaves out one whose
@@ -210,7 +210,7 @@ parentheses, right after what the preview holds, and stop.
 Step 0 again without the change they name, and ask again; a disposition to change is a change
 left out and shipped with `/sdlc:ship`. `yes, with a change` approves the batch too, with another
 impact for a change than its approver's; it never asks for code, which goes back to
-`/sdlc-factory:build <NNN>`'s patch round. Take each change and its impact (`major`, `minor`,
+`/sdlc-factory:build <NNN>`'s patch round. Take each change and its impact (`breaking`, `minor`,
 `patch` or `none`) from what they typed, asking as plain text when either is unclear: no second
 approval, and nothing is written until Step 3. Then Step 3, with `--by person`.
 
@@ -234,7 +234,7 @@ when every added or edited command passes the script's read-only list and the ap
 harmless, and otherwise stops at `accept` for you.
 
 **An impact the person gave** (`yes, with a change`), for each change they named: pass
-`--impact <NNN>=<part>` to `--begin`, `<part>` the one of `major`, `minor`, `patch` or `none` you
+`--impact <NNN>=<part>` to `--begin`, `<part>` the one of `breaking`, `minor`, `patch` or `none` you
 took from their answer, never their words. `--begin` checks each against the batch and the four,
 and refuses any other `--by` than `person`; one equal to the approver's changes nothing.
 

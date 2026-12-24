@@ -197,7 +197,9 @@ last review (`unreviewed=<n>`, or `unknown` with no snapshot to compare). `lande
 carries it to `Sdlc-Totals` as `unreviewed=`, beside `auto=`; a change without it has none.
 When the person gave the change an impact at the landing other than its approver's (275), the line
 says so before any `unreviewed=`: `impact=<part>` the person's, `proposed=<part|unset>` the
-approver's, read back as fields of `landed`. A landing without them shipped the approver's.
+approver's, read back as fields of `landed`. A landing without them shipped the approver's. A
+part is `breaking`, `minor`, `patch` or `none`; a `major` is a line from before `breaking` (546),
+returned here as written, which `sdlc.py`'s `closed_changes()` reads as it.
 
 How the landing was gated (484) is the line's last field, `gate=<kind>`, written by `land --close`
 and read back as `landed["gate"]`: `full`, `[commands] check` ran on the change's own stacked
@@ -2162,6 +2164,8 @@ def runtime_trailer(events: list[dict], role_models, plugin: str | None) -> str 
 # `R<n>.`, `R<n>:` or `R<n>)`; with none, a top-level `<n>.` item.
 REQ_ITEM_RE = re.compile(r"^\s*(?:[-*+]\s+)?(?:\*\*)?R(\d+)[.:)]")
 REQ_PLAIN_RE = re.compile(r"^(\d+)\.\s")
+# An indented id with no list marker, which in a plain list is an item's own wrapped text.
+REQ_WRAPPED_RE = re.compile(r"^\s+(?:\*\*)?R\d+[.:)]")
 # An id named as a whole word, never `R1-ish` or `XR1`.
 REQ_WORD_RE = re.compile(r"(?<![\w-])R\d+(?![\w-])")
 
@@ -2170,7 +2174,8 @@ def requirements(text: str) -> dict[str, str]:
     """A spec's requirements in order, `{id: text}`, from its `## Requirements` section alone, up
     to the next `## ` heading: each item's line, from its marker on, and the indented lines that
     continue it, whitespace collapsed. `R<n>` items when there are any, else each top-level
-    `<n>.` item as `R<n>`; `{}` with no section."""
+    `<n>.` item as `R<n>`; `{}` with no section. After the first `<n>.` item, an indented id with
+    no list marker is no `R<n>` item, the factory's `_plain_section()` rule (546 R18)."""
     lines = text.splitlines()
     try:
         start = next(i for i, line in enumerate(lines) if line.strip() == "## Requirements")
@@ -2195,7 +2200,12 @@ def requirements(text: str) -> dict[str, str]:
                 current = None
         return {k: " ".join(" ".join(v).split()) for k, v in found.items()}
 
-    return items(REQ_ITEM_RE) or items(REQ_PLAIN_RE)
+    first = next((i for i, x in enumerate(section) if REQ_PLAIN_RE.match(x)), len(section))
+    named = any(
+        REQ_ITEM_RE.match(x) and not (i > first and REQ_WRAPPED_RE.match(x))
+        for i, x in enumerate(section)
+    )
+    return items(REQ_ITEM_RE if named else REQ_PLAIN_RE)
 
 
 def _drift(draft: str, spec: str) -> int:

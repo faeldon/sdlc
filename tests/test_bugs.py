@@ -647,6 +647,23 @@ def test_a_bug_an_open_change_fixes_leaves_next_up_and_the_count(
     assert "■ Bugs: 1 open (high 1)" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("stage, counted", [("shipped", 1), ("dropped", 2)])
+def test_the_bug_count_leaves_out_what_a_shipped_change_fixes(
+    tmp_path: Path, capsys, monkeypatch, stage, counted
+) -> None:
+    """546 R19: a bug a shipped, unclosed change fixes is being built, as *Next up* counts it; one
+    only a dropped change names is open again."""
+    root = _repo(tmp_path, _bug("2026-10-01-1", "Fixed"), _bug("2026-10-02-1", "Open"))
+    intent = _fixing(root, "2026-10-01-1") / "intent.md"
+    text = intent.read_text(encoding="utf-8")
+    assert "stage: build" in text
+    intent.write_text(text.replace("stage: build", f"stage: {stage}"), encoding="utf-8")
+    monkeypatch.chdir(root)
+    monkeypatch.setattr("sys.argv", ["sdlc.py", "status"])
+    sdlc.main()
+    assert f"■ Bugs: {counted} open (high {counted})" in capsys.readouterr().out
+
+
 def test_close_retires_each_bug_the_change_fixes_and_nothing_else(tmp_path: Path) -> None:
     """134 R4: ship leaves the register alone; close's plan removes each bug `fixes:` names, and
     says which it couldn't find."""

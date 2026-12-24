@@ -261,11 +261,12 @@ def _case_inconclusive(root: Path, note: dict) -> bool:
 
 
 def read_impact(folder: Path) -> str | None:
-    """The release impact the approver proposed in `decision.md`'s `- IMPACT:` line."""
+    """The release impact the approver proposed in `decision.md`'s `- IMPACT:` line, `breaking`
+    for the `major` one from before 546 says."""
     path = folder / "decision.md"
     for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else []:
         if m := factory.IMPACT_RE.match(line):
-            return m.group(1)
+            return factory.run_records.impact_now(m.group(1))
     return None
 
 
@@ -1666,8 +1667,8 @@ def land_signals(
     impact = read_impact(folder)
     if impact is None:
         add("impact", "decision.md proposes no `- IMPACT:`")
-    elif impact == "major":
-        add("impact", "impact: major")
+    elif impact == "breaking":
+        add("impact", "impact: breaking")
     if decision == "ESCALATE":
         add("escalated", "the approver escalated")
     ledger = factory.read_ledger(folder)
@@ -3539,9 +3540,11 @@ def _base_ignored(root: Path, paths: list[str]) -> set[str]:
 
 def persons_impact(root: Path, folder: Path) -> str | None:
     """The impact the person gave change `folder` at the landing, stored on its entry in the
-    train under way (`train --begin --impact`, 275 R3); None when they gave none."""
+    train under way (`train --begin --impact`, 275 R3), read as `read_impact()` reads the
+    approver's; None when they gave none."""
     named = factory.train.train_names(root, folder)
-    return named[1].get("impact") if named else None
+    given = named[1].get("impact") if named else None
+    return given and factory.run_records.impact_now(given)
 
 
 def _train_cleared(root: Path, folder: Path) -> None:

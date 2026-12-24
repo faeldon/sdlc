@@ -890,13 +890,68 @@ def test_a_change_that_landed_late_is_never_lost(tmp_path, fake, remote, capsys)
 def test_a_late_change_no_higher_than_the_bump_says_nothing_of_it(
     tmp_path, fake, remote, capsys
 ) -> None:
-    """R12: below 1.0 a `major` is released as `minor`, so neither is over a minor's bump."""
+    """R12: a `breaking` change counts as a `minor`, so it isn't over a minor's bump."""
     root = _repo(tmp_path)
     _yes(root, capsys)
-    _theirs(tmp_path, remote, "major:002-late")
+    _theirs(tmp_path, remote, "breaking:002-late")
     _merge(tmp_path, remote, fake, BRANCH)
-    _refused(root, capsys, "002-late (major)")
+    _refused(root, capsys, "002-late (breaking)")
     assert "higher than" not in _check(root, capsys)["question"]
+
+
+@pytest.mark.parametrize("headed", [True, False])
+def test_a_late_breaking_change_joins_the_breaking_ones(
+    tmp_path, fake, remote, capsys, headed
+) -> None:
+    """546 R11, R12: a `breaking` change that landed late is under the one `**Breaking changes**`
+    line in the tag's notes, whether or not the approved ones had it; any other comes last. The
+    pull request's body carries the heading the approved notes had."""
+    root = _repo(tmp_path)
+    if headed:
+        _land(root, "002-first", "breaking", "First")
+    _yes(root, capsys)
+    assert ("**Breaking changes**" in _open(fake)[0]["body"]) is headed
+    _theirs(tmp_path, remote, "patch:003-small", "breaking:004-gone")
+    _merge(tmp_path, remote, fake, BRANCH)
+    shown = _check(root, capsys)
+    _refused(root, capsys, "004-gone (breaking)")
+    shown = _check(root, capsys)
+    code, out = _release(root, capsys, approved=shown["approves"])
+    assert code == 0, out
+    told = _git(root, "tag", "-l", "--format=%(contents)", "v0.5.0").strip().splitlines()[2:]
+    assert [line[:20] for line in told if line] == [
+        "**Breaking changes**", *(["- 002 First (breakin"] if headed else []),
+        "- 004 gone (breaking", "**Other changes**", "- 001 A thing (minor", "- 003 small (patch) ",
+    ], told  # fmt: skip
+
+
+@pytest.mark.portable
+def test_a_late_change_after_breaking_ones_alone_gets_its_own_heading() -> None:
+    """546 R12: notes with no other change gain the second heading; late notes with nothing
+    breaking anywhere stay the plain list."""
+    late = [{"impact": "patch", "note": "- 003 Small (patch)"}]
+    alone = "**Breaking changes**\n\n- 002 Gone (breaking)"
+    assert sdlc.late_notes(alone, late) == f"{alone}\n\n**Other changes**\n\n- 003 Small (patch)"
+    assert sdlc.late_notes("- 001 A (minor)", late) == "- 001 A (minor)\n- 003 Small (patch)"
+    assert sdlc.late_notes(alone, []) == alone
+
+
+def test_the_next_major_release_is_shown_and_no_part_of_the_yes(
+    tmp_path, fake, remote, capsys
+) -> None:
+    """546 R13: a release through a pull request shows the direction doc's text too, and the key a
+    yes gives is the same whatever it says."""
+    root = _repo(tmp_path)
+    before = _check(root, capsys)
+    assert before["next_major"] is None
+    doc = root / ".sdlc" / "DIRECTION.md"
+    doc.write_text("# Direction\n\n## Next major release\n\nShared drafts.\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "Retrospective 2026-12-01")
+    _git(root, "push", "-q", "origin", "main")
+    after = _check(root, capsys)
+    assert after["next_major"] == {"path": ".sdlc/DIRECTION.md", "text": "Shared drafts."}
+    assert (after["approves"], after["next"]) == (before["approves"], before["next"])
 
 
 def test_a_late_change_to_another_unit_asks_nothing(tmp_path, fake, remote, capsys) -> None:

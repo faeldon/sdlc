@@ -700,6 +700,17 @@ def landing(folder: Path, stage: str | None) -> tuple[bool, str | None]:
     return name in LAND_STEPS and name not in LAND_STOPS, None
 
 
+# The impact a change recorded before 546, and what it is read as: a reading of history, which is
+# never rewritten, so it is kept for good and is no shim. Used where a recorded impact enters the
+# code (an intent, an approver's line, a train's state, a landing's trailer), and nowhere after.
+IMPACT_WAS = {"major": "breaking"}
+
+
+def impact_now(value: str) -> str:
+    """What a recorded impact is read as: `breaking` for the old `major`, any other as written."""
+    return IMPACT_WAS.get(value, value)
+
+
 # Who passed the batch's gate, on each landed change's commit: the person, or no one (`auto`).
 LANDED = "Sdlc-Landed"
 
@@ -3647,7 +3658,7 @@ def review_debt(state: dict) -> dict:
 
 def change_risk(state: dict) -> dict:
     """The run's change risk (245) over the changes it landed, each one's signal kinds' weights
-    summed, each kind once (`impact` at its weight only for a major impact), times `pushed` when
+    summed, each kind once (`impact` at its weight only for a breaking impact), times `pushed` when
     its close pushed and `stacked` when its train held more."""
     weights = state["config"]["risk_weights"]
     by_change = {}
@@ -3657,7 +3668,8 @@ def change_risk(state: dict) -> dict:
         total = 0.0
         for kind in sorted({k for k, _ in mine.get("signals") or []}):
             texts = [t for k, t in mine["signals"] if k == kind]
-            if kind == "impact" and "impact: major" not in texts:
+            said = {impact_now(t.removeprefix("impact: ")) for t in texts}
+            if kind == "impact" and "breaking" not in said:
                 total += RISK_OTHER
             else:
                 total += weights.get(kind, RISK_OTHER)

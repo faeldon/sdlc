@@ -110,7 +110,7 @@ takes in what the loop inside it produced:
 | Loop | Runs | Takes in | Leaves | Gate |
 |---|---|---|---|---|
 | **Change** | once per change, several in parallel | an idea, a finding, a seed | a reviewed commit on `main` (ship), its folder archived (close) | one WAIT each at intent, spec, ship, close |
-| **Release** | when `status` says Release due (5 changes of minor impact or more, a major one, or the oldest 14 days closed) | the `impact:` of each change closed since the last tag | a version, a tag and its notes (release); then the push and the host's publish (publish) | one WAIT at release, one at publish: reversible and irreversible kept apart |
+| **Release** | when `status` says Release due (5 changes of minor impact or more, a breaking one, or the oldest 14 days closed) | the `impact:` of each change closed since the last tag | a version, a tag and its notes (release); then the push and the host's publish (publish) | one WAIT at release, one at publish: reversible and irreversible kept apart |
 | **Retro** | when `status` says Retro due (2 releases, or a major one), or when the direction is unclear | the history since the last retrospective, its releases, the process and policy docs, the product doc (if any) with its evidence and what each change served, the skills, and what each change cost | the direction doc (goals, milestones, the next major release), the product doc's outcome lines, and seeds in `.sdlc/work/inbox.md` | one WAIT |
 
 **No loop reaches past the one inside it.** A release only takes changes that have closed. A
@@ -167,7 +167,7 @@ Frontmatter lives on `intent.md` only, so there is one place a stage can be wron
 id: 003
 slug: reopen-drafts
 tier: 2
-impact:            # settled by /sdlc:ship: major | minor | patch | none
+impact:            # settled by /sdlc:ship: breaking | minor | patch | none
 stage: plan        # plan | spike | design | build | test | ship | shipped | dropped
 created: 2026-10-17
 updated: 2026-10-17
@@ -468,16 +468,24 @@ holding the previous release**:
 
 | `impact:` | The person holding the previous release… |
 |---|---|
-| `major` | has to change what they do: something renamed, removed or moved |
+| `breaking` | has to change what they do: something renamed, removed or moved |
 | `minor` | can do something new |
 | `patch` | does the same things, working or described better |
 | `none` | receives nothing different: tests, tooling, anything outside what is released |
 
 **It isn't the tier.** Tier measures risk and how much ceremony a change owes; impact measures what
 its users notice. `/sdlc:ship` proposes it from the diff, and `sdlc.py ship` refuses a change
-without one. A release takes the highest impact among the changes since the last one, `none`
-counting for nothing, and below 1.0, `major` is released as `minor`, since 1.0.0 is its own
-decision, made on purpose with `/sdlc:release 1.0.0`.
+without one.
+
+**The version they add up to.** A release takes the highest impact among the changes since the last
+one, `none` counting for nothing and `breaking` as `minor`: a breaking change raises the minor
+version, and its line leads the notes under **Breaking changes**, so no one holding the last release
+misses it. The major version is never added up from changes. It is a person's decision, made with
+`/sdlc:release X.0.0`, for a release that changes what the product is to its users: a new direction,
+or a body of capability that changes how they use it, as the direction doc's *Next major release*
+plans it. 1.0.0 is one such decision. An `impact: major` in history, from before `breaking`, is read
+as `breaking` for good. A breaking change that can keep the old form working goes through
+`release.deprecations` first, so its removal lands in a release a person chose.
 
 ### Stage 6 — Maintain → `/sdlc:health`
 

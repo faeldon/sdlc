@@ -155,10 +155,10 @@ even a sentence of your own. Then:
 - **For the person at ship**: what to look at first in the diff, and each published interface
   the change touches that the person already approved (above), with where they approved it.
 - **The release impact you propose**, on a line of its own, exactly
-  `- IMPACT: <major|minor|patch|none> — <why>`: what someone holding the previous release has to do
-  differently (`major`), can newly do (`minor`), merely gets better (`patch`), or `none` when
+  `- IMPACT: <breaking|minor|patch|none> — <why>`: what someone holding the previous release has to do
+  differently (`breaking`), can newly do (`minor`), merely gets better (`patch`), or `none` when
   nothing anyone receives changed. `/sdlc-factory:land` sets it on the change; a missing line, or
-  `major`, keeps its approval the person's.
+  `breaking`, keeps its approval the person's.
 - **Each undone item's disposition**, one line per unticked `- [ ]` item in `notes.md`, its text
   exactly as written there: `- UNDONE: <item text> → seed: <title>` to carry it forward as a new
   seed in the register, or `- UNDONE: <item text> → dropped: <reason>` when it is done after all,

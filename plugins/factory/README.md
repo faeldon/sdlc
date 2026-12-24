@@ -272,13 +272,13 @@ reviewing, and deciding whether to escalate.
   rerun after you fix the cause in its worktree goes on at the step that refused, with no
   ejection and no new question, and a rerun with nothing in its worktree changed reads it as an
   ejection, saying so, and leaves the change out. Answer
-  `yes, with a change` and name a change and one of `major`, `minor`, `patch` or `none`, and it
+  `yes, with a change` and name a change and one of `breaking`, `minor`, `patch` or `none`, and it
   ships with that impact in place of its approver's (`train --begin --impact <NNN>=<part>`), its
   commit saying whose it is (`Sdlc-Landed: by=person impact=<yours> proposed=<theirs>`); an
-  approver's `impact: major` is still a signal, whatever you give. A path changed after
+  approver's `impact: breaking` is still a signal, whatever you give. A path changed after
   the last review round any other way is a signal, and the commit says so (`unreviewed=<n>`).
   One approval covers the batch, and it **passes itself when no change in it carries a risk
-  signal** (a sensitive or irreversible path, `impact: major`, an ESCALATE, an open or assumed
+  signal** (a sensitive or irreversible path, `impact: breaking`, an ESCALATE, an open or assumed
   decision, a finding no person has read, a default the approver settled, an issue someone filed, a resolved conflict no reviewer
   has seen, a path no review read, what the build doesn't follow yet (an answer, changes the last
   landing review kept, a carried fix, a running or a stopped patch round), acceptance checks not already
@@ -1412,7 +1412,7 @@ intent = 1                                 # an intent opened
 
 [autopilot.risk_weights]                   # each landed change's signal kinds; any other is 1
 sensitive = 3
-impact = 3                                 # a major impact; any other impact signal is 1
+impact = 3                                 # a breaking impact; any other impact signal is 1
 escalated = 3
 resolved = 2
 unbuilt = 3                                # what the build doesn't follow yet; fixed and kept

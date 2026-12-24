@@ -67,8 +67,9 @@ from one retrospective to the next until a retrospective strikes it: `- ~~I<n>. 
 
 ## Next major release
 
-<What the next release that changes what its users do would contain, and why it is major (see the
-`impact:` table in the process doc). "None planned" is an answer.>
+<What would make the next major release: the new direction, or the body of capability that changes
+how the product is used, and the milestones it waits on. A major is a person's decision, never added
+up from the changes' impacts. "None planned" is an answer.>
 
 ## Dropped findings
 

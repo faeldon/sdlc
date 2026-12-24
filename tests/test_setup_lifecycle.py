@@ -328,6 +328,21 @@ def test_an_override_plan_without_files_to_change_is_reported(repo: Path, plugin
     assert "## Files to change" in breaking["detail"]
 
 
+def test_an_override_direction_without_next_major_release_is_breaking(
+    repo: Path, plugin: Path
+) -> None:
+    """546 R14: `release --check` reads the section, so an override without it is misread."""
+    (repo / ".sdlc" / "templates").mkdir()
+    text = (ROOT / "templates" / "direction.md").read_text(encoding="utf-8")
+    (plugin / "templates" / "direction.md").write_text(text, encoding="utf-8")
+    (repo / ".sdlc" / "templates" / "direction.md").write_text(
+        text.replace("## Next major release", "## Later"), encoding="utf-8"
+    )
+    (breaking,) = sdlc.drift(repo)["breaking"]
+    assert breaking["where"] == ".sdlc/templates/direction.md"
+    assert "## Next major release" in breaking["detail"]
+
+
 def test_changed_template_is_reported(repo: Path, plugin: Path) -> None:
     (repo / ".sdlc" / "templates").mkdir()
     text = (ROOT / "templates" / "intent.md").read_text(encoding="utf-8")

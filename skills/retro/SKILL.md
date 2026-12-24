@@ -417,8 +417,10 @@ Each finding is one line: what it is, the evidence from Step 0 or 1, and its dis
    seeds, each seed by its id, and one `Serves:` line naming its goal or outcomes, an outcome the
    product pass proposed included. A Horizon idea in the product doc that the evidence or a new
    goal makes due gets a seed or a milestone for its first buildable piece, never the idea whole,
-   and the idea stays where it is. Then say what the next **major** release would contain (the
-   process doc's `impact:` table: users have to change what they do), or that none is planned.
+   and the idea stays where it is. Then say what would make the next **major** release: the
+   new direction, or the body of capability that changes how the product is used (the process doc,
+   Releases), and the milestones it waits on, or that none is planned. A person decides one; the
+   changes' impacts never add up to it.
 
    Last, **re-rank the register** for that direction, from `entries`, so status's Next up starts
    the next cycle in the order this retrospective decided. Propose only the lines that change,

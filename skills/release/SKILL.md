@@ -16,10 +16,11 @@ disable-model-invocation: true
 The first half of the release loop. The change loop (intent → spec → plan → build → ship →
 close) runs once per change and ends on `main`. Releasing runs after a batch of those, over
 whatever has landed since the last release: it reads each change's `impact:` from its own commit
-in history, takes the highest as the bump, and makes one local commit and one tag. When
-`config`'s `git.push` names `release` (a GitHub repo's default), the same approval pushes `main`
-and the tag to `release.remote`, never forced; otherwise nothing leaves the machine here, and
-`/sdlc:publish` pushes behind its own approval. Publish still runs the host's publish command.
+in history, takes the highest as the bump (a `breaking` one counts as `minor`), and makes one local
+commit and one tag. When `config`'s `git.push` names `release` (a GitHub repo's default), the same
+approval pushes `main` and the tag to `release.remote`, never forced; otherwise nothing leaves the
+machine here, and `/sdlc:publish` pushes behind its own approval. Publish still runs the host's
+publish command.
 
 **A repo can land through pull requests instead.** With `[git] land = "pr"` on the base branch,
 `main` moves only on GitHub: release pushes its commit to `sdlc-release` and opens a pull request,
@@ -78,11 +79,13 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py release --check
 ```
 
 Add `--unit <unit>` when the human named a unit, and `--version X.Y.Z` only when the human named
-a version (with units, only beside `--unit`), say a deliberate 1.0.0: below 1.0 a
-`major` is released as `minor` on purpose, and only a person decides 1.0.0. The script refuses a
-version that isn't greater than the current one.
+a version (with units, only beside `--unit`): a major version, 1.0.0 included, is only ever one
+they name, never added up from the changes. The script refuses a version that isn't greater than the
+current one.
 
-Show the human: the current version and the next, the bump and the changes that decide it (one
+Show the human: the current version and the next, with `next_major` beside them when it is set (what
+the direction doc, at its `path`, plans for the next major release, its `text` as written: a fact
+for them to weigh, never advice of yours), the bump and the changes that decide it (one
 line each, with impact), the changes still open and left out, the files that will change, the
 notes exactly as they will read, and the tag. When `after_bump` is in the output, show it too:
 it runs after the version files are set, every tracked file it changes goes into the release

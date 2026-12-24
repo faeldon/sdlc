@@ -4022,13 +4022,13 @@ def _landed_late(r: _ReleasePr) -> list[dict]:
                 if not u["name"] or sdlc.risk_paths(paths, u["paths"])]  # fmt: skip
         if tags:
             found.append({"name": rec["name"], "impact": rec["impact"] or "no impact", "tags": tags,
-                          "note": sdlc.release_notes([rec], github)})  # fmt: skip
+                          "note": sdlc.release_note(rec, github)})  # fmt: skip
     return found
 
 
 def _notes_of(r: _ReleasePr, unit: dict) -> str:
-    """A unit's notes for its tag: the approved ones, then each late change's."""
-    return "\n".join([unit["notes"], *(c["note"] for c in r.late if unit["tag"] in c["tags"])])
+    """A unit's notes for its tag: the approved ones, with each late change's in its group."""
+    return sdlc.late_notes(unit["notes"], [c for c in r.late if unit["tag"] in c["tags"]])
 
 
 def _said_late(r: _ReleasePr) -> str:

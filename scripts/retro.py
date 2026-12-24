@@ -511,7 +511,7 @@ def _work_class(rec: dict, seeds: list[dict], process: bool) -> dict:
         signals.append(("fix", "reworks"))
     if any(sdlc.is_bug(e) for e in seeds):
         signals.append(("fix", "bug seed"))
-    if impact in ("major", "minor"):
+    if impact in ("breaking", "minor"):
         signals.append(("capability", f"impact: {impact}"))
     if process:
         signals.append(("process", "process paths"))
@@ -4650,7 +4650,7 @@ def _surface_at(home: Path, tag: str) -> dict:
 
 def _growth(home: Path, cfg: dict, since: dict | None) -> tuple[list | None, str | None]:
     """The surface at each release tag in the window and the tag before the first, oldest first,
-    each with its change since the one before and the `major` and `minor` changes between them.
+    each with its change since the one before and the `breaking` and `minor` changes between them.
     Only in the plugin's own repo: a host's tags are its own releases, not the plugin's."""
     if not sdlc._own_repo(home):
         return None, "only in the plugin's own repo"
@@ -4672,7 +4672,7 @@ def _growth(home: Path, cfg: dict, since: dict | None) -> tuple[list | None, str
             row["capability"] = [
                 c["name"]
                 for c in sdlc.closed_changes(home, prev["tag"], tag)
-                if c["impact"] in ("major", "minor")
+                if c["impact"] in ("breaking", "minor")
             ]
         rows.append(row)
         prev = row

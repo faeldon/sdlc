@@ -272,7 +272,7 @@ def test_every_signal_has_a_kind(tmp_path, capsys, monkeypatch) -> None:
     monkeypatch.setattr(L, "land_parts", lambda folder, pre, root=None, cfg=None: parts)
     monkeypatch.setattr(L, "resolution_signals", lambda root, folder, cfg: ["one", "two"])
     monkeypatch.setattr(L, "nit_findings", lambda root, folder, cfg: [])
-    monkeypatch.setattr(L, "read_impact", lambda folder: "major")
+    monkeypatch.setattr(L, "read_impact", lambda folder: "breaking")
     monkeypatch.setattr(L, "run_probe", lambda tree, command: ("refused", '"table empty"'))
     monkeypatch.setattr(L, "base_deploy", lambda tree: "make deploy {id}")  # 448 R12
     sets = [{"key": "git.push", "base": "unset", "lands": '["close"]'}]
@@ -317,7 +317,7 @@ def test_every_signal_has_a_kind(tmp_path, capsys, monkeypatch) -> None:
     assert list(dict.fromkeys(kinds)) == [k for k in L.SIGNAL_KINDS if k in kinds], "in order"
     assert L.SIGNAL_KINDS.index("commands") == L.SIGNAL_KINDS.index("deploy") + 1
     assert kinds[signals.index('sets what a close runs: git.push: unset → ["close"]')] == "commands"
-    assert kinds[signals.index("impact: major")] == "impact"
+    assert kinds[signals.index("impact: breaking")] == "impact"
     kept = "the landing review kept 1 change(s) in land-2: /sdlc-factory:build 008 builds them"
     assert kinds[signals.index(kept)] == "unbuilt", signals
     monkeypatch.setattr(L, "_preflight", lambda folder, tree: (None, "boom"))
@@ -519,9 +519,11 @@ def test_autopilot_takes_precheck(tmp_path, capsys, monkeypatch) -> None:
     assert [c["place"] for c in state["changes"].values()] == ["landed"], state["changes"]
 
 
-def test_change_risk_weighs_pushed_and_stacked() -> None:
+@pytest.mark.parametrize("said", ["impact: breaking", "impact: major"])
+def test_change_risk_weighs_pushed_and_stacked(said) -> None:
     """R26: each landed change's kinds at their weights, each kind once, `impact` at 3 only for a
-    major, times `pushed` when pushed and `stacked` when stacked; a change not landed adds none."""
+    breaking one, `major` in a state saved before 546 (R3, R15), times `pushed` when pushed and
+    `stacked` when stacked; a change not landed adds none."""
     signals = [
         ["sensitive", "touches sensitive paths: a"],
         ["cases", "c1"],
@@ -534,14 +536,14 @@ def test_change_risk_weighs_pushed_and_stacked() -> None:
         "010-c": {"place": "landed", "signals": signals, "stacked": True},
         "011-d": {
             "place": "landed",
-            "signals": [["impact", "impact: major"]],
+            "signals": [["impact", said]],
             "pushed": True,
             "stacked": True,
         },
         "012-e": {"place": "ready", "signals": signals},
     }
     risk = factory.run_records.change_risk({"config": _config(), "changes": changes})
-    one = 3 + 1 + 1  # sensitive, cases once, impact not major
+    one = 3 + 1 + 1  # sensitive, cases once, impact not breaking
     assert risk["by_change"] == {
         "008-a": one,
         "009-b": one * 2,

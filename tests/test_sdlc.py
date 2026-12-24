@@ -663,7 +663,7 @@ def test_ship_refuses_without_a_release_impact_then_ships_once_set(tmp_path: Pat
     d = _change(tmp_path, "001-x", _fm(stage="build"))
     before = (d / "intent.md").read_text(encoding="utf-8")
     assert sdlc.cmd_ship(tmp_path, "001") == 1
-    assert "impact must be one of major|minor|patch|none, got ''" in capsys.readouterr().err
+    assert "impact must be one of breaking|minor|patch|none, got ''" in capsys.readouterr().err
     assert (d / "intent.md").read_text(encoding="utf-8") == before and d.is_dir()
 
     (d / "intent.md").write_text(_fm(stage="build", impact="big"), encoding="utf-8")
@@ -684,6 +684,32 @@ def test_an_invalid_impact_is_a_frontmatter_error_and_an_empty_one_is_not(tmp_pa
     empty = _change(tmp_path, "002-y", _fm(id="002", slug="y", impact=""))
     rec = sdlc.load_change(empty, tmp_path)
     assert rec["errors"] == [] and rec["impact"] == ""
+
+
+def test_ship_refuses_major_naming_breaking_and_a_shipped_one_stands(
+    tmp_path: Path, capsys
+) -> None:
+    """546 R4: `major` is a word of the past: a change not yet shipped is refused, its intent byte
+    for byte as it was, told `breaking` and whose call a major version is; one already shipped
+    with it isn't refused on a rerun."""
+    d = _change(tmp_path, "001-x", _fm(stage="build", impact="major"))
+    before = (d / "intent.md").read_bytes()
+    assert sdlc.cmd_ship(tmp_path, "001") == 1
+    said = capsys.readouterr().err
+    assert "`impact: breaking`" in said and "/sdlc:release" in said, said
+    assert (d / "intent.md").read_bytes() == before
+    (d / "intent.md").write_text(_fm(stage="shipped", impact="major"), encoding="utf-8")
+    assert sdlc.cmd_ship(tmp_path, "001") == 0, capsys.readouterr().err
+    assert "impact: major" in (d / "intent.md").read_text(encoding="utf-8")
+
+
+def test_a_shipped_changes_old_major_is_no_problem(tmp_path: Path) -> None:
+    """546 R3: a change shipped with `impact: major` and not yet closed reads as `breaking`, and
+    `vet` reports nothing of it."""
+    _change(tmp_path, "001-x", _fm(stage="shipped", impact="major"))
+    a = sdlc.analyze(tmp_path)
+    assert [r["impact"] for r in a["changes"]] == ["breaking"]
+    assert not [p for p in a["problems"] if "impact" in p["detail"]], a["problems"]
 
 
 def test_the_intent_template_has_an_empty_impact_line() -> None:

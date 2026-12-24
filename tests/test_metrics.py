@@ -2381,6 +2381,17 @@ def test_requirements_are_read_from_their_section_alone() -> None:
     assert metrics.requirements("# Spec\n\nR1. Not in a section.\n") == {}
 
 
+@pytest.mark.portable
+@pytest.mark.parametrize("wrapped", ["R1. holds", "R1) holds", "R1: holds"])
+def test_a_wrapped_line_opening_with_an_id_is_its_items_own_text(wrapped: str) -> None:
+    """546 R18: in a plain-numbered spec, once the first `<n>.` item has come, an indented line
+    that opens with an id and no list marker is the item's text, never an item."""
+    spec = f"## Requirements\n\n1. One.\n2. Two, where\n   {wrapped}.\n3. Three.\n"
+    assert metrics.requirements(spec) == {
+        "R1": "1. One.", "R2": f"2. Two, where {wrapped}.", "R3": "3. Three.",
+    }  # fmt: skip
+
+
 def _decision(rel: str, said: str, escalate: bool = True) -> dict:
     return {"rel": rel, "escalate": escalate, "said": said}
 

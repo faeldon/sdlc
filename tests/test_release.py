@@ -179,19 +179,67 @@ def test_a_change_without_an_impact_is_a_problem_and_blocks_the_version(tmp_path
     assert u["next"] is None
 
 
+def test_an_impact_major_in_history_reads_as_breaking(tmp_path: Path, capsys) -> None:
+    """546 R2: a change closed with `impact: major`, landed by a trailer that says it too, is
+    `breaking` wherever history is read, and no problem; the commits stay as written."""
+    root = _repo(tmp_path, "1.2.3")
+    _ship(root, "002-drop-the-old-export", "major", "Drop the old export")
+    landed = "Sdlc-Landed: by=person impact=major proposed=major"
+    _git(root, "commit", "-q", "--amend", "-m", "ship 002", "-m", landed)
+    _git(root, "rm", "-r", "-q", ".sdlc/work/002-drop-the-old-export")
+    _git(root, "commit", "-q", "-m", "Close 002-drop-the-old-export")
+    [rec] = sdlc.closed_changes(root, "v1.2.3", "main")
+    assert (rec["impact"], rec["problems"]) == ("breaking", [])
+    assert rec["landed"] == {"by": "person", "impact": "breaking", "proposed": "breaking"}
+    assert [c["impact"] for c in _unreleased(root)["changes"]] == ["breaking"]
+    code, out = _run(capsys, sdlc.cmd_release, root, True)
+    assert code == 0 and out["changes"][0]["impact"] == "breaking", out
+    assert "(breaking)" in out["notes"] and "major" not in out["notes"]
+    assert landed in _git(root, "log", "-1", "--format=%B", "HEAD~1"), "history is never rewritten"
+
+
 @pytest.mark.parametrize(
     "version, impacts, bump, nxt",
     [
         ("0.4.2", ["patch"], "patch", "0.4.3"),
         ("0.4.2", ["patch", "minor", "none"], "minor", "0.5.0"),
-        ("0.4.2", ["major"], "minor", "0.5.0"),
-        ("1.2.3", ["minor", "major"], "major", "2.0.0"),
+        ("0.4.2", ["breaking"], "minor", "0.5.0"),
+        ("1.2.3", ["breaking"], "minor", "1.3.0"),
+        ("1.2.3", ["patch", "breaking", "minor"], "minor", "1.3.0"),
+        ("1.2.3", ["patch"], "patch", "1.2.4"),
         ("1.2.3", ["none", "none"], None, None),
         ("1.2.3", [], None, None),
     ],
 )
-def test_the_highest_impact_decides_and_major_stays_minor_below_1(version, impacts, bump, nxt):
+def test_the_highest_impact_decides_and_none_makes_a_major(version, impacts, bump, nxt):
+    """546 R6: a breaking change counts as a minor one, at any version."""
     assert sdlc.next_version(version, impacts) == (bump, nxt)
+
+
+@pytest.mark.parametrize(
+    "now, impact, version, refused",
+    [
+        ("0.4.2", "patch", "1.0.0", False),
+        ("2.1.0", "none", "3.0.0", False),
+        ("2.1.0", "breaking", "3.0.0", False),
+        ("2.1.0", "patch", "2.7.4", False),
+        ("2.1.0", "breaking", "2.1.0", True),
+        ("2.1.0", "breaking", "1.9.9", True),
+    ],
+)
+def test_a_major_version_is_the_one_the_person_names(
+    tmp_path: Path, capsys, now, impact, version, refused
+) -> None:
+    """546 R7: `--version` alone makes one, whatever the changes' impacts; any version greater than
+    the current one is taken, and no other."""
+    root = _repo(tmp_path, now)
+    _close(root, "002-reopen-drafts", impact)
+    code, out = _run(capsys, sdlc.cmd_release, root, True, version)
+    assert (code == 1) is refused, out
+    if refused:
+        assert "isn't greater than" in out["refusals"][0]
+    else:
+        assert out["next"] == version
 
 
 def test_only_none_is_nothing_to_release(tmp_path: Path) -> None:
@@ -750,6 +798,93 @@ def test_status_says_release_due_once_the_batch_is_big_enough(tmp_path, capsys, 
     assert "■ Release due: 2 changes of minor impact or higher  /sdlc:release" in out
 
 
+PLANNED = "# Direction\n\n## Next major release\n\n{text}\n\n## Dropped findings\n\nNone.\n"
+PROMPT = sdlc._section(
+    (ROOT / "templates" / "direction.md").read_text(encoding="utf-8"), "Next major release"
+)
+
+
+@pytest.mark.parametrize(
+    "doc, text",
+    [
+        (None, None),
+        (b"\xff\xfe not text", None),
+        (b"# Direction\n\n## Goals\n\n- G1. Fewer lost drafts\n", None),
+        (PLANNED.format(text="").encode(), None),
+        (PLANNED.format(text=PROMPT).encode(), None),
+        (PLANNED.format(text="None planned.").encode(), "None planned."),
+        (PLANNED.format(text="Shared drafts.\n\nAfter M2, `<sync>` first.").encode(),
+         "Shared drafts.\n\nAfter M2, `<sync>` first."),
+    ],
+    ids=["no-doc", "unreadable", "no-section", "empty", "the-prompt", "none-planned", "filled"],
+)  # fmt: skip
+def test_check_shows_the_next_major_release_the_direction_doc_plans(
+    tmp_path: Path, capsys, doc, text
+) -> None:
+    """546 R13: the section as written beside the version, and null with nothing to show; never a
+    refusal, nor another version."""
+    root = _repo(tmp_path)
+    if doc is not None:
+        (root / ".sdlc" / "DIRECTION.md").write_bytes(doc)
+        _git(root, "add", "-A")
+        _git(root, "commit", "-q", "-m", "direction")
+    _close(root, "002-reopen-drafts", "breaking")
+    code, out = _run(capsys, sdlc.cmd_release, root, True)
+    want = {"path": ".sdlc/DIRECTION.md", "text": text} if text else None
+    assert (code, out["refusals"], out["next"]) == (0, [], "0.5.0"), out
+    assert out["next_major"] == want
+
+
+def _noted(*impacts: str) -> list[dict]:
+    return [{"id": f"{i:03}", "title": f"Change {i}", "slug": "x", "impact": imp}
+            for i, imp in enumerate(impacts, 1)]  # fmt: skip
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    "impacts, github, notes",
+    [
+        (
+            ("minor", "breaking", "none", "breaking", "patch"),
+            True,
+            "**Breaking changes**\n\n"
+            "- 002 Change 2 (breaking) #2\n"
+            "- 004 Change 4 (breaking) #4\n\n"
+            "**Other changes**\n\n"
+            "- 001 Change 1 (minor) #1\n"
+            "- 003 Change 3 (none) #3\n"
+            "- 005 Change 5 (patch) #5",
+        ),
+        (("breaking",), False, "**Breaking changes**\n\n- 001 Change 1 (breaking)"),
+        (("minor", "patch"), False, "- 001 Change 1 (minor)\n- 002 Change 2 (patch)"),
+    ],
+    ids=["both", "only-breaking", "none-breaking"],
+)
+def test_the_notes_lead_with_the_breaking_changes(impacts, github, notes) -> None:
+    """546 R10: under a heading of their own, each change still on its one line; with none, the
+    notes are the plain list."""
+    assert sdlc.release_notes(_noted(*impacts), github) == notes
+
+
+def test_the_breaking_heading_reaches_the_tag_the_commit_and_the_changelog(
+    tmp_path: Path, capsys
+) -> None:
+    """546 R11: git strips a line opening with `#` from a tag's message, so the heading is bold."""
+    root = _repo(tmp_path, "2.1.0", CONFIG + 'changelog = "CHANGELOG.md"\n')
+    _close(root, "002-reopen-drafts", "minor")
+    _close(root, "003-drop-the-export", "breaking")
+    code, out = _run(capsys, sdlc.cmd_release, root)
+    assert code == 0 and out["next"] == "2.2.0", out
+    heads = ["**Breaking changes**", "**Other changes**"]
+    for text in (
+        _git(root, "tag", "-l", "--format=%(contents)", "v2.2.0"),
+        _git(root, "log", "-1", "--format=%B"),
+        (root / "CHANGELOG.md").read_text(encoding="utf-8"),
+    ):
+        assert [ln for ln in text.splitlines() if ln.startswith("**")] == heads, text
+        assert text.index("003 drop") < text.index("002 reopen"), text
+
+
 def _changes(*impacts: str, closed: str = "2026-11-01") -> list[dict]:
     return [{"id": f"{i:03}", "impact": imp, "close_date": closed} for i, imp in enumerate(impacts)]
 
@@ -762,14 +897,16 @@ def test_a_release_is_due_at_five_minor_changes_and_not_before() -> None:
     today = date(2026, 11, 2)
     below = sdlc.release_due(_changes("minor", "minor", "minor", "minor", "patch"), RULES, today)
     assert below == {"due": False, "why": [], "minor": 4, "oldest": 1}
-    at = sdlc.release_due(_changes("minor", "minor", "minor", "major", "minor"), RULES, today)
+    at = sdlc.release_due(_changes("minor", "minor", "minor", "breaking", "minor"), RULES, today)
     assert at["due"] and "5 changes of minor impact or higher" in at["why"]
 
 
 @pytest.mark.portable
-def test_one_major_change_is_due_alone() -> None:
-    out = sdlc.release_due(_changes("major"), {**RULES, "due_after_changes": 0}, date(2026, 11, 2))
-    assert out["due"] and out["why"] == ["major change 000"]
+def test_one_breaking_change_is_due_alone() -> None:
+    """546 R8."""
+    rules = {**RULES, "due_after_changes": 0}
+    out = sdlc.release_due(_changes("breaking"), rules, date(2026, 11, 2))
+    assert out["due"] and out["why"] == ["breaking change 000"]
 
 
 @pytest.mark.portable

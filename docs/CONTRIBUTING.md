@@ -523,7 +523,7 @@ returns None or why not, and is safe to rerun:
 `depends_on`, `updated`), its `branch` and `sha`, the `issue_title` its issue carries (the heading
 without its id, or None when unread), the rendered `marker`, `body` and `comments`, an
 `error` when it couldn't be rendered, `vocabulary` (every
-tier, stage and impact) and `fields` (the project doc's fields that are on, with the intent's
+tier, stage and impact, an impact's old name included, so its label comes off) and `fields` (the project doc's fields that are on, with the intent's
 values: mirror these exactly, and never touch one that isn't there). A tracker never imports
 `sdlc.py` and never reads `.sdlc/`, the change folder included; it has the standard library and the script's
 PEP 723 dependencies, nothing more. Core never calls `gh`: every call lives in the tracker. Drive

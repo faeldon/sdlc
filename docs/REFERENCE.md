@@ -762,7 +762,8 @@ own context pass leaves "does it now say something false?" to it.
 ## Templates: `.sdlc/templates/`
 
 `intent.md`, `spec.md` and `plan.md` here replace the plugin's own (`templates/`), file by file,
-and so does `direction.md`, the sections `/sdlc:retro` fills. The plugin's are generic. A repo's
+and so does `direction.md`, the sections `/sdlc:retro` fills, whose `## Next major release` heading
+an override keeps, since `release --check` reads it. The plugin's are generic. A repo's
 own can add the sections its domain needs and prompts in its own words; keep the placeholders
 (`NNN`, `SLUG`, `TITLE`, `YYYY-MM-DD`) and the frontmatter, which `sdlc.py` reads. Prompt lines
 start with `<`: two or more left in a file, outside any code fence, is how `sdlc.py status` tells a
@@ -1931,13 +1932,18 @@ release:
 
 | `impact:` | The person holding the previous release… |
 |---|---|
-| `major` | has to change what they do: something renamed, removed or moved |
+| `breaking` | has to change what they do: something renamed, removed or moved |
 | `minor` | can do something new |
 | `patch` | does the same things, working or described better |
 | `none` | receives nothing different: tests, tooling, anything outside what is released |
 
+The highest impact in the batch decides the version, `none` counting for nothing and `breaking` as
+`minor`. A major version, 1.0.0 included, is only ever the one a person names, with
+`/sdlc:release X.0.0` or `--version`. An `impact: major` in history, from before `breaking`, is read
+as `breaking` for good.
+
 **When one is due.** `sdlc.py status` shows **Release due** once the unreleased batch holds a
-`major` change, `release.due_after_changes` changes of impact `minor` or higher (5 by default), or
+`breaking` change, `release.due_after_changes` changes of impact `minor` or higher (5 by default), or
 a change closed `release.due_after_days` days ago or more (14 by default); 0 turns either count
 off. Below that, *Unreleased* lists the batch and says how far it is from due, and
 `/sdlc:status` recommends what's next instead. It is a nudge: `/sdlc:release` runs whenever you
@@ -1946,8 +1952,10 @@ for everyone else and for the version's record.
 
 `sdlc.py unreleased` reads them back from history: every `Close NNN-slug` commit since the tag of
 the version the repo is on, and the change's own commit before it. `/sdlc:release` proposes the
-version they add up to (the highest impact; below 1.0 a `major` is released as `minor`), and
-after one approval sets it in `release.version_files`, adds the notes to `release.changelog` if
+version they add up to, each `breaking` change first in its notes under **Breaking changes**, and
+shows beside it what the direction doc plans for the next major one: `next_major` in
+`release --check`'s output, the doc's `path` and the `text` of its *Next major release* as written,
+or `null` with nothing there. After one approval it sets the version in `release.version_files`, adds the notes to `release.changelog` if
 set, runs `release.after_bump` if set (a lock file regenerated from the new version, which can't
 be a version file when it holds a `version` line per package), commits `Release X.Y.Z` with
 every tracked file that changed, and tags it, all locally. The command must leave committing and
@@ -2204,7 +2212,7 @@ never a zero for missing data, and the report gives one sentence each, opening i
 same function as the JSON. `work_mix` classes each closed change once, as its record's `work`
 (`class`, the signal it was classed `by`, and `also`, the other classes whose rules applied):
 `fix` when its intent's `fixes:` names a bug, its `reworks:` names a change, or a seed its `idea:`
-names was a `[bug]` in the register at its base; else `capability` for `impact: major|minor`;
+names was a `[bug]` in the register at its base; else `capability` for `impact: breaking|minor`;
 else `process` when every path it touched, past the change folders and the register, is under
 `.sdlc/` (setup's `.sdlc/setup.json` included) or is the configured process, review or policy
 doc; else
@@ -2325,7 +2333,7 @@ the change folders, `retros/` and `reports/`, all on the base branch; with no `s
 null and `why.footprint` says so. `growth`, in the plugin's own repo only (null elsewhere, with
 `why.growth`), is one row per release tag in the window and the tag before the first: `skills`,
 `commands`, `keys` (from that tag's `setup.json`) and `doc_lines`, each read at the tag and null
-where it can't be, their `change` since the row before, and `capability`, the `major` and `minor`
+where it can't be, their `change` since the row before, and `capability`, the `breaking` and `minor`
 changes between the two tags. `docs/FEATURES.md` maps the features these count.
 
 Its `architecture` is where the code is going, from git alone, for any language. Each closed

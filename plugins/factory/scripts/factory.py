@@ -10865,8 +10865,9 @@ UNSET_FOR_SDLC = ("SDLC_CLOSE_RAN", OWN_SCRIPT_ENV, "VIRTUAL_ENV", MACHINE_HELD)
 # What the approver proposes as the change's release impact, read by land.
 # The release impacts, a copy of `sdlc.py`'s `IMPACTS`, pinned by `tests/test_train.py`: what a
 # person may give a change at the landing (`train --begin --impact`, 275).
-IMPACTS = ("major", "minor", "patch", "none")
-IMPACT_RE = re.compile(r"^\s*- IMPACT:\s*(major|minor|patch|none)\b")
+IMPACTS = ("breaking", "minor", "patch", "none")
+# `major` is an approver's line from before `breaking`, which `landing.read_impact()` reads as it.
+IMPACT_RE = re.compile(r"^\s*- IMPACT:\s*(breaking|major|minor|patch|none)\b")
 
 FRESH_SKIPPED = "Fresh review: skipped, the factory's rounds stand in"
 # What the approver proposes for each undone notes.md item, and for each irreversible path the

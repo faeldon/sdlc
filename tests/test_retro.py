@@ -1426,6 +1426,16 @@ def test_a_major_release_alone_is_due(tmp_path: Path) -> None:
     assert due["why"] == ["major release v2.0.0"]
 
 
+def test_a_breaking_change_in_a_minor_release_makes_no_retrospective_due(tmp_path: Path) -> None:
+    """546 R9: the major rule reads the version alone, never the changes' impacts."""
+    root = _repo(tmp_path)
+    _tag(root, "1.4.0")
+    _record(root, "2026-10-10")
+    _close(root, "001-drop-the-export", impact="breaking")
+    _tag(root, "1.5.0")
+    assert _due(root) == {"due": False, "why": [], "releases": ["v1.5.0"]}
+
+
 def test_releases_before_the_last_retrospective_dont_count(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     _tag(root, "0.1.0")
@@ -3347,6 +3357,24 @@ def test_work_mix_classes_each_change_by_its_first_signal(tmp_path: Path) -> Non
     assert work["009-mixed"]["also"] == ["capability"]
     assert work["005-process"]["also"] == ["debt"]
     assert work["002-new-thing"]["also"] == []
+
+
+@pytest.mark.parametrize("written", ["breaking", "major"])
+def test_a_breaking_change_is_counted_as_itself(tmp_path: Path, monkeypatch, written) -> None:
+    """546 R2: `impact: major` in history counts under `breaking`, never `minor`, its class
+    `capability` by `impact: breaking`, and it is one of a growth row's `capability`."""
+    root = _repo(tmp_path)
+    _git(root, "tag", "-a", "v1.0.0", "-m", "v1.0.0")
+    _close(root, "001-drop-the-export", impact=written)
+    _git(root, "tag", "-a", "v1.1.0", "-m", "v1.1.0")
+    out = _retro(root)
+    assert out["impacts"] == {"breaking": 1} and out["problems"] == []
+    assert out["changes"][0]["work"] == {
+        "class": "capability", "by": "impact: breaking", "also": [],
+    }  # fmt: skip
+    monkeypatch.setattr(sdlc, "_own_repo", lambda home: True)
+    rows, _ = sdlc.retro._growth(root, sdlc.load_config(root)[0], None)
+    assert rows[-1]["capability"] == ["001-drop-the-export"]
 
 
 def test_work_mix_counts_an_unreadable_impact_as_unmeasured_never_a_class(tmp_path) -> None:

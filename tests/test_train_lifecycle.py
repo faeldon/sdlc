@@ -543,7 +543,7 @@ MEMBER_READERS = {
         _by_live("current", "outside a train")),
     "landing.persons_impact": (
         lambda root, run: factory.landing.persons_impact(root, _folder(root)),
-        _by_live("major", None)),
+        _by_live("breaking", None)),
     "landing._see_findings": (
         lambda root, run: factory.landing._see_findings(root, _folder(root)),
         _by_live(["D1"], [])),
