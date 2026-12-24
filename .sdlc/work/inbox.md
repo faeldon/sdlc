@@ -9,16 +9,6 @@ See .sdlc/work/532-pr-landing-hardening/notes.md in its commit.
 Theme: landing
 Raised 2026-12-23.
 
-## [2026-12-23-4] [nit] the R9 test adds its commit only after `_step_unrecorded` has returned, so moving the `c.verified` read below `_unmerged()` would still pass, although a commit made during the checks could then be lost; add a case that commits from inside `_unmerged`
-
-Raised by the test review of 532-pr-landing-hardening, round 1: tests/test_pull_request.py:1508: the R9 test adds its commit only after `_step_unrecorded` has returned, so moving the `c.verified` read below `_unmerged()` would still pass, although a commit made during the checks could then be lost; add a case that commits from inside `_unmerged`
-
-Theme: tests
-Paths: tests/test_pull_request.py
-Cost: S
-Value: med
-Raised by: 532-pr-landing-hardening (correctness)
-
 ## [2026-12-23-10] [idea] PR landing: each person's register and retrospectives on a branch of their own
 
 When a team lands through pull requests, each person's register and retrospective reports live
