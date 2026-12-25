@@ -87,13 +87,6 @@ AGENTS.md's `## Architecture` is at its 400-line cap (`test_agents_md_architectu
 Theme: simplification
 Raised 2026-12-24.
 
-## [2026-12-24-18] [idea] A register on GitHub issues, for repos on the GitHub tracker
-
-An opt-in backend: each idea and bug an issue labelled by kind, theme and priority, with `After:` as GitHub's "blocked by"; nits one issue per theme, each nit a comment; a seed's notes a comment approved at filing. Reads are cached, close's register step becomes safe to rerun, and building a seed turns its issue into the change's issue.
-After: 2026-12-24-17
-Theme: register
-Raised 2026-12-24.
-
 ## [2026-12-24-19] [idea] Triage with the issue register labels and grills, never copies
 
 With seeds on issues, an issue someone filed and a seed the plugin filed are the same object. Triage labels it, asks its author what is unclear, and records its verdict on the issue itself, so a teammate's machine never offers it again.
@@ -159,17 +152,6 @@ After: 2026-12-24-29
 Theme: machine
 Raised 2026-12-24.
 
-## [2026-12-25-1] [nit] Release's question names the leftover it replaces after a stopped proposal too
-
-Left undone by 557-release-leftover-kept-through-a-kill, filed as a nit when it landed: `_release_question()` names a leftover commit it replaces ("in place of `abc1234`") only with no release record. A proposal stopped after its record and before its push, then asked again on another plan, replaces the leftover without the question naming it. Read in the code, not run; the same before 557.
-See .sdlc/work/557-release-leftover-kept-through-a-kill/notes.md in its commit.
-
-Theme: robustness
-Paths: scripts/closing.py, tests/test_release_pull_request.py
-Cost: S
-Value: low
-Raised by: 557-release-leftover-kept-through-a-kill
-
 ## [2026-12-25-7] [idea] The builder writes a comment only where the code can't say it
 
 The builder writes a comment only where the code can't say it, and the code reviewer asks for any
@@ -190,28 +172,6 @@ Raised 2026-12-25.
 Left undone by 553-register-behind-one-interface, carried forward when it landed: Three more places say ship takes a seed's or a bug's entry out of the register, when close does, in its `Close` commit: `guide/process.md` (*Seeds*, "`sdlc.py ship` deletes the entry its `idea:` names"), `templates/inbox.md` ("that change's commit deletes the entry") and `skills/idea/SKILL.md` with the refusals `inbox-commit` prints ("its change removes it at ship"). R23 names three files and none of these; the guide needs `sdlc.py record`, and `templates/` is `[review] irreversible`.
 See .sdlc/work/553-register-behind-one-interface/notes.md in its commit.
 Raised 2026-12-25.
-
-## [2026-12-25-3] [nit] Drop the retag wording from Step 4's preview
-
-Left undone by 553-register-behind-one-interface, filed as a nit when it landed: `skills/idea/SKILL.md` Step 4 still names a retag in its preview ("for a retag, the heading and lines as they become"), though only `/sdlc:bug` retags: the words can go.
-See .sdlc/work/553-register-behind-one-interface/notes.md in its commit.
-
-Theme: skills
-Paths: skills/idea/SKILL.md
-Cost: S
-Value: low
-Raised by: 553-register-behind-one-interface
-
-## [2026-12-25-4] [nit] Say close, not ship, deletes each nit taken in (line 1230)
-
-Left undone by 553-register-behind-one-interface, filed as a nit when it landed: pre-existing: docs/REFERENCE.md:1230: it says ship deletes each nit taken in, but close does that in the `Close` commit.
-See .sdlc/work/553-register-behind-one-interface/notes.md in its commit.
-
-Theme: docs
-Paths: docs/REFERENCE.md
-Cost: S
-Value: low
-Raised by: 553-register-behind-one-interface
 
 ## [2026-12-25-12] [idea] Name the bisect attempt in the reviewer and arbiter prompts' "landing round runs check" clause
 
@@ -242,3 +202,15 @@ Paths: tests/remote_gate.py
 Cost: S
 Value: med
 Raised by: 575-remote-runs-when-it-pays (contract)
+
+## [2026-12-26-2] [idea] Prove or drop `_Run.once()`'s two skips with a lagging-listing test
+
+Left undone by 558-register-on-github-issues, carried forward when it landed: R8's `_Run.once()` skips a `done` write and looks for a `sending` one on GitHub, but neither is what the rerun tests rest on: the fresh read in `plan()` already shows a landed holder or comment (so it is `skipped`), and the tracker's label, link and close calls compare first. With either skip broken, `test_a_stopped_filing_reruns_once` and `test_a_stopped_retirement_reruns_once` stay green; with the record's `resumed` read broken, both fail. A test whose listing lags a write (GitHub's search index does) would prove the two skips; or they could go, if the fresh read is judged enough.
+See .sdlc/work/558-register-on-github-issues/notes.md in its commit.
+Raised 2026-12-26.
+
+## [2026-12-26-3] [idea] Count bug retirements on issues in retro once it reads issue history
+
+Left undone by 558-register-on-github-issues, carried forward when it landed: Bug retirements on issues carry no `Sdlc-Retired:` trailer (no commit), so retro counts none until 2026-12-24-20 reads issue history: the spec left this open for the person.
+See .sdlc/work/558-register-on-github-issues/notes.md in its commit.
+Raised 2026-12-26.
