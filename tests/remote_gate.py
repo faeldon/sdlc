@@ -25,6 +25,12 @@ Its exit, which `check.sh` hands on:
 The factory's gate record names the remote that decided an attempt on its `Remote: <key>` line
 (`round_remote`, `land_remote` or `bisect_remote`), and none where the local command did.
 
+After a verdict of 0 or 1 it prints `SDLC-REMOTE-CHECK: <seconds>` once, before the verdict's own
+lines (`check_seconds()`): the longest job's span over its gate steps, which only the run's jobs
+know. The factory subtracts it from the remote's whole time to learn its overhead, and runs each
+remote first only when it pays: a step whose own past runs here in under twice that overhead runs
+here instead (575). Never on 75, nor when a step's time is missing.
+
 `run` builds a throwaway commit of the worktree as it stands (a temp index outside the tree, `git
 add -A`, `write-tree`, `commit-tree`: no branch, index or `HEAD` moves), pushes it to the mirror
 the clone's `git config gate.mirror` names, only once GitHub says that repo is private, since the
@@ -85,6 +91,9 @@ UPDATE_STEP = "docs/CONTRIBUTING.md, *The round gate off this machine*"
 # The steps of `gate.yml` whose failure is a red build; any other step failing is the remote's.
 GATE_STEPS = ("ruff check", "ruff format --check", "pytest")
 SUMMARY_MAX = 60
+# What a finished run prints of its check's own seconds (575 R7), which the factory subtracts from
+# the remote's whole time to learn its overhead.
+CHECK_LINE = "SDLC-REMOTE-CHECK:"
 MIRROR_SHAPE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$")
 LOGIN_SHAPE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")
 STAMP = "%Y%m%dT%H%M%SZ"
@@ -303,6 +312,25 @@ def verdict(run: dict) -> tuple[int, str] | None:
     if conclusion != "success":
         return FALLBACK, f"the run concluded {conclusion}"
     return PASSED, "every job and step passed"
+
+
+def check_seconds(run: dict) -> float | None:
+    """The seconds a finished run's check took on its runners, which only the remote knows (575
+    R7): the longest job's span from its first gate step's (`GATE_STEPS`) `startedAt` to its last
+    gate step's `completedAt`, to one decimal; None when a job has no gate step, or one of those
+    times is missing or won't parse."""
+    spans = []
+    for job in run.get("jobs") or []:
+        steps = [s for s in job.get("steps") or [] if s.get("name") in GATE_STEPS]
+        if not steps:
+            return None
+        try:
+            start = dt.datetime.fromisoformat(steps[0]["startedAt"])
+            end = dt.datetime.fromisoformat(steps[-1]["completedAt"])
+        except (KeyError, TypeError, ValueError):
+            return None
+        spans.append((end - start).total_seconds())
+    return round(max(spans), 1) if spans and max(spans) >= 0 else None
 
 
 def failure_lines(log: str) -> list[str]:
@@ -551,6 +579,9 @@ class Gate:
                 code, why = said
                 if code == FALLBACK:
                     raise Fallback(why)
+                # 575 R7: before the verdict's own lines, so a red run's last is still its number.
+                if (took := check_seconds(run)) is not None:
+                    self.say(f"{CHECK_LINE} {took}")
                 if code == RED:
                     self.report_red(why)
                 else:

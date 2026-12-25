@@ -5121,3 +5121,132 @@ def test_a_remote_command_books_by_its_own_rows(
     [hold] = [json.loads(ln) for ln in out.read_text(encoding="utf-8").splitlines() if ln.strip()]
     assert (hold["step"], hold["admitted"]) == ("command", admitted), hold
     assert _history(root)[-1]["size"] == kind
+
+
+# ---------------------------------------------------------------- a remote runs when it pays (575)
+
+
+def _gate_rows(root: Path, step: str) -> list[dict]:
+    return [r for r in _history(root) if r["step"] == step]
+
+
+@pytest.mark.parametrize("where", ["round", "land", "check"])
+def test_a_gate_row_records_its_seconds_and_scope(tmp_path, capfd, monkeypatch, where) -> None:
+    """575 R5: the history row of a held gate or check block that ran its command carries the
+    command's own `seconds`, the attempt's `Seconds:` (the ledger row's, for `check`), and its
+    `scope`: `round` for a round check, `full` for a landing's `check` and for `check`."""
+    monkeypatch.setattr(factory, "HISTORY_MIN_WALL", 0)
+    root = _change(tmp_path)
+    _gate_config(root, "sleep 0.2; echo full", extra='round_check = "sleep 0.2; echo round"\n')
+    folder = root / ".sdlc" / "work" / NAME
+    _build_report(root, 1)
+    if where == "check":
+        assert factory.cmd_check(root, "008") == 0, capfd.readouterr()
+        ledger = factory._slot_dir(root) / factory.run_records.RECORDS_LEDGER
+        said = [json.loads(x) for x in ledger.read_text(encoding="utf-8").splitlines()]
+        seconds = [r for r in said if r.get("check")][-1]["seconds"]
+        step, level, scope = "check", "normal", "full"
+    else:
+        if where == "land":
+            (folder / "reviews" / "land-1").mkdir(parents=True)
+        code, out = _run(capfd, factory.cmd_gate, root, "008", where == "land")
+        assert code == 0, out
+        seconds = out["seconds"]
+        step, level, scope = "gate", "land" if where == "land" else "normal", out["scope"]
+        assert scope == ("full" if where == "land" else "round"), out
+    [row] = _gate_rows(root, step)
+    assert (row["level"], row["scope"], row["seconds"]) == (level, scope, seconds), row
+    assert seconds >= 0.2, seconds
+    assert "remote" not in row and "overhead" not in row, row
+
+
+@pytest.mark.portable
+def test_fit_admission_ignores_the_new_fields() -> None:
+    """575 R5: `measured_cores()` gives the same measure from the same rows with the new fields as
+    without them, whatever their scope."""
+    pool = factory.machine_pool
+    bare = _hist("gate", "normal", [float(n) for n in range(1, 13)])
+    # The low half `round`, the high half `full`: a reader that dropped either moves the figure.
+    scoped = [{**r, "seconds": 9.0 * i, "scope": "round" if i < 6 else "full"}
+              for i, r in enumerate(bare)]  # fmt: skip
+    for step, level in (("gate", "normal"), ("gate", "land")):
+        assert pool.measured_cores(scoped, step, level) == pool.measured_cores(bare, step, level)
+    assert pool.measured_cores(scoped, "gate", "normal") == 11.0
+
+
+def test_the_history_trims_by_scope(tmp_path, monkeypatch) -> None:
+    """575 R5: past `HISTORY_BYTES` the trim keeps the last `HISTORY_ROWS` of each scope apart,
+    so a run of round gates never trims a full gate's rows away."""
+    root = _repo(tmp_path)
+    where = _common(root)
+    full = [{**r, "scope": "full", "seconds": 600.0} for r in _hist("gate", "normal", [4.0] * 5)]
+    rounds = [{**r, "scope": "round", "seconds": 60.0} for r in _hist("gate", "normal", [4.0] * 30)]
+    (where / factory.MACHINE_HISTORY).write_text(
+        "".join(json.dumps(r) + "\n" for r in full + rounds)
+    )
+    monkeypatch.setattr(factory, "HISTORY_BYTES", 100)
+    factory.machine_pool._append_history(where, rounds[0])
+    scopes = [r.get("scope") for r in _history(root)]
+    assert (scopes.count("full"), scopes.count("round")) == (5, 20), scopes
+
+
+def _timed(step: str, level: str, scope: str | None, seconds: list[float], **more) -> list[dict]:
+    """History rows of `step` at `level`, of `scope` (none when None), each its `seconds`."""
+    rows = _hist(step, level, [1.0] * len(seconds))
+    return [{**r, **({"scope": scope} if scope else {}), "seconds": s, **more}
+            for r, s in zip(rows, seconds, strict=True)]  # fmt: skip
+
+
+@pytest.mark.portable
+def test_the_local_figure_reads_its_own_scope_alone() -> None:
+    """575 R4: the local figure reads only rows of its own step, level and scope: a `round` row
+    never counts for a `full` step, nor a `check`'s for a `gate`'s, nor a row with no scope or no
+    readable `seconds`."""
+    rows = _timed("gate", "normal", "round", [30.0] * 9)
+    rows += _timed("gate", "normal", "full", [600.0] * 5)
+    rows += _timed("check", "normal", "full", [900.0] * 9)
+    rows += _timed("gate", "land", "full", [700.0] * 9)
+    rows += _timed("gate", "normal", None, [5.0] * 9)
+    rows += [{**r, "seconds": bad} for r, bad in zip(
+        _timed("gate", "normal", "full", [0.0] * 4), ["x", -1.0, float("inf"), True], strict=True
+    )]  # fmt: skip
+    seconds = factory.measured_seconds
+    assert seconds(rows, "gate", "normal", "round") == 30.0
+    assert seconds(rows, "gate", "normal", "full") == 600.0
+    assert seconds(rows, "check", "normal", "full") == 900.0
+    assert seconds(rows, "gate", "land", "full") == 700.0
+    assert seconds(rows, "gate", "land", "bisect") is None
+    four = _timed("gate", "normal", "full", [600.0] * 4) + rows[-4:]
+    assert seconds(four, "gate", "normal", "full") is None, "4 usable rows, 4 that won't read"
+
+
+@pytest.mark.portable
+def test_the_local_figure_is_the_90th_percentile() -> None:
+    """575 R4: of the last `HISTORY_ROWS` usable rows, the `HISTORY_PERCENTILE`th by nearest rank,
+    once `HISTORY_MIN` exist."""
+    old = _timed("gate", "normal", "round", [1000.0] * 5)  # older than the last 20: dropped
+    rows = old + _timed("gate", "normal", "round", [float(n) for n in range(1, 21)])
+    assert factory.measured_seconds(rows, "gate", "normal", "round") == 18.0
+    five = _timed("gate", "normal", "round", [10.0, 50.0, 20.0, 40.0, 30.0])
+    assert factory.measured_seconds(five, "gate", "normal", "round") == 50.0
+    assert factory.measured_seconds(five[:4], "gate", "normal", "round") is None
+
+
+@pytest.mark.portable
+def test_the_overhead_figure_is_the_median_of_its_own_key() -> None:
+    """575 R6: the overhead figure is the median by nearest rank of the last `HISTORY_ROWS`
+    `overhead` values of `remote-gate` rows naming the same remote key, at any level; a row
+    with no `overhead`, of another key or another step counts for nothing."""
+
+    def far(key: str, overhead: object, level: str = "normal", step: str = "remote-gate") -> dict:
+        return {"step": step, "level": level, "remote": key, "overhead": overhead, "cores": 0.1}
+
+    rows = [far("round_remote", 999.0)] * 5  # older than the last 20: dropped
+    rows += [far("round_remote", float(n), ("normal", "land")[n % 2]) for n in range(1, 21)]
+    rows += [far("land_remote", 5.0)] * 9 + [far("round_remote", 7.0, step="gate")] * 9
+    rows += [{k: v for k, v in far("round_remote", 0).items() if k != "overhead"}] * 9
+    rows += [far("round_remote", bad) for bad in ("x", -1.0, float("nan"), None)]
+    assert factory.measured_overhead(rows, "round_remote") == 10.0
+    assert factory.measured_overhead(rows, "land_remote") == 5.0
+    assert factory.measured_overhead(rows, "bisect_remote") is None
+    assert factory.measured_overhead([far("bisect_remote", 1.0)] * 4, "bisect_remote") is None

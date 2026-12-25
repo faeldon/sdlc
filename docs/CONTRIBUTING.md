@@ -210,6 +210,14 @@ it runs as `./check.sh --remote` does. Its 75 names `./check.sh --failed`, `bise
 record says which remote decided an attempt on its `Remote:` line, and nothing runs the whole suite
 on macOS before a change lands unless a remote can't run.
 
+Each remote runs first only when it pays (575). After a verdict of 0 or 1, `remote_gate.py`
+prints `SDLC-REMOTE-CHECK: <seconds>`, the longest job's span over its gate steps, and the factory
+keeps the remote's overhead, its whole time less that, beside each local gate's own time in the
+machine history. Where a step's local time is under twice its remote's overhead, the local
+command runs here instead, the attempt saying `Weighed: … so here`; with fewer than five of either
+figure, the remote runs first. This repo's gates run minutes against a minute or so of overhead,
+so they stay remote, each attempt saying `Weighed: … so remote` once the figures exist.
+
 While the remote runs, the factory's gate holds one agent slot of the machine's pool, not a
 gate's share, so other changes' gates and agents start beside it, and its rows of the machine's
 use (`step: remote-gate`) never size a gate that runs here.

@@ -29,11 +29,11 @@ than guessing. An unknown key is a warning, so a typo never passes for a setting
 [commands]
 check = "make check"                        # the gate /sdlc:ship runs on this diff; pass or fail
 round_check = "make quick"                  # the factory's build-round gate, in check's place
-round_remote = "make quick-remote"          # round_check run elsewhere, tried first; exit 75 runs round_check here
-land_remote = "make check-remote"           # a landing's check run elsewhere, tried first; exit 75 runs check here
+round_remote = "make quick-remote"          # round_check run elsewhere, first when it pays; exit 75 runs round_check here
+land_remote = "make check-remote"           # a landing's check run elsewhere, first when it pays; exit 75 runs check here
 land_rest = "make rest"                     # what round_check leaves out, for a reused landing gate
 bisect_check = "make failed"                # a red landing train's bisected prefixes, told the red
-bisect_remote = "make failed-remote"        # bisect_check run elsewhere, tried first; exit 75 runs bisect_check here
+bisect_remote = "make failed-remote"        # bisect_check run elsewhere, first when it pays; exit 75 runs bisect_check here
 build = "make integration"                  # the slow gate, run when a changed path matches:
 build_when = "^src/"                        #   a regex over `git diff --name-only`
 scan = "make scan"                          # drift across the whole repo; /sdlc:health runs it
@@ -620,7 +620,8 @@ strip, and its ticket says why it waits.
 Those weights are a ceiling and a fallback. A step whose kind has history is admitted by
 **measured fit**: every measured block that held 2 seconds or more adds the cores it used to
 `sdlc-factory-machine-history.jsonl` in the git common dir (so does a shorter `accept` or
-`precheck` whose every check ran and gave an exit), and a step with 5 runs of its step and
+`precheck` whose every check ran and gave an exit; a gate's row also keeps its command's own
+seconds and scope, and a remote's its overhead, which decide only where a remote runs), and a step with 5 runs of its step and
 level there takes only the slots the 90th percentile of its last 20 needs (never more than its
 fixed weight), and starts once those cores fit under the usable cores beside the other live
 steps, reading the load average (and on Linux CPU pressure) with no subprocess. A gate admitted
@@ -752,7 +753,8 @@ build round's gate in `check`'s place: a narrower check of what the round change
 round's changed paths in `SDLC_CHANGED` (one a line) and the merge base in `SDLC_FORK`, falling
 back to `check` when a path holds a newline, the list passes 16 KB, or there is no merge base.
 `commands.round_remote`, when you set it beside `round_check`, is that round check run somewhere
-else, on CI say, and runs first wherever `round_check` would, told the same: it holds one agent
+else, on CI say, and runs first wherever `round_check` would when it pays (below), told the
+same: it holds one agent
 slot of the machine's pool while it pushes and waits, not a gate's share, and its exit decides
 the attempt, but for exit 75, which says it couldn't run. Then `round_check` runs here in the same
 attempt, on a gate's share, waiting its turn as any gate does; the attempt's `Command:` and
@@ -760,7 +762,7 @@ attempt, on a gate's share, waiting its turn as any gate does; the attempt's `Co
 contract that `round_remote` checks what `round_check` does, and never exits 75 having judged the
 build. They are read from the base branch alone, and ship and the hand gate still run `check`.
 `factory.py check`, a builder's full run, tries `round_remote` first wherever a round gate would,
-holding no more than its session's agent slot, and on its exit 75 runs `check` here. A green
+when it pays by `check`'s own time, holding no more than its session's agent slot, and on its exit 75 runs `check` here. A green
 `factory.py check` with nothing edited since stands for the round's gate, whichever of the two it
 would run, its attempt marked `From: check`, and `Scope: round` when `round_remote` passed it. A factory landing's gate runs
 `check` too, but for a change alone on the base whose
@@ -795,6 +797,20 @@ attempt, on a gate's share. An attempt a remote decided says so, after its `Scop
 all of `check`, so the change lands `gate=full`. It is your contract that each checks what its
 local command does, and never exits 75 having judged the build; with all three set, nothing runs
 the whole of `check` on your own machine before a change lands, unless a remote can't run.
+Each remote runs first only when it pays: not where the step's own history shows it short (575).
+The factory keeps each local gate command's own seconds, by step and scope (a round
+check, a landing's `check`, a bisect, `factory.py check`), in the machine history in the git
+common dir, and each remote's overhead: its whole time by the factory's clock, less the seconds
+its check took, which your remote command may print on a line of its own, `SDLC-REMOTE-CHECK:
+<seconds>`, the last one counting, on a run that decided (never on 75). The line is optional:
+without it the remote has no overhead figure and always runs first. Where a step's local time
+(the 90th percentile of its last 20 runs) is under twice the remote's overhead (the median of its
+last 20), the remote doesn't run: the local command runs here at once, on a gate's share, and the
+attempt says `Weighed: <local key> <seconds>s here, <remote key> <seconds>s overhead, so here`,
+after its other lines and where `Remote:` would stand, with a `why`; one the rule sent to the
+remote says `…, so remote` before its `Remote:` line. With fewer than 5 of either figure, the
+remote runs first, as it would without the rule. No key turns the rule off or sets its factor:
+the remote keys are each step's switch.
 `commands.build` is the slow
 gate, run when a changed path matches `build_when`. A factory landing reuses its own earlier green
 build when a patch round's paths, amended in, are all that changed since and touch no
@@ -3196,9 +3212,10 @@ lines kept, and for the factory its rounds, verdicts and decisions, with an `Sdl
 reviewer: its `CHANGES` verdicts, its requests and, from a run with an arbiter, how many of them
 the arbiter `dropped`; a run from before that has no `dropped`, read as unknown; and
 `gate_fail`, the red attempts of the factory's script gate, which runs `[commands] check` (on a
-build round, `round_check` when set, `round_remote` first when set too) from the base branch's
-`.sdlc/config.toml` on each build
-before its review, and `check` on every change a landing gates (`land_remote` first when set),
+build round, `round_check` when set, `round_remote` first when set too and it pays) from the base
+branch's `.sdlc/config.toml` on each build
+before its review, and `check` on every change a landing gates (`land_remote` first when set and
+it pays),
 absent for a run with no gate
 file and read as unknown). The spec edits are read from the session transcripts, so a spec that a
 factory agent or a landing from before the patch round fixed counts none there; `Sdlc-Spec` measures that from git. Exploration

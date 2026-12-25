@@ -314,7 +314,7 @@ def _use_start() -> tuple[tuple[float, int] | None, float, str]:
 
 def _use_end(
     record: Path | None, start: tuple, fields: dict, where: Path | None = None,
-    size: str | None = None, ran: bool = False,
+    size: str | None = None, ran: bool = False, done: dict | None = None,
 ) -> None:  # fmt: skip
     """Add a held block's use to its change's `MACHINE_USE` (360 R1): `fields` (step, kind,
     level, share, weight, nested, pool, admitted) with when it ran, its `wall` and `cpu` seconds,
@@ -326,7 +326,8 @@ def _use_end(
     or without a `record` (366 R4), so a `check` by hand teaches the history too, but only for a
     block that held `HISTORY_MIN_WALL` or longer (375), or a shorter one its step says `ran` to
     its end (574: every acceptance check gave an exit), its `size` beside `step` when given
-    (566)."""
+    (566), and whichever of `factory.HISTORY_FIELDS` its caller set in `done` (575: a command's
+    `seconds` and `scope`, a remote's `remote` and `overhead`)."""
     keep = record is not None and (record / factory.run_records.MACHINE_USE).parent.is_dir()
     if not keep and where is None:
         return
@@ -341,6 +342,8 @@ def _use_end(
             _append_history(where, {"step": fields["step"], "level": fields["level"],
                                     **({"size": size} if size else {}),
                                     "cores": round(cpu / wall, 3),
+                                    **{k: done[k] for k in factory.HISTORY_FIELDS
+                                       if done and k in done},
                                     "at": factory._utc_now()})  # fmt: skip
         if not keep:
             return
@@ -362,8 +365,9 @@ def _ran(done: dict | None) -> bool:
 
 def _append_history(where: Path, row: dict) -> None:
     """Add `row` to `MACHINE_HISTORY` in `where` (366 R4), and past `HISTORY_BYTES` rewrite it,
-    atomically, keeping the last `HISTORY_ROWS` rows of each `(step, level, size)` in order (566:
-    a row with no size is its own key, so the old rows a suite reads are kept apart). A trim that
+    atomically, keeping the last `HISTORY_ROWS` rows of each `(step, level, size, scope)` in order
+    (566: a row with no size is its own key, so the old rows a suite reads are kept apart; 575 R5:
+    and a round gate's rows never trim a full one's away). A trim that
     races another step's append may drop that row: history is a measure, never a verdict. A
     failure of any kind writes nothing more and raises nothing."""
     path = where / factory.MACHINE_HISTORY
@@ -375,7 +379,7 @@ def _append_history(where: Path, row: dict) -> None:
         counts: dict[tuple, int] = {}
         kept = []
         for old in reversed(rows):
-            key = (old.get("step"), old.get("level"), old.get("size"))
+            key = (old.get("step"), old.get("level"), old.get("size"), old.get("scope"))
             counts[key] = counts.get(key, 0) + 1
             if counts[key] <= factory.HISTORY_ROWS:
                 kept.append(old)
@@ -515,7 +519,8 @@ def machine_slots(
     R3), by `_use_end()`: a wait that ran out held nothing and writes none (R4). Measuring adds
     no wait and no lock, and changes no weight, share or slot taken (R6). A caller whose work ran
     to its end sets `done["ran"]` inside the block, and a block that left without raising then
-    teaches the history however short it was (574).
+    teaches the history however short it was (574); the fields of `factory.HISTORY_FIELDS` it
+    sets there go onto its history row (575).
 
     Admitted by measured fit (366): as it enters, with `measured_cores()` of its step and level
     (and `size`, an agent's command's kind, 566, which its history row keeps) from
@@ -564,7 +569,7 @@ def machine_slots(
             yield None, 0.0
             ended = True
         finally:
-            _use_end(record, measured, used, where, size, ended and _ran(done))
+            _use_end(record, measured, used, where, size, ended and _ran(done), done)
         return
     kind = "agent" if kind == "ui-agent" else kind
     what = _slots_text(kind, need)
@@ -716,7 +721,7 @@ def machine_slots(
             yield taken[0], waited
             ended = True
         finally:
-            _use_end(record, measured, used, where, size, ended and _ran(done))
+            _use_end(record, measured, used, where, size, ended and _ran(done), done)
             if hold_token is not None:
                 records = factory.run_records
                 _drop_pair(where / records.HOLD_NAME.format(hold_token),

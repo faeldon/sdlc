@@ -1019,3 +1019,55 @@ def test_the_gate_workflow_is_read_only_and_dispatch_only() -> None:
         == 'uv run --group dev python tests/remote_gate.py shard "$SHARD" 4'
     )
     assert job["env"]["SHARD"] == "${{ matrix.shard }}"
+
+
+# 575: what a finished run reports of its check's own time
+
+
+def _check_lines(out: str) -> list[str]:
+    return [line for line in out.splitlines() if line.startswith("SDLC-REMOTE-CHECK:")]
+
+
+@pytest.mark.parametrize("run", ["passed", "red"])
+def test_a_finished_run_reports_its_check_time(world, capsys, fake_time, run) -> None:
+    """575 R7: after a verdict of 0 or 1 the helper prints `SDLC-REMOTE-CHECK: <seconds>` once,
+    the longest job's span from its first gate step's `startedAt` to its last one's
+    `completedAt`, to one decimal; a red run's last line is still its run number."""
+    _plan(world, view=[{"out": {"passed": PASSED_RUN, "red": RED_RUN}[run]}])
+    code, out = _gate(world, capsys)
+    assert code == (0 if run == "passed" else 1), out
+    assert _check_lines(out) == ["SDLC-REMOTE-CHECK: 230.0"], out
+    assert str(RUN) in out.splitlines()[-1], out
+    longer = _job(3)
+    longer["steps"][-3]["completedAt"] = "2026-12-25T10:05:00.5Z"
+    jobs = [_job(1), _job(2), longer, _job(4)]
+    assert remote_gate.check_seconds(_run(jobs)) == 290.5
+
+
+def _without(field: str, value: object) -> dict:
+    """The passing run, its second job's first gate step's `field` set to `value`."""
+    jobs = [_job(n) for n in (1, 2, 3, 4)]
+    first = next(s for s in jobs[1]["steps"] if s["name"] in remote_gate.GATE_STEPS)
+    first[field] = value
+    return _run(jobs)
+
+
+@pytest.mark.parametrize("how", ["missing", "empty", "bad time", "no gate steps", "fallback"])
+def test_no_check_time_without_step_times_or_on_a_fallback(world, capsys, fake_time, how) -> None:
+    """575 R7: no line when a gate step's time is missing or won't parse, nor when a job has no
+    gate step to time (a red run whose other job never reached one), nor on a 75."""
+    no_gates = [_job(1, "pytest"), _job(2), _job(3), _job(4)]
+    no_gates[1]["steps"] = [s for s in no_gates[1]["steps"]
+                            if s["name"] not in remote_gate.GATE_STEPS]  # fmt: skip
+    run, code = {
+        "missing": (_without("startedAt", None), 0),
+        "empty": (_without("startedAt", ""), 0),
+        "bad time": (_without("startedAt", "yesterday"), 0),
+        "no gate steps": (_run(no_gates), 1),
+        "fallback": (_run([_job(n) for n in (1, 2, 3, 4)], conclusion="cancelled"), 75),
+    }[how]
+    if how != "fallback":
+        assert remote_gate.check_seconds(run) is None, how
+    _plan(world, view=[{"out": run}])
+    got, out = _gate(world, capsys)
+    assert got == code and _check_lines(out) == [], (how, got, out)

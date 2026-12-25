@@ -2766,3 +2766,298 @@ def test_a_child_gate_never_reads_memory_in_the_suite(tmp_path) -> None:
     assert ran.returncode == 0, ran
     assert "waiting for memory" not in ran.stderr, ran
     assert json.loads(ran.stdout)["waited"] == 0.0, ran.stdout
+
+
+# ------------------------------------------------- a remote runs only when it pays (575)
+
+
+def _history_rows(root: Path) -> list[dict]:
+    return factory.machine_pool._history_rows(factory._slot_dir(root))
+
+
+def _remote_rows(root: Path) -> list[dict]:
+    return [r for r in _history_rows(root) if r["step"] == "remote-gate"]
+
+
+@pytest.mark.parametrize("how", ["round", "land", "check", "last line"])
+def test_a_remote_run_records_its_overhead(tmp_path, capfd, monkeypatch, how) -> None:
+    """575 R6: a remote run that decided writes `remote: <key>` and `overhead`, its seconds less
+    those on its output's last `SDLC-REMOTE-CHECK:` line, on its `remote-gate` history row: a
+    round's, a landing's and `factory.py check`'s alike."""
+    monkeypatch.setattr(factory, "HISTORY_MIN_WALL", 0)
+    root = _change(tmp_path)
+    said = "echo 'SDLC-REMOTE-CHECK: 5'; " if how == "last line" else ""
+    remote = f"{said}echo 'SDLC-REMOTE-CHECK: 0.1'; sleep 0.4; echo remote-ran"
+    if how == "land":
+        _land_remote_config(root, remote)
+        code, out = _gate_landing(root, capfd)
+    else:
+        _remote_config(root, "echo round-ran", remote)
+        _build_report(root, 1)
+        if how == "check":
+            code, out = factory.cmd_check(root, "008"), {}
+        else:
+            code, out = _gate(root, capfd)
+    assert code == 0, out
+    [row] = _remote_rows(root)
+    key, level, scope = {"land": ("land_remote", "land", "full")}.get(
+        how, ("round_remote", "normal", "round")
+    )
+    assert (row["remote"], row["level"], row["scope"]) == (key, level, scope), row
+    assert row["seconds"] >= 0.4 and row["overhead"] == round(row["seconds"] - 0.1, 1), row
+
+
+@pytest.mark.parametrize(
+    "how", ["75", "timeout", "missing", "negative", "larger", "not a number", "nan"]
+)
+def test_no_overhead_from_a_75_a_timeout_or_a_bad_line(tmp_path, capsys, monkeypatch, how):
+    """575 R6: a clean 75, a run past `GATE_TIMEOUT`, no `SDLC-REMOTE-CHECK:` line, or a value
+    that isn't a finite number of 0 or more no larger than the run's seconds leaves the row its
+    `remote` and no `overhead`."""
+    monkeypatch.setattr(factory, "HISTORY_MIN_WALL", 0)
+    root = _change(tmp_path)
+    line = {"negative": "-1", "larger": "999", "not a number": "soon", "nan": "nan"}.get(how, "0")
+    remote = "echo remote-ran" if how == "missing" else f"echo 'SDLC-REMOTE-CHECK: {line}'"
+    remote += {"75": "; exit 75", "timeout": "; sleep 3"}.get(how, "; sleep 0.1")
+    if how == "timeout":
+        monkeypatch.setattr(factory, "GATE_TIMEOUT", 0.5)
+    _remote_config(root, "echo round-ran", remote)
+    _build_report(root, 1)
+    _gate(root, capsys)
+    [row] = _remote_rows(root)
+    assert row["remote"] == "round_remote" and "seconds" in row, row
+    assert "overhead" not in row, row
+
+
+def _figures(root: Path, at: str, local: float | None, remote_key: str,
+             overhead: float | None, n: int = 5) -> None:  # fmt: skip
+    """`n` history rows of the local figure `at` names (`REMOTE_LOCAL`), each `local` seconds, and
+    `n` `remote-gate` rows of `remote_key`, each `overhead`; none of a side given None."""
+    step, level, scope = factory.REMOTE_LOCAL[at]
+    rows = []
+    if local is not None:
+        rows += [{"step": step, "level": level, "scope": scope, "seconds": local, "cores": 1.0}] * n
+    if overhead is not None:
+        rows += [{"step": "remote-gate", "level": level, "scope": scope, "remote": remote_key,
+                  "seconds": overhead + 1, "overhead": overhead, "cores": 0.1}] * n  # fmt: skip
+    path = Path(factory._slot_dir(root)) / factory.MACHINE_HISTORY
+    with path.open("a", encoding="utf-8", newline="\n") as f:
+        f.write("".join(json.dumps(r) + "\n" for r in rows))
+
+
+def _pair_gate(tmp_path: Path, capfd, monkeypatch, pair: str, remote: str, local,
+               figures: tuple | None) -> tuple[Path, int, dict, list[str]]:  # fmt: skip
+    """Change 008's gate where `pair`'s remote (`round`, `patch`, `land` or `bisect`) would run
+    first, its remote and local commands `remote` and `local` (or `local(root)`), the history
+    holding `figures` (local seconds, overhead) first: its root, exit, output and record's
+    lines."""
+    root = _change(tmp_path)
+    local = local(root) if callable(local) else local
+    at = "round" if pair == "patch" else pair
+    remote_key, _ = factory.REMOTE_PAIRS[at]
+    if at == "round":
+        _remote_config(root, local, remote)
+    elif pair == "land":
+        _land_remote_config(root, remote, local)
+    else:
+        _bisect_remote_config(root, remote, local)
+        _in_a_train(monkeypatch, bisect=local)
+    if figures is not None:
+        _figures(root, at, figures[0], remote_key, figures[1])
+    folder = root / ".sdlc" / "work" / NAME
+    if pair == "round":
+        _build_report(root, 1)
+        code, out = _gate(root, capfd)
+        name = "round-1.gate.md"
+    elif pair == "patch":
+        monkeypatch.setattr(factory, "patch_state", lambda root, folder: {"state": "running",
+                            "round": 1})  # fmt: skip
+        monkeypatch.setattr(factory, "patch_asks", lambda root, folder: {1: {"base": "HEAD"}})
+        code, out = _run(capfd, factory.cmd_gate, root, "008", False, False, True)
+        name = "patch-1.gate.md"
+    else:
+        code, out = _gate_landing(root, capfd)
+        name = "land-1.gate.md"
+    return root, code, out, _attempt_lines(folder, name)
+
+
+PAIRS = ["round", "patch", "land", "bisect"]
+
+
+@pytest.mark.parametrize("pair", PAIRS)
+def test_a_short_step_runs_here_by_the_rule(tmp_path, capfd, monkeypatch, pair) -> None:
+    """575 R1: a step whose local figure is under twice its remote's overhead runs its local
+    command here at once, on a gate's share (`kind: gate`, `step: gate`), the remote never
+    running: no `Remote:` line, a `Weighed: … so here` line and a `why` naming the rule and both
+    figures."""
+    ran, seen = tmp_path / "remote-ran", tmp_path / "local"
+    _cores(monkeypatch, 18)
+    root, code, out, lines = _pair_gate(
+        tmp_path, capfd, monkeypatch, pair, _marker(ran),
+        lambda root: f"{_seen_holds(root, seen)}; echo local-said", (30.0, 60.0),
+    )  # fmt: skip
+    holds = f"{_seen_holds(root, seen)}; echo local-said"
+    assert code == 0 and out["verdict"] == "PASS", out
+    assert not ran.exists(), "the remote ran though the step is short"
+    held, cpus = _read_holds(seen)
+    assert [(h["kind"], h["step"], h["weight"]) for h in held] == [("gate", "gate", 4)], held
+    assert cpus == "12", "a gate's share"
+    remote_key, local_key = factory.REMOTE_PAIRS["round" if pair == "patch" else pair]
+    text = f"{local_key} 30.0s here, {remote_key} 60.0s overhead, so here"
+    assert f"Weighed: {text}" in lines and out["weighed"] == text, (lines, out)
+    assert not [x for x in lines if x.startswith("Remote:")] and "remote" not in out, lines
+    assert f"Command: {holds}" in lines, lines
+    assert "30.0" in out["why"] and "60.0" in out["why"] and remote_key in out["why"], out
+
+
+@pytest.mark.parametrize(("local", "overhead"), [(200.0, 60.0), (120.0, 60.0)])
+def test_a_long_step_still_runs_remote_first(tmp_path, capfd, monkeypatch, local, overhead):
+    """575 R2: with a local figure at or over twice the overhead, the remote runs first as today,
+    and its 75 still falls back to the local command, the record keeping its `Weighed: … so
+    remote` line and the 75's `why`."""
+    order = tmp_path / "order"
+    remote = f"echo remote >> {shlex.quote(str(order))}; exit 75"
+    here = f"echo local >> {shlex.quote(str(order))}"
+    _, code, out, lines = _pair_gate(tmp_path, capfd, monkeypatch, "round", remote, here,
+                                     (local, overhead))  # fmt: skip
+    assert code == 0 and out["verdict"] == "PASS", out
+    assert order.read_text(encoding="utf-8").split() == ["remote", "local"]
+    text = f"round_check {local:.1f}s here, round_remote {overhead:.1f}s overhead, so remote"
+    assert f"Weighed: {text}" in lines and out["weighed"] == text, lines
+    assert out["why"] == ("[commands] round_remote couldn't run (exit 75), so [commands] "
+                          "round_check ran here"), out  # fmt: skip
+
+
+def _unusable(root: Path, at: str, remote_key: str) -> None:
+    """20 history rows of each kind that counts for nothing on either side (575 R3): written
+    before this change, of another step, level, scope or remote key, and a line that won't
+    parse."""
+    step, level, scope = factory.REMOTE_LOCAL[at]
+    base = {"step": step, "level": level, "scope": scope, "seconds": 1.0, "cores": 1.0}
+    far = {"step": "remote-gate", "level": level, "scope": scope, "remote": remote_key,
+           "seconds": 900.0, "overhead": 800.0, "cores": 0.1}  # fmt: skip
+    kinds = [
+        {k: v for k, v in base.items() if k not in ("seconds", "scope")},
+        {k: v for k, v in far.items() if k != "overhead"},
+        {**base, "step": "check" if step == "gate" else "gate"},
+        {**base, "level": "elsewhere"},
+        {**base, "scope": "land_rest"},
+        {**far, "remote": "other_remote"},
+        {**{k: v for k, v in far.items() if k != "seconds"}, "step": "gate"},
+    ]
+    path = Path(factory._slot_dir(root)) / factory.MACHINE_HISTORY
+    with path.open("a", encoding="utf-8", newline="\n") as f:
+        for row in kinds:
+            f.write((json.dumps(row) + "\n") * 20)
+        f.write("not json\n" * 20)
+
+
+@pytest.mark.parametrize("short", ["local", "overhead", "file"])
+def test_too_few_figures_run_the_remote_as_today(tmp_path, capfd, short) -> None:
+    """575 R3: with fewer than `HISTORY_MIN` usable rows on either side (4, among 20 unusable
+    ones of each kind), or a history that won't read, the remote runs first as today and the
+    record has no `Weighed:` line."""
+    ran = tmp_path / "remote-ran"
+    root = _change(tmp_path)
+    _remote_config(root, "echo round-ran", _marker(ran))
+    if short == "file":
+        _figures(root, "round", 30.0, "round_remote", 60.0)
+        path = Path(factory._slot_dir(root)) / factory.MACHINE_HISTORY
+        path.rename(path.with_suffix(".was"))
+        path.mkdir()
+    else:
+        _figures(root, "round", 30.0 if short == "overhead" else None, "round_remote",
+                 60.0 if short == "local" else None)  # fmt: skip
+        _figures(root, "round", 30.0 if short == "local" else None, "round_remote",
+                 60.0 if short == "overhead" else None, n=4)  # fmt: skip
+        _unusable(root, "round", "round_remote")
+    _build_report(root, 1)
+    code, out = _gate(root, capfd)
+    assert code == 0 and ran.exists(), out
+    lines = _attempt_lines(root / ".sdlc" / "work" / NAME)
+    assert not [x for x in lines if x.startswith("Weighed:")] and "weighed" not in out, lines
+    assert "Remote: round_remote" in lines, lines
+
+
+@pytest.mark.parametrize("pair", ["round", "land", "bisect"])
+def test_the_weighed_line_sits_before_remote(tmp_path, capfd, monkeypatch, pair) -> None:
+    """575 R8: an attempt a remote decided by the rule says `Weighed: … so remote` after every
+    other line it had and right before `Remote:`, still the last line before `Build:`."""
+    remote = "echo remote-said"
+    _, code, out, lines = _pair_gate(tmp_path, capfd, monkeypatch, pair, remote, "echo here",
+                                     (500.0, 60.0))  # fmt: skip
+    assert code == 0 and out["remote"] == factory.REMOTE_PAIRS[pair][0], out
+    build = next(i for i, x in enumerate(lines) if x.startswith("Build: "))
+    assert lines[build - 1] == f"Remote: {out['remote']}", lines
+    assert lines[build - 2] == f"Weighed: {out['weighed']}", lines
+    assert out["weighed"].endswith(", so remote"), out
+    [attempt] = factory.run_records.read_gate_attempts("\n".join(lines))
+    assert attempt["remote"] == out["remote"], attempt
+
+
+@pytest.mark.parametrize("pair", ["round", "land", "bisect"])
+def test_a_kept_here_attempt_reads_as_local(tmp_path, capfd, monkeypatch, pair) -> None:
+    """575 R8: `read_gate_attempts()` reads an attempt the rule kept here as a local one: no
+    `remote`, its scope as before."""
+    _, code, out, lines = _pair_gate(tmp_path, capfd, monkeypatch, pair, "echo remote-said",
+                                     "echo here", (30.0, 60.0))  # fmt: skip
+    assert code == 0, out
+    [attempt] = factory.run_records.read_gate_attempts("\n".join(lines))
+    scope = {"round": "round", "land": "full", "bisect": "bisect"}[pair]
+    assert (attempt["remote"], attempt["scope"]) == (None, scope), attempt
+    assert attempt["command"] == "echo here", attempt
+
+
+def test_check_runs_here_by_the_rule(tmp_path, capfd) -> None:
+    """575 R9: where `factory.py check` would try `round_remote`, a `check` figure under twice
+    its overhead runs `check` here as with no remote, one stderr line naming the rule and both
+    figures, its ledger row a local check's (`scope: full`)."""
+    root = _change(tmp_path)
+    ran, full = tmp_path / "remote-ran", tmp_path / "full-ran"
+    _remote_config(root, "echo round-ran", _marker(ran), check=_marker(full))
+    _figures(root, "check", 30.0, "round_remote", 60.0)
+    assert factory.cmd_check(root, "008") == 0
+    err = capfd.readouterr().err
+    assert not ran.exists() and full.exists(), err
+    [row] = _check_rows(root)
+    assert (row["scope"], row["command"]) == ("full", _marker(full)), row
+    assert "check 30.0s here, round_remote 60.0s overhead, so here" in err, err
+    # At twice the overhead or more, the remote runs first, as today.
+    _figures(root, "check", 900.0, "round_remote", 60.0, n=20)
+    assert factory.cmd_check(root, "008") == 0
+    assert ran.exists() and "so remote" in capfd.readouterr().err
+
+
+@pytest.mark.parametrize("case", ["leak", "build", "land_rest", "no key"])
+def test_nothing_is_weighed_without_a_remote_to_run(tmp_path, capfd, monkeypatch, case) -> None:
+    """575 R10: a leaked landing attempt, `--build`, a `land_rest` remainder and a step with no
+    remote key are never weighed, whatever the figures: no `Weighed:` line, no `weighed`."""
+    root = _change(tmp_path)
+    for at in ("round", "land", "bisect"):
+        remote_key = factory.REMOTE_PAIRS[at][0]
+        _figures(root, at, 30.0, remote_key, 60.0)
+    step, level, _ = factory.REMOTE_LOCAL["land"]
+    path = Path(factory._slot_dir(root)) / factory.MACHINE_HISTORY
+    with path.open("a", encoding="utf-8", newline="\n") as f:
+        for scope in ("land_rest", "full"):
+            row = {"step": "build" if scope == "full" else step, "level": level, "scope": scope,
+                   "seconds": 30.0, "cores": 1.0}  # fmt: skip
+            f.write((json.dumps(row) + "\n") * 5)
+    folder = root / ".sdlc" / "work" / NAME
+    if case == "no key":
+        _round_config(root, "echo full-ran", "echo round-ran")
+        _build_report(root, 1)
+        code, out = _gate(root, capfd)
+        name = "round-1.gate.md"
+    else:
+        extra = 'build = "echo build-ran"\n' if case == "build" else ""
+        _land_remote_config(root, "echo remote-ran", extra=extra)
+        if case != "build":
+            _in_a_train(monkeypatch, rest="echo rest-ran" if case == "land_rest" else None,
+                        leaks=["a leak"] if case == "leak" else ())  # fmt: skip
+        (folder / "reviews" / "land-1").mkdir(parents=True)
+        code, out = _run(capfd, factory.cmd_gate, root, "008", True, case == "build")
+        name = "land-1.build.md" if case == "build" else "land-1.gate.md"
+    assert code == (1 if case == "leak" else 0), out
+    lines = _attempt_lines(folder, name)
+    assert not [x for x in lines if x.startswith("Weighed:")] and "weighed" not in out, lines

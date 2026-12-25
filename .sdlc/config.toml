@@ -7,11 +7,13 @@
 check = "./check.sh"
 # A factory build round's gate: the same steps, leaving out the slow scratch-repo tests of
 # test_train.py, test_land.py and test_retro.py unless the round touches their code
-# (tests/round_gate.py). Each `*_remote` below is tried first, on GitHub Actions on the private
-# gate mirror the clone's `git config gate.mirror` names: the lint, the format check and pytest
-# there, across four shards, and the validates here, holding one agent slot while it waits. With
-# no mirror set, or a remote that can't run, it exits 75 (tests/remote_gate.py) and the factory
-# runs its local command here, on a gate's share: `round_remote` falls back to `round_check`.
+# (tests/round_gate.py). Each `*_remote` below is tried first when it pays (575: not when the
+# step's own past runs here in under twice the remote's measured overhead), on GitHub Actions on
+# the private gate mirror the clone's `git config gate.mirror` names: the lint, the format check
+# and pytest there, across four shards, and the validates here, holding one agent slot while it
+# waits. With no mirror set, or a remote that can't run, it exits 75 (tests/remote_gate.py) and
+# the factory runs its local command here, on a gate's share: `round_remote` falls back to
+# `round_check`.
 round_check = "./check.sh --round"
 round_remote = "./check.sh --round --remote"
 # A landing's gate, tried first on the mirror (572): the whole of pytest there, nothing left out;

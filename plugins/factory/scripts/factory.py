@@ -6688,6 +6688,10 @@ HISTORY_PERCENTILE = 90
 # Past this size the history is rewritten keeping the last `HISTORY_ROWS` rows of each key (R4).
 HISTORY_BYTES = 256 * 1024
 MACHINE_HISTORY = "sdlc-factory-machine-history.jsonl"
+# What a held block's caller may hand its history row through `machine_slots(done=...)` (575 R5,
+# R6): a gate's or check's command's own `seconds` and the attempt's `scope`, which the trim keeps
+# apart, and a remote run's `remote` key and its `overhead`. Read by `remote_pays()`, never by fit.
+HISTORY_FIELDS = ("seconds", "scope", "remote", "overhead")
 
 
 # Memory pressure, which a gate waits out before it takes a free slot (237 R6, R8): read every
@@ -6914,7 +6918,8 @@ def _remote_check(
     share = machine_pool.machine_share(1, machine["slots"])
     sys.stdout.flush()
     try:
-        ran = _held_run(held, base, remote, share, extra, False)
+        ran = _held_run(held, base, remote, share, extra, False,
+                        {"scope": "round", "remote": "round_remote"})  # fmt: skip
     except SlotWaitExpired as e:
         print(f"{folder.name}: {e}, so the check didn't run", file=sys.stderr, flush=True)
         return 1
@@ -6952,7 +6957,8 @@ def cmd_check(root: Path, ident: str) -> int:
     ends, so a busy answer's lines can be read: its code is returned unchanged, with one
     `busy:` line on stderr (222 R14). A wait for a slot past `SLOT_WAIT` exits 1 (R12). Where a
     round gate would run `round_check` and the base branch names `round_remote`, that runs first
-    (`_remote_check()`, 571), and runs alone but on its clean `REMOTE_FALLBACK_EXIT`."""
+    (`_remote_check()`, 571), and runs alone but on its clean `REMOTE_FALLBACK_EXIT`; only when it
+    pays, by `check`'s own figure (`remote_pays()`, 575 R9), said on stderr once weighed."""
     folder, refusal = find_change(root, ident)
     if refusal:
         return emit({"refusals": [refusal]}, 1)
@@ -6971,9 +6977,22 @@ def cmd_check(root: Path, ident: str) -> int:
     _, scope, _, extra = _round_command(root, base, command)
     remote = _base_command(root, base, "round_remote") if scope == "round" else None
     if remote is not None:
+        # 575 R9: only when it pays, by `check`'s own figure, as the gate weighs a round's.
+        where = _slot_dir(root)
+        rows = machine_pool._history_rows(where) if where is not None else []
+        here, local_s, over = remote_pays(rows, "check", "round_remote")
+        if here is not None:
+            said = weighed_text("check", local_s, "round_remote", over, here)
+            if here:
+                said += f": [commands] check runs here, under {REMOTE_PAYS} times its overhead"
+            print(f"{folder.name}: weighed {said}", file=sys.stderr, flush=True)
+        if here:
+            remote = None
+    if remote is not None:
         decided = _remote_check(root, folder, base, remote, extra, cfg)
         if decided is not None:
             return decided
+    taught: dict = {}
     try:
         with machine_pool.machine_slots(
             root,
@@ -6984,6 +7003,7 @@ def cmd_check(root: Path, ident: str) -> int:
             machine_pool.held_weight(),
             step="check",
             record=folder,
+            done=taught,
         ):
             sys.stdout.flush()
             # What the gate reads of the tree, before and after. A file that goes away as it is
@@ -7003,6 +7023,8 @@ def cmd_check(root: Path, ident: str) -> int:
                 print(f"{folder.name}: didn't run: {e}", file=sys.stderr, flush=True)
                 return 1
             seconds = round(time.monotonic() - start, 1)
+            # 575 R5: its own time teaches `check`'s local figure.
+            taught.update(seconds=seconds, scope="full")
             with suppress(OSError):
                 after = _landing_hashes(root, base)
     except SlotWaitExpired as e:
@@ -7045,20 +7067,116 @@ REMOTE_PAIRS = {
     "land": ("land_remote", "check"),
     "bisect": ("bisect_remote", "bisect_check"),
 }
+# 575: a remote runs first only when it pays. A step runs here instead when its own local figure
+# is under `REMOTE_PAYS` times its remote's measured overhead, the person's constant, no key.
+REMOTE_PAYS = 2
+# Where each pair's local figure is read (R4): the `(step, level, scope)` of its local command's
+# history rows; `check` is `factory.py check`'s own, before it tries `round_remote` (R9).
+REMOTE_LOCAL = {
+    "round": ("gate", "normal", "round"),
+    "land": ("gate", "land", "full"),
+    "bisect": ("gate", "land", "bisect"),
+    "check": ("check", "normal", "full"),
+}
+# What a host's remote may print of its check's own seconds (R6), the last line counting: a
+# measure, never a verdict, as `SDLC-PROBE:` and `SDLC-BUSY-*` are signals alone.
+REMOTE_CHECK_RE = re.compile(r"^SDLC-REMOTE-CHECK:[ \t]*(.*?)[ \t\r]*$", re.M)
+
+
+def _history_figure(value: object) -> float | None:
+    """`value` as a finite number of 0 or more, else None (a bool is never a number here)."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    value = float(value)
+    return value if 0 <= value < float("inf") else None
+
+
+def _nearest_rank(found: list[float], percentile: int) -> float | None:
+    """The `percentile`th of the last `HISTORY_ROWS` of `found` by nearest rank, as
+    `measured_cores()` reads cores; None with fewer than `HISTORY_MIN`."""
+    found = found[-HISTORY_ROWS:]
+    if len(found) < HISTORY_MIN:
+        return None
+    ranked = sorted(found)
+    return ranked[max(1, -(-percentile * len(ranked) // 100)) - 1]
+
+
+def measured_seconds(rows: list, step: str, level: str, scope: str) -> float | None:
+    """A step's local figure (575 R4): the `HISTORY_PERCENTILE`th, by nearest rank, of the
+    `seconds` of the last `HISTORY_ROWS` rows of `step`, `level` and `scope` whose `seconds`
+    read; None with fewer than `HISTORY_MIN`. Pure: nothing of the diff is read."""
+    found = [
+        s for row in rows
+        if isinstance(row, dict) and (row.get("step"), row.get("level"), row.get("scope"))
+        == (step, level, scope) and (s := _history_figure(row.get("seconds"))) is not None
+    ]  # fmt: skip
+    return _nearest_rank(found, HISTORY_PERCENTILE)
+
+
+def measured_overhead(rows: list, remote: str) -> float | None:
+    """A remote key's overhead figure (575 R6): the median, by nearest rank, of the `overhead`
+    of the last `HISTORY_ROWS` `remote-gate` rows naming `remote`, at any level; None with fewer
+    than `HISTORY_MIN`. Pure."""
+    found = [
+        o for row in rows
+        if isinstance(row, dict) and row.get("step") == "remote-gate"
+        and row.get("remote") == remote and (o := _history_figure(row.get("overhead"))) is not None
+    ]  # fmt: skip
+    return _nearest_rank(found, 50)
+
+
+def remote_overhead(code: int | None, changed: list, seconds: float, output: str) -> float | None:
+    """One remote run's overhead (575 R6): its `seconds` less those on the last
+    `SDLC-REMOTE-CHECK:` line of its `output`, only for a run that decided (any exit but a clean
+    `REMOTE_FALLBACK_EXIT`, within `GATE_TIMEOUT`) and only when that is a finite number of 0 or
+    more and no more than `seconds`; else None."""
+    if code is None or (code == REMOTE_FALLBACK_EXIT and not changed):
+        return None
+    said = REMOTE_CHECK_RE.findall(output or "")
+    if not said:
+        return None
+    try:
+        check = float(said[-1])
+    except ValueError:
+        return None
+    over = _history_figure(round(seconds - check, 1))
+    return over if over is not None and over <= seconds else None
+
+
+def remote_pays(rows: list, at: str, remote_key: str) -> tuple[bool | None, float, float]:
+    """Whether the step `at` names (a `REMOTE_PAIRS` key, or `check`) runs here rather than on its
+    remote `remote_key` (575 R1-R4, R6): True when its local figure is under `REMOTE_PAYS` times
+    the remote's overhead, False at or over it, None with either figure missing, as today; and
+    the two figures (0.0 when missing). Pure: it reads `MACHINE_HISTORY`'s `rows` alone (R10)."""
+    local = measured_seconds(rows, *REMOTE_LOCAL[at])
+    over = measured_overhead(rows, remote_key)
+    if local is None or over is None:
+        return None, local or 0.0, over or 0.0
+    return local < REMOTE_PAYS * over, local, over
+
+
+def weighed_text(local_key: str, local: float, remote_key: str, over: float, here: bool) -> str:
+    """The `Weighed:` line's text (575 R8), figures to one decimal."""
+    way = "here" if here else "remote"
+    return f"{local_key} {local:.1f}s here, {remote_key} {over:.1f}s overhead, so {way}"
 
 
 def _held_run(
-    held: dict, base: str, command: str, cpus: int, extra: dict | None, land: bool
-) -> dict:
+    held: dict, base: str, command: str, cpus: int, extra: dict | None, land: bool,
+    row: dict | None = None,
+) -> dict:  # fmt: skip
     """One run of a gate's `command` in `machine_pool.machine_slots(**held)`, told `cpus` and
     `extra` (`_run_check()`), and what it found: its `slot` and `waited`, `code` (None on a
     timeout or a run that didn't start), `exit_text`, `output` and `seconds`, the tree a round ran
     on (`ran_on`, None at a landing) with its untracked count (`unseen`), and the paths it
     `changed`, hashed (`_landing_hashes()`) right before and after this run alone, so a base that
-    moved while a second run waited is never read as an edit (567 R7). Raises `SlotWaitExpired`
-    (or `MemoryWaitExpired`) as the block is entered, having run nothing."""
+    moved while a second run waited is never read as an edit (567 R7). A command that started
+    hands its block's history row `row` (its `scope`, and a remote's `remote` key) with its
+    `seconds`, and a remote's `overhead` when `remote_overhead()` gives one (575 R5, R6). Raises
+    `SlotWaitExpired` (or `MemoryWaitExpired`) as the block is entered, having run nothing."""
     root = held["root"]
-    with machine_pool.machine_slots(**held) as (slot, waited):
+    taught: dict = {}
+    with machine_pool.machine_slots(**held, done=taught) as (slot, waited):
         # Another worktree's close may have moved the base while this gate waited (326).
         _git_forget()
         # The tree a round's attempt ran on (484 R1): a PASS leaves it as it found it, so the
@@ -7083,7 +7201,14 @@ def _held_run(
             code, output, exit_text = None, f"didn't run: {e}", "didn't run"
         seconds = round(time.monotonic() - start, 1)
         after = _landing_hashes(root, base)
-    changed = sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
+        changed = sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
+        if row is not None and exit_text != "didn't run":
+            taught.update(row, seconds=seconds)
+            if (
+                row.get("remote")
+                and (over := remote_overhead(code, changed, seconds, output)) is not None
+            ):
+                taught["overhead"] = over
     return {"slot": slot, "waited": waited, "code": code, "exit_text": exit_text,
             "output": output, "seconds": seconds, "ran_on": ran_on, "unseen": unseen,
             "changed": changed}  # fmt: skip
@@ -7177,9 +7302,26 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
     # that first: a round's `round_check`, a landing's full `check` (no remainder, no bisect, no
     # leak, whose red runs nothing) and a bisected prefix's `bisect_check`, each only where its
     # local command would run.
-    pair = REMOTE_PAIRS.get("land" if land and not build and scope == "full" else scope)
+    at = "land" if land and not build and scope == "full" else scope
+    pair = REMOTE_PAIRS.get(at)
     remote_key, local_key = pair or (None, None)
     remote = _base_command(root, base, remote_key) if remote_key else None
+    # 575 R1-R3, R10: where a remote would run, it runs first only when it pays: a step whose
+    # own local figure is under `REMOTE_PAYS` times the remote's overhead runs here at once, on
+    # a gate's share as a fallback does. Read from the history alone, once, before any run.
+    weighed = None
+    if remote is not None and not leaks:
+        where = _slot_dir(root)
+        rows = machine_pool._history_rows(where) if where is not None else []
+        here, local_s, over = remote_pays(rows, at, remote_key)
+        if here is not None:
+            weighed = weighed_text(local_key, local_s, remote_key, over, here)
+        if here:
+            remote = None
+            fallback = (
+                f"[commands] {local_key} ran here: its {local_s:.1f}s here is under "
+                f"{REMOTE_PAYS} times [commands] {remote_key}'s {over:.1f}s overhead"
+            )
     # The remote that decided the attempt, when one did: none on its 75's fallback (572 R7).
     decided = None
     changed: list[str] = []
@@ -7197,19 +7339,20 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
                 # apart from the gates' history (R9).
                 share = machine_pool.machine_share(1, machine["slots"])
                 held = {**pool, "kind": "agent", "step": "remote-gate"}
-                runs.append(_held_run(held, base, remote, share, extra, land))
+                taught = {"scope": scope, "remote": remote_key}
+                runs.append(_held_run(held, base, remote, share, extra, land, taught))
                 # Exit 75, on time and with the tree as it found it: it couldn't run, so its local
                 # command runs here on a gate's share, admitted as any gate is (R4, R7; 572 R5).
                 if runs[0]["code"] == REMOTE_FALLBACK_EXIT and not runs[0]["changed"]:
                     held = {**pool, "kind": "gate", "step": "gate"}
-                    runs.append(_held_run(held, base, command, cpus, extra, land))
+                    runs.append(_held_run(held, base, command, cpus, extra, land, {"scope": scope}))
                     fallback = (
                         f"[commands] {remote_key} couldn't run (exit {REMOTE_FALLBACK_EXIT}), so "
                         f"[commands] {local_key} ran here"
                     )
             else:
                 held = {**pool, "kind": "gate", "step": "build" if build else "gate"}
-                runs.append(_held_run(held, base, command, cpus, extra, land))
+                runs.append(_held_run(held, base, command, cpus, extra, land, {"scope": scope}))
         except SlotWaitExpired as e:
             # The check never ran (or, after a remote's 75, never ran here), so it changed nothing.
             busy = dict(
@@ -7270,6 +7413,10 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
         said += f"Changed: {changed_digest(extra['SDLC_CHANGED'])}\n"
     if rest is not None:
         said += f"Reused: {rest['from']}\n"
+    # 575 R8: how the rule went, with both figures, after every line before it and before
+    # `Remote:`, so each line keeps its place.
+    if weighed is not None:
+        said += f"Weighed: {weighed}\n"
     # 572 R7: where it ran, apart from what part of the check ran, the last line before `Build:`.
     if decided is not None:
         said += f"Remote: {decided}\n"
@@ -7292,6 +7439,8 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
         out["reused"] = rest["from"]
     if fallback:
         out["why"] = fallback
+    if weighed is not None:
+        out["weighed"] = weighed
     if decided is not None:
         out["remote"] = decided
     out["to"] = path.relative_to(root).as_posix()
@@ -7325,7 +7474,11 @@ def cmd_gate(
     branch's `[commands] land_remote` and `bisect_remote` first, as a round's `round_check` tries
     `round_remote` (`REMOTE_PAIRS`, 572), the 75 falling back to the local key's command; an
     attempt a remote decided ends its lines before `Build:` with `Remote: <key>`, and the output
-    names it as `remote`. PASS only on exit 0, within `GATE_TIMEOUT`, with
+    names it as `remote`. Each remote runs first only when it pays (575, `remote_pays()`): a step
+    whose local figure is under `REMOTE_PAYS` times its remote's overhead runs its local command
+    here at once on a gate's share, and an attempt weighed with both figures says how in a
+    `Weighed:` line before where `Remote:` stands (the output's `weighed`), with a `why` when kept
+    here. PASS only on exit 0, within `GATE_TIMEOUT`, with
     the tree as it found it. Writes only that file, its copy of the output holding no path of
     this machine's (`_placeholders()`): the record is committed with the change. git's answers
     are kept for this call alone (`memo_call`, 326, 388 R8), emptied once its slot is taken. With

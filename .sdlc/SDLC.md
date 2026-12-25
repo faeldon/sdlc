@@ -81,7 +81,10 @@ the `check`, only when that exits 75. A red tip's bisected prefixes run `./check
 `bisect_check`: only the tests the tip's red record names as failed, or the whole check when it
 can't name them. Its pass only says which change is at fault; the tip is gated by the whole suite.
 A gate record's `Remote:` line names the remote that decided an attempt. So nothing runs the
-whole suite on macOS before a change lands unless a remote can't run.
+whole suite on macOS before a change lands unless a remote can't run. Each remote runs first only
+when it pays (575): a step whose own past runs here in under twice its remote's measured overhead
+runs here instead. These gates run minutes against about a minute of overhead, so all stay
+remote.
 
 #### Checks only a person runs
 

@@ -362,8 +362,8 @@ spec.
   `check` on the base branch, a build round runs that instead, a narrower check told the round's
   changed paths (`SDLC_CHANGED`) and merge base (`SDLC_FORK`), its attempt marked `Scope: round`;
   a path holding a newline, a list past 16 KB or no merge base runs `check`. With `[commands]
-  round_remote` beside `round_check`, that round check run elsewhere runs first, told the same,
-  holding one agent slot (`step: remote-gate`) while it pushes and waits, and its exit decides the
+  round_remote` beside `round_check`, that round check run elsewhere runs first when it pays (below),
+  told the same, holding one agent slot (`step: remote-gate`) while it pushes and waits, and its exit decides the
   attempt but for exit 75, it couldn't run: then `round_check` runs here in the same attempt, on a
   gate's share, admitted as any gate is, its `Command:` and `Exit:` the attempt's and both
   outputs in its tail; its rows never teach the gates' measured history. An attempt a remote
@@ -381,7 +381,8 @@ spec.
   (`gate`). No landing or patch round's gate is ever taken from one. The check ran in the session
   that called it, so a variable that session set reached the host's command; the `From:` line says
   where the pass came from. `factory.py check` runs `check`, but where a round gate would run
-  `round_remote` first, so does it, one agent slot held less its session's own, the remote's
+  `round_remote` first, so does it when it pays by `check`'s own time (saying so on stderr), one
+  agent slot held less its session's own, the remote's
   output printed and its exit returned: a pass is taken as a `Scope: round` attempt naming
   `round_remote`, with its `Changed:` digest, voided too by a new `round_remote`, and on its clean
   exit 75 `check` runs here as it would have. The landing's tip gate runs `check`, but
@@ -394,7 +395,7 @@ spec.
   branch's `[commands] land_rest` runs what it left out, told the same paths (`Scope:
   land_rest`). Without `land_rest`, a round check's gate is never reused. With `[commands]
   land_remote` on the base branch, a landing gate that would run `check` in full (no reuse, no
-  remainder, no bisect, no leak) runs that remote first, holding one agent slot at the landing's
+  remainder, no bisect, no leak) runs that remote first when it pays, holding one agent slot at the landing's
   place in line, its exit deciding but for 75, on which `check` runs here in the same attempt on a
   gate's share; a `land_remote` pass covers the train as a `check` pass does, and lands
   `gate=full`. A red tip is bisected
@@ -402,8 +403,16 @@ spec.
   no reuse settles runs it in `check`'s place, told the tip's red gate record by absolute path
   (`SDLC_RED_GATE`) and the red attempt (`SDLC_RED_ATTEMPT`), its attempt `Scope: bisect` with a
   `Bisects:` line naming that red from the change folders; with `[commands] bisect_remote` beside
-  it, that remote runs first, told the same, its 75 falling back to `bisect_check` here, as
-  `land_remote`'s does to `check`. A bisect's red next to a green ejects
+  it, that remote runs first when it pays, told the same, its 75 falling back to `bisect_check`
+  here, as `land_remote`'s does to `check`. A remote runs first only when it pays (575): where
+  the step's local figure, the 90th percentile of its own command's last 20 `seconds` in the
+  machine history by step, level and scope, is under `REMOTE_PAYS` (2) times its remote key's
+  overhead, the median of the remote's last 20 runs' seconds less the `SDLC-REMOTE-CHECK:
+  <seconds>` its output gave, the remote doesn't run and the local command runs here at once on a
+  gate's share (`remote_pays()`), the attempt saying `Weighed: … so here` where `Remote:` would
+  stand, with a `why`; a remote the rule chose says `Weighed: … so remote` right before its
+  `Remote:` line. With fewer than 5 of either figure, the remote runs first as it would without
+  the rule, and no `Weighed:` line is written. A bisect's red next to a green ejects
   the change at fault, its reason naming `bisect_check`; a bisect's pass only settles the bisect,
   never the tip, a `TIP GATE:` or a `gate=` kind, and the new tip is gated by `check` (or
   `land_remote`). The loop
@@ -472,7 +481,9 @@ spec.
   `sdlc-factory-machine-history.jsonl` in the git common dir, by step and level (a round's gate
   and a landing's apart, and an agent's commands by size, a `suite` that runs the whole suite apart
   from a `small` one and from a `remote` one that runs the round gate off this machine,
-  `command_kind()`), whether or not the change has a `runs/`; a block that held under 2
+  `command_kind()`), whether or not the change has a `runs/` (a gate's or
+  `check`'s row also keeps its command's own `seconds` and its `scope`, and a remote's its `remote`
+  key and `overhead`, which fit never reads: 575, above); a block that held under 2
   seconds (a command that never started, an instant failure) adds none, so it can't pull its
   step's measure down, but for an `accept` or `precheck` whose every check ran and gave an exit,
   passed or failed, so a host's quick checks are admitted by what they use. A step whose step and
@@ -682,7 +693,8 @@ spec.
   wants goes through `factory.py check NNN`, which its prompt names: the base branch's `[commands]
   check` in the change's worktree, holding a gate's weight in the machine's pool less what the
   agent's own session (or, per command, the command that runs it) holds, its output and exit the
-  command's; where a round gate would run `[commands] round_remote` first, so does it, holding
+  command's; where a round gate would run `[commands] round_remote` first, so does it, when it
+  pays, holding
   an agent's weight less the same, and runs `check` here only on the remote's clean exit 75.
   Once it ends, the script adds one row to the records ledger: its verdict by the gate's own
   rule, the tree it ran on and its scope. A green one with nothing edited since is taken as the
