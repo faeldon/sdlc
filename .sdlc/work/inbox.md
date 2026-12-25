@@ -244,14 +244,6 @@ After: 2026-12-24-29
 Theme: machine
 Raised 2026-12-24.
 
-## [2026-12-24-31] [bug] A comment with an apostrophe hides a command from the read-only list
-
-`landing.read_only_command()` passes a check whose comment holds an apostrophe and a later command: `true # it's`, then `rm -rf x`, then `# '`, one per line, returns None (read-only), while `rm -rf x` alone is refused. The splitter reads the apostrophe as opening a quote that runs to the last line, so the command between is never judged. The list decides which acceptance checks `precheck` and the landing loop run with no person present, and an agent may have written `checks.md`. Seen on 2026-12-24 by calling the function on that text; found by the spec of 560-read-only-commands-hold-no-slot, whose own slot rule refuses a word starting with `#`.
-
-Severity: high
-Paths: plugins/factory/scripts/landing.py
-Theme: robustness
-
 ## [2026-12-25-1] [nit] Release's question names the leftover it replaces after a stopped proposal too
 
 Left undone by 557-release-leftover-kept-through-a-kill, filed as a nit when it landed: `_release_question()` names a leftover commit it replaces ("in place of `abc1234`") only with no release record. A proposal stopped after its record and before its push, then asked again on another plan, replaces the leftover without the question naming it. Read in the code, not run; the same before 557.
