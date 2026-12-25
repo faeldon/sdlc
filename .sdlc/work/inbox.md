@@ -214,3 +214,16 @@ Raised 2026-12-26.
 Left undone by 558-register-on-github-issues, carried forward when it landed: Bug retirements on issues carry no `Sdlc-Retired:` trailer (no commit), so retro counts none until 2026-12-24-20 reads issue history: the spec left this open for the person.
 See .sdlc/work/558-register-on-github-issues/notes.md in its commit.
 Raised 2026-12-26.
+
+## [2026-12-26-4] [bug] A change the train leaves out at begin never shows under Needs you
+
+When `train --begin` leaves a change out (a conflict with main that git can't settle), `status` and
+the board never put it under Needs you, though only the person can move it on. `needs_of()` flags a
+shipped change only on a landing stop or an idle loop, and begin's `left_out` writes neither.
+Seen on 555: it shows only as Landing `→ /sdlc-factory:land 555 (behind main by 28: rebase and ship
+again)` and Train `put back`. It should show a need naming the conflict and its way on.
+
+Severity: med
+Paths: scripts/sdlc.py, plugins/factory/scripts/train.py
+Introduced by: 415-landing-follow-ups-ignore-retry-and-behind
+Theme: landing
