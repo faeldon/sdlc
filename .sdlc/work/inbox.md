@@ -300,3 +300,16 @@ Paths: tests/remote_gate.py
 Cost: S
 Value: med
 Raised by: 565-remote-round-gate (contract)
+
+## [2026-12-25-15] [bug] A remote round gate still reserves a full local share of cores
+
+A round gate whose command runs on GitHub (`round_check = "./check.sh --round --remote"`) holds a
+gate's full share of `[machine] slots` (10.5 of 18) while it only pushes and waits, so other
+changes' gates and agents on this machine queue behind it. It should reserve about one core, and
+the full share only when it falls back to running locally. Seen 2026-12-25: 561's remote gate held
+10.5 cores while 559's patch gate printed "waiting for cores".
+
+Severity: med
+Paths: plugins/factory/scripts/machine_pool.py, plugins/factory/scripts/factory.py, tests/remote_gate.py
+Introduced by: 565-remote-round-gate
+Theme: machine
