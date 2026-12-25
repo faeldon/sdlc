@@ -12,6 +12,10 @@ check = "./check.sh"
 # without `check` in all on its tree.
 round_check = "./check.sh --round"
 land_rest = "./check.sh --rest"
+# A bisected prefix of a landing train whose tip's `check` was red: the tests that failed there,
+# when the red record names them, else the whole check (tests/failed_gate.py). Its pass only
+# settles the bisect: the tip, and whatever lands, is still gated by `check`.
+bisect_check = "./check.sh --failed"
 
 [docs]
 # The invariants live in AGENTS.md under "Invariants the tests enforce". The root CLAUDE.md only

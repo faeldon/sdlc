@@ -724,6 +724,8 @@ SCHEDULES = {
     "train._train_reading": "names the next step, over the live changes in order",
     "train._train_gate": "whether the tip's gate is reused, or named",
     "train._named_gate": "the prefix of live changes to gate, and the one at fault",
+    "train._tip_red": "the live tip's newest red that isn't a bisect, which a bisect is told",
+    "train.bisect_for": "what a live prefix below a red tip runs in `check`'s place",
     "train._train_build": "whether the live changes' tip is built",
     "train._reusable_build": "the earlier build the live changes' tip may stand on",
     "train.reusable_gate": "the round gate the tip may stand on, no live change calling a build",

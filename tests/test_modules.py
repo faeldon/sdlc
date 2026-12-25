@@ -248,6 +248,10 @@ TRAIN_NAMES = {
     "reusable_gate",
     "land_rest_for",
     "leak_lines",
+    # 564 R3, R9: what a bisected prefix runs in `check`'s place, which `gate --land` asks too, and
+    # the one rule of which train gates cover a change, which the landing's readers ask.
+    "bisect_for",
+    "covers",
     # 500 R2: what the spec adds by name: the state's write, the tip's build, the loop's body and
     # its stop after a deploy, and resolve's replay; the put-back's tip rule is `run_records.py`'s
     # alone (495).

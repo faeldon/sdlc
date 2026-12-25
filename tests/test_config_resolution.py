@@ -331,6 +331,22 @@ def test_round_check_is_a_commands_key(tmp_path: Path, capsys):
     assert not [w for w in out["warnings"] if "round_check" in w], out["warnings"]
 
 
+def test_bisect_check_is_a_commands_key(tmp_path: Path, capsys):
+    """564 R1: `[commands] bisect_check` is null by default and unset, the string set, and never
+    a warning."""
+    assert "bisect_check" in sdlc.CONFIG_KEYS["commands"]
+    assert sdlc.CONFIG_KEYS["commands"]["bisect_check"] is None
+    _, out = _config(tmp_path, capsys)
+    assert out["commands"]["bisect_check"] is None
+    (tmp_path / ".sdlc").mkdir(exist_ok=True)
+    (tmp_path / ".sdlc" / "config.toml").write_text(
+        '[commands]\ncheck = "make check"\nbisect_check = "make failed"\n', encoding="utf-8"
+    )
+    code, out = _config(tmp_path, capsys)
+    assert code == 0 and out["commands"]["bisect_check"] == "make failed"
+    assert not [w for w in out["warnings"] if "bisect_check" in w], out["warnings"]
+
+
 def test_land_rest_is_a_commands_key(tmp_path: Path, capsys):
     """484 R7: `[commands] land_rest` is null unset, the string set, and never a warning; the
     factory reads it from the base branch alone (`_base_command()`), never the checkout's."""

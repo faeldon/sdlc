@@ -522,6 +522,13 @@ GATE_FIXES = 2
 # What a build round's `[commands] round_check` is told (321): the changed paths, one a line, and
 # the merge base. `child_env()` strips both, so only a round check is ever given them.
 ROUND_ENV = ("SDLC_CHANGED", "SDLC_FORK")
+# What a bisected train prefix's `[commands] bisect_check` is told (564 R3): the absolute path of
+# the train tip's red gate record and the red attempt's number. `child_env()` strips both, so only
+# a bisect gate is ever given them.
+BISECT_ENV = ("SDLC_RED_GATE", "SDLC_RED_ATTEMPT")
+# The red attempt a bisect attempt was told, `<change>/build/land-<n>.gate.md attempt <k>`, a path
+# from the change folders: the line after `Scope: bisect`.
+BISECTS_RE = re.compile(r"^Bisects: (.+?)\s*$")
 # The most bytes of joined paths a round check is told; past it, the round runs `check`.
 CHANGED_MAX = 16384
 # What a build or patch round's attempt ran on (484 R1): `worktree_tree()` of the checkout, taken
@@ -5328,11 +5335,13 @@ def land_checks_path(folder: Path, n: int) -> Path:
 def read_gate_file(path: Path) -> dict | None:
     """A gate file's attempts, oldest first, or None when there is none: each its verdict, build,
     exit, the command it ran (None before the `Command:` line), its `scope` (`round` for a round
-    check's attempt, `land_rest` for a landing's remainder, else `full`), the tree it ran on
-    (`worktree`), its changed paths' digest (`changed`), the attempt it stands on (`reused`), each
-    None when absent (484 R1), how many paths outside the change folders were untracked as it ran
-    (`untracked`, 0 when absent), the acceptance checks that ran out of time (`timed_out`, None
-    when absent, 529), and its output's tail, unindented ([] for none)."""
+    check's attempt, `land_rest` for a landing's remainder, `bisect` for a bisected train prefix's
+    `bisect_check`, else `full`), the tree it ran on (`worktree`), its changed paths' digest
+    (`changed`), the attempt it stands on (`reused`), each None when absent (484 R1), the red
+    attempt a bisect was told (`bisects`, None when absent, 564 R6), how many paths outside the
+    change folders were untracked as it ran (`untracked`, 0 when absent), the acceptance checks
+    that ran out of time (`timed_out`, None when absent, 529), and its output's tail, unindented
+    ([] for none)."""
     if not path.is_file():
         return None
     attempts: list[dict] = []
@@ -5343,7 +5352,7 @@ def read_gate_file(path: Path) -> dict | None:
             attempts.append({"verdict": None, "build": None, "exit": None, "command": None,
                              "scope": "full", "worktree": None, "changed": None,
                              "untracked": 0, "reused": None, "timed_out": None,
-                             "tail": []})  # fmt: skip
+                             "bisects": None, "tail": []})  # fmt: skip
             in_tail = False
         elif in_tail and line.startswith("    "):
             attempts[-1]["tail"].append(line[4:])
@@ -5359,6 +5368,8 @@ def read_gate_file(path: Path) -> dict | None:
             attempts[-1]["untracked"] = int(m.group(1))
         elif attempts and (m := REUSED_LINE_RE.match(line)):
             attempts[-1]["reused"] = m.group(1)
+        elif attempts and (m := BISECTS_RE.match(line)):
+            attempts[-1]["bisects"] = m.group(1)
         elif attempts and (m := run_records.TIMED_OUT_RE.match(line)):
             attempts[-1]["timed_out"] = m.group(1)
         elif attempts and run_records.TAIL_RE.match(line):
@@ -6568,15 +6579,16 @@ def child_env(cpus: int | None = None) -> dict[str, str]:
     `SDLC_CPUS` set to it over any value already set (237 R3, 355 R11), and without, `SDLC_CPUS`
     as this process has it. `take_markers()` still guards what
     this doesn't reach: git and its hooks, which get `git_env()` (333), and `sdlc.py`. Never
-    `ROUND_ENV` either, which only `_run_check()` sets, for a round check (321 R5). It starts
+    `ROUND_ENV` either, which only `_run_check()` sets, for a round check (321 R5), nor
+    `BISECT_ENV`, set there only for a bisected prefix's gate (564 R5). It starts
     from `host_env()`, so none of them finds the plugin's own virtual environment on `PATH`
     (332). Nor a session's own `CLAUDE_CODE_SHELL_PREFIX` (363): a wrapper `_claude()` wrote is
     taken out, a host's own kept. Nor the person's `CLAUDE_CODE_EFFORT_LEVEL`, and always
     `CLAUDE_CODE_DISABLE_WORKFLOWS=1` (454 R7): a session's effort is its `--effort` flag alone, and
     no setting of the person's fans out workflow agents the factory neither sees nor counts."""
     markers = (
-        AUTOPILOT_RUN_ENV, train.TRAIN_RUN_ENV, *ROUND_ENV, MACHINE_HELD, AGENT_SESSION_ENV,
-        EFFORT_ENV,
+        AUTOPILOT_RUN_ENV, train.TRAIN_RUN_ENV, *ROUND_ENV, *BISECT_ENV, MACHINE_HELD,
+        AGENT_SESSION_ENV, EFFORT_ENV,
     )  # fmt: skip
     env = {k: v for k, v in host_env().items() if k not in markers}
     env[NO_WORKFLOWS_ENV] = "1"
@@ -6784,6 +6796,7 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
         why = f"the base branch's .sdlc/config.toml has no [commands] {key}"
         return emit({"refusals": [why]}, 1)
     scope, fallback, extra, rest, ran_on, unseen, leaks = "full", None, None, None, None, 0, []
+    bisects = None
     if patch:
         # A patch round's gate (456 R12): `round_check`, told the paths that differ from the
         # round's `BASE-TREE`, else `check`; its build the round's own diff.
@@ -6821,6 +6834,11 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
             rest = {
                 "from": f"{found['from']} attempt {found['attempt']}, tree {found['tree'][:16]}"
             }
+        elif named and not leaks and (found is None or found["scope"] != "full"):
+            # 564 R3: a prefix below a red tip, the reuse rules settling nothing, runs the base
+            # branch's `bisect_check`, told the tip's red record.
+            if cut := train.bisect_for(root, named[0], folder.name):
+                (command, extra, bisects), scope = cut, "bisect"
         path = (land_build_path if build else land_gate_path)(folder, n)
         if why := _unvouched_refusal(root, folder, path):
             return emit({"change": folder.name, "refusals": [why]}, 1)
@@ -6916,6 +6934,9 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
     tree = f"changed: {', '.join(changed)}" if changed else "unchanged"
     # Only a round check's attempt says its scope, so a full one reads as it always has (R3).
     said = f"Scope: {scope}\n" if scope != "full" else ""
+    # 564 R3: the red a bisect was told, by a path from the change folders, never this machine's.
+    if bisects is not None:
+        said += f"Bisects: {bisects}\n"
     # 484 R1, R4: the tree a round ran on and its changed paths' digest; a landing's remainder
     # the round attempt it stands on.
     if ran_on and not land:
@@ -6977,7 +6998,10 @@ def cmd_gate(
     changed paths' digest (`Changed:`, 484 R1). With `land`, in a train, on a change whose round
     gate a landing may stand on with its remainder (`landing.land_rest_for()`), the base branch's
     `[commands] land_rest` runs in `check`'s place, its attempt `Scope: land_rest` with a
-    `Reused:` line (R4). PASS only on exit 0, within `GATE_TIMEOUT`, with
+    `Reused:` line (R4). At a bisected prefix below a red train tip that no reuse settles, the
+    base branch's `[commands] bisect_check` runs in `check`'s place (`train.bisect_for()`), told
+    the tip's red record in `BISECT_ENV`, its attempt `Scope: bisect` with a `Bisects:` line
+    naming that red (564 R3). PASS only on exit 0, within `GATE_TIMEOUT`, with
     the tree as it found it. Writes only that file, its copy of the output holding no path of
     this machine's (`_placeholders()`): the record is committed with the change. git's answers
     are kept for this call alone (`memo_call`, 326, 388 R8), emptied once its slot is taken. With

@@ -277,6 +277,10 @@ CONFIG_KEYS: dict[str, dict[str, object]] = {
         # What `round_check` leaves out of `check` on the same tree and `SDLC_CHANGED`: a landing
         # whose base moved by the register alone runs it in `check`'s place (484).
         "land_rest": None,
+        # A bisected prefix's gate in `check`'s place, under a landing train whose tip's `check`
+        # was red: told that record (`SDLC_RED_GATE`, `SDLC_RED_ATTEMPT`); its pass only settles
+        # the bisect, never a landing (564).
+        "bisect_check": None,
         "build": None,  # the slow gate /sdlc:ship runs when a changed path matches build_when
         "build_when": None,  # a regex over the changed paths
         "scan": None,  # drift across the whole repo, run by /sdlc:health: findings, not a pass

@@ -169,7 +169,8 @@ def _land_gate_state(root: Path, folder: Path, n: int, settled: bool = False) ->
     """The gate on landing round `n`'s rebased change, as `_gate_state` reads a build's: None when
     the base branch names no check. `settled` reads a round already reviewed: its last attempt's
     verdict stands whatever `HEAD` is now, which the landing's own record and later rebases move.
-    In a train, the tip's PASS covers every change stacked under it (`train_names()`)."""
+    In a train, the tip's PASS covers every change stacked under it (`train_names()`). A bisect's
+    attempt is never read as either (`train.covers()`, 564 R9): it only settles the bisect."""
     base = factory._base(root)
     command = factory._base_check(root, base) if base else None
     if command is None:
@@ -181,13 +182,14 @@ def _land_gate_state(root: Path, folder: Path, n: int, settled: bool = False) ->
         state, mine = named
         stacked = mine.get("stacked")
         for g in reversed(state["gates"]):
-            if g["verdict"] == "PASS" and _is_ancestor(root, stacked, g["commit"]):
+            if factory.train.covers(g) and _is_ancestor(root, stacked, g["commit"]):
                 return {"command": command, "current": "PASS", "exit": g["exit"]}
     record = factory.read_gate_file(factory.land_gate_path(folder, n)) or {
         "attempts": [],
         "fails": 0,
     }
-    last = record["attempts"][-1] if record["attempts"] else None
+    own = [a for a in record["attempts"] if a["scope"] != "bisect"]
+    last = own[-1] if own else None
     ran_on = last and (settled or last["build"] == factory.landed_build(root))
     current = last["verdict"] if ran_on else None
     return {"command": command, "current": current, "exit": last["exit"] if last else None}
@@ -3456,7 +3458,8 @@ def gate_kind(root: Path, folder: Path) -> str | None:
     named = factory.train.train_names(root, folder)
     if named:
         took = factory.train._train_took_part(root, named[0], folder.name)
-        tip = next((g for g in reversed(took) if g["verdict"] == "PASS"), None)
+        # A bisect's pass covers nothing (564 R9).
+        tip = next((g for g in reversed(took) if factory.train.covers(g)), None)
         if tip is not None:
             mine = tip["change"] == folder.name
             return _attempt_kind(tip["exit"], tip.get("scope")) if mine else "train"

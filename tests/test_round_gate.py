@@ -172,14 +172,18 @@ def test_check_rest_runs_pytest_alone(tmp_path: Path) -> None:
     assert len(steps) == 1 and " pytest " in steps[0] and "--rest" in steps[0], steps
 
 
-def test_check_refuses_an_unknown_argument() -> None:
-    """`./check.sh` knows `--round` and `--rest` alone: anything else is refused before a step
-    runs, so a mistyped flag never passes for a gate."""
+@pytest.mark.parametrize(
+    "args", [["--rounds"], ["--fail"], ["--failed", "--round"], ["--failed", "tests"]]
+)
+def test_check_refuses_an_unknown_argument(args) -> None:
+    """`./check.sh` knows `--round`, `--rest` and `--failed` alone, one at a time (564 R13):
+    anything else is refused before a step runs, so a mistyped flag never passes for a gate."""
     run = subprocess.run(
-        ["bash", str(ROOT / "check.sh"), "--rounds"],
+        ["bash", str(ROOT / "check.sh"), *args],
         capture_output=True, text=True, encoding="utf-8", timeout=60,
     )  # fmt: skip
     assert run.returncode == 2 and "usage" in run.stderr, run
+    assert "--failed" in run.stderr, "the usage line names it"
 
 
 # 466: a stand-in `uv` that logs each step's arguments and the temp folder Python gives under the
@@ -187,6 +191,7 @@ def test_check_refuses_an_unknown_argument() -> None:
 # stand-in `claude` that logs its arguments (502 R13). Each exits 3, once logged, when its
 # arguments match the shell pattern in `STUB_FAIL`: a red step.
 STUB_UV = """#!/bin/sh
+case "$*" in *"python tests/failed_gate.py") exec "$STUB_PYTHON" tests/failed_gate.py ;; esac
 temp=$("$STUB_PYTHON" -c 'import tempfile; print(tempfile.gettempdir())')
 printf 'uv %s|%s\\n' "$*" "$temp" >> "$STUB_LOG"
 case "$*" in $STUB_FAIL) exit 3 ;; esac
@@ -204,14 +209,15 @@ def _scratch_run(
     `PATH` and `env` over the caller's TMPDIR, `tmp_path / "sys"`, and over no `SDLC_CPUS` of the
     caller's; with the steps the stand-ins logged, in order."""
     gate, stubs, system = tmp_path / "gate", tmp_path / "bin", tmp_path / "sys"
-    for folder in (gate, stubs, system):
+    for folder in (gate / "tests", stubs, system):
         folder.mkdir(parents=True)
-    (gate / "check.sh").write_text((ROOT / "check.sh").read_text(encoding="utf-8"), newline="\n")
+    for name in ("check.sh", "tests/failed_gate.py"):
+        (gate / name).write_text((ROOT / name).read_text(encoding="utf-8"), newline="\n")
     for name, body in (("uv", STUB_UV), ("claude", STUB_CLAUDE)):
         (stubs / name).write_text(body, newline="\n")
         (stubs / name).chmod(0o755)
     log = tmp_path / "steps.log"
-    left = ("SDLC_SCRATCH", "TMPDIR", "SDLC_CPUS", "STUB_FAIL")
+    left = ("SDLC_SCRATCH", "TMPDIR", "SDLC_CPUS", "STUB_FAIL", "SDLC_RED_GATE", "SDLC_RED_ATTEMPT")
     base = {k: v for k, v in os.environ.items() if k not in left}
     base |= {"PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}", "TMPDIR": str(system)}
     base |= {"STUB_PYTHON": sys.executable, "STUB_LOG": str(log)}
@@ -316,6 +322,107 @@ def test_check_refuses_an_sdlc_scratch_that_is_no_folder(tmp_path: Path) -> None
         assert run.returncode == 2, run
         assert "SDLC_SCRATCH" in run.stderr and str(bad) in run.stderr, run.stderr
         assert steps == [], "no step ran"
+
+
+# 564: a red landing gate's record, as `factory.py gate` writes one, for `--failed` to read.
+NAMED = ["tests/test_failed_gate.py::test_the_attempt_named_is_the_one_read",
+         "tests/test_failed_gate.py::test_a_decorated_summary_with_a_duration_reads"]  # fmt: skip
+
+
+def _red_gate(tmp_path: Path, tail: list[str]) -> dict[str, str]:
+    """`SDLC_RED_GATE` and `SDLC_RED_ATTEMPT` naming attempt 2 of a record in `tmp_path` whose
+    attempt 2's output ends with `tail`, attempt 1's with an unrelated failure."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    sections = []
+    for k, lines in ((1, ["FAILED tests/t.py::other", "1 failed in 1.0s"]), (2, tail)):
+        body = "".join(f"    {line}\n" for line in lines)
+        sections.append(
+            f"## Attempt {k}\n\nVerdict: FAIL\nCommand: ./check.sh\nBuild: abc\nExit: 1\n\n"
+            f"Last 80 lines of its output:\n\n{body}"
+        )
+    path = tmp_path / "land-1.gate.md"
+    path.write_text("GATE: FAIL\n\n" + "\n".join(sections), encoding="utf-8", newline="\n")
+    return {"SDLC_RED_GATE": str(path), "SDLC_RED_ATTEMPT": "2"}
+
+
+def _failed_tail(ids: list[str], failed: int | None = None) -> list[str]:
+    """pytest's tail for a run in which `ids` failed, its count `failed` (their number unless
+    given)."""
+    lines = [f"FAILED {i} - assert False" for i in ids]
+    return [*lines, f"{len(ids) if failed is None else failed} failed, 9 passed in 2.00s"]
+
+
+def test_check_failed_runs_pytest_alone_on_a_nameable_record(tmp_path: Path) -> None:
+    """564 R11: told a record whose failed ids it can name, `./check.sh --failed` runs one step,
+    pytest told `--failed`, and says so on one line."""
+    run, steps = _scratch_run(tmp_path, "--failed", **_red_gate(tmp_path, _failed_tail(NAMED)))
+    assert run.returncode == 0, run
+    assert _steps(steps) == [f"{UV}pytest -q -n auto --dist worksteal --failed"], steps
+    assert "pytest alone" in run.stderr and "2 test ids" in run.stderr, run.stderr
+
+
+@pytest.mark.parametrize("case", ["unset", "no-file", "no-attempt", "ruff", "fewer", "an-error"])
+def test_check_failed_runs_every_step_otherwise(tmp_path: Path, case: str) -> None:
+    """564 R11: a record it can't name runs every step a plain `./check.sh` runs, pytest never
+    told `--failed`: no record told, a file or attempt that can't be read, a failure outside
+    pytest, fewer ids than pytest's count, or an error in its summary."""
+    tails = {"ruff": ["src/x.py:1:1: F401 unused", "Found 1 error."],
+             "fewer": _failed_tail(NAMED[:1], failed=2),
+             "an-error": [*_failed_tail(NAMED[:1])[:-1], "1 failed, 1 error in 2.00s"]}  # fmt: skip
+    env = _red_gate(tmp_path / "record", tails.get(case, _failed_tail(NAMED)))
+    if case == "unset":
+        env = {}
+    elif case == "no-file":
+        env["SDLC_RED_GATE"] = str(tmp_path / "gone.md")
+    elif case == "no-attempt":
+        env["SDLC_RED_ATTEMPT"] = "3"
+    run, steps = _scratch_run(tmp_path / "run", "--failed", **env)
+    assert run.returncode == 0, run
+    assert _steps(steps) == STEPS, steps
+    assert run.stderr.count("check.sh --failed: running the whole check: ") == 1, run.stderr
+
+
+def _pytest(*args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+    """A real pytest run of `tests/test_failed_gate.py` with `args`, in a process of its own, the
+    red gate's variables only as `env` gives them."""
+    left = ("SDLC_RED_GATE", "SDLC_RED_ATTEMPT", "SDLC_CHANGED")
+    base = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_") and k not in left}
+    return subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *args,
+         "tests/test_failed_gate.py"],
+        cwd=ROOT, env=base | (env or {}), capture_output=True, text=True, encoding="utf-8",
+    )  # fmt: skip
+
+
+def test_failed_collects_only_the_ids_the_record_names(tmp_path: Path) -> None:
+    """564 R12: under `--failed`, the collected tests are exactly those the red record names, the
+    rest deselected; with a record it can't name, every test is collected."""
+    run = _pytest("--co", "--failed", env=_red_gate(tmp_path, _failed_tail(NAMED)))
+    assert run.returncode == 0, run.stdout[-500:] + run.stderr[-500:]
+    assert [x for x in run.stdout.splitlines() if "::" in x] == NAMED, run.stdout
+    every = _pytest("--co", env=_red_gate(tmp_path, _failed_tail(NAMED)))
+    unnamed = _pytest("--co", "--failed", env=_red_gate(tmp_path / "x", ["2 passed in 1.0s"]))
+    assert unnamed.stdout.count("::") == every.stdout.count("::") > len(NAMED), unnamed.stdout
+
+
+def test_failed_with_none_of_its_ids_here_passes(tmp_path: Path) -> None:
+    """564 R12: ids that don't exist at this prefix collect nothing, and pytest's exit 5 is a pass
+    under `--failed` alone; with the record it can't name, an empty run is still exit 5."""
+    gone = ["tests/test_failed_gate.py::test_not_written_yet"]
+    run = _pytest("--failed", env=_red_gate(tmp_path, _failed_tail(gone)))
+    assert run.returncode == 0, run.stdout[-500:] + run.stderr[-500:]
+    run = _pytest("--failed", "-k", "no_test_has_this_name",
+                  env=_red_gate(tmp_path / "x", ["2 passed in 1.0s"]))  # fmt: skip
+    assert run.returncode == 5, "nothing filtered by the record: pytest's own exit"
+    run = _pytest("-k", "no_test_has_this_name", env=_red_gate(tmp_path, _failed_tail(gone)))
+    assert run.returncode == 5, "without --failed, no tolerance"
+
+
+@pytest.mark.parametrize("other", ["--round", "--rest"])
+def test_failed_with_round_or_rest_is_a_usage_error(tmp_path: Path, other: str) -> None:
+    """564 R12: `--failed` narrows a landing's bisect; with `--round` or `--rest` it is refused."""
+    run = _pytest("--co", "--failed", other, env=_red_gate(tmp_path, _failed_tail(NAMED)))
+    assert run.returncode == 4 and "--failed" in run.stderr, run.stdout[-300:] + run.stderr[-300:]
 
 
 def test_every_trigger_path_exists() -> None:

@@ -6274,6 +6274,26 @@ def test_the_pipeline_counts_how_landings_were_gated(tmp_path: Path) -> None:
             "(2).") in speed, speed  # fmt: skip
 
 
+def test_gated_leaves_bisect_attempts_out_of_checks_median(tmp_path: Path) -> None:
+    """564 R10: a bisected prefix's `bisect_check` attempt, in the landing gate record of a change
+    under a train's tip, moves neither `check`'s median nor `land_rest`'s."""
+    root = _repo(tmp_path)
+    window = [
+        ("001-under", "gate=train", "1 of 2", _land_gate(5.0, "bisect")),
+        ("002-tip", "gate=full", "2 of 2", _land_gate(300.0)),
+    ]
+    for name, landed, train, gate in window:
+        files = {"decision.md": READY, "runs/land-step.md": _land_step(),
+                 "runs/land-train.md": f"# {name} — landing train\n\nTRAIN: {train}\n",
+                 "build/land-1.gate.md": gate}  # fmt: skip
+        _factory(root, name, files, own=(f"Sdlc-Landed: by=auto {landed}",))
+    [bisect] = sdlc.run_records.read_gate_attempts(_land_gate(5.0, "bisect"))
+    assert bisect["scope"] == "bisect", "never full"
+    gated = _pipeline(root)["landing"]["gated"]
+    assert gated["seconds"] == {"check": {"median": 300.0, "n": 1},
+                                "land_rest": {"median": None, "n": 0}}, gated  # fmt: skip
+
+
 def test_landings_gated_is_null_with_nothing_to_count(tmp_path: Path) -> None:
     """484 R12: with no factory landing, every count is 0 and every median and the estimate
     null, never 0."""

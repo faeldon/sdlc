@@ -230,6 +230,43 @@ def test_no_other_command_sees_the_changed_paths(tmp_path, capsys, monkeypatch) 
     assert "    unset|unset" in _attempt_lines(folder, "land-1.gate.md")
 
 
+def test_no_other_command_sees_the_red_gate(tmp_path, monkeypatch) -> None:
+    """564 R5: `SDLC_RED_GATE` and `SDLC_RED_ATTEMPT` set in this process never reach a command:
+    `child_env()` strips both, and `_run_check()` sets them only when told, as for a bisect."""
+    monkeypatch.setenv("SDLC_RED_GATE", "/stale/land-1.gate.md")
+    monkeypatch.setenv("SDLC_RED_ATTEMPT", "9")
+    assert factory.BISECT_ENV == ("SDLC_RED_GATE", "SDLC_RED_ATTEMPT")
+    env = factory.child_env()
+    assert "SDLC_RED_GATE" not in env and "SDLC_RED_ATTEMPT" not in env
+    show = 'printf "%s|%s" "${SDLC_RED_GATE-unset}" "${SDLC_RED_ATTEMPT-unset}"'
+    assert factory._run_check(tmp_path, show, True, 1).stdout == "unset|unset"
+    red = dict(zip(factory.BISECT_ENV, ("a", "2"), strict=True))
+    told = factory._run_check(tmp_path, show, True, 1, red)
+    assert told.stdout == "a|2"
+
+
+BISECT_RECORD = (
+    "GATE: PASS\n\n## Attempt 1\n\nVerdict: PASS\nCommand: ./check.sh --failed\nScope: bisect\n"
+    "Bisects: 003-cc/build/land-1.gate.md attempt 2\nBuild: abc\nExit: 0\nSeconds: 4.0\n"
+    "Tree: unchanged\n\nLast 80 lines of its output:\n\n    1 passed in 0.1s\n"
+    "\n## Attempt 2\n\nVerdict: PASS\nCommand: ./check.sh\nBuild: abc\nExit: 0\nSeconds: 9.0\n"
+    "Tree: unchanged\n\nLast 80 lines of its output:\n\n    9 passed in 0.1s\n"
+)
+
+
+def test_a_bisect_attempt_reads_as_bisect(tmp_path) -> None:
+    """564 R6: an attempt marked `Scope: bisect` reads as `bisect`, never `full`, in both readers,
+    and `read_gate_file()` keeps its `Bisects:` line; an attempt without one reads `bisects`
+    None."""
+    path = tmp_path / "land-1.gate.md"
+    path.write_text(BISECT_RECORD, encoding="utf-8", newline="\n")
+    first, second = factory.read_gate_file(path)["attempts"]
+    assert (first["scope"], first["bisects"]) == ("bisect", "003-cc/build/land-1.gate.md attempt 2")
+    assert (second["scope"], second["bisects"]) == ("full", None)
+    read = factory.run_records.read_gate_attempts(BISECT_RECORD)
+    assert [a["scope"] for a in read] == ["bisect", "full"], read
+
+
 def _orphaned(root: Path) -> None:
     """Make the change's branch share no history with `main`."""
     _git(root, "checkout", "-q", "--orphan", "lone")

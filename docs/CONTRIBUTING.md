@@ -138,7 +138,12 @@ nothing out, so a fault only those tests find is found at the landing, never mis
 that reuses the round's gate, the change alone on a base moved by the register alone (484), runs
 `./check.sh --rest`, this repo's `[commands] land_rest`, in its place: pytest alone, told `--rest`,
 which keeps exactly what `--round` left out for the same `SDLC_CHANGED` (an empty set exits 0),
-since the lint, the format check and the validates passed on that tree in the round.
+since the lint, the format check and the validates passed on that tree in the round. A bisected
+prefix of a landing train whose tip's gate was red runs `./check.sh --failed`, this repo's
+`[commands] bisect_check` (564): `tests/failed_gate.py` reads the red attempt the factory names
+(`SDLC_RED_GATE`, `SDLC_RED_ATTEMPT`), and when its tail holds pytest's `N failed` with no error
+and exactly `N` distinct `FAILED` ids, pytest alone runs, told `--failed`, which keeps only those
+ids (none here exits 0); otherwise every step runs, as a plain run.
 `tests/test_round_gate.py` fails when a trigger path no longer exists, or when one of those files
 comes to import or load repo code that is neither its trigger nor in `UNTRIGGERED`, where each is
 named with why a change to it needn't bring the tests back. It also runs a copy of `check.sh` with

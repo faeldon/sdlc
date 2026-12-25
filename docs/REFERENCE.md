@@ -30,6 +30,7 @@ than guessing. An unknown key is a warning, so a typo never passes for a setting
 check = "make check"                        # the gate /sdlc:ship runs on this diff; pass or fail
 round_check = "make quick"                  # the factory's build-round gate, in check's place
 land_rest = "make rest"                     # what round_check leaves out, for a reused landing gate
+bisect_check = "make failed"                # a red landing train's bisected prefixes, told the red
 build = "make integration"                  # the slow gate, run when a changed path matches:
 build_when = "^src/"                        #   a regex over `git diff --name-only`
 scan = "make scan"                          # drift across the whole repo; /sdlc:health runs it
@@ -721,7 +722,14 @@ and paths; without it a round check's gate is never reused. So nothing lands unl
 `round_check` and `land_rest`, passed on its tree as it lands. Every factory landing gate, a
 reused one included, first scans the change folders it covers for a home path, a change cited by
 its bare number and a term in the main checkout's `.sdlc/terms.local`, and is red on a hit, with
-nothing run (`Exit: leak`). `commands.build` is the slow
+nothing run (`Exit: leak`). `commands.bisect_check`, when you set it beside `check`, narrows a
+factory landing train's bisect: when the tip's `check` is red, each prefix below it that the reuse
+rules don't settle runs it in `check`'s place, told the absolute path of the tip's red gate record
+in `SDLC_RED_GATE` and the red attempt's number in `SDLC_RED_ATTEMPT`, its attempt marked
+`Scope: bisect`. It is your contract to run what failed there, or all of `check` when it can't
+tell. Read from the base branch alone, a bisect's pass settles only which change is at fault and
+never lands one: the tip, and the new tip after an ejection, is gated by `check` (or the reuse
+above). `commands.build` is the slow
 gate, run when a changed path matches `build_when`. A factory landing reuses its own earlier green
 build when a patch round's paths, amended in, are all that changed since and touch no
 `build_when` or `[review] sensitive` path, on the same base with the same changes; `check` always
@@ -2630,7 +2638,8 @@ how the landings were gated (484): `kinds`, each `Sdlc-Landed` `gate=` (`full`, 
 from before; `alone`, the landed changes in a train of one (`TRAIN: 1 of 1`) of those with a train
 line, a train of two whose mate was ejected reading `1 of 2` and not counted (a known undercount);
 `seconds`, the median seconds of the landing gate attempts that ran, `check`'s and `land_rest`'s
-apart (a reused gate ran nothing and adds none); `saved_s`, an `estimate`: `reused` times
+apart (a reused gate ran nothing and adds none, and a bisected prefix's `bisect_check` counts in
+neither); `saved_s`, an `estimate`: `reused` times
 `check`'s median, plus `rest` times `check`'s less `land_rest`'s, null when a median it needs is
 unknown; and `ready_wait`, the median `Sdlc-Lead` `ready_wait` for the changes that landed alone
 and in trains of two or more, so a later retrospective can say how often the reuse fired, the gate

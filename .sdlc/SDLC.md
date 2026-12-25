@@ -72,7 +72,9 @@ retrospective unless the round touches their code (`tests/round_gate.py`). The l
 is `./check.sh` in full, but for a change alone on a base moved by the register alone, whose
 round gate passed on the tree that lands: that gate is reused, and `./check.sh --rest`, the
 landing's `land_rest`, runs what the round left out, so nothing lands without the whole of
-`./check.sh` on its tree.
+`./check.sh` on its tree. A red tip's bisected prefixes run `./check.sh --failed`, the landing's
+`bisect_check`: only the tests the tip's red record names as failed, or the whole check when it
+can't name them. Its pass only says which change is at fault; the tip is gated by `./check.sh`.
 
 #### Checks only a person runs
 

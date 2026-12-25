@@ -2853,7 +2853,7 @@ def test_factory_accept_records_sdlc_accepts_verdict(tmp_path, capsys) -> None:
     assert factory.read_gate_file(record)["attempts"] == [
         {"verdict": "PASS", "build": build, "exit": None, "command": None, "scope": "full",
          "worktree": None, "changed": None, "untracked": 0, "reused": None, "timed_out": None,
-         "tail": []}
+         "bisects": None, "tail": []}
     ]  # fmt: skip
     assert factory.accept_build(tree, folder) == build, "the record is outside what it records"
 
@@ -7886,6 +7886,51 @@ def test_a_train_landing_records_the_gate_that_covered_it(tmp_path, monkeypatch)
     assert _landed_line(root) == "Sdlc-Landed: by=auto impact=minor gate=reused", "replaced"
     assert factory.landing._relanded_by_person(root, folder) is None
     assert _landed_line(root) == "Sdlc-Landed: by=person impact=minor gate=reused", "kept"
+
+
+# A bisected prefix's PASS on the change's own stacked commit (564): it settles the bisect alone.
+BISECT_PASS = {"change": "001-aa", "commit": "s-aa", "verdict": "PASS", "exit": "0",
+               "scope": "bisect", "bisects": "002-bb/build/land-1.gate.md attempt 1"}  # fmt: skip
+
+
+def _in_a_train(monkeypatch, gates: list[dict]) -> dict:
+    """Change `001-aa` live in a train stacked at `s-aa`, holding `gates`, each on a commit with
+    its stacked commit as an ancestor."""
+    state = {"base": "main", "by": "auto", "gates": gates,
+             "changes": {"001-aa": {"stacked": "s-aa"}}}  # fmt: skip
+    monkeypatch.setattr(factory.train, "train_names",
+                        lambda root, folder: (state, state["changes"]["001-aa"]))  # fmt: skip
+    monkeypatch.setattr(factory.landing, "_is_ancestor", lambda root, a, b: True)
+    return state
+
+
+def test_a_bisect_pass_gives_no_gate_kind(tmp_path, monkeypatch) -> None:
+    """564 R9: a bisect's PASS among the gates the change took part in is no covering attempt:
+    `gate_kind()` gives no `gate=` kind from it, and a later `check` PASS on the tip still does."""
+    root, folder = _landing_commit(tmp_path)
+    gates = [dict(BISECT_PASS)]
+    _in_a_train(monkeypatch, gates)
+    assert factory.landing.gate_kind(root, folder) is None
+    gates.append({"change": "002-bb", "verdict": "PASS", "exit": "0", "scope": "full",
+                  "commit": "s-bb"})  # fmt: skip
+    assert factory.landing.gate_kind(root, folder) == "train"
+
+
+def test_a_bisect_pass_never_covers_a_change_at_its_gate(tmp_path, monkeypatch) -> None:
+    """564 R9: `_land_gate_state()`, the gate `land_verdict()` reads, never takes a bisect's PASS
+    as the train's cover, nor the change's own record's bisect attempt as its verdict, on the
+    build as it stands; a `check` PASS on the tip covers it as before."""
+    root, folder = _landing_commit(tmp_path)
+    gates = [dict(BISECT_PASS)]
+    _in_a_train(monkeypatch, gates)
+    monkeypatch.setattr(factory, "landed_build", lambda root: "abc")
+    record = "GATE: PASS\n\n" + _attempt(scope="bisect")
+    (folder / "build" / "land-1.gate.md").write_text(record, encoding="utf-8", newline="\n")
+    state = factory.landing._land_gate_state(root, folder, 1)
+    assert state["current"] is None, state
+    gates.append({"change": "002-bb", "verdict": "PASS", "exit": "0", "scope": "full",
+                  "commit": "s-bb"})  # fmt: skip
+    assert factory.landing._land_gate_state(root, folder, 1)["current"] == "PASS"
 
 
 # ---------------------------------------------------------------- what changed since shown (510)

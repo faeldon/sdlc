@@ -1704,8 +1704,9 @@ def _gated(window: list[dict], landings: list[dict]) -> dict:
     before) over `landings`, the changes a factory landing made, a run's alone; `alone`, the landed
     changes in a train of one (`TRAIN: 1 of 1`) of those with a train line, a train whose mate was
     ejected not among them; `seconds`, the median seconds of the landing gate attempts that ran,
-    `check`'s and `land_rest`'s apart; `saved_s`, an estimate: `reused` times `check`'s median, plus
-    `rest` times `check`'s less `land_rest`'s, null when a median it needs is unknown; and
+    `check`'s and `land_rest`'s apart, a bisect's in neither (564 R10); `saved_s`, an estimate:
+    `reused` times `check`'s median, plus `rest` times `check`'s less `land_rest`'s, null when a
+    median it needs is unknown; and
     `ready_wait`'s median for the changes that landed alone and in trains of two or more, from
     `Sdlc-Lead`."""
     # A factory run's landings alone: a change built by hand counts nowhere here.
@@ -1718,7 +1719,8 @@ def _gated(window: list[dict], landings: list[dict]) -> dict:
     sized = [c for c in landed if c["counts"].get("train_size") is not None]
     ran = [g for c in landed for g in c["counts"]["gates"]
            if g["kind"] == "land" and g["seconds"] is not None]  # fmt: skip
-    check = [g["seconds"] for g in ran if g["scope"] != "land_rest"]
+    # A bisected prefix's `bisect_check` runs a part of `check`, so it is neither (564 R10).
+    check = [g["seconds"] for g in ran if g["scope"] not in ("land_rest", "bisect")]
     rest = [g["seconds"] for g in ran if g["scope"] == "land_rest"]
     full, part = _median(check), _median(rest)
     used = kinds["reused"] + kinds["rest"]

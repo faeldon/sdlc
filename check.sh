@@ -10,15 +10,23 @@ cd "$(dirname "$0")"
 # triggers. `--rest` is this repo's `[commands] land_rest` (484): pytest alone, told `--rest`,
 # which runs exactly what `--round` left out for the same `SDLC_CHANGED`, for a landing that
 # reuses the round's gate on the tree it passed. The lint, the format check and the validates
-# already ran there. Run plainly, as CI, ship and every other landing run it, nothing is left out.
-# Any other argument is refused before a step runs.
+# already ran there. `--failed` is this repo's `[commands] bisect_check` (564): a bisected prefix
+# of a landing train whose tip's gate was red, told that gate's record (`SDLC_RED_GATE`, attempt
+# `SDLC_RED_ATTEMPT`). When `tests/failed_gate.py` can name the test ids that failed there, pytest
+# alone runs, told `--failed`, which keeps only those ids; when it can't (a failure outside pytest,
+# an error, fewer ids than pytest's count, no record), every step runs, as a plain run. Its pass
+# settles only the bisect: the train's tip is always gated by `check`. Run plainly, as CI, ship
+# and every other landing run it, nothing is left out. Any other argument is refused before a step
+# runs.
 round=()
 rest=false
+failed=false
 case "$#:${1-}" in
   0:) ;;
   1:--round) round=(--round) ;;
   1:--rest) rest=true ;;
-  *) echo "usage: ./check.sh [--round | --rest]" >&2; exit 2 ;;
+  1:--failed) failed=true ;;
+  *) echo "usage: ./check.sh [--round | --rest | --failed]" >&2; exit 2 ;;
 esac
 
 # `SDLC_SCRATCH`, this repo's own and optional, names a folder for the suite's temp files (466):
@@ -37,6 +45,12 @@ fi
 if [ "$rest" = true ]; then
   # Exit 5 (nothing to run) is a pass only when the round left nothing out: `conftest.py` says so.
   exec uv run --quiet --group dev pytest -q -n "${SDLC_CPUS:-auto}" --dist worksteal --rest
+fi
+
+# The reader says on one line which runs and why; exit 0 names ids, anything else runs every step.
+if [ "$failed" = true ] && uv run --quiet --group dev python tests/failed_gate.py; then
+  # Exit 5 (none of the ids here) is a pass under `--failed`: `conftest.py` says so.
+  exec uv run --quiet --group dev pytest -q -n "${SDLC_CPUS:-auto}" --dist worksteal --failed
 fi
 
 uv run --quiet --group dev ruff check .

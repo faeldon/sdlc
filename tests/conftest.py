@@ -89,7 +89,8 @@ _install(sys.platform, os.environ)
 def pytest_addoption(parser) -> None:
     """`--round`, which `./check.sh --round` passes, a factory build round's gate (445); and
     `--rest`, which `./check.sh --rest` passes, a landing's run of what that round left out
-    (484)."""
+    (484); and `--failed`, which `./check.sh --failed` passes, a bisected landing prefix's run of
+    the tests the red tip's gate record names (564)."""
     parser.addoption(
         "--round",
         action="store_true",
@@ -101,14 +102,41 @@ def pytest_addoption(parser) -> None:
         action="store_true",
         help="a landing's remainder: only the tests --round leaves out for the same SDLC_CHANGED",
     )
+    parser.addoption(
+        "--failed",
+        action="store_true",
+        help="a bisected landing prefix: only the tests the red gate record in SDLC_RED_GATE "
+        "(attempt SDLC_RED_ATTEMPT) names as failed, or every test when it names none",
+    )
+
+
+def _failed_ids() -> list[str] | None:
+    """The ids the red gate record names (`failed_gate.named()`, the reader `check.sh --failed`
+    runs), or None."""
+    import failed_gate
+
+    return failed_gate.named(
+        os.environ.get(failed_gate.GATE_ENV), os.environ.get(failed_gate.ATTEMPT_ENV)
+    )[0]
 
 
 def pytest_collection_modifyitems(config, items) -> None:
     """Under `--round`, the tests `round_gate.deselect()` leaves out for the round's changed paths
     in `SDLC_CHANGED` are deselected, and counted as pytest counts any; under `--rest`, every
     other test is, so the two split the suite (484 R8); with neither, every test runs, whatever
-    `SDLC_CHANGED` holds."""
+    `SDLC_CHANGED` holds. Under `--failed` (564 R12), every test but those the red gate record
+    names is deselected; a record that names none deselects nothing, so the whole suite runs."""
     rest = config.getoption("rest")
+    if config.getoption("failed"):
+        if rest or config.getoption("round"):
+            raise pytest.UsageError("--failed bisects a landing: never with --round or --rest")
+        if (ids := _failed_ids()) is not None:
+            named = set(ids)
+            dropped = [i for i in items if i.nodeid not in named]
+            if dropped:
+                config.hook.pytest_deselected(items=dropped)
+                items[:] = [i for i in items if i.nodeid in named]
+        return
     if not config.getoption("round") and not rest:
         return
     if rest and config.getoption("round"):
@@ -125,7 +153,12 @@ def pytest_collection_modifyitems(config, items) -> None:
 
 def pytest_sessionfinish(session, exitstatus) -> None:
     """Under `--rest`, a round that left nothing out leaves nothing to run: pytest's exit 5 (no
-    tests) is then a pass, and only then (484 R8). A plain run keeps no tolerance for it."""
+    tests) is then a pass, and only then (484 R8). Under `--failed`, exit 5 is a pass when the red
+    record named ids, none of which exists here: the tests that failed at the tip aren't in this
+    prefix's tree, so none of them fails here (564 R12). A plain run keeps no tolerance for it."""
+    if exitstatus == 5 and session.config.getoption("failed") and _failed_ids() is not None:
+        session.exitstatus = 0
+        return
     if exitstatus != 5 or not session.config.getoption("rest"):
         return
     import round_gate

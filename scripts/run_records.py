@@ -2937,9 +2937,9 @@ SECONDS_RE = re.compile(r"^Seconds: (\d+(?:\.\d+)?)\s*$")
 WAITED_RE = re.compile(r"^Waited: (\d+(?:\.\d+)?)\s*$")
 # The heading the gate's output tail follows, each of its lines indented by four spaces.
 TAIL_RE = re.compile(r"^Last \d+ lines of its output:\s*$")
-# A round check's attempt (321), or a landing's run of `land_rest` (484 R10): the line after
-# `Command:`; an attempt without it is full.
-SCOPE_RE = re.compile(r"^Scope: (round|land_rest)\s*$")
+# A round check's attempt (321), a landing's run of `land_rest` (484 R10), or a bisected train
+# prefix's run of `bisect_check` (564 R6): the line after `Command:`; an attempt without it is full.
+SCOPE_RE = re.compile(r"^Scope: (round|land_rest|bisect)\s*$")
 # An accept attempt's checks that ran out of time, `<name> (<n>s)` each, in one that failed for
 # nothing else (529): the `Verdict: FAIL` above it stands, so a reader of verdicts alone still
 # reads checks that haven't passed.

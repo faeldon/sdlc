@@ -20,7 +20,10 @@ a change alone on the base whose round gate passed on the tree that lands reuses
 the base branch's `[commands] build` runs once at the tip when a change calls for it
 (`build_due()`). A red tip is bisected by prefix, and the change at fault ejected (`--eject`) back
 to its pre-train commit by `git reset --keep`, its landing records amended into its commit first
-through `factory.landing._amend_record()`.
+through `factory.landing._amend_record()`. Where the base branch names `[commands]
+bisect_check`, a bisected prefix runs it in `check`'s place, told the tip's red record
+(`bisect_for()`, 564); its verdict counts only below the tip and for the red it was told, and its
+pass never covers a change (`covers()`), so the tip, and whatever lands, is gated by `check`.
 
 The branches move only by `resolve --onto`, `land --close`, `--eject` and `--stop`, each printing
 its undo; `--stop` puts every change not landed back the same way. Nothing here commits: the
@@ -341,13 +344,14 @@ def _train_took_part(root: Path, state: dict, name: str) -> list[dict]:
 
 def train_record(state: dict, name: str, gates: list[dict]) -> str:
     """`runs/land-train.md`: the change's place in the train, what it stacked on, the tip's gate
-    (verdict, commit, the change folder whose gate file holds it) and each gate it took part in."""
+    (verdict, commit, the change folder whose gate file holds it), never a bisect's pass
+    (`covers()`, 564 R9), and each gate it took part in."""
     order = state["order"]
     k, n = order.index(name) + 1, len(order)
     before = [c for c in order[: k - 1] if not state["changes"][c].get("ejected")]
     lines = [f"# {name} — landing train", "", f"TRAIN: {k} of {n}"]
     lines.append(f"STACKED ON: {before[-1] if before else state['base']}")
-    tip = next((g for g in reversed(gates) if g["verdict"] == "PASS"), None)
+    tip = next((g for g in reversed(gates) if covers(g)), None)
     if tip:
         lines.append(f"TIP GATE: PASS {tip['commit'][:12]} {tip['file']}")
     if tip and (said := _gate_reused(tip)):
@@ -870,7 +874,15 @@ def _train_gate(main: Path, cfg: dict, state: dict, trees: dict[str, Path]) -> d
     (`_reuse_gate()`), read back as the prefix's verdict, and the step named again; a round-scope
     one, when `land_rest_for()` gives one, names it in the step's `rest`, which `gate --land` runs
     in `check`'s place. Each reuse settles a prefix, so the loop ends. A folder the leak scan
-    refuses (`leak_lines()`, 484 D6) is never reused: its `gate` is named, and is red."""
+    refuses (`leak_lines()`, 484 D6) is never reused: its `gate` is named, and is red. A prefix
+    the reuse rules leave to run, below a red tip, names in `bisect` the `bisect_check` that
+    `gate --land` runs there in `check`'s place, when `bisect_for()` gives one (564 R3)."""
+
+    def bisecting(step: dict) -> dict:
+        if cut := bisect_for(trees[step["change"]], state, step["change"]):
+            step["bisect"] = cut[0]
+        return step
+
     for _ in range(len(train_live(state)) + 1):
         step = _named_gate(main, cfg, state, trees)
         if step is None or step["next"] != "gate":
@@ -878,14 +890,15 @@ def _train_gate(main: Path, cfg: dict, state: dict, trees: dict[str, Path]) -> d
         name = step["change"]
         found = reusable_gate(state, name)
         if found is None:
-            return step
+            return bisecting(step)
         tree = trees[name]
         if found["scope"] == "full" and leak_lines(tree, tree / factory.work_rel(tree) / name):
             return step
         if found["scope"] != "full":
             if rest := land_rest_for(trees[name], state["base"], found):
                 step["rest"] = rest[0]
-            return step
+                return step
+            return bisecting(step)
         if why := _reuse_gate(trees[name], name, state["changes"][name]["stacked"], found):
             return {"next": "stop", "reason": why}
     return step
@@ -897,7 +910,10 @@ def _named_gate(main: Path, cfg: dict, state: dict, trees: dict[str, Path]) -> d
     fault (the last of the first red prefix), or `stop` when the first change is ejected twice
     in a row, the base's own check being the likelier fault. The green prefix `g` and red prefix
     `r` come from the recorded gates still valid for the stack: each prefix's gated commit is its
-    change's stacked commit."""
+    change's stacked commit. A bisect's verdict (564 R7) counts only below the tip, and only while
+    its `bisects` names the tip's red as it is now (`_tip_red()`): it never settles a tip, and a
+    pass told of one red never settles another after an ejection. A bisect's red next to a green
+    ejects as any red does, its reason naming `bisect_check` (R8)."""
     base = state["base"]
     if factory._base_check(main, base) is None:
         return None
@@ -907,23 +923,29 @@ def _named_gate(main: Path, cfg: dict, state: dict, trees: dict[str, Path]) -> d
     # uncommitted tree, perhaps on an older base, never on the commit that lands.
     if forged := _read_gates(main, state, trees):
         return {"next": "stop", "reason": _forged_reason(forged)}
+    tip_red = _tip_red(state)
+    bound = _red_said(tip_red) if tip_red else None
     verdicts: dict[int, dict] = {}
     for i, name in enumerate(live):
         stacked = state["changes"][name].get("stacked")
         for g in state["gates"]:
-            if g["change"] == name and g["commit"] == stacked:
-                verdicts[i + 1] = g  # newest last
+            if g["change"] != name or g["commit"] != stacked:
+                continue
+            if g.get("scope") == "bisect" and (i + 1 == m or g.get("bisects") != bound):
+                continue  # a bisect's verdict below this tip's red alone (564 R7)
+            verdicts[i + 1] = g  # newest last
     green = max([0, *(p for p, g in verdicts.items() if g["verdict"] == "PASS")])
     reds = [p for p, g in verdicts.items() if g["verdict"] != "PASS" and p > green]
     red = min(reds) if reds else None
     if red is None:
-        if green == m:
+        if green == m and covers(verdicts[m]):
             return None
         return {"next": "gate", "change": live[m - 1], "prefix": m, "of": m}
     if red == green + 1:
         fault = live[red - 1]
         g = verdicts[red]
-        reason = (f"the gate failed on the stack up to {fault} (exit {g['exit']}), in "
+        by = " by bisect_check" if g.get("scope") == "bisect" else ""
+        reason = (f"the gate failed on the stack up to {fault}{by} (exit {g['exit']}), in "
                   f"{g['file']}")  # fmt: skip
         last = state["ejections"][-1:]
         if red == 1 and last and last[0].get("first") and last[0]["change"] != fault:
@@ -1218,6 +1240,59 @@ def land_rest_for(tree: Path, base: str, found: dict | None) -> tuple[str, dict]
     return command, dict(zip(factory.ROUND_ENV, (joined, fork), strict=True))
 
 
+def covers(gate: dict) -> bool:
+    """Whether a train's gate entry is a PASS that covers what it gated (564 R9): any PASS but a
+    bisect's, which only settles the bisect, never a tip or a landing. The one rule every reader
+    that takes a train's PASS as a change's gate asks."""
+    return gate["verdict"] == "PASS" and gate.get("scope") != "bisect"
+
+
+def _tip_red(state: dict) -> dict | None:
+    """The train tip's red (564 R7): the newest gate entry on the tip change's stacked commit that
+    isn't a bisect, when it is a FAIL; else None."""
+    live = train_live(state)
+    if not live:
+        return None
+    tip = live[-1]
+    stacked = state["changes"][tip].get("stacked")
+    mine = [
+        g
+        for g in state["gates"]
+        if g["change"] == tip and g["commit"] == stacked and g.get("scope") != "bisect"
+    ]
+    return mine[-1] if stacked and mine and mine[-1]["verdict"] != "PASS" else None
+
+
+def _red_said(red: dict) -> str:
+    """A red gate entry as a bisect attempt's `Bisects:` line names it, from the change folders."""
+    return f"{red['file']} attempt {red['attempt']}"
+
+
+def bisect_for(tree: Path, state: dict, name: str) -> tuple[str, dict, str] | None:
+    """What a landing gate on change `name`, in `tree`, runs in `check`'s place at a bisected
+    prefix (564 R3), once the reuse rules settled nothing there: the base branch's
+    `[commands] bisect_check`, the `BISECT_ENV` it is told (the absolute path of the tip's red
+    record, from the tip change's worktree, and the red attempt's number), and the `Bisects:` line
+    its attempt records. Only while `name` is live and not the train's last change, the tip has a
+    red (`_tip_red()`), and its record is still there; None otherwise, which runs `check`."""
+    live = train_live(state)
+    if name not in live or name == live[-1]:
+        return None
+    red = _tip_red(state)
+    where = state["changes"][live[-1]].get("worktree")
+    if red is None or not where:
+        return None
+    tip = Path(where)
+    record = (tip / factory.work_rel(tip) / red["file"]).absolute()
+    if not record.is_file():
+        return None
+    command = factory._base_command(tree, state["base"], "bisect_check")
+    if command is None:
+        return None
+    told = (str(record), str(red["attempt"]))
+    return command, dict(zip(factory.BISECT_ENV, told, strict=True)), _red_said(red)
+
+
 def leak_lines(root: Path, folder: Path) -> list[str]:
     """Each line the repo's leak scan refuses (`factory.forbidden_lines()`: a home path, a change
     cited by its bare number, a term of the main checkout's `.sdlc/terms.local`) in change
@@ -1328,7 +1403,7 @@ def _read_gates(main: Path, state: dict, trees: dict[str, Path]) -> list[str]:
                 "exit": attempt["exit"], "prefix": train_live(state).index(name) + 1,
                 "file": f"{name}/{path.relative_to(folder).as_posix()}",
                 "scope": attempt["scope"], "command": attempt["command"],
-                "reused": attempt["reused"],
+                "reused": attempt["reused"], "bisects": attempt.get("bisects"),
             })  # fmt: skip
             if said := _gate_reused(state["gates"][-1]):
                 state["gate_reused"] = said  # said once, in the reading that first reads it

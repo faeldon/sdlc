@@ -6,6 +6,7 @@
     "cases.run",
     "cases.scope",
     "checks.timeout",
+    "commands.bisect_check",
     "commands.build",
     "commands.build_when",
     "commands.check",

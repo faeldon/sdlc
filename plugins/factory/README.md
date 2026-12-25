@@ -370,14 +370,21 @@ spec.
   `Untracked:`, which a check reading `git ls-files` couldn't see): its gate is reused, a PASS with `Exit: reused` and a `Reused:` line
   naming the round attempt, and nothing runs, or, where that round ran `round_check`, the base
   branch's `[commands] land_rest` runs what it left out, told the same paths (`Scope:
-  land_rest`). Without `land_rest`, a round check's gate is never reused. The loop says `train:
-  gate reused from round-<N> on <change>`, and the change's `runs/land-train.md` a `REUSED GATE:`
-  line. Its commit's `Sdlc-Landed:` line says how it was gated, `gate=full|reused|rest|train|none`,
-  for the retrospective's `gated` figures. Every landing gate, a reused or `land_rest` one too,
-  first scans the folder of each change it covers, in its own worktree, for what the repo's leak
-  scan refuses (a home path, a change cited by its bare number, a term in the main checkout's
-  `.sdlc/terms.local`): a hit is a red gate with nothing run (`Exit: leak`), naming each file and
-  line, never the text, and `factory.py defuse NNN` rewrites them. A red gate, or one that
+  land_rest`). Without `land_rest`, a round check's gate is never reused. A red tip is bisected
+  by prefix; with `[commands] bisect_check` on the base branch, each prefix below the red tip that
+  no reuse settles runs it in `check`'s place, told the tip's red gate record by absolute path
+  (`SDLC_RED_GATE`) and the red attempt (`SDLC_RED_ATTEMPT`), its attempt `Scope: bisect` with a
+  `Bisects:` line naming that red from the change folders. A bisect's red next to a green ejects
+  the change at fault, its reason naming `bisect_check`; a bisect's pass only settles the bisect,
+  never the tip, a `TIP GATE:` or a `gate=` kind, and the new tip is gated by `check`. The loop
+  says `train: gate reused from round-<N> on <change>`, and the change's `runs/land-train.md` a
+  `REUSED GATE:` line. Its commit's `Sdlc-Landed:` line says how it was gated,
+  `gate=full|reused|rest|train|none`, for the retrospective's `gated` figures. Every landing
+  gate, a reused or `land_rest` one too, first scans the folder of each change it covers, in its
+  own worktree, for what the repo's leak scan refuses (a home path, a change cited by its bare
+  number, a term in the main checkout's `.sdlc/terms.local`): a hit is a red gate with nothing run
+  (`Exit: leak`), naming each file and line, never the text, and `factory.py defuse NNN` rewrites
+  them. A red gate, or one that
   changes the tree, starts no reviewer: the builder fixes it, at most twice a round, and a third
   red gate stops the change for you. Light runs are gated like full ones. The gate's command
   can't be changed by the change, but the script it runs (a `check.sh`) is in the change's tree:
