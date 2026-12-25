@@ -3236,12 +3236,11 @@ def read_ticket(text: str) -> dict | None:
 
 def step_weight(kind: str, slots: int) -> int:
     """The slots a step of `kind` takes from a pool of `slots` (355 R3): a gate and an accept the
-    pool's `GATE_SHARE`, an agent 1,
-    taken by each command its session runs (`command-run`, 363) or, under the fallback, by the
-    whole session, a UI reviewer's (whose hold covers its screenshots) 2; each between 1 and
-    `slots`. The plugin's alone: no host key sets one. The fixed weight: a step admitted by
-    measured fit takes `fit_weight()`, never more than this, and falls back to this with no
-    history or CPU reading (366). Pure."""
+    pool's `GATE_SHARE`, an agent 1, taken by each command its session runs but a slot-free read
+    (`command-run`, 363, 560) or, under the fallback, by the whole session, a UI reviewer's (whose
+    hold covers its screenshots) 2; each between 1 and `slots`. The plugin's alone: no host key
+    sets one. The fixed weight: a step admitted by measured fit takes `fit_weight()`, never more
+    than this, and falls back to this with no history or CPU reading (366). Pure."""
     if kind in ("gate", "accept"):
         weight = max(1, slots * GATE_SHARE[0] // GATE_SHARE[1])
     elif kind == "agent":

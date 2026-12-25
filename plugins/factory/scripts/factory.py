@@ -8624,13 +8624,13 @@ def _claude(
 
     With per-command holds (`AGENT_HOLD["commands"]`, 363), the session holds nothing: it is
     started with `CLAUDE_CODE_SHELL_PREFIX` naming a wrapper of its own (`command_prefix()`), so
-    each shell command it runs goes through `command-run`, and each Bash call takes an agent's
-    weight for as long as it runs; its environment is `child_env()` with an agent's share, no
-    `MACHINE_HELD`, and the Bash tool's timeouts raised by `COMMAND_WAIT` (`bash_timeouts()`); a
-    call's own `timeout` is raised as much by a `PreToolUse` hook of its own, given in
-    `--settings` (`command_timeout_hook()`, 374 R7). Once it ends, its stream is audited
-    (`command_audit()`, R11), the note left in `AGENT_HOLD["note"]`, and its wrappers and log are
-    removed. Under the fallback, its
+    each shell command it runs goes through `command-run`, and each Bash call but a slot-free
+    read (560) takes an agent's weight for as long as it runs; its environment is `child_env()`
+    with an agent's share, no `MACHINE_HELD`, and the Bash tool's timeouts raised by
+    `COMMAND_WAIT` (`bash_timeouts()`); a call's own `timeout` is raised as much by a
+    `PreToolUse` hook of its own, given in `--settings` (`command_timeout_hook()`, 374 R7).
+    Once it ends, its stream is audited (`command_audit()`, R11), the note left in
+    `AGENT_HOLD["note"]`, and its wrappers and log are removed. Under the fallback, its
     environment is `child_env()` with the share of the weight `agent_hold()` holds for it for
     its whole life (355 R11), so a builder's own runs leave room for the steps beside it, and
     that weight in `MACHINE_HELD` (R7), so a `check` it runs counts it. Either way `--by
@@ -8703,8 +8703,9 @@ AGENT_HOLD: dict = {"weight": 0}
 # `factory.py agent` starts is given `CLAUDE_CODE_SHELL_PREFIX` (D7), naming a wrapper of its own
 # in the git common dir (`command_prefix()`), so Claude Code runs every shell command of the
 # session through `command-run`: a Bash call's script holds an agent's weight for as long as it
-# runs, and anything else the harness runs that way (a host's hook, an MCP server) runs as it
-# would, holding nothing, as the session itself holds nothing. Where that can't be relied on
+# runs, but for a slot-free read (`slot_free()`, 560), and anything else the harness runs that way
+# (a host's hook, an MCP server) runs as it would, holding nothing, as the session itself holds
+# nothing. Where that can't be relied on
 # (`command_slots()`), the session holds its weight for its whole life, as before.
 # The Claude Code release whose prefix shape (one argument, the Bash tool's whole script) was
 # seen working; an older `claude` keeps the whole-session hold.
@@ -8742,11 +8743,11 @@ def rules_told(where: Path, version: str) -> str | None:
     return note
 
 
-# Written only by the audit (`command_audit()`, R11) when a session's command ran unheld: the
-# `claude` version it ran under, so a newer one tries again; a person may delete it.
+# Written only by the audit (`command_audit()`, R11) when a session's command ran outside its
+# wrapper: the `claude` version it ran under, so a newer one tries again; a person may delete it.
 COMMAND_SLOTS_OFF = "sdlc-factory-command-slots-off.json"
-# Each session's held calls, one line each, in the git common dir: written by `command-run`, read
-# and removed by the audit once the session ends.
+# Each session's Bash calls, one line each, held or slot-free (560), in the git common dir: written
+# by `command-run`, read and removed by the audit once the session ends.
 COMMAND_LOG = "sdlc-factory-command-log-{}.txt"
 # Each session's wrapper, the executable `CLAUDE_CODE_SHELL_PREFIX` names, removed with its log.
 COMMAND_PREFIX = "sdlc-factory-command-run-{}.sh"
@@ -8758,8 +8759,9 @@ COMMAND_TIMEOUT_HOOK = "sdlc-factory-command-timeout-{}.sh"
 COMMAND_TIMEOUT_HOOK_RE = re.compile(r"^sdlc-factory-command-timeout-[0-9a-f]+\.sh$")
 SHELL_PREFIX_ENV = "CLAUDE_CODE_SHELL_PREFIX"
 # The Bash tool's script as Claude Code hands it to the prefix: the agent's command `eval`'d, then
-# the shell's directory written for the next call. Only such a script takes a slot. The
-# ` < /dev/null` is left out for a command with a heredoc or a `<` of its own (374 R5).
+# the shell's directory written for the next call. Only such a script is noted in the log, and it
+# takes a slot unless it is a slot-free read (`slot_free()`, 560). The ` < /dev/null` is left out
+# for a command with a heredoc or a `<` of its own (374 R5).
 BASH_TOOL_RE = re.compile(r"\beval .* (?:< /dev/null )?&& pwd -P >\| \S+\s*$", re.S)
 
 
@@ -9125,11 +9127,12 @@ def ran_shell_calls(stdout: str) -> int | None:
 
 
 def command_audit(plan: dict, log: Path, done: object) -> str | None:
-    """Whether every shell call of a per-command session that ran was held (R11): the calls its
-    stream shows ran (`ran_shell_calls()`) against the lines `command-run` wrote in its `log`.
-    Fewer lines writes `COMMAND_SLOTS_OFF`, naming the `claude` version and how many were
-    missed, and returns the note saying so; never a problem. The log is removed either way; no
-    stream (`done` None, or no event in it) is no audit."""
+    """Whether every shell call of a per-command session that ran went through its wrapper (R11):
+    the calls its stream shows ran (`ran_shell_calls()`) against the lines `command-run` wrote in
+    its `log`, one for each call, a slot-free read's included (560 R7). Fewer
+    lines writes `COMMAND_SLOTS_OFF`, naming the `claude` version and how many were missed, and
+    returns the note saying so; never a problem. The log is removed either way; no stream (`done`
+    None, or no event in it) is no audit."""
     try:
         logged = len(log.read_text(encoding="utf-8").splitlines()) if log.is_file() else 0
     except OSError:
@@ -9146,7 +9149,7 @@ def command_audit(plan: dict, log: Path, done: object) -> str | None:
         (plan["where"] / COMMAND_SLOTS_OFF).write_text(json.dumps(off) + "\n", encoding="utf-8",
                                                        newline="\n")  # fmt: skip
     return (
-        f"{missed} of the session's {ran} commands ran without taking their slot, so "
+        f"{missed} of the session's {ran} commands ran outside the command wrapper, so "
         f"per-command holds are off for claude {plan['version']}: its sessions hold their weight "
         "whole, as before"
     )
@@ -9226,10 +9229,76 @@ def command_hold(
         yield got
 
 
+# `sed -n`'s script when all it does is print lines by number (560 R3): `5p`, `1,40p`, `10,$p`, or
+# several joined by `;`.
+SED_LINES_RE = re.compile(r"[0-9]+(?:,(?:[0-9]+|\$))?p(?:;[0-9]+(?:,(?:[0-9]+|\$))?p)*")
+
+
+def tool_command(script: str) -> str | None:
+    """The agent's own command in a Bash tool's `script` (`BASH_TOOL_RE`), or None unless what
+    follows its first `eval` is exactly one word, an optional `< /dev/null` and
+    `&& pwd -P >| <file>`, the file one plain path the shell expands nothing in (560 R5). A
+    `ValueError` for a quote left open. Pure."""
+    at = re.search(r"(?:^|\s)(eval\s.*)", script, re.S)
+    text = at.group(1).rstrip() if at else ""
+    words = shlex.split(text)
+    if words[2:4] == ["<", "/dev/null"]:
+        del words[2:4]
+    if len(words) != 7 or [words[0], *words[2:6]] != ["eval", "&&", "pwd", "-P", ">|"]:
+        return None
+    return words[1] if text.endswith(f" {shlex.quote(words[6])}") else None
+
+
+def slot_free(script: str, root: Path, cwd: Path) -> bool:
+    """Whether a Bash tool's `script` is a slot-free read, which takes no slot of the pool (560):
+    run from checkout `root` or a folder in it, each simple command in it on the acceptance
+    checks' read-only list (`landing.read_only_command()`), or `sed -n` printing lines by number
+    (`SED_LINES_RE`), or `ls`, the two added for slots alone. Paths are judged from `cwd`, an
+    absolute one that resolves inside it as the relative path it names. False for whatever can't
+    be read for certain: another script around the command (`tool_command()`), a word starting
+    `#` (a comment's apostrophe can hide a later command from the split), or an error. It bounds
+    the machine's load and grants nothing: the permission rules have already decided the call."""
+    try:
+        here = cwd.resolve()
+        if not here.is_relative_to(root.resolve()):
+            return False
+        command = tool_command(script)
+        parts, why = landing._simple_commands(command or "")
+        if why:
+            return False
+        for part in parts:
+            words = shlex.split(part)
+            if not words or any(word.startswith("#") for word in words):
+                return False
+            for i, word in enumerate(words[1:], 1):
+                # One with a `..` is left absolute, for the list to refuse.
+                if word.startswith("/") and ".." not in word.split("/"):
+                    path = Path(word).resolve()
+                    if path.is_relative_to(here):
+                        words[i] = f"./{path.relative_to(here).as_posix()}"
+            if words[0] == "ls":
+                paths = words[1:]
+            elif words[0] == "sed":
+                if len(words) < 3 or words[1] != "-n" or not SED_LINES_RE.fullmatch(words[2]):
+                    return False
+                paths = words[3:]
+                if any(word.startswith("-") for word in paths):
+                    return False
+            elif landing.read_only_command(shlex.join(words), here):
+                return False
+            else:
+                continue
+            if any(landing._path_refusal(word, here) for word in paths):
+                return False
+    except (OSError, ValueError, RuntimeError):
+        return False
+    return True
+
+
 def _run_unheld(command: str) -> int:
-    """A script the harness runs through the prefix that is no Bash call (a host's hook, an MCP
-    server), run as it would run without the prefix, holding nothing: the session holds
-    nothing either (R2)."""
+    """A script run as it would run without the prefix, holding nothing, as the session holds
+    nothing either (R2): one the harness runs through the prefix that is no Bash call (a host's
+    hook, an MCP server), or a Bash call that is a slot-free read (`slot_free()`, 560)."""
     sys.stdout.flush()
     _git_forget()
     done = subprocess.run(_agent_shell(command), env={**child_env(), **session_marker()})
@@ -9242,21 +9311,24 @@ def cmd_command_run(
     log: Path | None = None,
 ) -> int:  # fmt: skip
     """Run a script a per-command session's prefix hands over (R5). The Bash tool's script
-    (`BASH_TOOL_RE`) is noted in the session's `log` and run holding an agent's weight of the
+    (`BASH_TOOL_RE`) is noted in the session's `log`. A slot-free read (`slot_free()`, 560) then
+    runs at once, outside the pool; any other runs holding an agent's weight of the
     machine's pool: in this process's working directory, with its stdin, stdout and stderr,
     through `_agent_shell()`, its environment `child_env()` with `SDLC_CPUS` its share and
     `MACHINE_HELD` its weight, and exits with its exit (`128 + n` for a signal). Nothing of the
     wait is printed (R6). Past `COMMAND_WAIT` the command never runs: one line on stderr, and
-    `COMMAND_BUSY_EXIT` (R7). Any other script runs unheld (`_run_unheld()`)."""
-    try:
-        if not BASH_TOOL_RE.search(command):
-            return _run_unheld(command)
-    except OSError as e:
-        print(f"{change}: the command couldn't be run: {e}", file=sys.stderr, flush=True)
-        return 127
-    if log is not None:
+    `COMMAND_BUSY_EXIT` (R7). A script that is no Bash call runs unheld and unnoted
+    (`_run_unheld()`)."""
+    bash = BASH_TOOL_RE.search(command) is not None
+    if bash and log is not None:
         with suppress(OSError), log.open("a", encoding="utf-8", newline="\n") as f:
             f.write(f"{_utc_now()}\n")
+    if not bash or slot_free(command, root, Path()):
+        try:
+            return _run_unheld(command)
+        except OSError as e:
+            print(f"{change}: the command couldn't be run: {e}", file=sys.stderr, flush=True)
+            return 127
     machine = load_config(root)[0]["machine"]
     weight = run_records.step_weight("agent", machine["slots"])
     try:
@@ -9290,12 +9362,12 @@ def cmd_command_run(
 
 @command(
     "command-run",
-    "run a factory session's shell command, a Bash call holding its slot in the machine's pool",
+    "run a factory session's shell command, a Bash call but a slot-free read holding its slot",
     arg("--root", required=True, help="the session's checkout"),
     arg("--change", required=True, help="the change or step the session is for"),
     arg("--level", choices=["land", "normal"], default="normal"),
     arg("--record", help="the change folder its wait and use are recorded in"),
-    arg("--log", help="the session's log of held calls, which the audit reads"),
+    arg("--log", help="the session's log of its Bash calls, which the audit reads"),
     arg("command", nargs="+", help="the script Claude Code hands its shell prefix"),
 )
 def cli_command_run(root: Path, args) -> int:

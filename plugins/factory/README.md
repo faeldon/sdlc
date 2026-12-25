@@ -405,8 +405,8 @@ spec.
   is no longer read: `[machine] slots` replaces it, and `config` names a line that still sets it); a
   `precheck` or `accept` the same; an agent one slot
   (a UI reviewer two). Agents hold per command by default: an agent's slot is taken by each Bash
-  call its session runs, for as long as it runs, not by the session while it thinks (*Per-command
-  slots*, below); only where that can't be relied on does the session hold its slot whole. The weights are the plugin's; no key sets one. A gate on its fixed weight holds
+  call its session runs, but for a slot-free read, for as long as it runs, not by the session while
+  it thinks (*Per-command slots*, below); only where that can't be relied on does the session hold its slot whole. The weights are the plugin's; no key sets one. A gate on its fixed weight holds
   slot 0, the one gate turn, and takes the rest of its weight from any slot, so a second such gate
   waits, and an agent left anywhere in the pool never holds a gate back from the rest of it. Agents together never hold more than the pool less a gate's weight plus one, so a
   `check` an agent runs, which counts the slot its session (or, per command, the command that runs
@@ -463,7 +463,15 @@ spec.
   (`sdlc-factory-command-run-<key>.sh`), so Claude Code hands every shell command the session runs
   to `factory.py command-run`. A Bash call takes the agent's slot for as long as it runs: it prints
   nothing of its wait, its output and exit pass through unchanged, and it runs in the shell the
-  Bash tool uses, so a `cd` still carries to the next call. Anything else the harness runs that way
+  Bash tool uses, so a `cd` still carries to the next call. A **slot-free read** is the exception: it
+  runs at once, taking no slot and waiting on neither slots nor memory (`slot_free()`). It is a
+  call whose every simple command is on the read-only list a landing keeps for acceptance checks
+  (`grep`, `cat`, `head`, `tail`, `wc`, `test`, `git log`, `git show`, `git diff` and the rest of
+  `read_only_command()`'s), or `sed -n` printing lines by number (`sed -n '10,40p' <file>`), or
+  `ls`, run in the session's checkout and naming no path outside the folder it runs in. One command
+  off the list, a redirect, a substitution, an unquoted glob, or a word starting `#`, and the whole
+  call holds its slot. It changes no permission: the rules have already decided the call. Anything
+  else the harness runs that way
   (a host's hook, an MCP server) runs as it would, holding nothing, as the session itself holds
   nothing while it thinks. So a gate waits only behind commands that are running, never behind a
   session thinking. Bash permission rules match the agent's own command, not the wrapper, as seen on
@@ -514,7 +522,7 @@ spec.
   the project's, from a linked worktree the main checkout's, or a managed one) holds a Bash
   `deny` or `ask` rule, or has rules that can't be known (no JSON object, or permission lists of
   another shape); with a `claude` older than 2.1.346; or once a session's audit found a Bash call
-  that ran without its slot. That audit writes `sdlc-factory-command-slots-off.json` in the git common dir, naming the
+  that ran outside the wrapper (a slot-free read goes through it, and is counted). That audit writes `sdlc-factory-command-slots-off.json` in the git common dir, naming the
   `claude` version, and `agent` says so in a `note`. A newer `claude` tries
   again; deleting the file does too. With no pool, neither way holds anything.
   `docs/REFERENCE.md`, *The machine's share*.
@@ -575,7 +583,8 @@ spec.
   and the weight its caller held. A landing's build is its own step, `build`. The CPU is a lower
   bound (a process orphaned by a timeout, or left in the background, isn't counted), the peak is
   the largest single process's, never a sum across workers, and an agent session's row covers the
-  commands it ran. Per command, each Bash call adds a `command` row and a UI review's screenshots a
+  commands it ran. Per command, each Bash call but a slot-free read adds a `command` row
+  and a UI review's screenshots a
   `shots` row, and the session's own `agent` row records weight 0, with the weight its commands
   take as the weight its caller held; its CPU still includes its commands', which their rows count
   again. Where the platform has no such accounting (Windows) no row is written, nor in
@@ -1719,7 +1728,8 @@ Every host command and agent session the factory starts (the check and the build
 setup, the UI server, the screenshot command, the landing's probe, and `claude`) gets its environment from one helper,
 `child_env()`: this one without the loops' markers or an agent's `SDLC_MACHINE_HELD`, and with
 `SDLC_CPUS` for the check, the build and `claude` alone, and for each Bash call `command-run`
-runs, which is also told the weight it holds in `SDLC_MACHINE_HELD`; a session's own
+holds a slot for, which is also told the weight it holds in `SDLC_MACHINE_HELD` (a slot-free read
+keeps the session's `SDLC_CPUS` and is told of no weight); a session's own
 `CLAUDE_CODE_SHELL_PREFIX` is left out of it too, a host's own kept, as is the person's
 `CLAUDE_CODE_EFFORT_LEVEL`, and it sets `CLAUDE_CODE_DISABLE_WORKFLOWS=1`. It starts from `host_env()`, which leaves out the plugin's own virtual
 environment (its `VIRTUAL_ENV` and its `PATH` entries), so a bare `python` in a host's command is

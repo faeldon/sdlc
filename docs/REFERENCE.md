@@ -562,7 +562,9 @@ quarters of the pool, an agent one slot, a UI reviewer two. The top-level `gate_
 longer read: `[machine] slots` replaces it, and `factory.py config` and setup name a line that
 still sets it. Agents hold per command by default: an
 agent's slot is taken by each Bash call its session runs, for as long as that call runs, never by
-the session while it waits on the model, through `CLAUDE_CODE_SHELL_PREFIX`. Bash permission
+the session while it waits on the model, through `CLAUDE_CODE_SHELL_PREFIX`. A slot-free read, a
+call that only reads inside the checkout with the commands a landing may run unattended, `sed -n`
+by line number or `ls`, takes no slot and never waits. Bash permission
 rules match the agent's own command, not the wrapper, as seen on Claude Code 2.1.346, so a host's
 Bash `allow` rules leave holds per command; a UI reviewer's two slots cover only its screenshots. A
 call's own timeout is raised by the wait for its slot, by a `PreToolUse` hook the session is
@@ -571,7 +573,7 @@ the host's own, in the environment or a settings file's `env`, a `mode` neither
 `bypassPermissions` nor `auto`, a settings file the session reads, the main checkout's included,
 holding a Bash `deny` or `ask` rule, whatever the finding, or whose rules can't be known, a
 `claude` older than 2.1.346, or one a session's audit found a
-call running without its slot under), the session holds its slot whole, as before
+call running outside its wrapper under), the session holds its slot whole, as before
 (`plugins/factory/README.md`, *Per-command slots*). A gate run by hand (`sdlc.py gate`) keeps a
 hold in the factory's shape while it runs, so the hand gate's hold counts on the board's machine
 strip, and its ticket says why it waits.
@@ -3192,8 +3194,8 @@ commit (never a dropped one's or one built by hand): `Sdlc-Use: <step> runs=<n> 
 cpu=<s> share=<core-s> slots=<slot-s> peak_mb=<n>`, one line a step (`gate`, `build`, `check`,
 `precheck`, `accept`, `agent`, then any other), read from the branch's `runs/machine-use.jsonl`.
 Each heavy step with a change folder (a round's or a landing's gate, a landing's build, `check`,
-`precheck`, `accept`, an agent session, and per command each Bash call an agent runs and a UI
-review's screenshots) adds one row there as it lets its slots go, failed or
+`precheck`, `accept`, an agent session, and per command each Bash call an agent runs but
+a slot-free read and a UI review's screenshots) adds one row there as it lets its slots go, failed or
 timed out included: its step, kind and level, when it ran, its `wall` seconds, the `cpu` seconds
 (user plus system) of the children that ended during it, from the operating system's own
 accounting (`getrusage(RUSAGE_CHILDREN)`), their `peak_kb` (the largest single process's peak,
@@ -3201,11 +3203,13 @@ null when the step didn't raise it), its `share` (`SDLC_CPUS`), the `weight` it 
 its caller already held (`nested`, a check inside an agent's session), the pool, and how it was
 admitted (`admitted`, `fit` or `weight`). `cpu` is a
 lower bound: a process orphaned or left in the background isn't counted. An agent session's row
-covers the session and the commands it ran. Per command, each Bash call adds a `command` row
-(`Sdlc-Use: command`) and a UI review's screenshots a `shots` row, and the session's own `agent`
+covers the session and the commands it ran. Per command, each Bash call but a
+slot-free read adds a `command` row (`Sdlc-Use: command`) and a UI review's screenshots a `shots` row, and the session's own `agent`
 row has `weight` 0, its `nested` the weight its commands take though no caller held it, and its
 `cpu` still includes its commands', which their `command` rows count again: size `[machine] slots`
-from the `command` line, not the `agent` one. A step that never held its slots writes none, a
+from the `command` line, not the `agent` one. A `Close` commit made before slot-free reads were
+left out counts them in its `command` line, so its `runs` is higher for the same work: a drop
+since then isn't agents running fewer commands. A step that never held its slots writes none, a
 change with no `runs/` folder gets none (a `check` on a change built by hand leaves it as it was), and where the
 platform has no such accounting (Windows) none is written. On the line, `wall` and `cpu`
 are the step's seconds summed, `share` the core-seconds it was given, `slots` the slot-seconds it

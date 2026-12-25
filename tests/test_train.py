@@ -4071,6 +4071,8 @@ READ_ONLY_REFUSALS = [
     ("cat [R]EADME.md", "["),
     ("rm -rf x", "rm"),
     ("sed -n 1p README.md", "sed"),
+    # 560 R9: `ls`, as `sed -n` above, is slot-free under `command-run` alone, never run here.
+    ("ls src", "`ls`"),
     ("awk '{print}' README.md", "awk"),
     ("/bin/cat README.md", "/bin/cat"),
     ("FOO=1 cat README.md", "FOO=1"),

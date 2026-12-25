@@ -2088,6 +2088,319 @@ def test_a_command_with_no_pool_runs_unlimited(tmp_path, monkeypatch) -> None:
     assert _command_run(root, "exit 4") == 4
 
 
+# ---------------------------------------------------------------- 560: a slot-free read
+
+
+@pytest.fixture
+def outcome(tmp_path, monkeypatch):
+    """How `command-run` takes a call, `free` or `held`, with nothing run: the checkout it judges
+    from is `tmp_path / "checkout"`, holding a README, a `src/`, a link out and a link in, beside
+    an `outside/`."""
+    checkout = tmp_path / "checkout"
+    (checkout / "src").mkdir(parents=True)
+    (tmp_path / "outside").mkdir()
+    for path in ("checkout/README.md", "checkout/src/a.py", "outside/secret"):
+        (tmp_path / path).write_text("one\n", encoding="utf-8")
+    (checkout / "out-link").symlink_to(tmp_path / "outside", target_is_directory=True)
+    (checkout / "in-link").symlink_to(checkout / "src", target_is_directory=True)
+    monkeypatch.setattr(factory, "_run_unheld", lambda command: 0)
+
+    def held(*a, **k):
+        raise factory.SlotWaitExpired(0)
+
+    monkeypatch.setattr(factory, "command_hold", held)
+
+    def take(command: str, here: Path | None = None, script: str | None = None) -> str:
+        monkeypatch.chdir(here or checkout)
+        code = factory.cmd_command_run(
+            checkout, NAME, "normal", None, _tool(command) if script is None else script
+        )
+        return {0: "free", factory.COMMAND_BUSY_EXIT: "held"}[code]
+
+    return take
+
+
+def _pool_files(root: Path) -> list[str]:
+    """What the pool left in the git common dir (a hold, a ticket, its history, a slot's file)
+    and in the change's `runs/`."""
+    runs = root / ".sdlc" / "work" / NAME / "runs"
+    return sorted(p.name for p in [*_common(root).glob("sdlc-factory-*"), *runs.iterdir()])
+
+
+def test_a_slot_free_read_never_enters_the_pool(tmp_path, capfd, monkeypatch) -> None:
+    """560 R1: `machine_slots()` is never entered for a slot-free read."""
+    root = _pool(tmp_path, monkeypatch)
+    monkeypatch.chdir(root)
+
+    def entered(*a, **k):
+        raise AssertionError("a slot-free read reached the pool")
+
+    monkeypatch.setattr(factory.machine_pool, "machine_slots", entered)
+    assert _command_run(root, "cat README.md | head -n 5") == 0
+    assert capfd.readouterr().out == "a repo\n"
+    assert _pool_files(root) == []
+
+
+def test_a_slot_free_read_runs_with_the_agents_room_full(tmp_path, capfd, monkeypatch) -> None:
+    """560 R1: with every slot agents may hold taken and the machine short of memory, a slot-free
+    read runs at once, leaving no hold, ticket, wait row, use row or history."""
+    root = _pool(tmp_path, monkeypatch)
+    monkeypatch.chdir(root)
+    monkeypatch.setattr(factory, "COMMAND_WAIT", 0.3)
+    monkeypatch.setattr(factory.machine_pool, "_short_of_memory", lambda: True)
+    with ExitStack() as stack:
+        _hold_slots(stack, root, [2, 3])
+        before = _pool_files(root)
+        assert _command_run(root, "grep -c repo README.md") == 0
+        assert _pool_files(root) == before
+        assert _command_run(root, "wc -l README.md; pytest -q") == factory.COMMAND_BUSY_EXIT
+    assert capfd.readouterr().out == "1\n"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "grep -rn keep src",
+        "cat README.md | head -n 5",
+        "git diff --stat",
+        "grep -q a README.md && tail -n 2 README.md",
+        "cat README.md\nwc -l README.md",
+        "grep -n 'a > b; c' README.md",
+        "true",
+    ],
+)
+def test_a_listed_read_is_slot_free(outcome, command) -> None:
+    """560 R2: a call whose every simple command the acceptance checks' list passes."""
+    assert outcome(command) == "free"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat README.md; pytest -q",
+        "cat README.md | python3",
+        "cat README.md && make",
+        "cat README.md || make",
+        "cat README.md\npytest -q",
+        "pytest -q & cat README.md",
+        "cat README.md > out.txt",
+        "cat < README.md",
+        "cat $(make)",
+        "cat `make`",
+        "cat *.md",
+        "git status",
+        "git -C . log",
+        "git push",
+        "grep -R keep .",
+        "grep -rS keep .",
+        "grep --dereference-recursive keep .",
+        "find . -name a.py",
+        "rg keep",
+        "awk '{print}' README.md",
+        "/bin/cat README.md",
+        "FOO=1 cat README.md",
+        "cat 'open",
+    ],
+)
+def test_a_call_off_the_list_holds_its_slot(outcome, command) -> None:
+    """560 R2: one command off the list, or anything the list refuses, holds the whole call."""
+    assert outcome(command) == "held"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "sed -n 5p README.md",
+        "sed -n 1,40p README.md src/a.py",
+        "sed -n '10,$p' README.md",
+        "sed -n '1,5p;9p;20,$p' README.md",
+        "cat README.md | sed -n 1,5p",
+        "ls",
+        "ls -la src",
+        "ls -R --color=never src README.md",
+        "ls src; sed -n 1p README.md | wc -l",
+    ],
+)
+def test_sed_by_line_number_and_ls_are_slot_free(outcome, command) -> None:
+    """560 R3: the two reads added for slots alone."""
+    assert outcome(command) == "free"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "sed 5p README.md",
+        "sed",
+        "sed -n",
+        "sed -i 5p README.md",
+        "sed -i -n 5p README.md",
+        "sed -n -i 5p README.md",
+        "sed -n 5p -i README.md",
+        "sed -n 5p README.md -i",
+        "sed -n 5p --in-place README.md",
+        "sed -n 'w out' README.md",
+        "sed -n '5p;w out' README.md",
+        "sed -n '5p\nw out' README.md",
+        "sed -n '1e date' README.md",
+        "sed -n 's/a/b/p' README.md",
+        "sed -n '/x/p' README.md",
+        "sed -n 5p ../outside/secret",
+        "sed -n 5p /etc/passwd",
+        "sed -n 5p out-link/secret",
+        "ls ..",
+        "ls /",
+        "ls ~",
+        "ls -la out-link",
+        "ls -- -d/../../outside",
+        "/bin/ls src",
+    ],
+)
+def test_any_other_sed_or_ls_holds_its_slot(outcome, command) -> None:
+    """560 R3: `sed` that isn't printing lines by number, any option after its script, and
+    either naming a file that reaches outside the working directory."""
+    assert outcome(command) == "held"
+
+
+def test_paths_are_judged_from_where_the_command_runs(tmp_path, outcome) -> None:
+    """560 R4: relative paths from the working directory, the checkout or a folder in it; an
+    absolute one passes only when it resolves inside that directory; `..` and a link out never."""
+    checkout, src = tmp_path / "checkout", tmp_path / "checkout" / "src"
+    for program in ("cat", "sed -n 1p", "ls", "grep -n one"):
+        assert outcome(f"{program} {checkout}/src/a.py") == "free", program
+        assert outcome(f"{program} {checkout}/in-link/a.py") == "free", program
+        assert outcome(f"{program} src/a.py") == "free", program
+        assert outcome(f"{program} {tmp_path}/outside/secret") == "held", program
+        assert outcome(f"{program} {checkout}/out-link/secret") == "held", program
+        assert outcome(f"{program} {checkout}/src/../README.md") == "held", program
+        assert outcome(f"{program} src/../README.md") == "held", program
+        assert outcome(f"{program} out-link/secret") == "held", program
+        assert outcome(f"{program} a.py", here=src) == "free", program
+        assert outcome(f"{program} {src}/a.py", here=src) == "free", program
+        assert outcome(f"{program} {checkout}/README.md", here=src) == "held", program
+
+
+def test_a_read_from_outside_the_checkout_holds_its_slot(tmp_path, outcome) -> None:
+    """560 R4: the working directory must be the session's checkout or inside it."""
+    assert outcome("cat secret", here=tmp_path / "outside") == "held"
+    assert outcome("ls", here=tmp_path) == "held", "the checkout's parent"
+    assert outcome("ls", here=tmp_path / "checkout" / "out-link") == "held", "a link out"
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        "eval 'cat README.md' 'src/a.py' < /dev/null && pwd -P >| /dev/null",
+        "eval 'cat README.md' < /dev/null && make && pwd -P >| /dev/null",
+        "eval 'cat README.md' < /dev/null ; make && pwd -P >| /dev/null",
+        "eval 'cat README.md' < README.md && pwd -P >| /dev/null",
+        "eval 'cat README.md' < /dev/null && pwd -P >| /dev/null;make",
+        "eval 'cat README.md' < /dev/null && pwd -P >| $(make)",
+        "eval 'true' && eval 'make' < /dev/null && pwd -P >| /dev/null",
+        "eval 'cat README.md < /dev/null && pwd -P >| /dev/null",
+    ],
+)
+def test_a_script_that_cant_be_read_for_certain_holds_its_slot(outcome, script) -> None:
+    """560 R5: the text after `eval` must be one command and the Bash tool's own ending."""
+    assert factory.BASH_TOOL_RE.search(script), "a Bash call, so it is judged"
+    assert outcome("", script=script) == "held"
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["true # it's\npytest\n# '", "true;# it's\npytest\n# '", "true #it's\npytest\n# '", "cat '#x'"],
+)
+def test_a_comment_holds_its_slot(outcome, command) -> None:
+    """560 R5: a comment's apostrophe can hide a later command, so a word starting `#` holds."""
+    assert outcome(command) == "held"
+
+
+@pytest.mark.parametrize("error", [OSError, ValueError, RuntimeError])
+def test_an_error_while_judging_holds_the_slot(outcome, monkeypatch, error) -> None:
+    """560 R5: a call the script fails to judge is held, never refused or run unheld."""
+
+    def fail(*a):
+        raise error("no")
+
+    monkeypatch.setattr(factory.landing, "read_only_command", fail)
+    assert outcome("cat README.md") == "held"
+
+
+@pytest.mark.parametrize(
+    ("command", "code"),
+    [("cat README.md", 0), ("grep -q nothing README.md", 1), ("cat README.md gone.txt", 1)],
+)
+def test_a_slot_free_read_comes_through_as_the_bare_command(
+    tmp_path, capfd, monkeypatch, command, code
+) -> None:
+    """560 R6: its stdout, stderr and exit are the bare command's, and so is the directory it
+    leaves for the next call."""
+    root = _pool(tmp_path, monkeypatch)
+    (root / "src").mkdir()
+    (root / "src" / "README.md").write_text("in src\n", encoding="utf-8")
+    monkeypatch.chdir(root / "src")
+    seen = []
+    for name in ("bare", "free"):
+        where = tmp_path / f"{name}-cwd"
+        script = _tool(command, str(where))
+        if name == "bare":
+            done = subprocess.run(factory._agent_shell(script)).returncode
+        else:
+            assert factory.slot_free(script, root, Path())
+            done = factory.cmd_command_run(root, NAME, "normal", None, script)
+        got = capfd.readouterr()
+        seen.append((done, got.out, got.err, where.exists() and where.read_text(encoding="utf-8")))
+    assert seen[0] == seen[1] and seen[0][0] == code, seen
+    assert seen[1][3] == (False if code else f"{(root / 'src').resolve()}\n")
+
+
+def test_a_slot_free_reads_environment(tmp_path, monkeypatch) -> None:
+    """560 R6: it keeps the agent-session marker and the session's `SDLC_CPUS`, as a bare run
+    would, and is told of no weight held, since it holds none."""
+    root = _pool(tmp_path, monkeypatch)
+    monkeypatch.chdir(root)
+    told, shell = tmp_path / "env.txt", tmp_path / "bin" / "bash"
+    shell.parent.mkdir()
+    shell.write_text(
+        f'#!/bin/sh\nenv > {shlex.quote(str(told))}\nexec {shutil.which("bash")} "$@"\n',
+        encoding="utf-8",
+    )
+    shell.chmod(0o755)
+    monkeypatch.setenv("CLAUDE_CODE_SHELL", str(shell))
+    monkeypatch.setenv(factory.AGENT_SESSION_ENV, "1")
+    monkeypatch.setenv("SDLC_CPUS", "77")
+    monkeypatch.setenv(factory.MACHINE_HELD, "1")
+
+    def env() -> dict[str, str]:
+        lines = told.read_text(encoding="utf-8").splitlines()
+        told.unlink()
+        return dict(line.split("=", 1) for line in lines if "=" in line)
+
+    subprocess.run(factory._agent_shell(_tool("cat README.md")), check=True)
+    bare = env()
+    assert _command_run(root, "cat README.md") == 0
+    free = env()
+    for name in (factory.AGENT_SESSION_ENV, "SDLC_CPUS"):
+        assert free.get(name) == bare[name], name
+    assert free["SDLC_CPUS"] == "77" and factory.MACHINE_HELD not in free
+
+
+def test_the_audit_counts_a_slot_free_read(tmp_path, monkeypatch) -> None:
+    """560 R7: a slot-free read is noted in the session's log as a held call is, so a session of
+    both isn't taken for one whose wrapper stopped working."""
+    root = _pool(tmp_path, monkeypatch)
+    monkeypatch.chdir(root)
+    log = tmp_path / "log.txt"
+    for command in ("cat README.md", "ls", "true > /dev/null"):
+        assert _command_run(root, command, log=log) == 0
+    use = root / ".sdlc" / "work" / NAME / factory.run_records.MACHINE_USE
+    assert len(use.read_text(encoding="utf-8").splitlines()) == 1, "one of the three held"
+    stream = "\n".join(line for i in "abc" for line in (_call(i), _result(i, "ok", False)))
+    plan = {"where": _common(root), "version": factory._version_text(NEW)}
+    done = subprocess.CompletedProcess([], 0, stream)
+    assert factory.command_audit(plan, log, done) is None
+    assert not (_common(root) / factory.COMMAND_SLOTS_OFF).exists()
+
+
 # ---------------------------------------------------------------- R9: a check inside a command
 
 
@@ -2993,6 +3306,8 @@ def test_an_unheld_command_turns_command_slots_off(tmp_path, capsys, monkeypatch
     root = _pool(tmp_path, monkeypatch)
     out = _audited(root, capsys, monkeypatch, 1)
     assert "per-command holds are off" in out["note"] and out["to"], out
+    assert "ran outside the command wrapper" in out["note"], out
+    assert "slot" not in out["note"], "a slot-free read takes none either (560 R7)"
     off = json.loads((_common(root) / factory.COMMAND_SLOTS_OFF).read_text(encoding="utf-8"))
     assert (off["version"], off["missed"]) == (factory._version_text(NEW), 1)
     assert factory.command_slots(root, NAME, "normal", None) is None
@@ -3084,7 +3399,7 @@ def test_sessions_outside_a_change_report_the_audits_note(tmp_path, capsys, monk
     root, _, _ = _entry(tmp_path, monkeypatch, which)
 
     def session(argv, cwd):
-        factory.AGENT_HOLD["note"] = "3 of the session's 4 commands ran without taking their slot"
+        factory.AGENT_HOLD["note"] = "3 of the session's 4 commands ran outside the command wrapper"
         return 0, [BUILT], None, None
 
     monkeypatch.setattr(factory, "_claude", session)

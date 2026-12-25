@@ -194,6 +194,11 @@ LANDING_NAMES = {
     "kept_at_landing",
     "carried_fix",
     "read_fix_words",
+    # 560: the acceptance checks' read-only list, its split and its path rule, which `command-run`'s
+    # `slot_free()` judges a read by; they stay beside the landing that runs checks unattended.
+    "read_only_command",
+    "_simple_commands",
+    "_path_refusal",
 }
 
 # 500 R2: the train: its command, state, reading, tip gate and build, ejection, run loop and
