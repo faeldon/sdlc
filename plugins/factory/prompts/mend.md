@@ -9,6 +9,10 @@
 
 The script can't accept your evidence: ${problems}. Run each command named again, then reply again, the whole reply, ending with ## Evidence.
 
+## behaviour-evidence
+
+The script can't accept your evidence: ${problems}. It reads none of your reply's lines for it: it checks only that the record it writes of your session holds a command that started and gave an exit. Run what your verdict rests on, then reply again, the whole reply, with one VERDICT: line as the first line and nothing before it, ending with ## Evidence saying what you ran and what it showed.
+
 ## verdict
 
 Your reply holds VERDICT: lines that disagree, so the script can't read your verdict. Reply again, the whole reply, with one VERDICT: line as the first line and nothing before it.

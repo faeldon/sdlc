@@ -716,15 +716,18 @@ spec.
   rewrites `plan.md` against the approved spec, and builds to it. Round P is gated, reviewed
   against the spec and decided like any, its round limit counted from P. Nothing is moved by
   hand. A change is upgraded once and never back, and `fresh` holds an upgraded run where it is.
-- **Shown, not said.** Every builder report, resolver report and behaviour check ends with
-  `## Evidence`: each command its claims rest on, cited as `$ <command>`. The agent never copies an
-  exit or output: after each run, `agent` writes every shell call the session ran, from its own
-  stream, into the reply's evidence record (`build/round-<N>.evidence.md` and its kin),
-  credentials redacted and vouched for in the records ledger, and the script checks each
-  citation against that record (`evidence_problems()`), never the reply's own lines. A citation the
-  check refuses is a stop, and its mend names each one; a behaviour check's failing command is its
-  finding instead. A citation is matched by what ran, not by how it is worded: by a call that is
-  that command or holds it as one or more of its commands, whatever folder a `cd` before it names.
+- **Shown, not said.** Every builder report and resolver report ends with `## Evidence`: each
+  command its claims rest on, cited as `$ <command>`. The agent never copies an exit or output:
+  after each run, `agent` writes every shell call the session ran, from its own stream, into the
+  reply's evidence record (`build/round-<N>.evidence.md` and its kin), credentials redacted and
+  vouched for in the records ledger, and the script checks each citation against that record
+  (`evidence_problems()`), never the reply's own lines. A citation the check refuses is a stop, and
+  its mend names each one. A behaviour check has a record too, and is judged by it alone: its
+  `## Evidence` says in prose what it ran and what it showed, which the script never parses, and it
+  stops only when its record's latest run holds no command that started and gave an exit; its
+  failing command is its finding. A citation is matched by what ran, not by how it is worded: by
+  a call that is that command or holds it as one or more of its commands, whatever folder a `cd`
+  before it names.
   The rules (whose exit a chain tells, `set -o pipefail`, a `! ` citation, a run the harness refused
   before it started, a record never written) are `scripts/evidence.py`'s docstring.
   A shell call is a `Bash` one, or a `PowerShell` one where Windows gives a session

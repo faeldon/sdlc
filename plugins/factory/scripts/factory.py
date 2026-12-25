@@ -8242,8 +8242,8 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
                     "directed": "directions", "checks-base": "checks"},
         "decided": {"main": "decided answer", "version": "decided version",
                     "reviews": "round rel", "again": "decided answer"},
-        "mend": {"evidence": "problems", "verdict": "", "no-verdict": "", "no-change": "",
-                 "unrun": "", "decision": "",
+        "mend": {"evidence": "problems", "behaviour-evidence": "problems", "verdict": "",
+                 "no-verdict": "", "no-change": "", "unrun": "", "decision": "",
                  "no-decision": "", "confirm": "problems", "reason": "", "risk": "problems",
                  "arbitrate": "problems"},
         "reask": {"builder": "rel round"},
@@ -9912,7 +9912,8 @@ MEND_MARKERS = (
     (NO_RISK, "no-reason"), (UNRUN_MARK, "unrun"), ("holds no VERDICT", "verdict-lines"),
     (NO_CHANGE_LINE, "change-lines"),
     (evidence.EVIDENCE_NO_SECTION, "no-evidence"),
-    (evidence.EVIDENCE_CITES_NOTHING, "no-evidence"), (evidence.EVIDENCE_NO_RECORD, "no-record"),
+    (evidence.EVIDENCE_CITES_NOTHING, "no-evidence"), (evidence.RAN_NOTHING, "no-evidence"),
+    (evidence.EVIDENCE_NO_RECORD, "no-record"),
     (evidence.READ_NOT_RUN, "read-cited"), (evidence.CITED_REFUSED, "refused"),
     (evidence.CITED_HOOK_REFUSED, "hook-refused"),
     (evidence.CITED_NEVER_RAN, "never-run"), (evidence.CITED_NO_EXIT, "no-exit"),
@@ -9988,10 +9989,13 @@ def mend_problems(
 
 def evidence_mend(problems: list[str], where: str) -> str:
     """The evidence mend's prompt for the reply at `where`, naming every problem found in it
-    (those starting with its path), joined by `; `, and no other reply's."""
-    return prompt_part(
-        "mend", "evidence", problems="; ".join(p for p in problems if p.startswith(where))
-    )
+    (those starting with its path), joined by `; `, and no other reply's. A behaviour check's,
+    under `reviews/`, is the `behaviour-evidence` part, which asks for no citation: its record
+    alone is judged (563)."""
+    found = "; ".join(p for p in problems if p.startswith(where))
+    if where.startswith("reviews/"):
+        return prompt_part("mend", "behaviour-evidence", problems=found)
+    return prompt_part("mend", "evidence", problems=found)
 
 
 def _land_task(root: Path, folder: Path, task: str, role: str) -> tuple[str, Path, bool] | str:

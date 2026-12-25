@@ -27,6 +27,7 @@ from factory_helpers import (
     _escalated,
     _git,
     _on_main,
+    _recorded,
     _report,
     _review,
     _round,
@@ -308,7 +309,8 @@ EXEMPTIONS = ("owes no `exit:`", "owe no `exit:`", "unless it is a read", "needs
 def test_no_agent_prompt_lets_a_read_leave_its_exit_off() -> None:
     """215, 244 R12: no prompt, the mend's included, says a read may leave its `exit:` off; each
     agent whose reply ends with `## Evidence`, and the mend, asks for that section, the script
-    reading each exit from the session, and the gate record is named in prose (290)."""
+    reading each exit from the session, and the gate record is named in prose (290). The
+    behaviour check's section is prose, with no citation syntax (563)."""
     prompts = sorted((FACTORY / "agents").glob("*.md")) + [FACTORY / "prompts" / "mend.md"]
     owing = []
     for path in prompts:
@@ -317,13 +319,16 @@ def test_no_agent_prompt_lets_a_read_leave_its_exit_off() -> None:
             assert said not in text, f"{path.name} says {said!r}"
         if "with `## Evidence`" in text:
             owing.append(path.name)
-            assert "as `$ <command>`" in text, path.name
     assert owing == ["builder.md", "resolver.md", "reviewer-behaviour.md"], owing
+    for name in owing[:2]:
+        text = " ".join((FACTORY / "agents" / name).read_text("utf-8").split())
+        assert "as `$ <command>`" in text, name
     behaviour = " ".join((FACTORY / "agents" / "reviewer-behaviour.md").read_text("utf-8").split())
+    assert "$ <command>" not in behaviour and "in prose" in behaviour
     # 290 R9: the gate record is named in prose alone, never a `cat` to cite (2026-12-07-5).
     assert "cat .sdlc/work" not in behaviour
     after = behaviour[behaviour.index("gate.md") :]
-    assert "in a shell" not in after.split("A file you read")[0], after
+    assert "in a shell" not in after.split("Other builds share")[0], after
     assert "cite it as you ran it" not in behaviour
     mend = (FACTORY / "prompts" / "mend.md").read_text(encoding="utf-8")
     assert "Run each command named again, then reply again, the whole reply" in mend
@@ -340,13 +345,19 @@ def test_only_the_newest_report_owes_evidence(tmp_path, capsys) -> None:
 
 
 def test_the_behaviour_check_owes_evidence_too(tmp_path, capsys) -> None:
+    """563: a behaviour check whose session ran no command stops, its record judged; one with no
+    `## Evidence` whose session ran one passes."""
     root = _change(tmp_path)
     _round(root, 1)
     reply = root / ".sdlc" / "work" / NAME / "reviews" / "round-1" / "behaviour.md"
     reply.write_text("VERDICT: PASS\n\n## Notes\n\nIt ran fine.\n")
+    _recorded(reply)
     out = _verdicts(root, capsys)
     assert out["next"] == "stop"
-    assert any("reviews/round-1/behaviour.md" in p for p in out["problems"]), out["problems"]
+    words = f"reviews/round-1/behaviour.md: {factory.evidence.RAN_NOTHING}"
+    assert any(p.startswith(words) for p in out["problems"]), out["problems"]
+    _recorded(reply, "## Evidence\n\n$ npm run e2e\n")
+    assert _verdicts(root, capsys)["next"] != "stop"
 
 
 def test_a_host_s_own_reviewers_are_kept_and_behaviour_is_one_it_can_name(tmp_path) -> None:

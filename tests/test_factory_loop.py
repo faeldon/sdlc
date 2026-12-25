@@ -34,6 +34,7 @@ from factory_helpers import (
     _main_moves,
     _on_main,
     _record,
+    _recorded,
     _report,
     _restart,
     _review,
@@ -610,6 +611,7 @@ def test_a_stop_names_its_way(tmp_path, capsys) -> None:
     _report(root, 1, "Built it. The gate passed.\n")
     behaviour = root / ".sdlc" / "work" / NAME / "reviews" / "round-1" / "behaviour.md"
     behaviour.write_text("VERDICT: PASS\n\n## Notes\n\nIt ran fine.\n", encoding="utf-8")
+    _recorded(behaviour)  # its session ran no command (563)
     out = _verdicts(root, capsys)
     assert (out["way"], len(out["problems"])) == ("mend", 2)
     _review(root, 2, "code", "VERDICT: PASS")

@@ -2068,8 +2068,8 @@ def test_what_runs_the_change_shows_its_evidence_and_never_runs_checks() -> None
     assert "## checks.md: read, never run" in behaviour
     assert "**Never run\nthem yourself**" in behaviour or "**Never run them yourself**" in behaviour
     assert "End with `## Evidence`" in behaviour and "[commands] check" in behaviour
-    for prompt in (builder, behaviour):
-        assert "as `$ <command>`" in " ".join(prompt.split()), "244 R12, 550 R15"
+    assert "as `$ <command>`" in " ".join(builder.split()), "244 R12, 550 R15"
+    assert "$ <command>" not in behaviour, "563: its record alone is judged"
     assert "- PREEXISTING:" in behaviour and "never raise a settled point again" in behaviour
     build = frontmatter.load(BY_ID["sdlc-factory:build"]).content
     stop = " ".join(build.split("**`stop`**")[1].split("## Step 4")[0].split())

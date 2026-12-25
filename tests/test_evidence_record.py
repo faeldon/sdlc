@@ -56,6 +56,26 @@ def test_the_evidence_mend_names_each_problem(tmp_path, monkeypatch) -> None:
     assert prompted.PROMPT_PARTS["mend"]["evidence"] == frozenset({"problems"})
 
 
+def test_a_behaviour_mend_says_what_the_script_checks(tmp_path, monkeypatch) -> None:
+    """563: a behaviour check's mend, at a build round and a landing round, says the script checks
+    only that its session's record holds a command that started and gave an exit, and asks for no
+    citation; a builder's still asks it to run each command named again."""
+    checks = "it checks only that the record it writes of your session holds a command that started"
+    case = Case(tmp_path / "behaviour", monkeypatch)
+    state = _reviewed(1, next="stop", problems=[BEHAVIOUR], mend=["behaviour"])
+    told = case.task(state, "mend", "behaviour")
+    assert checks in told and "$ <command>" not in told.split(BEHAVIOUR)[1], told
+    case = Case(tmp_path / "build", monkeypatch)
+    state = _reviewed(1, next="stop", problems=[BUILDER], mend=["builder"])
+    told = case.task(state, "mend", "builder")
+    assert checks not in told and "Run each command named again" in told, told
+    case = Case(tmp_path / "land", monkeypatch)
+    landed = [f"reviews/land-1/behaviour.md: {factory.evidence.RAN_NOTHING}"]
+    case.verdict = {"next": "mend", "mend": ["behaviour"], "problems": landed}
+    assert checks in case.land("land-mend", "behaviour")
+    assert prompted.PROMPT_PARTS["mend"]["behaviour-evidence"] == frozenset({"problems"})
+
+
 # ---------------------------------------------------------------- R2, R3: the session's calls
 
 
@@ -672,7 +692,7 @@ def _judged(tmp_path, rel: str, reply: str, *runs: list[dict], role: str = "buil
     folder = root / ".sdlc" / "work" / NAME
     path = folder / rel
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(reply, encoding="utf-8")
+    path.write_text(reply, encoding="utf-8", newline="\n")
     record = factory.evidence.evidence_record(folder, path)
     if record.exists():
         record.unlink()
@@ -741,21 +761,17 @@ def test_a_command_never_run_is_named(tmp_path) -> None:
 
 
 def test_a_behaviour_check_s_red_is_not_a_stop(tmp_path) -> None:
-    """R7: a behaviour check's failing command is its finding, never a problem; one it never ran,
-    or one with no exit, still is."""
+    """R7, 563: a behaviour check's failing command is its finding, never a problem, and so, its
+    citations unread, are one with no exit and one it never ran, beside a run with an exit."""
     reply = "VERDICT: CHANGES\n- CHANGE: it fails\n\n## Evidence\n\n$ npm test\n$ npm run e2e\n"
     runs = [
         _call("npm test", 1, "1 failed"),
         _call("npm run e2e", None, why="it ran in the background"),
     ]
     found = _judged(tmp_path, "reviews/round-1/behaviour.md", reply, runs, role="behaviour")
-    assert found == [
-        "reviews/round-1/behaviour.md: `npm run e2e`: its last run has no exit (it ran in the "
-        "background)"
-    ], found
+    assert found == [], found
     found = _judged(tmp_path, "reviews/land-1/behaviour.md", reply, runs[:1], role="behaviour")
-    assert found == ["reviews/land-1/behaviour.md: `npm run e2e`: the session never ran it; it ran "
-                     "`npm test`"], found  # fmt: skip
+    assert found == [], found
 
 
 def test_a_citation_matches_whole_commands_and_the_last_run_wins(tmp_path) -> None:
@@ -830,21 +846,26 @@ CITES_GREEN = (
     "it can't. A check whose success is a non-zero exit is cited negated: `! git grep -n \"<old "
     'name>" -- docs`.'
 )
-CITES_WHAT_RAN = (
-    "**End with `## Evidence`:** cite each command your verdict rests on, as `$ <command>`. One "
-    "that failed is your evidence for a CHANGE, never a stop; one you never ran is a stop."
+SAYS_WHAT_RAN = (
+    "**End with `## Evidence`:** what you ran and what it showed, in prose, for the approver and "
+    "the person to read. The script reads none of it: it checks only that the record it keeps of "
+    "your session holds a command that started and gave an exit. A command that failed is your "
+    "evidence for a CHANGE, never a stop."
 )
 
 
 @pytest.mark.portable
 def test_the_evidence_prompts_ask_for_citations() -> None:
-    """R12, 550 R15: the builder, the resolver and the behaviour check are asked to cite each
-    command their claims rest on, the first two a green run of it, and told no more of how to run
-    or word one: the script matches a citation by what ran."""
-    for name, said in (("builder.md", CITES_GREEN), ("resolver.md", CITES_GREEN),
-                       ("reviewer-behaviour.md", CITES_WHAT_RAN)):  # fmt: skip
+    """R12, 550 R15, 563: the builder and the resolver are asked to cite each command their claims
+    rest on, a green run of it, and told no more of how to run or word one: the script matches a
+    citation by what ran. The behaviour check is asked for prose, with no citation syntax: its
+    record alone is judged."""
+    for name in ("builder.md", "resolver.md"):
         text = " ".join((AGENTS / name).read_text(encoding="utf-8").split())
-        assert said in text, name
+        assert CITES_GREEN in text, name
+    text = " ".join((AGENTS / "reviewer-behaviour.md").read_text(encoding="utf-8").split())
+    assert SAYS_WHAT_RAN in text
+    assert "$ <command>" not in text and "`$ `" not in text
 
 
 # ---------------------------------------------------------------- 249: a cited part of a call
@@ -1044,10 +1065,18 @@ def _parted(tmp_path, cited: str, calls: list[dict], role: str = "builder") -> l
     return _judged(tmp_path, rel, f"Done.\n\n## Evidence\n\n$ {cited}\n", calls, role=role)
 
 
+def _matched(tmp_path, cited: str, calls: list[dict]) -> bool:
+    """Whether the builder's judge finds a run of `cited` among `calls`, whatever it makes of the
+    run's exit: no never-ran problem. A behaviour check's citations are never read (563), so the
+    matcher is shown on the builder's."""
+    found = _parted(tmp_path, cited, calls)
+    return not [p for p in found if factory.evidence.CITED_NEVER_RAN in p]
+
+
 def test_a_cited_part_of_a_call_counts_as_run(tmp_path) -> None:
     """249: a citation that is one stage of a pipeline or one command of a chain in a call the
-    session ran counts as run, for a behaviour check whatever the call's exit; one in no call is
-    still never run, and a part of a call with no exit still has none."""
+    session ran counts as run, whatever the call's exit; one in no call is still never run, and a
+    part of a call with no exit still has none."""
     calls = [
         _call('grep -n "own\\|code" autopilot.py | head -30', 0),
         _call("ruff check a.py && ruff format --check a.py && git status --short", 1),
@@ -1056,16 +1085,16 @@ def test_a_cited_part_of_a_call_counts_as_run(tmp_path) -> None:
     ]
     for cited in ('grep -n "own\\|code" autopilot.py', "head -30", "ruff format --check a.py",
                   "git status --short", "cat gate.md", "ls build"):  # fmt: skip
-        assert _parted(tmp_path, cited, calls, "behaviour") == [], cited
-    assert _parted(tmp_path, "cat other.md", calls, "behaviour") == [
-        "reviews/round-1/behaviour.md: `cat other.md`: the session never ran it; it ran "
+        assert _matched(tmp_path, cited, calls), cited
+    assert _parted(tmp_path, "cat other.md", calls) == [
+        "build/round-1.md: `cat other.md`: the session never ran it; it ran "
         "`cat gate.md | head -12; ls build`; " + factory.evidence.READ_NOT_RUN
     ]
-    assert _parted(tmp_path, "uv run pytest -q t.py", calls, "behaviour") == [
-        "reviews/round-1/behaviour.md: `uv run pytest -q t.py`: its last run has no exit (it ran "
+    assert _parted(tmp_path, "uv run pytest -q t.py", calls) == [
+        "build/round-1.md: `uv run pytest -q t.py`: its last run has no exit (it ran "
         "in the background)"
     ]
-    assert _parted(tmp_path, "code", calls, "behaviour")[0].endswith("the session never ran it"), (
+    assert _parted(tmp_path, "code", calls)[0].endswith("the session never ran it"), (
         "a quoted `|` splits nothing"
     )
 
@@ -1254,12 +1283,11 @@ def test_a_citation_through_its_heredoc_is_its_call_s_first_commands(tmp_path) -
     assert _parted(tmp_path, whole, [_call(E2E, 0)]) == [], "its exit told by a call of its own"
     for why, words in (("it ran in the background", ev.CITED_NO_EXIT),
                        (f"{ev.REFUSED_BEFORE_RUN[0]} x", ev.CITED_REFUSED)):  # fmt: skip
-        found = _parted(tmp_path, whole, [_call(whole, None, why=why)], "behaviour")
+        found = _parted(tmp_path, whole, [_call(whole, None, why=why)])
         assert len(found) == 1 and words in found[0], found
     for calls in ([_call(whole.replace("print(url)", "print(1)"), 0)], [_call(E2E_RUN, 0)], []):
-        for role in ("builder", "behaviour"):
-            found = _parted(tmp_path, whole, calls, role)
-            assert len(found) == 1 and ev.CITED_NEVER_RAN in found[0], (calls, found)
+        found = _parted(tmp_path, whole, calls)
+        assert len(found) == 1 and ev.CITED_NEVER_RAN in found[0], (calls, found)
 
 
 def test_output_pasted_under_a_heredoc_citation_breaks_nothing(tmp_path) -> None:
@@ -1355,7 +1383,7 @@ def test_a_placeholder_citation_matches_its_checkouts_run(tmp_path) -> None:
     assert _parted(tmp_path, "ls <path-to-clone>/build", [listed]) == []
     for elsewhere in (Path("/opt/elsewhere"), Path.home() / "elsewhere", root.parent / "other"):
         found = _parted(tmp_path, script.format("<path-to-clone>"),
-                        [_call(script.format(elsewhere), 0)], "behaviour")  # fmt: skip
+                        [_call(script.format(elsewhere), 0)])  # fmt: skip
         assert len(found) == 1 and factory.evidence.CITED_NEVER_RAN in found[0], elsewhere
 
 
@@ -1379,9 +1407,9 @@ def test_a_worktree_citation_borrows_no_other_checkouts_run(tmp_path) -> None:
     assert _parted(tmp_path, gate, runs) == [f"build/round-1.md: `{gate}`: its last run exited 1"]
     assert _parted(tmp_path, "./check.sh", runs) == [], "a part's own run, as before"
     for cited in (spelled, script.format("<path-to-clone>")):
-        found = _parted(tmp_path, cited, [_call(script.format(other), 0)], "behaviour")
+        found = _parted(tmp_path, cited, [_call(script.format(other), 0)])
         assert len(found) == 1 and factory.evidence.CITED_NEVER_RAN in found[0], cited
-    found = _parted(tmp_path, spelled, [green], "behaviour")
+    found = _parted(tmp_path, spelled, [green])
     assert len(found) == 1 and factory.evidence.CITED_NEVER_RAN in found[0], "main's isn't its"
     theirs = script.format("<path-to-clone>/.claude/worktrees/999-other")
     assert _parted(tmp_path, theirs, [_call(script.format(other), 0)]) == [], "as it ran"
@@ -1441,29 +1469,23 @@ def test_a_cited_file_read_never_run_says_so(tmp_path) -> None:
     session did run still passes."""
     gate = ".sdlc/work/NNN-slug/build/round-1.gate.md"
     for cited in (f"cat {gate}", f"head -20 {gate}", f"tail -n 5 {gate}", f"sed -n '1,9p' {gate}"):
-        found = _parted(tmp_path, cited, [_call("git status", 0)], "behaviour")
+        found = _parted(tmp_path, cited, [_call("git status", 0)])
         assert found == [
-            f"reviews/round-1/behaviour.md: `{cited}`: the session never ran it; " + READ_WITH_READ
+            f"build/round-1.md: `{cited}`: the session never ran it; " + READ_WITH_READ
         ], found
-        assert _parted(tmp_path, cited, [_call(cited, 0)], "behaviour") == [], cited
+        assert _parted(tmp_path, cited, [_call(cited, 0)]) == [], cited
     for other in ("uv run pytest -q t.py", "cat", "sed 's/a/b/' f.md", "cat a.md | wc -l"):
-        found = _parted(tmp_path, other, [_call("git status", 0)], "behaviour")
-        assert found == [f"reviews/round-1/behaviour.md: `{other}`: the session never ran it"], (
-            other,
-            found,
-        )
+        found = _parted(tmp_path, other, [_call("git status", 0)])
+        assert found == [f"build/round-1.md: `{other}`: the session never ran it"], (other, found)
 
 
 @pytest.mark.portable
 def test_the_behaviour_brief_names_the_gate_record_in_prose() -> None:
-    """278: the behaviour check's brief says, where it names the gate record, that a file read with
-    the Read tool is no command: it is named in prose, never cited as a `$ ` line."""
+    """278, 563: the behaviour check's brief names the gate record, and, its citations no longer
+    read, says nothing of a `$ ` line or of a file read cited as one."""
     text = " ".join((AGENTS / "reviewer-behaviour.md").read_text(encoding="utf-8").split())
-    said = (
-        "A file you read with the Read tool is no command: name it in prose, never as a `$ ` line"
-    )
-    assert text.count("Read tool is no command") == 1 and said in text
-    assert text.index(said) < text.index("## What to run")
+    assert "where your evidence rests on the suite, name that record" in text
+    assert "Read tool is no command" not in text and "`$ `" not in text
 
 
 def test_the_mend_markers_are_the_evidence_wordings() -> None:
@@ -1472,7 +1494,7 @@ def test_the_mend_markers_are_the_evidence_wordings() -> None:
     object."""
     names = ("EVIDENCE_NO_SECTION", "EVIDENCE_CITES_NOTHING", "EVIDENCE_NO_RECORD",
              "READ_NOT_RUN", "CITED_NEVER_RAN", "CITED_NO_EXIT", "CITED_PART_RUN",
-             "CITED_RED_RUN", "CITED_REFUSED", "CITED_HOOK_REFUSED")  # fmt: skip
+             "CITED_RED_RUN", "CITED_REFUSED", "CITED_HOOK_REFUSED", "RAN_NOTHING")  # fmt: skip
     markers = [marker for marker, _ in factory.MEND_MARKERS]
     for name in names:
         wording = getattr(factory.evidence, name)
@@ -1589,7 +1611,7 @@ def _streamed(tmp_path, reply: str, *streams: str, role: str = "builder") -> tup
     rel = "build/round-1.md" if role == "builder" else "reviews/round-1/behaviour.md"
     path = folder / rel
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(reply, encoding="utf-8")
+    path.write_text(reply, encoding="utf-8", newline="\n")
     record = factory.evidence.evidence_record(folder, path)
     if record.exists():
         record.unlink()
@@ -1616,23 +1638,20 @@ def test_a_refused_run_is_no_run_for_judging(tmp_path) -> None:
 
 def test_a_citation_only_refused_says_to_rerun_it_alone(tmp_path) -> None:
     """322 R3: a citation whose every run the harness refused is still a problem, in its own
-    words: the latest refusal's why, and to run it again in a response of its own."""
+    words: the latest refusal's why, and to run it again in a response of its own. A behaviour
+    check's record of refusals alone is a session that ran no command (563)."""
     reply = f"Built.\n\n## Evidence\n\n$ {PYTEST}\n"
-    for role in ("builder", "behaviour"):
-        found, _ = _streamed(
-            tmp_path,
-            reply,
-            _stream((PYTEST, DENIED, True)),
-            _stream((PYTEST, NO_VERDICT, True)),
-            role=role,
-        )
-        assert len(found) == 1, found
-        [problem] = found
-        assert factory.evidence.CITED_REFUSED in problem, problem
-        assert NO_VERDICT[:60] in problem and DENIED[:40] not in problem, "the latest refusal"
-        assert "in a response of its own" in problem, problem
-        for other in (factory.evidence.CITED_NEVER_RAN, factory.evidence.CITED_NO_EXIT):
-            assert other not in problem, problem
+    streams = (_stream((PYTEST, DENIED, True)), _stream((PYTEST, NO_VERDICT, True)))
+    found, _ = _streamed(tmp_path, reply, *streams)
+    assert len(found) == 1, found
+    [problem] = found
+    assert factory.evidence.CITED_REFUSED in problem, problem
+    assert NO_VERDICT[:60] in problem and DENIED[:40] not in problem, "the latest refusal"
+    assert "in a response of its own" in problem, problem
+    for other in (factory.evidence.CITED_NEVER_RAN, factory.evidence.CITED_NO_EXIT):
+        assert other not in problem, problem
+    found, _ = _streamed(tmp_path, reply, *streams, role="behaviour")
+    assert len(found) == 1 and factory.evidence.RAN_NOTHING in found[0], found
     # Round 1, code: a call printing the citation's `$ ` line never hides a refusal-only one.
     both = f"Built.\n\n## Evidence\n\n$ {PYTEST}\n$ ./check.sh\n"
     printed = _stream(
@@ -1711,17 +1730,18 @@ def test_a_hook_refused_call_cited_negated_passes(tmp_path) -> None:
 
 
 def test_a_hook_refused_call_cited_plainly_says_a_hook_refused_it(tmp_path) -> None:
-    """402: the same call cited plainly is one problem, for every role, saying a hook refused it
-    and quoting the hook, never that the session never ran it or that its run has no exit."""
-    for role in ("builder", "behaviour"):
-        found = _hooked(tmp_path, FIND, RM, role=role)
-        assert len(found) == 1, (role, found)
-        [problem] = found
-        assert f"`{RM}`" in problem and factory.evidence.CITED_HOOK_REFUSED in problem, problem
-        assert "the guard refuses rm -rf" in problem, problem
-        for other in (factory.evidence.CITED_NEVER_RAN, factory.evidence.CITED_NO_EXIT,
-                      factory.evidence.CITED_REFUSED):  # fmt: skip
-            assert other not in problem, problem
+    """402: the same call cited plainly is one problem, for the builder, saying a hook refused it
+    and quoting the hook, never that the session never ran it or that its run has no exit. A
+    behaviour check's citations are unread, and its session ran `find` (563)."""
+    found = _hooked(tmp_path, FIND, RM)
+    assert len(found) == 1, found
+    [problem] = found
+    assert f"`{RM}`" in problem and factory.evidence.CITED_HOOK_REFUSED in problem, problem
+    assert "the guard refuses rm -rf" in problem, problem
+    for other in (factory.evidence.CITED_NEVER_RAN, factory.evidence.CITED_NO_EXIT,
+                  factory.evidence.CITED_REFUSED):  # fmt: skip
+        assert other not in problem, problem
+    assert _hooked(tmp_path, FIND, RM, role="behaviour") == []
 
 
 def test_a_hook_refused_part_never_passes(tmp_path) -> None:
@@ -1923,21 +1943,20 @@ def test_a_call_kept_whole_names_why() -> None:
 def test_a_citation_inside_a_call_kept_whole_says_so(tmp_path) -> None:
     """473: a citation no call ran, but whose words a call the script can't read holds (a quote left
     open, a heredoc it can't read), is refused as never run on its own, naming the call, the reason
-    it stayed whole and to run the command on its own, for the builder and the behaviour check
-    alike; its mend's cause stays `never-run`."""
+    it stayed whole and to run the command on its own, for the builder (a behaviour check's
+    citations are unread, 563); its mend's cause stays `never-run`."""
     ev = factory.evidence
     unread = [u for u in UNSPLIT if u[1] in ("UNSPLIT_HEREDOC", "UNSPLIT_QUOTE")]
     assert len(unread) == 2
     for whole, reason in unread:
         for cited in (PYTEST, f"! {PYTEST}"):
-            for role in ("builder", "behaviour"):
-                found = _parted(tmp_path, cited, [_call(whole, 0)], role)
-                assert len(found) == 1, (whole, role, found)
-                shown = " ".join(whole.split())
-                assert ev.CITED_NEVER_RAN in found[0] and ev.CITED_UNSPLIT in found[0], found
-                assert f"`{shown}`" in found[0] and getattr(ev, reason) in found[0], found
-                assert found[0].endswith("run it on its own and cite that run"), found
-                assert factory.mend_causes(role, found) == ["never-run"], found
+            found = _parted(tmp_path, cited, [_call(whole, 0)])
+            assert len(found) == 1, (whole, found)
+            shown = " ".join(whole.split())
+            assert ev.CITED_NEVER_RAN in found[0] and ev.CITED_UNSPLIT in found[0], found
+            assert f"`{shown}`" in found[0] and getattr(ev, reason) in found[0], found
+            assert found[0].endswith("run it on its own and cite that run"), found
+            assert factory.mend_causes("builder", found) == ["never-run"], found
 
 
 def test_other_citations_read_as_before(tmp_path) -> None:
@@ -1945,10 +1964,10 @@ def test_other_citations_read_as_before(tmp_path) -> None:
     kept whole, is refused in the old words."""
     ev = factory.evidence
     chain = _call(f"{PYTEST} 2>&1 | tail -5; ls", 0)
-    assert _parted(tmp_path, PYTEST, [chain], "behaviour") == []
+    assert _matched(tmp_path, PYTEST, [chain])
     kept = _call(f"{PYTEST}; echo 'open", 0)
-    assert _parted(tmp_path, "cat other.md", [kept], "behaviour") == [
-        f"reviews/round-1/behaviour.md: `cat other.md`: the session never ran it; {ev.READ_NOT_RUN}"
+    assert _parted(tmp_path, "cat other.md", [kept]) == [
+        f"build/round-1.md: `cat other.md`: the session never ran it; {ev.READ_NOT_RUN}"
     ]
     for piece in ("run pytest -q t", "q t.py"):
         found = _parted(tmp_path, piece, [kept])
@@ -2251,12 +2270,12 @@ def test_a_citation_within_a_call_counts_as_run(tmp_path) -> None:
     longer = _call("cd wt\nruff check . && pytest -q 2>&1 | tail -3 && git status; ls", 0)
     for cited in ("ruff check . && pytest -q | tail -3", "tail -3 && git status; ls",
                   "cd wt; ruff check .", "git status\nls"):  # fmt: skip
-        assert _parted(tmp_path, cited, [longer], "behaviour") == [], cited
+        assert _matched(tmp_path, cited, [longer]), cited
     for cited in ("ruff check . ; pytest -q 2>&1 | tail -4", "ruff check . | git status",
                   "tail -3 | git status", "ruff check . || pytest -q"):  # fmt: skip
-        assert _never_ran(_parted(tmp_path, cited, [longer], "behaviour")), cited
+        assert _never_ran(_parted(tmp_path, cited, [longer])), cited
     for ran in ("echo pytest", "pytest -q", "echo 'a; pytest; b'", "ls pytest | wc"):
-        assert _never_ran(_parted(tmp_path, "pytest", [_call(ran, 0)], "behaviour")), ran
+        assert _never_ran(_parted(tmp_path, "pytest", [_call(ran, 0)])), ran
     # Several in a row, the call telling the exit of each.
     assert _parted(tmp_path, "pytest -q", [_call("pytest -q 2>&1", 0)]) == [], "only merged"
     row = "ruff check . && pytest -q"
@@ -2372,8 +2391,7 @@ def test_a_cited_chain_is_read_as_its_commands(tmp_path) -> None:
             assert _parted(tmp_path, cited, red, "behaviour") == [], "its finding, never a stop"
             again = _call(parts[1], 0)
             assert _parted(tmp_path, cited, [*red, again]) == [], "its latest run"
-            for role in ("builder", "behaviour"):
-                assert _never_ran(_parted(tmp_path, cited, green[:2], role)), (cited, role)
+            assert _never_ran(_parted(tmp_path, cited, green[:2])), cited
     # Each command's other problems, in the words a citation of it alone gets.
     chain = "; ".join(parts)
     hook = "PreToolUse:Bash hook error: [guard]: no"
@@ -2448,8 +2466,8 @@ NOT_INSIDE = (
 
 def test_a_command_inside_an_unsplit_call(tmp_path) -> None:
     """550 R5: a command standing at a command's place in a call the script can't split ran, its
-    exit untold: the behaviour check's citation passes when the call has an exit, and the
-    builder's stops as `part-run`, naming the call; an argument, or a heredoc's line, never ran."""
+    exit untold: the builder's citation stops as `part-run`, naming the call, and one of a call
+    with no exit has none; an argument, or a heredoc's line, never ran."""
     ev = factory.evidence
     for ran in INSIDE:
         assert ev._split(ran)[1], (ran, "the script splits it")
@@ -2460,15 +2478,14 @@ def test_a_command_inside_an_unsplit_call(tmp_path) -> None:
             assert f"`{ev._shown(ran)}`" in found[0], (ran, found)
             assert factory.mend_causes("builder", found) == ["part-run"], found
         gone = _call(ran, None, why="it ran in the background")
-        found = _parted(tmp_path, PYTEST, [gone], "behaviour")
+        found = _parted(tmp_path, PYTEST, [gone])
         assert len(found) == 1 and ev.CITED_NO_EXIT in found[0], (ran, found)
     for ran in NOT_INSIDE:
-        for role in ("builder", "behaviour"):
-            assert _never_ran(_parted(tmp_path, PYTEST, [_call(ran, 0)], role)), (ran, role)
+        assert _never_ran(_parted(tmp_path, PYTEST, [_call(ran, 0)])), ran
     # Several in a row, and one that holds a substitution of its own.
     kept = _call(f"S=$(mktemp -d); cd $S && {PYTEST} | tail -3; ls", 0)
     for cited in ("S=$(mktemp -d); cd $S", f"cd $S && {PYTEST} | tail -3", "mktemp -d"):
-        assert _parted(tmp_path, cited, [kept], "behaviour") == [], cited
+        assert _matched(tmp_path, cited, [kept]), cited
     # A run of its own is judged before one inside a call kept whole.
     assert _parted(tmp_path, PYTEST, [_call(PYTEST, 0), _call(INSIDE[0], 0)]) == []
 
@@ -2514,3 +2531,80 @@ def test_a_printed_line_hides_no_run(tmp_path) -> None:
         found = _judged(tmp_path, "build/round-1.md", reply, [printed, *ran])
         assert len(found) == 1 and words in found[0], (cited, found)
         assert _judged(tmp_path, "build/round-1.md", reply, [printed]) == [], "copied, no run"
+
+
+# ---------------------------------------------------------------- 563: a behaviour check's record
+
+LISTED = (
+    "VERDICT: PASS\n\nIt ran.\n\n## Evidence\n\n"
+    "- `$ uv run --quiet --script scripts/sdlc.py tune > /tmp/tune.json` — exit 0, 31768 bytes.\n"
+    "- `$ git status --short` — shows the modified docs.\n"
+)
+
+
+@pytest.mark.portable
+def test_a_behaviour_check_is_judged_by_its_record_alone(tmp_path) -> None:
+    """563: a behaviour check passes on its vouched record when its latest run holds a call that
+    started and gave an exit, whatever its `## Evidence` says, or with none: citations written as
+    list items, one never run, or no section at all. A red run is still a finding, never a stop.
+    A builder's list-item citations still stop as ever."""
+    rel = "reviews/round-1/behaviour.md"
+    ran = [_call("git status --short", 0), _call("npm run e2e", 1)]
+    for reply in (LISTED, "VERDICT: PASS\n\nIt ran.\n",
+                  "VERDICT: PASS\n\n## Evidence\n\n$ never-ran --at-all\n"):  # fmt: skip
+        assert _judged(tmp_path, rel, reply, ran, role="behaviour") == [], reply
+        root = tmp_path / "repo"
+        folder = root / ".sdlc" / "work" / NAME
+        assert factory.evidence.never_ran_findings(root, folder, folder / rel, "behaviour") == []
+    # An earlier run that ran nothing, then one that ran: the latest decides.
+    assert _judged(tmp_path, rel, LISTED, [], ran, role="behaviour") == []
+    found = _judged(tmp_path, "build/round-1.md", LISTED, ran)
+    nothing = factory.evidence.EVIDENCE_CITES_NOTHING
+    assert found == [f"build/round-1.md's {nothing} (`$ <command>`)"], found
+
+
+@pytest.mark.portable
+def test_a_behaviour_check_that_ran_nothing_stops(tmp_path) -> None:
+    """563: a behaviour check whose latest run holds no call that started and gave an exit (none,
+    only the harness's refusals, only calls with no exit) stops in words saying its session ran no
+    command, whatever it cites; one with no record, or one the script didn't write, still stops
+    naming the record."""
+    ev = factory.evidence
+    rel = "reviews/round-1/behaviour.md"
+    words = (f"{rel}: {ev.RAN_NOTHING}, by its {ev.EVIDENCE_NO_RECORD}, "
+             "build/round-1.behaviour.evidence.md")  # fmt: skip
+    refused = _call("git status", None, why=DENIED)
+    background = _call("npm run e2e", None, why="it ran in the background")
+    for runs in ([[]], [[refused]], [[background]], [[_call("ls", 0)], [refused]],
+                 [[_call("ls", 0)], []]):  # fmt: skip
+        assert _judged(tmp_path, rel, LISTED, *runs, role="behaviour") == [words], runs
+    assert factory.mend_causes("behaviour", [words]) == ["no-evidence"]
+    root = tmp_path / "repo"
+    folder = root / ".sdlc" / "work" / NAME
+    record = ev.evidence_record(folder, folder / rel)
+    record.unlink()
+    [missing] = ev.evidence_problems(root, folder, folder / rel, "behaviour")
+    assert ev.EVIDENCE_NO_RECORD in missing and "no " in missing, missing
+    forged = "# Evidence\n\n## Run 1\n\n### Call 1\n\nCommand:\n    ls\nExit: 0\n"
+    record.write_text(forged, encoding="utf-8", newline="\n")
+    [forged] = ev.evidence_problems(root, folder, folder / rel, "behaviour")
+    assert "isn't one the script wrote" in forged, forged
+
+
+@pytest.mark.parametrize("change", ["560", "561"])
+def test_560_and_561_behaviour_checks_pass(tmp_path, change) -> None:
+    """563: 560's and 561's round-1 behaviour replies, which cite as list items, and their
+    records, read again: no evidence problem, since each session ran its commands."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    reply = folder / "reviews" / "round-1" / "behaviour.md"
+    record = folder / "build" / "round-1.behaviour.evidence.md"
+    for path, name in ((reply, f"evidence-{change}-behaviour.md"),
+                       (record, f"evidence-{change}-behaviour.evidence.md")):  # fmt: skip
+        path.parent.mkdir(parents=True, exist_ok=True)
+        text = (FIXTURES / name).read_text(encoding="utf-8")
+        if path == record:
+            factory._vouch(root, folder, path, text)
+        path.write_text(text, encoding="utf-8", newline="\n")
+    assert "- `$ " in reply.read_text(encoding="utf-8"), "the list-item shape"
+    assert factory.evidence.evidence_problems(root, folder, reply, "behaviour") == []

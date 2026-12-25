@@ -32,8 +32,7 @@ check picked; the landing's gate runs the whole suite), so never run the whole s
 not the gate's command, not the test runner with no test named, not `factory.py
 check`; run only the named tests a finding rests on, beside the end-to-end path below. The gate
 record is the suite's result for this round, and the script already holds it: where your evidence
-rests on the suite, name that record in prose. A file you read with the Read tool is no command:
-name it in prose, never as a `$ ` line.
+rests on the suite, name that record.
 
 Other builds share this machine. Keep what you run within your share of it, the number of cores
 your session is told in `SDLC_CPUS`: a test runner's workers, or a build's jobs, no more than
@@ -129,5 +128,7 @@ run goes on.
 Then `## Notes`: each check in `checks.md` and what you expect of it, and anything you couldn't
 run and why.
 
-**End with `## Evidence`:** cite each command your verdict rests on, as `$ <command>`. One that
-failed is your evidence for a CHANGE, never a stop; one you never ran is a stop.
+**End with `## Evidence`:** what you ran and what it showed, in prose, for the approver and the
+person to read. The script reads none of it: it checks only that the record it keeps of your
+session holds a command that started and gave an exit. A command that failed is your evidence for
+a CHANGE, never a stop.

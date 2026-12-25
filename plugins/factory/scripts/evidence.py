@@ -1,9 +1,10 @@
 """The factory's evidence check (292): the rules a reply's `## Evidence` is judged by, said once.
 
-Every builder report, resolver report and behaviour check (`EVIDENCE_ROLES`, the reviewers that
-run the change being `RUNS_THE_CHANGE`) ends with `## Evidence`: each command its claims rest on,
-cited as `$ <command>` (`cited_commands()`). The agent never copies an exit or output, and the
-reply's own `exit:` lines and copied output are never read (244).
+Every builder report and resolver report ends with `## Evidence`: each command its claims rest
+on, cited as `$ <command>` (`cited_commands()`). The agent never copies an exit or output, and the
+reply's own `exit:` lines and copied output are never read (244). A behaviour check (the reviewers
+that run the change, `RUNS_THE_CHANGE`; with the two, `EVIDENCE_ROLES`) has a record too, but is
+judged by it alone (563): its `## Evidence` is prose for the approver and the person, never parsed.
 
 The record. After each run, `agent` reads every shell call (`Bash` or `PowerShell`, `SHELL_TOOLS`,
 330) the session ran itself from its own
@@ -26,8 +27,13 @@ vouched for in the records ledger before it is written (`factory._vouch()`), and
 script didn't write is never added to.
 
 The judgement (`_judged()`, the one judge, whose problems' words `evidence_problems()` gives and
-whose never-ran findings `never_ran_findings()` gives, 490). A citation is matched by what ran, not
-by how it is worded (550): the first of these readings that finds a run judges it.
+whose never-ran findings `never_ran_findings()` gives, 490). A behaviour check's, past the record's
+own checks (*No record* below), is its record's latest run alone (563): it passes when that run
+holds a call that started and gave an exit, whatever the exit, so its failing command is a finding,
+never a stop; else it is one problem, `RAN_NOTHING`. Its citations are never read, so it has no
+never-ran finding. The rest of this section is the builder's and the resolver's. A citation is
+matched by what ran, not by how it is worded (550): the first of these readings that finds a run
+judges it.
 
 1. As written (`_expected_run()`): a call that is that command, or holds it as one of its commands
    or several in a row with the same separators between (`command_parts()`), never one that only
@@ -43,10 +49,9 @@ by how it is worded (550): the first of these readings that finds a run judges i
 4. As a call the harness refused (below); else, when a call printed that `$ ` line, as copied
    output, no citation; else never run.
 
-A run with no exit is a problem, and, for the builder and the resolver, so are one that exited
-non-zero and one whose exit its call doesn't tell (`_part_exit()`); each names the command, and its
-mend names each. For a role in `RUNS_THE_CHANGE` the behaviour check's failing command is its
-finding, never a stop. Set aside in every match: runs of whitespace, an echoed exit
+A run with no exit is a problem, and so are one that exited non-zero and one whose exit its call
+doesn't tell (`_part_exit()`); each names the command, and its mend names each. Set aside in every
+match: runs of whitespace, an echoed exit
 (`; echo "exit: $?"`), a `2>&1` the call's command has and the citation's hasn't, and how many
 backslashes stand together (`_unescaped()`), which Markdown's escaping doubles. A credential, and a
 host's `[evidence] redact` match, is redacted in both as the record redacts it, so a record written
@@ -149,10 +154,11 @@ from pathlib import Path
 factory = None
 
 
-# What a builder report and a behaviour check end with: each command its claims rest on
-# (`$ <command>`), checked against the session's own record of it (`evidence_problems()`, 244),
-# never against the reply's own `exit:` lines: with no record the script can trust, the reply is a
-# stop naming the record (280).
+# What a builder report and a behaviour check end with: the builder's, each command its claims
+# rest on (`$ <command>`), checked against the session's own record of it (`evidence_problems()`,
+# 244), never against the reply's own `exit:` lines; the behaviour check's, prose, its record
+# alone judged (563). With no record the script can trust, either reply is a stop naming the
+# record (280).
 EVIDENCE = "## Evidence"
 # An `exit: <n>` line, as an echoed exit prints it (`ECHO_EXIT_RE`): a note may follow the code
 # after a space, and an `exit:` with no code is no exit (232). No prompt asks for one any more, but
@@ -1042,6 +1048,9 @@ CITED_HOOK_REFUSED = "a hook refused its last run before it started"
 # A never-ran citation inside a call the script can't read (473, `_unread_run()`): said after
 # `CITED_NEVER_RAN`'s words, so its mend's cause stays `never-run`, with the reason.
 CITED_UNSPLIT = "which the script can't split into its commands"
+# A behaviour check whose record's latest run holds no call that started and gave an exit (563):
+# its one evidence problem, since its citations are never read.
+RAN_NOTHING = "its session ran no command"
 
 
 # The harness's words for a Bash call it refused before the command started (322 R1), each the
@@ -1306,8 +1315,6 @@ def _wrong(text: str, run: Run, role: str) -> str | None:
                 "doesn't run, else cite a run that started")  # fmt: skip
     if call["exit"] is None:
         return f"{CITED_NO_EXIT} ({why})"
-    if role in RUNS_THE_CHANGE:
-        return None
     if known is not None:
         return _flipped(known, flip)
     if piped:
@@ -1343,7 +1350,15 @@ def _judged(root: Path, folder: Path, reply: Path, role: str) -> list[dict]:
     # the command as it ran still names its call, and a record written before a pattern was set,
     # which holds the command raw, still matches the citation it matched then.
     shapes = factory.evidence_redact(root)
-    recorded = redacted_calls(read_evidence_record(record.read_text(encoding="utf-8")), shapes)
+    kept = record.read_text(encoding="utf-8")
+    recorded = redacted_calls(read_evidence_record(kept), shapes)
+    if role in RUNS_THE_CHANGE:
+        # Judged by its record alone (563): its lines are never parsed. A call with an exit
+        # started: the harness's refusals, and a hook's, have none.
+        latest = sum(1 for line in _lines(kept) if line.startswith("## Run "))
+        if any(call["run"] == latest and call["exit"] is not None for call in recorded):
+            return []
+        return [_problem(f"{where}: {RAN_NOTHING}, by its {EVIDENCE_NO_RECORD}{named}")]
     calls = [call for call in recorded if not _refused(call)]
     refusals = [call for call in recorded if _refused(call)]
     cited = cited_commands(factory._placeholders(factory._own_folder(text, folder.name), root))

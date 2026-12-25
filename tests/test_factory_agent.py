@@ -32,6 +32,7 @@ from factory_helpers import (
     _gate_config,
     _git,
     _on_main,
+    _recorded,
     _report,
     _restart,
     _review,
@@ -1800,9 +1801,11 @@ def _spent(root: Path, case: str) -> tuple[Path, str]:
         _round(root, 1, code="CHANGES" if case == "arbiter" else "PASS")
     reviews = folder / "reviews" / "round-1"
     if case == "behaviour":
+        # Its session ran no command (563).
         (reviews / "behaviour.md").write_text(
             "VERDICT: PASS\n\nIt ran fine.\n", encoding="utf-8", newline="\n"
         )
+        _recorded(reviews / "behaviour.md")
     elif case == "code":
         (reviews / "code.md").write_text(DISAGREEING, encoding="utf-8", newline="\n")
     elif case == "approver":
@@ -1853,6 +1856,7 @@ def test_a_mixed_stop_mends_first_then_reasks(tmp_path, capsys) -> None:
     folder, _ = _spent(root, "code")
     reviews = folder / "reviews" / "round-1"
     (reviews / "behaviour.md").write_text("VERDICT: PASS\n\nIt ran fine.\n", encoding="utf-8")
+    _recorded(reviews / "behaviour.md")
     out = _verdicts(root, capsys)
     assert (out["next"], out["way"], out["mend"], out["reask"]) == (
         "stop", "mend", ["behaviour"], []
@@ -2197,7 +2201,7 @@ def _call(command: str, exit: int | None = 0) -> dict:
 def _stop(folder: Path, cause: str) -> tuple[str, list[str]]:
     """The role and the problems a stop of `cause` is, each made by the function that makes it."""
     root = folder.parents[2]
-    report, check = "build/round-1.md", "reviews/round-1/behaviour.md"
+    report = "build/round-1.md"
 
     def judged(rel: str, role: str) -> list[str]:
         return factory.evidence.evidence_problems(root, folder, folder / rel, role)
@@ -2211,10 +2215,11 @@ def _stop(folder: Path, cause: str) -> tuple[str, list[str]]:
         (folder / report).write_text("Built it.\n" + EVIDENCE, encoding="utf-8", newline="\n")
         return "builder", judged(report, "builder")
     if cause == "read-cited":
-        # R4: the gate record read with Read, then cited as the brief once asked (2026-12-07-5).
+        # R4: the gate record read with Read, then cited as run (2026-12-07-5): the builder's now,
+        # since a behaviour check's citations are never read (563).
         gate = f"cat .sdlc/work/{NAME}/build/round-1.gate.md"
-        _cited(folder, check, gate, [_call("uv run pytest -q tests/test_a.py")])
-        return "behaviour", judged(check, "behaviour")
+        _cited(folder, report, gate, [_call("uv run pytest -q tests/test_a.py")])
+        return "builder", judged(report, "builder")
     if cause == "never-run":
         _cited(folder, report, "uv run pytest -q tests/test_a.py", [_call("./check.sh")])
         return "builder", judged(report, "builder")
@@ -2409,18 +2414,19 @@ def test_mend_causes_decide_nothing(tmp_path, capsys) -> None:
 
 
 def _never_ran_stop(root: Path, cited: str, ran: str) -> tuple[Path, Path]:
-    """Round 1 reviewed, its behaviour check citing `cited` while its session ran only `ran`:
-    the folder and the reply, the stop a `mend` of the behaviour check, its session's id kept."""
+    """Round 1 built, its report citing `cited` while its session ran only `ran`: the folder and
+    the report, the stop a `mend` of the builder, its session's id kept. A builder's, since a
+    behaviour check's citations are never read (563)."""
     folder = root / ".sdlc" / "work" / NAME
-    _round(root, 1)
-    reply = folder / "reviews" / "round-1" / "behaviour.md"
-    text = f"VERDICT: PASS\n\nIt ran.\n\n## Evidence\n\n$ {cited}\n"
-    reply.write_text(text, encoding="utf-8", newline="\n")
-    factory.evidence.evidence_record(folder, reply).unlink()
+    _report(root, 1, f"Built it.\n\n## Evidence\n\n$ {cited}\n")
+    reply = folder / "build" / "round-1.md"
+    record = factory.evidence.evidence_record(folder, reply)
+    if record.is_file():
+        record.unlink()
     calls = [{"command": ran, "exit": 0, "why": None, "output": ""}]
-    factory.evidence.write_evidence_record(root, folder, reply, "s-1", "review", calls)
+    factory.evidence.write_evidence_record(root, folder, reply, "s-1", "build", calls)
     (folder / "runs").mkdir(exist_ok=True)
-    sessions = folder / "runs" / "reviewer-behaviour.sessions"
+    sessions = folder / "runs" / "builder.sessions"
     sessions.write_text("s-1\n", encoding="utf-8", newline="\n")
     return folder, reply
 
@@ -2432,7 +2438,7 @@ def _never_ran_rows(folder: Path) -> list[dict]:
 
 @pytest.mark.portable
 def test_a_never_ran_mend_records_each_refused_citation(tmp_path, capsys, monkeypatch) -> None:
-    """490 R1: a mend of a behaviour check citing a command no call ran appends one JSON line to
+    """490 R1: a mend of a builder report citing a command no call ran appends one JSON line to
     `runs/never-ran.jsonl`, read before the session writes over the reply: the mend's own
     `runs/mended` line, the reply, the citation, its shape and the calls the refusal names."""
     root = _change(tmp_path)
@@ -2440,18 +2446,18 @@ def test_a_never_ran_mend_records_each_refused_citation(tmp_path, capsys, monkey
     ran = "uv run --group dev pytest tests/test_x.py -q -n 1"
     folder, reply = _never_ran_stop(root, cited, ran)
     out = _verdicts(root, capsys)
-    assert (out["next"], out["way"], out["mend"]) == ("stop", "mend", ["behaviour"]), out
-    [problem] = [p for p in out["problems"] if "behaviour.md" in p]
-    again = f"VERDICT: PASS\n\nIt ran.\n\n## Evidence\n\n$ {ran}\n"
+    assert (out["next"], out["way"], out["mend"]) == ("stop", "mend", ["builder"]), out
+    [problem] = [p for p in out["problems"] if "round-1.md" in p]
+    again = f"Built it.\n\n## Evidence\n\n$ {ran}\n"
     monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, [again], None, None, []))
-    code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", "behaviour", None)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", "builder", None)
     assert code == 0, out
     assert (folder / factory.run_records.MEND_CAUSES).read_text(
         encoding="utf-8"
-    ) == "behaviour 1 never-run\n"
-    assert (folder / factory.run_records.MENDED).read_text(encoding="utf-8") == "behaviour 1\n"
+    ) == "builder 1 never-run\n"
+    assert (folder / factory.run_records.MENDED).read_text(encoding="utf-8") == "builder 1\n"
     assert _never_ran_rows(folder) == [{
-        "mend": "behaviour 1", "reply": "reviews/round-1/behaviour.md", "cited": cited,
+        "mend": "builder 1", "reply": "build/round-1.md", "cited": cited,
         "shape": "pipe", "named": [ran],
     }], "the reply was written over after the line was read"  # fmt: skip
     assert problem.endswith(f"`{cited}`: {factory.evidence.CITED_NEVER_RAN}; it ran `{ran}`")
@@ -2516,11 +2522,9 @@ def test_the_never_ran_record_is_written_as_the_evidence_record_is(
     cited = f"ls {root}/src --key={token} --tag=HOSTWORD42"
     ran = f"ls {root}/.sdlc/{bare}/build --tag=HOSTWORD42"
     folder, _ = _never_ran_stop(root, cited, ran)
-    assert _verdicts(root, capsys)["mend"] == ["behaviour"]
-    monkeypatch.setattr(
-        factory, "_claude", lambda argv, cwd: (0, ["VERDICT: PASS"], None, None, [])
-    )
-    code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", "behaviour", None)
+    assert _verdicts(root, capsys)["mend"] == ["builder"]
+    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, ["Built it."], None, None, []))
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", "builder", None)
     assert code == 0, out
     text = (folder / factory.run_records.NEVER_RAN).read_text(encoding="utf-8")
     for raw in (token, str(root), root.as_posix(), "HOSTWORD42", f"{bare}/"):

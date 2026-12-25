@@ -5074,8 +5074,8 @@ def test_a_landing_mend_records_its_cause_beside_its_line(tmp_path, capsys, monk
     root, tree = _landing(tmp_path, capsys)
     folder = _folder(tree)
     (folder / "reviews" / "land-1" / "behaviour.md").write_text(NO_EXIT, encoding="utf-8")
-    # The session runs nothing its reply cites: the mend answers a missing record, the reask a
-    # citation never run.
+    # The session runs nothing: the mend answers a missing record, the reask a session that ran no
+    # command (563).
     _replies(monkeypatch, NO_EXIT, ran="")
     code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-mend", "behaviour", None)
     assert code == 0, out
@@ -5085,9 +5085,9 @@ def test_a_landing_mend_records_its_cause_beside_its_line(tmp_path, capsys, monk
     assert out["next"] == "reask", out
     code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-reask", "behaviour", None)
     assert code == 0, out
-    # The mend's fresh session ran nothing and repeated the reply it replaced.
+    # The mend's fresh session ran nothing.
     assert causes.read_text(encoding="utf-8").splitlines() == [
-        "behaviour land-1 no-record", "behaviour land-1 reask never-run"
+        "behaviour land-1 no-record", "behaviour land-1 reask no-evidence"
     ]  # fmt: skip
     assert mended.read_text(encoding="utf-8") == "behaviour land-1\nbehaviour land-1 reask\n"
 
