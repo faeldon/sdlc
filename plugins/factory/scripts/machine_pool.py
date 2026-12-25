@@ -841,7 +841,9 @@ def measured_cores(rows: list, step: str, level: str, size: str | None = None) -
     whose cores read (`_row_cores()`), the last `HISTORY_ROWS`, and their `HISTORY_PERCENTILE`th
     percentile by nearest rank; None with fewer than `HISTORY_MIN`. Pure. An agent's command of a
     `size` (566) reads only rows of that size, but a `suite` also reads the rows with none, the
-    ones written before commands had sizes, so it keeps their conservative measure."""
+    ones written before commands had sizes, so it keeps their conservative measure. No other
+    size's rows enter a `suite`'s: a `remote` one's (577), a check run off this machine, never
+    pull the local suite's measure down."""
     sizes = {size, None} if size in (None, "suite") else {size}
     found = []
     for row in rows:

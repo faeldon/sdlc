@@ -2358,6 +2358,23 @@ def test_a_check_whose_remote_says_75_runs_the_check_here(tmp_path, capfd) -> No
     assert (attempt["scope"], attempt["command"], attempt["changed"]) == ("full", command, None)
 
 
+def test_a_checks_fallback_holds_the_gates_cores(tmp_path, capfd, monkeypatch) -> None:
+    """577: a builder's `check` whose remote says a clean 75 runs here under a gate's hold of its
+    own, less the session's held agent slot, and the hold declares its cores, the gate's share,
+    so `_reserved_cores()` books what the local run uses while it runs."""
+    root = _change(tmp_path)
+    seen = tmp_path / "fallback"
+    _remote_config(root, "true", "exit 75", check=_seen_holds(root, seen))
+    _cores(monkeypatch, 18)
+    monkeypatch.setenv(factory.MACHINE_HELD, "1")
+    assert factory.cmd_check(root, "008") == 0, capfd.readouterr()
+    holds, cpus = _read_holds(seen)
+    assert [(h["kind"], h["step"], h["weight"], h["cores"]) for h in holds] == [
+        ("gate", "check", 3, 12)
+    ], holds
+    assert cpus == "12", "a gate's share"
+
+
 @pytest.mark.parametrize("case", ["red", "edits"])
 def test_a_check_whose_remote_decides_returns_its_exit(tmp_path, capfd, case) -> None:
     """571: a remote's exit but 75, or a 75 that changed the tree, decides: its code returned,

@@ -5047,3 +5047,77 @@ def test_a_small_command_starts_beside_a_running_suite(tmp_path, monkeypatch, co
         got = _command_run(root, command)
     assert (got == 0) is runs, got
     assert (got == factory.COMMAND_BUSY_EXIT) is not runs, got
+
+
+# ------------------------------------------------- 577: a check run off this machine is `remote`
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(("command", "remote", "kind"), [
+    ("./check.sh --round --remote", False, "remote"),
+    ("cd /x && bash check.sh --remote 2>&1 | tail -5", False, "remote"),
+    ("./check.sh --round", False, "suite"),
+    ("./check.sh --round", True, "suite"),
+    ("uv run --quiet --script /p/plugins/factory/scripts/factory.py check 577", True, "remote"),
+    ("uv run --quiet --script /p/plugins/factory/scripts/factory.py check 577", False, "suite"),
+    ("./check.sh --remote && uv run --group dev pytest -q", False, "suite"),
+    ("echo --remote && ./check.sh", False, "suite"),
+    ("uv run --group dev pytest tests/test_x.py -q", True, "small"),
+])  # fmt: skip
+def test_command_kind_reads_a_remote_check(command, remote, kind) -> None:
+    """577: a `check.sh` given `--remote`, and a `factory.py check` where the base branch names
+    `round_remote` (`remote`), run the round gate off this machine: `remote`. The same without
+    either is a `suite`, and a script that also runs a local suite stays one."""
+    assert factory.command_kind(command, remote=remote) == kind
+    assert factory.command_kind(_tool(command), remote=remote) == kind
+
+
+@pytest.mark.portable
+def test_measured_cores_keeps_remote_apart() -> None:
+    """577: a `suite` reads no `remote` row, a `remote` reads only its own, and with fewer than
+    `HISTORY_MIN` of them measures nothing, so it books by its fixed weight."""
+    pool = factory.machine_pool
+    rows = _sized("normal", "suite", [6.0] * 6) + _sized("normal", "remote", [0.1] * 20)
+    assert pool.measured_cores(rows, "command", "normal", "suite") == 6.0
+    assert pool.measured_cores(rows, "command", "normal", "remote") == 0.1
+    few = _sized("normal", "suite", [6.0] * 6) + _sized("normal", None, [6.0] * 6)
+    few += _sized("normal", "remote", [0.1] * (factory.HISTORY_MIN - 1))
+    assert pool.measured_cores(few, "command", "normal", "remote") is None
+
+
+@pytest.mark.parametrize(("command", "remote", "kind", "admitted"), [
+    ("./check.sh --round --remote", False, "remote", "weight"),
+    ("./factory.py check 008", True, "remote", "weight"),
+    ("./factory.py check 008", False, "suite", "fit"),
+])  # fmt: skip
+def test_a_remote_command_books_by_its_own_rows(
+    tmp_path, monkeypatch, command, remote, kind, admitted
+) -> None:
+    """577: under the prefix, a remote check finds the suite's rows at hand but none of its own,
+    so it is booked by its fixed weight and writes its row as `remote`; `factory.py check` is one
+    only where the base branch names `round_check` and `round_remote`, and is a `suite` admitted
+    by the suite's measure where it doesn't."""
+    root = _pool(tmp_path, monkeypatch, 18)
+    if remote:
+        _gate_config(root, "true", extra='round_check = "true"\nround_remote = "true"\n')
+    else:
+        _gate_config(root, "true", extra='round_check = "true"\n')
+    bin_dir, out = tmp_path / "bin", tmp_path / "holds"
+    bin_dir.mkdir()
+    holds = shlex.quote(str(factory._slot_dir(root))) + "/" + factory.run_records.HOLD_GLOB
+    for name in ("check.sh", "factory.py"):
+        script = bin_dir / name
+        script.write_text(f'#!/bin/sh\nfor f in {holds}; do cat "$f"; echo; done > '
+                          f"{shlex.quote(str(out))}\n", encoding="utf-8")  # fmt: skip
+        script.chmod(0o755)
+    monkeypatch.chdir(bin_dir)
+    monkeypatch.setattr(factory.machine_pool, "usable_cores", lambda: 18)
+    monkeypatch.setattr(factory, "HISTORY_MIN_WALL", 0.0)
+    _readings(monkeypatch, 1.0)
+    path = _common(root) / factory.MACHINE_HISTORY
+    path.write_text("".join(json.dumps(r) + "\n" for r in _sized("normal", "suite", [10.1] * 6)),
+                    encoding="utf-8")  # fmt: skip
+    assert _command_run(root, command) == 0
+    [hold] = [json.loads(ln) for ln in out.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    assert (hold["step"], hold["admitted"]) == ("command", admitted), hold
+    assert _history(root)[-1]["size"] == kind

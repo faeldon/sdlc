@@ -471,7 +471,8 @@ spec.
   can be. Every measured block appends the cores it used (its CPU seconds over its wall seconds) to
   `sdlc-factory-machine-history.jsonl` in the git common dir, by step and level (a round's gate
   and a landing's apart, and an agent's commands by size, a `suite` that runs the whole suite apart
-  from a `small` one, `command_kind()`), whether or not the change has a `runs/`; a block that held under 2
+  from a `small` one and from a `remote` one that runs the round gate off this machine,
+  `command_kind()`), whether or not the change has a `runs/`; a block that held under 2
   seconds (a command that never started, an instant failure) adds none, so it can't pull its
   step's measure down, but for an `accept` or `precheck` whose every check ran and gave an exit,
   passed or failed, so a host's quick checks are admitted by what they use. A step whose step and
@@ -516,7 +517,10 @@ spec.
   nothing while it thinks. So a gate waits only behind commands that are running, never behind a
   session thinking. Admitted by measured fit, a command reserves what commands of its own size have
   used (`command_kind()`): a `suite` (`check.sh`, `factory.py check`, or `pytest` given no test path
-  or `-n` above 1) what full runs used, any other command what small ones used, about a core. Bash permission rules match the agent's own command, not the wrapper, as seen on
+  or `-n` above 1) what full runs used, a `remote` (a `check.sh` given `--remote`, or `factory.py
+  check` where the base branch names `round_check` and `round_remote`) what remote runs used, and
+  never the suite's, any other command what small ones used, about a core. A `remote` check that
+  falls back runs here under a gate's hold of its own, which declares the cores it uses. Bash permission rules match the agent's own command, not the wrapper, as seen on
   Claude Code 2.1.346: a recorded capture (`tests/fixtures/shell-prefix/permissions.json`) shows
   an `allow`, `deny` and `ask` rule each binding as it would with no prefix, so a host's Bash
   `allow` rules leave holds per command, and nothing is newly allowed or refused in what that

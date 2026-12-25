@@ -1656,6 +1656,16 @@ def _base_check(root: Path, base: str) -> str | None:
     return _base_command(root, base, "check")
 
 
+def _round_remote(root: Path) -> bool:
+    """Whether the base branch names `round_check` and `round_remote`, so a builder's `check` runs
+    the round gate off this machine first (`cmd_check()`, 571): what `command_kind()` is told for
+    a `factory.py check` (577). False with no base branch."""
+    base = _base(root)
+    return base is not None and all(
+        _base_command(root, base, key) is not None for key in ("round_check", "round_remote")
+    )
+
+
 def _changed_with_fork(root: Path, base: str) -> tuple[str | None, list[str]]:
     """Where the change left the base branch (`merge-base`, None with none) and every path it
     touches against it, uncommitted and untracked included, both sides of a rename, leaving out
@@ -9634,9 +9644,10 @@ def slot_free(script: str, root: Path, cwd: Path) -> bool:
     return True
 
 
-# An agent's command sized by its kind (566): what a `suite` and a `small` one have used are
-# measured apart, so a quick command never reserves what a full run used. The words that end one
-# command in a script, and `pytest`'s short options that take the next word as their value.
+# An agent's command sized by its kind (566): what a `suite`, a `small` one and a `remote` one (577)
+# have used are measured apart, so a quick command never reserves what a full run used. The words
+# that end one command in a script, and `pytest`'s short options that take the next word as their
+# value.
 COMMAND_ENDS = frozenset({"&&", "||", ";", "|", "&", "(", ")", ";;", "|&"})
 PYTEST_VALUED = frozenset({"-k", "-m", "-p", "-o", "-c", "-W", "--dist", "--maxfail", "--tb",
                            "--rootdir", "--deselect", "--ignore", "--basetemp", "--durations",
@@ -9688,26 +9699,32 @@ def _pytest_suite(args: list[str]) -> bool:
     return not path or many
 
 
-def command_kind(script: str) -> str:
+def command_kind(script: str, remote: bool = False) -> str:
     """An agent's command's kind (566): `suite` when any command in `script` runs the whole
     suite, a `check.sh`, `factory.py check`, or `pytest` (`python -m pytest` too) given no test
-    path or more than one worker by `-n` (`auto` included); else `small`. Pure."""
+    path or more than one worker by `-n` (`auto` included); else `remote` when one runs the round
+    gate off this machine (577), a `check.sh` given `--remote`, or `factory.py check` where
+    `remote`, the base branch naming `round_remote`, is set; else `small`. Pure."""
     words = _script_words(script)
+    found = "small"
     for i, word in enumerate(words):
         name = PurePosixPath(word).name
+        args = []
+        for later in words[i + 1 :]:
+            if later in COMMAND_ENDS:
+                break
+            args.append(later)
         if name == "check.sh":
-            return "suite"
-        if name == "factory.py" and words[i + 1 : i + 2] == ["check"]:
-            return "suite"
-        if name == "pytest":
-            args = []
-            for later in words[i + 1 :]:
-                if later in COMMAND_ENDS:
-                    break
-                args.append(later)
-            if _pytest_suite(args):
+            if "--remote" not in args:
                 return "suite"
-    return "small"
+            found = "remote"
+        if name == "factory.py" and args[:1] == ["check"]:
+            if not remote:
+                return "suite"
+            found = "remote"
+        if name == "pytest" and _pytest_suite(args):
+            return "suite"
+    return found
 
 
 def _run_unheld(command: str) -> int:
@@ -9747,12 +9764,15 @@ def cmd_command_run(
             return 127
     machine = load_config(root)[0]["machine"]
     weight = run_records.step_weight("agent", machine["slots"])
+    size = command_kind(command)
+    if size == "suite":
+        size = command_kind(command, remote=_round_remote(root))
     try:
         with ExitStack() as stack:
             with redirect_stderr(open(os.devnull, "w", encoding="utf-8", newline="\n")) as sink:
                 try:
                     stack.enter_context(command_hold(
-                        root, machine, change, level, record, size=command_kind(command)
+                        root, machine, change, level, record, size=size
                     ))  # fmt: skip
                 finally:
                     sink.close()
