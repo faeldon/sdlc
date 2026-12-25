@@ -105,17 +105,6 @@ Left undone by 543-release-removes-a-closed-proposals-branch, carried forward wh
 See .sdlc/work/543-release-removes-a-closed-proposals-branch/notes.md in its commit.
 Raised 2026-12-24.
 
-## [2026-12-24-11] [nit] say close, not ship, deletes a fixed bug's register entry
-
-Left undone by 546-major-release-is-the-persons-decision, filed as a nit when it landed: pre-existing: [context] docs/REFERENCE.md:1027: it says `sdlc.py ship` deletes a fixed bug's register entry with the fix. Ship edits nothing in the register and only reports "close retires bug …"; `/sdlc:close` deletes the entry in the `Close` commit, as REFERENCE.md:976-982 already says. The edit is to replace "`sdlc.py ship` deletes it with the fix, and `/sdlc:close` writes" with "`/sdlc:close` deletes it in the `Close` commit and writes".
-See .sdlc/work/546-major-release-is-the-persons-decision/notes.md in its commit.
-
-Theme: docs
-Paths: docs/REFERENCE.md
-Cost: S
-Value: med
-Raised by: 546-major-release-is-the-persons-decision
-
 ## [2026-12-24-12] [idea] Cut AGENTS.md's Architecture section to a map of pointers
 
 AGENTS.md's `## Architecture` is at its 400-line cap (`test_agents_md_architecture_stays_a_map`), about 5,100 words that every session and every factory agent loads through CLAUDE.md. Its opening says each rule's detail lives once, where its pointer leads, but the largest blocks restate that detail: *Writes before a WAIT* (30 lines) lists all ten exceptions in full, *The factory* (30) and *Autopilot* (21) restate `factory.py`'s and `autopilot.py`'s docstrings and the factory README, *Landing through a pull request* (25) restates `closing.py`'s docstring, *Updates* (25) lists four caches whose rules `updates.py` holds, and *Modules loaded by path* (21) names every module twice. Cut each block to what a session needs to find its way, about 300 lines in all, moving any detail no docstring holds yet into the docstring it points at, and keep the 400-line cap, so the headroom absorbs open changes that add to the map together. Seen 2026-12-24, when 543, 546 and 545 stacked to 404 lines and 545 was ejected at the landing gate. Build it alone, once 545 and 549, which edit AGENTS.md, have landed; with the headroom, 2026-12-23-15's warning may no longer be needed.
@@ -132,12 +121,6 @@ Paths: docs/CONTRIBUTING.md
 Cost: S
 Value: low
 Raised by: 549-simple-harness-rule
-
-## [2026-12-24-17] [idea] The register behind one interface, filed through the script
-
-Every read and write of the register goes through `sdlc.py`: `/sdlc:idea`, `/sdlc:bug` and `/sdlc:triage` file, edit and retire entries by a script command instead of `Edit`, and close and the factory's landing reach it the same way. No behaviour changes; it is the base a GitHub-issues register plugs into, for teams landing through pull requests.
-Theme: register
-Raised 2026-12-24.
 
 ## [2026-12-24-18] [idea] A register on GitHub issues, for repos on the GitHub tracker
 
@@ -326,3 +309,31 @@ Paths: plugins/factory/scripts/evidence.py
 Cost: S
 Value: low
 Raised by: 563-behaviour-evidence-by-what-ran
+
+## [2026-12-25-2] [idea] Correct "ship deletes the entry" to close in guide/process.md, templates/inbox.md and the idea skill's refusals
+
+Left undone by 553-register-behind-one-interface, carried forward when it landed: Three more places say ship takes a seed's or a bug's entry out of the register, when close does, in its `Close` commit: `guide/process.md` (*Seeds*, "`sdlc.py ship` deletes the entry its `idea:` names"), `templates/inbox.md` ("that change's commit deletes the entry") and `skills/idea/SKILL.md` with the refusals `inbox-commit` prints ("its change removes it at ship"). R23 names three files and none of these; the guide needs `sdlc.py record`, and `templates/` is `[review] irreversible`.
+See .sdlc/work/553-register-behind-one-interface/notes.md in its commit.
+Raised 2026-12-25.
+
+## [2026-12-25-3] [nit] Drop the retag wording from Step 4's preview
+
+Left undone by 553-register-behind-one-interface, filed as a nit when it landed: `skills/idea/SKILL.md` Step 4 still names a retag in its preview ("for a retag, the heading and lines as they become"), though only `/sdlc:bug` retags: the words can go.
+See .sdlc/work/553-register-behind-one-interface/notes.md in its commit.
+
+Theme: skills
+Paths: skills/idea/SKILL.md
+Cost: S
+Value: low
+Raised by: 553-register-behind-one-interface
+
+## [2026-12-25-4] [nit] Say close, not ship, deletes each nit taken in (line 1230)
+
+Left undone by 553-register-behind-one-interface, filed as a nit when it landed: pre-existing: docs/REFERENCE.md:1230: it says ship deletes each nit taken in, but close does that in the `Close` commit.
+See .sdlc/work/553-register-behind-one-interface/notes.md in its commit.
+
+Theme: docs
+Paths: docs/REFERENCE.md
+Cost: S
+Value: low
+Raised by: 553-register-behind-one-interface
