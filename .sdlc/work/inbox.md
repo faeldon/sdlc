@@ -289,3 +289,14 @@ Raised 2026-12-25.
 Left undone by 571-builder-check-runs-remote-first, carried forward when it landed: A round attempt taken from a remote `check` carries the `Changed:` digest of the paths the remote was told before the builder's report existed, so a landing's own changed paths (which hold `build/round-N.md`) won't match it and `land_rest_for()` runs the full `check` instead. That is safe, and this repo sets no `land_rest`. Not checked: whether a gate's own round attempt fares any better once reviews are written after it. Worth a look for a host that sets `land_rest`.
 See .sdlc/work/571-builder-check-runs-remote-first/notes.md in its commit.
 Raised 2026-12-25.
+
+## [2026-12-25-23] [idea] A check run on GitHub books the remote's cores, not the local suite's
+
+A builder's `factory.py check` is booked at the "suite" kind's p90, 5.94 cores measured from local
+runs, while `./check.sh --round --remote` uses about none here: on 2026-12-25 three remote checks
+booked 17.8 of 18 cores at load 3.8, and four builders' 0.9-core commands waited. Measure remote and
+local runs as different kinds, so a remote run books the remote's measure and an exit-75 fallback
+books the local suite's.
+After: 2026-12-25-17
+Theme: gates-on-github
+Raised 2026-12-25.
