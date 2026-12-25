@@ -52,6 +52,8 @@ args = sys.argv[1:]
 log = Path(os.environ["GH_LOG"])
 with log.open("a", encoding="utf-8", newline="\n") as f:
     f.write(json.dumps(args) + "\n")
+with Path(os.environ["GH_LOG"] + ".host").open("a", encoding="utf-8", newline="\n") as f:
+    f.write(os.environ.get("GH_HOST", "") + "\n")
 if args[:2] == ["api", "user"]:
     key = "login"
 elif args[:1] == ["api"] and "/contents/" not in args[1]:
@@ -334,6 +336,8 @@ def test_no_mirror_falls_back_before_anything_runs(world, capsys, value) -> None
     code, out = _gate(world, capsys)
     assert code == 75, out
     assert len(out.splitlines()) == 1 and "no gate mirror is set" in out and KEY in out, out
+    # 567 R12: the line names the gate to run here, and no longer says that it runs.
+    assert "./check.sh --round" in out and "runs here instead" not in out, out
     assert _gh_calls(world) == []
     assert _pushes(world.hook_log) == [] and _pushes(world.origin_log) == []
 
@@ -354,7 +358,7 @@ def test_a_mirror_that_isnt_private_falls_back_before_anything_is_pushed(
     assert code == 75 and "not a private repo" in out, out
     assert _pushes(world.hook_log) == [] and _pushes(world.origin_log) == []
     asked = [c for c in _gh_calls(world) if c[:2] == ["api", f"repos/{MIRROR}"]]
-    assert asked and asked[0][2:] == ["--jq", ".private"], _gh_calls(world)
+    assert asked and asked[0][2:4] == ["--jq", ".private"], _gh_calls(world)
     assert not [c for c in _gh_calls(world) if c[:2] == ["workflow", "run"]]
     assert MIRROR not in out
 
@@ -760,13 +764,28 @@ def test_a_spent_budget_cancels_and_falls_back(world, capsys, fake_time) -> None
     assert [p[1] for p in _pushes(world.hook_log)][-1] == ZERO, "the ref is deleted"
 
 
-def test_the_budget_leaves_room_for_the_local_gate() -> None:
-    """R14: `BUDGET` and then 15 minutes of local round gate fit in the factory's `GATE_TIMEOUT`,
-    and no job of `gate.yml` may run longer than `BUDGET`."""
-    assert remote_gate.BUDGET + 15 * 60 <= _factory().GATE_TIMEOUT
+def test_the_budget_fits_the_gate_timeout() -> None:
+    """567 R13: `BUDGET` and then five minutes of the validates fit in the factory's
+    `GATE_TIMEOUT`, which a fallback's local round gate now has a whole one of, and no job of
+    `gate.yml` may run longer than `BUDGET`."""
+    assert remote_gate.BUDGET + 5 * 60 <= _factory().GATE_TIMEOUT
     jobs = yaml.safe_load(GATE_YML.read_text(encoding="utf-8"))["jobs"]
     for name, job in jobs.items():
         assert 0 < job["timeout-minutes"] * 60 <= remote_gate.BUDGET, name
+
+
+def test_every_gh_call_names_github_com(world, capsys, fake_time) -> None:
+    """567 R14 (nit 2026-12-25-14): with the caller's `GH_HOST` another host, every `gh api` call
+    ends `--hostname github.com`, and every call, the `--repo` ones included, is given
+    `GH_HOST=github.com`: the host the push always reaches."""
+    _plan(world, view=[{"out": RED_RUN}])
+    code, out = _gate(world, capsys, GH_HOST="ghe.example.invalid")
+    assert code == 1, out
+    calls = _gh_calls(world)
+    api = [c for c in calls if c[:1] == ["api"]]
+    assert len(api) == 3 and all(c[-2:] == ["--hostname", "github.com"] for c in api), api
+    hosts = Path(f"{world.gh_log}.host").read_text(encoding="utf-8").splitlines()
+    assert len(hosts) == len(calls) and set(hosts) == {"github.com"}, hosts
 
 
 # R15

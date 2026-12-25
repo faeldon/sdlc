@@ -1,10 +1,12 @@
 """565: this repo's round gate, run on GitHub Actions on the private gate mirror, off this machine.
 
-`./check.sh --round --remote`, this repo's `[commands] round_check`, runs `run` first:
+`./check.sh --round --remote`, this repo's `[commands] round_remote` (567), runs `run` first:
 
 - 0, the remote gate passed: `check.sh` runs the two `claude plugin validate` steps alone;
 - 1, the remote gate was red: `check.sh` exits non-zero and runs nothing else;
-- 75 (`EX_TEMPFAIL`), the remote couldn't run: `check.sh` runs the local `--round` gate;
+- 75 (`EX_TEMPFAIL`), the remote couldn't run: `check.sh` exits 75 and runs nothing else, handing
+  the round gate back to its caller: the factory then runs `[commands] round_check`,
+  `./check.sh --round`, here on a gate's share, and a person runs that by hand;
 - 2, usage.
 
 `run` builds a throwaway commit of the worktree as it stands (a temp index outside the tree, `git
@@ -15,6 +17,8 @@ commit carries the change's uncommitted folder, under `refs/gates/<login>/` alon
 cancels a run still going and deletes the ref. Anything short of a run that reached its gate steps
 is 75, so an infrastructure fault never reads as a red build. Nothing it prints names the mirror:
 the gate record's tail is committed with the change, which reaches the public repo at close.
+Every `gh` call goes to github.com, the host the push always reaches: `--hostname github.com` on
+each `gh api`, and `GH_HOST=github.com` over the caller's for the `--repo` calls.
 
 `shard <i> <n>` is the runner's side, which `gate.yml` calls: pytest, told `--round`, on shard
 `i`'s test files, with `SDLC_CHANGED` set from the dispatch's `changed` and `changed_set` inputs
@@ -46,8 +50,9 @@ import round_gate
 PASSED, RED, USAGE, FALLBACK = 0, 1, 2, 75
 # Seconds between two calls that read the run, the time a dispatched run has to start a job, the
 # whole remote attempt from the push to the verdict, and the age past which a ref of one's own
-# login is an orphan to sweep. `BUDGET` plus the local round gate after a fallback fits inside
-# the factory's `GATE_TIMEOUT` (test_remote_gate.py).
+# login is an orphan to sweep. `BUDGET` plus the validates after a pass fits inside the factory's
+# `GATE_TIMEOUT`; a fallback's local round gate is a run of its own, with a whole one (567,
+# test_remote_gate.py).
 POLL = 30
 START_WAIT = 5 * 60
 BUDGET = 15 * 60
@@ -68,6 +73,10 @@ LOG_STAMP = re.compile(r"^\ufeff?\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z 
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 SUMMARY_LINE = re.compile(r"^(?:FAILED |ERROR |ERROR: |Would reformat: |\S+:\d+:\d+: [A-Z]+\d+ )")
 ZERO = "0" * 40
+# Where every `gh` call goes, whatever host the caller's `gh` defaults to (567 R14).
+GH_HOST = "github.com"
+# What the round gate is called here, named when the remote couldn't run (567 R12).
+LOCAL_GATE = "./check.sh --round"
 
 # Stood in by the tests.
 clock: Callable[[], float] = time.monotonic
@@ -80,7 +89,7 @@ def now() -> dt.datetime:
 
 
 class Fallback(Exception):
-    """The remote couldn't run, and why: `run` exits 75 and the local round gate runs."""
+    """The remote couldn't run, and why: `run` exits 75, handing the round gate back."""
 
 
 class Interrupted(Exception):
@@ -282,7 +291,8 @@ class Gate:
 
     def __init__(self, root: Path, env: dict[str, str]) -> None:
         self.root = root
-        self.env = {**env, "GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1"}
+        self.env = {**env, "GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1",
+                    "GH_HOST": GH_HOST}  # fmt: skip
         self.redact: Callable[[str], str] = lambda text: text
         self.mirror = self.url = self.ref = ""
         self.run_id: int | None = None
@@ -330,10 +340,10 @@ class Gate:
         self.redact = redactor(mirror)
         # The scratch commit carries the change's uncommitted folder, its run records included,
         # which never reach a public repo: only a mirror GitHub says is private gets it.
-        private = self.gh("api", f"repos/{mirror}", "--jq", ".private")
+        private = self.gh("api", f"repos/{mirror}", "--jq", ".private", "--hostname", GH_HOST)
         if private.returncode or private.stdout.strip() != "true":
             raise Fallback("the gate mirror is not a private repo, or `gh` can't say it is")
-        who = self.gh("api", "user", "--jq", ".login")
+        who = self.gh("api", "user", "--jq", ".login", "--hostname", GH_HOST)
         login = who.stdout.strip()
         if who.returncode or not LOGIN_SHAPE.match(login):
             raise Fallback("`gh` is not signed in" + self.tail(who))
@@ -378,7 +388,8 @@ class Gate:
         mine = self.git("rev-parse", f"{tree}:{WORKFLOW}")
         if mine.returncode:
             raise Fallback(f"this tree has no {WORKFLOW}")
-        theirs = self.gh("api", f"repos/{self.mirror}/contents/{WORKFLOW}?ref=main", "--jq", ".sha")
+        theirs = self.gh("api", f"repos/{self.mirror}/contents/{WORKFLOW}?ref=main", "--jq", ".sha",
+                         "--hostname", GH_HOST)  # fmt: skip
         if theirs.returncode:
             if "404" in theirs.stderr or "Not Found" in theirs.stderr:
                 raise Fallback(f"the gate mirror's main has no {WORKFLOW}: see {UPDATE_STEP}")
@@ -527,14 +538,14 @@ def run(root: Path, env: dict[str, str]) -> int:
     try:
         return gate.attempt()
     except Fallback as why:
-        gate.say(f"The remote gate couldn't run: {why}. The round gate runs here instead.")
+        gate.say(f"The remote gate couldn't run: {why}. The round gate to run here: {LOCAL_GATE}.")
         return FALLBACK
     except Interrupted as caught:
         gate.say(f"The remote gate was stopped by signal {caught.signum}")
         return 128 + caught.signum
     except Exception as error:  # noqa: BLE001 - a fault of the helper's reads as the remote's
         gate.say(f"The remote gate couldn't run: {type(error).__name__}: {error}. "
-                 "The round gate runs here instead.")  # fmt: skip
+                 f"The round gate to run here: {LOCAL_GATE}.")  # fmt: skip
         return FALLBACK
     finally:
         try:

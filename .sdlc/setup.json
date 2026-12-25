@@ -17,6 +17,7 @@
     "commands.land_deploy_handover",
     "commands.land_rest",
     "commands.round_check",
+    "commands.round_remote",
     "commands.scan",
     "commands.worktree_setup",
     "docs.context",

@@ -331,6 +331,24 @@ def test_round_check_is_a_commands_key(tmp_path: Path, capsys):
     assert not [w for w in out["warnings"] if "round_check" in w], out["warnings"]
 
 
+def test_round_remote_is_a_commands_key(tmp_path: Path, capsys):
+    """567 R1: `[commands] round_remote` is null by default and unset, the string set, and never
+    a warning."""
+    assert "round_remote" in sdlc.CONFIG_KEYS["commands"]
+    assert sdlc.CONFIG_KEYS["commands"]["round_remote"] is None
+    _, out = _config(tmp_path, capsys)
+    assert out["commands"]["round_remote"] is None
+    (tmp_path / ".sdlc").mkdir(exist_ok=True)
+    (tmp_path / ".sdlc" / "config.toml").write_text(
+        '[commands]\ncheck = "make check"\nround_check = "make quick"\n'
+        'round_remote = "make quick-remote"\n',
+        encoding="utf-8",
+    )
+    code, out = _config(tmp_path, capsys)
+    assert code == 0 and out["commands"]["round_remote"] == "make quick-remote"
+    assert not [w for w in out["warnings"] if "round_remote" in w], out["warnings"]
+
+
 def test_bisect_check_is_a_commands_key(tmp_path: Path, capsys):
     """564 R1: `[commands] bisect_check` is null by default and unset, the string set, and never
     a warning."""

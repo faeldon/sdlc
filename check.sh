@@ -17,10 +17,13 @@ cd "$(dirname "$0")"
 # (a failure outside pytest, an error, fewer ids than pytest's count, no record), every step runs,
 # as a plain run. Its pass settles only the bisect: the train's tip is always gated by `check`.
 # Run plainly, as CI, ship and every landing run it, nothing is left out.
-# `--round --remote` is the round gate run on GitHub Actions on the private gate mirror (565):
-# `tests/remote_gate.py run` runs the lint, the format check and `pytest --round` there; its 0
-# leaves only the validates to run here, its 75 (the remote couldn't run) runs the `--round` gate
-# here, and any other exit fails the gate. Any other argument is refused before a step runs.
+# `--round --remote` is the round gate run on GitHub Actions on the private gate mirror (565),
+# this repo's `[commands] round_remote` (567): `tests/remote_gate.py run` runs the lint, the
+# format check and `pytest --round` there; its 0 leaves only the validates to run here, and any
+# other exit is this one's, run nothing after it: 75 (the remote couldn't run) hands the round
+# gate back, which the factory then runs here as `round_check`, `--round` alone, on a gate's
+# share, and a person runs as `./check.sh --round`. Any other argument is refused before a step
+# runs.
 round=()
 rest=false
 failed=false
@@ -64,7 +67,8 @@ if [ "$remote" = true ]; then
   uv run --quiet --group dev python tests/remote_gate.py run || status=$?
   case "$status" in
     0) local_tests=false ;;
-    75) ;;
+    # The remote couldn't run: handed back, so the local round gate never runs inside the one
+    # slot the remote held (567). The factory then runs `round_check`, `./check.sh --round`.
     *) exit "$status" ;;
   esac
 fi

@@ -78,7 +78,7 @@ hand. Skill text has no handoff: `/reload-plugins` it.
 ```bash
 ./check.sh                                    # ruff, the formatter check, pytest -n "${SDLC_CPUS:-auto}" --dist worksteal, claude plugin validate --strict
 ./check.sh --round                            # a factory build round's gate: the same, less the slow tests its paths don't touch
-./check.sh --round --remote                   # this repo's round_check: that gate on GitHub Actions, the validates here
+./check.sh --round --remote                   # this repo's round_remote: that gate on GitHub Actions, the validates here; 75 if it couldn't run
 uv run --group dev pytest -q -n auto --dist worksteal   # tests only, across the machine's cores
 uv run --group dev pytest tests/test_sdlc.py::test_name -q   # one test
 uv run --group dev ruff format .              # fix formatting
@@ -128,8 +128,9 @@ module-level cache in a script is emptied there too (`RESET`), or the test that 
 fails.
 
 A factory build round in this repo gates on `./check.sh --round --remote`, its `[commands]
-round_check`, which runs `./check.sh --round` off this machine (565, *The round gate off this
-machine* below). `./check.sh --round` (445) is the same steps, with pytest told `--round`, under
+round_remote`, which runs `./check.sh --round` off this machine (565, *The round gate off this
+machine* below), and, when that couldn't run, on `./check.sh --round` here, its `[commands]
+round_check` (567). `./check.sh --round` (445) is the same steps, with pytest told `--round`, under
 which `tests/conftest.py` leaves out the
 `tmp_path` tests of `tests/test_train.py`, `tests/test_land.py` and `tests/test_retro.py`. They
 build scratch repos and run real trains and retrospectives, about 800 tests and 160 s of a 400 s
@@ -183,8 +184,15 @@ catching leaves a ref the next gate of the same login sweeps once it is two hour
 - **The remote couldn't run** (no mirror set, a mirror GitHub doesn't say is private, `gh` not
   signed in, the push refused twice, the
   dispatch refused, the mirror's `gate.yml` not this tree's, a run that never reached its gate
-  steps, as when the minutes run out, or 15 minutes spent): it says why and the local `--round`
-  gate runs, so a fault of the remote's never reads as a red build.
+  steps, as when the minutes run out, or 15 minutes spent): it says why, names `./check.sh
+  --round` as the gate to run here, and exits 75 with nothing else run, so a fault of the
+  remote's never reads as a red build. The factory, reading `round_remote` beside `round_check`
+  (567), then runs `./check.sh --round` itself in the same attempt, on a gate's share, waiting its
+  turn as any gate does; run by hand, run `./check.sh --round` yourself.
+
+While the remote runs, the factory's gate holds one agent slot of the machine's pool, not a
+gate's share, so other changes' gates and agents start beside it, and its rows of the machine's
+use (`step: remote-gate`) never size a gate that runs here.
 
 What still runs here: the validates, every landing's `./check.sh` and a bisect's
 `./check.sh --failed`, the builder's and reviewers' own commands, acceptance checks and ship by

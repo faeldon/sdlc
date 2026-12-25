@@ -5338,6 +5338,30 @@ def test_a_round_scope_reuse_runs_land_rest(tmp_path, capsys) -> None:
 
 
 @needs_uv
+def test_a_remote_round_pass_is_reusable(tmp_path, capsys) -> None:
+    """567 R11: a round attempt that passed on the base branch's `round_remote` stands for the
+    landing gate as one on its `round_check` does: with `land_rest` set, the train names `gate`
+    with `rest`, and `gate --land` runs `land_rest` in `check`'s place."""
+    rest = 'echo rest-ran "$SDLC_CHANGED"'
+    root = _repo(tmp_path)
+    config = (
+        '[commands]\ncheck = "echo full-ran"\nround_check = "echo round-ran"\n'
+        f'round_remote = "echo remote-ran"\nland_rest = {json.dumps(rest)}\n'
+    )
+    _commit(root, {".sdlc/config.toml": config}, "the gates")
+    tree = _gated(root, capsys)
+    text = factory.gate_path(_folder(tree), 1).read_text(encoding="utf-8")
+    assert "Command: echo remote-ran\nScope: round\n" in text, text
+    _file_an_idea(root, capsys, 1)
+    _begin(root, capsys)
+    readings = drive_train(factory, root, capsys)
+    assert readings[-1]["next"] == "done" and readings[-1]["landed"] == [tree.name], readings[-1]
+    [gate] = [r for r in readings if r["next"] == "gate"]
+    assert gate.get("rest") == rest, gate
+    assert f"Command: {rest}\nScope: land_rest\n" in _landed_gate_text(root, tree.name)
+
+
+@needs_uv
 @pytest.mark.parametrize("case", ["unset", "other-digest"])
 def test_a_round_scope_gate_runs_check_without_its_remainder(tmp_path, capsys, case) -> None:
     """484 R4: with `land_rest` unset, or the round's `Changed:` digest not the landing's own

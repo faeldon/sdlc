@@ -361,7 +361,12 @@ spec.
   records each attempt in `build/round-<N>.gate.md`. With `[commands] round_check` set beside
   `check` on the base branch, a build round runs that instead, a narrower check told the round's
   changed paths (`SDLC_CHANGED`) and merge base (`SDLC_FORK`), its attempt marked `Scope: round`;
-  a path holding a newline, a list past 16 KB or no merge base runs `check`. Each round attempt
+  a path holding a newline, a list past 16 KB or no merge base runs `check`. With `[commands]
+  round_remote` beside `round_check`, that round check run elsewhere runs first, told the same,
+  holding one agent slot (`step: remote-gate`) while it pushes and waits, and its exit decides the
+  attempt but for exit 75, it couldn't run: then `round_check` runs here in the same attempt, on a
+  gate's share, admitted as any gate is, its `Command:` and `Exit:` the attempt's and both
+  outputs in its tail; its rows never teach the gates' measured history. Each round attempt
   records the tree it ran on (`Worktree:`) and a round check's the digest of its changed paths
   (`Changed:`). A green `factory.py check` stands for the round's gate when nothing has changed
   since: `factory.py snapshot`, run after every builder report, takes it as the attempt, vouched as
@@ -378,7 +383,8 @@ spec.
   register and its own folder (the base moved by the register alone, no conflict resolved, no
   `[commands] build` due, and no path outside the change folders untracked as the round ran,
   `Untracked:`, which a check reading `git ls-files` couldn't see): its gate is reused, a PASS with `Exit: reused` and a `Reused:` line
-  naming the round attempt, and nothing runs, or, where that round ran `round_check`, the base
+  naming the round attempt, and nothing runs, or, where that round ran `round_check` (or passed
+  on `round_remote`), the base
   branch's `[commands] land_rest` runs what it left out, told the same paths (`Scope:
   land_rest`). Without `land_rest`, a round check's gate is never reused. A red tip is bisected
   by prefix; with `[commands] bisect_check` on the base branch, each prefix below the red tip that
@@ -605,7 +611,8 @@ spec.
   the largest single process's, never a sum across workers, and an agent session's row covers the
   commands it ran. Per command, each Bash call but a slot-free read adds a `command` row
   and a UI review's screenshots a
-  `shots` row, and the session's own `agent` row records weight 0, with the weight its commands
+  `shots` row, a round gate's `round_remote` a `remote-gate` row (never a `gate` one, so it never
+  sizes a gate that runs here), and the session's own `agent` row records weight 0, with the weight its commands
   take as the weight its caller held; its CPU still includes its commands', which their rows count
   again. Where the platform has no such accounting (Windows) no row is written, nor in
   a change with no `runs/` folder: a `check` on a change built by hand leaves it as it was. Close

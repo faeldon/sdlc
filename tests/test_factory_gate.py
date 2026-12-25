@@ -11,10 +11,12 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import orphans
@@ -390,6 +392,248 @@ def test_a_round_attempt_without_a_tree_still_records_its_verdict(
     code, out = _gate(root, capsys)
     assert code == 0 and out["verdict"] == "PASS", out
     assert "Worktree:" not in "\n".join(_attempt_lines(root / ".sdlc" / "work" / NAME))
+
+
+# ------------------------------------------------- a round gate run off this machine (567)
+
+
+def _remote_config(root: Path, fast: str, remote: str, check: str = "echo full-ran") -> None:
+    """The base branch's `check`, `round_check` and `round_remote`, in a pool of 6 slots: a gate
+    weighs 4 of them and is told 12 of 18 cores, an agent 1 and 3 (with `_cores(18)`)."""
+    extra = f"round_check = {json.dumps(fast)}\nround_remote = {json.dumps(remote)}\n"
+    _gate_config(root, check, extra=extra)
+    _on_main(root, "[machine]\nslots = 6\n")
+
+
+def _seen_holds(root: Path, out: Path) -> str:
+    """A shell command writing every live hold's JSON, one a line, and `SDLC_CPUS` to `out`."""
+    holds = shlex.quote(str(factory._slot_dir(root))) + "/" + factory.run_records.HOLD_GLOB
+    return (
+        f'for f in {holds}; do cat "$f"; echo; done > {shlex.quote(str(out))}.holds; '
+        f'printf %s "$SDLC_CPUS" > {shlex.quote(str(out))}.cpus'
+    )
+
+
+def _read_holds(out: Path) -> tuple[list[dict], str]:
+    text = Path(f"{out}.holds").read_text(encoding="utf-8")
+    holds = [json.loads(line) for line in text.splitlines() if line.strip()]
+    return holds, Path(f"{out}.cpus").read_text(encoding="utf-8")
+
+
+def _marker(path: Path) -> str:
+    return f"touch {shlex.quote(str(path))}"
+
+
+def test_a_remote_round_gate_holds_one_agent_slot(tmp_path, capsys, monkeypatch) -> None:
+    """567 R2: where a round gate would run `round_check` and the base branch names
+    `round_remote`, the remote runs first, holding one agent slot (`step: remote-gate`, weight 1)
+    and no gate's, told an agent's share in `SDLC_CPUS`."""
+    root = _change(tmp_path)
+    seen = tmp_path / "remote"
+    _remote_config(root, "echo round-ran", f"{_seen_holds(root, seen)}; echo remote-ran")
+    _cores(monkeypatch, 18)
+    _build_report(root, 1)
+    code, out = _gate(root, capsys)
+    assert code == 0 and (out["verdict"], out["scope"]) == ("PASS", "round"), out
+    holds, cpus = _read_holds(seen)
+    held = [(h["kind"], h["step"], h["weight"]) for h in holds]
+    assert held == [("agent", "remote-gate", 1)], holds
+    assert cpus == "3", "an agent's share of 18 cores in a pool of 6, never a gate's 12"
+
+
+@pytest.mark.parametrize("exit_code", [0, 1, 3])
+def test_a_remote_round_gate_decides_on_its_own_exit(tmp_path, capsys, exit_code) -> None:
+    """567 R3: any exit of `round_remote` but 75 decides the attempt, `round_check` never running:
+    `Command:` the remote, `Exit:` its own, `Scope: round`, `Worktree:` and `Changed:` as any round
+    attempt's; PASS only on 0."""
+    root = _change(tmp_path)
+    ran = tmp_path / "round-ran"
+    remote = f"echo remote-said; exit {exit_code}"
+    _remote_config(root, _marker(ran), remote)
+    _build_report(root, 1)
+    code, out = _gate(root, capsys)
+    verdict = "PASS" if exit_code == 0 else "FAIL"
+    assert (code, out["verdict"], out["exit"]) == (int(verdict == "FAIL"), verdict, str(exit_code))
+    assert not ran.exists(), "round_check ran after a remote that decided"
+    assert "why" not in out, out
+    lines = _attempt_lines(root / ".sdlc" / "work" / NAME)
+    at = lines.index(f"Command: {remote}")
+    assert lines[at + 1] == "Scope: round" and f"Exit: {exit_code}" in lines, lines
+    assert [x for x in lines if x.startswith("Worktree: ")], lines
+    assert [x for x in lines if x.startswith("Changed: ")], lines
+
+
+def test_a_remote_fallback_runs_the_round_check_on_a_gates_share(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """567 R4: on the remote's 75, its agent slot let go, `round_check` runs in the same call, told
+    the same `ROUND_ENV` and a gate's share, holding a gate's fixed weight (`step: gate`)."""
+    root = _change(tmp_path)
+    remote, local = tmp_path / "remote", tmp_path / "local"
+    told = tmp_path / "told"
+    show = f'printf "%s|%s" "$SDLC_CHANGED" "$SDLC_FORK" > {shlex.quote(str(told))}'
+    _remote_config(
+        root,
+        f"{_seen_holds(root, local)}; {show}.local",
+        f"{_seen_holds(root, remote)}; {show}.remote; exit 75",
+    )
+    (root / "new.txt").write_text("new\n", encoding="utf-8")
+    _cores(monkeypatch, 18)
+    _build_report(root, 1)
+    code, out = _gate(root, capsys)
+    assert code == 0 and (out["verdict"], out["scope"]) == ("PASS", "round"), out
+    holds, cpus = _read_holds(local)
+    assert [(h["kind"], h["step"], h["weight"]) for h in holds] == [("gate", "gate", 4)], holds
+    assert cpus == "12", "a gate's share, never an agent's"
+    assert _read_holds(remote)[1] == "3"
+    same = Path(f"{told}.remote").read_text(encoding="utf-8")
+    assert "new.txt" in same.split("|")[0].split("\n"), same
+    assert Path(f"{told}.local").read_text(encoding="utf-8") == same
+
+
+def test_a_remote_fallback_is_one_attempt(tmp_path, capsys, monkeypatch) -> None:
+    """567 R5: a fallback is one attempt of a round attempt's lines alone: `Command:` and `Exit:`
+    `round_check`'s, `Seconds:` the two runs' and `Waited:` the two waits' sums, its tail the
+    remote's output then the round check's, and the output's `why` saying so."""
+    root = _change(tmp_path)
+    fast, remote = "echo round-said; sleep 0.5", "echo remote-said; sleep 0.5; exit 75"
+    _remote_config(root, fast, remote)
+    _build_report(root, 1)
+    real = factory.machine_pool.machine_slots
+    waits = {"agent": 1.5, "gate": 2.0}
+
+    @contextmanager
+    def waited(root, machine, change, kind="gate", *args, **kwargs):
+        with real(root, machine, change, kind, *args, **kwargs) as (slot, _):
+            yield slot, waits[kind]
+
+    monkeypatch.setattr(factory.machine_pool, "machine_slots", waited)
+    code, out = _gate(root, capsys)
+    assert code == 0 and out["verdict"] == "PASS", out
+    assert "round_remote" in out["why"] and "75" in out["why"] and "round_check" in out["why"]
+    assert out["waited"] == 3.5 and out["seconds"] >= 1.0, out
+    folder = root / ".sdlc" / "work" / NAME
+    text = (folder / "build" / "round-1.gate.md").read_text(encoding="utf-8")
+    assert text.count("## Attempt ") == 1, text
+    lines = text.splitlines()
+    assert f"Command: {fast}" in lines and "Exit: 0" in lines and "Waited: 3.5" in lines, lines
+    [seconds] = [x for x in lines if x.startswith("Seconds: ")]
+    assert float(seconds.split()[1]) >= 1.0, seconds
+    assert lines.index("    remote-said") < lines.index("    round-said"), lines
+    # The same lines a round attempt with no remote has, no more and no fewer.
+    monkeypatch.setattr(factory.machine_pool, "machine_slots", real)
+    _round_config(root, "echo full-ran", fast)
+    assert _gate(root, capsys)[0] == 0
+    assert _attempt_keys(folder, 1) == _attempt_keys(folder, 2), text
+    assert "Scope" in _attempt_keys(folder, 1)
+
+
+def _attempt_keys(folder: Path, n: int) -> list[str]:
+    """The `Key:` names of attempt `n`'s lines in the round's gate record, in order."""
+    text = (folder / "build" / "round-1.gate.md").read_text(encoding="utf-8")
+    part = text.split(f"## Attempt {n}\n", 1)[1].split("## Attempt ", 1)[0]
+    found = [re.match(r"^(\w+):", x) for x in part.splitlines()]
+    return [m.group(1) for m in found if m]
+
+
+def test_a_remote_75_falls_back_even_where_75_is_busy(tmp_path, capsys) -> None:
+    """567 R6: with `[park] exit = 75`, the remote's 75 falls back and never parks; the round
+    check's own 75 is read for busy as today."""
+    root = _change(tmp_path)
+    busy = 'printf "SDLC-BUSY-RESOURCE: staging db\\n"; exit 75'
+    _remote_config(root, "echo round-ran", busy)
+    _on_main(root, "[machine]\nslots = 6\n[park]\nexit = 75\n")
+    _build_report(root, 1)
+    parked = root / ".sdlc" / "work" / NAME / factory.run_records.PARKED
+    code, out = _gate(root, capsys)
+    assert code == 0 and out["verdict"] == "PASS", out
+    assert not parked.exists()
+    _gate_config(root, "true", extra=f"round_check = {json.dumps(busy)}\n"
+                 f"round_remote = {json.dumps(busy)}\n")  # fmt: skip
+    code, out = _gate(root, capsys)
+    assert code == 1 and out["verdict"] == "BUSY", out
+    assert parked.is_file()
+
+
+def test_a_remote_round_gate_that_edits_the_tree_fails(tmp_path, capsys) -> None:
+    """567 R7: a remote that changes the change's files fails the attempt, whatever its exit, and
+    `round_check` doesn't run."""
+    root = _change(tmp_path)
+    ran = tmp_path / "round-ran"
+    _remote_config(root, _marker(ran), "printf more >> README.md; exit 75")
+    _build_report(root, 1)
+    code, out = _gate(root, capsys)
+    assert code == 1 and out["verdict"] == "FAIL" and out["exit"] == "75", out
+    assert out["tree"] == "changed: README.md" and not ran.exists(), out
+    assert "Tree: changed: README.md" in _attempt_lines(root / ".sdlc" / "work" / NAME)
+
+
+def test_a_remote_fallback_that_waits_past_the_slot_wait_parks(
+    tmp_path, capfd, monkeypatch
+) -> None:
+    """567 R8: a fallback whose gate slots stay held past `SLOT_WAIT` parks on `SLOT_BUSY`,
+    recording no attempt, as a gate that never got its slots does."""
+    root = _change(tmp_path)
+    remote = tmp_path / "remote-ran"
+    _remote_config(root, "echo round-ran", f"{_marker(remote)}; exit 75")
+    _build_report(root, 1)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.2)
+    machine = factory.machine_pool.machine_of(6)
+    with factory.machine_pool.machine_slots(root, machine, "009-other") as (slot, _):
+        assert slot == 0, "the gates' turn held by another gate"
+        capfd.readouterr()
+        code = factory.cmd_gate(root, "008")
+        out = json.loads(capfd.readouterr().out)
+    assert remote.exists(), "the remote ran on its agent slot"
+    assert code == 1 and out["verdict"] == "BUSY", out
+    assert out["parked"]["resource"] == factory.run_records.SLOT_BUSY["resource"], out
+    folder = root / ".sdlc" / "work" / NAME
+    assert not (folder / "build" / "round-1.gate.md").exists()
+    assert (folder / factory.run_records.PARKED).is_file()
+
+
+def test_a_remote_round_gate_never_teaches_the_gate_history(tmp_path, capsys, monkeypatch):
+    """567 R9: the remote's use and history rows name `step: remote-gate`, never `gate`; a
+    fallback's local run writes a `gate`'s."""
+    monkeypatch.setattr(factory, "HISTORY_MIN_WALL", 0)
+    root = _change(tmp_path)
+    _remote_config(root, "echo round-ran", "echo remote-ran")
+    folder = root / ".sdlc" / "work" / NAME
+    (folder / "runs").mkdir()
+    _build_report(root, 1)
+    where = factory._slot_dir(root)
+
+    def steps() -> tuple[list[str], list[str]]:
+        use = (folder / factory.run_records.MACHINE_USE).read_text(encoding="utf-8")
+        history = factory.machine_pool._history_rows(where)
+        return [json.loads(x)["step"] for x in use.splitlines()], [r["step"] for r in history]
+
+    assert _gate(root, capsys)[0] == 0
+    assert steps() == (["remote-gate"], ["remote-gate"])
+    _gate_config(root, "true", extra='round_check = "echo round-ran"\n'
+                 'round_remote = "echo remote-ran; exit 75"\n')  # fmt: skip
+    assert _gate(root, capsys)[0] == 0
+    assert steps() == (["remote-gate"] * 2 + ["gate"], ["remote-gate"] * 2 + ["gate"])
+
+
+@pytest.mark.parametrize("case", ["landing", "long"])
+def test_round_remote_never_runs_outside_a_round_check(tmp_path, capsys, monkeypatch, case):
+    """567 R10: `round_remote` runs only where `round_check` would: never at a landing, nor in a
+    round sent back to `check` by its changed paths."""
+    root = _change(tmp_path)
+    ran = tmp_path / "remote-ran"
+    _remote_config(root, "echo round-ran", _marker(ran))
+    folder = root / ".sdlc" / "work" / NAME
+    if case == "landing":
+        (folder / "reviews" / "land-1").mkdir(parents=True)
+        code, out = _run(capsys, factory.cmd_gate, root, "008", True)
+    else:
+        (root / "a-long-enough-name.txt").write_text("x\n", encoding="utf-8")
+        monkeypatch.setattr(factory, "CHANGED_MAX", 8)
+        _build_report(root, 1)
+        code, out = _gate(root, capsys)
+    assert code == 0 and out["scope"] == "full", out
+    assert not ran.exists()
 
 
 def test_every_gate_attempt_records_its_slot_wait(tmp_path, capsys) -> None:

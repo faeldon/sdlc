@@ -1170,7 +1170,8 @@ def reusable_gate(state: dict, name: str) -> dict | None:
     attempt, of its vouched round and patch gate records (`_round_sources()`, attempts newest
     first), whose `Worktree:` tree git still holds and differs from `S`'s only in the register
     and the change's own folder, is a PASS (whose tree the check left as it found it) by the base
-    branch's current `check` (scope `full`) or `round_check` (scope `round`), that ran with no
+    branch's current `check` (scope `full`) or `round_check` or `round_remote` (scope `round`,
+    567), that ran with no
     untracked path outside the change folders (`Untracked:`: a check reading git's index never
     saw it, 217 R2). An unvouched record
     is passed over, and an attempt with no `Worktree:` line never matches. The tree comparison
@@ -1190,8 +1191,10 @@ def reusable_gate(state: dict, name: str) -> dict | None:
         return None
     if found["untracked"]:
         return None  # a path the check's `git ls-files` never saw, committed since (217 R2)
-    key = "check" if found["scope"] == "full" else "round_check"
-    if found["command"] is None or found["command"] != factory._base_command(tree, base, key):
+    # 567 R11: a round attempt may have run the round check off this machine, `round_remote`.
+    keys = ("check",) if found["scope"] == "full" else ("round_check", "round_remote")
+    commands = {factory._base_command(tree, base, key) for key in keys} - {None}
+    if found["command"] is None or found["command"] not in commands:
         return None
     for other in train_live(state):
         there = state["changes"][other].get("worktree")

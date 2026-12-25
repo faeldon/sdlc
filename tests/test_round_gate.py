@@ -311,20 +311,13 @@ def test_check_remote_red_runs_nothing_else(tmp_path: Path, code: str) -> None:
     assert _steps(steps) == [HELPER]
 
 
-def test_check_remote_falls_back_to_the_round(tmp_path: Path) -> None:
-    """565 R2: when the remote couldn't run (75), the five steps of `./check.sh --round` run
-    after the helper, in order, `--round` on pytest and `SDLC_CPUS` honoured."""
+def test_check_remote_hands_75_back(tmp_path: Path) -> None:
+    """567 R12: when the remote couldn't run (75), `./check.sh --round --remote` exits 75 with no
+    step after the helper: the factory runs `round_check` here on a gate's share, and a person
+    `./check.sh --round`, never the suite inside the remote's one slot."""
     run, steps = _scratch_run(tmp_path, "--round", "--remote", STUB_EXIT="75", SDLC_CPUS="3")
-    assert run.returncode == 0, run
-    pytest_step = f"{UV}pytest -q -n 3 --dist worksteal --round"
-    assert _steps(steps) == [HELPER, *(pytest_step if " pytest " in s else s for s in STEPS)]
-
-
-def test_check_remote_fallback_still_stops_at_a_red_step(tmp_path: Path) -> None:
-    """565 R2: the fallback is the round gate itself: a red step there fails the gate."""
-    run, steps = _scratch_run(tmp_path, "--round", "--remote", STUB_EXIT="75", STUB_FAIL="*pytest*")
-    assert run.returncode != 0, run
-    assert _steps(steps) == [HELPER, *STEPS[:2], f"{STEPS[2]} --round"]
+    assert run.returncode == 75, run
+    assert _steps(steps) == [HELPER]
 
 
 @pytest.mark.parametrize(

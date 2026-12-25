@@ -29,6 +29,7 @@ than guessing. An unknown key is a warning, so a typo never passes for a setting
 [commands]
 check = "make check"                        # the gate /sdlc:ship runs on this diff; pass or fail
 round_check = "make quick"                  # the factory's build-round gate, in check's place
+round_remote = "make quick-remote"          # round_check run elsewhere, tried first; exit 75 runs round_check here
 land_rest = "make rest"                     # what round_check leaves out, for a reused landing gate
 bisect_check = "make failed"                # a red landing train's bisected prefixes, told the red
 build = "make integration"                  # the slow gate, run when a changed path matches:
@@ -629,7 +630,9 @@ kernel reports pressure. A step admitted by fit is still told its fixed weight's
 `SDLC_CPUS`, below: its share never shrinks with what it measured.
 
 The host's check and build as the factory runs them (the gate's `[commands] check`, or
-`round_check` in a build round, `factory.py check`, a landing's `[commands] build`), the
+`round_check` in a build round, `factory.py check`, a landing's `[commands] build`), a build
+round's `[commands] round_remote` with an agent's share, since it runs elsewhere (on its exit 75,
+`round_check` runs here on a gate's share), the
 acceptance checks `factory.py precheck` and `accept` run, every agent session it starts and each
 command such a session runs, and the hand gate's check (`sdlc.py gate`) run with `SDLC_CPUS` set
 to their share of the machine: the
@@ -743,15 +746,24 @@ The process's own docs live in `.sdlc/`, beside its config, so `docs/` is left t
 is it correct, pass or fail. `commands.round_check`, when you set it beside `check`, is the factory
 build round's gate in `check`'s place: a narrower check of what the round changed, run with the
 round's changed paths in `SDLC_CHANGED` (one a line) and the merge base in `SDLC_FORK`, falling
-back to `check` when a path holds a newline, the list passes 16 KB, or there is no merge base. It
-is read from the base branch alone, and ship, the hand gate and `factory.py check` still run
-`check`. A green `factory.py check` with nothing edited since stands for the round's gate, whichever
-of the two it would run, its attempt marked `From: check`. A factory landing's gate runs `check`
-too, but for a change alone on the base whose round gate passed on the tree that lands, but for
-the register and its own folder (the base moved by the register alone, no conflict resolved while
-stacking, no `[commands] build` due, and no path outside the change folders untracked as the round
-ran, since a check reading `git ls-files` never saw it): that gate is
-reused and nothing runs, or, where the round ran `round_check`, `commands.land_rest` runs in
+back to `check` when a path holds a newline, the list passes 16 KB, or there is no merge base.
+`commands.round_remote`, when you set it beside `round_check`, is that round check run somewhere
+else, on CI say, and runs first wherever `round_check` would, told the same: it holds one agent
+slot of the machine's pool while it pushes and waits, not a gate's share, and its exit decides
+the attempt, but for exit 75, which says it couldn't run. Then `round_check` runs here in the same
+attempt, on a gate's share, waiting its turn as any gate does; the attempt's `Command:` and
+`Exit:` are `round_check`'s, its time and wait the two runs' together, its output both. It is your
+contract that `round_remote` checks what `round_check` does, and never exits 75 having judged the
+build. They are read from the base branch alone, and ship, the hand gate and `factory.py check`
+still run `check`. A green `factory.py check` with nothing edited since stands for the round's gate,
+whichever of the two it would run, its attempt marked `From: check`. A factory landing's gate runs
+`check` too, but for a change alone on the base whose
+round gate passed on the tree that lands, but for the register and its own folder (the base moved
+by the register alone, no conflict resolved while stacking, no `[commands] build` due, and no path
+outside the change folders untracked as the round ran, since a check reading `git ls-files`
+never saw it): that gate is
+reused and nothing runs, or, where the round ran `round_check` (or passed on `round_remote`),
+`commands.land_rest` runs in
 `check`'s place, told the same `SDLC_CHANGED` (checked by digest) and `SDLC_FORK`. `land_rest` is
 your contract that `round_check` and `land_rest` together check what `check` does, on the same tree
 and paths; without it a round check's gate is never reused. So nothing lands unless `check`, or
@@ -2639,7 +2651,8 @@ no other figure but `classes` and `unknown`, which count every change. Every fig
 retrospective before it) give the `round` and `land` gates' attempts, each its `seconds` and
 `wait` (the slot wait and any memory wait before it, each attempt's `Waited:` line) as `n`, `median`
 and nearest-rank `p85`, and `round_check` the same over the round attempts that ran
-`commands.round_check` (their `Scope: round` line); an attempt from before `Waited:` counts in
+`commands.round_check`, or `commands.round_remote` (their `Scope: round` line, which one doesn't
+say where it ran); an attempt from before `Waited:` counts in
 `seconds` alone, and the hand gate's `build/gate.md` is in neither. The round gates' `from_check`
 counts the attempts taken from a `factory.py check` (their `From: check` line, *Configuration*),
 which are in neither `seconds` nor `wait`: that run's time is the builder's own. `machine` is those changes'
@@ -3153,7 +3166,8 @@ lines kept, and for the factory its rounds, verdicts and decisions, with an `Sdl
 reviewer: its `CHANGES` verdicts, its requests and, from a run with an arbiter, how many of them
 the arbiter `dropped`; a run from before that has no `dropped`, read as unknown; and
 `gate_fail`, the red attempts of the factory's script gate, which runs `[commands] check` (on a
-build round, `round_check` when set) from the base branch's `.sdlc/config.toml` on each build
+build round, `round_check` when set, `round_remote` first when set too) from the base branch's
+`.sdlc/config.toml` on each build
 before its review, and `check` on every change a landing gates, absent for a run with no gate
 file and read as unknown). The spec edits are read from the session transcripts, so a spec that a
 factory agent or a landing from before the patch round fixed counts none there; `Sdlc-Spec` measures that from git. Exploration
@@ -3258,7 +3272,9 @@ its caller already held (`nested`, a check inside an agent's session), the pool,
 admitted (`admitted`, `fit` or `weight`). `cpu` is a
 lower bound: a process orphaned or left in the background isn't counted. An agent session's row
 covers the session and the commands it ran. Per command, each Bash call but a
-slot-free read adds a `command` row (`Sdlc-Use: command`) and a UI review's screenshots a `shots` row, and the session's own `agent`
+slot-free read adds a `command` row (`Sdlc-Use: command`) and a UI review's screenshots a `shots` row, a round gate's
+`[commands] round_remote` a `remote-gate` row, never a `gate` one, so no gate's fit reads its
+long wait, and the session's own `agent`
 row has `weight` 0, its `nested` the weight its commands take though no caller held it, and its
 `cpu` still includes its commands', which their `command` rows count again: size `[machine] slots`
 from the `command` line, not the `agent` one. A `Close` commit made before slot-free reads were

@@ -355,8 +355,8 @@ For each change it lists `stalled: true`, read `verdicts` for it (step 2), and t
 
    - **`build`**: the round has no builder report yet, a restart's or an upgrade's included: go back
      to step 1.
-   - **`gate`**: the base branch's `commands.round_check`, else its `commands.check`, runs on the
-     build. Start no reviewer until `verdicts` says `review`.
+   - **`gate`**: the base branch's `commands.round_check` (`commands.round_remote` first), else
+     its `commands.check`, runs on the build. Start no reviewer until `verdicts` says `review`.
 
      ```bash
      uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py gate <NNN>

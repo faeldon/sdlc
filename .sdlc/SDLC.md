@@ -67,12 +67,14 @@ Here the gate is `./check.sh`: ruff, the formatter check, pytest, and `claude pl
 bare scratch repo through `uv run --script`, and `tests/test_archive.py`, which drives GitHub
 through a fake `gh`, so it stays offline. There is no slow gate: nothing here needs a real
 service. Ship's gate and CI's are `./check.sh` in full. A factory build round's gate is
-`./check.sh --round --remote`: `./check.sh --round`, which leaves out the slow scratch-repo tests
-of the landing and the retrospective unless the round touches their code (`tests/round_gate.py`),
-with its lint, format check and pytest run on GitHub Actions on the private mirror the clone's
-`git config gate.mirror` names, and the validates here. It needs the network but is never
-skipped: with no mirror set, or a remote that can't reach its gate steps, the round gate runs
-here (docs/CONTRIBUTING.md, *The round gate off this machine*). Every landing's gate is
+`./check.sh --round --remote`, the `round_remote`: `./check.sh --round`, which leaves out the slow
+scratch-repo tests of the landing and the retrospective unless the round touches their code
+(`tests/round_gate.py`), with its lint, format check and pytest run on GitHub Actions on the
+private mirror the clone's `git config gate.mirror` names, and the validates here, holding one
+agent slot while it waits. It needs the network but is never skipped: with no mirror set, or a
+remote that can't reach its gate steps, it exits 75 and the factory runs `./check.sh --round`,
+the `round_check`, here on a gate's share (docs/CONTRIBUTING.md, *The round gate off this
+machine*). Every landing's gate is
 `./check.sh` in full on this machine (no `land_rest`), so nothing lands gated on Linux alone.
 A red tip's bisected prefixes run `./check.sh --failed`, the landing's `bisect_check`: only the
 tests the tip's red record names as failed, or the whole check when it can't name them. Its pass

@@ -7,12 +7,14 @@
 check = "./check.sh"
 # A factory build round's gate: the same steps, leaving out the slow scratch-repo tests of
 # test_train.py, test_land.py and test_retro.py unless the round touches their code
-# (tests/round_gate.py), run on GitHub Actions on the private gate mirror the clone's
-# `git config gate.mirror` names: the lint, the format check and pytest there, across four
-# shards, and the validates here. With no mirror set, or a remote that can't run, the round gate
-# runs here instead (tests/remote_gate.py). No `land_rest`: a round attempt ran most of the suite
-# on Linux alone, so every landing runs `check` in full on this machine.
-round_check = "./check.sh --round --remote"
+# (tests/round_gate.py). `round_remote` runs first, on GitHub Actions on the private gate mirror
+# the clone's `git config gate.mirror` names: the lint, the format check and pytest there, across
+# four shards, and the validates here, holding one agent slot while it waits. With no mirror set,
+# or a remote that can't run, it exits 75 (tests/remote_gate.py) and the factory runs
+# `round_check` here, on a gate's share. No `land_rest`: a round attempt may have run most of the
+# suite on Linux alone, so every landing runs `check` in full on this machine.
+round_check = "./check.sh --round"
+round_remote = "./check.sh --round --remote"
 # A bisected prefix of a landing train whose tip's `check` was red: the tests that failed there,
 # when the red record names them, else the whole check (tests/failed_gate.py). Its pass only
 # settles the bisect: the tip, and whatever lands, is still gated by `check`.

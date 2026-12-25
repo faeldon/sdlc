@@ -6820,7 +6820,8 @@ def _run_check(
     gate's share, in `SDLC_CPUS`: the one function that runs a host's check and build, for `gate`
     (`capture`, its output into the record) and `check` (its output straight through to the
     caller); and `[commands] build` the same way for `gate --land --build`, once at a landing
-    train's tip, and `[commands] round_check` for a build round's `gate` (321). The host's other
+    train's tip, and `[commands] round_check` for a build round's `gate` (321), and before it, where
+    the base branch names one, `[commands] round_remote` (567). The host's other
     commands are `open-seed`'s worktree setup, `_run_setup()`, and `shots()`'s `[ui] serve` and
     `[ui] shoot`. A check's environment is `child_env(cpus)`, with `extra` over it: a round check's
     `ROUND_ENV`, given by `gate` alone. An open memo is emptied first: the host's command, or a
@@ -6962,6 +6963,53 @@ def cli_check(root: Path, args) -> int:
     return cmd_check(root, args.id)
 
 
+# What `[commands] round_remote` exits when it couldn't run (567): the round check then runs here.
+# Fixed, as a host's busy code is not: no key sets it.
+REMOTE_FALLBACK_EXIT = 75
+
+
+def _held_run(
+    held: dict, base: str, command: str, cpus: int, extra: dict | None, land: bool
+) -> dict:
+    """One run of a gate's `command` in `machine_pool.machine_slots(**held)`, told `cpus` and
+    `extra` (`_run_check()`), and what it found: its `slot` and `waited`, `code` (None on a
+    timeout or a run that didn't start), `exit_text`, `output` and `seconds`, the tree a round ran
+    on (`ran_on`, None at a landing) with its untracked count (`unseen`), and the paths it
+    `changed`, hashed (`_landing_hashes()`) right before and after this run alone, so a base that
+    moved while a second run waited is never read as an edit (567 R7). Raises `SlotWaitExpired`
+    (or `MemoryWaitExpired`) as the block is entered, having run nothing."""
+    root = held["root"]
+    with machine_pool.machine_slots(**held) as (slot, waited):
+        # Another worktree's close may have moved the base while this gate waited (326).
+        _git_forget()
+        # The tree a round's attempt ran on (484 R1): a PASS leaves it as it found it, so the
+        # tree taken before the run is the tree that passed. A landing's records none.
+        ran_on = None if land else worktree_tree(root)
+        # What a check reading git's index can't see until it is committed (484); 0 when git
+        # can't say.
+        unseen = 0 if land else _untracked_count(root) or 0
+        before = _landing_hashes(root, base)
+        start = time.monotonic()
+        try:
+            done = _run_check(root, command, True, cpus, extra)
+            code, output = done.returncode, done.stdout + done.stderr
+            exit_text = str(code)
+        except subprocess.TimeoutExpired as e:
+            # A timeout's partial output is bytes even in text mode.
+            partial = [o.decode("utf-8", "replace") if isinstance(o, bytes) else o or ""
+                       for o in (e.stdout, e.stderr)]  # fmt: skip
+            code, output = None, "".join(partial) + f"\ntimed out after {GATE_TIMEOUT}s"
+            exit_text = "timeout"
+        except OSError as e:
+            code, output, exit_text = None, f"didn't run: {e}", "didn't run"
+        seconds = round(time.monotonic() - start, 1)
+        after = _landing_hashes(root, base)
+    changed = sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
+    return {"slot": slot, "waited": waited, "code": code, "exit_text": exit_text,
+            "output": output, "seconds": seconds, "ran_on": ran_on, "unseen": unseen,
+            "changed": changed}  # fmt: skip
+
+
 def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = False) -> int:
     """`cmd_gate()`'s body, under its command's memo (`memo_call`)."""
     folder, refusal = find_change(root, ident)
@@ -7046,54 +7094,61 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
     level = "land" if land else "normal"
     machine = cfg["machine"]
     cpus = machine_pool.machine_share(machine["gate_weight"], machine["slots"])
+    # 567 R2: a round check the base branch also names a remote form of runs that first.
+    remote = _base_command(root, base, "round_remote") if scope == "round" else None
+    changed: list[str] = []
     if leaks:
         # Red with nothing run, so no slot is taken: no check's verdict could clear it (484 D6).
-        slot, waited, seconds, before, after, busy = None, 0, 0.0, {}, {}, None
+        slot, waited, seconds, busy = None, 0, 0.0, None
         code, exit_text, output = None, "leak", _leak_output(leaks)
     else:
+        runs = []
+        pool = {"root": root, "machine": machine, "change": folder.name, "level": level,
+                "record": folder}  # fmt: skip
         try:
-            with machine_pool.machine_slots(
-                root,
-                machine,
-                folder.name,
-                "gate",
-                level,
-                step="build" if build else "gate",
-                record=folder,
-            ) as (slot, waited):
-                # Another worktree's close may have moved the base while this gate waited (326).
-                _git_forget()
-                # The tree a round's attempt ran on (484 R1): a PASS leaves it as it found it, so
-                # the tree taken before the run is the tree that passed. A landing's records none.
-                ran_on = None if land else worktree_tree(root)
-                unseen = 0 if land else _untracked_count(root) or 0
-                before = _landing_hashes(root, base)
-                start = time.monotonic()
-                try:
-                    done = _run_check(root, command, True, cpus, extra)
-                    code, output = done.returncode, done.stdout + done.stderr
-                    exit_text = str(code)
-                except subprocess.TimeoutExpired as e:
-                    # A timeout's partial output is bytes even in text mode.
-                    partial = [o.decode("utf-8", "replace") if isinstance(o, bytes) else o or ""
-                               for o in (e.stdout, e.stderr)]  # fmt: skip
-                    code, output = None, "".join(partial) + f"\ntimed out after {GATE_TIMEOUT}s"
-                    exit_text = "timeout"
-                except OSError as e:
-                    code, output, exit_text = None, f"didn't run: {e}", "didn't run"
-                seconds = round(time.monotonic() - start, 1)
-                after = _landing_hashes(root, base)
+            if remote is not None:
+                # One agent slot while it pushes and waits, never a gate's share (R2), its rows
+                # apart from the gates' history (R9).
+                share = machine_pool.machine_share(1, machine["slots"])
+                held = {**pool, "kind": "agent", "step": "remote-gate"}
+                runs.append(_held_run(held, base, remote, share, extra, land))
+                # Exit 75, on time and with the tree as it found it: it couldn't run, so the round
+                # check runs here on a gate's share, admitted as any gate is (R4, R7).
+                if runs[0]["code"] == REMOTE_FALLBACK_EXIT and not runs[0]["changed"]:
+                    held = {**pool, "kind": "gate", "step": "gate"}
+                    runs.append(_held_run(held, base, command, cpus, extra, land))
+                    fallback = (
+                        f"[commands] round_remote couldn't run (exit {REMOTE_FALLBACK_EXIT}), so "
+                        "[commands] round_check ran here"
+                    )
+            else:
+                held = {**pool, "kind": "gate", "step": "build" if build else "gate"}
+                runs.append(_held_run(held, base, command, cpus, extra, land))
         except SlotWaitExpired as e:
-            # The check never ran, so it changed nothing.
-            before = after = {}
+            # The check never ran (or, after a remote's 75, never ran here), so it changed nothing.
             busy = dict(
                 run_records.MEMORY_BUSY
                 if isinstance(e, MemoryWaitExpired)
                 else run_records.SLOT_BUSY
             )
         else:
-            busy = parking.busy_of(code, output, cfg, root)
-    changed = sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
+            # 567 R5: one attempt, decided by the last run; its time and wait the runs' sums, its
+            # output theirs in order, its tree changed where either run changed it (R7).
+            last = runs[-1]
+            if remote is not None and len(runs) == 1:
+                command = remote
+            slot, code, exit_text = last["slot"], last["code"], last["exit_text"]
+            ran_on, unseen = runs[0]["ran_on"], runs[0]["unseen"]
+            seconds = round(sum(r["seconds"] for r in runs), 1)
+            waited = round(sum(r["waited"] for r in runs), 1)
+            output = "".join(
+                r["output"] + ("\n" if r["output"] and not r["output"].endswith("\n") else "")
+                for r in runs
+            )
+            changed = sorted({p for r in runs for p in r["changed"]})
+            # A remote's 75 is never a busy answer (R6): only the deciding run is read for one. A
+            # remote's 75 decides alone only when it changed the tree, which never parks.
+            busy = parking.busy_of(code, last["output"], cfg, root)
     # Busy only with the tree as the check found it: a check that edited the change and answered
     # busy is a failed attempt, or the next attempt's snapshot would take the edit in unseen.
     if busy and not changed and patch:
@@ -7163,7 +7218,12 @@ def cmd_gate(
     first line `BUILD:`; never in a build round. A build round runs `[commands] round_check` in
     `check`'s place when the base branch names both (`_round_command()`, 321), its attempt marked
     `Scope: round`, and the output names the `scope` (and `why`, when the round fell back to
-    `check`). A round attempt records the tree it ran on (`Worktree:`) and a round-scope one its
+    `check`). Where the base branch also names `[commands] round_remote`, the round check run off
+    this machine, it runs first, told the same, holding one agent slot (`step: remote-gate`), and
+    decides the attempt on any exit but `REMOTE_FALLBACK_EXIT`; on that, with the tree as it found
+    it, `round_check` runs here on a gate's weight, in the same attempt: its `Command:` and
+    `Exit:`, the two runs' seconds and waits added, both outputs in its tail and a `why` (567). A
+    round attempt records the tree it ran on (`Worktree:`) and a round-scope one its
     changed paths' digest (`Changed:`, 484 R1). With `land`, in a train, on a change whose round
     gate a landing may stand on with its remainder (`landing.land_rest_for()`), the base branch's
     `[commands] land_rest` runs in `check`'s place, its attempt `Scope: land_rest` with a
