@@ -42,19 +42,6 @@ patch round finished and was reported ready alone while 541 was minutes from REA
 Theme: landing
 Raised 2026-12-23.
 
-## [2026-12-24-2] [idea] Cut orienting.md and the build skill to a goal and the facts the scripts print
-
-The supervisor's prose is the plugin's largest: the build skill's SKILL.md is 12,744 tokens and
-its seven side files 11,062 more, and `orienting.md` (12,509 bytes) is printed whole after every
-summary. The build skill was edited by 8 of the window's 59 changes and `orienting.md` by 7. Much
-of it says how to weigh and word what the scripts already print (status, sweep, verdicts, start's
-question). Cut `orienting.md` to the goal and the reads, and the build skill's steps to what the
-script doesn't already decide, keeping every WAIT and every guard. O7 measures these tokens per
-release; watch stops and escapes at the next retrospective.
-After: 2026-12-24-1
-Theme: simplification
-Raised by the retrospective of 2026-12-24.
-
 ## [2026-12-24-3] [idea] Let the builder lay out its own review at light depth
 
 At light depth the factory runs a fixed panel (code and behaviour, test for a Tier 2, docs when a

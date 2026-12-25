@@ -1,7 +1,0 @@
-builder 1 part-run
-behaviour 2 unrun
-docs 2 unrun
-test 2 unrun
-behaviour 2 reask never-run
-behaviour land-2 never-run
-behaviour land-2 reask never-run
