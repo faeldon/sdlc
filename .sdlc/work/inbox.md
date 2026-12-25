@@ -327,3 +327,16 @@ Raised by: 553-register-behind-one-interface
 Left undone by 564-bisect-by-failing-tests, carried forward when it landed: The reviewer and arbiter prompts (`plugins/factory/agents/*.md`) say "a landing round always runs `check`". It still holds for what covers a change, the tip's `check`, but a change under a bisected tip now holds `Scope: bisect` attempts in its own `build/land-<n>.gate.md`. A landing reviewer reading that record could take one for the landing's gate; a clause naming the bisect attempt would close that. Left out: the spec doesn't name the prompts, and each is pinned.
 See .sdlc/work/564-bisect-by-failing-tests/notes.md in its commit.
 Raised 2026-12-25.
+
+## [2026-12-25-13] [bug] The board's round track shows a round that sent work back as all green
+
+`pastRow()` in `scripts/board.html` marks a past round's reviews cell done once every reviewer
+replied, whatever they said, and its arbitrate cell once the arbiter ran, so a round whose review
+said CHANGES and whose arbiter kept a change reads all green, like a clean one. It should take the
+board's amber changes tone, and the drawer's rounds table should colour its CHANGES cells the same.
+Seen on 565's B1: security said CHANGES 1, the arbiter kept 1, the track was all green.
+
+Severity: med
+Paths: scripts/board.html, tests/test_board.py, tests/test_board_browser.py
+Introduced by: 455-board-reads-at-a-glance
+Theme: board
