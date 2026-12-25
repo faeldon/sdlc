@@ -111,17 +111,6 @@ AGENTS.md's `## Architecture` is at its 400-line cap (`test_agents_md_architectu
 Theme: simplification
 Raised 2026-12-24.
 
-## [2026-12-24-13] [nit] Design philosophy points at the product doc's Principles
-
-Left undone by 549-simple-harness-rule, filed as a nit when it landed: `docs/CONTRIBUTING.md`'s *Design philosophy* covers `AGENTS.md`'s ground for a person, and doesn't point at the product doc's *Principles*. Left alone: the Approach names three docs.
-See .sdlc/work/549-simple-harness-rule/notes.md in its commit.
-
-Theme: docs
-Paths: docs/CONTRIBUTING.md
-Cost: S
-Value: low
-Raised by: 549-simple-harness-rule
-
 ## [2026-12-24-18] [idea] A register on GitHub issues, for repos on the GitHub tracker
 
 An opt-in backend: each idea and bug an issue labelled by kind, theme and priority, with `After:` as GitHub's "blocked by"; nits one issue per theme, each nit a comment; a seed's notes a comment approved at filing. Reads are cached, close's register step becomes safe to rerun, and building a seed turns its issue into the change's issue.
@@ -233,28 +222,6 @@ a requirement or a URL.
 Theme: simplification
 Raised 2026-12-25.
 
-## [2026-12-25-8] [idea] Run the build-round gate on GitHub Actions, off this machine
-
-This repo's `check.sh` gains `--remote`, and `[commands] round_check` points at it, so a factory
-build round's gate runs on GitHub Actions instead of this machine. It builds a throwaway commit of
-the worktree with a temporary index (`git commit-tree`, so no branch, index or `HEAD` moves),
-pushes it to a private gate mirror repo under `refs/gates/<id>`, dispatches a workflow that splits
-the round's tests across 4 shards on standard runners, polls it every 30 seconds or so (the API
-allows 5,000 calls an hour), exits with its result and deletes the ref. `check`, `land_rest` and
-`bisect_check` stay local, so everything that lands is still gated on this machine. Measured fit
-lowers the round gate's local weight after about 18 runs, with no plugin change. Seen 2026-12-25:
-13 round gates ran a median 9.4 min and waited a median 8.2 min for slots (50 min at worst), while
-5 landing gates ran 7.1 min and never waited. Remote, a round gate would take about 6.5–7 min
-(0.5 push, 0.5–1 runner start, 1.5 setup, about 4 of tests), at about $0.18 a gate, $90–110 a
-month at 20 a day after GitHub Pro's $18. GitHub Free runs 20 jobs at once, so 5 gates at once at
-4 shards. The private mirror keeps work in progress and run records off the public repo, and the
-leak scan stays ahead of anything public. Its intent must answer one design question: this is a
-push that no question stands behind, to a scratch ref on a private mirror. If gates on an idle
-machine come out slower, a later change can let the factory run the remote form only when the gate
-would wait (`[commands] round_check_remote`).
-Theme: machine
-Raised 2026-12-25.
-
 ## [2026-12-25-9] [nit] drop `_wrong()`'s unused `role` parameter and its caller in `_judged()`
 
 Left undone by 563-behaviour-evidence-by-what-ran, filed as a nit when it landed: `evidence._wrong()` keeps a `role` parameter it no longer reads, now that its `RUNS_THE_CHANGE` branch is gone (563): drop it with its one caller in `_judged()`.
@@ -323,3 +290,13 @@ Severity: med
 Paths: scripts/board.html, tests/test_board.py, tests/test_board_browser.py
 Introduced by: 455-board-reads-at-a-glance
 Theme: board
+
+## [2026-12-25-14] [nit] The privacy check goes to `GH_HOST` when it is set, but the push always goes to github.com.
+
+Raised by the security review of 565-remote-round-gate, round 2: tests/remote_gate.py:333: The privacy check goes to `GH_HOST` when it is set, but the push always goes to github.com. Pin the call with `--hostname github.com` so the check and the push name the same host
+
+Theme: robustness
+Paths: tests/remote_gate.py
+Cost: S
+Value: med
+Raised by: 565-remote-round-gate (contract)
