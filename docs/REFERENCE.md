@@ -1641,7 +1641,7 @@ no slot, reads no memory and is told every core. With it, the hand gate waits it
 behind any landing's gate. It prints its place after its waiting line (`NNN-slug: place 2 in line
 for 7 gate slots (normal; 0 open changes wait on it; waited 12s)`), and `/sdlc:status` lists the
 whole line under `Gate queue`, each step's kind and weight with it, and why it waits (`slots
-full`, `memory pressure`, `cores busy`, or `cause unknown` for a step that doesn't say), while
+full`, `memory pressure`, `cores reserved`, or `cause unknown` for a step that doesn't say), while
 any step waits (`plugins/factory/README.md`, *The gate queue*). While any step holds
 slots, `status` also prints `Machine: <used> of <slots> slots in use (…); slots by measured fit <n>,
 by fixed weight <n>`, ending with the last reading's figures, each only when read, then its age:

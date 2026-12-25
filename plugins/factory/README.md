@@ -440,7 +440,8 @@ spec.
   Those weights are the ceiling and the fallback; a step is admitted by **measured fit** where it
   can be. Every measured block appends the cores it used (its CPU seconds over its wall seconds) to
   `sdlc-factory-machine-history.jsonl` in the git common dir, by step and level (a round's gate
-  and a landing's apart), whether or not the change has a `runs/`; a block that held under 2
+  and a landing's apart, and an agent's commands by size, a `suite` that runs the whole suite apart
+  from a `small` one, `command_kind()`), whether or not the change has a `runs/`; a block that held under 2
   seconds (a command that never started, an instant failure) adds none, so it can't pull its
   step's measure down. A step whose step and level have
   5 runs there, on a machine that gives a CPU reading (the load average, and on Linux CPU pressure
@@ -448,7 +449,7 @@ spec.
   runs needs, never more than its fixed weight, and starts once that many cores fit under the
   usable cores beside what the other live steps use (the larger of the load and the cores their
   holds declare). Otherwise it waits on the same `SLOT_WAIT` clock, printing `NNN-slug: waiting
-  for cores (9.5 of 10 in use, this step needs 2.0)` once, and past it gives up as a slot wait
+  for cores (1.0 of 10 reserved, load 9.5; this step needs 2.0)` once, and past it gives up as a slot wait
   does. A step alone in the pool never waits on cores unless a step ahead of it in line is waiting
   for them, nor does a check inside an agent's session (its session, or per command the command that runs
   it, holds a slot for it), and the
@@ -481,7 +482,9 @@ spec.
   else the harness runs that way
   (a host's hook, an MCP server) runs as it would, holding nothing, as the session itself holds
   nothing while it thinks. So a gate waits only behind commands that are running, never behind a
-  session thinking. Bash permission rules match the agent's own command, not the wrapper, as seen on
+  session thinking. Admitted by measured fit, a command reserves what commands of its own size have
+  used (`command_kind()`): a `suite` (`check.sh`, `factory.py check`, or `pytest` given no test path
+  or `-n` above 1) what full runs used, any other command what small ones used, about a core. Bash permission rules match the agent's own command, not the wrapper, as seen on
   Claude Code 2.1.346: a recorded capture (`tests/fixtures/shell-prefix/permissions.json`) shows
   an `allow`, `deny` and `ask` rule each binding as it would with no prefix, so a host's Bash
   `allow` rules leave holds per command, and nothing is newly allowed or refused in what that
@@ -552,7 +555,7 @@ spec.
   level changes: `NNN-slug: place 2 in line for an agent slot (normal; 1 open changes wait on it;
   waited 40s)`. A waiting step writes why into its ticket each time the reason changes: `slots`
   while the slots it needs aren't free, `memory` while they are but the machine reports pressure,
-  `cpu` while they are but, admitted by measured fit, its cores don't fit (`cores busy`). A step
+  `cpu` while they are but, admitted by measured fit, its cores don't fit (`cores reserved`). A step
   admitted by fit waits in line at its fit weight; a reading that fails rewrites its ticket to its
   fixed weight. The order is never changed: a step reads the cores where it reads memory.
   `sdlc.py status` lists the line under `Gate queue`, each step's kind, weight and cause with it,

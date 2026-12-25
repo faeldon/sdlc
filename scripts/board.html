@@ -1400,7 +1400,7 @@ function remoteSection(theirs, note) {
 }
 
 // Why a step waits for the machine (359), in the words `status` says (`sdlc.py`'s `CAUSE_WORDS`).
-const CAUSE_WORDS = { slots: "slots full", memory: "memory pressure", cpu: "cores busy", unknown: "cause unknown" };
+const CAUSE_WORDS = { slots: "slots full", memory: "memory pressure", cpu: "cores reserved", unknown: "cause unknown" };
 
 // A card's wait for the machine (359 R8, 455 R21), from `c.machine_wait` alone, on one line: an
 // hourglass, its place in the gate queue and the slots it waits to take, why, by its icon, and

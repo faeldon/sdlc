@@ -53,14 +53,20 @@ where all of them pass. If any check fails, it waits and tries again on the next
 3. **Its cores fit. This check applies only to a step admitted by measured fit.** Each step that
    held its slots long enough to measure records the cores it actually used in
    `sdlc-factory-machine-history.jsonl` in the git common dir, by step and level. A round's gate
-   and a landing's gate are kept apart. Once a step's step and level have enough runs there, and
+   and a landing's gate are kept apart. An agent's commands are kept apart by their size, too
+   (`command_kind()`): a `suite` runs the whole suite (`check.sh`, `factory.py check`, or `pytest`
+   given no test path or more than one worker by `-n`), and every other command is `small`. So a
+   quick `ruff check` books what small commands have used, about a core, and a full run what full
+   runs have used. A suite also counts the history's `command` rows written before commands had a
+   size, so it keeps the conservative estimate from its first run; a small command with too
+   little history of its own falls back to its fixed weight. Once a step's step and level have enough runs there, and
    the machine gives a CPU reading (`cpu_reading()`: the load average, and on Linux CPU pressure
    too), the step is **admitted by measured fit**:
    - it books only the slots its measured cores need (`measured_cores()`, then `fit_weight()`),
      never more than its fixed weight;
    - it starts only once those cores fit under the usable cores (`usable_cores()`) beside what
      is already busy. *Busy* is the larger of two numbers: the load average, and the cores the
-     other live holds declare (`_cpu_busy()`). Cores owed to a step ahead of it in the queue are
+     other live holds declare (`_reserved_cores()`). Cores owed to a step ahead of it in the queue are
      added on top (`_waiting_cores()`).
 
    A step with no history, too little history, or no CPU reading (Windows has none) is admitted
@@ -166,8 +172,10 @@ each only when read, `, stalled` after the CPU's when Linux says so and `, press
 - `slots full`: the slots it needs aren't free, because other steps have booked them or a step
   ahead in line is owed them.
 - `memory pressure`: its slots are free, but the machine reports memory pressure.
-- `cores busy`: its slots are free, but it was admitted by measured fit and its cores don't fit
-  beside the load (or beside the other holds' declared cores, or cores owed to steps ahead).
+- `cores reserved`: its slots are free, but it was admitted by measured fit and its cores don't
+  fit beside the cores the other holds reserve, or beside the load, or cores owed to steps ahead.
+  It says *reserved* because the reservation, not load you could find in `top`, is what usually
+  holds it.
 - `cause unknown`: a ticket from a writer that didn't say.
 
 **The `waiting for …` messages** a step prints, once each, on stderr:
@@ -176,9 +184,10 @@ each only when read, `, stalled` after the CPU's when Linux says so and `, press
 - `NNN-slug: waiting for an agent slot (4 of the 4 slots agents may hold in use; 4 of 10 in the
   pool)`: an agent names its own room first, because agents may never hold the whole pool.
 - `NNN-slug: waiting for memory (the machine reports memory pressure)`: memory.
-- `NNN-slug: waiting for cores (9.5 of 10 in use, this step needs 2.0)`: cores. Here
-  `in use` means busy as the admission path computes it, including owed cores, not booked slots.
-  On Linux, while CPU pressure says the CPU is stalled, it ends `; CPU is stalled)`.
+- `NNN-slug: waiting for cores (1.0 of 10 reserved, load 9.5; this step needs 2.0)`: cores.
+  `reserved` is the cores the other live holds declare plus those owed to steps ahead in line,
+  and `load` the load average; the step waits while the larger of the two, plus what it needs,
+  is over the usable cores. On Linux, while CPU pressure says the CPU is stalled, it ends `; CPU is stalled)`.
 - `NNN-slug: no CPU reading now, so this step waits on its fixed weight: 7 gate slots`: a step
   admitted by measured fit that finds no CPU reading waits on its fixed weight from then on.
 - `NNN-slug: place 2 in line for an agent slot (normal; 1 open changes wait on it; waited 40s)`:
@@ -194,7 +203,7 @@ machine's slots stayed short for 301.4s, so the command didn't run`.
 ## Worked cases
 
 **Free slots, and nothing starts.** The strip's meter shows one slot booked, and six agent commands
-wait with `cores busy`. This is correct. The commands were admitted by measured fit, so each needs
+wait with `cores reserved`. This is correct. The commands were admitted by measured fit, so each needs
 its cores to fit under the 10 usable cores beside the load average. The 1-minute load average
 was 12 to 15, for two reasons:
 
@@ -245,4 +254,4 @@ the CPU.
   - the retrospective's cores-used and wait figures, by step and by cause.
 
   A step that uses well under its share most of the time points to a pool that could be larger.
-  Long `cores busy` waits with low slot use point to load the factory doesn't book.
+  Long `cores reserved` waits with low slot use point to load the factory doesn't book.

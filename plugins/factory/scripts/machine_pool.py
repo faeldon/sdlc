@@ -10,10 +10,11 @@ git common dir, held on an open descriptor the OS frees however the step ends (`
 (`step_weight()`): a gate and an accept `GATE_SHARE` of it, an agent 1, a UI reviewer 2, each
 between 1 and the pool. A step admitted by measured fit takes `fit_weight()` instead, its cores'
 share of the pool from the 90th percentile of its step and level's last runs in `MACHINE_HISTORY`
-(`measured_cores()`), never above its fixed weight, and falls back to the fixed weight with no
-history or no CPU reading. A gate on its fixed weight holds the gates' one turn, slot 0
-(`gate_turns()`); an agent locks only the top of the pool (`slot_range()`), so a check inside its
-session always finds the rest. Each step is told its share in `SDLC_CPUS` (`machine_share()`).
+(an agent's command's of its size, 566; `measured_cores()`), never above its fixed weight, and
+falls back to the fixed weight with no history or no CPU reading. A gate on its fixed weight
+holds the gates' one turn, slot 0 (`gate_turns()`); an agent locks only the top of the pool
+(`slot_range()`), so a check inside its session always finds the rest. Each step is told its
+share in `SDLC_CPUS` (`machine_share()`).
 
 **The queue.** A step that waits leaves a ticket beside the slots, its lock taken before its
 content is written, so a ticket no process holds is a step gone. A freed slot goes by
@@ -310,7 +311,10 @@ def _use_start() -> tuple[tuple[float, int] | None, float, str]:
     return _children_usage(), time.monotonic(), factory._utc_now()
 
 
-def _use_end(record: Path | None, start: tuple, fields: dict, where: Path | None = None) -> None:
+def _use_end(
+    record: Path | None, start: tuple, fields: dict, where: Path | None = None,
+    size: str | None = None,
+) -> None:  # fmt: skip
     """Add a held block's use to its change's `MACHINE_USE` (360 R1): `fields` (step, kind,
     level, share, weight, nested, pool, admitted) with when it ran, its `wall` and `cpu` seconds,
     and `peak_kb`, null unless the block raised the children's peak (R2). Nothing with no
@@ -319,7 +323,8 @@ def _use_end(record: Path | None, start: tuple, fields: dict, where: Path | None
     (the hand gate, the board, `status`), so a `check` on a change built by hand leaves it as it
     was. And, with `where`, the git common dir, its cores added to `MACHINE_HISTORY` first, with
     or without a `record` (366 R4), so a `check` by hand teaches the history too, but only for a
-    block that held `HISTORY_MIN_WALL` or longer (375)."""
+    block that held `HISTORY_MIN_WALL` or longer (375), its `size` beside `step` when given
+    (566)."""
     keep = record is not None and (record / factory.run_records.MACHINE_USE).parent.is_dir()
     if not keep and where is None:
         return
@@ -332,6 +337,7 @@ def _use_end(record: Path | None, start: tuple, fields: dict, where: Path | None
         cpu = round(max(0.0, after[0] - before[0]), 3)
         if where is not None and wall >= factory.HISTORY_MIN_WALL:
             _append_history(where, {"step": fields["step"], "level": fields["level"],
+                                    **({"size": size} if size else {}),
                                     "cores": round(cpu / wall, 3),
                                     "at": factory._utc_now()})  # fmt: skip
         if not keep:
@@ -349,7 +355,8 @@ def _use_end(record: Path | None, start: tuple, fields: dict, where: Path | None
 
 def _append_history(where: Path, row: dict) -> None:
     """Add `row` to `MACHINE_HISTORY` in `where` (366 R4), and past `HISTORY_BYTES` rewrite it,
-    atomically, keeping the last `HISTORY_ROWS` rows of each `(step, level)` in order. A trim that
+    atomically, keeping the last `HISTORY_ROWS` rows of each `(step, level, size)` in order (566:
+    a row with no size is its own key, so the old rows a suite reads are kept apart). A trim that
     races another step's append may drop that row: history is a measure, never a verdict. A
     failure of any kind writes nothing more and raises nothing."""
     path = where / factory.MACHINE_HISTORY
@@ -361,7 +368,7 @@ def _append_history(where: Path, row: dict) -> None:
         counts: dict[tuple, int] = {}
         kept = []
         for old in reversed(rows):
-            key = (old.get("step"), old.get("level"))
+            key = (old.get("step"), old.get("level"), old.get("size"))
             counts[key] = counts.get(key, 0) + 1
             if counts[key] <= factory.HISTORY_ROWS:
                 kept.append(old)
@@ -474,7 +481,7 @@ def _take_place(
 def machine_slots(
     root: Path, machine: dict, change: str, kind: str = "gate", level: str = "normal",
     held: int = 0, *, step: str | None = None, record: Path | None = None,
-    wait: float | None = None,
+    wait: float | None = None, size: str | None = None,
 ) -> Iterator[tuple[int | None, float]]:  # fmt: skip
     """Hold a step's weight in the machine's pool for the `with` block (355 R4), waiting its turn
     in the queue (309) and until the machine reports no memory pressure, and yield the first slot
@@ -502,12 +509,14 @@ def machine_slots(
     no wait and no lock, and changes no weight, share or slot taken (R6).
 
     Admitted by measured fit (366): as it enters, with `measured_cores()` of its step and level
-    from `MACHINE_HISTORY` and a CPU reading (`cpu_reading()`), its weight is `fit_weight()` of
-    them, never above the fixed one, and once its slots are free it starts only while the CPU is
-    not stalled and the cores in use (`_cpu_busy()`, with those the steps ahead of it in line wait
-    for on CPU, `_waiting_cores()`, so it never overtakes them) plus its own fit `usable_cores()`;
-    else it lets them go, says `cpu` and its cores on its ticket and `waiting for cores` once, and
-    reads again every `CPU_POLL`, on the same clock, past which it is a `SlotWaitExpired`. Alone in
+    (and `size`, an agent's command's kind, 566, which its history row keeps) from
+    `MACHINE_HISTORY` and a CPU reading (`cpu_reading()`), its weight is `fit_weight()` of them,
+    never above the fixed one, and once its slots are free it starts only while the CPU is not
+    stalled and the cores in use (the larger of the load and `_reserved_cores()`, with those the
+    steps ahead of it in line wait for on CPU, `_waiting_cores()`, so it never overtakes them)
+    plus its own fit `usable_cores()`; else it lets them go, says `cpu` and its cores on its
+    ticket and `waiting for cores` once (the cores reserved and the load, 566), and reads again
+    every `CPU_POLL`, on the same clock, past which it is a `SlotWaitExpired`. Alone in
     the pool it never waits on cores (R7) but behind a step ahead of it in line waiting for them,
     which then has none ahead and starts, so every CPU wait ends; nor does a check inside an
     agent's session (`held`).
@@ -533,7 +542,7 @@ def machine_slots(
     # for it: a step admitted by weight reads none, and keeps none.
     cores, seen = None, None
     if where is not None and need > 0:
-        cores = measured_cores(_history_rows(where), used["step"], level)
+        cores = measured_cores(_history_rows(where), used["step"], level, size)
         if cores is not None and (seen := _read_cpu()) is None:
             cores = None
     fixed_need = need
@@ -545,7 +554,7 @@ def machine_slots(
         try:
             yield None, 0.0
         finally:
-            _use_end(record, measured, used, where)
+            _use_end(record, measured, used, where, size)
         return
     kind = "agent" if kind == "ui-agent" else kind
     what = _slots_text(kind, need)
@@ -628,17 +637,17 @@ def machine_slots(
                     print(f"{change}: no CPU reading now, so this step waits on its fixed "
                           f"weight: {what}", file=sys.stderr, flush=True)  # fmt: skip
                     continue
-                busy = _cpu_busy(where, reading, slots)
+                reserved = _reserved_cores(where, slots)
                 # A step waiting for cores ahead in line is owed them first: its declared cores
                 # count as in use, so a lighter step behind never overtakes it on CPU (R9).
                 owed = _waiting_cores(where, queue[:place])
-                if busy is None:
+                if reserved is None:
                     # Alone in the pool it starts whatever the reading says (R7), but only with
                     # no step ahead waiting for cores: the first of those has none ahead of it,
                     # so it starts, and every CPU wait still ends.
                     busy, short, stalled = reading["load"] + owed, owed > 0, False
                 else:
-                    busy, stalled = busy + owed, reading["stalled"]
+                    busy, stalled = max(reading["load"], reserved) + owed, reading["stalled"]
                     short = stalled or busy + cores > usable_cores()
                 if short:
                     for k in taken or []:
@@ -649,9 +658,10 @@ def machine_slots(
                     charge("cpu")
                     if not cpu_said:
                         stall = "; CPU is stalled" if stalled else ""
-                        print(f"{change}: waiting for cores ({busy:.1f} of {usable_cores()} in "
-                              f"use, this step needs {cores:.1f}{stall})", file=sys.stderr,
-                              flush=True)  # fmt: skip
+                        booked = (reserved or 0.0) + owed
+                        print(f"{change}: waiting for cores ({booked:.1f} of {usable_cores()} "
+                              f"reserved, load {reading['load']:.1f}; this step needs "
+                              f"{cores:.1f}{stall})", file=sys.stderr, flush=True)  # fmt: skip
                         cpu_said = True
                     if time.monotonic() - start >= limit:
                         charge(None)
@@ -695,7 +705,7 @@ def machine_slots(
         try:
             yield taken[0], waited
         finally:
-            _use_end(record, measured, used, where)
+            _use_end(record, measured, used, where, size)
             if hold_token is not None:
                 records = factory.run_records
                 _drop_pair(where / records.HOLD_NAME.format(hold_token),
@@ -726,11 +736,12 @@ def _read_cpu() -> dict | None:
     return {"load": float(load), "stalled": stalled}
 
 
-def _cpu_busy(where: Path, reading: dict, slots: int) -> float | None:
-    """The cores in use now, for a step admitted by fit (366 R6, R7): the larger of the load and
-    the cores every other live hold declares (`read_hold()`'s, an older writer's estimated from
-    its weight, R12). None while no other live hold exists: a lone step waits on CPU only behind a
-    step ahead in line waiting for cores (`_waiting_cores()`)."""
+def _reserved_cores(where: Path, slots: int) -> float | None:
+    """The cores every other live hold declares, for a step admitted by fit (366 R6, R7):
+    `read_hold()`'s, an older writer's estimated from its weight (R12). The cores in use are the
+    larger of these and the load; the wait's line names the two apart (566). None while no other
+    live hold exists: a lone step waits on CPU only behind a step ahead in line waiting for cores
+    (`_waiting_cores()`)."""
     head, tail = factory.run_records.HOLD_NAME.split("{}")
     total, found = 0.0, False
     try:
@@ -750,7 +761,7 @@ def _cpu_busy(where: Path, reading: dict, slots: int) -> float | None:
         found = True
         cores = hold["cores"]
         total += cores if cores is not None else usable_cores() * hold["weight"] / max(1, slots)
-    return max(reading["load"], total) if found else None
+    return total if found else None
 
 
 def _waiting_cores(where: Path, ahead: list[dict]) -> float:
@@ -814,13 +825,17 @@ def _row_cores(row: object) -> float | None:
     return value if value >= 0 and value != float("inf") and value == value else None
 
 
-def measured_cores(rows: list, step: str, level: str) -> float | None:
+def measured_cores(rows: list, step: str, level: str, size: str | None = None) -> float | None:
     """The cores a step of `step` at `level` has used (366 R1): of the rows of that step and level
     whose cores read (`_row_cores()`), the last `HISTORY_ROWS`, and their `HISTORY_PERCENTILE`th
-    percentile by nearest rank; None with fewer than `HISTORY_MIN`. Pure."""
+    percentile by nearest rank; None with fewer than `HISTORY_MIN`. Pure. An agent's command of a
+    `size` (566) reads only rows of that size, but a `suite` also reads the rows with none, the
+    ones written before commands had sizes, so it keeps their conservative measure."""
+    sizes = {size, None} if size in (None, "suite") else {size}
     found = []
     for row in rows:
-        if isinstance(row, dict) and row.get("step") == step and row.get("level") == level:
+        if (isinstance(row, dict) and row.get("step") == step and row.get("level") == level
+                and row.get("size") in sizes):  # fmt: skip
             cores = _row_cores(row)
             if cores is not None:
                 found.append(cores)

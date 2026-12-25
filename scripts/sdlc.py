@@ -8352,7 +8352,7 @@ MENDING_WAYS = ("mend", "reask")
 
 
 # Why a step waits for the machine (359 R6, R8), in the words `status` and the board's card say.
-CAUSE_WORDS = {"slots": "slots full", "memory": "memory pressure", "cpu": "cores busy",
+CAUSE_WORDS = {"slots": "slots full", "memory": "memory pressure", "cpu": "cores reserved",
                "unknown": "cause unknown"}  # fmt: skip
 
 

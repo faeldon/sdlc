@@ -6496,7 +6496,8 @@ SDLC_CPUS = "SDLC_CPUS"
 MACHINE_HELD = "SDLC_MACHINE_HELD"
 
 
-# Admission by measured fit (366): what a step's `(step, level)` has used, from the history every
+# Admission by measured fit (366): what a step's `(step, level)` has used (an agent's command's by
+# its size too, `command_kind()`, 566), from the history every
 # measured block adds to (`MACHINE_HISTORY`, in the git common dir, R4): the 90th percentile by
 # nearest rank of its last `HISTORY_ROWS` runs, once `HISTORY_MIN` exist (R1). High on purpose:
 # 360's CPU figure is a lower bound. A measure, never a verdict: it is not vouched, and a fit weight
@@ -9241,14 +9242,15 @@ def _agent_shell(command: str) -> list[str]:
 @contextmanager
 def command_hold(
     root: Path, machine: dict, change: str, level: str = "normal", record: Path | None = None,
-    wait: float | None = None,
+    wait: float | None = None, size: str | None = None,
 ) -> Iterator[tuple[int | None, float]]:  # fmt: skip
     """`machine_slots()` for one of an agent's commands (R5): an agent's weight, kind `agent`,
     step `command`, at the session's `level`, its wait and use recorded in `record`, the change
-    folder, when there is one; past `wait` (`COMMAND_WAIT` when not given), `SlotWaitExpired`."""
+    folder, when there is one; past `wait` (`COMMAND_WAIT` when not given), `SlotWaitExpired`.
+    Measured by its `size`, `command_kind()`'s, when given (566)."""
     with machine_pool.machine_slots(
         root, machine, change, "agent", level, step="command", record=record,
-        wait=COMMAND_WAIT if wait is None else wait,
+        wait=COMMAND_WAIT if wait is None else wait, size=size,
     ) as got:  # fmt: skip
         yield got
 
@@ -9319,6 +9321,82 @@ def slot_free(script: str, root: Path, cwd: Path) -> bool:
     return True
 
 
+# An agent's command sized by its kind (566): what a `suite` and a `small` one have used are
+# measured apart, so a quick command never reserves what a full run used. The words that end one
+# command in a script, and `pytest`'s short options that take the next word as their value.
+COMMAND_ENDS = frozenset({"&&", "||", ";", "|", "&", "(", ")", ";;", "|&"})
+PYTEST_VALUED = frozenset({"-k", "-m", "-p", "-o", "-c", "-W", "--dist", "--maxfail", "--tb",
+                           "--rootdir", "--deselect", "--ignore", "--basetemp", "--durations",
+                           "-r"})  # fmt: skip
+
+
+def _script_words(script: str) -> list[str]:
+    """`script`'s words, each `&&`, `|` or `;` a word of its own, and each word after `eval` read
+    as a script of its own in its place; quoting that won't parse falls back to plain splitting."""
+    try:
+        lexer = shlex.shlex(script, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        lexer.commenters = ""
+        words = list(lexer)
+    except ValueError:
+        words = script.split()
+    out: list[str] = []
+    for i, word in enumerate(words):
+        if i and words[i - 1] == "eval":
+            out += [";", *_script_words(word), ";"]
+        else:
+            out.append(word)
+    return out
+
+
+def _pytest_suite(args: list[str]) -> bool:
+    """Whether `pytest` given `args` runs the whole suite: no test path, or `-n` above 1. A
+    redirect (`>`, `2>&1`) and its target are skipped, and a bare word is a test path only when it
+    looks like one (a `/`, a `::` or a `.py` end), so an option's value no `PYTEST_VALUED` names
+    (`--cov src`) never reads as one: an unknown word errs to the suite, the conservative side."""
+    path, workers, k = False, None, 0
+    while k < len(args):
+        word = args[k]
+        if set(word) <= set("<>&|") and set(word) & set("<>"):
+            k += 1  # a redirect's operator: its target is the next word
+        elif word in ("-n", "--numprocesses"):
+            k += 1
+            workers = args[k] if k < len(args) else ""
+        elif word.startswith("--numprocesses="):
+            workers = word.split("=", 1)[1]
+        elif word.startswith("-n"):
+            workers = word[2:].lstrip("=")
+        elif word in PYTEST_VALUED:
+            k += 1
+        elif not word.startswith("-") and ("/" in word or "::" in word or word.endswith(".py")):
+            path = True
+        k += 1
+    many = workers is not None and not (workers.isdigit() and int(workers) <= 1)
+    return not path or many
+
+
+def command_kind(script: str) -> str:
+    """An agent's command's kind (566): `suite` when any command in `script` runs the whole
+    suite, a `check.sh`, `factory.py check`, or `pytest` (`python -m pytest` too) given no test
+    path or more than one worker by `-n` (`auto` included); else `small`. Pure."""
+    words = _script_words(script)
+    for i, word in enumerate(words):
+        name = PurePosixPath(word).name
+        if name == "check.sh":
+            return "suite"
+        if name == "factory.py" and words[i + 1 : i + 2] == ["check"]:
+            return "suite"
+        if name == "pytest":
+            args = []
+            for later in words[i + 1 :]:
+                if later in COMMAND_ENDS:
+                    break
+                args.append(later)
+            if _pytest_suite(args):
+                return "suite"
+    return "small"
+
+
 def _run_unheld(command: str) -> int:
     """A script run as it would run without the prefix, holding nothing, as the session holds
     nothing either (R2): one the harness runs through the prefix that is no Bash call (a host's
@@ -9337,7 +9415,8 @@ def cmd_command_run(
     """Run a script a per-command session's prefix hands over (R5). The Bash tool's script
     (`BASH_TOOL_RE`) is noted in the session's `log`. A slot-free read (`slot_free()`, 560) then
     runs at once, outside the pool; any other runs holding an agent's weight of the
-    machine's pool: in this process's working directory, with its stdin, stdout and stderr,
+    machine's pool, measured by its kind (`command_kind()`, 566): in this process's working
+    directory, with its stdin, stdout and stderr,
     through `_agent_shell()`, its environment `child_env()` with `SDLC_CPUS` its share and
     `MACHINE_HELD` its weight, and exits with its exit (`128 + n` for a signal). Nothing of the
     wait is printed (R6). Past `COMMAND_WAIT` the command never runs: one line on stderr, and
@@ -9359,7 +9438,9 @@ def cmd_command_run(
         with ExitStack() as stack:
             with redirect_stderr(open(os.devnull, "w", encoding="utf-8", newline="\n")) as sink:
                 try:
-                    stack.enter_context(command_hold(root, machine, change, level, record))
+                    stack.enter_context(command_hold(
+                        root, machine, change, level, record, size=command_kind(command)
+                    ))  # fmt: skip
                 finally:
                     sink.close()
             sys.stdout.flush()

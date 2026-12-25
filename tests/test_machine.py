@@ -3761,7 +3761,8 @@ def test_a_step_waits_while_its_cores_dont_fit(tmp_path, monkeypatch, capsys) ->
     assert waited > 0 and slot == 1 and hold["admitted"] == "fit", hold
     assert len(read) == 5 and noted == ["cpu"], (read, noted)
     err = capsys.readouterr().err
-    assert err.count("008-x: waiting for cores (9.5 of 10 in use, this step needs 2.0)") == 1, err
+    said = "008-x: waiting for cores (1.0 of 10 reserved, load 9.5; this step needs 2.0)"
+    assert err.count(said) == 1, err
 
 
 def test_a_lone_step_never_waits_on_cpu(tmp_path, monkeypatch) -> None:
@@ -3922,8 +3923,8 @@ def test_a_hold_says_how_it_was_admitted(tmp_path, monkeypatch) -> None:
     fd = os.open(where / factory.run_records.HOLD_LOCK.format("1-old"), os.O_RDWR | os.O_CREAT)
     try:
         assert factory._try_lock(fd)
-        # 10 cores times 4 of 10 slots: 4.0, over a load of 1.0.
-        assert factory.machine_pool._cpu_busy(where, {"load": 1.0, "stalled": False}, 10) == 4.0
+        # 10 cores times 4 of 10 slots: 4.0.
+        assert factory.machine_pool._reserved_cores(where, 10) == 4.0
     finally:
         os.close(fd)
 
@@ -3978,7 +3979,8 @@ def _held_by(change: str, cores: float, kind: str = "gate", weight: int = 1) -> 
 def test_declared_cores_count_above_the_load(tmp_path, monkeypatch, capsys, second, waits):
     """366 R6, R7: the cores in use are the larger of the load and the sum the live holds
     declare: with 5 and 4 declared on a load of 0, a step measured at 2 waits, saying `9.0 of 10
-    in use`; with 5 and 3 it fits exactly and starts; a dead hold declaring 100 counts nothing."""
+    reserved, load 0.0` (566); with 5 and 3 it fits exactly and starts; a dead hold declaring
+    100 counts nothing."""
     root, machine = _fit_pool(tmp_path, monkeypatch)
     monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
     _seed(root, "gate", "normal", 2.0)
@@ -3996,7 +3998,8 @@ def test_declared_cores_count_above_the_load(tmp_path, monkeypatch, capsys, seco
             with factory.machine_pool.machine_slots(root, machine, "008-x") as (_, waited):
                 assert waited == 0.0
     err = capsys.readouterr().err
-    assert ("008-x: waiting for cores (9.0 of 10 in use, this step needs 2.0)" in err) is waits
+    assert ("008-x: waiting for cores (9.0 of 10 reserved, load 0.0; this step needs 2.0)"
+            in err) is waits  # fmt: skip
 
 
 @pytest.mark.parametrize("others", [False, True])
@@ -4814,3 +4817,136 @@ def test_process_list_reads_ps(monkeypatch) -> None:
         lambda argv, **kw: subprocess.CompletedProcess(argv, 1, LINUX_PS, ""),
     )
     assert factory.machine_pool.process_list() is None, "a non-zero exit is no list"
+
+
+# ---------------------------------------------------------------- 566: commands sized by kind
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(("command", "kind"), [
+    ("./check.sh", "suite"),
+    ("cd /x && bash check.sh 2>&1 | tail -5", "suite"),
+    ("uv run --quiet --script /p/plugins/factory/scripts/factory.py check 566", "suite"),
+    ("uv run --group dev pytest -q", "suite"),
+    ("uv run --group dev pytest -q -n auto --dist worksteal", "suite"),
+    ("uv run --group dev pytest tests/test_x.py -nauto", "suite"),
+    ("python -m pytest -k drafts", "suite"),
+    ("uv run --group dev pytest -q -m portable", "suite"),
+    ("pytest > out.txt", "suite"),
+    ("pytest -q 2>&1 | tail", "suite"),
+    ("pytest -q >> /tmp/out/run.log 2> /tmp/err.log", "suite"),
+    ("pytest -q --cov src", "suite"),
+    ("pytest --junitxml r.xml", "suite"),
+    ("pytest tests -q", "suite"),
+    ("pytest tests/test_x.py > /tmp/out.txt", "small"),
+    ("uv run --group dev pytest tests/test_x.py -q -n 1", "small"),
+    ("uv run --group dev pytest tests/test_x.py::test_y -q", "small"),
+    ("uv run --group dev pytest -n 0 tests/test_x.py", "small"),
+    ("uv run --group dev ruff check .", "small"),
+    ("git status --short", "small"),
+    ("uv run --quiet --script /p/plugins/factory/scripts/factory.py checks 566", "small"),
+    ("echo 'unclosed", "small"),
+])  # fmt: skip
+def test_command_kind_sorts_a_suite_from_a_small_command(command, kind) -> None:
+    """566: a command that runs the whole suite (`check.sh`, `factory.py check`, or `pytest` given
+    no test path or more than one worker by `-n`) is a `suite`, every other a `small` one, read
+    as the Bash tool hands it (`eval`'d) and bare."""
+    assert factory.command_kind(command) == kind
+    assert factory.command_kind(_tool(command)) == kind
+
+
+def _sized(level: str, size: str | None, cores: list[float]) -> list[dict]:
+    """`command` history rows at `level`, each tagged `size` unless it is None, as today's are."""
+    rows = _hist("command", level, cores)
+    return [{**r, "size": size} if size else r for r in rows]
+
+
+@pytest.mark.portable
+def test_measured_cores_counts_by_size() -> None:
+    """566: a command's measure reads its own kind's rows: a `small` one only rows tagged small,
+    a `suite` its own and the untagged `command` rows written before sizes, so it keeps the
+    conservative estimate from its first run; a kind with too few rows measures nothing, and so
+    takes the fixed weight. Unsized, a step reads only untagged rows, as before."""
+    pool = factory.machine_pool
+    rows = _sized("normal", None, [10.0] * 6) + _sized("normal", "small", [1.0] * 6)
+    assert pool.measured_cores(rows, "command", "normal", "small") == 1.0
+    assert pool.measured_cores(rows, "command", "normal", "suite") == 10.0
+    assert pool.measured_cores(rows, "command", "normal") == 10.0
+    assert pool.measured_cores(_sized("normal", None, [10.0] * 6), "command", "normal",
+                               "small") is None  # fmt: skip
+    rows += _sized("normal", "suite", [8.0] * 20)
+    assert pool.measured_cores(rows, "command", "normal", "suite") == 8.0
+    assert pool.measured_cores(rows, "command", "normal") == 10.0
+
+
+# 26 `command` rows in a row of the machine's history on 2026-12-25, the intent's day, in order:
+# the shared key's last 20 then gave every command 10.11 cores.
+DAY = [0.995, 0.987, 0.975, 0.485, 0.556, 0.704, 8.843, 10.292, 0.885, 0.844, 0.83, 10.613,
+       10.11, 0.872, 0.917, 0.901, 0.936, 0.841, 0.996, 0.995, 0.966, 0.875, 1.005, 1.558, 1.774,
+       0.601]  # fmt: skip
+
+
+@pytest.mark.portable
+def test_replaying_the_days_history_by_size() -> None:
+    """566: the day's history as it was, untagged, then replayed with each row of 8 cores or more
+    read as a full suite and the rest as small: a small command reserves about 1 core, the suite
+    about 10, where the one shared key gave every command 10.11."""
+    pool = factory.machine_pool
+    rows = _sized("normal", None, DAY)
+    assert pool.measured_cores(rows, "command", "normal") == 10.11
+    for cores in DAY:
+        rows += _sized("normal", "suite" if cores >= 8 else "small", [cores])
+    small = pool.measured_cores(rows, "command", "normal", "small")
+    suite = pool.measured_cores(rows, "command", "normal", "suite")
+    assert small < 2.0 and 9.0 < suite < 11.0, (small, suite)
+
+
+def test_a_sized_block_adds_its_size_to_the_history(tmp_path, monkeypatch) -> None:
+    """566: a block held with a size writes it on its history row beside `step`, which stays
+    `command`, so the readers of `MACHINE_USE` and `MACHINE_WAITS` are unchanged; an unsized
+    block writes the row as before."""
+    root = _repo(tmp_path)
+    monkeypatch.setattr(factory.machine_pool, "_children_usage", lambda: (14.0, 1))
+    monkeypatch.setattr(factory.time, "monotonic", lambda: 1000.0)
+    fields = {"step": "command", "level": "normal", "kind": "agent", "share": 1, "weight": 1}
+    start = ((10.0, 1), 998.0, factory._utc_now())
+    factory.machine_pool._use_end(None, start, fields, _common(root), "small")
+    factory.machine_pool._use_end(None, start, fields, _common(root))
+    sized, bare = _history(root)
+    assert (sized["step"], sized.get("size"), sized["cores"]) == ("command", "small", 2.0), sized
+    assert "size" not in bare, bare
+
+
+def test_the_history_trims_by_size(tmp_path, monkeypatch) -> None:
+    """566: past `HISTORY_BYTES` the trim keeps the last `HISTORY_ROWS` of each size apart, so
+    a run of small commands never trims the suite's rows away."""
+    root = _repo(tmp_path)
+    where = _common(root)
+    rows = _sized("normal", "suite", [10.0] * 5) + _sized("normal", "small", [1.0] * 30)
+    (where / factory.MACHINE_HISTORY).write_text("".join(json.dumps(r) + "\n" for r in rows))
+    monkeypatch.setattr(factory, "HISTORY_BYTES", 100)
+    factory.machine_pool._append_history(where, _sized("normal", "small", [1.0])[0])
+    sizes = [r.get("size") for r in _history(root)]
+    assert (sizes.count("suite"), sizes.count("small")) == (5, 20), sizes
+
+
+@pytest.mark.parametrize(("command", "runs"), [("true", True), ("./check.sh", False)])
+def test_a_small_command_starts_beside_a_running_suite(tmp_path, monkeypatch, command, runs):
+    """566: with a suite running that declares 10.1 of 18 cores, a small command measured at its
+    own kind's 0.9 starts at once, where a full suite, measured on the old shared rows at 10.1,
+    waits on the cores reserved and is refused past `COMMAND_WAIT`, never run."""
+    root = _pool(tmp_path, monkeypatch, 18)
+    # Run from an empty folder, so a suite admitted by mistake finds no `check.sh` to run.
+    (tmp_path / "empty").mkdir()
+    monkeypatch.chdir(tmp_path / "empty")
+    monkeypatch.setattr(factory.machine_pool, "usable_cores", lambda: 18)
+    monkeypatch.setattr(factory, "COMMAND_WAIT", 0.4)
+    monkeypatch.setattr(factory, "CPU_POLL", 0.05)
+    _readings(monkeypatch, 1.0)
+    path = _common(root) / factory.MACHINE_HISTORY
+    rows = _sized("normal", None, [10.1] * 6) + _sized("normal", "small", [0.9] * 6)
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    with _declared(root, {"1-suite": _held_by("001-a", 10.1, "agent")}):
+        got = _command_run(root, command)
+    assert (got == 0) is runs, got
+    assert (got == factory.COMMAND_BUSY_EXIT) is not runs, got

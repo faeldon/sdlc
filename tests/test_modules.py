@@ -386,7 +386,7 @@ MACHINE_NAMES = {
     "_append_wait", "_children_usage", "_use_start", "_use_end", "_append_history",
     "_history_rows",
     "usable_cores", "machine_share", "held_weight", "_row_cores", "measured_cores", "fit_weight",
-    "_read_cpu", "_cpu_busy", "_waiting_cores",
+    "_read_cpu", "_reserved_cores", "_waiting_cores",
     "_read_memory", "_short_of_memory", "pressure_of", "memory_pressure", "figures_of",
     "memory_figures", "processes_of", "memory_split", "outside_pressure", "process_list",
     "_factory_roots", "cpu_of", "cpu_reading",

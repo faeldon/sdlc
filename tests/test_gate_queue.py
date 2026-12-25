@@ -1299,7 +1299,8 @@ def test_status_names_a_newer_claude_beside_the_machine(tmp_path, capsys, monkey
 
 
 def test_status_names_a_cpu_wait(tmp_path, capsys, monkeypatch) -> None:
-    """366 R13: a ticket waiting on the cores reads `cpu`, and `status` says `cores busy`."""
+    """366 R13: a ticket waiting on the cores reads `cpu`, and `status` says `cores reserved`
+    (566), not load the person could look for in `top`."""
     assert "cpu" in records.TICKET_CAUSES
     root = _change(tmp_path)
     where = _common(root)
@@ -1311,7 +1312,7 @@ def test_status_names_a_cpu_wait(tmp_path, capsys, monkeypatch) -> None:
     finally:
         factory.machine_pool._drop_ticket(where, token, fd)
     [line] = [ln for ln in lines if "010-x" in ln and "waited" in ln]
-    assert line.endswith("cores busy"), line
+    assert line.endswith("cores reserved"), line
 
 
 @pytest.mark.portable
