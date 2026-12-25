@@ -304,3 +304,12 @@ a 10-minute check only to cite it unpiped). `builder.md` says a pipe hides the e
 record already keeps each command's exit and last 20 lines: add that fact, one sentence, no new rule.
 Theme: evidence
 Raised 2026-12-25.
+
+## [2026-12-25-20] [idea] A short run that ran teaches the machine history
+
+A held step shorter than HISTORY_MIN_WALL (2 s) adds no MACHINE_HISTORY row, so accept and precheck,
+greps taking 0.0 s here, never get measured fit and take their fixed gate share, 13 of 18 slots,
+every time. Record a short run that ran to its end as the near-zero cores it is; one that never
+started or failed at once still adds nothing, as 375 meant.
+Theme: gates-on-github
+Raised 2026-12-25.
