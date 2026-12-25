@@ -194,13 +194,6 @@ Theme: machine
 Origin: host
 Raised 2026-12-24.
 
-## [2026-12-24-28] [idea] A read-only command an agent runs takes no machine slot
-
-Under per-command slots every Bash call an agent runs takes its slot while it runs, `sed`, `grep` and `cat` included, and agents together hold at most the pool less a gate's weight plus one. A host running three or four builds beside a landing's check measured its trivial reads at a p90 of 26 to 36 seconds, 94 of them taking 27 minutes in one builder, 7 over a minute, and one heredoc hitting the 420 s timeout. A command the script's read-only list passes (`READ_ONLY`) holds nothing heavy, so `command-run` could run it at once without taking a slot, as it runs a harness hook.
-Theme: machine
-Origin: host
-Raised 2026-12-24.
-
 ## [2026-12-24-29] [idea] Setup tunes a host's sdlc settings from what its history shows
 
 `/sdlc:setup tune`: a read-only `sdlc.py tune` prints each config key with its value, its default and the figures that bear on it, `unmeasured` where no record holds one; the skill's short prompt gives the goal (changes done faster without weakening review) and proposes config edits behind setup's one question, host code changes as seeds, and plugin gaps upstream.
