@@ -257,15 +257,6 @@ platform-bound remainder run here, falling back to the local `check` on exit 75.
 Theme: gates-on-github
 Raised 2026-12-25.
 
-## [2026-12-25-18] [idea] Tell the builder the evidence record already keeps each command's tail
-
-Builders cite commands piped into `tail` or `head`, so the evidence check rightly can't read their
-exit, and each costs a mend or a paid reask (568 had 5 on 2026-12-25, 570 had 11; 568's reask reran
-a 10-minute check only to cite it unpiped). `builder.md` says a pipe hides the exit, but not that the
-record already keeps each command's exit and last 20 lines: add that fact, one sentence, no new rule.
-Theme: evidence
-Raised 2026-12-25.
-
 ## [2026-12-25-20] [idea] A short run that ran teaches the machine history
 
 A held step shorter than HISTORY_MIN_WALL (2 s) adds no MACHINE_HISTORY row, so accept and precheck,
