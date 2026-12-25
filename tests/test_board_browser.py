@@ -756,6 +756,48 @@ def test_the_change_drawer_groups_its_files(board_url, chromium) -> None:
     assert early.get_attribute("aria-current") == "false"
 
 
+# Each step cell's text and computed background on a card's round rows, as `[row, text, bg]`, and
+# the backgrounds `--changes-bg` and `--pass-bg` resolve to.
+TONES = """(name) => {
+  const bg = (v) => {
+    const probe = document.createElement('span');
+    probe.style.background = `var(${v})`;
+    document.body.append(probe);
+    const got = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return got;
+  };
+  const rows = document.querySelectorAll(`.card[data-change="${name}"] .round-row`);
+  const cells = [...rows].flatMap((row) => [...row.querySelectorAll('.step')].map((s) =>
+    [row.querySelector('.r').textContent, s.textContent, getComputedStyle(s).backgroundColor]));
+  return { cells, changes: bg('--changes-bg'), pass: bg('--pass-bg') };
+}"""
+
+
+@pytest.mark.browser
+def test_a_round_that_sent_work_back_reads_amber(board_url, chromium) -> None:
+    """568: the fixture's 008 sent work back in B1 (code said CHANGES, the arbiter kept it) and
+    passed clean in B2: B1's reviews and arbitrate cells are drawn in the changes background, B2's
+    reviews cell in the plain done one, each still saying `✓`; in the drawer's rounds table the
+    CHANGES cell takes the changes background too."""
+    _, url = board_url
+    page = chromium.new_page(viewport={"width": 1280, "height": 900})
+    _loaded(page, url)
+    got = page.evaluate(TONES, "008-draft-import")
+    tone = {(row, text): bg for row, text, bg in got["cells"]}
+    assert got["changes"] != got["pass"], got
+    assert tone[("B1", "✓ reviews 1/1")] == got["changes"], got
+    assert tone[("B1", "✓ arbitrate")] == got["changes"], got
+    [clean] = [bg for (row, text), bg in tone.items() if row == "B2" and text.startswith("✓ rev")]
+    assert clean == got["pass"], got["cells"]
+    page.locator('.card[data-change="008-draft-import"] .num').click()
+    table = page.locator("#drawer .rounds-table td").evaluate_all(
+        "(ns) => ns.map((n) => [n.textContent, getComputedStyle(n).backgroundColor])"
+    )
+    assert ["CHANGES 1", got["changes"]] in table, table
+    assert ["PASS", got["changes"]] not in table, table
+
+
 @pytest.mark.browser
 def test_a_cards_size_line_names_its_builder(board_url, chromium) -> None:
     """455 R15, R16: the fixture's building run shows its tier, review depth and the builder's

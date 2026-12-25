@@ -1540,6 +1540,9 @@ a change quiet (`quiet` alone if nothing ever has). A change the factory ran on 
 `runs/`) adds its rounds as one block of rows, each build round `B<n>` and each landing round
 `L<n>`, a row's cells its build, gate, `reviews <k>/<n>` (each reviewer's verdict on hover),
 arbitrate and rework, each said `✓`, `now:` or nothing, and a `→ now: <step>` line under them.
+A round that sent work back keeps its `✓` but draws its reviews cell in the changes tone when
+any reviewer said CHANGES, and its arbitrate cell when the arbiter kept any, as the table's
+cells do; a clean round stays green.
 Each patch round adds a `P<k>` row between them, its cells build, gate, `reviews <n>` (`no
 review` for a done round with none) and its end (`done`, or `stopped` with its why on hover).
 While the newest one runs, at `test` or on a change a train put back, its step under way is read

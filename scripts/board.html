@@ -332,6 +332,8 @@ body.autopilot { border: 3px solid var(--stop); min-height: 100vh; }
 .step.parked { border-style: dashed; }
 .step.stopped { background: var(--stop-bg); border-color: var(--stop); color: var(--stop); font-weight: 600; }
 .step.todo { background: var(--chip); color: var(--muted); }
+/* 568: a step that ran and sent work back: a reviewer said CHANGES, or the arbiter kept one. */
+.step.done.changes { background: var(--changes-bg); color: var(--changes); }
 .bar { height: 4px; border-radius: 2px; background: var(--chip); overflow: hidden; }
 .bar .fill { height: 100%; background: var(--accent); }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
@@ -379,6 +381,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .rounds-table { border-collapse: collapse; font-size: 12px; margin-top: 6px; }
 .rounds-table th, .rounds-table td { border: 1px solid var(--line); padding: 2px 8px; text-align: left; font-variant-numeric: tabular-nums; }
 .rounds-table thead th { background: var(--chip); font-weight: 600; }
+.rounds-table td.changes { background: var(--changes-bg); color: var(--changes); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .d-close {
   font: inherit; font-size: 20px; line-height: 1; background: none; border: 0; color: var(--muted);
@@ -844,9 +847,16 @@ function basisWords(b) {
   return `median of ${b.samples} Tier ${b.tier} ${b.depth ? `${b.depth}-review ` : ""}changes, last ${b.window} closed`;
 }
 
-// One step's cell in a round's row: its state in words, then its label.
-function stepCell(state, label, title) {
-  return h("span", { class: `step ${state}`, title: title || null }, `${STEP_WORDS[state] || ""}${label}`);
+// One step's cell in a round's row: its state in words, then its label; `tone`, a class beside
+// the state, never in its place (568: `changes`, a step that ran and sent work back).
+function stepCell(state, label, title, tone) {
+  return h("span", { class: `step ${state}${tone ? ` ${tone}` : ""}`, title: title || null },
+    `${STEP_WORDS[state] || ""}${label}`);
+}
+
+// Whether any of a round's reviewers said CHANGES (568), as the tone of its reviews cell.
+function saidChanges(r) {
+  return Object.values(r ? r.reviews : {}).some((v) => v.verdict === "CHANGES") ? "changes" : null;
 }
 
 // A round's reviews, each reviewer's verdict, as the reviews cell's title.
@@ -867,9 +877,10 @@ function pastRow(r, label, reworked, live) {
     building ? ["build", stepCell(done(r.built), "build", "builder report")] : null,
     ["gate", stepCell(done(r.gate === "PASS"), r.gate === "PASS" ? "gate" : `gate ${r.gate || "–"}`,
       `gate: ${r.gate || "no vouched record"}`)],
-    ["review", stepCell(done(n > 0), `reviews ${n}/${n}`, reviewsSaid(r))],
+    ["review", stepCell(done(n > 0), `reviews ${n}/${n}`, reviewsSaid(r), saidChanges(r))],
     ["arbitrate", stepCell(done(Boolean(r.verified)), "arbitrate",
-      r.verified ? `the arbiter kept ${r.verified.kept} · dropped ${r.verified.dropped}` : "no arbiter yet")],
+      r.verified ? `the arbiter kept ${r.verified.kept} · dropped ${r.verified.dropped}` : "no arbiter yet",
+      r.verified && r.verified.kept > 0 ? "changes" : null)],
     building ? ["rework", stepCell(done(reworked), "rework")] : null,
   ].filter(Boolean);
   return h("div", { class: "round-row" }, h("span", { class: "r" }, label),
@@ -890,7 +901,7 @@ function patchRow(r, label, live) {
     ["gate", stepCell(done(r.gate === "PASS"), r.gate === "PASS" ? "gate" : `gate ${r.gate || "–"}`,
       `gate: ${r.gate || "no vouched record"}`)],
     ["review", stepCell(done(n > 0 || r.state === "done"), !n && r.state === "done" ? "no review" : `reviews ${n}`,
-      reviewsSaid(r))],
+      reviewsSaid(r), saidChanges(r))],
     ["end", end],
   ];
   const steps = live && live.round === r.round ? live.steps : [];
@@ -920,7 +931,8 @@ function roundRows(c) {
     const r = (c.rounds || []).find((x) => x.round === now);
     rows.push(h("div", { class: "round-row" }, h("span", { class: "r", title: build.limit ? `of ${build.limit}` : null }, `B${now}`),
       build.steps.filter((s) => s.name !== "approve").map((s) => stepCell(s.state, s.label,
-        s.name === "review" ? reviewsSaid(r) : s.name === "gate" && r ? `gate: ${r.gate || "no vouched record"}` : null))));
+        s.name === "review" ? reviewsSaid(r) : s.name === "gate" && r ? `gate: ${r.gate || "no vouched record"}` : null,
+        s.name === "review" && s.state === "done" ? saidChanges(r) : null))));
   }
   // A patch round's rows (516 R13) between the build's and the landing's, the one under way marked.
   for (const r of c.patch_rounds || []) rows.push(patchRow(r, `P${r.round}`, c.patching));
@@ -973,7 +985,8 @@ function progressNotes(p) {
 }
 
 // The drawer's rounds table (455 R20): rounds down, `B<n>` then `L<n>`, and across the gate,
-// each reviewer seen and the arbiter, each cell its verdict in words.
+// each reviewer seen and the arbiter, each cell its verdict in words; a reviewer's CHANGES and an
+// arbiter that kept anything in the changes tone too (568).
 function roundsTable(c) {
   const rows = [...(c.rounds || []).map((r) => [`B${r.round}`, r]), ...(c.land_rounds || []).map((r) => [`L${r.round}`, r])];
   if (!rows.length) return null;
@@ -983,8 +996,11 @@ function roundsTable(c) {
     h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "round"), h("th", { scope: "col" }, "gate"),
       roles.map((role) => h("th", { scope: "col" }, role)), h("th", { scope: "col" }, "arbiter"))),
     h("tbody", {}, rows.map(([label, r]) => h("tr", {}, h("th", { scope: "row" }, label),
-      h("td", {}, r.gate || "–"), roles.map((role) => h("td", {}, said(r.reviews[role]))),
-      h("td", {}, r.verified ? `kept ${r.verified.kept} · dropped ${r.verified.dropped}` : "–")))));
+      h("td", {}, r.gate || "–"),
+      roles.map((role) => h("td", { class: (r.reviews[role] || {}).verdict === "CHANGES" ? "changes" : null },
+        said(r.reviews[role]))),
+      h("td", { class: r.verified && r.verified.kept > 0 ? "changes" : null },
+        r.verified ? `kept ${r.verified.kept} · dropped ${r.verified.dropped}` : "–")))));
 }
 
 // A problem as its record words it, each long code span in it (a chained command, most often) cut

@@ -7166,6 +7166,64 @@ def test_the_drawer_shows_a_rounds_table() -> None:
                     ["L1", "FAIL", "CHANGES 1", "–", "–"]], rows  # fmt: skip
 
 
+CLEAN_ROUND = {"round": 2, "built": True, "gate": "PASS",
+               "reviews": {"code": {"verdict": "PASS", "changes": 0},
+                           "test": {"verdict": "PASS", "changes": 0}},
+               "verified": {"kept": 0, "dropped": 0}}  # fmt: skip
+
+
+def _tones(tree) -> dict[str, str]:
+    """Each step cell's text and class, by its text."""
+    return {_text(n): n["attrs"]["class"] for n in _nodes(tree, "span")
+            if n["attrs"].get("class", "").startswith("step ")}  # fmt: skip
+
+
+@needs_node
+def test_a_round_that_sent_work_back_takes_the_changes_tone() -> None:
+    """568: a past round whose reviewer said CHANGES has its reviews cell in the changes tone, and
+    its arbitrate cell when the arbiter kept anything; a clean round stays as it was; the words
+    never change. A landing round, a patch round and the round under way's done reviews cell read
+    the same; in the drawer's table a CHANGES cell and a kept arbiter take the tone."""
+    rows = _run_cards(
+        "[pastRow(input[0], 'B1', true), pastRow(input[1], 'B2', false),"
+        " pastRow(input[0], 'L1', false)]",
+        [ROUND_ONE, CLEAN_ROUND],
+    )
+    sent, clean, land = (_tones(r) for r in rows)
+    assert sent["✓ reviews 2/2"] == "step done changes", sent
+    assert sent["✓ arbitrate"] == "step done changes", sent
+    assert sent["✓ gate"] == "step done", sent
+    assert clean == {"✓ build": "step done", "✓ gate": "step done",
+                     "✓ reviews 2/2": "step done", "✓ arbitrate": "step done",
+                     "rework": "step todo"}, clean  # fmt: skip
+    assert land["✓ reviews 2/2"] == land["✓ arbitrate"] == "step done changes", land
+    patch = {**ROUND_ONE, "state": "done", "why": None, "builds": PATCH_BUILDS}
+    patched = _run_cards(
+        "[patchRow(input[0], 'P1', null), patchRow(input[1], 'P2', null)]",
+        [patch, {**patch, **CLEAN_ROUND}],
+    )
+    assert _tones(patched[0])["✓ reviews 2"] == "step done changes"
+    assert _tones(patched[1])["✓ reviews 2"] == "step done"
+    build = {"kind": "build", "round": 1, "limit": 3, "step": "arbitrate", "early": None,
+             "steps": _track(board.TRACK, 3), "fraction": None, "elapsed": None}  # fmt: skip
+    now = _run_cards(
+        "[roundRows(input[0]), roundRows(input[1])]",
+        [{**CARD, "rounds": [r], "progress": build, "land_rounds": []}
+         for r in (ROUND_ONE, {**CLEAN_ROUND, "round": 1})],
+    )  # fmt: skip
+    assert _tones(now[0])["✓ review"] == "step done changes", _tones(now[0])
+    assert _tones(now[1])["✓ review"] == "step done", _tones(now[1])
+    table = _run_cards("roundsTable(input)", {**CARD, "rounds": [ROUND_ONE, CLEAN_ROUND],
+                                              "land_rounds": []})  # fmt: skip
+    cells = [[(_text(c), c["attrs"].get("class")) for c in r["kids"]] for r in _nodes(table, "tr")]
+    assert cells[1:] == [
+        [("B1", None), ("PASS", None), ("CHANGES 2", "changes"), ("PASS", None),
+         ("kept 1 · dropped 1", "changes")],
+        [("B2", None), ("PASS", None), ("PASS", None), ("PASS", None),
+         ("kept 0 · dropped 0", None)],
+    ], cells  # fmt: skip
+
+
 @needs_node
 def test_a_machine_wait_is_one_line() -> None:
     """455 R21: a card's machine wait is one line, no box: an hourglass, `#<place> · <weight>
