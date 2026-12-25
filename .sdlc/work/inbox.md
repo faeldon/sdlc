@@ -8,13 +8,6 @@ Seeds, not a backlog. `/sdlc:intent` promotes one into a change.
 Theme: landing
 Raised 2026-12-23.
 
-## [2026-12-23-19] [idea] A numbered item with open bold past its R<n> id is read as a plain list
-
-Left undone by 539-plain-numbered-requirements, carried forward when it landed: code: [correctness] plugins/factory/scripts/factory.py:496: the rework narrowed `REQ_SHAPE_RE` on a `<n>.` line to `REQ_LABEL`, which needs either no bold or closed bold around just the id. So `1. **R1. Saving.** Keeps a draft.` no longer counts as an `R<n>` item, although `REQ_ITEM_RE` reads it.
-See .sdlc/work/539-plain-numbered-requirements/notes.md in its commit.
-Theme: correctness
-Raised 2026-12-23.
-
 ## [2026-12-23-21] [idea] Handback prints the facts for landing now or with others
 
 At handback (`stage NNN test`, and a patch round's `done`), print the facts orienting.md's
