@@ -631,8 +631,9 @@ kernel reports pressure. A step admitted by fit is still told its fixed weight's
 
 The host's check and build as the factory runs them (the gate's `[commands] check`, or
 `round_check` in a build round, `factory.py check`, a landing's `[commands] build`), a build
-round's `[commands] round_remote` with an agent's share, since it runs elsewhere (on its exit 75,
-`round_check` runs here on a gate's share), the
+round's `[commands] round_remote`, and `factory.py check`'s, with an agent's share, since it runs
+elsewhere (on its exit 75, `round_check`, or `factory.py check`'s `check`, runs here on a gate's
+share), the
 acceptance checks `factory.py precheck` and `accept` run, every agent session it starts and each
 command such a session runs, and the hand gate's check (`sdlc.py gate`) run with `SDLC_CPUS` set
 to their share of the machine: the
@@ -754,9 +755,11 @@ the attempt, but for exit 75, which says it couldn't run. Then `round_check` run
 attempt, on a gate's share, waiting its turn as any gate does; the attempt's `Command:` and
 `Exit:` are `round_check`'s, its time and wait the two runs' together, its output both. It is your
 contract that `round_remote` checks what `round_check` does, and never exits 75 having judged the
-build. They are read from the base branch alone, and ship, the hand gate and `factory.py check`
-still run `check`. A green `factory.py check` with nothing edited since stands for the round's gate,
-whichever of the two it would run, its attempt marked `From: check`. A factory landing's gate runs
+build. They are read from the base branch alone, and ship and the hand gate still run `check`.
+`factory.py check`, a builder's full run, tries `round_remote` first wherever a round gate would,
+holding no more than its session's agent slot, and on its exit 75 runs `check` here. A green
+`factory.py check` with nothing edited since stands for the round's gate, whichever of the two it
+would run, its attempt marked `From: check`, and `Scope: round` when `round_remote` passed it. A factory landing's gate runs
 `check` too, but for a change alone on the base whose
 round gate passed on the tree that lands, but for the register and its own folder (the base moved
 by the register alone, no conflict resolved while stacking, no `[commands] build` due, and no path

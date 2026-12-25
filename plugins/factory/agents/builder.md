@@ -76,7 +76,9 @@ whole-suite run only for your report adds little, and on a machine running sever
 it slows every gate. When you do want a full run (a change that reaches across the repo, a
 lint the slice's tests don't cover), use the `check` command your prompt names: it runs the repo's
 gate with a gate's share of the machine, waiting its turn, and counts the share your own session
-already holds. Run it in the foreground with your shell tool's longest timeout; never a bare
+already holds. Where the repo sets `[commands] round_remote`, it runs that first, off this
+machine, holding no more than your session's share, and runs the check here only when the remote
+couldn't run. Run it in the foreground with your shell tool's longest timeout; never a bare
 `[commands] check` or the test runner with no test named.
 
 A green `check` with no edit after it is taken as the round's gate: once you have reported, the

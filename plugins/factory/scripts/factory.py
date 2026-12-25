@@ -5788,9 +5788,11 @@ def record_closes(root: Path, folder: Path) -> None:
 
 
 # The ledger's fourth row (559): what `check` ran, once its command ended (`_record_check()`), as
-# `{"change", "check": "PASS"|"FAIL", "exit", "command", "tree", "untracked", "seconds",
-# "python", "at"}`. With no `record` or `sha256` it vouches for nothing, and is no verdict of its
-# own: `take_check()` alone reads it, for the round's gate attempt. The factory's alone.
+# `{"change", "check": "PASS"|"FAIL", "exit", "command", "scope": "full"|"round", "tree",
+# "untracked", "seconds", "python", "at"}`, a `round` row, `round_remote`'s (571), with the
+# `changed` digest of the paths it was told. With no `record` or `sha256` it vouches for nothing,
+# and is no verdict of its own: `take_check()` alone reads it, for the round's gate attempt. The
+# factory's alone.
 
 
 def newest_check(root: Path, folder: Path) -> tuple[dict | None, bool]:
@@ -5835,7 +5837,8 @@ def _untracked_count(root: Path) -> int | None:
 def _check_stale(root: Path, folder: Path, n: int, base: str, row: dict, gated: bool) -> str | None:
     """Why the check `row` can't stand for round `n`'s gate, or None when it can (559): the round
     is the newest build round, unreviewed; the check passed, by the base branch's `[commands]
-    check` as it is now, with no round gate recorded since; and the worktree is as it was, but for
+    check` as it is now (its `round_remote`, for a row of scope `round`, 571), with no round gate
+    recorded since; and the worktree is as it was, but for
     what the script and the person write between a check and the snapshot (the change's own
     `build/` and `runs/`, and its `decisions.md`), nothing untracked then being staged now."""
     if n != build_round(folder):
@@ -5846,8 +5849,10 @@ def _check_stale(root: Path, folder: Path, n: int, base: str, row: dict, gated: 
         return f"the newest check failed (exit {row.get('exit')})"
     if gated:
         return "a round's gate was recorded after the check"
-    if row.get("command") != _base_check(root, base):
-        return "the base branch's [commands] check isn't the command the check ran"
+    # 571: a check run off this machine first stands only on the base branch's `round_remote`.
+    key = "round_remote" if row.get("scope") == "round" else "check"
+    if row.get("command") != _base_command(root, base, key):
+        return f"the base branch's [commands] {key} isn't the command the check ran"
     path = gate_path(folder, n)
     if _unvouched_refusal(root, folder, path):
         return f"{path.relative_to(folder).as_posix()} isn't a record the script wrote"
@@ -5873,7 +5878,8 @@ def take_check(root: Path, folder: Path, n: int, base: str) -> dict | None:
     """Take change `folder`'s newest `check` as round `n`'s gate attempt when it can stand for it
     (`_check_stale()`, 559), so the gate doesn't run the same command on the same tree again:
     `{taken, attempt, to}`, or `{taken: False, why}`; None with no check on record. Read from the
-    script's own row, never from a reply. The attempt is the gate's, with a `From: check` line in
+    script's own row, never from a reply. The attempt is the gate's, `Scope: round` and its
+    `Changed:` digest for a row `round_remote` decided (571), with a `From: check` line in
     the place of `Seconds:` and `Waited:`, which would count the builder's own time twice, and no
     output: `check` prints its own to the session that ran it."""
     row, gated = newest_check(root, folder)
@@ -5886,8 +5892,12 @@ def take_check(root: Path, folder: Path, n: int, base: str) -> dict | None:
     if why:
         return {"taken": False, "why": why}
     unseen = f"Untracked: {row['untracked']}\n" if row["untracked"] else ""
+    # 571: a remote run's attempt is a round one, its scope and told paths' digest as `gate`'s.
+    scope = "Scope: round\n" if row.get("scope") == "round" else ""
+    if scope and row.get("changed"):
+        unseen += f"Changed: {row['changed']}\n"
     lines = (
-        f"Command: {row['command']}\nWorktree: {row['tree']}\n{unseen}"
+        f"Command: {row['command']}\n{scope}Worktree: {row['tree']}\n{unseen}"
         f"Build: {build_hash(folder, n)}\nExit: {row['exit']}\nPython: {row['python']}\n"
         f"From: check, {row['seconds']}s, ended {row['at']}\nTree: unchanged\n"
     )
@@ -6875,6 +6885,46 @@ def _record_check(root: Path, folder: Path, ran: dict) -> None:
               file=sys.stderr, flush=True)  # fmt: skip
 
 
+def _remote_check(
+    root: Path, folder: Path, base: str, remote: str, extra: dict | None, cfg: dict
+) -> int | None:
+    """`check`'s first try where the base branch names `round_remote` beside `round_check` (571):
+    the remote run, told the round's `ROUND_ENV` and an agent's share, holding one agent slot
+    (`step: remote-gate`, as `gate`'s) less what the session already holds. Its exit code when it
+    decides: any exit but `REMOTE_FALLBACK_EXIT`, or a 75 that changed the tree, its output
+    printed and its row written, `scope: round` with the digest of the paths it was told. None
+    after a clean 75, said on stderr, for `check` to run here as it would with no remote."""
+    machine = cfg["machine"]
+    held = {"root": root, "machine": machine, "change": folder.name, "kind": "agent",
+            "level": "normal", "held": machine_pool.held_weight(), "step": "remote-gate",
+            "record": folder}  # fmt: skip
+    share = machine_pool.machine_share(1, machine["slots"])
+    sys.stdout.flush()
+    try:
+        ran = _held_run(held, base, remote, share, extra, False)
+    except SlotWaitExpired as e:
+        print(f"{folder.name}: {e}, so the check didn't run", file=sys.stderr, flush=True)
+        return 1
+    sys.stdout.write(ran["output"] or "")
+    sys.stdout.flush()
+    code = ran["code"]
+    if code == REMOTE_FALLBACK_EXIT and not ran["changed"]:
+        print(f"{folder.name}: [commands] round_remote couldn't run (exit {REMOTE_FALLBACK_EXIT}), "
+              "so [commands] check runs here", file=sys.stderr, flush=True)  # fmt: skip
+        return None
+    if cfg["park"]["exit"] is not None:
+        busy = parking.busy_of(code, ran["output"] or "", cfg, root)
+        if busy:
+            print(f"{folder.name}: {parking.busy_line(busy)}", file=sys.stderr, flush=True)
+    passed = code == 0 and not ran["changed"]
+    _record_check(root, folder, {
+        "check": "PASS" if passed else "FAIL", "exit": ran["exit_text"], "command": remote,
+        "scope": "round", "changed": changed_digest(extra["SDLC_CHANGED"]),
+        "tree": ran["ran_on"], "untracked": ran["unseen"], "seconds": ran["seconds"],
+    })  # fmt: skip
+    return 1 if code is None else code
+
+
 @memo_call
 def cmd_check(root: Path, ident: str) -> int:
     """Run the base branch's `[commands] check` in the change's worktree, as `gate` does, holding
@@ -6887,7 +6937,9 @@ def cmd_check(root: Path, ident: str) -> int:
     green one as the round's gate attempt, only while nothing has changed since (`take_check()`).
     With the base branch's `[park] exit` set, the output is caught and printed once the command
     ends, so a busy answer's lines can be read: its code is returned unchanged, with one
-    `busy:` line on stderr (222 R14). A wait for a slot past `SLOT_WAIT` exits 1 (R12)."""
+    `busy:` line on stderr (222 R14). A wait for a slot past `SLOT_WAIT` exits 1 (R12). Where a
+    round gate would run `round_check` and the base branch names `round_remote`, that runs first
+    (`_remote_check()`, 571), and runs alone but on its clean `REMOTE_FALLBACK_EXIT`."""
     folder, refusal = find_change(root, ident)
     if refusal:
         return emit({"refusals": [refusal]}, 1)
@@ -6902,6 +6954,13 @@ def cmd_check(root: Path, ident: str) -> int:
     catch = cfg["park"]["exit"] is not None
     machine = cfg["machine"]
     cpus = machine_pool.machine_share(machine["gate_weight"], machine["slots"])
+    # 571: where a round gate would run `round_check` off this machine first, so does `check`.
+    _, scope, _, extra = _round_command(root, base, command)
+    remote = _base_command(root, base, "round_remote") if scope == "round" else None
+    if remote is not None:
+        decided = _remote_check(root, folder, base, remote, extra, cfg)
+        if decided is not None:
+            return decided
     try:
         with machine_pool.machine_slots(
             root,
@@ -6949,7 +7008,7 @@ def cmd_check(root: Path, ident: str) -> int:
     _record_check(root, folder, {
         "check": "PASS" if passed else "FAIL",
         "exit": "timeout" if done is None else str(done.returncode), "command": command,
-        "tree": tree, "untracked": unseen, "seconds": seconds,
+        "scope": "full", "tree": tree, "untracked": unseen, "seconds": seconds,
     })  # fmt: skip
     return 1 if done is None else done.returncode
 

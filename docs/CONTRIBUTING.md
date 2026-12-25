@@ -89,9 +89,11 @@ It's offline: GitHub is driven through a fake `gh` on `PATH` (`tests/conftest.py
 `uv run --script`, which is the test that the plugin works in a repo that isn't the one it came
 from. A run that collects no tests is a failure. The tests run in parallel (`pytest-xdist`), so
 none may depend on running alone or in order. `check.sh` runs as many workers as `SDLC_CPUS` when
-a gate gives it one (the factory's gate, `factory.py check`, `sdlc.py gate`: a gate's share of
-the machine's pool, `[machine] slots`), else one per core, scheduled by xdist's `worksteal`: a
-worker that runs out takes queued tests from a busy one, so none sits idle while the last finish. No test reads this machine's memory pressure:
+a gate gives it one (the factory's gate, `sdlc.py gate`, and `factory.py check` when it runs
+`check` here, after `round_remote` exits 75: a gate's share of the machine's pool, `[machine]
+slots`), else one per core, scheduled by xdist's `worksteal`: a worker that runs out takes queued
+tests from a busy one, so none sits idle while the last finish. No test reads this machine's memory
+pressure:
 `conftest.py` stands in a reading of none for every copy of the scripts a test module loaded,
 and sets `SDLC_NO_MEMORY_READING=1`, which turns the reading off in any gate a test starts as a
 child process, unless the test is marked `real_memory`. It sets `SDLC_NO_CPU_READING=1` the
@@ -137,10 +139,11 @@ build scratch repos and run real trains and retrospectives, about 800 tests and 
 gate, for code most rounds never touch. A file's tests come back when the round's changed paths
 (`SDLC_CHANGED`) hold one of its triggers, the file itself and the code its slow tests cover:
 `TRIGGERS` in `tests/round_gate.py`, the one list. With no `SDLC_CHANGED` nothing is left out, and
-`./check.sh` run plainly (CI, the landing's gate, ship, the hand gate, `factory.py check`) leaves
-nothing out, so a fault only those tests find is found at the landing, never missed. This repo
-sets no `[commands] land_rest`, so no landing stands on a round's gate: every one runs
-`./check.sh` in full on this machine, since a round's gate ran most of the suite on Linux alone.
+`./check.sh` run plainly (CI, the landing's gate, ship, the hand gate and `factory.py check`, which
+first tries the remote round gate) leaves nothing out, so a fault only those tests find is found
+at the landing, never missed. This repo sets no `[commands] land_rest`, so no landing stands on a
+round's gate: every one runs `./check.sh` in full on this machine, since a round's gate ran most
+of the suite on Linux alone.
 `./check.sh --rest` (484), run by hand, is pytest alone, told `--rest`, which keeps exactly what
 `--round` left out for the same `SDLC_CHANGED` (an empty set exits 0).
 A bisected prefix of a landing train whose tip's gate was red runs `./check.sh --failed`, this

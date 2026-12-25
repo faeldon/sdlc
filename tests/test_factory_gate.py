@@ -1658,9 +1658,10 @@ def test_a_check_records_what_it_ran_in_the_ledger(tmp_path, capfd) -> None:
     rows = _check_rows(root)
     assert len(rows) == 2, rows
     green, failed = rows
-    keys = {"change", "check", "exit", "command", "tree", "untracked", "seconds", "python", "at"}
+    keys = {"change", "check", "exit", "command", "scope", "tree", "untracked", "seconds",
+            "python", "at"}  # fmt: skip
     for row, verdict, code in ((green, "PASS", "0"), (failed, "FAIL", "1")):
-        assert set(row) == keys, row
+        assert set(row) == keys and row["scope"] == "full", row
         assert (row["change"], row["check"], row["exit"]) == (NAME, verdict, code), row
         assert (row["command"], row["untracked"]) == (command, 1), row
         assert row["seconds"] >= 0 and row["python"], row
@@ -1932,6 +1933,105 @@ def test_a_landing_gate_and_a_reviewed_round_take_no_check(tmp_path, capfd) -> N
     _checked(root, capfd)
     assert "review" in _snapped(root, capfd, 2)["gate"].get("why", "")
     assert _attempts(root) == [] and _attempts(root, "round-2.gate.md") == []
+
+
+# ------------------------------------------- a builder's check run off this machine first (571)
+
+
+def test_a_check_runs_round_remote_first_and_is_taken_as_a_round_gate(
+    tmp_path, capfd, monkeypatch
+) -> None:
+    """571: where the base branch names `round_check` and `round_remote`, `check` runs the remote
+    first, holding one agent slot (`step: remote-gate`), told the round's `ROUND_ENV` and an
+    agent's share; on its pass nothing runs here, its row names the remote and `scope: round`, and
+    the snapshot takes it as a `Scope: round` attempt with the remote's command and `Changed:`."""
+    root = _change(tmp_path)
+    seen, full, fast = tmp_path / "remote", tmp_path / "full-ran", tmp_path / "fast-ran"
+    told = tmp_path / "told"
+    remote = (f"{_seen_holds(root, seen)}; printf %s \"$SDLC_CHANGED\" > "
+              f"{shlex.quote(str(told))}; echo remote-ran")  # fmt: skip
+    _remote_config(root, _marker(fast), remote, check=_marker(full))
+    (root / "new.txt").write_text("new\n", encoding="utf-8")
+    _cores(monkeypatch, 18)
+    assert factory.cmd_check(root, "008") == 0
+    assert "remote-ran" in capfd.readouterr().out
+    holds, cpus = _read_holds(seen)
+    assert [(h["kind"], h["step"], h["weight"]) for h in holds] == [("agent", "remote-gate", 1)]
+    assert cpus == "3", "an agent's share, never a gate's"
+    assert "new.txt" in told.read_text(encoding="utf-8").split("\n")
+    assert not full.exists() and not fast.exists(), "nothing ran here after a remote that passed"
+    [row] = _check_rows(root)
+    assert (row["check"], row["scope"], row["command"]) == ("PASS", "round", remote), row
+    assert row["changed"] == factory.changed_digest(told.read_text(encoding="utf-8")), row
+    _build_report(root, 1)
+    assert _snapped(root, capfd)["gate"]["taken"] is True
+    [attempt] = _attempts(root)
+    assert (attempt["scope"], attempt["command"], attempt["source"]) == ("round", remote, "check")
+    assert attempt["changed"] == row["changed"] and attempt["worktree"] == row["tree"], attempt
+    assert _verdicts(root, capfd)["next"] == "review"
+    assert not full.exists() and not fast.exists(), "and no gate ran after it"
+
+
+def test_a_check_whose_remote_says_75_runs_the_check_here(tmp_path, capfd) -> None:
+    """571: on the remote's 75, the tree as it found it, `check` runs the base branch's `check`
+    here, as it does with no remote, and says so on stderr; its row is today's full one."""
+    root = _change(tmp_path)
+    command, ran = _counted(tmp_path, "echo full-said")
+    _remote_config(root, "echo fast-said", "echo remote-said; exit 75", check=command)
+    assert factory.cmd_check(root, "008") == 0
+    said = capfd.readouterr()
+    assert said.out.index("remote-said") < said.out.index("full-said"), said.out
+    assert "fast-said" not in said.out and "75" in said.err, said
+    assert _times(ran) == 1
+    [row] = _check_rows(root)
+    assert (row["check"], row["scope"], row["command"]) == ("PASS", "full", command), row
+    assert "changed" not in row, row
+    _build_report(root, 1)
+    assert _snapped(root, capfd)["gate"]["taken"] is True
+    [attempt] = _attempts(root)
+    assert (attempt["scope"], attempt["command"], attempt["changed"]) == ("full", command, None)
+
+
+@pytest.mark.parametrize("case", ["red", "edits"])
+def test_a_check_whose_remote_decides_returns_its_exit(tmp_path, capfd, case) -> None:
+    """571: a remote's exit but 75, or a 75 that changed the tree, decides: its code returned,
+    a `FAIL` row, nothing run here, and the round's gate still owed."""
+    root = _change(tmp_path)
+    command, ran = _counted(tmp_path)
+    remote = {"red": "echo remote-said; exit 3", "edits": "echo more >> README.md; exit 75"}[case]
+    _remote_config(root, "true", remote, check=command)
+    assert factory.cmd_check(root, "008") == {"red": 3, "edits": 75}[case]
+    capfd.readouterr()
+    assert _times(ran) == 0, "the check ran here after a remote that decided"
+    [row] = _check_rows(root)
+    assert (row["check"], row["scope"], row["command"]) == ("FAIL", "round", remote), row
+    _build_report(root, 1)
+    assert _snapped(root, capfd)["gate"]["taken"] is False
+    assert _verdicts(root, capfd)["next"] == "gate"
+
+
+@pytest.mark.parametrize("since", ["tree", "remote", "check"])
+def test_a_remote_check_is_not_taken_on_a_changed_tree_or_command(tmp_path, capfd, since) -> None:
+    """571: a remote pass stands only on the tree it ran on and only while the base branch's
+    `round_remote` is the command it ran; a new `check` alone leaves it good."""
+    root = _change(tmp_path)
+    _remote_config(root, "true", "echo remote-ran")
+    _checked(root, capfd)
+    if since == "tree":
+        _edit(root, "README.md")
+    else:
+        remote = "echo remote-ran" + (" again" if since == "remote" else "")
+        check = "echo another" if since == "check" else "echo full-ran"
+        extra = f'round_check = "true"\nround_remote = {json.dumps(remote)}\n'
+        _gate_config(root, check, extra=extra)
+    _build_report(root, 1)
+    gate = _snapped(root, capfd)["gate"]
+    if since == "check":
+        assert gate["taken"] is True, gate
+        return
+    assert gate["taken"] is False, gate
+    assert {"tree": "README.md", "remote": "round_remote"}[since] in gate["why"], gate
+    assert _verdicts(root, capfd)["next"] == "gate"
 
 
 def test_the_builders_prompts_name_the_check_command(tmp_path, capsys) -> None:

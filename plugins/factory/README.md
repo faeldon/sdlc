@@ -378,7 +378,11 @@ spec.
   the base branch, and the gate then runs as it would have. What `snapshot` prints says which
   (`gate`). No landing or patch round's gate is ever taken from one. The check ran in the session
   that called it, so a variable that session set reached the host's command; the `From:` line says
-  where the pass came from. `factory.py check` always runs `check`, and so does the landing's tip gate, but
+  where the pass came from. `factory.py check` runs `check`, but where a round gate would run
+  `round_remote` first, so does it, one agent slot held less its session's own, the remote's
+  output printed and its exit returned: a pass is taken as a `Scope: round` attempt naming
+  `round_remote`, with its `Changed:` digest, voided too by a new `round_remote`, and on its clean
+  exit 75 `check` runs here as it would have. The landing's tip gate runs `check`, but
   for a change alone on the base whose round gate passed on the tree that lands, but for the
   register and its own folder (the base moved by the register alone, no conflict resolved, no
   `[commands] build` due, and no path outside the change folders untracked as the round ran,
@@ -661,9 +665,11 @@ spec.
   wants goes through `factory.py check NNN`, which its prompt names: the base branch's `[commands]
   check` in the change's worktree, holding a gate's weight in the machine's pool less what the
   agent's own session (or, per command, the command that runs it) holds, its output and exit the
-  command's. Once it ends, the script adds one row to the records ledger: its verdict by the gate's
-  own rule, and the tree it ran on. A green one with nothing edited since is taken as the round's
-  gate (`From: check`, above), so a run made last costs no second one.
+  command's; where a round gate would run `[commands] round_remote` first, so does it, holding
+  an agent's weight less the same, and runs `check` here only on the remote's clean exit 75.
+  Once it ends, the script adds one row to the records ledger: its verdict by the gate's own
+  rule, the tree it ran on and its scope. A green one with nothing edited since is taken as the
+  round's gate (`From: check`, above), so a run made last costs no second one.
 - **Proved before it is handed back.** Before each report the builder breaks the code each new
   requirement's test covers, sees that test fail on its assertion, puts the code back and runs it
   green again, citing only the green run; and it `git grep`s the docs for every count or list its
