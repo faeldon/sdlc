@@ -248,15 +248,6 @@ Left undone by 564-bisect-by-failing-tests, carried forward when it landed: The 
 See .sdlc/work/564-bisect-by-failing-tests/notes.md in its commit.
 Raised 2026-12-25.
 
-## [2026-12-25-16] [idea] The builder's full check runs on GitHub first
-
-`factory.py check`, a builder's own full run, always runs `[commands] check` on this machine at a
-gate's weight and never `round_remote`, so since 559 a builder's green run takes the place of the
-round gate that would have gone to GitHub Actions. Try the base branch's `round_remote` first when
-it sets one, falling back here on exit 75 as `gate` does, recorded `Scope: round` so 559's credit holds.
-Theme: gates-on-github
-Raised 2026-12-25.
-
 ## [2026-12-25-17] [idea] A landing gate that runs its long tests on GitHub
 
 The landing gate (`gate --land`) runs the full `./check.sh` here by design, since the remote gate
@@ -300,4 +291,10 @@ The remote gate splits tests into its four shards greedily by file size, and a g
 slowest shard: on 2026-12-25 shard 3's pytest ran 363 s and shard 4's 196 s. Splitting by each
 test file's measured time would bring every remote gate down toward the mean.
 Theme: gates-on-github
+Raised 2026-12-25.
+
+## [2026-12-25-19] [idea] Check whether a remote-taken round gate's `Changed:` digest matches the landing's paths for hosts that set `land_rest`
+
+Left undone by 571-builder-check-runs-remote-first, carried forward when it landed: A round attempt taken from a remote `check` carries the `Changed:` digest of the paths the remote was told before the builder's report existed, so a landing's own changed paths (which hold `build/round-N.md`) won't match it and `land_rest_for()` runs the full `check` instead. That is safe, and this repo sets no `land_rest`. Not checked: whether a gate's own round attempt fares any better once reviews are written after it. Worth a look for a host that sets `land_rest`.
+See .sdlc/work/571-builder-check-runs-remote-first/notes.md in its commit.
 Raised 2026-12-25.
