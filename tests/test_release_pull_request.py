@@ -1410,6 +1410,25 @@ def test_the_next_proposal_goes_on_after_a_closed_one(
     assert _branch(remote) == made == _git(root, "rev-parse", REF) != left
 
 
+def test_a_stopped_proposal_names_its_leftover(tmp_path, fake, remote, capsys, monkeypatch) -> None:
+    """558 R23 (nit 2026-12-25-1): a proposal stopped after its record and before its push, over
+    the branch a closed one left, still asks in place of that leftover, which its push replaces."""
+    root, left, _ = _closed(tmp_path, capsys, fake)
+    code, out = _release(root, capsys)
+    assert code == 0 and "branch_left" in out, out
+    _back_to_pr(root)
+    key = _check(root, capsys)["approves"]
+    with monkeypatch.context() as m:
+        _killed(m, closing, "_push_change", True)
+        with pytest.raises(Stopped):
+            _release(root, capsys, approved=key)
+    entry = _record(root)
+    assert entry["number"] is None and entry["commit"] != left and _branch(remote) == left
+    _land(root, "003-other", "patch", "Other")  # so the run asks again
+    asked = _check(root, capsys)["question"]
+    assert f"in place of `{left[:7]}`, which an earlier release left there" in asked, asked
+
+
 def test_the_ref_keeps_the_commit_that_is_on_the_branch(
     tmp_path, fake, remote, capsys, monkeypatch
 ) -> None:

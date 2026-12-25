@@ -139,6 +139,11 @@ main checkout <ignored paths> (now ignored) and <other paths>`: up to five paths
 `ignored` first, then `and N more` for the rest, leaving out a part that is empty. With `deletes.unknown`, follow it with `, though which files it deletes from the
 main checkout couldn't be listed`. With both lists empty, the question is as above, word for word.
 
+When the JSON's `register.on` is `issues`, the register is on GitHub issues and no commit holds it:
+follow `fast-forward <git.base> to it` with `, file <register.file> and retire <register.retire>
+on GitHub issues` (the ids, leaving out a part that is empty, and the clause when both are),
+before the commit's clause.
+
 When the JSON's `land` is `pr`, ask its `question` instead, word for word, with its `preview` as the
 `preview` of each yes option: the script words it from what that run and the ones after it do. Only
 when its `asks` is `false` is there nothing to ask, since an earlier yes covers the run: say so, and

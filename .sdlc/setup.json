@@ -42,6 +42,7 @@
     "metrics.idle_minutes",
     "metrics.stop_allowance",
     "metrics.transcripts",
+    "register.backend",
     "release.after_bump",
     "release.changelog",
     "release.deprecations",

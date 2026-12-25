@@ -11820,9 +11820,8 @@ def named_nits(root: Path, folder: Path, text: str | None = None) -> list[str]:
         taken_lines(_section((folder / f).read_text(encoding="utf-8"), heading))
         for f, heading in NIT_SECTIONS if (folder / f).is_file()
     )  # fmt: skip
-    register = root / INBOX
     if text is None:
-        text = register.read_text(encoding="utf-8") if register.is_file() else ""
+        text = register_text(root)
     found, fenced = [], False
     for line in text.splitlines():
         if FENCE_RE.match(line):
@@ -12319,6 +12318,35 @@ RESOLVE_STEPS = 20
 # bugs reach it only through `/sdlc:bug`.
 
 INBOX = Path(".sdlc") / "work" / "inbox.md"
+# A base branch's config that may set `[register] backend = "issues"` (558 R18): only then is
+# `sdlc.py config` asked, which decides; a config with no such line keeps the file.
+ISSUES_BACKEND_RE = re.compile(r'^\s*backend\s*=\s*"issues"', re.M)
+
+
+def register_on_issues(root: Path) -> bool:
+    """Whether the register is on GitHub issues, as `sdlc.py config`'s `register.backend` says
+    (558 R18), asked only when the base branch's config names that value."""
+    main = main_checkout(root)
+    base = _base(main)
+    # The argv the base's other `[review]` and `[git]` readers give, so a step's memo answers it.
+    text = _git(main, "show", f"{base}:{SDLC_CONFIG.as_posix()}") if base else None
+    if not text or not ISSUES_BACKEND_RE.search(text):
+        return False
+    _, cfg, _ = _sdlc(["config"], main)
+    return ((cfg or {}).get("register") or {}).get("backend") == "issues"
+
+
+def register_text(root: Path) -> str:
+    """The register's text, the one way every factory reader reads it (558 R18): with the register
+    on GitHub issues, what `sdlc.py entries` prints of the main checkout's ("" when it can't
+    answer); else the checkout `root`'s file, as before."""
+    if register_on_issues(root):
+        code, _, said = _sdlc(["entries"], main_checkout(root))
+        return said if code == 0 else ""
+    path = root / INBOX
+    return path.read_text(encoding="utf-8") if path.is_file() else ""
+
+
 BUG_RE = re.compile(r"^##\s*\[(\d{4}-\d{2}-\d{2})-(\d+)\]\s*\[bug\]\s*(.+)$")
 NIT_RE = re.compile(r"^##\s*\[(\d{4}-\d{2}-\d{2}-\d+)\]\s*\[nit\]")
 FIELD_RE = re.compile(r"^(Severity|Paths|Introduced by):\s*(.+)$")
@@ -12369,8 +12397,7 @@ def on_paths(said: str, paths: list[str] | None) -> bool | None:
 def open_bugs(root: Path) -> list[dict]:
     """The register's `[bug]` entries: id, title, reported date, severity, paths and the change
     they were introduced by, read as `sdlc.py`'s `bug_entries()` reads them."""
-    path = root / INBOX
-    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    text = register_text(root)
     found: list[dict] = []
     current: dict | None = None
     fenced = False
@@ -12528,6 +12555,17 @@ def filed_notes(main: Path, ident: str) -> Path:
     return main / run_records.FILED_NOTES / f"{ident}.md"
 
 
+def seeds_notes(main: Path, ids: list[str]) -> list[str]:
+    """The notes filed with each of `ids` that has any, in order, every byte kept: with the
+    register on GitHub issues, read from each seed's issue by `sdlc.py entries --notes` (558 R14),
+    else from the filed file, as before."""
+    if register_on_issues(main):
+        found = [_sdlc(["entries", "--notes", i], main) for i in ids]
+        return [said for code, _, said in found if code == 0 and said.strip()]
+    filed = [p for i in ids if (p := filed_notes(main, i)).is_file()]
+    return [p.read_bytes().decode("utf-8", errors="surrogateescape") for p in filed]
+
+
 def remove_filed_notes(main: Path, ids: list[str]) -> list[str]:
     """Remove the notes filed with each of `ids`, and only those; why each that wouldn't go
     didn't. Never raises: close removes what is left once the change lands."""
@@ -12563,9 +12601,10 @@ def notes_refusal(checkout: Path, path: Path) -> str | None:
 
 
 # The line `sdlc.py new` ends with, naming the change it made, and the one naming the issue it
-# opened. `CREATED_RE` is a copy of autopilot's, pinned by a test.
+# opened, or the seed's issue it took (558 R12). `CREATED_RE` is a copy of autopilot's, pinned by a
+# test.
 CREATED_RE = re.compile(r"^■ (\d{3,}-[a-z0-9][a-z0-9-]*) — tier")
-ISSUE_OPENED_RE = re.compile(r"^\s*opened\s+(\S+)\s*$")
+ISSUE_OPENED_RE = re.compile(r"^\s*(?:opened|took)\s+(\S+)\s*$")
 # The template's heading, `# NNN — TITLE`, as a draft keeps it, and its title. A copy of
 # autopilot's `NNN_HEADING_RE`, pinned by a test.
 NNN_HEADING_RE = re.compile(r"^# NNN\b", re.M)
@@ -12602,8 +12641,7 @@ def seed_folder(main: Path, seed: str) -> Path:
 def entry_text(main: Path, seed: str) -> str:
     """The register entry for `seed`, its heading and its lines, from the main checkout. A copy of
     autopilot's `seed_text()`, pinned by a test."""
-    path = main / INBOX
-    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    lines = register_text(main).splitlines()
     out, inside = [], False
     for line in lines:
         m = run_records.ENTRY_RE.match(line)
@@ -12968,9 +13006,8 @@ def cmd_seed(root: Path, ids: list[str] | str, discard: bool = False) -> int:
     # The notes filed with the group's entries start the folder's own (545), byte for byte; one
     # already there was added to since, so it is kept.
     notes = folder / SEED_NOTES
-    filed = [p for i in ids if (p := filed_notes(main, i)).is_file()]
-    if filed and not notes.is_file():
-        texts_filed = [p.read_bytes().decode("utf-8", errors="surrogateescape") for p in filed]
+    texts_filed = seeds_notes(main, ids)
+    if texts_filed and not notes.is_file():
         joined = run_records.joined_notes(texts_filed)
         notes.write_text(joined, encoding="utf-8", errors="surrogateescape", newline="\n")
     group = _group_fields(entries)
@@ -13684,7 +13721,7 @@ def cmd_open_seed(root: Path, seed: str) -> int:
         if out["refusals"]:
             return emit(out, 1)
         argv = ["new", meta.get("slug") or "", "--tier", meta.get("tier") or "", "--title"]
-        code, _, said = _sdlc([*argv, title or "", "--worktree"], main)
+        code, _, said = _sdlc([*argv, title or "", "--worktree", "--seed", seed], main)
         lines = said.splitlines()
         name = next((m.group(1) for ln in lines if (m := CREATED_RE.match(ln))), None)
         issue = next((m.group(1) for ln in lines if (m := ISSUE_OPENED_RE.match(ln))), None)

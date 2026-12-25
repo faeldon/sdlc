@@ -36,6 +36,9 @@ LANDED = "landed"
 TRIAGED = "triaged"
 NEEDS_INFO = "needs-info"
 NEEDS_INFO_MARKER = "<!-- sdlc:needs-info -->"
+# The labels a holder of the register on issues carries (558), and a retired seed's in their place:
+# core's `register_github.py` chooses them; intake passes over every one.
+SEED_LABELS = ("sdlc:idea", "sdlc:bug", "sdlc:nit", "sdlc:retired")
 # One colour per group, so a list of issues reads by group at a glance.
 COLOURS = {
     ARCHIVE_LABEL: "C5DEF5", "tier": "5319E7", "stage": "FBCA04", "impact": "D93F0B",
@@ -788,7 +791,8 @@ class Tracker:
         out = []
         for i in items[:limit]:
             names = self._names(i)
-            if names & {ARCHIVE_LABEL, LANDED, TRIAGED}:
+            # A seed's holder is the register's, never intake (558).
+            if names & {ARCHIVE_LABEL, LANDED, TRIAGED, *SEED_LABELS}:
                 continue
             waiting = NEEDS_INFO in names
             if waiting and not self._replied(i):
@@ -806,6 +810,147 @@ class Tracker:
                 }
             )
         return out, more, None
+
+    # ------------------------------------------------------------ the register on issues
+    #
+    # The register as GitHub issues (558): each a holder carrying a seed label, its entries
+    # comments. Core renders every title, body and comment, keeps the record of what was sent and
+    # reads the entries out; these list holders as dicts and set what they are told.
+
+    HOLDER_FIELDS = "number,url,state,title,body,labels,comments"
+    ISSUE_COMMENT_RE = re.compile(r"#issuecomment-(\d+)$")
+
+    @classmethod
+    def _holder(cls, issue: dict) -> dict:
+        """An issue as core reads a holder: its labels as names, each comment's database `id`
+        (from its URL), author, `association` and creation time."""
+        comments = []
+        for c in issue.get("comments") or []:
+            m = cls.ISSUE_COMMENT_RE.search(c.get("url") or "")
+            comments.append({
+                "id": int(m.group(1)) if m else None, "url": c.get("url"),
+                "author": (c.get("author") or {}).get("login"),
+                "association": c.get("authorAssociation") or "NONE",
+                "body": c.get("body") or "", "created": c.get("createdAt") or "",
+            })  # fmt: skip
+        return {
+            "number": issue.get("number"), "url": issue.get("url"),
+            "state": issue.get("state"), "title": issue.get("title") or "",
+            "body": issue.get("body") or "", "labels": sorted(cls._names(issue)),
+            "comments": comments,
+        }  # fmt: skip
+
+    def holders(
+        self, labels: tuple[str, ...], every: bool = False, limit: int = 500
+    ) -> tuple[list[dict] | None, str | None]:
+        """The issues carrying any of `labels`, open ones, or with `every` of any state, each as
+        `_holder()` gives it, by number: (holders, None), or (None, why)."""
+        found: dict[int, dict] = {}
+        for name in labels:
+            out = self._gh(
+                "issue", "list", "--state", "all" if every else "open", "--label", name,
+                "--json", self.HOLDER_FIELDS, "--limit", str(limit),
+            )  # fmt: skip
+            if out.returncode != 0:
+                return None, out.stderr.strip() or "gh issue list failed"
+            try:
+                items = json.loads(out.stdout or "[]")
+            except json.JSONDecodeError:
+                return None, "gh issue list didn't parse"
+            for i in items:
+                if isinstance(i, dict) and i.get("number") is not None:
+                    found[i["number"]] = self._holder(i)
+        return [found[n] for n in sorted(found)], None
+
+    def verdict_comments(self, limit: int = 500) -> tuple[list[dict] | None, str | None]:
+        """Where triage's verdicts are, as `_holder()` gives each issue: every open one, and every
+        one labelled `triaged`, closed or not; (issues, None), or (None, why)."""
+        found, why = self.holders((TRIAGED,), every=True, limit=limit)
+        if found is None:
+            return None, why
+        items, why = self._issues(fields=self.HOLDER_FIELDS, limit=limit)
+        if items is None:
+            return None, why
+        held = {h["number"]: h for h in found}
+        for i in items:
+            held.setdefault(i.get("number"), self._holder(i))
+        return [held[n] for n in sorted(n for n in held if n is not None)], None
+
+    def open_holder(
+        self, title: str, labels: set[str], body: str
+    ) -> tuple[int | None, str, str | None]:
+        """Open a holder with these labels, assigned to nobody: (its number, URL, None), or
+        (None, URL or "", why)."""
+        self._labels(labels)
+        args = ["issue", "create", "--title", title, "--body-file", "-"]
+        for name in sorted(labels):
+            args += ["--label", name]
+        made = self._gh(*args, stdin=body)
+        url = _url(made)
+        try:
+            return int(url.rstrip("/").rsplit("/", 1)[1]), url, None
+        except (IndexError, ValueError):
+            why = made.stderr.strip() or made.stdout.strip() or f"gh exited {made.returncode}"
+            return None, url, f"gh issue create failed: {why}"
+
+    def post(self, number: int, body: str) -> tuple[int | None, str, str | None]:
+        """Post a comment on issue `number`: (its id, when its URL says it, the URL, None), or
+        (None, "", why)."""
+        said = self._gh("issue", "comment", str(number), "--body-file", "-", stdin=body)
+        if said.returncode != 0:
+            return None, "", f"gh issue comment failed on #{number}: {said.stderr.strip()}"
+        url = _url(said)
+        m = self.ISSUE_COMMENT_RE.search(url)
+        return (int(m.group(1)) if m else None), url, None
+
+    def edit_comment(self, comment: int, body: str) -> str | None:
+        """Replace comment `comment`'s text: None, or why not."""
+        made = self._gh(
+            "api", "--method", "PATCH", f"repos/{{owner}}/{{repo}}/issues/comments/{comment}",
+            "--input", "-", stdin=json.dumps({"body": body}),
+        )  # fmt: skip
+        if made.returncode != 0:
+            return f"gh api failed editing comment {comment}: {made.stderr.strip()}"
+        return None
+
+    def edit_holder(
+        self,
+        number: int,
+        add: set[str] = frozenset(),
+        remove: set[str] = frozenset(),
+        body: str | None = None,
+    ) -> str | None:
+        """Add and remove labels on issue `number`, and replace its body when `body` is given:
+        None, or why not. Nothing to do calls nothing."""
+        args = [a for n in sorted(add) for a in ("--add-label", n)]
+        args += [a for n in sorted(remove) for a in ("--remove-label", n)]
+        if body is not None:
+            args += ["--body-file", "-"]
+        if not args:
+            return None
+        self._labels(set(add))
+        made = self._gh("issue", "edit", str(number), *args, stdin=body)
+        if made.returncode != 0:
+            return f"gh issue edit failed on #{number}: {made.stderr.strip()}"
+        return None
+
+    def block(self, number: int, by: int) -> str | None:
+        """Make issue `number` blocked by issue `by`, unless it is already: None, or why not."""
+        seen = self._view(str(number), "blockedBy") or {}
+        nodes = (seen.get("blockedBy") or {}).get("nodes") or []
+        if any(b.get("number") == by for b in nodes):
+            return None
+        made = self._gh("issue", "edit", str(number), "--add-blocked-by", str(by))
+        if made.returncode != 0:
+            return f"gh issue edit #{number} --add-blocked-by {by} failed: {made.stderr.strip()}"
+        return None
+
+    def close_holder(self, number: int, reason: str) -> str | None:
+        """Close issue `number` as `completed` or `not planned`: None, or why not."""
+        made = self._gh("issue", "close", str(number), "--reason", reason)
+        if made.returncode != 0:
+            return f"gh issue close failed on #{number}: {made.stderr.strip()}"
+        return None
 
     def dangling(
         self, recorded: set[int], limit: int = 200
@@ -1153,6 +1298,8 @@ class Tracker:
             why = f"no issue {int(change['id'])} labelled {ARCHIVE_LABEL} and marked for it"
             return {"nothing": why}
         url = issue["url"]
+        if change["stage"] == "dropped" and change.get("seed_body") is not None:
+            return self._give_back(url, issue, change)
         if change["stage"] != "dropped" and issue["state"] == "CLOSED":
             return {"nothing": f"{url} is closed: /sdlc:close has archived it"}
         if change["stage"] != "dropped" and self._labelled(issue, LANDED):
@@ -1182,6 +1329,40 @@ class Tracker:
             else:
                 report["done"].append("closed as not planned")
         return report
+
+    def _give_back(self, url: str, issue: dict, change: dict) -> dict:
+        """A dropped change whose issue was a seed's (558 R13): its own labels and marker off, the
+        body core rendered for the seed (`seed_body`), and the issue left open. Safe to rerun."""
+        report: dict = {"issue": url, "done": [], "skipped": [], "error": None}
+        names = self._names(issue)
+        mine = {n for n in names if n == ARCHIVE_LABEL or n.split(": ", 1)[0] in COLOURS
+                and ": " in n and n != LANDED}  # fmt: skip
+        args = [a for n in sorted(mine) for a in ("--remove-label", n)]
+        if (issue.get("body") or "") != change["seed_body"]:
+            args += ["--body-file", "-"]
+        if args:
+            made = self._gh("issue", "edit", url, *args, stdin=change["seed_body"])
+            if made.returncode != 0:
+                report["error"] = f"gh issue edit failed on {url}: {made.stderr.strip()}"
+                return report
+        report["done"].append("given back to its seed, open")
+        return report
+
+    def _archive_seed(self, change: dict) -> tuple[str | None, str | None]:
+        """A dropped change on a seed's issue (558 R13): the issue given back to the seed, open,
+        and nothing posted, since the `Drop` commit is the change's record. Its own issue still, or
+        given back already by `sync`; anything else is refused, so an unrelated issue is never
+        touched."""
+        issue = self._view(str(int(change["id"])))
+        given = issue is not None and (issue.get("body") or "") == change["seed_body"]
+        if issue is None or not (given or self._change_issue(change)):
+            return None, f"no issue {int(change['id'])} is {change['name']}'s or its seed's"
+        url = issue["url"]
+        err = self._give_back(url, issue, change)["error"]
+        if err:
+            return None, err
+        self._settle(change, None, False)
+        return url, None
 
     @staticmethod
     def _key(text: str) -> str:
@@ -1285,6 +1466,8 @@ class Tracker:
         marker, body, comments = change["marker"], change["body"], change["comments"]
         name = change["name"]
         reason = "not planned" if change.get("stage") == "dropped" else "completed"
+        if change.get("stage") == "dropped" and change.get("seed_body") is not None:
+            return self._archive_seed(change)
         issue = self._change_issue(change)
         if issue is None:
             return None, (

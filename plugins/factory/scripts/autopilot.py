@@ -690,8 +690,7 @@ def begin_goal(main: Path, arg: str | None) -> tuple[dict | None, str | None]:
 def register_ids(main: Path) -> list[str]:
     """The register's entry ids in the main checkout, in its order (R11): each `## [<id>] [tag]`
     heading `ENTRY_RE` reads, a fenced example never one."""
-    path = main / factory.INBOX
-    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    lines = factory.register_text(main).splitlines()
     ids, fenced = [], False
     for line in lines:
         if factory.FENCE_RE.match(line):
@@ -1279,8 +1278,7 @@ def write_brief(main: Path, state: dict, name: str, text: str) -> Path:
 
 def seed_text(main: Path, seed: str) -> str:
     """The register entry for `seed`, its heading and its lines, from the main checkout."""
-    path = main / factory.INBOX
-    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    lines = factory.register_text(main).splitlines()
     out, inside = [], False
     for line in lines:
         m = factory.run_records.ENTRY_RE.match(line)
@@ -1337,7 +1335,7 @@ def open_seed(
             *(opened[s].split("-")[0] for s in SEED_ID_RE.findall(raw) if s in opened),
         }
     )
-    code, _, said = factory._sdlc(["new", slug, "--tier", tier, "--worktree"], main)
+    code, _, said = factory._sdlc(["new", slug, "--tier", tier, "--worktree", "--seed", seed], main)
     created = next(
         (m.group(1) for line in said.splitlines() if (m := CREATED_RE.match(line))), None
     )

@@ -169,6 +169,11 @@ Ask literally, naming what each kind of line does:
 
 > `File these entries in .sdlc/work/inbox.md and commit them, with each verdict that closes an issue, as "<subject>"; add the covered issues to their changes' closes: lines; ask the needs-info issues' authors; then label, comment on and relate every issue above on GitHub? (yes / change a line / no)`
 
+When `config`'s `register.backend` is `issues`, the register is on GitHub issues and nothing is
+committed, so ask in its words instead:
+
+> `Open an issue for each of these entries (an idea's or a bug's its own, a nit as a comment on its theme's) and comment each verdict that closes an issue on it; add the covered issues to their changes' closes: lines; ask the needs-info issues' authors; then label, comment on and relate every issue above on GitHub? (yes / change a line / no)`
+
 Leave out the clauses with nothing in them. A changed line changes what is written, and nothing is
 checked again unless the human asks.
 
@@ -196,7 +201,9 @@ only.
    ```
 
    With only verdicts, the commit is empty, `Triage #N`. A refusal writes nothing, as when
-   anything there is uncommitted: say what it printed and stop.
+   anything there is uncommitted: say what it printed and stop. On GitHub issues it commits
+   nothing: the entries go on their issues and each verdict is a comment on its own issue, and a
+   refusal after a write is safe to run again, since what was written is skipped.
 3. `Edit` each covered change's intent, at the `intent` path `intake` gave, to add the issue's
    number to its `closes:` line under `depends_on:` (`closes: [54]`, bare numbers). That edit stays
    in the change's worktree, uncommitted: its ship commits it.

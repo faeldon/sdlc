@@ -4349,3 +4349,31 @@ def test_autopilot_never_runs_in_pr_mode(tmp_path, capsys, fake_sdlc, no_env, mo
     code, out = _run(capsys, ap.cmd_autopilot, root, mode, None, ["drafts"], 20.0, 6.0, 1)
     assert code == 1 and "/sdlc:ship NNN, then /sdlc:close NNN" in " ".join(out["refusals"]), out
     assert out.get("question") is None and ap.read_state(root) is None
+
+
+def test_autopilot_reads_the_register_through_sdlc_on_issues(tmp_path, monkeypatch) -> None:
+    """558 R18: `register_ids()` and `seed_text()` read `sdlc.py entries` when `config` says the
+    register is on GitHub issues, and the file otherwise."""
+    root = tmp_path / "host"
+    (root / ".sdlc" / "work").mkdir(parents=True)
+    (root / ".sdlc" / "work" / "inbox.md").write_text(
+        "# Inbox\n\n## [2026-12-01-1] [idea] In the file\n\nFile.\n", encoding="utf-8"
+    )
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "init")
+    on_issues = "# Register\n\n## [2026-12-02-1] [idea] On GitHub\n\nIssues.\n"
+
+    def stand_in(args, cwd, **_):
+        if args[0] == "config":
+            return 0, {"register": {"backend": "issues"}}, ""
+        return (0, None, on_issues) if args[0] == "entries" else (1, None, "")
+
+    monkeypatch.setattr(factory, "_sdlc", stand_in)
+    assert ap.register_ids(root) == ["2026-12-01-1"]
+    (root / ".sdlc" / "config.toml").write_text('[register]\nbackend = "issues"\n', "utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "issues")
+    assert ap.register_ids(root) == ["2026-12-02-1"]
+    assert "Issues." in ap.seed_text(root, "2026-12-02-1")
+    assert ap.seed_text(root, "2026-12-01-1").strip() == ""

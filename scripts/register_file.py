@@ -1,12 +1,11 @@
 """register_file — the register kept as a file, `.sdlc/work/inbox.md`: the one code in `scripts/`
-that reads or writes that file, and today's one backend. The factory's scripts still read the file
-themselves, and a train's `drop_entries()` edits a checkout's copy, so a second backend has those to
-move too.
+that reads or writes that file, and the default backend. The factory's scripts read the file
+themselves (`register_text()`), and a train's `drop_entries()` edits a checkout's copy.
 
 Every caller reaches it through `sdlc.register_of()`, which chooses the backend: the readers
 (`inbox_entries()` and what lists entries), `entries`, `inbox-commit`, `retro-commit` and close,
-which the factory's landing goes through. A second backend is a sibling of this file with the same
-four calls, and no edit to a caller here:
+which the factory's landing goes through. The other backend, `register_github.py` (558), is a
+sibling of this file with the same four calls:
 
 - `read(root, at=None)`: the entries as written, in the shape `sdlc.parse_entries()` reads, as they
   are now or at a commit; None when there is no register there. It raises `OSError` or
@@ -82,7 +81,20 @@ def plan(home: Path, edits: dict, at: str | None = None, landing: bool = False) 
     """What `edits` make of the register, now or at the commit `at`, as this module's docstring
     says. Retirements go first, then changes in place, then new entries at the end, in the order
     given; the first entry of all starts the file from its template, but in a landing."""
-    was = read(home, at)
+    return plan_text(home, read(home, at), edits, landing)
+
+
+def plan_text(
+    home: Path,
+    was: str | None,
+    edits: dict,
+    landing: bool = False,
+    resumed: frozenset = frozenset(),
+) -> dict:
+    """`plan()` on the register text `was`, None for none: the text algorithm itself, which the
+    issues backend (`register_github.py`) runs on the text it renders. `resumed` names the ids a
+    stopped run already sent this same edit for, each read as a landing reads a rerun: filed word
+    for word is `skipped`, updated already or retired already is done, never refused."""
     text = was or ""
     if was is None and edits["file"] and not landing:
         text = sdlc.template_path(home, sdlc.INBOX)[0].read_text(encoding="utf-8")
@@ -95,21 +107,23 @@ def plan(home: Path, edits: dict, at: str | None = None, landing: bool = False) 
         if span := _spans(lines).get(i):
             lines = _remove(lines, *span)
             out["retire"].append(i)
+        elif i in resumed:
+            out["retire"].append(i)
         else:
             out["gone"].append(i)
     for i in edits["update"]:
         if span := _spans(lines).get(i):
             made = _replace(lines, *span, edits["chunks"][i].replace("\n", eol))
-            _changed(out, i, lines != made, f"{i}: the update changes nothing: take out its "
-                     "`Update` line and its entry")  # fmt: skip
+            _changed(out, i, lines != made or i in resumed, f"{i}: the update changes nothing: "
+                     "take out its `Update` line and its entry")  # fmt: skip
             lines = made
         else:
             out["gone"].append(i)
     for i, key, value in edits["set"]:
         if span := _spans(lines).get(i):
             made = _set(lines, *span, key, value, eol)
-            _changed(out, i, lines != made, f"{i}: `Set` changes nothing: its {key}: is so "
-                     "already, so take the line out")  # fmt: skip
+            _changed(out, i, lines != made or i in resumed, f"{i}: `Set` changes nothing: its "
+                     f"{key}: is so already, so take the line out")  # fmt: skip
             lines = made
         else:
             out["gone"].append(i)
@@ -119,7 +133,7 @@ def plan(home: Path, edits: dict, at: str | None = None, landing: bool = False) 
         if i not in left:
             lines = _append(lines, chunk.replace("\n", eol), eol)
             out["file"].append(i)
-        elif landing and _plain("".join(lines[slice(*left[i])])) == chunk:
+        elif (landing or i in resumed) and _plain("".join(lines[slice(*left[i])])) == chunk:
             out["skipped"].append(i)
         else:
             out["clash"].append(i)

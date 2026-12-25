@@ -62,6 +62,9 @@ insights = ".sdlc/INSIGHTS.md"              # the default: your own synthesis qu
 target = "github"                           # a module in scripts/trackers/; "none", the default, numbers locally
 command = "my-tracker save {dir} {id}"      # target = "command": archive {dir}, print where it went
 
+[register]
+backend = "file"                            # the default: .sdlc/work/inbox.md; "issues" = GitHub issues, with target = "github"
+
 [release]
 version_files = ["package.json"]            # each with one `version` line, edited in place; unset = no releases
 tag = "v{version}"                          # the default: the release tag, and the next release's boundary
@@ -1184,8 +1187,50 @@ names: `.sdlc/reports/register/` in the main checkout, which git ignores, and wh
 removed once its commit is made. Without `--from`, `inbox-commit` records an edit you made to the
 inbox by hand, in the main checkout alone, an entry you deleted needing `--reason <id>=<reason>`;
 from a change's worktree it refuses. `sdlc.py` reaches the inbox through one interface,
-`register_of()`, whose one backend today is `scripts/register_file.py`; the factory's scripts still
-read the file themselves, and a train's `drop_entries()` edits a checkout's copy.
+`register_of()`, whose backends are `scripts/register_file.py`, the file, and
+`scripts/register_github.py`, GitHub issues (below). The factory's scripts read the file
+themselves, or, with the register on GitHub issues, what `sdlc.py entries` prints; a train's
+`drop_entries()` edits a checkout's copy of the file.
+
+**The register on GitHub issues: `[register] backend`.** Set `backend = "issues"` under
+`[register]` on the base branch, with `archive.target = "github"`, and the register is kept on
+GitHub instead of in `.sdlc/work/inbox.md`, so filing a seed commits nothing and a teammate's filing
+never conflicts with yours. Unset, or `"file"`, it is the file, as before. `"issues"` without the
+GitHub tracker reads no entries, and every register write refuses, until one of the two is changed;
+`config`'s `register` gives the `backend` and that `conflict`, and `vet` reports it.
+
+| On GitHub | What it holds |
+|---|---|
+| An issue labelled `sdlc:idea` or `sdlc:bug` | one idea or bug: its body opens `<!-- sdlc:seed:<id> -->` and is a summary, never read back; its first comment, opening `<!-- sdlc:entry:<id> -->`, is the entry, word for word |
+| An issue labelled `sdlc:nit`, titled `Nits: <theme>` | one theme's open nits, a comment each; the body opens `<!-- sdlc:nits:<theme> -->` and lists them |
+| `theme:<theme>` and `priority:<word>` labels | mirrored from the entry's lines; the comment decides |
+| A comment opening `<!-- sdlc:retired:<id> -->` or `<!-- sdlc:moved:<id> -->` | an entry retired, with why, or a nit moved to another theme's issue; read as no entry |
+| A comment opening `<!-- sdlc:notes:<id> -->` | the seed's design notes, never part of the entry |
+| A comment opening `<!-- sdlc:verdict -->` | triage's verdict on that issue, `Triaged: verdict=<word> ref=<ref>`, in place of the `Sdlc-Triaged:` trailer |
+
+Only a comment by the repo's owner, a member or a collaborator is read, and one entry a comment: a
+comment anyone else wrote, an entry past 20,000 characters, a second entry in one comment or an id
+two comments hold are `vet` problems, never entries. `entries`, `inbox-commit`, `status`, the
+board, ship, close, triage and the retrospective all read and write through it, and so do the
+factory's readers. Filing an idea or a bug opens its issue; a nit goes on its theme's open issue,
+opened if there is none. An edit edits the comment in place; retiring marks it retired, takes the
+seed label off for `sdlc:retired`, and closes an idea's or a bug's issue (a theme's once it holds no
+nit). Ids are still `YYYY-MM-DD-N`, the next one counted over every comment GitHub holds, a retired
+or closed one's included; an id a teammate filed at the same moment is renamed to the next free
+one, and the report's `renamed` says so. Close files and retires a change's entries on GitHub in
+its `Close` step, which then holds no register path, and `/sdlc:intent <id>` (or the factory's
+`open-seed`) passes `new --seed <id>`, so an idea's or a bug's own issue becomes the change's,
+numbering it; a change dropped from one gives the issue back, open, as the seed.
+
+Every write is recorded first, in `sdlc-register-sends.json` in the git common dir, as `sending`
+and then `done`, so a run stopped at any step and run again writes nothing twice and finishes. A
+reading is cached in `sdlc-register.json` there too: `status`, `entries` and the other readers that
+only show read GitHub again at most every five minutes, and the board never asks, showing the copy
+as `status` last read it. Offline, `status` says how old the copy it shows is and why GitHub
+couldn't be reached, a write refuses, writing nothing, and `next-entry` gives no id. The
+issues filed this way are the register's, never intake's: triage passes over every one. When the
+base branch's `.sdlc/work/inbox.md` still holds entries, `status` and `vet` say how many and that
+moving them to issues is its own step; they are never read as the register.
 
 **Design notes, kept when an entry is filed.** An entry is short and committed; the discussion
 behind it is neither. When there is more than the entry says, `/sdlc:idea` and `/sdlc:bug` draft
@@ -1195,14 +1240,17 @@ where nothing was discussed, a line under the heading saying which. After a gril
 apart: each decision the person settled is the person's, each fact an Explore agent found is
 marked as looked up, with its path, and each decision still open is marked open, its
 recommendation never written as the person's. The filing question shows them
-whole, and after the yes they are written to `.sdlc/reports/notes/<id>.md` in the main checkout,
-the folder `sdlc.py config`'s `work.notes` names. They are never committed, never on an issue, and
-read by neither `status`, the board nor the retrospective, so they stay on the machine that filed
-them.
+whole, and after the yes the skill writes them as `<id>.notes.md` beside its edit file, which
+`inbox-commit` moves to `.sdlc/reports/notes/<id>.md` in the main checkout, the folder `sdlc.py
+config`'s `work.notes` names. They are never committed, and read by neither `status`, the board
+nor the retrospective, so they stay on the machine that filed them. With the register on GitHub
+issues they are posted instead, as a comment on the entry's issue that everyone who can read the
+repo sees, and read from there; `sdlc.py entries --notes <id>` prints a seed's notes wherever they
+are kept.
 
 | When | The notes |
 |---|---|
-| Filing: `inbox-commit --notes <id>`, once for each entry with notes | after its commit, makes the ignored folder and reports under `notes` the `path` to write each to; a null `path` with its `why` where git wouldn't ignore it. Refused for an id the commit doesn't file |
+| Filing: `inbox-commit --notes <id>`, once for each entry with notes | after its commit, moves each from beside the edit file to its filed path, or posts it on the issue, and reports under `notes` its `path` (or `url`); a null one with its `why` where git wouldn't ignore it or GitHub refused it. With none beside the file, it makes the ignored folder and gives the `path` to write them to, as before. Refused for an id the commit doesn't file |
 | Retiring an entry | removed once the `Retire` commit is made, named in `notes_removed`, or in `notes_failed` when the file couldn't be removed |
 | `/sdlc:intent` takes the seed: `sdlc.py take-notes <NNN>` | the notes of every id on the change's `idea:` and `fixes:` lines move to `.sdlc/reports/notes.md` in the change's worktree, joined, after any already there; `/sdlc:spec` reads them |
 | `/sdlc-factory:build <id>` takes it | copied into the seed folder's `notes.md`, added to there, and moved to the same place in the worktree by `open-seed`, which removes the filed ones; a no leaves them |
@@ -1329,7 +1377,8 @@ its `[theme]`, then a count, and `status --all` lists every candidate, grouped b
 holding two or more entries, one of them an idea or a bug: its ideas and bugs as ranked, then its
 nits, leaving out any a draft holds and a nit an open change takes in. One change that takes them
 all writes every idea's and bug's id on its `idea:` line, `idea: [2026-10-24-4, 2026-11-12-2]`, and
-each nit's on its `Nits taken in:` line, and ship deletes each.
+each nit's on its `Nits taken in:` line, and close takes each out of the register in the change's
+`Close` commit (with the register on GitHub issues, it marks each taken in on its issue), not ship.
 Several changes open from one run as a batch, its groups separated by `;`, each `<id> … as <slug>
 tier <1|2>`, with `after <slug>` for one that waits on another group and `— <words>` for the
 person's own: `/sdlc:intent 2026-10-24-4 2026-11-12-2 as keep-drafts tier 1; 2026-11-14-1 as

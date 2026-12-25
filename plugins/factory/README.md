@@ -1753,7 +1753,10 @@ review, which bugs escaped and through which diff
 (`escapes`), the slice of code to look at (`slice`), a report folder (`report-dir`) and the eval's
 scores (`score`). It never imports `sdlc.py`: installed from the marketplace, each plugin is cached
 on its own, so it reads the register and the `Close` commits' trailers with copies of `sdlc.py`'s
-parsing, pinned by tests. A run's records are the exception: they are read in `sdlc`'s
+parsing, pinned by tests. Every reader of the register reads its text through one function,
+`register_text()`: the file, or, where `sdlc.py config` says `register.backend` is `issues`, what
+`sdlc.py entries` prints, a seed's design notes then read by `entries --notes` (558). A run's
+records are the exception: they are read in `sdlc`'s
 `scripts/run_records.py` alone, which both scripts load by path, the factory from beside the
 `sdlc.py` of its own version (`sdlc_path()`), so a record the factory adds or changes is parsed in
 that one module. Every command loads it as it starts, so without the `sdlc` of its own version
@@ -1891,9 +1894,11 @@ notes both keep:
   (`seed_drafts()`).
 - **The design notes**, at `run_records.py`'s two paths. The ones kept when a seed is filed,
   `.sdlc/reports/notes/<id>.md` in the main checkout, are core's: the factory's `seed` reads them
-  and its `open-seed` removes them. A change's, `.sdlc/reports/notes.md` in its worktree, are
-  written by `open-seed` or by core's `take-notes`, read by the spec-writer, and put back by core's
-  `drop` for each seed the register still holds.
+  and its `open-seed` removes them. With the register on GitHub issues they are a comment on the
+  seed's issue instead, which `seed` reads through `sdlc.py entries --notes` and nothing removes.
+  A change's, `.sdlc/reports/notes.md` in its worktree, are written by `open-seed` or by core's
+  `take-notes`, read by the spec-writer, and put back by core's `drop` for each seed the register
+  still holds (on GitHub issues, its issue still holds them, so none is put back).
 - **The base branch's `[ui]` and the screenshot sets** under `.sdlc/reports/shots/<change>/`, for
   ship's UI review (`_ui_at()`, `_current_shots()`).
 - **Its skill folders' names and `factory.py`'s `@command` names**, as text, for the

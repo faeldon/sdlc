@@ -271,7 +271,11 @@ def register_plan(main: Path, intent: str, held: dict, at: str | None = None) ->
     )
     plan = sdlc.register_of(main).plan(main, edits, at, landing=True)
     gone = [ref for ref, i in named if i is None or i in plan["gone"]]
+    # By id, for a backend whose `write()` reads them, as the issues one does (558).
+    taken = {i: int(sdlc.frontmatter_list(intent, "id")[0]) for i in plan["retire"]
+             if sdlc.frontmatter_list(intent, "id")}  # fmt: skip
     return {**plan, "retire": [ref for ref, _ in named if ref not in gone], "gone": gone,
+            "retired_ids": plan["retire"], "taken": taken,
             "refusals": refusals + plan["refusals"]}  # fmt: skip
 
 
@@ -947,16 +951,24 @@ def _close_commit(
                               env=sdlc.git_env())  # fmt: skip
 
     with _main_lock(main):
-        plan = _branch_register_plan(main, branch, "HEAD")
+        try:
+            plan = _branch_register_plan(main, branch, "HEAD")
+        except OSError as e:
+            return f"the register can't be read: {e}. Close again once it can"
         if plan["refusals"]:
             return "; ".join(plan["refusals"])
-        # Staged whenever there is a register, even unchanged, so the index holds close's text
-        # and nothing another session may have staged meanwhile.
-        staged = register.files(plan)
-        beside = _branch_register_plan(main, branch)
-        put_back, why = None, "; ".join(beside["refusals"])
-        if not why:
-            put_back, why = register.write(main, beside)
+        if register is sdlc.register_github:
+            # On GitHub issues (558): the writes, made after the merge and before the commit,
+            # which then holds no register; a stop here leaves the commit to a rerun, whose
+            # landing plan reads what was written as written.
+            _, why = register.write(main, plan)
+            if why:
+                return f"the register on GitHub issues wasn't all written ({why}): close again"
+            if left is not None:
+                left["register_issues"] = plan.get("issues") or []
+            staged, put_back = {}, None
+        else:
+            staged, put_back, why = _register_beside(main, branch, register, plan)
         if why and left is not None:
             left["register_left"] = (
                 f"the register has uncommitted edits close left as they were ({why}); its `Close` "
@@ -991,6 +1003,38 @@ def _close_commit(
             if made.returncode != 0:
                 return undo(args[0], made.stderr.strip() or made.stdout.strip())
     return None
+
+
+def _register_beside(main: Path, branch: str, register, plan: dict):
+    """The file register's half of `_close_commit()`: what the commit stages (`files()`, even
+    unchanged, so the index holds close's text and nothing another session may have staged
+    meanwhile), and close's edits made on the working copy beside another session's: `(staged,
+    put_back, why the working copy was left as it was)`."""
+    staged = register.files(plan)
+    beside = _branch_register_plan(main, branch)
+    put_back, why = None, "; ".join(beside["refusals"])
+    if not why:
+        put_back, why = register.write(main, beside)
+    return staged, put_back, why
+
+
+def _step_register(c: _Close) -> str | None:
+    """Through a pull request, with the register on GitHub issues (558): once GitHub has merged,
+    file and retire what the change holds, as a local close does before its commit, under the
+    lock and R8's record, so a rerun after any stop writes nothing twice."""
+    register = sdlc.register_of(c.main)
+    try:
+        plan, renamed = _pr_register(c, c.trunk)
+    except OSError as e:
+        return f"the register can't be read: {e}. Close again once it can"
+    if plan["refusals"]:
+        return "; ".join(plan["refusals"])
+    _, why = register.write(c.main, plan)
+    c.report["register"] = {k: plan[k] for k in ("file", "retire", "gone")}
+    c.report["register_issues"] = plan.get("issues") or []
+    if renamed:
+        c.report["renumbered"] = renamed
+    return f"the register on GitHub issues wasn't all written ({why}): close again" if why else None
 
 
 # Set on a close that another close handed off to: `home` once it runs main's script, `merged` once
@@ -1444,8 +1488,14 @@ def _close_refusals(c: _Close) -> bool:
     if kind == "shipped" and not (
         landed and not sdlc._git(main, "ls-files", f"{sdlc.work_rel(main)}/{branch}")
     ):
-        planned = _branch_register_plan(main, branch, trunk)
+        try:
+            planned = _branch_register_plan(main, branch, trunk)
+        except OSError as e:
+            planned = {"file": [], "retire": [], "gone": [], "refusals": [f"can't be read: {e}"]}
         report["register"] = {k: planned[k] for k in ("file", "retire", "gone")}
+        if sdlc.register_of(main) is sdlc.register_github:
+            # Close's question names these as GitHub writes, not part of its commit (558 R11).
+            report["register"]["on"] = "issues"
         report["refusals"] += [f"register: {r}" for r in planned["refusals"]]
     return bool(report["refusals"])
 
@@ -3274,9 +3324,15 @@ def _finish(c: _Close) -> int:
 
 
 def _finish_steps(c: _Close) -> list[tuple[str, object]]:
+    # The register on GitHub issues is written once GitHub has merged (558 R11); a file register
+    # was in the `Close` commit.
+    register = (
+        [("register", _step_register)] if sdlc.register_of(c.main) is sdlc.register_github else []
+    )
     return [
         ("merge", _step_take_base),
         ("verify", _step_unrecorded if c.tidy else _step_shape),
+        *register,
         ("archive", _step_archive),
         ("record landing", _step_record_landing),
         ("remove worktree", _step_remove_worktree),
@@ -3525,6 +3581,9 @@ def _question(c: _Close, step: str) -> str:
     b, base, remote, n = c.branch, c.trunk or c.cfg["git"]["base"], c.remote, _number(c)
     pr = f"#{(c.entry or {}).get('number')}"
     tidy = "archive it to its GitHub issue, remove its worktree and delete its branch"
+    if sdlc.register_of(c.main) is sdlc.register_github:
+        # Its entries are GitHub writes, made once merged, never in a commit (558 R11).
+        tidy = f"file and retire its register entries on GitHub issues, {tidy}"
     named = _named(c.fold) if c.fold else ""
     shipped = " and with what was shipped since" if step == "fold again" else ""
     later = (
@@ -4392,7 +4451,9 @@ def _release_question(r: _ReleasePr) -> str:
     elif entry.get("number"):
         asked = f"{subject} again, in place of the {entry['subject']} {pr} proposes: "
         how = f"with a lease and update {pr}, into {base}"
-    elif not entry and r.remote_branch:
+    elif r.remote_branch and r.remote_branch != entry.get("commit"):
+        # No pull request yet: a leftover there, the first run's or one stopped before its push
+        # (558 R23), is what the push replaces.
         how = f"in place of `{r.remote_branch[:7]}`, which an earlier release left there, {how}"
     asked += f"set it in {' and '.join(files)}, " if len(units) == 1 else (
         f"set them in {' and '.join(files)}, ")  # fmt: skip

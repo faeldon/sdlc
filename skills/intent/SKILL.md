@@ -310,11 +310,15 @@ finds the main checkout itself and takes the number from the change's new GitHub
 lock from the counter, which it then writes as `.sdlc/last-id` in the new worktree:
 
 ```bash
-uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py new <slug> --tier <N> --title "<title>" --worktree
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py new <slug> --tier <N> --title "<title>" --worktree --seed <lead id>
 ```
 
+`--seed` names the seed the change takes, by its register id, the first of several (the first id
+its `idea:` or `fixes:` line will hold); leave it out for a change from no seed. With the register on GitHub issues, an idea's or a bug's own issue
+becomes the change's.
+
 It prints the folder's path, the worktree's and the main checkout's, and the issue's URL when it
-opened one. If it refuses because GitHub can't be reached, stop and say so: it never falls back to
+opened one, or took the seed's. If it refuses because GitHub can't be reached, stop and say so: it never falls back to
 a local number, which could later collide with an issue's. If `config` named a
 `commands.worktree_setup`, run it from the **main checkout** next, in a subshell, `(<command>)`,
 with `{worktree}` replaced by the worktree's path and `{main}` by the main checkout's — a

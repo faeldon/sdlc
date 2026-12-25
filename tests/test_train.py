@@ -6426,8 +6426,11 @@ COMPARED = ("next", "change", "state", "verdict", "refusals")
 # under its own memo (`memo_call`) and the base's `factory.toml` read once a commit (388 R9, its
 # notes.md, `## Measurements`), the bound that plus 10% then. 512 on the base branch before 407,
 # 468 with its cuts to the readings (407's notes.md, `## Bounds`), the bound that plus 10%.
-# Counted on `test_the_step_memos_change_no_step`'s memo-on run since 416.
-TRAIN_GIT_BOUND = 515
+# Counted on `test_the_step_memos_change_no_step`'s memo-on run since 416. 515 on the base branch
+# before 558, at the bound; 532 with its reading of the base branch's `[register] backend`, one
+# `show` a command (`base_config()`) and the factory's own where no other reader asked, the bound
+# that exactly (558's notes.md).
+TRAIN_GIT_BOUND = 532
 
 
 @needs_uv

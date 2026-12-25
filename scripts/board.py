@@ -70,6 +70,7 @@ and a reloaded module.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import importlib.util
 import itertools
@@ -170,6 +171,21 @@ _ISSUES: dict[str, str | None] = {}
 # ---------------------------------------------------------------- the state
 
 
+def _copy_only(read):
+    """A board reading of the register on GitHub issues as `status` last read it, never from
+    GitHub itself (558 R10), and of the base branch's `[register] backend` as it is now: held for
+    the reading alone, so nothing it sets outlives it."""
+
+    @functools.wraps(read)
+    def reading(root: Path) -> dict:
+        sdlc._BASE_CONFIGS.clear()
+        with sdlc.register_github.copy_only():
+            return read(root)
+
+    return reading
+
+
+@_copy_only
 def state(root: Path) -> dict:
     """Every open change this checkout can see, as `status` finds them, each a card's worth, and
     each shipped or dropped one still waiting on `/sdlc:close`."""

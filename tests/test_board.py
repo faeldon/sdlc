@@ -5172,6 +5172,43 @@ def test_the_register_leaves_out_a_shipped_changes_seed(repo, monkeypatch) -> No
     assert reg["count"] == _status_next(repo)["startable"]
 
 
+def test_the_board_reads_the_register_cache(tmp_path, monkeypatch) -> None:
+    """558 R10: with the register on GitHub issues, the board shows the copy `status` keeps in
+    `sdlc-register.json`, however old, and never asks GitHub; with no copy, no entry."""
+    root = tmp_path / "issues"
+    _write(root / ".sdlc" / "config.toml",
+           '[archive]\ntarget = "github"\n[register]\nbackend = "issues"\n')  # fmt: skip
+    _git(root.parent, "init", "-q", "-b", "main", str(root))
+    _git(root, "add", "-A")
+    _git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init")
+    _git(root, "remote", "add", "origin", "https://github.com/o/r.git")
+    asked = tmp_path / "asked"
+    _write(tmp_path / "bin" / "gh", f"#!/bin/sh\necho \"$@\" >> '{asked}'\nexit 1\n")
+    (tmp_path / "bin" / "gh").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    assert board.state(root)["register"]["count"] == 0
+    assert not asked.exists(), asked.read_text()
+    entry = "## [2026-12-01-1] [idea] Reopen drafts\nTheme: drafts\n\nReopen a closed draft.\n"
+    held = [{
+        "number": 1, "url": "https://github.com/o/r/issues/1", "state": "OPEN",
+        "title": "Reopen drafts", "body": "<!-- sdlc:seed:2026-12-01-1 -->\n",
+        "labels": ["sdlc:idea", "theme:drafts"],
+        "comments": [{"id": 7, "url": "https://github.com/o/r/issues/1#issuecomment-7",
+                      "author": "me", "association": "OWNER", "created": "2026-12-01T00:00:00Z",
+                      "body": f"<!-- sdlc:entry:2026-12-01-1 -->\n{entry}"}],
+    }]  # fmt: skip
+    cache = root / ".git" / sdlc.register_github.REGISTER_CACHE
+    old = "2026-01-01T00:00:00+00:00"
+    cache.write_text(json.dumps({"checked": old, "why": "offline", "tried": old, "holders": held}))
+    reg = board.state(root)["register"]
+    assert reg["next"]["id"] == "2026-12-01-1" and reg["count"] == 1, reg
+    assert not asked.exists(), asked.read_text()
+    assert json.loads(cache.read_text())["holders"] == held, "the board writes nothing"
+    # Only the board's reading is held to the copy: a reader after it, as stale, asks GitHub.
+    sdlc.inbox_entries(root)
+    assert asked.exists(), "the board's copy-only reading outlived it"
+
+
 @pytest.mark.portable
 def test_a_register_that_wont_read_is_a_problem_not_a_failure(repo, monkeypatch) -> None:
     """287: `next_up()` raising is the register's `problem`; the rest of the state still comes."""

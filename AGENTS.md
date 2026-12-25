@@ -74,21 +74,20 @@ block by block (`doc_units()`). REFERENCE.md, *The docs* and *Templates*.
 never imported: `uv run --script` and the tests put different directories on `sys.path`. `retro.py`,
 `board.py`, `closing.py`, `updates.py` (the update check), `ci_reading.py` (the base branch's CI),
 `pr_reading.py` (a proposed change's pull request as GitHub has it), `upstream.py` (a bug filed on
-the plugin's repo), `pull_review.py` (a teammate's pull request, reviewed) and `register_file.py`
-(the register as a file) are bound to a live view of `sdlc.py`'s globals and call what they share as
-`sdlc.<name>`, so a test's stand-in reaches them; `board.py` loads only when `board` runs. The
-factory's `landing.py`, `train.py` and `patch_round.py` are bound the same way to `factory.py`'s, as
-`factory.<name>`, and reach each other through it (`factory.train.<name>`). `metrics.py`,
-`indicators.py` and `run_records.py` are pure: no subprocess and no import of `sdlc.py`; the board,
-close and retro reach `run_records.py` through their binding, as `sdlc.run_records`.
-`run_records.py` is the one reader of a factory run's records (495), loaded by both scripts with
-nothing bound into it: by `sdlc.py` from beside it, and by `factory.py` from beside the `sdlc.py` of
-its own version that `sdlc_path()` names. A record is parsed there alone: no factory script defines
-a name it defines, but the pairs `tests/test_modules.py` lists in `KEPT_APART`. `closing.py`,
-`landing.py` and `train.py` are apart so `[review] sensitive` can name them: a function lives there
-when it is close's, the push's, the lock's, a release's through a pull request, the landing's or the
-train's, or only code there calls it (`tests/test_modules.py`). Each module's docstring is its
-contract.
+the plugin's repo), `pull_review.py` (a teammate's pull request, reviewed), `register_file.py` and
+`register_github.py` (the register as a file or as GitHub issues) are bound to a live view of
+`sdlc.py`'s globals and call what they share as `sdlc.<name>`, so a test's stand-in reaches them;
+`board.py` loads only when `board` runs. The factory's `landing.py`, `train.py` and `patch_round.py`
+are bound the same way to `factory.py`'s, as `factory.<name>`, and reach each other through it
+(`factory.train.<name>`). `metrics.py`, `indicators.py` and `run_records.py` are pure: no subprocess
+and no import of `sdlc.py`; the board, close and retro reach `run_records.py` through their binding,
+as `sdlc.run_records`. `run_records.py` is the one reader of a factory run's records (495), loaded
+by both scripts with nothing bound into it (*The factory*, below). A record is parsed there alone:
+no factory script defines a name it defines, but the pairs `tests/test_modules.py` lists in
+`KEPT_APART`. `closing.py`, `landing.py` and `train.py` are apart so `[review] sensitive` can name
+them: a function lives there when it is close's, the push's, the lock's, a release's through a pull
+request, the landing's or the train's, or only code there calls it (`tests/test_modules.py`). Each
+module's docstring is its contract.
 
 **The base branch: `git.base`.** `main` in this file means the base branch a host names in
 `[git] base`, or that `_resolve_trunk()` detects (`main`, else `origin/HEAD`'s branch). The code
@@ -129,9 +128,9 @@ lock in the git common dir that every worktree shares, never in a tree, and `new
 names it, or, the GitHub one alone, by `upstream` (`scripts/upstream.py`), to file a host's bug in
 the plugin on the plugin's repo, the running manifest's `repository`. Core renders the issue
 (`render_issue()`) and hands the tracker a dict; a tracker never reads `.sdlc/` (the change folder
-included), and core never calls `gh`. `sync` mirrors an open change and never creates an issue. The
-interface: CONTRIBUTING.md, *Writing a tracker*; what a host sees: REFERENCE.md, *Trackers* and *The
-project doc*.
+included), and core never calls `gh`. `sync` mirrors an open change and never creates an issue.
+`register_github.py` is core's too; `intake()` skips `SEED_LABELS`. The interface: CONTRIBUTING.md,
+*Writing a tracker*; what a host sees: REFERENCE.md, *Trackers* and *The project doc*.
 
 **Writes before a WAIT.** Ten, each a named exception to confirm-before-writing: ship's `base` and
 `resolve`, which move only the change's own branch and print the undo; the factory's `fresh`, which
@@ -169,22 +168,22 @@ step is one git refuses when something would be lost, and a rerun resumes where 
 stopped. A refused push is `push_failed` and a failed cleanup `cleanup_failed`, never a failed
 close: the change has landed. The `Close` commit removes the folder and, in the same commit, files
 and retires the change's register entries (`_close_commit()`, `register_plan()`), so its first
-parent is still the change's commit. Close holds `_main_lock()` from its merge to that commit
-(reentrant within a thread; a handoff inherits it until the child's `Close` commit, `_hand_back()`),
-so no `File` commit comes between the two, and refuses a branch carrying another change's commits
+parent is still the change's commit; on GitHub issues it writes them there first, and through a pull
+request in `_step_register()`. Close holds `_main_lock()` from its merge to that commit (reentrant
+within a thread; a handoff inherits it until the child's `Close` commit, `_hand_back()`), so no
+`File` commit comes between the two, and refuses a branch carrying another change's commits
 (`_carries_others()`), which a stopped train leaves. The host's `close_cleanup` is read from the
 base branch's config as it was before the merge (`_config_at()`), so a change can't turn on its own,
 and runs only behind the question's yes: with `_step_remove_notes()`, all close deletes beyond the
 change's folder, worktree and branch. `land_deploy`, read the same way, is the one host command
 close runs for a landed change (`_step_deploy()`), once, after the push and before the cleanup,
 never retried, nothing read into what it prints but a handover exit's one `command` line: `stopped`
-is a report key, never a failed close. Its record, `DEPLOY_RECORD` in the git common dir, holds it
-`deploying`, `stopped` or `waiting` until it is done or the person's `deployed`, and a rerun runs it
-only holding `DEPLOY_LOCK`, held for the deploy's life, with no `started`. Close refuses another
-change while the record holds one (`_open_deploys()`, by `DEPLOY_LIFECYCLE`'s `closes`):
-REFERENCE.md, *Configuration*. In this repo, close hands itself to `main`'s script and then to the
-merged one (`_handoff()`), and the commands ship runs from a change's worktree to the change's own
-script (`_own_script()`): CONTRIBUTING.md, *When a change lands*.
+is a report key, never a failed close. Its record, `DEPLOY_RECORD` in the git common dir, moves by
+`DEPLOY_LIFECYCLE`, a rerun runs it only holding `DEPLOY_LOCK`, and while the record holds one close
+refuses another change (`_open_deploys()`): REFERENCE.md, *Configuration*. In this repo, close hands
+itself to `main`'s script and then to the merged one (`_handoff()`), and the commands ship runs from
+a change's worktree to the change's own script (`_own_script()`): CONTRIBUTING.md, *When a change
+lands*.
 
 **Landing through a pull request: `_close_pr()`,** where the base branch's `[git] land` is `"pr"`
 (`_through_pr()`, read as the deploy is). A first run of close pushes the change's own branch with
@@ -274,28 +273,30 @@ factory drafts is a card, never a change, so it enters neither `column()` nor `n
 train's run lock, opened read-only and never created (`train_run_held()`, which `status` asks too).
 Its docstring; REFERENCE.md, *`.sdlc/work/` and worktrees* (The board).
 
-**The register: `inbox_entries()`.** `.sdlc/work/inbox.md` is the one register of change requests.
-Every entry is a seed, and its tag is its kind (`[idea]`, `[bug]` or `[nit]`), so say "seed" for any
-entry and "idea" for the kind. Ids come from `next_entry_ids()`, a space of their own, never a
-change number. A reference is an id, bare, or a title, quoted (`ref_matches()`, `same_ref()`);
-titles are read for good, but never match an entry by title alone. `sdlc.py` reads and changes the
-current register through one interface, the backend `register_of()` names, today `register_file.py`
-(the factory reads the file itself, and a train's `drop_entries()` edits it): a skill reads with
-`entries` and hands `inbox-commit --from` the approved text, never opening the file. `inbox-commit`
-(`cmd_inbox_commit()`) is the only code that commits the register alone, always on the base branch
-in the main checkout, so an entry never rides on a change's branch, where a drop would lose it and
-every landing would conflict on it. Release, publish and measuring never read it
-(`test_release_publish_and_measuring_never_read_the_register`). What ship and the factory's landing
-file or retire is held in the change's `entries.md` (`held_entries()`, the factory's copies pinned),
-and close commits it only inside the `Close` commit, under the same `_main_lock()`; `ship` refuses
-an uncommitted register edit, and `drop` a held entry. Design notes are never in it (`FILED_NOTES`,
+**The register: `inbox_entries()`.** `.sdlc/work/inbox.md` is the one register of change requests,
+or GitHub issues by the base branch's `[register] backend` (558). Every entry is a seed, and its tag
+is its kind (`[idea]`, `[bug]` or `[nit]`), so say "seed" for any entry and "idea" for the kind. Ids
+come from `next_entry_ids()`, a space of their own, never a change number. A reference is an id,
+bare, or a title, quoted (`ref_matches()`, `same_ref()`); titles are read for good, but never match
+an entry by title alone. `sdlc.py` reads and changes the current register through one interface,
+`register_of()`'s backend (the factory reads it through `register_text()`, and a train's
+`drop_entries()` edits the file): a skill reads with `entries` and hands `inbox-commit --from` the
+approved text, never opening the file. On issues nothing commits it: a write is recorded first in
+`REGISTER_SENDS`, never made twice. `inbox-commit` (`cmd_inbox_commit()`) is the only code that
+commits the register alone, always on the base branch in the main checkout, so an entry never rides
+on a change's branch, where a drop would lose it and every landing would conflict on it. Release,
+publish and measuring never read it (`test_release_publish_and_measuring_never_read_the_register`).
+What ship and the factory's landing file or retire is held in the change's `entries.md`
+(`held_entries()`, the factory's copies pinned) until close files it (*Closing*); `ship` refuses an
+uncommitted register edit, and `drop` a held entry. Design notes are never in it (`FILED_NOTES`,
 `test_nothing_else_names_the_notes`). REFERENCE.md, *`.sdlc/work/` and worktrees*.
 
 **Intake: `recorded_issues()`.** Each issue the repo records has exactly one record (an entry's
-`Issue:` line, a change's `closes:` line, or an `Sdlc-Triaged:` trailer), and `recorded_issues()`
-is the one reader of all three and decides what each issue shows; the tracker only sets it. The
-record is always committed before the issue is told, so a rerun finishes a run that stopped and
-nothing is filed twice. REFERENCE.md, *`.sdlc/work/` and worktrees* (Issues people file).
+`Issue:` line, a change's `closes:` line, or an `Sdlc-Triaged:` trailer, on issues a comment,
+`_verdicts()`), and `recorded_issues()` is the one reader of all three and decides what each issue
+shows; the tracker only sets it. The record is always made before the issue is told, so a rerun
+finishes a run that stopped and nothing is filed twice. REFERENCE.md, *`.sdlc/work/` and worktrees*
+(Issues people file).
 
 **Metrics: `scripts/metrics.py`.** Close's `measure` step writes a change's numbers as `Sdlc-*`
 trailers on its `Close` commit: numbers and names only. The event list and trailer format are a
@@ -328,17 +329,16 @@ so it is no write before a WAIT. REFERENCE.md, *After an update*; `cmd_record()`
 (`test_sdlc_loads_nothing_from_plugins` pins it, and no second): the update check's, which runs
 `sdlc.py update --hook` at a session's `startup`. It only advises: one line or nothing, exit 0
 always, never an update; the line is the release's, else setup's (`setup_nudge()`). The check
-(`scripts/updates.py`) is one `git ls-remote` on the running manifest's `repository` and one `claude
-plugin list --json` (`plugin_installs()`, its one reader), at most once a day: the answer is cached
-in `sdlc-update.json` in the git common dir (`UPDATE_CACHE`). That cache and the base branch's CI
-reading, `sdlc-ci.json` (`CI_CACHE`, `base_ci()`, which `status` and `preflight` write), each
-proposed change's pull request as GitHub has it, `sdlc-pull-requests.json` (`PR_CACHE`, which
-`status` writes and the board only reads), and ship's
-marker of the step a ship by hand is at, `sdlc-ship.<NNN-slug>.json` (`SHIP_MARKER`, written by
-`base`, `resolve`, `preflight`, `accept` and `findings` only with `--shipping`, removed by `ship`,
-read by `shipping_of()` for the board and `status`, and holding ship's review rounds, which
-`findings --shipping` records and `preflight --fixes` and the question read, `review_rounds_of()`),
-are the four writes made with no WAIT outside the ten above, since each is state like the main
+(`scripts/updates.py`) is one `git ls-remote` on the running manifest's `repository` and one
+`claude plugin list --json` (`plugin_installs()`, its one reader), at most once a day: the answer is
+cached in `sdlc-update.json` in the git common dir (`UPDATE_CACHE`). That cache and the base
+branch's CI reading, `sdlc-ci.json` (`CI_CACHE`, `base_ci()`, which `status` and `preflight` write),
+each proposed change's pull request as GitHub has it, `sdlc-pull-requests.json` (`PR_CACHE`, which
+`status` writes and the board only reads), and ship's marker of the step a ship by hand is at,
+`sdlc-ship.<NNN-slug>.json` (`SHIP_MARKER`, written by ship's steps only with `--shipping`, removed
+by `ship`, read by `shipping_of()` for the board and `status`, and holding ship's review rounds,
+`review_rounds_of()`), and the issues register's reading, `sdlc-register.json` (`REGISTER_CACHE`,
+558), are the five writes made with no WAIT outside the ten above, since each is state like the main
 lock, not an artifact, and dirties no checkout; on a deep diff a round also keeps each path's
 content as an unreferenced blob (`hash-object -w`), which `git gc` prunes. The factory makes one
 more write of that kind: `land-check --asking`, run once in the land skill's Step 2, records what

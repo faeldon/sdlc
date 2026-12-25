@@ -28,6 +28,7 @@ PR_READING_PY = ROOT / "scripts" / "pr_reading.py"
 UPSTREAM_PY = ROOT / "scripts" / "upstream.py"
 PULL_REVIEW_PY = ROOT / "scripts" / "pull_review.py"
 REGISTER_FILE_PY = ROOT / "scripts" / "register_file.py"
+REGISTER_GITHUB_PY = ROOT / "scripts" / "register_github.py"
 FACTORY_PY = ROOT / "plugins" / "factory" / "scripts" / "factory.py"
 LANDING_PY = ROOT / "plugins" / "factory" / "scripts" / "landing.py"
 RUN_STATE_PY = ROOT / "plugins" / "factory" / "scripts" / "run_state.py"
@@ -151,7 +152,16 @@ PULL_REVIEW_NAMES = {
 }  # fmt: skip
 
 # 553: the register kept as a file, one backend of `sdlc.register_of()`: its four calls.
-REGISTER_FILE_NAMES = {"read", "plan", "write", "files"}
+REGISTER_FILE_NAMES = {"read", "plan", "write", "files", "plan_text"}
+# 558: the register kept as GitHub issues, its second backend: the four calls, and what core
+# asks of the issues alone.
+REGISTER_GITHUB_NAMES = {
+    "read", "plan", "write", "files", "fresh", "cached", "view", "render", "problems",
+    "holder_of", "notes_of", "ids_used", "sends", "post_notes", "post_verdict", "verdicts",
+    "verdict_comment", "entry_comment", "retired_comment", "seed_body", "nits_body",
+    "labels_of", "status_line", "adopt", "seed_of", "give_back", "REGISTER_CACHE",
+    "REGISTER_SENDS", "REGISTER_EVERY", "ENTRY_CAP",
+}  # fmt: skip
 
 # The modules bound to `sdlc.py`, each of whose `sdlc.<name>` calls counts as the script's own for
 # every other one's line.
@@ -165,6 +175,7 @@ SDLC_BOUND = {
     "upstream": UPSTREAM_PY,
     "pull_review": PULL_REVIEW_PY,
     "register_file": REGISTER_FILE_PY,
+    "register_github": REGISTER_GITHUB_PY,
 }
 
 
@@ -501,6 +512,15 @@ PAIRS = [
         _beside("register_file"),
         id="register_file",
     ),
+    pytest.param(
+        SDLC_PY,
+        REGISTER_GITHUB_PY,
+        "register_github",
+        "sdlc",
+        REGISTER_GITHUB_NAMES,
+        _beside("register_github"),
+        id="register_github",
+    ),
     *(
         pytest.param(
             FACTORY_PY,
@@ -579,6 +599,7 @@ def _load(name: str, path: Path):
         pytest.param(SDLC_PY, UPSTREAM_PY, UPSTREAM_NAMES, id="upstream"),
         pytest.param(SDLC_PY, PULL_REVIEW_PY, PULL_REVIEW_NAMES, id="pull_review"),
         pytest.param(SDLC_PY, REGISTER_FILE_PY, REGISTER_FILE_NAMES, id="register_file"),
+        pytest.param(SDLC_PY, REGISTER_GITHUB_PY, REGISTER_GITHUB_NAMES, id="register_github"),
         pytest.param(FACTORY_PY, LANDING_PY, LANDING_NAMES, id="landing"),
         pytest.param(FACTORY_PY, RUN_STATE_PY, RUN_STATE_NAMES, id="run_state"),
         pytest.param(FACTORY_PY, AUTOPILOT_PY, AUTOPILOT_NAMES, id="autopilot"),
@@ -693,6 +714,15 @@ def test_the_register_file_docstring_holds_the_rules() -> None:
     assert not missing, f"register_file.py's docstring lacks {missing}"
 
 
+def test_the_register_github_docstring_holds_the_rules() -> None:
+    """558: `register_github.py`'s docstring is the issues register's contract."""
+    doc = _module_doc(REGISTER_GITHUB_PY)
+    rules = ("sdlc-register.json", "sdlc-register-sends.json", "REGISTER_EVERY", "<!-- sdlc:entry:",
+             "untrusted", "`files(plan)`", "copy_only", "sending")  # fmt: skip
+    missing = [rule for rule in rules if rule not in doc] + _binding_said(doc)
+    assert not missing, f"register_github.py's docstring lacks {missing}"
+
+
 # 553 R12: what else in `scripts/` names the register's file, and why it may. None opens it.
 HISTORY = "reads what a commit held, which stays a file whatever the backend"
 NAMES_IT = "names the path in a message or a report"
@@ -704,6 +734,7 @@ NAMES_THE_REGISTER = {
     ("sdlc.py", "cmd_config"): "`config`'s `work.register` key",
     ("sdlc.py", "load_change"): NAMES_IT,
     ("sdlc.py", "analyze"): NAMES_IT,
+    ("sdlc.py", "leftover_register"): NAMES_IT,
     ("sdlc.py", "_nits_report"): NAMES_IT,
     ("sdlc.py", "cmd_bugs"): NAMES_IT,
     ("sdlc.py", "cmd_ship"): NAMES_IT,
@@ -773,7 +804,8 @@ def test_the_docs_point_to_the_new_modules() -> None:
     for modvar, path in (("updates", UPDATES_PY), ("ci_reading", CI_READING_PY),
                          ("pr_reading", PR_READING_PY), ("upstream", UPSTREAM_PY),
                          ("pull_review", PULL_REVIEW_PY),
-                         ("register_file", REGISTER_FILE_PY)):  # fmt: skip
+                         ("register_file", REGISTER_FILE_PY),
+                         ("register_github", REGISTER_GITHUB_PY)):  # fmt: skip
         assert path.name in para, f"*Modules loaded by path* doesn't name {path.name}"
         assert f"| `scripts/{path.name}` |" in layout, f"CONTRIBUTING.md has no row for {path.name}"
         functions = set(_functions(_tree(path))) - _reached(script, modvar)
@@ -1368,6 +1400,7 @@ def test_the_modules_are_bound_live() -> None:
     assert sdlc.upstream.sdlc.__dict__ is vars(sdlc)
     assert sdlc.pull_review.sdlc.__dict__ is vars(sdlc)
     assert sdlc.register_file.sdlc.__dict__ is vars(sdlc)
+    assert sdlc.register_github.sdlc.__dict__ is vars(sdlc)
     factory = _load("factory_modules_test", FACTORY_PY)
     assert factory.landing.factory.__dict__ is vars(factory)
     assert factory.run_state.factory.__dict__ is vars(factory)
@@ -1405,6 +1438,7 @@ def _at_load(tree: ast.Module):
         pytest.param(UPSTREAM_PY, "sdlc", id="upstream"),
         pytest.param(PULL_REVIEW_PY, "sdlc", id="pull_review"),
         pytest.param(REGISTER_FILE_PY, "sdlc", id="register_file"),
+        pytest.param(REGISTER_GITHUB_PY, "sdlc", id="register_github"),
         pytest.param(LANDING_PY, "factory", id="landing"),
         pytest.param(RUN_STATE_PY, "factory", id="run_state"),
         pytest.param(AUTOPILOT_PY, "factory", id="autopilot"),
@@ -2963,12 +2997,13 @@ def test_agents_md_names_every_state_write() -> None:
     """245 R19: AGENTS.md names the ship marker among the writes made with no WAIT (251 R17: with
     its review rounds)."""
     agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-    for name in ("SHIP_MARKER", "UPDATE_CACHE", "CI_CACHE", "PR_CACHE"):
+    for name in ("SHIP_MARKER", "UPDATE_CACHE", "CI_CACHE", "PR_CACHE", "REGISTER_CACHE"):
         assert name in agents, name
     updates = agents[agents.index("**Updates:") :]
     updates = " ".join(updates[: updates.index("\n\n")].split())
-    assert "SHIP_MARKER" in updates and "four writes made with no WAIT" in updates
-    assert "PR_CACHE" in updates
+    assert "SHIP_MARKER" in updates and "five writes made with no WAIT" in updates
+    # 558 R22: the register on GitHub issues' reading is the fifth.
+    assert "PR_CACHE" in updates and "REGISTER_CACHE" in updates
     # 251 R17: the marker also holds ship's review rounds, and a deep diff's blobs are said.
     assert "review rounds" in updates and "hash-object -w" in updates
 

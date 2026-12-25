@@ -1,0 +1,958 @@
+"""The register on GitHub issues (558): `[register] backend = "issues"` on the base branch, with
+`archive.target = "github"`, keeps every entry as a comment on a holder issue, through
+`scripts/register_github.py` and the tracker's calls.
+
+GitHub is the fake `gh` in `tests/conftest.py`, which keeps its issues in a JSON file, so these run
+offline and can make any write fail after it lands.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location(
+        "sdlc_register_github", ROOT / "scripts" / "sdlc.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+sdlc = _load()
+
+IDEA = """## [2026-12-01-1] [idea] Reopen drafts
+Theme: drafts
+Priority: high
+
+A person can reopen a draft they closed.
+"""
+BUG = """## [2026-12-01-2] [bug] Saving a draft loses its title
+Severity: high
+After: 2026-12-01-1
+
+The title is empty once the draft is saved.
+"""
+NIT = """## [2026-12-01-3] [nit] Name the drafts folder in the docs
+Theme: docs
+Paths: `docs/drafts.md`
+Cost: S
+Value: low
+Raised by: 012-reopen-drafts (docs)
+
+The docs never say where drafts are kept.
+"""
+NIT2 = """## [2026-12-01-4] [nit] Say how long a draft is kept
+Theme: docs
+Paths: `docs/drafts.md`
+Cost: S
+Value: low
+Raised by: 012-reopen-drafts (docs)
+
+The docs never say how long a draft is kept.
+"""
+ENTRIES = (IDEA, BUG, NIT, NIT2)
+FILE_TEXT = "# Register\n" + "".join(f"\n{t}" for t in ENTRIES)
+
+
+def _git(root: Path, *args: str) -> str:
+    done = subprocess.run(
+        ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+        capture_output=True, text=True, check=True,
+    )  # fmt: skip
+    return done.stdout.strip()
+
+
+def _repo(tmp_path: Path, backend: str | None = "issues", target: str = "github") -> Path:
+    root = tmp_path / "repo"
+    (root / ".sdlc").mkdir(parents=True)
+    (root / ".gitignore").write_text(".claude/worktrees/\n", encoding="utf-8")
+    config = f'[archive]\ntarget = "{target}"\n[git]\npush = []\n'
+    if backend:
+        config += f'[register]\nbackend = "{backend}"\n'
+    (root / ".sdlc" / "config.toml").write_text(config, encoding="utf-8")
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "init")
+    _git(root, "remote", "add", "origin", "https://github.com/o/r.git")
+    return root
+
+
+def _comment(n: int, cid: int, body: str, assoc: str = "OWNER", who: str = "me") -> dict:
+    return {
+        "body": body, "author": {"login": who}, "authorAssociation": assoc,
+        "createdAt": f"2026-12-01T00:{cid:04d}",
+        "url": f"https://github.com/o/r/issues/{n}#issuecomment-{cid}",
+    }  # fmt: skip
+
+
+def _issue(n: int, title: str, labels: list[str], body: str, comments: list[dict]) -> dict:
+    return {
+        "number": n, "title": title, "url": f"https://github.com/o/r/issues/{n}",
+        "state": "OPEN", "labels": [{"name": x} for x in labels], "body": body,
+        "comments": comments, "reason": None, "assignees": [], "blockedBy": [],
+    }  # fmt: skip
+
+
+def _seeded(tmp_path: Path, issues: list[dict]) -> None:
+    """The fake GitHub holding `issues`, its clock past every comment they hold."""
+    (tmp_path / "gh.json").write_text(
+        json.dumps({"issues": issues, "calls": [], "clock": 100}), encoding="utf-8"
+    )
+
+
+def _holders() -> list[dict]:
+    """The register of ENTRIES as issues: the idea and the bug each on its own, the nits on one
+    theme's issue."""
+    entry = lambda n, cid, text: _comment(n, cid, sdlc.register_github.entry_comment(  # noqa: E731
+        sdlc.ENTRY_RE.match(text.splitlines()[0]).group(1) + "-"
+        + sdlc.ENTRY_RE.match(text.splitlines()[0]).group(2), text))  # fmt: skip
+    return [
+        _issue(1, "Reopen drafts", ["sdlc:idea", "theme:drafts", "priority:high"],
+               "<!-- sdlc:seed:2026-12-01-1 -->\nsummary\n", [entry(1, 1, IDEA)]),
+        _issue(2, "Saving a draft loses its title", ["sdlc:bug"],
+               "<!-- sdlc:seed:2026-12-01-2 -->\nsummary\n", [entry(2, 2, BUG)]),
+        _issue(3, "Nits: docs", ["sdlc:nit", "theme:docs"], "<!-- sdlc:nits:docs -->\nsummary\n",
+               [entry(3, 3, NIT), _comment(3, 4, "Nice catch.", "NONE", "stranger"),
+                entry(3, 5, NIT2)]),
+    ]  # fmt: skip
+
+
+def _edit(root: Path, text: str) -> Path:
+    path = Path(sdlc.main_root(root)) / sdlc.REGISTER_EDITS / "edit.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return path
+
+
+def _commit(root: Path, capsys, source: Path, **more) -> tuple[int, dict]:
+    capsys.readouterr()
+    code = sdlc.cmd_inbox_commit(root, source=source, **more)
+    return code, json.loads(capsys.readouterr().out)
+
+
+def _writes(state: dict) -> list[list[str]]:
+    """Every call the fake GitHub took that writes."""
+    verbs = (["issue", "create"], ["issue", "edit"], ["issue", "comment"], ["issue", "close"])
+    return [c for c in state["calls"] if c[:2] in verbs or (c[:1] == ["api"] and "--method" in c)]
+
+
+def _labels(issue: dict) -> set[str]:
+    return {lb["name"] for lb in issue["labels"]}
+
+
+# ---------------------------------------------------------------- R1
+
+
+@pytest.mark.parametrize("backend", [None, "file"])
+def test_an_unset_backend_is_the_file(tmp_path, backend) -> None:
+    root = _repo(tmp_path, backend)
+    assert sdlc.register_of(root) is sdlc.register_file
+    assert sdlc.register_backend(root) == ("file", None)
+
+
+def test_issues_without_the_github_tracker_reads_nothing(tmp_path, capsys) -> None:
+    """Never the file in its place: it may be stale, or another machine's."""
+    root = _repo(tmp_path, "issues", target="none")
+    (root / ".sdlc" / "work").mkdir(parents=True)
+    (root / ".sdlc" / "work" / "inbox.md").write_text(FILE_TEXT, encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "register")
+    assert sdlc.inbox_entries(root) == []
+    assert sdlc.nit_entries(root)[0] == []
+    capsys.readouterr()
+    assert sdlc.cmd_config(root) == 0
+    said = json.loads(capsys.readouterr().out)
+    assert said["register"]["backend"] == "issues"
+    assert 'needs archive.target = "github"' in said["register"]["conflict"]
+    assert any("register.backend" in w for w in said["warnings"])
+    code, report = _commit(root, capsys, _edit(root, IDEA.replace("01-1]", "02-1]")))
+    assert code == 1
+    assert any('archive.target = "github"' in r for r in report["refusals"])
+    vetted = sdlc.analyze(root)["problems"]
+    assert any("register.backend" in p["detail"] for p in vetted)
+
+
+# ---------------------------------------------------------------- R3, R4
+
+
+def _entries_out(root: Path, capsys) -> str:
+    capsys.readouterr()
+    assert sdlc.cmd_entries(root, []) == 0
+    return capsys.readouterr().out
+
+
+def test_issues_and_file_read_alike(tmp_path, gh, capsys) -> None:
+    from datetime import date
+
+    files = _repo(tmp_path / "f", "file")
+    (files / ".sdlc" / "work").mkdir(parents=True)
+    (files / ".sdlc" / "work" / "inbox.md").write_text(FILE_TEXT, encoding="utf-8")
+    issues = _repo(tmp_path, "issues")
+    _seeded(tmp_path, _holders())
+    assert sdlc.inbox_entries(issues) == sdlc.inbox_entries(files)
+    assert [e["id"] for e in sdlc.inbox_entries(issues)] == [
+        "2026-12-01-1", "2026-12-01-2", "2026-12-01-3", "2026-12-01-4",
+    ]  # fmt: skip
+    assert _entries_out(issues, capsys) == _entries_out(files, capsys)
+    today = date(2026, 12, 25)
+    ups = [
+        sdlc.next_up(r, sdlc.load_config(r)[0], sdlc.analyze(r, today)["holding"], today)
+        for r in (issues, files)
+    ]
+    assert ups[0] == ups[1]
+
+
+@pytest.mark.parametrize(
+    "comment, why",
+    [
+        (lambda: _comment(3, 9, "hi\n" + sdlc.register_github.entry_comment("2026-12-01-9", NIT)),
+         "below its first line"),
+        (lambda: _comment(3, 9, sdlc.register_github.entry_comment(
+            "2026-12-01-9", NIT.replace("01-3]", "01-9]")), "NONE", "stranger"), "isn't a member"),
+        (lambda: _comment(3, 9, sdlc.register_github.entry_comment(
+            "2026-12-01-9", NIT.replace("01-3]", "01-9]") + "x" * 20001)), "longer than"),
+        (lambda: _comment(3, 9, sdlc.register_github.entry_comment("2026-12-01-9", NIT)),
+         "doesn't start with entry"),
+        (lambda: _comment(3, 9, sdlc.register_github.entry_comment(
+            "2026-12-01-9", NIT.replace("01-3]", "01-9]") + "```\n## [2026-12-01-1] [idea] X\n")),
+         "leaves a fence open"),
+        (lambda: _comment(3, 9, sdlc.register_github.entry_comment(
+            "2026-12-01-9", NIT.replace("01-3]", "01-9]") + "\n## [2026-12-01-1] [idea] Mine\n"
+            "Taken over.\n")), "more than one entry"),
+        (lambda: _comment(3, 9, sdlc.register_github.retired_comment(
+            "2026-12-01-1", IDEA, "→ retired: declined"), "NONE", "stranger"), "isn't a member"),
+    ],
+    ids=["marker-below", "stranger", "too-long", "wrong-id", "open-fence", "second-heading",
+         "strangers-retired-mark"],
+)  # fmt: skip
+def test_a_hostile_comment_changes_no_neighbour(tmp_path, gh, comment, why) -> None:
+    """Whatever a comment holds, the entries around it read as they would without it."""
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _holders())
+    clean = sdlc.inbox_entries(root)
+    held = _holders()
+    held[2]["comments"].insert(1, comment())
+    _seeded(tmp_path, held)
+    (sdlc.git_common_dir(root) / sdlc.register_github.REGISTER_CACHE).unlink()
+    got = sdlc.inbox_entries(root)
+    if why == "more than one entry":
+        clean.append({**sdlc.parse_entries(NIT.replace("01-3]", "01-9]"))[0]})
+        clean.sort(key=lambda e: sdlc.register_github._order(e["id"]))
+    assert got == clean
+    found = sdlc.register_github.problems(root)
+    assert any(why in p and "#3" in p for p in found), found
+    assert any(why in p["detail"] for p in sdlc.analyze(root)["problems"])
+
+
+def test_an_entry_on_an_issue_with_no_seed_label_is_never_read() -> None:
+    """R4: a member's entry comment on an issue that carries no seed label (one whose label was
+    taken off, say) is no entry, whatever listing handed the issue over."""
+    rg = sdlc.register_github
+    comment = {"id": 7, "body": rg.entry_comment("2026-12-01-1", IDEA), "association": "OWNER",
+               "author": "me", "created": "2026-12-01T00:00"}  # fmt: skip
+    holder = {"number": 1, "url": "u", "state": "OPEN", "body": "<!-- sdlc:seed:2026-12-01-1 -->",
+              "comments": [comment]}  # fmt: skip
+    assert list(rg.view([{**holder, "labels": ["sdlc:idea"]}])["entries"]) == ["2026-12-01-1"]
+    assert rg.view([{**holder, "labels": ["enhancement"]}])["entries"] == {}
+
+
+# ---------------------------------------------------------------- R5
+
+
+def test_filing_on_issues_commits_nothing(tmp_path, gh, capsys) -> None:
+    root = _repo(tmp_path)
+    head, status = _git(root, "rev-parse", "HEAD"), _git(root, "status", "--porcelain")
+    code, report = _commit(root, capsys, _edit(root, IDEA + "\n" + BUG + "\n" + NIT))
+    assert code == 0, report
+    assert report["commit"] is None
+    assert [(e["action"], e["id"]) for e in report["entries"]] == [
+        ("File", "2026-12-01-1"), ("File", "2026-12-01-2"), ("File", "2026-12-01-3"),
+    ]  # fmt: skip
+    assert _git(root, "rev-parse", "HEAD") == head
+    assert _git(root, "status", "--porcelain") == status
+    issues = {i["title"]: i for i in gh()["issues"]}
+    assert set(issues) == {"Reopen drafts", "Saving a draft loses its title", "Nits: docs"}
+    assert _labels(issues["Reopen drafts"]) == {"sdlc:idea", "theme:drafts", "priority:high"}
+    assert _labels(issues["Saving a draft loses its title"]) == {"sdlc:bug"}
+    assert _labels(issues["Nits: docs"]) == {"sdlc:nit", "theme:docs"}
+    assert "<!-- sdlc:seed:2026-12-01-1 -->" in issues["Reopen drafts"]["body"]
+    [entry] = issues["Reopen drafts"]["comments"]
+    assert entry["body"] == "<!-- sdlc:entry:2026-12-01-1 -->\n" + IDEA
+    # The bug waits on the idea, so GitHub shows it blocked by the idea's issue.
+    bug = issues["Saving a draft loses its title"]
+    assert bug["blockedBy"] == [issues["Reopen drafts"]["number"]]
+    assert {i["url"] for i in gh()["issues"]} == {i["url"] for i in report["issues"]}
+    assert [e["id"] for e in sdlc.inbox_entries(root)] == [
+        "2026-12-01-1", "2026-12-01-2", "2026-12-01-3"]  # fmt: skip
+
+
+def test_a_nit_goes_on_its_themes_open_issue(tmp_path, gh, capsys) -> None:
+    root = _repo(tmp_path)
+    assert _commit(root, capsys, _edit(root, NIT))[0] == 0
+    assert _commit(root, capsys, _edit(root, NIT2))[0] == 0
+    [holder] = gh()["issues"]
+    assert holder["title"] == "Nits: docs"
+    assert [c["body"].splitlines()[0] for c in holder["comments"]] == [
+        "<!-- sdlc:entry:2026-12-01-3 -->", "<!-- sdlc:entry:2026-12-01-4 -->"]  # fmt: skip
+    assert "Open: 2026-12-01-3, 2026-12-01-4." in holder["body"]
+    ui = NIT.replace("01-3]", "01-5]").replace("Theme: docs", "Theme: ui")
+    assert _commit(root, capsys, _edit(root, ui))[0] == 0
+    assert {i["title"] for i in gh()["issues"]} == {"Nits: docs", "Nits: ui"}
+
+
+def test_a_refusal_writes_nothing_on_github(tmp_path, gh, capsys) -> None:
+    root = _repo(tmp_path)
+    code, report = _commit(
+        root, capsys, _edit(root, IDEA.replace("A person can reopen a draft they closed.\n", ""))
+    )
+    assert code == 1 and any("no line of description" in r for r in report["refusals"])
+    assert _writes(gh()) == []
+
+
+# ---------------------------------------------------------------- R6, R7
+
+
+def test_an_edit_on_issues_keeps_its_place(tmp_path, gh, capsys) -> None:
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _holders())
+    edited = IDEA.replace("they closed.", "they closed, from the list.")
+    code, report = _commit(root, capsys, _edit(root, "Update 2026-12-01-1\n\n" + edited))
+    assert code == 0, report
+    issues = {i["number"]: i for i in gh()["issues"]}
+    assert issues[1]["comments"][0]["body"] == "<!-- sdlc:entry:2026-12-01-1 -->\n" + edited
+    assert len(issues[1]["comments"]) == 1
+    code, report = _commit(root, capsys, _edit(root, "Set 2026-12-01-1 Priority: low\n"))
+    assert code == 0, report
+    assert _labels({i["number"]: i for i in gh()["issues"]}[1]) == {
+        "sdlc:idea", "theme:drafts", "priority:low"}  # fmt: skip
+    # A nit whose theme changes moves to that theme's issue, marked moved on the old one.
+    code, report = _commit(root, capsys, _edit(root, "Set 2026-12-01-3 Theme: ui\n"))
+    assert code == 0, report
+    issues = {i["title"]: i for i in gh()["issues"]}
+    assert issues["Nits: ui"]["comments"][0]["body"].startswith("<!-- sdlc:entry:2026-12-01-3 -->")
+    moved = issues["Nits: docs"]["comments"][0]["body"]
+    assert moved.startswith("<!-- sdlc:moved:2026-12-01-3 -->\n→ moved to #")
+    assert [e["id"] for e in sdlc.inbox_entries(root)] == [
+        "2026-12-01-1", "2026-12-01-2", "2026-12-01-3", "2026-12-01-4"]  # fmt: skip
+    assert sdlc.entry_theme(sdlc.inbox_entries(root)[2]) == "ui"
+
+
+def test_a_retag_across_the_nit_line_moves_the_entry(tmp_path, gh, capsys) -> None:
+    """A nit retagged an idea leaves its theme's issue for one of its own; a bug retagged a nit
+    leaves its own issue, closed, for its theme's. Neither relabels an issue another entry holds."""
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _holders())
+    idea = "## [2026-12-01-3] [idea] Name the drafts folder in the docs\nTheme: docs\n\nWhere.\n"
+    code, report = _commit(root, capsys, _edit(root, "Update 2026-12-01-3\n\n" + idea))
+    assert code == 0, report
+    issues = _issues(gh())
+    assert _labels(issues[3]) == {"sdlc:nit", "theme:docs"} and issues[3]["state"] == "OPEN"
+    assert issues[3]["comments"][0]["body"].startswith("<!-- sdlc:moved:2026-12-01-3 -->")
+    assert "Open: 2026-12-01-4." in issues[3]["body"]
+    assert _labels(issues[4]) == {"sdlc:idea", "theme:docs"}
+    assert issues[4]["body"].startswith("<!-- sdlc:seed:2026-12-01-3 -->")
+    nit = BUG.replace("[bug]", "[nit]").replace("Severity: high\nAfter: 2026-12-01-1\n", NIT.split(
+        "\n", 1)[1].split("\n\n")[0] + "\n")  # fmt: skip
+    code, report = _commit(root, capsys, _edit(root, "Update 2026-12-01-2\n\n" + nit))
+    assert code == 0, report
+    issues = _issues(gh())
+    assert issues[2]["state"] == "CLOSED" and issues[2]["reason"] == "not planned"
+    assert issues[2]["comments"][0]["body"].startswith("<!-- sdlc:moved:2026-12-01-2 -->")
+    assert "Open: 2026-12-01-2, 2026-12-01-4." in issues[3]["body"]
+    kinds = {e["id"]: sdlc.entry_kind(e) for e in sdlc.inbox_entries(root)}
+    assert kinds == {"2026-12-01-1": "idea", "2026-12-01-2": "nit", "2026-12-01-3": "idea",
+                     "2026-12-01-4": "nit"}  # fmt: skip
+
+
+def test_retiring_on_issues(tmp_path, gh, capsys) -> None:
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _holders())
+    code, report = _commit(root, capsys, _edit(root, "Retire 2026-12-01-1: declined\n"))
+    assert code == 0, report
+    issue = {i["number"]: i for i in gh()["issues"]}[1]
+    assert issue["state"] == "CLOSED" and issue["reason"] == "not planned"
+    assert "sdlc:idea" not in _labels(issue)
+    assert issue["comments"][0]["body"].startswith(
+        "<!-- sdlc:retired:2026-12-01-1 -->\n→ retired: declined\n\n## [2026-12-01-1]"
+    )
+    # A nit: its theme's issue stays open while it holds another.
+    code, report = _commit(root, capsys, _edit(root, "Retire 2026-12-01-3: stale\n"))
+    assert code == 0, report
+    nits = {i["number"]: i for i in gh()["issues"]}[3]
+    assert nits["state"] == "OPEN" and "Open: 2026-12-01-4." in nits["body"]
+    code, report = _commit(root, capsys, _edit(root, "Retire 2026-12-01-4: wontfix\n"))
+    assert code == 0, report
+    assert {i["number"]: i for i in gh()["issues"]}[3]["state"] == "CLOSED"
+    assert [e["id"] for e in sdlc.inbox_entries(root)] == ["2026-12-01-2"]
+
+
+def test_a_claimed_nit_is_still_refused_on_issues(tmp_path, gh, capsys) -> None:
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _holders())
+    change = root / ".sdlc" / "work" / "012-reopen-drafts"
+    change.mkdir(parents=True)
+    (change / "intent.md").write_text(
+        "---\nid: 012\nslug: reopen-drafts\ntier: 1\nstage: build\n---\n\n# 012 — Reopen\n\n"
+        "## Approach\n\nNits taken in: 2026-12-01-3\n", encoding="utf-8",
+    )  # fmt: skip
+    code, report = _commit(root, capsys, _edit(root, "Retire 2026-12-01-3: stale\n"))
+    assert code == 1 and any("taken in by 012-reopen-drafts" in r for r in report["refusals"])
+    assert _writes(gh()) == []
+
+
+# ---------------------------------------------------------------- R8
+
+
+def test_a_stopped_filing_reruns_once(tmp_path, gh, capsys, monkeypatch) -> None:
+    """Each write in turn lands and loses its answer; the rerun finishes, and GitHub ends up
+    holding what one clean run makes, every issue and comment once."""
+    text = IDEA + "\n" + BUG + "\n" + NIT
+    clean = _repo(tmp_path / "clean")
+    monkeypatch.setenv("FAKE_GH_STATE", str(tmp_path / "clean.json"))
+    assert _commit(clean, capsys, _edit(clean, text))[0] == 0
+    want = json.loads((tmp_path / "clean.json").read_text())
+    shape = lambda st: sorted(  # noqa: E731
+        (i["title"], i["state"], sorted(_labels(i)), [c["body"] for c in i["comments"]],
+         i["body"], i.get("blockedBy")) for i in st["issues"])  # fmt: skip
+    total = len(_writes(want))
+    for k in range(1, total + 1):
+        root = _repo(tmp_path / f"run{k}")
+        state = tmp_path / f"run{k}.json"
+        monkeypatch.setenv("FAKE_GH_STATE", str(state))
+        monkeypatch.setenv("FAKE_GH_FAIL_AFTER", str(k))
+        code, report = _commit(root, capsys, _edit(root, text))
+        # A "blocked by" link that fails is named and skipped, never a stop (R5).
+        assert code == 1 or report.get("unlinked"), (k, report)
+        monkeypatch.delenv("FAKE_GH_FAIL_AFTER")
+        code, report = _commit(root, capsys, _edit(root, text))
+        assert code == 0, (k, report)
+        got = json.loads(state.read_text())
+        assert shape(got) == shape(want), k
+        # The stopped write landed once, and nothing was made, edited or closed again.
+        assert sorted(map(str, _writes(got))) == sorted(map(str, _writes(want))), k
+
+
+def test_a_stopped_retirement_reruns_once(tmp_path, gh, capsys, monkeypatch) -> None:
+    """The same for an edit and a retirement: the comment, its labels and the close, once each."""
+    edits = "Retire 2026-12-01-1: declined\nRetire 2026-12-01-3: stale\nUpdate 2026-12-01-2\n\n"
+    edits += BUG.replace("is empty", "is blank")
+    clean = _repo(tmp_path / "clean")
+    monkeypatch.setenv("FAKE_GH_STATE", str(tmp_path / "clean.json"))
+    _seeded(tmp_path, _holders())
+    (tmp_path / "gh.json").rename(tmp_path / "clean.json")
+    assert _commit(clean, capsys, _edit(clean, edits))[0] == 0
+    want = json.loads((tmp_path / "clean.json").read_text())
+    for k in range(1, len(_writes(want)) + 1):
+        root = _repo(tmp_path / f"run{k}")
+        state = tmp_path / f"run{k}.json"
+        monkeypatch.setenv("FAKE_GH_STATE", str(state))
+        _seeded(tmp_path, _holders())
+        (tmp_path / "gh.json").rename(state)
+        monkeypatch.setenv("FAKE_GH_FAIL_AFTER", str(k))
+        assert _commit(root, capsys, _edit(root, edits))[0] == 1, k
+        monkeypatch.delenv("FAKE_GH_FAIL_AFTER")
+        code, report = _commit(root, capsys, _edit(root, edits))
+        assert code == 0, (k, report)
+        got = json.loads(state.read_text())
+        assert got["issues"] == want["issues"], k
+        assert sorted(map(str, _writes(got))) == sorted(map(str, _writes(want))), k
+
+
+def test_a_strangers_retired_mark_steers_no_retirement(tmp_path, gh, capsys, monkeypatch) -> None:
+    """R4: a non-member's `retired` mark for the bug, on the idea's lower-numbered issue, is never
+    read as where the bug went: the rerun of a stopped retirement closes the bug's own issue and
+    leaves the idea's open, labelled as it was."""
+    root = _repo(tmp_path)
+    held = _holders()
+    held[0]["comments"].append(_comment(1, 9, sdlc.register_github.retired_comment(
+        "2026-12-01-2", BUG, "→ retired: declined"), "NONE", "stranger"))  # fmt: skip
+    _seeded(tmp_path, held)
+    monkeypatch.setenv("FAKE_GH_FAIL_AFTER", "1")
+    code, report = _commit(root, capsys, _edit(root, "Retire 2026-12-01-2: wontfix\n"))
+    assert code == 1 and "the answer was lost" in report["refusals"][0], report
+    assert _issues(gh())[2]["comments"][0]["body"].startswith("<!-- sdlc:retired:2026-12-01-2")
+    monkeypatch.delenv("FAKE_GH_FAIL_AFTER")
+    code, report = _commit(root, capsys, _edit(root, "Retire 2026-12-01-2: wontfix\n"))
+    assert code == 0, report
+    idea, bug = _issues(gh())[1], _issues(gh())[2]
+    assert idea["state"] == "OPEN" and "sdlc:idea" in _labels(idea), idea
+    assert bug["state"] == "CLOSED" and "sdlc:retired" in _labels(bug), bug
+
+
+# ---------------------------------------------------------------- R9
+
+
+def test_ids_on_issues(tmp_path, gh, capsys, monkeypatch) -> None:
+    root = _repo(tmp_path)
+    held = _holders()
+    gone = _issue(
+        9,
+        "Old idea",
+        ["sdlc:retired"],
+        "<!-- sdlc:seed:2026-12-01-7 -->\n",
+        [_comment(9, 9, "<!-- sdlc:retired:2026-12-01-7 -->\n→ retired: declined\n")],
+    )
+    gone["state"] = "CLOSED"
+    _seeded(tmp_path, [*held, gone])
+    assert sdlc.next_entry_ids(root, "2026-12-01") == ["2026-12-01-8"]
+    monkeypatch.setenv("FAKE_GH_FAIL", "list")
+    monkeypatch.setattr("sys.argv", ["sdlc.py", "next-entry"])
+    monkeypatch.chdir(root)
+    capsys.readouterr()
+    assert sdlc.main() == 1
+    assert "can't be read" in capsys.readouterr().err
+
+
+def test_a_teammates_id_at_the_same_moment_renames_mine(tmp_path, gh, capsys, monkeypatch) -> None:
+    """A teammate filed 2026-12-01-1 too, an instant before: mine takes the day's next id."""
+    root = _repo(tmp_path)
+    theirs = IDEA.replace("Reopen drafts", "Archive drafts")
+    _seeded(tmp_path, [_issue(1, "Archive drafts", ["sdlc:idea"], "<!-- sdlc:seed:2026-12-01-1 "
+                              "-->\n", [_comment(1, 1, sdlc.register_github.entry_comment(
+                                  "2026-12-01-1", theirs))])])  # fmt: skip
+    real = sdlc.register_github.fresh
+    calls = {"n": 0}
+
+    def hidden(home):
+        # The first read misses the teammate's issue, as one made a moment ago would be missed.
+        calls["n"] += 1
+        found = real(home)
+        return [h for h in found if h["number"] != 1] if calls["n"] == 1 else found
+
+    monkeypatch.setattr(sdlc.register_github, "fresh", hidden)
+    code, report = _commit(root, capsys, _edit(root, IDEA))
+    assert code == 0, report
+    assert report["renamed"] == {"2026-12-01-1": "2026-12-01-2"}
+    mine = next(i for i in gh()["issues"] if i["title"] == "Reopen drafts")
+    assert mine["comments"][0]["body"].startswith(
+        "<!-- sdlc:entry:2026-12-01-2 -->\n## [2026-12-01-2] [idea] Reopen drafts"
+    )
+
+
+# ---------------------------------------------------------------- R10, R19
+
+
+def _status(root: Path, capsys, monkeypatch) -> str:
+    monkeypatch.chdir(root)
+    monkeypatch.setattr("sys.argv", ["sdlc.py", "status"])
+    capsys.readouterr()
+    assert sdlc.main() == 0
+    return capsys.readouterr().out
+
+
+def test_register_cache(tmp_path, gh, capsys, monkeypatch) -> None:
+    """Readers that only show serve the copy for `REGISTER_EVERY` seconds; a failed read keeps it,
+    and `status` says how old it is and why; every write reads GitHub fresh and refuses."""
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _holders())
+    assert len(sdlc.inbox_entries(root)) == 4
+    lists = lambda: len([c for c in gh()["calls"] if c[:2] == ["issue", "list"]])  # noqa: E731
+    seen = lists()
+    assert len(sdlc.inbox_entries(root)) == 4 and lists() == seen, "served from the copy"
+    cache = sdlc.git_common_dir(root) / sdlc.register_github.REGISTER_CACHE
+    kept = json.loads(cache.read_text())
+    kept["tried"] = kept["checked"] = "2026-01-01T00:00:00+00:00"
+    cache.write_text(json.dumps(kept))
+    monkeypatch.setenv("FAKE_GH_FAIL", "list")
+    assert len(sdlc.inbox_entries(root)) == 4, "the copy, when GitHub can't answer"
+    assert json.loads(cache.read_text())["holders"] == kept["holders"]
+    out = _status(root, capsys, monkeypatch)
+    assert "■ Register: showing the register on GitHub issues as read" in out
+    assert "days ago: GitHub couldn't be reached" in out and "boom" in out
+    code, report = _commit(root, capsys, _edit(root, IDEA.replace("01-1]", "02-1]")))
+    assert code == 1 and any("GitHub couldn't be read" in r for r in report["refusals"])
+    cache.unlink()
+    out = _status(root, capsys, monkeypatch)
+    assert "■ Register: the register on GitHub issues couldn't be read: " in out
+    monkeypatch.delenv("FAKE_GH_FAIL")
+    assert "■ Register" not in _status(root, capsys, monkeypatch)
+
+
+def test_a_leftover_file_is_named(tmp_path, gh, capsys, monkeypatch) -> None:
+    root = _repo(tmp_path)
+    _seeded(tmp_path, [])
+    (root / ".sdlc" / "work").mkdir(parents=True)
+    (root / ".sdlc" / "work" / "inbox.md").write_text(FILE_TEXT, encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "an old register")
+    assert sdlc.inbox_entries(root) == [], "never read as the register"
+    said = [p["detail"] for p in sdlc.analyze(root)["problems"]]
+    assert any("still holds 4 entries" in p and "2026-12-24-21" in p for p in said), said
+    assert "still holds 4 entries" in _status(root, capsys, monkeypatch)
+
+
+# ---------------------------------------------------------------- R11
+
+HELD = """Retire 2026-12-01-3: stale
+
+## [2026-12-02-1] [nit] Say where a reopened draft goes
+Theme: docs
+Paths: `docs/drafts.md`
+Cost: S
+Value: low
+Raised by: 004-thing (docs)
+
+The docs never say where a reopened draft goes.
+"""
+
+
+def _register_state(state: dict, change: int) -> list:
+    """The holders as GitHub ends up with them, the change's own issue left out."""
+    return sorted(
+        (i["title"], i["state"], sorted(_labels(i)), [c["body"] for c in i["comments"]], i["body"])
+        for i in state["issues"] if i["number"] != change
+    )  # fmt: skip
+
+
+def _register_writes(state: dict, change: int) -> list[str]:
+    """Every write to a holder, the change's own issue's left out."""
+    own = (str(change), f"https://github.com/o/r/issues/{change}")
+    return sorted(str(c) for c in _writes(state) if c[2:3] and c[2] not in own)
+
+
+class _State:
+    """The fake GitHub's state at `path`, read by calling it and changed by `set`, as
+    `tests/test_pull_request.py`'s `fake` is."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def __call__(self) -> dict:
+        return {"prs": [], **json.loads(self.path.read_text(encoding="utf-8"))}
+
+    def set(self, **more) -> None:
+        self.path.write_text(json.dumps({**self(), **more}), encoding="utf-8")
+
+    def pr(self, number: int, **more) -> None:
+        self.set(prs=[{**p, **(more if p["number"] == number else {})} for p in self()["prs"]])
+
+
+def _a_close(tmp_path, capsys, monkeypatch, land: str, stop: int | None) -> tuple[dict, list]:
+    """A change fixing the bug and retiring a nit, filing one, landed `land`, with GitHub losing
+    its answer to the `stop`th write of the close and the close run again: what GitHub holds."""
+    import test_pull_request as tpr
+
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    state = tmp_path / "gh.json"
+    monkeypatch.setenv("FAKE_GH_STATE", str(state))
+    bare = tpr._bare(tmp_path)
+    monkeypatch.setenv("FAKE_GH_REMOTE", str(bare))
+    config = f'[archive]\ntarget = "github"\n[git]\npush = []\nland = "{land}"\n'
+    root = tpr._repo(tmp_path, config + '[register]\nbackend = "issues"\n')
+    _seeded(tmp_path, _holders())
+    _, branch = tpr._shipped(root, held=HELD, fixes="2026-12-01-2")
+    number = int(branch[:3])
+    if land == "pr":
+        code, out = tpr._yes(root, branch[:3], capsys, monkeypatch)
+        assert code == 0 and out["state"] == "proposed", out
+        assert _register_state(json.loads(state.read_text()), number) == _register_state(
+            {"issues": _holders()}, number), "the first run writes no register"  # fmt: skip
+        tpr._merge(tmp_path, bare, _State(state), branch)
+    if stop is not None:
+        before = json.loads(state.read_text()).get("writes", 0)
+        monkeypatch.setenv("FAKE_GH_FAIL_AFTER", str(before + stop))
+        code, out = tpr._yes(root, branch[:3], capsys, monkeypatch)
+        monkeypatch.delenv("FAKE_GH_FAIL_AFTER")
+    if stop is None or code != 0:
+        # A write whose loss stops nothing (the archive's, say) leaves a finished close.
+        code, out = tpr._yes(root, branch[:3], capsys, monkeypatch)
+    assert code == 0, (stop, out)
+    assert not (root / ".sdlc" / "work" / "inbox.md").read_text().count("## ["), "no file write"
+    landed = tpr._git(root, "show", "--stat", "--format=", "main")
+    assert "inbox.md" not in landed, "the Close commit holds no register"
+    return json.loads(state.read_text()), [number]
+
+
+@pytest.mark.parametrize("land", ["local", "pr"])
+def test_close_files_on_issues_once(tmp_path, gh, capsys, monkeypatch, land) -> None:
+    """R11: the bug the change fixes and the nit it retires are retired on their issues, the nit
+    it holds is filed, and a close stopped at any write and run again writes nothing twice."""
+    want, (number,) = _a_close(tmp_path / "clean", capsys, monkeypatch, land, None)
+    issues = {i["number"]: i for i in want["issues"]}
+    assert issues[2]["state"] == "CLOSED" and issues[2]["reason"] == "completed"
+    assert issues[2]["comments"][0]["body"].startswith(
+        f"<!-- sdlc:retired:2026-12-01-2 -->\n→ taken in #{number}\n"
+    )
+    docs = issues[3]
+    assert docs["state"] == "OPEN"
+    marks = [c["body"].splitlines()[0] for c in docs["comments"] if "sdlc:" in c["body"]]
+    assert marks == ["<!-- sdlc:retired:2026-12-01-3 -->", "<!-- sdlc:entry:2026-12-01-4 -->",
+                     "<!-- sdlc:entry:2026-12-02-1 -->"]  # fmt: skip
+    clean = _register_writes(want, number)
+    for stop in range(1, len(clean) + 1):
+        got, _ = _a_close(tmp_path / f"stop{stop}", capsys, monkeypatch, land, stop)
+        assert _register_state(got, number) == _register_state(want, number), stop
+        assert _register_writes(got, number) == clean, stop
+
+
+# ---------------------------------------------------------------- R12, R13
+
+
+def _issues(state: dict) -> dict[int, dict]:
+    return {i["number"]: i for i in state["issues"]}
+
+
+def _new(root: Path, capsys, slug: str, seed: str, worktree: bool = True) -> tuple[int, str]:
+    capsys.readouterr()
+    code = sdlc.cmd_new(root, slug, 1, None, worktree=worktree, seed=seed)
+    said = capsys.readouterr()
+    return code, said.out + said.err
+
+
+def test_a_seed_issue_becomes_the_change_issue(tmp_path, gh, capsys) -> None:
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _holders())
+    code, said = _new(root, capsys, "reopen-drafts", "2026-12-01-1")
+    assert code == 0, said
+    assert "took" in said and "issues/1" in said
+    assert not [c for c in gh()["calls"] if c[:2] == ["issue", "create"]], "no issue opened"
+    issue = _issues(gh())[1]
+    assert {"sdlc", "tier: 1", "stage: plan", "sdlc:idea"} <= _labels(issue)
+    assert issue["body"].startswith("<!-- sdlc:reopen-drafts -->\n")
+    assert issue["comments"][0]["body"].startswith("<!-- sdlc:entry:2026-12-01-1 -->")
+    assert (root / ".claude/worktrees/001-reopen-drafts/.sdlc/work/001-reopen-drafts").is_dir()
+    assert "2026-12-01-1" in [e["id"] for e in sdlc.inbox_entries(root)]
+    # Refused: a seed whose issue is a change's already, and one with no open issue.
+    code, said = _new(root, capsys, "again", "2026-12-01-1")
+    assert code == 1 and "a change's already" in said
+    code, said = _new(root, capsys, "missing", "2026-12-09-9")
+    assert code == 1 and "no open issue" in said
+    # A nit's issue is its theme's: the change opens its own, as any change does.
+    code, said = _new(root, capsys, "docs-nits", "2026-12-01-3")
+    assert code == 0, said
+    assert "opened" in said and "issues/4" in said
+    assert _labels(_issues(gh())[3]) == {"sdlc:nit", "theme:docs"}
+    # Retiring the lead seed, as close does, leaves closing its issue to the archive's Closes #1.
+    seen = sdlc.register_github.plan(
+        root, sdlc.register_edits(retire=["2026-12-01-1"]), landing=True)  # fmt: skip
+    assert sdlc.register_github.write(root, {**seen, "retired_ids": seen["retire"]})[1] is None
+    issue = _issues(gh())[1]
+    assert issue["state"] == "OPEN" and "sdlc" in _labels(issue)
+    assert issue["comments"][0]["body"].startswith("<!-- sdlc:retired:2026-12-01-1 -->")
+
+
+def test_the_file_register_takes_a_seed_as_any_change(tmp_path, gh, capsys) -> None:
+    root = _repo(tmp_path, "file")
+    _seeded(tmp_path, _holders())
+    code, said = _new(root, capsys, "reopen-drafts", "2026-12-01-1")
+    assert code == 0, said
+    assert "opened" in said and "issues/4" in said
+    assert "sdlc" not in _labels(_issues(gh())[1])
+
+
+def test_a_dropped_change_leaves_its_seed_open(tmp_path, gh, capsys, monkeypatch) -> None:
+    import intents
+    import test_archive as ta
+
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _holders())
+    seed = {"sdlc:idea", "theme:drafts", "priority:high"}
+    assert _new(root, capsys, "reopen-drafts", "2026-12-01-1")[0] == 0
+    folder = root / ".claude/worktrees/001-reopen-drafts/.sdlc/work/001-reopen-drafts"
+    intents.write(folder / "intent.md")
+    intent = folder / "intent.md"
+    intent.write_text(intent.read_text() + "\n## Dropped\n\nNot wanted now.\n", encoding="utf-8")
+    assert sdlc.cmd_drop(sdlc.checkout_of(folder), None) == 0
+    body = sdlc.register_github.seed_body("2026-12-01-1", sdlc.parse_entries(IDEA)[0])
+    capsys.readouterr()
+    assert sdlc.cmd_sync(root, "001") == 0, capsys.readouterr()
+    issue = _issues(gh())[1]
+    assert issue["state"] == "OPEN" and _labels(issue) == seed and issue["body"] == body
+    code, out = ta._close(root, capsys, "001")
+    assert code == 0, out
+    issue = _issues(gh())[1]
+    assert issue["state"] == "OPEN" and _labels(issue) == seed and issue["body"] == body
+    assert issue["comments"][0]["body"].startswith("<!-- sdlc:entry:2026-12-01-1 -->")
+    assert len(issue["comments"]) == 1, "nothing posted: the Drop commit is the change's record"
+    assert "2026-12-01-1" in [e["id"] for e in sdlc.inbox_entries(root)]
+    # `new` failing after it took the issue gives it back.
+    monkeypatch.setattr(sdlc, "_add_worktree", lambda *a: (None, "boom"))
+    code, said = _new(root, capsys, "save-title", "2026-12-01-2")
+    assert code == 1 and "gave back" in said, said
+    issue = _issues(gh())[2]
+    assert issue["state"] == "OPEN" and _labels(issue) == {"sdlc:bug"}
+    assert "<!-- sdlc:save-title -->" not in issue["body"]
+
+
+# ---------------------------------------------------------------- R14
+
+NEW_IDEA = "## [2026-12-02-1] [idea] Pin a draft\nTheme: drafts\n\nA pinned draft stays on top.\n"
+NOTES = "# Pin a draft\n\nWhy pinning, and what it costs.\n"
+
+
+def _with_notes(root: Path) -> Path:
+    source = _edit(root, NEW_IDEA)
+    (source.parent / "2026-12-02-1.notes.md").write_text(NOTES, encoding="utf-8", newline="\n")
+    return source
+
+
+def _notes_out(root: Path, capsys, ident: str) -> str:
+    capsys.readouterr()
+    assert sdlc.cmd_entries(root, [], notes=ident) == 0
+    return capsys.readouterr().out
+
+
+@pytest.mark.parametrize("backend", ["file", "issues"])
+def test_notes_go_with_the_entry(tmp_path, gh, capsys, backend) -> None:
+    """Written beside the edit file before the commit: moved to the filed path with the file
+    register, posted on the entry's issue with issues; never in the register's text, and read back
+    by `entries --notes` and `take-notes` alike."""
+    root = _repo(tmp_path, backend)
+    _seeded(tmp_path, _holders())
+    if backend == "file":
+        (root / ".sdlc" / "work").mkdir(parents=True)
+        (root / ".sdlc" / "work" / "inbox.md").write_text(FILE_TEXT, encoding="utf-8")
+        _git(root, "add", "-A")
+        _git(root, "commit", "-q", "-m", "register")
+    source = _with_notes(root)
+    code, report = _commit(root, capsys, source, notes=["2026-12-02-1"])
+    assert code == 0, report
+    (said,) = report["notes"]
+    assert said["id"] == "2026-12-02-1" and said["why"] is None, said
+    assert not (source.parent / "2026-12-02-1.notes.md").exists(), "moved, not copied"
+    if backend == "file":
+        assert Path(said["path"]) == sdlc.filed_notes(sdlc.main_root(root), "2026-12-02-1")
+    else:
+        issue = _issues(gh())[4]
+        assert [c["body"] for c in issue["comments"]][1] == (
+            "<!-- sdlc:notes:2026-12-02-1 -->\n" + NOTES
+        )
+        assert said["url"] == issue["comments"][1]["url"]
+        assert not sdlc.filed_notes(sdlc.main_root(root), "2026-12-02-1").exists()
+    assert "Why pinning" not in (sdlc.register_of(root).read(root) or "")
+    assert _notes_out(root, capsys, "2026-12-02-1") == NOTES
+    assert _notes_out(root, capsys, "2026-12-01-1") == ""
+    # take-notes reads them where they are kept, into the change that takes the seed.
+    capsys.readouterr()
+    assert sdlc.cmd_new(root, "pin-drafts", 1, None, worktree=True) == 0
+    tree = next((root / ".claude" / "worktrees").glob("*-pin-drafts"))
+    folder = tree / ".sdlc" / "work" / tree.name
+    intent = folder / "intent.md"
+    intent.write_text(
+        intent.read_text().replace("idea:", "idea: 2026-12-02-1", 1), encoding="utf-8"
+    )
+    capsys.readouterr()
+    assert sdlc.cmd_take_notes(root, tree.name[:3]) == 0, capsys.readouterr()
+    taken = json.loads(capsys.readouterr().out)
+    assert taken["notes"] == ["2026-12-02-1"], taken
+    assert (tree / sdlc.run_records.CHANGE_NOTES).read_text(encoding="utf-8") == NOTES
+
+
+# ---------------------------------------------------------------- R15
+
+
+def test_triage_on_issues(tmp_path, gh, capsys) -> None:
+    """An entry filed from an intake issue is on GitHub before the issue is told, its comment
+    naming the seed's issue; a verdict is a comment on its own issue, read back as the record. No
+    commit is made."""
+    root = _repo(tmp_path)
+    filed = _issue(10, "Pinned drafts vanish", [], "They vanish.", [])
+    twice = _issue(11, "Saving loses the title", [], "Again.", [])
+    _seeded(tmp_path, [*_holders(), filed, twice])
+    head = _git(root, "rev-parse", "HEAD")
+    bug = ("## [2026-12-02-1] [bug] Pinned drafts vanish\nSeverity: med\nIssue: #10\n\n"
+           "A pinned draft is gone after a reload.\n")  # fmt: skip
+    code, report = _commit(root, capsys, _edit(root, bug), triaged=["11=duplicate:#2"],
+                           whys=["11=Filed twice."])  # fmt: skip
+    assert code == 0, report
+    assert _git(root, "rev-parse", "HEAD") == head, "no commit"
+    issues = _issues(gh())
+    holder = next(n for n, i in issues.items() if i["title"] == "Pinned drafts vanish" and n != 10)
+    said = sdlc.recorded_issues(root)
+    assert said[10]["comment"] == f"Filed as 2026-12-02-1 ([bug]) in #{holder}.", said[10]
+    verdict = issues[11]["comments"][-1]["body"]
+    assert verdict.startswith("<!-- sdlc:verdict -->\nTriaged: verdict=duplicate ref=#2\n")
+    assert said[11]["close"] == "not planned" and said[11]["parent"] == 2
+    assert said[11]["comment"] == "Closed as duplicate: Filed twice."
+    # A stranger's verdict-shaped comment records nothing.
+    state = gh()
+    state["issues"].append(
+        _issue(
+            20,
+            "Other",
+            [],
+            "x",
+            [
+                _comment(
+                    20,
+                    90,
+                    sdlc.register_github.verdict_comment("duplicate", "#2", "no"),
+                    "NONE",
+                    "x",
+                )
+            ],
+        )
+    )
+    (tmp_path / "gh.json").write_text(json.dumps(state), encoding="utf-8")
+    assert list(sdlc.register_github.verdicts(root)) == [11]
+    assert 20 not in sdlc.recorded_issues(root)
+
+
+# ---------------------------------------------------------------- R17
+
+
+def test_retro_commit_on_issues(tmp_path, gh, capsys, monkeypatch) -> None:
+    """The seeds and the re-rank go on GitHub under the send record, and the `Retrospective`
+    commit holds no register path; a run stopped after a write finishes once on a rerun."""
+    from datetime import date
+
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _holders())
+    (root / ".sdlc" / "DIRECTION.md").write_text("# Direction\n\nGoals.\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "direction")
+    (root / ".sdlc" / "DIRECTION.md").write_text("# Direction\n\nNew.\n", encoding="utf-8")
+    seed = "## [2026-12-02-1] [idea] Name drafts\nTheme: drafts\n\nThe retrospective found it.\n"
+    path = sdlc.main_root(root) / sdlc.REGISTER_EDITS / "2026-12-02.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"Set 2026-12-01-1 Priority: low\n\n{seed}", encoding="utf-8", newline="\n")
+    monkeypatch.setenv("FAKE_GH_FAIL_AFTER", "1")
+    capsys.readouterr()
+    code = sdlc.retro.cmd_retro_commit(root, date(2026, 12, 2), path)
+    out = json.loads(capsys.readouterr().out)
+    assert code == 1 and "the register wasn't written" in out["refusals"][0], out
+    assert path.is_file() and _git(root, "log", "-1", "--format=%s") == "direction"
+    monkeypatch.delenv("FAKE_GH_FAIL_AFTER")
+    code = sdlc.retro.cmd_retro_commit(root, date(2026, 12, 2), path)
+    out = json.loads(capsys.readouterr().out)
+    assert code == 0, out
+    assert _git(root, "log", "-1", "--format=%s") == "Retrospective 2026-12-02"
+    landed = _git(root, "show", "--name-only", "--format=", "HEAD").split()
+    assert ".sdlc/work/inbox.md" not in landed and ".sdlc/DIRECTION.md" in landed, landed
+    issues = _issues(gh())
+    assert "priority:low" in _labels(issues[1])
+    made = [i for i in issues.values() if i["title"] == "Name drafts"]
+    assert len(made) == 1 and len(made[0]["comments"]) == 1, "filed once"
+    assert not path.exists()
+
+
+# ---------------------------------------------------------------- R21
+
+AGENT = re.compile(r"claude|anthropic|co-authored-by|generated with|\bagent\b|\bmodel\b", re.I)
+
+
+def test_issue_text_names_no_agent() -> None:
+    gh = sdlc.register_github
+    entry = sdlc.parse_entries(IDEA)[0]
+    texts = [
+        gh.seed_body("2026-12-01-1", entry), gh.seed_body("2026-12-01-2",
+                                                          sdlc.parse_entries(BUG)[0]),
+        gh.nits_body("docs", ["2026-12-01-3"]), gh.nits_body("docs", []),
+        gh.entry_comment("2026-12-01-1", IDEA),
+        gh.retired_comment("2026-12-01-1", IDEA, "→ retired: declined"),
+        gh.retired_comment("2026-12-01-3", NIT, "→ moved to #4", "moved"),
+        gh.verdict_comment("duplicate", "#3", "Filed twice."),
+    ]  # fmt: skip
+    for text in texts:
+        cut = text.replace(IDEA, "").replace(NIT, "")
+        assert not AGENT.search(cut), cut

@@ -372,11 +372,35 @@ def every(flag):
     return [args[k + 1] for k, a in enumerate(args) if a == flag]
 
 
-def said(body):
-    # A comment as gh gives it: who wrote it and when, the clock one tick per comment.
+def said(body, url=None):
+    # A comment as gh gives it: who wrote it and when, the clock one tick per comment, and, on an
+    # issue, its URL with its database id and the author's association (558).
     st["clock"] = st.get("clock", 0) + 1
     who = os.environ.get("FAKE_GH_USER", "me")
-    return {"body": body, "author": {"login": who}, "createdAt": f"2026-10-26T00:{st['clock']:04d}"}
+    out = {"body": body, "author": {"login": who}, "createdAt": f"2026-10-26T00:{st['clock']:04d}"}
+    if url:
+        out["url"] = f"{url}#issuecomment-{1000 + st['clock']}"
+        out["authorAssociation"] = os.environ.get("FAKE_GH_ASSOC", "OWNER")
+    return out
+
+
+# FAKE_GH_FAIL_AFTER=n: the nth call that writes does its write, then fails, as a network that
+# drops GitHub's answer would (558).
+writes = ("issue create", "issue edit", "issue comment", "issue close")
+if " ".join(args[:2]) in writes or (args[:1] == ["api"] and "--method" in args):
+    st["writes"] = st.get("writes", 0) + 1
+    fail_now = st["writes"] == int(os.environ.get("FAKE_GH_FAIL_AFTER") or 0)
+else:
+    fail_now = False
+_done = done
+
+
+def done(code=0, out=None):
+    if fail_now and code == 0:
+        save()
+        print("boom: the answer was lost", file=sys.stderr)
+        sys.exit(1)
+    _done(code, out)
 
 
 def shaped(i, keys):
@@ -499,6 +523,16 @@ if args[0] == "api" and asked:
     if pr_fails("review-sent"):
         done(1)
     done(out=json.dumps({"html_url": url}))
+if args[0] == "api" and "--method" in args and "/issues/comments/" in " ".join(args):
+    # A comment edited by its database id (558).
+    wanted = next(a for a in args if "/issues/comments/" in a).rsplit("/", 1)[1]
+    for i in st["issues"]:
+        for c in i.get("comments") or []:
+            if (c.get("url") or "").endswith(f"#issuecomment-{wanted}"):
+                c["body"] = json.load(sys.stdin)["body"]
+                done(out="{}")
+    print("Not Found (HTTP 404)", file=sys.stderr)
+    done(1)
 if args[0] == "api":
     # Lists from the state, as the `--jq` the tracker passes would leave them.
     for kind in ("milestones", "assignees"):
@@ -612,8 +646,9 @@ if args[0] == "pr":
         one["comments"].append(args[args.index("--comment") + 1])
         done()
 if args[:2] == ["issue", "comment"]:
-    find(args[2])["comments"].append(said(sys.stdin.read()))
-    done()
+    i = find(args[2])
+    i["comments"].append(said(sys.stdin.read(), i["url"]))
+    done(out=i["comments"][-1]["url"])
 if args[:2] == ["issue", "close"]:
     i = find(args[2])
     i["state"], i["reason"] = "CLOSED", args[args.index("--reason") + 1]
@@ -662,6 +697,8 @@ def gh(tmp_path: Path, monkeypatch):
     monkeypatch.delenv("FAKE_GH_FAIL_PR", raising=False)
     monkeypatch.delenv("FAKE_GH_HOLD_PR", raising=False)
     monkeypatch.delenv("FAKE_GH_REMOTE", raising=False)
+    monkeypatch.delenv("FAKE_GH_FAIL_AFTER", raising=False)
+    monkeypatch.delenv("FAKE_GH_ASSOC", raising=False)
     return lambda: (
         json.loads(state.read_text(encoding="utf-8"))
         if state.exists()

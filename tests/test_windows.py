@@ -31,6 +31,7 @@ SCRIPTS = [
     REPO / "scripts" / "upstream.py",
     REPO / "scripts" / "pull_review.py",
     REPO / "scripts" / "register_file.py",
+    REPO / "scripts" / "register_github.py",
     REPO / "scripts" / "metrics.py",
     REPO / "scripts" / "indicators.py",
     REPO / "scripts" / "board.py",
@@ -555,7 +556,7 @@ def test_every_core_module_is_a_windows_script() -> None:
     """312 R9: the modules split out of `sdlc.py` are held to the Windows rules by name, so one
     dropped from `SCRIPTS` fails here even while the glob above would miss its absence."""
     modules = ("updates.py", "ci_reading.py", "pr_reading.py", "upstream.py", "pull_review.py",
-               "register_file.py")  # fmt: skip
+               "register_file.py", "register_github.py")  # fmt: skip
     missing = [name for name in modules if REPO / "scripts" / name not in SCRIPTS]
     assert not missing, f"SCRIPTS lacks {missing}"
 

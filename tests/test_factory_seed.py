@@ -2447,16 +2447,19 @@ NOTES_CODE = {
         "seed_spec_prompt", "cmd_seed_spec", "_task", "_task_prompt", "cmd_agent", "cmd_seed",
         "cmd_seed_start", "seed_preview", "cmd_start", "_shown_refusals", "cmd_open_seed",
         "SEED_NOTES", "_notes", "notes_part", "notes_refusal", "filed_notes",
-        "remove_filed_notes",
+        "remove_filed_notes", "seeds_notes",
     },
     ROOT / "scripts" / "run_records.py": {"FILED_NOTES", "CHANGE_NOTES", "joined_notes"},
     ROOT / "scripts" / "sdlc.py": {
         "cmd_config", "filed_notes", "read_notes", "write_notes", "notes_unignored", "notes_paths",
         "remove_filed_notes", "seeds_named", "cmd_inbox_commit", "cli_inbox_commit",
         "_inbox_commit", "cmd_take_notes", "cli_take_notes", "notes_to_return", "return_notes",
-        "cmd_drop",
+        "cmd_drop", "notes_beside", "move_notes", "seed_notes", "cmd_entries", "cli_entries",
+        "_inbox_issues",
     },
     ROOT / "scripts" / "closing.py": {"_step_remove_notes"},
+    # The register on GitHub issues posts a seed's notes on its issue (558 R14).
+    ROOT / "scripts" / "register_github.py": {"", "post_notes"},
 }  # fmt: skip
 
 
@@ -2497,3 +2500,75 @@ def test_nothing_else_names_the_notes() -> None:
     for path, allowed in NOTES_CODE.items():
         users = _names_notes(path)
         assert users and users <= allowed, (path.name, users - allowed)
+
+
+# ---------------------------------------------------------------- 558 R18: through `sdlc`
+
+ON_ISSUES = f"""\
+# Register
+
+## [{IDEA}] [idea] Keep reopened drafts on GitHub
+
+Read from the issues.
+
+## [{BUG}] [bug] The drafts list crashes on GitHub
+
+Severity: high
+
+It crashes.
+
+## [{NIT_2}] [nit] A draft's title isn't trimmed
+
+Theme: drafts
+Paths: src/
+Cost: S
+Value: low
+Raised by: 007-keep-drafts (correctness)
+"""
+
+
+def _sdlc_on_issues(monkeypatch, backend: str = "issues") -> list[list[str]]:
+    """`sdlc.py` stood in for: `config` says `backend`, `entries` prints ON_ISSUES and `entries
+    --notes` a seed's notes. The calls made, in order."""
+    ran: list[list[str]] = []
+
+    def stand_in(args, cwd, **_):
+        ran.append(list(args))
+        if args[0] == "config":
+            data = {"register": {"backend": backend, "conflict": None}}
+            return 0, data, json.dumps(data)
+        if args[:2] == ["entries", "--notes"]:
+            return 0, None, f"# Notes of {args[2]}\n"
+        if args[0] == "entries":
+            return 0, None, ON_ISSUES
+        return 1, None, "unexpected"
+
+    monkeypatch.setattr(factory, "_sdlc", stand_in)
+    return ran
+
+
+def test_the_factory_reads_the_register_through_sdlc_on_issues(tmp_path, monkeypatch) -> None:
+    """558 R18: with `[register] backend = "issues"` on the base branch, the nit, bug and entry
+    readers read `sdlc.py entries`, never the file; with the file backend, the file, asking
+    `sdlc.py` nothing."""
+    root = _host(tmp_path)
+    folder = root / ".sdlc" / "work" / "009-x"
+    folder.mkdir(parents=True)
+    (folder / "intent.md").write_text(f"## Approach\n\nNits taken in: {NIT}, {NIT_2}\n", "utf-8")
+    ran = _sdlc_on_issues(monkeypatch)
+    assert factory.named_nits(root, folder) == [NIT, NIT_2]
+    assert "Reopened drafts vanish" in factory.entry_text(root, IDEA)
+    assert ran == [], "the file backend asks sdlc.py nothing"
+    (root / ".sdlc" / "config.toml").write_text(
+        '[archive]\ntarget = "github"\n[register]\nbackend = "issues"\n', encoding="utf-8"
+    )
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "issues")
+    assert factory.named_nits(root, folder) == [NIT_2], "the file's nit isn't read"
+    assert [b["title"] for b in factory.open_bugs(root)] == ["The drafts list crashes on GitHub"]
+    assert "Read from the issues." in factory.entry_text(root, IDEA)
+    assert factory.seeds_notes(root, [IDEA]) == [f"# Notes of {IDEA}\n"]
+    assert {a[0] for a in ran} == {"config", "entries"}
+    # `config` decides: a config that names the value but resolves to the file keeps the file.
+    _sdlc_on_issues(monkeypatch, backend="file")
+    assert factory.named_nits(root, folder) == [NIT, NIT_2]

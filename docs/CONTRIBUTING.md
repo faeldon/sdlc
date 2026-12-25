@@ -475,7 +475,8 @@ agent wrote it: no `Co-Authored-By` naming Claude, no session links (`AGENTS.md`
 | `scripts/pr_reading.py` | what GitHub says of a proposed change's pull request, and which others are open into the base branch, read through the tracker and cached, for `status` and the board, loaded by `sdlc.py` like `closing.py`; its docstring is the contract |
 | `scripts/upstream.py` | a host's bug in the plugin, rendered from an allowlist and filed on the plugin's repo, loaded by `sdlc.py` like `closing.py`; its docstring is the contract |
 | `scripts/pull_review.py` | a teammate's pull request read into the git common dir, its drafted review rendered, and posted once, for `/sdlc:review-pr`; loaded by `sdlc.py` like `closing.py`; its docstring is the contract |
-| `scripts/register_file.py` | the register kept as a file, `.sdlc/work/inbox.md`: the one code in `scripts/` that reads or writes it (the factory's scripts have their own readers, and a train's `drop_entries()` edits it), and today's one backend of `sdlc.py`'s `register_of()`; loaded by `sdlc.py` like `closing.py`; its docstring is the contract a second backend keeps |
+| `scripts/register_file.py` | the register kept as a file, `.sdlc/work/inbox.md`: the one code in `scripts/` that reads or writes it (the factory's scripts have their own readers, and a train's `drop_entries()` edits it), and one of the two backends of `sdlc.py`'s `register_of()`, with `register_github.py`; loaded by `sdlc.py` like `closing.py`; its docstring is the contract the other keeps |
+| `scripts/register_github.py` | the register kept as GitHub issues (558), the second backend of `register_of()`, chosen where the base branch sets `[register] backend = "issues"` with the GitHub tracker: each entry a comment on a holder issue, read as untrusted, its reads cached in `sdlc-register.json` and its writes recorded in `sdlc-register-sends.json`, both in the git common dir; loaded by `sdlc.py` like `closing.py`; its docstring is its contract |
 | `scripts/trackers/` | one module per tracker, loaded by path only when `archive.target` names it |
 | `scripts/metrics.py` | what a change cost, measured at close |
 | `scripts/indicators.py` | what the retrospective's architecture pass counts, from git's output |
@@ -522,6 +523,22 @@ valid. `sdlc.py` loads it by path and calls `make(home, cfg)`, which returns an 
 - `issues_url(url)`, optional: what an issue's number goes after to link it, for the repo a git
   remote's `url` names, or None when that isn't on the tracker's host. Reads no network. The board
   calls it, once per URL, where the tracker numbers changes; without it no card links its issue.
+
+The register on GitHub issues (`[register] backend = "issues"`, 558) needs the GitHub tracker,
+whose holder calls `scripts/register_github.py` makes, and nothing else. Core renders every title,
+body, comment and marker and keeps the record of what was sent; these only list and set:
+
+- `holders(labels, every=False, limit=500)`: the issues carrying any of `labels`, open ones (every
+  one with `every`), each `{number, url, state, title, body, labels, comments}`, a comment `{id,
+  url, author, association, body, created}`: `(holders, None)` or `(None, why)`;
+- `open_holder(title, labels, body)`, `post(number, body)`, `edit_comment(id, body)`,
+  `edit_holder(number, add, remove, body)`, `block(number, on)` and `close_holder(number,
+  reason)`: each one write, `post` giving the new comment's id and URL, each why it failed or None;
+  `block` adds a "blocked by" link it finds missing, and is safe to repeat;
+- `verdict_comments()`: the issues a verdict comment may be on, in `holders()`' shape, for
+  `_verdicts()`.
+
+`intake()` passes over every issue carrying a seed label (`SEED_LABELS`), which are the register's.
 
 A tracker whose host has pull requests also has these, all optional. `[git] land = "pr"` needs the
 first two, and close and release refuse a tracker without them by name:

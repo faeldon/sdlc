@@ -143,3 +143,33 @@ def test_an_intent_without_closes_reads_as_before(tmp_path: Path) -> None:
     (folder / "intent.md").write_text(text, encoding="utf-8")
     rec = sdlc.analyze(root)["open"][0]
     assert rec["closes"] == [] and rec["errors"] == []
+
+
+# 558 R16. A seed's own issue, on the register on GitHub issues, is the register's, never intake.
+
+
+def test_intake_skips_seed_issues(tmp_path: Path, gh) -> None:
+    import json
+    import os
+
+    root = _repo(tmp_path)
+    (root / ".sdlc" / "config.toml").write_text(
+        '[archive]\ntarget = "github"\n[register]\nbackend = "issues"\n', encoding="utf-8"
+    )
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "issues")
+    _git(root, "remote", "add", "origin", "https://github.com/o/r.git")
+    labels = [[], ["sdlc:idea"], ["sdlc:bug"], ["sdlc:nit", "theme:docs"], ["sdlc:retired"]]
+    issues = [
+        {"number": n, "title": f"Issue {n}", "url": f"https://github.com/o/r/issues/{n}",
+         "state": "OPEN", "labels": [{"name": x} for x in names], "body": "", "comments": [],
+         "author": {"login": "ana"}, "createdAt": "2026-12-01T00:00:00Z"}
+        for n, names in enumerate(labels, 1)
+    ]  # fmt: skip
+    Path(os.environ["FAKE_GH_STATE"]).write_text(
+        json.dumps({"issues": issues, "calls": []}), encoding="utf-8"
+    )
+    cfg = sdlc.load_config(root)[0]
+    found, more, why = sdlc.tracker(root, cfg).intake()
+    assert why is None and not more
+    assert [i["number"] for i in found] == [1]

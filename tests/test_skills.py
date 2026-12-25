@@ -176,9 +176,10 @@ READS_CONFIG = {
         "git.base",
     ],  # fmt: skip
     "sdlc:health": ["commands.scan", "docs.health"],
-    "sdlc:bug": ["docs.process", "git.base", "work.edits"],
-    "sdlc:idea": ["git.base", "work.edits"],
+    "sdlc:bug": ["docs.process", "git.base", "work.edits", "register.backend"],
+    "sdlc:idea": ["git.base", "work.edits", "register.backend"],
     "sdlc:triage": [
+        "register.backend",
         "archive.target",
         "docs.process",
         "git.base",
@@ -322,7 +323,6 @@ PREVIEW_NAMES = {
         "the entry exactly as it will be appended",
         "design notes",
         "retirement",
-        "retag",
         "--themes",
     ],
     "sdlc:bug": [

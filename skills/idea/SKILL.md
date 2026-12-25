@@ -226,11 +226,24 @@ retirement: `Remove <id> from .sdlc/work/inbox.md as <reason> and commit it as "
 for `--themes`: `Add these <n> Theme: lines to .sdlc/work/inbox.md and commit them as "Update
 <ids>"? (yes / edit a row / no)`.
 
+When `config`'s `register.backend` is `issues`, the register is on GitHub issues and nothing is
+committed, so ask in its words instead, naming the issue or comment the yes writes:
+
+> `Open an issue labelled sdlc:idea for <id>, holding the entry as its first comment? (yes / edit it / no)`
+
+With design notes:
+
+> `Open an issue labelled sdlc:idea for <id>, holding the entry as its first comment and its notes as a second, which everyone who can read the repo can see? (yes / edit it / no)`
+
+For an edit: `Edit <id>'s comment on its issue as shown? (yes / no)`; for a retirement:
+`Mark <id>'s comment retired as <reason> and close its issue? (yes / no)`; for `--themes`:
+`Set these <n> Theme: lines on their entries' comments and issues? (yes / edit a row / no)`. A
+retired nit's issue is its theme's, `Nits: <theme>`, which stays open while it holds another.
+
 Ask it with `AskUserQuestion`: the text before its parentheses as the question, each answer in them
 an option in that order, labelled as written, `header` the skill's name, and the entry exactly as it
 will be appended, then its design notes when it has any (for several, every entry, each followed by
-its notes; for an edit, the entry as it becomes; for
-a retirement, the entry and its reason; for a retag, the heading and lines as they become; for
+its notes; for an edit, the entry as it becomes; for a retirement, the entry and its reason; for
 `--themes`, the table) as the `preview` of each yes option. A preview past 40 lines keeps its
 approving part and ends "… <k> more lines in <path>", or "… <k> more lines, shown above" when no
 file holds them yet. Only a chosen `yes` (or `yes, …`), or a yes typed in Other, approves;
@@ -251,6 +264,10 @@ and `--themes`: the first id's):
 - **a retirement:** a `Retire <id>: <reason>` line;
 - **`--themes`:** a `Set <id> Theme: <theme>` line for each approved row.
 
+With design notes approved, `Write` them too, as approved, to `<id>.notes.md` beside it, before
+the command: the script moves them where they are kept, or, on GitHub issues, posts them on the
+entry's issue.
+
 Then:
 
 ```bash
@@ -261,12 +278,15 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py inbox-commit --f
 are one `File <id>, <id>` commit. From any checkout, the script makes the edit in the main
 checkout, commits the inbox alone and removes the file. It refuses, writing
 nothing, an edit that doesn't fit what is there, and a main checkout with anything uncommitted or
-not on `git.base`. On a refusal, say what it printed and stop. It never pushes.
+not on `git.base`. On a refusal, say what it printed and stop. It never pushes. On GitHub issues it
+commits nothing: its report's `issues` names each issue written, and a refusal it ends with is
+safe to run again, since what was written is skipped.
 
-**Then the notes, once it is committed.** `Write` each as approved to the `path` that `notes` in
-its report gives for its id, in the main checkout from anywhere. A null `path` means git wouldn't
-ignore them there: write none, and give its `why`. For a retirement, `notes_removed` names the entry
-whose notes went with it, and `notes_failed` any the script couldn't remove.
+Its report's `notes` says where each id's notes went: a `path` in the main checkout, or, on GitHub
+issues, the comment's `url`. A null one comes with a `why` (git wouldn't ignore them there, or
+GitHub refused them): give it, and the notes stay where they were written. For a retirement,
+`notes_removed` names the entry whose notes went with it, and `notes_failed` any the script
+couldn't remove.
 
 ## Step 6 — Report and stop
 

@@ -51,6 +51,7 @@ RESET = (
     ("sdlc", "_TRUNKS"),
     ("sdlc", "_COMMON_DIRS"),
     ("sdlc", "_TRACKERS"),
+    ("sdlc", "_BASE_CONFIGS"),
     ("factory", "_COMMON_DIRS"),
     ("factory", "_MAIN_CHECKOUTS"),
     ("factory", "_BASE_FILES"),

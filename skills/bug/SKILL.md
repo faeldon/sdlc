@@ -243,6 +243,19 @@ for a bug in the plugin, with `upstream`'s `repo` and `login`:
 its dialog's `preview` the body as rendered. On `edit it`, rewrite the input file, render it again,
 show it, and ask again.
 
+When `config`'s `register.backend` is `issues`, the register is on GitHub issues and nothing is
+committed, so a bug for the register asks in its words instead, naming the issue the yes writes:
+
+> `Open an issue labelled sdlc:bug for <id>, holding the entry as its first comment? (yes / edit it / no)`
+
+With design notes:
+
+> `Open an issue labelled sdlc:bug for <id>, holding the entry as its first comment and its notes as a second, which everyone who can read the repo can see? (yes / edit it / no)`
+
+For a retirement: `Mark <id>'s comment retired as <reason> and close its issue? (yes / no)`;
+for a retag: `Retag <id>'s comment and its issue as [<tag>]? (yes / no)`; from a report:
+`Open an issue labelled sdlc:bug for each of <ids>, each holding its entry as its first comment? (yes / edit them / no)`.
+
 Ask it with `AskUserQuestion`: the text before its parentheses as the question, each answer in them
 an option in that order, labelled as written, `header` the skill's name, and the entry exactly as it
 will be appended, then its design notes when it has any (for a retirement, the entry and its
@@ -276,6 +289,10 @@ first id's):
 - **a retirement:** a `Retire <id>: <reason>` line;
 - **a retag:** an `Update <id>` line, a blank line, then the whole entry as it becomes.
 
+With design notes approved, `Write` each too, as approved, to `<id>.notes.md` beside it, before
+the command: the script moves them where they are kept, or, on GitHub issues, posts them on the
+entry's issue.
+
 Then:
 
 ```bash
@@ -286,12 +303,15 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py inbox-commit --f
 where it was: it is ignored, and the person may delete it. From any checkout, the script makes the
 edit in the main checkout, commits the inbox alone and removes the file. It refuses, writing
 nothing, an edit that doesn't fit what is there, and a main checkout with anything uncommitted or
-not on `git.base`. On a refusal, say what it printed and stop. It never pushes.
+not on `git.base`. On a refusal, say what it printed and stop. It never pushes. On GitHub issues it
+commits nothing: its report's `issues` names each issue written, and a refusal it ends with is
+safe to run again, since what was written is skipped.
 
-**Then the notes, once it is committed.** `Write` each as approved to the `path` that `notes` in
-its report gives for the id, in the main checkout from anywhere. A null `path` means git wouldn't
-ignore them there: write none, and give its `why`. For a retirement, `notes_removed` names the entry
-whose notes went with it, and `notes_failed` any the script couldn't remove.
+Its report's `notes` says where each id's notes went: a `path` in the main checkout, or, on GitHub
+issues, the comment's `url`. A null one comes with a `why` (git wouldn't ignore them there, or
+GitHub refused them): give it, and the notes stay where they were written. For a retirement,
+`notes_removed` names the entry whose notes went with it, and `notes_failed` any the script
+couldn't remove.
 
 ## Step 6 — Report and stop
 

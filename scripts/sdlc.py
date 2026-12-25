@@ -439,6 +439,12 @@ CONFIG_KEYS: dict[str, dict[str, object]] = {
         # Never off: a hung check is stopped rather than holding ship or a train (529).
         "timeout": 300,
     },
+    # Where the register is (558), read from the base branch's config, so a change can't switch its
+    # own: `file`, `.sdlc/work/inbox.md`; or `issues`, GitHub issues, with `archive.target =
+    # "github"` alone (`register_of()`).
+    "register": {
+        "backend": "file",
+    },
     # A host's own skills' cases (313), read only from the base branch's config, both or neither.
     "cases": {
         # Offline and free by the host's contract, run for a change by `preflight`, `ship`,
@@ -503,6 +509,24 @@ BOOL_KEYS = ("transcripts", "attribution", "close_cleanup_runs")
 PUSH_POINTS = ("close", "release")
 # How close lands a change, `[git] land`: here, or through a pull request (527).
 LAND_MODES = ("local", "pr")
+# Where the register is, `[register] backend` (558): the file, or GitHub issues.
+REGISTER_BACKENDS = ("file", "issues")
+
+
+def backend_problem(cfg: dict) -> str | None:
+    """Why `cfg`'s `[register] backend` can't stand: a value that is none of REGISTER_BACKENDS, or
+    `issues` without the GitHub tracker, which holds the issues. None when it can."""
+    backend = cfg["register"]["backend"]
+    if backend not in REGISTER_BACKENDS:
+        return f"register.backend must be {' or '.join(REGISTER_BACKENDS)}, got {backend}"
+    if backend == "issues" and cfg["archive"]["target"] != "github":
+        return (
+            'register.backend is "issues", which needs archive.target = "github": no entries '
+            "are read, and every register write refuses, until one of the two is changed"
+        )
+    return None
+
+
 # A `[cases]` table naming one command of its two, which reads as none (313 R2).
 CASES_HALF = "cases.scope and cases.run go together: neither is read"
 # What one `[[release.unit]]` may hold, each key's kind: a list of paths, or a string. The strings
@@ -675,6 +699,8 @@ def load_config(root: Path) -> tuple[dict, list[str], bool]:
         warnings.append("commands.close_cleanup_runs is on with no close_cleanup: nothing runs")
     if bool(cfg["cases"]["scope"]) != bool(cfg["cases"]["run"]):
         warnings.append(CASES_HALF)
+    if why := backend_problem(cfg):
+        warnings.append(why)
     docs = data.get("docs")
     cfg = _resolve_docs(root, cfg, set(docs) if isinstance(docs, dict) else set())
     return cfg, warnings + unit_problems(cfg), True
@@ -1015,6 +1041,9 @@ def cmd_config(root: Path) -> int:
             # Where a filing skill writes its edit file, for `--from`: the main checkout's too.
             "edits": str(home / REGISTER_EDITS),
         },
+        # Where the register is, as the base branch says (558): `file` or `issues`, and why that
+        # can't stand there (`backend_problem()`), or null.
+        "register": dict(zip(("backend", "conflict"), register_backend(root), strict=True)),
         "commands": cfg["commands"],
         "docs": docs,
         # Whether close can archive here, and why not when it can't; no network is touched.
@@ -2871,6 +2900,13 @@ def analyze(root: Path, today: date | None = None) -> dict:
             problems.append({"dir": f"{rel}/", "kind": "closes", "detail": detail})
     for detail in nit_entries(root)[1]:
         problems.append({"dir": register, "kind": "nits", "detail": detail})
+    if register_of(root) is register_github:
+        # Each comment that carries an entry marker and isn't an entry (558 R4), and a file the
+        # base branch still holds, never read as the register (R19).
+        for detail in register_github.problems(root):
+            problems.append({"dir": "GitHub issues", "kind": "register", "detail": detail})
+        if said := leftover_register(root):
+            problems.append({"dir": register, "kind": "register", "detail": said})
     for detail in priority_problems(entries):
         problems.append({"dir": register, "kind": "priority", "detail": detail})
     bugs, bug_problems = bug_entries(root)
@@ -3008,7 +3044,10 @@ def next_entry_ids(home: Path, day: str, count: int = 1) -> list[str]:
     every commit on any branch that ever added or removed one, so an id deleted since is never
     handed out again; and in every change's `entries.md`, on disk and in any commit, so an id
     held until close is never handed out twice. A space of its own: never a change number, never
-    the tracker's."""
+    the tracker's. With the register on issues (558), every entry marker on GitHub too, read
+    fresh, on open and closed issues alike; it raises `OSError` when GitHub can't answer, and
+    never guesses."""
+    on_github = register_github.ids_used(home, day) if register_of(home) is register_github else []
     heading = re.compile(rf"^[+-]?##\s*\[{re.escape(day)}-(\d+)\]")
     texts = []
     for checkout in dict.fromkeys([main_root(home), *(p for p, _ in worktrees(home))]):
@@ -3018,7 +3057,7 @@ def next_entry_ids(home: Path, day: str, count: int = 1) -> list[str]:
     log = _git(home, "log", "--all", "-p", "--format=", "-G", rf"\[{day}-", "--", *paths)
     texts.append(log or "")
     used = [int(m.group(1)) for t in texts for line in t.splitlines() if (m := heading.match(line))]
-    top = max(used, default=0)
+    top = max([*used, *on_github], default=0)
     return [f"{day}-{top + k}" for k in range(1, count + 1)]
 
 
@@ -3028,7 +3067,12 @@ def next_entry_ids(home: Path, day: str, count: int = 1) -> list[str]:
     arg("--count", type=int, default=1, help="this many ids, one per line"),
 )
 def cli_next_entry(root: Path, home: Path, args) -> int:
-    for entry_id in next_entry_ids(home, date.today().isoformat(), max(args.count, 1)):
+    try:
+        ids = next_entry_ids(home, date.today().isoformat(), max(args.count, 1))
+    except OSError as e:
+        print(f"⚠  no id is given while the register on GitHub can't be read: {e}", file=sys.stderr)
+        return 1
+    for entry_id in ids:
         print(entry_id)
     return 0
 
@@ -3117,7 +3161,11 @@ def cmd_new(
     title: str | None,
     worktree: bool = False,
     base: str | None = None,
+    seed: str | None = None,
 ) -> int:
+    """Scaffold the next change. With `seed`, the register id of the idea or bug it takes, and the
+    register on GitHub issues, the seed's own issue becomes the change's and gives it its number
+    (558 R12); a nit, or the file register, takes its number as any change does."""
     home = main_root(root)
     slug = slugify(given_slug)
     if not slug:
@@ -3168,13 +3216,28 @@ def cmd_new(
             )
             return 1
         used = {int(nid) for nid, _ in _used(home)}
-        number, issue, err = numbering.claim(slug, title or slug.replace("-", " "), tier, used)
+        number, issue, err, adopted = None, None, None, False
+        if seed and register_of(home) is register_github:
+            # The seed's own issue becomes the change's (558 R12); a nit's is its theme's, so a
+            # nit takes a number as any change does.
+            number, issue, err = register_github.adopt(home, seed, slug, tier, used)
+            adopted = number is not None
+        if not adopted and not err:
+            number, issue, err = numbering.claim(slug, title or slug.replace("-", " "), tier, used)
         if err:
             print(f"⚠  {err}", file=sys.stderr)
             return 1
-        print(f"  opened   {issue}")
+        print(f"  {'took    ' if adopted else 'opened  '} {issue}")
         name = f"{number:03d}-{slug}"
         tree, why = _add_worktree(home, name, base) if worktree else (None, None)
+        if why and adopted:
+            print(f"⚠  git worktree add failed: {why}", file=sys.stderr)
+            left = register_github.give_back(home, number)
+            if left:
+                print(f"⚠  {issue} is still the change's: give it back ({left})", file=sys.stderr)
+            else:
+                print(f"  gave back {issue}  (the seed's again)")
+            return 1
         if why:
             print(f"⚠  git worktree add failed: {why}", file=sys.stderr)
             _report_drop(issue, numbering.drop(issue, f"its worktree couldn't be made ({why})"))
@@ -3233,9 +3296,11 @@ def cmd_new(
         help="create the change in its own worktree and branch, .claude/worktrees/NNN-slug",
     ),
     arg("--base", help="what --worktree branches from (git.base)"),
-)
+    arg("--seed", metavar="ID", help="the register id of the seed it takes: on GitHub issues, its "
+        "issue becomes the change's"),
+)  # fmt: skip
 def cli_new(root: Path, home: Path, args) -> int:
-    return cmd_new(root, args.slug, args.tier, args.title, args.worktree, args.base)
+    return cmd_new(root, args.slug, args.tier, args.title, args.worktree, args.base, args.seed)
 
 
 # The last commit of each change dropped where the base branch takes no `Drop` commit (554), by its
@@ -9491,6 +9556,11 @@ def _tracker_change(home: Path, folder: Path, sha: str | None = None) -> dict:
         change["error"] = parts
     else:
         change["marker"], change["body"], change["comments"] = parts
+    # A dropped change whose issue is a seed's (558 R13): the body the issue goes back to, which
+    # the tracker sets in place of closing it.
+    seed = rec["stage"] == "dropped" and register_of(home) is register_github
+    if seed and (found := register_github.seed_of(home, int(m.group(1)))):
+        change["seed_body"] = register_github.seed_body(*found)
     return change
 
 
@@ -11185,10 +11255,102 @@ def _load_register_file():
 register_file = _load_register_file()
 
 
+def _load_register_github():
+    """`scripts/register_github.py`, the register kept as GitHub issues (558), bound like closing:
+    apart so `[review] sensitive` can name it."""
+    spec = importlib.util.spec_from_file_location(
+        "sdlc_register_github", PLUGIN_DIR / "scripts" / "register_github.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.sdlc = _Names(globals())
+    return mod
+
+
+register_github = _load_register_github()
+
+
+class _Unreadable:
+    """The register where `[register] backend` can't stand (`backend_problem()`): every read
+    raises and every write refuses, naming why, so no reader reads the file in its place."""
+
+    def __init__(self, why: str) -> None:
+        self.why = why
+
+    def read(self, root: Path, at: str | None = None) -> str | None:
+        raise OSError(self.why)
+
+    def plan(self, home: Path, edits: dict, at: str | None = None, landing: bool = False) -> dict:
+        raise OSError(self.why)
+
+    def write(self, home: Path, plan: dict):
+        return None, self.why
+
+    def files(self, plan: dict) -> dict[str, str]:
+        return {}
+
+
+def base_config(root: Path) -> dict:
+    """The settings the base branch's commit holds (`_config_at()`), over the defaults; the
+    defaults with no base branch, or a config there that won't parse. What decides where the
+    register is, so a change can't switch its own.
+
+    Read once a process (`_BASE_CONFIGS`): the many readers of one command ask git once, and a
+    command whose own step moves the base branch (close's merge) keeps the register it began
+    with. The board, which outlives commands, empties it at each reading."""
+    home = main_root(root)
+    trunk = load_config(home)[0]["git"]["base"]
+    key = (home.resolve(), trunk)
+    if key not in _BASE_CONFIGS:
+        cfg = {section: dict(keys) for section, keys in CONFIG_KEYS.items()}
+        # One `show`: no branch and no config there are both the defaults, as `_config_at()` has.
+        text = _git(home, "show", f"refs/heads/{trunk}:{HOST_DIR}/config.toml") if trunk else None
+        try:
+            _apply_config(cfg, tomllib.loads(text or ""))
+        except tomllib.TOMLDecodeError:
+            cfg = {section: dict(keys) for section, keys in CONFIG_KEYS.items()}
+        _BASE_CONFIGS[key] = cfg
+    return _BASE_CONFIGS[key]
+
+
+_BASE_CONFIGS: dict[tuple[Path, str | None], dict] = {}
+
+
+def register_backend(root: Path) -> tuple[str, str | None]:
+    """The base branch's `[register] backend`, and why it can't stand there, or None."""
+    cfg = base_config(root)
+    return cfg["register"]["backend"], backend_problem(cfg)
+
+
 def register_of(root: Path):
     """The backend that holds the register of the repo `root` is in, with the four calls
-    `scripts/register_file.py`'s docstring gives: the one place one is chosen."""
-    return register_file
+    `scripts/register_file.py`'s docstring gives: the one place one is chosen. The file, unless
+    the base branch says `issues` with the GitHub tracker; one that says `issues` without it reads
+    nothing and writes nothing (`_Unreadable`)."""
+    backend, why = register_backend(root)
+    if why:
+        return _Unreadable(why)
+    return register_github if backend == "issues" else register_file
+
+
+def leftover_register(root: Path) -> str | None:
+    """With the register on issues, what the base branch's `.sdlc/work/inbox.md` still holds, as
+    one line naming the move (2026-12-24-21); None when it holds no entry (558 R19). Never read
+    as the register."""
+    home = main_root(root)
+    trunk = load_config(home)[0]["git"]["base"]
+    try:
+        text = register_file.read(home, f"refs/heads/{trunk}") if trunk else None
+    except (OSError, UnicodeDecodeError):
+        text = None
+    count = len(parse_entries(text or ""))
+    if not count:
+        return None
+    return (
+        f"{trunk}'s {work_rel(home)}/{register_path(work_dir(home)).name} still holds {count} "
+        f"entr{'y' if count == 1 else 'ies'} the register on GitHub issues doesn't read: moving "
+        "them to issues is its own step (2026-12-24-21)"
+    )
 
 
 def _load_updates():
@@ -12330,7 +12492,9 @@ def cmd_take_notes(root: Path, ident: str) -> int:
     only once that is written, so a rerun after any stop changes no text. The report gives the ids
     taken (`notes`) and the `path` written; with none filed it writes nothing and exits 0.
     Refused, moving nothing, for an id naming no single change, one shipped or dropped, and a
-    target git doesn't ignore. It writes, so it is in neither `READ_ONLY` nor `ALLOW_RULES`."""
+    target git doesn't ignore. With the register on GitHub issues, each seed's notes are read
+    from its issue (`seed_notes()`), where they stay (558 R14). It writes, so it is in neither
+    `READ_ONLY` nor `ALLOW_RULES`."""
     home = main_root(root)
     report: dict = {"change": None, "notes": [], "path": None, "refusals": []}
 
@@ -12348,7 +12512,12 @@ def cmd_take_notes(root: Path, ident: str) -> int:
     if stage in ("shipped", "dropped"):
         report["refusals"].append(f"{folder.name} is {stage}: nothing there would read the notes")
         return emit(1)
-    ids = [i for i in seeds_named(text) if filed_notes(home, i).is_file()]
+    try:
+        found = {i: seed_notes(home, i) for i in seeds_named(text)}
+    except OSError as e:
+        report["refusals"].append(f"the notes on GitHub can't be read: {e}")
+        return emit(1)
+    ids = [i for i, said in found.items() if said.strip()]
     if not ids:
         return emit(0)
     tree = checkout_of(folder)
@@ -12358,7 +12527,7 @@ def cmd_take_notes(root: Path, ident: str) -> int:
             report["refusals"].append(why)
             return emit(1)
         had = read_notes(target)
-        joined = run_records.joined_notes([had, *(read_notes(filed_notes(home, i)) for i in ids)])
+        joined = run_records.joined_notes([had, *(found[i] for i in ids)])
         if joined != had:
             write_notes(target, joined)
     except OSError as e:
@@ -12379,7 +12548,10 @@ def cli_take_notes(root: Path, home: Path, args) -> int:
 
 def notes_to_return(home: Path, tree: Path, intent: str) -> list[str]:
     """The seeds that get a dropped change's notes back: each its intent names that the register
-    still holds, none when the change's checkout `tree` has no notes. Writes nothing."""
+    still holds, none when the change's checkout `tree` has no notes, nor with the register on
+    GitHub issues, where each seed's issue holds its notes still (558 R14). Writes nothing."""
+    if register_of(home) is register_github:
+        return []
     if not read_notes(tree / run_records.CHANGE_NOTES).strip():
         return []
     held = {e["id"] for e in inbox_entries(home)}
@@ -12456,10 +12628,12 @@ def cmd_inbox_commit(
     (`_nit_claims()`), is never removed here. Each `--triaged` verdict adds an `Sdlc-Triaged:`
     trailer, and `Triage #N` to the subject; with nothing else to record, the commit is empty.
 
-    `notes` names the entries this commit files that have design notes (545): once it is made,
-    the report's `notes` gives where each goes (`notes_paths()`), for the skill to write, and an id
-    it doesn't file is refused. A retired entry's notes are removed after its commit
-    (`remove_filed_notes()`). The commit never holds one."""
+    `notes` names the entries this commit files that have design notes (545): the skill writes
+    each beside the edit file first (`notes_beside()`), and once the commit is made they move to
+    the filed path (`move_notes()`), or, on GitHub issues, are posted on the entry's issue (558
+    R14); the report's `notes` gives where each went. Without `source`, it gives where each goes
+    (`notes_paths()`), for the skill to write. An id it doesn't file is refused. A retired entry's
+    notes are removed after its commit (`remove_filed_notes()`). The commit never holds one."""
     home = main_root(root)
     cfg, _, _ = load_config(home)
     report: dict = {"commit": None, "entries": [], "refusals": [], "done": []}
@@ -12501,12 +12675,29 @@ def cli_inbox_commit(root: Path, home: Path, args) -> int:
     return cmd_inbox_commit(root, args.reason, args.triaged, args.why, args.notes, args.source)
 
 
-def cmd_entries(root: Path, ids: list[str]) -> int:
+def seed_notes(home: Path, ident: str) -> str:
+    """Seed `ident`'s design notes, wherever its register keeps them: on its issue, with the
+    register on GitHub issues (558 R14), read fresh, else the filed file; "" with none. Raises
+    `OSError` when GitHub can't answer."""
+    if register_of(home) is register_github:
+        return register_github.notes_of(home, ident)
+    return read_notes(filed_notes(home, ident))
+
+
+def cmd_entries(root: Path, ids: list[str], notes: str | None = None) -> int:
     """The main checkout's register entries exactly as written, all or those `ids` names, in the
     register's order, from any checkout, so a skill drafts an edit on what the base branch holds.
-    An id it doesn't hold prints nothing and exits 1, as a register it can't read does. Writes
-    nothing."""
+    An id it doesn't hold prints nothing and exits 1, as a register it can't read does. With
+    `notes`, a seed's id, it prints that seed's design notes alone (`seed_notes()`), nothing for
+    none. Writes nothing."""
     home = main_root(root)
+    if notes is not None:
+        try:
+            sys.stdout.write(seed_notes(home, notes))
+        except (OSError, UnicodeDecodeError) as e:
+            print(f"⚠  {notes}'s notes can't be read: {e}", file=sys.stderr)
+            return 1
+        return 0
     try:
         lines = (register_of(home).read(home) or "").splitlines(keepends=True)
     except (OSError, UnicodeDecodeError) as e:
@@ -12526,9 +12717,10 @@ def cmd_entries(root: Path, ids: list[str]) -> int:
     "entries",
     "the main checkout's inbox entries exactly as written; writes nothing",
     arg("ids", nargs="*", help="these entries alone, e.g. 2026-10-01-2"),
+    arg("--notes", metavar="ID", help="this seed's design notes alone, wherever they are kept"),
 )
 def cli_entries(root: Path, home: Path, args) -> int:
-    return cmd_entries(root, args.ids)
+    return cmd_entries(root, args.ids, args.notes)
 
 
 def _open_claims(home: Path) -> list[tuple[str, str]]:
@@ -12638,7 +12830,13 @@ def _inbox_commit(home: Path, state: dict, report: dict) -> int:
         ident, _, word = r.partition("=")
         given[ident.strip()] = word.strip()
     trunk = cfg["git"]["base"]
-    if why := trunk_refusal(home, trunk, cfg["git"]["base_source"]):
+    # On issues it commits nothing (558): no base branch to be on, and no tree to keep clean.
+    issues = register is register_github
+    if issues:
+        if source is None and not triaged:
+            refusals.append("the register is on GitHub issues: give the edits as a file, "
+                            "inbox-commit --from <file>")  # fmt: skip
+    elif why := trunk_refusal(home, trunk, cfg["git"]["base_source"]):
         refusals.append(why)
     elif _git(home, "branch", "--show-current") != trunk:
         refusals.append(f"the main checkout ({home}) isn't on {trunk}")
@@ -12650,7 +12848,7 @@ def _inbox_commit(home: Path, state: dict, report: dict) -> int:
         refusals.append(f"the register can't be read: {e}")
         return 1
     own = list(register.files(plan))
-    changed = uncommitted(home)
+    changed = [] if issues else uncommitted(home)
     stray = [p for p in changed if p not in own]
     if source is not None and changed:
         refusals.append(
@@ -12674,6 +12872,12 @@ def _inbox_commit(home: Path, state: dict, report: dict) -> int:
         # An edit to a fenced line alone changes nothing `parse_entries()` reads, so the plan says.
         elif _as_written(after[k]) != _as_written(before[k]) or k in plan["update"]:
             actions["Update"].append(k)
+    if issues:
+        # A rerun of a filing a stop cut short (558): what it filed is the register's now, and
+        # still this run's to finish.
+        actions["File"] += [k for k in plan["skipped"] if k not in actions["File"]]
+        actions["Update"] += [k for k in plan["update"] if k not in actions["Update"]]
+        actions["Retire"] += [k for k in plan["retire"] if k not in before]
     # Each entry filed or changed holds what its skill writes (428); an older one is left alone.
     touched = [after[k] for k in (*actions["File"], *actions["Update"])]
     words = severities(home, cfg) if any(is_bug(e) for e in touched) else []
@@ -12733,6 +12937,8 @@ def _inbox_commit(home: Path, state: dict, report: dict) -> int:
     report["commit"] = subject
     report["entries"] = [{"action": s, "id": i} for s, found in actions.items() for i in found]
     report["triaged"] = numbers
+    if issues:
+        return _inbox_issues(home, plan, state, report, given, actions)
     trailers += verdicts
     body = why_lines + reason_lines
     message = ["-m", subject] + (["-m", "\n".join(body)] if body else [])
@@ -12757,8 +12963,89 @@ def _inbox_commit(home: Path, state: dict, report: dict) -> int:
     report["done"].append("commit")
     report["sha"] = _git(home, "rev-parse", "--short", "HEAD")
     report.update(remove_filed_notes(home, actions["Retire"]))
-    if state["notes"]:
+    if state["notes"] and source is None:
         report["notes"] = notes_paths(home, state["notes"])
+    elif state["notes"]:
+        report["notes"] = [move_notes(home, source, i) for i in state["notes"]]
+    return 0
+
+
+def notes_beside(source: Path | None, ident: str) -> Path | None:
+    """Where the filing skill writes entry `ident`'s approved notes before `inbox-commit` runs:
+    beside the edit file `source`, as `<id>.notes.md` (558 R14). None without an edit file."""
+    return source.parent / f"{ident}.notes.md" if source is not None else None
+
+
+def move_notes(home: Path, source: Path, ident: str) -> dict:
+    """Move the notes beside edit file `source` (`notes_beside()`) to seed `ident`'s filed path,
+    joined after any there, the file beside removed once they are written: `path`, where they are,
+    or null, with `why`. The entry is committed by now, so neither is a refusal."""
+    beside = notes_beside(source, ident)
+    text = read_notes(beside)
+    if not text.strip():
+        # None written first: where to write them, as before 558 (`notes_paths()`).
+        return notes_paths(home, [ident])[0]
+    path = filed_notes(home, ident)
+    try:
+        if why := notes_unignored(home, run_records.FILED_NOTES / path.name):
+            return {"id": ident, "path": None, "why": why}
+        had = read_notes(path)
+        joined = run_records.joined_notes([had, text])
+        if joined != had:
+            write_notes(path, joined)
+        beside.unlink()
+    except OSError as e:
+        return {"id": ident, "path": None, "why": f"the notes stay at {beside}: {e}"}
+    return {"id": ident, "path": str(path), "why": None}
+
+
+def _inbox_issues(
+    home: Path, plan: dict, state: dict, report: dict, given: dict, actions: dict
+) -> int:
+    """`_inbox_commit()`'s last step on GitHub issues (558): the backend's `write()` in place of
+    the commit, then each verdict and each entry's notes posted, every write keyed in the send
+    record, so a rerun after any stop writes nothing twice. `commit` is null; `issues` names what
+    was written, with each URL."""
+    refusals = report["refusals"]
+    plan["reasons"] = {k: given[k] for k in actions["Retire"] if k in given}
+    report["commit"] = None
+    _, why = register_github.write(home, plan)
+    report["issues"] = plan.get("issues") or []
+    for key in ("unlinked", "renamed"):
+        if plan.get(key):
+            report[key] = plan[key]
+    if why:
+        refusals.append(f"the register wasn't all written on GitHub: {why}. Run it again: what "
+                        "was written is skipped")  # fmt: skip
+        return 1
+    report["done"].append("issues")
+    for raw in state["triaged"] or []:
+        number, _, rest = raw.partition("=")
+        verdict, _, ref = rest.partition(":")
+        said = dict(w.partition("=")[::2] for w in state["whys"] or [])
+        n = int(number.strip().lstrip("#"))
+        url, why = register_github.post_verdict(
+            home, n, verdict.strip(), ref.strip() or "-", said.get(str(n), "").strip()
+        )
+        if why:
+            refusals.append(f"#{n}'s verdict wasn't posted: {why}. Run it again")
+            return 1
+    filed = {f"{plan.get('renamed', {}).get(i, i)}": i for i in actions["File"]}
+    notes = []
+    for ident in state["notes"]:
+        path = notes_beside(state["source"], ident)
+        text = read_notes(path) if path else ""
+        if not text.strip():
+            notes.append({"id": ident, "url": None, "why": f"no notes at {path}"})
+            continue
+        url, why = register_github.post_notes(home, next(
+            (new for new, old in filed.items() if old == ident), ident), text)  # fmt: skip
+        notes.append({"id": ident, "url": url, "why": why})
+        if why is None and path is not None:
+            with suppress(OSError):
+                path.unlink()
+    if notes:
+        report["notes"] = notes
     return 0
 
 
@@ -12795,11 +13082,15 @@ def _intake_tracker(home: Path, cfg: dict):
 
 def _verdicts(home: Path, trunk: str | None) -> dict[int, dict]:
     """Each issue an `Sdlc-Triaged:` trailer on the base branch names: its verdict, what it rests
-    on, and the reason its commit gives; the newest for an issue that has several."""
-    if not trunk:
-        return {}
-    log = _git(home, "log", "--format=%x1e%B", "--grep=^Sdlc-Triaged:", trunk) or ""
+    on, and the reason its commit gives; the newest for an issue that has several. With the
+    register on issues (558), each verdict comment triage posted, read through the tracker
+    (`register_github.verdicts()`), over the trailers written before."""
     out: dict[int, dict] = {}
+    log = (
+        (_git(home, "log", "--format=%x1e%B", "--grep=^Sdlc-Triaged:", trunk) or "")
+        if trunk
+        else ""
+    )
     for body in reversed(log.split("\x1e")):
         whys = {int(m.group(1)): m.group(2).strip() for ln in body.splitlines()
                 if (m := TRIAGED_RE.match(ln.strip()))}  # fmt: skip
@@ -12807,6 +13098,8 @@ def _verdicts(home: Path, trunk: str | None) -> dict[int, dict]:
             n = int(str(name).lstrip("#"))
             ref = str(fields.get("ref", "-"))
             out[n] = {"verdict": str(fields.get("verdict")), "ref": ref, "why": whys.get(n, "")}
+    if register_of(home) is register_github:
+        out.update(register_github.verdicts(home))
     return out
 
 
@@ -12825,7 +13118,16 @@ def recorded_issues(home: Path, committed_only: bool = False) -> dict[int, dict]
     cfg = load_config(home)[0]
     trunk = cfg["git"]["base"]
     register = f"{work_rel(home)}/{register_path(work_dir(home)).name}"
-    texts = [register_of(home).read(home, trunk) or ""] if trunk else []
+    on_issues = register_of(home) is register_github
+    texts = [register_of(home).read(home, trunk) or ""] if trunk or on_issues else []
+
+    def held_in(ident: str) -> str:
+        # Where the entry is: the register file, or, on issues, its holder (558).
+        if not on_issues:
+            return register
+        n = register_github.holder_of(home, ident)
+        return f"#{n}" if n else "the register on GitHub issues"
+
     if not committed_only:
         for checkout in dict.fromkeys([home, *(p for p, _ in worktrees(home))]):
             # Held entries too: a seed split off at ship is its issue's record from then.
@@ -12845,9 +13147,11 @@ def recorded_issues(home: Path, committed_only: bool = False) -> dict[int, dict]
                     comment = f"Filed with #{first} as {e['id']}; follow #{first} for progress."
                 elif split:
                     name = split[len("Split from ") :].split(":", 1)[0].strip()
-                    comment = f"Not resolved by {name}; it stays open as {e['id']} in {register}."
+                    comment = (
+                        f"Not resolved by {name}; it stays open as {e['id']} in {held_in(e['id'])}."
+                    )
                 else:
-                    comment = f"Filed as {e['id']} ([{e['status']}]) in {register}."
+                    comment = f"Filed as {e['id']} ([{e['status']}]) in {held_in(e['id'])}."
                 out[n] = {
                     "filed": e["id"],
                     "comment": comment,
@@ -15860,6 +16164,8 @@ def print_status(a: dict) -> None:
         print(f"\n■ Setup: {a['setup']}")
     if a.get("update"):
         print(f"\n■ Update: {a['update']}")
+    if a.get("register_said"):
+        print(f"\n■ Register: {a['register_said']}")
     if up := a.get("unpushed"):
         print(f"\n■ Unpushed: {unpushed_line(up)}  /sdlc:publish")
     if nudge := a.get("cases_nudge"):
@@ -16145,6 +16451,10 @@ def cli_status(root: Path, home: Path, args) -> int:
     a["gate_queue"] = gate_queue(home)
     a["machine"] = machine_use(home, cfg["git"]["base"])
     a["instructions"], a["instruction_problems"] = instructions(home, a["trunk"], alive)
+    # How old the copy of the register on GitHub issues is, when GitHub couldn't be read (558).
+    a["register_said"] = (
+        register_github.status_line(home) if register_of(home) is register_github else None
+    )
     print_status(a)
     return 0
 
