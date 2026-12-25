@@ -286,3 +286,12 @@ round gate that would have gone to GitHub Actions. Try the base branch's `round_
 it sets one, falling back here on exit 75 as `gate` does, recorded `Scope: round` so 559's credit holds.
 Theme: gates-on-github
 Raised 2026-12-25.
+
+## [2026-12-25-17] [idea] A landing gate that runs its long tests on GitHub
+
+The landing gate (`gate --land`) runs the full `./check.sh` here by design, since the remote gate
+is Linux only, so every landing holds a gate's share of the cores for minutes. Add a remote landing
+gate: the long tests (the scratch-repo suites a round leaves out) on GitHub's Linux runners, only the
+platform-bound remainder run here, falling back to the local `check` on exit 75.
+Theme: gates-on-github
+Raised 2026-12-25.
