@@ -1583,6 +1583,58 @@ def release_state(entry: dict | None, answer: str | None, moved: bool) -> str | 
     return proposal_state(entry, answer, moved)
 
 
+# A retrospective and a setup refresh landing through a pull request (554), in the same shape, one
+# of each at a time. Their records are `sdlc.py`'s `RECORDS`; `stale` is a base that moved or an
+# unfinished push. `None` is no pull request yet. `begins` holds the states with none in flight,
+# where one is proposed, or made here when the key says so; `refreshes` the ones whose commit is
+# made again on the newer base, `finishes` the ones a merge is brought in from.
+# `tests/test_record_lifecycle.py`.
+RETRO_RECORD_LIFECYCLE = {
+    "states": ("proposed", "stale", "merged", "closed"),
+    "transitions": (
+        (None, "proposed", "retro-commit"),
+        ("proposed", "stale", "by hand"),  # the base branch moved
+        ("stale", "proposed", "retro-commit"),
+        ("proposed", "merged", "by hand"),  # on GitHub, as each of these five
+        ("stale", "merged", "by hand"),
+        ("proposed", "closed", "by hand"),
+        ("stale", "closed", "by hand"),
+        ("closed", "proposed", "by hand"),
+        ("merged", None, "retro-commit"),
+        ("closed", None, "retro-commit"),  # begun again, through a new pull request or here
+    ),
+    "begins": (None, "closed"),
+    "refreshes": ("stale",),
+    "finishes": ("merged",),
+}
+SETUP_RECORD_LIFECYCLE = {
+    "states": ("proposed", "stale", "merged", "closed"),
+    "transitions": (
+        (None, "proposed", "setup-commit"),
+        ("proposed", "stale", "by hand"),
+        ("stale", "proposed", "setup-commit"),
+        ("proposed", "merged", "by hand"),
+        ("stale", "merged", "by hand"),
+        ("proposed", "closed", "by hand"),
+        ("stale", "closed", "by hand"),
+        ("closed", "proposed", "by hand"),
+        ("merged", None, "setup-commit"),
+        ("closed", None, "setup-commit"),
+    ),
+    "begins": (None, "closed"),
+    "refreshes": ("stale",),
+    "finishes": ("merged",),
+}
+RECORD_LIFECYCLES = {"retro": RETRO_RECORD_LIFECYCLE, "setup": SETUP_RECORD_LIFECYCLE}
+
+
+def record_state(entry: dict | None, answer: str | None, moved: bool) -> str | None:
+    """The state of a retrospective or a setup refresh in flight, one of `RECORD_LIFECYCLES`', read
+    as `proposal_state()` reads a change's: an answer that couldn't be read never makes it merged
+    or closed."""
+    return proposal_state(entry, answer, moved)
+
+
 def patch_reading(folder: Path, ledger: Path | None = None) -> dict | None:
     """The newest patch round whose ask record `ledger` vouches for, `{round, state, why}`: a copy
     of `factory.py`'s `patch_state()`, pinned; None with none, or with no ledger (456 R4)."""

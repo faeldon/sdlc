@@ -1751,7 +1751,7 @@ def test_a_proposed_change_can_be_dropped(
     tmp_path, fake, remote, capsys, monkeypatch, state
 ) -> None:
     """R21: shipped and never merged: closing the drop withdraws an open PR with the reason, then
-    records `Drop NNN-slug` as today, leaving the remote's branch."""
+    records it on its issue with no commit (554), leaving the remote's branch."""
     root = _repo(tmp_path)
     tree, branch = _proposed(root, capsys, monkeypatch)
     n = fake()["prs"][0]["number"]
@@ -1767,11 +1767,10 @@ def test_a_proposed_change_can_be_dropped(
     assert fake()["prs"][0]["state"] == "CLOSED"
     said = fake()["prs"][0]["comments"]
     assert ["The problem went away." in c for c in said] == ([True] if state == "OPEN" else [])
-    assert _line(root, "main")[0] == f"Drop {branch}"
-    assert not tree.exists() and _record(root) == {} and "refs/sdlc/" not in _refs(root)
-    assert branch in _refs(remote)
-    (dropped,) = sdlc.dropped_changes(root, None, "main")
-    assert dropped["name"] == branch
+    assert _line(root, "main") == ["init"] and sdlc.kept_drops(root) == [branch]
+    assert not tree.exists() and _record(root) == {}
+    assert "refs/sdlc/" not in _refs(root).replace("refs/sdlc/dropped/", "")
+    assert branch in _refs(remote) and f"--delete {branch}" in out["branch_left"]
 
 
 def test_a_merged_or_unproposed_change_is_never_dropped(
@@ -1939,7 +1938,7 @@ def test_a_change_pushed_and_never_recorded_as_proposed_can_be_dropped(
     code, out = _dropped(root, tree, branch, capsys)
     assert code == 0 and out["reached"] == "shipped", out
     code, out = _close(root, "001", capsys, monkeypatch)
-    assert code == 0 and _line(root, "main")[0] == f"Drop {branch}", out
+    assert code == 0 and sdlc.kept_drops(root) == [branch], out
     assert [p["state"] for p in fake()["prs"]] == (["CLOSED"] if opened else [])
     assert not tree.exists() and _record(root) == {}
 
@@ -2676,7 +2675,8 @@ def test_a_drop_folds_no_fixup(tmp_path, fake, remote, capsys, monkeypatch) -> N
     code, out = _close(root, "001", capsys, monkeypatch)
     assert code == 0 and "withdraw pull request" in out["done"] and "folded" not in out, out
     assert fake()["prs"][0]["state"] == "CLOSED" and _git(remote, "rev-parse", branch) == theirs
-    assert _line(root, "main")[0] == f"Drop {branch}" and not (root / "fix.txt").exists()
+    assert _line(root, "main") == ["init"] and not (root / "fix.txt").exists()
+    assert sdlc.kept_drops(root) == [branch]
     assert _record(root) == {} and not tree.exists()
 
 

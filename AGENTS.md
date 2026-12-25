@@ -63,13 +63,12 @@ up. It never writes artifact prose. The skills in `skills/*/SKILL.md` do the jud
 it. Logic a permission rule must cover goes in the script, not in a skill's bash.
 
 **Mechanism vs. policy.** The plugin knows nothing about what a host builds. Everything
-host-specific comes from `.sdlc/config.toml`, read only by `sdlc.py config`, which
-`load_config()` resolves once (every doc path included), so no reader has its own. Skills ask
-`config` rather than guessing. `guide/` is read in place and never copied, `defaults/` is copied
-into a host once and is the host's after, and `templates/` is the shape of each file the plugin
-writes itself, overridable in `.sdlc/templates/`. A host's process and review docs are always its
-answers to the guides, read block by block (`doc_units()`). REFERENCE.md, *The docs* and
-*Templates*.
+host-specific comes from `.sdlc/config.toml`, read only by `sdlc.py config`, which `load_config()`
+resolves once (every doc path included), so no reader has its own. Skills ask `config` rather than
+guessing. `guide/` is read in place and never copied, `defaults/` is copied into a host once and is
+the host's after, and `templates/` is the shape of each file the plugin writes itself, overridable
+in `.sdlc/templates/`. A host's process and review docs are always its answers to the guides, read
+block by block (`doc_units()`). REFERENCE.md, *The docs* and *Templates*.
 
 **Modules loaded by path.** The trackers and every other module in `scripts/` are loaded by path,
 never imported: `uv run --script` and the tests put different directories on `sys.path`. `retro.py`,
@@ -213,11 +212,12 @@ named (`_agreed()`, by the key `--approved` carries). It never finishes over com
 request merged without (`_unmerged()`). The factory lands nothing this way (`pr_mode_refusal()`).
 REFERENCE.md, *Landing through a pull request*; `closing.py`'s docstring.
 
-**Dropping.** `/sdlc:drop` writes the reason; `sdlc.py drop` stamps `stage: dropped` and commits
-the folder on its branch (`cmd_drop()`); close records it on `main` as a `Drop NNN-slug` merge
-that keeps `main`'s tree (`_drop_record()`). A shipped change is dropped only while its pull request
-hasn't merged (`_undroppable()`), which close withdraws first. `closed_changes()`, and so release,
-never sees a dropped change; `dropped_changes()` gives them to `retro`.
+**Dropping.** `/sdlc:drop` writes the reason; `sdlc.py drop` stamps `stage: dropped` and commits the
+folder on its branch (`cmd_drop()`); close records it on `main` as a `Drop NNN-slug` merge that
+keeps `main`'s tree (`_drop_record()`), or, where `land` is `"pr"`, on its issue alone
+(`_close_apart()`). A shipped change is dropped only while its pull request hasn't merged
+(`_undroppable()`), which close withdraws first. `closed_changes()`, and so release, never sees a
+dropped change; `dropped_changes()` gives them to `retro`.
 
 **Releasing: `unreleased()`.** `closed_changes()` is the one walk over landed changes, each
 `Close` commit on `main`'s first-parent line. `cmd_release` takes every tracked file it changed
@@ -232,27 +232,28 @@ commit the remote's base branch holds, merged as it was proposed. A run on anoth
 `RELEASE_RECORD` says a yes covered asks first (`_release_agreed()`). REFERENCE.md, *Releases*.
 
 **Retrospectives: `retro()`.** Read-only but for its report, and bounded by the newest
-`Retrospective YYYY-MM-DD` commit, which only `cmd_retro_commit` writes, holding the direction
-doc, the register, the product doc and the report, nothing else. It reads the day's insights
-draft, `.sdlc/retros/<date>.insights.md`, and its experience draft (`<date>.experience.md`, the
-person's rating), which the skill writes after its yes, into the report's `## Insights` and
-`## Experience`, and removes each once the commit is made, never committing it; the report is from
-history but for those answers, each from an `sdlc:insight` agent the skill spawns on one pillar's
-figures (`retro --insights`, which empties every host command list, so none runs). It runs the
-host's `retro.evidence`, `retro.indicators` and `retro.test_times` (`_evidence()`, the only place
-they run), and its report runs `retro.indicators` alone, read back by the next one, so `retro` is
-not in `READ_ONLY`. Rework across changes is only what a change declares (`_rework()`); blame's
-matches are questions, never counted. Its `surface` is built from the code (`COMMANDS`,
-`CONFIG_KEYS`, the skill folders), never a list kept by hand, and an item no record could show is
-`unmeasured`, never `unused`; `docs/FEATURES.md` and `docs/PROCESS.md` are the maps of it,
-checked against the code by `tests/test_feature_map.py`. In the plugin's own repo alone, with a
-gitignored `.sdlc/hosts.local`, it also reads the listed host repos' history, by git reads alone
-(`read_host()`), into `hosts`: counts and fixed words only, never a host's name or path, and never
-pooled with this repo's figures. The person alone runs `sdlc.py hosts`, which prints paths, to the
-terminal, and whose `--fetch` is the one write to a host, its remote-tracking base alone, and
-`sdlc.py harness`, which writes only its ignored snapshot and makes a paid call only with `--probe`:
-neither is in `READ_ONLY` or `ALLOW_RULES`. `scripts/retro.py`'s docstring; CONTRIBUTING.md, *How a
-change is made here*; REFERENCE.md, *Retrospectives* and *The product doc*.
+`Retrospective YYYY-MM-DD` commit, which only `cmd_retro_commit` writes (or proposes, where `land`
+is `"pr"`: `closing._record_pr()`; its `Sdlc-Counted` commit starts the next window), holding the
+direction doc, the register, the product doc and the report, nothing else. It reads the day's
+insights draft, `.sdlc/retros/<date>.insights.md`, and its experience draft (`<date>.experience.md`,
+the person's rating), which the skill writes after its yes, into the report's `## Insights` and
+`## Experience`, and removes each, uncommitted, once the commit is made; the report is from history
+but for those answers, each from an `sdlc:insight` agent the skill spawns on one pillar's figures
+(`retro --insights`, which runs no host command). It runs the host's `retro.evidence`,
+`retro.indicators` and `retro.test_times` (`_evidence()`, the only place they run), and its report
+runs `retro.indicators` alone, read back by the next one, so `retro` is not in `READ_ONLY`. Rework
+across changes is only what a change declares (`_rework()`); blame's matches are questions, never
+counted. Its `surface` is built from the code (`COMMANDS`, `CONFIG_KEYS`, the skill folders), never
+a list kept by hand, and an item no record could show is `unmeasured`, never `unused`;
+`docs/FEATURES.md` and `docs/PROCESS.md` are the maps of it, checked against the code by
+`tests/test_feature_map.py`. In the plugin's own repo alone, with a gitignored `.sdlc/hosts.local`,
+it also reads the listed host repos' history, by git reads alone (`read_host()`), into `hosts`:
+counts and fixed words only, never a host's name or path, and never pooled with this repo's figures.
+The person alone runs `sdlc.py hosts`, which prints paths, to the terminal, and whose `--fetch` is
+the one write to a host, its remote-tracking base alone, and `sdlc.py harness`, which writes only
+its ignored snapshot and makes a paid call only with `--probe`: neither is in `READ_ONLY` or
+`ALLOW_RULES`. `scripts/retro.py`'s docstring; CONTRIBUTING.md, *How a change is made here*;
+REFERENCE.md, *Retrospectives*, *The product doc* and *A retrospective's window*.
 
 **The board: `scripts/board.py`.** It writes nothing, `stage:` included, serves `127.0.0.1`
 alone, and is in neither `READ_ONLY` nor `ALLOW_RULES`: no model starts a server unasked. A change
@@ -298,15 +299,14 @@ nothing is filed twice. REFERENCE.md, *`.sdlc/work/` and worktrees* (Issues peop
 
 **Metrics: `scripts/metrics.py`.** Close's `measure` step writes a change's numbers as `Sdlc-*`
 trailers on its `Close` commit: numbers and names only. The event list and trailer format are a
-contract (the module's docstring): extend them, never redefine. Measuring never refuses: a
-failure is `Sdlc-Coverage: none: <reason>`. A change's own numbers are printed only with
-`--metrics` (`_lean()`), and every summary is built from the full records first. REFERENCE.md,
-*Metrics*.
+contract (the module's docstring): extend them, never redefine. Measuring never refuses: a failure
+is `Sdlc-Coverage: none: <reason>`. A change's own numbers are printed only with `--metrics`
+(`_lean()`), and every summary is built from the full records first. REFERENCE.md, *Metrics*.
 
 **Setup: `drift()` and `readiness`.** `sdlc.py record` writes `.sdlc/setup.json` each time setup
-writes, and `drift` compares three ways (the default now, the recorded hash, the host's text), so
-a block the host changed is never proposed. `status`'s setup nudge (`setup_nudge()`) runs `drift`
-only when the record is older than the plugin, and shows only while `drift_pending()`, the rule
+writes, and `drift` compares three ways (the default now, the recorded hash, the host's text), so a
+block the host changed is never proposed. `status`'s setup nudge (`setup_nudge()`) runs `drift` only
+when the record is older than the plugin, and shows only while `drift_pending()`, the rule
 `complete` shares, so a release that changed nothing leaves no nudge and no record to write.
 `breaking` is only what the plugin would now misread: rename or drop a config key, or make the
 script read a new template heading, and `RETIRED_KEYS` or `TEMPLATE_READS` gets the entry in the
@@ -314,15 +314,15 @@ same change. `git.attribution` has no default on purpose: unset is a question se
 `readiness`'s `complete` lets a rerun read setup's `SKILL.md` alone, and errs towards false: a wrong
 true skips a host's setup without a word. The `setup` case's fixture must stay complete
 (`test_the_set_up_fixture_is_complete`). A nudge in `status` is never a problem: `vet --strict`
-refuses. Setup's one yes also commits what it wrote, through `setup-commit`
-(`cmd_setup_commit()`): one commit on the base branch in the main checkout, under `_main_lock()`,
-of the named paths that changed and `.sdlc/setup.json` alone, staged by literal pathspec, never
-the tree whole, and only paths `setup_writable()` allows, never one under `work_rel()` (the
-register stays `inbox-commit`'s and close's). Its subject is `SETUP_SUBJECTS`' and its message
-nothing else, no trailer; every refusal is found before anything is staged, and a commit git
-refuses is unstaged again. It never pushes and is never in `READ_ONLY`; its `--check`, run before
-setup's question, writes nothing, so it is no write before a WAIT. REFERENCE.md, *After an
-update*; `cmd_record()`, `cmd_readiness()`.
+refuses. Setup's one yes also commits what it wrote, through `setup-commit` (`cmd_setup_commit()`):
+one commit on the base branch in the main checkout, or proposed where `land` is `"pr"`
+(`closing._record_pr()`), under `_main_lock()`, of the named paths that changed and
+`.sdlc/setup.json` alone, staged by literal pathspec, never the tree whole, and only paths
+`setup_writable()` allows, never one under `work_rel()` (the register stays `inbox-commit`'s and
+close's). Its subject is `SETUP_SUBJECTS`' and its message nothing else, no trailer; every refusal
+is found before anything is staged, and a commit git refuses is unstaged again. It never pushes the
+base branch and is never in `READ_ONLY`; its `--check`, run before setup's question, writes nothing,
+so it is no write before a WAIT. REFERENCE.md, *After an update*; `cmd_record()`, `cmd_readiness()`.
 
 **Updates: `cmd_update()` and the update hook.** The plugin's one hook is in `hooks/hooks.json`
 (`test_sdlc_loads_nothing_from_plugins` pins it, and no second): the update check's, which runs
@@ -485,8 +485,11 @@ Changing a skill or the script usually means satisfying these, so know them befo
   release's `_propose_release()` and `_drop_release_branch()`, for `sdlc-release` alone, which the
   second deletes: once a release has merged, or, in the local release made after its pull request
   was closed unmerged (`_leave_proposal()`), when `git.push` names release and the question named
-  the deletion. Each names in its lease the exact commit expected there, and the base branch is
-  always refused. Ship never pushes.
+  the deletion; and by `_push_record()` and `_drop_record_branch()`, for a retrospective's or a
+  setup refresh's own branch alone (`RECORD_BRANCH_RE`), which the second deletes once merged, or
+  as a new one replaces one closed unmerged, only while it holds the commit pushed there. Each
+  names in its lease the exact commit expected there, and the base branch is always refused. Ship
+  never pushes.
 - **Narrow `allowed-tools`** (`tests/test_skills.py`): a skill's `allowed-tools` *grants* each tool
   without a prompt for the turn that runs it; it restricts nothing. So no skill lists plain `Bash`:
   each lists a `Bash(...)` rule per command it runs, written exactly as the skill runs it (quotes

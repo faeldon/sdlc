@@ -89,6 +89,29 @@ def test_only_commits_after_the_last_retrospective_count(repo: Path):
     assert rows["small"]["commits"] == 0
 
 
+def test_the_window_starts_where_the_last_one_counted_to(repo: Path):
+    """554 R18, R19: a retrospective that landed through a pull request names the commit it counted
+    to, and of two that counted one window the furthest is the start."""
+    early = _git(repo, "rev-parse", "HEAD").strip()
+    _commit(repo, "counted by one", ONE.replace("y += 1", "y += 2"))
+    late = _git(repo, "rev-parse", "HEAD").strip()
+    _commit(repo, "meanwhile", ONE.replace("return 1", "return 2").replace("y += 1", "y += 2"))
+    _commit(repo, f"Retrospective 2026-01-01\n\nSdlc-Counted: {late}")
+    assert _rows(repo)["small"]["commits"] == 1 and _rows(repo)["big"]["commits"] == 0
+    _commit(repo, f"Retrospective 2026-01-02\n\nSdlc-Counted: {early}")
+    assert _rows(repo)["small"]["commits"] == 1 and _rows(repo)["big"]["commits"] == 0
+
+
+def test_a_counted_line_that_runs_on_breaks_nothing(repo: Path):
+    """554: a trailer value folded onto a second line, on any commit, is no row of its own, and on a
+    retrospective names no start: the window begins at its own commit."""
+    early = _git(repo, "rev-parse", "HEAD").strip()
+    _commit(repo, "by hand\n\nSdlc-Counted: abc\n  def")
+    _commit(repo, "meanwhile", ONE.replace("return 1", "return 2"))
+    _commit(repo, f"Retrospective 2026-01-01\n\nSdlc-Counted: {early}\n  more")
+    assert _rows(repo)["small"]["commits"] == 0
+
+
 def test_ranked_by_commits_then_size_and_cut_to_the_top():
     rows = [
         {"name": "a", "commits": 1, "lines": 50},

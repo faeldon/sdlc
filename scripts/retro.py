@@ -144,6 +144,29 @@ UNMEASURED = [
 ]
 
 
+# Added where `[git] land` is `"pr"` on the base branch: a drop there makes no commit (554), and a
+# ref in one clone would give another other figures.
+DROPS_UNMEASURED = {
+    "signal": "changes dropped",
+    "needs": "a reader of each issue's own events: where changes land through a pull request a "
+    "drop is on its closed issue alone",
+}
+
+
+# The report's own word for it, right after the drops it did count.
+DROPS_UNCOUNTED = (
+    " A drop made while changes land through a pull request is on its closed issue alone, and "
+    "isn't in that count."
+)
+
+
+def _unmeasured(cfg: dict) -> list[dict]:
+    """`UNMEASURED`, with the drops a repo landing through pull requests can't show: read from
+    `cfg`, as every other key the retrospective reads, since it only words a figure, and a read of
+    the base branch's own config would ask git again for what `load_config()` already asked."""
+    return [*UNMEASURED, *([DROPS_UNMEASURED] if cfg["git"]["land"] == "pr" else [])]
+
+
 def _load_indicators():
     """`scripts/indicators.py`, the architecture pass's counts, by path like `metrics.py`: beside
     this file, since it loads before `sdlc` is bound."""
@@ -617,7 +640,7 @@ def _seed_follow(
         return None
     before = sdlc._git(home, "show", f"{since['sha']}^:{rel}") or ""
     known = {e["id"] for e in sdlc.parse_entries(before)}
-    retired = {e["id"] for e in sdlc.retired_entries(home, trunk, since["sha"])}
+    retired = {e["id"] for e in sdlc.retired_entries(home, trunk, sdlc.window_start(since))}
     current = {e["id"] for e in sdlc.inbox_entries(home)}
     rows = []
     for e in sdlc.parse_entries(at):
@@ -715,7 +738,7 @@ def _intent_follow(
     opened = [{**r, "name": f"{r['id']}-{r['slug']}"} for r in opened]
     built = [*changes, *(r for r in opened if r["stage"] != "dropped")]
     dropped = [
-        *sdlc.dropped_changes(home, since["sha"], trunk),
+        *sdlc.dropped_changes(home, sdlc.window_start(since), trunk),
         *(r for r in opened if r["stage"] == "dropped"),
     ]
     rows = []
@@ -2250,8 +2273,8 @@ def _previous_window(home: Path, trunk: str | None, since: dict | None) -> list[
         return None
     bounds = sdlc.retrospectives(home, trunk)
     at = next((i for i, b in enumerate(bounds) if b["sha"] == since["sha"]), 0)
-    older = bounds[at + 1]["sha"] if at + 1 < len(bounds) else None
-    return sdlc.closed_changes(home, older, since["sha"])
+    older = sdlc.window_start(bounds[at + 1]) if at + 1 < len(bounds) else None
+    return sdlc.closed_changes(home, older, sdlc.window_start(since))
 
 
 def rework_splits(
@@ -2997,6 +3020,7 @@ def _num(value) -> str:
 def _scorecard_text(
     card: dict | None, value: dict | None, process: dict, spend: dict | None,
     metrics: dict | None, cost: dict | None, harness: dict | None = None,
+    unmeasured: list[dict] | None = None,
 ) -> str:  # fmt: skip
     """`## Scorecard`: the Value band (`_value_text()`) and how outcomes are scored, the pillar
     table under `SCORECARD_HEAD`, which the next retrospective reads back, and what guards the
@@ -3015,7 +3039,7 @@ def _scorecard_text(
     else:
         parts.append("No pillar table given.")
     trust = _coverage_lines(process, spend, metrics, cost, harness).strip()
-    signals = "; ".join(u["signal"] for u in UNMEASURED)
+    signals = "; ".join(u["signal"] for u in unmeasured or UNMEASURED)
     parts.append((trust + "\n" if trust else "") + f"- Unmeasured signals: {signals}.")
     return "\n\n".join(parts)
 
@@ -3578,6 +3602,7 @@ def render_report(
             f"From {w['since'] or 'the start of history'} to {w['today']}: {w['closed']} changes "
             f"closed ({tiers}), {w['dropped']} dropped. {w['measured']} of them were measured, and "
             f"the timed views rest on those alone; {w['unmeasured']} weren't."
+            + (DROPS_UNCOUNTED if DROPS_UNMEASURED in (figures.get("unmeasured") or []) else "")
         ),
         "throughput": _table(
             ["Week of", "Tiers", "Ways", "Classes", "Closed"],
@@ -3660,7 +3685,14 @@ def render_report(
         ]  # fmt: skip
         values.update(
             scorecard=_scorecard_text(
-                card, value, process, spend, metrics, cost, figures.get("harness")
+                card,
+                value,
+                process,
+                spend,
+                metrics,
+                cost,
+                figures.get("harness"),
+                figures.get("unmeasured"),
             ),
             speed="\n\n".join(p for p in speed if p),
             quality="\n\n".join(p for p in quality if p),
@@ -3917,7 +3949,8 @@ def report_figures(home: Path, cfg: dict, today: date, *, surface: bool) -> dict
     its `problems`, which `retro()` pops; `problems` here are what the passes found. Read-only."""
     trunk = cfg["git"]["base"]
     since = sdlc.last_retrospective(home, trunk)
-    changes = sdlc.closed_changes(home, since["sha"] if since else None, trunk)
+    start = sdlc.window_start(since)
+    changes = sdlc.closed_changes(home, start, trunk)
     bases: dict[str, str | None] = {}
     rows: dict[str, list] = {}
     paths: dict[str, list[str]] = {}
@@ -3927,7 +3960,7 @@ def report_figures(home: Path, cfg: dict, today: date, *, surface: bool) -> dict
         bases[rec["name"]], rows[rec["name"]] = _change_rows(home, rec)
         paths[rec["name"]] = [path for path, _, _ in rows[rec["name"]]]
         rec["days_open"] = sdlc._days_between(rec["created"], rec["close_date"])
-    dropped = sdlc.dropped_changes(home, since["sha"] if since else None, trunk)
+    dropped = sdlc.dropped_changes(home, start, trunk)
     autonomy, unread = _autonomy(home, changes)
     spec = spec_view(home, changes)
     previous = _previous_window(home, trunk, since)
@@ -3958,6 +3991,7 @@ def report_figures(home: Path, cfg: dict, today: date, *, surface: bool) -> dict
     )  # fmt: skip
     return {
         "since": since, "changes": changes, "dropped": dropped, "bases": bases, "rows": rows,
+        "unmeasured": _unmeasured(cfg),
         "paths": paths, "diffs": diffs, "rework": rework, "questions": questions, "bugs": bugs,
         "previous": previous, "value": value, "process": process,
         "metrics": metrics_summary(changes, cfg["metrics"]["stop_allowance"]),
@@ -4548,8 +4582,8 @@ def _retire(
         (r["kind"], r["name"]): [] for r in current if r.get("why") not in never
     }
     bounds = sdlc.retrospectives(home, trunk)
-    starts = [b["sha"] for b in bounds] + [None]
-    ends = [trunk, *(b["sha"] for b in bounds)]
+    starts = [sdlc.window_start(b) for b in bounds] + [None]
+    ends = [trunk, *starts[:-1]]
     spent: set[str] = set()  # the kinds no older window can have recorded
     read = 0
 
@@ -4718,7 +4752,9 @@ def _rework(
     closed = {
         c["name"]: c["close_date"] for c in sdlc.closed_changes(home, None, trunk, read=False)
     }
-    gone = {d["name"]: d["drop_date"] for d in sdlc.dropped_changes(home, None, trunk)}
+    # One this clone dropped with no commit has no date any other clone can read (554).
+    gone = dict.fromkeys(sdlc.kept_drops(home), "")
+    gone |= {d["name"]: d["drop_date"] for d in sdlc.dropped_changes(home, None, trunk)}
     links, problems = _declared_links(changes, closed, gone)
 
     # Which change wrote each commit in the window: its branch from where it started. A commit two
@@ -4930,7 +4966,7 @@ def _workarounds(
     Read-only: git reads alone."""
     trunk = cfg["git"]["base"]
     problems: list[str] = []
-    start = since["sha"] if since else sdlc._adoption_commit(home)
+    start = sdlc.window_start(since) or sdlc._adoption_commit(home)
     commits = _log_blocks(home, "--name-only", f"{start}..{trunk}" if start else trunk)
     commits = commits if trunk else []
     line = [sha for sha, *_ in commits]
@@ -5089,7 +5125,7 @@ def _subtraction(
     enough = n >= REPEAT_LEAST
     found = indicators.repeat_runs(touched, REPEAT_LEAST, REPEAT_DAYS, skip) if enough else []
     chains = indicators.rework_chains([(r["change"], r["reworks"]) for r in rework])
-    start = since["sha"] if since else sdlc._adoption_commit(home)
+    start = sdlc.window_start(since) or sdlc._adoption_commit(home)
     return {
         "repeats": {
             "count": len(found) if enough else None, "n": n, "rows": found,
@@ -5192,7 +5228,7 @@ def retro(home: Path, cfg: dict, today: date | None = None) -> dict:
         "impacts": dict(Counter(c["impact"] or "unset" for c in changes)),
         "origins": _origins(changes),
         "releases": sdlc._release_tags(home, cfg, since),
-        "unmeasured": UNMEASURED,
+        "unmeasured": f["unmeasured"],
         "autonomy": f["autonomy"],
         "spec": f["spec"],
         "pipeline": f["pipeline"],
@@ -5411,7 +5447,7 @@ def _architecture(
     now = _line_counts(home, trunk)
     # `present`: every path on the base branch, so a hotspot with no lines to count reads as
     # binary or empty when it's there, and as gone when it isn't; None leaves `gone` unknown.
-    then = _line_counts(home, since["sha"]) if since else None
+    then = _line_counts(home, sdlc.window_start(since)) if since else None
     tests, docs = cfg["retro"]["test_paths"], cfg["retro"]["doc_paths"]
     return {
         "lookback": {
@@ -5502,7 +5538,7 @@ def bugs_retro(home: Path, cfg: dict, since: dict | None, changes: list[dict], t
                           "at": rec.get("sha"), **{k: str(v) for k, v in f.items()}})  # fmt: skip
     retired = []
     triaged: Counter = Counter()
-    span = f"{since['sha']}..{trunk}" if since else trunk
+    span = f"{sdlc.window_start(since)}..{trunk}" if since else trunk
     log = sdlc._git(home, "log", "--first-parent", "--format=%x1e%cs%x00%B", span) if trunk else ""
     for record in (log or "").split("\x1e"):
         day, _, body = record.partition("\x00")
@@ -5659,7 +5695,8 @@ def bugs_retro(home: Path, cfg: dict, since: dict | None, changes: list[dict], t
     before_names: set[str] | None = None
     if len(bounds) >= 2:
         newer, older = bounds[0], bounds[1]
-        closed = sdlc.closed_changes(home, older["sha"], newer["sha"], read=False)
+        span = (sdlc.window_start(older), sdlc.window_start(newer))
+        closed = sdlc.closed_changes(home, *span, read=False)
         before_names = {c["name"] for c in closed}
         before = window_rate(older["date"], newer["date"], len(closed))
     trend = "unknown"
@@ -6368,7 +6405,11 @@ def hosts_figures(home: Path, since: dict | None) -> dict:
                 "keys": got["keys"] & vocab["key"],
                 "templates": got["templates"] & vocab["template"],
             })  # fmt: skip
-    edge = _when(sdlc._git(home, "show", "-s", "--format=%cI", since["sha"])) if since else None
+    edge = None
+    if since:
+        # GitHub's merge is later than the count, so a counted one's own time is when it was made.
+        at = since.get("counted_at") or sdlc._git(home, "show", "-s", "--format=%cI", since["sha"])
+        edge = _when(at)
 
     def after(at: str | None) -> bool:
         when = _when(at)
@@ -7209,7 +7250,13 @@ def _register_plan(home: Path, cfg: dict, source: Path | None) -> tuple[dict, li
     return plan, refusals
 
 
-def cmd_retro_commit(root: Path, today: date | None = None, source: Path | None = None) -> int:
+def cmd_retro_commit(
+    root: Path,
+    today: date | None = None,
+    source: Path | None = None,
+    check_only: bool = False,
+    approved: str | None = None,
+) -> int:
     """Record a retrospective: one commit, `Retrospective YYYY-MM-DD`, holding the direction doc,
     the register, the product doc's outcomes, and the report it writes itself, and nothing else,
     so main is never left dirty. `source` is an edit file with its seeds and re-rank, which this
@@ -7220,13 +7267,20 @@ def cmd_retro_commit(root: Path, today: date | None = None, source: Path | None 
     `{{experience}}` (190 R5).
     Every refusal is found before anything is written, the draft's problems included. It holds
     `closing._main_lock()` from its reading to its commit, so no other session's filing comes
-    between them."""
+    between them.
+
+    With `[git] land = "pr"` on the base branch, or one already proposed, the commit goes through a
+    pull request of its own instead (`closing._record_pr`, 554): `approved` is the key of what
+    its question named, and a later run takes it on. `--check` writes nothing: it says how it
+    lands, with that way's `commits` clause, its question or where the one in flight stands."""
     home = sdlc.main_root(root)
     with sdlc.closing._main_lock(home):
-        return _retro_commit(root, home, today or date.today(), source)
+        return _retro_commit(root, home, today or date.today(), source, check_only, approved)
 
 
-def _retro_commit(root: Path, home: Path, day: date, source: Path | None) -> int:
+def _retro_commit(
+    root: Path, home: Path, day: date, source: Path | None, check_only: bool, approved: str | None
+) -> int:
     """`cmd_retro_commit()`'s work, under its lock."""
     cfg, _, _ = sdlc.load_config(home)
     stamp = day.isoformat()
@@ -7260,6 +7314,7 @@ def _retro_commit(root: Path, home: Path, day: date, source: Path | None) -> int
         refusals.append(why)
     elif sdlc._git(home, "branch", "--show-current") != trunk:
         refusals.append(f"the main checkout ({home}) isn't on {trunk}")
+    here = list(refusals)
     changed = sdlc.uncommitted(home)
     # The report is the script's to write, below, once nothing refuses; one already there was
     # written by hand, or by a retrospective today.
@@ -7310,6 +7365,46 @@ def _retro_commit(root: Path, home: Path, day: date, source: Path | None) -> int
     refusals += problems
     experience, problems = _draft_experience(home, day)
     refusals += problems
+    land, in_flight = sdlc._base_land(home, cfg), "retro" in sdlc.record_proposals(home)
+    if check_only:
+        report["land"] = land
+        if not changed and source is None:  # before its files are written, nothing is wrong yet
+            refusals = report["refusals"] = list(here)
+    if land != sdlc.LAND_MODES[0] or in_flight:
+        r = sdlc.closing._RecordPr(home, cfg, "retro", land, check_only, approved, report)
+        r.subject, r.paths = report["commit"], [p for p in changed if p in allowed]
+        r.build = lambda: {report_at: retro_report(home, cfg, day, answers, experience)}
+        read = ((draft_at, answers), (felt_at, experience))
+        r.drafts = [p for p, said in read if said is not None]
+        # --from's register is written as a hand edit would be, so the report counts its entries
+        # and the commit takes it; the record puts it back once its commit is kept, as it does
+        # the direction doc, and removes the edit file with the drafts.
+        put_back = None
+        if source is not None and not check_only and not refusals:
+            put_back, why = register.write(home, plan)
+            if why:
+                refusals.append(f"the register wasn't written: {why}")
+                return emit(1)
+            r.paths = sorted({*r.paths, *held})
+            edits = (home / sdlc.REGISTER_EDITS).resolve()
+            if source.resolve().is_relative_to(edits):
+                r.drafts.append(source.resolve().relative_to(home.resolve()).as_posix())
+        unfit = refusals[len(here) :]
+        report.update(refusals=[], paths=[*r.paths, report_at] if r.paths else [])
+        try:
+            code = sdlc.closing._record_pr(r, here, unfit)
+        finally:  # a register written for a commit that wasn't kept goes back, an interrupt too
+            if put_back is not None and "commit" not in report["done"]:
+                put_back()
+        if code is not None:
+            return code
+        for key in ("state", "pr"):
+            report.pop(key, None)
+        report["land"] = land
+        refusals = report["refusals"] = [*here, *unfit]
+    if check_only:
+        report["paths"] = [*changed, report_at] if changed else []
+        return emit(1 if refusals else 0)
     if refusals:
         return emit(1)
     # The register is written before the report, which counts the entries it holds.
@@ -7350,4 +7445,6 @@ def _retro_commit(root: Path, home: Path, day: date, source: Path | None) -> int
         report["done"].append("experience draft removed")
     if source is not None:
         sdlc.drop_edit_file(home, source)
+    if in_flight:
+        sdlc.closing._leave_record(r, report)
     return emit(0)

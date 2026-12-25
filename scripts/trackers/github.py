@@ -1295,7 +1295,10 @@ class Tracker:
         shut = issue["state"] == "CLOSED"
         if shut:
             self.closed_because = None  # closed already: close closes nothing now
-        if self._holds(issue, marker, comments) and (shut or land):
+        # A dropped change's issue can be the only record there is, so one closed before the reason
+        # was written, by hand or by an earlier sync, is filled in first.
+        told = reason == "completed" or (issue.get("body") or "").split() == body.split()
+        if self._holds(issue, marker, comments) and (shut or land) and told:
             # Archived by an earlier run that stopped before deleting.
             self._settle(change, None if shut else self._closing(url), land)
             return url, None

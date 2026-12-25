@@ -782,6 +782,56 @@ def test_a_release_s_pull_request_question_is_the_script_s() -> None:
     assert step0.index("`in_flight`") < step0.index("Three answers mean")
 
 
+RECORD_SCRIPT = 'uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py'
+
+
+def test_a_record_s_pull_request_is_looked_for_before_anything_is_drafted() -> None:
+    """554 R25: retro and setup each name a `pull-request.md` side file holding this way's steps,
+    and look for a record in flight before any figure is counted or any file drafted; each run
+    after a yes carries the key its question printed, and the clause is the script's alone."""
+    retro = _steps("retro")["0"]
+    assert "`pull-request.md`" in retro
+    assert retro.index(f"{RECORD_SCRIPT} retro-commit --check") < retro.index(
+        f"{RECORD_SCRIPT} retro "
+    ), "the record in flight is read before the counts"
+    setup = _steps("setup")["0"]
+    assert "`proposal`" in setup and "`pull-request.md`" in setup
+    assert setup.index("`proposal`") < setup.index("**With `complete` true"), "before `complete`"
+    for skill in ("retro", "setup"):
+        side = (ROOT / "skills" / skill / "pull-request.md").read_text(encoding="utf-8")
+        edits = "--from <file> " if skill == "retro" else ""  # 553's edit file
+        assert f"{RECORD_SCRIPT} {skill}-commit {edits}--approved <approves>" in side, skill
+        assert "`commits`" in side and "`asks`" in side, skill
+    body = _function(
+        (ROOT / "scripts" / "closing.py").read_text(encoding="utf-8"), "_record_clause"
+    )
+    for words in ("and put the files here back as", "does the rest without asking"):
+        assert words in body, words
+        for skill in ("retro", "setup"):
+            text = "".join(
+                p.read_text(encoding="utf-8") for p in (ROOT / "skills" / skill).glob("*.md")
+            )
+            assert words not in " ".join(text.split()), (skill, words)
+
+
+def test_a_drop_with_no_commit_is_asked_in_the_script_s_words() -> None:
+    """554 R25: where a drop makes no commit, drop's WAIT asks the question `drop --check` worded,
+    whole, and close's takes its `question` as for any pull request; neither skill words the clause
+    that names the issue and the ref kept, and each says no `Drop` commit is made."""
+    wait = " ".join(_wait_section("sdlc:drop").split())
+    assert "When `drop --check`'s `land` is `pr`, ask its `question`, word for word" in wait
+    body = _function((ROOT / "scripts" / "closing.py").read_text(encoding="utf-8"), "drop_clause")
+    for skill in ("drop", "close"):
+        text = " ".join(
+            "".join(
+                p.read_text(encoding="utf-8") for p in (ROOT / "skills" / skill).glob("*.md")
+            ).split()
+        )
+        assert "refs/sdlc/dropped/<NNN-slug>" in text and "no `Drop` commit" in text, skill
+        assert "its only record, with no commit on" in body
+        assert "its only record, with no commit on" not in text, skill
+
+
 def test_release_deletes_a_leftover_only_on_the_yes_that_named_it() -> None:
     """543 R12: the branch a closed pull request left is shown in Step 1, named in the one WAIT's
     question and its preview in the script's words, deleted by a key given only after that yes, and
@@ -830,8 +880,11 @@ LEASE = "f\"--force-with-lease={ref}:{expected or ''}\""
 
 
 # Who may call `_push_change()`: close's proposal, of a change's own branch, and release's (534), of
-# `sdlc-release`, which its finish deletes, or the local release after a closed one (543).
-LEASED_CALLERS = {"_propose", "_propose_release", "_drop_release_branch"}
+# `sdlc-release`, which its finish deletes, or the local release after a closed one (543); and a
+# retrospective's or setup's (554), of a branch of its own, which its finish deletes.
+LEASED_CALLERS = {
+    "_propose", "_propose_release", "_drop_release_branch", "_push_record", "_drop_record_branch",
+}  # fmt: skip
 
 
 def _push_faults(sources: list[str]) -> list[str]:
@@ -894,7 +947,8 @@ def test_only_the_named_steps_push() -> None:
     `git.push` names them, behind the question each already asks. `_push_change()` (527), leased,
     is called by close, of the change's own branch, and by release (534), of `sdlc-release`, for
     what lands through a pull request, or was closed there (543 R13), whose branch only
-    `_leave_proposal()` deletes, once it has read `git.push`. Ship never pushes."""
+    `_leave_proposal()` deletes, once it has read `git.push`; and by retro-commit and setup-commit
+    (554), of `sdlc-retro-<date>` or `sdlc-setup-<date>` alone. Ship never pushes."""
     for skill in SKILLS:
         rules = [r for r in _bash_rules(skill) if "push" in r]
         pushes = [c for c in _block_commands(_skill_text(skill)) if "git push" in c]
@@ -913,6 +967,9 @@ def test_only_the_named_steps_push() -> None:
     drops = _callers_of(sources, "_drop_release_branch")
     assert drops == {"_finish_release", "_leave_proposal"}, drops
     assert _callers_of(sources, "_leave_proposal") == {"cmd_release"}
+    assert _callers_of(sources, "_push_record") == {"_propose_record", "_refresh_record"}
+    assert _callers_of(sources, "_drop_record_branch") == {"_propose_record", "_finish_record"}
+    assert _callers_of(sources, "_record_pr") == {"_retro_commit", "cmd_setup_commit"}
 
     # Close pushes in its own `push` step (172), which only its run of the steps calls, once
     # `_close_preview()` has read `git.push` through `_push_plan()`. Release pushes the tags of one
@@ -1071,14 +1128,16 @@ def test_the_retro_skill_reads_the_last_rating() -> None:
 def test_retro_counts_through_the_script_and_records_after_its_gate() -> None:
     """The retrospective audits prose doing a script's work, so it keeps that rule itself: history
     comes from `sdlc.py retro`, never `git log`, and the one write
-    after the WAIT goes through `retro-commit`."""
+    after the WAIT goes through `retro-commit`, whose `--check` alone (554) runs before it."""
     skill = ROOT / "skills" / "retro" / "SKILL.md"
     text = frontmatter.load(skill).content
     commands = _block_commands(text)
     assert not any(c.startswith("git ") for c in commands)
     assert not any("git" in r for r in _bash_rules(skill))
     before, after = text.split("WAIT for explicit approval")
-    assert "sdlc.py retro-commit" not in before and "sdlc.py retro-commit" in after
+    ran = [c for c in _block_commands(before) if "sdlc.py retro-commit" in c]
+    assert ran and all(c.endswith("retro-commit --check") for c in ran), ran
+    assert "sdlc.py retro-commit" in after
     assert (
         "never for editing code, skills or the process doc"
         in frontmatter.load(skill)["description"]

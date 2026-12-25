@@ -55,7 +55,7 @@ flowchart TD
   wclose --> landed
   wclose -.->|git.land is pr| proposed["a pull request, waiting on review<br/>GitHub merges it by rebase; a later close finishes the change"]
   proposed --> landed
-  plan -.->|won't ship| drop["/sdlc:drop<br/>calls: config, drop, close<br/>writes: stage: dropped, the Drop commit"]
+  plan -.->|won't ship| drop["/sdlc:drop<br/>calls: config, drop, close<br/>writes: stage: dropped, the Drop commit<br/>(git.land is pr: none, its closed issue)"]
   drop --> wdrop["WAIT: /sdlc:drop"]
   status["/sdlc:status and /sdlc:dashboard<br/>calls: status, vet, board<br/>read-only"]
 ```
@@ -296,4 +296,56 @@ stateDiagram-v2
     closed --> proposed: by hand
     merged --> [*]: release
     closed --> [*]: release
+```
+
+### A retrospective's pull request: `RETRO_RECORD_LIFECYCLE`
+
+Where the base branch's `[git] land` is `"pr"`, the record `retro-commit` keeps of the one
+retrospective in flight, what GitHub says of its pull request, and whether anything moved since the
+last push. It is `proposed` while it waits on GitHub, and `stale` once the base branch moved or a
+run stopped part way: `retro-commit` then makes its commit again. `merged` and `closed` are GitHub's
+word. `retro-commit` brings a merged one into the base branch here and is done with it. A closed one
+counts as none in flight, so the next retrospective starts afresh, and reopened it is proposed
+again.
+
+```mermaid
+stateDiagram-v2
+    proposed
+    stale
+    merged
+    closed
+    [*] --> proposed: retro-commit
+    stale --> proposed: retro-commit
+    proposed --> stale: by hand
+    proposed --> merged: by hand
+    stale --> merged: by hand
+    proposed --> closed: by hand
+    stale --> closed: by hand
+    closed --> proposed: by hand
+    merged --> [*]: retro-commit
+    closed --> [*]: retro-commit
+```
+
+### A setup refresh's pull request: `SETUP_RECORD_LIFECYCLE`
+
+The same states and moves for what setup wrote, one at a time and beside any retrospective's, with
+`setup-commit` in `retro-commit`'s place. It is `proposed` while it waits, `stale` once the base
+branch moved or a run stopped, and `merged` or `closed` when GitHub says so.
+
+```mermaid
+stateDiagram-v2
+    proposed
+    stale
+    merged
+    closed
+    [*] --> proposed: setup-commit
+    stale --> proposed: setup-commit
+    proposed --> stale: by hand
+    proposed --> merged: by hand
+    stale --> merged: by hand
+    proposed --> closed: by hand
+    stale --> closed: by hand
+    closed --> proposed: by hand
+    merged --> [*]: setup-commit
+    closed --> [*]: setup-commit
 ```

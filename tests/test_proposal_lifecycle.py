@@ -339,6 +339,7 @@ PASSES_ON = {
     "closing.cmd_close": "sends a change to `_close_pr()` or `_close_here()` by `_through_pr()`",
     "closing._save": "the one writer: reads the record to keep its other entries",
     "run_records.release_state": "a release's (534), held by `test_release_lifecycle.py`",
+    "run_records.record_state": "a record's (554), held by `test_record_lifecycle.py`",
     "closing._forget_proposal": "takes the entry out, whatever its state, and keeps the others",
     # 535: `checkout`, on a machine that didn't propose the change.
     "closing.adopt_proposal": "writes the entry of a proposal made elsewhere, and puts one back",

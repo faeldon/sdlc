@@ -783,13 +783,15 @@ def test_prose_counts_each_of_the_plugins_skills(tmp_path: Path, monkeypatch) ->
     beside = {p.name for p in (ROOT / "skills" / "ship").glob("*.md")} - {"SKILL.md"}
     # 170: a host never reads the skills' cases' branch, which only this repo's ship names.
     assert set(ship["branches"]) == beside - {"cases.md"}
-    assert set(retro["branches"]) == {"insights.md"}, "189: the insights are retro's branch"
+    # 189: the insights are retro's branch; 554: and the way through a pull request.
+    assert set(retro["branches"]) == {"insights.md", "pull-request.md"}
     monkeypatch.setattr(sdlc, "_own_repo", lambda home: True)
     (root / "evals").mkdir()  # 313: the suite, which the plugin's own repo has
     assert set(_retro(root)["prose"]["skills"]["ship"]["branches"]) == beside
     setup = prose["skills"]["setup"]
     skill = (ROOT / "skills" / "setup" / "SKILL.md").read_text(encoding="utf-8")
-    assert setup["lines"] == len(skill.splitlines()) and set(setup["branches"]) == {"drafts.md"}
+    assert setup["lines"] == len(skill.splitlines())
+    assert set(setup["branches"]) == {"drafts.md", "pull-request.md"}
     assert prose["sdlc_py_lines"] > 1000
 
 

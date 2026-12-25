@@ -38,12 +38,21 @@ the ones Step 1 names, and no others.
 ## Step 0 — The counts (mechanical, no confirmation needed)
 
 ```bash
-uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py config && \
-uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py retro
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py config ; \
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py retro-commit --check
 ```
 
 Run this from the **main checkout**, on `main`: the record in Step 6 refuses anywhere else. If
 `config`'s `work.dir` is inside `.claude/worktrees/`, stop and say so before Step 1.
+
+**With `land` `pr` in the second one's JSON, read `pull-request.md` now**, beside this file, and do
+what its Step 0 says before anything is counted: this repo's retrospective lands through a pull
+request, and one may already be waiting, which is then all this run does. Without it, this file is
+all of it. Then:
+
+```bash
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py retro
+```
 
 What `retro` gives:
 
@@ -503,7 +512,8 @@ set these <M> priority and theme lines in .sdlc/work/inbox.md, then commit…`; 
 out. When there are new intent titles, add `, record these <P> intent titles` after the seeds
 (or the re-rank), `<P>` being how many; with none, leave it out. Before `then commit`, always add `, with the report at <report>,` (`report` from Step 0): the
 commit holds it too. With the insights answered, that is `, with the report at <report> and its <Q>
-insights,`, `<Q>` being how many: the report holds them.
+insights,`, `<Q>` being how many: the report holds them. With `land` `pr`, the script's `commits`
+takes the place of the commit's own clause, word for word (`pull-request.md`, Step 5).
 
 Then the rating, literally:
 
@@ -552,9 +562,10 @@ With no answer, write no file. Then:
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py retro-commit --from <file>
 ```
 
-It writes the report at `report` itself, from history and the insights draft, and commits it with
-exactly those files as `Retrospective <today>`: never write or edit the report by hand. The draft
-is rendered into the report's `## Insights` and removed once the commit is made, never committed;
+With `land` `pr`, run it as `pull-request.md`'s Step 6 says instead. It writes the report at
+`report` itself, from history and the insights draft, and commits it with exactly those files as
+`Retrospective <today>`: never write or edit the report by hand. The draft is rendered into the
+report's `## Insights` and removed once the commit is made, never committed;
 with no draft, the section says the insights weren't answered. The experience draft is read the
 same way into `## Experience`, the script reading the rating and the line out of it; with none,
 the section says no rating was given. It refuses (writing nothing) when
@@ -569,6 +580,7 @@ next retrospective's boundary.
 
 ## Step 7 — Report and stop
 
+With `land` `pr`, start with what `pull-request.md`'s Step 7 says: nothing is on `main` yet.
 Give the commit, the direction doc's path, the report's path, the status changes, the seeds added, the priority and
 theme lines set, whether a rating was recorded (and the rating, or that none was given), and the
 proposed intent titles, each with its id and `run /sdlc:intent I<n> to open it`. Name each
@@ -592,4 +604,5 @@ stop.
   approves that line at the WAIT. Evidence can hold what a host's users did. The same holds for
   `hosts`: its figures are cited in this skill's words, never a host named.
 - Editing or deleting a test: the pruning pass is a seed, and pruning is a later change.
-- Opening intents, cutting releases, pushing anything.
+- Opening intents, cutting releases, and pushing: the script alone pushes, and only a proposed
+  retrospective's own branch.

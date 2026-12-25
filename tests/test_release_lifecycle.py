@@ -17,6 +17,7 @@ import lifecycles
 import pytest
 import test_pull_request as pr
 import test_release_pull_request as rp
+from test_record_lifecycle import of_a_record
 
 sdlc, closing = pr.sdlc, pr.sdlc.closing
 LIFECYCLE = sdlc.run_records.RELEASE_LIFECYCLE
@@ -297,11 +298,12 @@ ASKED = {"release_proposal", "release_state", "release_said"}
 
 def _reads(module: str, fn: ast.AST) -> bool:
     """Whether a function reads a release's state: it is or calls one of the readers `ASKED` names,
-    or, in the pull request's ending, reads the state it works on (`r.stands`, `r.fresh`). The
+    or, in the pull request's ending, reads the state it works on (`r.stands`, `r.fresh`), unless
+    that is a retrospective's or a setup's, which has the same names (`of_a_record()`). The
     factory's `release_state()` is a hold's."""
     if module not in ("sdlc", "closing", "run_records", "board", "retro"):
         return False
-    states = module == "closing" and any(
+    states = module == "closing" and not of_a_record(fn) and any(
         isinstance(n, ast.Attribute) and n.attr in ("stands", "fresh")
         and isinstance(n.ctx, ast.Load) for n in ast.walk(fn)
     )  # fmt: skip

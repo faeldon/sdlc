@@ -42,6 +42,13 @@ A refusal here is said and stopped on as any other is. Four have a way on of the
   uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py close <NNN> --unrecorded --check
   ```
 
+**A dropped change lands nothing, so it proposes nothing.** One run ends it: it withdraws the pull
+request the change has open, archives it to its issue, reason included, and closes that as not
+planned, keeps the branch's last commit in this clone under `refs/sdlc/dropped/<NNN-slug>`, then
+removes the worktree and the branch. It makes no `Drop` commit and pushes nothing. The issue is the
+only record, so an issue that can't be written or read back stops it there, with nothing removed.
+One whose `Drop` commit was made before the key was set finishes as `SKILL.md` says.
+
 ## Step 1
 
 Show the state, the pull request's `url` when it has one, its approvals and checks, and what
@@ -79,7 +86,8 @@ last yes named, or for commits it didn't name, goes back to Step 0, which asks w
   change hasn't landed.
 - Exit 0 with `state` `closed`: somebody closed it unmerged. `next` gives the two ways on, and which
   is the human's to say.
-- Exit 0 with `remove worktree` in `done`: merged, checked and finished.
+- Exit 0 with `remove worktree` in `done`: merged, checked and finished, or, with `kept`, a drop
+  recorded on its issue.
 - Exit 1: a step refused, with `done` saying what was. A rerun goes on from there and opens no second
   pull request. A rebase that conflicts leaves the branch, the remote and the pull request as they
   were: `/sdlc:ship NNN` resolves it, then close again.
@@ -96,3 +104,8 @@ another id, the old and the new. Say that the worktree and branch stay until it 
 For one that is finished, report as `SKILL.md` says, and that nothing was pushed: GitHub moved the
 base branch. With `unrecorded`, repeat what won't be counted, and that `artifacts_kept` names the
 ref that still holds its folder. With `proposal_left`, say its record is still there and why.
+
+For a drop, say that its issue is the record (`archive.location`), that no commit was made and nothing
+pushed, and that `kept` names the ref holding its commits, which only this clone has. With
+`branch_left`, say the branch pushed for it earlier is still on the remote, with the command it gives,
+for the human to run.

@@ -2874,6 +2874,7 @@ def analyze(root: Path, today: date | None = None) -> dict:
         names += [f"{rec['id']}-{rec['slug']}" for rec in changes]
         # A change reworks what landed, what is still open, or what was dropped and picked up.
         dropped = [d["name"] for d in dropped_changes(home, None, trunk)] if reworked else []
+        dropped += kept_drops(home) if reworked else []
         for rec, ident in reworked:
             if not any(names_change(n, ident) for n in [*names, *dropped]):
                 problems.append({"dir": f"{rel}/{rec['id']}-{rec['slug']}", "kind": "reworks",
@@ -3226,6 +3227,18 @@ def cli_new(root: Path, home: Path, args) -> int:
     return cmd_new(root, args.slug, args.tier, args.title, args.worktree, args.base)
 
 
+# The last commit of each change dropped where the base branch takes no `Drop` commit (554), by its
+# branch's name: what keeps its history here once the branch is gone. Close writes it, no push sends
+# it, and nothing counts from it, since no other clone has it.
+KEPT_REF = "refs/sdlc/dropped/"
+
+
+def kept_drops(home: Path) -> list[str]:
+    """Each change this clone dropped with no commit on the base branch, by name (`KEPT_REF`)."""
+    refs = (_git(home, "for-each-ref", "--format=%(refname)", KEPT_REF) or "").splitlines()
+    return [r.removeprefix(KEPT_REF) for r in refs]
+
+
 def _remote_branches(home: Path, remote: str, ident: str) -> tuple[list[str], str | None]:
     """(each branch on `remote` that names change `ident`, why it can't be read), asked of the
     remote itself, never of what was last fetched."""
@@ -3259,6 +3272,11 @@ def _checkout_target(home: Path, cfg: dict, ident: str) -> tuple[str, str | None
         return "", f"no remote {remote!r} to check a change out from: set release.remote"
     if why := _checked_out(home, ident):
         return "", why
+    if gone := next((n for n in kept_drops(home) if names_change(n, ident)), None):
+        return "", (
+            f"{gone} was dropped here, and {KEPT_REF}{gone} keeps its commits. To take it up: "
+            f"`git branch {gone} {KEPT_REF}{gone}`, then `git update-ref -d {KEPT_REF}{gone}`"
+        )
     found, why = _remote_branches(home, remote, ident)
     if why:
         return "", why
@@ -3331,10 +3349,11 @@ def _branch_elsewhere(
 
 def _ended_on_base(home: Path, cfg: dict) -> set[str]:
     """Each change a `Close` or `Drop` commit names on the base branch's first-parent line, here
-    and as last fetched from the remote: none of them is open."""
+    and as last fetched from the remote, and each this clone dropped with no commit
+    (`kept_drops()`): none of them is open."""
     trunk = cfg["git"]["base"]
     refs = (f"refs/heads/{trunk}", f"refs/remotes/{cfg['release']['remote']}/{trunk}")
-    ended = set()
+    ended = set(kept_drops(home))
     for ref in refs:
         for subject in (_git(home, "log", "--first-parent", "--format=%s", ref) or "").splitlines():
             for prefix in (CLOSE_PREFIX, DROP_PREFIX):
@@ -5537,6 +5556,68 @@ def release_said(home: Path, trunk: str | None) -> dict | None:
             "url": entry.get("url")}  # fmt: skip
 
 
+# The retrospective and the setup refresh landing through a pull request (554), at most one of each,
+# under `retro` and `setup`, in the git common dir: `branch`, its own on the remote, and `subject`;
+# `made`, the commit first made of the checkout's files, and `cleared`, whether those were put back;
+# `commit` and `base`, the commit now, and the base branch's it sits on; `pushed`, the sha last
+# pushed to `branch`; `told`, the commit the pull request was last told of, and `text`, a hash of
+# what it says; `number` and `url`, the pull request; `approved`, the key of what the yes covered;
+# `seen`, the tracker's last answer and when. Written by `retro-commit` and `setup-commit` alone,
+# under `_main_lock()`, and gone once merged; `status`, `readiness` and the nudge only read it.
+RECORDS = "sdlc-records.json"
+RECORD_KEY_HELP = (
+    "the key `--check` gave with what its question named, where the commit goes through a pull "
+    "request"
+)
+# The skill that moves each kind on.
+RECORD_STEPS = {"retro": "/sdlc:retro", "setup": "/sdlc:setup"}
+# The branch each is pushed as, its hex from the first commit made of it, so no two clones share
+# one. Never a local branch: `PROPOSED_REF` keeps its commit.
+RECORD_BRANCH_RE = re.compile(r"sdlc-(?:retro-\d{4}-\d{2}-\d{2}|setup)-[0-9a-f]{7}")
+
+
+def record_proposals(home: Path) -> dict[str, dict]:
+    """Each record in flight, by kind; {} when there is none or the file won't read."""
+    where = git_common_dir(home)
+    try:
+        data = json.loads((where / RECORDS).read_text(encoding="utf-8")) if where else {}
+    except (OSError, ValueError):
+        return {}
+    data = data if isinstance(data, dict) else {}
+    return {k: data[k] for k in RECORD_STEPS if isinstance(data.get(k), dict) and data[k]}
+
+
+def record_unfinished(entry: dict) -> bool:
+    """Whether a record's last run stopped before its commit was pushed or its pull request told."""
+    return not entry.get("pushed") == entry.get("told") == entry.get("commit")
+
+
+def record_said(home: Path, trunk: str | None, kind: str) -> dict | None:
+    """What a record in flight waits on, for `status`, the setup nudge and `readiness`, from its
+    record and the base branch here: `{subject, state, said, url}` and the `line` that says all of
+    it, or None with none. What its command last saw, never what GitHub says now, so every wait
+    names the skill that asks."""
+    entry = record_proposals(home).get(kind)
+    if entry is None:
+        return None
+    seen, again = entry.get("seen") or {}, RECORD_STEPS[kind]
+    tip = _git(home, "rev-parse", "--verify", "-q", f"refs/heads/{trunk}")
+    moved = tip != entry.get("base") or record_unfinished(entry)
+    said = {
+        None: f"its pull request isn't open yet: {again} opens it",
+        "proposed": f"waiting on review: {again} once it has merged",
+        "stale": f"waiting on review, and {trunk} has moved or its last push didn't finish: "
+        f"{again} brings it up to date, or finishes it once merged",
+        "merged": f"merged: {again} finishes it",
+        "closed": f"its pull request was closed: {again} starts afresh",
+    }[state := run_records.record_state(entry, None, moved)]
+    if state == "proposed" and seen.get("auto_merge") is False:
+        said = f"waiting on review, auto-merge is off: once approved, {BY_HAND_MERGE}, then {again}"
+    subject, url = entry.get("subject") or kind, entry.get("url")
+    line = f"{subject}  → {said}  {url or ''}".rstrip()
+    return {"subject": subject, "state": state, "said": said, "url": url, "line": line}
+
+
 def deploy_ended(entry: dict) -> str:
     """How a stopped deploy ended, as the parentheses of its line say it (488 R8), from its own
     fields: `exit <n>`; with no exit, its `why`, after `never ran: ` unless a close had started it
@@ -7607,12 +7688,13 @@ def _undroppable(home: Path, name: str) -> str | None:
 def cmd_drop(root: Path, ident: str | None, check_only: bool = False) -> int:
     """Record a change as dropped on its own branch: stamp `stage: dropped` and `dropped_at:` in
     place, and commit its folder with the state `new` wrote beside it. Close then lands the record
-    on main. The reason is the human's prose, written by /sdlc:drop before this runs: refused
-    without it, and refused while anything else in the worktree is uncommitted, which is the
-    human's to commit or discard. A shipped change is refused too, unless it waits on a pull
-    request that never merged (`_undroppable()`). Before the stamp, the change's design notes go
-    back to each seed it names that the register still holds (`notes_to_return()`, 545), whose ids
-    are the report's `notes`, under `check_only` too."""
+    on main, or, with `[git] land = "pr"` there, leaves it on the change's issue alone, which the
+    report's `question` then says (`closing.drop_clause()`). The reason is the human's prose,
+    written by /sdlc:drop before this runs: refused without it, and refused while anything else in
+    the worktree is uncommitted, which is the human's to commit or discard. A shipped change is
+    refused too, unless it waits on a pull request that never merged (`_undroppable()`). Before the
+    stamp, the change's design notes go back to each seed it names that the register still holds
+    (`notes_to_return()`, 545), whose ids are the report's `notes`, under `check_only` too."""
     if ident is None:
         here = _git(root, "branch", "--show-current") or ""
         ident = here if DIR_RE.match(here) else None
@@ -7671,6 +7753,15 @@ def cmd_drop(root: Path, ident: str | None, check_only: bool = False) -> int:
         )
     report["paths"] = [p for p in dirty if p not in stray]
     home = main_root(root)
+    cfg = load_config(home)[0]
+    if closing._drops_apart(home, cfg, name):
+        url = report.get("pull_request")
+        report["land"] = "pr"
+        report["question"] = (
+            f"Drop {name} at {reached}: record this reason in its intent, commit its folder on its "
+            f"branch, withdraw {f'{url} if it is' if url else 'any pull request it has'} open, "
+            f"{closing.drop_clause(home, cfg, name)}? (yes / edit the reason / no)"
+        )
     report["notes"] = notes_to_return(home, tree, text)
     if report["refusals"] or check_only:
         return emit(1 if report["refusals"] else 0)
@@ -11244,9 +11335,11 @@ def cli_harness(root: Path, home: Path, args) -> int:
     "draft rendered into the report",
     arg("--from", dest="source", type=Path, metavar="FILE",
         help="its seeds to file, and Set lines for the re-rank"),
+    arg("--check", action="store_true", help="write nothing: how it lands, and its question"),
+    arg("--approved", help=RECORD_KEY_HELP),
 )  # fmt: skip
 def cli_retro_commit(root: Path, home: Path, args) -> int:
-    return retro.cmd_retro_commit(root, source=args.source)
+    return retro.cmd_retro_commit(root, None, args.source, args.check, args.approved)
 
 
 @command(
@@ -11300,17 +11393,47 @@ def _days_between(start: str, end: str) -> int | None:
 def retrospectives(home: Path, trunk: str | None) -> list[dict]:
     """Every `Retrospective YYYY-MM-DD` commit on the base branch's first-parent line, newest
     first: each one the boundary of the next. retro-commit writes the subject, so it is never a
-    guess."""
+    guess. One that landed through a pull request names the commit its figures were counted to
+    (`Sdlc-Counted`, 554), which GitHub put it well after: its row holds that as `counted`, the
+    whole sha, and `counted_at`, when it was counted. `window_start()` reads it. Two that counted
+    the same window are one row, the newer's, `counted` the furthest either counted to."""
     if not trunk:
         return []
-    log = _git(home, "log", "--first-parent", "--format=%h%x00%s", trunk) or ""
-    found = []
-    for line in log.splitlines():
-        sha, _, subject = line.partition("\x00")
+    # Each record opens with RS, never split on a newline: a trailer value git leaves folded onto
+    # a second line is any commit's to write. A row that still won't read as five fields is none.
+    fmt = "%x1e%H%x00%h%x00%aI%x00%s%x00%(trailers:key=Sdlc-Counted,valueonly,separator=%x20)"
+    log = _git(home, "log", "--first-parent", f"--format={fmt}", trunk) or ""
+    line = [
+        row for row in (r.strip("\n").split("\x00") for r in log.split("\x1e")) if len(row) == 5
+    ]
+    place = {row[0]: at for at, row in enumerate(line)}  # 0 is the tip, so a larger one is older
+    found: list[dict] = []
+    group: dict = {}  # the last row's window: the least and the furthest its retrospectives counted
+    for at, (_, sha, counted_at, subject, counted) in enumerate(line):
         m = RETRO_RE.match(subject)
-        if m:
+        if not m:
+            continue
+        # A line that names no earlier commit of the base branch counts for nothing, and one that
+        # runs on, or two, name no one commit.
+        edge = place.get(counted.strip() if len(counted.split()) == 1 else "", at)
+        edge = edge if edge > at else at
+        if found and at < group["least"]:
+            # Landed after the newer one was counted, so the newer one never saw it.
+            group["least"] = max(group["least"], edge)
+            if edge < group["edge"]:
+                group.update(edge=edge, counted_at=counted_at)
+        else:
+            group = {"at": at, "edge": edge, "least": edge, "counted_at": counted_at}
             found.append({"sha": sha, "date": m.group(1)})
+        if group["edge"] != group["at"]:
+            found[-1].update(counted=line[group["edge"]][0], counted_at=group["counted_at"])
     return found
+
+
+def window_start(since: dict | None) -> str | None:
+    """The commit the window after the retrospective `since` starts at: the one it counted to, or
+    its own (554). What it wrote (its report, the docs as it left them) is read at `sha`."""
+    return (since.get("counted") or since["sha"]) if since else None
 
 
 def last_retrospective(home: Path, trunk: str | None) -> dict | None:
@@ -11329,13 +11452,13 @@ def _release_tags(home: Path, cfg: dict, since: dict | None) -> list[dict]:
     fmt = "--format=%(refname:short)%00%(creatordate:short)"
     globs = list(dict.fromkeys(p["glob"] for p in patterns))
     listed = _git(home, "tag", "--merged", trunk, "--list", *globs, "--sort=creatordate", fmt)
-    tags = []
+    tags, start = [], window_start(since)
     for line in (listed or "").splitlines():
         tag, _, when = line.partition("\x00")
         unit = _tag_unit(patterns, tag)
         if not tag or unit is False:
             continue
-        older = since and _git(home, "merge-base", "--is-ancestor", tag, since["sha"]) is not None
+        older = start and _git(home, "merge-base", "--is-ancestor", tag, start) is not None
         if not older:
             tags.append({"tag": tag, "date": when, "unit": unit})
     return tags
@@ -14012,6 +14135,8 @@ def cmd_readiness(root: Path) -> int:
         and not drift_pending(found),
         # The commands a repo usually sets, left unset, which a complete run lists.
         "unset": unset,
+        # The refresh waiting on its pull request (554), which setup goes on with before anything.
+        "proposal": _setup_proposed(root),
         # The paths setup owns with uncommitted changes, which its report names the commit for.
         "uncommitted": setup_uncommitted(root),
         "items": items,
@@ -14269,7 +14394,9 @@ def _setup_commit(home: Path, report: dict) -> int:
     return 0
 
 
-def cmd_setup_commit(root: Path, paths: list[str], check_only: bool = False) -> int:
+def cmd_setup_commit(
+    root: Path, paths: list[str], check_only: bool = False, approved: str | None = None
+) -> int:
     """Commit what setup wrote, behind its one yes (436): one commit, on the base branch in the
     main checkout, of the named paths that changed and `.sdlc/setup.json`, its subject from
     `SETUP_SUBJECTS` (the first setup's when `HEAD` holds no config, else a refresh naming this
@@ -14278,7 +14405,11 @@ def cmd_setup_commit(root: Path, paths: list[str], check_only: bool = False) -> 
 
     `--check` writes nothing and holds no lock: it gives the refusals but "nothing to commit",
     the subject, and `dirty`, each named path that already differs from `HEAD` with its diff (an
-    untracked file whole), so setup's question shows every byte its yes commits."""
+    untracked file whole), so setup's question shows every byte its yes commits.
+
+    With `[git] land = "pr"` on the base branch, or a refresh already proposed, the commit goes
+    through a pull request of its own instead (`closing._record_pr()`, 554), `approved` the key of
+    what its question named, and a later run with no path named takes that one on."""
     home = main_root(root)
     cfg = load_config(home)[0]
     trunk = cfg["git"]["base"]
@@ -14296,6 +14427,7 @@ def cmd_setup_commit(root: Path, paths: list[str], check_only: bool = False) -> 
         refusals.append(why)
     elif _git(home, "branch", "--show-current") != trunk:
         refusals.append(f"the main checkout ({home}) isn't on {trunk}")
+    here = list(refusals)
     writable = setup_writable(home, cfg)
     named = []
     for given in paths:
@@ -14318,13 +14450,32 @@ def cmd_setup_commit(root: Path, paths: list[str], check_only: bool = False) -> 
                 report["dirty"][p] = (home / p).read_text(encoding="utf-8", errors="replace")
             else:
                 report["dirty"][p] = _git(home, "diff", "HEAD", "--", p) or ""
-        return emit(1 if refusals else 0)
-    if not report["commit"]:
+    elif not report["commit"]:
         refusals.append("nothing to commit: no path named differs from HEAD")
+    land, in_flight = _base_land(home, cfg), "setup" in record_proposals(home)
+    if check_only:
+        report["land"] = land
+    if land != LAND_MODES[0] or in_flight:
+        r = closing._RecordPr(home, cfg, "setup", land, check_only, approved, report)
+        r.subject, r.paths = report["subject"], report["commit"]
+        unfit = refusals[len(here) :]
+        report.update(refusals=[], done=[])
+        code = closing._record_pr(r, here, unfit)
+        if code is not None:
+            return code
+        for key in ("done", "state", "pr"):
+            report.pop(key, None)
+        report["land"] = land
+        refusals = report["refusals"] = [*here, *unfit]
+    if check_only:
+        return emit(1 if refusals else 0)
     if refusals:
         return emit(1)
     with closing._main_lock(home):
-        return emit(_setup_commit(home, report))
+        code = _setup_commit(home, report)
+        if code == 0 and in_flight:
+            closing._leave_record(r, report)
+        return emit(code)
 
 
 @command(
@@ -14332,9 +14483,10 @@ def cmd_setup_commit(root: Path, paths: list[str], check_only: bool = False) -> 
     "commit the paths setup wrote, on the base branch, behind setup's one yes",
     arg("paths", nargs="*", help="the paths this setup wrote; .sdlc/setup.json is always added"),
     arg("--check", action="store_true", help="write nothing: the refusals, subject and diffs"),
+    arg("--approved", help=RECORD_KEY_HELP),
 )
 def cli_setup_commit(root: Path, home: Path, args) -> int:
-    return cmd_setup_commit(root, args.paths, args.check)
+    return cmd_setup_commit(root, args.paths, args.check, args.approved)
 
 
 def _classify(
@@ -14785,14 +14937,26 @@ def drift_pending(found: dict) -> bool:
     return bool(found["breaking"] or found["refresh"] or found["report"])
 
 
+def _setup_proposed(root: Path) -> dict | None:
+    """What a setup refresh in flight waits on (`record_said()`), or None; the config is read only
+    with one, since the hook asks at every session's start."""
+    home = main_root(root)
+    if "setup" not in record_proposals(home):
+        return None
+    return record_said(home, load_config(home)[0]["git"]["base"], "setup")
+
+
 def setup_nudge(root: Path) -> str | None:
     """One line for status (and the hook) when setup has something to do since the plugin it last
     recorded: no record, one that won't read, or one older than the running plugin with
     `drift_pending()`. None when the repo isn't set up, the record is current (one file read, no
     drift), or an older record's drift is clean, which is where setup would stop at `complete`.
-    A drift that can't be read keeps the line."""
+    A drift that can't be read keeps the line. A refresh already proposed (554) is what it waits on
+    instead, read from its record alone, whatever the versions say."""
     if not (root / HOST_DIR / "config.toml").is_file():
         return None
+    if waiting := _setup_proposed(root):
+        return waiting["line"]
     manifest, unreadable = read_manifest(root)
     plugin = plugin_version()
     if unreadable:
@@ -15700,7 +15864,9 @@ def print_status(a: dict) -> None:
         why = "; ".join(f"{u['name']}: {', '.join(u['due']['why'])}" for u in dues)
         print(f"\n■ Release due: {why}  /sdlc:release")
     due = a.get("retro_due")
-    if due and due["due"]:
+    if proposed := a.get("retro_said"):  # in place of due: it is taken, and waits to land (554)
+        print(f"\n■ Retro: {proposed['line']}")
+    elif due and due["due"]:
         print(f"\n■ Retro due: {'; '.join(due['why'])}  /sdlc:retro")
 
     print(f"\n■ Problems: {len(a['problems'])}")
@@ -15953,6 +16119,7 @@ def cli_status(root: Path, home: Path, args) -> int:
     rel_cfg = cfg["release"]
     a["release_due_after"] = (rel_cfg["due_after_changes"], rel_cfg["due_after_days"])
     a["retro_due"] = retro_due(home, cfg)
+    a["retro_said"] = record_said(home, a["trunk"], "retro")
     a["unpushed"] = _nudge(home, cfg)
     a["cases_nudge"] = cases_nudge(_cases_report(home, None))
     # Here, not in `analyze()`: `vet` never reads the registers for what comes next.

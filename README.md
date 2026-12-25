@@ -85,8 +85,8 @@ anything slow worth checking separately, what a design here must never break), a
   local one is numbered by a counter, with no issues.
 
 It writes after one approval, and that yes also commits what it wrote, only those paths, on your
-base branch (`Set the repo up for the sdlc plugin`); it never pushes. Run `/sdlc:setup` again any
-time to check the repo is still set up.
+base branch (`Set the repo up for the sdlc plugin`); it never pushes the base branch. Run
+`/sdlc:setup` again any time to check the repo is still set up.
 
 `docs/` stays yours: the plugin's own documents live in `.sdlc/`.
 

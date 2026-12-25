@@ -91,6 +91,12 @@ CLOSING_NAMES = {
     "_ReleasePr",
     "_release_pr",
     "_leave_proposal",
+    # 554: a retrospective's or setup's commit through a pull request, and a drop's way there.
+    "_RecordPr",
+    "_record_pr",
+    "_leave_record",
+    "_drops_apart",
+    "drop_clause",
     # 535: what `checkout` asks of close: the remote, and the record of a proposal made elsewhere.
     "_ask_remote",
     "proposed_entry",
@@ -706,6 +712,7 @@ NAMES_THE_REGISTER = {
     ("sdlc.py", "next_entry_ids"): HISTORY,
     ("sdlc.py", "retired_entries"): HISTORY,
     ("closing.py", "fix_trailers"): HISTORY,
+    ("closing.py", "_replayed_register"): HISTORY,
     ("retro.py", "_register_at"): HISTORY,
     ("retro.py", "_seed_follow"): HISTORY,
     ("retro.py", "_restored"): HISTORY,
@@ -1763,6 +1770,12 @@ GIT_OVERRIDES = {
     ("closing.py", "_pr_commit"): ["{'GIT_AUTHOR_DATE': proposed}"],
     # 534: a release's commit, made off any index as that one is.
     ("closing.py", "_release_commit"): ["{'GIT_INDEX_FILE': str(Path(tmp) / 'index')}"],
+    # 554: a retrospective's or setup's, each tree off any index too, made again as its author's.
+    ("closing.py", "_record_commit"): ["{'GIT_INDEX_FILE': str(Path(tmp) / 'index')}"],
+    ("closing.py", "_tree_with"): ["{'GIT_INDEX_FILE': str(Path(tmp) / 'index')}"],
+    ("closing.py", "_remake_record"): [
+        "{'GIT_AUTHOR_NAME': name, 'GIT_AUTHOR_EMAIL': email, 'GIT_AUTHOR_DATE': at}"
+    ],
     ("updates.py", "latest_release"): ["{'GIT_TERMINAL_PROMPT': '0'}"],
     # 537: a pull request's files on an index of their own, and the tracker's fetch of it.
     ("pull_review.py", "_write_tree"): [
@@ -1799,7 +1812,8 @@ GIT_ENV_GIVEN = {
 # The wrappers that take a caller's overrides and hand them to `git_env()`.
 GIT_READERS = {"_ask_remote", "_sort_fixups", "_holds", "_read_commit", "_git_said"}  # 533
 GIT_FORWARDERS = {
-    "_git_env", "_go_on", "_git_run", "_git_bytes", "_rebase_settling", *GIT_READERS,
+    "_git_env", "_go_on", "_git_run", "_git_bytes", "_rebase_settling", "_commit_tree",
+    *GIT_READERS,
 }  # fmt: skip
 
 
@@ -1878,6 +1892,10 @@ GIT_PASSED = {
     ("closing.py", "_pr_tree"): [("_git_bytes", "env")],
     ("closing.py", "_pr_commit"): [("_git_bytes", "dated")],
     ("closing.py", "_release_commit"): [("_git_bytes", "env")],
+    ("closing.py", "_record_commit"): [("_git_bytes", "env")],
+    ("closing.py", "_tree_with"): [("_git_bytes", "env")] * 3 + [("_git_said", "env")],
+    ("closing.py", "_commit_tree"): [("_git_bytes", "env")],
+    ("closing.py", "_remake_record"): [("_commit_tree", "env")],
     ("updates.py", "latest_release"): [
         ("git_env", "{'GIT_TERMINAL_PROMPT': '0'}"),
         ("run", "sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"),
@@ -1901,7 +1919,7 @@ GIT_PASSED = {
     ],
 }
 # Each wrapper's overrides argument, by position (a keyword `env=` is read for any callee).
-GIT_PASSED_AT = {"_git_env": 1, "_go_on": 1, "_rebase_settling": 3}
+GIT_PASSED_AT = {"_git_env": 1, "_go_on": 1, "_rebase_settling": 3, "_commit_tree": 4}
 
 
 def _passed(fn: ast.FunctionDef) -> list[tuple[str, ast.expr]]:

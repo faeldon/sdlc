@@ -37,7 +37,8 @@ closes the issue itself.
 **A dropped change closes too**, once `/sdlc:drop` has committed it on its branch (`kind:
 "dropped"` in the JSON). Nothing of it lands: close mirrors it, closes its issue as not planned,
 and records it as `Drop NNN-slug`, a merge that keeps `main`'s files and makes the branch's
-commits reachable, before the worktree and branch go. This skill is how a drop that stopped
+commits reachable, before the worktree and branch go. Where `[git] land` is `"pr"` it makes no such
+commit: the closed issue is the record (`pull-request.md`). This skill is how a drop that stopped
 partway is finished.
 
 **A repo can land through pull requests instead.** With `[git] land = "pr"` on the base branch,

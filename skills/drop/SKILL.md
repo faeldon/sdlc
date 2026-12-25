@@ -1,6 +1,6 @@
 ---
 name: drop
-description: Drop a change that won't ship, from its worktree — record why in its intent, commit its folder on its branch, then close it - mirror it to the tracker (its GitHub issue, closed as not planned), record a "Drop NNN-slug" commit on main that keeps main's files and the branch's history, and remove its worktree and branch, behind one approval. Use when a change open in a worktree is being abandoned at any stage. Not for a shipped change (that's /sdlc:close), unless it waits on a pull request that hasn't merged, which this withdraws, not for a change with other uncommitted work (it refuses), and never for pushing or deleting anything by force.
+description: Drop a change that won't ship, from its worktree — record why in its intent, commit its folder on its branch, then close it - mirror it to the tracker (its GitHub issue, closed as not planned), record a "Drop NNN-slug" commit on main that keeps main's files and the branch's history (none where git.land is pr, whose record is the closed issue), and remove its worktree and branch, behind one approval. Use when a change open in a worktree is being abandoned at any stage. Not for a shipped change (that's /sdlc:close), unless it waits on a pull request that hasn't merged, which this withdraws, not for a change with other uncommitted work (it refuses), and never for pushing or deleting anything by force.
 argument-hint: "[NNN — the change; default: the worktree this session is in] [why it's dropped]"
 allowed-tools:
   - AskUserQuestion
@@ -25,6 +25,11 @@ stays open, loses its `triaged` label and its parent, and is told why.
 **Nothing of the change lands.** The `Drop` commit is a merge that keeps `main`'s files exactly
 (`git merge -s ours`), so the branch's commits stay in history and `git branch -d` can delete the
 branch without forcing. Only the counter `new` wrote comes along, so the number stays spent.
+
+**Where `[git] land` is `"pr"`, there is no `Drop` commit.** `main` takes nothing but a pull request
+there, and GitHub's rebase would replay the dropped code. The issue is the only record, so close
+writes it and reads it back before anything goes, and keeps the branch's last commit in this clone
+under `refs/sdlc/dropped/<NNN-slug>`. `drop --check` says so with `land: "pr"`.
 
 ## Step 0 — The plan (mechanical, no confirmation needed)
 
@@ -70,7 +75,8 @@ section. **If there are any, stop here** and say what each needs.
 
 ## Step 3 — WAIT for explicit approval
 
-Ask literally:
+When `drop --check`'s `land` is `pr`, ask its `question`, word for word, and nothing below it is added
+or left out. Otherwise, ask literally:
 
 > `Drop NNN-slug at <stage>: record this reason in its intent, commit its folder on its branch, record a "Drop NNN-slug" commit on <git.base> that changes no files, archive it to <where> and close it as not planned, then remove its worktree and delete its branch? (yes / edit the reason / no)`
 
@@ -117,7 +123,8 @@ text, answers in parentheses, right after what the preview holds, and stop.
    ```
 
    - Exit 0: mirrored, recorded in the `Drop` commit, worktree removed, branch deleted; its pull
-     request closed first, with `withdraw pull request` in `done`.
+     request closed first, with `withdraw pull request` in `done`. With `kept` in the report, no
+     commit was made: the issue is the record, and `kept` is the ref that holds the branch's commits.
    - Exit 3: recorded, but the worktree was kept because this process runs inside it. Finish with
      `/sdlc:close NNN` from a session in the main checkout.
    - Exit 1: a step refused. Report `done` and `skipped` exactly as printed. The drop is already
@@ -127,7 +134,10 @@ text, answers in parentheses, right after what the preview holds, and stop.
 
 Report the stage it reached, what `done` lists, the seeds its design notes went back to, where it
 was mirrored (`archive.location`) or why it wasn't, its pull request withdrawn if it was, and where
-the session is now. Be explicit that nothing was pushed and nothing was forced.
+the session is now. With `kept`, say no `Drop` commit was made, that the issue is the record,
+and name the ref, which only this clone has. With `branch_left`, say the branch pushed earlier is
+still on the remote, with the command it gives, for the human to run. Be explicit that nothing was
+pushed and nothing was forced.
 
 ## Out of scope
 

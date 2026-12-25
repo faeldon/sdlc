@@ -12,12 +12,13 @@ then size, and prints the top of each file as the retrospective's indicator rows
 rows per function, its `commits` and its `lines`, each named `<path>::<function>`, which the
 report sets against the last retrospective's.
 
-"Since the last retrospective" is the newest `Retrospective YYYY-MM-DD` commit on the base
-branch's first-parent line, the boundary `sdlc.py retro` reads (`retrospectives()`); with none,
-the whole history. A commit counts when `git blame` still gives it some of a function's lines, so
-one whose lines a later commit rewrote again is not counted. Everything is read as of the base
-branch (`[git] base`, else `main`, else the branch `origin/HEAD` names), so any checkout gives the
-same answer, and nothing is written. It prints function names and numbers only.
+"Since the last retrospective" is the newest `Retrospective YYYY-MM-DD` commit on the base branch's
+first-parent line, the boundary `sdlc.py retro` reads (`retrospectives()`), or the commit its
+`Sdlc-Counted` line names; with none, the whole history. A commit counts when `git blame` still
+gives it some of a function's lines, so one whose lines a later commit rewrote again is not
+counted. Everything is read as of the base branch (`[git] base`, else `main`, else the branch
+`origin/HEAD` names), so any checkout gives the same answer, and nothing is written. It prints
+function names and numbers only.
 """
 
 from __future__ import annotations
@@ -87,14 +88,28 @@ def base_branch(root: Path) -> str | None:
 
 
 def last_retrospective(root: Path, base: str) -> dict | None:
-    """The newest `Retrospective YYYY-MM-DD` commit on the base branch's first-parent line."""
-    log = _git(root, "log", "--first-parent", "--format=%h%x00%s", base) or ""
-    for line in log.splitlines():
-        sha, _, subject = line.partition("\x00")
+    """The newest `Retrospective YYYY-MM-DD` commit on the base branch's first-parent line, and
+    under `start` where the window after it begins, as `retrospectives()` has it: the furthest
+    commit any retrospective of the newest one's window counted to (`Sdlc-Counted`), or its own."""
+    # Each record opens with RS, as `retrospectives()` reads it: a trailer value git leaves folded
+    # onto a second line never splits a record, and a row that won't read as four fields is none.
+    fmt = "%x1e%H%x00%h%x00%s%x00%(trailers:key=Sdlc-Counted,valueonly,separator=%x20)"
+    log = _git(root, "log", "--first-parent", f"--format={fmt}", base) or ""
+    line = [
+        row for row in (r.strip("\n").split("\x00") for r in log.split("\x1e")) if len(row) == 4
+    ]
+    place = {row[0]: at for at, row in enumerate(line)}  # 0 is the tip, so a larger one is older
+    found, least, start = None, -1, -1
+    for at, (_, sha, subject, counted) in enumerate(line):
         m = RETRO_RE.match(subject)
-        if m:
-            return {"sha": sha, "date": m.group(1)}
-    return None
+        if not m:
+            continue
+        if found and at >= least:
+            break
+        edge = max(place.get(counted.strip() if len(counted.split()) == 1 else "", at), at)
+        found = found or {"sha": sha, "date": m.group(1)}
+        least, start = max(least, edge), edge if start < 0 else min(start, edge)
+    return {**found, "start": line[start][0]} if found else None
 
 
 def functions(source: str) -> list[tuple[str, int, int]]:
@@ -130,7 +145,7 @@ def heat(root: Path, base: str, files: list[str]) -> dict[str, list[dict]]:
     """Each file's functions as of `base`, with the commits since the last retrospective that
     blame gives some of its lines to, and its size in lines. A file missing on `base` has none."""
     since = last_retrospective(root, base)
-    span = f"{since['sha']}..{base}" if since else base
+    span = f"{since['start']}..{base}" if since else base
     out: dict[str, list[dict]] = {}
     for path in files:
         source = _git(root, "show", f"{base}:{path}")

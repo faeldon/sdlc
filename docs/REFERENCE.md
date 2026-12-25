@@ -456,6 +456,41 @@ retrospective reports how many changes landed this way and their median wait bet
 **A release goes the same way,** from the next `/sdlc:release` on: *Releases*, *Through a pull
 request*.
 
+**So do a retrospective and a setup refresh,** from the next `/sdlc:retro` or `/sdlc:setup` on. A
+repo's first setup has no `land` on its base branch yet, so it always commits there. After the one
+yes, `retro-commit` or `setup-commit` makes the commit a local run would, off the checkout, pushes it
+as a branch of its own, `sdlc-retro-<date>-<hex>` or `sdlc-setup-<hex>` (the hex is the commit's, so
+no two clones share one), and opens a pull request into the base branch with auto-merge by rebase.
+The files it wrote go back as the base branch has them, and `refs/sdlc/proposed/<branch>` keeps the
+commit. Each later run of the skill takes it one step on, and asks nothing while the subject, the
+base branch and the remote are the ones the yes named: on a base branch that moved it makes the
+commit again, keeping its message and author date, a retrospective's register by entry (its seeds
+appended, under the next free id where theirs was taken meanwhile, and its ranking set on the entries
+still there); it refuses a conflict, and never overwrites a commit somebody else pushed to its
+branch; once GitHub has merged it, it fast-forwards the local base branch and deletes the branch,
+committing nothing. One of each goes at a time. A closed one is begun afresh, its text kept at its
+ref. How far each got is in `sdlc-records.json` in the git common dir, and `/sdlc:status` says what
+it waits on.
+
+**A retrospective's window.** One proposed this way carries `Sdlc-Counted: <sha>`, the base commit
+its figures were counted to, and the next window starts there rather than at the merged commit, so
+what landed while it waited is counted next time. Where two merged retrospectives counted the same
+window, the next starts at the furthest either counted to. A teammate's still open bounds nothing
+until it merges: `retro-commit --check` lists it under `others`. One that lands while yours waits
+stops yours, which you then close on GitHub. Merged by squash or with a merge commit, there is no
+`Retrospective` commit on the base branch's line to start from: the run finishes, and says so.
+
+**A drop makes no commit.** A `Drop` merge can't go through a pull request: a rebase would land the
+dropped code. So close archives a dropped change to its GitHub issue, its reason included, and
+closes that as not planned. Only once the issue reads back does it keep the branch's last commit
+under `refs/sdlc/dropped/<NNN-slug>`, in this clone alone, then remove the worktree and the branch,
+forcing neither. Nothing is committed on any branch or pushed. With no tracker to reach it refuses,
+since the issue is the drop's only record. `git branch <NNN-slug> refs/sdlc/dropped/<NNN-slug>`
+brings the branch back. This clone treats the name as ended (`status`, `checkout`, a `reworks:`
+line); a branch close pushed earlier stays on the remote, and other clones list it until somebody
+deletes it, with the command close prints. The retrospective can't count such drops yet, and lists
+them under `unmeasured`.
+
 **To switch,** run `sdlc.py pr-check`, which `/sdlc:setup` offers on a repo tracked on GitHub. It
 changes nothing and lists each of these as `met`, `unmet` or `unknown`, with what to do:
 
@@ -471,10 +506,10 @@ Then land an ordinary change that sets `land = "pr"`.
 
 **Its limits:**
 
-- **Commits only the local base branch has stop it.** `/sdlc:idea`, `/sdlc:bug`, `/sdlc:triage`,
-  setup, a retrospective and a `Drop` still commit there, and no pull request carries them. Close
-  and release list them: `/sdlc:publish` pushes them where the remote takes a push; where it
-  doesn't, set them aside with `git branch <name> <base>`, then `git reset --keep <remote>/<base>`.
+- **Commits only the local base branch has stop it.** `/sdlc:idea`, `/sdlc:bug` and `/sdlc:triage`
+  still commit there, and no pull request carries them. Close and release list them:
+  `/sdlc:publish` pushes them where the remote takes a push; where it doesn't, set them aside with
+  `git branch <name> <base>`, then `git reset --keep <remote>/<base>`.
   Register entries set aside this way are out of the register until you bring them back.
 - **The factory doesn't land this way.** `/sdlc-factory:land` and autopilot refuse, and a change the
   factory built is shipped and closed by hand.
@@ -821,7 +856,9 @@ changed under them, and drafts the changes you haven't made yourself, behind its
 3. restart Claude Code: every running session keeps the copy it started with;
 4. `/sdlc:setup`, which refreshes what the release changed under your docs;
 5. setup commits what it wrote behind the same yes, through `sdlc.py setup-commit`, as
-   `Refresh the sdlc setup for <plugin version>`, on the base branch and never pushed. A refused
+   `Refresh the sdlc setup for <plugin version>`, on the base branch and never pushed, or, where
+   `[git] land` is `"pr"`, through a pull request of its own (*Landing through a pull request*,
+   `[git] land`). A refused
    commit (the main checkout off the base branch, a path already staged) prints the line instead,
    `git add <uncommitted> && git commit -m "Refresh the sdlc setup for <plugin version>"`, from
    `readiness`'s `uncommitted` (the paths setup owns with uncommitted changes).
@@ -901,7 +938,9 @@ a change's worktree, with no base branch or the main checkout off it, for a path
 setup's (anything under `.sdlc/work/` included) or that holds staged changes, and when nothing
 named changed. `setup-commit --check`, run before the question, writes nothing and names the
 subject, any reason it would refuse, and each named path's edits already uncommitted, which the
-question shows.
+question shows. Where the base branch's `[git] land` is `"pr"`, the same commit is made off the
+checkout and proposed instead, and nothing is committed on the base branch here (*Landing through a
+pull request*).
 
 **`sdlc.py drift`** (read-only, JSON) compares each block of your doc with the default now and the
 recorded hash, and sorts what it finds:
@@ -2203,14 +2242,15 @@ branch is where yours is.
 
 `sdlc.py status` says **Retro due** after `retro.after_releases` releases since the last one (2
 by default), or after any major release, and never runs it for you. `sdlc.py retro` counts, from
-history, everything since the last `Retrospective YYYY-MM-DD` commit: the changes closed and
-dropped (tier, impact, size, days open, the first paragraph of each problem, what they cost),
-rework (each change that fixed an earlier one, as declared on its intent's `reworks: [041]` line
-or by a fixed bug's `Introduced by:`, with `rework_questions` beside it: lines an earlier change
-wrote that a later one replaced, found by blame and asked about, never counted; `process.rework`
-splits the links by the reworked change, `by_approval` over each approval class's closed changes
-in the window, and `by_version` over every declared link in history within 28 days of the
-reworked change's close, by the plugin version it closed with, a version `shown` or `not_yet` as
+history, everything since the last `Retrospective YYYY-MM-DD` commit, or since the commit its
+`Sdlc-Counted` line names (*Landing through a pull request*, *A retrospective's window*): the
+changes closed and dropped (tier, impact, size, days open, the first paragraph of each problem,
+what they cost), rework (each change that fixed an earlier one, as declared on its intent's
+`reworks: [041]` line or by a fixed bug's `Introduced by:`, with `rework_questions` beside it: lines
+an earlier change wrote that a later one replaced, found by blame and asked about, never counted;
+`process.rework` splits the links by the reworked change, `by_approval` over each approval class's
+closed changes in the window, and `by_version` over every declared link in history within 28 days of
+the reworked change's close, by the plugin version it closed with, a version `shown` or `not_yet` as
 `rate.by_version`'s), open changes and
 seeds, release tags, the size of each skill, and what each change cost, from its `Close` commit's
 trailers. Its `origins` count the window's closed changes by their intent's `origin:` line, each a
@@ -2700,11 +2740,13 @@ is one, and appends the seeds. It also re-ranks the register for the new directi
 approval sets `Priority: high` or `low`, removes a `Priority:` that no longer holds, and gives an
 unthemed entry a `Theme:`, on open ideas and bugs only (never a nit, or an entry being built), and
 names the seeds it judges no longer wanted for you to retire with `/sdlc:idea`. `sdlc.py
-retro-commit` commits those files and nothing else, as the next retrospective's boundary.
+retro-commit` commits those files and nothing else, as the next retrospective's boundary (where
+`land` is `"pr"`, it proposes them: *Landing through a pull request*, *A retrospective's window*).
 `retro-commit --from <file>` makes the seeds' and the re-rank's edits itself, from an edit file
 (*Filing, changing and retiring an entry*, above), and removes the file. Either way it refuses a
-register entry removed or changed beyond those two lines. With them it commits a report it writes itself, `.sdlc/retros/<date>.md`, rendered from `templates/retro.md`: its figures from
-history, and its *Insights* from the answers approved at the retrospective's question.
+register entry removed or changed beyond those two lines. With them it commits a report it writes
+itself, `.sdlc/retros/<date>.md`, rendered from `templates/retro.md`: its figures from history, and
+its *Insights* from the answers approved at the retrospective's question.
 After the window's sentence it opens with the scorecard (`## Scorecard`): the Value band (work mix,
 time to users, follow-through), the pillar table, and the Trust band (the *Coverage* lines, *What
 changed underneath*, and the signals no record holds). Then `## Insights` (below). Each pillar's
