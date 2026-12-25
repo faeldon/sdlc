@@ -218,15 +218,6 @@ Cost: S
 Value: low
 Raised by: 557-release-leftover-kept-through-a-kill
 
-## [2026-12-25-6] [idea] Bisect a red train tip by its failing tests, not by full gates
-
-When the gate at a train's tip fails, find the change at fault by running only the test ids that
-failed there on each prefix, and fall back to the full gate on a prefix when the failure isn't a
-test id (ruff, plugin validate). The new tip after an ejection still gets the full gate. Seen
-2026-12-25: train 2 ran 4 full gates of 6–7 minutes each to find one failing test in 559.
-Theme: landing
-Raised 2026-12-25.
-
 ## [2026-12-25-7] [idea] The builder writes a comment only where the code can't say it
 
 The builder writes a comment only where the code can't say it, and the code reviewer asks for any
@@ -330,3 +321,9 @@ Paths: docs/REFERENCE.md
 Cost: S
 Value: low
 Raised by: 553-register-behind-one-interface
+
+## [2026-12-25-12] [idea] Name the bisect attempt in the reviewer and arbiter prompts' "landing round runs check" clause
+
+Left undone by 564-bisect-by-failing-tests, carried forward when it landed: The reviewer and arbiter prompts (`plugins/factory/agents/*.md`) say "a landing round always runs `check`". It still holds for what covers a change, the tip's `check`, but a change under a bisected tip now holds `Scope: bisect` attempts in its own `build/land-<n>.gate.md`. A landing reviewer reading that record could take one for the landing's gate; a clause naming the bisect attempt would close that. Left out: the spec doesn't name the prompts, and each is pinned.
+See .sdlc/work/564-bisect-by-failing-tests/notes.md in its commit.
+Raised 2026-12-25.
