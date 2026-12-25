@@ -139,12 +139,6 @@ After: 2026-12-24-18
 Theme: register
 Raised 2026-12-24.
 
-## [2026-12-24-22] [idea] The retrospective, setup's commit and a drop's record go through a pull request
-
-Where `[git] land` is `"pr"`, a protected base takes none of the commits these make on the local base today. Each goes up as its own pull request, as release does now, so each developer's retrospective proposes its direction and product edits where code is reviewed.
-Theme: landing
-Raised 2026-12-24.
-
 ## [2026-12-24-23] [idea] Landing through pull requests requires the issue register, and pr-check covers a switch from solo
 
 A repo that starts solo and later turns on `land = "pr"` is the common path. `pr-check` adds the register on issues (or the command that moves it), GitHub's next issue number above every change number history used, and the factory's refusal of pull-request mode.
