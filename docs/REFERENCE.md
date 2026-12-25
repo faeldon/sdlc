@@ -619,7 +619,8 @@ strip, and its ticket says why it waits.
 
 Those weights are a ceiling and a fallback. A step whose kind has history is admitted by
 **measured fit**: every measured block that held 2 seconds or more adds the cores it used to
-`sdlc-factory-machine-history.jsonl` in the git common dir, and a step with 5 runs of its step and
+`sdlc-factory-machine-history.jsonl` in the git common dir (so does a shorter `accept` or
+`precheck` whose every check ran and gave an exit), and a step with 5 runs of its step and
 level there takes only the slots the 90th percentile of its last 20 needs (never more than its
 fixed weight), and starts once those cores fit under the usable cores beside the other live
 steps, reading the load average (and on Linux CPU pressure) with no subprocess. A gate admitted

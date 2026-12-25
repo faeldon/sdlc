@@ -6670,7 +6670,9 @@ MACHINE_HELD = "SDLC_MACHINE_HELD"
 HISTORY_ROWS = 20
 HISTORY_MIN = 5
 # A held block shorter than this, in seconds, adds no history row (375): a command that never
-# started or failed at once would pull its step's measure, and so its fit weight, down to 1.
+# started or failed at once would pull its step's measure, and so its fit weight, down to 1. But
+# for one its step says ran to its end (574: an `accept` or `precheck` whose checks each gave an
+# exit, `accept_ran()`), which adds its row however short.
 HISTORY_MIN_WALL = 2.0
 HISTORY_PERCENTILE = 90
 # Past this size the history is rewritten keeping the last `HISTORY_ROWS` rows of each key (R4).
@@ -11745,13 +11747,16 @@ def cmd_accept(root: Path, ident: str) -> int:
         return emit({"change": folder.name, "refusals": [why]}, 1)
     build = accept_build(root, folder)
     machine = load_config(root)[0]["machine"]
+    done: dict = {}
     try:
         with machine_pool.machine_slots(
-            root, machine, folder.name, "accept", "land", step="accept", record=folder
+            root, machine, folder.name, "accept", "land", step="accept", record=folder, done=done
         ):
             _record_land(root, folder, "checks" if _before_commit(folder) else "recheck")
             cpus = accept_share(machine)
             out, why = _accept_attempt(root, folder, build, _accept_by(), cpus)
+            # A short run whose checks all gave an exit still teaches the history (574).
+            done["ran"] = not why and accept_ran(out)
     except SlotWaitExpired as e:
         why = f"{e}, so no check ran and no attempt was recorded"
     if why:
@@ -11850,6 +11855,17 @@ def _accept_attempt(
         return {}, why
     return {**found, "verdict": verdict, "attempt": attempt,
             "to": path.relative_to(root).as_posix()}, None  # fmt: skip
+
+
+def accept_ran(found: dict) -> bool:
+    """Whether `sdlc.py accept`'s JSON `found` says the checks ran to their end (574): some ran,
+    no problem stopped them, and each gave an exit, passed or failed, none timed out or never
+    started. What `cmd_accept()` and `cmd_precheck()` mark their held block by, so a short one
+    still teaches `MACHINE_HISTORY`."""
+    checks = found.get("checks") or []
+    return bool(checks) and not found.get("problems") and all(
+        c.get("exit") is not None and not c.get("timed_out") for c in checks
+    )  # fmt: skip
 
 
 def _write_accept(

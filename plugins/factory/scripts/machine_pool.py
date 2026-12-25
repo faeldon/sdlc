@@ -30,8 +30,9 @@ them is kept here.
 **Holds and readings.** A step holding its slots keeps a hold beside them (`HOLD_NAME`, its lock
 first, as a ticket's), which only `machine_slots()` removes once dead. Each memory reading is kept
 in `MACHINE_READING`; a step that waited adds its wait to its change's `MACHINE_WAITS`, and what
-its block used to `MACHINE_USE` and `MACHINE_HISTORY`. Recording never stops a step nor changes
-when it starts: every write goes through `factory._record_write()`, its `OSError` dropped.
+its block used to `MACHINE_USE` and `MACHINE_HISTORY` (a block under `HISTORY_MIN_WALL` only when
+its caller marks its work as run to its end, `done`, 574). Recording never stops a step nor
+changes when it starts: every write goes through `factory._record_write()`, its `OSError` dropped.
 
 **Pressure.** Slots found free while the machine reports memory pressure (`memory_pressure()`,
 each platform's reader imported or run inside it alone) are let go and memory read again every
@@ -313,7 +314,7 @@ def _use_start() -> tuple[tuple[float, int] | None, float, str]:
 
 def _use_end(
     record: Path | None, start: tuple, fields: dict, where: Path | None = None,
-    size: str | None = None,
+    size: str | None = None, ran: bool = False,
 ) -> None:  # fmt: skip
     """Add a held block's use to its change's `MACHINE_USE` (360 R1): `fields` (step, kind,
     level, share, weight, nested, pool, admitted) with when it ran, its `wall` and `cpu` seconds,
@@ -323,7 +324,8 @@ def _use_end(
     (the hand gate, the board, `status`), so a `check` on a change built by hand leaves it as it
     was. And, with `where`, the git common dir, its cores added to `MACHINE_HISTORY` first, with
     or without a `record` (366 R4), so a `check` by hand teaches the history too, but only for a
-    block that held `HISTORY_MIN_WALL` or longer (375), its `size` beside `step` when given
+    block that held `HISTORY_MIN_WALL` or longer (375), or a shorter one its step says `ran` to
+    its end (574: every acceptance check gave an exit), its `size` beside `step` when given
     (566)."""
     keep = record is not None and (record / factory.run_records.MACHINE_USE).parent.is_dir()
     if not keep and where is None:
@@ -335,7 +337,7 @@ def _use_end(
             return
         wall = round(time.monotonic() - t0, 3)
         cpu = round(max(0.0, after[0] - before[0]), 3)
-        if where is not None and wall >= factory.HISTORY_MIN_WALL:
+        if where is not None and (wall >= factory.HISTORY_MIN_WALL or (ran and wall > 0)):
             _append_history(where, {"step": fields["step"], "level": fields["level"],
                                     **({"size": size} if size else {}),
                                     "cores": round(cpu / wall, 3),
@@ -351,6 +353,11 @@ def _use_end(
         )
     except Exception:  # measuring never stops a step, nor masks what the step raised
         pass
+
+
+def _ran(done: dict | None) -> bool:
+    """Whether a held block's caller marked its work as run to its end (574)."""
+    return bool(done and done.get("ran"))
 
 
 def _append_history(where: Path, row: dict) -> None:
@@ -481,7 +488,7 @@ def _take_place(
 def machine_slots(
     root: Path, machine: dict, change: str, kind: str = "gate", level: str = "normal",
     held: int = 0, *, step: str | None = None, record: Path | None = None,
-    wait: float | None = None, size: str | None = None,
+    wait: float | None = None, size: str | None = None, done: dict | None = None,
 ) -> Iterator[tuple[int | None, float]]:  # fmt: skip
     """Hold a step's weight in the machine's pool for the `with` block (355 R4), waiting its turn
     in the queue (309) and until the machine reports no memory pressure, and yield the first slot
@@ -506,7 +513,9 @@ def machine_slots(
     folder `record`, the wait's row once it waited past the grace, taken or run out (R10).
     And, with a `record`, what the block used once it held it, on every way out of it (360 R1,
     R3), by `_use_end()`: a wait that ran out held nothing and writes none (R4). Measuring adds
-    no wait and no lock, and changes no weight, share or slot taken (R6).
+    no wait and no lock, and changes no weight, share or slot taken (R6). A caller whose work ran
+    to its end sets `done["ran"]` inside the block, and a block that left without raising then
+    teaches the history however short it was (574).
 
     Admitted by measured fit (366): as it enters, with `measured_cores()` of its step and level
     (and `size`, an agent's command's kind, 566, which its history row keeps) from
@@ -550,11 +559,12 @@ def machine_slots(
         need = max(0, fit_weight(cores, slots, weight) - held)
         used.update(weight=need, admitted="fit")
     if where is None or need == 0:
-        measured = _use_start()
+        measured, ended = _use_start(), False
         try:
             yield None, 0.0
+            ended = True
         finally:
-            _use_end(record, measured, used, where, size)
+            _use_end(record, measured, used, where, size, ended and _ran(done))
         return
     kind = "agent" if kind == "ui-agent" else kind
     what = _slots_text(kind, need)
@@ -701,11 +711,12 @@ def machine_slots(
             "slots": taken, "since": time.time(), "admitted": used["admitted"],
             "cores": cores if cores is not None else used["share"],
         })  # fmt: skip
-        measured = _use_start()
+        measured, ended = _use_start(), False
         try:
             yield taken[0], waited
+            ended = True
         finally:
-            _use_end(record, measured, used, where, size)
+            _use_end(record, measured, used, where, size, ended and _ran(done))
             if hold_token is not None:
                 records = factory.run_records
                 _drop_pair(where / records.HOLD_NAME.format(hold_token),

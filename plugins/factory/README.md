@@ -473,7 +473,9 @@ spec.
   and a landing's apart, and an agent's commands by size, a `suite` that runs the whole suite apart
   from a `small` one, `command_kind()`), whether or not the change has a `runs/`; a block that held under 2
   seconds (a command that never started, an instant failure) adds none, so it can't pull its
-  step's measure down. A step whose step and level have
+  step's measure down, but for an `accept` or `precheck` whose every check ran and gave an exit,
+  passed or failed, so a host's quick checks are admitted by what they use. A step whose step and
+  level have
   5 runs there, on a machine that gives a CPU reading (the load average, and on Linux CPU pressure
   from `/proc/pressure/cpu` as a veto), takes only the slots the 90th percentile of its last 20
   runs needs, never more than its fixed weight, and starts once that many cores fit under the

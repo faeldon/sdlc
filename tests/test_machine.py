@@ -3549,13 +3549,16 @@ def test_a_measured_block_adds_to_the_machine_history(tmp_path, monkeypatch, rec
     assert len(_use_rows(record)) == (1 if recorded else 0)
 
 
-def _end_block(monkeypatch, root: Path, record: Path, step: str, wall: float, cpu: float) -> None:
-    """Run `_use_end()` on a block of `step` that held for `wall` seconds and used `cpu`."""
+def _end_block(
+    monkeypatch, root: Path, record: Path, step: str, wall: float, cpu: float, ran: bool = False
+) -> None:
+    """Run `_use_end()` on a block of `step` that held for `wall` seconds and used `cpu`, its
+    step saying its work ran to its end when `ran` (574)."""
     monkeypatch.setattr(factory.machine_pool, "_children_usage", lambda: (10.0 + cpu, 1))
     monkeypatch.setattr(factory.time, "monotonic", lambda: 1000.0)
     fields = {"step": step, "level": "normal", "kind": step, "share": 1, "weight": 1}
     factory.machine_pool._use_end(record, ((10.0, 1), 1000.0 - wall, factory._utc_now()), fields,
-                     _common(root))  # fmt: skip
+                     _common(root), ran=ran)  # fmt: skip
 
 
 def test_a_block_under_the_floor_adds_no_history_row(tmp_path, monkeypatch) -> None:
@@ -3585,6 +3588,100 @@ def test_instant_blocks_leave_the_measured_cores_as_they_were(tmp_path, monkeypa
     for _ in range(factory.HISTORY_ROWS):
         _end_block(monkeypatch, root, tmp_path / "none", "gate", 0.2, 0.0)
     assert factory.machine_pool.measured_cores(_history(root), "gate", "normal") == before
+
+
+def test_a_short_block_that_ran_adds_its_history_row(tmp_path, monkeypatch) -> None:
+    """574: a block under `HISTORY_MIN_WALL` whose step says its work ran to its end adds its row,
+    its cores as measured; the same block unmarked adds none, as 375 meant."""
+    root = _repo(tmp_path)
+    _end_block(monkeypatch, root, tmp_path / "none", "accept", 0.5, 0.25)
+    assert _history(root) == []
+    _end_block(monkeypatch, root, tmp_path / "none", "accept", 0.5, 0.25, ran=True)
+    [row] = _history(root)
+    assert (row["step"], row["cores"]) == ("accept", 0.5), row
+    assert set(row) == {"step", "level", "cores", "at"}, row
+
+
+def _short_blocks(monkeypatch) -> None:
+    """Every held block from here measures half a second of wall and none of CPU: under the
+    floor (375)."""
+    monkeypatch.setattr(factory.machine_pool, "_children_usage", lambda: (10.0, 1))
+    monkeypatch.setattr(factory.machine_pool, "_use_start",
+                        lambda: ((10.0, 1), factory.time.monotonic() - 0.5,
+                                 factory._utc_now()))  # fmt: skip
+
+
+def test_a_marked_block_that_raised_adds_no_history_row(tmp_path, monkeypatch) -> None:
+    """574: through `machine_slots()`, a short block its caller marked as run adds its row; an
+    unmarked one, and a marked one that raised, add none."""
+    root = _repo(tmp_path)
+    _short_blocks(monkeypatch)
+    machine = factory.machine_pool.machine_of(4)
+    held = {"kind": "accept", "level": "land", "step": "accept"}
+    done: dict = {}
+    with factory.machine_pool.machine_slots(root, machine, "008-x", **held, done=done):
+        done["ran"] = True
+    assert [r["step"] for r in _history(root)] == ["accept"]
+    with factory.machine_pool.machine_slots(root, machine, "008-x", **held, done={}):
+        pass
+    done = {}
+    slots = factory.machine_pool.machine_slots(root, machine, "008-x", **held, done=done)
+    with pytest.raises(RuntimeError), slots:
+        done["ran"] = True
+        raise RuntimeError("the step failed")
+    assert len(_history(root)) == 1
+
+
+def _check(**fields) -> dict:
+    return {"name": "It holds", "exit": 0, "passed": True, "timed_out": False, **fields}
+
+
+@pytest.mark.parametrize(
+    ("found", "ran"),
+    [
+        ({"checks": [_check(), _check(exit=1, passed=False)], "problems": []}, True),
+        ({"checks": [_check(), _check(exit=None, timed_out=True)]}, False),
+        ({"checks": [_check(exit=None, passed=False)]}, False),
+        ({"checks": [], "problems": []}, False),
+        ({"checks": [_check()], "problems": ["no checks.md"]}, False),
+        ({}, False),
+    ],
+)
+def test_accept_ran_only_when_every_check_gave_an_exit(found, ran) -> None:
+    """574: an accept's checks ran to their end only when there were some, no problem stopped
+    them, and each gave an exit, passed or failed: none timed out or never started."""
+    assert factory.accept_ran(found) is ran
+
+
+@pytest.mark.parametrize(("kind", "level"), [("accept", "land"), ("precheck", "normal")])
+def test_short_accepts_that_ran_teach_the_history(tmp_path, capfd, monkeypatch, kind, level):
+    """574: an `accept` or `precheck` whose checks all ran adds its history row however short; one
+    with a check timed out adds none; after `HISTORY_MIN` such runs `measured_cores()` reads, and
+    `fit_weight()` admits it at 1 slot, below its fixed weight."""
+    root, _, _ = _step_change(tmp_path, monkeypatch, kind)
+    monkeypatch.setattr(factory, "landed_build", lambda root: "abc")
+    _short_blocks(monkeypatch)
+    stand_in = factory._sdlc
+
+    def timed_out(args, cwd, **k):
+        code, found, said = stand_in(args, cwd, **k)
+        if args[0] == "accept":
+            late = _check(exit=None, passed=False, timed_out=True, timeout=300)
+            return 1, {"passed": False, "timed_out": True, "checks": [late]}, said
+        return code, found, said
+
+    monkeypatch.setattr(factory, "_sdlc", timed_out)
+    STEPS[kind](root)
+    assert _history(root) == [], capfd.readouterr()
+    monkeypatch.setattr(factory, "_sdlc", stand_in)
+    for _ in range(factory.HISTORY_MIN):
+        assert STEPS[kind](root) == 0, capfd.readouterr()
+    rows = _history(root)
+    assert [(r["step"], r["level"]) for r in rows] == [(kind, level)] * factory.HISTORY_MIN
+    cores = factory.machine_pool.measured_cores(rows, kind, level)
+    assert cores is not None
+    fixed = factory.run_records.step_weight("accept", 6)
+    assert factory.machine_pool.fit_weight(cores, 6, fixed) == 1 < fixed
 
 
 def test_history_trim_keeps_recent_rows_per_step(tmp_path, monkeypatch) -> None:

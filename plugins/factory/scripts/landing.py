@@ -2411,15 +2411,19 @@ def cmd_precheck(root: Path, ident: str) -> int:
     # An accept's weight in the machine's pool (355 R4), its wait never in `since` (R9); past
     # the wait, a refusal with no attempt recorded (R8), only the wait's own row (359 R10).
     machine = factory.load_config(root)[0]["machine"]
+    done: dict = {}
     try:
         with factory.machine_pool.machine_slots(
-            root, machine, folder.name, "accept", "normal", step="precheck", record=folder
-        ):
+            root, machine, folder.name, "accept", "normal", step="precheck", record=folder,
+            done=done,
+        ):  # fmt: skip
             since = factory._utc_now()
             cpus = factory.accept_share(machine)
             found, why = factory._accept_attempt(
                 root, folder, build, factory.run_records.PRECHECK_BY, cpus
             )
+            # A short run whose checks all gave an exit still teaches the history (574).
+            done["ran"] = not why and factory.accept_ran(found)
     except factory.SlotWaitExpired as e:
         why = f"{e}, so no check ran and no attempt was recorded"
     if why:
