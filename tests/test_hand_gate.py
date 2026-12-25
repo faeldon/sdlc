@@ -780,7 +780,9 @@ def test_the_hand_gate_admits_by_fixed_weight_alone(repo, capsys, monkeypatch) -
     finally:
         for fd in fds:
             os.close(fd)
-    for path in (ROOT / "scripts" / "sdlc.py", ROOT / "scripts" / "run_records.py"):
+    # 561 R9: `retro.py` too, whose `tune` gives what each step used from the records alone.
+    for name in ("sdlc.py", "run_records.py", "retro.py"):
+        path = ROOT / "scripts" / name
         text = path.read_text(encoding="utf-8")
         assert factory.MACHINE_HISTORY not in text and "getloadavg" not in text, path.name
 

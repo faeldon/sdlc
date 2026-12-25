@@ -19,7 +19,7 @@ of building, by hand or by the factory, ends at the same ship and close. `/sdlc:
 flowchart TD
   update["/sdlc:update, when a session says a release is out<br/>calls: config, update<br/>runs: claude plugin update, per install"] --> wupdate["WAIT: /sdlc:update"]
   wupdate -->|restart Claude Code| setup
-  setup["/sdlc:setup, once a repo<br/>calls: config, readiness, drift, update --installed, record, setup-commit, reset, vet<br/>writes: .sdlc/config.toml, the process and review docs"]
+  setup["/sdlc:setup, once a repo<br/>calls: config, readiness, drift, update --installed, record, setup-commit, reset, vet, tune, next-entry, inbox-commit<br/>writes: .sdlc/config.toml, the process and review docs, with tune seeds in the register"]
   setup --> wsetup["WAIT: /sdlc:setup"]
   uninstall["/sdlc:uninstall<br/>calls: config, uninstall<br/>removes what setup wrote"] --> wuninstall["WAIT: /sdlc:uninstall"]
   seeds["inbox.md: seeds"] --> intent

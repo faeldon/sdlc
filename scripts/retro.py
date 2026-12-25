@@ -4,8 +4,9 @@
 its own names right after: every helper this code shares with the rest of the process (`_git`,
 `load_config`, `closed_changes`, `inbox_entries` …) is read as `sdlc.<name>` when it runs, so a
 test's stand-in on the loaded `sdlc` module reaches it. Unlike `metrics.py` and `indicators.py` it
-is not pure, and it is never run on its own: `sdlc.py retro` and `sdlc.py retro-commit` are its
-commands. The tests call this file's own names as `sdlc.retro.<name>`.
+is not pure, and it is never run on its own: `sdlc.py retro`, `retro-commit`, `tune` (each config
+key beside its figures, for `/sdlc:setup tune`), `hosts` and `harness` are its commands. The tests
+call this file's own names as `sdlc.retro.<name>`.
 
 In the plugin's own repo alone, with a host list (`.sdlc/hosts.local`, gitignored), it also reads
 the host repos the list names, by git reads alone (`hosts_figures()`). Every figure from them is a
@@ -881,6 +882,11 @@ def _stop_target(totals: dict, allowance: int) -> int | None:
     return required + allowance if isinstance(required, int) else None
 
 
+def _summary_group(c: dict) -> str:
+    """The group `metrics_summary()` counts a measured change in: its tier and way of running."""
+    return f"tier {c['tier']}, {c['metrics'].get('mode') or 'manual'}"
+
+
 def metrics_summary(changes: list[dict], allowance: int | None = None) -> dict:
     """What the `Close` trailers of the changes in range add up to: per tier and way of running,
     the median of each total, its stop target and the stops over it, tokens and agent time per
@@ -901,8 +907,7 @@ def metrics_summary(changes: list[dict], allowance: int | None = None) -> dict:
     groups: dict[str, dict] = {}
     for c in captured:
         m = c["metrics"]
-        key = f"tier {c['tier']}, {m.get('mode') or 'manual'}"
-        g = groups.setdefault(key, {"changes": [], "findings": _no_findings()})
+        g = groups.setdefault(_summary_group(c), {"changes": [], "findings": _no_findings()})
         g["changes"].append(m)
         _add_findings(g["findings"], c.get("findings") or {})
     out: dict = {
@@ -3945,8 +3950,8 @@ def scorecard(
 
 def _memoised(fn):
     """`fn` run under `sdlc.git_memo()` (429 R11), so one call reads each record once: worn by
-    `retro()`, `retro_report()` and `retro_insights()` alone. `sdlc.git_memo` is read as the
-    call starts, so a test's stand-in reaches it."""
+    `retro()`, `retro_report()`, `retro_insights()` and `tune()` alone. `sdlc.git_memo` is read as
+    the call starts, so a test's stand-in reaches it."""
 
     @functools.wraps(fn)
     def call(*args, **kwargs):
@@ -7215,6 +7220,308 @@ def cmd_retro(
     out = _lean_out(retro(home, cfg), metrics)
     print(json.dumps(out, indent=2, ensure_ascii=False, default=str))
     return 0 if parsed else 1
+
+
+# ---------------------------------------------------------------- tune: each key and its figures
+
+# The keys that decide what a review or a gate checks (561): changing one can change it, which the
+# model judges and the person sees; never a claim that a given edit does.
+GUARDS_REVIEW = frozenset({
+    "commands.check", "commands.round_check", "commands.land_rest", "commands.build",
+    "commands.build_when", "docs.review", "docs.policy", "docs.context", "docs.reviewed",
+    "review.sensitive", "review.irreversible", "cases.scope", "cases.run",
+})  # fmt: skip
+LAND_REST_NOTE = (
+    "round_check is set and this isn't: a round check's gate is never reused, so a landing's gate "
+    "runs check whole"
+)
+SENSITIVE_NOTE = (
+    "no path is listed, so every factory run reviews at full depth: a first entry deepens the "
+    "changes touching it and gives every other run the light depth"
+)
+
+
+def _tune_notes(home: Path, cfg: dict) -> dict[str, str]:
+    """The facts two keys' values don't show, by key (561 R10), each only while it holds."""
+    notes = {}
+    if cfg["commands"]["round_check"] and not cfg["commands"]["land_rest"]:
+        notes["commands.land_rest"] = LAND_REST_NOTE
+    if not cfg["review"]["sensitive"] and sdlc.factory_enabled(home)[0]:
+        notes["review.sensitive"] = SENSITIVE_NOTE
+    return notes
+
+
+# The figures no record holds (561 R5), by the key each would sit under, None for `overall`: each
+# its name and why, said whether or not the repo has a history.
+NEVER_RECORDED = (
+    ("commands.check", "a builder's own check runs, seconds",
+     "no record times a check the builder runs in its own session"),
+    ("commands.check", "ship's own run of check, seconds",
+     "ship runs it in its session, and only its pass is recorded"),
+    ("commands.build", "ship's own run of build, seconds",
+     "ship runs the slow gate in its session, and nothing times it"),
+    (None, "slot waits per command, seconds",
+     "a wait names its step, `command` for any an agent ran, never which command waited"),
+)  # fmt: skip
+
+
+def _tune_row(figure: str, value: object, n: int | None, of: str, why: str) -> dict:
+    """One figure of `tune` (561 R2): its value, the `n` it was taken over and what `n` counts;
+    or, with nothing to take it over, null and `why`, never a 0."""
+    if n and value is not None:
+        return {"figure": figure, "value": value, "n": n, "of": of}
+    return {"figure": figure, "value": None, "n": 0, "unmeasured": why}
+
+
+def _tune_window(home: Path, trunk: str | None) -> list[dict]:
+    """The last `ARCH_LOOKBACK` closed changes, across retrospectives (561 R7): listed first, then
+    read from the `Close` before them, so a long history isn't read whole."""
+    listed = sdlc.closed_changes(home, None, trunk, read=False)
+    before = listed[-ARCH_LOOKBACK - 1]["close_sha"] if len(listed) > ARCH_LOOKBACK else None
+    return sdlc.closed_changes(home, before, trunk)
+
+
+def _host_rows(home: Path, cfg: dict) -> dict[str, list[dict]]:
+    """The three host commands only `retro` runs (561 R6): the indicator rows the last
+    retrospective's report holds, each `[name, unit, value]`, one that doesn't read left out; the
+    other two have none."""
+    since = sdlc.last_retrospective(home, cfg["git"]["base"])
+    found = _last_rows(home, since)["indicators"]
+    rows = [[name, unit, v] for (name, unit), v in found.items() if v is not None]
+    why = {
+        key: f"retro.{key} is unset" if not cfg["retro"][key]
+        else "a retrospective runs it, and no report keeps what it printed"
+        for key in HOST_COMMANDS
+    }  # fmt: skip
+    if cfg["retro"]["indicators"]:
+        why["indicators"] = (
+            "the last retrospective's report holds no indicator row" if since
+            else "no retrospective has run it yet"
+        )  # fmt: skip
+    return {
+        "retro.indicators": [_tune_row("the last retrospective's indicators", rows, len(rows),
+                                       "rows", why["indicators"])],
+        "retro.evidence": [_tune_row("what it printed", None, 0, "", why["evidence"])],
+        "retro.test_times": [_tune_row("test times", None, 0, "", why["test_times"])],
+    }  # fmt: skip
+
+
+def _tune_figures(
+    home: Path, cfg: dict, changes: list[dict], pipe: dict
+) -> tuple[dict[str, list[dict]], list[dict]]:
+    """Every row of `tune`, by key, and the `overall` ones (561 R3 to R6): picked from `pipe`
+    (`_pipeline()`'s, with no window before), `metrics_summary()` and `lead_view()`, never worked
+    out again, but the hand gate's, read from each change's own record. A figure of the history's
+    is unmeasured with the one reason when there is no base branch or no closed change."""
+    trunk = cfg["git"]["base"]
+    gone = None if changes else sdlc.trunk_refusal(home, trunk) or "no change has closed here yet"
+
+    def row(figure: str, value: object, n: int | None, of: str, why: str) -> dict:
+        return _tune_row(figure, value, n, of, gone or why)
+
+    def spread(figure: str, got: dict, of: str, why: str) -> dict:
+        return row(figure, {k: got[k] for k in ("median", "p85")}, got["n"], of, why)
+
+    def cores(figure: str, step: str) -> dict:
+        got = pipe["use"]["steps"].get(step) or {"cores": None, "share": None, "changes": 0}
+        known = got["cores"] is not None and got["share"] is not None
+        value = {k: got[k] for k in ("cores", "share", "ratio")} if known else None
+        return row(figure, value, got["changes"], "changes",
+                   f"no factory change recorded what its {step} step used")  # fmt: skip
+
+    def touching(key: str) -> dict:
+        listed = cfg["review"][key]
+        paths = [sdlc.change_paths(home, c) for c in changes] if listed else []
+        touched = sum(bool(sdlc.risk_paths(p, listed)) for p in paths)
+        value = {"changes": touched, "share": _share(touched, len(changes))} if listed else None
+        return row("changes touching the list as set now", value, len(changes), "changes",
+                   f"review.{key} is empty, so no change can touch it")  # fmt: skip
+
+    gates, gated = pipe["gates"]["window"], pipe["landing"]["gated"]
+    hand = [a for c in changes for a in sdlc.run_records.read_gate_attempts(
+        _records_at(home, c)[0](sdlc.run_records.HAND_GATE.as_posix()) or "")]  # fmt: skip
+    timed = {
+        "round gate": gates["round"], "landing gate": gates["land"],
+        "hand gate": _gate_figure([(a, None) for a in hand]),
+        "round check": gates["round_check"],
+    }  # fmt: skip
+
+    def gate(name: str) -> list[dict]:
+        return [
+            spread(f"{name}, seconds", timed[name]["seconds"], "attempts",
+                   f"no {name} attempt recorded its seconds"),
+            spread(f"{name}, slot wait in seconds", timed[name]["wait"], "attempts",
+                   f"no {name} attempt recorded a wait"),
+        ]  # fmt: skip
+
+    checked, depth, saved = pipe["round_check"], pipe["depth"], gated["saved_s"]
+    kinds = {k: v for k, v in gated["kinds"].items() if k != "n"}
+    slow = cores("slow gate at a landing, cores used against its share", "build")
+    keys = {
+        "commands.check": [
+            *gate("round gate"), *gate("landing gate"), *gate("hand gate"),
+            cores("gate, cores used against its share", "gate"),
+        ],
+        "commands.round_check": [
+            *gate("round check"),
+            row("changes a landing's gate put back after a round check",
+                {"changes": checked["missed"], "rate": checked["rate"]}, checked["n"], "changes",
+                "no landed change's round gate ran a round check"),
+        ],
+        "commands.land_rest": [
+            row("landings by how they were gated", kinds, gated["kinds"]["n"], "landings",
+                "the factory landed no change"),
+            *(row(f"{name} at a landing, median seconds", gated["seconds"][name]["median"],
+                  gated["seconds"][name]["n"], "attempts", f"no landing's gate ran {name}")
+              for name in ("check", "land_rest")),
+            row("seconds saved by reusing round gates, an estimate", saved["estimate"], saved["n"],
+                "landings", "no landing reused a round's gate" if not saved["n"]
+                else "no landing's gate ran whole, so there is nothing to compare with"),
+        ],
+        "commands.build": [slow],
+        "commands.build_when": [slow],
+        "review.sensitive": [
+            row("factory runs by the depth they reviewed at",
+                {"full": depth["full"], "light": depth["light"], "full_share": depth["share"]},
+                depth["n"], "changes", "no factory change recorded its depth"),
+            touching("sensitive"),
+        ],
+        "review.irreversible": [touching("irreversible")],
+        **_host_rows(home, cfg),
+    }  # fmt: skip
+    summary = metrics_summary(changes, cfg["metrics"]["stop_allowance"])
+    keys["metrics.stop_allowance"], within = _group_rows(changes, summary, row)
+    overall = [*_lead_rows(lead_view(changes), row), *_wait_rows(pipe, spread, row), *within]
+    for key, figure, why in NEVER_RECORDED:
+        (keys[key] if key else overall).append(_tune_row(figure, None, 0, "", why))
+    return keys, overall
+
+
+def _group_rows(changes: list[dict], summary: dict, row) -> tuple[list[dict], list[dict]]:
+    """`metrics_summary()`'s rows for `tune`, by tier and way: the stops against their target,
+    and, for `overall`, the prompts, the stops beyond the approvals and the rework within a
+    change. Each `n` counts the changes holding the figure, never the group's size."""
+    held: dict[str, list[dict]] = {}
+    for c in changes:
+        if (c.get("metrics") or {}).get("totals"):
+            held.setdefault(_summary_group(c), []).append(c["metrics"])
+    none = "no closed change's numbers hold it"
+    stops, first, rework = [], [], []
+    for name, g in summary["groups"].items():
+        ms, median = held[name], g["median"]
+        stops.append(row(
+            f"stops against their target, {name}",
+            None if median["stops"] is None
+            else {"stops": median["stops"], "target": g["target"], "over": median["over"]},
+            sum(isinstance(m["totals"].get("stops"), int) for m in ms), "changes", none,
+        ))  # fmt: skip
+        first.append(row(
+            f"every stage first time, {name}", g["in_change"]["all_first"],
+            sum(bool((m.get("happy") or {}).get("of")) for m in ms), "changes", none,
+        ))  # fmt: skip
+        rework.append(row(
+            f"rework within a change, {name}, medians", g["in_change"]["rework"],
+            sum(bool(m.get("rework")) for m in ms), "changes", none,
+        ))  # fmt: skip
+    prompts, extra = summary["prompts"], summary["extra"]
+    asked = {k: sum(p[k] for p in prompts["names"].values()) for k in ("asked", "rejected")}
+    return stops or [row("stops against their target", None, 0, "", none)], [
+        row("tool prompts", asked, prompts["recorded"], "changes", none),
+        row("stops beyond a change's approvals, by kind",
+            {k: v["count"] for k, v in extra["kinds"].items()}, extra["recorded"], "changes", none),
+        *(first or [row("every stage first time", None, 0, "", none)]),
+        *(rework or [row("rework within a change, medians", None, 0, "", none)]),
+    ]  # fmt: skip
+
+
+def _lead_rows(lead: dict, row) -> list[dict]:
+    """`lead_view()`'s rows for `tune`: the lead time by way, `unknown` only when a change has it,
+    and each part's share of it, then each cause's of the idle time and of a ready change's wait."""
+    none = "no closed change's Sdlc-Lead line holds it"
+    rows = [
+        row(f"lead time, {way}, minutes", {k: got[k] for k in ("median", "p85")}, got["n"],
+            "changes", none)
+        for way, got in lead["ways"].items() if got["n"] or way != "unknown"
+    ]  # fmt: skip
+    for said, names, shares in (
+        ("share of lead time", LEAD_NAMES, lead["shares"]),
+        ("share of idle time", IDLE_NAMES, lead["idle_causes"]),
+        ("share of a ready change's wait", READY_NAMES, lead["ready_causes"]),
+    ):
+        for key, name in names.items():
+            got = shares.get(key) or {"share": None, "changes": 0}
+            rows.append(row(f"{said}, {name}", got["share"], got["changes"], "changes", none))
+    return rows
+
+
+def _wait_rows(pipe: dict, spread, row) -> list[dict]:
+    """The factory changes' waits for the machine, by step and by cause, and their red round
+    gates, for `tune`. A change that recorded no wait is no wait of 0."""
+    machine, red = pipe["machine"], pipe["red_gate"]
+    why = "no factory change recorded a wait for the machine"
+    built = sum(1 for c in pipe["changes"] if c["gates"]["round"])
+    return [
+        *(spread(f"waits for the machine, {step}, seconds", got["seconds"], "rows", why)
+          for step, got in machine["steps"].items()),
+        row("waits for the machine by cause, seconds",
+            {**machine["seconds"], "dominant": machine["dominant"]}, machine["changes"], "changes",
+            why),
+        row("red round gates", {k: red[k] for k in ("red", "builds", "rate")}, built, "changes",
+            "no factory change recorded a round gate"),
+    ]  # fmt: skip
+
+
+@_memoised
+def tune(home: Path, cfg: dict) -> dict:
+    """Each config key with its value, its default, whether the host's file sets it, and the
+    figures the repo's history holds for it (561), for `/sdlc:setup tune`. It proposes, ranks and
+    scores nothing. Read-only: git reads and files alone, no host command, no network."""
+    data = sdlc._config_data(home)[0] or {}
+    notes = _tune_notes(home, cfg)
+    changes = _tune_window(home, cfg["git"]["base"])
+    pipe = _pipeline(home, changes, None)
+    figures, overall = _tune_figures(home, cfg, changes, pipe)
+    keys = []
+    for section, defaults in sdlc.CONFIG_KEYS.items():
+        for key, default in defaults.items():
+            name = f"{section}.{key}"
+            if name in sdlc.RETIRED_KEYS:
+                continue
+            table = data.get(section)
+            entry = {
+                "key": name, "value": cfg[section][key], "default": default,
+                "set": isinstance(table, dict) and key in table,
+                "guards_review": name in GUARDS_REVIEW,
+                "figures": figures.get(name, []),
+            }  # fmt: skip
+            keys.append(entry | ({"note": notes[name]} if name in notes else {}))
+    return {
+        "window": {
+            "changes": len(changes), "of": ARCH_LOOKBACK,
+            "factory": pipe["factory"], "by_hand": pipe["by_hand"],
+            "first": changes[0]["name"] if changes else None,
+            "last": changes[-1]["name"] if changes else None,
+        },
+        "keys": keys,
+        "overall": overall,
+    }  # fmt: skip
+
+
+def cmd_tune(root: Path) -> int:
+    """`tune()` of the main checkout as JSON, a key or an `overall` row a line, which keeps it
+    short enough in most repos to show whole in a session. Writes nothing. Exit 1, saying why, when
+    the config won't parse: no value it gave could be trusted."""
+    home = sdlc.main_root(root)
+    cfg, warnings, parsed = sdlc.load_config(home)
+    if not parsed:
+        return sdlc._refused(warnings[0])
+    parts = []
+    for name, part in tune(home, cfg).items():
+        rows = [json.dumps(r, ensure_ascii=False) for r in (part if isinstance(part, list) else [])]
+        said = "[\n" + ",\n".join(rows) + "\n]" if rows else json.dumps(part, ensure_ascii=False)
+        parts.append(f'"{name}": {said}')
+    print("{" + ",\n".join(parts) + "}")
+    return 0
 
 
 # What a retrospective may change on an entry already in the register: its rank and its theme.

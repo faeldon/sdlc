@@ -142,7 +142,8 @@ HELP_ORDER = (
     "checks", "findings", "accept", "gate", "cases", "run-cases", "drop", "upgrade", "base",
     "resolve", "close", "deployed", "pr-check", "sync", "lookup", "config", "readiness", "drift",
     "record", "setup-commit", "reset", "update",
-    "uninstall", "context", "unreleased", "release", "publish", "retro", "retro-commit", "board",
+    "uninstall", "context", "unreleased", "release", "publish", "retro", "retro-commit", "tune",
+    "board",
 )  # fmt: skip
 
 
@@ -1101,7 +1102,7 @@ def repo_root() -> Path:
 
 
 # What git has been asked while `git_memo()` holds it open, keyed by root and argv (429 R11), else
-# None. Opened only by the retrospective's `retro()`, `retro_report()` and `retro_insights()`.
+# None. Opened only by `retro.py`'s `retro()`, `retro_report()`, `retro_insights()` and `tune()`.
 _GIT_MEMO: dict | None = None
 # The git verbs whose answer depends on refs and objects alone, which the memo keeps; and those
 # that read the working tree or the index, which it never keeps. Copies of `factory.py`'s.
@@ -11480,6 +11481,15 @@ def cli_retro(root: Path, home: Path, args) -> int:
 
 
 @command(
+    "tune",
+    "each config key with its value, its default and the figures this repo's history holds for "
+    "it, as JSON; writes nothing and runs no host command",
+)
+def cli_tune(root: Path, home: Path, args) -> int:
+    return retro.cmd_tune(root)
+
+
+@command(
     "hosts",
     "the host repos the retrospective reads, from the plugin's own repo's host list, with their "
     "paths and where each was read, and the installed repos the list doesn't name; writes nothing "
@@ -14209,6 +14219,7 @@ def _task_names(root: Path) -> list[tuple[str, str]]:
 READ_ONLY = (
     "status", "vet", "config", "next", "undone", "checks", "context", "readiness", "unreleased",
     "drift", "next-entry", "bugs", "intake", "closes", "preflight", "nits", "findings", "groups",
+    "tune",
 )  # fmt: skip
 ALLOW_RULES = [f"Bash(uv run --quiet --script */scripts/sdlc.py {c} *)" for c in READ_ONLY]
 # The one Claude Code `ask` rule setup offers (428): `new` opens a change, and a public issue with

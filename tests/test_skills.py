@@ -337,7 +337,7 @@ PREVIEW_NAMES = {
     "sdlc:spec": ["`## Requirements`"],
     "sdlc:close": ["the commit", "`deletes`", "`push.unpushed.ahead`", "`cleanup`"],
     "sdlc:drop": ["`## Dropped`", "paths"],
-    "sdlc:setup": ["path", "diff"],
+    "sdlc:setup": ["path", "diff", "seed"],
     "sdlc:release": ["notes", "files", "tag"],
     "sdlc:publish": ["`unpushed.ahead`", "tag", "command"],
     "sdlc:retro": ["status changes", "seed's heading line"],
@@ -1630,6 +1630,13 @@ def test_setup_s_skill_stays_under_its_budget() -> None:
     """A rerun on a set-up repo reads `SKILL.md` alone: what only drafting needs is in drafts.md."""
     lines = len(BY_ID["sdlc:setup"].read_text(encoding="utf-8").splitlines())
     assert lines <= 150, f"setup's SKILL.md is {lines} lines"
+
+
+def test_tune_s_side_file_stays_short() -> None:
+    """561 R12: `tune.md` holds the goal, the outlets and the order of the writes: the figures are
+    the script's, so prose saying what to read has nothing to add."""
+    lines = (ROOT / "skills" / "setup" / "tune.md").read_text(encoding="utf-8").splitlines()
+    assert len(lines) <= 70, f"setup's tune.md is {len(lines)} lines"
 
 
 def test_setup_learns_where_its_risky_path_candidates_live() -> None:

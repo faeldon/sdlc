@@ -9,7 +9,7 @@ plan.
 
 | Skill | When |
 |---|---|
-| `/sdlc:setup` | once per repo, and after each update: set it up, or refresh what the update changed |
+| `/sdlc:setup` | once per repo, and after each update: set it up, or refresh what the update changed; with `tune`, once changes have closed: fit the settings to how they ran |
 | `/sdlc:status` | any time: where every change stands, and your next steps, numbered, each with its command. Read-only |
 | `/sdlc:dashboard` | to watch it: a live board of every open change in your browser, on localhost, with the register's open seeds a click away and any seed the factory is drafting. Read-only |
 | `/sdlc:intent` | to start a change: say why, in your words; it gets its own worktree and branch |
@@ -87,6 +87,11 @@ anything slow worth checking separately, what a design here must never break), a
 It writes after one approval, and that yes also commits what it wrote, only those paths, on your
 base branch (`Set the repo up for the sdlc plugin`); it never pushes the base branch. Run
 `/sdlc:setup` again any time to check the repo is still set up.
+
+Once some changes have closed, `/sdlc:setup tune` reads how they ran (gate times, waits, stops) and
+proposes what would make the next ones faster without weakening review: settings to change, and
+seeds for the code a setting needs first. Nothing is written until you say yes. See
+[Fitting the settings to your history](docs/REFERENCE.md#fitting-the-settings-to-your-history-sdlcsetup-tune).
 
 `docs/` stays yours: the plugin's own documents live in `.sdlc/`.
 

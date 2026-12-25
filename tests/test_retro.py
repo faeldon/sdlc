@@ -791,7 +791,7 @@ def test_prose_counts_each_of_the_plugins_skills(tmp_path: Path, monkeypatch) ->
     setup = prose["skills"]["setup"]
     skill = (ROOT / "skills" / "setup" / "SKILL.md").read_text(encoding="utf-8")
     assert setup["lines"] == len(skill.splitlines())
-    assert set(setup["branches"]) == {"drafts.md", "pull-request.md"}
+    assert set(setup["branches"]) == {"drafts.md", "pull-request.md", "tune.md"}
     assert prose["sdlc_py_lines"] > 1000
 
 

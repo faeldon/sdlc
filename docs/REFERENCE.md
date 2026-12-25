@@ -1083,6 +1083,45 @@ uncommitted edits, so history keeps everything it removes. It leaves `.sdlc/work
 `CLAUDE.md` (listing their lines that name the plugin), the tracker's issues, tags and history,
 and commits nothing. A later setup numbers on from that history.
 
+### Fitting the settings to your history: `/sdlc:setup tune`
+
+The keys that make changes faster (`round_check` with `land_rest`, the `[review]` lists that decide
+depth) help only where your changes spend their time. **`sdlc.py tune`** (read-only, JSON) sets each
+config key beside what your history holds for it: the last 30 closed changes, across
+retrospectives, and the last retrospective's report. It makes git reads alone: it runs none of your
+commands, reaches no network, and never prints a change's own numbers.
+
+- **`window`**: how many changes were read (`changes`, at most `of`), how many the factory built and
+  how many were built by hand, and the first and last by name.
+- **`keys`**: every key, with its `value` as resolved, its `default`, whether your file `set`s it,
+  `guards_review` (changing it can change what a review or a gate checks) and its `figures`. A
+  `note` appears in two cases: `commands.land_rest` while `round_check` is set and it isn't, since a
+  round check's gate is then never reused at a landing; and `review.sensitive` while it is empty
+  and the factory is enabled, since every run then reviews at full depth and a first entry gives
+  each run that misses it the light one.
+- **`overall`**: what no one key decides: lead time and its shares, what idle and ready time waited
+  on, waits for the machine, red round gates, prompts, stops, and rework within a change.
+
+A figure is measured, `{figure, value, n, of}`, `n` counting what it was taken over (`attempts`,
+`changes`, `landings` or `rows`), or `{figure, value: null, n: 0, unmeasured}`, saying why: unknown,
+never zero. Four are always unmeasured, since no record holds them: a builder's own check runs,
+ship's own runs of `check` and `build`, and slot waits per command. A key with `figures: []` is one
+this version has no figure for. `retro.evidence`, `retro.indicators` and `retro.test_times` run only
+in a retrospective: `tune` shows the indicator rows its last report holds, each
+`[name, unit, value]`, and no output of the other two. The factory's own settings,
+`[machine] slots` among them, aren't in it.
+
+With a config that won't parse, `tune` says why and exits 1.
+
+**`/sdlc:setup tune`** reads that and proposes three kinds of change, each citing its figure and
+`n`: a config edit that works on its own; a seed for a change to your code, which carries any key
+that needs that code, so a gate is never pointed at a command that isn't there yet; and a gap in the
+plugin, as a `/sdlc:bug` line for you to type. One that would make a review check less is marked
+`lightens review:`, with what is no longer checked. Its one question names each path and each seed.
+After a yes the seeds are committed first (`File <ids>`, by `inbox-commit`), then the config
+(`Refresh the sdlc setup for <plugin version>`, by `setup-commit`): two commits, neither pushed.
+With nothing worth changing it says so, asks nothing and writes nothing.
+
 ## `.sdlc/work/` and worktrees
 
 **The change folder** is `.sdlc/work/`, beside the rest of what the plugin keeps, so adopting it

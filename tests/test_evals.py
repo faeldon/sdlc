@@ -94,6 +94,18 @@ def test_the_set_up_fixture_is_complete(tmp_path: Path) -> None:
     assert out["unset"] == ["commands.build", "commands.scan"]
 
 
+@pytest.mark.parametrize(
+    "settings",
+    [".claude/settings.json", *(f"evals/fixtures/{f}/change/.claude/settings.json"
+                                for f in ("set-up", "product"))],
+)  # fmt: skip
+def test_every_settings_copy_holds_every_rule(settings: str) -> None:
+    """561 R11: this repo's shared settings and each fixture's copy hold every read-only rule, so
+    a command added to `READ_ONLY` is added to all three."""
+    allow = json.loads((ROOT / settings).read_text(encoding="utf-8"))["permissions"]["allow"]
+    assert [r for r in sdlc.ALLOW_RULES if r not in allow] == []
+
+
 def test_a_fixture_never_names_a_missing_one() -> None:
     """An `extends` that names no fixture would scaffold a half-built change: refused."""
     for fixture in FIXTURES[1:]:

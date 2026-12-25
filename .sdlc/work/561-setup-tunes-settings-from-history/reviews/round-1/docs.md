@@ -1,0 +1,6 @@
+VERDICT: PASS
+
+## Notes
+- NIT: AGENTS.md:311-325: the rewording drops two true statements: that a wrong `complete` skips a host's setup without a word, and the "staged by literal pathspec" detail of `setup-commit`. The spec (line 110) asks for a reword within the section's length limit, so this is deliberate. {docs S low}
+- Done well: the new REFERENCE.md section (*Fitting the settings to your history*) matches the intent's contract. It covers read-only and no host command, `unmeasured` rather than zero, the three kinds of proposal, the seeds-then-config commit order, and the `lightens review:` marking. The README anchor resolves to that heading. FEATURES.md, PROCESS.md, CONTRIBUTING.md's side-file row and AGENTS.md's *Setup* paragraph all name `tune`. I found no doc line the diff makes false.
+- Read: the intent, spec lines on docs and budgets, and the diffs of AGENTS.md, README.md, docs/CONTRIBUTING.md, docs/FEATURES.md, docs/PROCESS.md and docs/REFERENCE.md. I also grepped `skills/setup/SKILL.md` and `scripts/sdlc.py` for `tune`. I did not run `tune`. I did not check REFERENCE.md's claims about `tune`'s output fields (`window`, `keys`, `overall`, the `note` cases) against `scripts/retro.py`, or the two commit subjects against the code.

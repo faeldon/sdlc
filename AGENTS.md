@@ -265,7 +265,8 @@ state like the main lock, not an artifact, and dirties no checkout; on a deep di
 keeps each path's content as an unreferenced blob (`hash-object -w`), which `git gc` prunes. The
 factory makes one more, `land-check --asking`'s record of what the landing question shows
 (`LAND_SHOWN`, `landing.write_shown()`). `update` writes and reaches the network, so it is not in
-`READ_ONLY`. REFERENCE.md, *After an update*.
+`READ_ONLY`. `/sdlc:setup tune` reads `sdlc.py tune` (`retro.tune()`). REFERENCE.md, *After an
+update*.
 
 **Output checks: `artifact_gaps()`.** A plain request is the person's consent to the step it
 names, so no hook stands between a model and a skill's step; the script checks what a step
