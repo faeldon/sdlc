@@ -285,3 +285,18 @@ test id (ruff, plugin validate). The new tip after an ejection still gets the fu
 2026-12-25: train 2 ran 4 full gates of 6–7 minutes each to find one failing test in 559.
 Theme: landing
 Raised 2026-12-25.
+
+## [2026-12-25-7] [idea] The builder writes a comment only where the code can't say it
+
+The builder writes a comment only where the code can't say it, and the code reviewer asks for any
+other one to be removed. Allowed: an external reference (a URL, an upstream bug), a constraint the
+code can't show (platform, performance, an invariant held elsewhere), or a pointer to the
+requirement that sets it (490 R1). Not allowed: restating the code or a docstring, history or
+narration, or a shortcut's justification, which is a DECISION or a note instead. The code
+reviewer's CHANGE line sends an unneeded comment back to rework, so it is removed in the change,
+never filed. Only what a change adds is judged. This is a prescription because no tool can judge
+whether a comment is needed: a grep for excuse wording found 1 hit in the repo, a false positive.
+Seen 2026-12-25: the last 20 landed changes added 315 comment lines, 17% of them citing a change,
+a requirement or a URL.
+Theme: simplification
+Raised 2026-12-25.
