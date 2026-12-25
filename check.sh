@@ -4,29 +4,34 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-# `--round` is a factory build round's gate, this repo's `[commands] round_check` (445): the same
+# `--round` is a factory build round's gate (445), which this repo's `[commands] round_check`
+# runs here or, with `--remote` below, on GitHub Actions: the same
 # steps, with pytest told `--round`, which leaves out the slow scratch-repo tests
 # `tests/round_gate.py` names unless the round's changed paths (`SDLC_CHANGED`) hold one of their
-# triggers. `--rest` is this repo's `[commands] land_rest` (484): pytest alone, told `--rest`,
-# which runs exactly what `--round` left out for the same `SDLC_CHANGED`, for a landing that
-# reuses the round's gate on the tree it passed. The lint, the format check and the validates
-# already ran there. `--failed` is this repo's `[commands] bisect_check` (564): a bisected prefix
-# of a landing train whose tip's gate was red, told that gate's record (`SDLC_RED_GATE`, attempt
-# `SDLC_RED_ATTEMPT`). When `tests/failed_gate.py` can name the test ids that failed there, pytest
-# alone runs, told `--failed`, which keeps only those ids; when it can't (a failure outside pytest,
-# an error, fewer ids than pytest's count, no record), every step runs, as a plain run. Its pass
-# settles only the bisect: the train's tip is always gated by `check`. Run plainly, as CI, ship
-# and every other landing run it, nothing is left out. Any other argument is refused before a step
-# runs.
+# triggers. `--rest` (484) is pytest alone, told `--rest`, which runs exactly what `--round` left
+# out for the same `SDLC_CHANGED`: a landing's `[commands] land_rest`, which this repo no longer
+# sets (565), so it runs by hand. `--failed` is this repo's `[commands] bisect_check` (564): a
+# bisected prefix of a landing train whose tip's gate was red, told that gate's record
+# (`SDLC_RED_GATE`, attempt `SDLC_RED_ATTEMPT`). When `tests/failed_gate.py` can name the test ids
+# that failed there, pytest alone runs, told `--failed`, which keeps only those ids; when it can't
+# (a failure outside pytest, an error, fewer ids than pytest's count, no record), every step runs,
+# as a plain run. Its pass settles only the bisect: the train's tip is always gated by `check`.
+# Run plainly, as CI, ship and every landing run it, nothing is left out.
+# `--round --remote` is the round gate run on GitHub Actions on the private gate mirror (565):
+# `tests/remote_gate.py run` runs the lint, the format check and `pytest --round` there; its 0
+# leaves only the validates to run here, its 75 (the remote couldn't run) runs the `--round` gate
+# here, and any other exit fails the gate. Any other argument is refused before a step runs.
 round=()
 rest=false
 failed=false
-case "$#:${1-}" in
-  0:) ;;
-  1:--round) round=(--round) ;;
-  1:--rest) rest=true ;;
-  1:--failed) failed=true ;;
-  *) echo "usage: ./check.sh [--round | --rest | --failed]" >&2; exit 2 ;;
+remote=false
+case "$#:${1-}:${2-}" in
+  0::) ;;
+  1:--round:) round=(--round) ;;
+  1:--rest:) rest=true ;;
+  1:--failed:) failed=true ;;
+  2:--round:--remote) round=(--round); remote=true ;;
+  *) echo "usage: ./check.sh [--round [--remote] | --rest | --failed]" >&2; exit 2 ;;
 esac
 
 # `SDLC_SCRATCH`, this repo's own and optional, names a folder for the suite's temp files (466):
@@ -53,15 +58,29 @@ if [ "$failed" = true ] && uv run --quiet --group dev python tests/failed_gate.p
   exec uv run --quiet --group dev pytest -q -n "${SDLC_CPUS:-auto}" --dist worksteal --failed
 fi
 
-uv run --quiet --group dev ruff check .
-uv run --quiet --group dev ruff format --check .
-# No tolerance for pytest's exit 5 ("no tests collected"): discovery breaking is a red gate. The
-# tests run across the cores (pytest-xdist), which keeps pytest's exit codes: as many workers as
-# the share of the machine a gate gives in `SDLC_CPUS`, else one per core, with `worksteal`, so a
-# worker that runs out takes queued tests from a busy one. The summary's `skipped` count is
-# expected: the pairs of board states that can't overlap, and the `browser` tests on a machine
-# without Chromium (docs/CONTRIBUTING.md, *The gate*). `pytest -rs` names each reason.
-uv run --quiet --group dev pytest -q -n "${SDLC_CPUS:-auto}" --dist worksteal ${round[@]+"${round[@]}"}
+local_tests=true
+if [ "$remote" = true ]; then
+  status=0
+  uv run --quiet --group dev python tests/remote_gate.py run || status=$?
+  case "$status" in
+    0) local_tests=false ;;
+    75) ;;
+    *) exit "$status" ;;
+  esac
+fi
+
+if [ "$local_tests" = true ]; then
+  uv run --quiet --group dev ruff check .
+  uv run --quiet --group dev ruff format --check .
+  # No tolerance for pytest's exit 5 ("no tests collected"): discovery breaking is a red gate.
+  # The tests run across the cores (pytest-xdist), which keeps pytest's exit codes: as many
+  # workers as the share of the machine a gate gives in `SDLC_CPUS`, else one per core, with
+  # `worksteal`, so a worker that runs out takes queued tests from a busy one. The summary's
+  # `skipped` count is expected: the pairs of board states that can't overlap, and the `browser`
+  # tests on a machine without Chromium (docs/CONTRIBUTING.md, *The gate*). `pytest -rs` names
+  # each reason.
+  uv run --quiet --group dev pytest -q -n "${SDLC_CPUS:-auto}" --dist worksteal ${round[@]+"${round[@]}"}
+fi
 # The sdlc plugin and the marketplace live in one folder here, so one validate covers both. The
 # optional factory is a plugin of its own.
 claude plugin validate --strict .

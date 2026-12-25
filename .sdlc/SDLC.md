@@ -67,20 +67,25 @@ Here the gate is `./check.sh`: ruff, the formatter check, pytest, and `claude pl
 bare scratch repo through `uv run --script`, and `tests/test_archive.py`, which drives GitHub
 through a fake `gh`, so it stays offline. There is no slow gate: nothing here needs a real
 service. Ship's gate and CI's are `./check.sh` in full. A factory build round's gate is
-`./check.sh --round`, which leaves out the slow scratch-repo tests of the landing and the
-retrospective unless the round touches their code (`tests/round_gate.py`). The landing's tip gate
-is `./check.sh` in full, but for a change alone on a base moved by the register alone, whose
-round gate passed on the tree that lands: that gate is reused, and `./check.sh --rest`, the
-landing's `land_rest`, runs what the round left out, so nothing lands without the whole of
-`./check.sh` on its tree. A red tip's bisected prefixes run `./check.sh --failed`, the landing's
-`bisect_check`: only the tests the tip's red record names as failed, or the whole check when it
-can't name them. Its pass only says which change is at fault; the tip is gated by `./check.sh`.
+`./check.sh --round --remote`: `./check.sh --round`, which leaves out the slow scratch-repo tests
+of the landing and the retrospective unless the round touches their code (`tests/round_gate.py`),
+with its lint, format check and pytest run on GitHub Actions on the private mirror the clone's
+`git config gate.mirror` names, and the validates here. It needs the network but is never
+skipped: with no mirror set, or a remote that can't reach its gate steps, the round gate runs
+here (docs/CONTRIBUTING.md, *The round gate off this machine*). Every landing's gate is
+`./check.sh` in full on this machine (no `land_rest`), so nothing lands gated on Linux alone.
+A red tip's bisected prefixes run `./check.sh --failed`, the landing's `bisect_check`: only the
+tests the tip's red record names as failed, or the whole check when it can't name them. Its pass
+only says which change is at fault; the tip is gated by `./check.sh`.
 
 #### Checks only a person runs
 
 `sdlc.py run-cases`, the skills' cases, is a paid model call each time, so it is the person's to
 run and never a requirement's check. So are ship's behaviour check and its UI passes, which run
-only at the person's prompt.
+only at the person's prompt. So is any run of the remote round gate against the real mirror
+(`./check.sh --round --remote` with `gate.mirror` set), which spends its runner minutes, and the
+mirror's setup: its copy of `gate.yml`, the rule protecting its `main`, and the clone's
+`gate.mirror`.
 
 ### Stage 5 — Ship → `/sdlc:ship`
 

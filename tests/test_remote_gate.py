@@ -1,0 +1,863 @@
+"""565: the round gate run on GitHub Actions on the private gate mirror (`tests/remote_gate.py`).
+
+Every test is offline. The mirror is a local bare repo the scratch checkout reaches through git's
+own `url.<base>.insteadOf`, with a `pre-receive` hook that logs each ref pushed to it (and refuses
+as many creates as a test asks), and `gh` is a stand-in on `PATH` that answers from a plan file and
+logs its arguments. What the mirror received is read from the bare repo itself, so no expected
+value comes from the helper's own code.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import random
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import remote_gate
+import round_gate
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+GATE_YML = ROOT / ".github" / "workflows" / "gate.yml"
+MIRROR = "gate-owner/gate-mirror"
+URL = f"https://github.com/{MIRROR}.git"
+LOGIN = "tester"
+RUN = 4242
+ZERO = "0" * 40
+
+
+def _load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+# The stand-in `gh`: logs its arguments, one JSON list a line, then answers from the plan file
+# `GH_PLAN` by the kind of call, the nth answer for its nth call and the last one after, with
+# `{id}` replaced by the gate id the dispatch was given.
+GH_STUB = r"""
+import json, os, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+log = Path(os.environ["GH_LOG"])
+with log.open("a", encoding="utf-8", newline="\n") as f:
+    f.write(json.dumps(args) + "\n")
+if args[:2] == ["api", "user"]:
+    key = "login"
+elif args[:1] == ["api"] and "/contents/" not in args[1]:
+    key = "private"
+elif args[:1] == ["api"]:
+    key = "contents"
+elif args[:2] == ["workflow", "run"]:
+    key = "dispatch"
+elif args[:2] == ["run", "list"]:
+    key = "list"
+elif args[:2] == ["run", "view"]:
+    key = "logs" if "--log-failed" in args else "view"
+elif args[:2] == ["run", "cancel"]:
+    key = "cancel"
+else:
+    key = "other"
+plan = json.loads(Path(os.environ["GH_PLAN"]).read_text(encoding="utf-8"))
+answers = plan.get(key) or [{}]
+count = Path(os.environ["GH_PLAN"] + "." + key)
+n = int(count.read_text(encoding="utf-8")) if count.exists() else 0
+count.write_text(str(n + 1), encoding="utf-8", newline="\n")
+answer = answers[min(n, len(answers) - 1)]
+ident = ""
+for line in log.read_text(encoding="utf-8").splitlines():
+    for arg in json.loads(line):
+        if arg.startswith("id="):
+            ident = arg[3:]
+out = answer.get("out", "")
+out = out if isinstance(out, str) else json.dumps(out)
+sys.stdout.write(out.replace("{id}", ident))
+sys.stderr.write(answer.get("err", "").replace("{id}", ident))
+sys.exit(answer.get("code", 0))
+"""
+GH_SHIM = '#!/bin/sh\nexec "$STUB_PYTHON" "$GH_STUB" "$@"\n'
+# The mirror's hook: logs `<old> <new> <ref>` for each ref pushed, and refuses a push that
+# creates or moves a ref while the count in `refuse` is above 0, counting it down. It always
+# says the mirror's URL and name on stderr, as a host's hook might.
+HOOK = """#!/bin/sh
+refuse=$(cat "{refuse}" 2>/dev/null || echo 0)
+status=0
+while read old new ref; do
+  printf '%s %s %s\\n' "$old" "$new" "$ref" >> "{log}"
+  if [ "$new" != "{zero}" ] && [ "$refuse" -gt 0 ]; then status=1; fi
+done
+echo "hello from {url} ({mirror})" >&2
+if [ "$status" = 1 ]; then
+  echo $((refuse - 1)) > "{refuse}"
+  echo "refused by {url}" >&2
+  exit 1
+fi
+"""
+
+
+def _git(cwd: Path, *args: str) -> str:
+    done = subprocess.run(
+        ["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8", check=True
+    )
+    return done.stdout
+
+
+STEP_NAMES = [
+    "Set up job",
+    "Run actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+    "Run astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e",
+    "Run git config --global user.name ci && git config --global user.email ci@example.com",
+    "Run uv sync --group dev",
+    "Run uv run --group dev playwright install --with-deps --only-shell chromium",
+    "ruff check",
+    "ruff format --check",
+    "pytest",
+    "Post Run actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+    "Complete job",
+]
+
+
+def _job(shard: int, failing: str | None = None, **fields) -> dict:
+    """A job as `gh run view --json jobs` gives it, every step a success but `failing`, which
+    fails, and the gate steps after it, which are skipped."""
+    steps, after = [], False
+    for number, name in enumerate(STEP_NAMES, 1):
+        conclusion = "success"
+        if name == failing:
+            conclusion, after = "failure", True
+        elif after and name in (*remote_gate.GATE_STEPS, "Run uv sync --group dev"):
+            conclusion = "skipped"
+        steps.append(
+            {
+                "completedAt": "2026-12-25T10:04:00Z",
+                "conclusion": conclusion,
+                "name": name,
+                "number": number,
+                "startedAt": "2026-12-25T10:00:10Z",
+                "status": "completed",
+            }
+        )
+    job = {
+        "completedAt": "2026-12-25T10:04:30Z",
+        "conclusion": "failure" if failing else "success",
+        "databaseId": 900 + shard,
+        "name": f"gate ({shard})",
+        "startedAt": "2026-12-25T10:00:10Z",
+        "status": "completed",
+        "steps": steps,
+        "url": f"https://github.com/{MIRROR}/actions/runs/{RUN}/job/{900 + shard}",
+    }
+    return job | fields
+
+
+def _run(jobs: list[dict], status: str = "completed", conclusion: str | None = None) -> dict:
+    if conclusion is None:
+        failed = any(j["conclusion"] != "success" for j in jobs)
+        conclusion = "failure" if failed else "success"
+    return {
+        "status": status,
+        "conclusion": conclusion if status == "completed" else "",
+        "jobs": jobs,
+    }
+
+
+PASSED_RUN = _run([_job(n) for n in (1, 2, 3, 4)])
+RED_RUN = _run([_job(1), _job(2, "pytest"), _job(3), _job(4)])
+GOING_RUN = _run(
+    [_job(n, status="in_progress", conclusion="", steps=[]) for n in (1, 2, 3, 4)],
+    status="in_progress",
+)
+QUEUED_RUN = _run(
+    [_job(n, status="queued", conclusion="", steps=[], startedAt=None) for n in (1, 2, 3, 4)],
+    status="queued",
+)
+
+
+@pytest.fixture
+def fake_time(monkeypatch) -> SimpleNamespace:
+    """The helper's clock and sleep stood in: a sleep moves the clock, at once."""
+    t = SimpleNamespace(now=1000.0, slept=[])
+
+    def sleep(seconds: float) -> None:
+        t.slept.append(seconds)
+        t.now += seconds
+
+    monkeypatch.setattr(remote_gate, "clock", lambda: t.now)
+    monkeypatch.setattr(remote_gate, "sleep", sleep)
+    return t
+
+
+@pytest.fixture
+def world(tmp_path: Path) -> SimpleNamespace:
+    """A checkout with a commit, a staged edit, an unstaged one, an untracked file and an ignored
+    one, `gate.mirror` set; a bare mirror with `main`, reached through `insteadOf`, its hook
+    logging; an `origin` with a hook of its own; and the stand-in `gh` on `PATH`, answering as a
+    passing run would."""
+    repo, bare, origin = (
+        tmp_path / "repo",
+        tmp_path / "gate-owner" / "gate-mirror.git",
+        tmp_path / "origin.git",
+    )
+    stubs = tmp_path / "bin"
+    for folder in (repo, bare.parent, stubs):
+        folder.mkdir(parents=True)
+    _git(repo, "init", "-q", "-b", "main")
+    for key, value in (
+        ("user.name", "t"),
+        ("user.email", "t@example.com"),
+        ("commit.gpgsign", "false"),
+    ):
+        _git(repo, "config", key, value)
+    (repo / ".github" / "workflows").mkdir(parents=True)
+    (repo / ".github" / "workflows" / "gate.yml").write_text("name: gate\n", newline="\n")
+    (repo / ".gitignore").write_text("ignored.txt\n", newline="\n")
+    (repo / "tracked.txt").write_text("tracked\n", newline="\n")
+    (repo / "staged.txt").write_text("staged\n", newline="\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "first")
+    for path in (bare, origin):
+        _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(path))
+        _git(repo, "push", "-q", str(path), "main")
+    (repo / "staged.txt").write_text("staged, edited\n", newline="\n")
+    _git(repo, "add", "staged.txt")
+    (repo / "tracked.txt").write_text("tracked, edited\n", newline="\n")
+    (repo / "new.txt").write_text("untracked\n", newline="\n")
+    (repo / "ignored.txt").write_text("ignored\n", newline="\n")
+    _git(repo, "remote", "add", "origin", str(origin))
+    _git(repo, "config", KEY, MIRROR)
+    _git(repo, "config", f"url.{bare.as_posix()}.insteadOf", URL)
+    w = SimpleNamespace(
+        repo=repo, bare=bare, origin=origin, tmp=tmp_path,
+        hook_log=tmp_path / "hook.log", origin_log=tmp_path / "origin.log",
+        refuse=tmp_path / "refuse", gh_log=tmp_path / "gh.log", plan=tmp_path / "plan.json",
+    )  # fmt: skip
+    for path, log in ((bare, w.hook_log), (origin, w.origin_log)):
+        hook = path / "hooks" / "pre-receive"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text(
+            HOOK.format(refuse=w.refuse, log=log, zero=ZERO, url=URL, mirror=MIRROR), newline="\n"
+        )
+        hook.chmod(0o755)
+    (tmp_path / "gh_stub.py").write_text(GH_STUB, newline="\n")
+    (stubs / "gh").write_text(GH_SHIM, newline="\n")
+    (stubs / "gh").chmod(0o755)
+    blob = _git(repo, "hash-object", ".github/workflows/gate.yml").strip()
+    w.answers = {
+        "login": [{"out": f"{LOGIN}\n"}],
+        "private": [{"out": "true\n"}],
+        "contents": [{"out": f"{blob}\n"}],
+        "dispatch": [{}],
+        "list": [{"out": [{"databaseId": RUN, "displayTitle": "gate {id}"}]}],
+        "view": [{"out": PASSED_RUN}],
+        "logs": [{"out": ""}],
+        "cancel": [{}],
+    }
+    env = {k: v for k, v in os.environ.items() if k not in ("SDLC_CHANGED", "GH_TOKEN")}
+    w.env = env | {
+        "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
+        "STUB_PYTHON": sys.executable,
+        "GH_STUB": str(tmp_path / "gh_stub.py"),
+        "GH_LOG": str(w.gh_log),
+        "GH_PLAN": str(w.plan),
+    }
+    w.plan.write_text(json.dumps(w.answers), newline="\n")
+    return w
+
+
+KEY = remote_gate.KEY
+
+
+def _plan(w: SimpleNamespace, **answers: list[dict]) -> None:
+    """The stand-in `gh`'s answers: the passing run's, with `answers` in their place."""
+    w.plan.write_text(json.dumps(w.answers | answers), newline="\n")
+
+
+def _gate(w: SimpleNamespace, capsys, **env: str) -> tuple[int, str]:
+    """`run` in the scratch checkout, in this process; its exit and all it printed."""
+    code = remote_gate.run(w.repo, w.env | env)
+    out = capsys.readouterr()
+    return code, out.out + out.err
+
+
+def _gh_calls(w: SimpleNamespace) -> list[list[str]]:
+    if not w.gh_log.exists():
+        return []
+    return [json.loads(line) for line in w.gh_log.read_text(encoding="utf-8").splitlines()]
+
+
+def _pushes(log: Path) -> list[tuple[str, str, str]]:
+    if not log.exists():
+        return []
+    return [tuple(line.split(" ")) for line in log.read_text(encoding="utf-8").splitlines()]
+
+
+def _snapshot(repo: Path) -> tuple:
+    """What the checkout must still be after a run."""
+    return (
+        _git(repo, "status", "--porcelain=v1", "-uall"),
+        (repo / ".git" / "index").read_bytes(),
+        _git(repo, "rev-parse", "HEAD"),
+        _git(repo, "for-each-ref"),
+    )
+
+
+# R3
+
+
+@pytest.mark.portable
+def test_a_mirror_is_owner_and_name() -> None:
+    """R3: only `<owner>/<name>` names a mirror."""
+    assert remote_gate.mirror_of(f"  {MIRROR}\n") == MIRROR
+    for bad in ("", "\n", "gate-mirror", "a/b/c", "/name", "owner/", URL, "owner name/x"):
+        assert remote_gate.mirror_of(bad) is None, bad
+
+
+@pytest.mark.parametrize(
+    "value", [None, "", "gate-mirror", "a/b/c"], ids=["unset", "empty", "bare", "deep"]
+)
+def test_no_mirror_falls_back_before_anything_runs(world, capsys, value) -> None:
+    """R3: with no `gate.mirror` of the shape `<owner>/<name>`, `run` exits 75 with one line naming
+    the key, having made no `gh` call and pushed nothing."""
+    _git(world.repo, "config", "--unset", KEY)
+    if value is not None:
+        _git(world.repo, "config", KEY, value)
+    code, out = _gate(world, capsys)
+    assert code == 75, out
+    assert len(out.splitlines()) == 1 and "no gate mirror is set" in out and KEY in out, out
+    assert _gh_calls(world) == []
+    assert _pushes(world.hook_log) == [] and _pushes(world.origin_log) == []
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [{"out": "false\n"}, {"out": "\n"}, {"code": 1, "err": "gh: Not Found (HTTP 404)\n"}],
+    ids=["public", "unknown", "unreadable"],
+)
+def test_a_mirror_that_isnt_private_falls_back_before_anything_is_pushed(
+    world, capsys, fake_time, answer
+) -> None:
+    """Round 1 (security): the scratch commit carries the change's uncommitted folder, so a mirror
+    GitHub doesn't say is private (a public one, an answer that isn't `true`, one that can't be
+    read) gets nothing: `run` exits 75 saying so, with no ref pushed and nothing dispatched."""
+    _plan(world, private=[answer])
+    code, out = _gate(world, capsys)
+    assert code == 75 and "not a private repo" in out, out
+    assert _pushes(world.hook_log) == [] and _pushes(world.origin_log) == []
+    asked = [c for c in _gh_calls(world) if c[:2] == ["api", f"repos/{MIRROR}"]]
+    assert asked and asked[0][2:] == ["--jq", ".private"], _gh_calls(world)
+    assert not [c for c in _gh_calls(world) if c[:2] == ["workflow", "run"]]
+    assert MIRROR not in out
+
+
+# R4
+
+
+@pytest.mark.parametrize("outcome", ["pass", "red", "fallback", "budget"])
+def test_the_scratch_commit_is_the_worktree_and_moves_nothing(
+    world, capsys, fake_time, outcome
+) -> None:
+    """R4: whatever the outcome, the checkout's status, index bytes, `HEAD` and refs are as they
+    were; and the commit the mirror received holds the staged, unstaged and untracked edits, not
+    the ignored file, on `HEAD` alone."""
+    head = _git(world.repo, "rev-parse", "HEAD").strip()
+    before = _snapshot(world.repo)
+    answers = {
+        "pass": {},
+        "red": {"view": [{"out": RED_RUN}]},
+        "fallback": {"dispatch": [{"code": 1, "err": "HTTP 422"}]},
+        "budget": {"view": [{"out": GOING_RUN}]},
+    }[outcome]
+    _plan(world, **answers)
+    code, out = _gate(world, capsys)
+    assert code == {"pass": 0, "red": 1, "fallback": 75, "budget": 75}[outcome], out
+    assert _snapshot(world.repo) == before
+    [created] = [p for p in _pushes(world.hook_log) if p[1] != ZERO]
+    commit = created[1]
+    assert _git(world.bare, "rev-list", "--parents", "-n", "1", commit).split() == [commit, head]
+    files = set(_git(world.bare, "ls-tree", "-r", "--name-only", commit).split())
+    assert files == {
+        ".github/workflows/gate.yml",
+        ".gitignore",
+        "tracked.txt",
+        "staged.txt",
+        "new.txt",
+    }
+    assert _git(world.bare, "show", f"{commit}:staged.txt") == "staged, edited\n"
+    assert _git(world.bare, "show", f"{commit}:tracked.txt") == "tracked, edited\n"
+    assert _git(world.bare, "show", f"{commit}:new.txt") == "untracked\n"
+
+
+# R5
+
+
+def test_only_a_gate_ref_is_pushed_and_it_is_removed(world, capsys, fake_time) -> None:
+    """R5: the mirror sees one create and one delete of the same `refs/gates/<login>/` ref and
+    ends with the refs it began with; `origin` sees nothing."""
+    refs = _git(world.bare, "for-each-ref")
+    code, out = _gate(world, capsys)
+    assert code == 0, out
+    pushes = _pushes(world.hook_log)
+    assert len(pushes) == 2, pushes
+    (old, new, ref), (old2, new2, ref2) = pushes
+    assert old == ZERO and new != ZERO and old2 == new and new2 == ZERO
+    assert ref == ref2 and ref.startswith(f"refs/gates/{LOGIN}/"), ref
+    assert _git(world.bare, "for-each-ref") == refs
+    assert _pushes(world.origin_log) == []
+
+
+# R6
+
+
+def test_a_refused_push_is_retried_once(world, capsys, fake_time) -> None:
+    """R6: a push refused once goes through on its retry; one refused every time is tried twice,
+    then 75, saying so, with nothing dispatched."""
+    world.refuse.write_text("1\n", newline="\n")
+    code, out = _gate(world, capsys)
+    assert code == 0, out
+    creates = [p for p in _pushes(world.hook_log) if p[1] != ZERO]
+    assert len(creates) == 2 and creates[0] == creates[1], creates
+    world.hook_log.unlink()
+    world.gh_log.unlink()
+    world.refuse.write_text("99\n", newline="\n")
+    code, out = _gate(world, capsys)
+    assert code == 75 and "refused" in out, out
+    assert len(_pushes(world.hook_log)) == 2, "two attempts, and no delete of a ref never made"
+    assert not [c for c in _gh_calls(world) if c[:2] == ["workflow", "run"]]
+
+
+# R7
+
+
+@pytest.mark.parametrize(
+    ("answer", "says"),
+    [
+        ({"out": "0123456789abcdef0123456789abcdef01234567\n"}, "differs"),
+        ({"code": 1, "err": "gh: Not Found (HTTP 404)\n"}, "has no"),
+    ],
+    ids=["differs", "missing"],
+)
+def test_a_stale_mirror_workflow_falls_back(world, capsys, fake_time, answer, says) -> None:
+    """R7: a mirror whose `main` copy of `gate.yml` is missing or differs from the tree's gets
+    nothing pushed, and `run` exits 75 saying which and naming the step that updates it."""
+    _plan(world, contents=[answer])
+    code, out = _gate(world, capsys)
+    assert code == 75, out
+    assert says in out and remote_gate.UPDATE_STEP in out, out
+    assert _pushes(world.hook_log) == []
+    contents = [c for c in _gh_calls(world) if c[0] == "api" and "/contents/" in c[1]]
+    assert len(contents) == 1 and "ref=main" in contents[0][1], contents
+
+
+# R8
+
+
+def _factory():
+    return _load("factory_for_remote_gate", ROOT / "plugins" / "factory" / "scripts" / "factory.py")
+
+
+def test_the_runner_leaves_out_what_the_round_would() -> None:
+    """R8: for any `SDLC_CHANGED`, the inputs the dispatch passes give `shard` an `SDLC_CHANGED`
+    under which `left_out()` names the same files as it does here, and `changed` holds trigger
+    paths alone."""
+    every = sorted({p for paths in round_gate.TRIGGERS.values() for p in paths})
+    most = _factory().CHANGED_MAX
+    mix, size = [], 0
+    for n in range(most):
+        line = every[n % len(every)] if n % 7 == 0 else f"docs/file-{n:05}.md"
+        if size + len(line) + 1 > most:
+            break
+        mix.append(line)
+        size += len(line) + 1
+    cases = [None, "", "README.md\ndocs/CONTRIBUTING.md", *every, "\n".join(mix)]
+    for changed in cases:
+        inputs = remote_gate.reduced_changed(changed)
+        _, env = remote_gate.shard_command(
+            1, 4, ROOT, {"CHANGED": inputs[0], "CHANGED_SET": inputs[1], "SDLC_CHANGED": "x"}
+        )
+        runner = env.get("SDLC_CHANGED")
+        assert (runner is None) == (changed is None), changed
+        assert round_gate.left_out(runner) == round_gate.left_out(changed), changed
+        assert set(inputs[0].splitlines()) <= set(every), changed
+    assert len(remote_gate.reduced_changed("\n".join(mix))[0]) < 1000
+
+
+def test_the_dispatch_passes_the_four_inputs(world, capsys, fake_time) -> None:
+    """R8: the dispatch names the scratch commit, the gate's id and the cut `changed`."""
+    code, out = _gate(world, capsys, SDLC_CHANGED="README.md\nscripts/retro.py")
+    assert code == 0, out
+    [dispatch] = [c for c in _gh_calls(world) if c[:2] == ["workflow", "run"]]
+    fields = dict(a.split("=", 1) for a in dispatch if "=" in a)
+    [created] = [p for p in _pushes(world.hook_log) if p[1] != ZERO]
+    assert fields["ref"] == created[1] and created[2].endswith("/" + fields["id"])
+    assert fields["changed"] == "scripts/retro.py" and fields["changed_set"] == "true"
+    assert dispatch[dispatch.index("--ref") : dispatch.index("--ref") + 2] == ["--ref", "main"]
+
+
+# R9
+
+
+@pytest.mark.portable
+def test_every_test_file_is_in_exactly_one_shard() -> None:
+    """R9: the four shards together hold every file pytest's default patterns match under
+    `testpaths`, each once, whatever the round left out."""
+    tests = ROOT / "tests"
+    every = {
+        p.relative_to(ROOT).as_posix()
+        for p in (*tests.rglob("test_*.py"), *tests.rglob("*_test.py"))
+    }
+    for changed in (None, "README.md", "scripts/retro.py"):
+        shards = [
+            remote_gate.shard_command(
+                i,
+                4,
+                ROOT,
+                {"CHANGED": changed or "", "CHANGED_SET": "true" if changed else "false"},
+            )[0]
+            for i in (1, 2, 3, 4)
+        ]
+        flat = [path for shard in shards for path in shard]
+        assert sorted(flat) == sorted(every), changed
+        assert all(shards), "no shard is empty"
+
+
+@pytest.mark.portable
+def test_the_split_is_deterministic() -> None:
+    """R9: the split is greedy by size, largest first, a left-out file weighing nothing, and the
+    same for the same files in any order."""
+    files = [("a", 10), ("b", 9), ("c", 8), ("d", 1)]
+    assert remote_gate.split(files, 2, set()) == [["a", "d"], ["b", "c"]]
+    assert remote_gate.split(files, 2, {"a"}) == [["a", "b"], ["c", "d"]]
+    real = remote_gate.suite_files(ROOT)
+    shuffled = real[:]
+    random.Random(565).shuffle(shuffled)
+    light = set(round_gate.left_out(""))
+    assert remote_gate.split(shuffled, 4, light) == remote_gate.split(real, 4, light)
+
+
+# R10
+
+
+def test_polls_are_spaced(world, capsys, fake_time, monkeypatch) -> None:
+    """R10: the run is looked for and read at least `POLL` apart, by `gh run view --json`, never
+    `gh run watch`."""
+    _plan(
+        world,
+        list=[
+            {"out": []},
+            {"out": []},
+            {"out": [{"databaseId": RUN, "displayTitle": "gate {id}"}]},
+        ],
+        view=[{"out": GOING_RUN}, {"out": GOING_RUN}, {"out": GOING_RUN}, {"out": PASSED_RUN}],
+    )
+    seen: list[tuple[float, list[str]]] = []
+    real = remote_gate.Gate.gh
+
+    def gh(self, *args):
+        seen.append((fake_time.now, list(args)))
+        return real(self, *args)
+
+    monkeypatch.setattr(remote_gate.Gate, "gh", gh)
+    code, out = _gate(world, capsys)
+    assert code == 0, out
+    for kind in (["run", "list"], ["run", "view"]):
+        times = [at for at, args in seen if args[:2] == kind]
+        assert len(times) >= 3, (kind, times)
+        assert all(b - a >= remote_gate.POLL for a, b in zip(times, times[1:], strict=False)), (
+            kind,
+            times,
+        )
+    views = [args for _, args in seen if args[:2] == ["run", "view"]]
+    assert all("--json" in args for args in views)
+    assert not [args for _, args in seen if "watch" in args]
+    assert remote_gate.POLL >= 30
+
+
+# R11
+
+
+@pytest.mark.portable
+def test_the_verdict_by_how_the_run_ended() -> None:
+    """R11: 0 for every job and step a success, 1 for a failed gate step, 75 for anything else,
+    and nothing yet for a run still going."""
+    ok = [_job(n) for n in (1, 2, 3, 4)]
+    cases = {
+        "passed": (PASSED_RUN, 0),
+        "pytest red": (RED_RUN, 1),
+        "ruff red": (_run([_job(1, "ruff check"), *ok[1:]]), 1),
+        "format red": (_run([_job(1, "ruff format --check"), *ok[1:]]), 1),
+        "setup failed": (_run([_job(1, "Run uv sync --group dev"), *ok[1:]]), 75),
+        "cancelled": (_run(ok, conclusion="cancelled"), 75),
+        "startup failure": (_run([], conclusion="startup_failure"), 75),
+        "no steps": (_run([_job(1, steps=[], conclusion="failure"), *ok[1:]]), 75),
+        "no jobs": (_run([], conclusion="failure"), 75),
+        "no pytest": (
+            _run([_job(1, steps=[s for s in _job(1)["steps"] if s["name"] != "pytest"]), *ok[1:]]),
+            75,
+        ),
+    }
+    for name, (run, code) in cases.items():
+        said = remote_gate.verdict(run)
+        assert said is not None and said[0] == code, (name, said)
+        assert said[1], name
+    assert remote_gate.verdict(GOING_RUN) is None
+    assert remote_gate.verdict(QUEUED_RUN) is None
+    assert not remote_gate.started(QUEUED_RUN) and remote_gate.started(GOING_RUN)
+
+
+@pytest.mark.parametrize("how", ["never found", "never started", "startup failure"])
+def test_a_run_that_never_reaches_its_tests_falls_back(world, capsys, fake_time, how) -> None:
+    """R11: a run never found within `START_WAIT`, one with no job out of the queue by then, and
+    one that failed to start each exit 75, a run still going cancelled, and the ref deleted."""
+    _plan(
+        world,
+        **{
+            "never found": {"list": [{"out": []}]},
+            "never started": {"view": [{"out": QUEUED_RUN}]},
+            "startup failure": {"view": [{"out": _run([], conclusion="startup_failure")}]},
+        }[how],
+    )
+    code, out = _gate(world, capsys)
+    assert code == 75, out
+    cancels = [c for c in _gh_calls(world) if c[:2] == ["run", "cancel"]]
+    assert len(cancels) == (1 if how == "never started" else 0), cancels
+    if how != "startup failure":
+        assert fake_time.now - 1000 >= remote_gate.START_WAIT
+    assert [p[1] for p in _pushes(world.hook_log)][-1] == ZERO, "the ref is deleted"
+
+
+# R12
+
+
+def _log_line(job: str, step: str, text: str) -> str:
+    return f"{job}\t{step}\t2026-12-25T10:03:01.1234567Z {text}"
+
+
+def test_a_red_run_ends_with_its_failures(world, capsys, fake_time) -> None:
+    """R12: a red run prints its gate steps' log lines bare (no job, step or timestamp, no
+    colour), then at most 60 lines naming what failed, then the run's number, last; so an
+    80-line tail names the failing tests."""
+    failed = [f"FAILED tests/test_x.py::test_{n:03} - assert 1 == 2" for n in range(100)]
+    log = [
+        _log_line("gate (1)", "Set up job", "\ufeffPrepare workflow directory"),
+        _log_line(
+            "gate (1)",
+            "ruff check",
+            "\x1b[1mscripts/a.py\x1b[0m:3:1: F401 `os` imported but unused",
+        ),
+        _log_line("gate (1)", "ruff format --check", "Would reformat: scripts/b.py"),
+        *(_log_line("gate (2)", "pytest", f"\x1b[31m{line}\x1b[0m") for line in failed),
+        _log_line("gate (2)", "pytest", "ERROR tests/test_y.py::test_z - RuntimeError"),
+        _log_line(
+            "gate (2)", "pytest", "\x1b[31m===== 100 failed, 900 passed in 200s =====\x1b[0m"
+        ),
+    ]
+    _plan(world, view=[{"out": RED_RUN}], logs=[{"out": "\n".join(log) + "\n"}])
+    code, out = _gate(world, capsys)
+    assert code == 1, out
+    lines = out.splitlines()
+    assert str(RUN) in lines[-1] and "red" in lines[-1], lines[-1]
+    assert "\x1b" not in out and "2026-12-25T" not in out and "\t" not in out
+    assert "Prepare workflow directory" not in out, "a setup step's lines are left out"
+    assert "scripts/a.py:3:1: F401 `os` imported but unused" in lines
+    header = lines.index("The remote gate's failures:")
+    block = lines[header:-1]
+    assert len(block) <= 60, len(block)
+    assert block[1] == "scripts/a.py:3:1: F401 `os` imported but unused"
+    assert block[2] == "Would reformat: scripts/b.py"
+    assert block[3] == failed[0] and block[-1].startswith("... and "), block[-3:]
+    assert lines[header] in lines[-80:], "the summary's start is in the record's 80-line tail"
+
+
+@pytest.mark.portable
+def test_the_summary_keeps_every_failure_it_can() -> None:
+    """R12: under the cap every failure is named, and the bare lines come from gate steps alone."""
+    lines = remote_gate.failure_lines(
+        "\n".join(
+            [
+                _log_line("gate (1)", "pytest", "FAILED tests/test_a.py::test_b - boom"),
+                _log_line("gate (1)", "Run uv sync --group dev", "FAILED to resolve"),
+                _log_line("gate (3)", "UNKNOWN STEP", "ERROR tests/test_c.py - ImportError"),
+                "a line with no tabs",
+            ]
+        )
+    )
+    assert lines == ["FAILED tests/test_a.py::test_b - boom", "ERROR tests/test_c.py - ImportError"]
+    assert remote_gate.summary(lines) == ["The remote gate's failures:", *lines]
+
+
+# R13
+
+
+@pytest.mark.portable
+def test_the_redactor_replaces_every_mention() -> None:
+    """R13: the mirror's URLs, its name in any case, and the runner's checkout path go."""
+    redact = remote_gate.redactor(MIRROR)
+    text = (
+        f"To {URL}\n https://github.com/{MIRROR}/actions/runs/1 {MIRROR.upper()} "
+        f"git@github.com:{MIRROR}.git runner/work/gate-mirror/gate-mirror/tests/test_a.py"
+    )
+    clean = redact(text)
+    assert "gate-owner" not in clean.lower() and "gate-mirror" not in clean, clean
+    assert clean.count("the gate mirror") == 4, clean
+    assert "runner/work/<checkout>/tests/test_a.py" in clean, clean
+
+
+def test_output_never_names_the_mirror(world, capsys, fake_time) -> None:
+    """R13: whatever git, the hook and `gh` say of the mirror, nothing `run` prints names it."""
+    said = f"error: {URL} and {MIRROR} and https://github.com/{MIRROR}\n"
+    loud = {
+        key: [answer | {"err": said} for answer in answers]
+        for key, answers in world.answers.items()
+    }
+    red_log = _log_line("gate (2)", "pytest", f"FAILED tests/test_a.py::test_b - {URL} {MIRROR}")
+    scenarios = [
+        (
+            {
+                "view": [{"out": RED_RUN, "err": said}],
+                "logs": [{"out": red_log + "\n", "err": said}],
+            },
+            1,
+        ),
+        ({"dispatch": [{"code": 1, "err": said}]}, 75),
+        ({"login": [{"code": 1, "err": said}]}, 75),
+        ({"contents": [{"code": 1, "err": said}]}, 75),
+        ({"private": [{"code": 1, "err": said}]}, 75),
+    ]
+    printed = []
+    for answers, want in scenarios:
+        world.refuse.write_text("1\n", newline="\n")
+        _plan(world, **(loud | answers))
+        code, out = _gate(world, capsys)
+        assert code == want, out
+        printed.append(out)
+    everything = "\n".join(printed)
+    assert "refused" in everything and "FAILED tests/test_a.py::test_b" in everything
+    assert "gate-owner" not in everything.lower(), everything
+    assert URL not in everything and MIRROR not in everything
+
+
+# R14
+
+
+def test_a_spent_budget_cancels_and_falls_back(world, capsys, fake_time) -> None:
+    """R14: a run still going when `BUDGET` is spent is cancelled, its ref deleted, and `run`
+    exits 75 so the local round gate runs."""
+    _plan(world, view=[{"out": GOING_RUN}])
+    code, out = _gate(world, capsys)
+    assert code == 75 and "budget" in out, out
+    assert remote_gate.BUDGET <= fake_time.now - 1000 < remote_gate.BUDGET + 2 * remote_gate.POLL
+    assert [c for c in _gh_calls(world) if c[:2] == ["run", "cancel"]], "cancelled"
+    assert [p[1] for p in _pushes(world.hook_log)][-1] == ZERO, "the ref is deleted"
+
+
+def test_the_budget_leaves_room_for_the_local_gate() -> None:
+    """R14: `BUDGET` and then 15 minutes of local round gate fit in the factory's `GATE_TIMEOUT`,
+    and no job of `gate.yml` may run longer than `BUDGET`."""
+    assert remote_gate.BUDGET + 15 * 60 <= _factory().GATE_TIMEOUT
+    jobs = yaml.safe_load(GATE_YML.read_text(encoding="utf-8"))["jobs"]
+    for name, job in jobs.items():
+        assert 0 < job["timeout-minutes"] * 60 <= remote_gate.BUDGET, name
+
+
+# R15
+
+
+def _pushed_refs(bare: Path) -> set[str]:
+    return set(_git(bare, "for-each-ref", "--format=%(refname)", "refs/gates/").split())
+
+
+@pytest.mark.parametrize("sig", ["SIGTERM", "SIGINT", "SIGHUP"])
+def test_a_signal_cancels_and_removes_the_ref(world, sig) -> None:
+    """R15: a real `run` sent a signal while it polls cancels the run, deletes its ref and
+    exits."""
+    _plan(world, view=[{"out": GOING_RUN}])
+    proc = subprocess.Popen(
+        [sys.executable, str(ROOT / "tests" / "remote_gate.py"), "run"], cwd=world.repo,
+        env=world.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        encoding="utf-8",
+    )  # fmt: skip
+    try:
+        for _ in range(300):
+            if any(c[:2] == ["run", "view"] for c in _gh_calls(world)):
+                break
+            time.sleep(0.1)
+        else:
+            pytest.fail("the run was never polled")
+        time.sleep(0.3)
+        proc.send_signal(getattr(signal, sig))
+        out, _ = proc.communicate(timeout=120)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+    assert proc.returncode == 128 + getattr(signal, sig), out
+    assert [c for c in _gh_calls(world) if c[:2] == ["run", "cancel"]], out
+    assert _pushed_refs(world.bare) == set(), out
+    assert [p[1] for p in _pushes(world.hook_log)][-1] == ZERO, out
+
+
+def test_stale_own_refs_are_swept_and_no_other(world, capsys, fake_time) -> None:
+    """R15: a run deletes its own login's refs older than `STALE`, and leaves a fresh one of its
+    own, another login's and one whose stamp it can't read."""
+    import datetime as dt
+
+    at = dt.datetime.now(dt.UTC)
+    old = (at - dt.timedelta(seconds=remote_gate.STALE + 600)).strftime(remote_gate.STAMP)
+    fresh = (at - dt.timedelta(minutes=10)).strftime(remote_gate.STAMP)
+    head = _git(world.bare, "rev-parse", "main").strip()
+    refs = {
+        "stale": f"refs/gates/{LOGIN}/{old}-aaaaaaaa",
+        "fresh": f"refs/gates/{LOGIN}/{fresh}-bbbbbbbb",
+        "other": f"refs/gates/someone/{old}-cccccccc",
+        "odd": f"refs/gates/{LOGIN}/not-a-stamp",
+    }
+    for ref in refs.values():
+        _git(world.bare, "update-ref", ref, head)
+    code, out = _gate(world, capsys)
+    assert code == 0, out
+    assert _pushed_refs(world.bare) == {refs["fresh"], refs["other"], refs["odd"]}
+    deleted = [p[2] for p in _pushes(world.hook_log) if p[1] == ZERO]
+    assert refs["stale"] in deleted and refs["other"] not in deleted
+
+
+# R16
+
+
+@pytest.mark.portable
+def test_the_gate_workflow_is_read_only_and_dispatch_only() -> None:
+    """R16: `gate.yml` runs on dispatch alone, reads and nothing more, names its run by the id,
+    runs four shards that don't stop one another, gives its inputs to steps through `env:` alone,
+    names its gate steps as `verdict()` reads them, and runs ruff on shard 1 alone."""
+    text = GATE_YML.read_text(encoding="utf-8")
+    flow = yaml.safe_load(text)
+    on = flow.get("on", flow.get(True))
+    assert list(on) == ["workflow_dispatch"], on
+    assert set(on["workflow_dispatch"]["inputs"]) == {"ref", "id", "changed", "changed_set"}
+    assert flow["permissions"] == {"contents": "read"}
+    assert "secrets." not in text
+    assert flow["run-name"] == "gate ${{ inputs.id }}"
+    [job] = flow["jobs"].values()
+    assert job["strategy"]["fail-fast"] is False
+    assert job["strategy"]["matrix"]["shard"] == [1, 2, 3, 4]
+    for step in job["steps"]:
+        run = step.get("run", "")
+        assert "${{ inputs." not in run and "${{ github.event" not in run, run
+    steps = {step.get("name"): step for step in job["steps"]}
+    assert set(remote_gate.GATE_STEPS) <= set(steps)
+    for name in ("ruff check", "ruff format --check"):
+        run = steps[name]["run"]
+        assert run.startswith('if [ "$SHARD" = 1 ]; then ') and run.rstrip().endswith("; fi"), run
+    assert (
+        steps["pytest"]["run"].strip()
+        == 'uv run --group dev python tests/remote_gate.py shard "$SHARD" 4'
+    )
+    assert job["env"]["SHARD"] == "${{ matrix.shard }}"

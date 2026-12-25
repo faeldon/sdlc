@@ -1,0 +1,560 @@
+"""565: this repo's round gate, run on GitHub Actions on the private gate mirror, off this machine.
+
+`./check.sh --round --remote`, this repo's `[commands] round_check`, runs `run` first:
+
+- 0, the remote gate passed: `check.sh` runs the two `claude plugin validate` steps alone;
+- 1, the remote gate was red: `check.sh` exits non-zero and runs nothing else;
+- 75 (`EX_TEMPFAIL`), the remote couldn't run: `check.sh` runs the local `--round` gate;
+- 2, usage.
+
+`run` builds a throwaway commit of the worktree as it stands (a temp index outside the tree, `git
+add -A`, `write-tree`, `commit-tree`: no branch, index or `HEAD` moves), pushes it to the mirror
+the clone's `git config gate.mirror` names, only once GitHub says that repo is private, since the
+commit carries the change's uncommitted folder, under `refs/gates/<login>/` alone, dispatches
+`.github/workflows/gate.yml` on the mirror's `main`, polls the run, prints what a red run found,
+cancels a run still going and deletes the ref. Anything short of a run that reached its gate steps
+is 75, so an infrastructure fault never reads as a red build. Nothing it prints names the mirror:
+the gate record's tail is committed with the change, which reaches the public repo at close.
+
+`shard <i> <n>` is the runner's side, which `gate.yml` calls: pytest, told `--round`, on shard
+`i`'s test files, with `SDLC_CHANGED` set from the dispatch's `changed` and `changed_set` inputs
+(the `CHANGED` and `CHANGED_SET` variables) or left unset, so `round_gate.left_out()` leaves out
+what it would here.
+
+docs/CONTRIBUTING.md, *The round gate off this machine*, says how to set it up.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import re
+import secrets
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+from collections.abc import Callable
+from pathlib import Path
+
+import round_gate
+
+PASSED, RED, USAGE, FALLBACK = 0, 1, 2, 75
+# Seconds between two calls that read the run, the time a dispatched run has to start a job, the
+# whole remote attempt from the push to the verdict, and the age past which a ref of one's own
+# login is an orphan to sweep. `BUDGET` plus the local round gate after a fallback fits inside
+# the factory's `GATE_TIMEOUT` (test_remote_gate.py).
+POLL = 30
+START_WAIT = 5 * 60
+BUDGET = 15 * 60
+STALE = 2 * 60 * 60
+# A git or gh call that hangs is a fault of the remote's, never a red build.
+CALL_TIMEOUT = 120
+KEY = "gate.mirror"
+WORKFLOW = ".github/workflows/gate.yml"
+UPDATE_STEP = "docs/CONTRIBUTING.md, *The round gate off this machine*"
+# The steps of `gate.yml` whose failure is a red build; any other step failing is the remote's.
+GATE_STEPS = ("ruff check", "ruff format --check", "pytest")
+SUMMARY_MAX = 60
+MIRROR_SHAPE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$")
+LOGIN_SHAPE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")
+STAMP = "%Y%m%dT%H%M%SZ"
+# What `gh run view --log-failed` puts before each line, and what the runner's colours add.
+LOG_STAMP = re.compile(r"^\ufeff?\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z ?")
+ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+SUMMARY_LINE = re.compile(r"^(?:FAILED |ERROR |ERROR: |Would reformat: |\S+:\d+:\d+: [A-Z]+\d+ )")
+ZERO = "0" * 40
+
+# Stood in by the tests.
+clock: Callable[[], float] = time.monotonic
+sleep: Callable[[float], None] = time.sleep
+
+
+def now() -> dt.datetime:
+    """The wall clock, in UTC: a ref's stamp and the sweep's age."""
+    return dt.datetime.now(dt.UTC)
+
+
+class Fallback(Exception):
+    """The remote couldn't run, and why: `run` exits 75 and the local round gate runs."""
+
+
+class Interrupted(Exception):
+    """A caught signal: `run` cleans up and exits 128 plus its number."""
+
+    def __init__(self, signum: int) -> None:
+        super().__init__(signum)
+        self.signum = signum
+
+
+def mirror_of(value: str) -> str | None:
+    """`value`, stripped, when it is `<owner>/<name>`; None for anything else, unset included."""
+    value = value.strip()
+    return value if MIRROR_SHAPE.match(value) else None
+
+
+def redactor(mirror: str) -> Callable[[str], str]:
+    """A function that replaces every mention of `mirror` in a text: its URLs, `<owner>/<name>`,
+    and `<name>/<name>`, the tail of the runner's checkout path (`.../work/<name>/<name>`)."""
+    name = mirror.split("/", 1)[1]
+    found = re.compile(
+        "|".join(
+            re.escape(p)
+            for p in (
+                f"https://github.com/{mirror}.git",
+                f"https://github.com/{mirror}",
+                f"git@github.com:{mirror}.git",
+                f"git@github.com:{mirror}",
+                f"{name}/{name}",
+                mirror,
+            )
+        ),
+        re.IGNORECASE,
+    )
+    checkout = f"{name}/{name}".lower()
+    return lambda text: found.sub(
+        lambda m: "<checkout>" if m.group(0).lower() == checkout else "the gate mirror", text
+    )
+
+
+def triggers() -> set[str]:
+    """Every path that brings a left-out file's tests back."""
+    return {path for paths in round_gate.TRIGGERS.values() for path in paths}
+
+
+def reduced_changed(changed: str | None) -> tuple[str, str]:
+    """The dispatch's `changed` and `changed_set` inputs for `SDLC_CHANGED` as `changed` holds
+    it: only its lines that are a trigger, each once, since `left_out()` reads no other and reads
+    them as a set; and `false` when it is unset, which leaves nothing out, unlike an empty one."""
+    if changed is None:
+        return "", "false"
+    keep = triggers()
+    return "\n".join(dict.fromkeys(line for line in changed.splitlines() if line in keep)), "true"
+
+
+def runner_changed(changed: str, changed_set: str) -> str | None:
+    """`SDLC_CHANGED` on the runner, from the two inputs: None leaves it unset."""
+    return changed if changed_set == "true" else None
+
+
+def suite_files(root: Path) -> list[tuple[str, int]]:
+    """Every file pytest's default `python_files` patterns match under the `testpaths` of
+    `root`'s `pyproject.toml`, by its repo path, with its size, sorted; a folder pytest never
+    enters (a dot folder, `__pycache__`) is skipped."""
+    config = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    paths = config.get("tool", {}).get("pytest", {}).get("ini_options", {}).get("testpaths", ["."])
+    found: dict[str, int] = {}
+    for top in paths:
+        for pattern in ("test_*.py", "*_test.py"):
+            for path in (root / top).rglob(pattern):
+                rel = path.relative_to(root)
+                if any(p.startswith(".") or p == "__pycache__" for p in rel.parts[:-1]):
+                    continue
+                found[rel.as_posix()] = path.stat().st_size
+    return sorted(found.items())
+
+
+def split(files: list[tuple[str, int]], n: int, light: set[str]) -> list[list[str]]:
+    """`files` in `n` shards, greedy by size, largest first, each to the lightest shard so far
+    (the lowest-numbered on a tie), a file in `light` weighing nothing; each shard sorted."""
+    weight = {path: 0 if path in light else size for path, size in files}
+    shards: list[list[str]] = [[] for _ in range(n)]
+    loads = [0] * n
+    for path in sorted(weight, key=lambda p: (-weight[p], p)):
+        at = min(range(n), key=lambda i: (loads[i], i))
+        shards[at].append(path)
+        loads[at] += weight[path]
+    return [sorted(shard) for shard in shards]
+
+
+PYTEST = ["-m", "pytest", "-q", "-n", "auto", "--dist", "worksteal", "--round"]
+
+
+def shard_command(i: int, n: int, root: Path, env: dict[str, str]) -> tuple[list[str], dict]:
+    """Shard `i` of `n`'s test files in `root`, and the environment its pytest runs under:
+    `SDLC_CHANGED` from `CHANGED` and `CHANGED_SET`, or unset."""
+    changed = runner_changed(env.get("CHANGED", ""), env.get("CHANGED_SET", "false"))
+    run_env = {k: v for k, v in env.items() if k != "SDLC_CHANGED"}
+    if changed is not None:
+        run_env["SDLC_CHANGED"] = changed
+    return split(suite_files(root), n, set(round_gate.left_out(changed)))[i - 1], run_env
+
+
+def shard(i: int, n: int, root: Path, env: dict[str, str]) -> int:
+    """Run shard `i` of `n`, pytest's exit its own; a shard with no files passes, never running
+    the whole suite in their place."""
+    files, run_env = shard_command(i, n, root, env)
+    if not files:
+        print(f"shard {i} of {n} has no test files", flush=True)
+        return PASSED
+    argv = [sys.executable, *PYTEST, *files]
+    return subprocess.run(argv, cwd=root, env=run_env).returncode
+
+
+def started(run: dict) -> bool:
+    """Whether any job of `run` has left the queue."""
+    return any(job.get("status") not in ("queued", "waiting", "pending", "requested")
+               for job in run.get("jobs") or [])  # fmt: skip
+
+
+def verdict(run: dict) -> tuple[int, str] | None:
+    """What a run, as `gh run view --json status,conclusion,jobs` gives it, says: None while it
+    goes; 1 when a gate step failed; 0 when every job and every step succeeded, each job with its
+    `pytest` step; 75 with why in every other case."""
+    if run.get("status") != "completed":
+        return None
+    jobs = run.get("jobs") or []
+    red = [
+        f"{job.get('name')}: {step.get('name')}"
+        for job in jobs
+        for step in job.get("steps") or []
+        if step.get("name") in GATE_STEPS and step.get("conclusion") == "failure"
+    ]
+    if red:
+        return RED, "red at " + ", ".join(red)
+    conclusion = run.get("conclusion")
+    if conclusion == "startup_failure":
+        return FALLBACK, "the run failed to start"
+    if conclusion == "cancelled":
+        return FALLBACK, "the run was cancelled"
+    if not jobs:
+        return FALLBACK, "the run had no jobs"
+    for job in jobs:
+        steps = job.get("steps") or []
+        if not steps:
+            return FALLBACK, f"{job.get('name')} ran no steps (the minutes may have run out)"
+        for step in steps:
+            if step.get("conclusion") != "success":
+                return FALLBACK, f"{job.get('name')}: {step.get('name')} {step.get('conclusion')}"
+        if job.get("conclusion") != "success":
+            return FALLBACK, f"{job.get('name')} {job.get('conclusion')}"
+        if not any(step.get("name") == "pytest" for step in steps):
+            return FALLBACK, f"{job.get('name')} ran no pytest step"
+    if conclusion != "success":
+        return FALLBACK, f"the run concluded {conclusion}"
+    return PASSED, "every job and step passed"
+
+
+def failure_lines(log: str) -> list[str]:
+    """The lines of the gate steps in `gh run view --log-failed`'s `log`, each `<job>\\t<step>\\t
+    <timestamp> <line>`, as the step printed them: the prefixes and colours gone. `UNKNOWN STEP`,
+    which gh prints when it can't place a line, is kept."""
+    lines = []
+    for raw in log.splitlines():
+        parts = raw.split("\t", 2)
+        if len(parts) < 3 or parts[1] not in (*GATE_STEPS, "UNKNOWN STEP"):
+            continue
+        lines.append(ANSI.sub("", LOG_STAMP.sub("", parts[2])).rstrip())
+    return lines
+
+
+def summary(lines: list[str]) -> list[str]:
+    """At most `SUMMARY_MAX` lines naming what failed: pytest's `FAILED` and `ERROR` lines, ruff's
+    findings and `Would reformat:` lines, each once, in order."""
+    found = list(dict.fromkeys(line for line in lines if SUMMARY_LINE.match(line)))
+    if len(found) > SUMMARY_MAX - 1:
+        found = [*found[: SUMMARY_MAX - 2], f"... and {len(found) - (SUMMARY_MAX - 2)} more"]
+    return ["The remote gate's failures:", *found]
+
+
+def gate_id() -> str:
+    """A fresh gate's id: its UTC stamp, which the sweep reads, and 8 hex."""
+    return f"{now().strftime(STAMP)}-{secrets.token_hex(4)}"
+
+
+def stale(tail: str, at: dt.datetime) -> bool:
+    """Whether a ref named `tail` under one's own `refs/gates/<login>/` is older than `STALE` at
+    `at`; one whose stamp can't be read is never taken for stale."""
+    try:
+        stamp = dt.datetime.strptime(tail[:16], STAMP).replace(tzinfo=dt.UTC)
+    except ValueError:
+        return False
+    return (at - stamp).total_seconds() > STALE
+
+
+class Gate:
+    """One remote attempt from `root`, under `env`; `cleanup()` undoes what it left on the
+    mirror."""
+
+    def __init__(self, root: Path, env: dict[str, str]) -> None:
+        self.root = root
+        self.env = {**env, "GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1"}
+        self.redact: Callable[[str], str] = lambda text: text
+        self.mirror = self.url = self.ref = ""
+        self.run_id: int | None = None
+        self.dispatched = 0.0
+        self.pushed = self.finished = self.cleaned = False
+
+    def say(self, text: str) -> None:
+        """Print `text`, every mention of the mirror replaced."""
+        print(self.redact(text), flush=True)
+
+    def _call(self, argv: list[str], env: dict | None = None) -> subprocess.CompletedProcess:
+        try:
+            return subprocess.run(
+                argv, cwd=self.root, env=env or self.env, capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=CALL_TIMEOUT,
+            )  # fmt: skip
+        except FileNotFoundError:
+            raise Fallback(f"`{argv[0]}` is not installed") from None
+        except subprocess.TimeoutExpired:
+            raise Fallback(f"`{argv[0]} {argv[1]}` took over {CALL_TIMEOUT}s") from None
+
+    def git(self, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
+        return self._call(["git", *args], env)
+
+    def net(self, *args: str) -> subprocess.CompletedProcess:
+        """A git call that reaches the mirror, signed in as `gh` is, and through no other
+        credential helper."""
+        helper = ("-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential")
+        return self.git(*helper, *args)
+
+    def gh(self, *args: str) -> subprocess.CompletedProcess:
+        return self._call(["gh", *args])
+
+    def tail(self, done: subprocess.CompletedProcess) -> str:
+        """The last lines a failed call printed, for the reason a fallback gives."""
+        text = (done.stderr or done.stdout or "").strip().splitlines()[-3:]
+        return ("\n" + "\n".join(text)) if text else ""
+
+    def attempt(self) -> int:
+        """The remote attempt, to its verdict: 0 or 1, or `Fallback` raised."""
+        mirror = mirror_of(self.git("config", "--get", KEY).stdout)
+        if not mirror:
+            raise Fallback(f"no gate mirror is set (`git config {KEY} <owner>/<name>` sets one)")
+        self.mirror, self.url = mirror, f"https://github.com/{mirror}.git"
+        self.redact = redactor(mirror)
+        # The scratch commit carries the change's uncommitted folder, its run records included,
+        # which never reach a public repo: only a mirror GitHub says is private gets it.
+        private = self.gh("api", f"repos/{mirror}", "--jq", ".private")
+        if private.returncode or private.stdout.strip() != "true":
+            raise Fallback("the gate mirror is not a private repo, or `gh` can't say it is")
+        who = self.gh("api", "user", "--jq", ".login")
+        login = who.stdout.strip()
+        if who.returncode or not LOGIN_SHAPE.match(login):
+            raise Fallback("`gh` is not signed in" + self.tail(who))
+        ident = gate_id()
+        commit, tree = self.scratch_commit(ident)
+        self.check_workflow(tree)
+        self.sweep(login)
+        self.push(commit, f"refs/gates/{login}/{ident}")
+        pushed_at = clock()
+        self.dispatch(commit, ident)
+        self.find(ident, clock())
+        return self.poll(pushed_at)
+
+    def scratch_commit(self, ident: str) -> tuple[str, str]:
+        """A commit of the worktree as it stands, staged, unstaged and untracked alike, ignored
+        files left out, its one parent `HEAD`, made through a copy of the index outside the tree,
+        so the real index, `HEAD` and every ref stay as they are; and its tree."""
+        head = self.git("rev-parse", "--verify", "HEAD^{commit}")
+        if head.returncode:
+            raise Fallback("this checkout has no commit to build on")
+        index = Path(
+            self.git("rev-parse", "--path-format=absolute", "--git-path", "index").stdout.strip()
+        )
+        with tempfile.TemporaryDirectory(prefix="remote-gate-") as folder:
+            copy = Path(folder) / "index"
+            if index.is_file():
+                shutil.copyfile(index, copy)
+            env = {**self.env, "GIT_INDEX_FILE": str(copy)}
+            added = self.git("add", "-A", env=env)
+            tree = self.git("write-tree", env=env)
+        if added.returncode or tree.returncode:
+            raise Fallback("the worktree couldn't be written to a tree" + self.tail(tree))
+        made = self.git("commit-tree", "--no-gpg-sign", tree.stdout.strip(), "-p",
+                        head.stdout.strip(), "-m", f"gate {ident}")  # fmt: skip
+        if made.returncode:
+            raise Fallback("the scratch commit couldn't be made" + self.tail(made))
+        return made.stdout.strip(), tree.stdout.strip()
+
+    def check_workflow(self, tree: str) -> None:
+        """Refuse a mirror whose `main` copy of `gate.yml` is missing or isn't the tree's: the
+        run takes its YAML from `main`, never from the scratch commit."""
+        mine = self.git("rev-parse", f"{tree}:{WORKFLOW}")
+        if mine.returncode:
+            raise Fallback(f"this tree has no {WORKFLOW}")
+        theirs = self.gh("api", f"repos/{self.mirror}/contents/{WORKFLOW}?ref=main", "--jq", ".sha")
+        if theirs.returncode:
+            if "404" in theirs.stderr or "Not Found" in theirs.stderr:
+                raise Fallback(f"the gate mirror's main has no {WORKFLOW}: see {UPDATE_STEP}")
+            raise Fallback(f"the gate mirror's {WORKFLOW} couldn't be read" + self.tail(theirs))
+        if theirs.stdout.strip() != mine.stdout.strip():
+            raise Fallback(
+                f"the gate mirror's {WORKFLOW} differs from this tree's: see {UPDATE_STEP}"
+            )
+
+    def sweep(self, login: str) -> None:
+        """Delete this login's refs on the mirror older than `STALE`, a killed gate's orphans,
+        never another login's or a fresh one; a failed delete waits for the next sweep."""
+        prefix = f"refs/gates/{login}/"
+        listed = self.net("ls-remote", "--refs", self.url, f"{prefix}*")
+        if listed.returncode:
+            raise Fallback("the gate mirror couldn't be read" + self.tail(listed))
+        at = now()
+        old = [
+            ref
+            for ref in (line.split("\t", 1)[-1] for line in listed.stdout.splitlines())
+            if ref.startswith(prefix) and "/" not in ref[len(prefix) :]
+            and stale(ref[len(prefix) :], at)
+        ]  # fmt: skip
+        if old:
+            gone = self.net("push", "--no-verify", self.url, *(f":{ref}" for ref in old))
+            self.say(
+                f"Swept {len(old)} stale gate ref(s)" + ("" if not gone.returncode else ": refused")
+            )
+
+    def push(self, commit: str, ref: str) -> None:
+        """Push the scratch commit to `ref` on the mirror, retried once when refused."""
+        for attempt in (1, 2):
+            done = self.net("push", "--no-verify", self.url, f"{commit}:{ref}")
+            if not done.returncode:
+                self.pushed, self.ref = True, ref
+                self.say(f"Pushed the scratch commit to the gate mirror ({ref.rsplit('/', 1)[1]})")
+                return
+            self.say(
+                f"The push to the gate mirror was refused (attempt {attempt})" + self.tail(done)
+            )
+        raise Fallback("the push to the gate mirror was refused twice")
+
+    def dispatch(self, commit: str, ident: str) -> None:
+        changed, changed_set = reduced_changed(self.env.get("SDLC_CHANGED"))
+        done = self.gh(
+            "workflow", "run", "gate.yml", "--repo", self.mirror, "--ref", "main",
+            "-f", f"ref={commit}", "-f", f"id={ident}", "-f", f"changed={changed}",
+            "-f", f"changed_set={changed_set}",
+        )  # fmt: skip
+        if done.returncode:
+            raise Fallback("the dispatch was refused" + self.tail(done))
+
+    def find(self, ident: str, dispatched: float) -> None:
+        """The dispatched run's id, by its title, `gate <id>`, looked for every `POLL` seconds
+        for `START_WAIT`."""
+        self.dispatched = dispatched
+        while True:
+            listed = self.gh(
+                "run", "list", "--repo", self.mirror, "--workflow", "gate.yml", "--event",
+                "workflow_dispatch", "--limit", "20", "--json", "databaseId,displayTitle",
+            )  # fmt: skip
+            try:
+                runs = json.loads(listed.stdout) if not listed.returncode else []
+            except ValueError:
+                runs = []
+            found = [r for r in runs if r.get("displayTitle") == f"gate {ident}"]
+            if found:
+                self.run_id = int(found[0]["databaseId"])
+                self.say(f"Remote gate run {self.run_id} dispatched")
+                return
+            if clock() - dispatched >= START_WAIT:
+                raise Fallback(f"the dispatched run never appeared within {START_WAIT}s")
+            sleep(POLL)
+
+    def poll(self, pushed_at: float) -> int:
+        """Read the run every `POLL` seconds to its verdict, within `START_WAIT` of the dispatch
+        for a job to start and `BUDGET` of the push for the whole."""
+        while True:
+            viewed = self.gh("run", "view", str(self.run_id), "--repo", self.mirror,
+                             "--json", "status,conclusion,jobs")  # fmt: skip
+            try:
+                run = json.loads(viewed.stdout) if not viewed.returncode else {}
+            except ValueError:
+                run = {}
+            said = verdict(run) if run else None
+            if said is not None:
+                self.finished = True
+                code, why = said
+                if code == FALLBACK:
+                    raise Fallback(why)
+                if code == RED:
+                    self.report_red(why)
+                else:
+                    self.say(f"Remote gate passed: run {self.run_id}")
+                return code
+            if run and not started(run) and clock() - self.dispatched >= START_WAIT:
+                raise Fallback(f"no job started within {START_WAIT}s")
+            if clock() - pushed_at >= BUDGET:
+                raise Fallback(f"the remote gate's budget of {BUDGET}s is spent")
+            sleep(POLL)
+
+    def report_red(self, why: str) -> None:
+        """The failed gate steps' lines, then their summary, then the run's number, last."""
+        logs = self.gh("run", "view", str(self.run_id), "--repo", self.mirror, "--log-failed")
+        lines = failure_lines(logs.stdout)
+        for line in lines:
+            self.say(line)
+        for line in summary(lines):
+            self.say(line)
+        self.say(f"Remote gate red ({why}): run {self.run_id}")
+
+    def cleanup(self) -> None:
+        """Cancel a run still going and delete the pushed ref, once; a failed delete is left to
+        the next sweep and changes no verdict."""
+        if self.cleaned:
+            return
+        self.cleaned = True
+        try:
+            if self.run_id is not None and not self.finished:
+                self.gh("run", "cancel", str(self.run_id), "--repo", self.mirror)
+                self.say(f"Cancelled remote gate run {self.run_id}")
+            if self.pushed:
+                gone = self.net("push", "--no-verify", self.url, f":{self.ref}")
+                if gone.returncode:
+                    self.say("The gate ref couldn't be deleted; the next gate sweeps it")
+        except Fallback as why:
+            self.say(f"Cleanup stopped: {why}; the next gate sweeps the ref")
+
+
+SIGNALS = [
+    getattr(signal, name) for name in ("SIGTERM", "SIGINT", "SIGHUP") if hasattr(signal, name)
+]
+
+
+def _interrupt(signum: int, _frame: object) -> None:
+    for each in SIGNALS:
+        signal.signal(each, signal.SIG_IGN)
+    raise Interrupted(signum)
+
+
+def run(root: Path, env: dict[str, str]) -> int:
+    """The local side: the remote attempt's exit, 75 for any fault of the remote's, and its mirror
+    ref and run cleaned up whatever ended it, a caught signal included."""
+    gate = Gate(root, env)
+    before = {each: signal.signal(each, _interrupt) for each in SIGNALS}
+    try:
+        return gate.attempt()
+    except Fallback as why:
+        gate.say(f"The remote gate couldn't run: {why}. The round gate runs here instead.")
+        return FALLBACK
+    except Interrupted as caught:
+        gate.say(f"The remote gate was stopped by signal {caught.signum}")
+        return 128 + caught.signum
+    except Exception as error:  # noqa: BLE001 - a fault of the helper's reads as the remote's
+        gate.say(f"The remote gate couldn't run: {type(error).__name__}: {error}. "
+                 "The round gate runs here instead.")  # fmt: skip
+        return FALLBACK
+    finally:
+        try:
+            gate.cleanup()
+        finally:
+            for each, handler in before.items():
+                signal.signal(each, handler)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    if args == ["run"]:
+        return run(Path.cwd(), dict(os.environ))
+    if len(args) == 3 and args[0] == "shard" and args[1].isdigit() and args[2].isdigit():
+        i, n = int(args[1]), int(args[2])
+        if 1 <= i <= n:
+            return shard(i, n, Path(__file__).resolve().parents[1], dict(os.environ))
+    print("usage: remote_gate.py run | shard <i> <n>", file=sys.stderr)
+    return USAGE
+
+
+if __name__ == "__main__":
+    sys.exit(main())

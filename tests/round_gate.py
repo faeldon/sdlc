@@ -1,13 +1,15 @@
 """445: what a factory build round's gate leaves out, and what brings it back.
 
-`./check.sh --round`, this repo's `[commands] round_check`, runs every step `./check.sh` runs,
+`./check.sh --round`, the round gate this repo's `[commands] round_check` runs (`--round
+--remote`, on GitHub Actions or, falling back, here), runs every step `./check.sh` runs,
 passing pytest `--round` (`conftest.py`). Under it the `tmp_path` tests of each file in `TRIGGERS`
 are left out unless the round's changed paths, one a line in `SDLC_CHANGED`, hold one of that
 file's triggers. They build scratch repos and run real trains and retrospectives: about 160 s of a
 404 s gate, for code most rounds never touch. The landing gate runs `./check.sh` plainly, which
-leaves nothing out, or, where it reuses the round's gate on the tree that passed it (484),
-`./check.sh --rest`, this repo's `[commands] land_rest`, which runs exactly the tests the round
-left out for the same `SDLC_CHANGED`. Either way a fault they find is found later, never missed.
+leaves nothing out, so a fault they find is found later, never missed. `./check.sh --rest` (484)
+runs exactly the tests the round left out for the same `SDLC_CHANGED`, a landing's `[commands]
+land_rest`, which this repo no longer sets (565). On GitHub Actions, `tests/remote_gate.py`
+leaves out the same files.
 """
 
 from __future__ import annotations

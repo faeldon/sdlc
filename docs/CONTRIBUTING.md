@@ -78,6 +78,7 @@ hand. Skill text has no handoff: `/reload-plugins` it.
 ```bash
 ./check.sh                                    # ruff, the formatter check, pytest -n "${SDLC_CPUS:-auto}" --dist worksteal, claude plugin validate --strict
 ./check.sh --round                            # a factory build round's gate: the same, less the slow tests its paths don't touch
+./check.sh --round --remote                   # this repo's round_check: that gate on GitHub Actions, the validates here
 uv run --group dev pytest -q -n auto --dist worksteal   # tests only, across the machine's cores
 uv run --group dev pytest tests/test_sdlc.py::test_name -q   # one test
 uv run --group dev ruff format .              # fix formatting
@@ -126,24 +127,26 @@ kill or a cancel from another process), carries `@pytest.mark.real_processes` an
 module-level cache in a script is emptied there too (`RESET`), or the test that reads the scripts
 fails.
 
-A factory build round in this repo gates on `./check.sh --round`, its `[commands] round_check`
-(445): the same steps, with pytest told `--round`, under which `tests/conftest.py` leaves out the
+A factory build round in this repo gates on `./check.sh --round --remote`, its `[commands]
+round_check`, which runs `./check.sh --round` off this machine (565, *The round gate off this
+machine* below). `./check.sh --round` (445) is the same steps, with pytest told `--round`, under
+which `tests/conftest.py` leaves out the
 `tmp_path` tests of `tests/test_train.py`, `tests/test_land.py` and `tests/test_retro.py`. They
 build scratch repos and run real trains and retrospectives, about 800 tests and 160 s of a 400 s
 gate, for code most rounds never touch. A file's tests come back when the round's changed paths
 (`SDLC_CHANGED`) hold one of its triggers, the file itself and the code its slow tests cover:
 `TRIGGERS` in `tests/round_gate.py`, the one list. With no `SDLC_CHANGED` nothing is left out, and
 `./check.sh` run plainly (CI, the landing's gate, ship, the hand gate, `factory.py check`) leaves
-nothing out, so a fault only those tests find is found at the landing, never missed. A landing
-that reuses the round's gate, the change alone on a base moved by the register alone (484), runs
-`./check.sh --rest`, this repo's `[commands] land_rest`, in its place: pytest alone, told `--rest`,
-which keeps exactly what `--round` left out for the same `SDLC_CHANGED` (an empty set exits 0),
-since the lint, the format check and the validates passed on that tree in the round. A bisected
-prefix of a landing train whose tip's gate was red runs `./check.sh --failed`, this repo's
-`[commands] bisect_check` (564): `tests/failed_gate.py` reads the red attempt the factory names
-(`SDLC_RED_GATE`, `SDLC_RED_ATTEMPT`), and when its tail holds pytest's `N failed` with no error
-and exactly `N` distinct `FAILED` ids, pytest alone runs, told `--failed`, which keeps only those
-ids (none here exits 0); otherwise every step runs, as a plain run.
+nothing out, so a fault only those tests find is found at the landing, never missed. This repo
+sets no `[commands] land_rest`, so no landing stands on a round's gate: every one runs
+`./check.sh` in full on this machine, since a round's gate ran most of the suite on Linux alone.
+`./check.sh --rest` (484), run by hand, is pytest alone, told `--rest`, which keeps exactly what
+`--round` left out for the same `SDLC_CHANGED` (an empty set exits 0).
+A bisected prefix of a landing train whose tip's gate was red runs `./check.sh --failed`, this
+repo's `[commands] bisect_check` (564): `tests/failed_gate.py` reads the red attempt the factory
+names (`SDLC_RED_GATE`, `SDLC_RED_ATTEMPT`), and when its tail holds pytest's `N failed` with no
+error and exactly `N` distinct `FAILED` ids, pytest alone runs, told `--failed`, which keeps only
+those ids (none here exits 0); otherwise every step runs, as a plain run.
 `tests/test_round_gate.py` fails when a trigger path no longer exists, or when one of those files
 comes to import or load repo code that is neither its trigger nor in `UNTRIGGERED`, where each is
 named with why a change to it needn't bring the tests back. It also runs a copy of `check.sh` with
@@ -161,6 +164,48 @@ validate`, and on Windows the tests marked `portable` (`uv run --group dev pytes
 here). It runs on every branch push, which close, release and `/sdlc:publish` make, not on the tag
 pushed after, or by hand on a branch you pushed:
 `gh workflow run check.yml --ref <branch>`.
+
+### The round gate off this machine
+
+`./check.sh --round --remote` runs `tests/remote_gate.py run` first. It makes a throwaway commit
+of the worktree as it stands, staged, unstaged and untracked alike (through a temp index outside
+the tree and `git commit-tree`, so no branch, index or `HEAD` moves), pushes it to the private
+gate mirror under `refs/gates/<login>/` alone, never `origin`, a branch or a tag, and dispatches
+`.github/workflows/gate.yml` there. Four runners split the test files by size and run the round's
+`pytest --round` (`remote_gate.py shard`), and the first also runs `ruff check` and `ruff format
+--check`. The helper polls the run every 30 s, prints a red run's failing lines and a summary
+ending on the run's number, cancels a run still going and deletes its ref; a run killed past
+catching leaves a ref the next gate of the same login sweeps once it is two hours old. Then:
+
+- **Passed:** only the two `claude plugin validate --strict` steps run here, which no runner has
+  the CLI for.
+- **Red:** the gate fails, and nothing more runs.
+- **The remote couldn't run** (no mirror set, a mirror GitHub doesn't say is private, `gh` not
+  signed in, the push refused twice, the
+  dispatch refused, the mirror's `gate.yml` not this tree's, a run that never reached its gate
+  steps, as when the minutes run out, or 15 minutes spent): it says why and the local `--round`
+  gate runs, so a fault of the remote's never reads as a red build.
+
+What still runs here: the validates, every landing's `./check.sh` and a bisect's
+`./check.sh --failed`, the builder's and reviewers' own commands, acceptance checks and ship by
+hand. CI's `check.yml` is unchanged. Nothing the helper prints names the mirror, since a gate
+record's tail is committed with the change and reaches the public repo at close.
+
+To set it up, once per clone (the setting is shared by every worktree and never committed):
+
+1. **Give the mirror this tree's `gate.yml`.** A dispatch runs the workflow file on the mirror's
+   `main`, never the scratch commit's, so the helper falls back while the two differ, saying so;
+   a change that edits `gate.yml` gates locally until the copy is updated. To update it, from a
+   checkout of the mirror: `cp <path-to-clone>/.github/workflows/gate.yml .github/workflows/ &&
+   git commit -am "Update gate.yml" && git push origin main`.
+2. **Protect the mirror's `main`:** a branch rule that refuses force pushes and deletions, so the
+   workflow every gate runs changes only by that step.
+3. **Name the mirror:** `git config gate.mirror <owner>/<name>`, with `gh auth login` done for an
+   account that can push to it. The mirror must be a private repo: the scratch commit carries the
+   change's uncommitted folder, run records included, and the gate asks GitHub first
+   (`gh api repos/<owner>/<name> --jq .private`) and refuses, falling back, a mirror that isn't
+   private or that it can't read. Unset it (`git config --unset gate.mirror`) and the round gate
+   runs here.
 
 ### A scratch folder for the suite
 
@@ -346,6 +391,9 @@ retrospective to read the hosts as their remotes have them.
 
 ## Design philosophy
 
+The *Principles* in [`.sdlc/PRODUCT.md`](../.sdlc/PRODUCT.md) are the rules every change here is
+held to, and they are said there alone. What follows is how this repo's code keeps them.
+
 **Mechanism vs. judgment.** `scripts/sdlc.py` does the mechanical half (numbering, worktrees,
 scaffolding, auditing artifacts, landing and archiving) and never writes artifact prose. The
 skills in `skills/*/SKILL.md` do the judgment and call the script. Logic a rule must be able to
@@ -366,7 +414,9 @@ approving part and ends naming where the rest is, and where a script words the q
 script renders the preview too. Its WAIT says what the preview holds, and the tests check it.
 
 **The gate is offline and deterministic.** A gate that needs the network gets skipped, and a
-skipped gate still reports green from memory.
+skipped gate still reports green from memory. `./check.sh` stays offline. The round gate's remote
+form, `./check.sh --round --remote`, needs the network and the clone's `gate.mirror`, but never
+skips: anything short of a run that reached its gate steps falls back to the local round gate.
 
 **Every near-miss becomes a test.** A rule that must always hold needs a test or a hook behind
 it, not only a sentence in a skill. [`AGENTS.md`](../AGENTS.md), *Invariants the tests enforce*,

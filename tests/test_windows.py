@@ -51,6 +51,9 @@ SCRIPTS = [
     REPO / ".sdlc" / "function-heat.py",
     REPO / ".sdlc" / "comment-health.py",
     REPO / ".sdlc" / "evidence.py",
+    # This repo's remote round gate (565), which `./check.sh --round --remote` runs here and
+    # `gate.yml` runs on a runner.
+    REPO / "tests" / "remote_gate.py",
 ]
 GIT_ID = {
     "GIT_AUTHOR_NAME": "t",

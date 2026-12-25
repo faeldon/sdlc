@@ -173,28 +173,43 @@ def test_check_rest_runs_pytest_alone(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "args", [["--rounds"], ["--fail"], ["--failed", "--round"], ["--failed", "tests"]]
+    "args",
+    [
+        ["--rounds"],
+        ["--remote"],
+        ["--remote", "--round"],
+        ["--rest", "--remote"],
+        ["--round", "--rest"],
+        ["--round", "--remote", "--remote"],
+        ["--round", ""],
+        ["--round--remote"],
+        ["--fail"],
+        ["--failed", "--round"],
+        ["--failed", "tests"],
+    ],
+    ids=lambda args: " ".join(args) or "empty",
 )
-def test_check_refuses_an_unknown_argument(args) -> None:
-    """`./check.sh` knows `--round`, `--rest` and `--failed` alone, one at a time (564 R13):
-    anything else is refused before a step runs, so a mistyped flag never passes for a gate."""
-    run = subprocess.run(
-        ["bash", str(ROOT / "check.sh"), *args],
-        capture_output=True, text=True, encoding="utf-8", timeout=60,
-    )  # fmt: skip
+def test_check_refuses_an_unknown_argument(tmp_path: Path, args: list[str]) -> None:
+    """`./check.sh` knows `--round`, `--rest`, `--failed` (564 R13) and `--round --remote` (565 R1)
+    alone: anything else is refused with the usage line before a step runs, so a mistyped flag
+    never passes for a gate."""
+    run, steps = _scratch_run(tmp_path, *args)
     assert run.returncode == 2 and "usage" in run.stderr, run
-    assert "--failed" in run.stderr, "the usage line names it"
+    assert "--failed" in run.stderr and "--remote" in run.stderr, "the usage line names them"
+    assert steps == [], "no step ran"
 
 
 # 466: a stand-in `uv` that logs each step's arguments and the temp folder Python gives under the
 # environment the step got, the root pytest's `tmp_path_factory` numbers its folders under; and a
 # stand-in `claude` that logs its arguments (502 R13). Each exits 3, once logged, when its
-# arguments match the shell pattern in `STUB_FAIL`: a red step.
+# arguments match the shell pattern in `STUB_FAIL`: a red step. The `uv` running the remote round
+# gate's helper exits `STUB_EXIT`, 0 unless set (565 R2).
 STUB_UV = """#!/bin/sh
 case "$*" in *"python tests/failed_gate.py") exec "$STUB_PYTHON" tests/failed_gate.py ;; esac
 temp=$("$STUB_PYTHON" -c 'import tempfile; print(tempfile.gettempdir())')
 printf 'uv %s|%s\\n' "$*" "$temp" >> "$STUB_LOG"
 case "$*" in $STUB_FAIL) exit 3 ;; esac
+case "$*" in *remote_gate.py*) exit "${STUB_EXIT:-0}" ;; esac
 """
 STUB_CLAUDE = """#!/bin/sh
 printf 'claude %s|\\n' "$*" >> "$STUB_LOG"
@@ -217,7 +232,8 @@ def _scratch_run(
         (stubs / name).write_text(body, newline="\n")
         (stubs / name).chmod(0o755)
     log = tmp_path / "steps.log"
-    left = ("SDLC_SCRATCH", "TMPDIR", "SDLC_CPUS", "STUB_FAIL", "SDLC_RED_GATE", "SDLC_RED_ATTEMPT")
+    left = ("SDLC_SCRATCH", "TMPDIR", "SDLC_CPUS", "STUB_FAIL", "STUB_EXIT")
+    left += ("SDLC_RED_GATE", "SDLC_RED_ATTEMPT")
     base = {k: v for k, v in os.environ.items() if k not in left}
     base |= {"PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}", "TMPDIR": str(system)}
     base |= {"STUB_PYTHON": sys.executable, "STUB_LOG": str(log)}
@@ -272,6 +288,43 @@ def test_check_round_reaches_pytest_alone(tmp_path: Path) -> None:
     run, steps = _scratch_run(tmp_path, "--round")
     assert run.returncode == 0, run
     assert _steps(steps) == [f"{s} --round" if " pytest " in s else s for s in STEPS]
+
+
+HELPER = f"{UV}python tests/remote_gate.py run"
+VALIDATES = STEPS[3:]
+
+
+def test_check_remote_passes_with_the_validates_alone(tmp_path: Path) -> None:
+    """565 R2: when the remote gate passed, `./check.sh --round --remote` runs the helper and then
+    the two validates, in order, and no ruff or pytest step."""
+    run, steps = _scratch_run(tmp_path, "--round", "--remote", STUB_EXIT="0")
+    assert run.returncode == 0, run
+    assert _steps(steps) == [HELPER, *VALIDATES]
+
+
+@pytest.mark.parametrize("code", ["1", "3", "143"])
+def test_check_remote_red_runs_nothing_else(tmp_path: Path, code: str) -> None:
+    """565 R2: a red remote gate, or a helper ended any other way but 75, fails the gate and
+    runs nothing after it."""
+    run, steps = _scratch_run(tmp_path, "--round", "--remote", STUB_EXIT=code)
+    assert run.returncode != 0, run
+    assert _steps(steps) == [HELPER]
+
+
+def test_check_remote_falls_back_to_the_round(tmp_path: Path) -> None:
+    """565 R2: when the remote couldn't run (75), the five steps of `./check.sh --round` run
+    after the helper, in order, `--round` on pytest and `SDLC_CPUS` honoured."""
+    run, steps = _scratch_run(tmp_path, "--round", "--remote", STUB_EXIT="75", SDLC_CPUS="3")
+    assert run.returncode == 0, run
+    pytest_step = f"{UV}pytest -q -n 3 --dist worksteal --round"
+    assert _steps(steps) == [HELPER, *(pytest_step if " pytest " in s else s for s in STEPS)]
+
+
+def test_check_remote_fallback_still_stops_at_a_red_step(tmp_path: Path) -> None:
+    """565 R2: the fallback is the round gate itself: a red step there fails the gate."""
+    run, steps = _scratch_run(tmp_path, "--round", "--remote", STUB_EXIT="75", STUB_FAIL="*pytest*")
+    assert run.returncode != 0, run
+    assert _steps(steps) == [HELPER, *STEPS[:2], f"{STEPS[2]} --round"]
 
 
 @pytest.mark.parametrize(

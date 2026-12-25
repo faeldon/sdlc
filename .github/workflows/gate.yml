@@ -1,0 +1,72 @@
+# A factory build round's gate, off the author's machine (565). `./check.sh --round --remote`
+# (`tests/remote_gate.py run`) pushes a scratch commit of a worktree to the private gate mirror
+# under `refs/gates/`, never a branch, and dispatches this workflow there on the mirror's `main`,
+# whose copy of this file must be this tree's: the run's YAML is always `main`'s, so it stays thin
+# and the steps that judge the code (`remote_gate.py shard`) are the scratch commit's own. A copy
+# that differs, or any run that doesn't reach its gate steps, falls back to the local round gate
+# (docs/CONTRIBUTING.md, *The round gate off this machine*). The lint and the format check run on
+# shard 1; the validates run on the author's machine, since no runner has the CLI.
+name: gate
+run-name: gate ${{ inputs.id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: the scratch commit to check out
+        required: true
+        type: string
+      id:
+        description: the gate's id, which names the run
+        required: true
+        type: string
+      changed:
+        description: the round's changed trigger paths, one a line
+        required: false
+        type: string
+        default: ''
+      changed_set:
+        description: whether the round gave SDLC_CHANGED at all
+        required: false
+        type: string
+        default: 'false'
+
+# The token reads and nothing more, and no step is given a secret. Each action is pinned to the
+# commit `check.yml` pins it to (`tests/test_ci.py`).
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    # The inputs reach the steps through the environment alone, never written into a `run:`.
+    env:
+      REF: ${{ inputs.ref }}
+      SHARD: ${{ matrix.shard }}
+      CHANGED: ${{ inputs.changed }}
+      CHANGED_SET: ${{ inputs.changed_set }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.REF }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: true
+      - run: git config --global user.name ci && git config --global user.email ci@example.com
+      - run: uv sync --group dev
+      - run: uv run --group dev playwright install --with-deps --only-shell chromium
+      # Named as `remote_gate.GATE_STEPS` reads them: a failure here is a red build, one anywhere
+      # else the remote's. They run on every shard, so each step of each job concludes `success`
+      # on a green run, and do their work on shard 1 alone.
+      - name: ruff check
+        run: if [ "$SHARD" = 1 ]; then uv run --group dev ruff check --output-format concise .; fi
+      - name: ruff format --check
+        run: if [ "$SHARD" = 1 ]; then uv run --group dev ruff format --check .; fi
+      - name: pytest
+        run: uv run --group dev python tests/remote_gate.py shard "$SHARD" 4
