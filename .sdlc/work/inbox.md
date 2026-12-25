@@ -248,15 +248,6 @@ Left undone by 564-bisect-by-failing-tests, carried forward when it landed: The 
 See .sdlc/work/564-bisect-by-failing-tests/notes.md in its commit.
 Raised 2026-12-25.
 
-## [2026-12-25-20] [idea] A short run that ran teaches the machine history
-
-A held step shorter than HISTORY_MIN_WALL (2 s) adds no MACHINE_HISTORY row, so accept and precheck,
-greps taking 0.0 s here, never get measured fit and take their fixed gate share, 13 of 18 slots,
-every time. Record a short run that ran to its end as the near-zero cores it is; one that never
-started or failed at once still adds nothing, as 375 meant.
-Theme: gates-on-github
-Raised 2026-12-25.
-
 ## [2026-12-25-21] [idea] A remote runs only when it pays
 
 A step with a remote key (round_remote, land_remote, bisect_remote) runs here instead when its

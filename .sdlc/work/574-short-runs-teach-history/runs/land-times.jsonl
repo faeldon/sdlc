@@ -1,8 +1,0 @@
-{"step": "ship", "round": null, "seconds": 2.0, "since": "2026-12-25T13:16:29Z"}
-{"step": "wait", "round": null, "seconds": 25.0, "since": "2026-12-25T13:16:31Z"}
-{"step": "stack", "round": 1, "seconds": 42.0, "since": "2026-12-25T13:16:56Z"}
-{"step": "gate", "round": 1, "seconds": 417.0, "since": "2026-12-25T13:17:38Z"}
-{"step": "wait", "round": 1, "seconds": 543.0, "since": "2026-12-25T13:24:35Z"}
-{"step": "review", "round": 1, "seconds": 127.0, "since": "2026-12-25T13:33:38Z"}
-{"step": "gate", "round": 1, "seconds": 405.0, "since": "2026-12-25T13:35:45Z"}
-{"step": "wait", "round": 1, "seconds": 28.0, "since": "2026-12-25T13:42:30Z"}
