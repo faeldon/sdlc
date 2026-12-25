@@ -848,6 +848,145 @@ def test_stale_own_refs_are_swept_and_no_other(world, capsys, fake_time) -> None
     assert refs["stale"] in deleted and refs["other"] not in deleted
 
 
+# 572 R11, R12: the full and failed modes, a landing's gate and a bisect's.
+
+IDS = ["tests/test_a.py::test_one", "tests/test_b.py::test_two[x y]"]
+
+
+def _red_record(tmp: Path, ids: list[str]) -> dict[str, str]:
+    """`SDLC_RED_GATE` and `SDLC_RED_ATTEMPT` naming a red landing record whose tail names `ids`
+    as pytest's failures (none named when `ids` is empty)."""
+    tail = [f"FAILED {i} - assert False" for i in ids]
+    tail.append(f"{len(ids)} failed, 9 passed in 2.00s" if ids else "Found 1 error.")
+    body = "".join(f"    {line}\n" for line in tail)
+    path = tmp / "red" / "land-1.gate.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "GATE: FAIL\n\n## Attempt 1\n\nVerdict: FAIL\nCommand: ./check.sh --remote\nBuild: abc\n"
+        f"Exit: 1\n\nLast 80 lines of its output:\n\n{body}",
+        encoding="utf-8",
+        newline="\n",
+    )
+    return {"SDLC_RED_GATE": str(path), "SDLC_RED_ATTEMPT": "1"}
+
+
+def _dispatched(w: SimpleNamespace) -> dict[str, str]:
+    [dispatch] = [c for c in _gh_calls(w) if c[:2] == ["workflow", "run"]]
+    return dict(a.split("=", 1) for a in dispatch if "=" in a)
+
+
+def test_a_full_run_dispatches_with_nothing_changed(world, capsys, fake_time) -> None:
+    """572 R11: `run --full` dispatches `changed=""` and `changed_set=false` whatever the
+    caller's `SDLC_CHANGED` holds, so the runner leaves nothing out; `run` alone still passes
+    the round's."""
+    code = remote_gate.run(world.repo, world.env | {"SDLC_CHANGED": "scripts/retro.py"}, "full")
+    assert code == 0, capsys.readouterr()
+    fields = _dispatched(world)
+    assert (fields["changed"], fields["changed_set"]) == ("", "false"), fields
+    [created] = [p for p in _pushes(world.hook_log) if p[1] != ZERO]
+    message = _git(world.bare, "log", "-1", "--format=%B", created[1]).strip()
+    assert message == f"gate {fields['id']}", message
+
+
+def test_a_failed_run_carries_the_ids_in_the_scratch_commit(world, capsys, fake_time) -> None:
+    """572 R11: `run --failed` reads the red record's ids here (`failed_gate.named()`) and writes
+    them into the scratch commit's message, one `Failed: <id>` line each after the `gate <id>`
+    subject, dispatching `changed=""` and `changed_set=false`."""
+    env = world.env | _red_record(world.tmp, IDS) | {"SDLC_CHANGED": "scripts/retro.py"}
+    code = remote_gate.run(world.repo, env, "failed")
+    assert code == 0, capsys.readouterr()
+    fields = _dispatched(world)
+    assert (fields["changed"], fields["changed_set"]) == ("", "false"), fields
+    [created] = [p for p in _pushes(world.hook_log) if p[1] != ZERO]
+    message = _git(world.bare, "log", "-1", "--format=%B", created[1]).strip()
+    assert message == f"gate {fields['id']}\n\n" + "\n".join(f"Failed: {i}" for i in IDS), message
+    assert remote_gate.failed_ids(message) == IDS
+
+
+@pytest.mark.parametrize("record", ["unset", "unnamed"])
+def test_a_failed_run_with_no_ids_pushes_nothing(world, capsys, fake_time, record) -> None:
+    """572 R11: `run --failed` with no record, or one naming no ids, exits 75 saying why and
+    naming `./check.sh --failed`, having pushed nothing and called no `gh`."""
+    env = world.env if record == "unset" else world.env | _red_record(world.tmp, [])
+    code, out = remote_gate.run(world.repo, env, "failed"), capsys.readouterr().out
+    assert code == 75 and "names no failed test ids" in out, out
+    assert "./check.sh --failed." in out, out
+    assert _pushes(world.hook_log) == [] and _gh_calls(world) == []
+
+
+@pytest.mark.parametrize(
+    ("mode", "local"),
+    [("round", "./check.sh --round"), ("full", "./check.sh"), ("failed", "./check.sh --failed")],
+)
+def test_each_mode_falls_back_naming_its_local_gate(world, capsys, mode, local) -> None:
+    """572 R11: each mode's fallback line names the gate to run here."""
+    _git(world.repo, "config", "--unset", KEY)
+    code = remote_gate.run(world.repo, world.env | _red_record(world.tmp, IDS), mode)
+    out = capsys.readouterr().out
+    assert code == 75 and out.rstrip().endswith(f"The gate to run here: {local}."), out
+
+
+@pytest.mark.portable
+def test_main_refuses_any_other_arguments(monkeypatch, capsys) -> None:
+    """572 R11: `main()` takes `run`, `run --full`, `run --failed` and `shard <i> <n>`, each to
+    its mode, and exits 2 on anything else, running nothing."""
+    modes = []
+    monkeypatch.setattr(remote_gate, "run", lambda root, env, mode="round": modes.append(mode) or 0)
+    monkeypatch.setattr(remote_gate, "shard", lambda i, n, root, env: modes.append((i, n)) or 0)
+    for args in (["run"], ["run", "--full"], ["run", "--failed"], ["shard", "2", "4"]):
+        assert remote_gate.main(args) == 0, args
+    assert modes == ["round", "full", "failed", (2, 4)]
+    refused = [[], ["run", "--round"], ["run", "--full", "--failed"], ["run", "--remote"]]
+    refused += [["--full"], ["shard", "1"], ["shard", "5", "4"], ["run", "--full", "x"]]
+    for args in refused:
+        assert remote_gate.main(args) == 2, args
+    assert modes == ["round", "full", "failed", (2, 4)], "nothing ran on a refusal"
+    assert "run [--full | --failed]" in capsys.readouterr().err
+
+
+@pytest.mark.portable
+def test_a_full_run_s_shards_hold_the_whole_suite() -> None:
+    """572 R12: with no `Failed:` line and `CHANGED_SET=false`, the four shards hold every test
+    file pytest would collect, each once, none weighed as left out, and pytest runs `--round`
+    with no `SDLC_CHANGED`, which deselects nothing."""
+    every = sorted(path for path, _ in remote_gate.suite_files(ROOT))
+    told = {"CHANGED": "", "CHANGED_SET": "false", "SDLC_CHANGED": "x"}
+    runs = [remote_gate.shard_command(i, 4, ROOT, told) for i in (1, 2, 3, 4)]
+    assert sorted(p for files, _ in runs for p in files) == every
+    assert all("SDLC_CHANGED" not in env and remote_gate.IDS_ENV not in env for _, env in runs)
+    assert round_gate.left_out(None) == [], "--round with SDLC_CHANGED unset leaves out nothing"
+    assert remote_gate.split(remote_gate.suite_files(ROOT), 4, set()) == [f for f, _ in runs]
+    assert remote_gate.pytest_args([]) == remote_gate.PYTEST and "--round" in remote_gate.PYTEST
+
+
+def test_a_failed_run_s_shards_run_the_named_ids_alone(tmp_path, monkeypatch) -> None:
+    """572 R12: on a checkout whose `HEAD` message holds `Failed:` lines, each shard runs its
+    files told `--failed` in `--round`'s place, with `SDLC_FAILED_IDS` the ids, one a line, and
+    `SDLC_CHANGED` unset."""
+    repo = tmp_path / "repo"
+    (repo / "tests").mkdir(parents=True)
+    (repo / "pyproject.toml").write_text('[tool.pytest.ini_options]\ntestpaths = ["tests"]\n')
+    (repo / "tests" / "test_a.py").write_text("def test_one():\n    pass\n")
+    _git(tmp_path, "init", "-q", "-b", "main", str(repo))
+    _git(repo, "add", "-A")
+    message = "gate x\n\n" + "\n".join(f"Failed: {i}" for i in IDS)
+    _git(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", message)
+    seen, real = {}, subprocess.run
+
+    def ran(argv, **kwargs):
+        if argv[0] == "git":
+            return real(argv, **kwargs)
+        seen.update(argv=argv, env=kwargs["env"])
+        return SimpleNamespace(returncode=5)
+
+    monkeypatch.setattr(remote_gate.subprocess, "run", ran)
+    env = {"CHANGED": "", "CHANGED_SET": "false", "SDLC_CHANGED": "x"}
+    assert remote_gate.shard(1, 1, repo, env) == 5, "pytest's own exit, which --failed reads"
+    assert "--failed" in seen["argv"] and "--round" not in seen["argv"], seen["argv"]
+    assert seen["argv"][-1] == "tests/test_a.py"
+    assert seen["env"][remote_gate.IDS_ENV] == "\n".join(IDS) and "SDLC_CHANGED" not in seen["env"]
+
+
 # R16
 
 

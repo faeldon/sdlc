@@ -74,18 +74,22 @@ private mirror the clone's `git config gate.mirror` names, and the validates her
 agent slot while it waits. It needs the network but is never skipped: with no mirror set, or a
 remote that can't reach its gate steps, it exits 75 and the factory runs `./check.sh --round`,
 the `round_check`, here on a gate's share (docs/CONTRIBUTING.md, *The round gate off this
-machine*). Every landing's gate is
-`./check.sh` in full on this machine (no `land_rest`), so nothing lands gated on Linux alone.
-A red tip's bisected prefixes run `./check.sh --failed`, the landing's `bisect_check`: only the
-tests the tip's red record names as failed, or the whole check when it can't name them. Its pass
-only says which change is at fault; the tip is gated by `./check.sh`.
+machine*). Every landing's gate is the whole suite (no `land_rest`): `./check.sh --remote`, the
+`land_remote`, its pytest across the same runners and the validates here, and `./check.sh` here,
+the `check`, only when that exits 75. A red tip's bisected prefixes run `./check.sh --failed
+--remote`, the `bisect_remote`, falling back the same way to `./check.sh --failed`, the
+`bisect_check`: only the tests the tip's red record names as failed, or the whole check when it
+can't name them. Its pass only says which change is at fault; the tip is gated by the whole suite.
+A gate record's `Remote:` line names the remote that decided an attempt. So nothing runs the
+whole suite on macOS before a change lands unless a remote can't run.
 
 #### Checks only a person runs
 
 `sdlc.py run-cases`, the skills' cases, is a paid model call each time, so it is the person's to
 run and never a requirement's check. So are ship's behaviour check and its UI passes, which run
-only at the person's prompt. So is any run of the remote round gate against the real mirror
-(`./check.sh --round --remote` with `gate.mirror` set), which spends its runner minutes, and the
+only at the person's prompt. So is any run of a remote gate against the real mirror
+(`./check.sh --round --remote`, `./check.sh --remote` or `./check.sh --failed --remote` with
+`gate.mirror` set), which spends its runner minutes, and the
 mirror's setup: its copy of `gate.yml`, the rule protecting its `main`, and the clone's
 `gate.mirror`.
 

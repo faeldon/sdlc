@@ -366,7 +366,9 @@ spec.
   holding one agent slot (`step: remote-gate`) while it pushes and waits, and its exit decides the
   attempt but for exit 75, it couldn't run: then `round_check` runs here in the same attempt, on a
   gate's share, admitted as any gate is, its `Command:` and `Exit:` the attempt's and both
-  outputs in its tail; its rows never teach the gates' measured history. Each round attempt
+  outputs in its tail; its rows never teach the gates' measured history. An attempt a remote
+  decided ends its lines before `Build:` with `Remote: round_remote` (`Remote: land_remote` and
+  `Remote: bisect_remote` at a landing, below); a fallback's has none. Each round attempt
   records the tree it ran on (`Worktree:`) and a round check's the digest of its changed paths
   (`Changed:`). A green `factory.py check` stands for the round's gate when nothing has changed
   since: `factory.py snapshot`, run after every builder report, takes it as the attempt, vouched as
@@ -390,13 +392,21 @@ spec.
   naming the round attempt, and nothing runs, or, where that round ran `round_check` (or passed
   on `round_remote`), the base
   branch's `[commands] land_rest` runs what it left out, told the same paths (`Scope:
-  land_rest`). Without `land_rest`, a round check's gate is never reused. A red tip is bisected
+  land_rest`). Without `land_rest`, a round check's gate is never reused. With `[commands]
+  land_remote` on the base branch, a landing gate that would run `check` in full (no reuse, no
+  remainder, no bisect, no leak) runs that remote first, holding one agent slot at the landing's
+  place in line, its exit deciding but for 75, on which `check` runs here in the same attempt on a
+  gate's share; a `land_remote` pass covers the train as a `check` pass does, and lands
+  `gate=full`. A red tip is bisected
   by prefix; with `[commands] bisect_check` on the base branch, each prefix below the red tip that
   no reuse settles runs it in `check`'s place, told the tip's red gate record by absolute path
   (`SDLC_RED_GATE`) and the red attempt (`SDLC_RED_ATTEMPT`), its attempt `Scope: bisect` with a
-  `Bisects:` line naming that red from the change folders. A bisect's red next to a green ejects
+  `Bisects:` line naming that red from the change folders; with `[commands] bisect_remote` beside
+  it, that remote runs first, told the same, its 75 falling back to `bisect_check` here, as
+  `land_remote`'s does to `check`. A bisect's red next to a green ejects
   the change at fault, its reason naming `bisect_check`; a bisect's pass only settles the bisect,
-  never the tip, a `TIP GATE:` or a `gate=` kind, and the new tip is gated by `check`. The loop
+  never the tip, a `TIP GATE:` or a `gate=` kind, and the new tip is gated by `check` (or
+  `land_remote`). The loop
   says `train: gate reused from round-<N> on <change>`, and the change's `runs/land-train.md` a
   `REUSED GATE:` line. Its commit's `Sdlc-Landed:` line says how it was gated,
   `gate=full|reused|rest|train|none`, for the retrospective's `gated` figures. Every landing
@@ -615,7 +625,8 @@ spec.
   the largest single process's, never a sum across workers, and an agent session's row covers the
   commands it ran. Per command, each Bash call but a slot-free read adds a `command` row
   and a UI review's screenshots a
-  `shots` row, a round gate's `round_remote` a `remote-gate` row (never a `gate` one, so it never
+  `shots` row, a remote gate (`round_remote`, `land_remote`, `bisect_remote`) a `remote-gate`
+  row (never a `gate` one, so it never
   sizes a gate that runs here), and the session's own `agent` row records weight 0, with the weight its commands
   take as the weight its caller held; its CPU still includes its commands', which their rows count
   again. Where the platform has no such accounting (Windows) no row is written, nor in

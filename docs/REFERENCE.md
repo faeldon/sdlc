@@ -30,8 +30,10 @@ than guessing. An unknown key is a warning, so a typo never passes for a setting
 check = "make check"                        # the gate /sdlc:ship runs on this diff; pass or fail
 round_check = "make quick"                  # the factory's build-round gate, in check's place
 round_remote = "make quick-remote"          # round_check run elsewhere, tried first; exit 75 runs round_check here
+land_remote = "make check-remote"           # a landing's check run elsewhere, tried first; exit 75 runs check here
 land_rest = "make rest"                     # what round_check leaves out, for a reused landing gate
 bisect_check = "make failed"                # a red landing train's bisected prefixes, told the red
+bisect_remote = "make failed-remote"        # bisect_check run elsewhere, tried first; exit 75 runs bisect_check here
 build = "make integration"                  # the slow gate, run when a changed path matches:
 build_when = "^src/"                        #   a regex over `git diff --name-only`
 scan = "make scan"                          # drift across the whole repo; /sdlc:health runs it
@@ -631,9 +633,9 @@ kernel reports pressure. A step admitted by fit is still told its fixed weight's
 
 The host's check and build as the factory runs them (the gate's `[commands] check`, or
 `round_check` in a build round, `factory.py check`, a landing's `[commands] build`), a build
-round's `[commands] round_remote`, and `factory.py check`'s, with an agent's share, since it runs
-elsewhere (on its exit 75, `round_check`, or `factory.py check`'s `check`, runs here on a gate's
-share), the
+round's `[commands] round_remote`, `factory.py check`'s, a landing's `land_remote` and a bisect's
+`bisect_remote` with an agent's share, since they run elsewhere (on exit 75, `round_check`,
+`factory.py check`'s `check` or `bisect_check` runs here on a gate's share), the
 acceptance checks `factory.py precheck` and `accept` run, every agent session it starts and each
 command such a session runs, and the hand gate's check (`sdlc.py gate`) run with `SDLC_CPUS` set
 to their share of the machine: the
@@ -780,7 +782,19 @@ in `SDLC_RED_GATE` and the red attempt's number in `SDLC_RED_ATTEMPT`, its attem
 `Scope: bisect`. It is your contract to run what failed there, or all of `check` when it can't
 tell. Read from the base branch alone, a bisect's pass settles only which change is at fault and
 never lands one: the tip, and the new tip after an ejection, is gated by `check` (or the reuse
-above). `commands.build` is the slow
+above). `commands.land_remote` and `commands.bisect_remote` are `check` and `bisect_check` run
+somewhere else, as `round_remote` is `round_check`: where a landing's gate would run `check` in
+full (no reuse, no `land_rest`, no bisect, no leak), `land_remote` runs first, and where a prefix
+would run `bisect_check`, `bisect_remote` runs first, told the same red record; neither runs
+anywhere else, nor `round_remote` at a landing. Each holds one agent slot at the landing's place
+in line, and its exit decides, but for 75, on which its local command runs here in the same
+attempt, on a gate's share. An attempt a remote decided says so, after its `Scope:` and
+`Bisects:` lines and right before `Build:`, in a line of its own, `Remote: round_remote`,
+`Remote: land_remote` or `Remote: bisect_remote`; a fallback's says none. A `land_remote` pass is
+all of `check`, so the change lands `gate=full`. It is your contract that each checks what its
+local command does, and never exits 75 having judged the build; with all three set, nothing runs
+the whole of `check` on your own machine before a change lands, unless a remote can't run.
+`commands.build` is the slow
 gate, run when a changed path matches `build_when`. A factory landing reuses its own earlier green
 build when a patch round's paths, amended in, are all that changed since and touch no
 `build_when` or `[review] sensitive` path, on the same base with the same changes; `check` always
@@ -2661,8 +2675,8 @@ no other figure but `classes` and `unknown`, which count every change. Every fig
 retrospective before it) give the `round` and `land` gates' attempts, each its `seconds` and
 `wait` (the slot wait and any memory wait before it, each attempt's `Waited:` line) as `n`, `median`
 and nearest-rank `p85`, and `round_check` the same over the round attempts that ran
-`commands.round_check`, or `commands.round_remote` (their `Scope: round` line, which one doesn't
-say where it ran); an attempt from before `Waited:` counts in
+`commands.round_check`, or `commands.round_remote` (their `Scope: round` line; where it ran is
+the `Remote:` line's, since 572); an attempt from before `Waited:` counts in
 `seconds` alone, and the hand gate's `build/gate.md` is in neither. The round gates' `from_check`
 counts the attempts taken from a `factory.py check` (their `From: check` line, *Configuration*),
 which are in neither `seconds` nor `wait`: that run's time is the builder's own. `machine` is those changes'
@@ -2699,13 +2713,16 @@ build's `precheck`'s, run or held, marked `By: precheck`; the train loop's, on a
 `By: train`; autopilot's, before its train, `By: autopilot`; a loop's attempt recorded before its
 `By:` line existed can't be told from a person's, and is counted); and `conflicts`, the landing's
 resolved conflicts (`landing`) and the files ship's `conflicts.md` names (`ship`); and `gated`,
-how the landings were gated (484): `kinds`, each `Sdlc-Landed` `gate=` (`full`, `reused`, `rest`,
-`train`, `none`) over the factory's landings, and `unknown` for a line without it, every landing
-from before; `alone`, the landed changes in a train of one (`TRAIN: 1 of 1`) of those with a train
-line, a train of two whose mate was ejected reading `1 of 2` and not counted (a known undercount);
-`seconds`, the median seconds of the landing gate attempts that ran, `check`'s and `land_rest`'s
-apart (a reused gate ran nothing and adds none, and a bisected prefix's `bisect_check` counts in
-neither); `saved_s`, an `estimate`: `reused` times
+how the landings were gated (484): `kinds`, each `Sdlc-Landed` `gate=` (`full`, a `land_remote`
+pass included, `reused`, `rest`, `train`, `none`) over the factory's landings, and `unknown` for a
+line without it, every landing from before; `alone`, the landed changes in a train of one
+(`TRAIN: 1 of 1`) of those with a train line, a train of two whose mate was ejected reading
+`1 of 2` and not counted (a known undercount); `seconds`, the median seconds of the landing gate
+attempts that ran, `check`'s and `land_rest`'s apart, each over attempts run here alone, and
+`land_remote`'s, the full attempts a `land_remote` decided (their `Remote: land_remote` line,
+572), whose time is mostly a wait on the remote and so moves neither the others nor the estimate
+(a reused gate ran nothing and adds none, and a bisected prefix's `bisect_check` or
+`bisect_remote` counts in none); `saved_s`, an `estimate`: `reused` times
 `check`'s median, plus `rest` times `check`'s less `land_rest`'s, null when a median it needs is
 unknown; and `ready_wait`, the median `Sdlc-Lead` `ready_wait` for the changes that landed alone
 and in trains of two or more, so a later retrospective can say how often the reuse fired, the gate
@@ -2997,7 +3014,9 @@ person changed at the landing (`yes, with a change`) says so on the same line,
 `Sdlc-Landed: by=person impact=<part> proposed=<part|unset>`, the person's and the approver's,
 before any `unreviewed=`; a landing without them shipped the approver's impact. Its last field
 says how the landing was gated, `gate=<kind>`, written by `land --close` from the passing gate
-that covered the change: `full` (`check` ran on its own stacked commit), `reused` (its round gate
+that covered the change: `full` (`check` ran on its own stacked commit, or `commands.land_remote`
+passed in its place, its attempt `Remote: land_remote`: `gate=` says what ran, never where),
+`reused` (its round gate
 passed on the tree that lands, and nothing ran), `rest` (`commands.land_rest` ran what its round
 check left out), `train` (an earlier gate at the train's tip, on a later change's commit) or
 `none` (the base names no `commands.check`); a line without it, every landing from before, is
@@ -3178,7 +3197,8 @@ the arbiter `dropped`; a run from before that has no `dropped`, read as unknown;
 `gate_fail`, the red attempts of the factory's script gate, which runs `[commands] check` (on a
 build round, `round_check` when set, `round_remote` first when set too) from the base branch's
 `.sdlc/config.toml` on each build
-before its review, and `check` on every change a landing gates, absent for a run with no gate
+before its review, and `check` on every change a landing gates (`land_remote` first when set),
+absent for a run with no gate
 file and read as unknown). The spec edits are read from the session transcripts, so a spec that a
 factory agent or a landing from before the patch round fixed counts none there; `Sdlc-Spec` measures that from git. Exploration
 you mean to throw
@@ -3283,7 +3303,8 @@ admitted (`admitted`, `fit` or `weight`). `cpu` is a
 lower bound: a process orphaned or left in the background isn't counted. An agent session's row
 covers the session and the commands it ran. Per command, each Bash call but a
 slot-free read adds a `command` row (`Sdlc-Use: command`) and a UI review's screenshots a `shots` row, a round gate's
-`[commands] round_remote` a `remote-gate` row, never a `gate` one, so no gate's fit reads its
+`[commands] round_remote`, a landing's `land_remote` and a bisect's `bisect_remote` a
+`remote-gate` row, never a `gate` one, so no gate's fit reads its
 long wait, and the session's own `agent`
 row has `weight` 0, its `nested` the weight its commands take though no caller held it, and its
 `cpu` still includes its commands', which their `command` rows count again: size `[machine] slots`

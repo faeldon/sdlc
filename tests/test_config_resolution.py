@@ -365,6 +365,31 @@ def test_bisect_check_is_a_commands_key(tmp_path: Path, capsys):
     assert not [w for w in out["warnings"] if "bisect_check" in w], out["warnings"]
 
 
+def _a_commands_key(tmp_path: Path, capsys, key: str) -> None:
+    """`[commands] <key>` is null by default and unset, the string set, and never a warning."""
+    assert key in sdlc.CONFIG_KEYS["commands"]
+    assert sdlc.CONFIG_KEYS["commands"][key] is None
+    _, out = _config(tmp_path, capsys)
+    assert out["commands"][key] is None
+    (tmp_path / ".sdlc").mkdir(exist_ok=True)
+    (tmp_path / ".sdlc" / "config.toml").write_text(
+        f'[commands]\ncheck = "make check"\n{key} = "make remote"\n', encoding="utf-8"
+    )
+    code, out = _config(tmp_path, capsys)
+    assert code == 0 and out["commands"][key] == "make remote"
+    assert not [w for w in out["warnings"] if key in w], out["warnings"]
+
+
+def test_land_remote_is_a_commands_key(tmp_path: Path, capsys):
+    """572 R1: `[commands] land_remote`, a landing's `check` run elsewhere, is the core's."""
+    _a_commands_key(tmp_path, capsys, "land_remote")
+
+
+def test_bisect_remote_is_a_commands_key(tmp_path: Path, capsys):
+    """572 R1: `[commands] bisect_remote`, `bisect_check` run elsewhere, is the core's."""
+    _a_commands_key(tmp_path, capsys, "bisect_remote")
+
+
 def test_land_rest_is_a_commands_key(tmp_path: Path, capsys):
     """484 R7: `[commands] land_rest` is null unset, the string set, and never a warning; the
     factory reads it from the base branch alone (`_base_command()`), never the checkout's."""

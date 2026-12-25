@@ -270,6 +270,27 @@ def test_a_bisect_attempt_reads_as_bisect(tmp_path) -> None:
     assert [a["scope"] for a in read] == ["bisect", "full"], read
 
 
+@pytest.mark.portable
+@pytest.mark.parametrize("key", ["round_remote", "land_remote", "bisect_remote"])
+def test_a_remote_line_reads_as_the_attempts_remote(key) -> None:
+    """572 R8: `Remote: <key>` reads as the attempt's `remote`, its `Scope:` read as before, an
+    attempt without the line (or with a key no remote has) `remote` None; `pipeline_counts()`
+    passes it through with each gate."""
+    bisects = "Bisects: 003-cc/build/land-1.gate.md attempt 2\n"
+    text = BISECT_RECORD.replace(bisects, f"{bisects}Remote: {key}\n", 1)
+    other = text.split("\n## Attempt 2\n", 1)[1].replace("Build: abc", "Remote: other\nBuild: abc")
+    text += f"\n## Attempt 3\n{other}"
+    first, second, third = factory.run_records.read_gate_attempts(text)
+    assert (first["remote"], first["scope"]) == (key, "bisect"), first
+    assert (second["remote"], second["scope"]) == (None, "full"), second
+    assert third["remote"] is None, "only a key a remote has"
+    files = {factory.run_records.DECISION_FILE: "decided\n", "build/land-1.gate.md": text}
+    counts = factory.run_records.pipeline_counts(
+        files.get, lambda top: "\n".join(p for p in files if p.startswith(f"{top}/"))
+    )
+    assert [g["remote"] for g in counts["gates"]] == [key, None, None], counts["gates"]
+
+
 def _orphaned(root: Path) -> None:
     """Make the change's branch share no history with `main`."""
     _git(root, "checkout", "-q", "--orphan", "lone")
@@ -461,6 +482,10 @@ def test_a_remote_round_gate_decides_on_its_own_exit(tmp_path, capsys, exit_code
     assert lines[at + 1] == "Scope: round" and f"Exit: {exit_code}" in lines, lines
     assert [x for x in lines if x.startswith("Worktree: ")], lines
     assert [x for x in lines if x.startswith("Changed: ")], lines
+    # 572 R7: the remote that decided it, the last line before `Build:`, and in the output.
+    build = next(i for i, x in enumerate(lines) if x.startswith("Build: "))
+    assert lines[build - 1] == "Remote: round_remote", lines
+    assert lines.count("Remote: round_remote") == 1 and out["remote"] == "round_remote", out
 
 
 def test_a_remote_fallback_runs_the_round_check_on_a_gates_share(
@@ -634,6 +659,347 @@ def test_round_remote_never_runs_outside_a_round_check(tmp_path, capsys, monkeyp
         code, out = _gate(root, capsys)
     assert code == 0 and out["scope"] == "full", out
     assert not ran.exists()
+
+
+# ------------------------------------------------- a landing gate run off this machine (572)
+
+
+def _land_remote_config(root: Path, remote: str, check: str = "echo check-ran",
+                        extra: str = "", factory_toml: str = "") -> None:  # fmt: skip
+    """The base branch's `check` and `land_remote`, in a pool of 6 slots, as `_remote_config`'s."""
+    _gate_config(root, check, extra=f"land_remote = {json.dumps(remote)}\n{extra}")
+    _on_main(root, f"[machine]\nslots = 6\n{factory_toml}")
+
+
+def _gate_landing(root: Path, capsys) -> tuple[int, dict]:
+    """`gate --land` on change 008, a landing round under way and no train."""
+    (root / ".sdlc" / "work" / NAME / "reviews" / "land-1").mkdir(parents=True, exist_ok=True)
+    return _run(capsys, factory.cmd_gate, root, "008", True)
+
+
+def _land_lines(root: Path) -> list[str]:
+    return _attempt_lines(root / ".sdlc" / "work" / NAME, "land-1.gate.md")
+
+
+def test_a_remote_landing_gate_holds_one_agent_slot(tmp_path, capsys, monkeypatch) -> None:
+    """572 R2: where a landing's gate would run `check` and the base branch names `land_remote`,
+    the remote runs first, holding one agent slot (`step: remote-gate`, weight 1) at the landing's
+    level, and no gate's, told an agent's share in `SDLC_CPUS`."""
+    root = _change(tmp_path)
+    seen, ran = tmp_path / "remote", tmp_path / "check-ran"
+    _land_remote_config(root, f"{_seen_holds(root, seen)}; echo remote-ran", _marker(ran))
+    _cores(monkeypatch, 18)
+    folder = root / ".sdlc" / "work" / NAME
+    (folder / "runs").mkdir()
+    code, out = _gate_landing(root, capsys)
+    assert code == 0 and (out["verdict"], out["scope"]) == ("PASS", "full"), out
+    holds, cpus = _read_holds(seen)
+    held = [(h["kind"], h["step"], h["weight"]) for h in holds]
+    assert held == [("agent", "remote-gate", 1)], holds
+    assert cpus == "3", "an agent's share of 18 cores in a pool of 6, never a gate's 12"
+    use = (folder / factory.run_records.MACHINE_USE).read_text(encoding="utf-8").splitlines()
+    assert [(json.loads(x)["step"], json.loads(x)["level"]) for x in use] == [
+        ("remote-gate", "land")
+    ], use
+    assert not ran.exists(), "check never ran after a remote that decided"
+
+
+@pytest.mark.parametrize("exit_code", [0, 1, 3])
+def test_a_remote_landing_gate_decides_on_its_own_exit(tmp_path, capsys, exit_code) -> None:
+    """572 R4: any exit of `land_remote` but 75 decides the attempt, `check` never running:
+    `Command:` the remote, `Exit:` its own, no `Scope:`, `Remote: land_remote` the last line
+    before `Build:`, `remote` in the output and no `why`; PASS only on 0."""
+    root = _change(tmp_path)
+    ran = tmp_path / "check-ran"
+    remote = f"echo remote-said; exit {exit_code}"
+    _land_remote_config(root, remote, _marker(ran))
+    code, out = _gate_landing(root, capsys)
+    verdict = "PASS" if exit_code == 0 else "FAIL"
+    assert (code, out["verdict"], out["exit"]) == (int(verdict == "FAIL"), verdict, str(exit_code))
+    assert not ran.exists(), "check ran after a remote that decided"
+    assert "why" not in out and out["remote"] == "land_remote", out
+    lines = _land_lines(root)
+    at = lines.index(f"Command: {remote}")
+    assert lines[at + 1] == "Remote: land_remote" and lines[at + 2].startswith("Build: "), lines
+    assert f"Exit: {exit_code}" in lines and not [x for x in lines if x.startswith("Scope:")]
+    [attempt] = factory.run_records.read_gate_attempts("\n".join(lines))
+    assert (attempt["scope"], attempt["remote"]) == ("full", "land_remote"), attempt
+
+
+def test_a_remote_landing_fallback_is_one_attempt_of_check(tmp_path, capsys, monkeypatch) -> None:
+    """572 R5: on the remote's 75, its agent slot let go, `check` runs here on a gate's share
+    (`step: gate`), in one attempt: `Command:` and `Exit:` `check`'s, no `Remote:` line,
+    `Seconds:` and `Waited:` the two runs' sums, its tail the remote's output first, and a `why`
+    naming `land_remote`, 75 and `check`."""
+    root = _change(tmp_path)
+    local = tmp_path / "local"
+    check = f"{_seen_holds(root, local)}; echo check-said; sleep 0.5"
+    _land_remote_config(root, "echo remote-said; sleep 0.5; exit 75", check)
+    _cores(monkeypatch, 18)
+    real = factory.machine_pool.machine_slots
+    waits = {"agent": 1.5, "gate": 2.0}
+
+    @contextmanager
+    def waited(root, machine, change, kind="gate", *args, **kwargs):
+        with real(root, machine, change, kind, *args, **kwargs) as (slot, _):
+            yield slot, waits[kind]
+
+    monkeypatch.setattr(factory.machine_pool, "machine_slots", waited)
+    code, out = _gate_landing(root, capsys)
+    assert code == 0 and out["verdict"] == "PASS" and "remote" not in out, out
+    assert out["why"] == ("[commands] land_remote couldn't run (exit 75), so [commands] check "
+                          "ran here"), out  # fmt: skip
+    assert out["waited"] == 3.5 and out["seconds"] >= 1.0, out
+    holds, cpus = _read_holds(local)
+    assert [(h["kind"], h["step"], h["weight"]) for h in holds] == [("gate", "gate", 4)], holds
+    assert cpus == "12", "a gate's share, never an agent's"
+    text = (root / ".sdlc" / "work" / NAME / "build" / "land-1.gate.md").read_text("utf-8")
+    assert text.count("## Attempt ") == 1, text
+    lines = text.splitlines()
+    assert f"Command: {check}" in lines and "Exit: 0" in lines and "Waited: 3.5" in lines, lines
+    assert not [x for x in lines if x.startswith("Remote:")], lines
+    assert lines.index("    remote-said") < lines.index("    check-said"), lines
+
+
+def test_a_remote_landing_gate_that_edits_the_tree_fails(tmp_path, capsys) -> None:
+    """572 R5: a remote that changes the change's files and exits 75 fails the attempt, and
+    `check` doesn't run."""
+    root = _change(tmp_path)
+    ran = tmp_path / "check-ran"
+    _land_remote_config(root, "printf more >> README.md; exit 75", _marker(ran))
+    code, out = _gate_landing(root, capsys)
+    assert code == 1 and out["verdict"] == "FAIL" and out["exit"] == "75", out
+    assert out["tree"] == "changed: README.md" and not ran.exists(), out
+
+
+def test_a_remote_landing_75_never_parks(tmp_path, capsys) -> None:
+    """572 R5: with `[park] exit = 75`, the remote's 75 falls back to `check` and never parks."""
+    root = _change(tmp_path)
+    busy = 'printf "SDLC-BUSY-RESOURCE: staging db\\n"; exit 75'
+    _land_remote_config(root, busy, factory_toml="[park]\nexit = 75\n")
+    code, out = _gate_landing(root, capsys)
+    assert code == 0 and out["verdict"] == "PASS" and "land_remote" in out["why"], out
+    assert not (root / ".sdlc" / "work" / NAME / factory.run_records.PARKED).exists()
+
+
+def test_a_remote_landing_fallback_that_waits_past_the_slot_wait_parks(
+    tmp_path, capfd, monkeypatch
+) -> None:
+    """572 R5: a fallback whose gate slots stay held past `SLOT_WAIT` is busy on `SLOT_BUSY`,
+    recording no attempt: at a landing, a `problem` that stops the train, as any landing gate's
+    slot wait is."""
+    root = _change(tmp_path)
+    remote = tmp_path / "remote-ran"
+    _land_remote_config(root, f"{_marker(remote)}; exit 75")
+    (root / ".sdlc" / "work" / NAME / "reviews" / "land-1").mkdir(parents=True)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.2)
+    machine = factory.machine_pool.machine_of(6)
+    with factory.machine_pool.machine_slots(root, machine, "009-other") as (slot, _):
+        assert slot == 0, "the gates' turn held by another gate"
+        capfd.readouterr()
+        code = factory.cmd_gate(root, "008", True)
+        out = json.loads(capfd.readouterr().out)
+    assert remote.exists(), "the remote ran on its agent slot"
+    assert code == 1 and out["verdict"] == "BUSY" and out["problem"], out
+    assert out["busy"]["resource"] == factory.run_records.SLOT_BUSY["resource"], out
+    assert not (root / ".sdlc" / "work" / NAME / "build" / "land-1.gate.md").exists()
+
+
+def test_land_remote_is_read_from_the_base_branch_alone(tmp_path, capsys) -> None:
+    """572 R1: a `land_remote` set only in the change's own checkout never runs: the landing runs
+    the base branch's `check`."""
+    root = _change(tmp_path)
+    ran = tmp_path / "remote-ran"
+    _gate_config(root, "echo check-ran")
+    own = f'[commands]\ncheck = "echo mine"\nland_remote = {json.dumps(_marker(ran))}\n'
+    (root / ".sdlc" / "config.toml").write_text(own, encoding="utf-8")
+    code, out = _gate_landing(root, capsys)
+    assert code == 0 and out["verdict"] == "PASS" and "remote" not in out, out
+    assert not ran.exists() and "Command: echo check-ran" in _land_lines(root)
+
+
+def _in_a_train(monkeypatch, *, rest=None, bisect=None, leaks=()) -> None:
+    """Change 008 at a landing in a train, the train's readers stood in: a reused round attempt
+    with `rest` its remainder, else `bisect` its bisected prefix's command, or `leaks`."""
+    found = {"from": "round-1", "attempt": 1, "tree": "0" * 40, "scope": "round"} if rest else None
+    monkeypatch.setattr(factory.train, "train_names", lambda root, folder: ({}, {}))
+    monkeypatch.setattr(factory.train, "leak_lines", lambda root, folder: list(leaks))
+    monkeypatch.setattr(factory.train, "reusable_gate", lambda state, name: found)
+    monkeypatch.setattr(
+        factory.train,
+        "land_rest_for",
+        lambda root, base, f: (rest, {"SDLC_CHANGED": ""}) if rest else None,
+    )
+    red = {"SDLC_RED_GATE": "/x/land-1.gate.md", "SDLC_RED_ATTEMPT": "1"}
+    said = "009-x/build/land-1.gate.md attempt 1"
+    monkeypatch.setattr(
+        factory.train,
+        "bisect_for",
+        lambda root, state, name: (bisect, red, said) if bisect else None,
+    )
+    monkeypatch.setattr(factory.train, "train_gating", lambda root, folder, what: None)
+
+
+@pytest.mark.parametrize(
+    "case", ["round", "full round", "land build", "land_rest", "bisect", "leak", "check", "hand"]
+)
+def test_land_remote_runs_only_where_a_landing_runs_check(tmp_path, capfd, monkeypatch, case):
+    """572 R6: `land_remote` never runs in a build round (with `round_check` or without), under
+    `gate --land --build`, at a landing that runs `land_rest`, at a bisected prefix, at a
+    leak-red gate, under `factory.py check` or under `sdlc.py gate`."""
+    capsys = capfd  # `check` and `sdlc.py gate` write through the fd; `_run` reads either
+    root = _change(tmp_path)
+    ran = tmp_path / "remote-ran"
+    extra = 'round_check = "echo round-ran"\n' if case == "round" else ""
+    extra += 'build = "echo build-ran"\n' if case == "land build" else ""
+    _land_remote_config(root, _marker(ran), extra=extra)
+    if case in ("land_rest", "bisect", "leak"):
+        _in_a_train(monkeypatch, rest="echo rest-ran" if case == "land_rest" else None,
+                    bisect="echo bisect-ran" if case == "bisect" else None,
+                    leaks=["a leak"] if case == "leak" else ())  # fmt: skip
+    if case in ("round", "full round", "check", "hand"):
+        _build_report(root, 1)
+    if case in ("round", "full round"):
+        code, out = _gate(root, capsys)
+        assert code == 0 and out["scope"] == ("round" if case == "round" else "full"), out
+    elif case == "land build":
+        (root / ".sdlc" / "work" / NAME / "reviews" / "land-1").mkdir(parents=True)
+        code, out = _run(capsys, factory.cmd_gate, root, "008", True, True)
+        assert code == 0 and out["verdict"] == "PASS", out
+    elif case == "check":
+        assert factory.cmd_check(root, "008") == 0, capfd.readouterr()
+    elif case == "hand":
+        assert sdlc.cmd_gate(root, "008") == 0, capfd.readouterr()
+    else:
+        code, out = _gate_landing(root, capsys)
+        assert out["scope"] == {"leak": "full"}.get(case, case), out
+        assert code == (1 if case == "leak" else 0), out
+    assert not ran.exists(), "land_remote ran outside a landing's check"
+
+
+# ------------------------------------------------- a bisect run off this machine (572)
+
+
+def _bisect_remote_config(root: Path, remote: str, local: str = "echo bisect-ran",
+                          extra: str = "") -> None:  # fmt: skip
+    """The base branch's `check`, `bisect_check` and `bisect_remote`, in a pool of 6 slots."""
+    extra = f"bisect_check = {json.dumps(local)}\nbisect_remote = {json.dumps(remote)}\n{extra}"
+    _gate_config(root, "echo check-ran", extra=extra)
+    _on_main(root, "[machine]\nslots = 6\n")
+
+
+def _told(out: Path) -> str:
+    """A shell command writing the red record a bisect was told to `out`."""
+    return f'printf "%s|%s" "$SDLC_RED_GATE" "$SDLC_RED_ATTEMPT" > {shlex.quote(str(out))}'
+
+
+def test_a_remote_bisect_holds_one_agent_slot_and_is_told_the_red(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """572 R3: at a bisected prefix, with `bisect_remote` on the base branch, the remote runs in
+    `bisect_check`'s place first, told the same `BISECT_ENV`, holding one agent slot
+    (`step: remote-gate`) at the landing's level, told an agent's share."""
+    root = _change(tmp_path)
+    seen, told, local = tmp_path / "remote", tmp_path / "told", tmp_path / "local-ran"
+    _bisect_remote_config(root, f"{_seen_holds(root, seen)}; {_told(told)}", _marker(local))
+    _in_a_train(monkeypatch, bisect=_marker(local))
+    _cores(monkeypatch, 18)
+    folder = root / ".sdlc" / "work" / NAME
+    (folder / "runs").mkdir()
+    code, out = _gate_landing(root, capsys)
+    assert code == 0 and (out["verdict"], out["scope"]) == ("PASS", "bisect"), out
+    holds, cpus = _read_holds(seen)
+    assert [(h["kind"], h["step"], h["weight"]) for h in holds] == [("agent", "remote-gate", 1)]
+    assert cpus == "3", "an agent's share, never a gate's"
+    assert told.read_text(encoding="utf-8") == "/x/land-1.gate.md|1"
+    use = (folder / factory.run_records.MACHINE_USE).read_text(encoding="utf-8").splitlines()
+    assert [json.loads(x)["level"] for x in use] == ["land"], use
+    assert not local.exists(), "bisect_check never ran after a remote that decided"
+
+
+@pytest.mark.parametrize("exit_code", [0, 1, 3])
+def test_a_remote_bisect_decides_on_its_own_exit(tmp_path, capsys, monkeypatch, exit_code):
+    """572 R4: any exit of `bisect_remote` but 75 decides the attempt, `bisect_check` never
+    running: `Command:` the remote, `Scope: bisect` and its `Bisects:` line, then
+    `Remote: bisect_remote` the last line before `Build:`; PASS only on 0."""
+    root = _change(tmp_path)
+    local = tmp_path / "local-ran"
+    remote = f"echo remote-said; exit {exit_code}"
+    _bisect_remote_config(root, remote, _marker(local))
+    _in_a_train(monkeypatch, bisect=_marker(local))
+    code, out = _gate_landing(root, capsys)
+    verdict = "PASS" if exit_code == 0 else "FAIL"
+    assert (code, out["verdict"], out["exit"]) == (int(verdict == "FAIL"), verdict, str(exit_code))
+    assert not local.exists() and "why" not in out and out["remote"] == "bisect_remote", out
+    lines = _land_lines(root)
+    at = lines.index(f"Command: {remote}")
+    assert lines[at + 1 : at + 4] == [
+        "Scope: bisect", "Bisects: 009-x/build/land-1.gate.md attempt 1", "Remote: bisect_remote",
+    ] and lines[at + 4].startswith("Build: "), lines  # fmt: skip
+    [attempt] = factory.run_records.read_gate_attempts("\n".join(lines))
+    assert (attempt["scope"], attempt["remote"]) == ("bisect", "bisect_remote"), attempt
+
+
+def test_a_remote_bisect_fallback_runs_bisect_check_here(tmp_path, capsys, monkeypatch) -> None:
+    """572 R5: on the remote's 75, `bisect_check` runs here on a gate's share, told the same red,
+    in one attempt: its `Command:` and `Exit:`, `Scope: bisect` and `Bisects:`, no `Remote:`,
+    the remote's output first in its tail, and a `why` naming `bisect_remote`, 75 and
+    `bisect_check`."""
+    root = _change(tmp_path)
+    told, local = tmp_path / "told", tmp_path / "local"
+    check = f"{_seen_holds(root, local)}; {_told(told)}; echo local-said"
+    _bisect_remote_config(root, "echo remote-said; exit 75", check)
+    _in_a_train(monkeypatch, bisect=check)
+    _cores(monkeypatch, 18)
+    code, out = _gate_landing(root, capsys)
+    assert code == 0 and (out["verdict"], out["scope"]) == ("PASS", "bisect"), out
+    why = "[commands] bisect_remote couldn't run (exit 75), so [commands] bisect_check ran here"
+    assert out["why"] == why and "remote" not in out, out
+    holds, cpus = _read_holds(local)
+    assert [(h["kind"], h["step"], h["weight"]) for h in holds] == [("gate", "gate", 4)], holds
+    assert cpus == "12" and told.read_text(encoding="utf-8") == "/x/land-1.gate.md|1"
+    lines = _land_lines(root)
+    at = lines.index(f"Command: {check}")
+    assert lines[at + 1 : at + 3] == [
+        "Scope: bisect",
+        "Bisects: 009-x/build/land-1.gate.md attempt 1",
+    ], lines
+    assert lines[at + 3].startswith("Build: ") and not [x for x in lines if "Remote:" in x], lines
+    assert lines.index("    remote-said") < lines.index("    local-said"), lines
+
+
+@pytest.mark.parametrize(
+    "case", ["tip", "land_rest", "leak", "round", "full round", "land build", "patch"]
+)
+def test_bisect_remote_runs_only_where_bisect_check_would(tmp_path, capfd, monkeypatch, case):
+    """572 R6: `bisect_remote` never runs where no bisected prefix is gated: at a train's tip or a
+    prefix the reuse rules settle (`bisect_for()` giving none), at a landing's remainder or a
+    leak, in a build or patch round, or under `gate --land --build`."""
+    root = _change(tmp_path)
+    ran = tmp_path / "remote-ran"
+    extra = 'round_check = "echo round-ran"\n' if case in ("round", "patch") else ""
+    extra += 'build = "echo build-ran"\n' if case == "land build" else ""
+    _bisect_remote_config(root, _marker(ran), extra=extra)
+    if case in ("tip", "land_rest", "leak"):
+        _in_a_train(monkeypatch, rest="echo rest-ran" if case == "land_rest" else None,
+                    leaks=["a leak"] if case == "leak" else ())  # fmt: skip
+        code, out = _gate_landing(root, capfd)
+        assert out["scope"] == ("land_rest" if case == "land_rest" else "full"), out
+    elif case == "land build":
+        (root / ".sdlc" / "work" / NAME / "reviews" / "land-1").mkdir(parents=True)
+        code, out = _run(capfd, factory.cmd_gate, root, "008", True, True)
+        assert code == 0, out
+    elif case == "patch":
+        monkeypatch.setattr(factory, "patch_state", lambda root, folder: {"state": "running",
+                            "round": 1})  # fmt: skip
+        monkeypatch.setattr(factory, "patch_asks", lambda root, folder: {1: {"base": "HEAD"}})
+        code, out = _run(capfd, factory.cmd_gate, root, "008", False, False, True)
+        assert code == 0 and out["patch"] == 1, out
+    else:
+        _build_report(root, 1)
+        code, out = _gate(root, capfd)
+        assert code == 0, out
+    assert not ran.exists(), "bisect_remote ran where no bisected prefix is gated"
 
 
 def test_every_gate_attempt_records_its_slot_wait(tmp_path, capsys) -> None:

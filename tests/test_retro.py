@@ -6252,10 +6252,12 @@ def test_the_retro_counts_round_check_misses(tmp_path: Path) -> None:
     assert "- Round check gates, this window: median 25s, 85th percentile 40s, over 4" in speed
 
 
-def _land_gate(seconds: float | None, scope: str | None = None) -> str:
+def _land_gate(seconds: float | None, scope: str | None = None, remote: str | None = None) -> str:
     """A landing gate record of one PASS: one that ran `seconds`, a `land_rest` run with `scope`,
-    or, with `seconds` None, a reused PASS that ran nothing (484 R3)."""
+    one a `remote` decided (572), or, with `seconds` None, a reused PASS that ran nothing (484
+    R3)."""
     said = f"Scope: {scope}\n" if scope else ""
+    said += f"Remote: {remote}\n" if remote else ""
     if seconds is None:
         said += "Reused: round-1 attempt 1, tree 0123456789abcdef\n"
     ran = "Exit: reused\n" if seconds is None else f"Exit: 0\nSeconds: {seconds}\nWaited: 0.0\n"
@@ -6271,7 +6273,8 @@ def test_the_pipeline_counts_how_landings_were_gated(tmp_path: Path) -> None:
     the landing gate attempts that ran, `check`'s and `land_rest`'s seconds apart, a reused one
     adding none (R10); `saved_s`, the estimate; and `ready_wait` split between changes that landed
     alone and in trains of two or more. A change built by hand counts nowhere. The report prints
-    one line from it under the landing figures."""
+    one line from it under the landing figures. 572 R9: a full landing attempt a `land_remote`
+    decided counts in `land_remote`'s figure alone, never `check`'s or the estimate's."""
     root = _repo(tmp_path)
     window = [
         ("001-full", "by=auto gate=full", "1 of 1", _land_gate(300.0), 10),
@@ -6281,6 +6284,7 @@ def test_the_pipeline_counts_how_landings_were_gated(tmp_path: Path) -> None:
         ("005-tip", "by=auto gate=full", "2 of 2", _land_gate(500.0), 50),
         ("006-ungated", "by=autopilot gate=none", "1 of 1", None, 8),
         ("007-before", "by=person", None, None, 90),
+        ("008-remote", "by=auto gate=full", "1 of 1", _land_gate(900.0, remote="land_remote"), 20),
     ]
     for name, landed, train, gate, wait in window:
         files = {"decision.md": READY, "runs/land-step.md": _land_step()}
@@ -6291,27 +6295,28 @@ def test_the_pipeline_counts_how_landings_were_gated(tmp_path: Path) -> None:
         lead = (f"Sdlc-Lead: lead=100 queued=1 agents=1 idle=1 ready_wait={wait} landing=1 "
                 "source=git")  # fmt: skip
         _factory(root, name, files, own=(f"Sdlc-Landed: {landed}",), trailers=(lead,))
-    _close(root, "008-by-hand")
+    _close(root, "009-by-hand")
     out = _pipeline(root)
     gated = out["landing"]["gated"]
-    assert gated["kinds"] == {"full": 2, "reused": 1, "rest": 1, "train": 1, "none": 1,
-                              "unknown": 1, "n": 7}  # fmt: skip
-    assert gated["alone"] == {"changes": 4, "n": 6}
+    assert gated["kinds"] == {"full": 3, "reused": 1, "rest": 1, "train": 1, "none": 1,
+                              "unknown": 1, "n": 8}  # fmt: skip
+    assert gated["alone"] == {"changes": 5, "n": 7}
     assert gated["seconds"] == {"check": {"median": 400.0, "n": 2},
-                                "land_rest": {"median": 100.0, "n": 1}}  # fmt: skip
+                                "land_rest": {"median": 100.0, "n": 1},
+                                "land_remote": {"median": 900.0, "n": 1}}  # fmt: skip
     assert gated["saved_s"] == {"estimate": 700.0, "n": 2}, "reused x 400 + rest x (400 - 100)"
-    assert gated["ready_wait"] == {"alone": {"median": 7.0, "n": 4},
+    assert gated["ready_wait"] == {"alone": {"median": 8.0, "n": 5},
                                    "trains": {"median": 40.0, "n": 2}}  # fmt: skip
-    assert out["gates"]["window"]["land"]["seconds"]["n"] == 3, "R10: a reused attempt adds none"
+    assert out["gates"]["window"]["land"]["seconds"]["n"] == 4, "R10: a reused attempt adds none"
     [rest] = sdlc.run_records.read_gate_attempts(_land_gate(100.0, "land_rest"))
     assert (rest["scope"], rest["seconds"]) == ("land_rest", 100.0), "R10: never full"
     [reused] = sdlc.run_records.read_gate_attempts(_land_gate(None))
     assert reused["seconds"] is None
     speed = _part(_report(root), "Speed")
-    assert ("- Landings gated: full 2, reused 1, rest 1, train 1, none 1, unknown 1, of 7; alone "
-            "4 of 6; landing gates ran check median 400s (2), land_rest median 100s (1); saved "
-            "about 700s (an estimate); ready and waiting alone median 7 (4), in trains median 40 "
-            "(2).") in speed, speed  # fmt: skip
+    assert ("- Landings gated: full 3, reused 1, rest 1, train 1, none 1, unknown 1, of 8; alone "
+            "5 of 7; landing gates ran check median 400s (2), land_rest median 100s (1), "
+            "land_remote median 900s (1); saved about 700s (an estimate); ready and waiting alone "
+            "median 8 (5), in trains median 40 (2).") in speed, speed  # fmt: skip
 
 
 def test_gated_leaves_bisect_attempts_out_of_checks_median(tmp_path: Path) -> None:
@@ -6331,7 +6336,8 @@ def test_gated_leaves_bisect_attempts_out_of_checks_median(tmp_path: Path) -> No
     assert bisect["scope"] == "bisect", "never full"
     gated = _pipeline(root)["landing"]["gated"]
     assert gated["seconds"] == {"check": {"median": 300.0, "n": 1},
-                                "land_rest": {"median": None, "n": 0}}, gated  # fmt: skip
+                                "land_rest": {"median": None, "n": 0},
+                                "land_remote": {"median": None, "n": 0}}, gated  # fmt: skip
 
 
 def test_landings_gated_is_null_with_nothing_to_count(tmp_path: Path) -> None:

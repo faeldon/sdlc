@@ -79,6 +79,8 @@ hand. Skill text has no handoff: `/reload-plugins` it.
 ./check.sh                                    # ruff, the formatter check, pytest -n "${SDLC_CPUS:-auto}" --dist worksteal, claude plugin validate --strict
 ./check.sh --round                            # a factory build round's gate: the same, less the slow tests its paths don't touch
 ./check.sh --round --remote                   # this repo's round_remote: that gate on GitHub Actions, the validates here; 75 if it couldn't run
+./check.sh --remote                           # this repo's land_remote: the whole suite on GitHub Actions, the validates here; 75 if it couldn't run
+./check.sh --failed --remote                  # this repo's bisect_remote: a red tip's failed tests alone, on GitHub Actions; 75 if it couldn't run
 uv run --group dev pytest -q -n auto --dist worksteal   # tests only, across the machine's cores
 uv run --group dev pytest tests/test_sdlc.py::test_name -q   # one test
 uv run --group dev ruff format .              # fix formatting
@@ -139,18 +141,21 @@ build scratch repos and run real trains and retrospectives, about 800 tests and 
 gate, for code most rounds never touch. A file's tests come back when the round's changed paths
 (`SDLC_CHANGED`) hold one of its triggers, the file itself and the code its slow tests cover:
 `TRIGGERS` in `tests/round_gate.py`, the one list. With no `SDLC_CHANGED` nothing is left out, and
-`./check.sh` run plainly (CI, the landing's gate, ship, the hand gate and `factory.py check`, which
-first tries the remote round gate) leaves nothing out, so a fault only those tests find is found
-at the landing, never missed. This repo sets no `[commands] land_rest`, so no landing stands on a
-round's gate: every one runs `./check.sh` in full on this machine, since a round's gate ran most
-of the suite on Linux alone.
+`./check.sh` run plainly (CI, ship, the hand gate, `factory.py check`, which first tries the remote
+round gate, and the landing's gate when its remote couldn't run) leaves nothing out, so a fault
+only those tests find is found at the landing, never missed. This repo sets no `[commands]
+land_rest`, so no landing stands on a round's gate: each runs the whole suite, `./check.sh
+--remote`, its `[commands] land_remote` (572), off this machine, and `./check.sh` here only when
+that couldn't run.
 `./check.sh --rest` (484), run by hand, is pytest alone, told `--rest`, which keeps exactly what
 `--round` left out for the same `SDLC_CHANGED` (an empty set exits 0).
 A bisected prefix of a landing train whose tip's gate was red runs `./check.sh --failed`, this
 repo's `[commands] bisect_check` (564): `tests/failed_gate.py` reads the red attempt the factory
 names (`SDLC_RED_GATE`, `SDLC_RED_ATTEMPT`), and when its tail holds pytest's `N failed` with no
 error and exactly `N` distinct `FAILED` ids, pytest alone runs, told `--failed`, which keeps only
-those ids (none here exits 0); otherwise every step runs, as a plain run.
+those ids (none here exits 0); otherwise every step runs, as a plain run. The factory runs it
+only when `./check.sh --failed --remote`, this repo's `[commands] bisect_remote` (572), couldn't
+run: that runs the same ids off this machine, or, with none named, the whole suite there.
 `tests/test_round_gate.py` fails when a trigger path no longer exists, or when one of those files
 comes to import or load repo code that is neither its trigger nor in `UNTRIGGERED`, where each is
 named with why a change to it needn't bring the tests back. It also runs a copy of `check.sh` with
@@ -193,14 +198,26 @@ catching leaves a ref the next gate of the same login sweeps once it is two hour
   (567), then runs `./check.sh --round` itself in the same attempt, on a gate's share, waiting its
   turn as any gate does; run by hand, run `./check.sh --round` yourself.
 
+A landing's gate and a bisect's run the same way (572). `./check.sh --remote`, this repo's
+`[commands] land_remote`, is `remote_gate.py run --full`: the runners run the whole of pytest,
+nothing left out, the validates run here on a pass, and a 75 names `./check.sh`, which the factory
+then runs here as the landing's `check`. `./check.sh --failed --remote`, its `[commands]
+bisect_remote`, asks `tests/failed_gate.py` first, as `--failed` does: with ids it runs
+`remote_gate.py run --failed`, whose scratch commit carries them one a `Failed:` line under its
+subject, and each runner reads them from its checkout's `HEAD` and runs those ids alone, told
+`--failed` (`SDLC_FAILED_IDS`, which `tests/conftest.py` takes in place of the record); with none
+it runs as `./check.sh --remote` does. Its 75 names `./check.sh --failed`, `bisect_check`. The gate
+record says which remote decided an attempt on its `Remote:` line, and nothing runs the whole suite
+on macOS before a change lands unless a remote can't run.
+
 While the remote runs, the factory's gate holds one agent slot of the machine's pool, not a
 gate's share, so other changes' gates and agents start beside it, and its rows of the machine's
 use (`step: remote-gate`) never size a gate that runs here.
 
-What still runs here: the validates, every landing's `./check.sh` and a bisect's
-`./check.sh --failed`, the builder's and reviewers' own commands, acceptance checks and ship by
-hand. CI's `check.yml` is unchanged. Nothing the helper prints names the mirror, since a gate
-record's tail is committed with the change and reaches the public repo at close.
+What still runs here: the validates, a gate whose remote couldn't run, the builder's and
+reviewers' own commands, acceptance checks and ship by hand. CI's `check.yml` is unchanged.
+Nothing the helper prints names the mirror, since a gate record's tail is committed with the
+change and reaches the public repo at close.
 
 To set it up, once per clone (the setting is shared by every worktree and never committed):
 
@@ -215,7 +232,7 @@ To set it up, once per clone (the setting is shared by every worktree and never 
    account that can push to it. The mirror must be a private repo: the scratch commit carries the
    change's uncommitted folder, run records included, and the gate asks GitHub first
    (`gh api repos/<owner>/<name> --jq .private`) and refuses, falling back, a mirror that isn't
-   private or that it can't read. Unset it (`git config --unset gate.mirror`) and the round gate
+   private or that it can't read. Unset it (`git config --unset gate.mirror`) and every gate
    runs here.
 
 ### A scratch folder for the suite

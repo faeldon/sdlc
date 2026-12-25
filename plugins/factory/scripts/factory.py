@@ -6831,7 +6831,8 @@ def _run_check(
     (`capture`, its output into the record) and `check` (its output straight through to the
     caller); and `[commands] build` the same way for `gate --land --build`, once at a landing
     train's tip, and `[commands] round_check` for a build round's `gate` (321), and before it, where
-    the base branch names one, `[commands] round_remote` (567). The host's other
+    the base branch names one, `[commands] round_remote` (567), as `land_remote` before a landing's
+    `check` and `bisect_remote` before a bisected prefix's `bisect_check` (572). The host's other
     commands are `open-seed`'s worktree setup, `_run_setup()`, and `shots()`'s `[ui] serve` and
     `[ui] shoot`. A check's environment is `child_env(cpus)`, with `extra` over it: a round check's
     `ROUND_ENV`, given by `gate` alone. An open memo is emptied first: the host's command, or a
@@ -7022,9 +7023,16 @@ def cli_check(root: Path, args) -> int:
     return cmd_check(root, args.id)
 
 
-# What `[commands] round_remote` exits when it couldn't run (567): the round check then runs here.
+# What a remote gate exits when it couldn't run (567, 572): its local command then runs here.
 # Fixed, as a host's busy code is not: no key sets it.
 REMOTE_FALLBACK_EXIT = 75
+# Each gate a remote form may stand in for, by where it runs (an attempt's scope, or `land` for a
+# landing's full `check`): the remote's `[commands]` key, and the local key its 75 falls back to.
+REMOTE_PAIRS = {
+    "round": ("round_remote", "round_check"),
+    "land": ("land_remote", "check"),
+    "bisect": ("bisect_remote", "bisect_check"),
+}
 
 
 def _held_run(
@@ -7153,8 +7161,15 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
     level = "land" if land else "normal"
     machine = cfg["machine"]
     cpus = machine_pool.machine_share(machine["gate_weight"], machine["slots"])
-    # 567 R2: a round check the base branch also names a remote form of runs that first.
-    remote = _base_command(root, base, "round_remote") if scope == "round" else None
+    # 567 R2, 572 R2, R3: a gate whose command the base branch also names a remote form of runs
+    # that first: a round's `round_check`, a landing's full `check` (no remainder, no bisect, no
+    # leak, whose red runs nothing) and a bisected prefix's `bisect_check`, each only where its
+    # local command would run.
+    pair = REMOTE_PAIRS.get("land" if land and not build and scope == "full" else scope)
+    remote_key, local_key = pair or (None, None)
+    remote = _base_command(root, base, remote_key) if remote_key else None
+    # The remote that decided the attempt, when one did: none on its 75's fallback (572 R7).
+    decided = None
     changed: list[str] = []
     if leaks:
         # Red with nothing run, so no slot is taken: no check's verdict could clear it (484 D6).
@@ -7171,14 +7186,14 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
                 share = machine_pool.machine_share(1, machine["slots"])
                 held = {**pool, "kind": "agent", "step": "remote-gate"}
                 runs.append(_held_run(held, base, remote, share, extra, land))
-                # Exit 75, on time and with the tree as it found it: it couldn't run, so the round
-                # check runs here on a gate's share, admitted as any gate is (R4, R7).
+                # Exit 75, on time and with the tree as it found it: it couldn't run, so its local
+                # command runs here on a gate's share, admitted as any gate is (R4, R7; 572 R5).
                 if runs[0]["code"] == REMOTE_FALLBACK_EXIT and not runs[0]["changed"]:
                     held = {**pool, "kind": "gate", "step": "gate"}
                     runs.append(_held_run(held, base, command, cpus, extra, land))
                     fallback = (
-                        f"[commands] round_remote couldn't run (exit {REMOTE_FALLBACK_EXIT}), so "
-                        "[commands] round_check ran here"
+                        f"[commands] {remote_key} couldn't run (exit {REMOTE_FALLBACK_EXIT}), so "
+                        f"[commands] {local_key} ran here"
                     )
             else:
                 held = {**pool, "kind": "gate", "step": "build" if build else "gate"}
@@ -7195,7 +7210,7 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
             # output theirs in order, its tree changed where either run changed it (R7).
             last = runs[-1]
             if remote is not None and len(runs) == 1:
-                command = remote
+                command, decided = remote, remote_key
             slot, code, exit_text = last["slot"], last["code"], last["exit_text"]
             ran_on, unseen = runs[0]["ran_on"], runs[0]["unseen"]
             seconds = round(sum(r["seconds"] for r in runs), 1)
@@ -7243,6 +7258,9 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
         said += f"Changed: {changed_digest(extra['SDLC_CHANGED'])}\n"
     if rest is not None:
         said += f"Reused: {rest['from']}\n"
+    # 572 R7: where it ran, apart from what part of the check ran, the last line before `Build:`.
+    if decided is not None:
+        said += f"Remote: {decided}\n"
     lines = (
         f"Command: {command}\n{said}Build: {built}\nExit: {exit_text}\nPython: {python}\n"
         f"Seconds: {seconds}\nWaited: {waited}\nTree: {tree}\n"
@@ -7262,6 +7280,8 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
         out["reused"] = rest["from"]
     if fallback:
         out["why"] = fallback
+    if decided is not None:
+        out["remote"] = decided
     out["to"] = path.relative_to(root).as_posix()
     return emit(out, 0 if verdict == "PASS" else 1)
 
@@ -7289,7 +7309,11 @@ def cmd_gate(
     `Reused:` line (R4). At a bisected prefix below a red train tip that no reuse settles, the
     base branch's `[commands] bisect_check` runs in `check`'s place (`train.bisect_for()`), told
     the tip's red record in `BISECT_ENV`, its attempt `Scope: bisect` with a `Bisects:` line
-    naming that red (564 R3). PASS only on exit 0, within `GATE_TIMEOUT`, with
+    naming that red (564 R3). A landing's full `check` and a prefix's `bisect_check` try the base
+    branch's `[commands] land_remote` and `bisect_remote` first, as a round's `round_check` tries
+    `round_remote` (`REMOTE_PAIRS`, 572), the 75 falling back to the local key's command; an
+    attempt a remote decided ends its lines before `Build:` with `Remote: <key>`, and the output
+    names it as `remote`. PASS only on exit 0, within `GATE_TIMEOUT`, with
     the tree as it found it. Writes only that file, its copy of the output holding no path of
     this machine's (`_placeholders()`): the record is committed with the change. git's answers
     are kept for this call alone (`memo_call`, 326, 388 R8), emptied once its slot is taken. With

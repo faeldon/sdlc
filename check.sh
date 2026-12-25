@@ -15,15 +15,23 @@ cd "$(dirname "$0")"
 # (`SDLC_RED_GATE`, attempt `SDLC_RED_ATTEMPT`). When `tests/failed_gate.py` can name the test ids
 # that failed there, pytest alone runs, told `--failed`, which keeps only those ids; when it can't
 # (a failure outside pytest, an error, fewer ids than pytest's count, no record), every step runs,
-# as a plain run. Its pass settles only the bisect: the train's tip is always gated by `check`.
-# Run plainly, as CI, ship and every landing run it, nothing is left out.
-# `--round --remote` is the round gate run on GitHub Actions on the private gate mirror (565),
-# this repo's `[commands] round_remote` (567): `tests/remote_gate.py run` runs the lint, the
-# format check and `pytest --round` there; its 0 leaves only the validates to run here, and any
-# other exit is this one's, run nothing after it: 75 (the remote couldn't run) hands the round
-# gate back, which the factory then runs here as `round_check`, `--round` alone, on a gate's
-# share, and a person runs as `./check.sh --round`. Any other argument is refused before a step
-# runs.
+# as a plain run. Its pass settles only the bisect: the train's tip is always gated by `check`
+# (or `land_remote`). Run plainly, as CI and ship run it, and as every landing runs it when its
+# remote can't run, nothing is left out.
+# `--remote` runs a gate on GitHub Actions on the private gate mirror (565, 572), the lint, the
+# format check and pytest there; its 0 leaves only the validates to run here, and any other exit
+# is this one's, run nothing after it: 75 (the remote couldn't run) hands the gate back, which
+# the factory then runs here as the local command on a gate's share, and a person by hand. The
+# factory's gate record names the remote that decided an attempt on its `Remote:` line.
+# `--round --remote` is this repo's `[commands] round_remote` (567), `tests/remote_gate.py run`,
+# `pytest --round` there, handed back to `round_check`, `./check.sh --round`. `--remote` alone is
+# its `land_remote` (572), `run --full`, the whole of pytest across the runners' shards, handed
+# back to `check`, `./check.sh`. `--failed --remote` is its `bisect_remote` (572): it asks
+# `tests/failed_gate.py` first, as `--failed` does; with ids it runs `run --failed`, those ids
+# alone on the runners, and returns its exit with no other step; with none, every step a plain
+# `--remote` runs; 75 is handed back to `bisect_check`, `./check.sh --failed`. With the round
+# gates and the landing's remote, nothing runs the whole suite on macOS before a change lands
+# unless a remote can't run. Any other argument is refused before a step runs.
 round=()
 rest=false
 failed=false
@@ -33,8 +41,11 @@ case "$#:${1-}:${2-}" in
   1:--round:) round=(--round) ;;
   1:--rest:) rest=true ;;
   1:--failed:) failed=true ;;
+  1:--remote:) remote=true ;;
   2:--round:--remote) round=(--round); remote=true ;;
-  *) echo "usage: ./check.sh [--round [--remote] | --rest | --failed]" >&2; exit 2 ;;
+  2:--failed:--remote) failed=true; remote=true ;;
+  *) echo "usage: ./check.sh [--round [--remote] | --remote | --rest | --failed [--remote]]" >&2
+     exit 2 ;;
 esac
 
 # `SDLC_SCRATCH`, this repo's own and optional, names a folder for the suite's temp files (466):
@@ -57,18 +68,26 @@ fi
 
 # The reader says on one line which runs and why; exit 0 names ids, anything else runs every step.
 if [ "$failed" = true ] && uv run --quiet --group dev python tests/failed_gate.py; then
+  # The ids alone, on the runners, the helper's exit this one's, 75 included (572).
+  if [ "$remote" = true ]; then
+    exec uv run --quiet --group dev python tests/remote_gate.py run --failed
+  fi
   # Exit 5 (none of the ids here) is a pass under `--failed`: `conftest.py` says so.
   exec uv run --quiet --group dev pytest -q -n "${SDLC_CPUS:-auto}" --dist worksteal --failed
 fi
 
 local_tests=true
 if [ "$remote" = true ]; then
+  # The round's pytest there, or, for a landing or a bisect that named no ids, the whole of it.
+  mode=(--full)
+  if [ ${#round[@]} -gt 0 ]; then mode=(); fi
   status=0
-  uv run --quiet --group dev python tests/remote_gate.py run || status=$?
+  uv run --quiet --group dev python tests/remote_gate.py run ${mode[@]+"${mode[@]}"} || status=$?
   case "$status" in
     0) local_tests=false ;;
-    # The remote couldn't run: handed back, so the local round gate never runs inside the one
-    # slot the remote held (567). The factory then runs `round_check`, `./check.sh --round`.
+    # The remote couldn't run: handed back, so the local gate never runs inside the one slot the
+    # remote held (567). The factory then runs the local command: `round_check`, `check` or
+    # `bisect_check`.
     *) exit "$status" ;;
   esac
 fi

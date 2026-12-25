@@ -111,10 +111,13 @@ def pytest_addoption(parser) -> None:
 
 
 def _failed_ids() -> list[str] | None:
-    """The ids the red gate record names (`failed_gate.named()`, the reader `check.sh --failed`
-    runs), or None."""
+    """The ids `failed_gate.IDS_ENV` holds, one a line, when it is set, as a remote bisect's
+    runner sets it (572 R12), None when it holds none; else the ids the red gate record names
+    (`failed_gate.named()`, the reader `check.sh --failed` runs), or None."""
     import failed_gate
 
+    if (told := os.environ.get(failed_gate.IDS_ENV)) is not None:
+        return [line.strip() for line in told.splitlines() if line.strip()] or None
     return failed_gate.named(
         os.environ.get(failed_gate.GATE_ENV), os.environ.get(failed_gate.ATTEMPT_ENV)
     )[0]

@@ -1,13 +1,29 @@
-"""565: this repo's round gate, run on GitHub Actions on the private gate mirror, off this machine.
+"""565: this repo's gates, run on GitHub Actions on the private gate mirror, off this machine.
 
-`./check.sh --round --remote`, this repo's `[commands] round_remote` (567), runs `run` first:
+`run` has three modes, each one of this repo's remote gates, each falling back to a gate here:
+
+- `run`, the round gate: `./check.sh --round --remote`, `[commands] round_remote` (567), whose
+  75 the factory answers with `round_check`, `./check.sh --round`;
+- `run --full`, a landing's whole gate: `./check.sh --remote`, `[commands] land_remote` (572),
+  the whole of pytest across the shards, nothing left out whatever `SDLC_CHANGED` holds; its 75
+  falls back to `check`, `./check.sh`;
+- `run --failed`, a bisected prefix's: `./check.sh --failed --remote`, `[commands]
+  bisect_remote` (572), which reads the failed ids here, from the red record `SDLC_RED_GATE` and
+  `SDLC_RED_ATTEMPT` name (`failed_gate.named()`), and sends them in the scratch commit's message
+  alone, one `Failed: <id>` line each; with none named it exits 75, pushing nothing, and its 75
+  falls back to `bisect_check`, `./check.sh --failed`.
+
+Its exit, which `check.sh` hands on:
 
 - 0, the remote gate passed: `check.sh` runs the two `claude plugin validate` steps alone;
 - 1, the remote gate was red: `check.sh` exits non-zero and runs nothing else;
 - 75 (`EX_TEMPFAIL`), the remote couldn't run: `check.sh` exits 75 and runs nothing else, handing
-  the round gate back to its caller: the factory then runs `[commands] round_check`,
-  `./check.sh --round`, here on a gate's share, and a person runs that by hand;
+  the gate back to its caller, the line it prints naming the gate to run here: the factory then
+  runs the local command on a gate's share, and a person runs that by hand;
 - 2, usage.
+
+The factory's gate record names the remote that decided an attempt on its `Remote: <key>` line
+(`round_remote`, `land_remote` or `bisect_remote`), and none where the local command did.
 
 `run` builds a throwaway commit of the worktree as it stands (a temp index outside the tree, `git
 add -A`, `write-tree`, `commit-tree`: no branch, index or `HEAD` moves), pushes it to the mirror
@@ -23,7 +39,10 @@ each `gh api`, and `GH_HOST=github.com` over the caller's for the `--repo` calls
 `shard <i> <n>` is the runner's side, which `gate.yml` calls: pytest, told `--round`, on shard
 `i`'s test files, with `SDLC_CHANGED` set from the dispatch's `changed` and `changed_set` inputs
 (the `CHANGED` and `CHANGED_SET` variables) or left unset, so `round_gate.left_out()` leaves out
-what it would here.
+what it would here: nothing, for `--full` and `--failed`, which dispatch it unset. A scratch
+commit whose message holds `Failed:` lines runs pytest told `--failed` in `--round`'s place, the
+ids in `SDLC_FAILED_IDS` (`failed_gate.IDS_ENV`), which `conftest.py` reads as it reads the red
+record here. `gate.yml` is the same for every mode.
 
 docs/CONTRIBUTING.md, *The round gate off this machine*, says how to set it up.
 """
@@ -45,6 +64,7 @@ import tomllib
 from collections.abc import Callable
 from pathlib import Path
 
+import failed_gate
 import round_gate
 
 PASSED, RED, USAGE, FALLBACK = 0, 1, 2, 75
@@ -75,8 +95,16 @@ SUMMARY_LINE = re.compile(r"^(?:FAILED |ERROR |ERROR: |Would reformat: |\S+:\d+:
 ZERO = "0" * 40
 # Where every `gh` call goes, whatever host the caller's `gh` defaults to (567 R14).
 GH_HOST = "github.com"
-# What the round gate is called here, named when the remote couldn't run (567 R12).
+# What the round gate is called here, named when the remote couldn't run (567 R12); and, by mode,
+# the gate each mode hands back (572 R11): a landing's full gate and a bisect's.
 LOCAL_GATE = "./check.sh --round"
+FULL_GATE = "./check.sh"
+FAILED_GATE = "./check.sh --failed"
+LOCAL_GATES = {"round": LOCAL_GATE, "full": FULL_GATE, "failed": FAILED_GATE}
+# The scratch commit's lines naming a bisect's ids, one each after its `gate <id>` subject, which
+# the runner reads from its checkout's `HEAD` (572 R11, R12).
+FAILED_LINE = re.compile(r"^Failed: (.+?)\s*$", re.M)
+IDS_ENV = failed_gate.IDS_ENV
 
 # Stood in by the tests.
 clock: Callable[[], float] = time.monotonic
@@ -183,24 +211,53 @@ def split(files: list[tuple[str, int]], n: int, light: set[str]) -> list[list[st
 PYTEST = ["-m", "pytest", "-q", "-n", "auto", "--dist", "worksteal", "--round"]
 
 
-def shard_command(i: int, n: int, root: Path, env: dict[str, str]) -> tuple[list[str], dict]:
+def failed_ids(message: str) -> list[str]:
+    """The ids a scratch commit's `message` names, one `Failed: <id>` line each, in order."""
+    return FAILED_LINE.findall(message)
+
+
+def pytest_args(ids: list[str]) -> list[str]:
+    """pytest's arguments on a runner: told `--round`, or, for a bisect's `ids`, `--failed` in
+    its place (572 R12)."""
+    return PYTEST if not ids else [*PYTEST[:-1], "--failed"]
+
+
+def shard_command(
+    i: int, n: int, root: Path, env: dict[str, str], ids: list[str] | None = None
+) -> tuple[list[str], dict]:
     """Shard `i` of `n`'s test files in `root`, and the environment its pytest runs under:
-    `SDLC_CHANGED` from `CHANGED` and `CHANGED_SET`, or unset."""
+    `SDLC_CHANGED` from `CHANGED` and `CHANGED_SET`, or unset; and with a bisect's `ids`,
+    `SDLC_FAILED_IDS` holding them, one a line (572 R12)."""
     changed = runner_changed(env.get("CHANGED", ""), env.get("CHANGED_SET", "false"))
-    run_env = {k: v for k, v in env.items() if k != "SDLC_CHANGED"}
+    run_env = {k: v for k, v in env.items() if k not in ("SDLC_CHANGED", IDS_ENV)}
     if changed is not None:
         run_env["SDLC_CHANGED"] = changed
+    if ids:
+        run_env[IDS_ENV] = "\n".join(ids)
     return split(suite_files(root), n, set(round_gate.left_out(changed)))[i - 1], run_env
+
+
+def head_message(root: Path) -> str:
+    """The message of `root`'s `HEAD`, the scratch commit `actions/checkout` checked out; empty
+    when git can't say."""
+    done = subprocess.run(
+        ["git", "log", "-1", "--format=%B"], cwd=root, capture_output=True, text=True,
+        encoding="utf-8", errors="replace",
+    )  # fmt: skip
+    return done.stdout if not done.returncode else ""
 
 
 def shard(i: int, n: int, root: Path, env: dict[str, str]) -> int:
     """Run shard `i` of `n`, pytest's exit its own; a shard with no files passes, never running
-    the whole suite in their place."""
-    files, run_env = shard_command(i, n, root, env)
+    the whole suite in their place. A scratch commit naming `Failed:` ids runs them alone, as
+    `--failed` does here: a shard holding none of them exits 5, which `--failed` reads as a
+    pass."""
+    ids = failed_ids(head_message(root))
+    files, run_env = shard_command(i, n, root, env, ids)
     if not files:
         print(f"shard {i} of {n} has no test files", flush=True)
         return PASSED
-    argv = [sys.executable, *PYTEST, *files]
+    argv = [sys.executable, *pytest_args(ids), *files]
     return subprocess.run(argv, cwd=root, env=run_env).returncode
 
 
@@ -289,8 +346,9 @@ class Gate:
     """One remote attempt from `root`, under `env`; `cleanup()` undoes what it left on the
     mirror."""
 
-    def __init__(self, root: Path, env: dict[str, str]) -> None:
-        self.root = root
+    def __init__(self, root: Path, env: dict[str, str], mode: str = "round") -> None:
+        self.root, self.mode = root, mode
+        self.ids: list[str] = []
         self.env = {**env, "GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1",
                     "GH_HOST": GH_HOST}  # fmt: skip
         self.redact: Callable[[str], str] = lambda text: text
@@ -333,6 +391,15 @@ class Gate:
 
     def attempt(self) -> int:
         """The remote attempt, to its verdict: 0 or 1, or `Fallback` raised."""
+        if self.mode == "failed":
+            # The red record is another worktree's file on this machine, never a runner's: its
+            # ids are read here and travel in the scratch commit's message alone (572 R11).
+            ids, why = failed_gate.named(
+                self.env.get(failed_gate.GATE_ENV), self.env.get(failed_gate.ATTEMPT_ENV)
+            )
+            if ids is None:
+                raise Fallback(f"the red gate record names no failed test ids ({why})")
+            self.ids = ids
         mirror = mirror_of(self.git("config", "--get", KEY).stdout)
         if not mirror:
             raise Fallback(f"no gate mirror is set (`git config {KEY} <owner>/<name>` sets one)")
@@ -376,8 +443,10 @@ class Gate:
             tree = self.git("write-tree", env=env)
         if added.returncode or tree.returncode:
             raise Fallback("the worktree couldn't be written to a tree" + self.tail(tree))
+        message = "\n".join([f"gate {ident}", *([""] if self.ids else []),
+                             *(f"Failed: {i}" for i in self.ids)])  # fmt: skip
         made = self.git("commit-tree", "--no-gpg-sign", tree.stdout.strip(), "-p",
-                        head.stdout.strip(), "-m", f"gate {ident}")  # fmt: skip
+                        head.stdout.strip(), "-m", message)  # fmt: skip
         if made.returncode:
             raise Fallback("the scratch commit couldn't be made" + self.tail(made))
         return made.stdout.strip(), tree.stdout.strip()
@@ -433,7 +502,9 @@ class Gate:
         raise Fallback("the push to the gate mirror was refused twice")
 
     def dispatch(self, commit: str, ident: str) -> None:
-        changed, changed_set = reduced_changed(self.env.get("SDLC_CHANGED"))
+        # A landing's full gate and a bisect leave nothing out, whatever `SDLC_CHANGED` holds.
+        given = self.env.get("SDLC_CHANGED") if self.mode == "round" else None
+        changed, changed_set = reduced_changed(given)
         done = self.gh(
             "workflow", "run", "gate.yml", "--repo", self.mirror, "--ref", "main",
             "-f", f"ref={commit}", "-f", f"id={ident}", "-f", f"changed={changed}",
@@ -530,22 +601,25 @@ def _interrupt(signum: int, _frame: object) -> None:
     raise Interrupted(signum)
 
 
-def run(root: Path, env: dict[str, str]) -> int:
+def run(root: Path, env: dict[str, str], mode: str = "round") -> int:
     """The local side: the remote attempt's exit, 75 for any fault of the remote's, and its mirror
-    ref and run cleaned up whatever ended it, a caught signal included."""
-    gate = Gate(root, env)
+    ref and run cleaned up whatever ended it, a caught signal included. `mode` is `round`, the
+    round gate; `full`, a landing's whole gate; or `failed`, a bisect's run of the ids the red
+    record names (572 R11)."""
+    gate = Gate(root, env, mode)
+    local = LOCAL_GATES[mode]
     before = {each: signal.signal(each, _interrupt) for each in SIGNALS}
     try:
         return gate.attempt()
     except Fallback as why:
-        gate.say(f"The remote gate couldn't run: {why}. The round gate to run here: {LOCAL_GATE}.")
+        gate.say(f"The remote gate couldn't run: {why}. The gate to run here: {local}.")
         return FALLBACK
     except Interrupted as caught:
         gate.say(f"The remote gate was stopped by signal {caught.signum}")
         return 128 + caught.signum
     except Exception as error:  # noqa: BLE001 - a fault of the helper's reads as the remote's
         gate.say(f"The remote gate couldn't run: {type(error).__name__}: {error}. "
-                 f"The round gate to run here: {LOCAL_GATE}.")  # fmt: skip
+                 f"The gate to run here: {local}.")  # fmt: skip
         return FALLBACK
     finally:
         try:
@@ -557,13 +631,14 @@ def run(root: Path, env: dict[str, str]) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
-    if args == ["run"]:
-        return run(Path.cwd(), dict(os.environ))
+    modes = {("run",): "round", ("run", "--full"): "full", ("run", "--failed"): "failed"}
+    if (mode := modes.get(tuple(args))) is not None:
+        return run(Path.cwd(), dict(os.environ), mode)
     if len(args) == 3 and args[0] == "shard" and args[1].isdigit() and args[2].isdigit():
         i, n = int(args[1]), int(args[2])
         if 1 <= i <= n:
             return shard(i, n, Path(__file__).resolve().parents[1], dict(os.environ))
-    print("usage: remote_gate.py run | shard <i> <n>", file=sys.stderr)
+    print("usage: remote_gate.py run [--full | --failed] | shard <i> <n>", file=sys.stderr)
     return USAGE
 
 

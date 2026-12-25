@@ -5533,6 +5533,132 @@ def test_bisect_check_is_read_from_the_base_branch_alone(tmp_path, capsys) -> No
         assert "Scope:" not in _landed_gate_text(root, name)
 
 
+# ------------------------------------------------ a landing gate and a bisect run remotely (572)
+
+
+# What a bisected prefix's stand-in `bisect_remote` writes, as `NARROW` does, to its own file.
+REMOTE_SEEN = "bisect-remote-seen"
+NARROW_REMOTE = NARROW.replace(SEEN, REMOTE_SEEN)
+
+
+def _remote_seen(root: Path) -> list[list[str]]:
+    common = Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    path = common / REMOTE_SEEN
+    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    return [line.split("|") for line in lines]
+
+
+@needs_uv
+def test_a_remote_tip_gate_covers_the_train_and_lands_gate_full(tmp_path, capsys) -> None:
+    """572 R8: two changes, the base branch naming `land_remote`: the tip is gated once, by the
+    remote, its attempt `Remote: land_remote`; its PASS covers the train, so the tip lands
+    `gate=full` and the change under it `gate=train`."""
+    root = _repo(tmp_path)
+    config = '[commands]\ncheck = "true"\nland_remote = "echo remote-said"\n'
+    _commit(root, {".sdlc/config.toml": config}, "the gates")
+    aa, bb = (_ready(root, s, {f"{s}.txt": f"{s}\n"}) for s in ("aa", "bb"))
+    _begin(root, capsys)
+    readings = drive_train(factory, root, capsys)
+    last = readings[-1]
+    assert last["next"] == "done" and last["landed"] == [aa.name, bb.name], last
+    assert [r["change"] for r in readings if r["next"] == "gate"] == [bb.name], readings
+    text = _landed_gate_text(root, bb.name)
+    assert "Command: echo remote-said\nRemote: land_remote\nBuild: " in text, text
+    assert [_gate_field(root, n) for n in (aa.name, bb.name)] == ["train", "full"]
+
+
+@needs_uv
+def test_a_red_remote_tip_is_bisected_remotely(tmp_path, capsys) -> None:
+    """572 R8: three changes, `land_remote` red while change 2's file exists: that red is the
+    tip's; each bisected prefix runs `bisect_remote` in `bisect_check`'s place (which would be
+    red everywhere), told the tip's red record, its attempt `Scope: bisect`, `Bisects:` and
+    `Remote: bisect_remote`; change 2 is ejected naming `bisect_check`, and the new tip, gated
+    by `land_remote` again, lands the two."""
+    root = _repo(tmp_path)
+    config = (
+        '[commands]\ncheck = "true"\nland_remote = "test ! -f bb.txt"\n'
+        f'bisect_check = "exit 1"\nbisect_remote = {json.dumps(NARROW_REMOTE)}\n'
+    )
+    _commit(root, {".sdlc/config.toml": config}, "the gates")
+    aa, bb, cc = (_ready(root, s, {f"{s}.txt": f"{s}\n"}) for s in ("aa", "bb", "cc"))
+    _begin(root, capsys)
+    readings = drive_train(factory, root, capsys)
+    last = readings[-1]
+    assert last["next"] == "done" and last["landed"] == [aa.name, cc.name], last
+    gated = [r["change"] for r in readings if r["next"] == "gate"]
+    assert gated == [cc.name, aa.name, bb.name, cc.name], gated
+    [eject] = [r for r in readings if r["next"] == "eject"]
+    assert eject["change"] == bb.name and "by bisect_check" in eject["reason"], eject
+    red = cc / ".sdlc" / "work" / cc.name / "build" / "land-1.gate.md"
+    seen = _remote_seen(root)
+    assert [Path(where).resolve() for where, _, _ in seen] == [aa.resolve(), bb.resolve()], seen
+    assert {(Path(told).resolve(), n) for _, told, n in seen} == {(red.resolve(), "1")}, seen
+    bisects = f"Scope: bisect\nBisects: {cc.name}/build/land-1.gate.md attempt 1\n"
+    text = _landed_gate_text(root, aa.name)
+    assert f"Command: {NARROW_REMOTE}\n{bisects}Remote: bisect_remote\nBuild: " in text, text
+    first = _landed_gate_text(root, cc.name)
+    assert "Verdict: FAIL\nCommand: test ! -f bb.txt\nRemote: land_remote\n" in first, first
+    own = _closes(root)
+    record = f"{own[aa.name]}:.sdlc/work/{aa.name}/runs/land-train.md"
+    [line] = [x for x in _git(root, "show", record).splitlines() if x.startswith("TIP GATE: ")]
+    tip = _git(root, "show", f"{own[cc.name]}:.sdlc/work/{line.split()[-1]}")
+    assert tip.startswith("GATE: PASS") and "Remote: land_remote" in tip, "the new tip, remote"
+    assert [_gate_field(root, n) for n in (aa.name, cc.name)] == ["train", "full"]
+
+
+@needs_uv
+def test_bisect_remote_is_read_from_the_base_branch_alone(tmp_path, capsys) -> None:
+    """572 R1: a `bisect_remote` set only in a change's own checkout never runs: each bisected
+    prefix runs the base branch's `bisect_check` here, and no attempt says `Remote:`."""
+    root = _repo(tmp_path)
+    config = f'[commands]\ncheck = "test ! -f bb.txt"\nbisect_check = {json.dumps(NARROW)}\n'
+    _commit(root, {".sdlc/config.toml": config}, "the gates")
+    own = config + f"bisect_remote = {json.dumps(NARROW_REMOTE)}\n"
+    aa = _ready(root, "aa", {"aa.txt": "aa\n", ".sdlc/config.toml": own})
+    bb, cc = (_ready(root, s, {f"{s}.txt": f"{s}\n"}) for s in ("bb", "cc"))
+    _begin(root, capsys)
+    readings = drive_train(factory, root, capsys)
+    assert readings[-1]["landed"] == [aa.name, cc.name], readings[-1]
+    assert _remote_seen(root) == [], "the change's own bisect_remote never ran"
+    assert len(_seen(root)) == 2, "the base branch's bisect_check ran at each prefix"
+    for name in (aa.name, cc.name):
+        assert "Remote:" not in _landed_gate_text(root, name)
+
+
+def _remote_record(verdict: str, build: str, said: str, remote: str) -> str:
+    """A landing gate record of one attempt a remote decided, with `said` its scope lines."""
+    exit_ = "0" if verdict == "PASS" else "1"
+    return (f"GATE: {verdict}\n\n## Attempt 1\n\nVerdict: {verdict}\nCommand: ./check.sh --remote\n"
+            f"{said}Remote: {remote}\nBuild: {build}\nExit: {exit_}\nSeconds: 1.0\n"
+            "Tree: unchanged\n\nLast 80 lines of its output:\n\n    said\n")  # fmt: skip
+
+
+@pytest.mark.portable
+def test_a_remote_bisect_red_ejects_as_a_local_one(tmp_path, monkeypatch) -> None:
+    """572 R8: read from the changes' own records by the train's reader, a remote tip's red is
+    the tip's red (`_tip_red()`), and a remote bisect's red next to a remote bisect's green
+    ejects the change at fault, its reason naming `bisect_check`, as a local one does."""
+    monkeypatch.setattr(factory, "_base_check", lambda root, base: "true")
+    monkeypatch.setattr(factory, "vouched", lambda root, folder, path: True)
+    bisects = "Scope: bisect\nBisects: c/build/land-1.gate.md attempt 1\n"
+    records = {"a": ("PASS", bisects, "bisect_remote"), "b": ("FAIL", bisects, "bisect_remote"),
+               "c": ("FAIL", "", "land_remote")}  # fmt: skip
+    trees = {}
+    for name, (said_verdict, said, remote) in records.items():
+        trees[name] = tmp_path / name
+        build = trees[name] / ".sdlc" / "work" / name / "build"
+        build.mkdir(parents=True)
+        text = _remote_record(said_verdict, f"{name * 4}", said, remote)
+        (build / "land-1.gate.md").write_text(text, encoding="utf-8", newline="\n")
+    state = _bisect_state(["a", "b", "c"], [])
+    for name in trees:
+        state["changes"][name]["stacked"] = f"{name * 4}1234"
+    step = factory.train._named_gate(tmp_path, {}, state, trees)
+    assert (step["next"], step["change"]) == ("eject", "b"), (step, state["gates"])
+    assert "the gate failed on the stack up to b by bisect_check (exit 1)" in step["reason"], step
+    assert factory.train._tip_red(state)["change"] == "c"
+
+
 def _gate_entry(change: str, verdict: str, attempt: int = 1, **more) -> dict:
     """A train state's gate entry on change `change`'s stacked commit, `s-<change>` unless `more`
     names its `commit`."""
@@ -5657,6 +5783,18 @@ def test_bisect_for_names_the_tip_red_only_when_every_condition_holds(tmp_path, 
     gates.pop()
     record.unlink()
     assert factory.train.bisect_for(tmp_path, state, "a") is None, "its record gone"
+
+
+@pytest.mark.portable
+def test_bisect_remote_alone_bisects_nothing(tmp_path, _commands) -> None:
+    """572 R6: `bisect_remote` stands in for `bisect_check` only: with `bisect_check` unset, a
+    prefix below a red tip is no bisect (`bisect_for()` None), so its gate runs `check`."""
+    tip = _tip_record(tmp_path)
+    state = _bisect_state(["a", "b", "c"], [_gate_entry("c", "FAIL")], c={"worktree": str(tip)})
+    _commands["bisect_remote"] = "remote"
+    assert factory.train.bisect_for(tmp_path, state, "a") is None
+    _commands["bisect_check"] = "narrow"
+    assert factory.train.bisect_for(tmp_path, state, "a")[0] == "narrow", "the local command"
 
 
 @pytest.mark.portable

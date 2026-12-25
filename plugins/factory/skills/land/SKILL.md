@@ -296,19 +296,19 @@ commands, and only one loop runs at a time (the run lock). The steps:
   `replayed`, so only `resolve <NNN> --continue` runs. A resolved conflict is reviewed again by
   every reviewer at the run's depth, and **a change in a batch that passed itself closes only once that review
   passes**.
-- **`gate`**: `gate <NNN> --land`, the base branch's `[commands] check`, once at the stack's tip,
-  a train of one included, on the commit that lands, before any reviewer reads any change,
-  recorded in `.sdlc/work/NNN-slug/build/land-<n>.gate.md`.
-  A red tip is bisected by prefix to the change at fault, by `commands.bisect_check` where set
-  (step `bisect`, `Scope: bisect`), whose pass lands nothing. A change alone on the base whose
-  round gate passed on the tree that lands, but for the register and its own folder, is never
-  named for `check`: the train reuses that gate itself (`Exit: reused`, nothing run) and its
-  reading says `gate_reused`, or, where the round ran `round_check`, names `gate` with `rest`,
-  and `gate <NNN> --land` runs the base branch's `commands.land_rest`, what the round left out,
-  in `check`'s place (`Scope: land_rest`). The change's commit then says how it was gated,
-  `gate=` on its `Sdlc-Landed:` line. Every landing gate, a reused one too, is red with nothing
-  run (`Exit: leak`) while a change folder it covers holds a line the leak scan refuses: the
-  record names each file and line, and `factory.py defuse NNN` rewrites them.
+- **`gate`**: `gate <NNN> --land`, the base branch's `[commands] check`, once at the stack's tip, a
+  train of one included, on the commit that lands, before any review, recorded in the change's
+  `build/land-<n>.gate.md`; `commands.land_remote` first, 75 runs `check` (a `Remote:` line). A red
+  tip is bisected to the change at fault by `commands.bisect_check` where set
+  (`commands.bisect_remote` first, `Scope: bisect`), whose pass lands nothing. A change alone on the
+  base whose round gate passed on the tree that lands, but for the register and its own folder, is
+  never named for `check`: the train reuses that gate itself (`Exit: reused`, nothing run) and its
+  reading says `gate_reused`, or, where the round ran `round_check`, names `gate` with `rest`, and
+  `gate <NNN> --land` runs the base branch's `commands.land_rest`, what the round left out, in
+  `check`'s place (`Scope: land_rest`). The change's commit then says how it was gated, `gate=` on
+  its `Sdlc-Landed:` line. Every landing gate, a reused one too, is red with nothing run (`Exit:
+  leak`) while a change folder it covers holds a line the leak scan refuses: the record names each
+  file and line, and `factory.py defuse NNN` rewrites them.
 - **`build`**: `gate <NNN> --land --build`, the base branch's `[commands] build`, once at the
   stack's tip after its gate is green, when the base branch sets it and a change calls for it (a
   path matching its `build_when`, `build_when` unset or not a valid regex, or a `[review]

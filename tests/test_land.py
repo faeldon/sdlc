@@ -7829,8 +7829,10 @@ def _landing_commit(tmp_path: Path, check: str | None = "true") -> tuple[Path, P
     return root, folder
 
 
-def _attempt(exit_: str = "0", scope: str | None = None, verdict: str = "PASS") -> str:
+def _attempt(exit_: str = "0", scope: str | None = None, verdict: str = "PASS",
+             remote: str | None = None) -> str:  # fmt: skip
     said = f"Scope: {scope}\n" if scope else ""
+    said += f"Remote: {remote}\n" if remote else ""
     return f"## Attempt 1\n\nVerdict: {verdict}\nCommand: true\n{said}Build: abc\nExit: {exit_}\n"
 
 
@@ -7842,13 +7844,14 @@ def _landed_line(root: Path) -> str:
 @pytest.mark.parametrize(
     ("record", "kind"),
     [(_attempt(), "full"), (_attempt("reused"), "reused"), (_attempt(scope="land_rest"), "rest"),
-     (_attempt(verdict="FAIL"), None), (None, None)],
-    ids=["full", "reused", "rest", "only-red", "no-record"],
+     (_attempt(verdict="FAIL"), None), (None, None), (_attempt(remote="land_remote"), "full")],
+    ids=["full", "reused", "rest", "only-red", "no-record", "land_remote"],
 )  # fmt: skip
 def test_a_landing_outside_a_train_records_its_own_gate(tmp_path, record, kind) -> None:
     """484 R11: outside a train, the newest PASS in the change's own `build/land-<n>.gate.md`
     says `full`, `reused` (`Exit: reused`) or `rest` (`Scope: land_rest`); with none, the line is
-    left as it is. A rerun finds the field current and amends nothing."""
+    left as it is. A rerun finds the field current and amends nothing. 572 R8: a PASS a
+    `land_remote` decided (`Remote: land_remote`) is all of `check`, so `full`."""
     root, folder = _landing_commit(tmp_path)
     if record is not None:
         (folder / "build" / "land-1.gate.md").write_text("GATE: x\n\n" + record, "utf-8")

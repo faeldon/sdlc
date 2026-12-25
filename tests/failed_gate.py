@@ -1,8 +1,13 @@
 """564: the failed test ids a red landing gate's record names, for this repo's `bisect_check`.
 
 `./check.sh --failed` runs this file as a script and `conftest.py`'s `--failed` imports it, so the
-two read the record alike. The factory tells a bisected prefix's gate where the train tip's red
-record is (`SDLC_RED_GATE`, an absolute path) and which attempt in it is red (`SDLC_RED_ATTEMPT`).
+two read the record alike; `./check.sh --failed --remote`, this repo's `[commands] bisect_remote`
+(572), asks it first too, and `tests/remote_gate.py run --failed` reads the ids with `named()` here
+and hands them to the runner, where no record is, in `IDS_ENV`. That remote's 75 falls back to
+`bisect_check` here, as `land_remote`'s does to `check`, and the gate record names the remote that
+decided an attempt on its `Remote:` line. The factory tells a bisected prefix's gate where the
+train tip's red record is (`SDLC_RED_GATE`, an absolute path) and which attempt in it is red
+(`SDLC_RED_ATTEMPT`).
 The record keeps the last lines of that attempt's output, indented by four spaces, which here end
 with pytest's `FAILED <id>` lines and its summary.
 
@@ -20,6 +25,9 @@ import re
 import sys
 
 GATE_ENV, ATTEMPT_ENV = "SDLC_RED_GATE", "SDLC_RED_ATTEMPT"
+# The ids themselves, one a line, where the record isn't there to read: a remote bisect's runner,
+# told them in its scratch commit's message (572 R12). `conftest.py` reads them first when set.
+IDS_ENV = "SDLC_FAILED_IDS"
 ATTEMPT_RE = re.compile(r"^## Attempt (\d+)\s*$")
 TAIL_RE = re.compile(r"^Last \d+ lines of its output:\s*$")
 # pytest's last line: `2 failed, 10 passed, 3 skipped in 1.00s`, perhaps between `=` rules and

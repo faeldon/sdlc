@@ -278,6 +278,13 @@ CONFIG_KEYS: dict[str, dict[str, object]] = {
         # same, holding one agent slot; its exit 75 (it couldn't run) runs `round_check` here, on
         # a gate's share (567).
         "round_remote": None,
+        # `check` run somewhere else, tried first where a landing's gate would run `check`: told
+        # the same, holding one agent slot; its exit 75 runs `check` here, on a gate's share (572).
+        "land_remote": None,
+        # `bisect_check` run somewhere else, tried first where a bisected prefix would run
+        # `bisect_check`: told the same red record, holding one agent slot; its exit 75 runs
+        # `bisect_check` here, on a gate's share (572).
+        "bisect_remote": None,
         # What `round_check` leaves out of `check` on the same tree and `SDLC_CHANGED`: a landing
         # whose base moved by the register alone runs it in `check`'s place (484).
         "land_rest": None,

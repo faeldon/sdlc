@@ -282,6 +282,21 @@ def test_the_patch_gate_runs_round_check_on_its_own_paths(tmp_path, capsys) -> N
     assert code == 1 and "never with --land" in out["refusals"][0]
 
 
+def test_a_patch_gate_never_runs_land_remote(tmp_path, capsys) -> None:
+    """572 R6: a patch round's gate runs `round_check` (or `check`), never the base branch's
+    `land_remote`, whose place is a landing's full gate alone."""
+    ran = tmp_path / "remote-ran"
+    for extra in ('round_check = "echo round-ran"\n', ""):
+        root = _ready(tmp_path / str(len(extra)),
+                      extra=f'{extra}land_remote = "touch {ran.as_posix()}"\n')  # fmt: skip
+        assert _patch(root, capsys)[0] == 0
+        (root / "after.py").write_text("x = 1\n", encoding="utf-8")
+        _report(root, 1, "D1")
+        code, out = _run(capsys, factory.cmd_gate, root, "008", False, False, True)
+        assert code == 0 and out["verdict"] == "PASS" and "remote" not in out, out
+        assert not ran.exists(), "land_remote ran in a patch round"
+
+
 def test_a_patch_gate_runs_after_a_green_check(tmp_path, capfd, no_evidence_check) -> None:
     """559 R14: a green `check` on the same tree stands for no patch round's gate: `verdicts` asks
     for it, the snapshot of the build round takes nothing, and `gate --patch` runs its command."""

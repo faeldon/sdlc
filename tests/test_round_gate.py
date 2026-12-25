@@ -176,8 +176,11 @@ def test_check_rest_runs_pytest_alone(tmp_path: Path) -> None:
     "args",
     [
         ["--rounds"],
-        ["--remote"],
         ["--remote", "--round"],
+        ["--remote", "--failed"],
+        ["--failed", "--remote", "--remote"],
+        ["--remote", "--remote"],
+        ["--remote", ""],
         ["--rest", "--remote"],
         ["--round", "--rest"],
         ["--round", "--remote", "--remote"],
@@ -190,12 +193,13 @@ def test_check_rest_runs_pytest_alone(tmp_path: Path) -> None:
     ids=lambda args: " ".join(args) or "empty",
 )
 def test_check_refuses_an_unknown_argument(tmp_path: Path, args: list[str]) -> None:
-    """`./check.sh` knows `--round`, `--rest`, `--failed` (564 R13) and `--round --remote` (565 R1)
-    alone: anything else is refused with the usage line before a step runs, so a mistyped flag
-    never passes for a gate."""
+    """`./check.sh` knows `--round`, `--rest`, `--failed` (564 R13), `--round --remote` (565 R1),
+    and `--remote` and `--failed --remote` (572 R10) alone: anything else is refused with the
+    usage line before a step runs, so a mistyped flag never passes for a gate."""
     run, steps = _scratch_run(tmp_path, *args)
     assert run.returncode == 2 and "usage" in run.stderr, run
     assert "--failed" in run.stderr and "--remote" in run.stderr, "the usage line names them"
+    assert "| --remote |" in run.stderr and "--failed [--remote]" in run.stderr, run.stderr
     assert steps == [], "no step ran"
 
 
@@ -320,6 +324,58 @@ def test_check_remote_hands_75_back(tmp_path: Path) -> None:
     assert _steps(steps) == [HELPER]
 
 
+FULL_HELPER = f"{HELPER} --full"
+FAILED_HELPER = f"{HELPER} --failed"
+
+
+def test_check_full_remote_passes_with_the_validates_alone(tmp_path: Path) -> None:
+    """572 R10: `./check.sh --remote`, a landing's whole gate run remotely, runs `run --full` and,
+    when it passed, the two validates alone."""
+    run, steps = _scratch_run(tmp_path, "--remote", STUB_EXIT="0")
+    assert run.returncode == 0, run
+    assert _steps(steps) == [FULL_HELPER, *VALIDATES]
+
+
+@pytest.mark.parametrize("code", ["1", "3", "143"])
+def test_check_full_remote_red_runs_nothing_else(tmp_path: Path, code: str) -> None:
+    """572 R10: a red `run --full`, or one ended any other way but 75, fails the gate with nothing
+    after it."""
+    run, steps = _scratch_run(tmp_path, "--remote", STUB_EXIT=code)
+    assert run.returncode == int(code), run
+    assert _steps(steps) == [FULL_HELPER]
+
+
+def test_check_full_remote_hands_75_back(tmp_path: Path) -> None:
+    """572 R10: when the remote couldn't run, `./check.sh --remote` exits 75 with nothing after
+    the helper: the factory runs `check` here on a gate's share."""
+    run, steps = _scratch_run(tmp_path, "--remote", STUB_EXIT="75")
+    assert run.returncode == 75, run
+    assert _steps(steps) == [FULL_HELPER]
+
+
+@pytest.mark.parametrize("code", ["0", "1", "75"])
+def test_check_failed_remote_with_ids_runs_the_helper_alone(tmp_path: Path, code: str) -> None:
+    """572 R10: `./check.sh --failed --remote` asks `failed_gate.py` first; when it names ids,
+    `run --failed` runs and its exit is the gate's, 75 included, with no other step, as
+    `--failed` with ids runs pytest alone."""
+    env = _red_gate(tmp_path, _failed_tail(NAMED))
+    run, steps = _scratch_run(tmp_path, "--failed", "--remote", STUB_EXIT=code, **env)
+    assert run.returncode == int(code), run
+    assert _steps(steps) == [FAILED_HELPER], steps
+    assert "pytest alone" in run.stderr, run.stderr
+
+
+@pytest.mark.parametrize("code", ["0", "75"])
+def test_check_failed_remote_without_ids_runs_the_full_remote(tmp_path: Path, code: str) -> None:
+    """572 R10: when `failed_gate.py` names no ids, `./check.sh --failed --remote` runs every step
+    a plain `./check.sh --remote` does: `run --full`, then the validates on its pass; its 75
+    handed back."""
+    run, steps = _scratch_run(tmp_path, "--failed", "--remote", STUB_EXIT=code)
+    assert run.returncode == int(code), run
+    assert _steps(steps) == ([FULL_HELPER, *VALIDATES] if code == "0" else [FULL_HELPER])
+    assert "running the whole check" in run.stderr, run.stderr
+
+
 @pytest.mark.parametrize(
     ("fail", "at"),
     [
@@ -431,7 +487,7 @@ def test_check_failed_runs_every_step_otherwise(tmp_path: Path, case: str) -> No
 def _pytest(*args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     """A real pytest run of `tests/test_failed_gate.py` with `args`, in a process of its own, the
     red gate's variables only as `env` gives them."""
-    left = ("SDLC_RED_GATE", "SDLC_RED_ATTEMPT", "SDLC_CHANGED")
+    left = ("SDLC_RED_GATE", "SDLC_RED_ATTEMPT", "SDLC_CHANGED", "SDLC_FAILED_IDS")
     base = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_") and k not in left}
     return subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *args,
@@ -462,6 +518,22 @@ def test_failed_with_none_of_its_ids_here_passes(tmp_path: Path) -> None:
     assert run.returncode == 5, "nothing filtered by the record: pytest's own exit"
     run = _pytest("-k", "no_test_has_this_name", env=_red_gate(tmp_path, _failed_tail(gone)))
     assert run.returncode == 5, "without --failed, no tolerance"
+
+
+def test_failed_ids_come_from_sdlc_failed_ids_when_set(tmp_path: Path) -> None:
+    """572 R12: with `SDLC_FAILED_IDS` set, as a remote bisect's runner sets it, `--failed` keeps
+    those ids alone, over any red record; ids none of which is here collect nothing and pass;
+    set but empty, it names none, so every test runs."""
+    ids = {"SDLC_FAILED_IDS": "\n".join(NAMED)}
+    other = _red_gate(tmp_path, _failed_tail(["tests/test_failed_gate.py::test_gone"]))
+    run = _pytest("--co", "--failed", env=ids | other)
+    assert run.returncode == 0, run.stdout[-500:] + run.stderr[-500:]
+    assert [x for x in run.stdout.splitlines() if "::" in x] == NAMED, run.stdout
+    gone = _pytest("--failed", env={"SDLC_FAILED_IDS": "tests/test_failed_gate.py::test_gone"})
+    assert gone.returncode == 0, "none of its ids here: a pass under --failed"
+    every = _pytest("--co")
+    empty = _pytest("--co", "--failed", env={"SDLC_FAILED_IDS": ""})
+    assert empty.stdout.count("::") == every.stdout.count("::") > len(NAMED), empty.stdout
 
 
 @pytest.mark.parametrize("other", ["--round", "--rest"])

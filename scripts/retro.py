@@ -1735,7 +1735,8 @@ def _gated(window: list[dict], landings: list[dict]) -> dict:
     `reused` times `check`'s median, plus `rest` times `check`'s less `land_rest`'s, null when a
     median it needs is unknown; and
     `ready_wait`'s median for the changes that landed alone and in trains of two or more, from
-    `Sdlc-Lead`."""
+    `Sdlc-Lead`. `check`'s and `land_rest`'s medians are of attempts run here alone; `seconds`'
+    `land_remote` is the full landing attempts a `land_remote` decided (`Remote:`, 572 R9)."""
     # A factory run's landings alone: a change built by hand counts nowhere here.
     landings = [c for c in landings if c["counts"] is not None]
     kinds = dict.fromkeys((*sdlc.metrics.LANDED_GATES, "unknown"), 0)
@@ -1746,9 +1747,14 @@ def _gated(window: list[dict], landings: list[dict]) -> dict:
     sized = [c for c in landed if c["counts"].get("train_size") is not None]
     ran = [g for c in landed for g in c["counts"]["gates"]
            if g["kind"] == "land" and g["seconds"] is not None]  # fmt: skip
-    # A bisected prefix's `bisect_check` runs a part of `check`, so it is neither (564 R10).
-    check = [g["seconds"] for g in ran if g["scope"] not in ("land_rest", "bisect")]
-    rest = [g["seconds"] for g in ran if g["scope"] == "land_rest"]
+    # A bisected prefix's `bisect_check` runs a part of `check`, so it is neither (564 R10). An
+    # attempt a remote decided ran elsewhere, its time mostly a wait on the runners, so `check`'s
+    # median, and the estimate made from it, stay local runs' (572 R9).
+    here = [g for g in ran if g.get("remote") is None]
+    check = [g["seconds"] for g in here if g["scope"] not in ("land_rest", "bisect")]
+    rest = [g["seconds"] for g in here if g["scope"] == "land_rest"]
+    remote = [g["seconds"] for g in ran
+              if g.get("remote") == "land_remote" and g["scope"] == "full"]  # fmt: skip
     full, part = _median(check), _median(rest)
     used = kinds["reused"] + kinds["rest"]
     if full is None or (kinds["rest"] and part is None):
@@ -1766,7 +1772,11 @@ def _gated(window: list[dict], landings: list[dict]) -> dict:
     return {
         "kinds": {**kinds, "n": len(landings)},
         "alone": {"changes": len(alone), "n": len(sized)},
-        "seconds": {"check": _figure(check), "land_rest": _figure(rest)},
+        "seconds": {
+            "check": _figure(check),
+            "land_rest": _figure(rest),
+            "land_remote": _figure(remote),
+        },  # fmt: skip
         "saved_s": {"estimate": saved, "n": used},
         "ready_wait": {"alone": _figure(waits(alone)), "trains": _figure(waits(trains))},
     }
@@ -3123,13 +3133,16 @@ def _gated_text(gated: dict | None) -> list[str]:
     k, s, w = gated["kinds"], gated["seconds"], gated["ready_wait"]
     kinds = ", ".join(f"{kind} {k[kind]}" for kind in (*sdlc.metrics.LANDED_GATES, "unknown"))
     saved = gated["saved_s"]["estimate"]
+    # A report from before 572 counted no remote landing gate.
+    far = s.get("land_remote")
+    far = f", land_remote median {_secs(far['median'])} ({far['n']})" if far else ""
     return [
         f"- Landings gated: {kinds}, of {k['n']}; alone {gated['alone']['changes']} of "
         f"{gated['alone']['n']}; landing gates ran check median {_secs(s['check']['median'])} "
         f"({s['check']['n']}), land_rest median {_secs(s['land_rest']['median'])} "
-        f"({s['land_rest']['n']}); saved about {_secs(saved)} (an estimate); ready and waiting "
-        f"alone median {_num(w['alone']['median'])} ({w['alone']['n']}), in trains median "
-        f"{_num(w['trains']['median'])} ({w['trains']['n']})."
+        f"({s['land_rest']['n']}){far}; saved about {_secs(saved)} (an estimate); ready and "
+        f"waiting alone median {_num(w['alone']['median'])} ({w['alone']['n']}), in trains "
+        f"median {_num(w['trains']['median'])} ({w['trains']['n']})."
     ]
 
 

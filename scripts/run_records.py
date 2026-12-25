@@ -2550,8 +2550,9 @@ def pipeline_counts(show, listing) -> dict | None:
     """The pipeline's raw figures from what a run left in the change's commit, for the
     retrospective's `pipeline` (175): `gates`, each gate attempt (`gate_kind()`: a round's or a
     landing's, never the hand gate's) as its `kind`, `seconds`, `waited`, `verdict`, `scope`
-    (321) and `source` (559); `scoped`, whether any round attempt ran a round check; `builds`,
-    each round gate file with attempts, whether any failed; `landed`, whether `LAND_STEP` exists,
+    (321), `remote` (572) and `source` (559); `scoped`, whether any round attempt ran a round
+    check; `builds`, each round gate file with attempts, whether any failed; `landed`, whether
+    `LAND_STEP` exists,
     and `moves`, its last `MOVES:`; `ejections`, `EJECTIONS`' rows by cause, and
     `gate_ejections`, those whose cause is `gate`; `train_gates`, each
     `GATE:` line of `LAND_TRAIN` as `(prefix, verdict, commit, file)`, and `train_size`, the `n` of
@@ -2573,7 +2574,7 @@ def pipeline_counts(show, listing) -> dict | None:
         attempts = read_gate_attempts(show(path) or "")
         gates += [
             {"kind": kind, "seconds": a["seconds"], "waited": a["waited"], "verdict": a["verdict"],
-             "scope": a["scope"], "source": a["source"]}
+             "scope": a["scope"], "remote": a["remote"], "source": a["source"]}
             for a in attempts
         ]  # fmt: skip
         if kind == "round" and attempts:
@@ -2992,6 +2993,10 @@ TAIL_RE = re.compile(r"^Last \d+ lines of its output:\s*$")
 # A round check's attempt (321), a landing's run of `land_rest` (484 R10), or a bisected train
 # prefix's run of `bisect_check` (564 R6): the line after `Command:`; an attempt without it is full.
 SCOPE_RE = re.compile(r"^Scope: (round|land_rest|bisect)\s*$")
+# Where an attempt ran when a remote decided it (572 R7): the last line before `Build:`. `Scope:`
+# still says what part of the check ran; an attempt without this line ran here, a remote's 75
+# fallback included.
+REMOTE_RE = re.compile(r"^Remote: (round_remote|land_remote|bisect_remote)\s*$")
 # An accept attempt's checks that ran out of time, `<name> (<n>s)` each, in one that failed for
 # nothing else (529): the `Verdict: FAIL` above it stands, so a reader of verdicts alone still
 # reads checks that haven't passed.
@@ -3078,7 +3083,9 @@ def read_gate_attempts(text: str) -> list[dict]:
     """A gate record's attempts, oldest first, each its verdict, build, exit, seconds and slot
     wait (`waited`, None for an attempt from before the `Waited:` line), the command it ran
     (`command`, None before the `Command:` line), its `scope` (`round` for a round check's
-    attempt, `land_rest` for a landing's remainder, else `full`), the acceptance checks that ran
+    attempt, `land_rest` for a landing's remainder, `bisect` for a bisected prefix's, else
+    `full`), the remote that decided it (`remote`, the key `REMOTE_RE` reads, else None, 572), the
+    acceptance checks that ran
     out of time (`timed_out`, as `TIMED_OUT_RE` reads them, else None), its `source` (`check` for
     one taken from a `factory.py check`, 559, else None) and its output's tail,
     unindented (`tail`, [] for none), read by line as `factory.py`'s `read_gate_file()` reads one:
@@ -3089,7 +3096,8 @@ def read_gate_attempts(text: str) -> list[dict]:
         if line.startswith("## Attempt "):
             attempts.append(
                 {"verdict": None, "build": None, "exit": None, "seconds": None, "waited": None,
-                 "command": None, "scope": "full", "timed_out": None, "source": None, "tail": []}
+                 "command": None, "scope": "full", "remote": None, "timed_out": None,
+                 "source": None, "tail": []}
             )  # fmt: skip
             in_tail = False
         elif in_tail and line.startswith("    "):
@@ -3098,6 +3106,8 @@ def read_gate_attempts(text: str) -> list[dict]:
             attempts[-1]["command"] = line[len("Command: ") :].strip()
         elif attempts and (m := SCOPE_RE.match(line)):
             attempts[-1]["scope"] = m.group(1)
+        elif attempts and (m := REMOTE_RE.match(line)):
+            attempts[-1]["remote"] = m.group(1)
         elif attempts and (m := TIMED_OUT_RE.match(line)):
             attempts[-1]["timed_out"] = m.group(1)
         elif attempts and (m := FROM_CHECK_RE.match(line)):
