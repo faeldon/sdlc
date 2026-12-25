@@ -323,3 +323,11 @@ per type, and acceptance checks get no remote key while they run in seconds.
 After: 2026-12-25-17
 Theme: gates-on-github
 Raised 2026-12-25.
+
+## [2026-12-25-22] [idea] The remote gate splits its shards by measured test time
+
+The remote gate splits tests into its four shards greedily by file size, and a gate waits on its
+slowest shard: on 2026-12-25 shard 3's pytest ran 363 s and shard 4's 196 s. Splitting by each
+test file's measured time would bring every remote gate down toward the mean.
+Theme: gates-on-github
+Raised 2026-12-25.
