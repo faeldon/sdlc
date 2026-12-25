@@ -277,3 +277,12 @@ Severity: med
 Paths: scripts/board.html, tests/test_board.py, tests/test_board_browser.py
 Introduced by: 455-board-reads-at-a-glance
 Theme: board
+
+## [2026-12-25-16] [idea] The builder's full check runs on GitHub first
+
+`factory.py check`, a builder's own full run, always runs `[commands] check` on this machine at a
+gate's weight and never `round_remote`, so since 559 a builder's green run takes the place of the
+round gate that would have gone to GitHub Actions. Try the base branch's `round_remote` first when
+it sets one, falling back here on exit 75 as `gate` does, recorded `Scope: round` so 559's credit holds.
+Theme: gates-on-github
+Raised 2026-12-25.
