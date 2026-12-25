@@ -187,9 +187,10 @@ EVIDENCE_INDENT = "    "
 EVIDENCE_NOTE = (
     "> Written by factory.py from each agent session's own stream: every shell call (`Bash` or "
     "`PowerShell`) it ran, its "
-    "exit and its output's last lines. A reply's `## Evidence` cites commands; the script checks "
-    "each against this record's last run of it. Never edited: `land` refuses a record it didn't "
-    "write."
+    "exit and its output's last lines. A builder's or a resolver's reply cites commands in its "
+    "`## Evidence`, and the script checks each against this record's last run of it; a behaviour "
+    "reviewer's record is judged alone, by what it ran. Never edited: `land` refuses a record it "
+    "didn't write."
 )
 REPLY_RE = re.compile(r"^(build|reviews)/(round|land|patch)-(\d+)(?:\.md|/([a-z-]+)\.md)$")
 RECORD_EXIT_RE = re.compile(r"^Exit: (?:(-?\d+)|none \((.*)\))$")
@@ -1296,9 +1297,9 @@ def _never_ran_shape(calls: list[dict], text: str, name: str, inside: bool) -> s
     return SHAPE_UNSEEN
 
 
-def _wrong(text: str, run: Run, role: str) -> str | None:
-    """What's wrong with `run`, the run citation `text` of `role`'s reply is judged by, in the words
-    after its `` `<citation>`: ``; None when it did what was expected."""
+def _wrong(text: str, run: Run) -> str | None:
+    """What's wrong with `run`, the run citation `text` of a reply is judged by, in the words after
+    its `` `<citation>`: ``; None when it did what was expected."""
     call, whole, known, piped, flip = run
     why, shown = call["why"], _shown(call["command"])
     if _refused(call):
@@ -1379,7 +1380,7 @@ def _judged(root: Path, folder: Path, reply: Path, role: str) -> list[dict]:
             continue
         citing += 1
         for part, run in runs:
-            if wrong := _wrong(part or command, run, role):
+            if wrong := _wrong(part or command, run):
                 at = f"`{shown}`: `{_shown(part)}`" if part else f"`{shown}`"
                 problems.append(_problem(f"{where}: {at}: {wrong}"))
         if runs:
