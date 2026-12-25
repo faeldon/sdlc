@@ -1156,7 +1156,11 @@ read the file themselves, and a train's `drop_entries()` edits a checkout's copy
 **Design notes, kept when an entry is filed.** An entry is short and committed; the discussion
 behind it is neither. When there is more than the entry says, `/sdlc:idea` and `/sdlc:bug` draft
 design notes with it: what was decided and turned down, and why, or the supervisor's own reading
-where nothing was discussed, a line under the heading saying which. The filing question shows them
+where nothing was discussed, a line under the heading saying which. After a grilling, which
+`/sdlc:idea` offers for an unclear idea nobody discussed, the notes keep three kinds of line
+apart: each decision the person settled is the person's, each fact an Explore agent found is
+marked as looked up, with its path, and each decision still open is marked open, its
+recommendation never written as the person's. The filing question shows them
 whole, and after the yes they are written to `.sdlc/reports/notes/<id>.md` in the main checkout,
 the folder `sdlc.py config`'s `work.notes` names. They are never committed, never on an issue, and
 read by neither `status`, the board nor the retrospective, so they stay on the machine that filed

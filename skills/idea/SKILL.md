@@ -1,11 +1,12 @@
 ---
 name: idea
-description: File an idea in .sdlc/work/inbox.md, or edit or retire one, or retire a nit — takes the idea in the person's own words, checks the register for one that already covers it, drafts the entry with an id from next-entry (and an After line when it follows another seed), and after one approval commits the inbox alone on the base branch as "File <id>", "Update <id>" or "Retire <id>". Use from any checkout, a change's worktree included, when someone has an idea for later; `--themes` proposes a Theme line for every idea and bug lacking one, when status says many do; `--retire <id> <reason> [why]` retires that entry straight away, with no edit-or-retire question. Not for something already broken (/sdlc:bug files it), not for building the idea (the command status names opens the change that builds it), and never for editing code.
+description: File an idea in .sdlc/work/inbox.md, or edit or retire one, or retire a nit — takes the idea in the person's own words, offers to grill an unclear one nobody discussed (plain-text rounds of decisions, each with a recommended answer, facts looked up by Explore agents rather than asked), checks the register for one that already covers it, drafts the entry with an id from next-entry (and an After line when it follows another seed), or several entries when the idea is better split, and after one approval commits the inbox alone on the base branch as "File <id>" ("File <id>, <id>" for several), "Update <id>" or "Retire <id>". Use from any checkout, a change's worktree included, when someone has an idea for later; `--themes` proposes a Theme line for every idea and bug lacking one, when status says many do; `--retire <id> <reason> [why]` retires that entry straight away, with no edit-or-retire question. Not for something already broken (/sdlc:bug files it), not for building the idea (the command status names opens the change that builds it), and never for editing code.
 argument-hint: "[the idea, an entry's id to edit or retire, --retire <id> <reason> [why], or --themes]"
 allowed-tools:
   - AskUserQuestion
   - Read
   - Write
+  - Agent(Explore)
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py config *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py status *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py entries *)'
@@ -64,6 +65,20 @@ Don't ask for these two; propose the first and take the second only when it's sa
 Keep their words. Draft it in neutral terms, so it names no host: an idea from another repo says
 what the plugin should do, never which repo it came from, or what that repo builds. An idea that
 describes something already broken is a bug: say so and stop, `/sdlc:bug` files it.
+
+**An unclear idea: offer to grill it.** For a new idea, once its words are taken, offer the
+grilling when two things hold: nothing earlier in this session discussed the idea, and it shows at
+least one of these signs:
+
+- no outcome a person could check;
+- several things that could each be built alone;
+- a decision the entry would leave open, which whoever builds it would have to guess.
+
+Offer it once, in plain text, and end the turn: `Grill it before filing? (yes / file it as told)`.
+Only after a yes, read `grill.md`, beside this file
+(`${CLAUDE_PLUGIN_ROOT}/skills/idea/grill.md`), and follow it until it stops. Any other answer goes
+on to Step 3 exactly as it would have. Never offer it for an edit, a retirement, `--retire`,
+`--themes`, an idea already discussed, or one that turns out to be a bug.
 
 ## Step 2 — Editing or retiring instead
 
@@ -136,6 +151,7 @@ is kept:
 | What came before filing | Notes |
 |---|---|
 | A discussion | What was decided and why, what was turned down and why, examples, and the person's words where they matter |
+| A grilling | Its three kinds of line, kept apart: each decision the person settled, as theirs, a bare yes to a recommendation included; each fact an Explore agent found, as looked up, with its path; each decision still open when the person said to file now, its recommendation written as a recommendation, never as the person's |
 | Nothing, and the idea is obvious | None |
 | Nothing, and the idea is clear but not trivial | Your own reading of it |
 
@@ -154,10 +170,33 @@ or, for your own reading:
 > The supervisor's reading, not discussed; shown in the filing question on <today's date>.
 ```
 
+A grilling's notes go under the discussion's line, each kind of line under its own heading:
+
+```
+## Decided by the person
+- <decision>: <answer>. <why, in a line; "the recommendation, taken with a yes" where it was>
+
+## Looked up
+- <fact> (<path>)
+
+## Still open
+- <decision>? Recommended, not decided: <answer>. <why>
+```
+
 Show them whole, beside the entry. They are never committed, so they may hold what the public entry
 can't, but never a password, token or key: they are plain text, and a later session reads them.
 Several ideas from one discussion each get notes that stand alone, with what they share repeated.
 Only a new entry gets notes: an edit, a retirement and `--themes` write none.
+
+**An idea better as several seeds.** After a grilling or a discussion, never for an idea filed as
+told, an idea that holds several things, each of which could be built and landed on its own, is
+drafted split. Say why in one line before the drafts. Take every id in one call,
+`next-entry --count <n>` with `<n>` the seeds, and show each entry as above with its own id and
+its own notes, which stand alone. An `After:` line names a sibling's id only where that seed has
+to wait for it, never as a chain for order's sake: status holds back every seed whose `After:`
+seed is still open. A seed an open entry already covers is left out and named: one idea, one
+entry. At `edit them` the person may drop a seed, or have it filed as one: take the ids again for
+the new count, which spends none, show it, and ask again.
 
 For an edit, the entry as it becomes; for a retirement, the entry and its reason, and that its
 design notes, if it has any, are removed with it. For `--themes`, one table, a row per entry, which
@@ -179,6 +218,9 @@ With design notes, ask instead:
 
 > `Append this idea to .sdlc/work/inbox.md as <id>, commit it as "File <id>" and keep its notes, uncommitted, in .sdlc/reports/notes/<id>.md? (yes / edit it / no)`
 
+For several ideas: `Append these <n> ideas to .sdlc/work/inbox.md as <ids> and commit them as "File <ids>"? (yes / edit them / no)`,
+or, when any has design notes, `Append these <n> ideas to .sdlc/work/inbox.md as <ids>, commit them as "File <ids>" and keep the notes of <ids with notes>, uncommitted, in .sdlc/reports/notes/<id>.md? (yes / edit them / no)`.
+
 For an edit: `Change <id> in .sdlc/work/inbox.md as shown and commit it as "Update <id>"? (yes / no)`; for a
 retirement: `Remove <id> from .sdlc/work/inbox.md as <reason> and commit it as "Retire <id>"? (yes / no)`;
 for `--themes`: `Add these <n> Theme: lines to .sdlc/work/inbox.md and commit them as "Update
@@ -186,7 +228,8 @@ for `--themes`: `Add these <n> Theme: lines to .sdlc/work/inbox.md and commit th
 
 Ask it with `AskUserQuestion`: the text before its parentheses as the question, each answer in them
 an option in that order, labelled as written, `header` the skill's name, and the entry exactly as it
-will be appended, then its design notes when it has any (for an edit, the entry as it becomes; for
+will be appended, then its design notes when it has any (for several, every entry, each followed by
+its notes; for an edit, the entry as it becomes; for
 a retirement, the entry and its reason; for a retag, the heading and lines as they become; for
 `--themes`, the table) as the `preview` of each yes option. A preview past 40 lines keeps its
 approving part and ends "… <k> more lines in <path>", or "… <k> more lines, shown above" when no
@@ -195,14 +238,15 @@ dismissed, empty, timed out or refused is a no. If the tool is unavailable or re
 text, answers in parentheses, right after what the preview holds, and stop.
 
 **Write nothing until the human says yes,** the notes included. Approval is for this entry and the
-notes shown with it only, or for `--themes`, the rows shown.
+notes shown with it only, for several, those entries and their notes, or for `--themes`, the rows
+shown.
 
 ## Step 5 — Write and record it
 
-`Write` what was approved to `<id>.md` in the folder `config`'s `work.edits` names (`--themes`: the
-first id's):
+`Write` what was approved to `<id>.md` in the folder `config`'s `work.edits` names (several ideas
+and `--themes`: the first id's):
 
-- **a new idea:** the entry, as shown;
+- **a new idea:** the entry, as shown; for several, every one, a blank line between;
 - **an edit:** an `Update <id>` line, a blank line, then the entry as it becomes;
 - **a retirement:** a `Retire <id>: <reason>` line;
 - **`--themes`:** a `Set <id> Theme: <theme>` line for each approved row.
@@ -213,19 +257,20 @@ Then:
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py inbox-commit --from <file> --notes <id>
 ```
 
-`--notes` only for a new entry whose design notes were approved. From any checkout, the script makes
-the edit in the main checkout, commits the inbox alone and removes the file. It refuses, writing
+`--notes` only for a new entry whose design notes were approved, once for each, so several ideas
+are one `File <id>, <id>` commit. From any checkout, the script makes the edit in the main
+checkout, commits the inbox alone and removes the file. It refuses, writing
 nothing, an edit that doesn't fit what is there, and a main checkout with anything uncommitted or
 not on `git.base`. On a refusal, say what it printed and stop. It never pushes.
 
-**Then the notes, once it is committed.** `Write` them as approved to the `path` that `notes` in
-its report gives for the id, in the main checkout from anywhere. A null `path` means git wouldn't
+**Then the notes, once it is committed.** `Write` each as approved to the `path` that `notes` in
+its report gives for its id, in the main checkout from anywhere. A null `path` means git wouldn't
 ignore them there: write none, and give its `why`. For a retirement, `notes_removed` names the entry
 whose notes went with it, and `notes_failed` any the script couldn't remove.
 
 ## Step 6 — Report and stop
 
-Give the commit, the entry's id, where its notes are when it has any, and the next action: the
+Give the commit, each entry's id, where its notes are when it has any, and the next action: the
 command `status` names for it when the human wants it built now, which starts the change that builds
 it (`/sdlc-factory:build` with the factory enabled, `/sdlc:intent` otherwise), or nothing, and
 `/sdlc:status` puts it forward.

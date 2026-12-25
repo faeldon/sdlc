@@ -1417,6 +1417,28 @@ def test_inbox_commit_names_where_the_notes_go(tmp_path: Path, capsys, where) ->
     assert _status(root) == "" and not (checkout != root and (checkout / FILED).exists())
 
 
+def test_a_split_s_after_line_names_a_sibling_filed_with_it(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """570 R10: `/sdlc:idea` files a split as one edit file, a later seed's `After:` naming a
+    sibling's id handed out by the same `next-entry --count`; one commit takes both, and status
+    holds the later one `waiting` on the first."""
+    root = _repo(tmp_path, _idea(ONE, "One"))
+    second = _idea(THREE, "Three").replace("What it's for.\n", f"What it's for.\nAfter: {TWO}\n")
+    edits = _edit_file(root, _idea(TWO, "Two") + second)
+    code, out = _commit_notes(root, capsys, TWO, THREE, source=edits)
+    assert code == 0 and not out.get("refusals"), out
+    assert _git(root, "log", "--format=%s") == f"File {TWO}, {THREE}\ninit"
+    monkeypatch.setattr(sdlc, "factory_enabled", lambda home: (False, None))
+    monkeypatch.chdir(root)
+    monkeypatch.setattr("sys.argv", ["sdlc.py", "status", "--json"])
+    sdlc.main()
+    seeds = json.loads(capsys.readouterr().out)["next_up"]["seeds"]
+    assert seeds[THREE]["state"] == "waiting", seeds[THREE]
+    assert [a["id"] for a in seeds[THREE]["after"]] == [TWO], seeds[THREE]
+    assert seeds[TWO]["state"] == "ready", seeds[TWO]
+
+
 @both_forms
 def test_inbox_commit_refuses_notes_for_what_it_doesnt_file(tmp_path: Path, capsys, form) -> None:
     """R2: an id this commit doesn't file (updated, retired or unknown) is refused before

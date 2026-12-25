@@ -438,7 +438,7 @@ agent wrote it: no `Co-Authored-By` naming Claude, no session links (`AGENTS.md`
 
 | Path | What |
 |---|---|
-| `skills/<name>/SKILL.md` | the `sdlc` skills; the directory name is the skill's name. Any other `*.md` beside it is a branch file, read only when the script says it applies (ship's, from `preflight`'s `branches`; setup's `drafts.md`, unless `readiness` says `complete`) |
+| `skills/<name>/SKILL.md` | the `sdlc` skills; the directory name is the skill's name. Any other `*.md` beside it is a branch file, read only when its branch applies: when the script says so (ship's, from `preflight`'s `branches`; setup's `drafts.md`, unless `readiness` says `complete`), or on the person's word (idea's `grill.md`, once the grilling it offers is taken) |
 | `scripts/sdlc.py` | the mechanism, argparse subcommands |
 | `scripts/retro.py` | the retrospective's readers, loaded by `sdlc.py` and reading its names as `sdlc.<name>` |
 | `scripts/closing.py` | close, the push and the main lock, loaded by `sdlc.py` like `retro.py`; apart so `[review] sensitive` names them, and a change touching it is reviewed in depth |

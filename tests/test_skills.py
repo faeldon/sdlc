@@ -1398,6 +1398,52 @@ def test_the_edit_file_is_written_only_after_the_yes(name: str) -> None:
     assert "work.edits" not in before and "--from" not in before
 
 
+def test_idea_grants_explore_alone() -> None:
+    """570 R5: the grilling's lookups are Claude Code's read-only Explore agent, granted alone; no
+    plain `Agent`, no `Edit` and no new script rule, so a later widening fails here."""
+    assert frontmatter.load(BY_ID["sdlc:idea"])["allowed-tools"] == [
+        "AskUserQuestion",
+        "Read",
+        "Write",
+        "Agent(Explore)",
+        'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py config *)',
+        'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py status *)',
+        'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py entries *)',
+        'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py next-entry *)',
+        'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py inbox-commit *)',
+    ]
+
+
+def test_the_grilling_writes_nothing_and_asks_no_dialog() -> None:
+    """570 R6: the grilling's side file names no write, no dialog and nothing that files: what it
+    settles stays in the session until Step 3's draft shows it, before the one WAIT."""
+    text = (BY_ID["sdlc:idea"].parent / "grill.md").read_text(encoding="utf-8")
+    for word in ("Write", "AskUserQuestion", "work.edits", "--from", "inbox-commit"):
+        assert word not in text, word
+
+
+def test_idea_files_a_split_behind_one_question() -> None:
+    """570 R8, R9: a split takes every id from one `next-entry --count <n>`, and the WAIT asks one
+    question for all of them, with or without notes, as `/sdlc:bug` does from a report; the
+    single-entry questions stay word for word, and the preview holds every entry and its notes."""
+    text = frontmatter.load(BY_ID["sdlc:idea"]).content
+    assert "`next-entry --count <n>`" in text
+    wait = " ".join(_wait_section("sdlc:idea").split())
+    for question in (
+        'Append this idea to .sdlc/work/inbox.md as <id> and commit it as "File <id>"? '
+        "(yes / edit it / no)",
+        'Append this idea to .sdlc/work/inbox.md as <id>, commit it as "File <id>" and keep its '
+        "notes, uncommitted, in .sdlc/reports/notes/<id>.md? (yes / edit it / no)",
+        'Append these <n> ideas to .sdlc/work/inbox.md as <ids> and commit them as "File <ids>"? '
+        "(yes / edit them / no)",
+        'Append these <n> ideas to .sdlc/work/inbox.md as <ids>, commit them as "File <ids>" and '
+        "keep the notes of <ids with notes>, uncommitted, in .sdlc/reports/notes/<id>.md? "
+        "(yes / edit them / no)",
+    ):
+        assert f"`{question}`" in wait, question
+    assert "for several, every entry, each followed by its notes" in _preview_holds("sdlc:idea")
+
+
 def test_idea_retires_a_nit() -> None:
     """230 R10: `/sdlc:idea` retires a `[nit]` with each of its reasons, leaves a nit an open
     change takes in to the script to refuse, and no longer calls nits ship's alone."""

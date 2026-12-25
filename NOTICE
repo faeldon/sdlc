@@ -6,6 +6,10 @@ the MIT License below. The adapted file names its sources on the line after its 
 agents/reviewer.md, agents/ui.md and agents/ux.md are written for this plugin. The optional
 sdlc-factory plugin, in plugins/factory/, carries a NOTICE of its own.
 
+skills/idea/grill.md is written for this plugin. Its method (the decisions an idea leaves open,
+laid out as a tree and settled in rounds, each with a recommended answer) is the idea behind
+Matt Pocock's grilling skill. No text of that skill is used.
+
 --------------------------------------------------------------------------------
 
 MIT License below. The adapted files, each of which names its sources on the line

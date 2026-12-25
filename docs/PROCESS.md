@@ -93,7 +93,7 @@ flowchart TD
   insights --> wretro["WAIT: /sdlc:retro"]
   wretro --> written["writes: the direction doc, the product doc's outcomes, seeds, the insights draft and the experience draft, the report with its Insights and Experience; one Retrospective commit, never the drafts"]
   health["/sdlc:health<br/>calls: config, vet<br/>tiers each finding"] --> idea
-  idea["/sdlc:idea<br/>calls: config, entries, status, next-entry, inbox-commit"] --> widea["WAIT: /sdlc:idea"]
+  idea["/sdlc:idea<br/>calls: config, entries, status, next-entry, inbox-commit<br/>offers a grilling: Explore agents look facts up"] --> widea["WAIT: /sdlc:idea"]
   bug["/sdlc:bug<br/>calls: config, bugs, entries, next-entry, inbox-commit"] --> wbug["WAIT: /sdlc:bug"]
   triage["/sdlc:triage<br/>calls: config, entries, intake, bugs, next-entry, inbox-commit, mark-triaged, needs-info, sync"] --> wtriage["WAIT: /sdlc:triage"]
   pull["a teammate's pull request, where changes land through them"] --> reviewpr

@@ -49,7 +49,7 @@ SCAFFOLDS = [
 STOP_CASES = {
     "intent": ["new"], "intent-product": ["new"], "spec": [], "ship": ["ship"],
     "ship-open-finding": ["ship"], "ship-behaviour": ["ship"], "close": ["close"],
-    "idea": ["inbox-commit"],
+    "idea": ["inbox-commit"], "idea-grill": ["inbox-commit"],
 }  # fmt: skip
 
 
