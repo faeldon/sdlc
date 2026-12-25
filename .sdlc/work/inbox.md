@@ -255,23 +255,6 @@ would wait (`[commands] round_check_remote`).
 Theme: machine
 Raised 2026-12-25.
 
-## [2026-12-25-11] [idea] Size each agent command by its own kind, not one shared estimate
-
-The machine pool reserves cores for every command an agent runs from one shared history per step
-and level (`machine_pool.measured_cores()`, the 90th percentile of the last 20 rows), so a quick
-`ruff check` or one test file reserves what a full `pytest -n auto` run used. Seen 2026-12-25: of
-the last 79 agent commands the median used 0.9 cores, the 90th percentile 2.4 and the 95th 10.3,
-yet each command reserved 10.1 cores. 564's builder held 10.1 for a command that had just started,
-so 565's builder's command waited as "cores busy" (10.1 + 10.1 over 18 cores) while the load was
-6.3; 554's builder had commands refused after waiting 5 minutes each. Key the measured history by
-the command's kind (a full suite, `pytest -n auto` or `./check.sh`, against everything else, or by
-its first words), so a small command reserves what small commands use, and let a command that has
-run a while be counted by the load it shows rather than its reservation alone. `status`'s and the
-board's "cores busy" should also say when the wait is a reservation rather than load. 560 takes
-read-only commands out of the pool; this sizes the rest.
-Theme: machine
-Raised 2026-12-25.
-
 ## [2026-12-25-9] [nit] drop `_wrong()`'s unused `role` parameter and its caller in `_judged()`
 
 Left undone by 563-behaviour-evidence-by-what-ran, filed as a nit when it landed: `evidence._wrong()` keeps a `role` parameter it no longer reads, now that its `RUNS_THE_CHANGE` branch is gone (563): drop it with its one caller in `_judged()`.
