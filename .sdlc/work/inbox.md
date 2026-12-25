@@ -2,23 +2,6 @@
 
 Seeds, not a backlog. `/sdlc:intent` promotes one into a change.
 
-## [2026-12-23-13] [idea] Grill an unclear idea before filing it, and split one into several seeds
-
-/sdlc:idea offers a grilling before filing an idea that is ambiguous or complex and wasn't
-discussed: rounds of the decisions that can be settled now, each with a recommended answer that
-yes accepts, facts looked up by read-only agents rather than asked, stopping when nothing is open
-or the person says file now, its answers written into the seed's notes as the person's; and when
-a grilled or discussed idea is better as several seeds, it recommends the split with why, and one
-yes files them all, each with its After: line and its own notes. Today a thin idea is filed as
-told, so the spec-writer guesses what it leaves open, and a discussion that ends in several seeds
-is filed one /sdlc:idea run at a time, the After: ids typed by hand. The grilling follows the
-design-tree method of Matt Pocock's grilling skill; it is offered, never forced, and runs in
-plain text rounds, not dialogs; /sdlc:bug's one-yes filing from a report is the model for the
-split.
-After: 2026-12-23-12
-Theme: register
-Raised 2026-12-23.
-
 ## [2026-12-23-15] [idea] Warn when open changes together push AGENTS.md's Architecture section past its cap
 
 `test_agents_md_architecture_stays_a_map` caps AGENTS.md's `## Architecture` section at 400 lines. Each open change can fit under it alone, yet fail it once they stack: a train then ejects the later one at its gate, and someone trims the map by hand before it can land. `start` or `land-check` could add up the open changes' net lines in that section and warn before the train, so the trim is made in one change while it is still being built. Seen 2026-12-23, when 533, 534, 535 and 537 added 19 lines to a 394-line section and 534 was ejected.
