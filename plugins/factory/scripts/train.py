@@ -12,7 +12,11 @@ reader: each reading (`_train_reading()`) names the next step, one of `TRAIN_STE
 state file alone, with what it derived (a change's pre-train commit, a gate's record, a stacked
 tree that changed). Each change is committed in its worktree by `land`, then stacked on the one
 before it in `land-check`'s order by `resolve --onto`, and the changes are closed in order by
-`land --close`.
+`land --close`. Where the base branch lands through pull requests (555), that same step proposes
+each change in turn through `sdlc.py close` and finishes it once GitHub has merged it: a proposed
+change (`proposed`, `MEMBER_LIFECYCLE`) makes the reading name `wait`, which the loop reads every
+`MERGE_EVERY` seconds for up to `MERGE_WAIT`, then stops at, exit 0; `--eject` refuses it and
+`--stop` leaves it as it is.
 
 The tip's gate: the base branch's gate runs once, at the tip (`gate --land`, `train_gating()`), but
 a change alone on the base whose round gate passed on the tree that lands reuses that gate, or runs
@@ -58,6 +62,7 @@ import tempfile
 import time
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
+from datetime import datetime
 from pathlib import Path
 
 factory = None  # factory.py's own names, bound by factory.py right after it loads this file
@@ -69,6 +74,21 @@ LOCK_TRIES = 4
 
 
 LOCK_WAIT = 2.0
+
+
+# While a change waits on its pull request (555 R10): the seconds between the loop's reads of it,
+# and how long one loop waits before it stops at `wait`, exit 0, for the person's next landing.
+MERGE_EVERY = 60
+
+
+MERGE_WAIT = 3600
+
+
+def _pause(seconds: float) -> None:
+    """The loop's one sleep, between two reads of a pull request: the tests stand in for it.
+    Another process may move a ref meanwhile, so the memo is emptied after it (385 R3)."""
+    time.sleep(max(0.0, seconds))
+    factory._git_forget()
 
 
 def drop_entries(root: Path, ids: list[str]) -> list[str]:
@@ -426,8 +446,9 @@ def cmd_train(
     `gate` (`gate <NNN> --land`, at the tip or a bisected prefix), `eject` (`train --eject <NNN>`,
     with its `reason` and `cause`: `gate`, `review` or `refusal`, a refusal read again at its step
     once its worktree's print has changed, 400 R8), `accept`, `review`, `arbitrate` and
-    `mend` (as `land-verdicts` names them, in `verdict`), `close` (`land <NNN> --close`), `stop`
-    (`train --stop`, with its `reason`) or `done`.
+    `mend` (as `land-verdicts` names them, in `verdict`), `close` (`land <NNN> --close`), `wait`
+    (`land <NNN> --close` again, for a change waiting on its pull request, with its `pr`, 555),
+    `stop` (`train --stop`, with its `reason`) or `done`.
     `--eject` puts the change at fault back at its pre-train commit, its records and the reason
     amended in (its kept resolution with them on a gate's fault, removed on any other, and an
     unmade fix a state from before 456 stored carried, `runs/land-fix-carried`, 400 R2, 456 R21),
@@ -486,8 +507,9 @@ def _train_begin(
 ) -> int:
     if why := factory.by_refusal(main, by):
         return factory.emit({"refusals": [why]}, 1)
-    if why := factory.landing.pr_mode_refusal(main, idents):
-        return factory.emit({"refusals": [why]}, 1)
+    # Where the base branch lands through pull requests, what it needs first (555 R2).
+    if refused := factory.landing.pr_refusals(main):
+        return factory.emit({"refusals": refused}, 1)
     state, records = factory.read_train(main), factory.run_records
     at = records.train_state(state, train_running(main))
     if at not in records.TRAIN_LIFECYCLE["begins"]:
@@ -545,6 +567,10 @@ def _train_begin(
         },
         "base_tip": tip, "expected": tip, "moves": 0, "register_moves": 0, "gates": [],
         "ejections": [],
+        # What the question named for each close to run, `{id}` unfilled (555 R6): a close through
+        # a pull request runs with the yes only while close names these.
+        "close_plans": {"deploy": factory.landing.base_deploy(main),
+                        "cleanup": factory.landing.base_cleanup(main)},
         "began": factory._utc_now(),
     }  # fmt: skip
     # Each far-behind change's undo is in the state before its branch moves (422).
@@ -697,6 +723,21 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
         state["changes"][name].update(fault=why, fault_cause=cause)
         return done("eject", name, reason=why, cause=cause, **more)
 
+    # 0. A change proposed through its pull request waits on it, before anything else moves (555
+    # R10): one pull request at a time, and nothing written in its worktree.
+    member_state = factory.run_records.member_state
+    for name in [n for n in state["order"] if member_state(state, n) == "proposed"]:
+        mine = state["changes"][name]
+        if name in trees:
+            return done("wait", name, pr=mine["proposed"])
+        # Its worktree gone: close finished it before the train heard (R16), or the person did.
+        if close := factory.landing.closed_on_base(main, state, name):
+            factory.landing.finished(main, state, mine, close)
+            continue
+        return stopping(
+            f"{name}'s worktree is gone while it waits on #{mine['proposed'].get('number')}, and "
+            f"{base} has no Close {name}: /sdlc:close {name.split('-')[0]} by hand"
+        )
     live = train_live(state)
     if not live:
         return done("done")
@@ -1480,6 +1521,13 @@ def _record_ejection(folder: Path, cause: str, train: str | None) -> str | None:
 
 def _train_eject(main: Path, state: dict, ident: str) -> int:
     name = next((n for n in state["order"] if factory.names_change(n, ident)), None)
+    if name is not None and factory.run_records.member_state(state, name) == "proposed":
+        # Its pull request is open, its commit on the remote: nothing here puts that back (555 R15).
+        num, pr = name.split("-")[0], state["changes"][name]["proposed"]
+        why = (f"{name} is proposed as #{pr.get('number', '?')}, which no ejection can take "
+               f"back: train --stop leaves it as it is, and /sdlc:close {num} finishes it once "
+               "GitHub merges it")  # fmt: skip
+        return factory.emit({"refusals": [why]}, 1)
     if name is None or name not in train_live(state):
         return factory.emit({"refusals": [f"{ident} isn't a live change of the train"]}, 1)
     mine = state["changes"][name]
@@ -1552,10 +1600,16 @@ def _train_stop(main: Path, state: dict) -> int:
         if moved.get("undo") and moved.get("state") != "refused" and not undone and not committed:
             entry["moved_undo"] = moved["undo"]
         put_back.append(entry)
+    # A proposed change is left as it is, out of the train: its branch on the remote, close's
+    # record and its worktree untouched, its pull request finished by close by hand (555 R15).
+    left = [
+        {"change": n, "number": state["changes"][n]["proposed"].get("number"),
+         "way_on": f"/sdlc:close {n.split('-')[0]}"}
+        for n in state["order"] if factory.run_records.member_state(state, n) == "proposed"
+    ]  # fmt: skip
     write_train(main, None)
-    return factory.emit(
-        {"state": "stopped", "reason": reason, "put_back": put_back, "problems": problems}
-    )
+    return factory.emit({"state": "stopped", "reason": reason, "put_back": put_back,
+                         "left_proposed": left, "problems": problems})  # fmt: skip
 
 
 # ---------------------------------------------------------------- the loop: train --run
@@ -1581,7 +1635,7 @@ RUN_UNDER_WAY = "a train --run is under way: wait for it to end, or train --canc
 # Every `next` a train's reading can name.
 TRAIN_STEPS = (
     "commit", "stack", "resolve", "gate", "build", "eject", "accept", "checks", "review",
-    "arbitrate", "mend", "reask", "close", "stop", "done",
+    "arbitrate", "mend", "reask", "close", "wait", "stop", "done",
 )  # fmt: skip
 
 
@@ -1602,6 +1656,7 @@ RUN_STEPS = {
     "arbitrate": (("agent", "{change}", "--task", "land-arbitrate"),),
     "mend": (("agent", "{change}", "--task", "land-mend", "--role", "{role}"),),
     "close": (("land", "{change}", "--close"),),
+    "wait": (("land", "{change}", "--close"),),
 }  # fmt: skip
 
 
@@ -1859,6 +1914,22 @@ def _deploy_stop(name: str, nxt: str, out: dict) -> dict | None:
     }  # fmt: skip
 
 
+def _wait_stop(name: str, out: dict) -> dict:
+    """The loop's stop at `wait` (555 R10, R11): change `name` waits on its pull request, which
+    GitHub hasn't merged, and the person's next landing reads it again. Nothing is recorded in its
+    worktree (R9), and the loop exits 0: nothing failed. A `stale` one is never pushed again here:
+    `/sdlc:close` brings it up to date behind its own question."""
+    pr, num = out.get("pr") or {}, name.split("-")[0]
+    where = f"#{pr.get('number', '?')}" + (f" ({pr['url']})" if pr.get("url") else "")
+    reason = f"{name} waits on its pull request {where}, which GitHub hasn't merged yet"
+    way_on = f"once GitHub merges it, {RERUN} finishes it"
+    if out.get("stale"):
+        reason += ", and the base has moved since it was proposed, which a rebase merge may take"
+        way_on += f"; /sdlc:close {num} brings it up to date behind its own question"
+    return {"next": "wait", "change": name, "cause": None, "pr": pr, "reason": reason,
+            "way_on": way_on, "waiting": True}  # fmt: skip
+
+
 def _run_end(
     main: Path, reading: dict, undos: list[dict], stopped: dict | None = None,
     released: list[dict] | None = None, deploys: list[dict] | None = None,
@@ -1869,14 +1940,22 @@ def _run_end(
     `ungated`, `ejected` with each one's `reason` and `cause`), the undo of each ejection it
     made, `released`, each hold its closes released (303 R8), as `land --close` gave them,
     `deploys`, each close's deploy as it reported it (448 R13), `gates_reused`, each round gate a
-    reading said a landing gate stood on (484 R6), and `done` or `stopped`. A stop
+    reading said a landing gate stood on (484 R6), `proposed`, each change waiting on its pull
+    request with its `number` and `url` (555), and `done` or `stopped`. A stop
     that names a change is recorded in its
     `runs/land-step.md` (R2), with its reason and the way on, unless the command that failed
-    recorded its own."""
+    recorded its own. A stop while a pull request waits (`waiting`, `_wait_stop()`) exits 0:
+    nothing failed, and GitHub's merge is the next step (555 R10)."""
     state = factory.read_train(main)
     if state is not None:
+        member_state = factory.run_records.member_state
         summary = {
             "landed": [n for n in state["order"] if state["changes"][n].get("landed")],
+            "proposed": [
+                {"change": n, **{k: v for k, v in state["changes"][n]["proposed"].items()
+                                 if k != "commits"}}
+                for n in state["order"] if member_state(state, n) == "proposed"
+            ],  # fmt: skip
             "live": train_live(state), "moves": state["moves"],
             "register_moves": state.get("register_moves", 0), "gates": len(state["gates"]),
             "ungated": _ungated(main, state["base"]),
@@ -1885,7 +1964,7 @@ def _run_end(
         }  # fmt: skip
     else:
         keys = ("landed", "live", "moves", "register_moves", "gates", "ungated", "ejected")
-        summary = {k: reading.get(k) for k in keys}
+        summary = {k: reading.get(k) for k in keys} | {"proposed": []}
     out = {**summary, "undos": undos, "released": released or [], "deploys": deploys or [],
            "gates_reused": gates_reused or []}  # fmt: skip
     if stopped is None:
@@ -1897,7 +1976,7 @@ def _run_end(
         if folder.is_dir():
             factory._record_land(tree, folder, "stop", [stopped["reason"], stopped["way_on"]])
     print(f"train: stopped at {stopped['next']}: {stopped['reason']}", file=sys.stderr, flush=True)
-    return factory.emit({**out, "stopped": stopped}, 1)
+    return factory.emit({**out, "stopped": stopped}, 0 if stopped.get("waiting") else 1)
 
 
 def _met_lock(result: dict) -> bool:
@@ -1951,6 +2030,7 @@ def _run_steps(main: Path) -> int:
     reused_gates: list[dict] = []
     reading: dict = {}
     last = None
+    waits: dict[str, datetime] = {}  # when this loop began waiting on each change's pull request
 
     def end(stopped: dict | None = None) -> int:
         return _run_end(main, reading, undos, stopped, list(released.values()), deploys,
@@ -2020,11 +2100,20 @@ def _run_steps(main: Path) -> int:
                                       f"{LOCK_TRIES} tries: {why}",
                             "way_on": f"{RERUN} once the other git process is done",
                         })  # fmt: skip
+                    # A proposed change's stop names close's own way on (555 R14): nothing of it
+                    # is put back.
                     return end({
                         "next": nxt, "change": name, "cause": None, "reason": why,
-                        "way_on": f"fix what it says in {name}'s worktree, then {RERUN}; or "
-                                  f"{PUT_BACK}",
+                        "way_on": out.get("way_on") or f"fix what it says in {name}'s worktree, "
+                                  f"then {RERUN}; or {PUT_BACK}",
                     })  # fmt: skip
+                if nxt == "wait" and out.get("state") == "waiting":
+                    since = waits.setdefault(name, factory._clock())
+                    spent = (factory._clock() - since).total_seconds()
+                    if reading.get("by") == "autopilot" or spent >= MERGE_WAIT:
+                        return end(_wait_stop(name, out))
+                    _pause(MERGE_EVERY)
+                    last = None  # the same read again, on purpose: GitHub's to change
                 if result["argv"][:2] == ["train", "--eject"]:
                     undo = {"change": name, "undo": out.get("undo")}
                     if out.get("problems"):  # a row the ejection couldn't record (180 R5)

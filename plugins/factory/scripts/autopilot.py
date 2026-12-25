@@ -17,7 +17,10 @@ answers an escalated default as its default and a blocking line with its raiser'
 always as `→ decided by autopilot:`, never the person's (R5, R17), and never a look or the
 reconsider line, the person's choices (465 R12); it holds what it
 must not land (`hold_causes()`, R19); and it counts two budgets the script computes from signals it
-already detects, never a model (`review_debt()`, `change_risk()`, R24–R26).
+already detects, never a model (`review_debt()`, `change_risk()`, R24–R26). Where the base
+branch lands through pull requests (555 R20), a train stopped at `wait` is no stop: its changes are
+placed `proposed`, the run builds on and reads the train again at most once in `MERGE_EVERY`
+(`train_wait()`), beginning no other, and leaves it under way at its end.
 
 The line between here and `factory.py` is the rule `tests/test_modules.py` holds for `landing.py`:
 a function lives here when it is the command or its run's named state, or only code here calls
@@ -81,8 +84,9 @@ LEVELS = (1, 2)
 
 # Where a change autopilot opened stands: `waiting` on what it depends on, `spec` (a Tier 2 whose
 # spec is drafted next) or `start` (a Tier 1 moved to `stage: build` next), `building`, `ready` at
-# `stage: test`, `landed`, or `held` with why.
-PLACES = ("waiting", "spec", "start", "building", "ready", "landed", "held")
+# `stage: test`, `proposed` (in a train whose pull request waits on GitHub, 555 R20), `landed`, or
+# `held` with why.
+PLACES = ("waiting", "spec", "start", "building", "ready", "proposed", "landed", "held")
 
 
 # The commands the loop runs for each step `verdicts` names, and no others (R14), as `RUN_STEPS`
@@ -1566,6 +1570,19 @@ def land_batch(main: Path, state: dict, names: list[str]) -> dict:
     if why := _failed(begin):
         return {"held": {**held, **dict.fromkeys(batch, f"train --begin: {why}")},
                 "landed": [], "results": results, "kinds": kinds}  # fmt: skip
+    return train_ran(main, batch, held, results, kinds)
+
+
+def train_ran(
+    main: Path, batch: list[str], held: dict | None = None, results: list | None = None,
+    kinds: dict | None = None,
+) -> dict:  # fmt: skip
+    """`train --run` over `batch`, read: each change landed, ejected (held) or, where the base
+    lands through pull requests, `proposed`, the loop stopped at `wait` on one, which is no stop
+    (555 R20): the train is left under way, every change still in it `proposed`, and the run
+    reads it again (`train_wait()`). Any other stop is ended with `train --stop`, which puts every
+    change not landed back, and those are held, as is a proposed one it leaves as it is."""
+    held, results, kinds = dict(held or {}), list(results or []), dict(kinds or {})
     ran = run_step(main, list(TRAIN_COMMANDS["run"]), main)
     results.append(ran)
     run_out = ran["out"] or {}
@@ -1573,19 +1590,38 @@ def land_batch(main: Path, state: dict, names: list[str]) -> dict:
     for e in run_out.get("ejected") or []:
         held[e["change"]] = f"ejected by the train: {e.get('reason')}"
     stopped = run_out.get("stopped")
-    if stopped:
-        results.append(run_step(main, list(TRAIN_COMMANDS["stop"]), main))
+    prs = {p["change"]: p for p in run_out.get("proposed") or []}
+    proposed: dict[str, dict] = {}
+    if stopped and not ran["code"] and stopped.get("waiting"):
+        for name in batch:
+            if name not in landed and name not in held:
+                pr = prs.get(name)
+                proposed[name] = {k: pr.get(k) for k in ("number", "url")} if pr else {}
+        stopped = None
+    elif stopped:
+        results.append(stop := run_step(main, list(TRAIN_COMMANDS["stop"]), main))
+        for left in (stop["out"] or {}).get("left_proposed") or []:
+            held[left["change"]] = (f"left proposed as #{left.get('number')} when the train "
+                                    f"stopped: {left['way_on']} finishes it")  # fmt: skip
         for name in batch:
             if name not in landed and name not in held:
                 held[name] = f"the train stopped at {stopped.get('next')}: {stopped.get('reason')}"
     got = {"held": held, "landed": landed, "results": results, "kinds": kinds,
-           "stacked": len(batch) > 1,
+           "stacked": len(batch) > 1, "proposed": proposed,
            "cancelled": (stopped or {}).get("next") == "cancel"}  # fmt: skip
     # A landed change's deploy that stopped (448 R14, 488 R14) ends the run: `sdlc.py close`
     # refuses every later close until the person says `deployed`, so no train after it could land.
     if stopped and (why := deploy_stop(run_out.get("deploys") or [], landed)):
         got["deploy_stop"] = why
     return got
+
+
+def train_wait(main: Path, state: dict) -> dict:
+    """The train left waiting on a pull request (555 R20), run again: `train --run` over every
+    change the run placed `proposed`, read as `train_ran()` reads the first."""
+    batch = [n for n, m in state["changes"].items() if m["place"] == "proposed"]
+    kinds = {n: state["changes"][n].get("signals") or [] for n in batch}
+    return train_ran(main, batch, kinds=kinds)
 
 
 def deploy_stop(deploys: list[dict], landed: list[str]) -> str | None:
@@ -1765,8 +1801,15 @@ def apply_landing(main: Path, state: dict, got: dict) -> None:
         mine = state["changes"].get(name)
         if mine is None:
             continue
-        mine.update(place="landed", signals=got["kinds"].get(name) or [],
-                    stacked=bool(got.get("stacked")), pushed=pushed(main, name))  # fmt: skip
+        stacked = mine.get("stacked") if mine.get("place") == "proposed" else got.get("stacked")
+        mine.update(place="landed", signals=got["kinds"].get(name) or [], pr=None,
+                    stacked=bool(stacked), pushed=pushed(main, name))  # fmt: skip
+    for name, pr in (got.get("proposed") or {}).items():
+        if (mine := state["changes"].get(name)) is not None:
+            stacked = mine.get("stacked") if mine.get("place") == "proposed" else got.get("stacked")
+            mine.update(place="proposed", signals=got["kinds"].get(name) or [], pr=pr or None,
+                        stacked=bool(stacked))  # fmt: skip
+    state["train_read"] = _stamp() if got.get("proposed") else None
     if got.get("cancelled"):
         state["cancel"] = True
     if got.get("deploy_stop") and not state.get("deploy_stop"):
@@ -1795,11 +1838,20 @@ def starts(main: Path, state: dict, running: dict, items: list[dict]) -> list[tu
         if mine["place"] in ("spec", "start", "building") and not hard:
             found.append((name, lambda n=name, m=dict(mine): change_step(main, n, m)))
             busy += 1
-    in_flight = sum(1 for m in state["changes"].values() if m["place"] not in ("landed", "held"))
+    gone = ("landed", "held", "proposed")  # a proposal waits on GitHub, never on a build slot
+    in_flight = sum(1 for m in state["changes"].values() if m["place"] not in gone)
     room = state["config"]["parallel"] - in_flight
     if not stops and room > 0 and "wave" not in running and not state.get("planned_out"):
         found.append(("wave", lambda: open_wave(main, state_copy(state), items, room)))
-    if not stops and "train" not in running:
+    if "train" in running:
+        return found
+    if any(m["place"] == "proposed" for m in state["changes"].values()):
+        # The train waits on a pull request: read again at most once in `MERGE_EVERY`, and no
+        # other train begins meanwhile (555 R20).
+        read = state.get("train_read")
+        if read is None or _since(read) >= factory.train.MERGE_EVERY:
+            found.append(("train", lambda: train_wait(main, state_copy(state))))
+    elif not stops:
         due = landing_due(state, state["config"]["land_batch"])
         if due:
             found.append(("train", lambda d=due: land_batch(main, state_copy(state), d)))
@@ -1962,8 +2014,9 @@ def summary(main: Path, state: dict) -> dict:
         "id": state["id"], "started": state["started"], "ended": end.get("at"),
         "reason": end.get("reason"), "hours": round(hours, 2), "usd": run_usd(main, state),
         "landed": by_place["landed"],
+        "proposed": {n: changes[n].get("pr") or {} for n in by_place["proposed"]},
         "in_flight": {n: m["place"] for n, m in changes.items()
-                      if m["place"] not in ("landed", "held")},  # fmt: skip
+                      if m["place"] not in ("landed", "held", "proposed")},  # fmt: skip
         "held": {n: m.get("why") for n, m in changes.items() if m["place"] == "held"},
         "seeds_held": {s: m["why"] for s, m in (state.get("seeds") or {}).items()
                        if m.get("why") and not m.get("left")},
@@ -2028,6 +2081,13 @@ def write_summary(main: Path, state: dict) -> Path:
         lines.append(f"- {name}: its commit {rec['commit'][:7] if rec else 'unknown'}"
                      f"{', pushed' if changes[name].get('pushed') else ''}")  # fmt: skip
     lines += ["- nothing"] if not data["landed"] else []
+    if data["proposed"]:
+        # The train is left under way, each change waiting on GitHub (555 R20).
+        lines += ["", "## Proposed", ""]
+        for name, pr in data["proposed"].items():
+            where = f"#{pr['number']} ({pr.get('url')})" if pr.get("number") else "the train"
+            lines.append(f"- {name}: waits on {where}; once GitHub merges it, "
+                         f"/sdlc-factory:land {name.split('-')[0]} finishes it")  # fmt: skip
     lines += ["", "## Mid-build", ""]
     for name, place in data["in_flight"].items():
         tree = Path(changes[name]["worktree"]).relative_to(main).as_posix()
@@ -2086,11 +2146,13 @@ def preview_question(
     deploy: str | None = None,
     cleanup: str | None = None,
     ranked: bool = False,
+    pr: bool = False,
 ) -> str:
     """The WAIT's question, naming the goal its yes approves with the caps (231 R5), with
     `deploy` (the base branch's `land_deploy`, 448 R14) the deploy each landing runs, and with
     `cleanup` (its `close_cleanup` while close runs it, 452 R9) the cleanup after it. `ranked`, a
-    ranking `shown` holds, adds its order and the answer that changes it (513 R9). The skill
+    ranking `shown` holds, adds its order and the answer that changes it (513 R9). With `pr`, the
+    base branch landing through pull requests, it proposes the rest instead (555 R20). The skill
     quotes it with its values as `<…>` marks (`test_the_skill_quotes_the_preview_question`)."""
     deploying = (
         f", each landed change's deploy ({deploy}) run from the main checkout after its close, "
@@ -2112,9 +2174,19 @@ def preview_question(
         f"seeds from the register toward that goal within these bounds{order}, opens their "
         "intents, drafts and copies their specs unseen, builds them, answers every escalated "
         "call on its default (recorded as autopilot's, never yours), holds what touches a guard "
-        f"or a contract, and lands the rest in batches as by=autopilot{deploying}, pushed as "
-        f"git.push says? {answers}"
+        f"or a contract, and {PR_LANDS if pr else LOCAL_LANDS}{deploying}"
+        f"{'' if pr else ', pushed as git.push says'}? {answers}"
     )
+
+
+LOCAL_LANDS = "lands the rest in batches as by=autopilot"
+
+
+# How the run lands where the base branch lands through pull requests (555 R20).
+PR_LANDS = (
+    "proposes the rest in batches as pull requests, by=autopilot, which GitHub merges, "
+    "finishing each once merged"
+)
 
 
 def own_line(main: Path) -> str:
@@ -2134,8 +2206,8 @@ def preview(main: Path, bounds: dict, goal_arg: str | None = None) -> dict:
     the skill writes next is ignored (520). A `goal_arg` the doc doesn't hold open is under
     `refusals`; with no goal, the question is None and `warnings` says so."""
     cfg, warnings = autopilot_config(main)
-    if why := factory.landing.pr_mode_refusal(main, []):
-        return {"refusals": [why], "warnings": warnings}
+    if refused := factory.landing.pr_refusals(main):
+        return {"refusals": refused, "warnings": warnings}
     items, direction, why = status_read(main)
     proposed, alts = propose_goal(direction, items, bounds)
     if (goal_arg or "").strip():
@@ -2163,7 +2235,10 @@ def preview(main: Path, bounds: dict, goal_arg: str | None = None) -> dict:
     warnings += ranking_warnings(ranking, found)
     deploy, cleanup = factory.landing.base_deploy(main), factory.landing.base_cleanup(main)
     asks = goal is not None and not ranking["problems"] and (ranked or not ranking["needed"])
-    question = preview_question(goal, bounds, cfg, deploy, cleanup, ranked=ranked) if asks else None
+    pr = factory.landing.through_pr(main)
+    question = (
+        preview_question(goal, bounds, cfg, deploy, cleanup, ranked=ranked, pr=pr) if asks else None
+    )
     if goal is None:
         said = ["- none: no milestone or theme has a candidate within the bounds"]
     else:
@@ -2209,9 +2284,7 @@ def preview(main: Path, bounds: dict, goal_arg: str | None = None) -> dict:
 
 
 def begin_refusals(main: Path, bounds: dict, cfg: dict) -> list[str]:
-    refusals = []
-    if why := factory.landing.pr_mode_refusal(main, []):
-        refusals.append(why)
+    refusals = list(factory.landing.pr_refusals(main))
     if not cfg["enabled"]:
         refusals.append("the base branch's .sdlc/factory.toml has no [autopilot] enabled = true")
     if not factory.load_config(main)[0]["land"]["auto"]:

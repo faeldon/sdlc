@@ -208,8 +208,8 @@ back from the `Close` (`_change_base()`), whose author date is the proposal's da
 One yes covers the later runs unless what it named changed: the script words the question and says
 `asks` (`_covered()`, `_question()`), and a run records or runs only the deploy and cleanup a yes
 named (`_agreed()`, by the key `--approved` carries). It never finishes over commits the pull
-request merged without (`_unmerged()`). The factory lands nothing this way (`pr_mode_refusal()`).
-REFERENCE.md, *Landing through a pull request*; `closing.py`'s docstring.
+request merged without (`_unmerged()`). A factory train proposes this way, one change at a time
+(`landing._pr_propose()`). REFERENCE.md, *Landing through a pull request*; `closing.py`'s docstring.
 
 **Dropping.** `/sdlc:drop` writes the reason; `sdlc.py drop` stamps `stage: dropped` and commits the
 folder on its branch (`cmd_drop()`); close records it on `main` as a `Drop NNN-slug` merge that
@@ -413,16 +413,16 @@ runs a host's command, but for `open-seed`'s `worktree_setup`, `shots`' `[ui]` c
 `land-check`'s `[land] probe`, whose `SDLC-PROBE:` line is a signal alone. Every child gets
 `child_env()`, built on `host_env()`, and every git call `git_env()`. `landing.py` is the one place
 it commits, through `sdlc`'s own `ship` and `close`, so a host's deploy runs only through close; a
-batch lands as a train (`train.py`), which commits nothing, its `train --run` (`TRAIN_LIFECYCLE`)
-stopped between steps by `--cancel`. No agent edits an approved spec: `move`, `amend` and `rewrite`
-are its only edits, each fixed, on the person's answer; `tell` and `instruct` are the person's
-writes, refused in an agent's session. A gate, build or accept record is a verdict only while the
-records ledger vouches for it (`vouched()`). The landing's WAIT approves itself only when no change
-carries a risk signal, recorded as `Sdlc-Landed: by=auto`, never as the person's. Every heavy step
-holds its weight of `[machine] slots`, on locks in the git common dir, never `sdlc.lock`. The
-factory's one hook is `SessionStart` on `compact`, which prints the supervisor's
+batch lands as a train (`train.py`), which commits nothing and proposes where `land` is `"pr"`, its
+`train --run` stopped between steps by `--cancel`. No agent edits an approved spec: `move`, `amend`
+and `rewrite` are its only edits, each fixed, on the person's answer; `tell` and `instruct` are the
+person's writes, refused in an agent's session. A gate, build or accept record is a verdict only
+while the records ledger vouches for it (`vouched()`). The landing's WAIT approves itself only when
+no change carries a risk signal, recorded as `Sdlc-Landed: by=auto`, never as the person's. Every
+heavy step holds its weight of `[machine] slots`, on locks in the git common dir, never `sdlc.lock`.
+The factory's one hook is `SessionStart` on `compact`, which prints the supervisor's
 `prompts/orienting.md` whole, then the open instruction lines (`instruct --hook`). The eval and the
-review write only under `.sdlc/reports/`, and never the register. `landing.py`, `train.py`,
+review write only under `.sdlc/reports/`, never the register. `landing.py`, `train.py`,
 `patch_round.py`, `autopilot.py`, `evidence.py`, `parking.py`, `holding.py`, `machine_pool.py` and
 `run_state.py` are each loaded by path and bound to `factory.py`'s names, each one's docstring its
 rules, and the README's *Mechanism* names each; `STEPS` and the README's table bound every step.

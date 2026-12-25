@@ -46,6 +46,14 @@ is only named: a `deploy` signal on every change (`base_deploy()`), so no batch 
 passes itself, the question's clause and `shown`'s line, and the loop's stop after a close whose
 deploy stopped, in any state but done, the change landed (`train.py`'s `_deploy_stop()`, 488),
 with each close's deploy in the exit JSON's `deploys`.
+
+Where the base branch's committed `[git] land` is `"pr"` (`through_pr()`, 555), `land-check` and
+`train --begin` refuse first by `sdlc.py pr-check` (`pr_refusals()`), and `land --close` proposes
+the train's next change through `sdlc.py close`, read with its `--check` first and run with
+`--approved` only for the deploy and cleanup the yes named (`_pr_propose()`, `_approved()`), then
+reads it once a step and finishes it with the same close once GitHub has merged it
+(`_pr_waiting()`, `finished()`). Once proposed, nothing here writes in its worktree or moves its
+branch; it pushes nothing, and never merges, approves or reviews a pull request.
 """
 
 from __future__ import annotations
@@ -1257,29 +1265,41 @@ CLOSE_KEYS = (
     ("release", "remote"),
 )  # fmt: skip
 
-# The factory gates and lands on the local base branch, which a pull request's merge moves on the
-# remote instead, so it never lands where the base branch asks for one (527 R28).
-PR_MODE = (
-    'the base branch\'s .sdlc/config.toml sets [git] land = "pr", and the factory only lands on '
-    "the local base branch: land each change by hand, {by_hand}"
-)
 
-
-def pr_mode_refusal(root: Path, idents: list[str]) -> str | None:
-    """Why the factory lands nothing in this repo, or None: the base branch's committed config
-    says `[git] land = "pr"` (527 R28). Read at the branch, as close reads it, so neither the main
-    checkout's own edit nor a change decides it; a config that won't parse is every other reading's
-    to say. `idents` are the changes named in the steps by hand."""
+def through_pr(root: Path) -> bool:
+    """Whether the base branch's committed config says `[git] land = "pr"` (555): read at the
+    branch, as close reads it, so neither the main checkout's own edit nor a change decides it; a
+    config that won't parse is every other reading's to say. A change's own close may still go
+    the other way (R17): `land --close` follows close's report."""
     base = factory._base(root)
     text = factory._git(root, "show", f"{base}:{factory.SDLC_CONFIG.as_posix()}") if base else None
     try:
         git = tomllib.loads(text or "").get("git")
     except tomllib.TOMLDecodeError:
-        return None
-    if not isinstance(git, dict) or git.get("land") != "pr":
-        return None
-    steps = [f"/sdlc:ship {i}, then /sdlc:close {i}" for i in idents or ["NNN"]]
-    return PR_MODE.format(by_hand="; ".join(steps))
+        return False
+    return isinstance(git, dict) and git.get("land") == "pr"
+
+
+# What a prerequisite `sdlc.py pr-check` doesn't find `met` refuses (555 R2, R8), with its way on.
+PR_UNMET = "pr-check: {name} is {state}: {do}"
+
+
+def pr_refusals(root: Path) -> list[str]:
+    """Where the base branch lands through pull requests (`through_pr()`), each prerequisite
+    `sdlc.py pr-check` of the factory's own version finds `unmet` or `unknown`, named with its way
+    on (555 R2, R8); [] where it lands locally, with nothing run. pr-check reads the remote and
+    GitHub and changes neither, nor anything here; one that can't be read is a refusal too."""
+    if not through_pr(root):
+        return []
+    main = factory.worktrees(root)[0][0] if factory.worktrees(root) else root
+    _, out, said = factory._sdlc(["pr-check"], main)
+    if not isinstance((out or {}).get("prerequisites"), list):
+        return [f"sdlc.py pr-check couldn't be read: {said.strip()[-300:]}"]
+    return [
+        PR_UNMET.format(name=p.get("name"), state=p.get("state"), do=p.get("do") or "")
+        for p in out["prerequisites"]
+        if p.get("state") != "met"
+    ]
 
 
 CLOSE_UNSET = "unset"
@@ -1778,6 +1798,7 @@ def land_question(
     gated: bool = True,
     deploy: str | None = None,
     cleanup: str | None = None,
+    pr: bool = False,
 ) -> str:
     """The batch's question, worded here so the skill never words its own: each change shipped
     with its approver's impact or the one the person gives; a clause for the checks
@@ -1803,7 +1824,10 @@ def land_question(
     `land_deploy`, `base_deploy()`), a clause names each change's deploy, run by its close (448
     R12); with `cleanup` (the base's `close_cleanup` while close runs it, `base_cleanup()`), one
     names its cleanup, and when a change's own config sets a close key (`commands`), one says the
-    yes covers it taking effect (452 R6, R8)."""
+    yes covers it taking effect (452 R6, R8). With `pr` (the base branch lands through pull
+    requests, `through_pr()`), it opens `Propose` and ends with each change proposed one at a
+    time in order and finished as GitHub merges it, never merged by the plugin and the base never
+    pushed, in place of the close and its push (`PR_CLOSED`, 555 R3)."""
     if moves is None:
         moves = factory.DEFAULTS["land"]["moves"]
     n = len(batch)
@@ -1874,22 +1898,37 @@ def land_question(
         if gated
         else f"not gated, since {base} names no [commands] check ({resolved})"
     )
+    verb = "Propose" if pr else "Land"
+    closed = PR_CLOSED.format(base=base) if pr else "closed in order, pushed as git.push says"
     return (
-        f"Land {n} change{'s' if n != 1 else ''} in this order, {names}, {', '.join(parts)}, "
+        f"{verb} {n} change{'s' if n != 1 else ''} in this order, {names}, {', '.join(parts)}, "
         f"committed, stacked in this order on {base}, {gate}, "
         f"brought up to date as often as {base} moves while "
         f"landing, up to {moves} times (a move that touches only the register rebased as each "
-        "change closes, never gated or reviewed again), and closed in order, pushed as git.push "
-        "says? "
+        f"change closes, never gated or reviewed again), and {closed}? "
         "(yes / yes, with a change / leave one out / no)"
     )
 
 
-def land_short(batch: list[dict], base: str, gated: bool = True) -> tuple[str, list[str]]:
+# How the question says a batch ends where the base branch lands through pull requests (555 R3),
+# in place of the close and its push.
+PR_CLOSED = (
+    "proposed one at a time in this order, each through its own pull request into {base}, which "
+    "GitHub merges by rebase once its rules pass, the next proposed only once the one before has "
+    "merged and been finished, each finished as it merges ({base} fast-forwarded to the remote's, "
+    "archived, its worktree and branch removed); the plugin never merges a pull request, and "
+    "{base} is never pushed"
+)
+
+
+def land_short(
+    batch: list[dict], base: str, gated: bool = True, pr: bool = False
+) -> tuple[str, list[str]]:
     """The batch's short form (499 R4), from the batch `land_question()` reads: the opening line
     naming each change in order, then a `⚠ ` line for each change's signals, joined by `; ` and
     led by its name, `not gated` and why without a `[commands] check`, and the skills' cases'
-    total ceiling when any change has cases."""
+    total ceiling when any change has cases. With `pr`, the opening says each is proposed, one
+    pull request at a time, and finished once GitHub merges it (555 R3)."""
     n = len(batch)
     names = ", ".join(c["change"] for c in batch)
     gate = "gated once at the tip, " if gated else ""
@@ -1897,6 +1936,12 @@ def land_short(batch: list[dict], base: str, gated: bool = True) -> tuple[str, l
         f"Yes lands {n} change{'s' if n != 1 else ''} in this order, {names}: each committed, "
         f"stacked on {base}, {gate}and closed in order."
     )
+    if pr:
+        opening = (
+            f"Yes proposes {n} change{'s' if n != 1 else ''} in this order, {names}: each "
+            f"committed, stacked on {base}, {gate}and proposed one pull request at a time, each "
+            "finished once GitHub merges it."
+        )
     eye = [f"{c['change']}: {'; '.join(c['signals'])}." for c in batch if c["signals"]]
     if not gated:
         eye.append(f"Not gated, since {base} names no [commands] check.")
@@ -1945,8 +1990,8 @@ def cmd_land_check(root: Path, idents: list[str], asking: bool = False) -> int:
         for r in factory.parking.ready(root)
         if not idents or any(factory.names_change(r["change"], i) for i in idents)
     ]
-    if why := pr_mode_refusal(root, [r["change"].split("-")[0] for r in picked]):
-        return factory.emit({"refusals": [why]}, 1)
+    if refused := pr_refusals(root):
+        return factory.emit({"refusals": refused}, 1)
     batch, left_out, over = [], [], []
     for r in picked:
         worktree = Path(r["worktree"])
@@ -2007,8 +2052,9 @@ def cmd_land_check(root: Path, idents: list[str], asking: bool = False) -> int:
     # The question in its two texts (499 R1): the short form and the details, from one batch.
     asked = {"question": None, "details": None, "typed": None}
     if batch:
-        long = land_question(batch, base, cfg["land"]["moves"], gated, deploy, cleanup)
-        asked = factory.ask_fields(long, *land_short(batch, base, gated))
+        pr = through_pr(root)
+        long = land_question(batch, base, cfg["land"]["moves"], gated, deploy, cleanup, pr)
+        asked = factory.ask_fields(long, *land_short(batch, base, gated, pr))
     # What changed since each change was last asked, leading the preview (510 R4, R6): read from
     # the record always, written only as the question is asked, and only one that asks (R2).
     warnings = list(warnings)
@@ -2807,8 +2853,6 @@ def _land_step(root: Path, ident: str, by: str) -> int:
     if refusal:
         return factory.emit({**out, "refusals": [refusal]}, 1)
     out["change"] = folder.name
-    if why := pr_mode_refusal(root, [folder.name.split("-")[0]]):
-        return factory.emit({**out, "refusals": [why]}, 1)
     nits: list[str] = []
     ready_ = _land_readiness(root, folder, by)
     if ready_["refusal"]:
@@ -3249,8 +3293,30 @@ def _land_close_step(root: Path, ident: str) -> int:
     folder, refusal = factory.find_change(root, ident)
     if refusal:
         return factory.emit({"refusals": [refusal]}, 1)
-    if why := pr_mode_refusal(root, [folder.name.split("-")[0]]):
-        return factory.emit({"refusals": [why]}, 1)
+    state = factory.read_train(root)
+    member = factory.run_records.member_state(state, folder.name)
+    if member == "proposed":
+        return _pr_waiting(root, folder, state)
+    pr = through_pr(root)
+    resuming = False
+    if pr:
+        if (code := _pr_first(root, folder, state, member)) is not None:
+            return code
+        resuming = bool(state["changes"][folder.name].get("proposing"))
+    if not resuming and (code := _close_guards(root, folder)) is not None:
+        return code
+    main = factory.worktrees(root)[0][0] if factory.worktrees(root) else root
+    named = factory.train.train_names(root, folder)
+    if pr:
+        return _pr_propose(root, main, folder, named)
+    return _close_here(root, main, folder, ident, named)
+
+
+def _close_guards(root: Path, folder: Path) -> int | None:
+    """Everything `land --close` checks and does before close runs, either way: the step
+    recorded, the landing made the person's, the rule for a resolution no review passed, carry's
+    record, and, in a train, the base's tip against the one it expects and the rebase past the
+    `Close` commits before it. The exit of a stop, or None to go on."""
     # Before the amend, so the step is in the commit close merges.
     factory._record_land(root, folder, "close")
     # A batch that passed itself closes a change resolved while landing only once its review
@@ -3286,7 +3352,6 @@ def _land_close_step(root: Path, ident: str) -> int:
         r["complete"] = bool(r["reviews"])
     if any(r["complete"] for r in landing):
         factory.write_findings(folder, factory._rounds_at_depth(root, folder, cfg)[0] + landing)
-    main = factory.worktrees(root)[0][0] if factory.worktrees(root) else root
     named = factory.train.train_names(root, folder)
     if named is None:
         # Outside a train nothing rebases: a base that moved since the change was gated is the
@@ -3331,6 +3396,13 @@ def _land_close_step(root: Path, ident: str) -> int:
                 return _close_stopped(root, folder, why)
             mine["on"] = tip
             factory.train.write_train(root, state)
+    return None
+
+
+def _close_here(root: Path, main: Path, folder: Path, ident: str, named: tuple | None) -> int:
+    """`sdlc.py close <ident>` alone, the change landing on the local base branch: once the
+    base's tip is its `Close`, the train records it landed; a move racing the close is followed;
+    each hold it released is reported; a failed close is recorded as a stop and amended in."""
     code, closed, said = factory._sdlc(["close", ident], main)
     if named is not None:
         # Landed once the base's tip is this change's `Close`; the next change's close expects
@@ -3350,15 +3422,7 @@ def _land_close_step(root: Path, ident: str) -> int:
             return factory.emit({"change": folder.name, "state": "moved", "register_only": True,
                                  "moves": state["moves"]})  # fmt: skip
     if closed is not None and (not code or closed.get("done")):
-        # Each hold this close released (303 R8): reported, never started, here.
-        problems: list[str] = []
-        try:
-            closed["released"] = released_by(main, folder.name, problems)
-        except Exception as e:  # noqa: BLE001 - the change has landed: a report never fails it
-            closed["released"] = []
-            problems.insert(0, f"couldn't read the holds it released: {e}")
-        if problems:
-            closed["released_problem"] = "; ".join(problems)
+        _report_released(main, folder.name, closed)
     if code and not (closed or {}).get("done") and folder.is_dir():
         plain = (closed or {}).get("refusals") or [
             f"sdlc.py close failed: run /sdlc:close {ident} by hand to see why"
@@ -3366,6 +3430,235 @@ def _land_close_step(root: Path, ident: str) -> int:
         factory._record_land(root, folder, "stop", plain)
         _amend_record(root, folder)
     return factory.emit(closed or {"refusals": [said.strip()[-500:]]}, code)
+
+
+def _report_released(main: Path, name: str, closed: dict) -> None:
+    """Each hold closing change `name` released (303 R8), put on close's report as `released`:
+    reported, never started, here, and only by the close that landed it (555 R21)."""
+    problems: list[str] = []
+    try:
+        closed["released"] = released_by(main, name, problems)
+    except Exception as e:  # noqa: BLE001 - the change has landed: a report never fails it
+        closed["released"] = []
+        problems.insert(0, f"couldn't read the holds it released: {e}")
+    if problems:
+        closed["released_problem"] = "; ".join(problems)
+
+
+# ---------------------------------------------------------------- landing through a pull request
+#
+# Where the base branch's `[git] land` is `"pr"` (555), a train proposes each change in order
+# through `sdlc.py close`'s own pull-request path, of the factory's own version, and finishes it
+# with the same close once GitHub has merged it: the factory never copies close's code, never
+# pushes, and never merges, approves or reviews a pull request. Once a change is proposed, nothing
+# here writes in its worktree or moves its branch (R9): its waiting is in the train's state alone.
+
+
+def _way_on(num: str) -> str:
+    return f"/sdlc:close {num} by hand, or train --stop, which leaves a proposed change as it is"
+
+
+def _pr_first(root: Path, folder: Path, state: dict | None, member: str | None) -> int | None:
+    """What refuses a proposal before anything is written, or None: a change outside a train (the
+    train is what proposes, one at a time), one while another waits, one that isn't next, and,
+    before each proposal, any prerequisite `sdlc.py pr-check` doesn't find met (R8): recorded as a
+    stop on a change not yet handed to close, never written on one that was (`proposing`)."""
+    name, num = folder.name, folder.name.split("-")[0]
+    if state is None or member != "live":
+        why = (
+            'the base branch lands through pull requests ([git] land = "pr"), which a landing '
+            f"train proposes: run /sdlc-factory:land {num}, or /sdlc:close {num} by hand"
+        )
+        return factory.emit({"change": name, "refusals": [why]}, 1)
+    member_state = factory.run_records.member_state
+    if waits := [n for n in state["order"] if member_state(state, n) == "proposed"]:
+        why = f"{waits[0]} waits on its pull request: one change is proposed at a time"
+        return factory.emit({"change": name, "refusals": [why]}, 1)
+    if (first := factory.train.train_live(state)[0]) != name:
+        why = f"{name} isn't the next change to close: {first} is"
+        return factory.emit({"change": name, "refusals": [why]}, 1)
+    if refused := pr_refusals(root):
+        if state["changes"][name].get("proposing"):
+            return factory.emit({"change": name, "refusals": refused}, 1)
+        return _close_stopped(root, folder, "; ".join(refused))
+    return None
+
+
+def _close_check(main: Path, num: str) -> tuple[int, dict | None, str]:
+    """`sdlc.py close <num> --check`: what close's next run would do, read and written nowhere."""
+    return factory._sdlc(["close", num, "--check"], main)
+
+
+def _approved(state: dict, name: str, shown: dict) -> tuple[list[str] | None, str | None]:
+    """The flag a close runs with (R6, R7): none when `--check` doesn't ask; `--approved` with
+    the key its question gave when the deploy and cleanup it names are those the landing's yes
+    named for this change (`close_plans`, `train --begin`'s); else why not, naming both."""
+    if not shown.get("asks"):
+        return [], None
+    plans = state.get("close_plans") or {}
+    want = {k: _deploy_for(plans[k], name) if plans.get(k) else None for k in ("deploy", "cleanup")}
+    wipe = shown.get("cleanup") or {}
+    have = {"deploy": (shown.get("deploy") or {}).get("command"),
+            "cleanup": wipe.get("command") if wipe.get("runs") else None}  # fmt: skip
+    if have == want and shown.get("approves"):
+        return ["--approved", shown["approves"]], None
+
+    def said(plan: dict) -> str:
+        return " and ".join(f"{k} {v}" for k, v in plan.items() if v) or "no deploy or cleanup"
+
+    return None, (
+        f"close names {said(have)}, where the landing's yes named {said(want)}: "
+        f"/sdlc:close {name.split('-')[0]} asks with them"
+    )
+
+
+def _proposal(shown: dict) -> dict:
+    """The pull request close reports, as the train records it: its `number` and `url`."""
+    pr = shown.get("pr") or {}
+    return {"number": pr.get("number"), "url": pr.get("url")}
+
+
+def _pr_propose(root: Path, main: Path, folder: Path, named: tuple | None) -> int:
+    """Propose the change through `sdlc.py close` (R6): `close --check` read first, a close that
+    goes the local way followed (R17), a refusal, a fold or another deploy or cleanup than the yes
+    named stopped before anything is proposed (R7), then `close` with `--approved` only as
+    `_approved()` allows, and `proposed` recorded in the train's state alone, with how many
+    commits of its own it proposed (R13). `proposing` is set before close runs, so a rerun after
+    a kill resumes close's own proposal and never writes in the worktree again (R16)."""
+    name, num = folder.name, folder.name.split("-")[0]
+    state, mine = named
+    code, shown, said = _close_check(main, num)
+    if shown is not None and shown.get("land") != "pr":
+        return _close_here(root, main, folder, num, named)
+    stand = shown.get("state") if shown else None
+    resuming = bool(mine.get("proposing"))
+
+    def stop(why: str) -> int:
+        if stand is None and not resuming:
+            return _close_stopped(root, folder, why)
+        return factory.emit({"change": name, "refusals": [why], "way_on": _way_on(num)}, 1)
+
+    if shown is None:
+        return stop(f"sdlc.py close {num} --check couldn't be read: {said.strip()[-300:]}")
+    if code or shown.get("refusals"):
+        return stop("; ".join(shown.get("refusals") or []) or f"close --check exited {code}")
+    if stand is not None and not (stand == "stale" and resuming):
+        # Proposed already, by close's own record: the train records it and waits (R16).
+        mine["proposed"] = {**_proposal(shown), "commits": _own_commits(root, state["base"])}
+        mine.pop("proposing", None)
+        factory.train.write_train(main, state)
+        return _pr_waiting(root, folder, state, shown)
+    if shown.get("fold"):
+        return stop(f"others pushed to {name}'s branch: /sdlc:close {num} asks to fold them in")
+    flags, why = _approved(state, name, shown)
+    if why:
+        return stop(why)
+    commits = _own_commits(root, state["base"])
+    mine["proposing"] = True
+    factory.train.write_train(main, state)
+    code, closed, said = factory._sdlc(["close", num, *flags], main)
+    if code or (closed or {}).get("state") != "proposed":
+        why = "; ".join((closed or {}).get("refusals") or []) or said.strip()[-300:]
+        return factory.emit({"change": name, "refusals": [why or f"close exited {code}"],
+                             "way_on": _way_on(num)}, 1)  # fmt: skip
+    mine["proposed"] = {**_proposal(closed), "commits": commits}
+    mine.pop("proposing", None)
+    factory.train.write_train(main, state)
+    return factory.emit({"change": name, "state": "proposed", "pr": closed.get("pr"),
+                         "next": closed.get("next"), "done": closed.get("done") or []})  # fmt: skip
+
+
+def _own_commits(tree: Path, base: str) -> int:
+    """How many commits the change's branch holds past the base branch: what close proposes."""
+    count = factory._git(tree, "rev-list", "--count", f"refs/heads/{base}..HEAD")
+    return int(count) if count and count.isdigit() else 0
+
+
+def _pr_waiting(root: Path, folder: Path, state: dict, shown: dict | None = None) -> int:
+    """A proposed change's step (R10–R12, R14): its pull request read once, through `close
+    --check`, nothing written in its worktree (R9). Open, or `stale` (the base moved under it,
+    which GitHub's rebase merge may still take, R11), it is `waiting`, exit 0; closed unmerged, a
+    stop with close's two ways on, nothing put back (R14); a refusal or a fold, a stop; merged, it
+    is finished by `close`, `--approved` only as `_approved()` allows, and recorded `landed`
+    (`finished()`), the holds it released reported then and only then (R21)."""
+    name, num = folder.name, folder.name.split("-")[0]
+    mine = state["changes"][name]
+    main = factory.worktrees(root)[0][0] if factory.worktrees(root) else root
+    said = ""
+    if shown is None:
+        code, shown, said = _close_check(main, num)
+    pr = {k: v for k, v in (mine.get("proposed") or {}).items() if k != "commits"}
+
+    def stop(why: str, way_on: str | None = None) -> int:
+        return factory.emit({"change": name, "pr": pr, "refusals": [why],
+                             "way_on": way_on or _way_on(num)}, 1)  # fmt: skip
+
+    if shown is None:
+        return stop(f"sdlc.py close {num} --check couldn't be read: {said.strip()[-300:]}")
+    stand = shown.get("state")
+    if stand == "closed":
+        return stop(shown.get("next") or f"#{pr.get('number')} was closed without merging",
+                    shown.get("next"))  # fmt: skip
+    if shown.get("refusals"):
+        return stop("; ".join(shown["refusals"]))
+    if shown.get("fold"):
+        return stop(f"others pushed to {name}'s branch: /sdlc:close {num} asks to fold them in")
+    if stand in ("proposed", "stale"):
+        return factory.emit({"change": name, "state": "waiting", "pr": pr,
+                             "stale": stand == "stale", "next": shown.get("next")})  # fmt: skip
+    if stand != "merged":
+        return stop(f"close has no pull request for {name}, which the train recorded as #"
+                    f"{pr.get('number')}")  # fmt: skip
+    flags, why = _approved(state, name, shown)
+    if why:
+        return stop(why)
+    code, closed, said = factory._sdlc(["close", num, *flags], main)
+    if close := closed_on_base(main, state, name):
+        finished(main, state, mine, close)
+        if closed is not None and (not code or closed.get("done")):
+            _report_released(main, name, closed)
+    if closed is None:
+        return stop(said.strip()[-500:] or f"close exited {code}")
+    return factory.emit({**closed, "change": name}, code)
+
+
+def closed_on_base(main: Path, state: dict, name: str) -> str | None:
+    """The `Close <name>` commit on the base branch's own line since the tip the train expects,
+    or None: how a train finds a change close finished, its worktree gone (R12, R16)."""
+    base, since = state["base"], state.get("expected")
+    span = f"{since}..refs/heads/{base}" if since else f"refs/heads/{base}"
+    lines = factory._git(main, "log", "--first-parent", "--format=%H %s", span) or ""
+    for line in lines.splitlines():
+        sha, _, subject = line.partition(" ")
+        if subject == f"Close {name}":
+            return sha
+    return None
+
+
+def finished(main: Path, state: dict, mine: dict, close: str) -> None:
+    """A proposed change GitHub merged and close finished, recorded `landed` at its merged `Close`
+    commit (R12). The train expects that commit as the base's tip only when the change's merged
+    commits sit right on the tip it expected before and nothing came after (R13), or only a move
+    of the register alone (`register_only()`); else the base moved under it, counted against
+    `[land] moves`, and every live change stacks and is gated again on the new tip, as
+    `_train_moved()` does, before the next is proposed."""
+    base = state["base"]
+    tip = factory._git(main, "rev-parse", f"refs/heads/{base}") or ""
+    k = int((mine.get("proposed") or {}).get("commits") or 0)
+    on = factory._git(main, "rev-parse", f"{close}~{k + 1}") if k else None
+    mine["landed"] = close
+    live = [state["changes"][n] for n in factory.train.train_live(state)]
+    if on and on == state["expected"] and (tip == close or register_only(main, close, tip, live)):
+        if tip != close:
+            state["register_moves"] = state.get("register_moves", 0) + 1
+        state["expected"] = tip
+        state["base_tip"] = mine["stacked"]
+    else:
+        state["moves"] += 1
+        state["base_tip"] = state["expected"] = tip
+        for name in factory.train.train_live(state):
+            state["changes"][name]["stacked"] = None
+    factory.train.write_train(main, state)
 
 
 def released_by(root: Path, closed: str, problems: list[str] | None = None) -> list[dict]:

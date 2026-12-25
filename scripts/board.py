@@ -205,6 +205,7 @@ def state(root: Path) -> dict:
                stall=stall, pull=pulls.get(f.name))
         for f in folders
     ]  # fmt: skip
+    _mark_proposed(home, changes)
     _mark_loops(home, changes)
     _mark_waits(changes, now)
     queue = sdlc.gate_queue(home)
@@ -335,6 +336,22 @@ def register(root: Path, home: Path, cfg: dict) -> dict:
         "groups": groups,
         "next": found["items"][0] if found["items"] else None,
     }
+
+
+def _mark_proposed(home: Path, changes: list[dict]) -> None:
+    """Each train card whose change the train names `proposed` (555 R19), from the train's state
+    as `status` reads it (`train_members()`), read once and only when a train card exists: its
+    track waits `on #<number>` and its next step says so. Nothing is read from GitHub."""
+    train = [c for c in changes if c.get("in_train")]
+    members = sdlc.run_records.train_members(sdlc._train_text(home)) if train else None
+    proposed = {m["change"]: m.get("number") for m in members or [] if m["state"] == "proposed"}
+    for card in train:
+        if card["change"] not in proposed:
+            continue
+        card["waiting_on"] = proposed[card["change"]] or "?"
+        if card.get("progress"):
+            card["progress"]["wait"] = f"waiting on #{card['waiting_on']}"
+        card["next"] = next_action(card)
 
 
 def _mark_loops(home: Path, changes: list[dict]) -> None:
@@ -1437,6 +1454,13 @@ def next_action(entry: dict) -> str:
         return (
             f"the landing stopped at {landing.get('after') or 'a step'}: fix what it names, then "
             f"/sdlc-factory:land {ident}, or {hand} by hand"
+        )
+    if landing.get("kind") == "land" and entry.get("waiting_on"):
+        # Proposed by a train, its pull request open (555 R19): GitHub's to merge, then the
+        # landing's to finish, whether or not a loop runs it now.
+        return (
+            f"waiting on #{entry['waiting_on']}: once GitHub merges it, /sdlc-factory:land "
+            f"{entry['id']} finishes it"
         )
     if landing.get("kind") == "land" and entry.get("loop_idle"):
         # A train landing no loop runs (401): the person reruns it, from the step it took last.

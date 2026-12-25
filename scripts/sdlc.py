@@ -5759,7 +5759,8 @@ def train_of(home: Path) -> dict | None:
     state names no entry for left out) and a live one's `step`, the step it stopped `after` and
     what it `waits` on, from its own `runs/land-step.md` in its checkout, each None when nothing
     says; whether a loop is `running` it (`train_run_held()`, tried only with a train); and with
-    none, the `command` that takes it on, for its first live change. It writes nothing."""
+    none, the `command` that takes it on, for its first live change or the one it proposed (555),
+    whose pull request's `number` it carries. It writes nothing."""
     members = run_records.train_members(_train_text(home))
     if members is None:
         return None
@@ -5778,7 +5779,7 @@ def train_of(home: Path) -> dict | None:
         said = {key: (step or {}).get(key) for key in ("step", "after", "waits")}
         changes.append({**member, **said})
     running = train_run_held(home)
-    first = next((c["change"] for c in changes if c["state"] == "live"), None)
+    first = next((c["change"] for c in changes if c["state"] in ("proposed", "live")), None)
     command = f"/sdlc-factory:land {first.split('-')[0]}" if first and not running else None
     return {"changes": changes, "running": running, "command": command}
 
@@ -5788,7 +5789,10 @@ def _train_lines(train: dict) -> list[str]:
     change, then whether a loop runs it and, with none, the command that does."""
     lines = []
     for i, c in enumerate(train["changes"], 1):
-        if c["state"] != "live":
+        if c["state"] == "proposed":
+            # Its pull request, from the train's state alone (555 R19).
+            said = f"waiting on #{c.get('number') or '?'}"
+        elif c["state"] != "live":
             said = {"landed": "landed", "ejected": "put back"}[c["state"]]
         elif not c["step"]:
             said = "no step recorded"

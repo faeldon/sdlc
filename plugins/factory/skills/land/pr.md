@@ -1,0 +1,47 @@
+# Land — where the base branch lands through pull requests
+
+Read where the base branch's `[git] land` is `"pr"`. Its sections add to `SKILL.md`'s Steps 0, 2
+and 3; everything else there holds as it says.
+
+## Before the question
+
+`land-check` runs `sdlc.py pr-check` first, and answers only `refusals` while any prerequisite
+isn't `met`: each names the prerequisite and pr-check's way on (rebase merging turned on, the local
+base branch brought to the remote's with `git pull --ff-only`, `gh` signed in). Say each, and stop.
+`train --begin` refuses the same way.
+
+## The question
+
+The script words both texts for proposing; quote them as it gives them. The short form opens
+`Yes proposes <n> changes in this order, <NNN-slug, NNN-slug>: each committed, stacked on <base>,
+gated once at the tip, and proposed one pull request at a time, each finished once GitHub merges
+it.` `details` opens `Propose`, and in place of the close and its push ends `and proposed one at a
+time in this order, each through its own pull request into <base>, which GitHub merges by rebase
+once its rules pass, the next proposed only once the one before has merged and been finished, each
+finished as it merges (<base> fast-forwarded to the remote's, archived, its worktree and branch
+removed); the plugin never merges a pull request, and <base> is never pushed`. The yes covers
+proposing, waiting and finishing each change, its deploy and cleanup included.
+
+## The train's steps
+
+- **`close`**: `land <NNN> --close`, as `SKILL.md` says, up to the close: the change's own commits
+  rebased past the ones before it and its records amended in. Then it runs `sdlc.py pr-check`
+  again, `sdlc.py close <NNN> --check`, and `sdlc.py close <NNN>`, which pushes the change's own
+  branch with its `Close` commit and opens its pull request. Nothing is merged, and the base branch
+  is never pushed. A remote base that moved since the gate stops it, with `git pull --ff-only` as
+  the way on; the next run restacks and gates again, as for any move. A close that would ask about
+  another deploy or cleanup than the yes named, or about a teammate's commits to fold, stops it for
+  `/sdlc:close <NNN>`, which asks.
+- **`wait`**: `land <NNN> --close` again, for the change waiting on its pull request. It reads the
+  pull request once through `close --check` and writes nothing in the change's worktree. Once
+  GitHub has merged it, `sdlc.py close <NNN>` finishes it (the base branch fast-forwarded to the
+  remote's, archived, worktree and branch removed, deploy and cleanup run), and the next change is
+  proposed. The loop reads it every 60 seconds for up to an hour, then stops at `wait` with exit 0
+  (`resume.md` says how to report it).
+
+## The loop's exit
+
+Its JSON also has `proposed`: each change waiting on its pull request, with its `number` and `url`.
+Report each as waiting on GitHub, with its link, and that `/sdlc-factory:land` again finishes it
+once it merges. The holds a change releases are reported only by the run that finishes it, never by
+the one that proposes it.

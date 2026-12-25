@@ -21,6 +21,16 @@ printed. The person does what they say, then runs `sdlc.py deployed <NNN>`, then
 command that refuses or an agent session that fails, a cancel, or the same step named twice with
 nothing changed.
 
+**A `wait` stop is no failure.** Where the base branch lands through pull requests, a proposed
+change makes the train's next step `wait`. The loop reads its pull request once a minute, through
+`close --check`, for up to an hour. Then it exits 0 with `stopped.next` `wait`, naming the pull
+request (`pr`, its `number` and `url`) in its `reason`. The JSON's `proposed` lists each change
+waiting so. Report it as waiting on GitHub, never as a stop to fix: the person (or a teammate)
+merges it, or GitHub's auto-merge does, then `/sdlc-factory:land` again finishes it. A stale one
+(the base moved since it was proposed) is never pushed again by the train: say the `way_on`, which
+names `/sdlc:close <NNN>` for bringing it up to date behind its own question. A pull request closed
+unmerged is a stop like any other, with close's two ways on, and nothing is put back.
+
 ## Resuming
 
 A rerun of this skill finds the train under way (Step 0). With `running: true`, a loop is still
@@ -71,6 +81,10 @@ for, and this skill runs that one command, then the loop again in the background
   a `commit` whose `before` names `accept` or `cases`: run `factory.py accept <NNN>` (or `cases
   <NNN>`) as `SKILL.md`'s Step 3 and `cases.md` say, behind the harness's prompt; the cases never run again once run, since each
   run is paid.
+- `wait`: the loop reads the pull request again, once, and finishes the change when GitHub has
+  merged it, then goes on to the next. A rerun with nothing merged reads it once and waits again.
+  `train --stop` leaves a proposed change as it is, out of the train, naming `/sdlc:close <NNN>`
+  (its `left_proposed`), and `train --eject` refuses one.
 - anything else: the loop takes it.
 
 Then `train --run` with `run_in_background`, as `SKILL.md`'s Step 3 says.

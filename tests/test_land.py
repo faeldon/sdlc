@@ -1570,7 +1570,7 @@ def test_the_landing_question_names_person_steps() -> None:
 @needs_uv
 def test_a_person_step_is_never_an_acceptance_check(tmp_path, capsys) -> None:
     """250 R10: a step is never a check: not among `checks`, not run by `accept` or the loop, no
-    `command`, and the train's steps are the ones they were."""
+    `command`, and the train's steps are the ones they were, with 555's `wait` beside them."""
     root = _repo(tmp_path)
     tree = _stepped(root, "stepped")
     folder = _folder(tree)
@@ -1582,7 +1582,7 @@ def test_a_person_step_is_never_an_acceptance_check(tmp_path, capsys) -> None:
     assert "Acceptance checks" not in batch["shown"] and "acceptance" not in batch["details"]
     assert set(factory.train.RUN_STEPS) == {
         "commit", "stack", "resolve", "gate", "build", "eject", "accept", "checks", "review",
-        "arbitrate", "mend", "close",
+        "arbitrate", "mend", "close", "wait",
     }  # fmt: skip
 
 
@@ -8299,37 +8299,6 @@ def test_every_single_line_land_blocks_writes_is_an_item_of_its_own() -> None:
 
 
 # ------------------------------------------------------- landing through a pull request (527)
-
-
-def _pr_mode(root: Path) -> None:
-    """Commit `[git] land = "pr"` on the base branch."""
-    (root / ".sdlc").mkdir(exist_ok=True)
-    (root / ".sdlc" / "config.toml").write_text('[git]\nland = "pr"\n', encoding="utf-8")
-    _git(root, "add", "-A")
-    _git(root, "commit", "-q", "-m", "land through a pull request")
-
-
-@pytest.mark.parametrize("step", ["land-check", "land", "land --close"])
-def test_the_factory_never_lands_in_pr_mode(tmp_path, capsys, step) -> None:
-    """527 R28: each refuses before any write, naming the two steps that land a change by hand; a
-    `pr` only the main checkout's own file holds changes nothing."""
-    root = _repo(tmp_path)
-    tree = _ready(root, "one", "one's")
-    (root / ".sdlc").mkdir(exist_ok=True)
-    (root / ".sdlc" / "config.toml").write_text('[git]\nland = "pr"\n', encoding="utf-8")
-    assert factory.landing.pr_mode_refusal(root, ["001"]) is None
-    _pr_mode(root)
-    before = _git(tree, "status", "--porcelain"), _git(root, "for-each-ref")
-    call = {
-        "land-check": (factory.landing.cmd_land_check, root, []),
-        "land": (factory.landing.cmd_land, tree, "001", "person"),
-        "land --close": (factory.landing.cmd_land_close, tree, "001"),
-    }[step]
-    code, out = _run(capsys, *call)
-    assert code == 1 and len(out["refusals"]) == 1, out
-    assert "/sdlc:ship 001, then /sdlc:close 001" in out["refusals"][0]
-    assert "batch" not in out
-    assert (_git(tree, "status", "--porcelain"), _git(root, "for-each-ref")) == before
 
 
 @needs_uv

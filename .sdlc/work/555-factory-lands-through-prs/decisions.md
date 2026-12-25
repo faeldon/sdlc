@@ -1,0 +1,14 @@
+# Decisions
+
+- [x] D1 (builder round 1, default): Let `test_a_person_step_is_never_an_acceptance_check` pin `wait` among `RUN_STEPS`? R4 says `tests/test_land.py` passes unchanged, but R10 requires `RUN_STEPS["wait"]`, which that test's fixed set rejects. Going ahead with `wait` added to the set unless told otherwise. → settled by the approver: R10 names `RUN_STEPS["wait"]` outright, and R4's "unchanged" has to give way for that one pin. `test_a_person_step_is_never_an_acceptance_check` still rejects every other person's step, and the test reviewer confirmed the widened set in `tests/test_land.py` is a legitimate edit.
+  - OPTION: add `wait` to the pinned set — keeps R10 as written and the test still pins every other step; one existing test changes against R4's "unchanged"
+  - OPTION: leave the test as it is and run the `wait` step outside `RUN_STEPS` — R4 kept to the letter; breaks R10 and the rule that the loop runs only `RUN_STEPS`
+  - WHY: R10 names `RUN_STEPS["wait"]` outright, and the pin's purpose (no person's step in the loop) still holds
+  - REASON: spec
+- [x] D2 (builder round 1, finding): R16's train-side guards (the `proposing` mark and the "already proposed" branch) and R17's check of close's `land` report are only backups. In the cases tested, close's own record and the train reading the base's config each change keep the train correct without them. That is why breaking either guard alone left its test green, so a reviewer shouldn't read those tests as proving the guards are load-bearing. → decided: seen at landing
+- [x] D3 (builder round 1, finding): R16's train-side guards (the `proposing` mark and the "already proposed" branch) and R17's check of close's `land` report are only backups. In the tested cases, close's own record and the train reading the base's config each change keep the train correct without them. That is why breaking either guard alone left its test green, so those tests don't show the guards carry anything. → decided: seen at landing
+- [x] D4 (code round 1, default): D1: pin `wait` in `test_a_person_step_is_never_an_acceptance_check`, as the builder assumed. Nothing is needed from the person. → settled by the approver: it is the code reviewer's restatement of D1, and the same reason settles it. R10 requires `wait` in `RUN_STEPS`, and the pin's purpose still holds.
+  - OPTION: add `wait` to the pinned set — keeps R10 as written, and the test still pins every other step
+  - OPTION: leave the test alone and run `wait` outside `RUN_STEPS` — keeps R4 to the letter, but breaks R10
+  - WHY: R10 names `RUN_STEPS["wait"]` outright, and the pin's purpose (no person's step in the loop) still holds
+- [x] R1 (person, patch): trim plugins/factory/skills/land/SKILL.md back under its 33000-byte budget and add pr.md to the land skill's side files that test_retro's prose count expects.

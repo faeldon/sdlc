@@ -191,6 +191,10 @@ def drive_train(
             code, done = _run(capsys, factory.landing.cmd_land_close, tree, num)
             assert code == 0, done
             assert not strict or "merge" in done.get("done", []) or done.get("state") == "moved"
+        elif nxt == "wait":
+            # A proposed change's pull request read once (555 R10): GitHub's merge is the test's.
+            code, done = _run(capsys, factory.landing.cmd_land_close, tree, num)
+            assert code == 0, done
         else:
             raise AssertionError(f"the driver can't take the step {nxt!r}: {out}")
     raise AssertionError(f"the train didn't finish in {limit} steps: {readings[-1]}")

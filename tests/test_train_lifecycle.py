@@ -81,7 +81,10 @@ def _edit(root: Path, **entries: dict) -> None:
 
 
 # What a member's entry holds in each state it is in a train in.
-ENTRY = {"live": {}, "landed": {"landed": "0" * 40}, "ejected": {"ejected": "its gate is red"}}
+ENTRY = {
+    "live": {}, "landed": {"landed": "0" * 40}, "ejected": {"ejected": "its gate is red"},
+    "proposed": {"proposed": {"number": 7, "url": "https://github.com/o/r/pull/7", "commits": 1}},
+}  # fmt: skip
 
 
 def _train_state(root: Path) -> str | None:
@@ -215,6 +218,8 @@ def test_each_command_makes_a_changes_declared_moves_and_no_other(
         (None, "train --begin"): ("ready", "conflicts"),
         ("landed", "train"): ("next", "nothing left"),
         ("ejected", "train"): ("next", "nothing left"),
+        ("live", "land --close"): ("here", "pr"),
+        ("proposed", "land --close"): ("waits", "merged"),
     }
 
     def run(state: str | None, command: str, way) -> list[str | None]:
@@ -235,11 +240,35 @@ def test_each_command_makes_a_changes_declared_moves_and_no_other(
             elif state:
                 gone = {"bb": ENTRY["ejected"]} if way == "nothing left" else {}
                 _edit(root, aa={**ENTRY[state], "fault": "its gate is red"}, **gone)
+            if way in ("pr", "waits", "merged"):
+                _through_pr(root, patched, way)
             return _went(root, patched, _member_state, _command(root, command))
 
     wrong = lifecycles.wrong_moves(MEMBER, run, ways)
     capsys.readouterr()
     assert not wrong, wrong
+
+
+def _through_pr(root: Path, patched, way: str) -> None:
+    """The base branch landing through pull requests (555), close's answers stood in for: `pr`
+    proposes, `waits` finds the pull request open, `merged` finds it merged and finishes it, the
+    base's line then holding its `Close` commit."""
+    patched.setattr(factory.landing, "through_pr", lambda root: True)
+    patched.setattr(factory.landing, "pr_refusals", lambda root: [])
+    stand = {"pr": None, "waits": "proposed", "merged": "merged"}[way]
+    pr = {k: v for k, v in ENTRY["proposed"]["proposed"].items() if k != "commits"}
+
+    def close(args: list[str], cwd: Path, **more) -> tuple[int, dict, str]:
+        if "--check" in args:
+            return 0, {"land": "pr", "state": stand, "asks": False, "refusals": [], "pr": pr}, ""
+        if stand is None:
+            return 0, {"state": "proposed", "pr": pr, "done": ["pull request"]}, ""
+        tree = _git(root, "rev-parse", "main^{tree}")
+        made = _git(root, "commit-tree", tree, "-p", "main", "-m", f"Close {MINE}")
+        _git(root, "update-ref", "refs/heads/main", made)
+        return 0, {"state": "merged", "done": ["merge"]}, ""
+
+    patched.setattr(factory, "_sdlc", close)
 
 
 def _only_next(root: Path) -> None:
@@ -350,7 +379,7 @@ def test_no_build_starts_on_a_change_live_in_a_train(tmp_path, monkeypatch, caps
     """R11: `start --for build`, `patch` and `restart` refuse a change exactly in the states the
     member table's `builds` leaves out, `live` alone, naming the train and the way on and writing
     nothing; a state added to the table goes ahead, so the table is what they read."""
-    assert set(lifecycles.states(MEMBER)) - set(MEMBER["builds"]) == {"live"}
+    assert set(lifecycles.states(MEMBER)) - set(MEMBER["builds"]) == {"live", "proposed"}
     build, start = STARTS[command]
 
     def held(state: str | None) -> list[str]:
@@ -445,9 +474,11 @@ def _folder(root: Path) -> Path:
     return root / ".sdlc" / "work" / NAME
 
 
-def _by_live(yes, no) -> dict:
-    """The cells of a reader that takes a change as in the train only while it is live."""
-    return {None: no, "live": yes, "landed": no, "ejected": no}
+def _by_live(yes, no, proposed=None) -> dict:
+    """The cells of a reader that takes a change as in the train only while it is live; one
+    proposed (555) as `no`, unless `proposed` says otherwise."""
+    return {None: no, "live": yes, "landed": no, "ejected": no,
+            "proposed": no if proposed is None else proposed}  # fmt: skip
 
 
 def _failed_now(root: Path, act: Callable[[], object]) -> str | None:
@@ -500,16 +531,20 @@ def _closed(root: Path, run) -> str:
 MEMBER_READERS = {
     "run_records.member_state": (
         lambda root, run: records.member_state(factory.read_train(root), NAME),
-        {None: None, "live": "live", "landed": "landed", "ejected": "ejected"}),
+        {None: None, "live": "live", "landed": "landed", "ejected": "ejected",
+         "proposed": "proposed"}),
     "run_records.train_members": (
         lambda root, run: _state_of(records.train_members(_text(root))),
-        {None: None, "live": "live", "landed": "landed", "ejected": "ejected"}),
+        {None: None, "live": "live", "landed": "landed", "ejected": "ejected",
+         "proposed": "proposed"}),
     "sdlc.train_of": (
         lambda root, run: _state_of(sdlc.train_of(root)["changes"]),
-        {None: None, "live": "live", "landed": "landed", "ejected": "ejected"}),
+        {None: None, "live": "live", "landed": "landed", "ejected": "ejected",
+         "proposed": "proposed"}),
     "sdlc._train_lines": (
         lambda root, run: _said_of(root),
-        {None: None, "live": "no step recorded", "landed": "landed", "ejected": "put back"}),
+        {None: None, "live": "no step recorded", "landed": "landed", "ejected": "put back",
+         "proposed": "waiting on #7"}),
     "train.train_live": (
         lambda root, run: factory.train.train_live(factory.read_train(root)),
         _by_live(["007-below", NAME], ["007-below"])),
@@ -519,11 +554,13 @@ MEMBER_READERS = {
     "train._train_fail": (
         lambda root, run: _failed_now(
             root, lambda: factory.train._train_fail(root, _folder(root), "again")),
-        {None: None, "live": "again", "landed": "it refused", "ejected": "it refused"}),
+        {None: None, "live": "again", "landed": "it refused", "ejected": "it refused",
+         "proposed": "it refused"}),
     "landing._train_cleared": (
         lambda root, run: _failed_now(
             root, lambda: factory.landing._train_cleared(root, _folder(root))),
-        {None: None, "live": None, "landed": "it refused", "ejected": "it refused"}),
+        {None: None, "live": None, "landed": "it refused", "ejected": "it refused",
+         "proposed": "it refused"}),
     "train.train_gating": (
         lambda root, run: _after(
             factory.train.train_gating(root, _folder(root), "gate"),
@@ -558,7 +595,7 @@ MEMBER_READERS = {
         lambda root, run: factory.landing._land_gate_state(root, _folder(root), 1)["current"],
         _by_live("PASS", None)),
     "landing._land_close_step": (
-        _closed, _by_live("moved", f"main moved since {NAME} was gated")),
+        _closed, _by_live("moved", f"main moved since {NAME} was gated", f"{NAME} isn't shipped")),
     "factory.accept_base": (
         lambda root, run: factory.accept_base(root, _folder(root)) is not None,
         _by_live(True, False)),
@@ -571,15 +608,18 @@ MEMBER_READERS = {
         lambda root, run: _refused(run, factory.cmd_gate, root, "008", True),
         _by_live("PASS", "no landing round is under way: run land first")),
     "train._train_eject": (
-        lambda root, run: _refused(run, factory.train.cmd_train, root, eject="008"),
-        _by_live("ejected", "008 isn't a live change of the train")),
+        lambda root, run: _refused(run, factory.train.cmd_train, root, eject="008").split(",")[0],
+        _by_live("ejected", "008 isn't a live change of the train",
+                 f"{NAME} is proposed as #7")),
     "train._train_stop": (
         lambda root, run: NAME in [
             p["change"] for p in run(factory.train.cmd_train, root, stop=True)[1]["put_back"]],
         _by_live(True, False)),
     "factory.train_refusal": (
         lambda root, run: factory.train_refusal(root, _folder(root)) is not None,
-        _by_live(True, False)),
+        _by_live(True, False, True)),
+    "board._mark_proposed": (
+        lambda root, run: _card(root).get("waiting_on"), _by_live(None, None, 7)),
 }  # fmt: skip
 
 
@@ -717,6 +757,11 @@ PASSES_ON = {
     "sdlc.cli_status": "puts `_loop_reading()`'s answer on each change, for `needs_of()`, and "
     "`train_of()`'s in what it shows",
     "sdlc.print_status": "prints `_train_lines()`",
+    "landing._close_guards": "the checks `_land_close_step()` makes before a close, its cells",
+    "landing._close_here": "records a live change landed by its local close, for "
+    "`_land_close_step()`",
+    "landing._pr_first": "refuses a proposal unless the change is live and next, for "
+    "`_land_close_step()`",
 }
 # The train's own steps, each on a train it was handed: they choose or take its next step, record
 # it, or read the gates under it. A schedule from many inputs, not a lifecycle's state.
@@ -736,6 +781,8 @@ SCHEDULES = {
     "train.train_record": "a change's place and what it stacked on, for its commit",
     "train._run_end": "the loop's exit JSON: who landed, who is live, who was ejected",
     "landing._train_moved": "unstacks every live change once the base moved",
+    "landing.finished": "records a merged change landed, unstacking the live ones if the base "
+    "moved",
 }
 ASKED = {
     "read_train", "train_live", "train_names", "train_running", "train_run_held", "_train_order",

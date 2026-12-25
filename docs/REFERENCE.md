@@ -462,6 +462,34 @@ retrospective reports how many changes landed this way and their median wait bet
 **A release goes the same way,** from the next `/sdlc:release` on: *Releases*, *Through a pull
 request*.
 
+**A factory landing.** With the factory installed, `/sdlc-factory:land` and autopilot land through
+pull requests too, behind their one question, which says the batch is proposed rather than landed.
+`land-check` and `train --begin` run `sdlc.py pr-check` first and refuse while a prerequisite isn't
+`met`. The train commits, stacks, gates, bisects and reviews the batch as it does locally. Then it
+proposes the changes one at a time, in order, each through close's own path above. Each one after
+the first is proposed only once GitHub has merged the one before and close has finished it:
+
+- **Before each proposal,** `pr-check` runs again. A base branch the remote moved stops the train
+  with `git pull --ff-only`. The next run then treats the new tip as a move: it stacks and gates
+  again, counted against `[land] moves`.
+- **While a change waits,** the train's next step is `wait`. The loop reads the pull request through
+  `close --check` once a minute for up to an hour, writing nothing in the change's worktree. Then it
+  stops at `wait`, naming the pull request, for your next `/sdlc-factory:land`. Under autopilot it
+  reads once each time, and the run builds on meanwhile.
+- **A proposal close calls stale** is never pushed again by the train: GitHub's rebase merge may
+  still take it, and `/sdlc:close NNN` brings it up to date behind its own question.
+- **A merge onto a base that moved** meanwhile restacks the next change and gates it again before
+  its proposal.
+- **Close asking something the landing's yes didn't name** stops the train, naming
+  `/sdlc:close NNN` as the way on: another deploy or cleanup, or a teammate's commits to fold.
+- **A pull request closed unmerged** stops it with close's two ways on, and nothing is put back.
+- **`train --eject` refuses a proposed change.** `train --stop` leaves it as it is, for
+  `/sdlc:close NNN`, and puts the rest back.
+
+Each change closes the way close decides, so the change that sets `land = "pr"` lands locally and
+the next one in the same train is proposed. Its `Sdlc-Landed:` line still says who approved the
+landing, never who reviewed the pull request.
+
 **So do a retrospective and a setup refresh,** from the next `/sdlc:retro` or `/sdlc:setup` on. A
 repo's first setup has no `land` on its base branch yet, so it always commits there. After the one
 yes, `retro-commit` or `setup-commit` makes the commit a local run would, off the checkout, pushes it
@@ -517,8 +545,9 @@ Then land an ordinary change that sets `land = "pr"`.
   `/sdlc:publish` pushes them where the remote takes a push; where it doesn't, set them aside with
   `git branch <name> <base>`, then `git reset --keep <remote>/<base>`.
   Register entries set aside this way are out of the register until you bring them back.
-- **The factory doesn't land this way.** `/sdlc-factory:land` and autopilot refuse, and a change the
-  factory built is shipped and closed by hand.
+- **A factory train proposes one change at a time.** Each pull request waits for the one before it
+  to merge, so a batch takes as many merges on GitHub as it has changes (*A factory landing*,
+  above).
 - **GitHub can merge before close folds.** Auto-merge can stay on when somebody with write access
   pushes, so a teammate's commit can merge as it is, and close then refuses the shape. A rule that
   dismisses approvals on a new push (*Dismiss stale pull request approvals when new commits are

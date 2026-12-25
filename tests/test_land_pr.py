@@ -1,0 +1,884 @@
+"""555: the factory lands through pull requests. Where the base branch's `[git] land` is `"pr"`, a
+landing train commits, stacks and gates its batch as it does locally, then proposes each change in
+order through `sdlc.py close`'s own pull-request path, waits for GitHub to merge it, and finishes
+it with the same close. The remote is a bare repository whose path names github.com, as the GitHub
+tracker asks of a remote, and `gh` is `tests/conftest.py`'s fake, which `_merge()` merges in that
+repository the way GitHub does, so nothing here leaves the machine. Every `sdlc.py` call and loop
+step runs in this process (`tests/in_process.py`)."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import subprocess
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import in_process
+import intents
+import pytest
+from factory_helpers import _recorded
+from train_driver import _run, drive_train, verdict
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+sdlc = _load("sdlc_for_land_pr", ROOT / "scripts" / "sdlc.py")
+factory = _load("factory_land_pr", ROOT / "plugins" / "factory" / "scripts" / "factory.py")
+board = sdlc._load_board()
+REVIEWED = [*factory.DEFAULTS["reviewers"], "docs"]
+GITHUB = '[archive]\ntarget = "github"\n'
+PR = GITHUB + '[git]\nland = "pr"\n'
+INBOX = ".sdlc/work/inbox.md"
+
+
+@pytest.fixture(autouse=True)
+def _in_process(monkeypatch, as_the_person) -> None:
+    in_process.in_process(monkeypatch, factory, sdlc)
+
+
+@pytest.fixture(autouse=True)
+def _editor_fails(monkeypatch) -> None:
+    """A rebase that lost its own `GIT_EDITOR=true` fails here rather than taking the shell's."""
+    monkeypatch.setenv("GIT_EDITOR", "false")
+
+
+@pytest.fixture
+def fake(gh, tmp_path):
+    """The fake `gh`, whose state a test reads by calling it and changes by `set`."""
+
+    class Fake:
+        def __call__(self) -> dict:
+            return {"prs": [], **gh()}
+
+        def set(self, **more) -> None:
+            state = {**self(), **more}
+            (tmp_path / "gh.json").write_text(json.dumps(state), encoding="utf-8")
+
+        def pr(self, number: int, **more) -> None:
+            prs = [{**p, **(more if p["number"] == number else {})} for p in self()["prs"]]
+            self.set(prs=prs)
+
+        def created(self) -> list[list[str]]:
+            return [c for c in self()["calls"] if c[:2] == ["pr", "create"]]
+
+    return Fake()
+
+
+@pytest.fixture
+def remote(tmp_path, monkeypatch) -> Path:
+    """The bare repo the fake `gh` reads an open pull request's head from."""
+    monkeypatch.setenv("FAKE_GH_REMOTE", str(_bare(tmp_path)))
+    return _bare(tmp_path)
+
+
+def _bare(tmp_path: Path) -> Path:
+    return tmp_path / "github.com" / "o" / "r.git"
+
+
+def _git(root: Path, *args: str) -> str:
+    out = subprocess.run(
+        ["git", "-C", str(root), *args], capture_output=True, encoding="utf-8", check=True
+    )
+    return out.stdout.strip()
+
+
+def _repo(tmp_path: Path, config: str = PR, check: str | None = "true") -> Path:
+    """A host on `main` with `origin` a bare repo holding it, its base branch's config `config`
+    and, with `check`, that `[commands] check`."""
+    root = tmp_path / "host"
+    root.mkdir()
+    (root / "README.md").write_text("one\ntwo\nthree\n", encoding="utf-8", newline="\n")
+    (root / ".gitignore").write_text(".claude/worktrees/\n", encoding="utf-8", newline="\n")
+    (root / ".sdlc" / "work").mkdir(parents=True)
+    (root / INBOX).write_text("# Inbox\n\n> The register.\n", encoding="utf-8", newline="\n")
+    if check is not None:
+        config += f"[commands]\ncheck = {json.dumps(check)}\n"
+    (root / ".sdlc" / "config.toml").write_text(config, encoding="utf-8", newline="\n")
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "init")
+    bare = _bare(tmp_path)
+    bare.parent.mkdir(parents=True)
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(bare))
+    _git(root, "remote", "add", "origin", str(bare))
+    _git(root, "push", "-q", "-u", "origin", "main")
+    return root
+
+
+def _ready(root: Path, slug: str, edit: dict[str, str] | None = None) -> Path:
+    """A change made by `sdlc.py new` at `stage: test`, built (each path in `edit` written, by
+    default `<slug>.txt`), with the approver's READY and one build round every reviewer passed, as
+    a factory run leaves one. Returns its worktree."""
+    assert sdlc.cmd_new(root, slug, 1, None, worktree=True) == 0
+    tree = next(p for p in (root / ".claude" / "worktrees").iterdir() if p.name.endswith(slug))
+    folder = _folder(tree)
+    intent = intents.write(folder / "intent.md")
+    text = intent.read_text(encoding="utf-8").replace("stage: plan", "stage: test")
+    intent.write_text(text.replace("stage: design", "stage: test"), encoding="utf-8", newline="\n")
+    (folder / "decision.md").write_text(
+        "DECISION: READY\n\nIt does what it says.\n\n- IMPACT: minor — a test change\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    for path, content in (edit or {f"{slug}.txt": f"{slug}\n"}).items():
+        (tree / path).parent.mkdir(parents=True, exist_ok=True)
+        (tree / path).write_text(content, encoding="utf-8", newline="\n")
+    (folder / "build").mkdir()
+    (folder / "build" / "round-1.md").write_text("Built.\n", encoding="utf-8", newline="\n")
+    hashes = factory._tree_hashes(tree, "main")
+    factory.snapshot_path(folder, 1).write_text(
+        "".join(f"{digest}  {p}\n" for p, digest in hashes.items()), encoding="utf-8", newline="\n"
+    )
+    (folder / "reviews" / "round-1").mkdir(parents=True)
+    for role in REVIEWED:
+        (folder / "reviews" / "round-1" / f"{role}.md").write_text(
+            verdict(factory, role), "utf-8", newline="\n"
+        )
+        _recorded(folder / "reviews" / "round-1" / f"{role}.md")
+    return tree
+
+
+def _folder(tree: Path) -> Path:
+    return tree / ".sdlc" / "work" / tree.name
+
+
+def _teammate(tmp_path: Path, bare: Path, name: str = "theirs") -> Path:
+    """Another clone of the remote, whose commits are somebody else's."""
+    clone = tmp_path / name
+    if not clone.exists():
+        _git(tmp_path, "clone", "-q", str(bare), str(clone))
+    return clone
+
+
+def _push_theirs(clone: Path, branch: str, files: dict[str, str], subject: str) -> str:
+    """A commit of the teammate's on `branch`, pushed; its sha."""
+    _git(clone, "fetch", "-q", "origin")
+    _git(clone, "checkout", "-q", "-B", "work", f"origin/{branch}")
+    for name, text in files.items():
+        (clone / name).parent.mkdir(parents=True, exist_ok=True)
+        (clone / name).write_text(text, encoding="utf-8")
+    _git(clone, "add", "-A")
+    _git(clone, "commit", "-q", "-m", subject)
+    _git(clone, "push", "-q", "origin", f"work:{branch}")
+    return _git(clone, "rev-parse", "work")
+
+
+def _merge(tmp_path: Path, bare: Path, fake, branch: str) -> str:
+    """Merge `branch`'s pull request into the remote's main as GitHub's rebase merge does, each
+    commit made again under its own committer; the commit GitHub names as the merge."""
+    clone = tmp_path / "github"
+    if not clone.exists():
+        _git(tmp_path, "clone", "-q", str(bare), str(clone))
+    _git(clone, "fetch", "-q", "origin")
+    _git(clone, "checkout", "-q", "-B", "main", "origin/main")
+    env = {**os.environ, "GIT_COMMITTER_NAME": "GitHub", "GIT_COMMITTER_EMAIL": "g@example.com",
+           "GIT_COMMITTER_DATE": "2027-01-05T09:00:00+00:00"}  # fmt: skip
+    head = _git(clone, "rev-parse", f"origin/{branch}")
+    for sha in _git(clone, "rev-list", "--reverse", f"main..{head}").splitlines():
+        subprocess.run(["git", "-C", str(clone), "cherry-pick", "--allow-empty", sha], check=True,
+                       env=env, capture_output=True)  # fmt: skip
+    _git(clone, "push", "-q", "origin", "main")
+    sha = _git(clone, "rev-parse", "main")
+    pr = next(p for p in fake()["prs"] if p["headRefName"] == branch and p["state"] == "OPEN")
+    fake.pr(pr["number"], state="MERGED", headRefOid=head, mergeCommit={"oid": sha})
+    return sha
+
+
+def _first_parent(root: Path) -> list[str]:
+    return _git(root, "log", "--first-parent", "--format=%s", "main").splitlines()
+
+
+def _begin(root: Path, capsys, by: str = "person", *idents: str) -> tuple[int, dict]:
+    names = list(idents) or [r["change"] for r in factory.parking.ready(root)]
+    return _run(capsys, factory.train.cmd_train, root, begin=names, by=by)
+
+
+# ---------------------------------------------------------------- R1, R2: pr-check before anything
+
+
+def _rebase_off(root: Path, fake) -> None:
+    fake.set(allows={"rebaseMergeAllowed": False})
+
+
+def _behind_theirs(root: Path, fake) -> None:
+    clone = _teammate(root.parent, _bare(root.parent))
+    _push_theirs(clone, "main", {"theirs.txt": "x\n"}, "Theirs")
+
+
+@pytest.mark.parametrize(
+    "broken, name", [(_rebase_off, "rebase merging"), (_behind_theirs, "base branch")]
+)
+def test_an_unmet_prerequisite_refuses_before_the_question(
+    tmp_path, fake, remote, capsys, broken, name
+) -> None:
+    """R2: where the base branch says `land = "pr"`, `land-check` and `train --begin` run
+    `sdlc.py pr-check` first and refuse while a prerequisite is unmet, naming it and pr-check's way
+    on; land-check writes nothing and asks nothing. With every prerequisite met, it gives a batch
+    and a question."""
+    root = _repo(tmp_path)
+    _ready(root, "aa")
+    code, out = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert code == 0 and out["batch"] and out["question"], out
+    broken(root, fake)
+    before = _git(root, "status", "--porcelain"), _git(root, "for-each-ref")
+    code, out = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert code == 1 and not out.get("question"), out
+    assert any(name in r for r in out["refusals"]), out
+    assert (_git(root, "status", "--porcelain"), _git(root, "for-each-ref")) == before
+    code, out = _begin(root, capsys)
+    assert code == 1 and any(name in r for r in out["refusals"]), out
+    assert factory.read_train(root) is None
+
+
+# ---------------------------------------------------------------- R3, R4: the question
+
+
+def _entry(name: str, **parts) -> dict:
+    base = {"change": name, "checks": [], "cases": {}, "undone": [], "assumed": [], "recover": [],
+            "signals": []}  # fmt: skip
+    return {**base, **parts}
+
+
+def test_the_question_says_each_change_is_proposed(tmp_path, fake, remote, capsys) -> None:
+    """R3: in this mode the question and its short form say the batch is proposed, one pull request
+    at a time in order, each finished as GitHub merges it, never merged by the plugin and the base
+    never pushed; neither says `pushed as git.push says`. R4: without it, both are today's."""
+    batch = [_entry("001-a"), _entry("002-b")]
+    local = factory.landing.land_question(batch, "main", 4)
+    assert local.endswith("and closed in order, pushed as git.push says? "
+                          "(yes / yes, with a change / leave one out / no)")  # fmt: skip
+    assert factory.landing.land_question(batch, "main", 4, pr=False) == local
+    asked = factory.landing.land_question(batch, "main", 4, pr=True)
+    assert asked.startswith("Propose 2 changes in this order, 001-a, 002-b, ")
+    assert local.split("brought up to date")[0].split(", 001-a, 002-b, ")[1] in asked
+    for words in (
+        "proposed one at a time in this order, each through its own pull request into main",
+        "which GitHub merges by rebase once its rules pass",
+        "the next proposed only once the one before has merged and been finished",
+        "main fast-forwarded to the remote's, archived, its worktree and branch removed",
+        "the plugin never merges a pull request, and main is never pushed",
+    ):
+        assert words in asked, (words, asked)
+    assert "git.push" not in asked
+    opening, eye = factory.landing.land_short(batch, "main", pr=True)
+    assert opening.startswith("Yes proposes 2 changes in this order, 001-a, 002-b: ")
+    assert "one pull request at a time" in opening and "git.push" not in opening
+    assert factory.landing.land_short(batch, "main") == factory.landing.land_short(
+        batch, "main", pr=False
+    )
+    root = _repo(tmp_path)
+    _ready(root, "aa")
+    code, out = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert code == 0 and out["details"].startswith("Propose 1 change in this order"), out
+    assert "one pull request at a time" in out["question"], out
+
+
+# ---------------------------------------------------------------- R18, R19: a member proposed
+
+
+def _mark_proposed(root: Path, name: str, number: int = 7) -> None:
+    """The train state with change `name` recorded proposed as pull request `number`."""
+    path = factory.train.train_path(root)
+    state = json.loads(path.read_text(encoding="utf-8"))
+    url = f"https://github.com/o/r/pull/{number}"
+    state["changes"][name]["proposed"] = {"number": number, "url": url}
+    path.write_text(json.dumps(state), encoding="utf-8", newline="\n")
+
+
+def test_status_and_the_board_show_a_change_waiting_on_its_pull_request(
+    tmp_path, fake, remote, capsys
+) -> None:
+    """R19: `status`'s Train section and the board's card say a proposed member is `waiting on
+    #<number>`, from the train's state alone: no `KeyError`, and nothing more read from GitHub.
+    R18: `member_state()` gives it `proposed`, which no build may start in."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "aa")
+    _ready(root, "bb")
+    assert _begin(root, capsys)[0] == 0
+    factory._record_land(tree, _folder(tree), "close")
+    _mark_proposed(root, tree.name)
+    state = factory.read_train(root)
+    assert factory.run_records.member_state(state, tree.name) == "proposed"
+    assert "proposed" not in factory.run_records.MEMBER_LIFECYCLE["builds"]
+    calls = len(fake()["calls"])
+    lines = sdlc._train_lines(sdlc.train_of(root))
+    assert f"    1. {tree.name}  waiting on #7" in lines, lines
+    assert lines[-1] == "    no loop runs it: /sdlc-factory:land 001", "the one it waits on"
+    card = next(c for c in board.state(root)["changes"] if c["change"] == tree.name)
+    assert (card["progress"] or {}).get("wait") == "waiting on #7", card
+    assert card["next"].startswith("waiting on #7"), card
+    assert not [c for c in fake()["calls"][calls:] if c[:2] == ["pr", "view"]]
+
+
+# ---------------------------------------------------------------- R5–R9, R12: proposing, finishing
+
+
+def _to(root: Path, capsys, *steps: str, **more) -> dict:
+    """Drive the train as the land skill does until its reading names one of `steps` (by default
+    `close` or `wait`), `done`, or a stop; that reading."""
+    steps = steps or ("close", "wait")
+    return drive_train(factory, root, capsys, until=lambda o: o.get("next") in steps, **more)[-1]
+
+
+def _close(reading: dict, capsys) -> tuple[int, dict]:
+    """`land <NNN> --close` for the change a reading names, from its worktree."""
+    tree, num = Path(reading["worktree"]), reading["change"].split("-")[0]
+    return _run(capsys, factory.landing.cmd_land_close, tree, num)
+
+
+def _spy(monkeypatch) -> list[list[str]]:
+    """Every `sdlc.py` command the factory runs from here on, as its argv."""
+    calls, real = [], factory._sdlc
+
+    def spied(args, cwd, **more):
+        calls.append(list(args))
+        return real(args, cwd, **more)
+
+    monkeypatch.setattr(factory, "_sdlc", spied)
+    return calls
+
+
+def _open_prs(fake) -> list[dict]:
+    return [p for p in fake()["prs"] if p["state"] == "OPEN"]
+
+
+def test_a_train_proposes_one_change_at_a_time(tmp_path, fake, remote, capsys, monkeypatch) -> None:
+    """R6: `land --close` reads `close <NNN> --check` first and proposes through `close <NNN>`,
+    `--approved` given its `approves` only when it asks; in a train of two, one pull request after
+    the first close, the second opened only once the first merged and was finished. R10: a proposed
+    change makes the reading name `wait`, with its pull request."""
+    root = _repo(tmp_path)
+    a, b = _ready(root, "aa"), _ready(root, "bb")
+    assert _begin(root, capsys)[0] == 0
+    reading = _to(root, capsys)
+    assert (reading["next"], reading["change"]) == ("close", a.name), reading
+    calls = _spy(monkeypatch)
+    code, out = _close(reading, capsys)
+    assert code == 0 and out["state"] == "proposed", out
+    checked = [c for c in calls if c[0] == "close"]
+    assert checked[0] == ["close", "001", "--check"], calls
+    assert checked[-1][:2] == ["close", "001"] and "--check" not in checked[-1]
+    assert checked[-1][2:] in ([], ["--approved", checked[-1][-1]]), checked
+    assert len(fake()["prs"]) == 1 and fake()["prs"][0]["headRefName"] == a.name
+    reading = _to(root, capsys)
+    assert (reading["next"], reading["change"]) == ("wait", a.name), reading
+    assert reading["pr"]["number"] == fake()["prs"][0]["number"], reading
+    code, out = _close(reading, capsys)
+    assert code == 0 and out["state"] == "waiting" and len(fake()["prs"]) == 1, out
+    _merge(tmp_path, remote, fake, a.name)
+    code, out = _close(reading, capsys)
+    assert code == 0 and out["state"] == "merged", out
+    assert not a.exists() and f"Close {a.name}" in _first_parent(root)
+    assert len(fake()["prs"]) == 1, "the second only once the first is finished"
+    reading = _to(root, capsys)
+    assert (reading["next"], reading["change"]) == ("close", b.name), reading
+    code, out = _close(reading, capsys)
+    assert code == 0 and out["state"] == "proposed", out
+    assert [p["headRefName"] for p in _open_prs(fake)] == [b.name]
+
+
+def _land_all(root: Path, tmp_path: Path, remote: Path, fake, capsys) -> dict:
+    """The train driven to its end as the land skill and GitHub would: each close or wait taken
+    by `land --close`, each pull request merged on GitHub as it waits. The last reading."""
+    for _ in range(30):
+        reading = _to(root, capsys)
+        if reading.get("next") in (None, "done", "stop") or "state" in reading:
+            return reading
+        if reading["next"] == "wait":
+            _merge(tmp_path, remote, fake, reading["change"])
+        code, out = _close(reading, capsys)
+        assert code == 0, out
+    raise AssertionError("the train didn't end")
+
+
+def test_a_local_train_runs_close_alone(tmp_path, capsys, monkeypatch) -> None:
+    """R4: with `land = "local"`, `land --close` runs `sdlc.py close <NNN>` alone: no `--check`
+    and no `pr-check`, and the train lands as it always has."""
+    root = _repo(tmp_path, config="")
+    _ready(root, "aa"), _ready(root, "bb")
+    assert _begin(root, capsys)[0] == 0
+    calls = _spy(monkeypatch)
+    reading = drive_train(factory, root, capsys, strict=True)[-1]
+    assert reading["next"] == "done" and len(reading["landed"]) == 2, reading
+    asked = [c for c in calls if c[0] in ("close", "pr-check")]
+    assert asked == [["close", "001"], ["close", "002"]], asked
+
+
+def test_another_deploy_than_the_yes_stops_before_the_proposal(
+    tmp_path, fake, remote, capsys
+) -> None:
+    """R7: once the base names a deploy the landing's yes didn't, `land --close` proposes nothing:
+    the train stops with both commands named and `/sdlc:close <NNN>` the way on."""
+    root = _repo(tmp_path)
+    _ready(root, "aa")
+    assert _begin(root, capsys)[0] == 0
+    _to(root, capsys)
+    config = PR + '[commands]\ncheck = "true"\nland_deploy = "echo deploy {id}"\n'
+    _push_theirs(_teammate(tmp_path, remote), "main", {".sdlc/config.toml": config}, "Deploy")
+    _git(root, "pull", "-q", "--ff-only", "origin", "main")
+    for _ in range(3):  # the move is followed first: stacked and gated again
+        reading = _to(root, capsys)
+        code, out = _close(reading, capsys)
+        if out.get("state") != "moved":
+            break
+    assert code == 1 and not fake()["prs"], out
+    why = out["refusals"][0]
+    assert "deploy echo deploy 001" in why and "no deploy or cleanup" in why, why
+    assert "/sdlc:close 001" in why, why
+
+
+def test_a_remote_base_that_moved_stops_the_proposal(tmp_path, fake, remote, capsys) -> None:
+    """R8: a teammate's commit on the remote's base after the gate: `land --close` runs pr-check
+    first and proposes nothing, its way on `git pull --ff-only`. After the pull, the new tip is a
+    move: the change is gated again before its pull request is opened."""
+    root = _repo(tmp_path)
+    _ready(root, "aa")
+    assert _begin(root, capsys)[0] == 0
+    reading = _to(root, capsys)
+    assert len(factory.read_train(root)["gates"]) == 1
+    _push_theirs(_teammate(tmp_path, remote), "main", {"theirs.txt": "x\n"}, "Theirs")
+    code, out = _close(reading, capsys)
+    assert code == 1 and not fake()["prs"], out
+    assert "git pull --ff-only" in out["refusals"][0], out
+    _git(root, "pull", "-q", "--ff-only", "origin", "main")
+    for _ in range(3):
+        reading = _to(root, capsys)
+        code, out = _close(reading, capsys)
+        if out.get("state") != "moved":
+            break
+    assert code == 0 and out["state"] == "proposed", out
+    state = factory.read_train(root)
+    assert state["moves"] == 1 and len(state["gates"]) == 2, state["gates"]
+
+
+def test_a_proposed_change_is_never_written_to(tmp_path, fake, remote, capsys) -> None:
+    """R9: once proposed, no step writes in the change's worktree or moves its branch: its status
+    is clean and its HEAD the same across three reruns while it waits, and its finish succeeds."""
+    root = _repo(tmp_path)
+    a = _ready(root, "aa")
+    _ready(root, "bb")
+    assert _begin(root, capsys)[0] == 0
+    code, out = _close(_to(root, capsys), capsys)
+    assert code == 0 and out["state"] == "proposed", out
+    head = _git(a, "rev-parse", "HEAD")
+    for _ in range(3):
+        reading = _to(root, capsys)
+        assert reading["next"] == "wait", reading
+        code, out = _close(reading, capsys)
+        assert code == 0 and out["state"] == "waiting", out
+        assert _git(a, "status", "--porcelain") == "" and _git(a, "rev-parse", "HEAD") == head
+    _merge(tmp_path, remote, fake, a.name)
+    code, out = _close(_to(root, capsys), capsys)
+    assert code == 0 and out["state"] == "merged" and not a.exists(), out
+
+
+@pytest.mark.parametrize("by", ["person", "auto", "autopilot"])
+def test_a_merged_change_is_finished_with_its_own_landed_line(
+    tmp_path, fake, remote, capsys, monkeypatch, by
+) -> None:
+    """R12: once GitHub has merged it, close finishes it and the train records it landed at its
+    merged `Close`; the base's line holds its commit with the `Sdlc-Landed: by=` its landing wrote,
+    and the base's tree no change folder."""
+    if by == "autopilot":
+        monkeypatch.setattr(factory, "autopilot_running", lambda root: True)
+    root = _repo(tmp_path)
+    a, b = _ready(root, "aa"), _ready(root, "bb")
+    assert _begin(root, capsys, by)[0] == 0
+    reading = _land_all(root, tmp_path, remote, fake, capsys)
+    assert reading.get("next") == "done" and reading["landed"] == [a.name, b.name], reading
+    lines = _first_parent(root)
+    assert lines[0] == f"Close {b.name}" and lines[2] == f"Close {a.name}", lines
+    for sha in _git(root, "rev-list", "--first-parent", "-n", "4", "main").splitlines():
+        body = _git(root, "show", "-s", "--format=%B", sha)
+        if not body.startswith("Close "):
+            assert f"Sdlc-Landed: by={by}" in body, body
+    assert _git(root, "ls-tree", "--name-only", "main:.sdlc/work") == "inbox.md"
+    assert _git(root, "rev-parse", "main") == _git(remote, "rev-parse", "main")
+
+
+def test_a_proposal_releases_no_hold(tmp_path, fake, remote, capsys) -> None:
+    """R21: the holds a landing releases are reported by the run that finishes the change, never
+    by the one that proposes it: a change held on one proposed and not merged still waits."""
+    root = _repo(tmp_path)
+    _ready(root, "aa")
+    held = _ready(root, "cc")
+    runs = _folder(held) / "runs"
+    runs.mkdir(exist_ok=True)
+    (runs / "held.md").write_text("HELD: 001\nSINCE: 2026-12-24T14:05:52Z\n", encoding="utf-8")
+    assert _begin(root, capsys, "person", "001")[0] == 0
+    code, out = _close(_to(root, capsys), capsys)
+    assert code == 0 and out["state"] == "proposed" and not out.get("released"), out
+    code, out = _close(_to(root, capsys), capsys)
+    assert code == 0 and out["state"] == "waiting" and not out.get("released"), out
+    _merge(tmp_path, remote, fake, "001-aa")
+    code, out = _close(_to(root, capsys), capsys)
+    assert code == 0 and [r["change"] for r in out.get("released", [])] == [held.name], out
+
+
+def test_nothing_is_proposed_before_the_gate(tmp_path, fake, remote, capsys) -> None:
+    """R5: a red tip is bisected and the change at fault ejected before anything is proposed: no
+    pull request while the tip is red, and none ever for the ejected change."""
+    root = _repo(tmp_path, check="test ! -f bb.txt")
+    _ready(root, "aa"), _ready(root, "bb")
+    assert _begin(root, capsys)[0] == 0
+    seen: list[tuple] = []
+
+    def watch(reading: dict) -> bool:
+        seen.append((reading.get("next"), len(fake()["prs"])))
+        return reading.get("next") in ("close", "wait")
+
+    reading = drive_train(factory, root, capsys, until=watch)[-1]
+    assert reading["next"] == "close" and reading["change"] == "001-aa", reading
+    assert ("eject", 0) in seen and all(n == 0 for _, n in seen), seen
+    reading = _land_all(root, tmp_path, remote, fake, capsys)
+    assert [p["headRefName"] for p in fake()["prs"]] == ["001-aa"], fake()["prs"]
+
+
+def test_a_repo_that_switches_to_pull_requests_mid_train(tmp_path, fake, remote, capsys) -> None:
+    """R17: each change closes the way close decides, by the base's config before it: the change
+    that sets `land = "pr"` lands locally, the `commands` signal naming the key at its landing,
+    and the next in the same train is proposed."""
+    config = GITHUB + '[git]\npush = ["close"]\n'
+    root = _repo(tmp_path, config=config)
+    turns = PR.replace('[git]\nland = "pr"\n', '[git]\nland = "pr"\npush = ["close"]\n')
+    sets = _ready(root, "aa", {".sdlc/config.toml": turns + '[commands]\ncheck = "true"\n'})
+    _ready(root, "bb")
+    _, out = _run(capsys, factory.landing.cmd_land_check, root, [])
+    named = [c["key"] for c in out["batch"][0].get("commands") or []]
+    assert "git.land" in named, out["batch"][0]
+    assert _begin(root, capsys)[0] == 0
+    code, out = _close(_to(root, capsys), capsys)
+    assert code == 0 and "state" not in out and f"Close {sets.name}" in _first_parent(root), out
+    assert not fake()["prs"]
+    code, out = _close(_to(root, capsys), capsys)
+    assert code == 0 and out["state"] == "proposed", out
+    assert [p["headRefName"] for p in fake()["prs"]] == ["002-bb"]
+    assert factory.read_train(root)["changes"]["002-bb"]["proposed"]["number"], "the train's own"
+    assert factory.landing.through_pr(root)
+
+
+# ---------------------------------------------------------------- R10, R11, R14–R16: waiting
+
+
+def _clocked(monkeypatch, on_pause=None) -> list[float]:
+    """The loop's clock and its sleep stood in for: each pause moves the clock on by its seconds,
+    then calls `on_pause(n)`, `n` the pauses so far. The pauses, as they come."""
+    now = [datetime(2027, 1, 5, 9, 0, tzinfo=UTC)]
+    pauses: list[float] = []
+
+    def pause(seconds: float) -> None:
+        pauses.append(seconds)
+        now[0] += timedelta(seconds=seconds)
+        if on_pause is not None:
+            on_pause(len(pauses))
+
+    monkeypatch.setattr(factory, "_clock", lambda: now[0])
+    monkeypatch.setattr(factory.train, "_pause", pause)
+    return pauses
+
+
+def _reads(calls: list[list[str]], num: str = "001") -> int:
+    return sum(c == ["close", num, "--check"] for c in calls)
+
+
+def _proposed(root: Path, capsys, *slugs: str) -> list[Path]:
+    """A train over `slugs`, begun by the person, its first change proposed."""
+    trees = [_ready(root, s) for s in slugs]
+    assert _begin(root, capsys)[0] == 0
+    code, out = _close(_to(root, capsys), capsys)
+    assert code == 0 and out["state"] == "proposed", out
+    return trees
+
+
+def _run_train(root: Path, capsys) -> tuple[int, dict]:
+    return _run(capsys, factory.train.cmd_train, root, run=True)
+
+
+def _on_remote(bare: Path, branch: str) -> str:
+    return _git(bare, "rev-parse", f"refs/heads/{branch}")
+
+
+def test_the_loop_waits_then_stops_at_wait(tmp_path, fake, remote, capsys, monkeypatch) -> None:
+    """R10: the loop reads a proposed change's pull request once each `MERGE_EVERY`, through
+    close's `--check`, and stops at `wait`, exit 0, naming it, once `MERGE_WAIT` has passed; a
+    cancel is read between reads; a train begun by autopilot ends after one read; a merge seen
+    mid-wait is finished and the train ends."""
+    root = _repo(tmp_path)
+    (a,) = _proposed(root, capsys, "aa")
+    number = fake()["prs"][0]["number"]
+    monkeypatch.setattr(factory.train, "MERGE_WAIT", 180)
+    calls = _spy(monkeypatch)
+    pauses = _clocked(monkeypatch)
+    code, out = _run_train(root, capsys)
+    stopped = out["stopped"]
+    assert code == 0 and stopped["next"] == "wait" and stopped["change"] == a.name, out
+    assert stopped["pr"]["number"] == number and f"#{number}" in stopped["reason"], stopped
+    assert pauses == [60, 60, 60] and _reads(calls) == 4, (pauses, calls)
+    assert [(p["change"], p["number"]) for p in out["proposed"]] == [(a.name, number)], out
+    assert not _git(a, "status", "--porcelain"), "nothing recorded in its worktree"
+
+    cancel = factory._slot_dir(root) / factory.train.TRAIN_CANCEL
+    calls.clear()
+    pauses = _clocked(monkeypatch, lambda n: cancel.write_text("", encoding="utf-8"))
+    code, out = _run_train(root, capsys)
+    assert code == 1 and out["stopped"]["next"] == "cancel", out
+    assert pauses == [60] and _reads(calls) == 1, (pauses, calls)
+
+    state = factory.read_train(root)
+    factory.train.write_train(root, {**state, "by": "autopilot"})
+    calls.clear()
+    pauses = _clocked(monkeypatch)
+    code, out = _run_train(root, capsys)
+    assert code == 0 and out["stopped"]["next"] == "wait" and not pauses, out
+    assert _reads(calls) == 1, calls
+    factory.train.write_train(root, state)
+
+    pauses = _clocked(monkeypatch, lambda n: n == 2 and _merge(tmp_path, remote, fake, a.name))
+    code, out = _run_train(root, capsys)
+    assert code == 0 and out.get("done") and len(pauses) == 2, out
+    assert f"Close {a.name}" in _first_parent(root) and factory.read_train(root) is None
+
+
+def test_a_stale_proposal_is_never_pushed_again(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """R11: once a teammate's merge moves the remote's base, close calls the proposal stale and
+    the train keeps waiting, its branch on the remote never pushed again; the `wait` stop says
+    `/sdlc:close <NNN>` brings it up to date."""
+    root = _repo(tmp_path)
+    (a,) = _proposed(root, capsys, "aa")
+    pushed = _on_remote(remote, a.name)
+    _behind_theirs(root, fake)
+    for _ in range(2):
+        code, out = _close(_to(root, capsys), capsys)
+        assert code == 0 and out["state"] == "waiting" and out["stale"], out
+        assert _on_remote(remote, a.name) == pushed
+    monkeypatch.setattr(factory.train, "MERGE_WAIT", 0)
+    _clocked(monkeypatch)
+    code, out = _run_train(root, capsys)
+    assert code == 0 and out["stopped"]["next"] == "wait", out
+    assert "/sdlc:close 001 brings it up to date" in out["stopped"]["way_on"], out
+    assert _on_remote(remote, a.name) == pushed and len(fake.created()) == 1
+
+
+def test_a_closed_pull_request_stops_the_train(tmp_path, fake, remote, capsys, monkeypatch) -> None:
+    """R14: a pull request closed unmerged stops the train with close's two ways on, nothing put
+    back: the change is still proposed, the next still stacked."""
+    root = _repo(tmp_path)
+    a, b = _proposed(root, capsys, "aa", "bb")
+    heads = {t.name: _git(t, "rev-parse", "HEAD") for t in (a, b)}
+    stacked = factory.read_train(root)["changes"][b.name]["stacked"]
+    fake.pr(fake()["prs"][0]["number"], state="CLOSED")
+    _clocked(monkeypatch)
+    code, out = _run_train(root, capsys)
+    stopped = out["stopped"]
+    assert code == 1 and stopped["next"] == "wait" and stopped["change"] == a.name, stopped
+    assert "/sdlc:drop 001" in stopped["way_on"] and "reopen" in stopped["way_on"], stopped
+    state = factory.read_train(root)
+    member = factory.run_records.member_state
+    assert member(state, a.name) == "proposed" and state["changes"][b.name]["stacked"] == stacked
+    assert {t.name: _git(t, "rev-parse", "HEAD") for t in (a, b)} == heads
+    assert not _git(a, "status", "--porcelain"), "nothing written in the proposed change"
+
+
+def test_stop_leaves_a_proposed_change_proposed(tmp_path, fake, remote, capsys) -> None:
+    """R15: `--eject` refuses a proposed change; `--stop` leaves it as it is, out of the train,
+    naming `/sdlc:close <NNN>`, and puts the rest back: its remote branch, close's record and its
+    worktree untouched."""
+    root = _repo(tmp_path)
+    a, b = _proposed(root, capsys, "aa", "bb")
+    number = fake()["prs"][0]["number"]
+    common = Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    record = (common / sdlc.PROPOSALS).read_bytes()
+    head, pushed = _git(a, "rev-parse", "HEAD"), _on_remote(remote, a.name)
+    code, out = _run(capsys, factory.train.cmd_train, root, eject="001")
+    assert code == 1 and "train --stop leaves it as it is" in out["refusals"][0], out
+    code, out = _run(capsys, factory.train.cmd_train, root, stop=True)
+    assert code == 0 and out["left_proposed"] == [
+        {"change": a.name, "number": number, "way_on": "/sdlc:close 001"}
+    ], out
+    assert [p["change"] for p in out["put_back"]] == [b.name], out
+    assert factory.read_train(root) is None
+    assert (common / sdlc.PROPOSALS).read_bytes() == record
+    assert _git(a, "rev-parse", "HEAD") == head and _on_remote(remote, a.name) == pushed
+    assert not _git(a, "status", "--porcelain")
+    on_a = subprocess.run(["git", "-C", str(b), "merge-base", "--is-ancestor", head, "HEAD"],
+                          capture_output=True)  # fmt: skip
+    assert on_a.returncode == 1, "the other is back off the stack"
+
+
+def _kill_after_close(monkeypatch) -> None:
+    """Killed once close has pushed and opened its pull request, before the train writes it."""
+    real, done = factory._sdlc, []
+
+    def killed(args, cwd, **more):
+        said = real(args, cwd, **more)
+        if args[0] == "close" and "--check" not in args and not done:
+            done.append(args)
+            raise KeyboardInterrupt("killed")
+        return said
+
+    monkeypatch.setattr(factory, "_sdlc", killed)
+
+
+def _kill_before_close_records(monkeypatch) -> None:
+    """Killed once GitHub opened the pull request, before close records its number."""
+    real, done = sdlc.closing._save, []
+
+    def killed(c, **more):
+        if "number" in more and not done:
+            done.append(more)
+            raise KeyboardInterrupt("killed")
+        return real(c, **more)
+
+    monkeypatch.setattr(sdlc.closing, "_save", killed)
+
+
+def _kill_in_the_finish(monkeypatch) -> None:
+    """Killed inside close's finish, once the base has the merged commits, before its archive."""
+    real, done = sdlc.closing._step_archive, []
+
+    def killed(c):
+        if not done:
+            done.append(c)
+            raise KeyboardInterrupt("killed")
+        return real(c)
+
+    monkeypatch.setattr(sdlc.closing, "_step_archive", killed)
+
+
+@pytest.mark.parametrize(
+    "kill", [_kill_after_close, _kill_before_close_records, _kill_in_the_finish]
+)
+def test_a_killed_train_proposes_once(tmp_path, fake, remote, capsys, monkeypatch, kill) -> None:
+    """R16: a train killed while it proposes, waits or finishes resumes from its records: one pull
+    request created, one `Close` on the base."""
+    root = _repo(tmp_path)
+    a = _ready(root, "aa")
+    assert _begin(root, capsys)[0] == 0
+    if kill is _kill_in_the_finish:
+        code, out = _close(_to(root, capsys), capsys)
+        assert code == 0 and out["state"] == "proposed", out
+        _merge(tmp_path, remote, fake, a.name)
+    kill(monkeypatch)
+    with pytest.raises(KeyboardInterrupt):
+        _close(_to(root, capsys), capsys)
+    capsys.readouterr()
+    pushed = _on_remote(remote, a.name)  # close pushed before every kill point
+    for _ in range(4):  # each kill is once: the rerun is the train's own
+        reading = _to(root, capsys)
+        if reading.get("next") in (None, "done", "stop"):
+            break
+        if reading["next"] == "wait" and _open_prs(fake):
+            _merge(tmp_path, remote, fake, a.name)
+        code, out = _close(reading, capsys)
+        assert code == 0, out
+    assert reading.get("next") == "done", reading
+    assert len(fake.created()) == 1, fake.created()
+    assert fake()["prs"][0]["headRefOid"] == pushed, "the commit pushed before the kill, alone"
+    assert _first_parent(root).count(f"Close {a.name}") == 1
+
+
+# ---------------------------------------------------------------- R13: a merge onto a moved base
+
+
+def test_a_merge_onto_a_moved_base_gates_the_next_again(tmp_path, fake, remote, capsys) -> None:
+    """R13: a teammate's merge lands before the first change merges, so GitHub merges it onto a
+    base the train didn't expect: the move counts against `[land] moves`, and the second change is
+    stacked and gated again before its pull request opens."""
+    root = _repo(tmp_path)
+    a, b = _proposed(root, capsys, "aa", "bb")
+    gates = len(factory.read_train(root)["gates"])
+    _behind_theirs(root, fake)
+    _merge(tmp_path, remote, fake, a.name)
+    code, out = _close(_to(root, capsys), capsys)
+    assert code == 0 and out["state"] == "merged", out
+    state = factory.read_train(root)
+    assert state["moves"] == 1 and not state["changes"][b.name].get("stacked"), state
+    seen: list[tuple] = []
+
+    def watch(reading: dict) -> bool:
+        now = factory.read_train(root)
+        seen.append((reading.get("next"), len(now["gates"]) if now else None, len(fake()["prs"])))
+        return reading.get("next") in ("close", "wait", "stop")
+
+    reading = drive_train(factory, root, capsys, until=watch)[-1]
+    assert (reading["next"], reading["change"]) == ("close", b.name), (reading, seen)
+    assert ("stack", gates, 1) in seen and seen[-1][1] > gates, seen
+    code, out = _close(reading, capsys)
+    assert code == 0 and out["state"] == "proposed", out
+    assert "theirs.txt" in _git(b, "ls-tree", "-r", "--name-only", "HEAD"), "on the moved base"
+
+
+# ---------------------------------------------------------------- R20: autopilot
+
+
+def test_autopilot_builds_on_while_a_proposal_waits(tmp_path, monkeypatch) -> None:
+    """R20: a train stopped at `wait` is no stop to autopilot: no `train --stop`, the change
+    placed `proposed` with its pull request; the run builds on, reads the train again at most
+    once in `MERGE_EVERY` and begins no other train meanwhile; its summary names the pull request
+    and `/sdlc-factory:land`; and its question says it proposes the rest."""
+    ap = factory.autopilot
+    a, b, c = "001-aa", "002-bb", "003-cc"
+    where = str(tmp_path)
+    state = {
+        "id": "r1", "started": ap._stamp(), "bounds": {}, "planned_out": "the plan is spent",
+        "changes": {a: {"place": "ready", "worktree": where},
+                    b: {"place": "building", "worktree": where},
+                    c: {"place": "ready", "worktree": where}},
+        "config": {**ap.CONFIG, "parallel": 2, "land_batch": 1,
+                   "debt_weights": dict(ap.DEBT_WEIGHTS), "risk_weights": dict(ap.RISK_WEIGHTS)},
+    }  # fmt: skip
+    for name, stand_in in (("spent", []), ("hard_stops", []), ("pushed", False), ("run_usd", 0)):
+        monkeypatch.setattr(ap, name, lambda *_, v=stand_in: v)
+    monkeypatch.setattr(factory.landing, "_checks_now", lambda folder, tree: ([], None))
+    pr = {"change": a, "number": 7, "url": "https://github.com/o/r/pull/7"}
+    waiting = {"next": "wait", "change": a, "waiting": True, "reason": "#7 waits", "way_on": "x"}
+    outs = {"land-check": {"batch": [{"change": a}]},
+            "train": {"landed": [], "proposed": [pr], "stopped": waiting}}  # fmt: skip
+    ran: list[list[str]] = []
+
+    def step(main, argv, cwd):
+        ran.append(list(argv))
+        out = {"state": "begun"} if argv[:2] == ["train", "--begin"] else outs.get(argv[0], {})
+        return {"argv": list(argv), "code": 0, "out": out, "said": ""}
+
+    monkeypatch.setattr(ap, "run_step", step)
+    got = ap.land_batch(tmp_path, state, [a])
+    assert ["train", "--stop"] not in ran and not got["held"], (ran, got)
+    assert got["proposed"] == {a: {"number": 7, "url": pr["url"]}}, got
+    ap.apply_landing(tmp_path, state, got)
+    assert state["changes"][a]["place"] == "proposed" and state["changes"][a]["pr"]["number"] == 7
+    keys = [k for k, _ in ap.starts(tmp_path, state, {}, [])]
+    assert b in keys and "train" not in keys, keys
+
+    data = ap.summary(tmp_path, state)
+    assert data["proposed"] == {a: {"number": 7, "url": pr["url"]}} and a not in data["in_flight"]
+    text = ap.write_summary(tmp_path, state).read_text(encoding="utf-8")
+    said = f"- {a}: waits on #7 ({pr['url']}); once GitHub merges it, /sdlc-factory:land 001"
+    assert said in text, text
+
+    later = ap._now() + timedelta(seconds=factory.train.MERGE_EVERY)
+    monkeypatch.setattr(ap, "_now", lambda: later)
+    found = dict(ap.starts(tmp_path, state, {}, []))
+    ran.clear()
+    outs["train"] = {"landed": [a], "proposed": []}
+    got = found["train"]()
+    assert ran == [["train", "--run"]], "read again, never a new train for 003"
+    ap.apply_landing(tmp_path, state, got)
+    assert state["changes"][a]["place"] == "landed" and state.get("train_read") is None
+
+    goal = {"arg": "G1", "title": "t", "source": "direction"}
+    bounds, cfg = {"usd": 5, "hours": 2}, {"debt": 3, "risk": 4}
+    asked = ap.preview_question(goal, bounds, cfg, pr=True)
+    assert ap.PR_LANDS in asked and "git.push" not in asked, asked
+    assert ap.LOCAL_LANDS in ap.preview_question(goal, bounds, cfg)

@@ -175,10 +175,7 @@ reviewing, and deciding whether to escalate.
   as one line the supervisor picks by, behind one question that shows it as it will be recorded;
   renames, re-ranks or closes one the same way; with no words, lists the open lines (*Your
   instructions about the queue*, below).
-- **`/sdlc-factory:land [NNN…]`**, from the main checkout, never where the base branch's
-  `.sdlc/config.toml` says `[git] land = "pr"`: a train lands on the local base branch, so there
-  `land-check`, `land`, `train --begin` and autopilot each refuse, and a built change goes through
-  `/sdlc:ship NNN`, then `/sdlc:close NNN`. It lands the ready
+- **`/sdlc-factory:land [NNN…]`**, from the main checkout. It lands the ready
   changes as one batch, in that order, each shipped with the impact its approver proposed, or the
   one you give, and
   the nits on its intent's or spec's `Nits taken in:` line retired, committed, and landed as a
@@ -208,7 +205,27 @@ reviewing, and deciding whether to escalate.
   never ejects, drops or reorders a change, and `land --by auto` runs it again, so a batch it flags
   never approves itself; autopilot holds such a change for you. Then the
   changes close in order, each by close's fast-forward, so the
-  base branch's history reads as a one-at-a-time landing. When the base branch moves under the
+  base branch's history reads as a one-at-a-time landing. Where the base branch's
+  `.sdlc/config.toml` says `[git] land = "pr"` (REFERENCE.md, *Landing through a pull request*),
+  `land-check` and `train --begin` first run `sdlc.py pr-check` and refuse while a prerequisite
+  isn't `met`, naming it and its way on. The question says the batch is proposed, not landed. Once
+  the tip's gate, acceptance and review have passed, the train proposes the changes one at a
+  time, in order, each through `sdlc.py close`'s own pull request into the base branch. Each one
+  after the first is proposed only once GitHub has merged the one before and close has finished
+  it. `pr-check` runs again before each proposal: a base the remote moved stops the train with
+  `git pull --ff-only`, and the next run restacks and gates again, as for any move. A proposed
+  change makes the train's next step `wait`. The loop reads its pull request through `close
+  --check` every `MERGE_EVERY` (60) seconds for up to `MERGE_WAIT` (3600), writing nothing in its
+  worktree, then stops at `wait`, exit 0, for your next `/sdlc-factory:land`. A proposal close
+  calls stale is never pushed again here (`/sdlc:close NNN` brings it up to date behind its own
+  question). A merge onto a base that moved meanwhile restacks and gates the next change again,
+  counted against `[land] moves`. A pull request closed unmerged stops the train with close's two
+  ways on, nothing put back. A close that would ask about another deploy or cleanup than your yes
+  named, or about a teammate's commits to fold, stops it for `/sdlc:close NNN`. `train --eject`
+  refuses a proposed change, and `train --stop` leaves it as it is, for `/sdlc:close NNN`. The
+  holds a change releases are reported once it is finished, never once it is proposed. The plugin
+  never merges, approves or reviews a pull request, and the base branch is never pushed. When the
+  base branch moves under the
   train, every change not landed re-stacks onto it and the tip is gated again, up to `[land] moves`
   times, but past a move that touches only the register it rebases each change as it closes, with
   no new gate or review and nothing counted against `[land] moves`. A rerun resumes a train under
@@ -1571,6 +1588,11 @@ outcomes, else the writer's, else `none`), the seed's `origin:`, its number in t
 `opened_by: autopilot`; and
 lands what is ready as a train (`land-check`, `train --begin --by autopilot`, `train --run`),
 waiting up to `wait` minutes for a change nearly ready when landing them together saves a run.
+Where the base branch lands through pull requests, its question says it proposes the rest as pull
+requests, and a train stopped at `wait` is no stop: each change it proposed is placed `proposed`
+with its pull request, the run builds on, reads the train again at most once in `MERGE_EVERY` and
+begins no other train while it waits. At its end the train is left under way, and the summary
+names each proposed change with its pull request and `/sdlc-factory:land` as the way on.
 
 **No WAIT stops it, and none of its calls is yours.** An open default is answered as its default,
 a blocking call with its raiser's first option (`answer --by autopilot`), each

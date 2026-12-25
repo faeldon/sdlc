@@ -1818,7 +1818,7 @@ GIT_OVERRIDES = {
     ("github.py", "_fetch"): ["{**os.environ, 'GIT_TERMINAL_PROMPT': '0'}"],
     # 439: the person's `hosts --fetch`, one host's base branch into its tracking ref.
     ("retro.py", "fetch_host"): ["{'GIT_TERMINAL_PROMPT': '0'}"],
-    ("landing.py", "_land_close_step"): ["{'GIT_EDITOR': 'true'}"],
+    ("landing.py", "_close_guards"): ["{'GIT_EDITOR': 'true'}"],
     ("train.py", "cmd_resolve"): ["{'GIT_EDITOR': 'true'}"],
     # 365: the landing probe's copy of `sdlc.py`'s, pinned in `tests/test_windows.py`.
     ("landing.py", "_base_tree"): [
@@ -1940,7 +1940,7 @@ GIT_PASSED = {
     ],
     ("landing.py", "_git_run"): [("git_env", "env")] * 2 + [("run", "factory.git_env(env)")] * 2,
     ("train.py", "_rebase_settling"): [("_git_run", "env")] * 2,
-    ("landing.py", "_land_close_step"): [("_git_run", "{'GIT_EDITOR': 'true'}")],
+    ("landing.py", "_close_guards"): [("_git_run", "{'GIT_EDITOR': 'true'}")],
     ("train.py", "cmd_resolve"): [("_git_run", "env")] + [("_rebase_settling", "env")] * 2,
     ("landing.py", "_git_env"): [("git_env", "env"), ("run", "factory.git_env(env)")],
     ("landing.py", "_base_tree"): [("_git_env", "env")] * 2,

@@ -6710,14 +6710,15 @@ def test_a_done_deploy_never_stops_the_train(tmp_path, capsys, monkeypatch) -> N
     assert out["deploys"] == [{"change": "002-bb", "state": "done"}]
 
 
-def test_no_train_begins_in_pr_mode(tmp_path, capsys) -> None:
-    """527 R28: with `[git] land = "pr"` on the base branch, `train --begin` refuses before it
-    writes its state, naming the steps by hand."""
+def test_no_train_begins_in_pr_mode_with_a_prerequisite_unmet(tmp_path, capsys) -> None:
+    """555 R2, retiring 527 R28's refusal: with `[git] land = "pr"` on the base branch, `train
+    --begin` refuses before it writes its state while `sdlc.py pr-check` finds a prerequisite
+    unmet, naming it with its way on."""
     root, _ = _three(tmp_path, n=1)
     (root / ".sdlc").mkdir(exist_ok=True)
     (root / ".sdlc" / "config.toml").write_text('[git]\nland = "pr"\n', encoding="utf-8")
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "land through a pull request")
     code, out = _run(capsys, factory.train.cmd_train, root, begin=["001"], by="auto")
-    assert code == 1 and "/sdlc:ship 001, then /sdlc:close 001" in out["refusals"][0], out
+    assert code == 1 and out["refusals"][0].startswith("pr-check: tracker is unmet"), out
     assert factory.read_train(root) is None

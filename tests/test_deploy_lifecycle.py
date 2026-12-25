@@ -314,7 +314,9 @@ PASSES_ON = {
     "closing.cmd_pr_check": "says `deploy_line()` of each one still open",
     "landing.land_blocks": "says the base branch's deploy command, never how one stands",
     "train._run_steps": "hands each close's deploy to `_deploy_stop()` and the exit JSON",
-    "autopilot.land_batch": "hands a train's `deploys` to `deploy_stop()`",
+    "autopilot.train_ran": "hands a train's `deploys` to `deploy_stop()`",
+    "landing._approved": "compares the deploy command `close --check` names with the one the "
+    "landing's yes named (555 R6), never a deploy's state",
 }
 ASKED = {
     "deploy_record", "deploy_running", "deploy_state", "deploys_of", "deploy_line", "_open_deploys",

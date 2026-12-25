@@ -4341,14 +4341,19 @@ def test_autopilot_reads_a_parked_agent_as_no_failure(tmp_path, monkeypatch) -> 
 
 
 @pytest.mark.parametrize("mode", ["preview", "begin"])
-def test_autopilot_never_runs_in_pr_mode(tmp_path, capsys, fake_sdlc, no_env, mode) -> None:
-    """527 R28: with `[git] land = "pr"` on the base branch, neither asks nor writes a run."""
+def test_autopilot_refuses_a_pr_repo_with_a_prerequisite_unmet(
+    tmp_path, capsys, fake_sdlc, no_env, mode
+) -> None:
+    """555 R2, retiring 527 R28's refusal: with `[git] land = "pr"` on the base branch, a
+    prerequisite `sdlc.py pr-check` finds unmet refuses before anything is asked or written,
+    named, as one that can't be read is."""
     root = _change(tmp_path)
     _on_main(root, ENABLED)
     _on_main(root, '[git]\nland = "pr"\n', "config.toml")
     code, out = _run(capsys, ap.cmd_autopilot, root, mode, None, ["drafts"], 20.0, 6.0, 1)
-    assert code == 1 and "/sdlc:ship NNN, then /sdlc:close NNN" in " ".join(out["refusals"]), out
-    assert out.get("question") is None and ap.read_state(root) is None
+    assert code == 1 and "pr-check couldn't be read" in " ".join(out["refusals"]), out
+    assert ["pr-check"] in fake_sdlc and out.get("question") is None
+    assert ap.read_state(root) is None
 
 
 def test_autopilot_reads_the_register_through_sdlc_on_issues(tmp_path, monkeypatch) -> None:

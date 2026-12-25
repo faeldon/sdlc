@@ -776,13 +776,22 @@ def train_members(text: str) -> list[dict] | None:
     """Each change of the train state's `text`, in its order: its name (`change`) and its `state`,
     as `member_state()` gives it, None for one with no entry that reads; None for a text
     `factory.py`'s `read_train()` wouldn't accept (524). An item of the order that is no name is
-    passed over, so a garbled state never raises. Opens no file, as `train_order()`."""
+    passed over, so a garbled state never raises. Opens no file, as `train_order()`. A proposed
+    one also carries its pull request's `number` (555 R19), None when its record names none."""
     train = _train_table(text)
     if train is None:
         return None
     entries = {k: v for k, v in train["changes"].items() if isinstance(v, dict)}
     names = [n for n in train["order"] if isinstance(n, str)]
-    return [{"change": n, "state": member_state({"changes": entries}, n)} for n in names]
+    found = []
+    for n in names:
+        state = member_state({"changes": entries}, n)
+        member = {"change": n, "state": state}
+        if state == "proposed":
+            said = entries[n]["proposed"]
+            member["number"] = said.get("number") if isinstance(said, dict) else None
+        found.append(member)
+    return found
 
 
 def first_build(folder: Path) -> bool:
@@ -1415,13 +1424,16 @@ TRAIN_LIFECYCLE = {
     "begins": (None,),
 }
 MEMBER_LIFECYCLE = {
-    "states": ("live", "landed", "ejected"),
+    "states": ("live", "proposed", "landed", "ejected"),
     "transitions": (
         (None, "live", "train --begin"),
         (None, "ejected", "train --begin"),  # it couldn't be brought up to date
         ("live", "landed", "land --close"),
+        ("live", "proposed", "land --close"),  # its pull request opened (555)
+        ("proposed", "landed", "land --close"),  # GitHub merged it, and close finished it
         ("live", "ejected", "train --eject"),
         ("live", None, "train --stop"),
+        ("proposed", None, "train --stop"),  # left proposed, for /sdlc:close
         ("landed", None, "train --stop"),
         ("ejected", None, "train --stop"),
         ("landed", None, "train"),  # the train ended
@@ -1442,11 +1454,14 @@ def train_state(train: dict | None, held: bool) -> str | None:
 
 def member_state(train: dict | None, name: str) -> str | None:
     """Change `name`'s state in `train`, as `read_train()` gives it, one of `MEMBER_LIFECYCLE`'s:
-    None with no train, or one that doesn't name it."""
+    None with no train, or one that doesn't name it. `proposed` is one whose pull request is open
+    and not yet finished (555 R18): a `proposed` record and no `landed`."""
     mine = (train or {}).get("changes", {}).get(name)
     if mine is None:
         return None
-    return "landed" if mine.get("landed") else "ejected" if mine.get("ejected") else "live"
+    if mine.get("landed"):
+        return "landed"
+    return "ejected" if mine.get("ejected") else "proposed" if mine.get("proposed") else "live"
 
 
 # A change's stage (523), its intent's `stage:` line, which is the state: no function gives it. The

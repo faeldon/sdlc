@@ -814,7 +814,7 @@ def test_prose_counts_the_factory_s_skills_where_it_is_in_play(tmp_path: Path, m
     assert build["est_tokens"] == build["bytes"] // 4 and build["script_calls"] >= 20
     assert set(build["branches"]) == {"seed.md", "patch-round.md", "hold.md", "rerun.md",
                                       "park.md", "answers.md", "words.md"}  # fmt: skip
-    assert set(prose["factory_skills"]["land"]["branches"]) == {"cases.md", "resume.md"}
+    assert set(prose["factory_skills"]["land"]["branches"]) == {"cases.md", "pr.md", "resume.md"}
     assert build["commands"] >= build["script_calls"]
     monkeypatch.setattr(sdlc, "_own_repo", lambda home: False)
     monkeypatch.setattr(sdlc, "factory_enabled", lambda home: (True, "user"))

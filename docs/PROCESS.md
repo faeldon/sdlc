@@ -200,18 +200,22 @@ stateDiagram-v2
 
 ### A change in the train: `MEMBER_LIFECYCLE`
 
-The change's own entry in that file: `live` while the train still has it to land, `landed` once it
-is on the base branch, and `ejected` once it was taken out. No build starts on a live one.
+The change's own entry in that file: `live` while the train still has it to land, `proposed` once
+its pull request is open where the base branch lands through pull requests, `landed` once it is on
+the base branch, and `ejected` once it was taken out. No build starts on a live or proposed one.
 
 ```mermaid
 stateDiagram-v2
     live
+    proposed
     landed
     ejected
-    state "live, landed or ejected" as any_1
+    state "live, proposed, landed or ejected" as any_1
     [*] --> live: train --begin
     [*] --> ejected: train --begin
     live --> landed: land --close
+    proposed --> landed: land --close
+    live --> proposed: land --close
     live --> ejected: train --eject
     any_1 --> [*]: train --stop
     landed --> [*]: train

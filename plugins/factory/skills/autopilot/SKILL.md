@@ -142,6 +142,11 @@ Ask `--preview`'s `question` literally, as printed; never word your own. Its for
 
 > `Run autopilot toward <goal.arg> "<goal.title>" (<goal.source>) until $<usd> or <hours> hours are spent, review debt reaches <debt> or change risk <risk>, or you turn it off: it plans seeds from the register toward that goal within these bounds, opens their intents, drafts and copies their specs unseen, builds them, answers every escalated call on its default (recorded as autopilot's, never yours), holds what touches a guard or a contract, and lands the rest in batches as by=autopilot, pushed as git.push says? (yes / no)`
 
+Where the base branch's `[git] land` is `"pr"`, the question says `proposes the rest in batches as
+pull requests, by=autopilot, which GitHub merges, finishing each once merged` in place of `lands
+the rest in batches as by=autopilot`, and drops `, pushed as git.push says`: the run proposes each
+change through its pull request, never merges one and never pushes the base branch. `--preview`
+and `--begin` refuse first while `sdlc.py pr-check` finds a prerequisite not `met`.
 When the base branch names `[commands] land_deploy`, `--preview`'s question adds `, each landed
 change's deploy (<command>) run from the main checkout after its close, the run ending at the
 first deploy that stops` after `by=autopilot`: ask it as printed. A landing whose deploy stopped
@@ -198,8 +203,10 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py autopilot --r
 Say that autopilot is running, its bounds, that `/sdlc-factory:autopilot` again shows where it
 stands and offers to stop it, and that its summary will be at
 `.sdlc/reports/autopilot/<id>/summary.md`. When the loop exits, read its JSON (`reason`, `goal`,
-`ranking`, `landed`, `in_flight`, `held`, `left`, `calls`, `debt`, `risk`, `register`, `usd`,
-`hours`, `summary`) and report it: why it ended, the goal, the ranking it ran under, what landed, what is held and why, each seed left
+`ranking`, `landed`, `proposed`, `in_flight`, `held`, `left`, `calls`, `debt`, `risk`,
+`register`, `usd`, `hours`, `summary`) and report it: why it ended, the goal, the ranking it ran
+under, what landed, each change `proposed` with its pull request (the train left under way, and
+`/sdlc-factory:land` finishing each once GitHub merges it), what is held and why, each seed left
 for the person as already fixed or wrong, each budget against its limit, whether the register grew
 faster than the run drained it, and where the summary and `escalations.md` are. Say plainly that every call in them was autopilot's, for the person to
 review, and that a call they disagree with is fixed forward.
