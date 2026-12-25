@@ -276,3 +276,12 @@ Reading one more citation shape is the pattern M33 found doesn't hold; this remo
 for reviewers instead, as M36 removes prescriptions.
 Theme: simplification
 Raised 2026-12-25.
+
+## [2026-12-25-6] [idea] Bisect a red train tip by its failing tests, not by full gates
+
+When the gate at a train's tip fails, find the change at fault by running only the test ids that
+failed there on each prefix, and fall back to the full gate on a prefix when the failure isn't a
+test id (ruff, plugin validate). The new tip after an ejection still gets the full gate. Seen
+2026-12-25: train 2 ran 4 full gates of 6–7 minutes each to find one failing test in 559.
+Theme: landing
+Raised 2026-12-25.
