@@ -50,6 +50,12 @@ commit whose message holds `Failed:` lines runs pytest told `--failed` in `--rou
 ids in `SDLC_FAILED_IDS` (`failed_gate.IDS_ENV`), which `conftest.py` reads as it reads the red
 record here. `gate.yml` is the same for every mode.
 
+The shards split by measured time (576). Each shard prints a `TIME_TAG` line per file it ran with
+its tests' seconds; after a run that reached its tests, `run` reads them from `gh run view --log`
+into `TIMES_FILE` in the git common dir, and the next scratch commit carries that file at
+`TIMES_PATH`, added to the temp index alone, which `split()` reads. With no times kept, the commit
+and the split are as before 576. Measuring never changes an exit and prints nothing.
+
 docs/CONTRIBUTING.md, *The round gate off this machine*, says how to set it up.
 """
 
@@ -69,6 +75,7 @@ import time
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
+from xml.etree import ElementTree
 
 import failed_gate
 import round_gate
@@ -114,6 +121,13 @@ LOCAL_GATES = {"round": LOCAL_GATE, "full": FULL_GATE, "failed": FAILED_GATE}
 # the runner reads from its checkout's `HEAD` (572 R11, R12).
 FAILED_LINE = re.compile(r"^Failed: (.+?)\s*$", re.M)
 IDS_ENV = failed_gate.IDS_ENV
+
+# 576: where the scratch commit carries the measured times, which the runner splits by; the file
+# in the git common dir that keeps them here; and the tag of a shard's line giving one file's.
+TIMES_PATH = "tests/remote_gate_times.json"
+TIMES_FILE = "remote-gate-times.json"
+TIME_TAG = "remote-gate-time"
+TIME_LINE = re.compile(rf"^{TIME_TAG} (\d+(?:\.\d+)?) (\S+\.py)$")
 
 # Stood in by the tests.
 clock: Callable[[], float] = time.monotonic
@@ -204,10 +218,22 @@ def suite_files(root: Path) -> list[tuple[str, int]]:
     return sorted(found.items())
 
 
-def split(files: list[tuple[str, int]], n: int, light: set[str]) -> list[list[str]]:
-    """`files` in `n` shards, greedy by size, largest first, each to the lightest shard so far
-    (the lowest-numbered on a tie), a file in `light` weighing nothing; each shard sorted."""
-    weight = {path: 0 if path in light else size for path, size in files}
+def split(
+    files: list[tuple[str, int]], n: int, light: set[str], times: dict[str, float] | None = None
+) -> list[list[str]]:
+    """`files` in `n` shards, greedy by weight, largest first, each to the lightest shard so far
+    (the lowest-numbered on a tie), a file in `light` weighing nothing; each shard sorted. A file
+    `times` measured weighs its seconds, and one it didn't its size at the measured files'
+    seconds per byte (576); with no measured file among `files`, each weighs its size, as
+    before."""
+    measured = [(path, size) for path, size in files if path in (times or {})]
+    total = sum(size for _, size in measured)
+    if times and measured and total:
+        rate = sum(times[path] for path, _ in measured) / total
+        weigh: dict[str, float] = {p: times[p] if p in times else s * rate for p, s in files}
+    else:
+        weigh = dict(files)
+    weight = {path: 0 if path in light else weigh[path] for path, _ in files}
     shards: list[list[str]] = [[] for _ in range(n)]
     loads = [0] * n
     for path in sorted(weight, key=lambda p: (-weight[p], p)):
@@ -231,19 +257,60 @@ def pytest_args(ids: list[str]) -> list[str]:
     return PYTEST if not ids else [*PYTEST[:-1], "--failed"]
 
 
+def read_times(path: Path) -> dict[str, float]:
+    """The `{file: seconds}` map in the JSON file at `path`; empty when it is missing, unreadable
+    or holds anything else."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {
+        str(k): float(v)
+        for k, v in data.items()
+        if isinstance(v, int | float) and not isinstance(v, bool) and v >= 0
+    }
+
+
+def _changed_of(env: dict[str, str]) -> str | None:
+    return runner_changed(env.get("CHANGED", ""), env.get("CHANGED_SET", "false"))
+
+
 def shard_command(
     i: int, n: int, root: Path, env: dict[str, str], ids: list[str] | None = None
 ) -> tuple[list[str], dict]:
-    """Shard `i` of `n`'s test files in `root`, and the environment its pytest runs under:
-    `SDLC_CHANGED` from `CHANGED` and `CHANGED_SET`, or unset; and with a bisect's `ids`,
-    `SDLC_FAILED_IDS` holding them, one a line (572 R12)."""
-    changed = runner_changed(env.get("CHANGED", ""), env.get("CHANGED_SET", "false"))
+    """Shard `i` of `n`'s test files in `root`, split by the times the scratch commit carries at
+    `TIMES_PATH` (576), and the environment its pytest runs under: `SDLC_CHANGED` from `CHANGED`
+    and `CHANGED_SET`, or unset; and with a bisect's `ids`, `SDLC_FAILED_IDS` holding them, one a
+    line (572 R12)."""
+    changed = _changed_of(env)
     run_env = {k: v for k, v in env.items() if k not in ("SDLC_CHANGED", IDS_ENV)}
     if changed is not None:
         run_env["SDLC_CHANGED"] = changed
     if ids:
         run_env[IDS_ENV] = "\n".join(ids)
-    return split(suite_files(root), n, set(round_gate.left_out(changed)))[i - 1], run_env
+    light = set(round_gate.left_out(changed))
+    times = read_times(root / TIMES_PATH)
+    return split(suite_files(root), n, light, times)[i - 1], run_env
+
+
+def junit_times(path: Path) -> dict[str, float]:
+    """Each file's summed `<testcase time>` in pytest's xunit1 junit XML at `path`, by the
+    `file` attribute; empty when it can't be read."""
+    try:
+        tree = ElementTree.parse(path)
+    except (OSError, ElementTree.ParseError):
+        return {}
+    found: dict[str, float] = {}
+    for case in tree.iter("testcase"):
+        try:
+            seconds = float(case.get("time", ""))
+        except ValueError:
+            continue
+        if case.get("file"):
+            found[case.get("file")] = found.get(case.get("file"), 0.0) + seconds
+    return found
 
 
 def head_message(root: Path) -> str:
@@ -260,14 +327,24 @@ def shard(i: int, n: int, root: Path, env: dict[str, str]) -> int:
     """Run shard `i` of `n`, pytest's exit its own; a shard with no files passes, never running
     the whole suite in their place. A scratch commit naming `Failed:` ids runs them alone, as
     `--failed` does here: a shard holding none of them exits 5, which `--failed` reads as a
-    pass."""
+    pass. After pytest, one `TIME_TAG` line for each file it ran with its tests' seconds, but a
+    file the round left out, whose time here is its fast tests' alone (576)."""
     ids = failed_ids(head_message(root))
     files, run_env = shard_command(i, n, root, env, ids)
     if not files:
         print(f"shard {i} of {n} has no test files", flush=True)
         return PASSED
-    argv = [sys.executable, *pytest_args(ids), *files]
-    return subprocess.run(argv, cwd=root, env=run_env).returncode
+    light = set(round_gate.left_out(_changed_of(env)))
+    with tempfile.TemporaryDirectory(prefix="remote-gate-") as folder:
+        junit = Path(folder) / "junit.xml"
+        argv = [sys.executable, *pytest_args(ids), f"--junitxml={junit}",
+                "-o", "junit_family=xunit1", *files]  # fmt: skip
+        code = subprocess.run(argv, cwd=root, env=run_env).returncode
+        times = junit_times(junit)
+    for path in sorted(times):
+        if path in files and path not in light:
+            print(f"{TIME_TAG} {times[path]:.3f} {path}", flush=True)
+    return code
 
 
 def started(run: dict) -> bool:
@@ -344,6 +421,21 @@ def failure_lines(log: str) -> list[str]:
             continue
         lines.append(ANSI.sub("", LOG_STAMP.sub("", parts[2])).rstrip())
     return lines
+
+
+def log_times(log: str) -> dict[str, float]:
+    """The `{file: seconds}` the shards' `TIME_TAG` lines in `gh run view --log`'s `log` give,
+    read from the `pytest` step's lines (or `UNKNOWN STEP`'s, when gh can't place them), each a
+    file's last (576)."""
+    found: dict[str, float] = {}
+    for raw in log.splitlines():
+        parts = raw.split("\t", 2)
+        if len(parts) < 3 or parts[1] not in ("pytest", "UNKNOWN STEP"):
+            continue
+        matched = TIME_LINE.match(ANSI.sub("", LOG_STAMP.sub("", parts[2])).strip())
+        if matched:
+            found[matched.group(2)] = float(matched.group(1))
+    return found
 
 
 def summary(lines: list[str]) -> list[str]:
@@ -468,6 +560,7 @@ class Gate:
                 shutil.copyfile(index, copy)
             env = {**self.env, "GIT_INDEX_FILE": str(copy)}
             added = self.git("add", "-A", env=env)
+            self.carry_times(Path(folder), env)
             tree = self.git("write-tree", env=env)
         if added.returncode or tree.returncode:
             raise Fallback("the worktree couldn't be written to a tree" + self.tail(tree))
@@ -478,6 +571,54 @@ class Gate:
         if made.returncode:
             raise Fallback("the scratch commit couldn't be made" + self.tail(made))
         return made.stdout.strip(), tree.stdout.strip()
+
+    def times_file(self) -> Path:
+        """Where the measured times are kept here: in the git common dir, which every worktree
+        shares and no tree holds (576)."""
+        common = self.git("rev-parse", "--path-format=absolute", "--git-common-dir")
+        if common.returncode or not common.stdout.strip():
+            raise Fallback("the git common dir couldn't be read")
+        return Path(common.stdout.strip()) / TIMES_FILE
+
+    def carry_times(self, folder: Path, env: dict) -> None:
+        """Add the kept times to the temp index `env` names at `TIMES_PATH`, for the runner to
+        split by; with none kept, or any step failing, the index is left as `git add -A` made it,
+        and the split is by size."""
+        try:
+            times = read_times(self.times_file())
+            if not times:
+                return
+            body = folder / "times.json"
+            body.write_text(json.dumps(times, sort_keys=True, indent=0) + "\n", encoding="utf-8",
+                            newline="\n")  # fmt: skip
+            blob = self.git("hash-object", "-w", "--no-filters", str(body))
+            if not blob.returncode:
+                self.git("update-index", "--add", "--cacheinfo",
+                         f"100644,{blob.stdout.strip()},{TIMES_PATH}", env=env)  # fmt: skip
+        except Interrupted:
+            raise
+        except Exception:  # noqa: BLE001 - measuring never changes a gate
+            return
+
+    def keep_times(self) -> None:
+        """Merge the times the run's log gives into the kept file, each file's newest, written
+        whole through a temp file; anything failing leaves the file as it was and prints
+        nothing, since measuring never changes a gate (576)."""
+        try:
+            logs = self.gh("run", "view", str(self.run_id), "--repo", self.mirror, "--log")
+            found = log_times(logs.stdout) if not logs.returncode else {}
+            if not found:
+                return
+            path = self.times_file()
+            merged = read_times(path) | found
+            temp = path.with_name(f"{TIMES_FILE}.{os.getpid()}.tmp")
+            temp.write_text(json.dumps(merged, sort_keys=True, indent=0) + "\n", encoding="utf-8",
+                            newline="\n")  # fmt: skip
+            os.replace(temp, path)
+        except Interrupted:
+            raise
+        except Exception:  # noqa: BLE001 - measuring never changes a gate
+            return
 
     def check_workflow(self, tree: str) -> None:
         """Refuse a mirror whose `main` copy of `gate.yml` is missing or isn't the tree's: the
@@ -582,6 +723,7 @@ class Gate:
                 # 575 R7: before the verdict's own lines, so a red run's last is still its number.
                 if (took := check_seconds(run)) is not None:
                     self.say(f"{CHECK_LINE} {took}")
+                self.keep_times()
                 if code == RED:
                     self.report_red(why)
                 else:

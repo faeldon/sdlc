@@ -65,7 +65,7 @@ elif args[:2] == ["workflow", "run"]:
 elif args[:2] == ["run", "list"]:
     key = "list"
 elif args[:2] == ["run", "view"]:
-    key = "logs" if "--log-failed" in args else "view"
+    key = "logs" if "--log-failed" in args else "times" if "--log" in args else "view"
 elif args[:2] == ["run", "cancel"]:
     key = "cancel"
 else:
@@ -112,6 +112,10 @@ def _git(cwd: Path, *args: str) -> str:
         ["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8", check=True
     )
     return done.stdout
+
+
+def _log_line(job: str, step: str, text: str) -> str:
+    return f"{job}\t{step}\t2026-12-25T10:03:01.1234567Z {text}"
 
 
 STEP_NAMES = [
@@ -262,6 +266,7 @@ def world(tmp_path: Path) -> SimpleNamespace:
         "list": [{"out": [{"databaseId": RUN, "displayTitle": "gate {id}"}]}],
         "view": [{"out": PASSED_RUN}],
         "logs": [{"out": ""}],
+        "times": [{"out": ""}],
         "cancel": [{}],
     }
     env = {k: v for k, v in os.environ.items() if k not in ("SDLC_CHANGED", "GH_TOKEN")}
@@ -548,6 +553,173 @@ def test_the_split_is_deterministic() -> None:
     assert remote_gate.split(shuffled, 4, light) == remote_gate.split(real, 4, light)
 
 
+# 576: the split by measured time
+
+
+@pytest.mark.portable
+def test_measured_times_balance_what_size_gets_wrong() -> None:
+    """576: with every file measured, the split deals by seconds, largest first: the two slow
+    files size put together land apart."""
+    files = [("a", 100), ("b", 90), ("c", 80), ("d", 10)]
+    times = {"a": 1.0, "b": 50.0, "c": 50.0, "d": 2.0}
+    assert remote_gate.split(files, 2, set()) == [["a", "d"], ["b", "c"]]
+    assert remote_gate.split(files, 2, set(), times) == [["b", "d"], ["a", "c"]]
+    assert remote_gate.split(files, 2, {"b"}, times) == [["c"], ["a", "b", "d"]]
+
+
+@pytest.mark.portable
+def test_no_times_is_todays_split() -> None:
+    """576: no map, an empty one, or one naming none of the files splits by size exactly."""
+    files = [("a", 10), ("b", 9), ("c", 8), ("d", 1)]
+    for times in (None, {}, {"gone.py": 9.0}):
+        assert remote_gate.split(files, 2, set(), times) == [["a", "d"], ["b", "c"]], times
+        assert remote_gate.split(files, 2, {"a"}, times) == [["a", "b"], ["c", "d"]], times
+
+
+@pytest.mark.portable
+def test_an_unmeasured_file_weighs_its_scaled_size() -> None:
+    """576: a file with no time weighs its size at the measured files' seconds per byte (here
+    101 s over 20 bytes, so 30 bytes weigh 151.5 s, more than `a`'s 100 s), never its bytes."""
+    files = [("a", 10), ("b", 10), ("c", 30)]
+    times = {"a": 100.0, "b": 1.0}
+    assert remote_gate.split(files, 2, set(), times) == [["c"], ["a", "b"]]
+
+
+def _suite_root(root: Path, files: dict[str, str]) -> Path:
+    """A scratch repo root pytest runs in: `testpaths = ["tests"]`, a conftest giving the
+    `--round` option this repo's does, and `files` under it."""
+    (root / "tests").mkdir(parents=True)
+    (root / "pyproject.toml").write_text(
+        '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n', newline="\n"
+    )
+    (root / "conftest.py").write_text(
+        "def pytest_addoption(parser):\n    parser.addoption('--round', action='store_true')\n",
+        newline="\n",
+    )
+    for rel, text in files.items():
+        (root / rel).write_text(text, newline="\n")
+    return root
+
+
+def test_a_shard_reads_the_trees_times(tmp_path: Path) -> None:
+    """576: the runner splits by the times file the scratch commit carries at `TIMES_PATH`, and
+    by size when it is missing or unreadable."""
+    root = _suite_root(
+        tmp_path,
+        {"tests/test_big.py": "# " + "x" * 400 + "\n", "tests/test_small.py": "# x\n"},
+    )
+    env = {"CHANGED": "", "CHANGED_SET": "false"}
+    assert remote_gate.shard_command(1, 2, root, env)[0] == ["tests/test_big.py"]
+    times = root / remote_gate.TIMES_PATH
+    times.write_text(json.dumps({"tests/test_small.py": 9.0, "tests/test_big.py": 1.0}))
+    assert remote_gate.shard_command(1, 2, root, env)[0] == ["tests/test_small.py"]
+    times.write_text("{not json")
+    assert remote_gate.shard_command(1, 2, root, env)[0] == ["tests/test_big.py"]
+
+
+def test_a_shard_prints_each_files_time(tmp_path: Path, capfd, monkeypatch) -> None:
+    """576: a shard prints one tagged line per test file it ran with the seconds its tests took,
+    a failing file's included, none for a file the round left out, and exits as pytest did."""
+    monkeypatch.setattr(
+        remote_gate, "PYTEST", [a if a != "auto" else "1" for a in remote_gate.PYTEST]
+    )
+    root = _suite_root(
+        tmp_path,
+        {
+            "tests/test_slow.py": "import time\n\ndef test_slow():\n    time.sleep(0.3)\n",
+            "tests/test_red.py": "def test_red():\n    assert False\n",
+            "tests/test_retro.py": "def test_kept():\n    pass\n",
+        },
+    )
+    code = remote_gate.shard(1, 1, root, dict(os.environ) | {"CHANGED": "", "CHANGED_SET": "true"})
+    out = capfd.readouterr().out
+    assert code == 1, out
+    found = remote_gate.log_times(
+        "\n".join(_log_line("gate (1)", "pytest", line) for line in out.splitlines())
+    )
+    assert set(found) == {"tests/test_slow.py", "tests/test_red.py"}, out
+    assert found["tests/test_slow.py"] >= 0.3 > found["tests/test_red.py"], found
+
+
+def _times_here(w: SimpleNamespace) -> Path:
+    return w.repo / ".git" / remote_gate.TIMES_FILE
+
+
+TIMES_LOG = "\n".join(
+    [
+        _log_line("gate (1)", "pytest", "\x1b[32mremote-gate-time 12.500 tests/test_a.py\x1b[0m"),
+        _log_line("gate (2)", "UNKNOWN STEP", "remote-gate-time 3 tests/test_b.py"),
+        _log_line("gate (3)", "Run uv sync --group dev", "remote-gate-time 99.0 tests/test_c.py"),
+        _log_line("gate (4)", "pytest", "remote-gate-time soon tests/test_d.py"),
+    ]
+)
+
+
+@pytest.mark.parametrize("outcome", ["pass", "red"])
+def test_a_run_keeps_the_times_its_log_reports(world, capsys, fake_time, outcome) -> None:
+    """576: after a run that reached its tests, the times its pytest steps' lines give are merged
+    into the file in the git common dir, a file no line names keeping its time; the exit and all
+    `run` prints are as without them."""
+    kept = _times_here(world)
+    kept.write_text(json.dumps({"tests/test_old.py": 5.0, "tests/test_a.py": 1.0}))
+    view = {"pass": PASSED_RUN, "red": RED_RUN}[outcome]
+    _plan(world, view=[{"out": view}], times=[{"out": TIMES_LOG + "\n"}])
+    code, out = _gate(world, capsys)
+    assert code == {"pass": 0, "red": 1}[outcome], out
+    assert json.loads(kept.read_text(encoding="utf-8")) == {
+        "tests/test_old.py": 5.0,
+        "tests/test_a.py": 12.5,
+        "tests/test_b.py": 3.0,
+    }
+    assert "remote-gate-time" not in out and str(RUN) in out.splitlines()[-1], out
+    asked = [c for c in _gh_calls(world) if "--log" in c]
+    assert asked == [["run", "view", str(RUN), "--repo", MIRROR, "--log"]], asked
+
+
+@pytest.mark.parametrize("how", ["no lines", "unreadable", "slow", "fallback"])
+def test_unreadable_times_change_no_exit(world, capsys, fake_time, monkeypatch, how) -> None:
+    """576: a log with no time lines, one that can't be read, a read that times out, or a run that
+    never reached its tests leaves the kept times as they were and the exit as it would be."""
+    kept = _times_here(world)
+    kept.write_text('{"tests/test_a.py": 1.0}')
+    before = kept.read_bytes()
+    answers = {
+        "no lines": {"times": [{"out": _log_line("gate (1)", "pytest", "1 passed") + "\n"}]},
+        "unreadable": {"times": [{"code": 1, "err": "log not found"}]},
+        "slow": {"times": [{"out": TIMES_LOG}]},
+        "fallback": {"view": [{"out": _run([_job(1, "Run uv sync --group dev")])}],
+                     "times": [{"out": TIMES_LOG}]},
+    }[how]  # fmt: skip
+    if how == "slow":
+
+        def timed_out(log: str) -> dict:
+            raise remote_gate.Fallback("`gh run` took over 120s")
+
+        monkeypatch.setattr(remote_gate, "log_times", timed_out)
+    _plan(world, **answers)
+    code, out = _gate(world, capsys)
+    assert code == (75 if how == "fallback" else 0), out
+    assert kept.read_bytes() == before
+    if how == "fallback":
+        assert not [c for c in _gh_calls(world) if "--log" in c]
+
+
+def test_the_scratch_commit_carries_the_times(world, capsys, fake_time) -> None:
+    """576: with times kept, the pushed tree holds them at `TIMES_PATH`, and still moves no
+    status, index, `HEAD` or ref of the checkout's."""
+    _times_here(world).write_text(json.dumps({"tests/test_a.py": 2.5}))
+    before = _snapshot(world.repo)
+    code, out = _gate(world, capsys)
+    assert code == 0, out
+    assert _snapshot(world.repo) == before
+    [created] = [p for p in _pushes(world.hook_log) if p[1] != ZERO]
+    files = set(_git(world.bare, "ls-tree", "-r", "--name-only", created[1]).split())
+    assert remote_gate.TIMES_PATH in files and "new.txt" in files, files
+    carried = _git(world.bare, "show", f"{created[1]}:{remote_gate.TIMES_PATH}")
+    assert json.loads(carried) == {"tests/test_a.py": 2.5}
+    assert not (world.repo / remote_gate.TIMES_PATH).exists()
+
+
 # R10
 
 
@@ -573,6 +745,10 @@ def test_polls_are_spaced(world, capsys, fake_time, monkeypatch) -> None:
     monkeypatch.setattr(remote_gate.Gate, "gh", gh)
     code, out = _gate(world, capsys)
     assert code == 0, out
+    # 576: the one `--log` read, of the times, comes after the verdict, and is no poll.
+    logs = [i for i, (_, args) in enumerate(seen) if "--log" in args]
+    assert logs == [len(seen) - 1], seen
+    seen = [each for each in seen if "--log" not in each[1]]
     for kind in (["run", "list"], ["run", "view"]):
         times = [at for at, args in seen if args[:2] == kind]
         assert len(times) >= 3, (kind, times)
@@ -640,10 +816,6 @@ def test_a_run_that_never_reaches_its_tests_falls_back(world, capsys, fake_time,
 
 
 # R12
-
-
-def _log_line(job: str, step: str, text: str) -> str:
-    return f"{job}\t{step}\t2026-12-25T10:03:01.1234567Z {text}"
 
 
 def test_a_red_run_ends_with_its_failures(world, capsys, fake_time) -> None:
@@ -955,7 +1127,10 @@ def test_a_full_run_s_shards_hold_the_whole_suite() -> None:
     assert sorted(p for files, _ in runs for p in files) == every
     assert all("SDLC_CHANGED" not in env and remote_gate.IDS_ENV not in env for _, env in runs)
     assert round_gate.left_out(None) == [], "--round with SDLC_CHANGED unset leaves out nothing"
-    assert remote_gate.split(remote_gate.suite_files(ROOT), 4, set()) == [f for f, _ in runs]
+    # 576: split by the times the scratch commit carries, as `shard_command` is, on a runner.
+    times = remote_gate.read_times(ROOT / remote_gate.TIMES_PATH)
+    split = remote_gate.split(remote_gate.suite_files(ROOT), 4, set(), times)
+    assert split == [f for f, _ in runs]
     assert remote_gate.pytest_args([]) == remote_gate.PYTEST and "--round" in remote_gate.PYTEST
 
 

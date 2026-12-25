@@ -1,0 +1,3 @@
+6e43676f4c613f44d22091ff72fec94d142aa570c5bc28fb7b7b109abf1e4305  docs/CONTRIBUTING.md
+cbf793e6efa61b304e8ee52534c199e0c976786b7a35652093482a7186e3dd4c  tests/remote_gate.py
+b6362908e626fa3c2a36ee49ad3347ff9c9f0b9ae3aa8ba3c27997afbe2e0eee  tests/test_remote_gate.py

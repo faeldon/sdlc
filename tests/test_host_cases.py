@@ -532,7 +532,10 @@ def test_a_scope_that_fails_is_unread_never_empty(tmp_path, monkeypatch, capsys,
     h = _host(tmp_path, monkeypatch)
     sdlc.cmd_preflight(h.tree, "001")
     good = _json(capsys)
-    monkeypatch.setattr(sdlc, "CASE_SCOPE_TIMEOUT", 0.5)
+    # Only the case that times out is given a short limit: a scope that answers at once can take
+    # longer than half a second to start on a busy machine.
+    if name == "timeout":
+        monkeypatch.setattr(sdlc, "CASE_SCOPE_TIMEOUT", 0.5)
     if name == "oserror":
 
         def refuse(command):

@@ -180,11 +180,17 @@ pushed after, or by hand on a branch you pushed:
 of the worktree as it stands, staged, unstaged and untracked alike (through a temp index outside
 the tree and `git commit-tree`, so no branch, index or `HEAD` moves), pushes it to the private
 gate mirror under `refs/gates/<login>/` alone, never `origin`, a branch or a tag, and dispatches
-`.github/workflows/gate.yml` there. Four runners split the test files by size and run the round's
+`.github/workflows/gate.yml` there. Four runners split the test files and run the round's
 `pytest --round` (`remote_gate.py shard`), and the first also runs `ruff check` and `ruff format
---check`. The helper polls the run every 30 s, prints a red run's failing lines and a summary
-ending on the run's number, cancels a run still going and deletes its ref; a run killed past
-catching leaves a ref the next gate of the same login sweeps once it is two hours old. Then:
+--check`. The split is greedy by each file's measured time, a file not yet measured weighing its
+size at the measured files' seconds per byte, and by size alone before any time is kept (576):
+each shard prints how long its files' tests took, the helper reads those lines from the run's log
+into `remote-gate-times.json` in the git common dir, each file's newest time, and the next scratch
+commit carries that file as `tests/remote_gate_times.json`, so the times never reach a branch and
+`gate.yml` needs no input for them. Measuring never changes a gate's exit. The helper polls the
+run every 30 s, prints a red run's failing lines and a summary ending on the run's number, cancels
+a run still going and deletes its ref; a run killed past catching leaves a ref the next gate of
+the same login sweeps once it is two hours old. Then:
 
 - **Passed:** only the two `claude plugin validate --strict` steps run here, which no runner has
   the CLI for.

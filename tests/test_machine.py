@@ -1338,8 +1338,24 @@ def test_each_heavy_step_records_its_wait(tmp_path, monkeypatch, kind) -> None:
     root, _, _ = _step_change(tmp_path, monkeypatch, kind)
     folder = root / ".sdlc" / "work" / NAME
     monkeypatch.setattr(factory, "landed_build", lambda root: "abc")
-    with _busy_for(root, 6, 0.8):
+    # The pool is let go 0.6 s after the step first asks for its slots, past the grace, never on a
+    # clock started before it: a step slow to reach its slots on a busy machine still waits.
+    real, timers, stack = factory.machine_pool.machine_slots, [], ExitStack()
+
+    def asking(*args, **kwargs):
+        if not timers:
+            timers.append(threading.Timer(0.6, stack.close))
+            timers[0].start()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(factory.machine_pool, "machine_slots", asking)
+    _hold_all(stack, root, 6)
+    try:
         STEPS[kind](root)
+    finally:
+        for timer in timers:
+            timer.cancel()
+        stack.close()
     [row] = _rows(folder)
     assert row["step"] == WAIT_STEPS[kind] and row["took"] is True, row
     kinds = {"agent": "agent", "accept": "accept", "precheck": "accept"}
