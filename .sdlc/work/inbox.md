@@ -313,3 +313,13 @@ every time. Record a short run that ran to its end as the near-zero cores it is;
 started or failed at once still adds nothing, as 375 meant.
 Theme: gates-on-github
 Raised 2026-12-25.
+
+## [2026-12-25-21] [idea] A remote runs only when it pays
+
+A step with a remote key (round_remote, land_remote, bisect_remote) runs here instead when its
+measured local time is under twice the remote's measured overhead (queue, setup, push and poll,
+about 1-1.5 min today): an optimization from facts, not a new switch. Key presence stays the on/off
+per type, and acceptance checks get no remote key while they run in seconds.
+After: 2026-12-25-17
+Theme: gates-on-github
+Raised 2026-12-25.
