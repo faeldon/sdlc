@@ -255,20 +255,6 @@ Cost: S
 Value: low
 Raised by: 557-release-leftover-kept-through-a-kill
 
-## [2026-12-25-5] [idea] Drop citation syntax from the reviewers' evidence check
-
-The script already records every command a review session ran, so for a reviewer check that the
-session ran at least one command and that any command its `## Evidence` names ran, instead of
-parsing `$ <command>` lines. Keep the stricter citation check for the builder and the resolver,
-where a green run matters. On 2026-12-25 two behaviour reviewers wrote their evidence as list
-items, `` - `$ uv run … tune` — exit 0 ``, which `cited_commands()` in
-`plugins/factory/scripts/evidence.py` skips, since it reads only lines starting with `$ `; both
-changes stopped, at a mend and then a reask, though each review had plainly run real commands.
-Reading one more citation shape is the pattern M33 found doesn't hold; this removes the shape rule
-for reviewers instead, as M36 removes prescriptions.
-Theme: simplification
-Raised 2026-12-25.
-
 ## [2026-12-25-6] [idea] Bisect a red train tip by its failing tests, not by full gates
 
 When the gate at a train's tip fails, find the change at fault by running only the test ids that
@@ -331,3 +317,25 @@ board's "cores busy" should also say when the wait is a reservation rather than 
 read-only commands out of the pool; this sizes the rest.
 Theme: machine
 Raised 2026-12-25.
+
+## [2026-12-25-9] [nit] drop `_wrong()`'s unused `role` parameter and its caller in `_judged()`
+
+Left undone by 563-behaviour-evidence-by-what-ran, filed as a nit when it landed: `evidence._wrong()` keeps a `role` parameter it no longer reads, now that its `RUNS_THE_CHANGE` branch is gone (563): drop it with its one caller in `_judged()`.
+See .sdlc/work/563-behaviour-evidence-by-what-ran/notes.md in its commit.
+
+Theme: refactor
+Paths: plugins/factory/scripts/evidence.py
+Cost: S
+Value: low
+Raised by: 563-behaviour-evidence-by-what-ran
+
+## [2026-12-25-10] [nit] make `EVIDENCE_NOTE` say the citation check is the builder's and resolver's alone, and a behaviour record is judged alone
+
+Left undone by 563-behaviour-evidence-by-what-ran, filed as a nit when it landed: `EVIDENCE_NOTE`, the header of every new evidence record, still says "A reply's `## Evidence` cites commands; the script checks each against this record's last run of it", which is the builder's and the resolver's alone now; a behaviour record's header could say its record alone is judged.
+See .sdlc/work/563-behaviour-evidence-by-what-ran/notes.md in its commit.
+
+Theme: docs
+Paths: plugins/factory/scripts/evidence.py
+Cost: S
+Value: low
+Raised by: 563-behaviour-evidence-by-what-ran
