@@ -61,7 +61,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from datetime import datetime
 from pathlib import Path
 
@@ -1697,31 +1697,46 @@ def pushed_leaks(root: Path) -> list[str]:
     base branch, outside every change folder, as `<path>:<line>`, the text never quoted (594):
     at a train's tip, every change under it too, since each is stacked below. Only the terms: the
     shapes a remote runner reads already, in the repo's own scan. Never an untracked file, and
-    nothing read when the main checkout names no term. A file that is gone, or isn't UTF-8
-    text, is skipped, as `factory.forbidden_lines()` skips one. When git can't list the files,
-    `UNLISTED` alone, a hit: the scan never fails open."""
+    nothing read when the main checkout names no term. Each file is read as `HEAD` commits it,
+    the text git pushes (a symlink's target as git stores it, never what it points at), and as
+    the working tree holds it, so reading the commit only adds hits (610). A text that is gone,
+    or isn't UTF-8, is skipped, as `factory.forbidden_lines()` skips one. When git can't list the
+    files, `UNLISTED` alone, a hit: the scan never fails open."""
     base, terms = factory._base(root), factory._main_terms(root)
     if not base or not terms:
         return []
     fork = factory._git(root, "merge-base", base, "HEAD")
-    listed = factory._git_z(root, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=d",
-                            fork) if fork else None  # fmt: skip
-    if listed is None:
+    listing = ("diff", "--name-only", "-z", "--no-renames", "--diff-filter=d", fork)
+    listed = factory._git_z(root, *listing) if fork else None
+    committed = factory._git_z(root, *listing, "HEAD") if fork else None
+    if listed is None or committed is None:
         return [UNLISTED]
     folders = Path(factory.work_rel(root)).parts
-    paths = [
-        p for p in listed
+    paths = {
+        p for p in [*listed, *committed]
         if not (Path(p).parts[: len(folders)] == folders and len(Path(p).parts) > len(folders) + 1)
-    ]  # fmt: skip
+    }  # fmt: skip
     pattern = re.compile("|".join(terms), re.IGNORECASE)
     found = []
     for rel in sorted(paths):
-        try:
-            lines = (root / rel).read_text(encoding="utf-8").splitlines()
-        except (OSError, UnicodeDecodeError):
-            continue
-        found += [f"{rel}:{n}" for n, line in enumerate(lines, 1) if pattern.search(line)]
+        hits: set[int] = set()
+        for text in _pushed_texts(root, rel):
+            hits |= {n for n, line in enumerate(text.splitlines(), 1) if pattern.search(line)}
+        found += [f"{rel}:{n}" for n in sorted(hits)]
     return found
+
+
+def _pushed_texts(root: Path, rel: str) -> list[str]:
+    """Path `rel`'s text in checkout `root` as `HEAD` commits it and as the working tree holds
+    it, each that is there and UTF-8 (610)."""
+    texts = []
+    with suppress(UnicodeDecodeError):
+        code, out = factory._git_call(root, ("cat-file", "blob", f"HEAD:{rel}"), "text")
+        if code == 0:
+            texts.append(out)
+    with suppress(OSError, UnicodeDecodeError):
+        texts.append((root / rel).read_text(encoding="utf-8"))
+    return texts
 
 
 def _reuse_gate(tree: Path, name: str, stacked: str, found: dict) -> str | None:

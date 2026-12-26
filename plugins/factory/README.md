@@ -495,7 +495,8 @@ build against the spec, and against the plan when there is one.
   gate, a reused or `land_rest` one too, first scans the folder of each change it covers, in its
   own worktree, for what the repo's leak scan refuses (a home path, a change cited by its bare
   number, a term in the main checkout's `.sdlc/terms.local`), and every tracked file the landing
-  adds or changes outside the folders for a term, since a remote gate runs where the terms
+  adds or changes outside the folders for a term, read as its commit holds it (a symlink's
+  target as git stores it) and as the working tree does, since a remote gate runs where the terms
   aren't: a hit is a red gate with nothing run (`Exit: leak`), naming each file and line, never
   the text. `factory.py defuse NNN` rewrites a folder's lines; a term in the change's code or
   docs is its builder's to take out. A red gate, or one that

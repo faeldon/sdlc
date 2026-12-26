@@ -821,7 +821,8 @@ and paths; without it a round check's gate is never reused. So nothing lands unl
 `round_check` and `land_rest`, passed on its tree as it lands. Every factory landing gate, a
 reused one included, first scans the change folders it covers for a home path, a change cited by
 its bare number and a term in the main checkout's `.sdlc/terms.local`, and every tracked file
-the landing adds or changes outside them for a term, so a gate run where the terms aren't (a
+the landing adds or changes outside them for a term, in the text its commit holds (a symlink's
+target as git stores it) and in the working tree's, so a gate run where the terms aren't (a
 remote one) can't push one, and is red on a hit, with nothing run (`Exit: leak`).
 `commands.bisect_check`, when you set it beside `check`, narrows a factory landing train's
 bisect: when the tip's `check` is red, each prefix below it that the reuse rules don't settle runs

@@ -940,6 +940,27 @@ def test_triage_on_issues(tmp_path, gh, capsys) -> None:
     assert 20 not in sdlc.recorded_issues(root)
 
 
+def test_a_stopped_verdict_posts_once(tmp_path, gh, monkeypatch) -> None:
+    """610: triage's verdict comment lands and loses its answer, so the send record holds it
+    `sending`; the rerun's `there()`, which reads the verdicts afresh, finds it, and the comment
+    is on the issue once. No earlier read stands before `_post_once()`, as `plan()`'s does before
+    `_Run.once()` (587), so the skip is reachable and kept."""
+    root = _repo(tmp_path)
+    _seeded(tmp_path, [_issue(11, "Saving loses the title", [], "Again.", [])])
+    post = sdlc.register_github.post_verdict
+    monkeypatch.setenv("FAKE_GH_FAIL_AFTER", "1")
+    url, why = post(root, 11, "duplicate", "#2", "Filed twice.")
+    assert url is None and why, (url, why)
+    [held] = sdlc.register_github.sends(sdlc.main_root(root)).values()
+    assert held["state"] == "sending", held
+    monkeypatch.delenv("FAKE_GH_FAIL_AFTER")
+    assert post(root, 11, "duplicate", "#2", "Filed twice.")[1] is None
+    comments = [c["body"] for c in _issues(gh())[11]["comments"]]
+    assert len(comments) == 1 and comments[0].startswith("<!-- sdlc:verdict -->\n"), comments
+    [held] = sdlc.register_github.sends(sdlc.main_root(root)).values()
+    assert held["state"] == "done", held
+
+
 # ---------------------------------------------------------------- 585: the filed issue adopted
 
 FILED_BODY = "They vanish.\r\n\r\nSteps: pin one, reload.\n"

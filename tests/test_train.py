@@ -5604,6 +5604,33 @@ def test_a_pushed_file_list_git_cannot_give_is_a_hit(tmp_path, monkeypatch) -> N
     assert factory.train.pushed_leaks(root) == [factory.train.UNLISTED]
 
 
+@pytest.mark.parametrize("case", ["symlink", "dirty", "uncommitted"])
+def test_the_leak_scan_reads_what_the_landing_pushes(tmp_path, case) -> None:
+    """610: `pushed_leaks()` reads each pushed file's committed content, what git pushes, so a
+    symlink is read by the target text git stores, never by what it points at, and a clean
+    working tree over a committed hit hides nothing. A term in a tracked file's uncommitted text
+    is still refused, as before: reading the commit only adds hits."""
+    root = _repo(tmp_path)
+    (root / ".sdlc" / "terms.local").write_text(f"{TERM}\n", encoding="utf-8", newline="\n")
+    (root / ".git" / "info" / "exclude").write_text(".sdlc/terms.local\n", "utf-8", newline="\n")
+    _git(root, "checkout", "-q", "-b", "change")
+    (root / "docs").mkdir()
+    if case == "symlink":
+        (root / "docs" / f"{TERM}.md").write_text("Seen first.\n", "utf-8", newline="\n")
+        os.symlink(f"{TERM}.md", root / "docs" / "link.md")
+        _git(root, "add", "docs")
+        _git(root, "commit", "-q", "-m", "a link")
+        assert (root / "docs" / "link.md").read_text(encoding="utf-8") == "Seen first.\n"
+        assert factory.train.pushed_leaks(root) == ["docs/link.md:1"]
+        return
+    committed = f"# Guide\nSeen at {TERM} first.\n" if case == "dirty" else "# Guide\nSeen.\n"
+    _commit(root, {"docs/guide.md": committed}, "a guide")
+    dirty = "# Guide\nSeen first.\n" if case == "dirty" else f"# Guide\nSeen.\n{TERM}\n"
+    (root / "docs" / "guide.md").write_text(dirty, encoding="utf-8", newline="\n")
+    want = ["docs/guide.md:2"] if case == "dirty" else ["docs/guide.md:3"]
+    assert factory.train.pushed_leaks(root) == want
+
+
 # ------------------------------------------------ a red tip bisected by `bisect_check` (564)
 
 
