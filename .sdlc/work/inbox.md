@@ -326,16 +326,16 @@ to typed.
 Theme: landing
 Raised 2026-12-26.
 
-## [2026-12-26-19] [bug] A wait for a turn in the slot queue reads "slots full" while slots are free
+## [2026-12-26-19] [bug] Agents may use only 6 of 18 slots, held back for a local gate that now runs remotely, and status hides it
 
-When several agent steps start at once (a round's reviewers, started together), each waits a few
-seconds for its turn in the machine pool's queue behind the others, and that time is charged to the
-`slots` cause, which `status` and the board word as "slots full", though most slots are free. It
-should name the wait for what it is, its place in the queue (say "waiting its turn"), and keep
-"slots full" for a pool with no slot that fits. To see it: start 7 reviewers in one message on an
-18-slot machine with 6 in use; each change's `runs/machine-waits.jsonl` shows `pool` 5–7 s, and the
-board's card says "slots full" meanwhile.
+Agent steps may lock only the slots a local gate leaves (`slot_range()`: the top
+`slots - gate_weight + 1`, with a gate weighing three quarters of the pool), 6 of 18 here. Round
+and landing gates now run on GitHub and hold one local core, so 12 slots sit idle while agents
+queue: on 2026-12-26 581's reviewers waited up to 108 s at CPU 0.2×. `status` and the board say
+"6 of 18 slots in use (agent 6)", which reads as free while the agents' room is full, so the
+"slots full" wait looks false. The agents' room should follow how gates run, and the machine line
+should show it (`agents 6 of 6`).
 
-Severity: low
-Paths: plugins/factory/scripts/machine_pool.py, scripts/sdlc.py, scripts/board.html
+Severity: med
+Paths: scripts/run_records.py, plugins/factory/scripts/machine_pool.py, scripts/sdlc.py, scripts/board.html
 Theme: machine
