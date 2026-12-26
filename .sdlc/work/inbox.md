@@ -178,20 +178,6 @@ Severity: med
 Paths: scripts/run_records.py, plugins/factory/scripts/machine_pool.py, scripts/sdlc.py, scripts/board.html
 Theme: machine
 
-## [2026-12-26-24] [bug] A private term outside a change folder passes a remote gate and lands
-
-`tests/test_nothing_local.py` reads its private terms from `.sdlc/terms.local`, which is
-gitignored and so absent on GitHub's runner, where round and landing gates now run first. There
-it checks only its generic patterns. The landing's own leak scan (`train.leak_lines()`) reads only
-the change folders. So a private term written into code or docs elsewhere passes a green landing
-gate, and the next push publishes it. To see it: put a term from `.sdlc/terms.local` in a doc a
-change edits, and land it through a remote gate; `./check.sh` run locally refuses it. A fix:
-run that test locally after a remote landing gate passes, or scan the whole diff at landing.
-
-Severity: high
-Paths: tests/test_nothing_local.py, plugins/factory/scripts/train.py, tests/remote_gate.py
-Theme: machine
-
 ## [2026-12-26-20] [nit] `_spike_row()` puts the last 200 characters of the `sdlc.py` output into `why` when `branch-figures` fails.
 
 Raised by the code review of 584-spike-on-a-seed, round 1: plugins/factory/scripts/factory.py:14190: `_spike_row()` puts the last 200 characters of the `sdlc.py` output into `why` when `branch-figures` fails. R12 says a row holds names and numbers only. That text could carry a path or a stack-trace fragment. A fixed phrase such as "branch-figures failed" would keep the row clean.
@@ -316,3 +302,13 @@ Paths: scripts/sdlc.py
 Cost: S
 Value: med
 Raised by: 590-retro-reads-the-issue-register (contract)
+
+## [2026-12-26-32] [nit] read each pushed file's committed content (`git cat-file blob HEAD:<path>`) rather than the working tree, so symlinks are checked by their target text and a dirty tree can't hide a hit
+
+Raised by the security review of 594-landing-scans-every-pushed-file, round 1: plugins/factory/scripts/train.py:1430: read each pushed file's committed content (`git cat-file blob HEAD:<path>`) rather than the working tree, so symlinks are checked by their target text and a dirty tree can't hide a hit
+
+Theme: robustness
+Paths: plugins/factory/scripts/train.py
+Cost: M
+Value: med
+Raised by: 594-landing-scans-every-pushed-file (contract)
