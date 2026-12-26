@@ -694,3 +694,18 @@ def test_spike_runs_through_the_cli(tmp_path) -> None:
         cwd=tmp_path, capture_output=True, encoding="utf-8", errors="replace",
     )  # fmt: skip
     assert done.returncode == 2 and "--discard" in done.stderr, done.stderr
+
+
+@pytest.mark.portable
+def test_spike_marks_reads_a_spikes_own_section() -> None:
+    """608 R3: what the spike's end appends is read as a finding, its day the spike's start, and
+    answers a mark before it: the reader's heading is built from `SPIKE_HEADING`."""
+    state = {"started": "2026-12-20T09:30:00Z", "base": "0123456789abcdef"}
+    mark = "- (needs a spike: try it on a phone) Does the drawer fit?"
+    text = f"# {IDEA} — Keep reopened drafts\n\n## Still open\n{mark}\n\n"
+    text += factory.spike_section(state, "It fits.\n\n### What was tried\n\nA phone.\n")
+    read = factory.spike_marks(text)
+    assert read["findings"] == ["2026-12-20"], read
+    assert [(m["question"], m["answered"]) for m in read["marks"]] == [
+        ("Does the drawer fit?", True)
+    ]

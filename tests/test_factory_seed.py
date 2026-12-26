@@ -2538,6 +2538,9 @@ NOTES_CODE = {
         "remove_filed_notes", "seeds_notes",
         # A spike's brief names the notes, its question previews them, its end appends (584 R9).
         "_spike_brief", "_spike_question", "_spike_append",
+        # The two fixed shapes read in them, a spike mark and a spike's heading, by seed, and
+        # the seed question's words for what they say (608 R11).
+        "spike_marks", "notes_by_seed", "seed_question", "seed_short",
     },
     ROOT / "scripts" / "run_records.py": {"FILED_NOTES", "CHANGE_NOTES", "joined_notes"},
     ROOT / "scripts" / "sdlc.py": {
@@ -2616,9 +2619,12 @@ Raised by: 007-keep-drafts (correctness)
 """
 
 
-def _sdlc_on_issues(monkeypatch, backend: str = "issues") -> list[list[str]]:
+def _sdlc_on_issues(
+    monkeypatch, backend: str = "issues", notes: dict | None = None, rest: dict | None = None
+) -> list[list[str]]:
     """`sdlc.py` stood in for: `config` says `backend`, `entries` prints ON_ISSUES and `entries
-    --notes` a seed's notes. The calls made, in order."""
+    --notes` a seed's notes, from `notes` by id when given; any other command `rest` names, by
+    its first word, answers what `rest` holds. The calls made, in order."""
     ran: list[list[str]] = []
 
     def stand_in(args, cwd, **_):
@@ -2627,7 +2633,11 @@ def _sdlc_on_issues(monkeypatch, backend: str = "issues") -> list[list[str]]:
             data = {"register": {"backend": backend, "conflict": None}}
             return 0, data, json.dumps(data)
         if args[:2] == ["entries", "--notes"]:
+            if notes is not None:
+                return (0, None, notes[args[2]]) if args[2] in notes else (1, None, "none")
             return 0, None, f"# Notes of {args[2]}\n"
+        if rest and args[0] in rest:
+            return rest[args[0]]
         if args[0] == "entries":
             return 0, None, ON_ISSUES
         return 1, None, "unexpected"
@@ -2661,3 +2671,237 @@ def test_the_factory_reads_the_register_through_sdlc_on_issues(tmp_path, monkeyp
     # `config` decides: a config that names the value but resolves to the file keeps the file.
     _sdlc_on_issues(monkeypatch, backend="file")
     assert factory.named_nits(root, folder) == [NIT, NIT_2]
+
+
+# ---------------------------------------------------------------- 608: a mark that asks for a spike
+
+MARK = (
+    "- (needs a spike: try it on a phone) Does the drawer fit? Recommended, not decided: yes. "
+    "It fits."
+)
+ASKED = "Does the drawer fit? Recommended, not decided: yes. It fits."
+SPIKE_20 = "## From a spike, 2026-12-20\n\n> From a spike session.\n\nIt fits.\n"
+SPIKE_21 = "## From a spike, 2026-12-21\n\nIt still fits.\n"
+# Each text, the marks `spike_marks()` reads in it (question, settles, answered) and its findings.
+MARK_SHAPES = {
+    "plain": (MARK, [(ASKED, "try it on a phone", False)], []),
+    "any case": ("- (Needs A Spike: run it) Is it fast?", [("Is it fast?", "run it", False)], []),
+    "parentheses": (
+        "- (needs a spike: time `run(x)` (twice)) Is it fast?",
+        [("Is it fast?", "time `run(x)` (twice)", False)],
+        [],
+    ),
+    "continued": (
+        "- (needs a spike: run\n  it) Is it\n  fast enough?\nNot the bullet.",
+        [("Is it fast enough?", "run it", False)],
+        [],
+    ),
+    "star": ("* (needs a spike: run it) Is it fast?", [("Is it fast?", "run it", False)], []),
+    "indented": ("  - (needs a spike: run it) Is it fast?", [("Is it fast?", "run it", False)], []),
+    "unclosed": (
+        "- (needs a spike: run it and see. Is it fast?",
+        [("", "run it and see. Is it fast?", False)],
+        [],
+    ),
+    "fenced": (f"```\n{MARK}\n```\n", [], []),
+    "mid-line": ("- Is it fast? (needs a spike: run it)", [], []),
+    "prose": ("This needs a spike: run it, then decide.", [], []),
+    "answered": (
+        f"# 1 — A\n\n## Still open\n{MARK}\n\n{SPIKE_20}",
+        [(ASKED, "try it on a phone", True)],
+        ["2026-12-20"],
+    ),
+    "two spikes": (
+        f"{MARK}\n\n{SPIKE_20}\n{SPIKE_21}",
+        [(ASKED, "try it on a phone", True)],
+        ["2026-12-20", "2026-12-21"],
+    ),
+    "a fenced heading": (
+        f"{MARK}\n\n```\n{SPIKE_20}```\n",
+        [(ASKED, "try it on a phone", False)],
+        [],
+    ),
+    "a spike before it": (
+        f"# 1 — A\n\n{SPIKE_20}\n## Still open\n{MARK}\n",
+        [(ASKED, "try it on a phone", False)],
+        ["2026-12-20"],
+    ),
+    "another seed's spike": (
+        f"# 1 — A\n\n{MARK}\n\n# 2 — B\n\n{SPIKE_21}",
+        [(ASKED, "try it on a phone", False)],
+        ["2026-12-21"],
+    ),
+}
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("shape", MARK_SHAPES)
+def test_spike_marks_reads_the_shapes_a_model_writes(shape) -> None:
+    """608 R3: the tag in any case, with parentheses of its own, continued, a `*` bullet, and
+    unclosed (its rest all `settles`) is a mark; one fenced, mid-line or in prose isn't. A spike
+    heading outside a fence after a mark, within the same `# ` seed, answers it, and each is a
+    finding in order."""
+    text, marks, findings = MARK_SHAPES[shape]
+    read = factory.spike_marks(text)
+    got = [(m["question"], m["settles"], m["answered"]) for m in read["marks"]]
+    assert got == marks and read["findings"] == findings, read
+
+
+def _fenced(text: str, holding: str) -> str:
+    """The inside of the first fenced block in `text` that holds `holding`."""
+    blocks = re.findall(r"^```[^\n]*\n(.*?)^```", text, re.S | re.M)
+    return next(b for b in blocks if holding in b)
+
+
+@pytest.mark.portable
+def test_the_grilling_template_holds_one_spike_mark() -> None:
+    """608 R2: the idea skill's grilling notes template holds exactly one marked line, which the
+    reader finds unanswered, so the template and the reader can't change shape apart."""
+    text = (ROOT / "skills" / "idea" / "SKILL.md").read_text(encoding="utf-8")
+    template = _fenced(text, "## Still open")
+    marks = factory.spike_marks(template)["marks"]
+    assert len(marks) == 1 and marks[0]["answered"] is False, marks
+    assert marks[0]["settles"] == "<what would settle it>"
+
+
+def _spike_offer(seed: str, question: str = ASKED, settles: str = "try it on a phone") -> dict:
+    return {"seed": seed, "question": question, "settles": settles,
+            "command": f"/sdlc-factory:spike {seed}"}  # fmt: skip
+
+
+@needs_uv
+@pytest.mark.parametrize("case", ["marked", "none"])
+def test_seed_lists_each_seeds_spike_marks(tmp_path, capsys, case) -> None:
+    """608 R4: `seed` gives `spikes`, every mark in each seed's filed notes read one seed at a
+    time, so a spike in the first seed's notes never answers the second's mark; with no mark,
+    `spikes` is empty and nothing else changes."""
+    root = _host(tmp_path)
+    ids = [FILED, IDEA]
+    if case == "marked":
+        _file_notes(root, FILED, f"# {FILED} — Show kept drafts\n\n{SPIKE_20}")
+        _file_notes(root, IDEA, f"# {IDEA} — Keep reopened drafts\n\n## Still open\n{MARK}\n")
+    code, out = _run(capsys, factory.cmd_seed, root, ids, False, True)
+    assert code == 0 and out["refusals"] == [], out
+    want = [{"seed": IDEA, "question": ASKED, "settles": "try it on a phone", "answered": False}]
+    assert out["spikes"] == (want if case == "marked" else []), out
+    assert out["spike_offer"] == []
+    assert (root / SEEDS / FILED / "entry.md").is_file()
+
+
+@needs_uv
+def test_seed_offers_a_spike_and_writes_nothing(tmp_path, capsys) -> None:
+    """608 R5: an unanswered mark, no seed folder yet, no `--without-spike` and the register in
+    its file: `seed` exits 0, no refusal, with `spike_offer` naming the question and the spike's
+    command, and writes nothing, so the spike it names isn't refused for a seed folder."""
+    root = _host(tmp_path)
+    _file_notes(root, IDEA, f"# {IDEA} — Keep reopened drafts\n\n## Still open\n{MARK}\n")
+    before, git = _tree(root), _git_state(root)
+    code, out = _run(capsys, factory.cmd_seed, root, IDEA)
+    assert code == 0 and out["refusals"] == [], out
+    assert out["spike_offer"] == [_spike_offer(IDEA)], out
+    assert out["spikes"] == [
+        {"seed": IDEA, "question": ASKED, "settles": "try it on a phone", "answered": False}
+    ]
+    assert _tree(root) == before and _git_state(root) == git
+    assert not (root / SEEDS / IDEA).exists()
+    assert factory._spike_seed_why(root, IDEA) is None
+
+
+@needs_uv
+@pytest.mark.parametrize("case", ["without", "held", "answered"])
+def test_seed_goes_on_past_a_mark(tmp_path, capsys, case) -> None:
+    """608 R6: `--without-spike`, a lead's folder already holding the group, or every mark
+    answered: `seed` prepares the folder as before, no offer, the marks still listed."""
+    root = _host(tmp_path)
+    notes = f"# {IDEA} — Keep reopened drafts\n\n## Still open\n{MARK}\n"
+    _file_notes(root, IDEA, notes + (f"\n{SPIKE_20}" if case == "answered" else ""))
+    if case == "held":
+        code, out = _run(capsys, factory.cmd_seed, root, IDEA, False, True)
+        assert code == 0, out
+    code, out = _run(capsys, factory.cmd_seed, root, IDEA, False, case == "without")
+    assert code == 0 and out["refusals"] == [] and out["spike_offer"] == [], out
+    answered = case == "answered"
+    assert out["spikes"] == [
+        {"seed": IDEA, "question": ASKED, "settles": "try it on a phone", "answered": answered}
+    ]
+    assert (root / SEEDS / IDEA / "entry.md").is_file()
+    assert (root / SEEDS / IDEA / "notes.md").is_file()
+
+
+@needs_uv
+def test_seed_on_issues_warns_rather_than_offers(tmp_path, capsys, monkeypatch) -> None:
+    """608 R7: with the register on GitHub issues, where a spike can't run, an unanswered mark
+    never stops `seed`: one warning names the seed and the question, and the folder is made."""
+    root = _host(tmp_path)
+    status = factory._sdlc(["status", "--json"], root)
+    assert status[0] == 0, status
+    notes = {IDEA: f"# {IDEA} — Keep reopened drafts\n\n## Still open\n{MARK}\n"}
+    _sdlc_on_issues(monkeypatch, notes=notes, rest={"status": status})
+    (root / ".sdlc" / "config.toml").write_text(
+        '[archive]\ntarget = "github"\n[register]\nbackend = "issues"\n', encoding="utf-8"
+    )
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "issues")
+    code, out = _run(capsys, factory.cmd_seed, root, IDEA)
+    assert code == 0 and out["refusals"] == [] and out["spike_offer"] == [], out
+    assert [w for w in out["warnings"] if "spike" in w] == [
+        f"{IDEA}'s design notes ask for a spike first ({ASKED}), but a spike can't run with the "
+        "register on GitHub issues: the build goes on without it"
+    ], out["warnings"]
+    assert (root / SEEDS / IDEA / "entry.md").is_file()
+
+
+# Three notes of one length, so the preview's line count is the same in each (608 R8).
+SPIKE_NOTES = {
+    "neither": "# N\n\n## Still open\n- Is it fast? Recommended, not decided: yes.\n\n## Tried\n",
+    "findings": (
+        "# N\n\n## Still open\n- Is it fast? Recommended, not decided: yes.\n\n"
+        "## From a spike, 2026-12-20\n"
+    ),
+    "unanswered": (
+        "# N\n\n## Still open\n- (needs a spike: run it) Is it fast? Recommended, not decided: "
+        "yes.\n\n## Tried\n"
+    ),
+}
+
+
+@needs_uv
+def test_the_seed_question_names_what_the_notes_hold(tmp_path, capsys) -> None:
+    """608 R8: `start` gives `spikes` from the seed folder's notes. Findings add a `⚠ ` line to
+    the short form, a clause to `details` and the days to the preview's notes line; an unanswered
+    mark adds a `⚠ ` line holding its question; with neither, nothing changes."""
+    root, folder = _seeded(tmp_path, capsys, 1)
+    got = {}
+    for case, text in SPIKE_NOTES.items():
+        _with_notes(folder, text)
+        code, out = _run(capsys, factory.cmd_seed_start, root, IDEA, "build")
+        assert code == 0, out
+        got[case] = out
+    neither, found, unanswered = got["neither"], got["findings"], got["unanswered"]
+    assert neither["spikes"] == {"findings": [], "unanswered": []}
+    assert found["spikes"] == {"findings": ["2026-12-20"], "unanswered": []}
+    assert unanswered["spikes"] == {
+        "findings": [], "unanswered": [{"question": "Is it fast? Recommended, not decided: yes.",
+                                        "settles": "run it"}],
+    }  # fmt: skip
+    line = (
+        "\n⚠ The design notes shown above hold the findings of the spike of 2026-12-20: the "
+        "spec-writer reads them."
+    )
+    assert line in found["question"]
+    assert found["question"].replace(line, "") == neither["question"]
+    clause = ", drawing on the findings of the spike of 2026-12-20 in its design notes"
+    assert clause in found["details"]
+    assert found["details"].replace(clause, "") == neither["details"]
+    held = ", holding the findings of the spike of 2026-12-20"
+    assert held in found["preview"]
+    assert found["preview"].replace(held, "") == neither["preview"]
+    asked = (
+        "\n⚠ The design notes ask for a spike first (Is it fast? Recommended, not decided: "
+        "yes.): the build goes on without it."
+    )
+    assert asked in unanswered["question"]
+    assert unanswered["question"].replace(asked, "") == neither["question"]
+    assert unanswered["details"] == neither["details"]
+    assert unanswered["preview"] == neither["preview"]
+    assert "spike" not in neither["question"] + neither["details"] + neither["preview"]

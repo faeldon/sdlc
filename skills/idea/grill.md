@@ -47,6 +47,15 @@ Reply yes to take every recommendation, a number and your answer to change one (
 or file now to stop here.
 ```
 
+A decision that neither a lookup nor the person can settle, only trying it (whether a thing is
+possible at all, which of two approaches holds up, how a Claude Code built-in behaves), keeps its
+recommendation and is marked in the round with what would settle it, so the person can still
+decide it there:
+
+```
+3. (needs a spike: <what would settle it>) <decision>? Recommend <answer>: <why, one line>.
+```
+
 End the turn there, and read the reply:
 
 - **A bare `yes`** takes every recommendation in the round, each as the person's decision.
@@ -65,6 +74,11 @@ the facts they need, looked up first.
   kept as a recommendation.
 - **After the third round,** with decisions still open: offer to file what is settled, in plain
   text, the rest kept open in the notes. A fourth round runs only when the person asks for one.
+- **A decision that needs a spike, whose answer decides whether the idea is worth filing at
+  all:** the grilling stops there, and nothing is filed. Say so, naming the decision and what
+  would settle it: the person settles it by trying, in a session of their own, then runs
+  `/sdlc:idea` again with what that showed. A spike on a filed seed, `/sdlc-factory:spike <id>`,
+  is there only with the factory enabled, and only once the seed is filed.
 
 A grilling that shows the idea describes something already broken stops there: it is a bug, and
 `/sdlc:bug` files it, as Step 1 says. One that shows an open entry already covers it goes back to
@@ -79,7 +93,11 @@ approves. Step 3's row for a grilling keeps three kinds of line apart:
 - each decision the person settled, as theirs, a bare yes to a recommendation included;
 - each fact an agent looked up, as looked up, with its path;
 - each decision still open, its recommendation written as a recommendation, never as the
-  person's.
+  person's; one only trying could settle keeps its mark, the bullet opening with `(needs a
+  spike: <what would settle it>)`, as Step 3's template shows. One the person decided in a round
+  is decided, with no mark. The mark is only a line in the notes, which the WAIT approves with
+  the rest; with the factory enabled, `/sdlc-factory:build <id>` offers the spike before its
+  spec.
 
 When the settled tree shows several things that could each be built and landed alone, Step 3
 recommends the split, saying why.

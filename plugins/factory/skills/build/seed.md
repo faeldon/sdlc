@@ -20,8 +20,19 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py config && \
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py seed <id> [<id> …]
 ```
 
+With `--without-spike` among the build's arguments, or on a `go on` (below), add it to `seed`'s.
+
 **If there are refusals, show them and stop.** Show each of `warnings`. The entries' text is in
 `<folder>/entry.md`.
+
+**With a `spike_offer`, `seed` wrote nothing: say the offer and end the turn**, before S2, so no
+intent is drafted and no spec-writer runs. The seeds' notes ask for a spike, a question only trying
+can settle. Name each entry's question, what would settle it (`settles`) and its `command`, which the
+person runs from the main checkout in a session of their own, never this one. Say that
+`/sdlc-factory:build <ids>` after the spike brings in its findings, and that replying `go on`, or
+running `/sdlc-factory:build <ids> --without-spike`, builds without the spike. This asks nothing:
+there is no dialog, and the build's one question is still Step 2's. On `go on`, run S1 again with
+`--without-spike`.
 
 **S2. Draft the intent** yourself, in this turn, as `/sdlc:intent` drafts one: read
 `<folder>/entry.md` and the code it names, the process doc's tier table (propose the tier, and say

@@ -1328,7 +1328,9 @@ where nothing was discussed, a line under the heading saying which. After a gril
 `/sdlc:idea` offers for an unclear idea nobody discussed, the notes keep three kinds of line
 apart: each decision the person settled is the person's, each fact an Explore agent found is
 marked as looked up, with its path, and each decision still open is marked open, its
-recommendation never written as the person's. The filing question shows them
+recommendation never written as the person's. One only trying could settle opens its bullet with
+`(needs a spike: <what would settle it>)`; one that decides whether the idea is worth filing at all
+stops the grilling, and nothing is filed. The filing question shows them
 whole, and after the yes the skill writes them as `<id>.notes.md` beside its edit file, which
 `inbox-commit` moves to `.sdlc/reports/notes/<id>.md` in the main checkout, the folder `sdlc.py
 config`'s `work.notes` names. They are never committed, and read by neither `status`, the board
@@ -1343,7 +1345,7 @@ are kept.
 | Retiring an entry | removed once the `Retire` commit is made, named in `notes_removed`, or in `notes_failed` when the file couldn't be removed |
 | `/sdlc-factory:spike <id>` ends with a yes | its findings appended as one `## From a spike, <day>` section, made into the ignored file when there was none; with the register on GitHub issues the spike is refused |
 | `/sdlc:intent` takes the seed: `sdlc.py take-notes <NNN>` | the notes of every id on the change's `idea:` and `fixes:` lines move to `.sdlc/reports/notes.md` in the change's worktree, joined, after any already there; `/sdlc:spec` reads them |
-| `/sdlc-factory:build <id>` takes it | copied into the seed folder's `notes.md`, added to there, and moved to the same place in the worktree by `open-seed`, which removes the filed ones; a no leaves them |
+| `/sdlc-factory:build <id>` takes it | copied into the seed folder's `notes.md`, added to there, and moved to the same place in the worktree by `open-seed`, which removes the filed ones; a no leaves them. A `(needs a spike: …)` line no `## From a spike` section after it answers stops `seed` before the folder: it writes nothing and offers `/sdlc-factory:spike <id>`, and `go on` or `--without-spike` builds without it. The build question names each spike's findings, and each mark left unanswered |
 | The change is dropped | put back for each of its seeds the register still holds, which `drop --check` and `drop` name in `notes` |
 | The change lands | any still filed for an entry its `Close` took out of the register are removed: `notes_removed`, `notes_failed`, never a failed close |
 

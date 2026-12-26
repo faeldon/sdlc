@@ -13034,8 +13034,9 @@ SEED_MOVES = (
 # committed: a seed's in its folder, which `seed` starts from the ones filed with each of its
 # entries (`run_records.FILED_NOTES`, 545), then a change's in its worktree's `.sdlc/reports/`
 # (`run_records.CHANGE_NOTES`), where its spec-writer runs, which ignores itself. Read by the
-# spec-writer alone; the script only joins them, counts their lines, hashes them for `shown` and
-# moves them, never reading what they say.
+# spec-writer alone; the script joins them, counts their lines, hashes them for `shown` and moves
+# them, and reads two fixed shapes in them, a spike mark and a spike's heading (`spike_marks()`,
+# 608), and nothing else of what they say.
 SEED_NOTES = "notes.md"
 
 
@@ -13054,15 +13055,21 @@ def filed_notes(main: Path, ident: str) -> Path:
     return main / run_records.FILED_NOTES / f"{ident}.md"
 
 
-def seeds_notes(main: Path, ids: list[str]) -> list[str]:
-    """The notes filed with each of `ids` that has any, in order, every byte kept: with the
-    register on GitHub issues, read from each seed's issue by `sdlc.py entries --notes` (558 R14),
-    else from the filed file, as before."""
+def notes_by_seed(main: Path, ids: list[str]) -> list[tuple[str, str]]:
+    """Each of `ids` that has filed notes, with them, in order, every byte kept: with the register
+    on GitHub issues, read from each seed's issue by `sdlc.py entries --notes` (558 R14), else
+    from the filed file. One seed at a time, so `seed` reads each one's spike marks (608 R4)."""
     if register_on_issues(main):
-        found = [_sdlc(["entries", "--notes", i], main) for i in ids]
-        return [said for code, _, said in found if code == 0 and said.strip()]
-    filed = [p for i in ids if (p := filed_notes(main, i)).is_file()]
-    return [p.read_bytes().decode("utf-8", errors="surrogateescape") for p in filed]
+        found = [(i, _sdlc(["entries", "--notes", i], main)) for i in ids]
+        return [(i, said) for i, (code, _, said) in found if code == 0 and said.strip()]
+    filed = [(i, p) for i in ids if (p := filed_notes(main, i)).is_file()]
+    return [(i, p.read_bytes().decode("utf-8", errors="surrogateescape")) for i, p in filed]
+
+
+def seeds_notes(main: Path, ids: list[str]) -> list[str]:
+    """The design notes filed with each of `ids` that has any, in order, every byte kept
+    (`notes_by_seed()`)."""
+    return [text for _, text in notes_by_seed(main, ids)]
 
 
 def remove_filed_notes(main: Path, ids: list[str]) -> list[str]:
@@ -13405,7 +13412,9 @@ def _other_folders(main: Path, lead: str, ids: list[str]) -> list[str]:
 
 
 @memo_call
-def cmd_seed(root: Path, ids: list[str] | str, discard: bool = False) -> int:
+def cmd_seed(
+    root: Path, ids: list[str] | str, discard: bool = False, without_spike: bool = False
+) -> int:
     """Prepare the private draft folder of the seed group `ids` (one or more register ids, a
     repeat once, the first its lead), `.sdlc/reports/seeds/<lead>/`, writing only its `entry.md`,
     every entry's text in the order given, and its `notes.md` (below), and say what the skill
@@ -13419,6 +13428,12 @@ def cmd_seed(root: Path, ids: list[str] | str, discard: bool = False) -> int:
     371 R12). The design notes filed with the group's entries, joined in the order given, start the
     folder's `notes.md` when it has none, the filed ones left as they are, and `notes` says where
     it is, whether it exists and its lines (545).
+
+    `spikes` is every spike mark in each seed's filed notes (`spike_marks()`, 608 R4). An
+    unanswered one, while the lead has no folder yet, gives `spike_offer`, each with the command
+    that runs its spike, and writes nothing (R5), so the spike isn't refused for a folder;
+    `without_spike` goes on past it (R6). With the register on GitHub issues, where no spike runs,
+    each is a warning instead (R7).
 
     The seed path's writes before its WAIT, by a named exception: the folder, which ignores
     itself, takes the group's intent, its notes, a Tier 2's spec (the spec-writer's run) and the
@@ -13508,6 +13523,20 @@ def cmd_seed(root: Path, ids: list[str] | str, discard: bool = False) -> int:
     ]  # fmt: skip
     if out["refusals"]:
         return emit(out, 1)
+    # Each seed's spike marks, read before the first write, so an offer writes nothing (608).
+    filed = notes_by_seed(main, ids)
+    spikes = [{"seed": i, **m} for i, said in filed for m in spike_marks(said)["marks"]]
+    open_marks = [s for s in spikes if not s["answered"]]
+    on_issues = bool(open_marks) and register_on_issues(main)
+    if open_marks and not on_issues and not without_spike and not folder.is_dir():
+        offer = [{"seed": s["seed"], "question": s["question"], "settles": s["settles"],
+                  "command": f"/sdlc-factory:spike {s['seed']}"} for s in open_marks]  # fmt: skip
+        return emit({**out, "spikes": spikes, "spike_offer": offer})
+    unspiked = [
+        f"{s['seed']}'s design notes ask for a spike first ({s['question'] or s['settles']}), "
+        "but a spike can't run with the register on GitHub issues: the build goes on without it"
+        for s in open_marks if on_issues
+    ]  # fmt: skip
     _reports(main)
     folder.mkdir(parents=True, exist_ok=True)
     text = "\n".join(texts[i] for i in ids)
@@ -13515,7 +13544,7 @@ def cmd_seed(root: Path, ids: list[str] | str, discard: bool = False) -> int:
     # The notes filed with the group's entries start the folder's own (545), byte for byte; one
     # already there was added to since, so it is kept.
     notes = folder / SEED_NOTES
-    texts_filed = seeds_notes(main, ids)
+    texts_filed = [said for _, said in filed]
     if texts_filed and not notes.is_file():
         joined = run_records.joined_notes(texts_filed)
         notes.write_text(joined, encoding="utf-8", errors="surrogateescape", newline="\n")
@@ -13528,8 +13557,9 @@ def cmd_seed(root: Path, ids: list[str] | str, discard: bool = False) -> int:
         ids_from=(config.get("archive") or {}).get("ids_from"), base=_base(main),
         worktree_setup=_base_setup(main), depends_on=group_depends(ids, seeds),
         warnings=[w for i in ids for w in after_warnings(i, seeds)]
-        + ([why_offered] if why_offered else []),
+        + ([why_offered] if why_offered else []) + unspiked,
         offered_nits=offered, notes=_notes(notes, notes.relative_to(main).as_posix()),
+        spikes=spikes, spike_offer=[],
     )  # fmt: skip
     return emit(out)
 
@@ -13539,9 +13569,14 @@ def cmd_seed(root: Path, ids: list[str] | str, discard: bool = False) -> int:
     "prepare a seed group's private draft folder for /sdlc-factory:build, or --discard it",
     arg("id", nargs="+", help="the register ids, YYYY-MM-DD-N, the first the group's lead"),
     arg("--discard", action="store_true", help="remove the lead's draft folder, and nothing else"),
+    arg(
+        "--without-spike",
+        action="store_true",
+        help="prepare the folder though the notes ask for a spike first",
+    ),  # fmt: skip
 )
 def cli_seed(root: Path, args) -> int:
-    return cmd_seed(root, args.id, args.discard)
+    return cmd_seed(root, args.id, args.discard, args.without_spike)
 
 
 def _seed_draft(folder: Path) -> tuple[str | None, dict, str | None]:
@@ -13704,6 +13739,13 @@ def serving_clause(serves: str, outcomes: list[dict] | None) -> str | None:
     return "serving " + _listed([f"{i} ({names[i]})" if names.get(i) else i for i in ids])
 
 
+def spike_days(start: dict) -> str | None:
+    """`the spike of <day>`, or `the spikes of <day> and <day>`, for the findings `start`'s
+    `spikes` names (608 R8); None with none."""
+    days = (start.get("spikes") or {}).get("findings") or []
+    return f"the spike{'s' if len(days) > 1 else ''} of {_listed(days)}" if days else None
+
+
 def seed_question(
     start: dict, check: str | None, sensitive: list[str], serving: str | None, origin: str,
     ids_from: str | None, *, setup: str | None = None,
@@ -13713,9 +13755,9 @@ def seed_question(
     claims the number), each nit its drafts take in beyond the group (`nits_beyond`, 371 R13),
     what it serves and where it came from as `/sdlc:intent` asks them, the
     GitHub issue a yes opens, the worktree and the `setup` command that runs on it, as
-    configured, a Tier 2's spec and its spend so far, then `build_question()`'s run clauses,
-    unchanged. A Tier 2 offers `revise a requirement` and leaves `no` to a dismissed dialog; a
-    Tier 1 offers `no`."""
+    configured, the spike findings its design notes hold (608 R8), a Tier 2's spec and its spend
+    so far, then `build_question()`'s run clauses, unchanged. A Tier 2 offers `revise a
+    requirement` and leaves `no` to a dismissed dialog; a Tier 1 offers `no`."""
     tier, base = start["tier"], start["base"]
     seeds = _listed(start.get("ids") or [start["seed"]])
     parts = [f"Open {seeds} as Tier {tier} change NNN-{start['slug']} (NNN if still free when "
@@ -13733,6 +13775,8 @@ def seed_question(
     question += f", in a new worktree and branch off {base}"
     if setup:
         question += f", set up by running `{setup}` from the main checkout"
+    if found := spike_days(start):
+        question += f", drawing on the findings of {found} in its design notes"
     if tier == 2 and not start.get("hold_only"):
         question += ", write this spec (the spec-writer's draft run already spent)"
     question += ", and run the factory on it: the builder plans and builds it"
@@ -13751,7 +13795,9 @@ def seed_short(
     """The seed gate's short form (499 R4), from the `start` output `seed_question()` reads: the
     opening line naming every id, its tier, the GitHub issue a yes opens with `ids_from: github`,
     the new worktree and branch off the base, and a Tier 2's spec; then the run's `⚠ ` lines
-    (`run_eye()`), each nit taken in beyond the group, and the `setup` command its yes runs."""
+    (`run_eye()`), each nit taken in beyond the group, the `setup` command its yes runs, and what
+    the design notes say of spikes (608 R8): the findings they hold, and each mark no spike
+    answered, which the build goes on without."""
     seeds = _listed(start.get("ids") or [start["seed"]])
     issue = " and its GitHub issue" if ids_from == "github" else ""
     where = f"in a new worktree and branch off {start['base']}"
@@ -13766,6 +13812,14 @@ def seed_short(
     eye += [f"Takes nit {n} in from the register." for n in start.get("nits_beyond") or []]
     if setup:
         eye.append(f"Runs `{setup}` from the main checkout to set up its worktree.")
+    if found := spike_days(start):
+        eye.append(f"The design notes shown above hold the findings of {found}: the spec-writer "
+                   "reads them.")  # fmt: skip
+    for mark in (start.get("spikes") or {}).get("unanswered") or []:
+        asked = mark["question"] or mark["settles"]
+        eye.append(
+            f"The design notes ask for a spike first ({asked}): the build goes on without it."
+        )
     return opening, eye
 
 
@@ -13786,6 +13840,7 @@ def seed_preview(
     draft intent's frontmatter, `## Problem` and `## Outcome`, a Tier 2's spec draft's
     `## Requirements`, a Tier 1's `Nits taken in:` line from its Approach (371 R13), the
     worktree's `setup` command, the design notes' one line when they exist (`_notes()`, 486 R8),
+    naming the spike findings they hold (608 R8),
     then `build_preview()`'s run, given the `sensitive` list the question is worded from, so the
     two name the docs round alike (514 R1); cut to `PREVIEW_LINES`; the skill shows all of it
     above, the notes whole."""
@@ -13804,8 +13859,9 @@ def seed_preview(
     if setup:
         lines += ["", f"Worktree setup: {setup}"]
     if notes and notes["exists"]:
-        lines += ["", f"Design notes: {notes['path']} ({notes['lines']} lines), read by the "
-                      "spec-writer and kept, ignored, in the change's worktree"]  # fmt: skip
+        found = f", holding the findings of {days}" if (days := spike_days(start)) else ""
+        lines += ["", f"Design notes: {notes['path']} ({notes['lines']} lines){found}, read by "
+                      "the spec-writer and kept, ignored, in the change's worktree"]  # fmt: skip
     lines += ["", build_preview(start, check, sensitive=sensitive)]
     return _preview_cut("\n".join(lines), None)
 
@@ -13917,7 +13973,9 @@ def cmd_seed_start(root: Path, seed: str, purpose: str, model: str | None = None
     shows the run with its builder on Fable, as `start` does for a change (454 R8), refused under
     autopilot. It always gives `notes`, the seed's design notes (`SEED_NOTES`), relative to the
     main checkout, whether they exist and their lines; with them, the preview names them in one
-    line and `shown` holds their hash (486 R8, R9)."""
+    line and `shown` holds their hash (486 R8, R9). Its `spikes` is what they say of spikes
+    (`spike_marks()`, 608 R8): the `findings`' days, and each `unanswered` mark's `question` and
+    `settles`, which the question and the preview name."""
     main = main_checkout(root)
     fable = model == FABLE
     folder = seed_folder(main, seed)
@@ -13939,6 +13997,13 @@ def cmd_seed_start(root: Path, seed: str, purpose: str, model: str | None = None
     # The supervisor's design notes, shown beside the drafts and hashed with them (486 R8, R9).
     notes = folder / SEED_NOTES
     out["notes"] = _notes(notes, notes.relative_to(main).as_posix())
+    # What they say of spikes, read from the file `shown` hashes, so the question names what
+    # `open-seed` checks is unchanged (608 R8).
+    said = spike_marks(notes.read_text(encoding="utf-8", errors="replace")) if (
+        notes.is_file()) else {"marks": [], "findings": []}  # fmt: skip
+    out["spikes"] = {"findings": said["findings"], "unanswered": [
+        {"question": m["question"], "settles": m["settles"]} for m in said["marks"]
+        if not m["answered"]]}  # fmt: skip
     spec_draft = folder / run_records.SPEC_DRAFT
     no_spec = f"no spec draft yet: run agent {seed} --task spec first"
     if ids is None:
@@ -14354,6 +14419,69 @@ SPIKE_NOTE = (
 )
 # A heading at level one or two in the findings, outside a code fence, would end the section.
 SPIKE_HEADING_RE = re.compile(r"^#{1,2}(?:\s|$)")
+# What `spike_marks()` reads (608): the tag grilling opens a still-open bullet with, the heading
+# the spike appends, built from `SPIKE_HEADING` so the two can't drift, and a seed's own `# `
+# heading, which starts the next seed's notes in a group's joined ones.
+SPIKE_MARK_RE = re.compile(r"^\s*[-*]\s+\(needs a spike:", re.I)
+SPIKE_FOUND_RE = re.compile(
+    "^"
+    + r"(\d{4}-\d{2}-\d{2})".join(re.escape(part) for part in SPIKE_HEADING.split("{day}"))
+    + r"\s*$"
+)
+SEED_TITLE_RE = re.compile(r"^#(?:\s|$)")
+
+
+def _spike_mark(bullet: str) -> dict:
+    """One marked bullet, its lines joined, as `spike_marks()` gives it: `settles` runs to the
+    parenthesis that closes the tag's own, else to the bullet's end, `question` empty."""
+    rest = bullet[SPIKE_MARK_RE.match(bullet).end() :]
+    depth = 1
+    for n, char in enumerate(rest):
+        depth += {"(": 1, ")": -1}.get(char, 0)
+        if depth == 0:
+            return {"question": rest[n + 1 :].strip(), "settles": rest[:n].strip(),
+                    "answered": False}  # fmt: skip
+    return {"question": "", "settles": rest.strip(), "answered": False}
+
+
+def spike_marks(text: str) -> dict:
+    """What one seed's design notes, or a group's joined ones, say of spikes (608 R3): `marks`,
+    each still-open bullet grilling tagged `(needs a spike: <settles>)`, with its `question` and
+    whether a spike `answered` it, and `findings`, the day of each `SPIKE_HEADING` section, in
+    order. Pure: two fixed shapes outside a code fence, and nothing else the notes say. A mark is
+    answered by a spike section after it and before the next `# ` heading, where the next seed's
+    notes start: the spike only appends (`_spike_append()`), so after is later."""
+    marks, findings, bullet, fenced, scope = [], [], None, False, 0
+
+    def close() -> None:
+        nonlocal bullet
+        if bullet is not None:
+            marks.append(_spike_mark(" ".join(bullet)))
+        bullet = None
+
+    for line in text.splitlines():
+        if FENCE_RE.match(line):
+            close()
+            fenced = not fenced
+        elif fenced:
+            continue
+        elif SPIKE_MARK_RE.match(line):
+            close()
+            bullet = [line.strip()]
+        elif bullet is not None and line[:1] in (" ", "\t") and line.strip():
+            bullet.append(line.strip())
+        else:
+            close()
+            if SEED_TITLE_RE.match(line):
+                scope = len(marks)
+            elif found := SPIKE_FOUND_RE.match(line):
+                findings.append(found.group(1))
+                for mark in marks[scope:]:
+                    mark["answered"] = True
+    close()
+    return {"marks": marks, "findings": findings}
+
+
 SPIKE_ANSWERS = {
     "kept": ["yes, append and clean up", "edit the findings", "not yet, keep working",
              "no, throw them away"],

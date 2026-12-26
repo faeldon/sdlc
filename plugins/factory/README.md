@@ -60,7 +60,11 @@ setup command once from the main checkout, as `/sdlc:intent` does (a failure rep
 stop), writes the intent and the spec draft as they were shown, with the number filled and the
 group on `idea:`, `fixes:` and `closes:`, and the run starts. A no removes the folder
 (`seed <id> --discard`) and leaves the seeds in the register. A `;` batch goes through
-`/sdlc:intent`.
+`/sdlc:intent`. When a seed's design notes hold a `(needs a spike: …)` line, grilling's mark for a
+question only trying settles, and no spike's findings come after it, `seed` writes nothing and the
+supervisor offers `/sdlc-factory:spike <id>`, to run in a session of your own, and ends its turn;
+`go on`, or `/sdlc-factory:build <id> --without-spike`, builds without it. The question names the
+findings of each spike the notes hold, and each mark left unanswered.
 
 A change that should land after others can be opened now and built later. `start` reads its
 `depends_on:` and gives `waits_on`: each change it names that has no `Close` commit on the base
@@ -198,7 +202,9 @@ reviewing, and deciding whether to escalate.
   The spec-writer reads the section once the seed is built, and close reports the cost as
   `Sdlc-Spike`'s `seed*` keys. Refused on an open change (whose own `stage: spike` serves), a seed
   `seed` has a folder for, the register on GitHub issues, an agent's session and autopilot; and
-  `seed` refuses a seed with a spike standing.
+  `seed` refuses a seed with a spike standing. A seed whose notes mark a question `(needs a
+  spike: …)` is offered one by `/sdlc-factory:build <id>`, which writes nothing then, so the
+  spike isn't refused for a folder; `--without-spike` builds without it.
 - **`/sdlc-factory:land [NNN…]`**, from the main checkout. It lands the ready
   changes as one batch, in that order, each shipped with the impact its approver proposed, or the
   one you give, and

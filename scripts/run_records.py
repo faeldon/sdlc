@@ -3813,7 +3813,9 @@ REPORTS = Path(".sdlc") / "reports"
 # checkout, are written when it is filed (545), beside `SEEDS` and never in it, where each folder
 # reads as a draft, and never in the register: they move with the change that takes the seed and
 # are removed with the entry. A change's are one file in its own checkout (486), which its spec
-# runs read. Only the functions `test_nothing_else_names_the_notes` lists touch either.
+# runs read. Only the functions `test_nothing_else_names_the_notes` lists touch either, and the
+# factory script reads two fixed shapes in them, a spike mark and a spike's heading (608), and
+# nothing else of what they say.
 FILED_NOTES = REPORTS / "notes"
 CHANGE_NOTES = REPORTS / "notes.md"
 # The two files of a run's report folder the board serves, by the names its route takes.

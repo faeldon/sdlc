@@ -181,7 +181,11 @@ A grilling's notes go under the discussion's line, each kind of line under its o
 
 ## Still open
 - <decision>? Recommended, not decided: <answer>. <why>
+- (needs a spike: <what would settle it>) <decision>? Recommended, not decided: <answer>. <why>
 ```
+
+A still-open decision only trying it could settle opens its bullet with the tag, as `grill.md`
+says.
 
 Show them whole, beside the entry. They are never committed, so they may hold what the public entry
 can't, but never a password, token or key: they are plain text, and a later session reads them.
