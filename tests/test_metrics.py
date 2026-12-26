@@ -2220,10 +2220,10 @@ def test_ready_split_parts_sum_to_ready_wait() -> None:
 
 @pytest.mark.portable
 def test_lead_trailer_writes_the_split_after_ready_wait() -> None:
-    """308 R2, 343 R7: the six `wait_*` fields right after `ready_wait=`, `wait_gate` between
-    `wait_train` and `wait_slot`, whole minutes, `wait_rest` the minutes left so the six add up to
-    `ready_wait`; read back under `lead`. Without a split the line is as it was, and `LEAD_PARTS`
-    is unchanged."""
+    """308 R2, 343 R7: the split's `wait_*` fields right after `ready_wait=`, in its order (here a
+    six-cause split of `metrics.READY_CAUSES`), `wait_gate` between `wait_train` and `wait_slot`,
+    whole minutes, `wait_rest` the minutes left so they add up to `ready_wait`; read back under
+    `lead`. Without a split the line is as it was, and `LEAD_PARTS` is unchanged."""
     parts = {"lead": 9000, "queued": 600, "agents": 3600, "idle": 1800,
              "ready_wait": 1800, "landing": 1200}  # fmt: skip
     split = {"checks": 290, "asked": 310, "train": 600, "gate": 120, "slot": 0, "rest": 480}
@@ -2299,7 +2299,7 @@ def test_idle_split_parts_sum_to_idle() -> None:
         "slot": 0,
         "rest": 600,
     }
-    # Idle of 0: five zeros that add up to it.
+    # Idle of 0: a zero for each cause, adding up to it.
     full = [(_t(0), _t(100))]
     got = metrics.idle_split(first, ready, full, both, 600, 600)
     assert got == dict.fromkeys(metrics.IDLE_CAUSES, 0)
@@ -2307,8 +2307,9 @@ def test_idle_split_parts_sum_to_idle() -> None:
 
 @pytest.mark.portable
 def test_lead_trailer_writes_the_idle_split_after_idle() -> None:
-    """343 R2: the five `idle_*` fields right after `idle=`, whole minutes rounded cumulatively,
-    `idle_rest` the minutes the other four leave, so they read back adding up to `idle`; without
+    """343 R2: the split's `idle_*` fields right after `idle=` (here five of
+    `metrics.IDLE_CAUSES`), whole minutes rounded cumulatively, `idle_rest` the minutes the others
+    leave, so they read back adding up to `idle`; without
     `idle` the line is today's text."""
     parts = {"lead": 9000, "queued": 600, "agents": 3600, "idle": 1800,
              "ready_wait": 1800, "landing": 1200}  # fmt: skip
@@ -2349,15 +2350,16 @@ def test_lead_trailer_writes_the_idle_split_after_idle() -> None:
 
 @pytest.mark.portable
 def test_every_lead_cause_field_is_documented() -> None:
-    """343 R11: REFERENCE.md's *Metrics* and the module's contract name every `idle_<cause>` and
-    `wait_<cause>` field, and the coverage word a failed idle split leaves."""
+    """343 R11: the module's contract names every `idle_<cause>` and `wait_<cause>` field, and it
+    and REFERENCE.md's *Metrics* the coverage word a failed idle split leaves. REFERENCE.md's
+    naming of each field is `test_reference_names_every_wait_and_idle_cause`'s (605)."""
     reference = (ROOT / "docs" / "REFERENCE.md").read_text(encoding="utf-8")
     fields = [f"idle_{c}" for c in metrics.IDLE_CAUSES] + [
         f"wait_{c}" for c in metrics.READY_CAUSES
     ]
-    for name, text in (("REFERENCE.md", reference), ("metrics.py", metrics.__doc__)):
-        missing = [f for f in [*fields, "idle_split=failed"] if f"`{f}`" not in text]
-        assert not missing, f"{name} doesn't name {missing}"
+    missing = [f for f in [*fields, "idle_split=failed"] if f"`{f}`" not in metrics.__doc__]
+    assert not missing, f"metrics.py doesn't name {missing}"
+    assert "`idle_split=failed`" in reference
 
 
 # ---------------------------------------------------------------- what ran underneath (170)

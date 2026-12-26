@@ -348,8 +348,8 @@ reviewing, and deciding whether to escalate.
   hold autopilot recorded in its `runs/autopilot.md`),
   recorded as `Sdlc-Landed: by=auto` on the change's commit and never as your review. Otherwise
   its one question shows what your yes approves, for each change: each acceptance check's name
-  and command, with a warning under one that names `git merge-base` (a signal too), each one not
-  already passed (shown as passed otherwise) run then through
+  and command, with a warning under one that names `git merge-base` or greps a phrase in a doc
+  line by line (a signal too), each one not already passed (shown as passed otherwise) run then through
   `factory.py accept` behind the harness's own prompt (a failure stops that change and those after
   it, and a rebased change runs its acceptance checks again, by the loop itself: unattended only
   for the commands your yes showed, or, for one changed since, when every added or edited command

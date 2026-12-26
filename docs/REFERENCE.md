@@ -1929,7 +1929,9 @@ train has it stacked, the commit below its own, which the factory passes as
 `accept --base <commit>` (refused unless it is an ancestor of `HEAD`). With no base found the
 variable is unset. A check that compares with where the change began names `"$SDLC_BASE"`; one
 whose command names `merge-base` is warned about (the `warnings` of `checks`, `accept` and the
-landing's question) and runs as before. `/sdlc:ship` lists them after the gate, shows each
+landing's question) and runs as before, as is one that greps a phrase of two or more words in a
+`.md` file line by line, which a rewrap fails or, negated, can't fail: join the file's whitespace
+first, `tr -s '[:space:]' ' ' < <file> | grep -qF '…'`. `/sdlc:ship` lists them after the gate, shows each
 command, then runs `accept`, which no skill and no setup allow rule ever pre-approves: an agent may
 have written them, so a person sees them and answers the prompt. A factory build differs: its
 `precheck` runs a change's acceptance checks under the build's yes, only when every command is on the

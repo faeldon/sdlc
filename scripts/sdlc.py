@@ -2031,11 +2031,113 @@ MERGE_BASE_WARNING = (
     'change, so it can fail as stacked: compare against "$SDLC_BASE", the commit the change\'s '
     "own work sits on"
 )
+# A check grepping a phrase in a doc line by line fails on a rewrap, or, negated, can't fail
+# (605): warned, never refused.
+PHRASE_GREP_WARNING = (
+    "greps a phrase in a .md file line by line, so a rewrap can fail it, or, negated, it can't "
+    "fail: join the file's whitespace first, tr -s '[:space:]' ' ' < <file> | grep -qF '…'"
+)
+# A `grep` option taking the next word as its value, so it is never read as a pattern or a file.
+GREP_VALUE_OPTIONS = {"-e", "-f", "-m", "-A", "-B", "-C", "-d", "-D", "--regexp", "--file",
+                      "--max-count", "--context", "--before-context",
+                      "--after-context"}  # fmt: skip
+SHELL_SEPARATORS = {"&&", "||", ";", "&", "(", ")", "{", "}"}
+
+
+def _greps_a_phrase(command: str) -> bool:
+    """Whether an `sh` block greps a phrase (a pattern holding whitespace between two words) in a
+    `.md` file line by line: the grep names the file or reads it by `<`, or reads a pipe some
+    earlier stage fed the file, with no `tr` of whitespace or newlines between. A heuristic for a
+    warning (605): a line shell can't split is passed over, never guessed at."""
+    text = re.sub(r"\\\n", " ", command)
+    for line in text.splitlines():
+        lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        try:
+            tokens = list(lexer)
+        except ValueError:
+            continue
+        pipelines: list[list[list[str]]] = [[[]]]
+        for token in tokens:
+            if token in SHELL_SEPARATORS:
+                pipelines.append([[]])
+            elif token == "|":
+                pipelines[-1].append([])
+            else:
+                pipelines[-1][-1].append(token)
+        if any(_pipeline_greps_a_phrase(p) for p in pipelines):
+            return True
+    return False
+
+
+def _pipeline_greps_a_phrase(stages: list[list[str]]) -> bool:
+    """`_greps_a_phrase()` for one pipeline, its stages in order: `fed` while the pipe carries a
+    doc's lines as they are, until a `tr` joins them."""
+    fed = False
+    for stage in stages:
+        words = [w for w in stage if w != "!" and not re.match(r"^\w+=", w)]
+        if words and words[0] == "git":  # `git grep`
+            words = words[1:]
+        if not words:
+            continue
+        if words[0] in {"tr", "echo", "printf"}:  # joins the lines, or names a file unread
+            fed = False
+            continue
+        if words[0] in {"grep", "egrep", "fgrep"}:
+            files = _grep_phrase_files(words[1:])
+            if files is not None and (any(_is_doc(f) for f in files) or (fed and not files)):
+                return True
+        fed = fed or any(_is_doc(w) for i, w in enumerate(words) if words[i - 1 : i] != [">"])
+    return False
+
+
+def _is_doc(word: str) -> bool:
+    return word.lower().endswith(".md")
+
+
+def _grep_phrase_files(args: list[str]) -> list[str] | None:
+    """The files a `grep` reads (a `<` redirect's included), when its pattern holds a phrase,
+    else None."""
+    patterns: list[str] = []
+    rest: list[str] = []
+    ended = False
+    i = 0
+    while i < len(args):
+        word = args[i]
+        if word == "<" and i + 1 < len(args):
+            rest.append(args[i + 1])
+            i += 2
+            continue
+        if word in {">", ">>", "2>"}:
+            i += 2
+            continue
+        if not ended and word == "--":
+            ended = True
+        elif not ended and word.startswith("--regexp="):
+            patterns.append(word.split("=", 1)[1])
+        elif not ended and word in GREP_VALUE_OPTIONS:
+            if word in {"-e", "--regexp"} and i + 1 < len(args):
+                patterns.append(args[i + 1])
+            i += 1
+        elif not ended and re.match(r"^-[A-Za-z]*e$", word) and len(word) > 2:
+            patterns.append(args[i + 1] if i + 1 < len(args) else "")
+            i += 1
+        elif not ended and word.startswith("-") and word != "-":
+            pass
+        else:
+            rest.append(word)
+        i += 1
+    if not patterns and rest:
+        patterns, rest = [rest[0]], rest[1:]
+    if not any(re.search(r"\S\s+\S", p) for p in patterns):
+        return None
+    return rest
 
 
 def acceptance(folder: Path) -> dict:
     """A change's acceptance checks, in file order, what's wrong with its checks.md, and the
-    `warnings`, one for each check naming `merge-base` (`MERGE_BASE_RE`), which never refuse.
+    `warnings`, one for each check naming `merge-base` (`MERGE_BASE_RE`) or grepping a phrase in a
+    doc line by line (`_greps_a_phrase()`), both said in one line, which never refuse.
     A check whose section sets its own limit holds it as `timeout`; `_limited()` fills in the
     rest. Never raises: an unreadable or malformed file is a problem, and a section with one is
     left out."""
@@ -2095,8 +2197,11 @@ def acceptance(folder: Path) -> dict:
             continue
         own = {} if limit is None else {"timeout": limit}
         out["checks"].append({"name": name, "command": blocks[0], **own})
-        if MERGE_BASE_RE.search(blocks[0]):
-            out["warnings"].append(f"{CHECKS}: ## {name}: {MERGE_BASE_WARNING}")
+        shapes = ((MERGE_BASE_WARNING, MERGE_BASE_RE.search(blocks[0])),
+                  (PHRASE_GREP_WARNING, _greps_a_phrase(blocks[0])))  # fmt: skip
+        said = [w for w, hit in shapes if hit]
+        if said:
+            out["warnings"].append(f"{CHECKS}: ## {name}: {'; it also '.join(said)}")
     return out
 
 

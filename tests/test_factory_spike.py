@@ -558,8 +558,10 @@ def test_a_spike_row_holds_only_names_and_numbers(tmp_path, capsys, monkeypatch)
     [row] = _rows(root)
     assert set(row) == {"seed", "started", "ended", "kept", "base", "figures", "why"}
     assert row["figures"] is None and "sdlc-spike" in row["why"], row
+    # `why` alone may hold a `/`, the spike's branch; it is held to naming no path on the machine,
+    # as is the whole row.
     assert "/" not in json.dumps({k: v for k, v in row.items() if k != "why"})
-    _no_path(row["why"], tmp_path)
+    _no_path(json.dumps(row), tmp_path)
     figures = {"sessions": 1, "elapsed": 12, "agent": 8, "in": 3, "cache_create": 35,
                "cache_read": 3500, "out": 35}  # fmt: skip
     real = factory._sdlc

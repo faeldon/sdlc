@@ -232,8 +232,9 @@ def test_patch_records_what_the_round_is_sent_and_nothing_else(
 
 def test_patch_tasks_run_only_in_turn(tmp_path, capsys) -> None:
     """R11: each patch task runs only at the step `patch-verdicts` names, the builder's prompt
-    naming each answer with its words, the kept lines and the direction's words, and asking for a
-    `BUILT` line; their purposes are the existing ones. That each is refused under autopilot is
+    naming each answer with its words and the direction's words, and asking for a `BUILT` line;
+    their purposes are the existing ones. A kept line in the prompt is the `patch` case's in
+    `test_prompts.py`, and that each is refused under autopilot
     `test_autopilot.py::test_autopilot_never_runs_a_patch_round`'s (502 R18)."""
     root = _ready(tmp_path, LEDGER + WORDS)
     folder = _folder(root)

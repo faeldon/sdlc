@@ -553,9 +553,9 @@ def _models_line(level: str, out: dict) -> str:
 
 
 def test_the_build_preview_names_each_roles_model_and_effort(tmp_path, capsys) -> None:
-    """454 R9: each `Models, <level>:` line names every role's model and effort; the builder on
-    Fable, by `--model fable` or by the base branch's `[models]`, adds a `Fable:` line naming it
-    and what Fable spends; with no role on Fable there is none."""
+    """454 R9: each `Models, <level>:` line names every role's model and effort; a role on Fable,
+    the builder by `--model fable` or another role by the base branch's `[models]`, adds a
+    `Fable:` line naming it and what Fable spends; with no role on Fable there is none."""
     root = _change(tmp_path, 1, "plan")
     out = _preview(root, capsys)
     lines = out["preview"].splitlines()

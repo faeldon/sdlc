@@ -12261,7 +12261,8 @@ def accept_share(machine: dict) -> int:
 
 def check_warnings(root: Path, folder: Path) -> list[str]:
     """The warnings `sdlc.py checks` of this factory's own version gives change `folder`'s
-    acceptance checks (511 R8), one for each check naming `merge-base`: never parsed here. None
+    acceptance checks (511 R8), one for each check naming `merge-base` or grepping a phrase in a
+    doc line by line (605): never parsed here. None
     with no `checks.md`, or when the call fails, which is never a refusal."""
     if not (folder / "checks.md").is_file():
         return []

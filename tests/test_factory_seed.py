@@ -659,7 +659,7 @@ def test_a_seeds_preview_names_the_docs_round_its_question_names(
 @needs_uv
 def test_seed_start_takes_model_fable_as_start_does(tmp_path, capsys, monkeypatch) -> None:
     """454 R8, R9: the seed form's `--model fable` shows the builder on Fable at its effort, in
-    its question and preview, writing only `shown`; refused under autopilot."""
+    its question and preview, writing no Fable record; refused under autopilot."""
     root, folder = _seeded(tmp_path, capsys, tier=1)
     code, out = _run(capsys, factory.cmd_seed_start, root, IDEA, "build", "fable")
     assert code == 0, out
@@ -1320,7 +1320,8 @@ def test_a_held_seed_opens_with_depends_on_and_no_builder_run(
     draft = (folder / "intent.md").read_text(encoding="utf-8")
     (folder / "intent.md").write_text(draft.replace("depends_on:\n", "depends_on: [007]\n"),
                                       encoding="utf-8", newline="\n")  # fmt: skip
-    monkeypatch.setattr(factory, "_claude", Session())
+    session = Session()
+    monkeypatch.setattr(factory, "_claude", session)
     code, out = _run(capsys, factory.cmd_seed_spec, root, IDEA, None, False)
     assert code == 0, out
     code, out = _run(capsys, factory.cmd_seed_start, root, IDEA, "build")
@@ -1349,6 +1350,7 @@ def test_a_held_seed_opens_with_depends_on_and_no_builder_run(
     meta = factory.run_records.frontmatter((change / "intent.md").read_text(encoding="utf-8"))
     assert (meta["stage"], meta["depends_on"]) == ("design", "[007]"), meta
     assert factory.run_records.held(change) == ["007"]
+    assert len(session.calls) == 1, "the spec-writer's session alone: no builder (605)"
 
 
 def test_a_held_seeds_run_carries_the_round_check(tmp_path, capsys) -> None:
@@ -2502,20 +2504,18 @@ NOTES_RE = re.compile(
 # and what files, moves, puts back and removes a seed's (545 R14). "" is the module's docstring.
 NOTES_CODE = {
     FACTORY_PY: {
-        "seed_spec_prompt", "cmd_seed_spec", "_task", "_task_prompt", "cmd_agent", "cmd_seed",
+        "seed_spec_prompt", "cmd_seed_spec", "_task_prompt", "cmd_agent", "cmd_seed",
         "cmd_seed_start", "seed_preview", "cmd_start", "_shown_refusals", "cmd_open_seed",
-        "SEED_NOTES", "_notes", "notes_part", "notes_refusal", "filed_notes",
+        "SEED_NOTES", "notes_part", "notes_refusal", "filed_notes",
         "remove_filed_notes", "seeds_notes",
         # A spike's brief names the notes, its question previews them, its end appends (584 R9).
         "_spike_brief", "_spike_question", "_spike_append",
     },
     ROOT / "scripts" / "run_records.py": {"FILED_NOTES", "CHANGE_NOTES", "joined_notes"},
     ROOT / "scripts" / "sdlc.py": {
-        "cmd_config", "filed_notes", "read_notes", "write_notes", "notes_unignored", "notes_paths",
-        "remove_filed_notes", "seeds_named", "cmd_inbox_commit", "cli_inbox_commit",
-        "_inbox_commit", "cmd_take_notes", "cli_take_notes", "notes_to_return", "return_notes",
-        "cmd_drop", "notes_beside", "move_notes", "seed_notes", "cmd_entries", "cli_entries",
-        "_inbox_issues",
+        "cmd_config", "filed_notes", "notes_paths", "remove_filed_notes", "cmd_inbox_commit",
+        "cli_inbox_commit", "_inbox_commit", "cmd_take_notes", "cli_take_notes", "notes_to_return",
+        "return_notes", "cmd_drop", "move_notes", "seed_notes", "cmd_entries", "cli_entries",
     },
     ROOT / "scripts" / "closing.py": {"_step_remove_notes"},
     # The register on GitHub issues posts a seed's notes on its issue (558 R14).
@@ -2544,7 +2544,8 @@ def test_nothing_else_names_the_notes() -> None:
     """486 R12, 545 R14: no prompt file but the spec's, no agent's definition but the
     spec-writer's (502 R18), and no script but the four `NOTES_CODE` lists names the notes: not
     the board, the retrospective, a tracker, `landing.py` or `autopilot.py`. Each of the four names
-    them only in the code listed."""
+    them only in the code listed, and the code listed is all that does (605), so an entry whose
+    code stopped naming them can't let it start again unseen."""
     prompts = FACTORY_PY.parent.parent / "prompts"
     agents = FACTORY_PY.parent.parent / "agents"
     files = [p for p in prompts.glob("*.md") if p.name != "spec.md"]
@@ -2559,7 +2560,7 @@ def test_nothing_else_names_the_notes() -> None:
     assert named == []
     for path, allowed in NOTES_CODE.items():
         users = _names_notes(path)
-        assert users and users <= allowed, (path.name, users - allowed)
+        assert users == allowed, (path.name, users - allowed, allowed - users)
 
 
 # ---------------------------------------------------------------- 558 R18: through `sdlc`

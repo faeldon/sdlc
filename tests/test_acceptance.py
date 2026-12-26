@@ -434,6 +434,57 @@ def test_merge_base_checks_are_warned_never_refused(repo: Path, capsys) -> None:
     assert _read(repo)["warnings"] == []
 
 
+@pytest.mark.parametrize(
+    ("command", "warned"),
+    [
+        ("grep -qF 'reopen a draft' README.md", True),
+        ('grep -q "reopen a draft" docs/GUIDE.md', True),
+        ("! grep -q 'reopen a draft' README.md", True),
+        ("grep -c -e 'reopen a draft' -- README.md", True),
+        ("grep -q 'reopen a draft' < README.md", True),
+        ("sed -n '/Drafts/,/^## /p' README.md | grep -qF 'reopen a draft'", True),
+        ("git grep -q 'reopen a draft' -- README.md", True),
+        ("test -f README.md && grep -qF 'reopen a draft' README.md", True),
+        ("tr -s '[:space:]' ' ' < README.md | grep -qF 'reopen a draft'", False),
+        ("tr '\\n' ' ' < README.md | grep -qF 'reopen a draft'", False),
+        ("grep -qF reopen README.md", False),
+        ("grep -qF 'reopen' README.md", False),
+        ("grep -qF 'reopen a draft' scripts/sdlc.py", False),
+        ("echo README.md | grep -qF 'reopen a draft'", False),
+        ("grep -qF 'reopen a draft", False),
+    ],
+)
+def test_a_phrase_grepped_line_by_line_in_a_doc_is_warned(
+    repo: Path, capsys, command: str, warned: bool
+) -> None:
+    """605: a check that greps a phrase of two or more words in a `.md` file without first joining
+    the file's whitespace gets one warning, naming the fix, `tr -s '[:space:]' ' '`; a one-word
+    grep, a grep of a file that isn't `.md`, or one that reads the file joined is not warned.
+    Like the `merge-base` warning it is never a problem: `accept` judges the check by its exit."""
+    _git(repo, "checkout", "-q", "-b", NAME)
+    _write(repo, _checks(_check("Phrase", command)))
+    found = _read(repo)
+    assert found["problems"] == [] and len(found["checks"]) == 1, found
+    if not warned:
+        assert found["warnings"] == [], found
+        return
+    [warning] = found["warnings"]
+    assert warning.startswith("checks.md: ## Phrase: "), warning
+    assert "tr -s '[:space:]' ' '" in warning and "rewrap" in warning, warning
+    code, out = _cmd(capsys, sdlc.cmd_checks, repo)
+    assert code == 0 and out["warnings"] == [warning], out
+
+
+def test_a_check_with_both_shapes_gets_one_warning_naming_both(repo: Path) -> None:
+    """605: a check naming `merge-base` that also greps a phrase in a doc gets one warning carrying
+    both, since the landing shows one warning a check (`landing.warnings_by_check()`)."""
+    _git(repo, "checkout", "-q", "-b", NAME)
+    both = f"{MERGE_BASE_CHECK} && grep -qF 'reopen a draft' README.md"
+    _write(repo, _checks(_check("Both", both)))
+    [warning] = _read(repo)["warnings"]
+    assert "git merge-base" in warning and "tr -s '[:space:]' ' '" in warning, warning
+
+
 # ---------------------------------------------------------------- 529: the limit, and running out
 
 

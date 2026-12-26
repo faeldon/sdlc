@@ -1,5 +1,5 @@
 """The landing's child processes run in the test's own process (349): `factory._sdlc()`'s
-`sdlc.py` call and the train loop's steps (`landing._run_one()`, `landing._run_group()`), each
+`sdlc.py` call and the train loop's steps (`train._run_one()`, `train._run_group()`), each
 through the same `main()` the child would run, under the argv, working directory and environment
 the child would get, and everything put back after.
 
@@ -46,8 +46,7 @@ REAL_PROCESS_TESTS = frozenset(
 )
 
 # The module-level caches a fresh process starts empty, emptied before each call: `(module,
-# name)`, where the module is `sdlc`, `factory`, or one `sdlc` binds by that attribute (`retro`,
-# `board`).
+# name)`, where the module is `sdlc`, `factory`, or one `sdlc` binds by that attribute (`retro`).
 RESET = (
     ("sdlc", "_TRUNKS"),
     ("sdlc", "_COMMON_DIRS"),
@@ -56,10 +55,6 @@ RESET = (
     ("factory", "_COMMON_DIRS"),
     ("factory", "_MAIN_CHECKOUTS"),
     ("factory", "_BASE_FILES"),
-    ("board", "_HISTORY"),
-    ("board", "_PULLS"),
-    ("board", "_PULLS_READING"),
-    ("board", "_ISSUES"),
     ("retro", "_READERS"),
 )
 # The module-level names bound to an empty value that are no cache, each with its reason;
@@ -74,6 +69,12 @@ EXEMPT = {
     "_LAST_READING": "rewritten by `_read_memory()` with each reading, before any reader takes it",
     "factory": "a binding, set to `factory.py`'s globals as the module loads",
     "sdlc": "a binding, set to `sdlc.py`'s globals as the module loads",
+    # `board.py`'s caches: `sdlc.py` binds no `board`, and loads it afresh for each `board` call
+    # (`_load_board()`), so each call starts them empty (605).
+    "_HISTORY": "board.py's, loaded afresh by each `board` call",
+    "_PULLS": "board.py's, loaded afresh by each `board` call",
+    "_PULLS_READING": "board.py's, loaded afresh by each `board` call",
+    "_ISSUES": "board.py's, loaded afresh by each `board` call",
 }
 
 _DEPTH = [0]
@@ -238,8 +239,8 @@ def _step(factory, sdlc, main: Path, argv: list[str], cwd: Path) -> tuple[int, s
 
 
 def step_stand_ins(factory, sdlc):
-    """`landing._run_one()` and `landing._run_group()` run in-process, through `factory.main()`
-    under `landing._run_env(main)`, in the loop's own shapes (R3). A group's members run one
+    """`train._run_one()` and `train._run_group()` run in-process, through `factory.main()`
+    under `train._run_env(main)`, in the loop's own shapes (R3). A group's members run one
     after another: the working directory and the streams are the process's own."""
 
     def _run_one(main: Path, argv: list[str], cwd: Path):

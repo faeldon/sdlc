@@ -119,7 +119,7 @@ def test_runs_once_from_main_after_the_push_and_before_the_cleanup(
     tmp_path, capsys, monkeypatch
 ) -> None:
     """R2, R8: `{id}` filled, `!` dropped, run from the main checkout once, between the push and
-    the cleanup; the record is `pending` while it runs and holds nothing once it is done."""
+    the cleanup; the record is `deploying` while it runs and holds nothing once it is done."""
     remote = tmp_path / "remote.git"
     cleanup = f"close_cleanup = 'echo cleanup >> \"{tmp_path}/log\"'\nclose_cleanup_runs = true\n"
     root = _repo(tmp_path, _script(tmp_path, "") + cleanup + '[git]\npush = ["close"]\n')

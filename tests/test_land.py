@@ -235,6 +235,11 @@ def test_every_module_cache_is_reset_or_named() -> None:
     unnamed = [(f, n) for f, n in _module_empties() if n not in named]
     assert unnamed == [], "reset it in in_process.RESET, or name why not in EXEMPT"
     assert reset <= {n for _, n in _module_empties()}, "a reset name no script binds any more"
+    # 605: a module `sdlc` doesn't bind is passed over by every call, so its reset does nothing.
+    unbound = sorted(
+        {m for m, _ in in_process.RESET if in_process._bound(factory, sdlc, m) is None}
+    )
+    assert unbound == [], f"RESET names a module sdlc never binds: {unbound}"
     sdlc._TRUNKS[Path("/nowhere")] = "main"
     sdlc.retro._READERS[("x",)] = ({}, {})
     # 385 R7, R9: each script's per-process constants.

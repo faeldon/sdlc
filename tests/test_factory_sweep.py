@@ -256,24 +256,32 @@ def _calls(paths: list[Path]) -> tuple[dict[str, set[str]], dict[str, str]]:
                     for sub in ast.walk(node)
                     if isinstance(sub, ast.Name) and isinstance(sub.ctx, ast.Store)
                 }
+                # An attribute called, `run_records.owed()`, is never a local, whatever it shares
+                # a name with (605).
+                attrs = set()
                 for sub in ast.walk(node):
                     if isinstance(sub, ast.Call):
                         fn = sub.func
-                        called.add(fn.id if isinstance(fn, ast.Name) else getattr(fn, "attr", ""))
+                        if isinstance(fn, ast.Name):
+                            called.add(fn.id)
+                        else:
+                            attrs.add(getattr(fn, "attr", ""))
                     # A function passed by name, as `map(fn, …)` takes one.
                     elif isinstance(sub, ast.Name) and isinstance(sub.ctx, ast.Load):
                         called.add(sub.id)
-                graph.setdefault(node.name, set()).update(called - local)
+                graph.setdefault(node.name, set()).update((called - local) | attrs)
                 source[node.name] = source.get(node.name, "") + ast.get_source_segment(text, node)
     return graph, source
 
 
 def test_the_loop_never_reads_owed() -> None:
     """435 R4: no loop step reads the owed record: `run_state.py` never names it, nor does any
-    function `cmd_verdicts` or `cmd_agent` reaches."""
+    function `cmd_verdicts` or `cmd_agent` reaches, `run_records.py`'s included, which both
+    scripts load and which holds its reader, `owed()` (605)."""
     run_state = (SCRIPTS / "run_state.py").read_text(encoding="utf-8")
     assert "OWED" not in run_state and "owed.md" not in run_state
-    graph, source = _calls(sorted(SCRIPTS.glob("*.py")))
+    records = SCRIPTS.parents[2] / "scripts" / "run_records.py"
+    graph, source = _calls([*sorted(SCRIPTS.glob("*.py")), records])
     # A script's `main()` is its process's entry, which no step calls: a graph by name reaches it
     # only through another module's function of the same name as one that does.
     seen, todo = {"main"}, ["cmd_verdicts", "cmd_agent", "loop_state"]
@@ -285,7 +293,7 @@ def test_the_loop_never_reads_owed() -> None:
         todo += graph[name]
     naming = sorted(n for n in seen if "OWED" in source[n] or "owed.md" in source[n])
     assert not naming, f"the loop reaches what names the owed record: {naming}"
-    assert "_record_owed" in graph, "the graph is read"
+    assert "_record_owed" in graph and "owed" in graph, "the graph is read"
 
 
 # ---------------------------------------------------------------- R5–R8: `factory.py sweep`

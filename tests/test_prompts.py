@@ -719,7 +719,7 @@ PROSE = (
     "Your draft is missing one of these",
     "A landing train stacks",
     "Review landing round",
-    "Verify landing round",
+    "Arbitrate landing round",
     "from the commit this round rebased the change onto",
     "Weigh each open default",
     "These have no options yet",
@@ -739,9 +739,12 @@ PROSE = (
 
 @needs_files
 def test_no_prompt_prose_in_the_script() -> None:
-    """164 R1: no sentence a prompt sends is left in `factory.py`."""
+    """164 R1: no sentence a prompt sends is left in `factory.py`. Each sentence named is one a
+    prompt file still sends (605), so a prompt reworded can't leave an entry that checks nothing."""
     source = SCRIPT.read_text(encoding="utf-8")
     assert [p for p in PROSE if p in source] == []
+    sent = " ".join(p.read_text(encoding="utf-8") for p in PROMPTS.glob("*.md"))
+    assert [p for p in PROSE if p not in sent] == []
 
 
 @needs_files
@@ -965,8 +968,9 @@ def test_every_builder_prompt_names_the_approved_versions(tmp_path, monkeypatch)
 
 @needs_files
 def test_a_ledger_with_no_version_sends_todays_prompt(tmp_path, monkeypatch) -> None:
-    """274 R5: a ledger whose decided lines carry no version sends each builder prompt as the
-    recorded copy has it."""
+    """274 R5: a ledger whose decided lines carry no version sends the build, upgraded, fix and
+    rework prompts as their recorded copies have them, and the restart and decided ones naming no
+    version."""
     c = Case(tmp_path, monkeypatch)
     c.ledger = [{**VERSIONED[0], "answer": "approved", "version": None}]
     told = _builder_prompts(c)
