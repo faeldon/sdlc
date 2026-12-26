@@ -88,17 +88,6 @@ After: 2026-12-26-7
 Theme: landing
 Raised 2026-12-26.
 
-## [2026-12-26-15] [idea] Groom the register: refresh, retire and group seeds against the code as it is now
-
-`/sdlc:idea --groom` reads each open seed against the code as it stands and proposes, behind one
-approval, which to reword (names and lines that moved, work a landed change already did), which to
-retire (superseded, stale, duplicate) and which to retag, and which to build together, as
-`/sdlc-factory:build <ids>` groups by the files they share. Status says `Groom due` once enough
-changes have landed since the last groom and seeds name code that has changed since they were
-filed. Old seeds drift as the code changes, and re-checking them by hand is slow.
-Theme: register
-Raised 2026-12-26.
-
 ## [2026-12-26-17] [idea] Warn before the remote gate's Actions budget runs out, and ask to raise it
 
 When the private mirror's Actions budget is spent, GitHub refuses every remote gate and each
@@ -320,3 +309,9 @@ Paths: plugins/factory/skills/build/SKILL.md
 Cost: S
 Value: low
 Raised by: 608-grilling-marks-a-spike
+
+## [2026-12-26-48] [idea] Refuse an option-shaped or invalid `git.base` in `_resolve_trunk()`
+
+Left undone by 591-groom-the-register, carried forward when it landed: pre-existing: scripts/sdlc.py:832: `_resolve_trunk()` accepts any `git.base` string, so an option-shaped value (for example `--output=<file>` on `git log`/`git diff`) reaches every git call that passes `trunk` positionally. Refuse a base that `git check-ref-format --branch` rejects, or that starts with `-`, as a config problem.
+See .sdlc/work/591-groom-the-register/notes.md in its commit.
+Raised 2026-12-26.
