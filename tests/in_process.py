@@ -62,7 +62,10 @@ RESET = (
 EXEMPT = {
     "COMMANDS": "filled at import, by each `@command`",
     "LOOP_MARKERS": "put back after each call, as the call found it",
-    "_GIT_MEMO": "a step starts with none and leaves the parent's emptied, as a process does",
+    # Two scripts' memos by one name (609): each call starts with none, as a process does.
+    "_GIT_MEMO": "factory.py's: a step starts with none and leaves the parent's emptied; "
+    "sdlc.py's: none outside `git_memo()`, which only retro.py's calls open and which sets it "
+    "back to none on the way out, an exception included",
     "_LOCK_DEPTH": "checked: a call is refused while it shows `_main_lock()` held",
     "RETIRED_KEYS": "a constant table no code writes",
     "_READING": "cleared by `_read_memory()` before each memory reading it keeps",

@@ -1749,8 +1749,11 @@ def test_sdlcs_reasons_and_newest_round_are_the_factorys(tmp_path: Path) -> None
 )
 def test_a_shell_edit_is_known_by_its_command(command: str, writes: bool) -> None:
     """R3: a `Bash` command writes a file by the named shapes alone; 423: a `PowerShell` one by
-    its cmdlets too."""
+    its cmdlets too. A cmdlet row is read as a `PowerShell` call as well (609): `PS_WRITES`
+    applies to either tool."""
     assert metrics._shell(command, None)[0] is writes
+    if command.split()[0].lower() in metrics.PS_WRITES:
+        assert metrics._shell(command, None, "PowerShell")[0] is writes
 
 
 @pytest.mark.parametrize(

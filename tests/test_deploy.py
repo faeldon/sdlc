@@ -693,6 +693,32 @@ def test_a_rerun_beside_a_running_deploy_runs_nothing(tmp_path, capsys, monkeypa
     assert _record(root) == before and _log(tmp_path) == []
 
 
+def test_a_deploy_whose_lock_is_held_at_its_close_commit_is_stopped(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """488 R5, 609: with another process holding the change's deploy lock as its `Close` commit
+    is made, the record is written stopped, with no exit, its command and why "its lock couldn't
+    be taken", the report says the same, and nothing runs."""
+    root = _repo(tmp_path, _script(tmp_path, ""))
+    _, branch = _shipped(root)
+    fd = _held(root, branch)
+    try:
+        code, out = _close(root, capsys, monkeypatch)
+    finally:
+        os.close(fd)
+    assert code == 0, out
+    want = {
+        "state": "stopped",
+        "exit": None,
+        "command": f'sh "{tmp_path}/deploy.sh" 001',
+        "why": "its lock couldn't be taken",
+    }
+    assert out["deploy"] == want
+    entry = _record(root)[branch]
+    assert {k: v for k, v in entry.items() if k != "at"} == want, entry
+    assert _log(tmp_path) == [] and "deploy" not in out["done"]
+
+
 @pytest.mark.parametrize(
     "entry",
     [
