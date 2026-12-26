@@ -88,37 +88,6 @@ After: 2026-12-26-7
 Theme: landing
 Raised 2026-12-26.
 
-## [2026-12-26-17] [idea] Warn before the remote gate's Actions budget runs out, and ask to raise it
-
-When the private mirror's Actions budget is spent, GitHub refuses every remote gate and each
-falls back to a full local run until the month resets. Nothing warns before that cliff: on
-2026-12-26 it was found only by a local gate running. Have the remote gate forecast, from the
-budget, this month's usage and the gates actually run, when the budget runs out, and signal a
-fixed line when that is within a few days, which the person sees with the amount to raise it by.
-The person raises it; nothing changes a budget unasked.
-Theme: machine
-Raised 2026-12-26.
-
-## [2026-12-26-20] [nit] `_spike_row()` puts the last 200 characters of the `sdlc.py` output into `why` when `branch-figures` fails.
-
-Raised by the code review of 584-spike-on-a-seed, round 1: plugins/factory/scripts/factory.py:14190: `_spike_row()` puts the last 200 characters of the `sdlc.py` output into `why` when `branch-figures` fails. R12 says a row holds names and numbers only. That text could carry a path or a stack-trace fragment. A fixed phrase such as "branch-figures failed" would keep the row clean.
-
-Theme: robustness
-Paths: plugins/factory/scripts/factory.py
-Cost: S
-Value: med
-Raised by: 584-spike-on-a-seed (correctness)
-
-## [2026-12-26-21] [nit] rebuild the branch and worktree from the seed id rather than reading them back from `state.json`
-
-Raised by the security review of 584-spike-on-a-seed, round 1: plugins/factory/scripts/factory.py:14347: rebuild the branch and worktree from the seed id rather than reading them back from `state.json`
-
-Theme: robustness
-Paths: plugins/factory/scripts/factory.py
-Cost: S
-Value: med
-Raised by: 584-spike-on-a-seed (contract)
-
 ## [2026-12-26-23] [nit] check whether `_post_once()`'s `there()` skip is reachable, and remove it if not
 
 Left undone by 587-pin-what-no-test-proves, filed as a nit when it landed: `register_github._post_once()` (triage's verdict comment) keeps its own `sending` skip, `there()`, which reads `verdicts(home)`, a read of its own, not `plan()`'s view. 587 looked only at `_Run.once()`; whether `there()` can ever find what a lagging listing hides is unchecked.
@@ -314,4 +283,10 @@ Raised by: 608-grilling-marks-a-spike
 
 Left undone by 591-groom-the-register, carried forward when it landed: pre-existing: scripts/sdlc.py:832: `_resolve_trunk()` accepts any `git.base` string, so an option-shaped value (for example `--output=<file>` on `git log`/`git diff`) reaches every git call that passes `trunk` positionally. Refuse a base that `git check-ref-format --branch` rejects, or that starts with `-`, as a config problem.
 See .sdlc/work/591-groom-the-register/notes.md in its commit.
+Raised 2026-12-26.
+
+## [2026-12-26-49] [idea] Harden `_spike_drop_branch()` against a `state.json` `base` that begins with `-`
+
+Left undone by 602-warn-before-actions-budget-runs-out, carried forward when it landed: pre-existing: plugins/factory/scripts/factory.py:14609: `_spike_drop_branch()` still takes `state['base']` from `state.json` and passes it to `git log` as `f"{state['base']}..{branch}"`. If someone edits a `base` to begin with `-`, for example `--output=<path>`, git reads it as an option and writes a file. R17 is guarding against exactly that kind of `state.json` edit, but this change doesn't touch the base. Fix: check `base` against a full hex object id before using it, or put `--end-of-options` before the range.
+See .sdlc/work/602-warn-before-actions-budget-runs-out/notes.md in its commit.
 Raised 2026-12-26.
