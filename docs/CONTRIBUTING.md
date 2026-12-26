@@ -228,6 +228,22 @@ command runs here instead, the attempt saying `Weighed: … so here`; with fewer
 figure, the remote runs first. This repo's gates run minutes against a minute or so of overhead,
 so they stay remote, each attempt saying `Weighed: … so remote` once the figures exist.
 
+The mirror's Actions budget is watched too (602), so a spent one never comes as a surprise. Before
+its push, `remote_gate.py run` reads the mirror owner's budgets and this month's usage report, at
+most once a day (`gh api`, GETs alone, cached in `remote-gate-billing.json` in the git common dir,
+a failed read cached as one), and logs each finished run's billed job minutes in
+`remote-gate-billed.jsonl` beside it. Its forecast takes what's left of the smallest organization
+Actions budget that stops usage, burned at the larger of the last 24 hours' own minutes and the
+report's newest complete day: when that runs out within 3 days and before the month resets, or is
+already spent, the gate's first line is `SDLC-REMOTE-WARN: the gate mirror's Actions budget …`,
+saying when and how much a raise would carry it to the reset, which the factory keeps and
+`sdlc.py status` shows. The read needs a `gh` token with `admin:org` (`gh auth refresh -s
+admin:org`); without it, or on any failed read, no warning is printed and no gate changes. Nothing
+here changes a budget: you raise it on GitHub. Then run `uv run --quiet --group dev python
+tests/remote_gate.py budget --fresh`, which reads again, rewrites the cache and prints what's
+left, the rate a day, the run-out and reset dates and `warn: yes|no`, so the next gate clears the
+warning; `budget` alone prints the same through the cache.
+
 While the remote runs, the factory's gate holds one agent slot of the machine's pool, not a
 gate's share, so other changes' gates and agents start beside it, and its rows of the machine's
 use (`step: remote-gate`) never size a gate that runs here.

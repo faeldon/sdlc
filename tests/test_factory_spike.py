@@ -709,3 +709,32 @@ def test_spike_marks_reads_a_spikes_own_section() -> None:
     assert [(m["question"], m["answered"]) for m in read["marks"]] == [
         ("Does the drawer fit?", True)
     ]
+
+
+# ---------------------------------------------------------------- 602 R17: names from the id
+
+
+@needs_uv
+def test_a_spike_names_its_branch_and_worktree_from_its_id(tmp_path, capsys) -> None:
+    """602 R17 (nit 2026-12-26-21): every reader builds the spike's branch and worktree from its
+    id, never from `state.json`: with the state naming another branch and worktree, both real,
+    the state, the brief and the question's preview name the spike's own, and `--end` removes
+    the spike's own and deletes neither of the others."""
+    root, _ = _begun(tmp_path, capsys)
+    other_tree = root / ".claude" / "worktrees" / "elsewhere"
+    _git(root, "worktree", "add", "-q", "-b", "other-branch", str(other_tree))
+    path = _folder(root) / "state.json"
+    state = json.loads(path.read_text(encoding="utf-8"))
+    state.update(worktree=".claude/worktrees/elsewhere", branch="other-branch")
+    path.write_text(json.dumps(state), encoding="utf-8")
+    code, out = _spike(capsys, root)
+    assert (out["worktree"], out["branch"]) == (_tree(root).as_posix(), BRANCH), out
+    code, out = _spike(capsys, root, "begin")
+    assert code == 0 and (out["worktree"], out["branch"]) == (_tree(root).as_posix(), BRANCH), out
+    asked = _asked(capsys, root)
+    removes = f"Removes: .claude/worktrees/spike-{IDEA} and branch {BRANCH}"
+    assert removes in asked["preview"].splitlines(), asked["preview"]
+    code, out = _run(capsys, factory.cmd_spike, other_tree, IDEA, "end", False)
+    assert code == 0 and out["refusals"] == [], out
+    _cleaned(root)
+    assert other_tree.is_dir() and _git(root, "branch", "--list", "other-branch"), "kept"

@@ -5308,7 +5308,9 @@ def machine_use(home: Path, trunk: str | None = None) -> dict:
     wanted and has, its parts and whether the kernel said critical (464)
     (`run_records.read_reading()`), or None; and `rules`, the note for a `claude` newer than
     the one whose Bash rule matching was rechecked, as the newest per-command session recorded it
-    (`run_records.seen_note()`, 425), or None. And the rooms agents hold (598 R9): `agents`,
+    (`run_records.seen_note()`, 425), or None; and `remote_warning`, the last warning a host's
+    remote printed (`run_records.read_remote_warning()`, 602), or None. And the rooms agents hold
+    (598 R9): `agents`,
     `{used, size}`, the slots live agent holds take inside the agents' room
     (`run_records.slot_range()`) and its size; and `small`, the same over the wide room, which an
     agent's `small` command may take where the base branch's round gates run remotely first
@@ -5323,6 +5325,7 @@ def machine_use(home: Path, trunk: str | None = None) -> dict:
     wide = records.slot_range("agent", machine["slots"], wide=True)
     out = {"slots": machine["slots"], "used": 0, "by_kind": {},
            "by_admission": {"fit": 0, "weight": 0}, "reading": None, "rules": None,
+           "remote_warning": None,
            "agents": {"used": 0, "size": len(room)},
            "small": {"used": 0, "size": len(wide)} if machine["wide"] else None}  # fmt: skip
     where = git_common_dir(home)
@@ -5351,6 +5354,10 @@ def machine_use(home: Path, trunk: str | None = None) -> dict:
         )
     with suppress(OSError, UnicodeDecodeError):
         out["rules"] = records.seen_note((where / records.CLAUDE_SEEN).read_text(encoding="utf-8"))
+    with suppress(OSError, UnicodeDecodeError):
+        out["remote_warning"] = records.read_remote_warning(
+            (where / records.REMOTE_WARNING).read_text(encoding="utf-8")
+        )
     return out
 
 
@@ -17221,7 +17228,9 @@ def print_status(a: dict) -> None:
     # own.
     reading = ((m := a.get("machine")) or {}).get("reading") or {}
     culprit = culprit_line(reading)
-    if m and (m["used"] or m.get("rules") or culprit):
+    # 602: and while a host's remote last warned, its warning, dated so an old one never reads as
+    # current.
+    if m and (m["used"] or m.get("rules") or culprit or m.get("remote_warning")):
         kinds = ", ".join(f"{k} {n}" for k, n in m["by_kind"].items())
         by = m["by_admission"]
         r = m.get("reading") or {}
@@ -17255,6 +17264,9 @@ def print_status(a: dict) -> None:
             print(f"    {culprit}")
         if m.get("rules"):
             print(f"    ⚠  {m['rules']}")
+        if warned := m.get("remote_warning"):
+            age = time.time() - run_records._run_time(warned["at"]).timestamp()
+            print(f"    ⚠  [commands] {warned['remote']} warns: {warned['text']} · {_ago(age)} ago")
 
     # Left out where releasing isn't set up and nothing has landed: most repos, most of the time.
     rel = a.get("release")

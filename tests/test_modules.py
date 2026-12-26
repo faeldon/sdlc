@@ -3041,7 +3041,8 @@ def test_the_readme_names_cores_reads_of_the_factory() -> None:
     assert f"\n{CORES_READS_HEADING}\n" in mechanism, "the section isn't under ## Mechanism"
     section = mechanism.split(f"\n{CORES_READS_HEADING}\n", 1)[1].split("\n#", 1)[0]
     names = ("AUTOPILOT_STATE", "AUTOPILOT_RUN_LOCK", ".sdlc/reports/autopilot/", "TRAIN_STATE",
-             "TRAIN_LOG", "SUPERVISOR_LEDGER", "CLAUDE_SEEN", "HOLD_NAME", "MACHINE_READING",
+             "TRAIN_LOG", "SUPERVISOR_LEDGER", "CLAUDE_SEEN", "REMOTE_WARNING", "HOLD_NAME",
+             "MACHINE_READING",
              "BUSY_GLOB", "runs/owed.md", "runs/step.md", "runs/land-step.md", "train_of()",
              "missing owed record", ".sdlc/reports/seeds/", ".sdlc/reports/shots/",
              "_vouch()", "_note_cause()", "_take_hold()")  # fmt: skip

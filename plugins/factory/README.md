@@ -480,7 +480,12 @@ build against the spec, and against the plan when there is one.
   gate's share (`remote_pays()`), the attempt saying `Weighed: … so here` where `Remote:` would
   stand, with a `why`; a remote the rule chose says `Weighed: … so remote` right before its
   `Remote:` line. With fewer than 5 of either figure, the remote runs first as it would without
-  the rule, and no `Weighed:` line is written. A bisect's red next to a green ejects
+  the rule, and no `Weighed:` line is written. A remote's last `SDLC-REMOTE-WARN: <text>` line,
+  any host's, is a signal for the person alone (602): `_held_run()` keeps its text, control
+  characters dropped and cut to `WARNING_CUT` (300), in `REMOTE_WARNING` in the git common dir,
+  which a later remote run ending without one removes (one that timed out leaves it); the gate's
+  JSON carries it as `remote_warning`, `check` says it on stderr, and `status` shows it under
+  `■ Machine`. It never changes a verdict, an exit or a record line. A bisect's red next to a green ejects
   the change at fault, its reason naming `bisect_check`; a bisect's pass only settles the bisect,
   never the tip, a `TIP GATE:` or a `gate=` kind, and the new tip is gated by `check` (or
   `land_remote`). The loop
@@ -2022,6 +2027,8 @@ notes both keep:
   (`machine_use()`, 359, 366).
 - **The `claude` version the newest per-command session ran under** (`CLAUDE_SEEN`), for
   `status`'s newer-`claude` note (425).
+- **The last warning a remote printed** (`REMOTE_WARNING`, `SDLC-REMOTE-WARN:`), for `status`'s
+  `⚠` line under `■ Machine` (`read_remote_warning()`, 602).
 - **The owed record each factory command leaves as it ends** (`runs/owed.md`) and the busy locks
   each `agent`, `gate`, `check` and `precheck` holds there for its life (`BUSY_GLOB`, tried
   read-only), for `status`'s and the board's Stalled (`stalled_of()`, `busy_held()`, 435), never

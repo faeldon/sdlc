@@ -61,6 +61,16 @@ into `TIMES_FILE` in the git common dir, and the next scratch commit carries tha
 `TIMES_PATH`, added to the temp index alone, which `split()` reads. With no times kept, the commit
 and the split are as before 576. Measuring never changes an exit and prints nothing.
 
+602: `run`, in every mode, first forecasts the mirror's Actions budget, and when it runs out within
+`WARN_DAYS` and before the month resets, or is spent, prints one of two fixed `WARN_LINE` lines
+first, before the push, its figures alone changing (`forecast()`): the factory keeps the line as a
+note `status` shows. The figures come from the mirror owner's budgets and month's usage, two `gh
+api` GETs made at most once a day and cached in `BILLING_FILE` in the git common dir, a failed
+read cached as one (`billing()`), and from each finished run's billed job minutes, which `poll()`
+logs in `BILLED_FILE` beside it, whatever its verdict. A read that fails, a token without
+`admin:org`, or a forecast that raises prints nothing and changes nothing. `budget [--fresh]`
+prints the figures for the person, `--fresh` reading again. Nothing here ever changes a budget.
+
 docs/CONTRIBUTING.md, *The round gate off this machine*, says how to set it up.
 """
 
@@ -68,6 +78,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import os
 import re
 import secrets
@@ -133,6 +144,34 @@ TIMES_PATH = "tests/remote_gate_times.json"
 TIMES_FILE = "remote-gate-times.json"
 TIME_TAG = "remote-gate-time"
 TIME_LINE = re.compile(rf"^{TIME_TAG} (\d+(?:\.\d+)?) (\S+\.py)$")
+
+# 602: the forecast of the gate mirror's Actions budget. A warning when it runs out within
+# `WARN_DAYS` and before the month resets; `PRICE`, the dollars a billed minute of the Linux
+# standard runner `gate.yml` runs on; the billing read's cache and the gates' own billed-minutes
+# log, both in the git common dir, the log's rows kept `BILLED_KEEP` days; a cache under
+# `BILLING_FRESH` seconds old makes no call; each billing call's timeout.
+WARN_DAYS = 3
+PRICE = 0.006
+BILLING_FILE = "remote-gate-billing.json"
+BILLED_FILE = "remote-gate-billed.jsonl"
+BILLED_KEEP = 40
+BILLING_FRESH = 24 * 60 * 60
+BILLING_TIMEOUT = 10
+WARN_LINE = "SDLC-REMOTE-WARN:"
+# The warning's two fixed lines: only their figures change (R3).
+WARN_SOON = (
+    f"{WARN_LINE} the gate mirror's Actions budget runs out in about {{days}} days, on {{date}}, "
+    "before the month resets on {reset}: raising it by ${amount} would carry it there"
+)
+WARN_SPENT = (
+    f"{WARN_LINE} the gate mirror's Actions budget is spent, so remote gates fall back here "
+    "until {reset}: raising it by ${amount} would carry it there"
+)
+WARN_SHAPE = re.compile(
+    r"^SDLC-REMOTE-WARN: the gate mirror's Actions budget (?:runs out in about \d+\.\d days, on "
+    r"\d{4}-\d{2}-\d{2}, before the month resets on \d{4}-\d{2}-\d{2}|is spent, so remote gates "
+    r"fall back here until \d{4}-\d{2}-\d{2}): raising it by \$\d+ would carry it there$"
+)
 
 # Stood in by the tests.
 clock: Callable[[], float] = time.monotonic
@@ -420,6 +459,21 @@ def check_seconds(run: dict) -> float | None:
     return round(max(spans), 1) if spans and max(spans) >= 0 else None
 
 
+def billed_minutes(run: dict) -> int:
+    """The minutes a finished run is billed (602 R4): the sum, over its jobs with both `startedAt`
+    and `completedAt`, of each job's span rounded up to a whole minute. Raises on a malformed
+    `jobs`, which its caller drops."""
+    total = 0
+    for job in run.get("jobs") or []:
+        if not (job.get("startedAt") and job.get("completedAt")):
+            continue
+        span = dt.datetime.fromisoformat(job["completedAt"]) - dt.datetime.fromisoformat(
+            job["startedAt"]
+        )
+        total += max(0, math.ceil(span.total_seconds() / 60))
+    return total
+
+
 def failure_lines(log: str) -> list[str]:
     """The lines of the gate steps in `gh run view --log-failed`'s `log`, each `<job>\\t<step>\\t
     <timestamp> <line>`, as the step printed them: the prefixes and colours gone. `UNKNOWN STEP`,
@@ -470,6 +524,313 @@ def stale(tail: str, at: dt.datetime) -> bool:
     except ValueError:
         return False
     return (at - stamp).total_seconds() > STALE
+
+
+def month_reset(at: dt.datetime) -> dt.datetime:
+    """When the month `at` falls in resets: 00:00 UTC on the first of the next month."""
+    first = at.astimezone(dt.UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    return (first + dt.timedelta(days=32)).replace(day=1)
+
+
+def _row_at(row: object) -> dt.datetime | None:
+    """A billed-minutes row's `at`, aware, or None when it won't read."""
+    try:
+        at = dt.datetime.fromisoformat(row["at"])  # type: ignore[index]
+    except (KeyError, TypeError, ValueError):
+        return None
+    return at if at.tzinfo is not None else None
+
+
+def _row_minutes(row: object) -> int:
+    minutes = row.get("minutes") if isinstance(row, dict) else None
+    ok = isinstance(minutes, int) and not isinstance(minutes, bool) and minutes >= 0
+    return minutes if ok else 0
+
+
+def billed_rows(path: Path) -> list[dict]:
+    """The billed-minutes rows in the JSON-lines file at `path` whose `at` reads; none when it is
+    missing or unreadable."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return []
+    rows = []
+    for line in text.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and _row_at(row) is not None:
+            rows.append({"at": row["at"], "minutes": _row_minutes(row)})
+    return rows
+
+
+def write_billed(path: Path, rows: list[dict], at: dt.datetime) -> None:
+    """Write `rows` to `path` whole, through a temp file beside it, less those older than
+    `BILLED_KEEP` days at `at`; raises what the write raises, the temp file removed."""
+    keep = at - dt.timedelta(days=BILLED_KEEP)
+    text = "".join(json.dumps(r) + "\n" for r in rows if (_row_at(r) or keep) > keep)
+    temp = path.with_name(f"{BILLED_FILE}.{os.getpid()}.tmp")
+    try:
+        temp.write_text(text, encoding="utf-8", newline="\n")
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def figures(billing: dict, rows: list[dict], at: dt.datetime) -> dict:
+    """The forecast's figures (602 R2) at `at` from `billing` (`{budget, net, through,
+    day_gross}`) and the gates' own billed-minutes `rows`: `left`, the budget less the month's net
+    and `PRICE` times the own minutes since the report's newest day began (the month's start when
+    it has none); `rate`, the larger of `PRICE` times the own minutes of the last 24 hours and the
+    report's newest complete day's gross; `days` left at that rate (None burning nothing, 0
+    spent); `runs_out` and `reset` as ISO dates (`runs_out` None burning nothing); and `raise`,
+    the rate times the days to the reset less what's left, rounded up to whole dollars. Pure."""
+    reset = month_reset(at)
+    through = billing.get("through")
+    if through:
+        since = dt.datetime.combine(dt.date.fromisoformat(through), dt.time(), dt.UTC)
+    else:
+        since = at.astimezone(dt.UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    day_ago = at - dt.timedelta(days=1)
+    own_since = own_day = 0
+    for row in rows:
+        when = _row_at(row)
+        if when is None or when > at:
+            continue
+        minutes = _row_minutes(row)
+        own_since += minutes if when >= since else 0
+        own_day += minutes if when > day_ago else 0
+    left = round(billing["budget"] - billing["net"] - PRICE * own_since, 6)
+    rate = round(max(PRICE * own_day, billing["day_gross"]), 6)
+    to_reset = (reset - at).total_seconds() / 86400
+    days = 0.0 if left <= 0 else left / rate if rate > 0 else None
+    runs_out = (at + dt.timedelta(days=days)).date().isoformat() if days is not None else None
+    return {
+        "left": left, "rate": rate, "days": days, "runs_out": runs_out,
+        "reset": reset.date().isoformat(), "to_reset": to_reset,
+        "raise": math.ceil(round(rate * to_reset - left, 2)),
+    }  # fmt: skip
+
+
+def forecast(billing: dict | None, rows: list[dict], at: dt.datetime) -> str | None:
+    """The warning at `at`, or None (602 R1-R3): None with no `billing`, a rate of 0 with the
+    budget not spent, or a run-out more than `WARN_DAYS` off or at or past the month's reset;
+    else one of the two fixed lines, its figures from `figures()` alone, so nothing a reply said
+    reaches it. Pure."""
+    if billing is None:
+        return None
+    got = figures(billing, rows, at)
+    if got["left"] <= 0:
+        return WARN_SPENT.format(reset=got["reset"], amount=max(1, got["raise"]))
+    if got["days"] is None or got["days"] > WARN_DAYS:
+        return None
+    if at + dt.timedelta(days=got["days"]) >= month_reset(at):
+        return None
+    return WARN_SOON.format(days=f"{got['days']:.1f}", date=got["runs_out"], reset=got["reset"],
+                            amount=got["raise"])  # fmt: skip
+
+
+def _amount(value: object) -> float:
+    """A reply's amount as a float; raises `ValueError` on anything but an int or a float."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise ValueError(f"not an amount: {value!r}")
+    return float(value)
+
+
+def budget_of(reply: object) -> float | None:
+    """The smallest organization-scoped Actions budget whose `prevent_further_usage` is on in the
+    budgets `reply` (602 R8), its product named as `budget_product_sku` or `budget_product_skus`,
+    in any case; None with none. Raises `ValueError` on a reply, or an entry, it can't place."""
+    budgets = reply.get("budgets") if isinstance(reply, dict) else None
+    if not isinstance(budgets, list):
+        raise ValueError("no budgets list")
+    found = []
+    for entry in budgets:
+        if not isinstance(entry, dict):
+            raise ValueError("a budget isn't an object")
+        named = entry.get("budget_product_skus", entry.get("budget_product_sku"))
+        named = [named] if isinstance(named, str) else named
+        if not isinstance(named, list) or not all(isinstance(n, str) for n in named):
+            raise ValueError("a budget's product can't be read")
+        if "actions" not in (n.lower() for n in named):
+            continue
+        if str(entry.get("budget_scope")).lower() != "organization":
+            continue
+        if entry.get("prevent_further_usage") is True:
+            found.append(_amount(entry.get("budget_amount")))
+    return min(found) if found else None
+
+
+def usage_of(reply: object) -> tuple[float, str | None, float]:
+    """From the month's usage `reply` (602 R8): the sum of its Actions items' `netAmount`; its
+    newest day, as an ISO date (None with no Actions item); and the Actions gross of the newest
+    day before that (0 with none). `product` is read in any case, other products skipped. Raises
+    `ValueError` on a reply, or an item, it can't place."""
+    items = reply.get("usageItems") if isinstance(reply, dict) else None
+    if not isinstance(items, list):
+        raise ValueError("no usageItems list")
+    net, gross = 0.0, {}
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(item.get("product"), str):
+            raise ValueError("a usage item can't be placed")
+        if item["product"].lower() != "actions":
+            continue
+        day = dt.date.fromisoformat(str(item.get("date"))[:10]).isoformat()
+        net += _amount(item.get("netAmount"))
+        gross[day] = gross.get(day, 0.0) + _amount(item.get("grossAmount"))
+    through = max(gross) if gross else None
+    before = [day for day in gross if day != through]
+    return round(net, 6), through, round(gross[max(before)], 6) if before else 0.0
+
+
+def parse_billing(budgets: object, usage: object) -> dict | None:
+    """`{budget, net, through, day_gross}` from the two replies, or None when either can't be read
+    or no Actions budget stops usage. Pure."""
+    try:
+        budget = budget_of(budgets)
+        if budget is None:
+            return None
+        net, through, day_gross = usage_of(usage)
+    except (ValueError, TypeError):
+        return None
+    return {"budget": budget, "net": net, "through": through, "day_gross": day_gross}
+
+
+def _gh_env(env: dict[str, str]) -> dict[str, str]:
+    return {**env, "GH_PROMPT_DISABLED": "1", "GH_HOST": GH_HOST}
+
+
+def read_billing(owner: str, env: dict[str, str], at: dt.datetime) -> dict | None:
+    """`owner`'s budgets and its usage for `at`'s UTC year and month, read with two `gh api` GETs
+    to github.com, each within `BILLING_TIMEOUT`, as `parse_billing()` gives them; None when a
+    call fails, times out or replies with what won't read (602 R5-R7)."""
+    paths = (
+        f"organizations/{owner}/settings/billing/budgets",
+        f"organizations/{owner}/settings/billing/usage?year={at.year}&month={at.month}",
+    )
+    replies = []
+    for path in paths:
+        try:
+            done = subprocess.run(
+                ["gh", "api", path, "--hostname", GH_HOST], env=_gh_env(env), capture_output=True,
+                text=True, encoding="utf-8", errors="replace", timeout=BILLING_TIMEOUT,
+            )  # fmt: skip
+            if done.returncode:
+                return None
+            replies.append(json.loads(done.stdout))
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            return None
+    return parse_billing(*replies)
+
+
+def _cached(path: Path, owner: str, at: dt.datetime) -> tuple[bool, dict | None]:
+    """Whether the cache at `path` holds a read of `owner`'s billing in `at`'s month under
+    `BILLING_FRESH` seconds old, and what it holds: figures, or None for a failed read."""
+    try:
+        kept = json.loads(path.read_text(encoding="utf-8"))
+        taken = dt.datetime.fromisoformat(kept["at"])
+        age = (at - taken).total_seconds()
+        billing = kept["billing"]
+        if billing is not None:
+            billing = {k: billing[k] for k in ("budget", "net", "through", "day_gross")}
+            for k in ("budget", "net", "day_gross"):
+                _amount(billing[k])
+            if billing["through"] is not None:
+                dt.date.fromisoformat(billing["through"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False, None
+    fresh = kept.get("owner") == owner and kept.get("month") == at.strftime("%Y-%m")
+    return fresh and 0 <= age < BILLING_FRESH, billing
+
+
+def billing(common: Path, env: dict[str, str], owner: str, at: dt.datetime,
+            fresh: bool = False) -> dict | None:  # fmt: skip
+    """`owner`'s billing at `at` (602 R5): from `BILLING_FILE` in the git common dir `common` while
+    it is fresh for `owner` and the month, figures or a failure alike, making no call; else, or
+    with `fresh`, read again (`read_billing()`) and kept there, a failed read kept as one. A cache
+    that can't be written is dropped."""
+    path = common / BILLING_FILE
+    if not fresh:
+        kept, held = _cached(path, owner, at)
+        if kept:
+            return held
+    got = read_billing(owner, env, at)
+    body = {"owner": owner, "month": at.strftime("%Y-%m"), "at": at.isoformat(), "billing": got}
+    temp = path.with_name(f"{BILLING_FILE}.{os.getpid()}.tmp")
+    try:
+        temp.write_text(json.dumps(body) + "\n", encoding="utf-8", newline="\n")
+        os.replace(temp, path)
+    except OSError:
+        temp.unlink(missing_ok=True)
+    return got
+
+
+def _billing_place(root: Path, env: dict[str, str]) -> tuple[str | None, Path | None]:
+    """The gate mirror's owner, from `git config gate.mirror`, and the git common dir; None for
+    each that can't be read."""
+
+    def git(*args: str) -> str:
+        done = subprocess.run(
+            ["git", *args], cwd=root, env=env, capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=CALL_TIMEOUT,
+        )  # fmt: skip
+        return done.stdout.strip() if not done.returncode else ""
+
+    mirror = mirror_of(git("config", "--get", KEY))
+    common = git("rev-parse", "--path-format=absolute", "--git-common-dir")
+    return (mirror.split("/", 1)[0] if mirror else None), (Path(common) if common else None)
+
+
+def budget_figures(
+    root: Path, env: dict[str, str], fresh: bool = False
+) -> tuple[dict | None, str | None]:
+    """The forecast's figures and its warning for the clone at `root` now, through the cache
+    (`billing()`); (None, None) with no mirror, no common dir or no billing."""
+    owner, common = _billing_place(root, env)
+    if owner is None or common is None:
+        return None, None
+    at = now()
+    got = billing(common, env, owner, at, fresh)
+    if got is None:
+        return None, None
+    rows = billed_rows(common / BILLED_FILE)
+    return figures(got, rows, at), forecast(got, rows, at)
+
+
+def budget_warning(root: Path, env: dict[str, str]) -> str | None:
+    """The warning a gate prints first (602 R9), or None: anything raised in reading or
+    forecasting is None too, so the forecast never changes a gate (R7); a caught signal still
+    stops it."""
+    try:
+        return budget_figures(root, env)[1]
+    except Interrupted:
+        raise
+    except Exception:  # noqa: BLE001 - the forecast never changes a gate
+        return None
+
+
+def budget(root: Path, env: dict[str, str], fresh: bool = False) -> int:
+    """`budget [--fresh]` (602 R10): the figures for the person, naming no owner or mirror, read
+    through the cache, or with `fresh` read again and kept, so a raised budget clears the warning
+    at once; exit 0 with figures, 75 with none."""
+    got, warning = budget_figures(root, env, fresh)
+    if got is None:
+        print(
+            "No budget figures: no gate mirror is set, no Actions budget stops usage, or the "
+            "billing read failed (it needs `gh auth refresh -s admin:org`)",
+            file=sys.stderr,
+        )
+        return FALLBACK
+    runs_out = "spent" if got["left"] <= 0 else got["runs_out"] or "never, at no burn"
+    print(f"left: ${got['left']:.2f}")
+    print(f"rate a day: ${got['rate']:.2f}")
+    print(f"runs out: {runs_out}")
+    print(f"resets: {got['reset']}")
+    print(f"warn: {'yes' if warning else 'no'}")
+    if warning:
+        print(warning)
+    return PASSED
 
 
 class Gate:
@@ -635,6 +996,20 @@ class Gate:
         except Exception:  # noqa: BLE001 - measuring never changes a gate
             return
 
+    def log_billed(self, run: dict) -> None:
+        """Append the finished `run`'s billed minutes (`billed_minutes()`) to `BILLED_FILE` in the
+        git common dir, dropping rows older than `BILLED_KEEP` days, written whole through a temp
+        file; anything failing leaves the file as it was and prints nothing, since measuring never
+        changes a gate (602 R4)."""
+        try:
+            row = {"at": now().isoformat(), "minutes": billed_minutes(run)}
+            path = self.times_file().with_name(BILLED_FILE)
+            write_billed(path, [*billed_rows(path), row], now())
+        except Interrupted:
+            raise
+        except Exception:  # noqa: BLE001 - measuring never changes a gate
+            return
+
     def check_workflow(self, tree: str) -> None:
         """Refuse a mirror whose `main` copy of `gate.yml` is missing or isn't the tree's: the
         run takes its YAML from `main`, never from the scratch commit."""
@@ -733,6 +1108,8 @@ class Gate:
             if said is not None:
                 self.finished = True
                 code, why = said
+                # 602 R4: whatever the verdict, 75 included, before it is acted on.
+                self.log_billed(run)
                 if code == FALLBACK:
                     raise Fallback(why)
                 # 575 R7: before the verdict's own lines, so a red run's last is still its number.
@@ -798,6 +1175,9 @@ def run(root: Path, env: dict[str, str], mode: str = "round") -> int:
     local = LOCAL_GATES[mode]
     before = {each: signal.signal(each, _interrupt) for each in SIGNALS}
     try:
+        # 602 R9: the warning first, before the push, whatever the exit.
+        if (warning := budget_warning(root, env)) is not None:
+            gate.say(warning)
         return gate.attempt()
     except Fallback as why:
         gate.say(f"The remote gate couldn't run: {why}. The gate to run here: {local}.")
@@ -822,11 +1202,14 @@ def main(argv: list[str] | None = None) -> int:
     modes = {("run",): "round", ("run", "--full"): "full", ("run", "--failed"): "failed"}
     if (mode := modes.get(tuple(args))) is not None:
         return run(Path.cwd(), dict(os.environ), mode)
+    if args in (["budget"], ["budget", "--fresh"]):
+        return budget(Path.cwd(), dict(os.environ), fresh=len(args) == 2)
     if len(args) == 3 and args[0] == "shard" and args[1].isdigit() and args[2].isdigit():
         i, n = int(args[1]), int(args[2])
         if 1 <= i <= n:
             return shard(i, n, Path(__file__).resolve().parents[1], dict(os.environ))
-    print("usage: remote_gate.py run [--full | --failed] | shard <i> <n>", file=sys.stderr)
+    print("usage: remote_gate.py run [--full | --failed] | budget [--fresh] | shard <i> <n>",
+          file=sys.stderr)  # fmt: skip
     return USAGE
 
 

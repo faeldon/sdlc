@@ -13,6 +13,7 @@ import importlib.util
 import json
 import os
 import random
+import re
 import signal
 import subprocess
 import sys
@@ -45,7 +46,7 @@ def _load(name: str, path: Path):
 # `GH_PLAN` by the kind of call, the nth answer for its nth call and the last one after, with
 # `{id}` replaced by the gate id the dispatch was given.
 GH_STUB = r"""
-import json, os, sys
+import json, os, sys, time
 from pathlib import Path
 
 args = sys.argv[1:]
@@ -56,6 +57,10 @@ with Path(os.environ["GH_LOG"] + ".host").open("a", encoding="utf-8", newline="\
     f.write(os.environ.get("GH_HOST", "") + "\n")
 if args[:2] == ["api", "user"]:
     key = "login"
+elif args[:1] == ["api"] and "/settings/billing/budgets" in args[1]:
+    key = "budgets"
+elif args[:1] == ["api"] and "/settings/billing/usage" in args[1]:
+    key = "usage"
 elif args[:1] == ["api"] and "/contents/" not in args[1]:
     key = "private"
 elif args[:1] == ["api"]:
@@ -85,6 +90,7 @@ out = answer.get("out", "")
 out = out if isinstance(out, str) else json.dumps(out)
 sys.stdout.write(out.replace("{id}", ident))
 sys.stderr.write(answer.get("err", "").replace("{id}", ident))
+time.sleep(answer.get("sleep", 0))
 sys.exit(answer.get("code", 0))
 """
 GH_SHIM = '#!/bin/sh\nexec "$STUB_PYTHON" "$GH_STUB" "$@"\n'
@@ -278,10 +284,25 @@ def world(tmp_path: Path) -> SimpleNamespace:
         "GH_PLAN": str(w.plan),
     }
     w.plan.write_text(json.dumps(w.answers), newline="\n")
+    # 602: a fresh cache of a failed billing read, so a gate here reads no billing and warns of
+    # nothing, as on a clone whose `gh` can't read it; the billing tests replace it.
+    _billing_cache(w, None)
     return w
 
 
 KEY = remote_gate.KEY
+
+
+def _billing_cache(w: SimpleNamespace, billing: dict | None, at=None, owner: str = "gate-owner",
+                   month: str | None = None) -> Path:  # fmt: skip
+    """`BILLING_FILE` in the checkout's git common dir, as a read at `at` (now) of `owner`'s
+    billing in `month` (the month now) left it: `billing`'s figures, or None for a failed read."""
+    at = at or remote_gate.now()
+    path = w.repo / ".git" / remote_gate.BILLING_FILE
+    month = month or remote_gate.now().strftime("%Y-%m")
+    body = {"owner": owner, "month": month, "at": at.isoformat(), "billing": billing}
+    path.write_text(json.dumps(body), encoding="utf-8")
+    return path
 
 
 def _plan(w: SimpleNamespace, **answers: list[dict]) -> None:
@@ -1319,3 +1340,412 @@ def test_a_malformed_run_has_no_check_time(world, capsys, fake_time, how) -> Non
     _plan(world, view=[{"out": run}])
     got, out = _gate(world, capsys)
     assert got == 0 and _check_lines(out) == [], (how, got, out)
+
+
+# 602: the forecast of the gate mirror's Actions budget
+
+OWNER = MIRROR.split("/", 1)[0]
+NOW_602 = remote_gate.dt.datetime(2026, 1, 27, 12, tzinfo=remote_gate.dt.UTC)
+
+
+def _billing(budget: float = 30, net: float = 12, through: str | None = "2026-01-27",
+             day_gross: float = 10) -> dict:  # fmt: skip
+    return {"budget": budget, "net": net, "through": through, "day_gross": day_gross}
+
+
+def _rows(*spans: tuple[str, int]) -> list[dict]:
+    """Billed-minutes rows, each `(at, minutes)`."""
+    return [{"at": at, "minutes": minutes} for at, minutes in spans]
+
+
+# R2's worked example: 1000 own minutes since the report's newest day began (2026-01-27), and
+# 1000 more the day before but within 24 hours of `now`, 2000 in the last 24 hours.
+EXAMPLE_ROWS = _rows(("2026-01-26T13:00:00Z", 1000), ("2026-01-27T06:00:00Z", 1000))
+
+
+# Two days before the reset, the report through that day, 12 a day burned: 30 left runs out
+# after the reset, 18 before it.
+LATE_602 = remote_gate.dt.datetime(2026, 1, 30, tzinfo=remote_gate.dt.UTC)
+LATE_DAY = "2026-01-30"
+LATE_ROWS = _rows(("2026-01-29T06:00:00Z", 2000))
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    ("case", "billing", "rows", "at", "warns"),
+    [
+        # 2.5 days left, within `WARN_DAYS`, but the month resets in 2.
+        ("lasts past the reset", _billing(budget=42, through=LATE_DAY), LATE_ROWS, LATE_602, False),
+        # 3.5 days left, running out on 2026-01-31, before the reset.
+        ("more than WARN_DAYS away", _billing(budget=60), EXAMPLE_ROWS, NOW_602, False),
+        ("no burn", _billing(day_gross=0), [], NOW_602, False),
+        ("no billing", None, EXAMPLE_ROWS, NOW_602, False),
+        ("within the days, before the reset", _billing(), EXAMPLE_ROWS, NOW_602, True),
+        (
+            "one day before the reset",
+            _billing(budget=30, through=LATE_DAY),
+            LATE_ROWS,
+            LATE_602,
+            True,
+        ),
+        ("spent", _billing(net=31), EXAMPLE_ROWS, NOW_602, True),
+        ("spent with no burn", _billing(net=31, day_gross=0), [], NOW_602, True),
+    ],
+)
+def test_forecast_warns_only_within_the_days_before_the_reset(
+    case, billing, rows, at, warns
+) -> None:
+    """602 R1: the forecast warns when the budget runs out within `WARN_DAYS` and before the
+    month's reset, or is spent; never when it lasts past the reset, runs out further off, burns
+    nothing, or there is no billing to read."""
+    said = remote_gate.forecast(billing, rows, at)
+    assert (said is not None) is warns, (case, said)
+
+
+@pytest.mark.portable
+def test_forecast_figures() -> None:
+    """602 R2: budget 30, net 12, 1000 own minutes since the newest day began, 2000 in the last
+    24 hours, the newest complete day at 10, at 2026-01-27T12:00Z: 12 left at 12 a day, so it
+    runs out on 2026-01-28, and raising it by 42 carries it to 2026-02-01."""
+    got = remote_gate.figures(_billing(), EXAMPLE_ROWS, NOW_602)
+    assert (got["left"], got["rate"], got["days"]) == (12, 12, 1), got
+    assert got["runs_out"] == "2026-01-28" and got["reset"] == "2026-02-01", got
+    assert got["raise"] == 42, got
+    said = remote_gate.forecast(_billing(), EXAMPLE_ROWS, NOW_602)
+    assert said == (
+        "SDLC-REMOTE-WARN: the gate mirror's Actions budget runs out in about 1.0 days, on "
+        "2026-01-28, before the month resets on 2026-02-01: raising it by $42 would carry it there"
+    ), said
+    # The report's day running past the rate the gates' own minutes give sets the rate instead.
+    assert remote_gate.figures(_billing(day_gross=15), EXAMPLE_ROWS, NOW_602)["rate"] == 15
+
+
+def _billed_here(w: SimpleNamespace) -> Path:
+    return w.repo / ".git" / remote_gate.BILLED_FILE
+
+
+def _billed(w: SimpleNamespace) -> list[dict]:
+    path = _billed_here(w)
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def _said(out: str) -> str:
+    """What `run` printed, its gate id, which is fresh each run, made one."""
+    return re.sub(r"\d{8}T\d{6}Z-[0-9a-f]{8}", "<id>", out)
+
+
+@pytest.mark.parametrize("outcome", ["pass", "red", "fallback"])
+def test_a_finished_run_logs_its_billed_minutes(world, capsys, fake_time, outcome) -> None:
+    """602 R4: every run `poll()` reads as completed, whatever its verdict, appends one row to
+    `BILLED_FILE`: its jobs' spans, each rounded up to a whole minute, a job without both times
+    counting nothing; rows older than `BILLED_KEEP` days go when it is written."""
+    jobs = [_job(1), _job(2, "pytest" if outcome == "red" else None), _job(3), _job(4)]
+    jobs[3]["completedAt"] = "2026-12-25T10:20:10Z"  # 20 minutes to the second
+    unstarted = _job(5, startedAt=None)
+    view = _run([*jobs, unstarted], conclusion="cancelled" if outcome == "fallback" else None)
+    old = remote_gate.now() - remote_gate.dt.timedelta(days=remote_gate.BILLED_KEEP + 1)
+    recent = remote_gate.now() - remote_gate.dt.timedelta(days=remote_gate.BILLED_KEEP - 1)
+    kept = [{"at": old.isoformat(), "minutes": 7}, {"at": recent.isoformat(), "minutes": 9}]
+    _billed_here(world).write_text("".join(json.dumps(r) + "\n" for r in kept), encoding="utf-8")
+    _plan(world, view=[{"out": view}])
+    code, out = _gate(world, capsys)
+    assert code == {"pass": 0, "red": 1, "fallback": 75}[outcome], out
+    rows = _billed(world)
+    assert rows[:-1] == kept[1:], rows
+    # Three jobs of 4 min 20 s, each 5, and one of 20 minutes exactly.
+    assert rows[-1]["minutes"] == 3 * 5 + 20, rows
+    at = remote_gate.dt.datetime.fromisoformat(rows[-1]["at"])
+    assert abs((remote_gate.now() - at).total_seconds()) < 60, rows
+
+
+@pytest.mark.parametrize("how", ["minutes raise", "write fails"])
+def test_logging_minutes_never_changes_a_gate(world, capsys, fake_time, monkeypatch, how) -> None:
+    """602 R4: a log that can't be written leaves the file as it was, prints nothing and changes
+    no exit."""
+    path = _billed_here(world)
+    path.write_text(json.dumps({"at": remote_gate.now().isoformat(), "minutes": 3}) + "\n",
+                    encoding="utf-8")  # fmt: skip
+    before = path.read_bytes()
+    _plan(world, view=[{"out": RED_RUN}])
+    code, plain = _gate(world, capsys)
+    path.write_bytes(before)
+
+    def raises(*args, **kwargs):
+        raise OSError("no room")
+
+    if how == "minutes raise":
+        monkeypatch.setattr(remote_gate, "billed_minutes", raises)
+    else:
+        monkeypatch.setattr(remote_gate.os, "replace", raises)
+    got, out = _gate(world, capsys)
+    assert (got, _said(out)) == (code, _said(plain)) == (1, _said(plain)), out
+    assert path.read_bytes() == before
+    assert not list(path.parent.glob(f"{remote_gate.BILLED_FILE}*.tmp"))
+
+
+# The billing replies, in the shape one real reply of each endpoint had, every name replaced and
+# every figure made up (602 R8).
+def _budget(amount: object = 30, product: object = "actions", key: str = "budget_product_sku",
+            scope: str = "organization", stop: bool = True) -> dict:  # fmt: skip
+    return {
+        "id": "00000000-0000-0000-0000-000000000001", "budget_type": "ProductPricing",
+        key: product, "budget_scope": scope, "budget_amount": amount,
+        "prevent_further_usage": stop, "budget_entity_name": OWNER,
+        "budget_alerting": {"will_alert": False, "alert_recipients": [OWNER]},
+    }  # fmt: skip
+
+
+def _budgets(*budgets: dict) -> dict:
+    return {"budgets": list(budgets), "has_next_page": False, "total_count": len(budgets)}
+
+
+def _item(date: str, gross: object, net: object, product: object = "actions",
+          sku: str = "Actions Linux") -> dict:  # fmt: skip
+    return {
+        "date": date, "product": product, "sku": sku, "quantity": 100.0, "unitType": "Minutes",
+        "pricePerUnit": 0.006, "grossAmount": gross, "discountAmount": 0.0, "netAmount": net,
+        "organizationName": OWNER, "repositoryName": MIRROR,
+    }  # fmt: skip
+
+
+def _usage(*items: dict) -> dict:
+    return {"usageItems": list(items)}
+
+
+# Net 6 over three days, the newest 2026-12-25, the newest complete day 2026-12-24 at 4 gross;
+# one item of another product.
+USAGE_ITEMS = [
+    _item("2026-12-23T00:00:00Z", 2, 0),
+    _item("2026-12-24T00:00:32Z", 3, 1),
+    _item("2026-12-24T07:39:23Z", 1, 1, sku="Actions Windows"),
+    _item("2026-12-25T00:00:00Z", 4, 4),
+    _item("2026-12-25T00:00:00Z", 9, 9, product="git_lfs", sku="Git LFS storage"),
+]
+READ = {"budget": 30.0, "net": 6.0, "through": "2026-12-25", "day_gross": 4.0}
+
+
+def _with(index: int, **fields: object) -> dict:
+    items = [dict(item) for item in USAGE_ITEMS]
+    items[index].update(fields)
+    return _usage(*items)
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    ("shape", "budgets", "usage", "read"),
+    [
+        ("sku", _budgets(_budget()), _usage(*USAGE_ITEMS), READ),
+        ("sku malformed", _budgets(_budget(product=7)), _usage(*USAGE_ITEMS), None),
+        ("skus", _budgets(_budget(product=["actions"], key="budget_product_skus")),
+         _usage(*USAGE_ITEMS), READ),
+        ("skus malformed", _budgets(_budget(product={"a": 1}, key="budget_product_skus")),
+         _usage(*USAGE_ITEMS), None),
+        ("float amounts", _budgets(_budget(30.0)), _with(3, grossAmount=4.0, netAmount=4.0), READ),
+        ("amount malformed", _budgets(_budget("30")), _usage(*USAGE_ITEMS), None),
+        ("product case", _budgets(_budget(product="Actions")), _with(3, product="Actions"), READ),
+        ("product malformed", _budgets(_budget()), _with(0, product=None), None),
+        ("other products ignored", _budgets(_budget(), _budget(5, product="packages")),
+         _with(4, netAmount="lots"), READ),
+        ("actions net malformed", _budgets(_budget()), _with(3, netAmount="4"), None),
+        ("org budgets only, the smallest",
+         _budgets(_budget(5, scope="repository"), _budget(40), _budget(30), _budget(1, stop=False)),
+         _usage(*USAGE_ITEMS), READ),
+        ("a budget not an object", _budgets(_budget(), "actions"), _usage(*USAGE_ITEMS), None),
+        ("no budget that stops usage", _budgets(_budget(stop=False)), _usage(*USAGE_ITEMS), None),
+        ("date malformed", _budgets(_budget()), _with(1, date="yesterday"), None),
+        ("no usage yet", _budgets(_budget()), _usage(), {**READ, "net": 0.0, "through": None,
+                                                         "day_gross": 0.0}),
+        ("usage not a list", _budgets(_budget()), {"usageItems": {}}, None),
+    ],
+)  # fmt: skip
+def test_billing_readers_take_each_shape(shape, budgets, usage, read) -> None:
+    """602 R8: the readers take a budget's product as `budget_product_sku` or
+    `budget_product_skus`, amounts as ints or floats and `product` in any case; they skip other
+    products and count only organization budgets that stop usage, the smallest; a malformed entry
+    they would count, or one they can't place, reads as no billing."""
+    assert remote_gate.parse_billing(budgets, usage) == read, shape
+
+
+@pytest.mark.portable
+def test_the_warning_is_fixed_words_and_figures() -> None:
+    """602 R3: every warning the forecast gives, read from replies naming an owner and a mirror,
+    is one of the two fixed lines, its figures alone changing, and names neither."""
+    billing = remote_gate.parse_billing(_budgets(_budget(30)), _usage(*USAGE_ITEMS))
+    assert billing is not None
+    said = set()
+    start = remote_gate.dt.datetime(2026, 12, 25, 6, tzinfo=remote_gate.dt.UTC)
+    for hours in range(0, 7 * 24, 7):
+        at = start + remote_gate.dt.timedelta(hours=hours)
+        for minutes in (0, 500, 1000, 3000, 9000):
+            rows = _rows(((at - remote_gate.dt.timedelta(hours=2)).isoformat(), minutes))
+            for net in (0, 6, 20, 29.5, 31):
+                said.add(remote_gate.forecast({**billing, "net": net}, rows, at))
+    said.discard(None)
+    kinds = {"spent" if "is spent" in s else "soon" for s in said}
+    assert kinds == {"spent", "soon"}, said
+    for line in said:
+        assert remote_gate.WARN_SHAPE.match(line), line
+        assert OWNER not in line and "gate-mirror" not in line and MIRROR not in line, line
+
+
+def _billing_calls(w: SimpleNamespace) -> list[list[str]]:
+    return [c for c in _gh_calls(w) if any("billing" in a for a in c)]
+
+
+def _billing_world(w: SimpleNamespace, budget: float = 30, net: float = 29.5) -> None:
+    """The stand-in `gh` answering the two billing reads with a budget that warns: 30, with 29.5
+    of it spent and the newest complete day at 4."""
+    _plan(w, budgets=[{"out": _budgets(_budget(budget))}],
+          usage=[{"out": _usage(_item("2026-12-24T00:00:00Z", 4, 0),
+                                _item("2026-12-25T00:00:00Z", 1, net))}])  # fmt: skip
+    (w.repo / ".git" / remote_gate.BILLING_FILE).unlink(missing_ok=True)
+
+
+@pytest.mark.parametrize(
+    "cache", ["fresh figures", "fresh failure", "stale", "a new month", "another owner"]
+)
+def test_a_fresh_billing_cache_makes_no_call(world, cache) -> None:
+    """602 R5: a cache under a day old, for the mirror's owner and the month now, makes no `gh`
+    call, whether it holds figures or a failure; a stale one, one of another month or another
+    owner reads both endpoints, each `--hostname github.com`, the usage for the UTC year and
+    month, and rewrites the cache."""
+    _billing_world(world)
+    at = remote_gate.now()
+    if cache == "fresh figures":
+        _billing_cache(world, READ, at - remote_gate.dt.timedelta(hours=23))
+    elif cache == "fresh failure":
+        _billing_cache(world, None, at - remote_gate.dt.timedelta(hours=23))
+    elif cache == "stale":
+        _billing_cache(world, READ, at - remote_gate.dt.timedelta(hours=25))
+    elif cache == "a new month":
+        last = at.replace(day=1) - remote_gate.dt.timedelta(days=1)
+        _billing_cache(world, READ, at - remote_gate.dt.timedelta(minutes=5),
+                       month=last.strftime("%Y-%m"))  # fmt: skip
+    else:
+        _billing_cache(world, READ, owner="another-owner")
+    remote_gate.budget_warning(world.repo, world.env)
+    calls = _billing_calls(world)
+    if cache.startswith("fresh"):
+        assert calls == [], calls
+        return
+    assert calls == [
+        ["api", f"organizations/{OWNER}/settings/billing/budgets", "--hostname", "github.com"],
+        ["api", f"organizations/{OWNER}/settings/billing/usage?year={at.year}&month={at.month}",
+         "--hostname", "github.com"],
+    ], calls  # fmt: skip
+    kept = json.loads((world.repo / ".git" / remote_gate.BILLING_FILE).read_text("utf-8"))
+    assert (kept["owner"], kept["month"]) == (OWNER, at.strftime("%Y-%m")), kept
+    assert kept["billing"]["budget"] == 30, kept
+    remote_gate.budget_warning(world.repo, world.env)
+    assert len(_billing_calls(world)) == 2, "the rewritten cache is fresh"
+
+
+WRITES = ("--method", "-X", "-f", "-F", "--field", "--raw-field", "--input")
+
+
+def test_the_billing_read_never_writes(world, capsys, fake_time) -> None:
+    """602 R6: every billing call, from `run` and from `budget --fresh`, is a `gh api` GET: no
+    method, field or input; no other call names a billing path."""
+    _billing_world(world)
+    code, out = _gate(world, capsys)
+    assert code == 0, out
+    assert remote_gate.budget(world.repo, world.env, fresh=True) == 0
+    calls = _billing_calls(world)
+    assert len(calls) == 4, calls
+    for call in calls:
+        assert call[0] == "api" and "/settings/billing/" in call[1], call
+        assert not set(call) & set(WRITES), call
+        assert not any(a.startswith(("--method=", "-X", "--field=", "--raw-field=")) for a in call)
+
+
+@pytest.mark.parametrize(
+    "how",
+    ["403", "404", "410", "not json", "no fields", "timeout", "no budget that stops usage",
+     "forecast raises"],
+)  # fmt: skip
+def test_a_failed_billing_read_changes_nothing(world, capsys, fake_time, monkeypatch, how) -> None:
+    """602 R7: a `gh` that exits non-zero, a reply that isn't JSON or lacks its fields, a call
+    that times out, no Actions budget that stops usage, or a forecast that raises: no warning, and
+    the exit and every line as a run with no billing to read prints."""
+    _plan(world, view=[{"out": RED_RUN}])
+    code, plain = _gate(world, capsys)
+    _billing_world(world)
+    failed = {"code": 1, "err": f"gh: HTTP {how}: billing of {OWNER} {MIRROR}\n"}
+    answers = {
+        "403": {"budgets": [failed]},
+        "404": {"budgets": [failed]},
+        "410": {"usage": [failed]},
+        "not json": {"usage": [{"out": "<html>busy</html>"}]},
+        "no fields": {"budgets": [{"out": {"total_count": 1}}]},
+        "timeout": {"usage": [{"sleep": 5}]},
+        "no budget that stops usage": {"budgets": [{"out": _budgets(_budget(stop=False))}]},
+        "forecast raises": {},
+    }[how]
+    plan = json.loads(world.plan.read_text(encoding="utf-8"))
+    world.plan.write_text(json.dumps(plan | answers | {"view": [{"out": RED_RUN}]}))
+    if how == "timeout":
+        monkeypatch.setattr(remote_gate, "BILLING_TIMEOUT", 0.5)
+    if how == "forecast raises":
+
+        def raises(*args):
+            raise ZeroDivisionError("a bug")
+
+        monkeypatch.setattr(remote_gate, "forecast", raises)
+    got, out = _gate(world, capsys)
+    assert _billing_calls(world), "the billing was read"
+    assert remote_gate.WARN_LINE not in out, out
+    assert (got, _said(out)) == (code, _said(plain)) == (1, _said(plain)), out
+
+
+@pytest.mark.parametrize("outcome", ["pass", "red", "fallback"])
+def test_run_prints_the_warning_first_on_every_exit(world, capsys, fake_time, outcome) -> None:
+    """602 R9: with a cache that warns, `run` prints the warning once, as its first line, before
+    the push, on a 0, a 1 and a 75 alike; a red run's last line is still its run number."""
+    _billing_cache(world, {"budget": 30, "net": 31, "through": None, "day_gross": 4})
+    view = {"pass": PASSED_RUN, "red": RED_RUN,
+            "fallback": _run([_job(1, "Run uv sync --group dev")])}[outcome]  # fmt: skip
+    _plan(world, view=[{"out": view}])
+    code, out = _gate(world, capsys)
+    assert code == {"pass": 0, "red": 1, "fallback": 75}[outcome], out
+    lines = out.splitlines()
+    assert remote_gate.WARN_SHAPE.match(lines[0]), lines
+    assert [ln for ln in lines if remote_gate.WARN_LINE in ln] == lines[:1], lines
+    assert lines[1].startswith("Pushed the scratch commit"), lines
+    if outcome == "red":
+        assert str(RUN) in lines[-1], lines
+    assert _billing_calls(world) == []
+
+
+def test_budget_prints_the_figures_and_fresh_rereads(world, capsys, monkeypatch) -> None:
+    """602 R10: `budget` prints what's left, the rate a day, the run-out and reset dates and
+    whether a gate would warn, through the cache, naming no owner or mirror, exit 0; `--fresh`
+    reads again and rewrites the cache, so a raised budget clears the warning at once; with no
+    figures it exits 75."""
+    monkeypatch.chdir(world.repo)
+    monkeypatch.setattr(remote_gate.os, "environ", world.env)
+    at = remote_gate.dt.datetime(2026, 12, 15, 12, tzinfo=remote_gate.dt.UTC)
+    monkeypatch.setattr(remote_gate, "now", lambda: at)
+    _billing_world(world)
+    assert remote_gate.main(["budget"]) == 0
+    out = capsys.readouterr().out
+    assert "warn: yes" in out and "left: $0.50" in out and "rate a day: $4.00" in out, out
+    assert "resets: 2027-01-01" in out and "runs out: 2026-12-15" in out, out
+    assert OWNER not in out and "gate-mirror" not in out, out
+    assert len(_billing_calls(world)) == 2
+    _billing_world(world, budget=1000)
+    _billing_cache(world, {"budget": 30, "net": 29.5, "through": None, "day_gross": 4})
+    assert remote_gate.main(["budget"]) == 0
+    assert "warn: yes" in capsys.readouterr().out, "through the cache"
+    assert len(_billing_calls(world)) == 2
+    assert remote_gate.main(["budget", "--fresh"]) == 0
+    assert "warn: no" in capsys.readouterr().out
+    assert len(_billing_calls(world)) == 4
+    assert remote_gate.budget_warning(world.repo, world.env) is None, "the cache was rewritten"
+    _plan(world, budgets=[{"code": 1, "err": "HTTP 403"}])
+    assert remote_gate.main(["budget", "--fresh"]) == 75
+    said = capsys.readouterr()
+    assert "warn" not in said.out and OWNER not in said.out + said.err, said
+    assert remote_gate.main(["budget", "--now"]) == 2
+    assert "budget [--fresh]" in capsys.readouterr().err

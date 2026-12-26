@@ -3719,6 +3719,38 @@ def seen_note(text: str) -> str | None:
     return rules_note(data.get("version")) if isinstance(data, dict) else None
 
 
+# 602: the last warning a host's remote printed on an `SDLC-REMOTE-WARN:` line (a budget running
+# low), in the git common dir: written by `factory.py`'s `_held_run()`, `{text, remote, at}`, and
+# removed by the next remote run that prints none; read by `status`. Its text is cut to
+# `WARNING_CUT` characters, its control characters dropped.
+REMOTE_WARNING = "sdlc-factory-remote-warning.json"
+WARNING_CUT = 300
+REMOTE_KEY_RE = re.compile(r"[a-z][a-z_]*")
+CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def read_remote_warning(text: str) -> dict | None:
+    """`REMOTE_WARNING`'s JSON text as `{text, remote, at}`, or None for one that won't read: not
+    an object, a `text` empty, longer than `WARNING_CUT` or holding a control character, a
+    `remote` that isn't a `[commands]` key's shape, or an `at` that isn't a run time. Pure."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    said, remote, at = data.get("text"), data.get("remote"), data.get("at")
+    if not isinstance(said, str) or not said.strip() or len(said) > WARNING_CUT:
+        return None
+    if CONTROL_RE.search(said):
+        return None
+    if not isinstance(remote, str) or not REMOTE_KEY_RE.fullmatch(remote):
+        return None
+    if _run_time(at) is None:
+        return None
+    return {"text": said, "remote": remote, "at": at}
+
+
 def _seconds_of(value: object) -> float:
     if isinstance(value, bool) or not isinstance(value, int | float) or value < 0:
         return 0.0

@@ -1402,3 +1402,70 @@ def test_the_boards_cause_words_are_statuss() -> None:
     theirs = dict(re.findall(r'(\w+): "([^"]*)"', body))
     assert theirs == sdlc.CAUSE_WORDS
     assert set(sdlc.CAUSE_WORDS) == {*factory.run_records.TICKET_CAUSES, "unknown"}
+
+
+# ---------------------------------------------------------------- 602: a remote's warning
+
+
+def _warning_note(root: Path, text: object, at: str) -> Path:
+    path = _common(root) / records.REMOTE_WARNING
+    path.write_text(json.dumps({"text": text, "remote": "round_remote", "at": at}),
+                    encoding="utf-8")  # fmt: skip
+    return path
+
+
+def test_status_shows_the_remote_warning_with_its_age(tmp_path, capsys, monkeypatch) -> None:
+    """602 R14: the last warning a host's remote printed is `machine_use()`'s `remote_warning`
+    and a `⚠` line of `status`'s machine section, with its age, with nothing held or with holds;
+    a missing file, or one that won't read, prints nothing; status writes nothing."""
+    root = _change(tmp_path)
+    assert sdlc.machine_use(root)["remote_warning"] is None
+    assert not [ln for ln in _status(root, capsys, monkeypatch) if "Machine" in ln]
+    three_hours = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3 * 3600 - 60))
+    path = _warning_note(root, "the budget runs low", three_hours)
+    before = path.read_bytes()
+    want = {"text": "the budget runs low", "remote": "round_remote", "at": three_hours}
+    assert sdlc.machine_use(root)["remote_warning"] == want
+    said = "    ⚠  [commands] round_remote warns: the budget runs low · 3h ago"
+    lines = _status(root, capsys, monkeypatch)
+    assert "■ Machine" in lines, "no machine section for a warning alone"
+    at = lines.index("■ Machine")
+    assert lines[at + 1] == said, lines[at : at + 2]
+    fds = _live_holds(root, HELD)
+    try:
+        lines = _status(root, capsys, monkeypatch)
+    finally:
+        for fd in fds:
+            os.close(fd)
+    [at] = [i for i, ln in enumerate(lines) if ln.startswith("■ Machine:")]
+    assert said in lines[at + 1 :], lines[at:]
+    assert path.read_bytes() == before, "status is read-only"
+    path.write_text("{not json", encoding="utf-8")
+    assert sdlc.machine_use(root)["remote_warning"] is None
+    assert not [ln for ln in _status(root, capsys, monkeypatch) if "Machine" in ln]
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    "note",
+    [
+        "{", "[]", "7",
+        {"text": "", "remote": "round_remote", "at": "2026-12-26T10:00:00Z"},
+        {"text": 7, "remote": "round_remote", "at": "2026-12-26T10:00:00Z"},
+        {"text": "x" * (records.WARNING_CUT + 1), "remote": "round_remote",
+         "at": "2026-12-26T10:00:00Z"},
+        {"text": "low\x1b[31m", "remote": "round_remote", "at": "2026-12-26T10:00:00Z"},
+        {"text": "low", "remote": "round remote; rm", "at": "2026-12-26T10:00:00Z"},
+        {"text": "low", "remote": None, "at": "2026-12-26T10:00:00Z"},
+        {"text": "low", "remote": "round_remote", "at": "yesterday"},
+        {"text": "low", "remote": "round_remote"},
+    ],
+)  # fmt: skip
+def test_read_remote_warning_refuses_bad_shapes(note) -> None:
+    """602 R14: a note that isn't an object, or whose text is empty, too long or holds a control
+    character, whose remote isn't a key's shape, or whose time won't read, is None."""
+    text = note if isinstance(note, str) else json.dumps(note)
+    assert records.read_remote_warning(text) is None
+    good = {"text": "x" * records.WARNING_CUT, "remote": "round_remote",
+            "at": "2026-12-26T10:00:00Z"}  # fmt: skip
+    assert records.read_remote_warning(json.dumps(good)) == good

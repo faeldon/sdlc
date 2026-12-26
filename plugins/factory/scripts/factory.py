@@ -7238,6 +7238,10 @@ def _remote_check(
         return 1
     sys.stdout.write(ran["output"] or "")
     sys.stdout.flush()
+    if ran["warning"]:
+        # 602 R13: said to the agent that ran it, as `gate` says it in its JSON.
+        print(f"{folder.name}: the remote gate warns: {ran['warning']}", file=sys.stderr,
+              flush=True)  # fmt: skip
     code = ran["code"]
     if code == REMOTE_FALLBACK_EXIT and not ran["changed"]:
         print(f"{folder.name}: [commands] round_remote couldn't run (exit {REMOTE_FALLBACK_EXIT}), "
@@ -7408,6 +7412,35 @@ REMOTE_LOCAL = {
 # What a host's remote may print of its check's own seconds (R6), the last line counting: a
 # measure, never a verdict, as `SDLC-PROBE:` and `SDLC-BUSY-*` are signals alone.
 REMOTE_CHECK_RE = re.compile(r"^SDLC-REMOTE-CHECK:[ \t]*(.*?)[ \t\r]*$", re.M)
+# 602: what a host's remote may print for the person to see (a budget running low), the last line
+# counting: kept as a note `status` shows, a signal alone, never a verdict.
+REMOTE_WARN_RE = re.compile(r"^SDLC-REMOTE-WARN:[ \t]*(.*?)[ \t\r]*$", re.M)
+CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def remote_warning(output: str) -> str | None:
+    """The text of the last `SDLC-REMOTE-WARN:` line of a remote's `output` (602 R11), C0 and C1
+    control characters dropped and cut to `run_records.WARNING_CUT`; None with none, or an empty
+    one. Pure."""
+    said = REMOTE_WARN_RE.findall(output or "")
+    text = CONTROL_CHARS_RE.sub("", said[-1]).strip() if said else ""
+    return text[: run_records.WARNING_CUT].strip() or None
+
+
+def _keep_remote_warning(root: Path, remote_key: str, text: str | None, timed_out: bool) -> None:
+    """Keep a remote run's warning as `run_records.REMOTE_WARNING` in the git common dir, `{text,
+    remote, at}`, for `status` (602 R11); a run that ended with none removes it, and one that
+    timed out leaves it as it was. An `OSError` is dropped: the note never changes a gate."""
+    where = _slot_dir(root)
+    if where is None:
+        return
+    path = where / run_records.REMOTE_WARNING
+    with suppress(OSError):
+        if text is not None:
+            note = {"text": text, "remote": remote_key, "at": _utc_now()}
+            _record_write(path, json.dumps(note) + "\n")
+        elif not timed_out:
+            path.unlink(missing_ok=True)
 
 
 def _history_figure(value: object) -> float | None:
@@ -7529,6 +7562,7 @@ def _held_run(
         seconds = round(time.monotonic() - start, 1)
         after = _landing_hashes(root, base)
         changed = sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
+        warning = None
         if row is not None and exit_text != "didn't run":
             taught.update(row, seconds=seconds)
             if (
@@ -7536,9 +7570,13 @@ def _held_run(
                 and (over := remote_overhead(code, changed, seconds, output)) is not None
             ):
                 taught["overhead"] = over
+            # 602 R11: a remote's warning for the person, kept or cleared; read for nothing else.
+            if row.get("remote"):
+                warning = remote_warning(output)
+                _keep_remote_warning(root, row["remote"], warning, exit_text == "timeout")
     return {"slot": slot, "waited": waited, "code": code, "exit_text": exit_text,
             "output": output, "seconds": seconds, "ran_on": ran_on, "unseen": unseen,
-            "changed": changed}  # fmt: skip
+            "changed": changed, "warning": warning}  # fmt: skip
 
 
 def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = False) -> int:
@@ -7654,6 +7692,8 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
     # The remote that decided the attempt, when one did: none on its 75's fallback (572 R7), whose
     # own reason is kept instead (600).
     decided, reason = None, None
+    # 602 R13: what the remote warned the person of, for the JSON alone, never the record.
+    warned = None
     changed: list[str] = []
     if leaks:
         # Red with nothing run, so no slot is taken: no check's verdict could clear it (484 D6).
@@ -7671,6 +7711,7 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
                 held = {**pool, "kind": "agent", "step": "remote-gate"}
                 taught = {"scope": scope, "remote": remote_key}
                 runs.append(_held_run(held, base, remote, share, extra, land, taught))
+                warned = runs[0]["warning"]
                 # Exit 75, on time and with the tree as it found it: it couldn't run, so its local
                 # command runs here on a gate's share, admitted as any gate is (R4, R7; 572 R5).
                 if runs[0]["code"] == REMOTE_FALLBACK_EXIT and not runs[0]["changed"]:
@@ -7777,6 +7818,8 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
         out["weighed"] = weighed
     if decided is not None:
         out["remote"] = decided
+    if warned:
+        out["remote_warning"] = warned
     out["to"] = path.relative_to(root).as_posix()
     return emit(out, 0 if verdict == "PASS" else 1)
 
@@ -7813,7 +7856,9 @@ def cmd_gate(
     pays (575, `remote_pays()`): a step whose local figure is under `REMOTE_PAYS` times its
     remote's overhead runs its local command here at once on a gate's share, and an attempt
     weighed with both figures says how in a `Weighed:` line before where `Remote:` stands (the
-    output's `weighed`), with a `why` when kept here. PASS only on exit 0, within `GATE_TIMEOUT`,
+    output's `weighed`), with a `why` when kept here. A remote's last `SDLC-REMOTE-WARN:` line is
+    the output's `remote_warning` and a note `status` shows, never a record line (602). PASS only
+    on exit 0, within `GATE_TIMEOUT`,
     with the tree as it found it. Writes only that file, its copy of the output holding no path of
     this machine's (`_placeholders()`): the record is committed with the change. git's answers
     are kept for this call alone (`memo_call`, 326, 388 R8), emptied once its slot is taken. With
@@ -14489,6 +14534,13 @@ SPIKE_ANSWERS = {
 }  # fmt: skip
 
 
+def _spike_names(seed: str) -> tuple[str, str]:
+    """The spike's worktree, relative to the main checkout, and its branch, built from its id
+    alone (602 R17): never read from `state.json`, which an edit could point at another
+    checkout or branch that `--end` would then remove."""
+    return f".claude/worktrees/{SPIKE_TREE.format(seed)}", SPIKE_BRANCH.format(seed)
+
+
 def spike_folder(main: Path, seed: str) -> Path:
     """Where seed `seed`'s spike keeps its state: `.sdlc/reports/spikes/<id>/`."""
     return main / run_records.SPIKES / seed
@@ -14566,9 +14618,10 @@ def _spike_brief(main: Path, seed: str, state: dict, resumed: bool) -> dict:
     """What `--begin` prints: where the spike is, the entry, the filed notes, the command that runs
     the suite, the heading its end appends under and where its findings go."""
     notes = filed_notes(main, seed)
+    worktree, branch = _spike_names(seed)
     return {
         "seed": seed, "state": "open", "resumed": resumed,
-        "worktree": (main / state["worktree"]).as_posix(), "branch": state["branch"],
+        "worktree": (main / worktree).as_posix(), "branch": branch,
         "base": state["base"], "started": state["started"], "entry": entry_text(main, seed),
         "notes": {"path": notes.relative_to(main).as_posix(), "exists": notes.is_file()},
         "check": f"factory.py spike {seed} --check",
@@ -14598,10 +14651,11 @@ def _spike_begin(root: Path, main: Path, seed: str) -> int:
             return emit(
                 {**out, "refusals": [f"the base branch {base} has no commit to spike on"]}, 1
             )
+        worktree, branch = _spike_names(seed)
         state = {
             "seed": seed,
-            "worktree": f".claude/worktrees/{SPIKE_TREE.format(seed)}",
-            "branch": SPIKE_BRANCH.format(seed),
+            "worktree": worktree,
+            "branch": branch,
             "base": tip,
             "started": _utc_now(),
         }
@@ -14609,7 +14663,8 @@ def _spike_begin(root: Path, main: Path, seed: str) -> int:
         spike_folder(main, seed).mkdir(parents=True, exist_ok=True)
         _spike_write_state(main, seed, state)
     if _spike_listed(main, seed) is None:
-        tree, branch = main / state["worktree"], state["branch"]
+        worktree, branch = _spike_names(seed)
+        tree = main / worktree
         if _git(main, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}") is None:
             made = _git(main, "worktree", "add", "-q", "-b", branch, str(tree), state["base"])
         else:
@@ -14704,9 +14759,10 @@ def _spike_question(main: Path, seed: str) -> int:
         where = f"Notes: {rel}, left as they are"
     else:
         question = f"Append these findings to {seed}'s notes and remove the spike's checkout?"
+    worktree, branch = _spike_names(seed)
     preview = "\n".join([
         (section or "(no findings: nothing is appended)\n").rstrip("\n"), "", where,
-        f"Removes: {state['worktree']} and branch {state['branch']}",
+        f"Removes: {worktree} and branch {branch}",
         f"Thrown away: {thrown} uncommitted paths in the checkout",
     ])  # fmt: skip
     _write_atomic(folder / SPIKE_SHOWN, hashlib.sha256(raw).hexdigest() + "\n")
@@ -14772,7 +14828,7 @@ def _spike_row(main: Path, seed: str, state: dict) -> dict | None:
     if any((r["seed"], r.get("started")) == (seed, state["started"]) for r in rows):
         return None
     ending = state["ending"]
-    branch, started = state["branch"], state["started"]
+    branch, started = _spike_names(seed)[1], state["started"]
     code, said, _ = _sdlc(["branch-figures", branch, "--since", started], main)
     row = {"seed": seed, "started": started, "ended": ending["at"],
            "kept": ending["section"] is not None, "base": state["base"]}  # fmt: skip
@@ -14802,7 +14858,7 @@ def _spike_remove_tree(main: Path, seed: str) -> str | None:
 def _spike_drop_branch(main: Path, seed: str, state: dict) -> list[str]:
     """Delete the spike's branch with `git branch -d`, never `-D`, so a commit on it is never lost;
     the commits it holds when git refuses, else none."""
-    branch = state["branch"]
+    branch = _spike_names(seed)[1]
     if _git(main, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}") is None:
         return []
     if _git(main, "branch", "-d", branch) is not None:
@@ -14832,7 +14888,8 @@ def _spike_end(root: Path, main: Path, seed: str, discard: bool) -> int:
     state = _spike_state(main, seed)
     if state is None:
         return emit({**out, "refusals": [f"no spike on {seed}: nothing to end"]}, 1)
-    tree = (main / state["worktree"]).resolve()
+    worktree, branch = _spike_names(seed)
+    tree = (main / worktree).resolve()
     if root.resolve() == tree or tree in root.resolve().parents:
         why = "run it from the main checkout: leave the spike's with ExitWorktree first"
         return emit({**out, "refusals": [why]}, 1)
@@ -14861,8 +14918,8 @@ def _spike_end(root: Path, main: Path, seed: str, discard: bool) -> int:
     if commits := _spike_drop_branch(main, seed, state):
         out["commits"] = commits
         out["person"].append(
-            f"{state['branch']} holds commits a spike never makes, kept so none is lost: look at "
-            f"them, then delete it with git branch -D {state['branch']} and run the end again"
+            f"{branch} holds commits a spike never makes, kept so none is lost: look at "
+            f"them, then delete it with git branch -D {branch} and run the end again"
         )
         return emit(out, 1)
     _spike_clear(main, seed)
@@ -14936,9 +14993,10 @@ def cmd_spike(root: Path, seed: str, mode: str | None, discard: bool = False) ->
     out = {"seed": seed, "state": "none", "refusals": []}
     if state is not None:
         ending = state.get("ending") or {}
+        worktree, branch = _spike_names(seed)
         out.update(
-            state="ending" if ending else "open", worktree=(main / state["worktree"]).as_posix(),
-            worktree_stands=_spike_listed(main, seed) is not None, branch=state.get("branch"),
+            state="ending" if ending else "open", worktree=(main / worktree).as_posix(),
+            worktree_stands=_spike_listed(main, seed) is not None, branch=branch,
             base=state.get("base"), started=state.get("started"), answer=ending.get("answer"),
         )  # fmt: skip
     return emit(out)

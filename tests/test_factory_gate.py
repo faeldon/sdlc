@@ -3143,3 +3143,117 @@ def test_nothing_is_weighed_without_a_remote_to_run(tmp_path, capfd, monkeypatch
     assert code == (1 if case == "leak" else 0), out
     lines = _attempt_lines(folder, name)
     assert not [x for x in lines if x.startswith("Weighed:")] and "weighed" not in out, lines
+
+
+# ------------------------------------------------- a remote's warning for the person (602)
+
+
+def _kept_warning(root: Path) -> dict | None:
+    path = Path(factory._slot_dir(root)) / factory.run_records.REMOTE_WARNING
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+
+def _held_remote(root: Path, remote: str) -> dict:
+    """One remote run through `_held_run()`, as `_remote_check()` holds it."""
+    machine = factory.load_config(root)[0]["machine"]
+    held = {"root": root, "machine": machine, "change": NAME, "kind": "agent", "level": "normal",
+            "held": 0, "step": "remote-gate", "record": root / ".sdlc" / "work" / NAME}  # fmt: skip
+    return factory._held_run(held, "main", remote, 1, None, False,
+                             {"scope": "round", "remote": "round_remote"})  # fmt: skip
+
+
+def test_a_remote_warning_is_kept_and_cleared(tmp_path, capsys, monkeypatch) -> None:
+    """602 R11: a remote's run keeps its last `SDLC-REMOTE-WARN:` line, control characters dropped
+    and cut to `WARNING_CUT`, as `{text, remote, at}` in `REMOTE_WARNING`; a run that ended with
+    none removes it, one that timed out leaves it; a file that can't be written changes nothing."""
+    root = _change(tmp_path)
+    long = "x" * (factory.run_records.WARNING_CUT + 50)
+    remote = (
+        "echo 'SDLC-REMOTE-WARN: an older line'; "
+        r"printf 'SDLC-REMOTE-WARN: the budget\001 runs\302\205 low\t\n'; echo remote-ran"
+    )
+    _remote_config(root, "echo round-ran", remote)
+    _build_report(root, 1)
+    code, out = _gate(root, capsys)
+    assert code == 0, out
+    kept = _kept_warning(root)
+    assert kept is not None, "no note was kept"
+    assert (kept["text"], kept["remote"]) == ("the budget runs low", "round_remote"), kept
+    assert factory.run_records._run_time(kept["at"]) is not None, kept
+    _held_remote(root, f"echo 'SDLC-REMOTE-WARN: {long}'")
+    assert _kept_warning(root)["text"] == "x" * factory.run_records.WARNING_CUT
+    monkeypatch.setattr(factory, "GATE_TIMEOUT", 0.3)
+    assert _held_remote(root, "sleep 3")["exit_text"] == "timeout"
+    assert _kept_warning(root)["text"] == "x" * factory.run_records.WARNING_CUT, "timed out"
+    monkeypatch.setattr(factory, "GATE_TIMEOUT", 60)
+    for code_ in (0, 1, 75):
+        _held_remote(root, f"echo 'SDLC-REMOTE-WARN: again'; exit {code_}")
+        assert _kept_warning(root)["text"] == "again", code_
+        assert _held_remote(root, f"echo remote-ran; exit {code_}")["code"] == code_
+        assert _kept_warning(root) is None, code_
+    path = Path(factory._slot_dir(root)) / factory.run_records.REMOTE_WARNING
+    path.mkdir()
+    ran = _held_remote(root, "echo 'SDLC-REMOTE-WARN: unkept'; exit 1")
+    assert ran["code"] == 1 and ran["warning"] == "unkept", ran
+    assert path.is_dir()
+
+
+VOLATILE = ("Seconds: ", "Waited: ")
+
+
+def _warned_gate(tmp_path: Path, capsys, warn: bool, exit_code: int) -> tuple:
+    """Change 008's round gate in `tmp_path`, its remote printing a warning or not, by a file
+    beside the repo, so the command is the same, then exiting `exit_code`: the exit, output, the
+    record's lines above its tail (times left out) and the ledger's rows (the hash of the record
+    they vouch for, whose tail and times differ, left out)."""
+    root = _change(tmp_path)
+    if warn:
+        (tmp_path / "warn.txt").write_text("SDLC-REMOTE-WARN: the budget runs low\n")
+    remote = f"cat ../warn.txt 2>/dev/null; echo remote-said; exit {exit_code}"
+    _remote_config(root, "echo round-said", remote)
+    _build_report(root, 1)
+    code, out = _gate(root, capsys)
+    lines = _attempt_lines(root / ".sdlc" / "work" / NAME)
+    above = [x for x in lines if not x.startswith("    ") and not x.startswith(VOLATILE)]
+    rows = [
+        {k: v for k, v in row.items() if k not in ("seconds", "at", "waited", "sha256")}
+        for row in map(json.loads, _ledger(root).read_text(encoding="utf-8").splitlines())
+    ]
+    return code, out, above, rows
+
+
+@pytest.mark.parametrize("exit_code", [0, 1, 75])
+def test_a_remote_warning_never_changes_a_gate(tmp_path, capsys, exit_code) -> None:
+    """602 R12: the same remote, with and without the line, gives the same verdict, `Exit:`,
+    ledger row and record lines above the tail; only the JSON's `remote_warning` differs."""
+    code, out, above, rows = _warned_gate(tmp_path / "plain", capsys, False, exit_code)
+    w_code, w_out, w_above, w_rows = _warned_gate(tmp_path / "warned", capsys, True, exit_code)
+    assert (w_code, w_out["verdict"], w_out["exit"]) == (code, out["verdict"], out["exit"])
+    assert w_above == above, (w_above, above)
+    assert w_rows == rows and rows, (w_rows, rows)
+    volatile = ("seconds", "waited", "to", "remote_warning")
+    assert {k: v for k, v in w_out.items() if k not in volatile} == {
+        k: v for k, v in out.items() if k not in volatile
+    }
+    assert w_out["remote_warning"] == "the budget runs low" and "remote_warning" not in out
+
+
+def test_gate_and_check_say_the_remote_warning(tmp_path, capfd) -> None:
+    """602 R13: `gate`'s JSON carries `remote_warning` when its remote printed one, and none when
+    it didn't; `check` prints one stderr line, `<change>: the remote gate warns: <text>`."""
+    root = _change(tmp_path)
+    remote = "echo 'SDLC-REMOTE-WARN: the budget runs low'; exit 75"
+    _remote_config(root, "echo round-said", remote)
+    _build_report(root, 1)
+    code, out = _gate(root, capfd)
+    assert code == 0 and out["remote_warning"] == "the budget runs low", out
+    assert factory.cmd_check(root, "008") == 0
+    err = capfd.readouterr().err.splitlines()
+    assert err.count(f"{NAME}: the remote gate warns: the budget runs low") == 1, err
+    other = _change(tmp_path / "plain")
+    _remote_config(other, "echo round-said", "echo remote-said")
+    _build_report(other, 1)
+    code, out = _gate(other, capfd)
+    assert code == 0 and "remote_warning" not in out, out
+    assert factory.cmd_check(other, "008") == 0
+    assert "warns" not in capfd.readouterr().err

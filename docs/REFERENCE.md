@@ -858,6 +858,14 @@ after its other lines and where `Remote:` would stand, with a `why`; one the rul
 remote says `…, so remote` before its `Remote:` line. With fewer than 5 of either figure, the
 remote runs first, as it would without the rule. No key turns the rule off or sets its factor:
 the remote keys are each step's switch.
+Your remote may also warn you of something before it bites, such as its paid minutes running out,
+on a line of its own, `SDLC-REMOTE-WARN: <text>`, the last one counting (602). It is a signal
+alone: it never changes a gate's verdict, exit or record lines. The factory keeps its text, cut to
+300 characters with control characters dropped, until a later run of a remote ends without one;
+the gate's output names it as `remote_warning`, `factory.py check` says it on stderr, and
+`sdlc.py status` shows it, with its age, under `■ Machine` as `⚠  [commands] <key> warns: <text>`.
+It is printed as given, so put nothing in it you wouldn't commit: the line stays in the gate
+record's tail.
 `commands.build` is the slow
 gate, run when a changed path matches `build_when`. A factory landing reuses its own earlier green
 build when a patch round's paths, amended in, are all that changed since and touch no
