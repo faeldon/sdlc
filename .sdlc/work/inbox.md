@@ -59,11 +59,15 @@ script makes rather than a finding a reviewer keeps raising: vet, or land-check,
 Theme: tests
 Raised by the retrospective of 2026-12-24.
 
-## [2026-12-24-10] [idea] A tracked name that isn't UTF-8 still raises in `_tracked_changes()` (`scripts/sdlc.py`), which reads `git diff --name-only -z` through `_git()`: an `after_bump` that stages such a file (`git add -A`) stops a release, local or through a pull request, with its files edited.
+## [2026-12-24-10] [bug] A tracked name that isn't UTF-8 stops a release partway
 
 Left undone by 543-release-removes-a-closed-proposals-branch, carried forward when it landed: A tracked name that isn't UTF-8 still raises in `_tracked_changes()` (`scripts/sdlc.py`), which reads `git diff --name-only -z` through `_git()`: an `after_bump` that stages such a file (`git add -A`) stops a release, local or through a pull request, with its files edited. It was so before 543. Reading it with replacement characters isn't enough: the paths go back to git to be added and put back, so they have to round-trip.
 See .sdlc/work/543-release-removes-a-closed-proposals-branch/notes.md in its commit.
 Raised 2026-12-24.
+
+Severity: high
+Paths: scripts/sdlc.py
+Theme: robustness
 
 ## [2026-12-24-19] [idea] Triage with the issue register labels and grills, never copies
 
