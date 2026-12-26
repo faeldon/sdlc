@@ -126,12 +126,6 @@ Cost: S
 Value: med
 Raised by: 556-task-box-closing-reference (correctness)
 
-## [2026-12-24-29] [idea] Setup tunes a host's sdlc settings from what its history shows
-
-`/sdlc:setup tune`: a read-only `sdlc.py tune` prints each config key with its value, its default and the figures that bear on it, `unmeasured` where no record holds one; the skill's short prompt gives the goal (changes done faster without weakening review) and proposes config edits behind setup's one question, host code changes as seeds, and plugin gaps upstream.
-Theme: machine
-Raised 2026-12-24.
-
 ## [2026-12-24-30] [idea] The factory tunes its own settings from what its runs show
 
 `/sdlc-factory:tune`: `factory.py tune` prints the factory's settings in `.sdlc/factory.toml` (slots, reviewers, rounds, light depth, models, efforts, `round_check` and `land_rest`) beside its runs' figures, reading the core's through its copies; the same short prompt and the same three outlets.
