@@ -33,6 +33,18 @@ running. Where per-command holds can't be relied on, the session holds its slot 
 run. The README's *Per-command slots* lists those cases, and says exactly what a slot-free read
 is.
 
+**Agents keep to the top of the pool.** Agents may book only the top slots, the *agents' room*:
+the pool less a gate's weight, plus one (6 of 18 slots). An agent can run a `check` from inside
+its session, and that check waits for its slots while the agent's own slot is still booked. If
+agents could book the whole pool, a few such checks could each wait on the others forever, so
+the rest of the pool is kept for them. Where the base branch's round gates run on another machine
+first (`[commands] round_check` and `round_remote` both set), those kept slots mostly sit idle,
+so an agent's `small` command (a lint, one test) may also book them: the *wide room*, every slot
+but the gate turn (17 of 18). A small command never runs a check inside it, so it can't wait on
+one. While a gate or an accept waits in the queue, no new small command books below the agents'
+room, so a gate that does run here waits only for the small commands already running. The
+README's *One machine budget* states the rule.
+
 **Each step is told its share.** A step runs with `SDLC_CPUS` set to its share of the machine:
 the usable cores times its fixed weight over the pool. A check can read it
 (`pytest -n "${SDLC_CPUS:-auto}"`) or ignore it. REFERENCE.md's *The machine's share* has the
@@ -141,7 +153,8 @@ resource that binds (memory on a tie); its hover names it, as in `memory binds a
 is what the factory handed out to its steps, by weight; this bar is what the machine carries,
 every process included`. The two disagreeing is the signal: 6 of 10 slots booked under a full bar
 is load the factory didn't book. A legend then names each kind holding slots in its meter colour,
-`gate 7`, `agent 1`.
+`gate 7`, `agent 1`, and last the agents' room as `status` words it, `agents 1 of 4` (with
+`, small commands 1 of 9` where the wide room is open).
 
 The second part, `Gate queue · N`, has one line per waiting step, in the order freed slots go to
 them: its place, its change's number, its kind, why it waits and how long it has waited, like
@@ -158,13 +171,16 @@ since its hold, else since it was opened (in days, from a `created:` date). Its 
 the row's hover.
 
 **`sdlc.py status`** prints the same two things: a `Gate queue` section while anything waits,
-and a `Machine` line while any step holds slots. The line ends with the last reading's figures,
+and a `Machine` line while any step holds slots. After the slots by kind it names the agents'
+room, `agents <used> of <size>`, and where the wide room is open, `small commands <used> of
+<size>` beside it, so an agent's `slots full` wait can be checked against it; the board's legend
+says the same. The line ends with the last reading's figures,
 each only when read, `, stalled` after the CPU's when Linux says so and `, pressure` or
 `, critical` after memory's while the kernel says so, then the reading's age:
 
 ```text
-■ Machine: 1 of 10 slots in use (agent 1); slots by measured fit 1, by fixed weight 0
-■ Machine: 1 of 10 slots in use (agent 1); slots by measured fit 1, by fixed weight 0 · cpu 1.2× (11.7 on 10 cores) · mem 1.1× (36.0 GB of 32) · 3m ago
+■ Machine: 1 of 10 slots in use (agent 1); agents 1 of 4; slots by measured fit 1, by fixed weight 0
+■ Machine: 1 of 10 slots in use (agent 1); agents 1 of 4; slots by measured fit 1, by fixed weight 0 · cpu 1.2× (11.7 on 10 cores) · mem 1.1× (36.0 GB of 32) · 3m ago
 ```
 
 **The causes** on a ticket (`CAUSE_WORDS`):

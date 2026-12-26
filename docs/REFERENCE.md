@@ -1905,8 +1905,11 @@ for 7 gate slots (normal; 0 open changes wait on it; waited 12s)`), and `/sdlc:s
 whole line under `Gate queue`, each step's kind and weight with it, and why it waits (`slots
 full`, `memory pressure`, `cores reserved`, or `cause unknown` for a step that doesn't say), while
 any step waits (`plugins/factory/README.md`, *The gate queue*). While any step holds
-slots, `status` also prints `Machine: <used> of <slots> slots in use (…); slots by measured fit <n>,
-by fixed weight <n>`, ending with the last reading's figures, each only when read, then its age:
+slots, `status` also prints `Machine: <used> of <slots> slots in use (…); agents <n> of <n>; slots by
+measured fit <n>, by fixed weight <n>`, the agents' room (the slots agent holds take inside it, and
+its size), with `, small commands <n> of <n>` after it where the base branch names both
+`[commands] round_check` and `round_remote`, so an agent's `small` command may take the wide room,
+every slot but the gate turn (`plugins/factory/README.md`, *One machine budget*); ending with the last reading's figures, each only when read, then its age:
 `· cpu 1.2× (11.7 on 10 cores) · mem 1.1× (36.0 GB of 32) · 3m ago`, with `, stalled`,
 `, pressure` or `, critical` inside the brackets while the reading says so. While the last reading
 says pressure and names the largest process outside the factory, `status` prints `Machine`, its
@@ -1929,7 +1932,7 @@ slots, each filled by the kind of step holding it, from the holds the running st
 gate's among them, read as `8 of 10 slots used`, the split by measured fit and fixed weight on
 hover; one bar exactly as wide as the meter, filled to the higher ratio and coloured by the
 resource that binds, its hover saying the meter is what the factory handed out and the bar what
-the machine carries; and a legend of the kinds holding slots (`gate 7`, `agent 1`). Gate queue is one line per waiting step, `1. 003 gate · memory pressure · waited 2m`:
+the machine carries; and a legend of the kinds holding slots (`gate 7`, `agent 1`), then the agents' room as `status` words it (`agents 1 of 4`). Gate queue is one line per waiting step, `1. 003 gate · memory pressure · waited 2m`:
 its place, change number, kind, cause and wait, its weight, level, dependents and folder on hover.
 Waiting on others, shown only while a change waits on another, is one row per such change: `018
 waits on 005`, then why in plain words (`paused · starts when they land` for a build held on an

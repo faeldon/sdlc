@@ -6581,8 +6581,11 @@ COMPARED = ("next", "change", "state", "verdict", "refusals")
 # Counted on `test_the_step_memos_change_no_step`'s memo-on run since 416. 515 on the base branch
 # before 558, at the bound; 532 with its reading of the base branch's `[register] backend`, one
 # `show` a command (`base_config()`) and the factory's own where no other reader asked, the bound
-# that exactly (558's notes.md).
-TRAIN_GIT_BOUND = 532
+# that exactly (558's notes.md). 531 on the stack before 598; 539 with its reading of the base
+# branch's `round_check` and `round_remote` in every `load_config()` (the wide room), 533 once that
+# reading is kept a commit a process (`_base_file()`) and shown with the argv the base's other
+# readers give, the bound that exactly.
+TRAIN_GIT_BOUND = 533
 
 
 @needs_uv

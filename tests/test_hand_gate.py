@@ -840,6 +840,29 @@ def test_the_hand_gate_reads_the_machine_as_the_factory_does(repo, monkeypatch) 
         assert "gate_jobs" not in ours, text
         seen.append((ours["slots"], ours["gate_weight"]))
     assert seen == [*[(12, 9)] * 9, (4, 3), (20, 15), *[(12, 9)] * 5]  # fmt: skip
+    # 598 R7: and whether the wide room is open, from the base branch's `[commands]` alone: both
+    # `round_check` and `round_remote` named there, never only in the checkout.
+    both = 'round_check = "pytest -q tests"\nround_remote = "gh workflow run gate"\n'
+    wide = []
+    for base, checkout in [
+        (both, None), ("", None), ('round_remote = "r"\n', None), ('round_check = "c"\n', None),
+        ('round_check = "c"\nround_remote = "  "\n', None), ("round_check = 3\n", None),
+        ("", both), (both, ""),
+    ]:  # fmt: skip
+        (repo / ".sdlc" / "factory.toml").unlink(missing_ok=True)
+        _git(repo, "checkout", "-q", "--", ".sdlc/config.toml")
+        _git(repo, "checkout", "-q", "main")
+        text = f'[git]\nbase = "main"\n[commands]\ncheck = "echo base-ran"\n{base}'
+        _write(repo / ".sdlc" / "config.toml", text)
+        _git(repo, "add", ".sdlc/config.toml")
+        _git(repo, "commit", "-q", "--allow-empty", "-m", "commands")
+        _git(repo, "checkout", "-q", NAME)
+        if checkout is not None:
+            _write(repo / ".sdlc" / "config.toml", f"{text}{checkout}")
+        ours = sdlc._machine_at(repo, "main")
+        assert ours == factory.load_config(repo)[0]["machine"], (base, checkout)
+        wide.append(ours["wide"])
+    assert wide == [True, False, False, False, False, False, False, True], wide
 
 
 def test_the_park_deadline_is_read_as_the_factory_does(repo) -> None:

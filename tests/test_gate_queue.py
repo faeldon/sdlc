@@ -182,6 +182,18 @@ def test_a_ticket_needs_a_turn_unless_it_says_false(extra, turn) -> None:
     assert records.read_ticket(text)["turn"] is turn
 
 
+@pytest.mark.portable
+@pytest.mark.parametrize(("extra", "wide"), [
+    ("", False), (', "wide": true', True), (', "wide": false', False),
+    (', "wide": "yes"', False), (', "wide": 1', False),
+])  # fmt: skip
+def test_a_ticket_is_wide_only_when_it_says_true(extra, wide) -> None:
+    """598 R4: a ticket waits in the wide room only when it holds the JSON boolean `true`: an
+    older writer's, the hand gate's, and any other value keep the agents' room."""
+    text = f'{{"change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 1{extra}}}'
+    assert records.read_ticket(text)["wide"] is wide
+
+
 # ---------------------------------------------------------------- the factory's wait (R1, R4–R13)
 
 # A child that holds slot 0 through `gate_slot()`, says so, and holds it `argv[3]` seconds (or
@@ -1017,8 +1029,10 @@ def test_the_board_counts_holds_by_admission(tmp_path) -> None:
 
 def test_status_says_how_each_held_step_was_admitted(tmp_path, capsys, monkeypatch) -> None:
     """366 R13: while a hold is live, `status` prints the slots in use, by kind, and how many
-    were admitted by measured fit and by fixed weight, named as slots (411), never steps."""
+    were admitted by measured fit and by fixed weight, named as slots (411), never steps; and
+    the agents' room after the kinds (598 R8): on 4 slots, slots 2 and 3, the agent's on 3."""
     root = _change(tmp_path)
+    monkeypatch.setattr(sdlc, "usable_cores", lambda: 4)
     fds = _live_holds(root, HELD)
     try:
         lines = _status(root, capsys, monkeypatch)
@@ -1026,19 +1040,84 @@ def test_status_says_how_each_held_step_was_admitted(tmp_path, capsys, monkeypat
         for fd in fds:
             os.close(fd)
     [line] = [ln for ln in lines if ln.startswith("■ Machine:")]
-    slots = sdlc.machine_use(root)["slots"]
-    assert line == (f"■ Machine: 3 of {slots} slots in use (gate 2, agent 1); "
+    assert line == ("■ Machine: 3 of 4 slots in use (gate 2, agent 1); agents 1 of 2; "
                     "slots by measured fit 2, by fixed weight 1"), line  # fmt: skip
+
+
+REMOTE_FIRST = 'round_check = "pytest -q tests"\nround_remote = "gh workflow run gate"\n'
+
+
+def _agent_holds(slots: list[int]) -> dict[str, dict]:
+    """An agent hold of one slot on each of `slots`, by fixed weight."""
+    return {f"9-{k}": {"change": f"0{k:02}-x", "kind": "agent", "step": "command", "weight": 1,
+                       "slots": [k], "since": 1.0} for k in slots}  # fmt: skip
+
+
+def _rooms(tmp_path: Path, monkeypatch, remote: bool) -> Path:
+    """A change on 18 slots whose base branch runs its round gates remotely first, or doesn't."""
+    root = _change(tmp_path)
+    monkeypatch.setattr(sdlc, "usable_cores", lambda: 18)
+    _gate_config(root, "echo ok", REMOTE_FIRST if remote else "")
+    return root
+
+
+ROOM_LINES = {
+    False: ("■ Machine: 6 of 18 slots in use (agent 6); agents 6 of 6; "
+            "slots by measured fit 0, by fixed weight 6"),
+    True: ("■ Machine: 9 of 18 slots in use (agent 9); agents 6 of 6, small commands 9 of 17; "
+           "slots by measured fit 0, by fixed weight 9"),
+}  # fmt: skip
+# The slots each case's agent holds take: the agents' room, 12 to 17 of 18, and on a remote-first
+# base branch three small commands below it.
+ROOM_HOLDS = {False: list(range(12, 18)), True: list(range(9, 18))}
+
+
+@pytest.mark.parametrize("remote", [False, True])
+def test_status_names_the_agents_room(tmp_path, capsys, monkeypatch, remote) -> None:
+    """598 R8: `status`'s machine line names the agents' room after the kinds, on one line, and
+    on a remote-first base branch the small commands' room beside it, each counted from the live
+    agent holds' slots."""
+    root = _rooms(tmp_path, monkeypatch, remote)
+    fds = _live_holds(root, _agent_holds(ROOM_HOLDS[remote]))
+    try:
+        lines = _status(root, capsys, monkeypatch)
+    finally:
+        for fd in fds:
+            os.close(fd)
+    [line] = [ln for ln in lines if ln.startswith("■ Machine")]
+    assert line == ROOM_LINES[remote], line
+
+
+@needs_node
+@pytest.mark.parametrize("remote", [False, True])
+def test_the_board_names_the_agents_room(tmp_path, monkeypatch, remote) -> None:
+    """598 R9: `machine_use()` gives the agents' room and, on a remote-first base branch, the
+    small commands', and the board's strip, built from that reading under node, names them in its
+    legend as `status` words them."""
+    root = _rooms(tmp_path, monkeypatch, remote)
+    fds = _live_holds(root, _agent_holds(ROOM_HOLDS[remote]))
+    try:
+        used = sdlc.machine_use(root)
+    finally:
+        for fd in fds:
+            os.close(fd)
+    assert used["agents"] == {"used": 6, "size": 6}, used
+    assert used["small"] == ({"used": 9, "size": 17} if remote else None), used
+    strip = _run_cards("machineLine(input, 0)", used)
+    legend = [_text(n) for n in _nodes(strip, "li")]
+    said = ROOM_LINES[remote].split("); ")[1].split("; slots by")[0]
+    assert legend == ["agent " + str(len(ROOM_HOLDS[remote])), said], legend
 
 
 def test_the_machine_doc_quotes_what_the_code_prints(tmp_path, capsys, monkeypatch) -> None:
     """443: `plugins/factory/MACHINE.md` quotes `status`'s `Machine` line, the board's strip and
     each wait message as the code prints them, rendered here from the code's own helpers on the
-    page's own numbers (a pool of 10, agents' room of 4)."""
+    page's own numbers (a pool of 10, agents' room of 4, the agent's slot in it, 598 R10)."""
     page = (ROOT / "plugins" / "factory" / "MACHINE.md").read_text(encoding="utf-8")
     root = _change(tmp_path)
+    monkeypatch.setattr(sdlc, "usable_cores", lambda: 10)
     held = {"1-a": {"change": "008-x", "kind": "agent", "step": "agent", "weight": 1,
-                    "slots": [0], "since": 1.0, "admitted": "fit", "cores": 1.0}}  # fmt: skip
+                    "slots": [9], "since": 1.0, "admitted": "fit", "cores": 1.0}}  # fmt: skip
     fds = _live_holds(root, held)
     try:
         lines = _status(root, capsys, monkeypatch)
@@ -1046,8 +1125,7 @@ def test_the_machine_doc_quotes_what_the_code_prints(tmp_path, capsys, monkeypat
         for fd in fds:
             os.close(fd)
     [line] = [ln for ln in lines if ln.startswith("■ Machine:")]
-    slots = sdlc.machine_use(root)["slots"]
-    line = line.replace(f" of {slots} slots", " of 10 slots")
+    assert " of 10 slots" in line and "agents 1 of 4" in line, line
     assert f"\n{line}\n" in page, line
     # 455 R30: the board's strip is words at a glance, quoted as the page builds them
     # (`test_the_machine_doc_quotes_the_strip_as_the_board_builds_it`).
@@ -1239,8 +1317,10 @@ def test_status_says_the_cpu_reading_beside_the_slots(
     `Machine` line ends with `cpu <r>× (<load> on <cores> cores)`, `, stalled` when PSI said so,
     and `mem <r>× (<wanted> GB of <has>)`, `, pressure` or `, critical` while the reading says
     so, each only when read, then the reading's age (459); with neither (an older factory's
-    reading, or one that won't read), no words and no age."""
+    reading, or one that won't read), no words and no age; the agents' room before the
+    admissions (598 R8), on 4 slots slots 2 and 3."""
     root = _change(tmp_path)
+    monkeypatch.setattr(sdlc, "usable_cores", lambda: 4)
     # 459: read 3 minutes and a few seconds ago, so the age reads `3m` however slow the run.
     at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 185))
     reading = {"pressure": False, "at": at, **written}
@@ -1256,8 +1336,7 @@ def test_status_says_the_cpu_reading_beside_the_slots(
             os.close(fd)
     assert got == records.read_reading(json.dumps(reading)), got
     [line] = [ln for ln in lines if ln.startswith("■ Machine:")]
-    slots = sdlc.machine_use(root)["slots"]
-    assert line == (f"■ Machine: 3 of {slots} slots in use (gate 2, agent 1); "
+    assert line == ("■ Machine: 3 of 4 slots in use (gate 2, agent 1); agents 1 of 2; "
                     f"slots by measured fit 2, by fixed weight 1{said}"), line  # fmt: skip
 
 

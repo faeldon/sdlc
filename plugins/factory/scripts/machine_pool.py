@@ -12,9 +12,12 @@ between 1 and the pool. A step admitted by measured fit takes `fit_weight()` ins
 share of the pool from the 90th percentile of its step and level's last runs in `MACHINE_HISTORY`
 (an agent's command's of its size, 566; `measured_cores()`), never above its fixed weight, and
 falls back to the fixed weight with no history or no CPU reading. A gate on its fixed weight
-holds the gates' one turn, slot 0 (`gate_turns()`); an agent locks only the top of the pool
-(`slot_range()`), so a check inside its session always finds the rest. Each step is told its
-share in `SDLC_CPUS` (`machine_share()`).
+holds the gates' one turn, slot 0 (`gate_turns()`); an agent locks only the top of the pool, the
+agents' room (`slot_range()`), so a check inside its session always finds the rest. The one
+exception is an agent's `small` command where the base branch's round gates run remotely first
+(`_machine()`'s `wide`, 598): it may take the wide room, every slot but the turn, since it never
+waits on a check inside it, and while a gate or an accept waits in the queue it keeps to the
+agents' room (`take_plan()`). Each step is told its share in `SDLC_CPUS` (`machine_share()`).
 
 **The queue.** A step that waits leaves a ticket beside the slots, its lock taken before its
 content is written, so a ticket no process holds is a step gone. A freed slot goes by
@@ -78,8 +81,9 @@ factory = None
 
 def _machine(root: Path) -> tuple[dict, list[str]]:
     """The machine's budget as the base branch holds it (355 R1, 475 R1): `machine_of()` its
-    `[machine] slots`, else the usable cores, the gates' turns fixed at one. A change can't give
-    its own steps more of the machine. A bad value or key is a warning that leaves the default."""
+    `[machine] slots`, else the usable cores, the gates' turns fixed at one, and the wide room
+    open where its round gates run remotely first (598 R7). A change can't give its own steps more
+    of the machine. A bad value or key is a warning that leaves the default."""
     base = factory._base_factory(root)
     table, warnings = base.get("machine", {}), []
     slots = None
@@ -97,14 +101,19 @@ def _machine(root: Path) -> tuple[dict, list[str]]:
             warnings.append(
                 "machine.slots must be a whole number of 1 or more, so the usable cores run"
             )
-    return machine_of(slots or usable_cores()), warnings
+    return machine_of(slots or usable_cores(), factory._round_remote(root)), warnings
 
 
-def machine_of(slots: int) -> dict:
-    """The machine's budget a step reads: `slots` and a gate's weight in the pool. The gates'
-    turns are one, which no config sets (475), so no key holds them (481)."""
+def machine_of(slots: int, wide: bool = False) -> dict:
+    """The machine's budget a step reads: `slots`, a gate's weight in the pool, and `wide`,
+    whether an agent's `small` command may take the wide room (598 R7): `_machine()` sets it where
+    the base branch's round gates run remotely first (`factory._round_remote()`), never from the
+    checkout. The gates' turns are one, which no config sets (475), so no key holds them (481)."""
     slots = max(1, slots)
-    return {"slots": slots, "gate_weight": factory.run_records.step_weight("gate", slots)}
+    return {
+        "slots": slots, "gate_weight": factory.run_records.step_weight("gate", slots),
+        "wide": wide,
+    }  # fmt: skip
 
 
 def gate_dependents(root: Path, change: str) -> int:
@@ -131,11 +140,12 @@ def gate_dependents(root: Path, change: str) -> int:
 
 def _take_ticket(
     where: Path, change: str, level: str, dependents: int, kind: str = "gate", weight: int = 1,
-    turn: bool = True,
+    turn: bool = True, wide: bool = False,
 ) -> tuple[str, int]:  # fmt: skip
     """Put a ticket in line: its lock taken first, then its content written, so a ticket is never
-    readable without a live holder. `turn` False for a gate that needs no turn (370 R1). Returns
-    its token and the lock's descriptor."""
+    readable without a live holder. `turn` False for a gate that needs no turn (370 R1); `wide`
+    for an agent's `small` command that may take the wide room (598 R2). Returns its token and
+    the lock's descriptor."""
     token = f"{os.getpid()}-{os.urandom(4).hex()}"
     fd = os.open(
         where / factory.run_records.TICKET_LOCK.format(token), os.O_RDWR | os.O_CREAT, 0o644
@@ -144,7 +154,7 @@ def _take_ticket(
         factory._try_lock(fd)
         ticket = {"change": change, "level": level, "dependents": dependents,
                   "pid": os.getpid(), "since": time.time(), "kind": kind,
-                  "weight": weight, "turn": turn}  # fmt: skip
+                  "weight": weight, "turn": turn, "wide": wide}  # fmt: skip
         factory._write_atomic(
             where / factory.run_records.TICKET_NAME.format(token), json.dumps(ticket)
         )
@@ -455,15 +465,16 @@ def _slots_text(kind: str, need: int) -> str:
     return f"{need} {kind} slots"
 
 
-def _use_text(kind: str, free: list[int], slots: int) -> str:
+def _use_text(kind: str, free: list[int], slots: int, wide: bool = False) -> str:
     """How full the pool is, for a waiting step of `kind`: an agent's own room told first, since
-    its room can be full with the pool half free."""
+    its room can be full with the pool half free; the wide room for one that waits in it (598)."""
     if kind != "agent":
         return f"{slots - len(free)} of {slots} in use"
-    room = factory.run_records.slot_range(kind, slots)
+    room = factory.run_records.slot_range(kind, slots, wide)
     busy = sum(k not in free for k in room)
     pool = f"{slots - len(free)} of {slots} in the pool"
-    return f"{busy} of the {len(room)} slots agents may hold in use; {pool}"
+    who = "small commands" if wide else "agents"
+    return f"{busy} of the {len(room)} slots {who} may hold in use; {pool}"
 
 
 def _place_line(change: str, place: int, ticket: dict, waited: float, what: str) -> str:
@@ -493,6 +504,7 @@ def machine_slots(
     root: Path, machine: dict, change: str, kind: str = "gate", level: str = "normal",
     held: int = 0, *, step: str | None = None, record: Path | None = None,
     wait: float | None = None, size: str | None = None, done: dict | None = None,
+    wide: bool = False,
 ) -> Iterator[tuple[int | None, float]]:  # fmt: skip
     """Hold a step's weight in the machine's pool for the `with` block (355 R4), waiting its turn
     in the queue (309) and until the machine reports no memory pressure, and yield the first slot
@@ -538,7 +550,12 @@ def machine_slots(
     and a reading that fails mid-wait falls back to it for good (R5, R8). Its hold and its use
     row say `admitted`; its share stays the fixed weight's (R10). A gate the cores check governs
     (admitted by fit, `held` 0) takes no turn, its ticket saying `turn: false`, until a fallback
-    to the fixed weight, which takes one again (370 R1, R5)."""
+    to the fixed weight, which takes one again (370 R1, R5).
+
+    With `wide`, an agent's `small` command on a remote-first base branch (`command_hold()`), its
+    ticket says so and it may take the wide room while no gate or accept waits (598 R2, R5); no
+    other caller passes it, so every hold that may wait on a check inside its session keeps the
+    agents' room."""
     where = factory._slot_dir(root)
     limit = factory.SLOT_WAIT if wait is None else wait
     slots = machine["slots"]
@@ -602,7 +619,7 @@ def machine_slots(
         for k in range(slots):
             fds.append(os.open(where / factory.SLOT_NAME.format(k), os.O_RDWR | os.O_CREAT, 0o644))
         dependents = gate_dependents(root, change)
-        token, ticket_fd = _take_ticket(where, change, level, dependents, kind, need, turn)
+        token, ticket_fd = _take_ticket(where, change, level, dependents, kind, need, turn, wide)
         said = short_said = cpu_said = False
         told = None
         while taken is None:
@@ -616,7 +633,7 @@ def machine_slots(
             # A step behind the head reads memory too while it could take a free slot (317, 355
             # R10): under pressure the head lets its slots go, and the true reason to wait is
             # memory. A gate with no turn free could take none, so it waits on the slot.
-            mine = factory.run_records.slot_pick(kind, need, set(free), slots, turn=turn)
+            mine = factory.run_records.slot_pick(kind, need, set(free), slots, turn=turn, wide=wide)
             if (taken is not None or mine) and _read_memory(where, seen):
                 for k in taken or []:
                     factory._unlock(fds[k])
@@ -689,8 +706,8 @@ def machine_slots(
             if taken is None:
                 charge("slots")
                 if not said:
-                    print(f"{change}: waiting for {what} ({_use_text(kind, free, slots)})",
-                          file=sys.stderr, flush=True)  # fmt: skip
+                    use = _use_text(kind, free, slots, wide)
+                    print(f"{change}: waiting for {what} ({use})", file=sys.stderr, flush=True)
                     said = True
                 if (place, queue[place]["effective"]) != told:
                     told = (place, queue[place]["effective"])

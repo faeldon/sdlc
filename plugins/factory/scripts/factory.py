@@ -1125,24 +1125,31 @@ def _load_config(root: Path, text: str | None) -> tuple[dict, list[str]]:
 _BASE_FILES: dict[tuple[Path, str, str], str | None] = {}
 
 
-def _base_factory(root: Path) -> dict:
-    """The base branch's `factory.toml`, never this checkout's: what a change may do unasked is
-    set where the change can't edit it. Empty when there is none, or it won't parse. Read at the
-    base's tip commit (`_base_tip()`), once a commit a process (`_BASE_FILES`), and parsed on
-    every call, so no caller shares a dict; a moved base is a new commit id, read anew."""
+def _base_file(root: Path, path: str, by_name: bool = False) -> str | None:
+    """The text of `path` at the base branch's tip commit (`_base_tip()`), or None where there is
+    no base branch or its commit has no such file: read once a commit a process (`_BASE_FILES`),
+    so a moved base is a new commit id, read anew. `by_name` shows it by the branch's name, as
+    the other readers of the base's `.sdlc/config.toml` do (`_base_command()`), so one command's
+    reads of it are one `git show` (`git_memo`)."""
     base, tip = _base_tip(root)
     if not base:
-        return {}
+        return None
     common = _slot_dir(root)
-    key = (common, tip, CONFIG_FILE.as_posix()) if common and tip else None
+    key = (common, tip, path) if common and tip else None
     if key is not None and key in _BASE_FILES:
-        text = _BASE_FILES[key]
-    else:
-        text = _git(root, "show", f"{tip or base}:{CONFIG_FILE.as_posix()}")
-        if key is not None:
-            _BASE_FILES[key] = text
+        return _BASE_FILES[key]
+    text = _git(root, "show", f"{base if by_name else tip or base}:{path}")
+    if key is not None:
+        _BASE_FILES[key] = text
+    return text
+
+
+def _base_factory(root: Path) -> dict:
+    """The base branch's `factory.toml`, never this checkout's: what a change may do unasked is
+    set where the change can't edit it. Empty when there is none, or it won't parse. Read once a
+    commit a process (`_base_file()`), and parsed on every call, so no caller shares a dict."""
     try:
-        return tomllib.loads(text or "")
+        return tomllib.loads(_base_file(root, CONFIG_FILE.as_posix()) or "")
     except tomllib.TOMLDecodeError:
         return {}
 
@@ -1718,10 +1725,19 @@ def _base_check(root: Path, base: str) -> str | None:
 def _round_remote(root: Path) -> bool:
     """Whether the base branch names `round_check` and `round_remote`, so a builder's `check` runs
     the round gate off this machine first (`cmd_check()`, 571): what `command_kind()` is told for
-    a `factory.py check` (577). False with no base branch."""
-    base = _base(root)
-    return base is not None and all(
-        _base_command(root, base, key) is not None for key in ("round_check", "round_remote")
+    a `factory.py check` (577), and what opens the wide room to an agent's `small` command
+    (`machine_pool._machine()`, 598), which every `load_config()` reads: so the base's config is
+    read once a commit a process (`_base_file()`), as `_base_command()` would read each key, a
+    blank value or a file that won't parse naming none. False with no base branch."""
+    try:
+        data = tomllib.loads(_base_file(root, SDLC_CONFIG.as_posix(), by_name=True) or "")
+    except tomllib.TOMLDecodeError:
+        return False
+    commands = data.get("commands")
+    commands = commands if isinstance(commands, dict) else {}
+    return all(
+        isinstance(commands.get(key), str) and commands[key].strip()
+        for key in ("round_check", "round_remote")
     )
 
 
@@ -10093,10 +10109,13 @@ def command_hold(
     """`machine_slots()` for one of an agent's commands (R5): an agent's weight, kind `agent`,
     step `command`, at the session's `level`, its wait and use recorded in `record`, the change
     folder, when there is one; past `wait` (`COMMAND_WAIT` when not given), `SlotWaitExpired`.
-    Measured by its `size`, `command_kind()`'s, when given (566)."""
+    Measured by its `size`, `command_kind()`'s, when given (566). A `small` one takes the wide
+    room where `machine` says `wide`, the base branch's round gates running remotely first: it
+    never waits on a check inside its session, so the agents' room needn't bound it (598 R2)."""
     with machine_pool.machine_slots(
         root, machine, change, "agent", level, step="command", record=record,
         wait=COMMAND_WAIT if wait is None else wait, size=size,
+        wide=bool(machine.get("wide")) and size == "small",
     ) as got:  # fmt: skip
         yield got
 

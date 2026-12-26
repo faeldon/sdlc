@@ -99,7 +99,7 @@ def test_a_set_gate_jobs_changes_no_budget(tmp_path, capsys, monkeypatch, base) 
         _on_main(root, base)
     (root / ".sdlc" / "factory.toml").write_text("gate_jobs = 8\n", encoding="utf-8")
     cfg, _ = factory.load_config(root)
-    assert cfg["machine"] == {"slots": 12, "gate_weight": 9}, base
+    assert cfg["machine"] == {"slots": 12, "gate_weight": 9, "wide": False}, base
     assert "gate_jobs" not in cfg, "the factory reads no top-level gate_jobs"
     code, out = _run(capsys, factory.cmd_start, root, "008", "build")
     assert "gate_jobs" not in out and "gate_jobs" not in out["machine"], out
@@ -186,7 +186,7 @@ def test_no_slot_function_takes_gate_jobs() -> None:
         assert (
             "gate_jobs" not in inspect.signature(getattr(factory.machine_pool, name)).parameters
         ), name
-    assert factory.machine_pool.machine_of(12) == {"slots": 12, "gate_weight": 9}
+    assert factory.machine_pool.machine_of(12) == {"slots": 12, "gate_weight": 9, "wide": False}
     assert list(factory.run_records.gate_turns(12)) == [0] and list(
         factory.run_records.gate_turns(1)
     ) == [0]
@@ -225,7 +225,7 @@ def test_a_ticket_without_a_weight_reads_as_one_gate_slot() -> None:
     """R13: an older writer's ticket is one gate slot; a new one reads its kind and weight."""
     assert RECORDS.read_ticket(OLD_TICKET) == {
         "change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 12,
-        "kind": "gate", "weight": 1, "cause": None, "turn": True,
+        "kind": "gate", "weight": 1, "cause": None, "turn": True, "wide": False,
     }  # fmt: skip
     new = OLD_TICKET[:-1] + ', "kind": "agent", "weight": 2}'
     assert (RECORDS.read_ticket(new)["kind"], RECORDS.read_ticket(new)["weight"]) == ("agent", 2)
@@ -338,6 +338,56 @@ def test_the_slot_ranges_keep_room_for_a_check(slots) -> None:
         assert factory.run_records.take_plan([_t("c", "gate", need)], "c", free, slots, strict=True)
 
 
+@pytest.mark.portable
+@pytest.mark.parametrize("slots", [1, 2, 4, 10, 18, 64])
+def test_the_wide_room_is_every_slot_but_the_turn(slots) -> None:
+    """598 R1: the wide room is every slot but the gates' turn on a pool of 3 or more, never
+    narrower than the agents' room, and the two are equal on 1 or 2 slots; `wide=False` is the
+    agents' room as before, and a gate's or an accept's range is unchanged. An agent picks the
+    highest of its room first, so a wide ticket fills the agents' room before going below it."""
+    gate = RECORDS.step_weight("gate", slots)
+    narrow = RECORDS.slot_range("agent", slots)
+    wide = RECORDS.slot_range("agent", slots, wide=True)
+    assert narrow == RECORDS.slot_range("agent", slots, wide=False) == range(gate - 1, slots)
+    assert wide == range(min(1, gate - 1), slots), wide
+    assert set(narrow) <= set(wide)
+    if slots >= 3:
+        assert 0 not in wide and set(RECORDS.gate_turns(slots)).isdisjoint(wide)
+    else:
+        assert wide == narrow
+    if slots == 18:
+        assert (len(wide), len(narrow)) == (17, 6)
+    for kind in ("gate", "accept"):
+        assert RECORDS.slot_range(kind, slots, wide=True) == range(slots)
+    every = set(range(slots))
+    assert RECORDS.slot_pick("agent", 1, every, slots, wide=True) == [slots - 1]
+    below = set(wide) - set(narrow)
+    if below:
+        assert RECORDS.slot_pick("agent", 1, below, slots, wide=True) == [max(below)]
+        assert RECORDS.slot_pick("agent", 1, below, slots) == []
+
+
+def _wide(token: str) -> dict:
+    return {**_t(token, "agent", 1), "wide": True}
+
+
+@pytest.mark.portable
+def test_a_waiting_gate_keeps_small_commands_in_the_agents_room() -> None:
+    """598 R5: with a slot below the agents' room free and the room itself full, a wide ticket
+    is given that slot only while no `gate` or `accept` ticket waits, ahead of it or behind it;
+    a narrow agent's ticket is never given it."""
+    slots, free = 18, {5}
+    assert RECORDS.take_plan([_wide("s")], "s", free, slots) == [5]
+    assert RECORDS.take_plan([_t("n", "agent", 1)], "n", free, slots) is None
+    for kind in ("gate", "accept"):
+        waiting = _t("g", kind, RECORDS.step_weight(kind, slots))
+        assert RECORDS.take_plan([waiting, _wide("s")], "s", free, slots) is None, kind
+        assert RECORDS.take_plan([_wide("s"), waiting], "s", free, slots) is None, kind
+    # Inside the agents' room a wide ticket starts beside a waiting gate as any agent does.
+    room = {15}
+    assert RECORDS.take_plan([_wide("s"), _t("g", "gate", 13)], "s", room, slots) == [15]
+
+
 # ---------------------------------------------------------------- 370: a fit gate takes no turn
 
 
@@ -445,6 +495,154 @@ def test_agents_never_fill_the_room_a_check_needs(tmp_path, monkeypatch, slots) 
             waited,
         ):
             assert waited == 0.0, "a check inside an agent waited behind the agents"
+
+
+# ---------------------------------------------------------------- 598: the wide room
+
+REMOTE_FIRST = 'round_check = "pytest -q tests"\nround_remote = "gh workflow run gate"\n'
+
+
+def _pool_of_18(tmp_path: Path, monkeypatch, base: str | None, checkout: str | None = None):
+    """A change on 18 slots, the base branch's `[commands]` holding `check` and `base`'s keys
+    (None: no config there), and its own checkout's `.sdlc/config.toml` `checkout` when given;
+    the change's root and the machine `load_config()` reads."""
+    root = _change(tmp_path)
+    monkeypatch.setattr(factory.machine_pool, "usable_cores", lambda: 18)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    if base is not None:
+        _gate_config(root, "echo ok", base)
+    if checkout is not None:
+        (root / ".sdlc" / "config.toml").write_text(checkout, encoding="utf-8")
+    machine = factory.load_config(root)[0]["machine"]
+    assert machine["slots"] == 18 and machine["gate_weight"] == 13, machine
+    return root, machine
+
+
+def _room_full(stack: ExitStack, root: Path, machine: dict) -> None:
+    """The agents' room, slots 12 to 17 of 18, held by six whole-session agent holds."""
+    for n in range(6):
+        _, waited = stack.enter_context(
+            factory.machine_pool.machine_slots(root, machine, f"02{n}-agent", "agent")
+        )
+        assert waited == 0.0
+
+
+def _gives_up(hold) -> None:
+    with pytest.raises(factory.SlotWaitExpired), hold:
+        raise AssertionError("it took a slot below the agents' room")
+
+
+def _below(root: Path) -> list[dict]:
+    """The live holds on a slot below the agents' room of 18 slots."""
+    return [h for h in _holds(root) if min(h["slots"]) < 12]
+
+
+def test_only_a_small_command_takes_the_wide_room(tmp_path, monkeypatch) -> None:
+    """598 R2: on a remote-first base branch, with six agent holds filling the agents' room of
+    18 slots, eleven `small` commands taken through `command_hold()` all start with no wait (the
+    2026-12-26 load), each below the room; while the room is full and the slots below it free, a
+    `suite` or `remote` command, a remote gate and a UI reviewer's screenshots each give up."""
+    root, machine = _pool_of_18(tmp_path, monkeypatch, REMOTE_FIRST)
+    assert machine["wide"] is True
+    pool = factory.machine_pool
+    with ExitStack() as stack:
+        _room_full(stack, root, machine)
+        for size in ("suite", "remote"):
+            _gives_up(factory.command_hold(root, machine, "030-cmd", wait=0.3, size=size))
+        _gives_up(pool.machine_slots(root, machine, "031-gate", "agent", step="remote-gate"))
+        _gives_up(pool.machine_slots(root, machine, "032-ui", "ui-agent", step="shots"))
+        _gives_up(pool.machine_slots(root, machine, "033-agent", "agent"))
+        assert _below(root) == [], "a hold other than a small command went below the room"
+        taken = []
+        for n in range(11):
+            slot, waited = stack.enter_context(
+                factory.command_hold(root, machine, f"04{n:02}-cmd", wait=0.3, size="small")
+            )
+            assert waited == 0.0, f"small command {n} waited"
+            taken.append(slot)
+        assert sorted(taken) == list(range(1, 12)), taken
+        assert {h["change"] for h in _below(root)} == {f"04{n:02}-cmd" for n in range(11)}
+        # Every slot but the gates' turn is held: a twelfth small command finds no room.
+        _gives_up(factory.command_hold(root, machine, "050-cmd", wait=0.3, size="small"))
+
+
+@pytest.mark.parametrize(
+    ("base", "checkout"),
+    [
+        ("", None),
+        ('round_remote = "gh workflow run gate"\n', None),
+        ("", f'[commands]\ncheck = "echo ok"\n{REMOTE_FIRST}'),
+    ],
+    ids=["no-keys", "remote-alone", "checkout-alone"],
+)
+def test_a_host_without_a_remote_round_gate_keeps_the_agents_room(
+    tmp_path, monkeypatch, base, checkout
+) -> None:
+    """598 R3: where the base branch doesn't name both `round_check` and `round_remote` (neither,
+    `round_remote` alone, or both named only in the change's own checkout), a `small` command
+    waits once the agents' room is full, as before: a change can't widen its own room."""
+    root, machine = _pool_of_18(tmp_path, monkeypatch, base, checkout)
+    assert machine["wide"] is False
+    with ExitStack() as stack:
+        _room_full(stack, root, machine)
+        _gives_up(factory.command_hold(root, machine, "040-cmd", wait=0.3, size="small"))
+    assert _below(root) == []
+
+
+def test_a_check_inside_a_session_starts_once_the_small_commands_end(tmp_path, monkeypatch) -> None:
+    """598 R6: with the agents' room full of `suite` commands and every other slot but the turn
+    held by `small` commands, a check inside a session (`gate`, `held=1`) waits; while it waits a
+    new `small` command can't take a freed slot below the room; once the small commands end, the
+    check starts."""
+    root, machine = _pool_of_18(tmp_path, monkeypatch, REMOTE_FIRST)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+    where = _common(root)
+    check: dict = {}
+
+    def run_check() -> None:
+        try:
+            hold = factory.machine_pool.machine_slots(
+                root, machine, "060-suite", "gate", held=1, step="check", wait=20
+            )
+            with hold as (slot, waited):
+                check.update(slot=slot, waited=waited)
+        except Exception as e:  # the assertions below say what went wrong
+            check["error"] = e
+
+    thread = threading.Thread(target=run_check)
+    with ExitStack() as suites:
+        for n in range(6):
+            suites.enter_context(
+                factory.command_hold(root, machine, f"06{n}-suite", wait=0.3, size="suite")
+            )
+        smalls = [ExitStack() for _ in range(11)]
+        try:
+            for n, small in enumerate(smalls):
+                slot, _ = small.enter_context(
+                    factory.command_hold(root, machine, f"07{n:02}-cmd", wait=0.3, size="small")
+                )
+                assert 0 < slot < 12, slot
+            thread.start()
+            for _ in range(500):
+                queue = factory.machine_pool.gate_queue_at(where)
+                if any(t["change"] == "060-suite" for t in queue):
+                    break
+                threading.Event().wait(0.01)
+            else:
+                raise AssertionError("the check never waited")
+            assert "slot" not in check, "the check started beside the small commands"
+            # One small command ends: the slot it frees below the room waits for the check,
+            # never for a new small command, even a landing's, which ranks ahead of the check.
+            smalls[0].close()
+            _gives_up(factory.command_hold(
+                root, machine, "080-cmd", level="land", wait=0.3, size="small"
+            ))  # fmt: skip
+            assert "slot" not in check, "the check started with a small command still running"
+        finally:
+            for small in smalls:
+                small.close()
+        thread.join(15)
+    assert "error" not in check and check.get("slot") == 0, check
 
 
 KINDS = ["gate", "accept", "agent", "ui-agent"]
@@ -3865,6 +4063,9 @@ def test_a_step_waits_while_its_cores_dont_fit(tmp_path, monkeypatch, capsys) ->
     `cpu` on its ticket, says so once, reads again every `CPU_POLL`, and starts once they fit;
     a stalled CPU waits as a full one does."""
     root, machine = _fit_pool(tmp_path, monkeypatch)
+    # It starts once its readings fit, never by giving up: a wait far past its three polls keeps a
+    # loaded runner's slow poll from reading as a wait run out.
+    monkeypatch.setattr(factory, "SLOT_WAIT", 10)
     _seed(root, "gate", "normal", 2.0)
     stalled = {"load": 0.0, "stalled": True}
     read = _readings(monkeypatch, 1.0, 9.5, stalled, 9.5, 1.0)

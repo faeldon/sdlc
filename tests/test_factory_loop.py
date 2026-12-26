@@ -68,7 +68,7 @@ def test_config_defaults_and_its_warnings(tmp_path: Path, monkeypatch) -> None:
         "mode": "auto",
         "land": {"auto": True, "batch": 5, "moves": 3, "behind": 20, "probe": None},
         "ui": factory.DEFAULTS["ui"],
-        "machine": {"slots": 8, "gate_weight": 6},
+        "machine": {"slots": 8, "gate_weight": 6, "wide": False},
         "park": {"exit": None, "deadline": 60, "retry": 5},
         "evidence": {"redact": []},
         "patch": {"review_lines": 200},  # 456 R13

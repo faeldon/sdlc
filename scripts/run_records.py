@@ -3365,7 +3365,8 @@ def read_ticket(text: str) -> dict | None:
     `cause`, why it waits (359 R1), is one of `TICKET_CAUSES` as written, else None: a cause
     never takes a ticket out of the queue. `turn`, whether it needs a gate's turn (370 R1), is
     False only for the JSON boolean `false`, so an older writer's ticket and the hand gate's need
-    one."""
+    one. `wide`, whether it waits in the wide room (598 R4), is True only for the JSON boolean
+    `true`, so an older writer's ticket and the hand gate's keep the agents' room."""
     try:
         data = json.loads(text)
     except ValueError:
@@ -3391,6 +3392,7 @@ def read_ticket(text: str) -> dict | None:
         **{k: data[k] for k in fields},
         "cause": cause if cause in TICKET_CAUSES else None,
         "turn": data.get("turn") is not False,
+        "wide": data.get("wide") is True,
     }
 
 
@@ -3419,25 +3421,31 @@ def gate_turns(slots: int) -> range:
     return range(0, min(slots, 1))
 
 
-def slot_range(kind: str, slots: int) -> range:
+def slot_range(kind: str, slots: int, wide: bool = False) -> range:
     """The slots a ticket of `kind` may lock in a pool of `slots` (355 R6): an agent only the top
-    `slots - gate_weight + 1`, so a check inside one always finds the rest; a gate or an accept
-    any, a gate's turn among them (`gate_turns()`). Pure."""
+    `slots - gate_weight + 1`, the agents' room, so a check inside one always finds the rest; a
+    gate or an accept any, a gate's turn among them (`gate_turns()`). With `wide`, an agent's is
+    the wide room, every slot but the gates' turn, never narrower than the agents' room (598 R1):
+    only an agent's `small` command on a base branch whose round gates run remotely first takes
+    it, a hold that never waits on a check inside its session, so the guarantee stands for every
+    hold that may. Pure."""
     if kind == "agent":
-        return range(step_weight("gate", slots) - 1, slots)
+        gate = step_weight("gate", slots)
+        return range(min(1, gate - 1) if wide else gate - 1, slots)
     return range(0, slots)
 
 
 def slot_pick(
-    kind: str, weight: int, left: set[int], slots: int, *, turn: bool = True
+    kind: str, weight: int, left: set[int], slots: int, *, turn: bool = True, wide: bool = False
 ) -> list[int]:
     """The slots of `left` a ticket of `kind` would take, at most `weight`, best first: an agent
-    the highest of its range; a gate the lowest free turn, none without one, and then the lowest
+    the highest of its range, the wide room's with `wide` (598 R1), so it fills the agents' room
+    before going below it; a gate the lowest free turn, none without one, and then the lowest
     slots that are no turn before another gate's turn; an accept the same order, with no turn of
     its own, and so a gate with `turn` False, admitted by fit, which takes no turn (370 R2).
     Pure."""
     if kind == "agent":
-        return [k for k in reversed(slot_range(kind, slots)) if k in left][:weight]
+        return [k for k in reversed(slot_range(kind, slots, wide)) if k in left][:weight]
     turns = gate_turns(slots)
     first = []
     if kind == "gate" and turn:
@@ -3463,11 +3471,16 @@ def take_plan(
     may wait for; nor does one waiting for cores (`cause` `cpu`), which that agent's held cores
     may keep from starting before the check (476). A fit gate ahead waiting for cores (`turn`
     False, `cause` `cpu`) also keeps a free turn from those behind it, as it did when it took one
-    (370 D1). Pure."""
+    (370 D1). A ticket saying `wide` (False when absent) picks from the wide room, but only while
+    no `gate` or `accept` ticket is in the queue, wherever it stands: one waiting keeps every
+    ticket to the agents' room, so no new small command takes a slot it waits for (598 R5).
+    Pure."""
     left = set(free)
+    open_wide = not any(t["kind"] in ("gate", "accept") for t in queue)
     for ticket in queue:
         turn = ticket.get("turn", True)
-        avail = slot_pick(ticket["kind"], ticket["weight"], left, slots, turn=turn)
+        wide = open_wide and ticket.get("wide", False)
+        avail = slot_pick(ticket["kind"], ticket["weight"], left, slots, turn=turn, wide=wide)
         if ticket["token"] == mine:
             return avail if len(avail) >= ticket["weight"] else None
         if strict and (len(avail) < ticket["weight"] or ticket.get("cause") == "cpu"):

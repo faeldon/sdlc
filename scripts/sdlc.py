@@ -4898,9 +4898,12 @@ class MemoryTimeout(SlotTimeout):
 def _machine_at(home: Path, trunk: str) -> dict:
     """The machine's budget as the base branch's `factory.toml` holds it, never the checkout's, as
     `machine_pool.py`'s `_machine()` reads it (355 R14): `slots`, `[machine] slots` else the usable
-    cores, and `gate_weight`; the gates' turns are one, which no config sets (475, 481). A
-    change can't give its own gate more room. Anything the factory would refuse, a missing file or
-    one that won't parse is the default; `factory.py config` is what warns of a bad value."""
+    cores, and `gate_weight`; the gates' turns are one, which no config sets (475, 481). And
+    `wide`, whether an agent's `small` command may take the wide room (598 R7): the base branch's
+    `.sdlc/config.toml` naming both `[commands] round_check` and `round_remote`, as the factory's
+    `_round_remote()` reads them. A change can't give its own gate, nor its agents, more room.
+    Anything the factory would refuse, a missing file or one that won't parse is the default;
+    `factory.py config` is what warns of a bad value."""
     text = _git(home, "show", f"refs/heads/{trunk}:{FACTORY_CONFIG.as_posix()}") or ""
     try:
         data = tomllib.loads(text)
@@ -4912,7 +4915,12 @@ def _machine_at(home: Path, trunk: str) -> dict:
         slots = usable_cores()
     slots = max(1, slots)
     weight = run_records.step_weight("gate", slots)
-    return {"slots": slots, "gate_weight": weight}
+    commands = (_config_at(home, f"refs/heads/{trunk}") or {}).get("commands", {})
+    wide = all(
+        isinstance(commands.get(key), str) and commands[key].strip()
+        for key in ("round_check", "round_remote")
+    )
+    return {"slots": slots, "gate_weight": weight, "wide": wide}
 
 
 # The minutes a park may last, as `parking.py`'s `_park()` takes `[park] deadline`: its default and
@@ -5296,14 +5304,23 @@ def machine_use(home: Path, trunk: str | None = None) -> dict:
     wanted and has, its parts and whether the kernel said critical (464)
     (`run_records.read_reading()`), or None; and `rules`, the note for a `claude` newer than
     the one whose Bash rule matching was rechecked, as the newest per-command session recorded it
-    (`run_records.seen_note()`, 425), or None. Read-only: each hold's lock is opened read-only
+    (`run_records.seen_note()`, 425), or None. And the rooms agents hold (598 R9): `agents`,
+    `{used, size}`, the slots live agent holds take inside the agents' room
+    (`run_records.slot_range()`) and its size; and `small`, the same over the wide room, which an
+    agent's `small` command may take where the base branch's round gates run remotely first
+    (`_machine_at()`'s `wide`), else None. Read-only: each hold's lock is opened read-only
     and never created, as `gate_queue()` tries a ticket's; no slot lock is opened, and no file is
     removed or written. A dead hold is left for the factory to clear, and not counted."""
     records = run_records
     if trunk is None:
         trunk = load_config(home)[0]["git"]["base"]
-    out = {"slots": _machine_at(home, trunk)["slots"], "used": 0, "by_kind": {},
-           "by_admission": {"fit": 0, "weight": 0}, "reading": None, "rules": None}  # fmt: skip
+    machine = _machine_at(home, trunk)
+    room = records.slot_range("agent", machine["slots"])
+    wide = records.slot_range("agent", machine["slots"], wide=True)
+    out = {"slots": machine["slots"], "used": 0, "by_kind": {},
+           "by_admission": {"fit": 0, "weight": 0}, "reading": None, "rules": None,
+           "agents": {"used": 0, "size": len(room)},
+           "small": {"used": 0, "size": len(wide)} if machine["wide"] else None}  # fmt: skip
     where = git_common_dir(home)
     if not where:
         return out
@@ -5320,6 +5337,10 @@ def machine_use(home: Path, trunk: str | None = None) -> dict:
             out["used"] += hold["weight"]
             out["by_kind"][hold["kind"]] = out["by_kind"].get(hold["kind"], 0) + hold["weight"]
             out["by_admission"][hold["admitted"]] += hold["weight"]
+            if hold["kind"] == "agent":
+                out["agents"]["used"] += sum(k in room for k in hold["slots"])
+                if out["small"] is not None:
+                    out["small"]["used"] += sum(k in wide for k in hold["slots"])
     with suppress(OSError, UnicodeDecodeError):
         out["reading"] = records.read_reading(
             (where / records.MACHINE_READING).read_text(encoding="utf-8")
@@ -16349,8 +16370,16 @@ def print_status(a: dict) -> None:
         # The culprit's line too is dated by it, so an old one never reads as current (468).
         if (cpu or culprit) and (taken := run_records._run_time(r.get("at"))):
             cpu += f" · {_ago(time.time() - taken.timestamp())} ago"
+        # 598 R8: the agents' room after the kinds, and the small commands' where it is open, so
+        # an agent's `slots full` wait can be checked against it.
+        rooms = ""
+        if agents := m.get("agents"):
+            rooms = f"agents {agents['used']} of {agents['size']}"
+            if small := m.get("small"):
+                rooms += f", small commands {small['used']} of {small['size']}"
+            rooms += "; "
         print(
-            f"\n■ Machine: {m['used']} of {m['slots']} slots in use ({kinds}); "
+            f"\n■ Machine: {m['used']} of {m['slots']} slots in use ({kinds}); {rooms}"
             f"slots by measured fit {by['fit']}, by fixed weight {by['weight']}{cpu}"
             if m["used"]
             else f"\n■ Machine{cpu}"

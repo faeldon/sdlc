@@ -5712,7 +5712,10 @@ def test_the_band_shows_the_slots_in_use_by_kind(repo) -> None:
     assert got["by_kind"] == {"gate": 7, "agent": 1}, got
     assert got["reading"]["pressure"] is None and got["reading"]["at"], got
     assert got["by_admission"] == {"fit": 0, "weight": 8}, got
-    nothing = {"used": 0, "by_kind": {}, "by_admission": {"fit": 0, "weight": 0}}
+    # 598 R9: the agent's slot is in the agents' room, 7 to 9 of 10; no remote gates, no wide one.
+    assert got["agents"] == {"used": 1, "size": 4} and got["small"] is None, got
+    nothing = {"used": 0, "by_kind": {}, "by_admission": {"fit": 0, "weight": 0},
+               "agents": {"used": 0, "size": 4}}  # fmt: skip
     assert sdlc.machine_use(repo) == {**got, **nothing}
 
 
@@ -5848,10 +5851,11 @@ def test_the_strip_says_the_cpu_reading_beside_memory(repo, figures, said) -> No
         path = _common(repo) / factory.run_records.MACHINE_READING
         path.write_text(json.dumps(reading), encoding="utf-8")
         st = board.state(repo)
-    # 455 R4: the heading line says the cpu reading, then the memory figure, then the legend;
+    # 455 R4: the heading line says the cpu reading, then the memory figure, then the legend,
+    # the agents' room last in it (598 R9);
     # 464 R6: a fresh reading, 3 minutes old by the state's served time, `at`, shows no age.
     served = datetime(2026, 12, 18, 12, 10, tzinfo=UTC).timestamp()
-    assert _machine_line(st["machine"], served) == f"Machine{said}mem –agent 1"
+    assert _machine_line(st["machine"], served) == f"Machine{said}mem –agent 1agents 1 of 4"
     assert isinstance(st["at"], float), "the state says when it was served"
 
 

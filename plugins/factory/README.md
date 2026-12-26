@@ -522,9 +522,19 @@ build against the spec, and against the plan when there is one.
   call its session runs, but for a slot-free read, for as long as it runs, not by the session while
   it thinks (*Per-command slots*, below); only where that can't be relied on does the session hold its slot whole. The weights are the plugin's; no key sets one. A gate on its fixed weight holds
   slot 0, the one gate turn, and takes the rest of its weight from any slot, so a second such gate
-  waits, and an agent left anywhere in the pool never holds a gate back from the rest of it. Agents together never hold more than the pool less a gate's weight plus one, so a
+  waits, and an agent left anywhere in the pool never holds a gate back from the rest of it. Agents
+  hold only the top of the pool, the **agents' room**, the pool less a gate's weight plus one, so a
   `check` an agent runs, which counts the slot its session (or, per command, the command that runs
-  it) holds, always finds room. A full pool never fails a step: it waits its turn, printing
+  it) holds, always finds room. The one exception is the **wide room**, every slot but the gate
+  turn (17 of 18): where the base branch names both `[commands] round_check` and `round_remote`,
+  so round gates run remotely first and the slots below the agents' room mostly sit idle, an
+  agent's `small` command may take it. A `small` command never runs a check inside it, so it never
+  waits on one while holding its slot; every other agent hold (a whole session, a `suite` or
+  `remote` command, a remote gate, a UI reviewer's screenshots) keeps the agents' room, and the
+  guarantee holds for each hold that may wait. While a gate or an accept waits in the queue, no
+  `small` command takes a slot below the agents' room, so a local gate (a fallback, an accept, a
+  hand gate) waits only for the commands already running there. `status` and the board's
+  legend name both rooms: `agents 6 of 6, small commands 9 of 17`. A full pool never fails a step: it waits its turn, printing
   `NNN-slug: waiting for 7 gate slots (9 of 10 in use)` (an agent names its own room first:
   `waiting for an agent slot (4 of the 4 slots agents may hold in use; 4 of 10 in the pool)`), and
   its wait is not in its time: a gate's `Seconds:` leaves it out and records it apart as `Waited:`,
@@ -602,7 +612,9 @@ build against the spec, and against the plan when there is one.
   or `-n` above 1) what full runs used, a `remote` (a `check.sh` given `--remote`, or `factory.py
   check` where the base branch names `round_check` and `round_remote`) what remote runs used, and
   never the suite's, any other command what small ones used, about a core. A `remote` check that
-  falls back runs here under a gate's hold of its own, which declares the cores it uses. Bash permission rules match the agent's own command, not the wrapper, as seen on
+  falls back runs here under a gate's hold of its own, which declares the cores it uses. Where
+  the base branch's round gates run remotely first, a `small` command, and no other, may take the
+  wide room (*One machine budget*, above). Bash permission rules match the agent's own command, not the wrapper, as seen on
   Claude Code 2.1.346: a recorded capture (`tests/fixtures/shell-prefix/permissions.json`) shows
   an `allow`, `deny` and `ask` rule each binding as it would with no prefix, so a host's Bash
   `allow` rules leave holds per command, and nothing is newly allowed or refused in what that

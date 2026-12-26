@@ -1532,7 +1532,19 @@ function machineLine(m, now) {
         h("div", { class: `fill ${binds}`, style: `width: ${Math.round(Math.min(high, 1) * 100)}%` })) : null),
     culpritSpan,
     kinds.length ? h("ul", { class: "legend", "aria-label": "slots by kind" },
-      kinds.map(([k, n]) => h("li", { class: `k-${k}` }, `${k} ${n}`))) : null);
+      kinds.map(([k, n]) => h("li", { class: `k-${k}` }, `${k} ${n}`)),
+      roomWords(m) ? h("li", { class: "room" }, roomWords(m)) : null) : null);
+}
+
+// The rooms agents hold (598 R9), worded as `status` words them: the agents' room, and the small
+// commands' where the base branch's round gates run remotely first; null for a reading without.
+function roomWords(m) {
+  const a = m.agents;
+  if (!a || !Number.isInteger(a.used) || !Number.isInteger(a.size)) return null;
+  const s = m.small;
+  const small = s && Number.isInteger(s.used) && Number.isInteger(s.size)
+    ? `, small commands ${s.used} of ${s.size}` : "";
+  return `agents ${a.used} of ${a.size}${small}`;
 }
 
 // A change's number from its folder name (455 R6): its leading digits, for display alone, never
