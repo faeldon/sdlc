@@ -27,7 +27,8 @@ policy doc (`CLAUDE.md` or `AGENTS.md`) for any rule about its front end.
 
 The repo's gate is the script's, not yours. It is the base branch's `[commands] check`, or on a
 build round its `[commands] round_check` when it sets one, a narrower check whose attempt is
-marked `Scope: round` (a landing round always runs `check`). `factory.py`
+marked `Scope: round` (a landing round always runs `check`; a `Scope: bisect` attempt in its
+record is the bisect's, which lands nothing). `factory.py`
 ran it on this build before any reviewer, and its record is
 `.sdlc/work/NNN-slug/build/round-N.gate.md` (a landing round's is `build/land-N.gate.md`), green or
 no review would have started. Read it for the gate's result and its test count; never run the

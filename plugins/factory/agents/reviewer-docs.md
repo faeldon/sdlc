@@ -27,7 +27,8 @@ rebased it onto, never one against the base branch as it is now.
 
 The repo's gate is the script's, not yours. It is the base branch's `[commands] check`, or on a
 build round its `[commands] round_check` when it sets one, a narrower check whose attempt is
-marked `Scope: round` (a landing round always runs `check`). `factory.py`
+marked `Scope: round` (a landing round always runs `check`; a `Scope: bisect` attempt in its
+record is the bisect's, which lands nothing). `factory.py`
 ran it on this build before any reviewer, and its record is
 `.sdlc/work/NNN-slug/build/round-N.gate.md` (a landing round's is `build/land-N.gate.md`). Never
 run the gate yourself, the whole suite, `factory.py check`, or anything that writes; a command

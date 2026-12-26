@@ -1198,7 +1198,7 @@ why. `/sdlc:idea` files, edits or retires an idea the same way, its reasons `dup
 `superseded` or `declined`, written as a `Reason <id>:` line. `/sdlc:idea` also retires a nit, as
 `duplicate`, `stale` or `wontfix`, written as a `Reason <id>:` line, but never one an open change
 takes in (by id on its `Nits taken in:` line, or on a `Retire` line of its `entries.md`), which its
-change retires at ship. An entry an open change builds or fixes (its `idea:` or `fixes:` line) is
+change's close retires. An entry an open change builds or fixes (its `idea:` or `fixes:` line) is
 never retired this way.
 `sdlc.py bugs` lists them (`--touching <path>…` to narrow), and `--introduced <path>…` names the
 closed change that last touched each path, a candidate for `Introduced by:` and never written

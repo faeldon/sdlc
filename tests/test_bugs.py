@@ -380,7 +380,7 @@ def test_inbox_commit_retires_by_the_entry_s_kind(tmp_path: Path, capsys, form) 
     refused = [
         "--reason 2026-10-02-1=wontfix: an idea's reason is one of duplicate|superseded|declined",
         "--reason 2026-10-03-1=declined: a nit's reason is one of duplicate|stale|wontfix",
-        "2026-10-04-1 is being built: its change removes it at ship, or /sdlc:drop says why not",
+        "2026-10-04-1 is being built: its change's close removes it, or /sdlc:drop says why not",
     ]
     assert code == 1 and out["refusals"] == [said(form, r) for r in refused]
     _inbox(
@@ -443,8 +443,8 @@ def test_inbox_commit_never_retires_a_nit_an_open_change_takes_in(
     reasons = [f"2026-10-0{i}-1=stale" for i in range(1, 5)]
     code, out = record(sdlc, form, root, capsys, *reasons)
     assert code == 1 and out["refusals"] == [
-        "2026-10-01-1 is taken in by 001-keep-drafts: its change retires it at ship",
-        "2026-10-02-1 is taken in by 002-trim-logs: its change retires it at ship",
+        "2026-10-01-1 is taken in by 001-keep-drafts: its change's close retires it",
+        "2026-10-02-1 is taken in by 002-trim-logs: its change's close retires it",
     ]
     _inbox(root, nits[0], nits[1])
     code, out = record(sdlc, form, root, capsys, *reasons[2:])
@@ -470,9 +470,9 @@ def test_inbox_commit_never_retires_what_an_open_change_builds_or_fixes(
     _inbox(root)
     code, out = record(sdlc, form, root, capsys, "2026-10-01-1=declined", "2026-10-02-1=wontfix")
     assert code == 1 and out["refusals"] == [
-        "2026-10-01-1 is being built by 001-keep-drafts: its change removes it at ship, "
+        "2026-10-01-1 is being built by 001-keep-drafts: its change's close removes it, "
         "or /sdlc:drop says why not",
-        "2026-10-02-1 is being built by 001-keep-drafts: its change removes it at ship, "
+        "2026-10-02-1 is being built by 001-keep-drafts: its change's close removes it, "
         "or /sdlc:drop says why not",
     ]
 
@@ -494,7 +494,7 @@ def test_inbox_commit_never_retires_a_seed_named_second_on_an_open_change(
     _inbox(root, _idea("2026-10-01-1", "One"))
     code, out = record(sdlc, form, root, capsys, "2026-10-02-1=declined")
     assert code == 1 and out["refusals"] == [
-        "2026-10-02-1 is being built by 001-keep-drafts: its change removes it at ship, "
+        "2026-10-02-1 is being built by 001-keep-drafts: its change's close removes it, "
         "or /sdlc:drop says why not",
     ]
     assert _git(root, "log", "-1", "--format=%s") == "open 001"

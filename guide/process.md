@@ -38,9 +38,10 @@ change and those people. A repo names its own failure here, and how it gets past
 | **6 Maintain** | `/sdlc:health` runs the scans and tiers what they find | a new `intent.md` |
 
 `.sdlc/work/inbox.md` sits *before* Stage 1: where change requests arrive, explicitly not a backlog.
-Promoting a seed into committed work is what `/sdlc:intent` does. When `/sdlc:ship` closes a seed,
-`sdlc.py ship` deletes the entry its `idea:` names and stages it with the rest of the change, so
-`inbox.md` holds only what is open; history keeps the rest.
+Promoting a seed into committed work is what `/sdlc:intent` does, and the open change's `idea:`
+line marks the seed taken. Close takes the entry out of the register in the change's `Close`
+commit (on GitHub issues, it closes the seed's issue), so `inbox.md` holds only what is open;
+history keeps the rest.
 
 ```
 .sdlc/work/inbox.md ──/sdlc:intent──▶ intent.md ──/sdlc:spec──▶ spec.md ──plan mode──▶ plan.md

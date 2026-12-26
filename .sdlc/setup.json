@@ -67,7 +67,7 @@
     "process": {
       "path": ".sdlc/SDLC.md",
       "layout": "answers",
-      "guide": "sha256:179d83c350d62993"
+      "guide": "sha256:ff32fb8356905236"
     },
     "review": {
       "path": ".sdlc/REVIEW.md",
@@ -92,7 +92,7 @@
     "checks.md": "sha256:4462fa717054c6c2",
     "direction.md": "sha256:f43c89be7895fdec",
     "findings.md": "sha256:3184b40a834fcc2f",
-    "inbox.md": "sha256:77c328fccf86dfd3",
+    "inbox.md": "sha256:78e2543777b42790",
     "intent.md": "sha256:1bd32d8e78bddd67",
     "issue.md": "sha256:8244f74828b145b1",
     "notes.md": "sha256:b7a4be5bca95078c",

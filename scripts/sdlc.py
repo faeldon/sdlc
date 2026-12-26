@@ -12953,13 +12953,13 @@ def _inbox_commit(home: Path, state: dict, report: dict) -> int:
             claims = _open_claims(home)
         by = _claimed_by(e, claims)
         if kind == "nit" and k in nit_claims:
-            refusals.append(f"{k} is taken in by {nit_claims[k]}: its change retires it at ship")
+            refusals.append(f"{k} is taken in by {nit_claims[k]}: its change's close retires it")
         # A nit's claim check is kept apart from `_claimed_by` on purpose: a nit is taken in by a
         # `Nits taken in:` line or a held `Retire` line (`_nit_claims()`, above), never by the
         # `idea:` and `fixes:` lines `_claimed_by` reads.
         elif kind != "nit" and (by or is_building(e)):
             refusals.append(
-                f"{k} is being built{f' by {by}' if by else ''}: its change removes it at ship, "
+                f"{k} is being built{f' by {by}' if by else ''}: its change's close removes it, "
                 "or /sdlc:drop says why not"
             )
         elif k not in given:

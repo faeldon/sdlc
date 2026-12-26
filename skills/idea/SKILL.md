@@ -93,13 +93,13 @@ When the argument is an entry's id, or the human wants one changed or gone:
   does.
 - **Retire** an idea nobody will build: the reason is one of `duplicate`, `superseded` or
   `declined`, said with a line on why. An idea an open change builds (its `idea:` line names it,
-  or, in an older register, the `[building]` tag) is never retired here: its change removes it at
-  ship, or `/sdlc:drop` says why not. A `[bug]` is `/sdlc:bug`'s to retire.
+  or, in an older register, the `[building]` tag) is never retired here: its change's close removes
+  it, or `/sdlc:drop` says why not. A `[bug]` is `/sdlc:bug`'s to retire.
 - **Retire** a `[nit]` no change will take in: the reason is one of `duplicate` (another entry
   says it), `stale` (the code it names has moved on) or `wontfix` (true, but not worth doing),
   said with a line on why. A nit an open change takes in (by id on its `Nits taken in:` line, or
-  on a `Retire` line of its `entries.md`) is that change's to retire at ship: the script refuses
-  it, naming the change.
+  on a `Retire` line of its `entries.md`) is retired by that change's close: the script
+  refuses it, naming the change.
 
 **Themes for what has none**, when the argument is `--themes` (status says `N ideas and bugs have
 no theme`). See what is being built:
@@ -111,13 +111,13 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py status --all
 Under *Next up*, its `N being built` line lists each entry an open change's `idea:` or `fixes:` line
 names (or, in an older register, the `[building]` tag), one `<id> <title> — <change>` line each.
 From Step 0's `entries`, take every `[idea]` and `[bug]` with no `Theme:` line, leaving out each
-entry that list names: status counts no theme for a seed being built, and its change takes it out of
-the register at ship. With no *Next up* section, no idea or bug is open but those being built, and
-there is nothing to propose: say so and stop. Propose a theme for each: a word the register's
-`Theme:` lines already hold, nits' included, the one closest to the entry; a new one only where none
-fits, one word or a short kebab-case phrase, and the same new word for the entries that share it.
-This touches a `[bug]` only to add its `Theme:`, the one edit of a bug that isn't `/sdlc:bug`'s.
-Skip Step 1.
+entry that list names: status counts no theme for a seed being built, and its change's close
+takes it out of the register. With no *Next up* section, no idea or bug is open but those being
+built, and there is nothing to propose: say so and stop. Propose a theme for each: a word the
+register's `Theme:` lines already hold, nits' included, the one closest to the entry; a new one
+only where none fits, one word or a short kebab-case phrase, and the same new word for the
+entries that share it. This touches a `[bug]` only to add its `Theme:`, the one edit of a bug
+that isn't `/sdlc:bug`'s. Skip Step 1.
 
 ## Step 3 — Draft and show it
 
