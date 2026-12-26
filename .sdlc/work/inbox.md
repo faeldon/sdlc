@@ -26,17 +26,6 @@ After: 2026-12-23-23
 Theme: simplification
 Raised by the retrospective of 2026-12-24.
 
-## [2026-12-24-23] [idea] Landing through pull requests requires the issue register, and pr-check covers a switch from solo
-
-A repo that starts solo and later turns on `land = "pr"` is the common path. `pr-check` adds two
-checks: the register is on issues (or it names `sdlc.py register --to github`, 2026-12-24-21, which
-moves it), and GitHub's next issue number is above every change number history used, since
-`ids_from: github` numbers changes by issue. The factory's refusal of pull-request mode, which this
-once named, is gone since 555.
-After: 2026-12-24-21
-Theme: landing
-Raised 2026-12-24.
-
 ## [2026-12-24-25] [idea] Setup asks whether changes land through pull requests
 
 Today setup never asks about `[git] land`: a first setup only mentions it in its report, and a repo already set up stops before any question, so a host on the GitHub tracker updating to the release with pull-request support is never told it exists. Setup should ask it, beside attribution, on a first setup and once on an update, for a repo on the GitHub tracker: an unset `git.land` there makes `readiness` incomplete, so an updating host's setup nudge shows. The question shows facts the script reads through the tracker as its evidence, whether the base branch is protected and requires pull requests, whether an org owns the repo, and how many people pushed to the base branch lately (none on a new repo), and recommends `pr` only when they point that way. It runs `pr-check` before a yes, and the answer is written either way, `land = "local"` included, so it is asked once. On a first setup a yes starts the register on issues, with nothing to move; on an update it covers 2026-12-24-23's switch.
