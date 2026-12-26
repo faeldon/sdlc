@@ -1,9 +1,0 @@
-# Decisions
-
-- [x] D1 (builder round 1, default): The intent's open question: does the commit message or changelog list file names? Neither does; the subject and notes come from the changes' titles. So only the JSON report shows a name, written as JSON's `\udcXX` escape rather than git's `"caf\351.lock"` quoting. Going ahead with the JSON escape unless told otherwise. → settled by the approver: the spec and the builder's REASON settle it. The report's `files` and `untracked` lists are read back into git, so the `\udcXX` JSON escape has to round-trip. Neither the commit message nor the changelog shows a name. The behaviour, security and code rounds each agreed with it.
-  - OPTION: JSON's `\udcXX` escape — valid JSON that reads back as the exact name, so a reader can hand it back to git; less familiar to read than git's form
-  - OPTION: git's `core.quotePath` quoting — familiar from `git status`; the printed name no longer equals the name in the report's lists, which feed later steps
-  - WHY: the report's `files` and `untracked` are data that gets read back, so the escape has to round-trip
-  - REASON: spec
-- [x] D2 (behaviour round 1, finding): The intent's open question is answered. Neither the commit message nor the changelog lists file names, so only the JSON report shows one. It writes a non-UTF-8 byte as a `\udcXX` escape rather than git's `"caf\351.lock"` quoting. The builder's default is reasonable. → decided: seen at landing
-- [x] D3 (security round 1, finding): The intent's outcome says every path list a release hands back to git "round-trips byte for byte". That holds for a name that isn't UTF-8, but not for one that contains pathspec glob characters. Git reads those as patterns, and in a pull-request release that can put ignored files in the pushed commit (see the PREEXISTING item above). Adding `--literal-pathspecs` would fit this change's scope, or it can go in its own change. → decided: seen at landing
