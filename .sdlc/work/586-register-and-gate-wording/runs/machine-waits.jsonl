@@ -1,4 +1,0 @@
-{"step": "command", "kind": "agent", "since": "2026-12-26T02:55:54Z", "until": "2026-12-26T02:57:49Z", "pool": 115.5, "memory": 0.0, "took": true}
-{"step": "command", "kind": "agent", "since": "2026-12-26T02:57:52Z", "until": "2026-12-26T02:58:12Z", "pool": 20.4, "memory": 0.0, "took": true}
-{"step": "remote-gate", "kind": "agent", "since": "2026-12-26T02:58:35Z", "until": "2026-12-26T02:58:46Z", "pool": 10.3, "memory": 0.0, "took": true}
-{"step": "gate", "kind": "gate", "since": "2026-12-26T03:00:15Z", "until": "2026-12-26T03:00:20Z", "pool": 5.0, "memory": 0.0, "took": true}

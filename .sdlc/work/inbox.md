@@ -147,18 +147,6 @@ a requirement or a URL.
 Theme: simplification
 Raised 2026-12-25.
 
-## [2026-12-25-2] [idea] Correct "ship deletes the entry" to close in guide/process.md, templates/inbox.md and the idea skill's refusals
-
-Left undone by 553-register-behind-one-interface, carried forward when it landed: Three more places say ship takes a seed's or a bug's entry out of the register, when close does, in its `Close` commit: `guide/process.md` (*Seeds*, "`sdlc.py ship` deletes the entry its `idea:` names"), `templates/inbox.md` ("that change's commit deletes the entry") and `skills/idea/SKILL.md` with the refusals `inbox-commit` prints ("its change removes it at ship"). R23 names three files and none of these; the guide needs `sdlc.py record`, and `templates/` is `[review] irreversible`.
-See .sdlc/work/553-register-behind-one-interface/notes.md in its commit.
-Raised 2026-12-25.
-
-## [2026-12-25-12] [idea] Name the bisect attempt in the reviewer and arbiter prompts' "landing round runs check" clause
-
-Left undone by 564-bisect-by-failing-tests, carried forward when it landed: The reviewer and arbiter prompts (`plugins/factory/agents/*.md`) say "a landing round always runs `check`". It still holds for what covers a change, the tip's `check`, but a change under a bisected tip now holds `Scope: bisect` attempts in its own `build/land-<n>.gate.md`. A landing reviewer reading that record could take one for the landing's gate; a clause naming the bisect attempt would close that. Left out: the spec doesn't name the prompts, and each is pinned.
-See .sdlc/work/564-bisect-by-failing-tests/notes.md in its commit.
-Raised 2026-12-25.
-
 ## [2026-12-25-19] [idea] Pin that a remote-taken round gate's `Changed:` digest matches the landing's for `land_rest`
 
 Left undone by 571-builder-check-runs-remote-first, carried forward when it landed. Both the
