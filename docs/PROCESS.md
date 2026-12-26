@@ -170,15 +170,17 @@ stateDiagram-v2
 
 The round's records in `build/`, each vouched for by the records ledger, put it in its state: it is
 `running` once its ask record is written, `done` with a done record and `stopped` with a stop
-record.
+record. The person opens one with `patch`; a landing train under a person's or an auto yes opens
+its own with `train --patch`, in place, up to 3 a change, and stops for the person on a fourth
+round, a loop or a patch that changes the terms the landing showed.
 
 ```mermaid
 stateDiagram-v2
     running
     done
     stopped
-    [*] --> running: patch
-    done --> running: patch
+    [*] --> running: patch, train --patch
+    done --> running: patch, train --patch
     stopped --> running: patch
     running --> done: patch-verdicts --record
     running --> stopped: patch-verdicts --record

@@ -1,0 +1,2 @@
+Change folder: .sdlc/work/008-reopen-drafts. Worktree: <root>. Arbitrate patch round 1, which the landing train opened on this change, against its diff, `git diff bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb` for tracked files; the paths it changed: src/a.py, src/b.py. Its reviews are in reviews/patch-1/.
+- C1: code: src/a.py:1: rename a

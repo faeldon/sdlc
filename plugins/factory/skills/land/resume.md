@@ -6,8 +6,10 @@ summary has happened. Its sections add to `SKILL.md`'s Step 3.
 ## Where the loop stops
 
 **The loop stops at the first of these**, exits, and changes nothing more: an ejection with any other
-`cause` (`review`: a landing review that kept a change, a reply still unreadable after its one
-mend, acceptance checks failing or running out of time as stacked; `refusal`: a landing command's own), a train `stop`
+`cause` (`review`: a reply still unreadable after its one mend, acceptance checks failing or
+running out of time as stacked, or, in autopilot's train, a landing review that kept a change;
+`refusal`: a landing command's own; `patch`: a change the train patched in place that would open a
+fourth round, loops, or changed the terms the landing showed), a train `stop`
 (the base branch moved past `land.moves`, the first change at fault twice in a row, a worktree
 gone, a red build at the tip), `accept` when its acceptance checks aren't cleared (`checks.md` changed since
 the yes, and the read-only list or the approver didn't clear it: the reason says which), a
@@ -20,6 +22,12 @@ printed. The person does what they say, then runs `sdlc.py deployed <NNN>`, then
 `stopped` or done), a
 command that refuses or an agent session that fails, a cancel, or the same step named twice with
 nothing changed.
+
+**A record the script didn't write stops the train.** Each `gate`, `build` and `accept` record,
+`build/land-accept.md` too, is vouched for by the script in its records ledger (in the git common
+dir) as it is written; one it didn't write is never a verdict: `land` refuses the change and the
+train stops, naming the file. Remove it and run its gate or checks again. It guards against an
+agent's Edit and Write tools, not a shell command reaching the git common dir.
 
 **A `wait` stop is no failure.** Where the base branch lands through pull requests, a proposed
 change makes the train's next step `wait`. The loop reads its pull request once a minute, through
@@ -44,7 +52,11 @@ for, and this skill runs that one command, then the loop again in the background
   ```
 
   Its branch goes back to its pre-train commit with the reason amended in, as for a gate's
-  ejection. A `cause` `refusal` reads `eject` only while nothing
+  ejection, carrying the code of each patch round the train ran on it; where that code won't
+  apply to the pre-train commit, `--eject` refuses, naming the rounds, and the branch stays where
+  it was. A `cause` `patch` has these two ways on and no other: leave it out and go on, then
+  `/sdlc-factory:build <NNN>` opens the person's own patch round on it; or `train --stop`. The
+  train never opens another round on it. A `cause` `refusal` reads `eject` only while nothing
   in the change's worktree changed since it refused, its reason saying so: once the person fixed
   the cause there, the rerun's reading goes on at the step that refused, with no ejection and no
   new question, and the loop takes it. A change ejected for

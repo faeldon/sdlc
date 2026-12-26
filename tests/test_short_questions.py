@@ -364,3 +364,13 @@ def test_an_upgraded_run_through_start(tmp_path, capsys) -> None:
     assert code == 0, out
     assert out["details"] == factory.build_question(out, None, []).rpartition(" (")[0]
     assert "round 2" in out["question"] and "as Tier 2" in out["question"], out["question"]
+
+
+@pytest.mark.parametrize("gated", [True, False], ids=["gated", "ungated"])
+def test_a_landings_short_form_says_it_patches_in_place(gated) -> None:
+    """581 R16: the landing's short form says, as its yes covers, that a red or a kept change is
+    patched in place, and how many rounds a change gets; the details say the whole clause."""
+    fields = _land([_entry("497-a"), _entry("498-b")], gated=gated)
+    said = "A red or a kept change is patched in place, up to 3 rounds a change."
+    assert said in fields["question"].splitlines()[0], fields["question"]
+    assert "a change whose landing review keeps changes patched in place" in fields["long"]

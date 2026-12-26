@@ -5,7 +5,9 @@ record, the decision and the stage left as they were."""
 from __future__ import annotations
 
 import hashlib
+import json
 import re
+import uuid
 from pathlib import Path
 
 import pytest
@@ -248,7 +250,7 @@ def test_patch_tasks_run_only_in_turn(tmp_path, capsys) -> None:
         assert isinstance(told, str) and "patch-verdicts says 'build'" in told, told
     purposes = {t: factory.purpose_of(t, "builder", None, 1, None, []) for t in factory.PATCH_TASKS}
     assert purposes == {"patch": "rework", "patch-fix": "gate-fix", "patch-review": "rework",
-                        "patch-mend": "mend"}  # fmt: skip
+                        "patch-mend": "mend", "patch-arbitrate": "rework"}  # fmt: skip
     assert set(purposes.values()) <= set(factory.run_records.PURPOSES)
 
 
@@ -639,3 +641,299 @@ def test_a_carried_fix_is_offered_as_a_patch(tmp_path, capsys, no_evidence_check
     assert not any("carried" in s for s in factory.landing.unbuilt_signals(root, folder))
     code, out = _start(root, capsys)
     assert out["patch"]["carried"] is None, "done with"
+
+
+# ---------------------------------------------------------------- 581: a round a train opens
+
+TRAIN_ASK = (
+    "OPENED-BY: train 2026-12-26T01:00:00Z\nCAUSE: gate\n"
+    "GATE: 008-reopen-drafts/build/land-1.gate.md attempt 2\n"
+    "TERMS: sensitive: scripts/a.py\nTERMS: cases: case-one\n"
+    f"BASE-TREE: {'a' * 40}\nUNTRACKED: notes.txt\n"
+)
+
+
+def test_a_train_round_reads_as_the_train_s(tmp_path) -> None:
+    """581 R5: a round whose ask holds `OPENED-BY: train <began>` reads as the train's, its cause,
+    red and terms read beside what it builds; a round without the line is the person's. Neither
+    reader refuses the train's lines."""
+    rr = factory.run_records
+    assert rr.patch_opener(TRAIN_ASK) == {"by": "train", "train": "2026-12-26T01:00:00Z"}
+    plain = f"ANSWER: D1\nBASE-TREE: {'a' * 40}\n"
+    assert rr.patch_opener(plain) == {"by": "person"}
+    assert rr.patch_ask_builds(TRAIN_ASK) == {"answers": [], "directions": [], "kept": []}
+    folder = tmp_path / NAME
+    (folder / "build").mkdir(parents=True)
+    (folder / "build" / "patch-1.ask.md").write_text(TRAIN_ASK, encoding="utf-8")
+    ask = factory.read_patch_ask(folder, 1)
+    assert ask is not None
+    assert (ask["opened"], ask["cause"], ask["untracked"]) == (
+        "2026-12-26T01:00:00Z", "gate", ["notes.txt"]
+    )  # fmt: skip
+    assert ask["gate"] == {"file": f"{NAME}/build/land-1.gate.md", "attempt": 2}
+    assert ask["terms"] == {"sensitive": {"scripts/a.py"}, "cases": {"case-one"}}
+    (folder / "build" / "patch-2.ask.md").write_text(plain, encoding="utf-8")
+    assert factory.read_patch_ask(folder, 2)["opened"] is None
+
+
+@pytest.mark.parametrize(
+    "cause, kept, paths, due, joins, want",
+    [
+        ("gate", [], [], False, False, ["test"]),
+        (
+            "review",
+            [{"round": "land-1", "role": "behaviour", "change": "x"}],
+            [],
+            False,
+            False,
+            ["behaviour"],
+        ),
+        ("review", [], ["tests/test_a.py"], False, False, ["test"]),
+        (
+            "review",
+            [],
+            ["src/a_test.go", "web/a.test.ts", "web/a.spec.js", "spec/a.rb"],
+            False,
+            False,
+            ["test"],
+        ),
+        ("review", [], ["pkg/__tests__/a.js", "lib/test_b.py"], False, False, ["test"]),
+        ("review", [], ["src/a.py"], False, False, ["code"]),
+        ("review", [], ["docs/a.md"], False, True, ["docs"]),
+        ("review", [], ["README.md"], False, True, ["docs"]),
+        ("review", [], ["src/a.py", "tests/test_a.py"], False, True, ["code", "test", "docs"]),
+        ("gate", [], ["src/a.py"], True, False, ["code", "security", "test", "behaviour", "docs"]),
+    ],
+)
+def test_train_round_reviewers_by_kind(cause, kept, paths, due, joins, want) -> None:
+    """581 R7: a train round's reviewers, by its cause, kept lines, paths and whether a review is
+    due: the role whose finding it builds, `test` for a red or a test path, `code` for a path
+    neither a test nor a reviewed doc, `docs` where the docs reviewer joins, and every role at
+    the run's full depth where due; each one of `REVIEWERS`, in its order."""
+    full = ["code", "security", "test", "behaviour", "docs"]
+    docs = ["docs/a.md", "README.md"]
+    got = factory.patch_round.train_round_reviewers(cause, kept, paths, due, docs, joins, full)
+    assert got == want
+    assert set(got) <= set(factory.run_records.REVIEWERS)
+
+
+BEGAN = "2026-12-26T01:00:00Z"
+NO_TERMS = {"risk": {"sensitive": [], "irreversible": []}, "cases": {"scope": []}}
+
+
+@pytest.fixture
+def terms(monkeypatch) -> dict:
+    """The landing's terms as `preflight` reads them, stood in for (581 R13): the test edits the
+    dict between a round's open and its end; `keys` stands in for `close_keys_set()`."""
+    said = {"pre": json.loads(json.dumps(NO_TERMS)), "keys": []}
+    monkeypatch.setattr(factory.landing, "_preflight", lambda folder, tree: (said["pre"], ""))
+    monkeypatch.setattr(factory.landing, "close_keys_set", lambda tree: (said["keys"], None))
+    return said
+
+
+def _train_round(root: Path, capsys, cause: str = "review", kept: tuple[str, ...] = ()) -> Path:
+    """Change 008's first train round opened (`open_train_round()`), built (`src/a.py` written,
+    its report filed) and gated green: its reviewers next."""
+    folder = _folder(root)
+    need = {"cause": cause, "kept": list(kept)}
+    if cause == "gate":
+        need["gate"] = {"file": f"{NAME}/build/land-1.gate.md", "attempt": 1}
+    out, why = factory.patch_round.open_train_round(root, folder, BEGAN, need)
+    assert out is not None and out["round"] == 1, why
+    (root / "src").mkdir(exist_ok=True)
+    (root / "src" / "a.py").write_text("NAME = 'keep_drafts'\n", encoding="utf-8")
+    _report(root, 1)
+    v = _verdicts(root, capsys)
+    assert (v["next"], v["gate"], v["train"]) == ("check", True, True), v
+    code, gated = _run(capsys, factory.cmd_gate, root, "008", False, False, True)
+    assert code == 0, gated
+    return folder
+
+
+def _reviewed(root: Path, capsys, roles: list[str], asks: dict[str, str] | None = None) -> None:
+    """Each of `roles` replied for the build as it stands, each in `asks` asking that change."""
+    folder = _folder(root)
+    read = factory.patch_round.review_build(root, folder)
+    where = factory.patch_path(folder, 1, "reviews")
+    where.mkdir(parents=True, exist_ok=True)
+    for role in roles:
+        said = (asks or {}).get(role)
+        text = f"VERDICT: CHANGES\n- CHANGE: {said}\n" if said else "VERDICT: PASS\n"
+        (where / f"{role}.md").write_text(text, encoding="utf-8")
+        assert (
+            factory.patch_round.record_review_build(root, folder, where / f"{role}.md", read)
+            is None
+        )
+
+
+def _arbitrated(root: Path, text: str) -> Path:
+    """The arbiter's `verified.md` for round 1, as `cmd_agent` writes and records it (581 R8)."""
+    folder = _folder(root)
+    target = factory.patch_path(folder, 1, "reviews") / factory.run_records.VERIFIED
+    target.write_text(text, encoding="utf-8")
+    read = factory.patch_round.review_build(root, folder)
+    assert factory.patch_round.record_review_build(root, folder, target, read) is None
+    return target
+
+
+def test_a_train_round_s_asks_are_arbitrated(tmp_path, capsys, terms, no_evidence_check) -> None:
+    """581 R8: a train round whose reviewer asks for a change goes to its arbiter (`arbitrate`,
+    `patch-arbitrate` prompting with the round's diff and each asked line); with nothing kept it
+    ends `done`; with a line kept it ends `done` all the same, its done record carrying the line
+    as `KEPT: patch-<k>: <role>: <change>`, the next round's direction, which `patch_kept()`
+    offers a later round too."""
+    root = _ready(tmp_path)
+    folder = _train_round(root, capsys, kept=("land-1: code: name the flag",))
+    v = _verdicts(root, capsys)
+    assert v["next"] == "check" and v["gate"] is False and v["missing"] == ["code", "docs"], v
+    _reviewed(root, capsys, v["missing"], {"code": "src/a.py:1: say why"})
+    v = _verdicts(root, capsys)
+    assert v["next"] == "arbitrate", v
+    prompt, target, _ = factory.patch_round._patch_task(root, folder, "patch-arbitrate", "arbiter")
+    assert "Arbitrate patch round 1" in prompt and "- C1: code: src/a.py:1: say why" in prompt
+    assert target == factory.patch_path(folder, 1, "reviews") / "verified.md"
+    _arbitrated(root, "- DROPPED: code: src/a.py:1: say why\n")
+    assert _verdicts(root, capsys)["next"] == "done"
+    _arbitrated(root, "- KEPT: code: src/a.py:1: say why\n")
+    v = _verdicts(root, capsys, record=True)
+    assert (v["next"], v["kept"], v["recorded"]) == ("done", ["code: src/a.py:1: say why"], True)
+    done = factory.patch_path(folder, 1, "done").read_text(encoding="utf-8").splitlines()
+    assert "KEPT: patch-1: code: src/a.py:1: say why" in done, done
+    assert any(line.startswith("DONE-TREE: ") for line in done), done
+    # Put back with the line unbuilt, the next round is offered it until a done round names it.
+    asks = factory.patch_asks(root, folder)
+    kept = factory.patch_round.patch_kept(root, folder, asks)
+    assert "patch-1: code: src/a.py:1: say why" in kept, kept
+
+
+def test_a_reply_rewritten_after_its_record_counts_for_nothing(
+    tmp_path, capsys, terms, no_evidence_check
+) -> None:
+    """581 R6, R8: a train round's reply counts only as the script wrote it. A reviewer's reply
+    rewritten after its record (a builder turning `CHANGES` into `PASS`) reads as missing, so the
+    reviewer is asked again; an arbiter's `verified.md` the script didn't record, or one rewritten
+    after it did, is weighed by the arbiter again."""
+    root = _ready(tmp_path)
+    folder = _train_round(root, capsys, kept=("land-1: code: name the flag",))
+    v = _verdicts(root, capsys)
+    _reviewed(root, capsys, v["missing"], {"code": "src/a.py:1: say why"})
+    assert _verdicts(root, capsys)["next"] == "arbitrate"
+    where = factory.patch_path(folder, 1, "reviews")
+    (where / "code.md").write_text("VERDICT: PASS\n", encoding="utf-8")
+    v = _verdicts(root, capsys)
+    assert (v["next"], v["missing"]) == ("check", ["code"]), v
+    _reviewed(root, capsys, ["code"], {"code": "src/a.py:1: say why"})
+    verified = where / factory.run_records.VERIFIED
+    verified.write_text("- DROPPED: code: src/a.py:1: say why\n", encoding="utf-8")
+    assert _verdicts(root, capsys)["next"] == "arbitrate", "a verdict the script never recorded"
+    _arbitrated(root, "- KEPT: code: src/a.py:1: say why\n")
+    v = _verdicts(root, capsys)
+    assert (v["next"], v["kept"]) == ("done", ["code: src/a.py:1: say why"]), v
+    verified.write_text("- DROPPED: code: src/a.py:1: say why\n", encoding="utf-8")
+    assert _verdicts(root, capsys)["next"] == "arbitrate", "a verdict rewritten after its record"
+
+
+def test_agent_records_a_train_round_s_mend_and_verdict(
+    tmp_path, capsys, monkeypatch, terms, no_evidence_check
+) -> None:
+    """581 R6, R8: `agent` records what it writes in a train round for the build it read: a
+    reviewer's mended reply, so the round goes on to its arbiter rather than asking the reviewer
+    again, and the arbiter's `verified.md`, so the round ends `done` on it."""
+    root = _ready(tmp_path)
+    folder = _train_round(root, capsys, kept=("land-1: code: name the flag",))
+    v = _verdicts(root, capsys)
+    _reviewed(root, capsys, v["missing"])
+    where = factory.patch_path(folder, 1, "reviews")
+    (where / "code.md").write_text("It looks fine to me.\n", encoding="utf-8")
+    read = factory.patch_round.review_build(root, folder)
+    assert factory.patch_round.record_review_build(root, folder, where / "code.md", read) is None
+    v = _verdicts(root, capsys)
+    assert (v["next"], v["mend"]) == ("mend", ["code"]), v
+    said = iter(["VERDICT: CHANGES\n- CHANGE: src/a.py:1: say why\n",
+                 "- DROPPED: code: src/a.py:1: say why\n"])  # fmt: skip
+    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, [next(said)], None, None, None))
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "reviewer-code.sessions").write_text(f"{uuid.uuid4()}\n", encoding="utf-8")
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "patch-mend", "code", None)
+    assert code == 0, out
+    v = _verdicts(root, capsys)
+    assert v["next"] == "arbitrate", v
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "patch-arbitrate", "arbiter", None)
+    assert code == 0, out
+    v = _verdicts(root, capsys)
+    assert (v["next"], v["kept"]) == ("done", []), v
+
+
+@pytest.mark.parametrize("change", ["sensitive", "close", "cases", "ledger", "raised"])
+def test_a_patch_that_changes_the_terms_stops(
+    tmp_path, capsys, terms, no_evidence_check, change
+) -> None:
+    """581 R13: a train round whose build shows a term the landing didn't (a sensitive path, a
+    close key its config sets, a skill's case in scope, an open line in decisions.md, a decision
+    its builder raised) ends `stop`, `WHY: terms: …` worded as the landing words that signal, and
+    nothing is amended; with nothing changed it ends `done`."""
+    root = _ready(tmp_path)
+    folder = _train_round(root, capsys, cause="gate")
+    v = _verdicts(root, capsys)
+    _reviewed(root, capsys, v["missing"])
+    assert _verdicts(root, capsys)["next"] == "done"
+    if change == "sensitive":
+        terms["pre"]["risk"]["sensitive"] = ["src/a.py"]
+        said = "terms: touches sensitive paths: src/a.py"
+    elif change == "close":
+        terms["keys"] = [{"key": "commands.land_deploy", "base": "unset", "lands": "make"}]
+        said = "terms: sets what a close runs: commands.land_deploy"
+    elif change == "cases":
+        terms["pre"]["cases"]["scope"] = ["case-one"]
+        said = "terms: skills' cases in scope: case-one"
+    elif change == "ledger":
+        with (folder / "decisions.md").open("a", encoding="utf-8") as f:
+            f.write("- [ ] D2 (code round 1, default): Page at 60?\n")
+        said = "terms: decisions still open or assumed in decisions.md: D2"
+    else:
+        report = factory.patch_path(folder, 1, "report")
+        report.write_text(
+            "Raised.\n- DECISION: [blocking] Change R1 to page at 60?\n\n## Evidence\n\n$ true\n",
+            encoding="utf-8",
+        )
+        said = "terms: the builder raised a decision: Change R1 to page at 60?"
+    v = _verdicts(root, capsys, record=True)
+    assert (v["next"], v["why"]) == ("stop", said), v
+    stopped = factory.patch_path(folder, 1, "stop").read_text(encoding="utf-8")
+    assert f"WHY: {said}" in stopped
+    assert not factory.patch_path(folder, 1, "done").exists()
+
+
+@pytest.mark.parametrize(
+    "line, want",
+    [
+        ("- FIXED: tests/test_a.py::test_b", ["tests/test_a.py::test_b"]),
+        ("- FIXED: `tests/test_a.py::test_b`", ["tests/test_a.py::test_b"]),
+        ("   - FIXED:   test_drafts_page  ", ["test_drafts_page"]),
+        ("- FIXED: test_one; `test_two`", ["test_one; `test_two", "test_one", "test_two"]),
+        ("- FIXED: abc", []),
+        ("```\n- FIXED: fenced_test\n```", []),
+        # Copied from real builder reports' `- BUILT:` lines, the tag and the id swapped: a name in
+        # backticks inside a sentence, and two in one line.
+        (
+            "- FIXED: the test at `tests/test_factory_spike.py:561` checks `why` holds no path",
+            [
+                "the test at `tests/test_factory_spike.py:561` checks `why` holds no path",
+                "tests/test_factory_spike.py:561",
+            ],
+        ),
+        (
+            "- FIXED: `test_a_spike_row_why_is_fixed_words_and_the_exit` covers a failed run",
+            [
+                "test_a_spike_row_why_is_fixed_words_and_the_exit` covers a failed run",
+                "test_a_spike_row_why_is_fixed_words_and_the_exit",
+            ],
+        ),
+    ],
+)
+def test_fixed_lines_read_in_several_shapes(line, want) -> None:
+    """581 R12 (a): a builder's `- FIXED:` line is read in backticks, indented, or holding a `;`
+    (each part too), and each name in backticks inside it is a part of its own, as real builder
+    reports write their tagged lines; a text under 4 characters, or a line in a fence, names
+    nothing."""
+    assert factory.patch_round.fixed_lines(f"Fixed.\n{line}\n") == want

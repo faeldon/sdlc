@@ -70,6 +70,9 @@ def drive_train(
     strict: bool = False,
     limit: int = 80,
     until=None,
+    builder=None,
+    patch_review=None,
+    patch_arbitrate=None,
 ) -> list[dict]:
     """Run the train as the land skill did, step by step, in process. With `begin`, first begin
     one over those worktrees' changes `by` auto or person, unless one is under way.
@@ -82,8 +85,13 @@ def drive_train(
     fresh session gives when the person chose to ask it afresh (`mend`'s by default), recorded as
     `agent --task land-reask` records it (264); `checks(folder, n)` the approver's
     judgement of a changed `checks.md` under the `Judged:` line the script writes (`CHECKS:
-    HARMLESS` by default). A `commit` runs what the reading says
-    comes `before` it (`accept`, `cases`); an `eject` runs `--eject` whatever its cause. With
+    HARMLESS` by default). A patch round the train opens (581) runs as the loop runs it:
+    `builder(tree, folder, k, reading)` stands in for the builder at `patch-build` and `patch-fix`
+    (it edits the worktree, and returns the report's text, `Patched.` with its evidence when it
+    returns None), `patch_review(folder, k, role)` for a reviewer at `patch-check` (PASS by
+    default), each reply recorded with the build it read, and `patch_arbitrate(folder, k,
+    verdict)` for its arbiter (every change dropped by default). A `commit` runs what the reading
+    says comes `before` it (`accept`, `cases`); an `eject` runs `--eject` whatever its cause. With
     `strict`, every gate must pass, no stack may conflict, a close must merge and a `stop` is a
     failure. Stops at `done`, at `stop` (after `--stop`), or once `until(reading)` holds. Returns
     every reading, an `eject`'s with what `--eject` printed as `did`."""
@@ -195,9 +203,91 @@ def drive_train(
             # A proposed change's pull request read once (555 R10): GitHub's merge is the test's.
             code, done = _run(capsys, factory.landing.cmd_land_close, tree, num)
             assert code == 0, done
+        elif nxt in ("patch", "patch-build", "patch-check", "patch-fix", "patch-arbitrate",
+                     "patch-mend", "patch-end"):  # fmt: skip
+            _patch_step(factory, root, capsys, out, builder, patch_review, patch_arbitrate)
         else:
             raise AssertionError(f"the driver can't take the step {nxt!r}: {out}")
     raise AssertionError(f"the train didn't finish in {limit} steps: {readings[-1]}")
+
+
+def _patch_step(factory, root, capsys, out, builder, review, arbitrate) -> None:
+    """One step of a patch round the train opened (581), as `RUN_STEPS` names its commands."""
+    nxt, tree, num = out["next"], Path(out["worktree"]), out["change"].split("-")[0]
+    folder = folder_of(tree)
+    if nxt == "patch":
+        code, done = _run(capsys, factory.train.cmd_train, root, patch=out["change"])
+        assert code == 0, done
+        out["did"] = done
+        return
+    k = out["round"]
+    report = factory.patch_path(folder, k, "report")
+    if nxt in ("patch-build", "patch-fix"):
+        said = builder(tree, folder, k, out) if builder is not None else None
+        said = said or "Patched.\n\n## Evidence\n\n$ true\nexit: 0\n"
+        before = report.read_text(encoding="utf-8") + "\n" if report.is_file() else ""
+        report.write_text(before + said, encoding="utf-8")
+        _recorded(report)
+        if nxt == "patch-fix":
+            with factory.patch_path(folder, k, "fixes").open("a", encoding="utf-8") as f:
+                f.write(f"fix-{factory.patch_round.patch_fixes(folder, k) + 1}\n")
+    elif nxt == "patch-check":
+        if out["gate"]:
+            _run(capsys, factory.cmd_gate, tree, num, False, False, True)
+        where = factory.patch_path(folder, k, "reviews")
+        where.mkdir(parents=True, exist_ok=True)
+        read = factory.patch_round.review_build(tree, folder)
+        for role in out["roles"]:
+            reply = where / f"{role}.md"
+            if review is not None:
+                review(folder, k, role)
+            else:
+                reply.write_text(verdict(factory, role), encoding="utf-8")
+            _recorded(reply)
+            assert factory.patch_round.record_review_build(tree, folder, reply, read) is None
+    elif nxt == "patch-arbitrate":
+        found = factory.patch_round.patch_verdicts(tree, folder, factory.load_config(tree)[0])
+        reviews = factory.patch_round.patch_reviews(folder, k, found["review"]["roles"])
+        if arbitrate is not None:
+            arbitrate(folder, k, reviews)
+        else:
+            asked_ = [f"{role}: {c}" for role, r in reviews.items() for c in r["changes"]
+                      if r["verdict"] == "CHANGES"]  # fmt: skip
+            lines = [f"- DROPPED: {c}" for c in asked_]
+            (factory.patch_path(folder, k, "reviews") / factory.run_records.VERIFIED).write_text(
+                "\n".join(lines) + "\n", encoding="utf-8"
+            )
+        # As `cmd_agent` records the arbiter's reply, for the build it weighed (581 R8).
+        verified = factory.patch_path(folder, k, "reviews") / factory.run_records.VERIFIED
+        read = factory.patch_round.review_build(tree, folder)
+        assert factory.patch_round.record_review_build(tree, folder, verified, read) is None
+    elif nxt == "patch-mend":
+        for role in out["roles"]:
+            reply = (
+                report
+                if role == "builder"
+                else factory.patch_path(folder, k, "reviews") / f"{role}.md"
+            )
+            reply.write_text(
+                verdict(factory, role)
+                if role != "builder"
+                else "Patched.\n\n## Evidence\n\n$ true\nexit: 0\n",
+                encoding="utf-8",
+            )
+            _recorded(reply)
+            if role != "builder":
+                read = factory.patch_round.review_build(tree, folder)
+                assert factory.patch_round.record_review_build(tree, folder, reply, read) is None
+            with (folder / factory.run_records.MENDED).open("a", encoding="utf-8") as f:
+                f.write(f"{role} patch-{k}\n")
+    elif nxt == "patch-end":
+        code, done = _run(capsys, factory.patch_round.cmd_patch_verdicts, tree, num, True)
+        assert code == 0, done
+        code, done = _run(capsys, factory.landing.cmd_land_patched, tree, num)
+        assert code == 0, done
+        out["did"] = done
+    else:
+        raise AssertionError(f"the driver can't take the step {nxt!r}: {out}")
 
 
 # ---------------------------------------------------------------- a stand-in `claude` on PATH

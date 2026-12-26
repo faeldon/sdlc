@@ -926,16 +926,20 @@ def _entry(name: str, **parts) -> dict:
 @pytest.mark.portable
 def test_the_question_says_the_batch_is_stacked_and_gated_once() -> None:
     """R16: the one question says what a train does: stacked in this order, gated once at the
-    tip, a red tip bisected and the change at fault left out, conflicts resolved by one landing
-    agent and reviewed again, up to date as often as the base moves, closed in order."""
+    tip, a red tip bisected and the change at fault patched in place (581 R16), conflicts
+    resolved by one landing agent and reviewed again, up to date as often as the base moves,
+    closed in order."""
     plain = factory.landing.land_question([_entry("001-a"), _entry("002-b")], "main", 4)
     assert plain == (
         "Land 2 changes in this order, 001-a, 002-b, each shipped with its approver's impact as "
         "shown, or the one you give, "
         "committed, stacked in this order on main, gated once at the tip (a change alone on the "
         "base reusing its round gate where that passed on the tree that lands, running only "
-        "what a round check left out; a red tip bisected, the change at fault left out with why "
-        "and the rest landed; a conflict resolved by one landing agent and reviewed again), "
+        "what a round check left out; a red tip bisected and the change at fault patched in "
+        "place by the builder; a change whose landing review keeps changes patched in place "
+        "too; up to 3 patch rounds a change, each gated and, beside its gate, reviewed by what "
+        "it changes; the train stopping for you on a fourth round, a loop, or a patch that "
+        "changes these terms; a conflict resolved by one landing agent and reviewed again), "
         "brought up to date as often as main moves while "
         "landing, up to 4 times (a move that touches only the register rebased as each "
         "change closes, never gated or reviewed again), and closed in order, pushed as git.push "
@@ -981,6 +985,13 @@ def _keeping(name: str):
         verified(factory, folder, found["round"], kept=asked(found))
 
     return review, arbitrate
+
+
+@pytest.fixture
+def ejecting(monkeypatch) -> None:
+    """A train that ejects a gate's fault and stops on kept lines, as autopilot's does (581 R3),
+    for the tests of the ejection itself: a person's or an auto train patches in place instead."""
+    monkeypatch.setattr(factory.train, "TRAIN_PATCHERS", ())
 
 
 def _three(tmp_path: Path, check: str | None = None, n: int = 3) -> tuple[Path, list[Path]]:
@@ -1361,6 +1372,7 @@ def test_a_green_train_of_three_gates_once(tmp_path, capsys, monkeypatch) -> Non
 
 
 @needs_uv
+@pytest.mark.usefixtures("ejecting")
 def test_a_red_tip_ejects_the_change_at_fault(tmp_path, capsys) -> None:
     """R6, R7: a check that fails while change 2's file exists: the tip is red, the prefixes are
     bisected (at most 1 + ⌈log₂ 3⌉ gates before the re-stack), change 2 is ejected back to its
@@ -1420,6 +1432,7 @@ def test_a_red_tip_ejects_the_change_at_fault(tmp_path, capsys) -> None:
 
 
 @needs_uv
+@pytest.mark.usefixtures("ejecting")
 def test_a_kept_landing_change_ejects_only_its_change(tmp_path, capsys) -> None:
     """R8: a landing review that keeps a change in change 2 ejects change 2 alone; 1 and 3 land."""
     root, trees = _three(tmp_path, check="true")
@@ -1439,6 +1452,7 @@ def test_a_kept_landing_change_ejects_only_its_change(tmp_path, capsys) -> None:
 
 
 @needs_uv
+@pytest.mark.usefixtures("ejecting")
 def test_a_change_landed_again_by_hand_on_the_base_is_reviewed_afresh(tmp_path, capsys) -> None:
     """A change ejected by its landing review, fixed and brought up to date with the base by hand,
     then landed again: already in place, its stack moves nothing, and the new landing opens a
@@ -1798,6 +1812,7 @@ def _no_resolver(tree: Path, files: list[str]) -> None:
 
 
 @needs_uv
+@pytest.mark.usefixtures("ejecting")
 def test_a_review_ejection_drops_its_resolution(tmp_path, capsys) -> None:
     """289 R5: a change its landing review ejects has `runs/land-resolution` removed from its
     pre-train commit. A gate's ejection keeps it:
@@ -1828,6 +1843,7 @@ def test_a_stopped_train_keeps_its_resolution(tmp_path, capsys) -> None:
 
 
 @needs_uv
+@pytest.mark.usefixtures("ejecting")
 def test_a_gate_ejected_resolution_is_replayed_on_the_next_stack(tmp_path, capsys) -> None:
     """289 R6, R7: a change the gate ejected lands again over the same conflict: its kept
     resolution is replayed with no resolver, the reading says `replayed`, and the round is still a
@@ -2962,14 +2978,15 @@ def test_the_train_driver_takes_every_step_a_reading_names() -> None:
     verdicts = inspect.getsource(factory.landing.land_verdict)
     emitted |= set(re.findall(r'out\["next"\](?:, out\["\w+"\])? = \(?\s*"(\w+)"', verdicts))
     emitted |= {"eject", "stop"}  # `ejecting()` and `stopping()`
+    emitted |= set(factory.train.ROUND_STEPS.values())  # a train round's, through `done(nxt)`
     emitted.discard("pass")  # a passing round goes on to the next change, never a step
     assert {"commit", "stack", "gate", "build", "review", "close", "done"} <= emitted
     assert emitted <= set(factory.train.TRAIN_STEPS), emitted - set(factory.train.TRAIN_STEPS)
     # The driver's own branches, read from its source: `nxt == "<step>"` and `nxt in (…)`.
     driver = inspect.getsource(drive_train)
-    taken = set(re.findall(r'\bnxt == "(\w+)"', driver))
+    taken = set(re.findall(r'\bnxt == "([\w-]+)"', driver))
     for group in re.findall(r"\bnxt in \(([^)]*)\)", driver):
-        taken |= set(re.findall(r'"(\w+)"', group))
+        taken |= set(re.findall(r'"([\w-]+)"', group))
     assert set(factory.train.TRAIN_STEPS) <= taken, set(factory.train.TRAIN_STEPS) - taken
     covered = set(factory.train.RUN_STEPS) | set(factory.train.RUN_STOPS) | {"done"}
     assert covered == set(factory.train.TRAIN_STEPS), covered ^ set(factory.train.TRAIN_STEPS)
@@ -3100,6 +3117,16 @@ def test_the_loop_runs_only_its_named_commands() -> None:
         "accept {change}",
         "agent {change} --task land-checks",
         "gate {change} --land --build",
+        # A train round behind the landing's yes (581 R17).
+        "train --patch {change}",
+        "agent {change} --task patch",
+        "gate {change} --patch",
+        "agent {change} --task patch-review --role {role}",
+        "agent {change} --task patch-fix",
+        "agent {change} --task patch-arbitrate",
+        "agent {change} --task patch-mend --role {role}",
+        "patch-verdicts {change} --record",
+        "land {change} --patched",
     }, commands
     assert factory.train.RUN_EJECTS == ("gate",)
     # 264 R9: a landing `reask` is a paid session, the person's: a stop, never a run step.
@@ -3306,6 +3333,7 @@ def test_train_run_never_runs_a_prompted_command(tmp_path, capsys, monkeypatch) 
 
 
 @needs_uv
+@pytest.mark.usefixtures("ejecting")
 def test_train_run_stops_at_a_kept_change_and_resumes(tmp_path, capsys, monkeypatch) -> None:
     """147 R4, R2: over a base that moved, the landing reviewer of change one keeps a change: the
     loop exits naming `eject`, cause `review`, change one, its reason and the way on, recorded as
@@ -3525,6 +3553,7 @@ def test_a_refusal_with_no_print_stays_an_eject(tmp_path, capsys, monkeypatch, h
 
 @needs_uv
 @pytest.mark.parametrize("cause", ["gate", "review"])
+@pytest.mark.usefixtures("ejecting")
 def test_a_gate_or_review_fault_is_never_retried(tmp_path, capsys, cause) -> None:
     """400 R9: only a refusal is retried: a change at fault in a red tip, or one its landing
     review stops, reads the same `eject` after its worktree is edited."""
@@ -3632,6 +3661,7 @@ def test_train_run_stops_when_nothing_moves(tmp_path, capsys, monkeypatch) -> No
 
 
 @needs_uv
+@pytest.mark.usefixtures("ejecting")
 def test_train_run_ejects_a_gate_fault_and_lands_the_rest(tmp_path, capsys, monkeypatch) -> None:
     """147 R5: a check that fails whenever change one's file exists: one `train --run` ends
     `done` with two re-stacked past it and landed; one is back at its pre-train commit, its
@@ -4888,10 +4918,14 @@ def test_a_put_back_change_takes_its_patch_into_its_landing_commit(
     bb = _ready(root, "bb", {"bb.txt": "bb\n"})
     folder = _folder(bb)
     _move(root, 1)
-    _begin(root, capsys, "auto")
+    # Autopilot's train ejects on kept lines; a person's or an auto one patches in place (581 R2).
+    monkeypatch.setattr(factory, "by_refusal", lambda *a: None)
+    monkeypatch.setattr(factory, "autopilot_running", lambda root: True)
+    _begin(root, capsys, "autopilot")
     review, arbitrate = _keeping(bb.name)
     first = drive_train(factory, root, capsys, review=review, arbitrate=arbitrate)
     assert [e["change"] for e in first[-1]["ejected"]] == [bb.name], first[-1]
+    monkeypatch.undo()
     (bb / "stray.txt").write_text("there before\n", encoding="utf-8")
     _patched(bb, capsys, "bb.txt")
     _begin(root, capsys, "person", "001")
@@ -4985,6 +5019,7 @@ def _newest_build_record(tree: Path) -> tuple[str, str]:
 
 
 @needs_uv
+@pytest.mark.usefixtures("ejecting")
 def test_a_docs_only_fix_reuses_the_green_build(tmp_path, capsys) -> None:
     """427: a landing fix touching no `build_when` or sensitive path, on the same base, the same
     changes in the same order: the train names no `build`, appends a reused PASS to the tip's
@@ -5015,6 +5050,7 @@ def test_a_docs_only_fix_reuses_the_green_build(tmp_path, capsys) -> None:
     ],
     ids=["build-when", "sensitive", "moved-base", "changed-batch"],
 )
+@pytest.mark.usefixtures("ejecting")
 def test_a_fix_the_green_build_cant_cover_runs_it_in_full(
     tmp_path, capsys, fixed, sensitive, how
 ) -> None:
@@ -5038,6 +5074,7 @@ def _ran_in_full(bb: Path, readings: list[dict]) -> None:
 
 @needs_uv
 @pytest.mark.parametrize("when", [None, "("], ids=["when-unset", "bad-regex"])
+@pytest.mark.usefixtures("ejecting")
 def test_no_reuse_without_a_valid_build_when(tmp_path, capsys, when) -> None:
     """427: with `build_when` unset or no valid regex, every change calls for the build
     (`build_due()`), and a docs-only fix still runs it in full: nothing says what it misses."""
@@ -5073,6 +5110,7 @@ def _build_failed(tree: Path) -> None:
     ],
     ids=["unvouched", "failed", "other-command", "itself-reused"],
 )
+@pytest.mark.usefixtures("ejecting")
 def test_an_earlier_build_the_reuse_cant_take_runs_it_in_full(tmp_path, capsys, before) -> None:
     """427: the earlier green build is reused only from a record the script wrote (vouched), an
     attempt that passed, by the base branch's `[commands] build` as it stands, and that itself
@@ -5441,6 +5479,7 @@ def test_a_round_scope_gate_runs_check_without_its_remainder(tmp_path, capsys, c
 
 
 @needs_uv
+@pytest.mark.usefixtures("ejecting")
 def test_a_red_land_rest_ejects_the_change(tmp_path, capsys) -> None:
     """484 R4: a red `land_rest` is a red gate, read as one: the change at fault, here the train's
     only one, is ejected and never closes."""
@@ -5467,6 +5506,7 @@ def _leaked(tree: Path) -> None:
 
 @needs_uv
 @pytest.mark.parametrize("ran", ["reused", "land_rest", "check"])
+@pytest.mark.usefixtures("ejecting")
 def test_a_leak_in_the_folder_is_a_red_landing_gate(tmp_path, capsys, ran) -> None:
     """484 D6: a line the leak scan refuses, written in the change's folder after its round gate,
     makes its landing gate red whatever it would have run (a reused PASS, `land_rest`, or
@@ -5531,6 +5571,7 @@ def _seen(root: Path) -> list[list[str]]:
 
 
 @needs_uv
+@pytest.mark.usefixtures("ejecting")
 def test_a_red_tip_is_bisected_by_bisect_check(tmp_path, capsys) -> None:
     """564 R3, R8, R4: three changes, `check` red while change 2's file exists, the base branch
     naming `bisect_check`: the red tip is gated by `check`, each bisected prefix runs
@@ -5624,6 +5665,7 @@ def test_a_remote_tip_gate_covers_the_train_and_lands_gate_full(tmp_path, capsys
 
 
 @needs_uv
+@pytest.mark.usefixtures("ejecting")
 def test_a_red_remote_tip_is_bisected_remotely(tmp_path, capsys) -> None:
     """572 R8: three changes, `land_remote` red while change 2's file exists: that red is the
     tip's; each bisected prefix runs `bisect_remote` in `bisect_check`'s place (which would be
@@ -5934,6 +5976,7 @@ FORBIDDEN = "! git ls-files | grep -qx forbidden.txt"
 
 
 @needs_uv
+@pytest.mark.usefixtures("ejecting")
 def test_a_train_of_one_whose_commit_fails_the_check_is_ejected(
     tmp_path, capsys, monkeypatch
 ) -> None:
@@ -6490,6 +6533,7 @@ TRAIN_GIT_BOUND = 532
 
 
 @needs_uv
+@pytest.mark.usefixtures("ejecting")
 def test_the_step_memos_change_no_step(tmp_path, capsys, monkeypatch) -> None:
     """326 R5: a train that stacks, gates, bisects and ejects, driven to `done` once with
     `git_memo` stood out and once as shipped, in two scratch repos, prints the same readings and
@@ -6778,3 +6822,617 @@ def test_no_train_begins_in_pr_mode_with_a_prerequisite_unmet(tmp_path, capsys) 
     code, out = _run(capsys, factory.train.cmd_train, root, begin=["001"], by="auto")
     assert code == 1 and out["refusals"][0].startswith("pr-check: tracker is unmet"), out
     assert factory.read_train(root) is None
+
+
+# ---------------------------------------------------------------- 581: the yes covers patch rounds
+
+FIXED_REPORT = "Fixed.\n\n- FIXED: `bad.txt`\n\n## Evidence\n\n$ true\nexit: 0\n"
+
+
+def _red_middle(tmp_path: Path) -> tuple[Path, list[Path]]:
+    """Three ready changes, the middle one adding `bad.txt`, which the base branch's check
+    refuses: a red tip the bisection lays on change 2."""
+    root = _repo(tmp_path, "test ! -f bad.txt")
+    trees = [
+        _ready(root, "aa", {"aa.txt": "aa\n"}),
+        _ready(root, "bb", {"bb.txt": "bb\n", "bad.txt": "bad\n"}),
+        _ready(root, "cc", {"cc.txt": "cc\n"}),
+    ]
+    return root, trees
+
+
+def _fixing(tree: Path, folder: Path, k: int, reading: dict) -> str:
+    """A builder that removes what the gate refuses, and says so."""
+    (tree / "bad.txt").unlink(missing_ok=True)
+    return FIXED_REPORT
+
+
+def _named(r: dict) -> bool:
+    return r["next"] in ("patch", "eject")
+
+
+@needs_uv
+def test_a_red_laid_on_a_change_patches_it_in_place(tmp_path, capsys) -> None:
+    """581 R1: under a person's or an auto yes, the red the bisection lays on change 2 names
+    `patch` for it, `cause` `gate` and the red's record, never `eject`: its branch stays at its
+    stacked commit, no ejection is recorded, and once its round is done the batch lands whole,
+    change 2 with its `Patched (patch-1):` paragraph and without what the gate refused."""
+    root, trees = _red_middle(tmp_path)
+    names = [t.name for t in trees]
+    _begin(root, capsys, "person")
+    readings = drive_train(factory, root, capsys, until=_named)
+    named = readings[-1]
+    assert (named["next"], named["change"], named["cause"]) == ("patch", names[1], "gate"), named
+    assert named["gate"]["file"].startswith(f"{names[1]}/build/land-1.gate.md"), named
+    state = json.loads(_state_file(root).read_text(encoding="utf-8"))
+    assert state["ejections"] == [], "nothing put back"
+    assert _git(trees[1], "rev-parse", "HEAD") == state["changes"][names[1]]["stacked"]
+    readings += drive_train(factory, root, capsys, builder=_fixing)
+    last = readings[-1]
+    assert last["next"] == "done" and last["landed"] == names, last
+    assert last["ejected"] == [], last
+    own = _closes(root)
+    message = _git(root, "log", "-1", "--format=%B", own[names[1]])
+    assert "Patched (patch-1): " in message, message
+    assert not (root / "bad.txt").exists() and (root / "bb.txt").exists()
+
+
+def _saying_more(tree: Path, folder: Path, k: int, reading: dict) -> str:
+    """A builder that makes the kept change: `bb.txt` says more."""
+    (tree / "bb.txt").write_text("bb, and more\n", encoding="utf-8")
+    return "Said more in bb.txt.\n\n## Evidence\n\n$ true\nexit: 0\n"
+
+
+@needs_uv
+def test_kept_lines_alone_patch_and_other_stops_eject(tmp_path, capsys) -> None:
+    """581 R2: a landing round that stops only because its arbiter kept a change names `patch`
+    for that change, the kept lines its direction (`land-<n>: <role>: <change>`), and the change
+    lands once its round is done; a landing round that stops for anything else, here acceptance
+    checks that fail as stacked, still ejects with `cause` `review`."""
+    root, trees = _three(tmp_path, check="true")
+    names = [t.name for t in trees]
+    _begin(root, capsys, "auto")
+    review, arbitrate = _keeping(names[1])
+    readings = drive_train(factory, root, capsys, review=review, arbitrate=arbitrate, until=_named)
+    named = readings[-1]
+    assert (named["next"], named["change"], named["cause"]) == ("patch", names[1], "review"), named
+    assert named["kept"] == ["land-1: behaviour: bb.txt:1: say more"], named
+    readings += drive_train(
+        factory, root, capsys, review=review, arbitrate=arbitrate, builder=_saying_more
+    )
+    last = readings[-1]
+    assert last["next"] == "done" and last["landed"] == names and last["ejected"] == [], last
+    assert _git(root, "show", "main:bb.txt") == "bb, and more"
+
+    other = tmp_path / "other"
+    other.mkdir()
+    root, trees = _three(other, check="true", n=2)
+    (_folder(trees[1]) / "checks.md").write_text(
+        "# Checks\n\n> Acceptance checks.\n\n## No aa.txt\n\n```sh\ntest ! -f aa.txt\n```\n",
+        encoding="utf-8",
+    )
+    _begin(root, capsys, "person")
+    readings = drive_train(factory, root, capsys, until=_named)
+    named = readings[-1]
+    assert (named["next"], named["cause"]) == ("eject", "review"), named
+    assert "acceptance checks failed" in named["reason"], named
+
+
+@needs_uv
+def test_autopilot_s_train_never_opens_a_round(tmp_path, capsys, monkeypatch) -> None:
+    """581 R3: a train begun `--by autopilot` reads a red laid on a change as `eject` `cause`
+    `gate`, and a landing round's kept lines as `eject` `cause` `review`, as before; `train
+    --patch` refuses with `NO_PATCH_AUTOPILOT` and writes nothing; no round's ask appears."""
+    monkeypatch.setattr(factory, "by_refusal", lambda *a: None)
+    monkeypatch.setattr(factory, "autopilot_running", lambda root: True)
+    root, trees = _red_middle(tmp_path)
+    names = [t.name for t in trees]
+    _begin(root, capsys, "autopilot")
+    readings = drive_train(factory, root, capsys, until=_named)
+    assert (readings[-1]["next"], readings[-1]["cause"]) == ("eject", "gate"), readings[-1]
+    before = _state_file(root).read_bytes()
+    code, out = _run(capsys, factory.train.cmd_train, root, patch=names[1])
+    assert code == 1 and out["refusals"] == [factory.NO_PATCH_AUTOPILOT], out
+    assert _state_file(root).read_bytes() == before, "nothing written"
+    drive_train(factory, root, capsys)
+    assert not list(_folder(trees[1]).glob("build/patch-*.ask.md"))
+
+    other = tmp_path / "other"
+    other.mkdir()
+    root, trees = _three(other, check="true")
+    _begin(root, capsys, "autopilot")
+    review, arbitrate = _keeping(trees[1].name)
+    readings = drive_train(factory, root, capsys, review=review, arbitrate=arbitrate, until=_named)
+    assert (readings[-1]["next"], readings[-1]["cause"]) == ("eject", "review"), readings[-1]
+    drive_train(factory, root, capsys, review=review, arbitrate=arbitrate)
+    assert not [p for t in trees for p in _folder(t).glob("build/patch-*.ask.md")]
+
+
+def _sensitive_bad(tmp_path: Path) -> tuple[Path, list[Path]]:
+    """`_red_middle()`, its base branch naming `bad.txt` a sensitive path, so the terms the
+    landing shows hold one."""
+    root = _repo(tmp_path, "test ! -f bad.txt")
+    config = root / ".sdlc" / "config.toml"
+    config.write_text(
+        config.read_text(encoding="utf-8") + '\n[review]\nsensitive = ["bad.txt"]\n',
+        encoding="utf-8",
+    )
+    _git(root, "commit", "-q", "-am", "bad.txt is sensitive")
+    trees = [
+        _ready(root, "aa", {"aa.txt": "aa\n"}),
+        _ready(root, "bb", {"bb.txt": "bb\n", "bad.txt": "bad\n"}),
+    ]
+    return root, trees
+
+
+@needs_uv
+def test_train_patch_opens_only_what_the_reading_names(tmp_path, capsys, monkeypatch) -> None:
+    """581 R4: `train --patch` writes nothing until the reading names `patch` for the change, nor
+    for another change; then it writes `build/patch-1.ask.md`, vouched, with `OPENED-BY: train
+    <began>`, `CAUSE: gate`, the red's `GATE:` line, the terms as `TERMS:` lines and its
+    `BASE-TREE:`; a second call refuses while the round is open, and the person's `patch` refuses
+    a change the train holds."""
+    root, trees = _sensitive_bad(tmp_path)
+    names = [t.name for t in trees]
+    folder = _folder(trees[1])
+    began = _begin(root, capsys, "person")
+    code, out = _run(capsys, factory.train.cmd_train, root, patch=names[1])
+    assert code == 1 and "names no patch round" in out["refusals"][0], out
+    readings = drive_train(factory, root, capsys, until=_named)
+    assert readings[-1]["next"] == "patch", readings[-1]
+    code, out = _run(capsys, factory.train.cmd_train, root, patch=names[0])
+    assert code == 1 and "names no patch round" in out["refusals"][0], out
+    assert not list(folder.glob("build/patch-*"))
+    code, out = _run(capsys, factory.train.cmd_train, root, patch=names[1])
+    assert code == 0 and out["round"] == 1, out
+    ask = factory.patch_path(folder, 1, "ask")
+    assert factory.vouched(trees[1], folder, ask)
+    lines = ask.read_text(encoding="utf-8").splitlines()
+    state = json.loads(_state_file(root).read_text(encoding="utf-8"))
+    assert lines[:2] == [f"OPENED-BY: train {state['began']}", "CAUSE: gate"], lines
+    assert lines[2] == f"GATE: {names[1]}/build/land-1.gate.md attempt 1", "the tip's red"
+    assert "TERMS: sensitive: bad.txt" in lines, lines
+    assert any(line.startswith("BASE-TREE: ") for line in lines), lines
+    code, out = _run(capsys, factory.train.cmd_train, root, patch=names[1])
+    assert code == 1, out
+    monkeypatch.delenv(factory.AGENT_SESSION_ENV, raising=False)  # the person's command
+    code, out = _run(capsys, factory.patch_round.cmd_patch, trees[1], "002", None)
+    assert code == 1 and "train" in out["refusals"][0], out
+    assert began["by"] == "person"
+
+
+@pytest.mark.portable
+def test_a_train_round_gates_and_reviews_in_one_group(tmp_path) -> None:
+    """581 R6: the loop's `patch-check` starts the round's gate and each reviewer it names in one
+    group, so the landing waits on the longer of the two; with the gate already green on the build,
+    the reviewers alone; R17: the step's commands are `RUN_STEPS`' own."""
+    reading = {"next": "patch-check", "change": "002-bb", "worktree": str(tmp_path), "by": "auto",
+               "round": 1, "roles": ["code", "test"], "gate": True}  # fmt: skip
+    groups, stopped = factory.train._run_plan(tmp_path, reading)
+    assert stopped is None and len(groups) == 1, groups
+    assert [argv for argv, _ in groups[0]] == [
+        ["gate", "002-bb", "--patch"],
+        ["agent", "002-bb", "--task", "patch-review", "--role", "code"],
+        ["agent", "002-bb", "--task", "patch-review", "--role", "test"],
+    ]
+    groups, _ = factory.train._run_plan(tmp_path, {**reading, "gate": False})
+    assert [argv[0] for argv, _ in groups[0]] == ["agent", "agent"], groups
+
+
+@needs_uv
+def test_a_fix_after_a_review_reviews_again(tmp_path, capsys) -> None:
+    """581 R6: a round whose gate goes red after its reviewers read the build sends the builder
+    its record (`patch-fix`); the fix changes the build, so the next `patch-check` gates it and
+    names every reviewer again: a reply counts only for the build its session read."""
+    root, trees = _red_middle(tmp_path)
+    calls: list[str] = []
+
+    def builder(tree: Path, folder: Path, k: int, reading: dict) -> str:
+        calls.append(reading["next"])
+        if reading["next"] == "patch-build":
+            (tree / "bb.txt").write_text("bb, touched\n", encoding="utf-8")  # misses the cause
+            return "Touched bb.txt.\n\n## Evidence\n\n$ true\nexit: 0\n"
+        return _fixing(tree, folder, k, reading)
+
+    _begin(root, capsys, "person")
+    readings = drive_train(factory, root, capsys, builder=builder)
+    assert readings[-1]["next"] == "done" and readings[-1]["ejected"] == [], readings[-1]
+    steps = [r for r in readings if r["next"].startswith("patch-")]
+    checks = [r for r in steps if r["next"] == "patch-check"]
+    assert [r["next"] for r in steps[:4]] == ["patch-build", "patch-check", "patch-fix",
+                                             "patch-check"], steps  # fmt: skip
+    assert checks[0]["roles"] and checks[1]["roles"] == checks[0]["roles"], checks
+    assert checks[1]["gate"] is True, "the fixed build gated afresh"
+    assert calls == ["patch-build", "patch-fix"]
+
+
+@needs_uv
+def test_a_done_round_is_amended_then_the_stack_moves(tmp_path, capsys) -> None:
+    """581 R9: while change 2's train round runs, or is done and not yet amended, every reading
+    names change 2's round; `patch-end` amends it into the landing commit, change 3 restacks on
+    the new commit next, and the tip's old red reads for no stacked commit: the new tip is gated
+    afresh, green."""
+    root, trees = _red_middle(tmp_path)
+    names = [t.name for t in trees]
+    _begin(root, capsys, "person")
+    readings = drive_train(factory, root, capsys, until=_named)
+    before = json.loads(_state_file(root).read_text(encoding="utf-8"))["changes"]
+    ending = drive_train(
+        factory, root, capsys, builder=_fixing, until=lambda r: r["next"] == "patch-end"
+    )
+    # Its round recorded done but not yet amended in, as a loop killed between the two leaves it.
+    code, done = _run(capsys, factory.patch_round.cmd_patch_verdicts, trees[1], "002", True)
+    assert code == 0 and done["next"] == "done", done
+    code, again = _run(capsys, factory.train.cmd_train, root)
+    assert (again["next"], again["change"]) == ("patch-end", names[1]), again
+    readings = ending[:-1] + drive_train(
+        factory, root, capsys, builder=_fixing, until=lambda r: r["next"] == "stack"
+    )
+    steps = [r["next"] for r in readings]
+    end = steps.index("patch-end")
+    assert steps[: end + 1] == ["patch", "patch-build", "patch-check", "patch-end"], steps
+    assert {r["change"] for r in readings[: end + 1]} == {names[1]}, readings
+    assert (readings[end + 1]["next"], readings[end + 1]["change"]) == ("stack", names[2])
+    state = json.loads(_state_file(root).read_text(encoding="utf-8"))
+    stacked = state["changes"][names[1]]["stacked"]
+    assert stacked != before[names[1]]["stacked"], "the round amended into the landing commit"
+    assert _git(trees[1], "rev-parse", "HEAD") == stacked
+    assert "Patched (patch-1): " in _git(trees[1], "log", "-1", "--format=%B")
+    readings = drive_train(factory, root, capsys, until=lambda r: r["next"] not in ("stack",))
+    tip = readings[-1]
+    assert (tip["next"], tip["change"]) == ("gate", names[2]), "the new tip gated afresh"
+    assert _git(trees[2], "rev-parse", "HEAD~1") == stacked, "change 3 restacked on the patch"
+    readings = drive_train(factory, root, capsys)
+    assert readings[-1]["next"] == "done" and readings[-1]["ejected"] == [], readings[-1]
+
+
+def _nothing(tree: Path, folder: Path, k: int, reading: dict) -> str:
+    """A builder that finds nothing to fix, and changes nothing."""
+    return "Found nothing to fix: the red didn't reproduce.\n\n## Evidence\n\n$ true\nexit: 0\n"
+
+
+def _narrow(tmp_path: Path, check: str) -> Path:
+    """A host whose base branch names `check` and a `round_check` that always passes, so a patch
+    round's own gate is green and only the train's full check can find the red."""
+    root = _repo(tmp_path, check)
+    config = root / ".sdlc" / "config.toml"
+    config.write_text(
+        config.read_text(encoding="utf-8") + 'round_check = "true"\n', encoding="utf-8"
+    )
+    _git(root, "commit", "-q", "-am", "a narrow round check")
+    return root
+
+
+@needs_uv
+def test_an_empty_gate_round_gates_again(tmp_path, capsys) -> None:
+    """581 R10: a round opened for a red that ends `done` changing nothing outside the change
+    folders gates the change's prefix once more before another round: a pass there (the red was
+    flaky: here a flag outside the repo the builder sets) settles it and the batch lands; a red
+    names the next round, which counts, and a second empty round halts the train, `eject` with
+    `cause` `patch`."""
+    flag = tmp_path / "flaky-passes"
+    root = _narrow(tmp_path, f"test ! -f bad.txt || test -f {flag.as_posix()}")
+    edits = (("aa", {"aa.txt": "aa\n"}), ("bb", {"bb.txt": "bb\n", "bad.txt": "bad\n"}),
+             ("cc", {"cc.txt": "cc\n"}))  # fmt: skip
+    names = [_ready(root, s, e).name for s, e in edits]
+
+    def flaky(tree: Path, folder: Path, k: int, reading: dict) -> str:
+        flag.write_text("", encoding="utf-8")
+        return _nothing(tree, folder, k, reading)
+
+    _begin(root, capsys, "person")
+    readings = drive_train(factory, root, capsys, builder=flaky)
+    steps = [(r["next"], r.get("change")) for r in readings]
+    end = steps.index(("patch-end", names[1]))
+    gates = [s for s in steps[end:] if s[0] == "gate"]
+    assert gates[0] == ("gate", names[1]), steps  # its prefix, before the tip
+    assert readings[-1]["next"] == "done" and readings[-1]["landed"] == names, readings[-1]
+    assert [s for s in steps if s[0] == "patch"] == [("patch", names[1])], "one round"
+
+    other = tmp_path / "other"
+    other.mkdir()
+    root = _narrow(other, "test ! -f bad.txt")
+    names = [_ready(root, s, e).name for s, e in (("aa", {"aa.txt": "aa\n"}),
+             ("bb", {"bb.txt": "bb\n", "bad.txt": "bad\n"}))]  # fmt: skip
+    _begin(root, capsys, "person")
+    readings = drive_train(
+        factory, root, capsys, builder=_nothing, until=lambda r: r["next"] == "eject"
+    )
+    steps = [(r["next"], r.get("change")) for r in readings]
+    ends = [i for i, s in enumerate(steps) if s == ("patch-end", names[1])]
+    assert len(ends) == 2 and steps[ends[0] + 1] == ("gate", names[1]), steps
+    last = readings[-1]
+    assert (last["next"], last["change"], last["cause"]) == ("eject", names[1], "patch"), last
+    assert "changed nothing for a red" in last["reason"], last
+    tree = Path(last["worktree"])
+    assert len(list(_folder(tree).glob("build/patch-*.ask.md"))) == 2
+
+
+def _adding(tree: Path, folder: Path, k: int, reading: dict) -> str:
+    """A builder that adds a note each round and never reaches what the gate refuses."""
+    (tree / f"note-{k}.txt").write_text(f"note {k}\n", encoding="utf-8")
+    return f"Added note-{k}.txt.\n\n## Evidence\n\n$ true\nexit: 0\n"
+
+
+@needs_uv
+def test_a_fourth_round_stops_the_train(tmp_path, capsys) -> None:
+    """581 R11: three train rounds on a change that never fix its red (each changing something,
+    gated green by a narrow round check) and the reading names `eject`, `cause` `patch`, its
+    reason naming the change and its three rounds, before a fourth round's ask appears; the
+    loop's plan halts there for the person rather than leave the change out itself."""
+    root = _narrow(tmp_path, "test ! -f bad.txt")
+    names = [_ready(root, s, e).name for s, e in (("aa", {"aa.txt": "aa\n"}),
+             ("bb", {"bb.txt": "bb\n", "bad.txt": "bad\n"}))]  # fmt: skip
+    _begin(root, capsys, "person")
+    readings = drive_train(
+        factory, root, capsys, builder=_adding, until=lambda r: r["next"] == "eject"
+    )
+    last = readings[-1]
+    assert (last["next"], last["change"], last["cause"]) == ("eject", names[1], "patch"), last
+    assert "fourth patch round" in last["reason"], last
+    assert "3 patch rounds in this train (patch-1, patch-2, patch-3)" in last["reason"], last
+    tree = Path(last["worktree"])
+    asks = sorted(p.name for p in _folder(tree).glob("build/patch-*.ask.md"))
+    assert asks == ["patch-1.ask.md", "patch-2.ask.md", "patch-3.ask.md"], asks
+    assert [r["next"] for r in readings].count("patch") == 3
+    groups, stopped = factory.train._run_plan(root, last)
+    assert groups is None and stopped["cause"] == "patch", (groups, stopped)
+    assert stopped["way_on"].endswith(f"to leave 002 out and go on, or {factory.train.PUT_BACK}")
+
+
+SAYS_FAIL = 'if test -f bad.txt; then echo "FAIL bad.txt"; exit 1; fi'
+
+
+def _claiming(tree: Path, folder: Path, k: int, reading: dict) -> str:
+    """A builder that says it fixed what the gate printed, and didn't."""
+    (tree / f"note-{k}.txt").write_text(f"note {k}\n", encoding="utf-8")
+    return "Fixed it.\n\n- FIXED: `FAIL bad.txt`\n\n## Evidence\n\n$ true\nexit: 0\n"
+
+
+def _undoing(tree: Path, folder: Path, k: int, reading: dict) -> str:
+    """A builder whose second round takes out the line its first added."""
+    path = tree / "bb.txt"
+    text = "bb\nalpha line\n" if k == 1 else "bb\n"
+    path.write_text(text, encoding="utf-8")
+    return f"Round {k}.\n\n## Evidence\n\n$ true\nexit: 0\n"
+
+
+def _asking_again(folder: Path, k: int, role: str) -> None:
+    """A patch round's reviewers: behaviour asks again for what the landing round kept."""
+    asks = role == "behaviour"
+    text = verdict(factory, role, "CHANGES", ("bb.txt:1: say more",)) if asks else None
+    reply = factory.patch_path(folder, k, "reviews") / f"{role}.md"
+    reply.write_text(text or verdict(factory, role), encoding="utf-8")
+
+
+def _keeping_all(folder: Path, k: int, reviews: dict) -> None:
+    """A patch round's arbiter that keeps every change asked."""
+    lines = [f"- KEPT: {role}: {c}" for role, r in reviews.items() for c in r["changes"]
+             if r["verdict"] == "CHANGES"]  # fmt: skip
+    where = factory.patch_path(folder, k, "reviews") / factory.run_records.VERIFIED
+    where.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+@needs_uv
+def test_each_loop_stops_the_train(tmp_path, capsys) -> None:
+    """581 R12: each loop the records show halts the train, `eject` `cause` `patch`, before
+    another round opens, its reason naming the loop: (a) a red whose output holds what an earlier
+    round's `- FIXED:` line said it fixed; (b) a train round's arbiter keeping a finding the
+    landing round kept; (c) a round taking out a line an earlier round added."""
+    ending = {"until": lambda r: r["next"] == "eject"}
+    rows = []
+    a = tmp_path / "a"
+    a.mkdir()
+    root = _narrow(a, SAYS_FAIL)
+    for s, e in (("aa", {"aa.txt": "aa\n"}), ("bb", {"bb.txt": "bb\n", "bad.txt": "bad\n"})):
+        _ready(root, s, e)
+    _begin(root, capsys, "person")
+    rows.append(drive_train(factory, root, capsys, builder=_claiming, **ending))
+
+    b = tmp_path / "b"
+    b.mkdir()
+    root, trees = _three(b, check="true", n=2)
+    _begin(root, capsys, "person")
+    review, arbitrate = _keeping(trees[1].name)
+    rows.append(drive_train(
+        factory, root, capsys, review=review, arbitrate=arbitrate, builder=_saying_more,
+        patch_review=_asking_again, patch_arbitrate=_keeping_all, **ending,
+    ))  # fmt: skip
+
+    b2 = tmp_path / "b2"
+    b2.mkdir()
+    root, trees = _three(b2, check="true", n=2)
+    _begin(root, capsys, "person")
+    review, arbitrate = _keeping(trees[1].name)
+    readings = drive_train(
+        factory,
+        root,
+        capsys,
+        review=review,
+        arbitrate=arbitrate,
+        builder=_saying_more,
+        until=lambda r: r["next"] == "close",
+    )
+    # The base branch moves under the train: a fresh landing round keeps the same line again.
+    (root / "base.txt").write_text("moved\n", encoding="utf-8")
+    _git(root, "add", "base.txt")
+    _git(root, "commit", "-q", "-m", "the base moves")
+    rows.append(
+        readings
+        + drive_train(
+            factory,
+            root,
+            capsys,
+            review=review,
+            arbitrate=arbitrate,
+            builder=_saying_more,
+            **ending,
+        )
+    )
+
+    c = tmp_path / "c"
+    c.mkdir()
+    root = _narrow(c, "test ! -f bad.txt")
+    for s, e in (("aa", {"aa.txt": "aa\n"}), ("bb", {"bb.txt": "bb\n", "bad.txt": "bad\n"})):
+        _ready(root, s, e)
+    _begin(root, capsys, "person")
+    rows.append(drive_train(factory, root, capsys, builder=_undoing, **ending))
+
+    said = ("loop: the same failure again in 002-bb/build/land-1.gate.md attempt",
+            "patch round 1 stopped: loop: a finding kept again: behaviour: bb.txt:1: say more",
+            "loop: a finding kept again: behaviour: bb.txt:1: say more; 1 patch round in",
+            "loop: patch round 2 undoes patch round 1 in bb.txt: alpha line")  # fmt: skip
+    rounds = (1, 1, 1, 2)
+    for readings, words, n in zip(rows, said, rounds, strict=True):
+        last = readings[-1]
+        assert (last["next"], last["change"], last.get("cause")) == ("eject", "002-bb", "patch")
+        assert words in last["reason"], last["reason"]
+        asks = list(_folder(Path(last["worktree"])).glob("build/patch-*.ask.md"))
+        assert len(asks) == n, (words, asks)
+
+
+@needs_uv
+@pytest.mark.skipif(not hasattr(os, "killpg"), reason="kills a process group")
+@pytest.mark.real_processes
+def test_a_killed_round_resumes_from_its_records(tmp_path, capsys, monkeypatch) -> None:
+    """581 R14: a `train --run` killed with its process group while a train round's reviewer
+    blocks, after the round's builder reported, resumes from the round's records: the second run
+    takes the round's next step, opens no second round and calls the builder no second time, and
+    the batch lands whole."""
+    root = _repo(tmp_path, "test ! -f bad.txt")
+    trees = [_ready(root, "aa", {"aa.txt": "aa\n"}),
+             _ready(root, "bb", {"bb.txt": "bb\n", "bad.txt": "bad\n"})]  # fmt: skip
+    name = trees[1].name
+    # The build's builder session, which a patch round resumes, as a factory run leaves it.
+    (_folder(trees[1]) / "runs").mkdir(exist_ok=True)
+    (_folder(trees[1]) / "runs" / "builder.sessions").write_text("s-b\n", encoding="utf-8")
+    flag = tmp_path / "blocked"
+    calls = fake_claude(tmp_path, monkeypatch, {
+        f"{name}:builder": {"run": ["rm", "-f", "bad.txt"], "reply": FIXED_REPORT},
+        f"{name}:reviewer-test": {"block": str(flag)},
+    })  # fmt: skip
+    _begin(root, capsys, "person")
+    said = tmp_path / "loop.out"
+    loop = subprocess.Popen(
+        [sys.executable, str(SCRIPT), "train", "--run"],
+        cwd=root,
+        start_new_session=True,
+        stdout=said.open("w", encoding="utf-8"),
+        stderr=subprocess.STDOUT,
+    )
+    started = Path(str(flag) + ".started")
+    try:
+        deadline = time.monotonic() + STARTED_WITHIN
+        while not started.exists() and loop.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert started.exists(), said.read_text(encoding="utf-8")[-2000:]
+    finally:
+        with contextlib.suppress(OSError):
+            os.killpg(loop.pid, signal.SIGKILL)
+        loop.wait(30)
+    folder = _folder(trees[1])
+    assert factory.patch_state(trees[1], folder)["state"] == "running"
+    code, out = _run(capsys, factory.train.cmd_train, root)
+    assert (out["next"], out["change"], out.get("round")) == ("patch-check", name, 1), out
+    code, out, _ = _loop(root, capsys)
+    assert (code, out.get("done")) == (0, True), out
+    assert out["landed"] == [t.name for t in trees] and out["ejected"] == [], out
+    own = _closes(root)[name]
+    built = _git(root, "ls-tree", "-r", "--name-only", own, f".sdlc/work/{name}/build/")
+    asks = [p for p in built.splitlines() if p.endswith(".ask.md") and "/patch-" in p]
+    assert asks == [f".sdlc/work/{name}/build/patch-1.ask.md"], "no second round"
+    builders = [c for c in calls() if c["agent"] == "builder"]
+    assert len(builders) == 1, builders
+    assert not (root / "bad.txt").exists()
+
+
+def _fixing_more(tree: Path, folder: Path, k: int, reading: dict) -> str:
+    """`_fixing()`, and a line more in the change's own file."""
+    (tree / "bb.txt").write_text("bb\nfixed\n", encoding="utf-8")
+    return _fixing(tree, folder, k, reading)
+
+
+@needs_uv
+def test_a_put_back_keeps_the_train_s_patches(tmp_path, capsys) -> None:
+    """581 R15: `train --stop` after change 2's round was amended in puts it back on its
+    pre-train commit with the round's code carried onto it, its `Patched (patch-1):` paragraph
+    kept, and nothing of change 1 below it brought along; a round still running is recorded
+    stopped first, its edits left in the worktree."""
+    root, trees = _red_middle(tmp_path)
+    names = [t.name for t in trees]
+    _begin(root, capsys, "person")
+    drive_train(factory, root, capsys, until=_named)
+    pre = json.loads(_state_file(root).read_text(encoding="utf-8"))["changes"][names[1]]["pre"]
+    drive_train(factory, root, capsys, builder=_fixing_more, until=lambda r: r["next"] == "stack")
+    code, out = _run(capsys, factory.train.cmd_train, root, stop=True)
+    assert code == 0 and not out.get("problems"), out
+    bb = trees[1]
+    assert _git(bb, "rev-parse", "HEAD~1") == _git(bb, "rev-parse", f"{pre}~1"), "on its old base"
+    assert "Patched (patch-1): " in _git(bb, "log", "-1", "--format=%B")
+    files = _git(bb, "ls-tree", "-r", "--name-only", "HEAD").splitlines()
+    assert "bad.txt" not in files and "aa.txt" not in files, files
+    assert _git(bb, "show", "HEAD:bb.txt") == "bb\nfixed"
+    assert _git(bb, "status", "--porcelain") == "", "nothing left uncommitted"
+
+    other = tmp_path / "running"
+    other.mkdir()
+    root, trees = _red_middle(other)
+    _begin(root, capsys, "person")
+    drive_train(factory, root, capsys, until=lambda r: r["next"] == "patch-check")
+    (trees[1] / "bb.txt").write_text("bb\nmid-round\n", encoding="utf-8")
+    code, out = _run(capsys, factory.train.cmd_train, root, stop=True)
+    assert code == 0, out
+    folder = _folder(trees[1])
+    now = factory.patch_state(trees[1], folder)
+    assert (now["state"], now["why"]) == ("stopped", factory.train.PUT_BACK_WHY), now
+    assert (trees[1] / "bb.txt").read_text(encoding="utf-8") == "bb\nmid-round\n", "kept"
+
+
+def _clashing(tree: Path, folder: Path, k: int, reading: dict) -> str:
+    """A builder that rewrites the line change 1 changed, and claims a fix it didn't make."""
+    (tree / "README.md").write_text("bb's one\ntwo\nthree\n", encoding="utf-8")
+    return _claiming(tree, folder, k, reading)
+
+
+@needs_uv
+def test_a_put_back_that_cannot_carry_them_refuses(tmp_path, capsys) -> None:
+    """581 R15: a train round whose diff won't apply to its change's pre-train commit (it rewrote
+    a line the change below it changed) leaves the branch at its stacked commit: `--eject`
+    refuses naming the rounds, and `--stop` reports it as a problem, nothing reset."""
+    root = _narrow(tmp_path, SAYS_FAIL)
+    trees = [_ready(root, "aa", {"README.md": "aa's one\ntwo\nthree\n"}),
+             _ready(root, "bb", {"bb.txt": "bb\n", "bad.txt": "bad\n"})]  # fmt: skip
+    name = trees[1].name
+    _begin(root, capsys, "person")
+    readings = drive_train(
+        factory, root, capsys, builder=_clashing, until=lambda r: r["next"] == "eject"
+    )
+    assert (readings[-1]["change"], readings[-1]["cause"]) == (name, "patch"), readings[-1]
+    head = _git(trees[1], "rev-parse", "HEAD")
+    code, out = _run(capsys, factory.train.cmd_train, root, eject=name)
+    assert code == 1, out
+    assert "won't apply to its pre-train commit" in out["refusals"][0], out
+    assert "(patch-1)" in out["refusals"][0], out
+    assert _git(trees[1], "rev-parse", "HEAD") == head, "nothing reset"
+    code, out = _run(capsys, factory.train.cmd_train, root, stop=True)
+    assert any("won't apply" in p for p in out["problems"]), out
+    assert _git(trees[1], "rev-parse", "HEAD") == head, "nothing reset"
+
+
+@pytest.mark.portable
+def test_every_train_step_has_its_commands() -> None:
+    """581 R17: a train round's steps (`patch` and each `ROUND_STEPS` names) are in `TRAIN_STEPS`,
+    and `RUN_STEPS` pins each one's commands, every one a command of `factory.py`; each next
+    `patch-verdicts` names is a `PATCH_STEPS` step with a train step of its own; `PATCH_STEPS`
+    has `check` and `arbitrate`, and `run_records.LAND_STEPS` has `patch`."""
+    rounds = {"patch", *factory.train.ROUND_STEPS.values()}
+    assert rounds == {"patch", "patch-build", "patch-check", "patch-fix", "patch-arbitrate",
+                      "patch-mend", "patch-end"}  # fmt: skip
+    assert rounds <= set(factory.train.TRAIN_STEPS), rounds - set(factory.train.TRAIN_STEPS)
+    for step in factory.train.TRAIN_STEPS:
+        for argv in factory.train.RUN_STEPS.get(step, ()):
+            assert argv[0] in factory.COMMANDS, (step, argv)
+    assert rounds <= set(factory.train.RUN_STEPS), rounds - set(factory.train.RUN_STEPS)
+    assert set(factory.train.ROUND_STEPS) <= set(factory.PATCH_STEPS)
+    assert {"check", "arbitrate"} <= set(factory.PATCH_STEPS)
+    assert "patch" in factory.run_records.LAND_STEPS

@@ -216,6 +216,8 @@ LANDING_NAMES = {
     "read_only_command",
     "_simple_commands",
     "_path_refusal",
+    # 581 R9: `land --patched`, a train round amended into the landing commit.
+    "cmd_land_patched",
 }
 
 # 500 R2: the train: its command, state, reading, tip gate and build, ejection, run loop and
@@ -292,6 +294,9 @@ PATCH_NAMES = {
     "_patch_diff", "read_patch_words", "patch_verdicts", "_record_patch_end",
     "cmd_patch_verdicts", "_patch_task",
     "patch_unamended", "patch_amended",
+    # 581 R6, R8, R9: the build a train round's reviewer read, which `agent` records as its reply
+    # is written, and a done round's record, which the landing's kept lines are answered by.
+    "review_build", "record_review_build", "done_record",
 }  # fmt: skip
 
 # 500 R5: the round's neighbours that stay in `factory.py`: the record readers `run_records.py`'s
@@ -1820,6 +1825,8 @@ GIT_OVERRIDES = {
     ("retro.py", "fetch_host"): ["{'GIT_TERMINAL_PROMPT': '0'}"],
     ("landing.py", "_close_guards"): ["{'GIT_EDITOR': 'true'}"],
     ("train.py", "cmd_resolve"): ["{'GIT_EDITOR': 'true'}"],
+    # 581 R15: a put-back's train rounds, checked to apply on an index of their own first.
+    ("train.py", "_round_diffs"): ["{'GIT_INDEX_FILE': str(tmp / 'index')}"],
     # 365: the landing probe's copy of `sdlc.py`'s, pinned in `tests/test_windows.py`.
     ("landing.py", "_base_tree"): [
         "{'GIT_INDEX_FILE': str(tmp / 'index'), 'GIT_LFS_SKIP_SMUDGE': '1'}"

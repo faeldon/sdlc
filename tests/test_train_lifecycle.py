@@ -501,6 +501,7 @@ def _refused(run, fn, *args, **kwargs) -> str:
 
 
 LEAK = "notes.md:1"
+PATCHED_ONLY = "land --patched is a train's step"
 
 
 def _leaks(root: Path, run) -> list[str]:
@@ -615,6 +616,13 @@ MEMBER_READERS = {
         lambda root, run: _refused(run, factory.train.cmd_train, root, eject="008").split(",")[0],
         _by_live("ejected", "008 isn't a live change of the train",
                  f"{NAME} is proposed as #7")),
+    "train._train_patch": (
+        lambda root, run: _refused(run, factory.train.cmd_train, root, patch="008"),
+        _by_live(f"the train's reading names no patch round on {NAME}: run train first",
+                 "008 isn't a live change of the train")),
+    "landing.cmd_land_patched": (
+        lambda root, run: _refused(run, factory.landing.cmd_land_patched, root, "008"),
+        _by_live("patched", f"no landing train holds {NAME} live: {PATCHED_ONLY}")),
     "train._train_stop": (
         lambda root, run: NAME in [
             p["change"] for p in run(factory.train.cmd_train, root, stop=True)[1]["put_back"]],

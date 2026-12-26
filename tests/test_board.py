@@ -3246,8 +3246,10 @@ LANDS = {
     "stack": ["done", "current", "todo", "todo", "todo", "todo", "todo"],
     "wait": ["done", "current", "todo", "todo", "todo", "todo", "todo"],
     "eject": ["done", "done", "stopped", "todo", "todo", "todo", "todo"],
+    # 581 R17: a patch round the train opened on the change, at the gate.
+    "patch": ["done", "done", "current", "todo", "todo", "todo", "todo"],
 }
-LABELS = {"resolve": ("rebase", "resolving"),
+LABELS = {"resolve": ("rebase", "resolving"), "patch": ("gate", "patching"),
           "mend": ("review", "mending"), "stack": ("rebase", "stacking"),
           "checks": ("ship", "acceptance"), "cases": ("ship", "cases"),
           "wait": ("rebase", "waiting"), "recheck": ("acceptance", "acceptance"),
@@ -4077,7 +4079,7 @@ def test_an_open_ended_step_never_shows_a_fraction(repo) -> None:
         assert found["elapsed"] > 0
         bare = board._land_progress(entry, folder, [], {}, 1e9)
         assert (bare["fraction"], bare["running"]) == (None, True), step
-    assert set(board.LAND_OPEN) == {"resolve", "mend", "cases", "wait"}
+    assert set(board.LAND_OPEN) == {"resolve", "mend", "cases", "wait", "patch"}  # 581: a round
 
 
 @pytest.mark.portable

@@ -1411,8 +1411,11 @@ def test_the_landing_question_names_only_what_the_batch_holds() -> None:
         "shown, or the one you give, "
         "committed, stacked in this order on main, gated once at the tip (a change alone on the "
         "base reusing its round gate where that passed on the tree that lands, running only "
-        "what a round check left out; a red tip bisected, the change at fault left out with why "
-        "and the rest landed; a conflict resolved by one landing agent and reviewed again), "
+        "what a round check left out; a red tip bisected and the change at fault patched in "
+        "place by the builder; a change whose landing review keeps changes patched in place "
+        "too; up to 3 patch rounds a change, each gated and, beside its gate, reviewed by what "
+        "it changes; the train stopping for you on a fourth round, a loop, or a patch that "
+        "changes these terms; a conflict resolved by one landing agent and reviewed again), "
         "brought up to date as often as main moves while "
         "landing, up to 3 times (a move that touches only the register rebased as each "
         "change closes, never gated or reviewed again), and closed in order, pushed as git.push "
@@ -1443,8 +1446,11 @@ def test_the_landing_question_names_only_what_the_batch_holds() -> None:
         "or dropped and its assumed decisions confirmed as shown, with how to recover shown, "
         "committed, stacked in this order on trunk, gated once at the tip (a change alone on the "
         "base reusing its round gate where that passed on the tree that lands, running only "
-        "what a round check left out; a red tip bisected, the change at fault left out with why "
-        "and the rest landed; a conflict resolved by one landing agent and reviewed again), "
+        "what a round check left out; a red tip bisected and the change at fault patched in "
+        "place by the builder; a change whose landing review keeps changes patched in place "
+        "too; up to 3 patch rounds a change, each gated and, beside its gate, reviewed by what "
+        "it changes; the train stopping for you on a fourth round, a loop, or a patch that "
+        "changes these terms; a conflict resolved by one landing agent and reviewed again), "
         "brought up to date as often as trunk moves while "
         "landing, up to 3 times (a move that touches only the register rebased as each "
         "change closes, never gated or reviewed again), and closed in order, pushed as git.push "
@@ -1453,7 +1459,7 @@ def test_the_landing_question_names_only_what_the_batch_holds() -> None:
     )
     only = factory.landing.land_question([_entry("001-a", checks=[check])], "main")
     assert "its acceptance checks run as shown, and again as stacked, committed" in only
-    assert "$" not in only and "build" not in only, "185 R10: no build clause unless called for"
+    assert "$" not in only and "slow gate" not in only, "185 R10: no build clause unless asked"
     built = factory.landing.land_question([_entry("001-a", build=True), _entry("002-b")], "main")
     assert "give, its slow gate run once at the tip, committed" in built, built
     assert "acceptance" not in built, "no checks clause without checks"
@@ -1474,13 +1480,17 @@ def test_the_landing_question_names_only_what_the_batch_holds() -> None:
     )
     assert "its assumed decisions confirmed as shown," in decided and "undone" not in decided
     assert "recover" not in decided
-    # 217 R7: on a base with no check, the question says the tip isn't gated, and why.
+    # 217 R7: on a base with no check, the question says the tip isn't gated, and why; a kept
+    # change is still patched in place (581 R16).
     ungated = factory.landing.land_question([_entry("001-a")], "main", gated=False)
     assert ungated == (
         "Land 1 change in this order, 001-a, each shipped with its approver's impact as shown, "
         "or the one you give, "
         "committed, stacked in this order on main, not gated, since main names no [commands] "
-        "check (a conflict resolved by one landing agent and reviewed again), brought up to date "
+        "check (a conflict resolved by one landing agent and reviewed again; a change whose "
+        "landing review keeps changes patched in place by the builder; up to 3 patch rounds a "
+        "change, each reviewed by what it changes; the train stopping for you on a fourth round, "
+        "a loop, or a patch that changes these terms), brought up to date "
         "as often as main moves while landing, up to 3 times (a move that touches only the "
         "register rebased as each change closes, never gated or reviewed again), and closed in "
         "order, pushed as "
@@ -1570,7 +1580,8 @@ def test_the_landing_question_names_person_steps() -> None:
 @needs_uv
 def test_a_person_step_is_never_an_acceptance_check(tmp_path, capsys) -> None:
     """250 R10: a step is never a check: not among `checks`, not run by `accept` or the loop, no
-    `command`, and the train's steps are the ones they were, with 555's `wait` beside them."""
+    `command`, and the train's steps are the ones they were, with 555's `wait` and 581's patch
+    round beside them."""
     root = _repo(tmp_path)
     tree = _stepped(root, "stepped")
     folder = _folder(tree)
@@ -1582,7 +1593,8 @@ def test_a_person_step_is_never_an_acceptance_check(tmp_path, capsys) -> None:
     assert "Acceptance checks" not in batch["shown"] and "acceptance" not in batch["details"]
     assert set(factory.train.RUN_STEPS) == {
         "commit", "stack", "resolve", "gate", "build", "eject", "accept", "checks", "review",
-        "arbitrate", "mend", "close", "wait",
+        "arbitrate", "mend", "close", "wait", "patch", "patch-build", "patch-check", "patch-fix",
+        "patch-arbitrate", "patch-mend", "patch-end",
     }  # fmt: skip
 
 

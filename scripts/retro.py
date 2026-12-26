@@ -1457,7 +1457,7 @@ def spec_view(home: Path, changes: list[dict]) -> dict:
 
 
 # The causes a train ejects for (`train.py`'s `_record_ejection()`), each counted, 0 included.
-EJECT_CAUSES = ("gate", "review", "refusal", "stop")
+EJECT_CAUSES = ("gate", "review", "refusal", "stop", "patch")
 
 
 def _spread(values: list[float]) -> dict:

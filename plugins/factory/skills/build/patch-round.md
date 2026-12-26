@@ -5,9 +5,12 @@ how the patch round is shown, asked and run.
 
 ## A patch round — what a built change doesn't follow yet
 
-The landing never edits code, so a patch round builds what the change doesn't follow yet: an answer
-that changed after its last build, a line a landing review kept, or a small change the person wants.
-The decision and the stage stay as they are.
+The landing's scripts never edit code, so a patch round builds what the change doesn't follow yet:
+an answer that changed after its last build, a line a landing review kept, or a small change the
+person wants. The decision and the stage stay as they are. A landing train under a person's or an
+auto yes runs rounds of its own, in place, up to 3 a change (`/sdlc-factory:land`'s Step 3); one
+that stopped on a fourth round, a loop or changed terms comes here, with the lines its rounds left
+unbuilt offered as kept lines. `patch` refuses a change a train holds live.
 
 Show the change's title, then each answer, kept line and carried fix as `start`'s `preview` words
 it, then ask Step 2's question, `start`'s `question` as printed, in its patch form:

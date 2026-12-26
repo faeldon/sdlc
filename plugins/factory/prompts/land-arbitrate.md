@@ -8,3 +8,7 @@
 ## main
 
 Arbitrate landing round ${round} against its diff: ${diff}
+
+## patch
+
+Arbitrate patch round ${round}, which the landing train opened on this change, against its diff, `git diff ${base}` for tracked files; the paths it changed: ${paths}. Its reviews are in reviews/patch-${round}/.

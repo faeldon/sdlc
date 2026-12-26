@@ -31,6 +31,7 @@ REAL_PROCESS_TESTS = frozenset(
         "test_train.py::test_a_killed_train_run_resumes",
         "test_train.py::test_a_train_run_killed_at_its_gate_resumes",
         "test_train.py::test_a_killed_train_run_resumes_on_windows",
+        "test_train.py::test_a_killed_round_resumes_from_its_records",
         "test_train.py::test_a_close_that_hands_off_runs_under_the_parents_hold",
         "test_train.py::test_the_parent_lets_go_when_the_child_says_so",
         "test_train.py::test_a_child_that_never_says_so_is_held_until_it_exits",

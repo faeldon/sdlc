@@ -1834,8 +1834,9 @@ def land_question(
     some change in the batch has one, and the cases' total ceiling, the sum of each change's own
     cap (313 R16); what the train does (stacked in this order, gated once at the
     tip, a change alone on the base reusing its round gate as `reusable_gate()` allows
-    (`REUSE_SAID`, 484 R9), a red tip bisected and the change at fault left out, a conflict
-    resolved by one landing
+    (`REUSE_SAID`, 484 R9), a red tip bisected and the change at fault, or one whose landing
+    review keeps changes, patched in place (`PATCHED_SAID`, 581 R16), a conflict resolved by one
+    landing
     agent and reviewed again, closed in order); the most times it follows `base` moving
     (`land.moves`, the default's when none is given), a move of the register alone aside (270);
     and its four answers, `yes, with a change` (a fix, another impact, or both, 275 R2) among
@@ -1913,10 +1914,11 @@ def land_question(
         parts.append("what its changes set for a close to run taking effect as shown")
     resolved = "a conflict resolved by one landing agent and reviewed again"
     gate = (
-        f"gated once at the tip ({REUSE_SAID}; a red tip bisected, the change at fault left out "
-        f"with why and the rest landed; {resolved})"
+        f"gated once at the tip ({REUSE_SAID}; {PATCHED_SAID.format(n=factory.TRAIN_PATCHES)}; "
+        f"{resolved})"
         if gated
-        else f"not gated, since {base} names no [commands] check ({resolved})"
+        else f"not gated, since {base} names no [commands] check ({resolved}; "
+        f"{PATCHED_KEPT_SAID.format(n=factory.TRAIN_PATCHES)})"
     )
     verb = "Propose" if pr else "Land"
     closed = PR_CLOSED.format(base=base) if pr else "closed in order, pushed as git.push says"
@@ -1941,6 +1943,23 @@ PR_CLOSED = (
 )
 
 
+# What the landing's yes covers of a train's patch rounds (581 R16), with the most a change gets
+# (`TRAIN_PATCHES`): the gate's clause, the same where no check gates the tip but for the red, and
+# the short form's line.
+PATCHED_SAID = (
+    "a red tip bisected and the change at fault patched in place by the builder; a change whose "
+    "landing review keeps changes patched in place too; up to {n} patch rounds a change, each "
+    "gated and, beside its gate, reviewed by what it changes; the train stopping for you on a "
+    "fourth round, a loop, or a patch that changes these terms"
+)
+PATCHED_KEPT_SAID = (
+    "a change whose landing review keeps changes patched in place by the builder; up to {n} patch "
+    "rounds a change, each reviewed by what it changes; the train stopping for you on a fourth "
+    "round, a loop, or a patch that changes these terms"
+)
+PATCHED_SHORT = "A red or a kept change is patched in place, up to {n} rounds a change."
+
+
 def land_short(
     batch: list[dict], base: str, gated: bool = True, pr: bool = False
 ) -> tuple[str, list[str]]:
@@ -1948,7 +1967,8 @@ def land_short(
     naming each change in order, then a `⚠ ` line for each change's signals, joined by `; ` and
     led by its name, `not gated` and why without a `[commands] check`, and the skills' cases'
     total ceiling when any change has cases. With `pr`, the opening says each is proposed, one
-    pull request at a time, and finished once GitHub merges it (555 R3)."""
+    pull request at a time, and finished once GitHub merges it (555 R3). Either way it ends
+    saying a red or a kept change is patched in place (`PATCHED_SHORT`, 581 R16)."""
     n = len(batch)
     names = ", ".join(c["change"] for c in batch)
     gate = "gated once at the tip, " if gated else ""
@@ -1962,6 +1982,7 @@ def land_short(
             f"committed, stacked on {base}, {gate}and proposed one pull request at a time, each "
             "finished once GitHub merges it."
         )
+    opening += " " + PATCHED_SHORT.format(n=factory.TRAIN_PATCHES)
     eye = [f"{c['change']}: {'; '.join(c['signals'])}." for c in batch if c["signals"]]
     if not gated:
         eye.append(f"Not gated, since {base} names no [commands] check.")
@@ -2977,6 +2998,30 @@ def _land_step(root: Path, ident: str, by: str) -> int:
     return factory.emit(out)
 
 
+def cmd_land_patched(root: Path, ident: str) -> int:
+    """`land <NNN> --patched` (581 R9): each done patch round a landing train opened on a live
+    change of it, amended into the change's landing commit as stacked (`_amend_patch()`), its
+    `Patched (patch-<k>): …` paragraph with it, so what is above it re-stacks on it. A round that
+    ended `stop` amends nothing, and nothing done is `patched` again with nothing written. Refused
+    under autopilot and for a change no train holds live."""
+    folder, refusal = factory.find_change(root, ident)
+    out: dict = {"change": None, "state": "refused", "refusals": []}
+    if refusal:
+        return factory.emit({**out, "refusals": [refusal]}, 1)
+    out["change"] = folder.name
+    if factory.autopilot_running(root):
+        return factory.emit({**out, "refusals": [factory.NO_PATCH_AUTOPILOT]}, 1)
+    if factory.train.train_names(root, folder) is None:
+        why = f"no landing train holds {folder.name} live: land --patched is a train's step"
+        return factory.emit({**out, "refusals": [why]}, 1)
+    rounds = factory.patch_round.patch_unamended(root, folder)
+    if why := _amend_patch(root, folder):
+        plain = PATCH_STRAYS if why.startswith("untracked") else None
+        return _land_refused(root, folder, out, why, plain)
+    out.update(state="patched", amended=rounds, head=factory._git(root, "rev-parse", "HEAD"))
+    return factory.emit(out)
+
+
 def _ship_args(root: Path, folder: Path) -> tuple[list[str], str | None, str | None]:
     """What the landing passes `sdlc.py ship` for the untracked files in worktree `root` outside
     change `folder` and `STATE_FILES` (246 R7, R8): `--add` for each the newest build round's
@@ -3130,16 +3175,24 @@ def _amend_record(
     if message:
         if dirty:
             _stage(root, rel, *also)
-        how = [] if dirty else ["--only"]
-        done = _git_run(root, ["commit", "-q", "--amend", *how, "--cleanup=whitespace", "-F", "-"],
-                        input=message)  # fmt: skip
-        if done.returncode:
+        if _amend_message(root, message, staged=bool(dirty)):
             return "the landing's record couldn't be added to the commit"
     elif dirty:
         _stage(root, rel, *also)
         if factory._git(root, "commit", "-q", "--amend", "--no-edit") is None:
             return "the landing's record couldn't be added to the commit"
     return None
+
+
+def _amend_message(root: Path, message: str, staged: bool = True) -> str | None:
+    """The landing commit at worktree `root`'s HEAD amended, its message made `message`, with what
+    is staged, or, without `staged`, the message alone: the one amend `_amend_record()` and a put
+    back's carried train rounds (`train._carry_rounds()`, 581 R15) make. Why git refused, or
+    None."""
+    how = [] if staged else ["--only"]
+    done = _git_run(root, ["commit", "-q", "--amend", *how, "--cleanup=whitespace", "-F", "-"],
+                    input=message)  # fmt: skip
+    return (done.stderr or done.stdout).strip()[-300:] or "git refused" if done.returncode else None
 
 
 def _patched_line(folder: Path, k: int, ask: dict) -> str:
@@ -4123,7 +4176,7 @@ def land_verdict(root: Path, folder: Path, cfg: dict, n: int, settled: bool = Fa
         )
     out = {"change": folder.name, "round": n, "reviews": reviews, "missing": missing,
            "resolved": resolved, "gate": gate, "accept": accept, "timed_out": timed_out,
-           "problems": problems, "mend": [], "reask": []}  # fmt: skip
+           "problems": problems, "mend": [], "reask": [], "kept": []}  # fmt: skip
     asks = any(r["verdict"] == "CHANGES" for r in reviews.values())
     replied = bool(problems) and set(problems) <= replies
     if replied and left:
@@ -4147,17 +4200,35 @@ def land_verdict(root: Path, folder: Path, cfg: dict, n: int, settled: bool = Fa
         out["next"] = "review"
     elif asks and verified is None:
         out["next"] = "arbitrate"
+    elif verified and verified["kept"] and kept_answered(root, folder, n):
+        # A landing train's done patch round built them, and kept nothing more (581 R9).
+        out["next"] = "pass"
     elif verified and verified["kept"]:
         num, kept = folder.name.split("-", 1)[0], len(verified["kept"])
-        # Back to the factory (456 R19): a patch round builds the kept lines, then it lands.
+        # Back to the factory (456 R19): a patch round builds the kept lines, then it lands; in a
+        # person's or an auto batch's train, one the train opens in place (581 R2).
         why = (
             f"the landing review kept {kept} change(s): build them with /sdlc-factory:build "
             f"{num}, then land it"
         )
         out["next"], out["problems"] = "stop", [why]
+        out["kept"] = [" ".join(f"{a['role']}: {a['change']}".split()) for a in verified["kept"]]
     else:
         out["next"] = "pass"
     return out
+
+
+def kept_answered(root: Path, folder: Path, n: int) -> bool:
+    """Whether landing round `n`'s kept lines are answered by a landing train's patch rounds (581
+    R9): a done round the train opened names one of them in its ask, and the newest done round
+    the train opened keeps nothing of its own."""
+    asks = factory.patch_asks(root, folder)
+    done = factory.done_patches(root, folder)
+    done = sorted(k for k in done if (asks.get(k) or {}).get("opened"))
+    if not any(c["round"] == f"land-{n}" for k in done for c in asks[k]["kept"]):
+        return False
+    newest = factory.patch_round.done_record(root, folder, done[-1])
+    return not (newest and newest["kept"])
 
 
 def land_reviews(path: Path, roles: list[str]) -> dict[str, dict]:

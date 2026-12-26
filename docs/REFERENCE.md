@@ -1730,7 +1730,8 @@ hover), over a bar that never fills past 95%, or its elapsed time alone with few
 them; a Tier 2's card adds how many of the files `plan.md`'s `## Files to change` names its branch
 has touched (so an overriding `.sdlc/templates/plan.md` keeps that heading). A change the factory
 is landing shows the landing's track instead (its acceptance checks or cases, then ship, rebase,
-resolving, stacking or waiting, gate or slow gate, acceptance run again after the commit, review,
+resolving, stacking or waiting, gate, slow gate or patching (a patch round the train opened on
+it), acceptance run again after the commit, review,
 arbitrate, close; while a train gates or builds at its tip, or at a bisected prefix, each change
 under it shows that step too), from the
 `runs/land-step.md` each landing command writes as it starts its step: the landing round, how
@@ -1745,11 +1746,19 @@ landing, not `/sdlc:close` or `/sdlc:ship`, while it runs; once it stops, the ca
 (`landing stopped at <step>`), its reasons in the drawer's Yours section, and names the way
 on: fix what it names, then `/sdlc-factory:land`, or by hand `/sdlc:ship` before its commit and
 `/sdlc:close` after. After the landing's yes no session acts on it: `factory.py train --run`,
-started in the background by `/sdlc-factory:land`, takes each step itself, ejects a change the gate
-found at fault and lands the rest, and stops at any other ejection, a train stop, checks to run
-again as stacked (its own run of them ran out of time, or they changed since the yes) or a
-refused push, recording the stop and the way on in the change's
-`runs/land-step.md`. The landing never edits code: a change whose landing review kept changes, or
+started in the background by `/sdlc-factory:land`, takes each step itself and lands the batch. The
+train patches in place: the landing's scripts never edit code, but under the person's yes, or an
+auto batch's, a change the gate found at fault, or whose landing review kept changes, keeps its
+place, and the train opens a patch round on it (`build/patch-<k>.ask.md`, `OPENED-BY: train`): its
+builder patches it, its gate and its reviewers by what it changes run together, and the done round
+is amended into its landing commit before the train moves on; the tip is gated again. Up to 3
+rounds a change; a fourth, a loop (the same failure again, a finding kept again, a round undoing
+another) or a round that changes the terms the landing showed stops the train for the person, an
+ejection with `cause` `patch`. A put-back keeps the rounds' code. Autopilot's train ejects a
+change the gate found at fault and lands the rest. The loop stops at any other ejection, a train
+stop, checks to run again as stacked (its own run of them ran out of time, or they changed since
+the yes) or a refused push, recording the stop and the way on in the change's
+`runs/land-step.md`. A change put back with kept changes, or
 whose build doesn't follow an answer yet (the card's `Answers not built` row, an `unbuilt` signal at the
 landing, as a running patch round is), goes back to `/sdlc-factory:build NNN`, whose patch round
 builds them on its branch behind the person's yes, its decision standing, and lands after. One loop runs at a time, under a run lock in the git common dir
@@ -2848,7 +2857,8 @@ check's misses: a train's prefix can fail on two changes meeting as well as on a
 failed attempt (`red`), and `rate`. `landing` is over the factory changes a factory landing made
 (with a `runs/land-step.md`), its `coverage` and `missing_because` under `built by hand` or `no
 landing record`: the landing gates' attempts (`gates`, `total` and `per_change`); `ejections` by
-cause (`gate`, `review`, `refusal`, `stop`), with a `total` and the changes with any; `bisections`,
+cause (`gate`, `review`, `refusal`, `stop`, `patch`), with a `total` and the changes with any;
+`bisections`,
 the distinct red gates over a prefix of more than one change, which a train must bisect, counted
 once though every change in the prefix names it, with `per_change`; `base_moves`, each change's last
 `MOVES:` (a train change's is its train's: the moves seen while landing, not a train total), with
@@ -2899,7 +2909,8 @@ the last `Close` or `Drop` are `unknown`, never outside, with a problem naming t
 of the three counts is over `n`, and null with its reason when the window has no commit.
 `overrides` is read from each closed change's own commit and each dropped change's tip, over the
 changes a factory run built (`n`): `ejections`, the landing train's ejections by `cause` (`gate`,
-`review` or `refusal`; a `gate` one is a fault the train found, not the person's call), `stops`,
+`review`, `refusal` or `patch`; a `gate` one is a fault the train found, not the person's call,
+and a `patch` one the train's patch rounds stopping for the person), `stops`,
 the trains stopped, each once by the `train` its rows name (a row from before rows named their
 train counts once per change), and `fixes`, the fixes the person asked for at landing
 (`build/land-<n>.ask.md`, which a landing from before the patch round wrote; the landing no longer

@@ -398,32 +398,123 @@ def _landing_commit(tree: Path, name: str) -> str | None:
     return head if factory.run_records.landed_tip(body, intent) else None
 
 
-def _put_back(tree: Path, folder: Path, mine: dict) -> tuple[str | None, str | None]:
+def _put_back(
+    tree: Path, folder: Path, mine: dict, began: str | None = None
+) -> tuple[str | None, str | None]:
     """A change's branch back at its pre-train commit (`_back_to()`: before `train --begin` moved
     it, 422), `git reset --keep`, its records from the
     train's attempt (the gate files, its landing round, its steps) checked out into its folder
-    for the caller to record over and amend in: the undo, and why it couldn't."""
+    for the caller to record over and amend in: the undo, and why it couldn't. The patch rounds
+    the train begun at `began` ran on it keep their code (581 R15): a running one recorded
+    stopped first, its edits left where they are; one done but not yet amended in refused, for
+    `patch-end` to amend first; and each done one's diff carried onto the pre-train commit
+    (`_round_diffs()`, `_carry_rounds()`), checked first, so where one won't apply nothing is
+    reset."""
     if factory._rebasing(tree):
         factory._git(tree, "rebase", "--abort")
+    if began and (why := factory.patch_round.stop_train_round(tree, folder, PUT_BACK_WHY)):
+        return None, why
     head = factory._git(tree, "rev-parse", "HEAD") or ""
     back = _back_to(mine)
     if not back or head == back:
         return None, None
-    factory.landing._amend_record(
-        tree, folder
-    )  # dirty records into the stacked commit, so the reset is clean
-    kept = factory._git(tree, "rev-parse", "HEAD") or head
-    done = factory.landing._git_run(tree, ["reset", "-q", "--keep", back])
-    if done.returncode:
-        return None, f"git reset --keep {back[:12]} refused: {done.stderr.strip()[-300:]}"
-    rel = folder.relative_to(tree).as_posix()
-    factory._git(tree, "checkout", "-q", kept, "--", rel)
-    marker = folder / "runs" / "land-resolved"
-    if marker.is_file():
-        first = marker.read_text(encoding="utf-8").splitlines()[:1]
-        if first == [f"land-{factory.land_round(folder)}"]:
-            marker.unlink()  # the resolution it names went with the stacked commit
+    rounds = factory.patch_round.train_rounds(tree, folder, began)
+    with tempfile.TemporaryDirectory() as tmp:
+        patches, why = _round_diffs(tree, folder, rounds, back, Path(tmp))
+        if why:
+            return None, why
+        if open_ := sorted(set(rounds) & set(factory.patch_round.patch_unamended(tree, folder))):
+            # Only between `patch-end`'s two commands: its `land --patched` amends it first.
+            return None, (f"patch round {open_[0]} is done but not yet amended in: run train, "
+                          "whose patch-end step amends it, then put the change back")  # fmt: skip
+        factory.landing._amend_record(
+            tree, folder
+        )  # dirty records into the stacked commit, so the reset is clean
+        kept = factory._git(tree, "rev-parse", "HEAD") or head
+        done = factory.landing._git_run(tree, ["reset", "-q", "--keep", back])
+        if done.returncode:
+            return None, f"git reset --keep {back[:12]} refused: {done.stderr.strip()[-300:]}"
+        rel = folder.relative_to(tree).as_posix()
+        factory._git(tree, "checkout", "-q", kept, "--", rel)
+        marker = folder / "runs" / "land-resolved"
+        if marker.is_file():
+            first = marker.read_text(encoding="utf-8").splitlines()[:1]
+            if first == [f"land-{factory.land_round(folder)}"]:
+                marker.unlink()  # the resolution it names went with the stacked commit
+        if patches and (why := _carry_rounds(tree, kept, patches)):
+            # Checked to apply, so only git itself refuses here: the stacked commit is the undo.
+            return f"git reset --keep {kept}", f"{why}: git reset --keep {kept[:12]} restores it"
     return f"git reset --keep {kept}", None
+
+
+def _carry_rounds(tree: Path, kept: str, patches: list[tuple[int, Path]]) -> str | None:
+    """A change put back keeps its train rounds' code (581 R15): each round's diff, `patches` as
+    `(round, file)` in order, applied three-way to the pre-train commit worktree `tree` was just
+    reset to, and staged with the folder checked out beside it; then amended into that commit by
+    `landing.py` (`_amend_message()`), its message the pre-train one with each `Patched
+    (patch-<k>): …` paragraph of the stacked commit `kept` put just before its last paragraph,
+    its trailers. Each was checked to apply first, in an index of its own. Why not, or None."""
+    for k, path in patches:
+        done = factory.landing._git_run(tree, ["apply", "--3way", "--index", str(path)])
+        if done.returncode:
+            return (f"patch round {k}'s diff won't apply: "
+                    + (done.stderr or done.stdout).strip()[-300:])  # fmt: skip
+    message = factory._git(tree, "log", "-1", "--format=%B") or ""
+    if f"\n{factory.run_records.LANDED}: " not in "\n" + message:
+        return "HEAD isn't the landing's commit, so the patch rounds have nothing to go into"
+    parts = message.strip("\n").split("\n\n")
+    said = factory._git(tree, "log", "-1", "--format=%B", kept) or ""
+    for part in said.strip("\n").split("\n\n"):
+        if part.startswith("Patched (patch-") and part not in parts:
+            parts.insert(max(len(parts) - 1, 1), part)
+    if why := factory.landing._amend_message(tree, "\n\n".join(parts) + "\n"):
+        return f"the patch rounds couldn't be amended into the landing commit: {why}"
+    return None
+
+
+# What a train round still running as its change is put back is recorded stopped with (581 R15).
+PUT_BACK_WHY = "the landing train put the change back"
+
+
+def _round_diffs(
+    tree: Path, folder: Path, rounds: dict[int, dict], back: str, tmp: Path
+) -> tuple[list[tuple[int, Path]], str | None]:
+    """Each done patch round of `rounds` (a train's), oldest first, as `(round, file)`:
+    its diff from its ask's `BASE-TREE` to its done record's `DONE-TREE`, outside the change
+    folders, written into `tmp`; one that changed nothing left out. Each round's own diff, never
+    the stack's from the first round on, so a change below it or a move of the base isn't carried
+    with it (581 R15). All checked to apply three-way on `back` in an index of their own, so a put
+    back that can't carry them resets nothing. Or why not, naming the rounds."""
+    work = factory.work_rel(tree)
+    out: list[tuple[int, Path]] = []
+    for k in sorted(set(factory.done_patches(tree, folder)) & set(rounds)):
+        done = factory.patch_round.done_record(tree, folder, k)
+        if not done or not done["tree"]:
+            return [], f"patch round {k}'s done record names no tree to carry its code from"
+        diff = factory.landing._git_run(
+            tree, ["diff", "--binary", rounds[k]["base"], done["tree"], "--", ".",
+                   f":(exclude){work}"], binary=True,
+        )  # fmt: skip
+        if diff.returncode:
+            return [], f"git couldn't read patch round {k}'s diff"
+        if diff.stdout.strip():
+            path = tmp / f"patch-{k}.diff"
+            path.write_bytes(diff.stdout)
+            out.append((k, path))
+    if not out:
+        return [], None
+    env = {"GIT_INDEX_FILE": str(tmp / "index")}
+    git = factory.landing._git_run
+    named = ", ".join(f"patch-{k}" for k, _ in out)
+    if git(tree, ["read-tree", back], env=env).returncode:
+        return [], f"git couldn't read {back[:12]} to carry patch rounds {named} onto"
+    for k, path in out:
+        done = git(tree, ["apply", "--cached", "--3way", str(path)], env=env)
+        if done.returncode:
+            said = (done.stderr or done.stdout).strip()[-300:]
+            return [], (f"the train's patch rounds ({named}) won't apply to its pre-train commit "
+                        f"{back[:12]}: patch-{k}: {said}")  # fmt: skip
+    return out, None
 
 
 def cmd_train(
@@ -435,6 +526,7 @@ def cmd_train(
     run: bool = False,
     cancel: bool = False,
     impacts: list[str] | None = None,
+    patch: str | None = None,
 ) -> int:
     """The landing train. `--begin <NNN…> --by auto|person` starts one over the named ready
     changes in `ready`'s order, refused while one is under way (R19), with the person's own
@@ -460,7 +552,7 @@ def cmd_train(
     nothing, but in the loop's own children (`TRAIN_RUN_ENV`). Each call keeps git's answers for
     itself alone (`factory.memo_call`, 310, 388 R1): each fact asked once, nothing kept past its
     return, and `--run`'s loop none at all (`factory.git_memo_off()`)."""
-    return _train_command(root, begin, by, eject, stop, run, cancel, impacts)
+    return _train_command(root, begin, by, eject, stop, run, cancel, impacts, patch)
 
 
 def _train_command(
@@ -472,14 +564,17 @@ def _train_command(
     run: bool = False,
     cancel: bool = False,
     impacts: list[str] | None = None,
+    patch: str | None = None,
 ) -> int:
     trees = factory.worktrees(root)
     main = trees[0][0] if trees else root
     cfg, _ = factory.load_config(main)
     if cancel:
         return _train_cancel(main)
+    if patch and factory.autopilot_running(main):
+        return factory.emit({"refusals": [factory.NO_PATCH_AUTOPILOT]}, 1)
     if (run or not factory.loop_marker(TRAIN_RUN_ENV)) and train_running(main):
-        if begin or eject or stop or run:
+        if begin or eject or stop or run or patch:
             return factory.emit({"refusals": [RUN_UNDER_WAY]}, 1)
         return factory.emit({"under_way": factory.read_train(main) is not None, "running": True})
     if run:
@@ -488,9 +583,11 @@ def _train_command(
         return _train_begin(main, cfg, begin, by, impacts)
     state = factory.read_train(main)
     if state is None:
-        if eject or stop:
+        if eject or stop or patch:
             return factory.emit({"refusals": ["no train is under way: run train --begin first"]}, 1)
         return factory.emit({"under_way": False, "next": None})
+    if patch:
+        return _train_patch(main, state, patch)
     if eject:
         return _train_eject(main, state, eject)
     if stop:
@@ -758,9 +855,25 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
 
     def ejecting(name: str, why: str, cause: str, **more) -> int:
         """The change at fault, and why (R16): `gate`, the first red prefix's last change;
-        `review`, a landing round that stops; `refusal`, a landing command's own."""
+        `review`, a landing round that stops; `refusal`, a landing command's own; `patch`, a
+        change whose patch rounds halt the train for the person (581 R11–R13)."""
         state["changes"][name].update(fault=why, fault_cause=cause)
         return done("eject", name, reason=why, cause=cause, **more)
+
+    def patching(name: str, need: dict) -> int:
+        """The round the train opens on change `name` for `need` (581 R1, R2), unless its cap or a
+        loop halts the train for the person first (R11, R12)."""
+        tree = trees[name]
+        folder = tree / factory.work_rel(tree) / name
+        if why := _patch_halt(tree, folder, state, need):
+            return ejecting(name, why, "patch")
+        state["changes"][name]["patching"] = need
+        return done("patch", name, cause=need["cause"],
+                    **{k: v for k, v in need.items() if k != "cause"})  # fmt: skip
+
+    # What the last reading named a round for is named again or not at all (581 R4).
+    for mine in state["changes"].values():
+        mine.pop("patching", None)
 
     # 0. A change proposed through its pull request waits on it, before anything else moves (555
     # R10): one pull request at a time, and nothing written in its worktree.
@@ -781,6 +894,27 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
     live = train_live(state)
     if not live:
         return done("done")
+    # 0b. A round the train opened on a live change, running or done and not yet amended in, takes
+    # its next step before anything else in the train moves (581 R9, R14); a stopped one halts the
+    # train for the person; a done one's kept lines are the next round's (R8); an empty round on a
+    # red gates its prefix once more (R10).
+    if state["by"] in TRAIN_PATCHERS:
+        for name in live:
+            tree = trees.get(name)
+            if tree is None:
+                continue  # step 1 stops on it
+            folder = tree / factory.work_rel(tree) / name
+            step = _round_step(tree, folder, state, cfg)
+            if step is None:
+                continue
+            nxt = step.pop("next")
+            if nxt == "eject":
+                return ejecting(name, step["reason"], "patch")
+            if nxt == "patch":
+                return patching(name, step["need"])
+            if nxt.startswith("patch-"):
+                factory._record_land(tree, folder, "patch")
+                return done(nxt, name, **step)
     if state["moves"] > cfg["land"]["moves"]:
         return stopping(
             f"{base} moved {state['moves']} times while the train landed, past [land] moves = "
@@ -853,6 +987,12 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
     if gate is not None:
         if gate["next"] == "stop":
             return stopping(gate["reason"])
+        if gate["next"] == "eject" and state["by"] in TRAIN_PATCHERS:
+            # Patched in place, behind the landing's yes (581 R1): nothing is put back.
+            red = gate["red"]
+            return patching(gate["change"], {
+                "cause": "gate", "gate": {"file": red["file"], "attempt": red["attempt"]},
+            })  # fmt: skip
         if gate["next"] == "eject":
             return ejecting(gate["change"], gate["reason"], "gate")
         return done(gate["next"], gate.get("change"), **{
@@ -868,6 +1008,10 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
         verdict = factory.landing.land_verdict(tree, folder, cfg, n)
         if verdict["next"] == "pass":
             continue
+        if verdict["next"] == "stop" and verdict["kept"] and state["by"] in TRAIN_PATCHERS:
+            # Kept lines alone, patched in place (581 R2); every other stop still ejects.
+            kept = [f"land-{n}: {line}" for line in verdict["kept"]]
+            return patching(name, {"cause": "review", "kept": kept})
         if verdict["next"] == "stop":
             # Only checks out of time, alone in the round: running them again may land it (529 R12).
             only = verdict["timed_out"] if len(verdict["problems"]) == 1 else None
@@ -881,6 +1025,136 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
         return done(verdict["next"], name, verdict=verdict)
     # 5. Closed in order.
     return done("close", train_live(state)[0])
+
+
+# The trains whose yes covers patch rounds (581 R1–R3): a person's or an auto batch's. Autopilot's
+# ejects a gate's fault and stops on a kept line, as before.
+TRAIN_PATCHERS = ("person", "auto")
+
+
+# The step a train round's `patch-verdicts` names, as the train's reading names it (581 R17).
+ROUND_STEPS = {
+    "build": "patch-build", "check": "patch-check", "fix": "patch-fix",
+    "arbitrate": "patch-arbitrate", "mend": "patch-mend", "done": "patch-end", "stop": "patch-end",
+}  # fmt: skip
+
+
+def _round_step(tree: Path, folder: Path, state: dict, cfg: dict) -> dict | None:
+    """What change `folder`'s newest patch round of this train owes the train (581), from its
+    records alone (R14), or None: its next step while it runs (`ROUND_STEPS`, with the round,
+    the `roles` it starts and whether its gate runs), `patch-end` while it is done and not yet
+    amended in, `eject` with the reason once it stopped (R13's halt), `patch` with the next
+    round's need while a done round's arbiter kept lines (R8), and, once, `regate` set on the
+    change for an empty round on a red (R10), whose second such round halts the train."""
+    rounds = factory.patch_round.train_rounds(tree, folder, state.get("began"))
+    if not rounds:
+        return None
+    k = max(rounds)
+    ask, now = rounds[k], factory.patch_state(tree, folder)
+    if not now or now["round"] != k:
+        return None  # a newer round, the person's, isn't the train's
+    num = folder.name.split("-")[0]
+    if now["state"] == "stopped":
+        why = f"{folder.name}'s patch round {k} stopped: {now['why']}; {_rounds_said(rounds)}"
+        return {"next": "eject", "reason": f"{why}: /sdlc-factory:build {num}"}
+    if now["state"] == "running":
+        v = factory.patch_round.patch_verdicts(tree, folder, cfg)
+        roles = v["missing"] if v["next"] == "check" else v["mend"]
+        return {"next": ROUND_STEPS[v["next"]], "round": k, "roles": roles,
+                "gate": bool(v.get("gate"))}  # fmt: skip
+    if k in factory.patch_round.patch_unamended(tree, folder):
+        return {"next": "patch-end", "round": k, "roles": [], "gate": False}
+    mine = state["changes"][folder.name]
+    if mine.get("patched") != k:
+        # The amended commit is the one that lands, though an empty round changed only its
+        # records, which step 2 never re-reads: what is above re-stacks on it, the gates read it.
+        mine["patched"] = k
+        head = factory._git(tree, "rev-parse", f"refs/heads/{folder.name}")
+        mine["stacked"] = head or mine.get("stacked")
+    done = factory.patch_round.done_record(tree, folder, k) or {"kept": []}
+    if done["kept"]:
+        return {"next": "patch", "need": {
+            "cause": "review", "kept": [f"patch-{k}: {line}" for line in done["kept"]],
+        }}  # fmt: skip
+    amended = factory.patch_path(folder, k, "amended")
+    empty = ask["cause"] == "gate" and amended.read_text(encoding="utf-8").split() == ["none"]
+    regate = mine.get("regate")
+    if empty and regate and regate["round"] != k:
+        why = (
+            f"{folder.name}'s patch round {k} changed nothing for a red, as patch round "
+            f"{regate['round']} did, and its prefix was gated again: {_rounds_said(rounds)}"
+        )
+        return {"next": "eject", "reason": why}
+    if empty and not regate:
+        mine["regate"] = {"round": k, "after": len(state["gates"])}
+    return None
+
+
+def _rounds_said(rounds: dict[int, dict]) -> str:
+    """The train's rounds on a change, as a halt names them (581 R11)."""
+    named = ", ".join(f"patch-{k}" for k in rounds)
+    return f"{len(rounds)} patch round{'s' if len(rounds) != 1 else ''} in this train ({named})"
+
+
+def _patch_halt(tree: Path, folder: Path, state: dict, need: dict) -> str | None:
+    """Why the train halts for the person rather than open another round on change `folder` for
+    `need` (581 R11, R12), or None: the cap, `TRAIN_PATCHES`, reached; (a) a red laid on it again
+    whose output names a failure an earlier round of this train said it fixed (`- FIXED:`); (b) a
+    kept line equal to one kept earlier in this train."""
+    rounds = factory.patch_round.train_rounds(tree, folder, state.get("began"))
+    name = folder.name
+    if len(rounds) >= factory.TRAIN_PATCHES:
+        return (f"{name} would open a fourth patch round: {_rounds_said(rounds)}, the most a "
+                "change gets")  # fmt: skip
+    if need["cause"] == "gate":
+        red = need["gate"]
+        record = factory.read_gate_file(folder.parent / red["file"]) or {"attempts": []}
+        attempts = record["attempts"]
+        said = attempts[red["attempt"] - 1] if len(attempts) >= red["attempt"] else {}
+        tail = "\n".join(said.get("tail") or [])
+        for k, ask in rounds.items():
+            report = factory.patch_path(folder, k, "report")
+            if ask["cause"] != "gate" or not report.is_file():
+                continue
+            text = report.read_text(encoding="utf-8", errors="replace")
+            if hit := [f for f in factory.patch_round.fixed_lines(text) if f in tail]:
+                where = f"{red['file']} attempt {red['attempt']}"
+                return (f"loop: the same failure again in {where}: {hit[0]}, which patch round "
+                        f"{k} fixed; {_rounds_said(rounds)}")  # fmt: skip
+    # The done round whose kept lines this round builds is their source, never their repeat.
+    sources = {line.split(": ", 1)[0] for line in need.get("kept") or []}
+    skip = frozenset(int(r[6:]) for r in sources if r.startswith("patch-"))
+    seen = factory.patch_round.kept_before(tree, folder, rounds, skip)
+    same = factory.patch_round.same_line
+    for line in need.get("kept") or []:
+        said = line.split(": ", 1)[1]
+        if same(said) in seen:
+            return f"loop: a finding kept again: {said}; {_rounds_said(rounds)}"
+    return None
+
+
+def _train_patch(main: Path, state: dict, ident: str) -> int:
+    """`train --patch <NNN>` (581 R4): open the round the train's last reading named on a live
+    change (`patching`), through `patch_round.open_train_round()`, which refuses while one of its
+    rounds is open; refused, writing nothing, for any other change and under autopilot."""
+    if state["by"] not in TRAIN_PATCHERS:
+        return factory.emit({"refusals": [factory.NO_PATCH_AUTOPILOT]}, 1)
+    name = next((n for n in train_live(state) if factory.names_change(n, ident)), None)
+    if name is None:
+        return factory.emit({"refusals": [f"{ident} isn't a live change of the train"]}, 1)
+    mine = state["changes"][name]
+    need = mine.get("patching")
+    if not need:
+        why = f"the train's reading names no patch round on {name}: run train first"
+        return factory.emit({"refusals": [why]}, 1)
+    tree = Path(mine["worktree"])
+    folder = tree / factory.work_rel(tree) / name
+    out, why = factory.patch_round.open_train_round(tree, folder, state["began"], need)
+    if out is None:
+        return factory.emit({"refusals": [why]}, 1)
+    mine["patching"] = None
+    write_train(main, state)
+    return factory.emit(out)
 
 
 def _train_waits(state: dict, trees: dict[str, Path], name: str) -> None:
@@ -1015,6 +1289,14 @@ def _named_gate(main: Path, cfg: dict, state: dict, trees: dict[str, Path]) -> d
             if g.get("scope") == "bisect" and (i + 1 == m or g.get("bisects") != bound):
                 continue  # a bisect's verdict below this tip's red alone (564 R7)
             verdicts[i + 1] = g  # newest last
+    # An empty round on a red (581 R10): its prefix gated once more, on the same commit, before
+    # another round is named; the newest verdict then decides, as ever.
+    for i, name in enumerate(live):
+        mine = state["changes"][name]
+        regate = mine.get("regate")
+        if regate and not any(g["change"] == name and g["commit"] == mine.get("stacked")
+                              for g in state["gates"][regate["after"] :]):  # fmt: skip
+            return {"next": "gate", "change": name, "prefix": i + 1, "of": m}
     green = max([0, *(p for p, g in verdicts.items() if g["verdict"] == "PASS")])
     reds = [p for p, g in verdicts.items() if g["verdict"] != "PASS" and p > green]
     red = min(reds) if reds else None
@@ -1037,7 +1319,7 @@ def _named_gate(main: Path, cfg: dict, state: dict, trees: dict[str, Path]) -> d
                     f"{fault}): {base}'s own check is the likelier fault; {reason}"
                 ),
             }
-        return {"next": "eject", "change": fault, "reason": reason, "prefix": red}
+        return {"next": "eject", "change": fault, "reason": reason, "prefix": red, "red": g}
     p = (green + red) // 2
     return {"next": "gate", "change": live[p - 1], "prefix": p, "of": m, "green": green, "red": red}
 
@@ -1540,9 +1822,9 @@ def _carry_fix(tree: Path, folder: Path, fix: dict | None) -> str | None:
 
 def _record_ejection(folder: Path, cause: str, train: str | None) -> str | None:
     """One row appended to the change's `runs/ejections.jsonl` (`run_records.EJECTIONS`) as a train
-    puts it back: when, its landing round, why (`gate`, `review`, `refusal` or `stop`), and which
-    train, by its `began` (180 R4), the new key last. The retrospective reads it to count the
-    landing's runs before it as `ejected` (174 R4), and its ejections and stops as overrides
+    puts it back: when, its landing round, why (`gate`, `review`, `refusal`, `stop` or `patch`),
+    and which train, by its `began` (180 R4), the new key last. The retrospective reads it to count
+    the landing's runs before it as `ejected` (174 R4), and its ejections and stops as overrides
     (180 R6); the caller amends it into the change's commit with the rest of the landing's record.
     Recording never blocks the ejection: a row that can't be written comes back as a problem for
     the caller's output (180 R5), and None once it is written."""
@@ -1582,7 +1864,7 @@ def _train_eject(main: Path, state: dict, ident: str) -> int:
     folder = tree / factory.work_rel(tree) / name
     out = {"change": name, "state": "ejected", "reason": reason, "cause": cause, "undo": None,
            "problems": []}  # fmt: skip
-    undo, why = _put_back(tree, folder, mine)
+    undo, why = _put_back(tree, folder, mine, state.get("began"))
     if why:
         return factory.emit(
             {**out, "state": "refused", "refusals": [f"couldn't put {name} back: {why}"]}, 1
@@ -1618,7 +1900,7 @@ def _train_stop(main: Path, state: dict) -> int:
             problems.append(f"{name}'s worktree is gone")
             continue
         folder = tree / factory.work_rel(tree) / name
-        undo, why = _put_back(tree, folder, mine)
+        undo, why = _put_back(tree, folder, mine, state.get("began"))
         if why:
             problems.append(f"couldn't put {name} back: {why}")
             continue
@@ -1675,7 +1957,8 @@ RUN_UNDER_WAY = "a train --run is under way: wait for it to end, or train --canc
 # Every `next` a train's reading can name.
 TRAIN_STEPS = (
     "commit", "stack", "resolve", "gate", "build", "eject", "accept", "checks", "review",
-    "arbitrate", "mend", "reask", "close", "wait", "stop", "done",
+    "arbitrate", "mend", "reask", "patch", "patch-build", "patch-check", "patch-fix",
+    "patch-arbitrate", "patch-mend", "patch-end", "close", "wait", "stop", "done",
 )  # fmt: skip
 
 
@@ -1697,11 +1980,25 @@ RUN_STEPS = {
     "mend": (("agent", "{change}", "--task", "land-mend", "--role", "{role}"),),
     "close": (("land", "{change}", "--close"),),
     "wait": (("land", "{change}", "--close"),),
+    # A patch round the train opens on a change behind the landing's yes (581 R17): opened, built,
+    # its gate and its reviewers started together in one group (R6), fixed, arbitrated, mended,
+    # then ended and amended into the change's landing commit (R9).
+    "patch": (("train", "--patch", "{change}"),),
+    "patch-build": (("agent", "{change}", "--task", "patch"),),
+    "patch-check": (
+        ("gate", "{change}", "--patch"),
+        ("agent", "{change}", "--task", "patch-review", "--role", "{role}"),
+    ),
+    "patch-fix": (("agent", "{change}", "--task", "patch-fix"),),
+    "patch-arbitrate": (("agent", "{change}", "--task", "patch-arbitrate"),),
+    "patch-mend": (("agent", "{change}", "--task", "patch-mend", "--role", "{role}"),),
+    "patch-end": (("patch-verdicts", "{change}", "--record"), ("land", "{change}", "--patched")),
 }  # fmt: skip
 
 
-# The one ejection the loop makes itself: a gate's fault, which the person's yes approved leaving
-# out ("the change at fault left out with why and the rest landed"). Every other cause pauses.
+# The one ejection the loop makes itself: a gate's fault, in a train of autopilot's alone, whose
+# run approved leaving it out; a person's or an auto batch's patches it in place (581 R1). Every
+# other cause pauses, `patch` (a fourth round, a loop, changed terms) included (R11).
 RUN_EJECTS = ("gate",)
 
 
@@ -1881,6 +2178,8 @@ def _run_plan(main: Path, reading: dict) -> tuple[list | None, dict | None]:
         templates = templates[1:]
     verdict = reading.get("verdict") or {}
     roles = verdict.get("missing") if nxt == "review" else verdict.get("mend")
+    if nxt.startswith("patch-"):
+        roles = reading.get("roles") or []
     fill = {"change": name, "by": reading.get("by"), "onto": reading.get("onto"),
             "ask": reading.get("ask")}  # fmt: skip
     groups = []
@@ -1890,6 +2189,10 @@ def _run_plan(main: Path, reading: dict) -> tuple[list | None, dict | None]:
         groups.append([
             ([part.format(**fill, role=role) for part in template], cwd) for role in each
         ])  # fmt: skip
+    if nxt == "patch-check":
+        # The round's gate and its reviewers in one group (581 R6), the gate only while due.
+        gate, reviews = groups
+        groups = [(gate if reading.get("gate") else []) + reviews]
     return groups, None
 
 

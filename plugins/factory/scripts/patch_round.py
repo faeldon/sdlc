@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 from pathlib import Path
 
 factory = None  # factory.py's own names, bound by factory.py right after it loads this file
@@ -163,7 +164,8 @@ def patch_kept(root: Path, folder: Path, asks: dict[int, dict]) -> list[str]:
     """The kept lines a patch round is offered (R9), `<round>: <role>: <change>`: the newest
     landing round's kept lines (`landing.kept_at_landing()`), then the changes each stopped patch
     round's review asked for, newest first, each until a done round's ask names that round (519
-    R4): a round that stopped, or still runs, may not have built them, so they are offered again."""
+    R4): a round that stopped, or still runs, may not have built them, so they are offered again;
+    and so, the same way, each done train round's own `KEPT:` lines (581 R8)."""
     done = factory.done_patches(root, folder)
     named = {kept["round"] for k, ask in asks.items() if k in done for kept in ask["kept"]}
     out = []
@@ -171,8 +173,14 @@ def patch_kept(root: Path, folder: Path, asks: dict[int, dict]) -> list[str]:
     if seen and f"land-{seen['round']}" not in named:
         out += [f"land-{seen['round']}: {line}" for line in seen["lines"]]
     for k in sorted(asks, reverse=True):
-        stopped = factory.vouched(root, folder, factory.patch_path(folder, k, "stop"))
-        if not stopped or f"patch-{k}" in named:
+        if f"patch-{k}" in named:
+            continue
+        if (found := done_record(root, folder, k)) and found["kept"]:
+            # A train round done with lines its arbiter kept (581 R8), put back before a later
+            # round built them.
+            out += [f"patch-{k}: {line}" for line in found["kept"]]
+            continue
+        if not factory.vouched(root, folder, factory.patch_path(folder, k, "stop")):
             continue
         reviews = patch_reviews(folder, k, list(factory.run_records.REVIEWERS))
         out += [f"patch-{k}: {role}: {c}" for role, r in reviews.items() for c in r["changes"]]
@@ -367,11 +375,12 @@ def patch_verdicts(root: Path, folder: Path, cfg: dict) -> dict:
     the gate's newest attempt is a vouched PASS on this build and every due reviewer passed; else
     `stop`, with `why`: an agent's edit of `decisions.md` or `spec.md` (`edit_problems()`), an
     unvouched record, a reply still unread after its mend, a third red gate, or a review that asked
-    for changes, which the next round is offered as kept. A round already ended reads as its
+    for changes, which the next round is offered as kept. A round a landing train opened (`train`,
+    581) reads by `_train_verdicts()` once its report reads. A round already ended reads as its
     record. Writes nothing."""
     out: dict = {"change": folder.name, "round": None, "next": None, "why": None,
                  "problems": [], "missing": [], "mend": [], "review": None,
-                 "recorded": False}  # fmt: skip
+                 "recorded": False, "train": False, "kept": [], "gate": None}  # fmt: skip
     state = factory.patch_state(root, folder)
     if state is None:
         num = folder.name.split("-")[0]
@@ -379,7 +388,9 @@ def patch_verdicts(root: Path, folder: Path, cfg: dict) -> dict:
     k = out["round"] = state["round"]
     if state["state"] != "running":
         nxt = "done" if state["state"] == "done" else "stop"
-        return {**out, "next": nxt, "why": state["why"], "recorded": True}
+        opened = (factory.patch_asks(root, folder).get(k) or {}).get("opened")
+        return {**out, "next": nxt, "why": state["why"], "recorded": True,
+                "train": opened is not None}  # fmt: skip
 
     def stop(why: str, problems: list[str] = ()) -> dict:
         return {**out, "next": "stop", "why": why, "problems": list(problems) or [why]}
@@ -401,6 +412,9 @@ def patch_verdicts(root: Path, folder: Path, cfg: dict) -> dict:
         return stop(f"{gate.relative_to(folder).as_posix()} isn't a record the script wrote")
     attempts = (factory.read_gate_file(gate) or {"attempts": []})["attempts"]
     built = patch_build_id(root, ask["base"])
+    if ask["opened"] is not None:
+        out["train"] = True
+        return _train_verdicts(root, folder, cfg, out, ask, attempts, built, mended_, stop)
     last = attempts[-1] if attempts else None
     if last is None:
         return {**out, "next": "gate"}
@@ -447,6 +461,365 @@ def patch_verdicts(root: Path, folder: Path, cfg: dict) -> dict:
     return {**out, "next": "done"}
 
 
+def _train_verdicts(
+    root: Path, folder: Path, cfg: dict, out: dict, ask: dict, attempts: list[dict],
+    built: str | None, mended_: set[str], stop,
+) -> dict:  # fmt: skip
+    """`patch_verdicts()` for a round a landing train opened (581 R6–R8, R12, R13), once its
+    builder's report reads: its reviewers by kind (`train_round_reviewers()`), each reply counted
+    only for the build it read (`reviews/patch-<k>/<role>.build`); `fix` after a red attempt, at
+    most `PATCH_FIXES` times; `check` while the gate hasn't passed on the build as it stands or a
+    reviewer's reply for it is missing, both started together; one mend of a reply that won't
+    read; `arbitrate` when a review asks for changes; then `done`, its arbiter's kept lines in
+    `kept`, or `stop` on a finding kept again or a patch undone (`loop_stop()`) or on terms the
+    landing didn't show (`terms_stop()`)."""
+    k = out["round"]
+    now, paths = _patch_diff(root, ask["base"])
+    if paths is None or built is None:
+        return stop("git couldn't read the patch round's diff")
+    due, why = patch_review_due(root, cfg, paths, patch_lines(root, ask["base"], now))
+    base = factory._base(root)
+    docs = factory.reviewed_docs(root, base) if base else []
+    joins = factory.docs_review(docs, [], paths, root)
+    full = list(cfg["reviewers"])
+    roles = train_round_reviewers(ask["cause"], ask["kept"], paths, due, docs, joins, full)
+    where = factory.patch_path(folder, k, "reviews")
+    missing = [r for r in roles if not _reply_current(root, folder, where, r, built)]
+    out.update(review={"due": due, "why": why, "roles": roles}, missing=missing)
+    last = attempts[-1] if attempts else None
+    if last and last["verdict"] != "PASS" and patch_fixes(folder, k) < len(attempts):
+        if len(attempts) > factory.PATCH_FIXES:
+            return stop(f"the gate was red {len(attempts)} times")
+        return {**out, "next": "fix"}
+    gate_due = last is None or last["verdict"] != "PASS" or last["build"] != built
+    if gate_due or missing:
+        return {**out, "next": "check", "gate": gate_due}
+    unread, problems = [], []
+    for role in roles:
+        reply = where / f"{role}.md"
+        said = []
+        if factory.verdict_unread(reply):
+            said = [f"{reply.relative_to(folder).as_posix()}: no verdict reads"]
+        elif role in factory.evidence.RUNS_THE_CHANGE:
+            said = factory.evidence.evidence_problems(root, folder, reply, role)
+        if said:
+            unread.append(role)
+            problems += said
+    if again := [r for r in unread if r in mended_]:
+        return stop(f"the {', '.join(again)} reply still won't read after its mend", problems)
+    if unread:
+        return {**out, "next": "mend", "mend": unread, "problems": problems}
+    reviews = patch_reviews(folder, k, roles)
+    kept: list[dict] = []
+    if any(r["verdict"] == "CHANGES" and r["changes"] for r in reviews.values()):
+        rel = f"reviews/patch-{k}/{factory.run_records.VERIFIED}"
+        # Only the arbiter's reply as the script wrote it, for this build, is weighed (581 R8).
+        if not _reply_current(root, folder, where, Path(factory.run_records.VERIFIED).stem, built):
+            return {**out, "next": "arbitrate"}
+        verified, wrong = factory.read_verified(
+            where / factory.run_records.VERIFIED, k, reviews, rel
+        )
+        if verified is None:
+            return {**out, "next": "arbitrate"}
+        if wrong:
+            return stop(f"{rel} doesn't read: {wrong[0]}", wrong)
+        kept = verified["kept"]
+    out["kept"] = [f"{c['role']}: {c['change']}" for c in kept]
+    if why := loop_stop(root, folder, k, ask, out["kept"], now):
+        return stop(why)
+    if why := terms_stop(root, folder, k, ask):
+        return stop(why)
+    return {**out, "next": "done"}
+
+
+def _reply_current(root: Path, folder: Path, where: Path, name: str, built: str) -> bool:
+    """Whether a train round's reply `<name>.md` (a reviewer's, or the arbiter's `verified`) is
+    the one the script wrote for the build as it stands (581 R6): its vouched `<name>.build` names
+    `built` and the reply's own hash as `cmd_agent` wrote it, so a reply the round's builder
+    rewrote after it counts for nothing and is asked for again."""
+    reply, mark = where / f"{name}.md", where / f"{name}.build"
+    if not factory.vouched(root, folder, mark):
+        return False
+    try:
+        said = reply.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+    lines = mark.read_text(encoding="utf-8").splitlines()
+    return lines == [built, factory._record_digest(said)]
+
+
+def review_build(root: Path, folder: Path) -> tuple[int, str] | None:
+    """The running train round and the build its reviewer reads as its session starts (581 R6),
+    `patch_build_id()`; None for a person's round, or none running."""
+    state = factory.patch_state(root, folder)
+    if not state or state["state"] != "running":
+        return None
+    ask = factory.patch_asks(root, folder).get(state["round"])
+    if not ask or ask["opened"] is None:
+        return None
+    built = patch_build_id(root, ask["base"])
+    return (state["round"], built) if built else None
+
+
+def record_review_build(root: Path, folder: Path, reply: Path, read: tuple[int, str]) -> str | None:
+    """A train round's `reply` (a reviewer's `<role>.md`, a mend of it, or the arbiter's
+    `verified.md`), just written by `cmd_agent`: the build its session read as it started
+    (`review_build()`, 581 R6) and the reply's hash as written, in `<name>.build` beside it,
+    vouched before it is written, so the reply counts only for that build and only as the script
+    wrote it (`_reply_current()`). Why it couldn't, or None."""
+    _, built = read
+    path = reply.with_suffix(".build")
+    try:
+        said = reply.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        return f"couldn't read {reply.relative_to(folder).as_posix()}: {e}"
+    text = f"{built}\n{factory._record_digest(said)}\n"
+    try:
+        factory._vouch(root, folder, path, text)
+    except OSError as e:
+        return f"couldn't vouch for {path.relative_to(folder).as_posix()}: {e}"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return None
+
+
+def train_round_reviewers(
+    cause: str | None, kept: list[dict], paths: list[str], due: bool, docs: list[str],
+    docs_joins: bool, full: list[str],
+) -> list[str]:  # fmt: skip
+    """The reviewers of a round a landing train opened (581 R7), in `REVIEWERS` order, from its
+    `cause`, its `kept` lines (`{round, role, change}`), its `paths`, whether `patch_review_due()`
+    said `due`, the reviewed `docs` and whether the docs reviewer joins on them (`docs_joins`,
+    `docs_review()` with no rounds behind), and the run's `full` depth: each role whose kept line
+    it builds, `test` for a red; `docs` where it joins, `test` for a test path, `code` for a path
+    neither a test nor a reviewed doc; every role of `full` where due. Pure."""
+    roles = {c["role"] for c in kept}
+    if cause == "gate":
+        roles.add("test")
+    if docs_joins:
+        roles.add("docs")
+    if any(factory.TEST_PATH_RE.search(p) for p in paths):
+        roles.add("test")
+    if any(not factory.TEST_PATH_RE.search(p) and p not in docs for p in paths):
+        roles.add("code")
+    if due:
+        roles |= set(full)
+    return [r for r in factory.run_records.REVIEWERS if r in roles]
+
+
+def train_rounds(root: Path, folder: Path, began: str | None) -> dict[int, dict]:
+    """The patch rounds the landing train begun at `began` opened on change `folder` (581 R11),
+    their ask records by round, oldest first: counted across the train's moves of the base."""
+    if not began:
+        return {}
+    asks = factory.patch_asks(root, folder)
+    return {k: asks[k] for k in sorted(asks) if asks[k]["opened"] == began}
+
+
+def done_record(root: Path, folder: Path, k: int) -> dict | None:
+    """A done round's record (581 R8, R12): `{kept, tree}`, its `KEPT:` lines as `<role>:
+    <change>` each and its `DONE-TREE:`, or None when round `k` isn't done."""
+    path = factory.patch_path(folder, k, "done")
+    if not factory.vouched(root, folder, path):
+        return None
+    out: dict = {"kept": [], "tree": None}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if m := factory.run_records.PATCH_KEPT_RE.match(line):
+            out["kept"].append(f"{m.group(2)}: {m.group(3)}")
+        elif m := factory.PATCH_DONE_TREE_RE.match(line):
+            out["tree"] = m.group(1)
+    return out
+
+
+def same_line(text: str) -> str:
+    """A kept line as two are compared (581 R12 (b)): its whitespace collapsed, its case folded."""
+    return " ".join(text.split()).casefold()
+
+
+def kept_before(
+    root: Path, folder: Path, rounds: dict[int, dict], skip: frozenset[int] = frozenset()
+) -> set[str]:
+    """Every line kept earlier in the train for change `folder` (581 R12 (b)), `same_line()`'d:
+    each round's ask's `KEPT:` lines (the landing round's and a train round's that it builds) and
+    each done round's own `KEPT:` lines but those of the rounds in `skip`, each `<role>:
+    <change>`."""
+    seen = {same_line(f"{c['role']}: {c['change']}") for a in rounds.values() for c in a["kept"]}
+    for k in rounds:
+        if k not in skip and (done := done_record(root, folder, k)):
+            seen |= {same_line(line) for line in done["kept"]}
+    return seen
+
+
+def fixed_lines(text: str) -> list[str]:
+    """The failures a builder's report names as fixed (581 R12 (a)), each `- FIXED:` line outside
+    a fence, indented or not, its text, each `;`-joined part of it and each name in backticks in
+    it (a name inside a sentence, as builders write their tagged lines), backticks and outer space
+    stripped, each at least 4 characters."""
+    out: list[str] = []
+    for line in factory.run_records.unfenced_lines(text):
+        if not (m := factory.FIXED_RE.match(line)):
+            continue
+        line_said = m.group(1)
+        for part in (line_said, *line_said.split(";"), *re.findall(r"`([^`]+)`", line_said)):
+            said = part.strip().strip("`").strip()
+            if len(said) >= 4 and said not in out:
+                out.append(said)
+    return out
+
+
+def round_lines(root: Path, base: str, now: str) -> dict[str, tuple[set, set]] | None:
+    """The lines a patch round added and removed (581 R12 (c)), by file, from `base` to `now`
+    outside the change folders, each stripped, only those holding a letter or a digit; None when
+    git can't say."""
+    out = factory._git(
+        root, "diff-tree", "-r", "-p", "-U0", "--no-renames", "--no-color", base, now, "--", ".",
+        f":(exclude){factory.work_rel(root)}",
+    )  # fmt: skip
+    if out is None:
+        return None
+    files: dict[str, tuple[set, set]] = {}
+    old = path = None
+    head = False
+    for line in out.splitlines():
+        if line.startswith("diff --git "):
+            head, old, path = True, None, None
+        elif head and line.startswith("--- "):
+            old = line[6:] if line.startswith("--- a/") else None
+        elif head and line.startswith("+++ "):
+            path = line[6:] if line.startswith("+++ b/") else old
+        elif line.startswith("@@"):
+            head = False
+        elif not head and path and line[:1] in "+-" and re.search(r"[A-Za-z0-9]", line[1:]):
+            added, removed = files.setdefault(path, (set(), set()))
+            (added if line[0] == "+" else removed).add(line[1:].strip())
+    return files
+
+
+def loop_stop(
+    root: Path, folder: Path, k: int, ask: dict, kept: list[str], now: str | None
+) -> str | None:
+    """Why a train round ends `stop` on a loop its records show (581 R12 (b), (c)), or None: its
+    arbiter keeps a line kept earlier in this train; or it removes a line an earlier done round of
+    this train added, or adds back one it removed, in the same file."""
+    rounds = train_rounds(root, folder, ask["opened"])
+    earlier = {j: a for j, a in rounds.items() if j != k}
+    seen = kept_before(root, folder, earlier) | {
+        same_line(f"{c['role']}: {c['change']}") for c in ask["kept"]
+    }
+    if again := [line for line in kept if same_line(line) in seen]:
+        return f"loop: a finding kept again: {again[0]}"
+    mine = round_lines(root, ask["base"], now) if now else None
+    for j in earlier:
+        done = done_record(root, folder, j)
+        if not mine or not done or not done["tree"]:
+            continue
+        theirs = round_lines(root, earlier[j]["base"], done["tree"])
+        if not theirs:
+            continue
+        for path, (added, removed) in mine.items():
+            was_added, was_removed = theirs.get(path, (set(), set()))
+            if hit := sorted(removed & was_added) or sorted(added & was_removed):
+                return f"loop: patch round {k} undoes patch round {j} in {path}: {hit[0]}"
+    return None
+
+
+def terms_reading(root: Path, folder: Path) -> tuple[dict[str, set[str]] | None, str | None]:
+    """The terms the landing showed (581 R13), by kind, from `sdlc.py preflight` on the change's
+    worktree as it stands, its only host command the base branch's offline cases `scope`: its
+    sensitive and irreversible paths, the close keys its own config sets (`close_keys_set()`),
+    its skills' cases in scope, and its ledger's open or assumed lines. Or why it can't."""
+    pre, said = factory.landing._preflight(folder, root)
+    if pre is None:
+        return None, f"preflight couldn't be read: {said.strip()[-300:]}"
+    risk = pre.get("risk") or {}
+    keys, unparsed = factory.landing.close_keys_set(root)
+    cases = pre.get("cases") or {}
+    ledger = factory.read_ledger(folder)
+    return {
+        "sensitive": set(risk.get("sensitive") or []),
+        "irreversible": set(risk.get("irreversible") or []),
+        "close": {k["key"] for k in keys} | ({f"unparsed at {unparsed}"} if unparsed else set()),
+        "cases": set(cases.get("scope") or []) | ({"unread"} if cases.get("unread") else set()),
+        "decision": {d["id"] for d in ledger if d["open"] and d["kind"] != "finding"},
+    }, None
+
+
+def terms_stop(root: Path, folder: Path, k: int, ask: dict) -> str | None:
+    """Why train round `k` can't end `done` on the terms its landing showed (581 R13), `terms:`
+    and what changed as `land_signals()` words it, or None: a path, key, case or open ledger line
+    there now that its ask's `TERMS:` lines didn't hold, or a `- DECISION:` line in its report."""
+    report = factory.patch_path(folder, k, "report").read_text(encoding="utf-8", errors="replace")
+    raised = [m.group(3) for line in factory.run_records.unfenced_lines(report)
+              if (m := factory.run_records.RAISED_RE.match(line))]  # fmt: skip
+    now, why = terms_reading(root, folder)
+    if now is None:
+        return f"terms: {why}"
+    said = [
+        factory.TERMS_SAID[kind].format(", ".join(sorted(new)))
+        for kind in factory.TERMS_SAID
+        if (new := now[kind] - ask["terms"].get(kind, set()))
+    ]
+    said += [f"the builder raised a decision: {q}" for q in raised]
+    return f"terms: {'; '.join(said)}" if said else None
+
+
+def open_train_round(root: Path, folder: Path, began: str, need: dict) -> tuple[dict | None, str]:
+    """Open the patch round the train's reading names on change `folder` (581 R4), in its
+    worktree `root` as stacked: `build/patch-<k>.ask.md`, vouched before it is written, with
+    `OPENED-BY: train <began>`, its `CAUSE:`, its direction (`KEPT:` lines, or the red's `GATE:`
+    line), the terms the landing showed (`TERMS:`, `terms_reading()`), the worktree's tree
+    (`BASE-TREE:`) and each untracked path outside the folder. Writes nothing else but the step
+    the board shows. Refused while its newest round runs, stopped, or is done and not yet amended
+    in: the train takes that round's step, or halts on it, first. The round, or None and why."""
+    now = factory.patch_state(root, folder)
+    if now and now["state"] == "stopped":
+        return None, f"{folder.name}'s patch round {now['round']} stopped: the train halts on it"
+    if now and (now["state"] == "running" or now["round"] in patch_unamended(root, folder)):
+        k = now["round"]
+        return None, f"{folder.name}'s patch round {k} is still open: run train for its next step"
+    terms, why = terms_reading(root, folder)
+    if terms is None:
+        return None, why
+    tree = factory.worktree_tree(root)
+    if tree is None:
+        return None, "git couldn't write the worktree's tree"
+    untracked = factory._git_z(root, "ls-files", "-z", "--others", "--exclude-standard") or []
+    work = factory.work_rel(root) + "/"
+    k = max(factory.patch_rounds(folder), default=0) + 1
+    lines = [f"OPENED-BY: train {began}", f"CAUSE: {need['cause']}"]
+    lines += [f"KEPT: {line}" for line in need.get("kept") or []]
+    if red := need.get("gate"):
+        lines.append(f"GATE: {red['file']} attempt {red['attempt']}")
+    lines += [
+        f"TERMS: {kind}: {item}" for kind in factory.TERMS_SAID for item in sorted(terms[kind])
+    ]
+    lines.append(f"BASE-TREE: {tree}")
+    lines += [f"UNTRACKED: {p}" for p in sorted(untracked) if not p.startswith(work)]
+    text = "\n".join(lines) + "\n"
+    path = factory.patch_path(folder, k, "ask")
+    try:
+        factory._vouch(root, folder, path, text)
+    except OSError as e:
+        return None, f"couldn't vouch for the ask record, so wrote nothing: {e}"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    factory._record_land(root, folder, "patch")
+    rel = path.relative_to(root).as_posix()
+    return {"change": folder.name, "round": k, "cause": need["cause"], "to": rel}, ""
+
+
+def stop_train_round(root: Path, folder: Path, why: str) -> str | None:
+    """A train round still running on change `folder`, recorded `stop` with `why` before the train
+    puts the change back (581 R15): its edits are left where they are. Why it couldn't, or None."""
+    state = factory.patch_state(root, folder)
+    if not state or state["state"] != "running":
+        return None
+    ask = factory.patch_asks(root, folder).get(state["round"])
+    if not ask or ask["opened"] is None:
+        return None
+    return _record_patch_end(root, folder, {"round": state["round"], "next": "stop", "why": why})
+
+
 def _record_patch_end(root: Path, folder: Path, out: dict) -> str | None:
     """`patch-verdicts --record`'s writes (R14), each vouched before it is written: on `done`, the
     round's snapshot (`build/patch-<k>.snapshot`, `_landing_hashes()`, a build round's shape) and
@@ -460,6 +833,10 @@ def _record_patch_end(root: Path, folder: Path, out: dict) -> str | None:
         snap = "".join(f"{d}  {p}\n" for p, d in factory._landing_hashes(root, base).items())
         reviewed = "yes" if (out["review"] or {}).get("due") else "no"
         done = f"{factory.PATCH_DONE}\nREVIEWED: {reviewed}\n"
+        if out.get("train"):
+            # A train round's kept lines, the next round's direction, and its tree (581 R8, R12).
+            done += "".join(f"KEPT: patch-{k}: {line}\n" for line in out.get("kept") or [])
+            done += f"DONE-TREE: {factory.worktree_tree(root)}\n"
         writes = [
             (factory.patch_path(folder, k, "snapshot"), snap),
             (factory.patch_path(folder, k, "done"), done),
@@ -502,7 +879,10 @@ def _patch_task(root: Path, folder: Path, task: str, role: str) -> tuple[str, Pa
     cfg, _ = factory.load_config(root)
     v = patch_verdicts(root, folder, cfg)
     step = factory.PATCH_TASK_STEP[task]
-    if v["next"] != step or v["recorded"]:
+    # A train round's reviewer runs beside its gate while its reply for the build is missing,
+    # whatever the gate has said by the time it starts (581 R6).
+    beside = task == "patch-review" and v["train"] and v["next"] in ("check", "fix")
+    if (v["next"] != step and not beside) or v["recorded"]:
         return f"patch-verdicts says {v['next']!r}, not {step!r}"
     if task == "patch-review" and role not in v["missing"]:
         return f"patch-verdicts names no review by {role}: {', '.join(v['missing'])}"
@@ -516,7 +896,8 @@ def _patch_task(root: Path, folder: Path, task: str, role: str) -> tuple[str, Pa
     where = factory.patch_path(folder, k, "reviews")
     if task == "patch":
         ledger = {d["id"]: d for d in factory.read_ledger(folder)}
-        told = [head + factory.prompt_part("patch", "main", round=k, rel=rel)]
+        opening = "main" if ask["opened"] is None else "train"
+        told = [head + factory.prompt_part("patch", opening, round=k, rel=rel)]
         if ask["answers"]:
             answers = "".join(
                 f"\n{i}: {ledger[i]['text']} → {ledger[i]['answer']}"
@@ -530,6 +911,11 @@ def _patch_task(root: Path, folder: Path, task: str, role: str) -> tuple[str, Pa
         for d in ask["directions"]:
             if (words := read_patch_words(folder, d)) is not None:
                 told.append(factory.prompt_part("patch", "direction", id=d, words=words))
+        if ask["gate"]:
+            red = (folder.parent / ask["gate"]["file"]).relative_to(root).as_posix()
+            told.append(factory.prompt_part("patch", "gate", file=red))
+        if ask["opened"] is not None:
+            told.append(factory.prompt_part("patch", "decide"))
         prompt = " ".join(told)
         if versions := factory.approved_versions(folder):
             prompt += "\n\n" + factory.prompt_part("common", "versions", versions=versions)
@@ -540,8 +926,27 @@ def _patch_task(root: Path, folder: Path, task: str, role: str) -> tuple[str, Pa
     if task == "patch-review":
         _, paths = _patch_diff(root, ask["base"])
         listed = ", ".join(paths or []) or "none"
-        told = factory.prompt_part("patch-review", "main", round=k, base=ask["base"], paths=listed)
+        if ask["opened"] is None:
+            told = factory.prompt_part(
+                "patch-review", "main", round=k, base=ask["base"], paths=listed
+            )
+        else:
+            red = ask["gate"] or {}
+            kept = "; ".join(f"{c['round']}: {c['role']}: {c['change']}" for c in ask["kept"])
+            kept = kept or f"the red landing gate in {red.get('file')} attempt {red.get('attempt')}"
+            told = factory.prompt_part(
+                "patch-review", "train", round=k, base=ask["base"], paths=listed, kept=kept
+            )
         return head + told, where / f"{role}.md", False
+    if task == "patch-arbitrate":
+        _, paths = _patch_diff(root, ask["base"])
+        listed = ", ".join(paths or []) or "none"
+        reviews = patch_reviews(folder, k, v["review"]["roles"])
+        asked = [f"- {i}: {name}: {c}" for i, name, c in factory.asked_changes(reviews)]
+        told = factory.prompt_part(
+            "land-arbitrate", "patch", round=k, base=ask["base"], paths=listed
+        )
+        return head + told + "\n" + "\n".join(asked), where / factory.run_records.VERIFIED, False
     reply = report if role == "builder" else where / f"{role}.md"
     told = (
         factory.reviewer_told(v["problems"], folder, reply)

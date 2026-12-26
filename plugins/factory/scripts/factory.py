@@ -4394,6 +4394,26 @@ def reply_path(source: str) -> str | None:
 
 # The end records' lines (R14); the ask record's (R10) are `run_records.py`'s (516 R12).
 PATCH_REVIEWED_RE = re.compile(r"^REVIEWED: (yes|no)\s*$")
+# A train round's done record (581 R12 (c)): the worktree's tree as it ended, for the next round's
+# undone-lines check; its `KEPT:` lines are `run_records.PATCH_KEPT_RE`'s.
+PATCH_DONE_TREE_RE = re.compile(r"^DONE-TREE: ([0-9a-f]{40,64})\s*$")
+# A path that reads as a test, which a train round's `test` reviewer reads (581 R7): under a
+# `test`, `tests`, `spec` or `__tests__` directory, or a file named `test_*`, `*_test.*`,
+# `*.test.*` or `*.spec.*`.
+TEST_PATH_RE = re.compile(
+    r"(?:^|/)(?:tests?|spec|__tests__)/|(?:^|/)test_[^/]*$|(?:^|/)[^/]*_test\.[^/]*$"
+    r"|(?:^|/)[^/]*\.(?:test|spec)\.[^/]*$"
+)
+# A builder's line naming a failure its round fixed (581 R12 (a)).
+FIXED_RE = re.compile(r"^\s*-\s*FIXED:\s*(.+?)\s*$")
+# The terms the landing showed, by kind, as `land_signals()` words each (581 R13).
+TERMS_SAID = {
+    "sensitive": "touches sensitive paths: {}",
+    "irreversible": "touches irreversible paths: {}",
+    "close": "sets what a close runs: {}",
+    "cases": "skills' cases in scope: {}",
+    "decision": "decisions still open or assumed in decisions.md: {}",
+}
 
 
 def patch_path(folder: Path, k: int, record: str) -> Path:
@@ -4410,15 +4430,30 @@ def patch_rounds(folder: Path) -> list[int]:
 
 
 def read_patch_ask(folder: Path, k: int) -> dict | None:
-    """Patch round `k`'s ask record (R10) as `{answers, kept, directions, base, untracked}`, `kept`
-    each `{round, role, change}`; None when it is missing, a line of it won't read, or it holds
-    other than exactly one `BASE-TREE:` line."""
+    """Patch round `k`'s ask record (R10) as `{answers, kept, directions, base, untracked, opened,
+    cause, gate, terms}`, `kept` each `{round, role, change}`; a round a landing train opened (581
+    R4) has `opened` its `began` (else None), its `cause`, the red `gate` it was opened for
+    (`{file, attempt}`) and the `terms` the landing showed, by kind; None when it is missing, a
+    line of it won't read, or it holds other than exactly one `BASE-TREE:` line."""
     try:
         lines = patch_path(folder, k, "ask").read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeDecodeError):
         return None
-    out: dict = {"answers": [], "kept": [], "directions": [], "base": None, "untracked": []}
+    out: dict = {"answers": [], "kept": [], "directions": [], "base": None, "untracked": [],
+                 "opened": None, "cause": None, "gate": None, "terms": {}}  # fmt: skip
     for line in filter(None, lines):
+        if m := run_records.PATCH_OPENED_RE.match(line):
+            out["opened"] = m.group(1)
+            continue
+        if m := run_records.PATCH_CAUSE_RE.match(line):
+            out["cause"] = m.group(1)
+            continue
+        if m := run_records.PATCH_GATE_RE.match(line):
+            out["gate"] = {"file": m.group(1), "attempt": int(m.group(2))}
+            continue
+        if m := run_records.PATCH_TERMS_RE.match(line):
+            out["terms"].setdefault(m.group(1), set()).add(m.group(2))
+            continue
         if m := run_records.PATCH_ANSWER_RE.match(line):
             out["answers"].append(m.group(1))
         elif m := run_records.PATCH_KEPT_RE.match(line):
@@ -8689,11 +8724,17 @@ def cli_restart(root: Path, args) -> int:
 # (`patch_review_due()`); and a done or a stop record. `decision.md`, `spec.md` and the stage are
 # never touched (R16), and no approver runs. Its steps are `patch-verdicts`' (`PATCH_STEPS`), each
 # a row of the factory README's patch table, and autopilot takes none of them (R23).
-PATCH_TASKS = ("patch", "patch-fix", "patch-review", "patch-mend")
-PATCH_STEPS = ("build", "gate", "fix", "review", "mend", "done", "stop")
-# The step `patch-verdicts` must name for each task to run.
+PATCH_TASKS = ("patch", "patch-fix", "patch-review", "patch-mend", "patch-arbitrate")
+# `check` (its gate and its reviewers started together) and `arbitrate` are a train round's alone
+# (581 R6, R8): a person's round gates, then reviews, and its review's asks are the person's.
+PATCH_STEPS = ("build", "gate", "check", "fix", "review", "arbitrate", "mend", "done", "stop")
+# The step `patch-verdicts` must name for each task to run; a train round's reviewer runs while
+# its reply for the build as it stands is missing, whatever its gate says (581 R6).
 PATCH_TASK_STEP = {"patch": "build", "patch-fix": "fix", "patch-review": "review",
-                   "patch-mend": "mend"}  # fmt: skip
+                   "patch-mend": "mend", "patch-arbitrate": "arbitrate"}  # fmt: skip
+# The patch rounds a landing train opens on one change, at most (581 R11): a fourth halts the train
+# for the person. A round's gate fixes (`PATCH_FIXES`) aren't counted.
+TRAIN_PATCHES = 3
 # The person's words for a patch round, written by the build skill after the yes (R10).
 PATCH_WORDS_RE = re.compile(r"^- \[x\] (R\d+) \(person, patch\): (.+?)\s*$")
 # A red patch gate goes back to the builder this many times; the next red stops the round (R12).
@@ -8880,6 +8921,7 @@ TASKS = (
     "spec", "build", "fix", "review", "arbitrate", "rework", "decided", "direct", "mend", "approve",
     "resolve", "train-resolve", "land-review", "land-arbitrate", "land-mend",
     "land-checks", "reask", "land-reask", "patch", "patch-fix", "patch-review", "patch-mend",
+    "patch-arbitrate",
 )  # fmt: skip
 # The role each task runs as; `review`, `mend` and `land-review` are told theirs.
 TASK_ROLE = {
@@ -8888,6 +8930,7 @@ TASK_ROLE = {
     "resolve": "builder",
     "train-resolve": "resolver", "land-arbitrate": "arbiter",
     "land-checks": "approver", "patch": "builder", "patch-fix": "builder",
+    "patch-arbitrate": "arbiter",
 }  # fmt: skip
 # Each task's purpose, but those `purpose_of()` reads from the round (`ROUND_PURPOSE`).
 TASK_PURPOSE = {
@@ -8897,6 +8940,7 @@ TASK_PURPOSE = {
     "reask": "rerun", "land-reask": "rerun",
     # A patch round's (456 R11): the purposes a build's rework, fix and mend already have.
     "patch": "rework", "patch-fix": "gate-fix", "patch-review": "rework", "patch-mend": "mend",
+    "patch-arbitrate": "rework",
 }  # fmt: skip
 # The landing's tasks: the builder resolving a rebase's conflicts, the resolver resolving a
 # train's, the review of the change as it now stands on the base branch, and the mend and the
@@ -8961,11 +9005,12 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
                           "deleted": "path side commit base kept stage moved"},
         "land-review": {"main": "round what diff", "rebased": "base why", "resolved": "round",
                         "replayed": "", "clean": ""},
-        "land-arbitrate": {"main": "round diff"},
+        "land-arbitrate": {"main": "round diff", "patch": "round base paths"},
         "land-checks": {"main": "approved current changed removed"},
         "patch": {"main": "round rel", "answers": "answers", "kept": "kept",
-                  "direction": "id words", "fix": "round rel"},
-        "patch-review": {"main": "round base paths"},
+                  "direction": "id words", "fix": "round rel", "train": "round rel",
+                  "gate": "file", "decide": ""},
+        "patch-review": {"main": "round base paths", "train": "round base paths kept"},
         "autopilot": {"wave": "brief", "intent": "brief seed template"},
     }.items()
 }  # fmt: skip
@@ -8981,7 +9026,7 @@ TASK_PROMPTS = {
     "reask": ("reask", "mend", "review", "approve", "arbitrate"),
     "land-reask": ("mend", "land-review", "land-arbitrate"),
     "patch": ("patch",), "patch-fix": ("patch",), "patch-review": ("patch-review",),
-    "patch-mend": ("mend", "patch-review"),
+    "patch-mend": ("mend", "patch-review"), "patch-arbitrate": ("land-arbitrate",),
     **{t: (t,) for t in ("spec", "build", "fix", "review", "arbitrate", "rework", "approve",
                          "decided", "resolve", "train-resolve", "land-review",
                          "land-arbitrate", "land-checks")},
@@ -11415,6 +11460,12 @@ def cmd_agent(
         rerun = task == "review" and _outside_rerun_due(root, folder, target, role, rnd)
         if rerun:
             _append_line(folder / run_records.MENDED, f"{role} {rnd} {OUTSIDE}")
+        # A train round's reviewer, mend of one or arbiter reads the build as it stands now (581
+        # R6, R8): its reply is recorded for that build, as written.
+        judging = task in ("patch-review", "patch-arbitrate") or (
+            task == "patch-mend" and role != "builder"
+        )
+        reading = patch_round.review_build(root, folder) if judging else None
         # A stand-in for `_claude()` may give four values: no stream, so no record (R6).
         code, replies, problem, figures, *streamed = _claude(argv, root)
         # What the audit of the session's commands found (363 R11): a note, never a problem.
@@ -11464,6 +11515,9 @@ def cmd_agent(
     # The run's first report sets its light panel (569 R2): recorded once, by this task alone.
     if task == "build":
         record_panel(root, folder, target)
+    # The reply counts only for the build its session read, as written here (581 R6).
+    if reading and (why := patch_round.record_review_build(root, folder, target, reading)):
+        return emit({**out, "problem": why}, 1)
     # A round only answers wrote is recorded, so its review reads what they changed (257).
     if task == "decided":
         out["answered"] = record_answer(root, folder, target, decided, before)
@@ -15217,10 +15271,15 @@ def cli_land_check(root: Path, args) -> int:
     arg("id"),
     arg("--by", choices=BY_VALUES),
     arg("--close", action="store_true", help="close it, from the main checkout"),
+    arg("--patched", action="store_true", help="amend the train's done patch rounds in (581)"),
 )
 def cli_land(root: Path, args) -> int:
+    if args.close and args.patched:
+        return emit({"refusals": ["land takes --close or --patched, not both"]}, 1)
     if args.close:
         return landing.cmd_land_close(root, args.id)
+    if args.patched:
+        return landing.cmd_land_patched(root, args.id)
     if not args.by:
         return emit({"refusals": ["land needs --by auto|person|autopilot, or --close"]}, 1)
     return landing.cmd_land(root, args.id, args.by)
@@ -15249,6 +15308,7 @@ def cli_resolve(root: Path, args) -> int:
     arg("--stop", action="store_true", help="put every unlanded change back"),
     arg("--run", action="store_true", help="take every step until done or a stop"),
     arg("--cancel", action="store_true", help="stop a running loop between steps"),
+    arg("--patch", metavar="NNN", help="open the patch round the reading names (581)"),
     arg(
         "--impact",
         action="append",
@@ -15266,6 +15326,7 @@ def cli_train(root: Path, args) -> int:
         args.run,
         args.cancel,
         args.impact,
+        args.patch,
     )
 
 

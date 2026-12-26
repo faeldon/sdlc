@@ -429,18 +429,31 @@ def _land_mend(c: Case, role: str) -> str:
 PATCH_ASK = {
     "answers": ["D1"], "kept": [{"round": "land-1", "role": "code", "change": "src/a.py:1: x"}],
     "directions": ["R1"], "base": "b" * 40, "untracked": [],
+    "opened": None, "cause": None, "gate": None, "terms": {},
+}  # fmt: skip
+# 581 R4: a round a landing train opened, for the red its bisection laid on the change, and for
+# the changes its landing arbiter kept.
+TRAIN_GATE_ASK = {
+    **PATCH_ASK, "answers": [], "kept": [], "directions": [], "opened": "2026-12-26T01:00:00Z",
+    "cause": "gate", "gate": {"file": f"{NAME}/build/land-1.gate.md", "attempt": 2},
+}  # fmt: skip
+TRAIN_KEPT_ASK = {
+    **PATCH_ASK, "answers": [], "directions": [], "opened": "2026-12-26T01:00:00Z",
+    "cause": "review",
 }  # fmt: skip
 
 
-def _patch(c: Case, task: str, role: str, problems: tuple = ()) -> str:
+def _patch(
+    c: Case, task: str, role: str, problems: tuple = (), ask: dict = PATCH_ASK, **said
+) -> str:
     """456 R11: a patch round's prompts, each at the step `patch-verdicts` names, round 1 sent an
-    answer, a kept line and the person's words."""
+    answer, a kept line and the person's words; `ask` and `said`, a train's round (581)."""
     step = factory.PATCH_TASK_STEP[task]
     reading = {"change": NAME, "round": 1, "next": step, "why": None, "problems": list(problems),
                "missing": ["code"], "mend": [role], "review": None,
-               "recorded": False}  # fmt: skip
+               "recorded": False, "train": False, **said}  # fmt: skip
     c.mp.setattr(factory.patch_round, "patch_verdicts", lambda root, folder, cfg: reading)
-    c.mp.setattr(factory, "patch_asks", lambda root, folder: {1: PATCH_ASK})
+    c.mp.setattr(factory, "patch_asks", lambda root, folder: {1: ask})
     c.mp.setattr(
         factory.patch_round, "_patch_diff", lambda root, base: ("c" * 40, ["src/a.py", "src/b.py"])
     )
@@ -448,6 +461,13 @@ def _patch(c: Case, task: str, role: str, problems: tuple = ()) -> str:
                  "open": False}]  # fmt: skip
     c.write("decisions.md", "# Decisions\n\n- [x] R1 (person, patch): name the flag keep_drafts\n")
     return c.task({"round": None}, task, role)
+
+
+def _patch_arbitrate(c: Case) -> str:
+    """581 R8: a train round's arbiter, told the round's diff and each change a reviewer asked."""
+    c.write("reviews/patch-1/code.md", "VERDICT: CHANGES\n- CHANGE: src/a.py:1: rename a\n")
+    review = {"due": False, "why": None, "roles": ["code"]}
+    return _patch(c, "patch-arbitrate", "arbiter", ask=TRAIN_GATE_ASK, train=True, review=review)
 
 
 DIRECTIONS = (
@@ -600,6 +620,11 @@ CASES: dict[str, Callable[[Case], str]] = {
     "patch": lambda c: _patch(c, "patch", "builder"),
     "patch-fix": lambda c: _patch(c, "patch-fix", "builder"),
     "patch-review": lambda c: _patch(c, "patch-review", "code"),
+    "patch-train": lambda c: _patch(c, "patch", "builder", ask=TRAIN_GATE_ASK, train=True),
+    "patch-review-train": lambda c: _patch(
+        c, "patch-review", "code", ask=TRAIN_KEPT_ASK, train=True, next="check"
+    ),
+    "patch-arbitrate": _patch_arbitrate,
     "patch-mend-builder": lambda c: _patch(
         c, "patch-mend", "builder", ("build/patch-1.md: `npm test` has no `exit:` line",)
     ),

@@ -280,12 +280,13 @@ BEGIN_AFTER = "begin"
 # before its commit; after a rebase the checks run inside the gate's step), `ship` (its commit),
 # `rebase` (a landing again), `stack` (the train stacking it), `wait` (a train's change waiting its
 # turn), `resolve` (an agent on a conflict), `gate`, `build` (the slow gate, `gate --land --build`),
-# `recheck` (the acceptance checks again, after the commit), `review`, `mend`, `arbitrate`, `close`,
+# `recheck` (the acceptance checks again, after the commit), `review`, `mend`, `arbitrate`,
+# `patch` (a patch round the train opened on it, running until it is amended in, 581), `close`,
 # `eject` (the train put it back, a stop with its reason) and `stop`. In a train, the changes under
 # the one gated or built record its `gate` or `build` too (`landing.train_gating()`, 470).
 LAND_STEPS = (
     "checks", "cases", "ship", "rebase", "stack", "wait", "resolve", "gate", "build", "recheck",
-    "review", "mend", "arbitrate", "close", "eject",
+    "review", "mend", "arbitrate", "patch", "close", "eject",
 )  # fmt: skip
 # The lock a `train --run` (`train.py`) holds in the git common dir for its whole life: held by
 # another process, a train in flight is being landed; free, no loop runs it.
@@ -1179,6 +1180,13 @@ PATCH_KEPT_RE = re.compile(r"^KEPT: ((?:land|patch)-\d+): ([a-z]+): (.+?)\s*$")
 PATCH_DIRECTION_RE = re.compile(r"^DIRECTION: (R\d+)\s*$")
 PATCH_BASE_RE = re.compile(r"^BASE-TREE: ([0-9a-f]{40,64})\s*$")
 PATCH_UNTRACKED_RE = re.compile(r"^UNTRACKED: (.+?)\s*$")
+# A round a landing train opened (581 R4): the train, by its `began`; why (`gate`, a red the
+# bisection laid on the change, or `review`, a landing round's kept lines); the red it was opened
+# for, as `<gate file> attempt <n>`; and the terms the landing showed, `<kind>: <item>` each.
+PATCH_OPENED_RE = re.compile(r"^OPENED-BY: train (\S+)\s*$")
+PATCH_CAUSE_RE = re.compile(r"^CAUSE: (gate|review)\s*$")
+PATCH_GATE_RE = re.compile(r"^GATE: (\S+) attempt (\d+)\s*$")
+PATCH_TERMS_RE = re.compile(r"^TERMS: ([a-z]+): (.+?)\s*$")
 PATCH_RECORDS = {
     "ask": "build/patch-{k}.ask.md", "report": "build/patch-{k}.md",
     "gate": "build/patch-{k}.gate.md", "done": "build/patch-{k}.done.md",
@@ -1436,6 +1444,9 @@ PATCH_LIFECYCLE = {
         (None, "running", "patch"),
         ("done", "running", "patch"),
         ("stopped", "running", "patch"),
+        # A landing train's own round, behind the landing's yes (581 R4).
+        (None, "running", "train --patch"),
+        ("done", "running", "train --patch"),
         ("running", "done", "patch-verdicts --record"),
         ("running", "stopped", "patch-verdicts --record"),
     ),
@@ -1765,9 +1776,23 @@ def patch_ask_builds(text: str) -> dict | None:
             out["directions"].append(m.group(1))
         elif PATCH_BASE_RE.match(line):
             bases += 1
-        elif not PATCH_UNTRACKED_RE.match(line):
+        elif not any(r.match(line) for r in TRAIN_ASK_RES):
             return None
     return out if bases == 1 else None
+
+
+# The ask record's lines besides what it builds (`PATCH_UNTRACKED_RE`'s, and a train round's, 581).
+TRAIN_ASK_RES = (PATCH_UNTRACKED_RE, PATCH_OPENED_RE, PATCH_CAUSE_RE, PATCH_GATE_RE, PATCH_TERMS_RE)
+
+
+def patch_opener(text: str) -> dict:
+    """Who opened a patch round, from its ask record's text (581 R5): `{"by": "train", "train":
+    <began>}` for a round whose `OPENED-BY: train <began>` line a landing train wrote, else
+    `{"by": "person"}`, the person's yes to the build skill's question."""
+    for line in text.splitlines():
+        if m := PATCH_OPENED_RE.match(line):
+            return {"by": "train", "train": m.group(1)}
+    return {"by": "person"}
 
 
 def patch_round_rows(

@@ -117,15 +117,15 @@ MEND_AT = {"arbiter": "arbitrate", "approver": "approve"}
 # skills' cases run before the commit, at the ship's position, and the checks again after the
 # commit (`recheck`) at a position of their own after the gate; an agent resolving a conflict
 # sits at the rebase, as does a train stacking the change or a change
-# waiting its turn in one, a mend at the review, and the slow gate (`build`, 470) at the gate's,
-# each with its own label. A `stop`, and a train's
+# waiting its turn in one, a mend at the review, and the slow gate (`build`, 470) and a patch round
+# the train opened (`patch`, 581) at the gate's, each with its own label. A `stop`, and a train's
 # `eject`, mark the step it stopped after (an `eject` naming none sits at the gate, where most
 # come from).
 LAND_TRACK = ("ship", "rebase", "gate", "acceptance", "review", "arbitrate", "close")
 LAND_AT = {
     "checks": 0, "cases": 0, "ship": 0, "rebase": 1, "stack": 1, "wait": 1, "resolve": 1,
     "gate": 2, "build": 2, "recheck": 3, "review": 4, "mend": 4, "arbitrate": 5, "close": 6,
-    "eject": 2,
+    "eject": 2, "patch": 2,
 }  # fmt: skip
 LAND_LABEL = {
     "build": "slow gate",
@@ -136,13 +136,14 @@ LAND_LABEL = {
     "stack": "stacking",
     "wait": "waiting",
     "recheck": "acceptance",
+    "patch": "patching",
 }
 # The steps whose figures come from the review and gate records history already holds, and those
 # `runs/land-times.jsonl` times. An open-ended step (a conflict, a mend, a paid case run, a
 # turn in a train) has no typical length: its card shows elapsed time and `running`, never a bar.
 LAND_TIMED = ("gate", "review", "arbitrate")
 LAND_TIMES_STEPS = ("ship", "rebase", "stack", "checks", "build", "recheck", "close")
-LAND_OPEN = ("resolve", "mend", "cases", "wait")
+LAND_OPEN = ("resolve", "mend", "cases", "wait", "patch")
 # Typical times come from the newest `WINDOW` closed factory changes, and a step's figure at a tier
 # only from `MIN_CHANGES` of them or more. Read once per base-branch tip, kept in memory only.
 WINDOW = 20

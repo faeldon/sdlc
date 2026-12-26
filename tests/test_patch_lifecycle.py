@@ -6,6 +6,7 @@ a reader fails here: give it its records in `RECORDS`, and each reader its cell 
 from __future__ import annotations
 
 import ast
+import shutil
 from pathlib import Path
 
 import lifecycles
@@ -81,9 +82,24 @@ def _forged(root: Path, folder: Path, capsys) -> None:
     factory.patch_path(folder, 1, "gate").write_text("GATE: PASS\n", encoding="utf-8")
 
 
+def _amended(root: Path, folder: Path, capsys) -> None:
+    """Round 1 amended into the landing commit, as a train's step `patch-end` leaves a done one
+    before the train opens the next (581 R9)."""
+    path = factory.patch_path(folder, 1, "amended")
+    factory._vouch(root, folder, path, "none\n")
+    path.write_text("none\n", encoding="utf-8", newline="\n")
+
+
 # A running round ends one way or the other by what its records hold: a gate that passed, or a gate
-# record the script never wrote. Every other pair runs on the state's own records.
-WAYS = {("running", "patch-verdicts --record"): (_green, _forged)}
+# record the script never wrote. A train opens a round after a done one only once it is amended
+# in (581 R9). Every other pair runs on the state's own records.
+WAYS = {
+    ("running", "patch-verdicts --record"): (_green, _forged),
+    ("done", "train --patch"): (_amended,),
+}
+BEGAN = "2026-12-26T00:00:00+00:00"
+# What a train's reading hands `train --patch` (581 R4): a landing round's kept line.
+NEED = {"cause": "review", "kept": ["land-1: behaviour: drafts.py:1: say more"]}
 
 
 def test_each_command_makes_its_declared_transitions_and_no_other(
@@ -99,6 +115,11 @@ def test_each_command_makes_its_declared_transitions_and_no_other(
         seen = [_state(root, folder)]
         if way:
             way(root, folder, capsys)
+        if command == "train --patch":
+            # It opens the round its train's reading names through `open_train_round()`, run here
+            # on the change as the command runs it: no train is under way to name one.
+            factory.patch_round.open_train_round(root, folder, BEGAN, NEED)
+            return [*seen, _state(root, folder)]
         args = factory._parser("", True).parse_args([name, "008", *flags])
         _run(capsys, factory.COMMANDS[name].run, root, args)
         return [*seen, _state(root, folder)]
@@ -159,6 +180,46 @@ def _live(root: Path, folder: Path, run) -> str | None:
     return got and got["step"]
 
 
+def _trained(root: Path, folder: Path) -> None:
+    """Round 1's ask made a landing train's (581 R5), vouched again."""
+    path = factory.patch_path(folder, 1, "ask")
+    if path.is_file():
+        text = f"OPENED-BY: train {BEGAN}\nCAUSE: review\n" + path.read_text(encoding="utf-8")
+        factory._vouch(root, folder, path, text)
+        path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def _round_step(root: Path, folder: Path, run) -> str | None:
+    _trained(root, folder)
+    state = {"began": BEGAN, "changes": {NAME: {}}, "gates": []}
+    out = factory.train._round_step(root, folder, state, factory.load_config(root)[0])
+    return out and out["next"]
+
+
+def _apart(root: Path, folder: Path) -> tuple[Path, Path]:
+    """A copy of the repo, for a reader that writes: every reader is asked on the one change."""
+    copy = Path(shutil.copytree(root, root.parent / f"apart-{len(list(root.parent.iterdir()))}"))
+    return copy, copy / folder.relative_to(root)
+
+
+def _stop_train(root: Path, folder: Path, run) -> str | None:
+    root, folder = _apart(root, folder)
+    _trained(root, folder)
+    assert factory.patch_round.stop_train_round(root, folder, "put back") is None
+    return _state(root, folder)
+
+
+def _open_train(root: Path, folder: Path, run) -> int | None:
+    root, folder = _apart(root, folder)
+    return (factory.patch_round.open_train_round(root, folder, BEGAN, NEED)[0] or {}).get("round")
+
+
+def _review_build(root: Path, folder: Path, run) -> int | None:
+    _trained(root, folder)
+    read = factory.patch_round.review_build(root, folder)
+    return read and read[0]
+
+
 NO_ROUND = "no patch round is running: patch opens one"
 STUB = "the stand-in session ran"
 WAIT = "wait for it, or /sdlc-factory:build 008 if its session ended"
@@ -196,6 +257,19 @@ READERS = {
         "done": None, "stopped": None,
     }),
     "board._patching": (_live, {None: None, "running": "build", "done": None, "stopped": None}),
+    # A landing train's own round (581), its ask made the train's.
+    "train._round_step": (_round_step, {
+        None: None, "running": "patch-build", "done": "patch-end", "stopped": "eject",
+    }),
+    "patch_round.stop_train_round": (_stop_train, {
+        None: None, "running": "stopped", "done": "done", "stopped": "stopped",
+    }),
+    "patch_round.review_build": (_review_build, {
+        None: None, "running": 1, "done": None, "stopped": None,
+    }),
+    "patch_round.open_train_round": (_open_train, {
+        None: 1, "running": None, "done": None, "stopped": None,
+    }),
 }  # fmt: skip
 # The functions that read a patch round's state and pass it on, deciding nothing by it, each why.
 PASSES_ON = {

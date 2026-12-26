@@ -170,6 +170,8 @@ another machine (`cmd_checkout()`). One yes covers the later runs unless what it
 (`_covered()`, `_question()`). A factory train proposes this way, one change at a time
 (`landing._pr_propose()`). REFERENCE.md, *Landing through a pull request*; `closing.py`'s docstring.
 
+**A train patches in place** (581), bar autopilot's, halting on a fourth round, a loop or new terms.
+
 **Dropping.** `/sdlc:drop` writes the reason; `sdlc.py drop` stamps `stage: dropped` and commits the
 folder on its branch (`cmd_drop()`); close records it on `main` as a `Drop NNN-slug` merge that
 keeps `main`'s tree (`_drop_record()`), or, where `land` is `"pr"`, on its issue alone
@@ -296,21 +298,19 @@ risk never changes a tier. The fresh review is `sdlc:reviewer`; the further pass
 nothing that writes. Acceptance checks run only through `accept`, and are never rerun by a later
 change. REFERENCE.md, *`.sdlc/work/` and worktrees* and *Risky paths*.
 
-**The skills' cases: `evals/`.** A `claude plugin eval` suite in this plugin's repo, or a host's
-own suite, declared by its base branch's `[cases]` `scope` and `run` (`_cases_report()`, which
-takes `evals/` first, `has_cases()`, 313). No command name holds `eval`, which the harness refuses
-from a worktree session. Every run is a paid model call (by the host's contract, for a host's), so
+**The skills' cases: `evals/`.** A `claude plugin eval` suite in this plugin's repo, or a host's own
+suite, declared by its base branch's `[cases]` `scope` and `run` (`_cases_report()`, which takes
+`evals/` first, `has_cases()`, 313). No command name holds `eval`, which the harness refuses from a
+worktree session. Every run is a paid model call (by the host's contract, for a host's), so
 `run-cases`, the only caller of a host's `run`, is never in `ALLOW_RULES`, a skill's
-`allowed-tools`, `check.sh` or CI. A host's `scope`, offline and free by its contract, runs from
-a fresh checkout of the base branch inside `preflight` and the factory's `land-check`, the
-change's checkout given to it as `{checkout}`: with the factory's `[land] probe`, which
-`land-check` runs the same way (365), the only host commands a read-only reading
-(`preflight`, `land-check`, read-only but under `--asking`, *Updates* above) runs, each with no
-prompt (`_base_tree()`, 325; REFERENCE.md,
+`allowed-tools`, `check.sh` or CI. A host's `scope`, offline and free by its contract, runs from a
+fresh checkout of the base branch inside `preflight` and the factory's `land-check`, the change's
+checkout given to it as `{checkout}`: with the factory's `[land] probe`, which `land-check` runs the
+same way (365), the only host commands a read-only reading (`preflight`, `land-check`, read-only but
+under `--asking`, *Updates* above) runs, each with no prompt (`_base_tree()`, 325; REFERENCE.md,
 *Your own skills' cases*). A host's run is trusted for its last line alone, the `Skill evals:` note.
 `tests/test_evals.py` builds every fixture and runs `vet --strict` on it, so a script change that
-breaks one fails the gate, not a paid run.
-CONTRIBUTING.md, *The skills' cases*.
+breaks one fails the gate, not a paid run. CONTRIBUTING.md, *The skills' cases*.
 
 **The factory: `plugins/factory/`.** `sdlc-factory`, optional by being installed or not, described
 by its README. `sdlc`'s copy never loads it (`test_sdlc_loads_nothing_from_plugins`) and knows only

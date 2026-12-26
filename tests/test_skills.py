@@ -2674,7 +2674,7 @@ def test_land_sends_a_kept_change_back_to_the_patch_round() -> None:
     """456 R19, R24 (was 311 R9, R10): a change its landing review kept goes back to
     `/sdlc-factory:build <NNN>`, whose patch round builds the kept lines (Step 3's *Resuming* and
     Step 4), `/sdlc:ship` only where the reason says `ship it by hand`; Step 1 names the `unbuilt`
-    signal. One WAIT still; the README says the same."""
+    signal. One WAIT still; the README says the same, its scripts editing no code (581)."""
     land = _land_as_run()
     step = {
         k: " ".join(land.split(f"## Step {k}")[1].split("\n## ")[0].split()) for k in (1, 2, 3, 4)
@@ -2686,7 +2686,7 @@ def test_land_sends_a_kept_change_back_to_the_patch_round() -> None:
         assert "only where the reason says `ship it by hand`" in text, text
     assert sum("WAIT" in ln for ln in land.splitlines() if ln.startswith("#")) == 1
     readme = " ".join((ROOT / "plugins" / "factory" / "README.md").read_text("utf-8").split())
-    assert "The landing never edits code" in readme
+    assert "The landing's scripts never edit code" in readme
     assert "offered as the fix" not in readme
 
 

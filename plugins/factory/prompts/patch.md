@@ -24,3 +24,15 @@ The person's words for this round, ${id}: ${words}
 ## fix
 
 The gate failed on patch round ${round}: read ${rel}/build/patch-${round}.gate.md, fix what it shows, then report, ending with ## Evidence.
+
+## train
+
+A landing train holding this change found something in it, and the person's yes to the landing covers patch round ${round}, which the train opened on the change as it is stacked: fix what follows, editing only what it needs, and run no git command. The decision, spec.md and decisions.md stay as they are. Report what you built in ${rel}/build/patch-${round}.md's reply, and end it with ## Evidence.
+
+## gate
+
+The landing gate failed on the stack up to this change: read ${file}, fix what it shows, and name each failure you fixed on a line of its own, `- FIXED: <the failing test or check, as the output names it>`. If nothing in this change causes it, change nothing and say so.
+
+## decide
+
+A fix that needs a requirement changed, another impact, or a call only the person can make is not yours to build here: write it in your report as `- DECISION: [blocking] <the question>`, build none of it, and the train stops for the person.

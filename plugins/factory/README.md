@@ -205,9 +205,10 @@ reviewing, and deciding whether to escalate.
   a stack that conflicts goes to the `resolver`, an agent of its own given every change's
   spec and diff, which may edit only the conflicted files, and every reviewer at that change's depth
   checks the resolution before it lands. The base branch's gate runs once, at the stack's tip; a red
-  tip is bisected by prefix and the change at fault is ejected, back to its commit as it was before
-  the train with the reason and the gate file in its commit, while the rest land; nothing of it
-  reaches the base branch. A change the gate ejected keeps its stack's conflict resolution
+  tip is bisected by prefix, and the train patches the change at fault in place (below); in
+  autopilot's train it is ejected instead, back to its commit as it was before the train with the
+  reason and the gate file in its commit, while the rest land; nothing of it reaches the base
+  branch. A change the gate ejected keeps its stack's conflict resolution
   (`runs/land-resolution`), and its next stack replays it with no resolver when the conflict's
   two sides are the same; one a review or a refusal ejected is resolved afresh. A change at least
   `[land] behind` commits behind the base branch is a signal, so you see it before the yes, and the
@@ -255,8 +256,9 @@ reviewing, and deciding whether to escalate.
   your yes the skill runs the acceptance checks not already passed on the build as it stands (the
   build's `precheck`), and any cases still unnoted, behind their own prompts, then
   starts `factory.py train --run` in the background and ends its turn: the loop takes every
-  step itself and starts the landing's agents, ejects a change the gate found at fault as your
-  yes approved, runs each change's acceptance checks again as stacked while its `checks.md` is the
+  step itself and starts the landing's agents, patches in place a change the gate found at fault
+  or whose landing review kept changes, as your yes approved, runs each change's acceptance checks
+  again as stacked while its `checks.md` is the
   one your yes covered (told the commit below the change's own as `SDLC_BASE`), runs the base
   branch's `[commands] build` once at the tip when a change
   calls for it (a path its `build_when` matches, or a `[review] sensitive` one, as `/sdlc:ship`
@@ -295,15 +297,29 @@ reviewing, and deciding whether to escalate.
   step that fails on git's lock (another git process holding `index.lock`) is tried again after a
   short wait, a few times, before it stops, and that stop names the lock and never ejects; rerun
   `/sdlc-factory:land` to go on past it. `train --cancel` stops the loop after the step
-  in flight, and one loop runs at a time, under a run lock in the git common dir. **The landing
-  never edits code.** A change ejected because its landing review kept changes is built again by
+  in flight, and one loop runs at a time, under a run lock in the git common dir. **The train
+  patches in place.** The landing's scripts never edit code: under your yes, or an auto batch's,
+  the train opens a patch round on a change the bisection lays a red on, or whose landing round
+  stops only because its arbiter kept changes, and the change keeps its place. Its builder
+  patches it on its stacked commit (`train --patch NNN`, then the round's steps), its gate and
+  its reviewers by what it changes run together, its arbiter weighs what they ask, and `land
+  NNN --patched` amends the done round into its landing commit before anything else in the train
+  moves; what is above re-stacks, and the tip is gated again with the whole check. Up to 3
+  rounds a change. The train stops for you, `eject` with `cause` `patch`, on a fourth round; on a
+  loop (a red showing a failure an earlier round's `- FIXED:` line said it fixed, a finding kept
+  again, a round undoing another's lines); or on a round whose build changes the terms the
+  landing showed (a sensitive or irreversible path, what a close runs, a skill's case, an open or
+  raised decision). Autopilot's train never patches: it ejects a gate's fault and stops on kept
+  lines. A change ejected because its landing review kept changes is built again by
   a patch round (below): `/sdlc-factory:build NNN` offers the kept lines, and its next landing is
   never clear until a done patch round names them (an `unbuilt` signal). The same holds
   for an answer the build doesn't follow, a fix an earlier landing carried
   (`runs/land-fix-carried`), a running patch round, whose signal says to wait for it, and one that
   stopped. A train that ejects or stops a
   change puts it back at its commit as it was before the train, its landing records back in its
-  folder; a done patch round on it is amended into that commit (`Patched (patch-<k>): …`) when
+  folder and the code of each round the train patched carried onto it (where that won't apply,
+  `--eject` refuses and `--stop` says so, the branch left where it was); a done patch round on it is
+  amended into that commit (`Patched (patch-<k>): …`) when
   the next train names `commit` for it, before the train records its pre-train commit, so a later
   put-back keeps it. A train state written before this held a fix the landing no longer makes:
   its reading stops, naming it, and `train --stop` carries it for a patch round. A
@@ -958,11 +974,13 @@ the train stacks it next.
 | --- | --- | --- |
 | `build` | the builder's report, `build/patch-<k>.md` (`agent --task patch`) | `AGENT_TIMEOUT` |
 | `gate` | `gate --patch`'s attempt on the round's build | `GATE_TIMEOUT` plus `SLOT_WAIT` |
+| `check` | a train's round alone: `gate --patch` and each of its reviewers by kind (`agent --task patch-review`), started together, each reply counted for the build its session read and only as `agent` wrote it (`<role>.build` holds both) | the longer of `GATE_TIMEOUT` plus `SLOT_WAIT` and `AGENT_TIMEOUT` |
 | `fix` | the builder's fix (`agent --task patch-fix`), gated again; a third red gate is a `stop` | `AGENT_TIMEOUT`, twice a round |
 | `review` | every full-depth reviewer's reply (`agent --task patch-review`), when the review is due | `AGENT_TIMEOUT`, the reviewers together |
+| `arbitrate` | a train's round alone: the arbiter's `reviews/patch-<k>/verified.md` (`agent --task patch-arbitrate`), when a reviewer asks for changes, weighed only for the build it read and as `agent` wrote it (`verified.build`) | `AGENT_TIMEOUT` |
 | `mend` | one mend of a reply whose evidence or verdict won't read (`agent --task patch-mend`) | `AGENT_TIMEOUT`, once a role a round |
-| `done` | nothing: `patch-verdicts --record` wrote its done record and snapshot | terminal |
-| `stop` | your next `/sdlc-factory:build NNN`: a third red gate, changes a review asked for, a reply still unread after its mend, an agent's edit of `decisions.md` or `spec.md`, or a record the script didn't write; written as `build/patch-<k>.stop.md` | you |
+| `done` | nothing: `patch-verdicts --record` wrote its done record and snapshot (a train's round, its arbiter's kept lines and `DONE-TREE:` too) | terminal |
+| `stop` | your next `/sdlc-factory:build NNN`: a third red gate, changes a review asked for (a person's round), a reply still unread after its mend, an agent's edit of `decisions.md` or `spec.md`, a record the script didn't write, or, a train's round, a loop or a term the landing didn't show; written as `build/patch-<k>.stop.md` | you |
 
 <!-- patch steps -->
 
@@ -1368,8 +1386,8 @@ sets a session's effort.
                                 reads it into Sdlc-Spike's seed keys
   runs/ejections.jsonl          each time a landing train put the change back, or its begin left
                                 it out (a refusal): when (at), its
-                                landing round (land), why (cause: gate, review, refusal or
-                                stop) and which train (train, when it began), so the
+                                landing round (land), why (cause: gate, review, refusal,
+                                stop or patch) and which train (train, when it began), so the
                                 retrospective counts that landing's runs as waste, and its
                                 ejections and stops as overrides; a row that can't be written
                                 is a problem in the eject's or stop's output, never a refusal
@@ -1828,10 +1846,11 @@ build`, the step its supervisor owes it, whether anything runs on it and whether
 context summary); the landing's batch, its
 signals and its question (`land-check`, whose `sdlc.py preflight` runs a host's `[cases] scope`, offline
 and free by the host's contract, inside `sdlc.py`, never `factory.py`), the train and its next step (`train`, with `--begin`, its
-`--eject` and `--stop`; `train --run`, the loop that takes each step,
-under the run lock, and `--cancel`), each change's landing (`land`, `resolve --onto`,
-`land-verdicts`), a patch round (`patch`, `gate --patch`, `patch-verdicts`, and `agent`'s
-`patch`, `patch-fix`, `patch-review` and `patch-mend`), each landing step recorded as it starts in `runs/land-step.md` for the board's
+`--eject`, `--stop` and `--patch`, the last opening a train's own patch round; `train --run`, the
+loop that takes each step, under the run lock, and `--cancel`), each change's landing (`land`,
+`land --patched`, `resolve --onto`, `land-verdicts`), a patch round (`patch`, `gate --patch`,
+`patch-verdicts`, and `agent`'s `patch`, `patch-fix`, `patch-review`, `patch-arbitrate` and
+`patch-mend`), each landing step recorded as it starts in `runs/land-step.md` for the board's
 landing track (`land-verdicts --record` adds a stop and why, a plain line over the tool's words),
 its acceptance checks and skills' cases (`accept`, `cases` and `cases --skip`, never pre-approved,
 each recording its step before the commit; the loop runs `accept` itself only as stacked and
@@ -1894,7 +1913,8 @@ keeps the session's `SDLC_CPUS` and is told of no weight); a session's own
 environment (its `VIRTUAL_ENV` and its `PATH` entries), so a bare `python` in a host's command is
 the person's; each gate attempt's `Python:` line names the one its `PATH` finds first.
 
-The landing's own code (`land`, `land --close`, `land-check` and `land-verdicts`, the one place
+The landing's own code (`land`, `land --close`, `land --patched`, `land-check` and
+`land-verdicts`, the one place
 the factory commits) lives in `scripts/landing.py` beside it, which `factory.py` loads by path and
 binds to a live view of its own names; its docstring says where the line between the two falls.
 It is apart so a repo's `[review] sensitive` can name it, as this one's does, without naming the
@@ -1928,7 +1948,8 @@ script can't read: mended once a round for each role, a landing round counting a
 after its mend is a `reask` stop, one fresh session of that role a round, the landing's counted
 apart, run only behind your yes (`--task reask` or `--task land-reask`, recorded there too), and
 after it `hand`, shipped by hand. The builder's sub-agents are `Agent(Explore, Plan)` alone. The
-train's run lock is refused to a second `--run`, `--begin`, `--eject` and `--stop` while held.
+train's run lock is refused to a second `--run`, `--begin`, `--eject`, `--stop` and `--patch`
+while held.
 `Sdlc-Landed: by=auto` is written as a key and value, never a bare word, which the trailers'
 parser drops. Every git call either script makes gets `git_env()`, `host_env()` with the call's
 own values over it, so a hook git fires finds your `python`.

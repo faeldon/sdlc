@@ -6238,6 +6238,8 @@ def test_pipeline_landing_train_figures(tmp_path: Path) -> None:
     one = "GATE: 1 PASS 0123456789ab 001-reopen-drafts/build/land-1.gate.md"
     tip = "GATE: 2 PASS fedcba987654 002-draft-titles/build/land-2.gate.md"
     ejected = json.dumps({"at": "2026-10-01T10:00:00Z", "land": 1, "cause": "gate"}) + "\n"
+    # 581 R5: a train halted on a change's patch rounds puts it back with the cause `patch`.
+    halted = json.dumps({"at": "2026-10-01T11:00:00Z", "land": 1, "cause": "patch"}) + "\n"
     _factory(root, "001-reopen-drafts", {
         "decision.md": READY, "runs/land-step.md": _land_step(2),
         "runs/land-train.md": _train_record("001-reopen-drafts", 1, red, one),
@@ -6246,6 +6248,7 @@ def test_pipeline_landing_train_figures(tmp_path: Path) -> None:
         "runs/land-times.jsonl": json.dumps({"step": "resolve", "round": 1, "seconds": 4.0})
         + "\n" + json.dumps({"step": "gate", "round": 1, "seconds": 9.0}) + "\n",
         "conflicts.md": "# Conflicts\n\n## Resolved\n\n- a.py\n- b.py\n- a.py\n",
+        "runs/ejections.jsonl": halted,
     })  # fmt: skip
     _factory(root, "002-draft-titles", {
         "decision.md": READY, "runs/land-step.md": _land_step(2),
@@ -6256,13 +6259,17 @@ def test_pipeline_landing_train_figures(tmp_path: Path) -> None:
     })  # fmt: skip
     _factory(root, "003-shipped-by-hand", {"decision.md": READY})
     _close(root, "004-by-hand")
-    landing = _pipeline(root)["landing"]
+    pipeline = _pipeline(root)
+    landing = pipeline["landing"]
+    text = sdlc.retro._pipeline_speed_text(pipeline, {})
+    assert "- Ejections: 2 (gate 1, review 0, refusal 0, stop 0, patch 1), in 2 of 2" in text, text
     assert landing["n"] == 2
     assert landing["coverage"] == {"measured": 2, "of": 4, "greyed": False}
     assert landing["missing_because"] == {"built by hand": 1, "no landing record": 1}
     assert landing["gates"] == {"total": 3, "per_change": 1.5}
     assert landing["ejections"]["gate"] == 1 and landing["ejections"]["review"] == 0
-    assert (landing["ejections"]["total"], landing["ejections"]["changes"]) == (1, 1)
+    assert landing["ejections"]["patch"] == 1, "581 R5: a patch halt is counted by its cause"
+    assert (landing["ejections"]["total"], landing["ejections"]["changes"]) == (2, 2)
     assert landing["bisections"] == {"total": 1, "per_change": 0.5}
     assert landing["base_moves"] == {"total": 4, "per_change": 2.0, "changes": 2}
     assert landing["accept_stops"] == {"total": 2, "changes": 1, "per_change": 1.0}

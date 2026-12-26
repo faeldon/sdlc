@@ -1,0 +1,30 @@
+# Decisions
+
+- [x] R1 (person, revise): Drop R19 and the nit 2026-12-25-25 (the `Nits taken in:` line): open change 580-far-behind-conflict-to-the-resolver already takes it in. Keep R1–R18 and the design as drafted, with the recommended answers to the questions: 456's rule changes as the spec says; a --by auto batch patches in place, guarded by the terms check; a cap, loop or terms stop halts the loop for the person; [land] probe is not run again after a round; failed acceptance checks on the stacked commit still eject; keep R7 in this change.
+- [x] D1 (builder round 1, default): Put-back carries each done train round's own diff, not the stacked tip against the first round's base. Going ahead unless told otherwise. → settled by the approver: R15 in the spec keeps each change's own patches, and the stacked tip would also carry other changes' work, so per-round diffs follow the spec.
+  - OPTION: each round's own diff — a change below's patch or a base move never rides along; one more git step per round
+  - OPTION: stacked tip against the first round's base — one diff; takes in what the changes below did
+  - WHY: R15 keeps the change's own patches, and the tip holds other changes' work
+- [x] D2 (builder round 1, default): R10: a second empty gate round in a row stops the train (`eject`, `cause` `patch`). Going ahead unless told otherwise. → settled by the approver: R10 asks for one regate, and halting on the second empty round in a row keeps the train from looping on a flaky red. Rounds 1 and 2 and the passing gate found no fault.
+  - OPTION: halt on the second — a flaky red can't spend rounds forever; one regate is still tried
+  - OPTION: regate each time up to the cap — more chances; spends gates on a change that isn't at fault
+  - WHY: R10 asks for one regate, and an unbounded loop of empty rounds is a loop
+- [x] D3 (builder round 1, default): R16: the ungated question also says a kept change is patched in place (`PATCHED_KEPT_SAID`). Going ahead unless told otherwise. → settled by the approver: R16 and R2 apply here, and the kept-lines rounds open whether or not the base branch has a check. The ungated question therefore has to say so, or the yes would cover a patch it never named.
+  - OPTION: say it — the yes covers kept-line rounds, which run with no gate too
+  - OPTION: gated question only — shorter; the ungated yes would cover a patch it never named
+  - WHY: R2's kept-lines rounds open whether or not the base branch has a check
+- [x] D4 (builder round 1, default): A put-back while a train round is done but not yet amended refuses rather than amending from `train.py`. Going ahead unless told otherwise. → settled by the approver: AGENTS.md and `tests/test_modules.py` keep every commit in `landing.py`, so a put-back refuses while a round is unamended. The gate's test run passed.
+  - OPTION: refuse — `train.py` commits nothing (the module rule); the loop's `patch-end` amends it first
+  - OPTION: amend from `train.py` — one step fewer; breaks the rule that only `landing.py` commits
+  - WHY: AGENTS.md and `tests/test_modules.py` keep every commit in `landing.py`
+- [x] D5 (builder round 1, default): The existing ejection tests run with patching switched off (`TRAIN_PATCHERS = ()`), and 456's put-back test runs in an autopilot train. Going ahead unless told otherwise. → settled by the approver: ejection still runs in autopilot's train and on every other stop. The tests switch patching off to keep testing that path, and R1/R2's own tests cover the patch path.
+  - OPTION: switch patching off in them — each keeps testing the ejection it was written for
+  - OPTION: rewrite each to expect a patch — duplicates the R1/R2 tests; the ejection path loses its tests
+  - WHY: ejection still runs in autopilot's train and on every other stop
+- [x] D6 (builder round 2, default): Put AGENTS.md's 581 sentence in the Autopilot block, beside `NO_PATCH_AUTOPILOT`, since the factory block can't hold it beside the full hook sentence. Going ahead unless told otherwise. → settled by the approver: round 2's docs review passed. The AGENTS.md block limit leaves no room beside the hook sentence, so the sentence goes beside `NO_PATCH_AUTOPILOT` in the Autopilot block.
+  - OPTION: the Autopilot block — the hook sentence stays as it was; the patching rule sits beside the rule that autopilot never patches
+  - OPTION: the factory block, the hook sentence cut back again — the train's rule sits with the train; it reverses C2
+  - OPTION: a new short block for the landing train — a home of its own; one more block for one sentence
+  - WHY: C2 asks for the hook sentence as it was, and the map's 30-line block limit leaves no room beside it
+- [x] D7 (behaviour round 2, finding): plugins/factory/README.md:238-246 (the *Mechanism* train bullet) still has ragged wrapping. Lines 244 and 246 run to 111 and 120 columns, and 238-241 are short. Last round's docs note asked for a rewrap at about 100 columns. The content is true and nothing breaks, so this is wrap only. Fix it with the next doc edit. → decided: seen at landing
+- [x] R2 (person, patch): rewrap AGENTS.md to fit stacked on main — the landing gate failed test_agents_md_fits_100_columns at the stacked tip (line 345 past 100 columns); rewrap 581's AGENTS.md edits so the file fits on its own tree and stacked on main

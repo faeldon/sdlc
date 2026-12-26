@@ -150,8 +150,9 @@ a conflict git can't settle), a resolved conflict no
 reviewer has seen, a path changed since the last review round's snapshot (or no snapshot), what
 the build doesn't follow yet (`unbuilt`: an answer no build round built, changes its last landing
 review kept or a carried fix, until a done patch round names it, a stopped patch round,
-each naming `/sdlc-factory:build <NNN>`, which builds them; or a running patch round, a wait; the
-landing never edits code), acceptance checks not yet `passed` on the build as it stands, a person's step (`person`, which autopilot never lands),
+each naming `/sdlc-factory:build <NNN>`, which builds them; or a running patch round, a wait;
+only the train's patch round edits code, Step 3),
+acceptance checks not yet `passed` on the build as it stands, a person's step (`person`, which autopilot never lands),
 skills' cases in scope (and any that failed, hit the
 environment, were inconclusive or skipped, or a host scope that didn't read), the host's probe
 refusing it or not reading (`probe`: the base branch's `[land] probe`, run by `land-check` for
@@ -313,18 +314,17 @@ commands, and only one loop runs at a time (the run lock). The steps:
   stack's tip after its gate is green, when the base branch sets it and a change calls for it (a
   path matching its `build_when`, `build_when` unset or not a valid regex, or a `[review]
   sensitive` path), as `/sdlc:ship` runs it for a change built by hand; recorded in
-  `.sdlc/work/NNN-slug/build/land-<n>.build.md`. Never bisected: a red build stops the train.
-- Each of these records, `build/land-accept.md` too, is vouched for by the script in its records
-  ledger (in the git common dir) as it is written; one it didn't write is never a verdict: `land`
-  refuses the change and the train stops, naming the file. Remove it and run its gate or checks
-  again. It guards against an agent's Edit and Write tools, not a shell command reaching the git
-  common dir.
-- **`eject`** with `cause` `gate`: the change at fault leaves the train, as the yes approved
-  (`train --eject <NNN>`): its branch goes back to its pre-train commit (`git reset --keep`; the
-  `undo` is kept in the loop's output), with the reason and the gate file amended into its
+  `build/land-<n>.build.md`. Never bisected: a red build stops the train.
+- **`patch`**: as the yes approved, a red bisected to a change, or changes only its
+  landing arbiter kept, is patched in place (`train --patch <NNN>`, then `patch-build` to
+  `patch-end`, amending it in: `land <NNN> --patched`); the rest re-stack and are gated again.
+  Up to 3 rounds a change; a fourth, a loop or changed terms stop the train.
+- **`eject`** with `cause` `gate`, in a train of autopilot's alone: the change at fault leaves the
+  train (`train --eject <NNN>`): its branch goes back to its pre-train commit (`git reset --keep`;
+  the `undo` is kept in the loop's output), with the reason and the gate file amended into its
   commit; the rest re-stack and the new tip is gated again. A put-back keeps the landing's
-  records, and a patch round built since the change's own commit is amended into it at its next
-  `commit`. When the first change is at fault
+  records and the train's patch rounds, and a patch round built since the change's own commit is
+  amended into it at its next `commit`. When the first change is at fault
   twice in a row, the base branch's own check is the likelier fault: the train stops.
 - **`review`**, **`arbitrate`**, **`mend`**: the change's landing round, as `land-verdicts` reads it:
   each missing reviewer, started together (`agent <NNN> --task land-review --role <role>`), the
@@ -336,7 +336,7 @@ commands, and only one loop runs at a time (the run lock). The steps:
   out of time stops there too, for the person to run again (`resume.md`).
 - **`checks`**: a `checks.md` changed since the yes whose every added or edited command passes the
   read-only list: the approver, in a fresh session, judges the changes (`agent <NNN> --task
-  land-checks`), its reply filed in `.sdlc/work/NNN-slug/build/land-<n>.checks.md` under the hash
+  land-checks`), its reply filed in `build/land-<n>.checks.md` under the hash
   of the file it judged; `CHECKS: HARMLESS` clears them, anything else stops at `accept`.
 - **`close`**: `land <NNN> --close`, from the main checkout: its own commits rebased onto the base
   past the `Close` commits before it, its `runs/land-train.md` and the landing's record amended
@@ -360,8 +360,9 @@ on, and that rerunning `/sdlc-factory:land` takes it. Never take the step yourse
 
 Say whether the WAIT approved itself or the person did, how many times the tip was gated
 and the base branch moved. When `ungated` is set, say that no gate ran and why, in its words. Then each change: landed (its `Close` commit and where it was
-archived), ejected (why, in the script's words; whether the loop made it on a gate fault, its
-`cause` `gate`, with its undo, or the person resumed past it; and what the person does next: for
+archived, and its `Patched (patch-<k>):` lines), ejected
+(why, in the script's words; whether the loop made it on a gate fault, its `cause` `gate`, with
+its undo, or the person resumed past it; and what the person does next: for a `patch` stop or
 changes its landing review kept, `/sdlc-factory:build <NNN>`, whose patch round builds them,
 then `/sdlc-factory:land <NNN>`; otherwise `/sdlc-factory:land <NNN>` once fixed, and `/sdlc:ship <NNN>`
 from its worktree only where the reason says `ship it by hand`), put back by a stop,
