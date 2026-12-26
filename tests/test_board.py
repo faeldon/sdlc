@@ -3682,6 +3682,37 @@ def test_a_change_left_out_at_begin_needs_you(repo, monkeypatch, capsys, stage) 
 
 
 @pytest.mark.portable
+@pytest.mark.parametrize("stage", ["test", "shipped"])
+def test_a_change_left_out_at_begin_names_its_own_way_on(repo, stage) -> None:
+    """601: the next step of a change `train --begin` left out names no close or ship by hand,
+    which a branch behind the base branch can't take: it says the stop's first problem, the
+    reason and the way on, as its need does, and the landing once that is done; with no problem
+    recorded, begin's own way on. A stop at another step keeps the hand way."""
+    said = ("left out of the train: couldn't be brought up to date on main: sdlc.py base refused: "
+            "it broke: bring it up to date with /sdlc:ship 030 from its worktree or sdlc.py "
+            "resolve; then /sdlc-factory:land 030")  # fmt: skip
+    folder = _landing_at(repo, "eject", stage=stage, after="begin", problems=(said,))
+    card = _cards(repo)["030-draft-land"]
+    assert card["next"] == f"the landing stopped at begin: {said}", card["next"]
+    assert "by hand" not in card["next"]
+    out = {"step": "eject", "round": 1, "moves": 1, "limit": 3}
+    _write(folder / factory.run_records.LAND_STEP,
+           factory.land_step_text(out, "2000-01-01T00:00:00Z", "begin", []))  # fmt: skip
+    assert _cards(repo)["030-draft-land"]["next"] == (
+        "the landing stopped at begin: the train left it out: bring it up to date with "
+        "/sdlc:ship 030 from its worktree, or sdlc.py resolve, then /sdlc-factory:land 030"
+    ), "no problem recorded: begin's own way on"
+    _write(folder / factory.run_records.LAND_STEP,
+           factory.land_step_text(out, "2000-01-01T00:00:00Z", "begin", ["it broke"]))  # fmt: skip
+    assert _cards(repo)["030-draft-land"]["next"] == (
+        "the landing stopped at begin: it broke, then /sdlc-factory:land 030"
+    ), "a problem that names no landing gets it"
+    _write(folder / factory.run_records.LAND_STEP,
+           factory.land_step_text(out, "2000-01-01T00:00:00Z", "gate", ["it broke"]))  # fmt: skip
+    assert _cards(repo)["030-draft-land"]["next"].endswith(" by hand"), "another stop keeps it"
+
+
+@pytest.mark.portable
 def test_a_stopped_landing_is_in_needs_you(repo) -> None:
     """2026-11-18-17: a landing that stopped moves its card to Needs you, before its commit and
     after, its `needs you:` line naming the step it stopped after, and its next step the way on

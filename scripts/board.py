@@ -1459,6 +1459,18 @@ def next_action(entry: dict) -> str:
     # shipped again.
     if landing.get("kind") == "land" and landing.get("stopped"):
         ident = entry["id"]
+        if landing.get("after") == sdlc.run_records.BEGIN_AFTER:
+            # A change `train --begin` left out (601): its branch is behind the base branch, so
+            # no close or ship by hand lands it. Its first problem says why and the way on, as
+            # its need does; the landing follows, unless the problem already names it.
+            said = next(iter(landing.get("problems") or []), None) or (
+                f"the train left it out: bring it up to date with /sdlc:ship {ident} from its "
+                "worktree, or sdlc.py resolve"
+            )
+            land = f"/sdlc-factory:land {ident}"
+            return f"the landing stopped at begin: {said}" + (
+                "" if land in said else f", then {land}"
+            )
         hand = f"/sdlc:close {ident}" if stage in CLOSED else f"/sdlc:ship {ident}"
         return (
             f"the landing stopped at {landing.get('after') or 'a step'}: fix what it names, then "

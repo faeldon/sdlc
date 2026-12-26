@@ -1747,7 +1747,8 @@ landing marked at its step with why, in Landing before its commit and after. Its
 landing, not `/sdlc:close` or `/sdlc:ship`, while it runs; once it stops, the card is in Needs you
 (`landing stopped at <step>`), its reasons in the drawer's Yours section, and names the way
 on: fix what it names, then `/sdlc-factory:land`, or by hand `/sdlc:ship` before its commit and
-`/sdlc:close` after. After the landing's yes no session acts on it: `factory.py train --run`,
+`/sdlc:close` after; a change `train --begin` left out, whose branch is behind, names instead the
+stop's own reason and way on, then `/sdlc-factory:land`. After the landing's yes no session acts on it: `factory.py train --run`,
 started in the background by `/sdlc-factory:land`, takes each step itself and lands the batch. The
 train patches in place: the landing's scripts never edit code, but under the person's yes, or an
 auto batch's, a change the gate found at fault, or whose landing review kept changes, keeps its
