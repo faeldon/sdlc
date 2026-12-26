@@ -71,10 +71,14 @@ you noticed and left alone.
 
 **End it with `## Evidence`:** cite each command your claims rest on, as `$ <command>`, and cite a
 green run. The script reads each exit from your session, and its record keeps each command's exit
-and the last 20 lines of its output. Pipe what you like while you work, but cite a command only if
-its last run was unpiped and not before a `;`: behind a pipe the exit is the last stage's, and
-before a `;` it can't be read. Before citing one whose last run was piped, run it again unpiped
-and cite that run. A check whose success is a non-zero exit is cited negated:
+and the last 20 lines of its output. Pipe what you like: a piped run counts for its command when
+your session's record holds the pipe's stage exits, which the factory records for a call it runs
+through its command wrapper, but not for one holding a comment, a heredoc, a loop or another
+compound command, `trap`, `set -v` or `alias`. They count only for the call's last pipeline, when
+it ran first, after a `;`, or after `&&` in a call that exited 0; elsewhere the check refuses the
+citation, saying they don't tell for it. Where it didn't record them, the check refuses the
+citation and says so; run that command again unpiped. A command before a `;`, or run in the
+background, still can't be read. A check whose success is a non-zero exit is cited negated:
 `! git grep -n "<old name>" -- docs`.
 
 ````

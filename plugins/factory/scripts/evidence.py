@@ -13,7 +13,8 @@ entries; a sub-agent's calls left out) into the reply's evidence record,
 `build/<kind>-<n>.evidence.md` or `build/<kind>-<n>.<role>.evidence.md` (`evidence_record()`): one
 `## Run <k>` section a run,
 appended, never rewritten, each call's command, its real exit (`Exit: none (<why>)` when it has
-none: run in the background, refused, no result) and its output's last `EVIDENCE_TAIL` (20) lines.
+none: run in the background, refused, no result), its pipe's stage exits when recorded
+(`Stages:`, 607, *A pipe's stage exits* below) and its output's last `EVIDENCE_TAIL` (20) lines.
 Each credential shape it holds (a private key block, a token, an `Authorization:` or bearer value,
 a `NAME=value` whose name holds a secret's word) is written as `<redacted>` (`SECRET_SHAPES`), in
 the command and in all of the output before the tail is cut; a record is committed, so a secret in
@@ -90,10 +91,27 @@ A part's exit (249, 263). A call is split at its `|`, `;`, `&&`, `||` and newlin
 opens it, 352; a `#` comment ending at its newline, its text no part, 356; a line holding only
 whitespace adding none, 414). The call's exit is a part's own only for the last stage of the last
 command, or of any command in a trailing `&&` run when the call exited 0, so `pytest … | tail` never
-passes a failed pytest, and its refusal says to run it unpiped or after `set -o pipefail`, under
-which every stage is read as the last, but for a `! ` citation's earlier stage a non-zero exit,
-which a later stage may have given (300). Several commands in a row pass only when the call tells
-the exit of each; a last one known red is red whatever came before it.
+passes a failed pytest. Under a `set -o pipefail` the call sets itself, every stage is still read
+as the last, but for a `! ` citation's earlier stage a non-zero exit, which a later stage may have
+given (300), so a record written before 607 judges as it did. Several commands in a row pass only
+when the call tells the exit of each; a last one known red is red whatever came before it.
+
+A pipe's stage exits (607). In a per-command session, `command-run` runs a Bash call whose final
+pipeline (its parts after the last separator that isn't `|`) has two stages or more with a capture
+after it on its own last line (`capture_joiner()`), which appends the call's key
+(`stage_key()`) and each stage's exit to the session's stage file; `agent` gives each call the
+first unused line of its key whose exits agree with its own (the last stage's, or the rightmost
+non-zero one) (`staged_calls()`), and the record keeps them as `Stages: <exit> …` on the line
+after the call's `Exit:`. They apply only to a call holding no compound command (`if`, `for`,
+`{` and their kin, `COMPOUND_WORDS`), with an exit for each of the final pipeline's stages, that
+pipeline known to have run last (the call's first command, or after a `;`, or after `&&` in a call
+that exited 0) (`_final_stages()`). Then a citation of one of its stages is judged by that stage's
+exit, and of several in a row, the whole pipe or the whole call included, by the first of them,
+the producer's: a red `pytest` behind a green `tail` is red, and one a closing `head` killed is
+141. Where none were recorded (no line: a fallback session, a capture skipped or stopped by
+`exit`; an older record), the pipe's refusal says so, and where they were but don't apply, that
+they don't tell for it, each saying to run the command unpiped. A command before a `;`, a
+background run and a call the split keeps whole are refused as ever.
 
 A mending session (`mend`, `reask`, `land-mend`, `land-reask`) writes its reply over the one it
 answers, so its run's header keeps that reply's citations as a digest (`citations_digest()`),
@@ -148,6 +166,7 @@ import hashlib
 import json
 import re
 import shlex
+from collections import Counter
 from pathlib import Path
 
 # `factory.py`'s own names, bound by its loader to a live view of them: never read while loading.
@@ -194,6 +213,10 @@ EVIDENCE_NOTE = (
 )
 REPLY_RE = re.compile(r"^(build|reviews)/(round|land|patch)-(\d+)(?:\.md|/([a-z-]+)\.md)$")
 RECORD_EXIT_RE = re.compile(r"^Exit: (?:(-?\d+)|none \((.*)\))$")
+# A call's final pipeline's stage exits (607 R6), on the line after its `Exit:` line, written only
+# for a call that has them: a record without them is as it was.
+STAGES_FIELD = "Stages: "
+RECORD_STAGES_RE = re.compile(r"^Stages: (-?\d+(?: -?\d+)*)$")
 
 
 # What a record never holds (round 1, security C1): a credential a call printed or named, each
@@ -377,8 +400,8 @@ def evidence_run_text(
 ) -> str:
     """Run `k`'s section of an evidence record: the session, the task, the digest of the reply
     it wrote over when it has one (`Replaced:`, 337 R6), and each call's command, its exit
-    (`Exit: none (<why>)` when it has none) and its output's last `EVIDENCE_TAIL` lines, each cut
-    at `EVIDENCE_WIDTH` characters."""
+    (`Exit: none (<why>)` when it has none), its stage exits when it has them (`Stages:`, 607 R6)
+    and its output's last `EVIDENCE_TAIL` lines, each cut at `EVIDENCE_WIDTH` characters."""
     lines = [f"## Run {k}", "", f"Session: {session}", f"Task: {task}"]
     lines += [f"{REPLACED}{replaced}", ""] if replaced else [""]
     if not calls:
@@ -393,20 +416,25 @@ def evidence_run_text(
         while output and not output[0]:
             output.pop(0)
         lines += [f"### Call {i}", "", "Command:", *_indented(call["command"].rstrip("\n"))]
-        lines += [exit_line, "Output:", *_indented("\n".join(output)), ""]
+        lines += [exit_line]
+        if call.get("stages"):
+            lines += [f"{STAGES_FIELD}{' '.join(map(str, call['stages']))}"]
+        lines += ["Output:", *_indented("\n".join(output)), ""]
     return "\n".join(lines) + "\n"
 
 
 def read_evidence_record(text: str) -> list[dict]:
     """Every call an evidence record holds, oldest first, as `{"run", "command", "exit", "why",
-    "output"}`: the record `evidence_run_text()` writes, read back."""
+    "stages", "output"}`: the record `evidence_run_text()` writes, read back, `stages` None for a
+    call with no `Stages:` line, every call of a record written before 607 included."""
     calls: list[dict] = []
     run, field, call = 0, None, None
     for line in _lines(text):
         if line.startswith("## Run "):
             run, call, field = run + 1, None, None
         elif line.startswith("### Call "):
-            call = {"run": run, "command": [], "exit": None, "why": None, "output": []}
+            call = {"run": run, "command": [], "exit": None, "why": None, "stages": None,
+                    "output": []}  # fmt: skip
             calls.append(call)
             field = None
         elif call is None:
@@ -416,6 +444,9 @@ def read_evidence_record(text: str) -> list[dict]:
         elif m := RECORD_EXIT_RE.match(line):
             call["exit"] = int(m.group(1)) if m.group(1) is not None else None
             call["why"] = m.group(2)
+            field = None
+        elif m := RECORD_STAGES_RE.match(line):
+            call["stages"] = [int(word) for word in m.group(1).split()]
             field = None
         elif field and (line.startswith(EVIDENCE_INDENT) or not line):
             call[field].append(line[len(EVIDENCE_INDENT) :])
@@ -439,6 +470,90 @@ def citations_digest(cited: list[str]) -> str:
     order, repeats and runs of whitespace aside, the same citations give the same digest."""
     keys = sorted({" ".join(_command_words(command)) for command in cited})
     return hashlib.sha256("\n".join(keys).encode("utf-8")).hexdigest()[:16]
+
+
+def stage_key(command: str) -> str:
+    """The key a call's stage line is matched by (607 R5): the first 16 hex characters of the
+    sha256 of `command`'s UTF-8, as `command-run` writes it and `staged_calls()` reads it."""
+    return hashlib.sha256(command.encode("utf-8")).hexdigest()[:16]
+
+
+# What stands for the capture when `capture_joiner()` asks the split where it would fall.
+CAPTURE_PROBE = "__sdlc_capture"
+# The word `trap`, or one of zsh's trap functions (`TRAPZERR`), in a command: no capture follows
+# one, whose handler would see the capture restore its exit (607 R1).
+TRAP_RE = re.compile(r"(?<![\w.-])(?:trap\b|TRAP[A-Z]+\b)")
+# A word that changes how bash reads the rest of an eval's word, which it reads a command at a
+# time: `alias`, or `set` turning `verbose` on or off. No capture follows one, which bash would
+# echo, or read with `for` or `do` aliased (607 F13).
+READING_RE = re.compile(r"(?<![\w.-])(?:alias\b|set\s+(?:[-+][a-zA-Z]*v|[-+]o\s+verbose\b))")
+
+
+def capture_joiner(command: str) -> str | None:
+    """What joins a capture of its final pipeline's stage exits to `command`, an agent's Bash
+    command (607 R1), on its own last line: `;`, or a space after a command already ending in
+    `;`. None when no capture follows it: a call `command_parts()` keeps whole, a final pipeline
+    of one stage, a part led by a compound word (`COMPOUND_WORDS`), the word `trap` anywhere in it
+    (zsh's `TRAPZERR` too, `TRAP_RE`), `alias` or a `set -v` (`READING_RE`), a trailing
+    backslash, or a command whose joined text the split doesn't read as its own parts and the
+    capture after a `;` (a trailing comment, a heredoc's closing line).
+    A capture on a line of its own would shift the shell's line number for what follows the
+    `eval`, which a `set -x` trace shows. Pure."""
+    parts, why = _split(command)
+    if why or len(parts) - _final_start(parts) < 2 or TRAP_RE.search(command):
+        return None
+    if READING_RE.search(command):
+        return None
+    if _compound(parts) or (len(command) - len(command.rstrip("\\"))) % 2:
+        return None
+    joiner = " " if command.rstrip().endswith(";") else ";"
+    if _split(command + joiner + CAPTURE_PROBE) != ([*parts, (";", CAPTURE_PROBE)], None):
+        return None
+    return joiner
+
+
+# A stage line, as `command-run` appends it to a session's stage file (607 R1): a call's key and
+# its final pipeline's exits, each stage's. A key alone is a call it ran without the capture its
+# shell couldn't parse it with (`_shell_parses()`, 607 F11), which reads as no line.
+STAGE_LINE_RE = re.compile(r"^([0-9a-f]{16})((?: -?[0-9]+)+)$")
+
+
+def _agrees(exit: int, stages: list[int]) -> bool:
+    """Whether `stages` could be the stage exits of a call that exited `exit` (607 R5): its last
+    stage's exit, or the rightmost non-zero one, as under `set -o pipefail`."""
+    return exit in (stages[-1], next((s for s in reversed(stages) if s), 0))
+
+
+def staged_calls(calls: list[dict], text: str) -> list[dict]:
+    """Copies of `calls`, each with its `stages` (607 R5): the exits of the first line of stage
+    file `text` not yet given to a call whose key (`stage_key()`) is the call's command's, in the
+    file's order, given only to a call with an exit that agrees with them (`_agrees()`), else
+    None, the line left for a later call. A line that won't read gives no call stages. A key
+    whose calls that ran don't all have an exit (one ran in the background), or that has more
+    lines than they, its key alone or a line cut short included (a sub-agent's run of the same
+    command, or one run without its capture), gives none of its calls stages: such a line could
+    pass for the call's own, a green line for a red run. A call Claude Code never ran
+    (`_refused()`) wrote no line, and is not counted. Pure."""
+    lines = [
+        (m.group(1), [int(word) for word in m.group(2).split()])
+        for m in map(STAGE_LINE_RE.match, _lines(text))
+        if m
+    ]
+    keys = [stage_key(call["command"]) for call in calls]
+    have = Counter(line.split(" ", 1)[0] for line in _lines(text))
+    want = Counter(key for key, call in zip(keys, calls, strict=True) if not _refused(call))
+    timed = Counter(key for key, call in zip(keys, calls, strict=True) if call["exit"] is not None)
+    used: set[int] = set()
+    out = []
+    for key, call in zip(keys, calls, strict=True):
+        stages = None
+        if call["exit"] is not None and timed[key] == want[key] and have[key] <= timed[key]:
+            k = next((k for k, (at, _) in enumerate(lines) if at == key and k not in used), None)
+            if k is not None and _agrees(call["exit"], lines[k][1]):
+                stages = lines[k][1]
+                used.add(k)
+        out.append({**call, "stages": stages})
+    return out
 
 
 BACKSLASHES_RE = re.compile(r"\\+")
@@ -924,28 +1039,73 @@ def _rows(parts: list[tuple[str, str]], cited: list[tuple[str, str]]) -> list[in
     ]
 
 
+# The words that open or close a compound command (607 R7): a call holding a part led by one is
+# never judged by its stage exits, which might be a keyword part's.
+COMPOUND_WORDS = frozenset({"if", "then", "elif", "else", "fi", "case", "esac", "for", "select",
+                            "while", "until", "do", "done", "function", "{", "}"})  # fmt: skip
+
+
+def _final_start(parts: list[tuple[str, str]]) -> int:
+    """Where a call's final pipeline starts among its `parts`: after the last separator that
+    isn't `|` (607 R1)."""
+    first = len(parts) - 1
+    while first and parts[first][0] == "|":
+        first -= 1
+    return first
+
+
+def _compound(parts: list[tuple[str, str]]) -> bool:
+    """Whether any of a call's `parts` is led by a compound command's word (`COMPOUND_WORDS`)."""
+    return any(text.split()[:1] and text.split()[0] in COMPOUND_WORDS for _, text in parts)
+
+
+def _final_stages(parts: list[tuple[str, str]], call: dict) -> tuple[int, list[int]] | None:
+    """Where the final pipeline of a call of `parts` starts, and its stage exits, when the call's
+    recorded `stages` (607 R6) are that pipeline's (R7): the call holds no compound command
+    (`COMPOUND_WORDS`), there is a stage exit for each of the pipeline's stages, and the pipeline
+    is known to have run last, being the call's first command or after a `;`, or after `&&` in a
+    call that exited 0. None otherwise: the call is judged as one with none."""
+    stages, exit = call.get("stages"), call["exit"]
+    if not stages or exit is None:
+        return None
+    first = _final_start(parts)
+    if _compound(parts) or len(parts) - first != len(stages):
+        return None
+    sep = parts[first][0]
+    return (first, stages) if sep in ("", ";") or (sep == "&&" and exit == 0) else None
+
+
 def _run_in(call: dict, text: str, flip: bool) -> Run | None:
     """How `call` ran citation `text` as written (550 R1): it is that command, or, split into its
     parts (`command_parts()`, an echoed exit dropped first), holds it as one or several in a row.
     Several take the exit of the last (`_part_exit()`, `flip` for a `! ` citation's bare command,
     300), told as what was expected only when the call tells the exit of each (550 R7), since one
-    before it may have failed or never run; the latest place whose exit is told wins (263). None
+    before it may have failed or never run; the latest place whose exit is told wins (263). Where
+    the call's stage exits apply (`_final_stages()`, 607 R7), a row ending in its final pipeline
+    takes the exit of its first stage there, the whole call that pipeline's first stage's. None
     when it ran no such command."""
     ran, cited = (ECHO_EXIT_RE.sub("", t) for t in (call["command"], text))
+    parts = command_parts(ran)
+    final = _final_stages(parts, call)
+    whole = call["exit"] if final is None else final[1][0]
     if _command_key(ran) == _command_key(cited):
-        return call, True, call["exit"], False, flip
-    parts, wanted = command_parts(ran), command_parts(cited)
+        return call, True, whole, False, flip
+    wanted = command_parts(cited)
     untold = None
     for last in _rows(parts, wanted):
         if len(wanted) == len(parts):
-            return call, True, call["exit"], False, flip
-        row = [j for j in range(last - len(wanted) + 1, last) if parts[j + 1][0] != "|"]
+            return call, True, whole, False, flip
+        start = last - len(wanted) + 1
+        row = [j for j in range(start, last) if parts[j + 1][0] != "|"]
         exit = call["exit"]
         told = [None if exit is None else _part_exit(parts, j, exit, flip) for j in [*row, last]]
+        staged = final is not None and last >= final[0]
+        if staged:
+            told[-1] = final[1][max(start, final[0]) - final[0]]
         known = told[-1]
         if known is not None and (None not in told or _flipped(known, flip)):
             return call, False, known, False, flip
-        untold = untold or (call, False, None, _piped(parts, last), flip)
+        untold = untold or (call, False, None, not staged and _piped(parts, last), flip)
     return untold
 
 
@@ -1319,8 +1479,12 @@ def _wrong(text: str, run: Run) -> str | None:
     if known is not None:
         return _flipped(known, flip)
     if piped:
-        return (f"{CITED_PART_RUN} `{shown}`, whose exit is its pipe's last stage's: run it "
-                "unpiped, or after `set -o pipefail`")  # fmt: skip
+        # Its stage exits would have told (607 R9); `set -o pipefail` is no longer offered, since
+        # it reads a later stage's failure as the cited one's. Recorded but declined
+        # (`_final_stages()`), they don't tell for it (F8).
+        told = "weren't recorded" if not call.get("stages") else "don't tell for it"
+        return (f"{CITED_PART_RUN} `{shown}`, whose exit is its pipe's last stage's, and its "
+                f"pipe's stage exits {told}: run it unpiped")  # fmt: skip
     # `&&` tells a part's exit only when it is 0, which `!` refuses (300).
     join = "" if text.startswith(NEGATED) else ", or join it with `&&`"
     return (f"{CITED_PART_RUN} `{shown}`, whose exit doesn't tell for it: run it on its "

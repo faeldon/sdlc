@@ -2957,6 +2957,11 @@ def test_a_session_is_given_its_command_wrapper_as_its_shell_prefix(
     assert named["--level"] == level and named["--record"] == str(folder)
     assert Path(named["--log"]).parent == _common(root)
     assert not prefix.exists() and not Path(named["--log"]).exists()
+    stages = Path(named["--stages"])
+    assert stages.parent == _common(root) and not stages.exists(), "607 R4"
+    key = factory.COMMAND_PREFIX_RE.match(prefix.name) and prefix.name.split("-")[-1][:-3]
+    assert stages.name == factory.COMMAND_STAGES.format(key)
+    assert Path(named["--log"]).name == factory.COMMAND_LOG.format(key)
 
 
 def test_a_sessions_wrapper_runs_a_bash_call_through_the_real_script(
@@ -5266,3 +5271,291 @@ def test_the_overhead_figure_is_the_median_of_its_own_key() -> None:
     assert factory.measured_overhead(rows, "land_remote") == 5.0
     assert factory.measured_overhead(rows, "bisect_remote") is None
     assert factory.measured_overhead([far("bisect_remote", 1.0)] * 4, "bisect_remote") is None
+
+
+# ---------------------------------------------------------------- 607: a pipe's stage exits.
+# `command-run`, told a session's stage file, runs a Bash call whose final pipeline has two or
+# more stages with a capture after it, in the eval's own word, which appends the pipeline's stage
+# exits to the file and changes nothing the command does.
+
+STAGE_SHELLS = [
+    pytest.param(shutil.which("bash") or "bash", id="bash"),
+    pytest.param(
+        shutil.which("zsh") or "zsh",
+        id="zsh",
+        marks=pytest.mark.skipif(shutil.which("zsh") is None, reason="no zsh installed"),
+    ),
+]
+
+
+def _stage_file(tmp_path: Path) -> Path:
+    """An empty stage file, as `_claude()` makes one (607 R4)."""
+    stages = tmp_path / "stages.txt"
+    stages.write_text("", encoding="utf-8", newline="\n")
+    return stages
+
+
+def _staged_run(root: Path, script: str, stages: Path | None, log: Path | None = None) -> int:
+    folder = root / ".sdlc" / "work" / NAME
+    return factory.cmd_command_run(root, NAME, "normal", folder, script, log, stages)
+
+
+@pytest.mark.parametrize("shell", STAGE_SHELLS)
+def test_a_piped_call_records_its_stage_exits(tmp_path, monkeypatch, capfd, shell) -> None:
+    """607 R1: a Bash call whose final pipeline has two stages writes one line, its command's key
+    and each stage's exit, a red producer's behind a green `cat` included (`(exit 3)` would be a
+    subshell the split keeps whole, so `sh -c` stands in); a slot-free piped read writes its line
+    too, and so does a negated pipe, in zsh too, whose `-n` exits 1 for it (607 F12); the call's
+    own output and exit come through."""
+    root = _pool(tmp_path, monkeypatch)
+    monkeypatch.setenv("CLAUDE_CODE_SHELL", shell)
+    monkeypatch.chdir(root)
+    stages = _stage_file(tmp_path)
+    red = "sh -c 'echo out; exit 3' | cat"
+    assert _staged_run(root, _tool(red), stages) == 0
+    assert capfd.readouterr().out == "out\n"
+    read = "cat README.md | head -1"
+    assert factory.slot_free(_tool(read), root, Path())
+    assert _staged_run(root, _tool(read), stages) == 0
+    negated = "! echo a | grep -q b"
+    assert _staged_run(root, _tool(negated), stages) == 0
+    key = factory.evidence.stage_key
+    lines = f"{key(red)} 3 0\n{key(read)} 0 0\n{key(negated)} 0 1\n"
+    assert stages.read_text(encoding="utf-8") == lines
+
+
+NO_STAGE_LINE = [
+    "echo a & echo b",
+    "echo a | cat &&",
+    "echo a; echo b",
+    "echo a |& cat",
+    "echo a | cat \\",
+    "trap 'echo x' EXIT; echo a | cat",
+    "echo a | cat # a comment",
+    "cat <<'EOF' | grep a\na\nEOF",
+    "for x in a; do echo $x; done | cat",
+    "echo a",
+    "set -v\necho a | cat",
+    "shopt -s expand_aliases 2>/dev/null; alias for='echo A'\necho a | cat",
+]
+
+
+@pytest.mark.parametrize("shell", STAGE_SHELLS)
+def test_no_stage_line_for_a_shape_it_cant_read(tmp_path, monkeypatch, capfd, shell) -> None:
+    """607 R1: a call the evidence split keeps whole (a background `&`, a trailing `&&`, a `|&`),
+    a final pipeline of one stage, a command a capture can't follow on its own line (a trailing
+    backslash, a trailing comment, a heredoc's closing line) or that holds `trap` or a compound
+    command, `alias` or `set -v` (607 F13), a script that is no Bash call, and a run told no
+    stage file each write no line and run the script exactly as handed."""
+    root = _pool(tmp_path, monkeypatch)
+    monkeypatch.setenv("CLAUDE_CODE_SHELL", shell)
+    monkeypatch.chdir(root)
+    stages = _stage_file(tmp_path)
+    handed = []
+    real = factory._agent_shell
+
+    def shell_of(script: str) -> list[str]:
+        handed.append(script)
+        return real(script)
+
+    monkeypatch.setattr(factory, "_agent_shell", shell_of)
+    scripts = [_tool(command, redirect="<<" not in command) for command in NO_STAGE_LINE]
+    for script in [*scripts, "echo a | cat"]:
+        _staged_run(root, script, stages)
+    _staged_run(root, _tool("echo a | cat"), None)
+    assert stages.read_text(encoding="utf-8") == ""
+    assert handed == [*scripts, "echo a | cat", _tool("echo a | cat")]
+    capfd.readouterr()
+
+
+STAGED_ALIKE = [
+    "echo plain",
+    "echo a | cat",
+    "sh -c 'echo out; echo err >&2; exit 3' | cat",
+    "yes | head -1",
+    "printf 'a\\nb\\n' | grep -q a",
+    "cat <<'EOF' | grep b\na\nb\nEOF",
+    "set -u; echo a | cat",
+    "set -e; sh -c 'exit 4' | cat",
+    "set -e; echo a | false",
+    "set -x; echo a | cat",
+    "set -o noclobber; echo a | cat",
+    "echo a | cat # done",
+    "echo a | cat;",
+    "echo a | cat; exit 3",
+    "IFS=,; sh -c 'exit 2' | cat | cat",
+    "! echo a | grep -q b",
+    "echo a | false",
+    "sh -c 'exit 3' | sh -c 'exit 5'",
+    "echo a | cat >",
+    "echo a | ! cat",
+    "set -v\necho a | cat",
+]
+
+
+@pytest.mark.parametrize("shell", STAGE_SHELLS)
+@pytest.mark.parametrize("command", STAGED_ALIKE)
+def test_a_staged_command_behaves_as_it_would(tmp_path, monkeypatch, capfd, shell, command) -> None:
+    """607 R2: run through `command-run` with a stage file, and through `_agent_shell()` with the
+    script unchanged, each command gives the same stdout and stderr bytes, the same exit and the
+    same cwd file, in bash and in zsh; `command-run` sets no shell option. Stderr's lines are
+    compared in any order: a pipe's stages run at once, so `set -x` traces them in either order,
+    from one bare run to the next."""
+    root = _pool(tmp_path, monkeypatch)
+    monkeypatch.setenv("CLAUDE_CODE_SHELL", shell)
+    monkeypatch.chdir(root)
+    stages = _stage_file(tmp_path)
+    seen = []
+    for name in ("bare", "staged"):
+        where = tmp_path / f"{name}-cwd"
+        script = _tool(command, str(where), redirect="<<" not in command)
+        capfd.readouterr()
+        if name == "bare":
+            done = subprocess.run(factory._agent_shell(script)).returncode
+            done = 128 - done if done < 0 else done
+        else:
+            done = _staged_run(root, script, stages)
+        got = capfd.readouterr()
+        err = sorted(got.err.splitlines(keepends=True))
+        seen.append((done, got.out, err, where.exists() and where.read_text(encoding="utf-8")))
+    assert seen[0] == seen[1], seen
+
+
+@pytest.mark.parametrize("shell", STAGE_SHELLS)
+def test_a_call_run_without_its_capture_notes_its_key(tmp_path, monkeypatch, capfd, shell) -> None:
+    """607 F2, F11: a piped call its shell can't parse, or one `_shell_parses()` can't tell of (a
+    fork that failed), runs exactly as handed, and its key alone goes in the stage file, so no
+    other run's line is read as its own; `_shell_parses()` reads a syntax error from its error,
+    a negated pipe parsing in either shell."""
+    root = _pool(tmp_path, monkeypatch)
+    monkeypatch.setenv("CLAUDE_CODE_SHELL", shell)
+    monkeypatch.chdir(root)
+    assert factory._shell_parses(shell, "! echo a | grep -q b")
+    assert not factory._shell_parses(shell, "echo a | cat >")
+    assert not factory._shell_parses(str(tmp_path / "no-shell"), "echo a | cat")
+    stages = _stage_file(tmp_path)
+    handed = []
+    real = factory._agent_shell
+
+    def shell_of(script: str) -> list[str]:
+        handed.append(script)
+        return real(script)
+
+    monkeypatch.setattr(factory, "_agent_shell", shell_of)
+    broken, piped = _tool("echo a | cat >"), _tool("echo a | cat")
+    _staged_run(root, broken, stages)
+    monkeypatch.setattr(factory, "_shell_parses", lambda shell, command: False)
+    assert _staged_run(root, piped, stages) == 0
+    key = factory.evidence.stage_key
+    noted = f"{key('echo a | cat >')}\n{key('echo a | cat')}\n"
+    assert stages.read_text(encoding="utf-8") == noted
+    assert handed == [broken, piped]
+    capfd.readouterr()
+
+
+def test_a_word_quoted_another_way_runs_as_handed(tmp_path) -> None:
+    """607 F2: a Bash tool's script whose eval word isn't quoted as `shlex.quote()` quotes it
+    (here in double quotes, where the shell reads `\\$` as `$` and `shlex` keeps the backslash) is
+    returned as handed, never rebuilt from a reading the shell may not share; one quoted that way
+    gets its capture."""
+    stages = tmp_path / "stages.txt"
+    script = 'eval "echo \\$HOME | cat" < /dev/null && pwd -P >| /dev/null'
+    assert factory.tool_command(script) == "echo \\$HOME | cat"
+    assert factory.staged_script(script, "bash", stages) == script
+    quoted = _tool("echo a | cat")
+    assert factory.staged_script(quoted, "bash", stages) != quoted
+
+
+def test_what_command_run_decides_reads_the_script_as_handed(tmp_path, monkeypatch, capfd) -> None:
+    """607 R3: a slot-free piped read stays slot-free, noted once in the log, holding nothing,
+    and a piped `pytest` is still sized `suite`: each decided from the script as handed, never
+    the one with the capture."""
+    root = _pool(tmp_path, monkeypatch)
+    monkeypatch.chdir(root)
+    stages, log = _stage_file(tmp_path), tmp_path / "log.txt"
+    read = _tool("cat README.md | head -1")
+    assert _staged_run(root, read, stages, log) == 0
+    assert len(log.read_text(encoding="utf-8").splitlines()) == 1
+    use = root / ".sdlc" / "work" / NAME / factory.run_records.MACHINE_USE
+    assert not use.exists(), "slot-free: no hold, so no use row"
+    sized = []
+    real = factory.command_kind
+
+    def kind(script: str, remote: bool = False) -> str:
+        sized.append((script, real(script, remote)))
+        return sized[-1][1]
+
+    monkeypatch.setattr(factory, "command_kind", kind)
+    piped = _tool("pytest -q | tail -1")
+    _staged_run(root, piped, stages, log)
+    assert sized and {script for script, _ in sized} == {piped}, sized
+    assert sized[0][1] == "suite"
+    assert stages.read_text(encoding="utf-8").count("\n") == 2, "both ran with the capture"
+    capfd.readouterr()
+
+
+def _stages_of(env: dict) -> Path:
+    """The stage file the session's wrapper, named in `env`, has `command-run` write (607 R4)."""
+    text = Path(env[factory.SHELL_PREFIX_ENV]).read_text(encoding="utf-8")
+    words = shlex.split(text.splitlines()[1])
+    return Path(words[words.index("--stages") + 1])
+
+
+def _piped_stream(command: str, exit: int) -> str:
+    """A stream-json session that ran one Bash call of `command`, which exited `exit`."""
+    use = {"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": command}}
+    result = {"type": "tool_result", "tool_use_id": "toolu_1",
+              "content": "ok" if not exit else f"Exit code {exit}\nfailed",
+              "is_error": bool(exit)}  # fmt: skip
+    events = [
+        {"type": "assistant", "message": {"content": [use]}},
+        {"type": "user", "message": {"content": [result]}},
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "Done."}]}},
+        {"type": "result", "subtype": "success", "is_error": False, "result": "Done."},
+    ]
+    return "".join(json.dumps(e) + "\n" for e in events)
+
+
+@pytest.mark.parametrize("ending", ["ok", "failed", "timeout"])
+def test_no_stage_file_is_left_after_a_session(tmp_path, monkeypatch, slots_on, ending) -> None:
+    """607 R4: a per-command session's stage file is there, empty, while it runs, and gone once
+    it ends, whether it succeeds, fails or times out; a session that succeeds gives back its calls
+    with the stage exits the file held for them."""
+    root = _pool(tmp_path, monkeypatch)
+    command = "pytest -q | tail -5"
+    seen = {}
+    real = factory.subprocess.run
+
+    def run(argv, *a, **k):
+        if argv[0] != "claude":
+            return real(argv, *a, **k)
+        stages = _stages_of(k["env"])
+        seen["empty"] = stages.read_text(encoding="utf-8") == ""
+        _wrapper_log(k["env"]).write_text("x\n", encoding="utf-8")
+        stages.write_text(f"{factory.evidence.stage_key(command)} 1 0\n", encoding="utf-8")
+        if ending == "timeout":
+            raise subprocess.TimeoutExpired(argv, 1)
+        return subprocess.CompletedProcess(argv, ending != "ok", _piped_stream(command, 0), "")
+
+    monkeypatch.setattr(factory.subprocess, "run", run)
+    with factory.agent_hold(root, factory.load_config(root)[0]["machine"], NAME):
+        code, _, _, _, calls = factory._claude(["claude", "-p", "x"], root)
+    assert seen["empty"]
+    assert list(_common(root).glob("sdlc-factory-command-stages-*")) == []
+    assert list(_common(root).glob("sdlc-factory-command-*")) == []
+    if ending == "timeout":
+        assert code == 124 and calls is None
+    else:
+        assert [c["stages"] for c in calls] == [[1, 0]], calls
+
+
+def test_a_fallback_session_has_no_stage_file(tmp_path, monkeypatch) -> None:
+    """607 R4: under the fallback the session has no wrapper and no stage file, and its calls
+    carry no stage exits."""
+    root = _pool(tmp_path, monkeypatch)
+    calls = _real_session(monkeypatch, stdout=_piped_stream("pytest -q | tail -5", 0))
+    with factory.agent_hold(root, factory.load_config(root)[0]["machine"], NAME):
+        *_, ran = factory._claude(["claude", "-p", "x"], root)
+    assert factory.SHELL_PREFIX_ENV not in calls[0]["env"]
+    assert [c["stages"] for c in ran] == [None]
+    assert list(_common(root).glob("sdlc-factory-command-stages-*")) == []

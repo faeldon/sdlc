@@ -371,6 +371,10 @@ EVIDENCE_NAMES = {
     "BACKSLASHES_RE", "_unescaped", "Run", "_keys", "_rows", "_run_in", "_named", "LEADING_CD_RE",
     "_bare_cd", "_chain", "_found", "SEPARATOR_RE", "_nested", "_inside_run", "WORD_EDGE",
     "_unread_run", "_wrong",
+    # 607: a pipe's stage exits, captured, kept in the record and judged by.
+    "stage_key", "CAPTURE_PROBE", "TRAP_RE", "READING_RE", "capture_joiner", "STAGE_LINE_RE",
+    "_agrees", "staged_calls", "STAGES_FIELD", "RECORD_STAGES_RE", "COMPOUND_WORDS",
+    "_final_start", "_compound", "_final_stages",
 }  # fmt: skip
 
 # 293 R1: the park (the host's busy answer, the record and its two moves) and readiness.

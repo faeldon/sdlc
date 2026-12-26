@@ -581,7 +581,10 @@ spec.
   (`sdlc-factory-command-run-<key>.sh`), so Claude Code hands every shell command the session runs
   to `factory.py command-run`. A Bash call takes the agent's slot for as long as it runs: it prints
   nothing of its wait, its output and exit pass through unchanged, and it runs in the shell the
-  Bash tool uses, so a `cd` still carries to the next call. A **slot-free read** is the exception: it
+  Bash tool uses, so a `cd` still carries to the next call. A piped call also has its final
+  pipeline's stage exits recorded, by a capture after the command in the session's stage file
+  (`sdlc-factory-command-stages-<key>.txt`, removed with the wrapper), which changes nothing the
+  command does and sets no shell option (*Shown, not said*). A **slot-free read** is the exception: it
   runs at once, taking no slot and waiting on neither slots nor memory (`slot_free()`). It is a
   call whose every simple command is on the read-only list a landing keeps for acceptance checks
   (`grep`, `cat`, `head`, `tail`, `wc`, `test`, `git log`, `git show`, `git diff` and the rest of
@@ -867,8 +870,9 @@ spec.
   failing command is its finding. A citation is matched by what ran, not by how it is worded: by
   a call that is that command or holds it as one or more of its commands, whatever folder a `cd`
   before it names.
-  The rules (whose exit a chain tells, `set -o pipefail`, a `! ` citation, a run the harness refused
-  before it started, a record never written) are `scripts/evidence.py`'s docstring.
+  The rules (whose exit a chain tells, a pipe stage's recorded exit, `set -o pipefail`, a `! `
+  citation, a run the harness refused before it started, a record never written) are
+  `scripts/evidence.py`'s docstring.
   A shell call is a `Bash` one, or a `PowerShell` one where Windows gives a session
   that tool instead: each agent that runs commands lists both, the check reads both alike, and
   close counts each by its own name (`Bash:git:push`, `PowerShell:git:push`). A verdict or

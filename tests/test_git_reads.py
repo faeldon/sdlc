@@ -203,6 +203,7 @@ RUNNERS = {("factory.py", "_git_call"), ("landing.py", "_git_run"), ("landing.py
 # The functions that start a process that can't move a ref, each with why (385 R2).
 NO_REF_MOVES = {
     ("factory.py", "_claude_version"): "`claude --version` prints a number",
+    ("factory.py", "_shell_parses"): "`<shell> -n` reads an agent's command and runs nothing",
     ("machine_pool.py", "memory_pressure"): "the platform's memory-pressure reader, no git",
     ("machine_pool.py", "memory_figures"): "the platform's memory figures (464), no git",
     ("machine_pool.py", "process_list"): "`ps`, the process list under pressure (468), no git",

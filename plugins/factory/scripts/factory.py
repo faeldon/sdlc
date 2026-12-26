@@ -9475,7 +9475,10 @@ def _claude(
     `COMMAND_WAIT` (`bash_timeouts()`); a call's own `timeout` is raised as much by a
     `PreToolUse` hook of its own, given in `--settings` (`command_timeout_hook()`, 374 R7).
     Once it ends, its stream is audited (`command_audit()`, R11), the note left in
-    `AGENT_HOLD["note"]`, and its wrappers and log are removed. Under the fallback, its
+    `AGENT_HOLD["note"]`, and its wrappers and log are removed, and so is its stage file
+    (`COMMAND_STAGES`, 607 R4), made empty before it starts and read once it ends, so its calls
+    carry the stage exits `command-run` wrote for them (`evidence.staged_calls()`); a fallback
+    session's carry none. Under the fallback, its
     environment is `child_env()` with the share of the weight `agent_hold()` holds for it for
     its whole life (355 R11), so a builder's own runs leave room for the steps beside it, and
     that weight in `MACHINE_HELD` (R7), so a `check` it runs counts it. Either way `--by
@@ -9483,21 +9486,25 @@ def _claude(
     its `Bash`."""
     slots = load_config(cwd)[0]["machine"]["slots"]
     plan = AGENT_HOLD.get("commands")
-    log = prefix = hook = None
+    log = prefix = hook = stages = None
+    staged = ""
     if plan is not None:
         key = uuid.uuid4().hex
         log = plan["where"] / COMMAND_LOG.format(key)
         prefix = plan["where"] / COMMAND_PREFIX.format(key)
         hook = plan["where"] / COMMAND_TIMEOUT_HOOK.format(key)
+        stages = plan["where"] / COMMAND_STAGES.format(key)
         timeouts = bash_timeouts()
         try:
-            prefix.write_text(command_prefix(plan, log), encoding="utf-8", newline="\n")
+            # Made empty first (607 R4): zsh's `NO_CLOBBER` refuses `>>` to a file not there.
+            stages.write_text("", encoding="utf-8", newline="\n")
+            prefix.write_text(command_prefix(plan, log, stages), encoding="utf-8", newline="\n")
             prefix.chmod(0o700)
             hook.write_text(command_timeout_hook(int(timeouts["BASH_MAX_TIMEOUT_MS"])),
                             encoding="utf-8", newline="\n")  # fmt: skip
             hook.chmod(0o700)
         except OSError as e:
-            for made in (prefix, hook):
+            for made in (prefix, hook, stages):
                 with suppress(OSError):
                     made.unlink(missing_ok=True)
             return 127, [], f"the session's command wrapper couldn't be written: {e}", None, None
@@ -9528,9 +9535,14 @@ def _claude(
                 prefix.unlink(missing_ok=True)
             with suppress(OSError):
                 hook.unlink(missing_ok=True)
+            with suppress(OSError, UnicodeDecodeError):
+                staged = stages.read_text(encoding="utf-8")
+            with suppress(OSError):
+                stages.unlink(missing_ok=True)
     replies, results = _stream(done.stdout or "")
     figures = _figures(results)
     calls = evidence.session_calls(done.stdout or "")
+    calls = None if calls is None else evidence.staged_calls(calls, staged)
     if done.returncode or not results or results[-1].get("is_error") or not replies:
         tail = (done.stderr or done.stdout or "").strip()[-500:]
         why = f"the agent session failed: {tail or 'no reply'}"
@@ -9594,6 +9606,10 @@ COMMAND_SLOTS_OFF = "sdlc-factory-command-slots-off.json"
 # Each session's Bash calls, one line each, held or slot-free (560), in the git common dir: written
 # by `command-run`, read and removed by the audit once the session ends.
 COMMAND_LOG = "sdlc-factory-command-log-{}.txt"
+# Each per-command session's stage file (607 R4), beside its log with the same key: `command-run`
+# appends a line for each piped Bash call's stage exits, which `_claude()` reads once the session
+# ends, then removes with the log.
+COMMAND_STAGES = "sdlc-factory-command-stages-{}.txt"
 # Each session's wrapper, the executable `CLAUDE_CODE_SHELL_PREFIX` names, removed with its log.
 COMMAND_PREFIX = "sdlc-factory-command-run-{}.sh"
 COMMAND_PREFIX_RE = re.compile(r"^sdlc-factory-command-run-[0-9a-f]+\.sh$")
@@ -9851,10 +9867,11 @@ def command_slots(root: Path, change: str, level: str, record: Path | None) -> d
             "version": _version_text(version)}  # fmt: skip
 
 
-def command_prefix(plan: dict, log: Path) -> str:
+def command_prefix(plan: dict, log: Path, stages: Path | None = None) -> str:
     """The wrapper a per-command session's `CLAUDE_CODE_SHELL_PREFIX` names (R3): a `sh` script
     that hands the script Claude Code gives it to this very file's `command-run`, for the plan's
-    change, its level, its folder and the session's `log`, so the wrapper, `command-run` and the
+    change, its level, its folder, the session's `log` and its `stages` file when given (607
+    R4), so the wrapper, `command-run` and the
     session's launcher are always one version's code. Claude Code runs the prefix as one path,
     never split into words, so the arguments live here. Pure but for finding `uv` on PATH."""
     words = [shutil.which("uv") or "uv", "run", "--quiet", "--script", str(FACTORY_SCRIPT),
@@ -9862,6 +9879,8 @@ def command_prefix(plan: dict, log: Path) -> str:
              "--level", plan["level"], "--log", str(log)]  # fmt: skip
     if plan["record"] is not None:
         words += ["--record", str(plan["record"])]
+    if stages is not None:
+        words += ["--stages", str(stages)]
     return f'#!/bin/sh\nexec {shlex.join(words)} -- "$@"\n'
 
 
@@ -10049,14 +10068,21 @@ def _agent_wait_problem(e: SlotWaitExpired) -> str:
 def _agent_shell(command: str) -> list[str]:
     """The argv that runs a script Claude Code handed `command-run` (R5): in the shell the Bash
     tool runs it in, `CLAUDE_CODE_SHELL`, else `SHELL`, each only when it is bash or zsh, else
-    `bash`, so the script (its snapshot, its `eval` and its `pwd`) runs as Claude Code wrote it.
+    `bash`, so the script (its snapshot, its `eval` and its `pwd`) runs as Claude Code wrote it,
+    but for a piped call's capture (`staged_script()`, 607).
     A second shell launcher beside `_sh()`, for an agent's own commands alone, never a host's
     `[commands]`, which go through `_sh()`."""
+    return [_agent_shell_path(), "-c", command]
+
+
+def _agent_shell_path() -> str:
+    """The shell `_agent_shell()` runs a script in: `CLAUDE_CODE_SHELL`, else `SHELL`, each only
+    when it is bash or zsh, else `bash`."""
     for name in ("CLAUDE_CODE_SHELL", "SHELL"):
         given = os.environ.get(name) or ""
         if PurePosixPath(given).name in ("bash", "zsh"):
-            return [given, "-c", command]
-    return ["bash", "-c", command]
+            return given
+    return "bash"
 
 
 @contextmanager
@@ -10080,19 +10106,88 @@ def command_hold(
 SED_LINES_RE = re.compile(r"[0-9]+(?:,(?:[0-9]+|\$))?p(?:;[0-9]+(?:,(?:[0-9]+|\$))?p)*")
 
 
-def tool_command(script: str) -> str | None:
-    """The agent's own command in a Bash tool's `script` (`BASH_TOOL_RE`), or None unless what
-    follows its first `eval` is exactly one word, an optional `< /dev/null` and
-    `&& pwd -P >| <file>`, the file one plain path the shell expands nothing in (560 R5). A
-    `ValueError` for a quote left open. Pure."""
+def _tool_parts(script: str) -> tuple[str, str, bool, str] | None:
+    """A Bash tool's `script` (`BASH_TOOL_RE`) as `(before, command, stdin, cwd_file)`: the text
+    before its first `eval`, the agent's own command, whether a ` < /dev/null` follows it, and
+    the file `pwd -P` is written to; None unless what follows that `eval` is exactly one word, an
+    optional `< /dev/null` and `&& pwd -P >| <file>`, the file one plain path the shell expands
+    nothing in (560 R5). A `ValueError` for a quote left open. Pure."""
     at = re.search(r"(?:^|\s)(eval\s.*)", script, re.S)
     text = at.group(1).rstrip() if at else ""
     words = shlex.split(text)
-    if words[2:4] == ["<", "/dev/null"]:
+    stdin = words[2:4] == ["<", "/dev/null"]
+    if stdin:
         del words[2:4]
     if len(words) != 7 or [words[0], *words[2:6]] != ["eval", "&&", "pwd", "-P", ">|"]:
         return None
-    return words[1] if text.endswith(f" {shlex.quote(words[6])}") else None
+    if not text.endswith(f" {shlex.quote(words[6])}"):
+        return None
+    return script[: at.start(1)], words[1], stdin, words[6]
+
+
+def tool_command(script: str) -> str | None:
+    """The agent's own command in a Bash tool's `script` (`_tool_parts()`), or None. A
+    `ValueError` for a quote left open. Pure."""
+    told = _tool_parts(script)
+    return told[1] if told else None
+
+
+def staged_script(script: str, shell: str, stages: Path) -> str:
+    """`script`, a Bash tool's, with a capture of its command's final pipeline's stage exits
+    after the command, in the eval's own word (607 R1): one brace group, joined on the command's
+    last line (`evidence.capture_joiner()`), that reads `$?` and the stage exits (`PIPESTATUS`,
+    zsh's `pipestatus` when `shell` is zsh) in one assignment, appends
+    `<evidence.stage_key()> <exit> …` to the file `stages`, and gives back the command's exit,
+    its own stderr, `set -x`'s trace of it included, sent to /dev/null. Nothing else in the
+    script moves: the text before the `eval` is kept and its ending rebuilt from its own parse
+    (`_tool_parts()`). `script` itself when no capture can follow its command, when the script
+    won't parse, or when its eval's word isn't quoted as `shlex.quote()` quotes it, since a word
+    quoted any other way would be rebuilt from a reading the shell may not share. Pure."""
+    try:
+        told = _tool_parts(script)
+    except ValueError:
+        return script
+    joiner = evidence.capture_joiner(told[1]) if told else None
+    if told is None or joiner is None:
+        return script
+    before, command, stdin, cwd_file = told
+    if not script[len(before) :].startswith(f"eval {shlex.quote(command)}"):
+        return script
+    status = "pipestatus" if PurePosixPath(shell).name == "zsh" else "PIPESTATUS"
+    key, path = evidence.stage_key(command), shlex.quote(str(stages))
+    capture = (
+        f'{{ __sdlc_stages=("$?" "${{{status}[@]}}"); __sdlc_line={key}; '
+        'for __sdlc_s in "${__sdlc_stages[@]:1}"; do __sdlc_line="$__sdlc_line $__sdlc_s"; done; '
+        f"\\builtin printf '%s\\n' \"$__sdlc_line\" >> {path} || :; "
+        '(\\builtin exit "${__sdlc_stages[@]:0:1}"); } 2>/dev/null'
+    )
+    word = shlex.quote(f"{command}{joiner}{capture}")
+    rest = " < /dev/null" if stdin else ""
+    return f"{before}eval {word}{rest} && pwd -P >| {shlex.quote(cwd_file)}"
+
+
+def _shell_parses(shell: str, command: str) -> bool:
+    """Whether `shell` reads `command`, an agent's own, with no syntax error (`-n`, which runs
+    nothing) (607 R2): a capture joined to a command the shell can't parse would change the error
+    the agent sees, the capture's own text in it, so none follows one. Read by its error, not its
+    exit: zsh's `-n` gives a negated pipe (`! a | b`) the exit of a `!` on the pipe it didn't run
+    (607 F12). False when it can't tell."""
+    try:
+        done = subprocess.run(
+            [shell, "-n", "-c", command], stdin=subprocess.DEVNULL, capture_output=True,
+            encoding="utf-8", errors="replace", timeout=10, env=child_env(),
+        )  # fmt: skip
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return done.returncode == 0 or not done.stderr.strip()
+
+
+def _note_unstaged(stages: Path, command: str) -> None:
+    """Append `command`'s key alone to the session's `stages` file: a call `command-run` ran
+    without the capture it would have made (607 F11), so a line another run of the same command
+    wrote is never read as this one's (`staged_calls()`). Nothing when it can't write."""
+    with suppress(OSError), stages.open("a", encoding="utf-8", newline="\n") as f:
+        f.write(f"{evidence.stage_key(command)}\n")
 
 
 def slot_free(script: str, root: Path, cwd: Path) -> bool:
@@ -10225,7 +10320,8 @@ def command_kind(script: str, remote: bool = False) -> str:
 
 
 def _run_unheld(command: str) -> int:
-    """A script run as it would run without the prefix, holding nothing, as the session holds
+    """A script run as it would run without the prefix, but for a piped call's capture
+    (`staged_script()`, 607), holding nothing, as the session holds
     nothing either (R2): one the harness runs through the prefix that is no Bash call (a host's
     hook, an MCP server), or a Bash call that is a slot-free read (`slot_free()`, 560)."""
     sys.stdout.flush()
@@ -10237,7 +10333,7 @@ def _run_unheld(command: str) -> int:
 @memo_call
 def cmd_command_run(
     root: Path, change: str, level: str, record: Path | None, command: str,
-    log: Path | None = None,
+    log: Path | None = None, stages: Path | None = None,
 ) -> int:  # fmt: skip
     """Run a script a per-command session's prefix hands over (R5). The Bash tool's script
     (`BASH_TOOL_RE`) is noted in the session's `log`. A slot-free read (`slot_free()`, 560) then
@@ -10248,14 +10344,26 @@ def cmd_command_run(
     `MACHINE_HELD` its weight, and exits with its exit (`128 + n` for a signal). Nothing of the
     wait is printed (R6). Past `COMMAND_WAIT` the command never runs: one line on stderr, and
     `COMMAND_BUSY_EXIT` (R7). A script that is no Bash call runs unheld and unnoted
-    (`_run_unheld()`)."""
+    (`_run_unheld()`). Told the session's `stages` file, a Bash call, slot-free or held, runs
+    with a capture of its final pipeline's stage exits (`staged_script()`, 607 R1), when its shell
+    parses the agent's command (`_shell_parses()`), else with its key alone noted there
+    (`_note_unstaged()`); all the rest is decided from `command` as handed (R3)."""
     bash = BASH_TOOL_RE.search(command) is not None
     if bash and log is not None:
         with suppress(OSError), log.open("a", encoding="utf-8", newline="\n") as f:
             f.write(f"{_utc_now()}\n")
+    run = command
+    if bash and stages is not None and stages.is_file():
+        shell = _agent_shell_path()
+        staged = staged_script(command, shell, stages)
+        told = tool_command(command)
+        if staged != command and _shell_parses(shell, told):
+            run = staged
+        elif staged != command:
+            _note_unstaged(stages, told)
     if not bash or slot_free(command, root, Path()):
         try:
-            return _run_unheld(command)
+            return _run_unheld(run)
         except OSError as e:
             print(f"{change}: the command couldn't be run: {e}", file=sys.stderr, flush=True)
             return 127
@@ -10278,7 +10386,7 @@ def cmd_command_run(
             _git_forget()
             try:
                 done = subprocess.run(
-                    _agent_shell(command),
+                    _agent_shell(run),
                     env={**child_env(machine_pool.machine_share(weight, machine["slots"])),
                          MACHINE_HELD: str(weight), **session_marker()},
                 )  # fmt: skip
@@ -10303,13 +10411,15 @@ def cmd_command_run(
     arg("--level", choices=["land", "normal"], default="normal"),
     arg("--record", help="the change folder its wait and use are recorded in"),
     arg("--log", help="the session's log of its Bash calls, which the audit reads"),
+    arg("--stages", help="the session's stage file, each piped call's stage exits (607)"),
     arg("command", nargs="+", help="the script Claude Code hands its shell prefix"),
 )
 def cli_command_run(root: Path, args) -> int:
     record = Path(args.record) if args.record else None
     log = Path(args.log) if args.log else None
+    stages = Path(args.stages) if args.stages else None
     script = args.command[0] if len(args.command) == 1 else shlex.join(args.command)
-    return cmd_command_run(Path(args.root), args.change, args.level, record, script, log)
+    return cmd_command_run(Path(args.root), args.change, args.level, record, script, log, stages)
 
 
 def holds(role: str, reply: str, task: str | None = None) -> bool:
