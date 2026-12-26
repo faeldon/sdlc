@@ -16,24 +16,59 @@ run_records = factory.run_records
 
 @pytest.mark.portable
 def test_a_report_s_skip_lines_are_read_in_every_shape_a_model_writes() -> None:
-    """R1: the reviewer bare or in backticks, in any case, after `:`, ` — ` or ` - `, each pair
-    in the report's order; a `none` line is no skip."""
+    """R1: the reviewer in backticks or in any case, after ` — ` or ` - `, each pair in the
+    report's order; a `none` line is no skip. The bare reviewer after `:` is 586's real line,
+    in `test_a_real_builder_report_reads_as_its_builder_meant`."""
     text = (
         "Built slice 1.\n\n"
-        "- SKIP REVIEW: behaviour: only README prose and a test's fixture changed\n"
         "- SKIP REVIEW: `Test` — the diff adds no requirement's test\n"
         "  - skip review: UX - no page changed\n"
         "- SKIP REVIEW: none\n"
     )
     assert run_records.skipped_reviews(text) == (
         [
-            ("behaviour", "only README prose and a test's fixture changed"),
             ("test", "the diff adds no requirement's test"),
             ("ux", "no page changed"),
         ],
         None,
     )
     assert run_records.skipped_reviews("Built it.\n") == ([], None)
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    ("report", "read"),
+    [
+        (
+            # 586's `build/round-1.md` (at `d048a465^`), copied as its builder wrote it.
+            "- SKIP REVIEW: behaviour: the diff only rewords prose and two refusal strings, whose"
+            " `tests/test_bugs.py` pins are updated; no branch or condition changes.\n",
+            [
+                (
+                    "behaviour",
+                    "the diff only rewords prose and two refusal strings, whose"
+                    " `tests/test_bugs.py` pins are updated; no branch or condition changes.",
+                )
+            ],
+        ),
+        (
+            # 590's `build/round-1.md` (at `75335430`): the tag named in prose, no skip.
+            "No decisions raised. No `- UNTESTABLE:` lines. No `- SKIP REVIEW:` lines, because"
+            " the diff touches sensitive paths (`scripts/trackers/github.py`,"
+            " `scripts/register_github.py`, `scripts/closing.py`).\n",
+            [],
+        ),
+    ],
+    ids=["586-skip-line", "590-prose-mention"],
+)
+def test_a_real_builder_report_reads_as_its_builder_meant(
+    report: str, read: list[tuple[str, str]]
+) -> None:
+    """R1 on what builders really wrote (606): a real skip line reads as its pair, its
+    backticks and closing stop kept in the reason, and the tag named in a sentence is no skip
+    and no problem."""
+    text = f"Built it.\n\n{report}\n## Evidence\n"
+    assert run_records.skipped_reviews(text) == (read, None)
 
 
 @pytest.mark.portable
