@@ -240,3 +240,42 @@ Paths: plugins/factory/scripts/landing.py
 Cost: S
 Value: med
 Raised by: 555-factory-lands-through-prs (contract)
+
+## [2026-12-26-5] [idea] The landing's yes covers its patch rounds
+
+When a landing review keeps findings or a change's own gate fails, the train runs a patch round
+itself, up to 3 per change per landing, the kept lines or the gate record as the builder's
+direction, instead of putting the change back for a second yes. Each round is reviewed by the kind
+of change it makes, always by the reviewer whose finding it fixes, beside the round check. It asks
+again only when a patch changes the terms the yes showed, and stops on a loop the records show.
+Partly reverses 456's "the landing never edits code"; autopilot still never patches.
+Theme: landing
+Raised 2026-12-26.
+
+## [2026-12-26-6] [idea] A far-behind change's conflict at train --begin goes to the resolver
+
+A change `train --begin` can't bring up to date is left out for the person today (555 on
+2026-12-26), while a conflict met while stacking goes to the train's resolver and is reviewed
+again. Treat both the same: the resolver settles the far-behind conflict, reviewed again, and the
+change stays in the train; it is left out only when the resolver can't.
+Theme: landing
+Raised 2026-12-26.
+
+## [2026-12-26-7] [idea] A marshal agent plans the landing train and rules on its patch rounds
+
+A read-only `marshal` agent, its own role, plans the stack's order at `train --begin` and rules on
+every patch round past the first, on a loop the records show, and before a resolution is patched
+again: CONTINUE, PUT BACK <change> or STOP. `train --run` checks its plan before taking any step.
+Its goal is to land what can land on the yes's terms and put back what can't.
+After: 2026-12-26-5
+Theme: landing
+Raised 2026-12-26.
+
+## [2026-12-26-8] [idea] The marshal adds ready changes with no signal to a train under way
+
+The marshal's plan may add a change that became ready mid-landing, but only one with no signal,
+which would have landed without asking; one with a signal is proposed for the next landing.
+`train --run` checks it against dependencies, the batch limit and the signals.
+After: 2026-12-26-7
+Theme: landing
+Raised 2026-12-26.
