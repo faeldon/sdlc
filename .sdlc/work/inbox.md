@@ -81,12 +81,6 @@ Left undone by 543-release-removes-a-closed-proposals-branch, carried forward wh
 See .sdlc/work/543-release-removes-a-closed-proposals-branch/notes.md in its commit.
 Raised 2026-12-24.
 
-## [2026-12-24-12] [idea] Cut AGENTS.md's Architecture section to a map of pointers
-
-AGENTS.md's `## Architecture` is at its 400-line cap (`test_agents_md_architecture_stays_a_map`), about 5,100 words that every session and every factory agent loads through CLAUDE.md. Its opening says each rule's detail lives once, where its pointer leads, but the largest blocks restate that detail: *Writes before a WAIT* (30 lines) lists all ten exceptions in full, *The factory* (30) and *Autopilot* (21) restate `factory.py`'s and `autopilot.py`'s docstrings and the factory README, *Landing through a pull request* (25) restates `closing.py`'s docstring, *Updates* (25) lists four caches whose rules `updates.py` holds, and *Modules loaded by path* (21) names every module twice. Cut each block to what a session needs to find its way, about 300 lines in all, moving any detail no docstring holds yet into the docstring it points at, and keep the 400-line cap, so the headroom absorbs open changes that add to the map together. Seen 2026-12-24, when 543, 546 and 545 stacked to 404 lines and 545 was ejected at the landing gate. Build it alone, once 545 and 549, which edit AGENTS.md, have landed; with the headroom, 2026-12-23-15's warning may no longer be needed.
-Theme: simplification
-Raised 2026-12-24.
-
 ## [2026-12-24-19] [idea] Triage with the issue register labels and grills, never copies
 
 With seeds on issues, an issue someone filed and a seed the plugin filed are the same object. Triage labels it, asks its author what is unclear, and records its verdict on the issue itself, so a teammate's machine never offers it again.
