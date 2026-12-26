@@ -325,3 +325,17 @@ code, `yes` first otherwise, so either choice is one click. The answer pushed ou
 to typed.
 Theme: landing
 Raised 2026-12-26.
+
+## [2026-12-26-19] [bug] A wait for a turn in the slot queue reads "slots full" while slots are free
+
+When several agent steps start at once (a round's reviewers, started together), each waits a few
+seconds for its turn in the machine pool's queue behind the others, and that time is charged to the
+`slots` cause, which `status` and the board word as "slots full", though most slots are free. It
+should name the wait for what it is, its place in the queue (say "waiting its turn"), and keep
+"slots full" for a pool with no slot that fits. To see it: start 7 reviewers in one message on an
+18-slot machine with 6 in use; each change's `runs/machine-waits.jsonl` shows `pool` 5–7 s, and the
+board's card says "slots full" meanwhile.
+
+Severity: low
+Paths: plugins/factory/scripts/machine_pool.py, scripts/sdlc.py, scripts/board.html
+Theme: machine
