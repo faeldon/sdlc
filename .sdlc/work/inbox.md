@@ -234,17 +234,6 @@ The person raises it; nothing changes a budget unasked.
 Theme: machine
 Raised 2026-12-26.
 
-## [2026-12-26-18] [idea] Offer both the hold and an immediate build when a change overlaps open ones, the script recommending one
-
-When a change or seed only overlaps open changes, the build question keeps `yes` first and
-leaves `yes, build once … land` as a typed answer, so the person has to know to type it (591's
-question did this, with overlaps in the same code as four changes). Show both in the dialog
-whenever an overlap exists: the hold first and marked recommended when an overlap is in the same
-code, `yes` first otherwise, so either choice is one click. The answer pushed out of the four goes
-to typed.
-Theme: landing
-Raised 2026-12-26.
-
 ## [2026-12-26-19] [bug] Agents may use only 6 of 18 slots, held back for a local gate that now runs remotely, and status hides it
 
 Agent steps may lock only the slots a local gate leaves (`slot_range()`: the top
