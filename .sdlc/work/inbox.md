@@ -163,13 +163,3 @@ Raised 2026-12-26.
 Left undone by 610-trust-what-is-committed-and-trusted, carried forward when it landed: `there()` matches too much: `post_verdict()`'s is `number in verdicts(home)`, any verdict on the issue, and `post_notes()`'s is `ident in seen["notes"]`, any notes for the entry. A run stopped after `sending` but before a *new* verdict (or new notes) was posted, on an issue that already holds an older one, reads the older as this one and never posts it. `there()` should compare the parsed verdict (or the notes' text) with what this call posts. Outside the named function, so left here.
 See .sdlc/work/610-trust-what-is-committed-and-trusted/notes.md in its commit.
 Raised 2026-12-26.
-
-## [2026-12-27-1] [nit] the new test isn't marked `@pytest.mark.portable` the way the intent's Outcome asks (unless the module marks it portable as a whole), so CI's Windows job might skip the one platform where the bug happens
-
-Raised by the security review of 612-tracker-sends-bodies-as-bytes, round 1: tests/test_windows.py:257: the new test isn't marked `@pytest.mark.portable` the way the intent's Outcome asks (unless the module marks it portable as a whole), so CI's Windows job might skip the one platform where the bug happens
-
-Theme: tests
-Paths: tests/test_windows.py
-Cost: S
-Value: med
-Raised by: 612-tracker-sends-bodies-as-bytes (contract)
