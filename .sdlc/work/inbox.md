@@ -307,19 +307,6 @@ Severity: low
 Paths: plugins/factory/scripts/factory.py, .github/workflows/gate.yml, tests/remote_gate.py
 Theme: machine
 
-## [2026-12-26-29] [bug] An approving hold voids itself while the change it waits on is mid-landing
-
-A hold waiting on a change that a landing train has taken in, but not yet closed, reads that change as
-"names no open or closed change" (`dep_states()` gives `unknown`), so `release_state()` releases it
-with `starts: false` and the person's yes is voided. On 2026-12-26, 596's "yes, draft the spec once
-581 land" was voided at 581's commit step; nothing ran, but the yes must be given again. A change in a
-train should still read as `waits` until its Close commit. Holds on 589, 591, 597 and 598 are exposed
-the same way.
-
-Severity: med
-Paths: plugins/factory/scripts/holding.py
-Theme: landing
-
 ## [2026-12-26-25] [idea] patch-mend for a train round's unreadable arbiter verified.md
 
 Left undone by 581-landing-yes-covers-patch-rounds, carried forward when it landed: A train round whose arbiter writes a `verified.md` the script can't read stops the train (`cause` `patch`) rather than mending it once, as a landing round's `mend` does. A `patch-mend` for the arbiter's own reply would keep the train going.
