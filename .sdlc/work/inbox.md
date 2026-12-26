@@ -339,3 +339,17 @@ should show it (`agents 6 of 6`).
 Severity: med
 Paths: scripts/run_records.py, plugins/factory/scripts/machine_pool.py, scripts/sdlc.py, scripts/board.html
 Theme: machine
+
+## [2026-12-26-24] [bug] A private term outside a change folder passes a remote gate and lands
+
+`tests/test_nothing_local.py` reads its private terms from `.sdlc/terms.local`, which is
+gitignored and so absent on GitHub's runner, where round and landing gates now run first. There
+it checks only its generic patterns. The landing's own leak scan (`train.leak_lines()`) reads only
+the change folders. So a private term written into code or docs elsewhere passes a green landing
+gate, and the next push publishes it. To see it: put a term from `.sdlc/terms.local` in a doc a
+change edits, and land it through a remote gate; `./check.sh` run locally refuses it. A fix:
+run that test locally after a remote landing gate passes, or scan the whole diff at landing.
+
+Severity: high
+Paths: tests/test_nothing_local.py, plugins/factory/scripts/train.py, tests/remote_gate.py
+Theme: machine
