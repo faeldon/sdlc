@@ -172,14 +172,6 @@ Left undone by 564-bisect-by-failing-tests, carried forward when it landed: The 
 See .sdlc/work/564-bisect-by-failing-tests/notes.md in its commit.
 Raised 2026-12-25.
 
-## [2026-12-25-22] [idea] The remote gate splits its shards by measured test time
-
-The remote gate splits tests into its four shards greedily by file size, and a gate waits on its
-slowest shard: on 2026-12-25 shard 3's pytest ran 363 s and shard 4's 196 s. Splitting by each
-test file's measured time would bring every remote gate down toward the mean.
-Theme: gates-on-github
-Raised 2026-12-25.
-
 ## [2026-12-25-19] [idea] Check whether a remote-taken round gate's `Changed:` digest matches the landing's paths for hosts that set `land_rest`
 
 Left undone by 571-builder-check-runs-remote-first, carried forward when it landed: A round attempt taken from a remote `check` carries the `Changed:` digest of the paths the remote was told before the builder's report existed, so a landing's own changed paths (which hold `build/round-N.md`) won't match it and `land_rest_for()` runs the full `check` instead. That is safe, and this repo sets no `land_rest`. Not checked: whether a gate's own round attempt fares any better once reviews are written after it. Worth a look for a host that sets `land_rest`.
@@ -289,3 +281,14 @@ already made (579 on 2026-12-26 cited six piped commands and needed a mend). Che
 mend causes falling over the next builds; pipefail in the agent's shell is the fallback if they don't.
 Theme: evidence
 Raised 2026-12-26.
+
+## [2026-12-25-24] [nit] prune deleted files from the kept times in keep_times()
+
+Left undone by 576-shards-split-by-time, filed as a nit when it landed: The kept times file never drops a file that was deleted or renamed: its old entry stays, carried in every scratch commit and never read by `split()`, which weighs only the files the tree has. Harmless at today's size; prune to the tree's test files in `keep_times()` if it ever grows noticeably.
+See .sdlc/work/576-shards-split-by-time/notes.md in its commit.
+
+Theme: robustness
+Paths: tests/remote_gate.py
+Cost: S
+Value: low
+Raised by: 576-shards-split-by-time
