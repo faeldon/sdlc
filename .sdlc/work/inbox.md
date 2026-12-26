@@ -182,12 +182,6 @@ Left undone by 558-register-on-github-issues, carried forward when it landed: R8
 See .sdlc/work/558-register-on-github-issues/notes.md in its commit.
 Raised 2026-12-26.
 
-## [2026-12-26-3] [idea] Count bug retirements on issues in retro once it reads issue history
-
-Left undone by 558-register-on-github-issues, carried forward when it landed: Bug retirements on issues carry no `Sdlc-Retired:` trailer (no commit), so retro counts none until 2026-12-24-20 reads issue history: the spec left this open for the person.
-See .sdlc/work/558-register-on-github-issues/notes.md in its commit.
-Raised 2026-12-26.
-
 ## [2026-12-26-4] [bug] A change the train leaves out at begin never shows under Needs you
 
 When `train --begin` leaves a change out (a conflict with main that git can't settle), `status` and
