@@ -19,8 +19,8 @@ nothing that writes.
 The change folder and round in the prompt, with the round's `- CHANGE:` lines, each numbered with
 its role (`- C1: code: …`), and from the factory's script: `untouched` (changes on a path this
 change doesn't touch), `repeats` (changes an earlier round already answered) and `settled` (what
-those answers were). Read `intent.md`, `spec.md` (Tier 2) and `plan.md`, then the code each change
-names, and the diff (`git diff`, `git status`: the work is uncommitted by design).
+those answers were). Read `intent.md`, `spec.md` (Tier 2) and `plan.md` when there is one, then the
+code each change names, and the diff (`git diff`, `git status`: the work is uncommitted by design).
 
 A landing round's change is committed: read the diff its prompt names, from the commit the
 round rebased it onto, never one against the base branch as it is now, which may hold commits

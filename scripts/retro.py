@@ -1809,7 +1809,9 @@ def spec_view(home: Path, changes: list[dict]) -> dict:
                 counts = sdlc.run_records.spec_counts(show, listing)
                 folder = f"{sdlc.work_rel(home)}/{rec['name']}"
                 counts = sdlc.with_hand_spec(counts, home, rec["sha"], folder)
-                line = sdlc.metrics.spec_line(show("spec.md"), counts, 2)
+                plan = show("plan.md")
+                written = isinstance(plan, str) and not sdlc.unfilled_text(plan, "plan.md")
+                line = sdlc.metrics.spec_line(show("spec.md"), counts, 2, written)
                 fields = (sdlc.metrics.parse_trailers(line) or {}).get("spec") if line else None
                 if fields is None:
                     missing["no spec.md"] += 1

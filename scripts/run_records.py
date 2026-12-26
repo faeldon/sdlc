@@ -54,7 +54,6 @@ import hashlib
 import json
 import re
 import tempfile
-import time
 from collections import Counter
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -199,8 +198,7 @@ STOPPED = Path("runs") / "stopped.md"
 STOPPED_RE = re.compile(r"^STOPPED: (mend|rerun|ship|parked|reask|hand)\s*$")
 NEXT_RE = re.compile(r"^NEXT: (.+?)\s*$")
 PROBLEM_RE = re.compile(r"^- PROBLEM: (.+?)\s*$")
-# The step a run's last `verdicts --record` read, and the longest an agent session can run: what
-# `first_build()` reads to tell a builder writing `plan.md` right now from a stale run.
+# The step a run's last `verdicts --record` read.
 STEP = Path("runs") / "step.md"
 STEP_RE = re.compile(r"^STEP: ([a-z]+)\s*$")
 # A run stopped early (`early_stop()`): each `- STUCK:` line a change kept two rounds running;
@@ -265,7 +263,7 @@ UNRUN_CHANGED = (
 # The steps that pause a run for the person, each recorded with `AFTER:`, the step it paused at.
 PAUSES = ("decide", "move", "amend", "rewrite", "upgrade", "spec")
 # A run upgraded to Tier 2 part way: `build/round-<P>.upgraded.md`, round P the upgraded run's
-# first, which `upgraded_build()` reads.
+# first, which `upgraded()` reads.
 UPGRADED_FILE_RE = re.compile(r"^round-(\d+)\.upgraded\.md$")
 # The step a landing is at, written by each landing command as it starts (`factory.py`'s
 # `_record_land()`): a `stop`, and a train's `eject`, name the step it stopped after and why.
@@ -801,29 +799,6 @@ def train_members(text: str) -> list[dict] | None:
     return found
 
 
-def first_build(folder: Path) -> bool:
-    """Whether a factory run's first build is under way in `folder`, so its builder is writing
-    `plan.md` now: a builder session started less than `AGENT_TIMEOUT` ago (no session outlives
-    it), no builder report yet, no stop recorded, and `runs/step.md` absent (a fresh run builds
-    before its first `verdicts --record`) or naming `build` at round 1. Never raises: a file that
-    won't read is no live build, so `vet` reports as it would without the factory."""
-    try:
-        started = (folder / BUILDER_SESSIONS).stat().st_mtime
-        if time.time() - started >= AGENT_TIMEOUT:
-            return False
-        if any((folder / "build").glob("round-*.md")) or (folder / STOPPED).exists():
-            return False
-        step = folder / STEP
-        if not step.exists():
-            return True
-        lines = step.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return False
-    first = STEP_RE.match(lines[0]) if lines else None
-    rounds = [m.group(1) for m in map(ROUND_RE.match, lines) if m]
-    return bool(first) and first.group(1) == "build" and (rounds or [""])[0] in ("", "1")
-
-
 def upgraded(folder: Path) -> bool:
     """Whether a factory run in `folder` was upgraded to Tier 2 part way: any
     `build/round-<P>.upgraded.md`, so its factory run, not a hand, drafts its spec (401). Never
@@ -834,32 +809,24 @@ def upgraded(folder: Path) -> bool:
         return False
 
 
-def upgraded_build(folder: Path) -> bool:
-    """Whether a factory run upgraded to Tier 2 is building its first round, P, in `folder`, so
-    its resumed builder is rewriting `plan.md` now: `first_build()`'s rule for round P. An upgrade
-    record for P, no `build/round-<P>.md`, no stop recorded, and `runs/step.md` naming `build` at
-    round P, written less than `AGENT_TIMEOUT` ago (the builder is resumed, so its session file is
-    as old as round 1). Never raises: a file that won't read is no live build."""
+def built_by(folder: Path) -> str:
+    """Whose build change folder `folder` holds (597): `"factory"` once a builder session has
+    started (`BUILDER_SESSIONS` is a file, written as the session starts and committed with the
+    folder), else `"hand"`. A seed's spec records alone build nothing. Never raises: a folder that
+    can't be read is `"hand"`."""
     try:
-        rounds = [
-            int(m.group(1))
-            for m in (UPGRADED_FILE_RE.match(p.name) for p in (folder / "build").iterdir())
-            if m
-        ]
-        if not rounds:
-            return False
-        n = max(rounds)
-        if (folder / "build" / f"round-{n}.md").exists() or (folder / STOPPED).exists():
-            return False
-        step = folder / STEP
-        if time.time() - step.stat().st_mtime >= AGENT_TIMEOUT:
-            return False
-        lines = step.read_text(encoding="utf-8", errors="replace").splitlines()
+        return "factory" if (folder / BUILDER_SESSIONS).is_file() else "hand"
     except OSError:
-        return False
-    first = STEP_RE.match(lines[0]) if lines else None
-    found = [m.group(1) for m in map(ROUND_RE.match, lines) if m]
-    return bool(first) and first.group(1) == "build" and (found or [""])[0] == str(n)
+        return "hand"
+
+
+def plan_owed(folder: Path, stage: str | None, shipping: bool) -> bool:
+    """Whether a Tier 2 change in `folder` owes `plan.md` (597): at a stage the table's
+    `owes_plan` names, or whatever its stage when `shipping`, and only for a build `owes_plan_by`
+    names (`built_by()`). The one reading of the rule, for `sdlc.py`'s `artifact_gaps()`, `vet`,
+    `status` and the board."""
+    due = shipping or stage in STAGE_LIFECYCLE["owes_plan"]
+    return due and built_by(folder) in STAGE_LIFECYCLE["owes_plan_by"]
 
 
 def builder_started(folder: Path) -> float | None:
@@ -1552,8 +1519,10 @@ def member_state(train: dict | None, name: str) -> str | None:
 # stage its line says, since nothing moves that line between `plan` and `shipped`. `stays` is each
 # stage a command may run in without moving it. The guards, each read where its step is taken:
 # `starts` (a build) and `holds` by tier and stage, `patches` (a patch round), `prechecks`, `lands`
-# and `closes`; `owes_spec` and `owes_plan` are the stages a Tier 2 owes each file at. Where a
-# restart or an upgrade may begin is `starts_from()`. `tests/test_stage_lifecycle.py`.
+# and `closes`; `owes_spec` and `owes_plan` are the stages a Tier 2 owes each file at, and
+# `owes_plan_by` the builds that owe the plan (`built_by()`, 597): a factory build's is its
+# builder's choice. Where a restart or an upgrade may begin is `starts_from()`.
+# `tests/test_stage_lifecycle.py`.
 _OPEN = ("plan", "spike", "design", "build", "test", "ship")
 STAGE_LIFECYCLE = {
     "states": (*_OPEN, "shipped", "dropped"),
@@ -1584,6 +1553,7 @@ STAGE_LIFECYCLE = {
     "prechecks": ("build",),
     "owes_spec": ("design", "build", "test", "ship", "shipped"),
     "owes_plan": ("build", "test", "ship", "shipped"),
+    "owes_plan_by": ("hand",),
     "lands": ("test", "shipped"),
     "closes": ("shipped", "dropped"),
 }  # fmt: skip

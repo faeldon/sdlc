@@ -988,8 +988,10 @@ on a line of its own naming the skill step that supplies it:
   line of the intent template's `<…>` prompts left in it outside a code fence. A Tier 2's
   `spec.md` once its stage owes one (from `design`), and always at ship: written, no template
   prompt line outside a fence, and at least one numbered requirement under `## Requirements`; its
-  `plan.md` once its stage owes one (from `build`), and always at ship, written, but while the
-  factory is still writing it.
+  `plan.md` once its stage owes one (from `build`), and always at ship, written, for a change built
+  by hand. A factory build's plan is its builder's choice, owed by no stage: once a builder session
+  is recorded (`runs/builder.sessions`), a missing or unfilled plan is no gap, and `status` and the
+  board leave an unfilled one out.
 - **`close`**, the same at ship's bar, and each entry the change's `entries.md` holds, only before
   its merge: a rerun past the merge finishes, and a dropped change is never checked.
 - **`inbox-commit`**, each entry it files or changes: a `[bug]`'s `Severity:` (one of the process
@@ -1165,9 +1167,9 @@ resolved, those included, are recorded in the change's `conflicts.md` and named 
 and `sdlc.py resolve <NNN> --abort` puts the worktree back until ship commits. Anything else `base`
 refuses stops ship, untouched, for the person. A Tier 1 change that turns out to need a spec is
 upgraded in place with `sdlc.py upgrade <NNN>`, from its own worktree, at `stage: plan` or `build`:
-it sets `tier: 2` and `stage: plan` by editing those lines, scaffolds `spec.md` and `plan.md` from
-your templates where they are missing (a file there already is kept), and refuses on the base
-branch, at any other stage, or for a change already at Tier 2. It is one-way: there is no
+it sets `tier: 2` and `stage: plan` by editing those lines, scaffolds `spec.md` alone from your
+template where it is missing (a `spec.md` or `plan.md` there already is kept), and refuses on the
+base branch, at any other stage, or for a change already at Tier 2. It is one-way: there is no
 downgrade. The factory runs it when the person's answer to a blocking decision starts `upgrade
 to Tier 2` (`plugins/factory/README.md`). Once a change
 lands, `/sdlc:close` takes its folder off `main` in a commit of its own, so `.sdlc/work/` never
@@ -3561,7 +3563,7 @@ never unchanged.
 Where a Tier 2 spec failed goes on the line after it, on each Tier 2 change's `Close` commit (never
 a dropped one's): `Sdlc-Spec: requirements=<n> model=<m> revisions=<n> drift=<lines>
 drift_reqs=<n> drift_ids=R<a>,R<b> untestable=<n> escalations=<n> escalations_cited=<n>
-restarts=<n> restarts_cited=<n>`, read from the change's branch alone, so a change measured from
+restarts=<n> restarts_cited=<n> plan=<0|1>`, read from the change's branch alone, so a change measured from
 history gets it too. `requirements` counts the `R<n>.` items of `spec.md`'s `## Requirements`
 (its top-level `<n>.` items when it has none). `model` is the spec-writer's, from its
 `runs/costs.jsonl` rows (`,`-joined when it ran on several), `unknown` for a run that recorded
@@ -3581,7 +3583,10 @@ distinct requirements the builder reports marked `UNTESTABLE`; `escalations` the
 `DECISION: ESCALATE`s, current and archived, and `escalations_cited` those whose reasons or
 *Reconsider the approach* section name one of the spec's requirement ids as a whole word (a ledger
 `D<n>` or an id the spec doesn't hold never counts); `restarts` and `restarts_cited` the restarts,
-and those whose archived decision cited one. A field that can't be known is left out, never 0.
+and those whose archived decision cited one. `plan` is 1 when the branch's `plan.md` is written
+(not the template) and 0 otherwise, so a factory build that landed without one shows; a line
+closed before it was recorded has none, which reads as unrecorded. A field that can't be known
+is left out, never 0.
 Numbers, model words and `R<n>` ids only. When building it fails, the line is left out and
 `Sdlc-Coverage` gains ` spec=failed`; the close still lands.
 

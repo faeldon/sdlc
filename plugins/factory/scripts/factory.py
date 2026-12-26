@@ -2257,7 +2257,7 @@ def build_question(start: dict, check: str | None, sensitive: list[str]) -> str:
     elif upgraded:
         opening = (
             f"Write this spec and carry on {change}'s factory run as Tier 2: the builder, "
-            f"resumed, rewrites plan.md against it and builds round {upgraded['round']}"
+            f"resumed, builds round {upgraded['round']} to it"
         )
     elif start.get("spec"):
         opening = (
@@ -2523,8 +2523,8 @@ def build_short(start: dict, check: str | None) -> tuple[str, list[str]]:
         )
     elif upgraded:
         opening = (
-            f"Yes writes this spec and carries on {change} as Tier 2: the builder rewrites "
-            f"plan.md against it and builds round {upgraded['round']}."
+            f"Yes writes this spec and carries on {change} as Tier 2: the builder builds "
+            f"round {upgraded['round']} to it."
         )
     elif start.get("spec"):
         opening = (
@@ -8031,7 +8031,7 @@ def cmd_upgrade(root: Path, ident: str) -> int:
     decision said so: refused unless `verdicts` names `upgrade`. Writes
     `build/round-<P>.upgraded.md`, `P` one past the newest round built or reviewed, then runs
     `sdlc.py upgrade` of this factory's own version, which sets `tier: 2` and `stage: plan` and
-    scaffolds what a Tier 2 owes. The record first, so a rerun after a stop between the two
+    scaffolds the spec. The record first, so a rerun after a stop between the two
     finishes the same upgrade, writing no second record. Commits nothing."""
     state, refusal = run_state.loop_state(root, ident, None)
     if refusal:

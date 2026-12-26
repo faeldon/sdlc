@@ -1750,12 +1750,7 @@ def test_upgrade_writes_the_record_then_the_tier(tmp_path, capsys) -> None:
     code, out = _upgrade(root, capsys)
     assert code == 0, out
     assert (out["change"], out["round"], out["decision"]) == (NAME, 2, "D1")
-    assert (out["tier"], out["stage"], out["created"], out["kept"]) == (
-        2,
-        "plan",
-        ["spec.md", "plan.md"],
-        [],
-    )
+    assert (out["tier"], out["stage"], out["created"], out["kept"]) == (2, "plan", ["spec.md"], [])
     assert (folder / "build" / "round-2.upgraded.md").read_text() == "UPGRADED: D1\n"
     meta = factory.run_records.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
     assert (meta["id"], meta["tier"], meta["stage"]) == ("008", "2", "plan")
@@ -1913,7 +1908,7 @@ def test_the_upgraded_build_resumes_the_builder_into_round_p(tmp_path, capsys, c
     assert argv[-2:] == ["--resume", "s-1"], "resumed, never a new session"
     prompt = argv[1]
     assert "D1" in prompt and "Upgrade to Tier 2: keep 30 days" in prompt
-    assert "Tier 2" in prompt and "spec.md" in prompt and "plan.md" in prompt
+    assert "Tier 2" in prompt and "spec.md" in prompt and "plan.md" not in prompt
     assert "round 2" in prompt and "test first" in prompt
     assert (folder / "build" / "round-2.md").read_text().startswith("the report")
     assert (folder / "build" / "round-1.md").read_bytes() == first, "never added to round 1"

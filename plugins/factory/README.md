@@ -116,8 +116,10 @@ What stays deterministic, and the person's, is manual mode's:
 
 - **The stages.** `factory.py` refuses a step the change's tier and `stage:` don't allow, and
   moves `stage:` only as far as `test`: `shipped` is `sdlc.py ship`'s alone.
-- **The artifacts.** The agents write the same `spec.md`, `plan.md` and code a person would, in
-  the same folder, and `sdlc.py vet` vets them the same way.
+- **The artifacts.** The agents write the same `spec.md` and code a person would, in the same
+  folder, and `sdlc.py vet` vets them the same way. A `plan.md` is the builder's choice: once a
+  builder session is recorded, `vet`, ship and the landing owe none, and the reviewers and the
+  approver read it when there is one.
 - **The depth of review.** It comes from the diff against the base branch's `[review] sensitive`,
   read by the script, never judged by an agent, so a change can't lighten its own review.
 - **The approvals.** The supervisor starts nothing before its one WAIT (the spec and the run; a
@@ -399,10 +401,10 @@ itself, so neither ever dirties a checkout.
   put `/sdlc-factory:review` on a `/schedule` routine: it still stops at its approval.
 
 The agents never commit, push or merge, and the run stops if `HEAD` moves; only the landing
-commits, through `sdlc`'s own ship, and pushes, through its close. **Under the factory,
-the builder's `plan.md` is accepted by your approval of the run**, not read by you in plan mode
-first. That is the trade this layer makes; the reviewers check the build against the plan and the
-spec.
+commits, through `sdlc`'s own ship, and pushes, through its close. **Under the factory, no plan
+is read by you in plan mode first**: the builder writes a `plan.md` only if it helps, and your
+approval of the run accepts it unseen. That is the trade this layer makes; the reviewers check the
+build against the spec, and against the plan when there is one.
 
 ## Rounds that converge
 
@@ -851,13 +853,13 @@ spec.
   than its Approach, it raises a blocking decision offering `upgrade to Tier 2`. If your answer
   starts with those words, `verdicts` names `upgrade`, and `factory.py upgrade` writes
   `build/round-<P>.upgraded.md` and has `sdlc`'s own `sdlc.py upgrade` set `tier: 2` and `stage:
-  plan` and scaffold `spec.md` and `plan.md` where they are missing, keeping a plan the builder
-  wrote. `verdicts` then names `spec`: the spec-writer drafts it, told the upgrade and that the
-  build so far is in the worktree, and the run asks you to approve it as its WAIT's question
-  does, before anything builds on it. The builder that raised it is then resumed for round P,
-  rewrites `plan.md` against the approved spec, and builds to it. Round P is gated, reviewed
-  against the spec and decided like any, its round limit counted from P. Nothing is moved by
-  hand. A change is upgraded once and never back, and `fresh` holds an upgraded run where it is.
+  plan` and scaffold `spec.md` where it is missing, keeping a plan the builder wrote and scaffolding
+  none. `verdicts` then names `spec`: the spec-writer drafts it, told the upgrade and that the build
+  so far is in the worktree, and the run asks you to approve it as its WAIT's question does, before
+  anything builds on it. The builder that raised it is then resumed for round P and builds to the
+  approved spec. Round P is gated, reviewed against the spec and decided like any, its round limit
+  counted from P. Nothing is moved by hand. A change is upgraded once and never back, and `fresh`
+  holds an upgraded run where it is.
 - **Shown, not said.** Every builder report and resolver report ends with `## Evidence`: each
   command its claims rest on, cited as `$ <command>`. The agent never copies an exit or output:
   after each run, `agent` writes every shell call the session ran, from its own stream, into the
@@ -1193,7 +1195,7 @@ to read:`, and your yes ticks it `→ decided: seen at landing` and lists it in 
 | agent | does | can change files |
 |---|---|---|
 | `spec-writer` | drafts `spec.md`, filed in `runs/` for you to approve, copied after your yes | no |
-| `builder` | writes `plan.md` and the code, test first, in slices; reworks | yes |
+| `builder` | writes the code, test first, in slices, and a `plan.md` if it helps; reworks | yes |
 | `reviewer-code` | correctness against the spec, contract, readability, cost | no |
 | `reviewer-security` | trust boundaries, injection, authz, secrets, dependencies | no |
 | `reviewer-test` | every requirement proven by a test that can fail; reads `checks.md`, never runs it | no |
@@ -1984,9 +1986,10 @@ notes both keep:
 
 - **The files a run leaves in a change's folder**, among them `runs/ready-waits.jsonl`'s
   `precheck` rows and its handback row, which close reads from the branch for `wait_handed`
-  (`run_records.handbacks()`, 518), and, for the hand gate, the base branch's
-  `[machine] slots` (never `gate_jobs`, which is no longer read: `[machine] slots` replaces it) and
-  the machine slots' lock files (`_machine_at()`, `_hand_slot()`).
+  (`run_records.handbacks()`, 518), `runs/builder.sessions`, whose presence makes a Tier 2's
+  `plan.md` its builder's choice (`run_records.built_by()`, 597), and, for the hand gate, the base
+  branch's `[machine] slots` (never `gate_jobs`, which is no longer read: `[machine] slots`
+  replaces it) and the machine slots' lock files (`_machine_at()`, `_hand_slot()`).
 - **The base branch's `factory.toml`**, for setup's drift of the keys the factory is dropping or
   has dropped (`FACTORY_KEYS`, `_factory_drift()`, pinned to its `REMOVED_KEYS`, and its copy of
   `key_line()`, pinned).

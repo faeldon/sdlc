@@ -268,23 +268,67 @@ def test_a_plan_left_as_the_template_is_a_gap(tmp_path: Path) -> None:
     assert _gaps(folder) == [("plan", "plan.md is still the template")]
 
 
-@pytest.mark.parametrize(
-    ("stage", "first", "upgraded", "gap"),
-    [("build", True, False, False), ("build", False, True, False), ("test", True, True, True)],
-    ids=["first-build", "upgraded-build", "past-build"],
-)
-def test_a_plan_the_factory_is_still_writing_is_no_gap(
-    tmp_path: Path, monkeypatch, stage, first, upgraded, gap
-) -> None:
-    """A plan still the template is the factory's builder writing it, in a run's first build or
-    an upgraded run's round, at `stage: build` alone; past it, a gap (502 R18)."""
-    folder = _change(tmp_path, 2, stage)
-    template = (ROOT / "templates" / "plan.md").read_text(encoding="utf-8")
-    (folder / "plan.md").write_text(template, encoding="utf-8")
-    monkeypatch.setattr(sdlc.run_records, "first_build", lambda folder: first)
-    monkeypatch.setattr(sdlc.run_records, "upgraded_build", lambda folder: upgraded)
-    want = [("plan", "plan.md is still the template")] if gap else []
-    assert _gaps(folder, "vet") == want
+def _plan_repo(tmp_path: Path, stage: str, plan: str, by: str) -> tuple[Path, Path]:
+    """A Tier 2 change at `stage` in a repo, its `plan.md` `written`, the `template` or `none`,
+    built by `factory` (a builder session) or by `hand` (only a seed's spec records)."""
+    root, folder = _repo(tmp_path, 2)
+    _edit(folder, "intent.md", "stage: build", f"stage: {stage}")
+    (folder / "runs").mkdir()
+    (folder / sdlc.run_records.SPEC_SESSIONS).write_text("s0\n", "utf-8", newline="\n")
+    if by == "factory":
+        (folder / sdlc.run_records.BUILDER_SESSIONS).write_text("s1\n", "utf-8", newline="\n")
+    if plan == "none":
+        (folder / "plan.md").unlink()
+    elif plan == "template":
+        template = (ROOT / "templates" / "plan.md").read_text(encoding="utf-8")
+        (folder / "plan.md").write_text(template, "utf-8", newline="\n")
+    return root, folder
+
+
+def _plan_problems(root: Path) -> list[tuple[str, str]]:
+    """What `vet` reports of `plan.md`, as `(kind, detail)`."""
+    found = sdlc.analyze(root)["problems"]
+    return [(p["kind"], p["detail"]) for p in found if "plan.md" in p["detail"]]
+
+
+@pytest.mark.parametrize("stage", ["build", "test", "ship"])
+@pytest.mark.parametrize("plan", ["none", "template"])
+def test_a_factory_build_owes_no_plan(tmp_path: Path, stage: str, plan: str) -> None:
+    """597 R3: a Tier 2 the factory builds owes no plan at any stage or at ship's bar, with none
+    written or the scaffold left, and `vet` reports none."""
+    root, folder = _plan_repo(tmp_path, stage, plan, "factory")
+    for at in ("sync", "ship", "vet"):
+        assert [g for g in sdlc.artifact_gaps(folder, root, at) if g["field"] == "plan"] == [], at
+    assert _plan_problems(root) == []
+
+
+@pytest.mark.parametrize("stage", ["build", "test", "ship"])
+@pytest.mark.parametrize("plan", ["none", "template"])
+def test_a_hand_build_still_owes_its_plan(tmp_path: Path, stage: str, plan: str) -> None:
+    """597 R4: a Tier 2 built by hand, a seed's spec records in its folder included, is refused
+    its missing or scaffolded plan at every stage that owes it and at ship's bar, and `vet`
+    reports it."""
+    root, folder = _plan_repo(tmp_path, stage, plan, "hand")
+    gap = "no plan.md" if plan == "none" else "plan.md is still the template"
+    for at in ("sync", "ship", "vet"):
+        assert [g["detail"] for g in sdlc.artifact_gaps(folder, root, at)] == [gap], at
+    want = (
+        ("missing artifact", f"tier 2 at stage: {stage} has no plan.md")
+        if plan == "none"
+        else ("unfilled artifact", f"plan.md is still the template at stage: {stage}")
+    )
+    assert _plan_problems(root) == [want]
+
+
+def test_plan_owed_follows_the_table(tmp_path: Path, monkeypatch) -> None:
+    """597 R2: who owes the plan is the table's `owes_plan_by`, read by `plan_owed()` alone: a
+    factory build named there owes it again, in `artifact_gaps()` and in `vet`."""
+    root, folder = _plan_repo(tmp_path, "test", "none", "factory")
+    assert _gaps(folder, "vet") == [] and _plan_problems(root) == []
+    table = sdlc.run_records.STAGE_LIFECYCLE
+    monkeypatch.setitem(table, "owes_plan_by", (*table["owes_plan_by"], "factory"))
+    assert _gaps(folder, "vet") == [("plan", "no plan.md")]
+    assert _plan_problems(root) == [("missing artifact", "tier 2 at stage: test has no plan.md")]
 
 
 def test_a_spec_the_spec_writer_drafted_passes(tmp_path: Path) -> None:
@@ -375,6 +419,51 @@ def test_ship_refuses_an_intent_without_origin_and_writes_nothing(tmp_path, caps
     assert "origin: missing" in capsys.readouterr().err
     assert (folder / "intent.md").read_bytes() == before
     assert _git(root, "diff", "--cached", "--name-only") == ""
+
+
+def _branch_change(tmp_path: Path, by: str, plan: str) -> tuple[Path, Path]:
+    """A Tier 2 change at `stage: test` on its own branch, built by `factory` or `hand`, its
+    `plan.md` `none` or `written`."""
+    root = tmp_path / "repo"
+    root.mkdir(parents=True)
+    (root / "README.md").write_text("a repo\n", "utf-8", newline="\n")
+    (root / ".sdlc").mkdir()
+    (root / ".sdlc" / "PRODUCT.md").write_text(PRODUCT, "utf-8", newline="\n")
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "init")
+    _git(root, "checkout", "-q", "-b", "042-keep-drafts")
+    folder = _change(root, 2, "test")
+    _edit(folder, "intent.md", "impact:\n", "impact: minor\n")
+    findings = "# Findings\n\n> Nothing to fix.\n> Behaviour check: skipped, no command\n"
+    (folder / "findings.md").write_text(findings, "utf-8", newline="\n")
+    if by == "factory":
+        (folder / "runs").mkdir()
+        (folder / sdlc.run_records.BUILDER_SESSIONS).write_text("s1\n", "utf-8", newline="\n")
+    if plan == "none":
+        (folder / "plan.md").unlink()
+    return root, folder
+
+
+@pytest.mark.parametrize("plan", ["none", "written"])
+def test_ship_commits_a_factory_tier_2_with_no_plan(tmp_path, capsys, plan) -> None:
+    """597 R5, R6: ship stages a Tier 2 the factory built with no plan, and a plan its builder
+    wrote with the change; a hand-built one with no plan is refused, naming the plan."""
+    root, folder = _branch_change(tmp_path, "factory", plan)
+    assert sdlc.cmd_ship(root, "042") == 0, capsys.readouterr().err
+    assert "stage: shipped" in (folder / "intent.md").read_text(encoding="utf-8")
+    staged = _git(root, "diff", "--cached", "--name-only").splitlines()
+    rel = ".sdlc/work/042-keep-drafts"
+    assert f"{rel}/spec.md" in staged
+    assert (f"{rel}/plan.md" in staged) == (plan == "written"), staged
+    if plan == "written":
+        return
+    hand_root, hand = _branch_change(tmp_path / "hand", "hand", "none")
+    capsys.readouterr()
+    assert sdlc.cmd_ship(hand_root, "042") == 1
+    assert "042-keep-drafts/plan.md: no plan.md" in capsys.readouterr().err
+    assert "stage: test" in (hand / "intent.md").read_text(encoding="utf-8")
+    assert _git(hand_root, "diff", "--cached", "--name-only") == ""
 
 
 def test_vet_reports_each_gap(tmp_path) -> None:

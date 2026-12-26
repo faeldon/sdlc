@@ -705,7 +705,7 @@ PROSE = (
     "keeping what both sides meant",
     "it waits for a gate slot",
     "Draft spec.md for this change",
-    "Build it: plan.md first",
+    "Build it, test first.",
     "fix what it shows, then report",
     "Raise again, word for word",
     "any that are still true",
@@ -815,9 +815,9 @@ def _repo(tmp_path: Path) -> Path:
     [
         ("build", "## upgraded\n", "## upgrade\n", "part upgrade"),
         ("build", "## first\n", "## first\n\nx\n\n## extra\n", "part extra"),
-        ("build", "build round ${round} to the spec", "build round ${rounds} to", "${rounds}"),
+        ("build", "Build round ${round} to the spec", "Build round ${rounds} to", "${rounds}"),
         ("common", "check ${ident}`", "check`", "${ident}"),
-        ("build", "Build it: plan.md", "Build it: $5 plan.md", "$"),
+        ("build", "Build it, test first.", "Build it: $5, test first.", "$"),
     ],
     ids=["missing-part", "extra-part", "unfilled-placeholder", "unnamed-placeholder", "stray-$"],
 )

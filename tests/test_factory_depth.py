@@ -486,7 +486,7 @@ def test_the_build_question_carries_on_an_upgraded_run(tmp_path, capsys) -> None
     _upgraded(root, folder)
     assert _question(root, capsys) == (
         f"Write this spec and carry on {NAME}'s factory run as Tier 2: the builder, resumed, "
-        "rewrites plan.md against it and builds round 2, with no gate configured, code, security, "
+        "builds round 2 to it, with no gate configured, code, security, "
         "test and behaviour review it in up to 3 more rounds (or code, test and behaviour in up "
         "to 2 rounds, less any of test and behaviour its builder's first report skips with a "
         "reason, plus one docs-only round when the last keeps only doc changes, when the "

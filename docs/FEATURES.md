@@ -130,7 +130,7 @@ graph LR
 - **`stage: plan`**: an intent is written; nothing designed or built yet. Specified: `guide/process.md`. Depends on: `intent.md`.
 - **`stage: spike`**: exploration meant to be thrown away, entered from any stage and left by setting the stage it left; owes nothing. Specified: `scripts/sdlc.py`. Depends on: `change`.
 - **`stage: design`**: a Tier 2's spec is being written. Specified: `guide/process.md`. Depends on: `spec.md`.
-- **`stage: build`**: the code is being written, to `plan.md` for a Tier 2. Specified: `guide/process.md`. Depends on: `plan.md`.
+- **`stage: build`**: the code is being written, to `plan.md` for a Tier 2 built by hand. Specified: `guide/process.md`. Depends on: `plan.md`.
 - **`stage: test`**: built; the gate and the acceptance checks are run, and a factory run waits here for its landing. Specified: `guide/process.md`. Depends on: `gate`.
 - **`stage: ship`**: reviewed and being committed by `/sdlc:ship`. Specified: `guide/process.md`. Depends on: `/sdlc:ship`.
 - **`stage: shipped`**: committed on its branch, ready for close. Specified: `scripts/sdlc.py`. Depends on: `/sdlc:ship`.
@@ -140,7 +140,7 @@ graph LR
 
 - **`Tier 0`**: trivial: a typo or a one-line fix; no folder, committed directly. Specified: `guide/process.md`. Depends on: nothing.
 - **`Tier 1`**: small: `intent.md` alone, its Approach standing in for spec and plan. Specified: `guide/process.md`. Depends on: `intent.md`.
-- **`Tier 2`**: substantial: `intent.md`, `spec.md` and `plan.md`, for anything a live consumer or an invariant is near. Specified: `guide/process.md`. Depends on: `intent.md`, `spec.md`, `plan.md`.
+- **`Tier 2`**: substantial: `intent.md`, `spec.md` and `plan.md` (a factory build's plan its builder's choice), for anything a live consumer or an invariant is near. Specified: `guide/process.md`. Depends on: `intent.md`, `spec.md`, `plan.md`.
 
 ## Impacts
 
@@ -188,7 +188,7 @@ graph LR
 
 - **`intent.md`**: why a change is worth making, in its originator's words; every tiered change has one. Specified: `templates/intent.md`. Depends on: nothing.
 - **`spec.md`**: a Tier 2's numbered testable requirements and design. Specified: `templates/spec.md`. Depends on: `intent.md`.
-- **`plan.md`**: a Tier 2's files, work order, tests and rollback, written after reading the code. Specified: `templates/plan.md`. Depends on: `spec.md`.
+- **`plan.md`**: a Tier 2's files, work order, tests and rollback, written after reading the code: owed by a build by hand, the builder's choice under the factory. Specified: `templates/plan.md`. Depends on: `spec.md`.
 - **`notes.md`**: free-form notes; an unticked line is left undone, and ship carries or drops each. Specified: `templates/notes.md`. Depends on: `change`.
 - **`findings.md`**: what ship's review found and what was done about each. Specified: `templates/findings.md`. Depends on: `finding`.
 - **`checks.md`**: a change's acceptance checks, each a block ship reruns before it commits, and the factory landing reruns through `factory.py accept`, before its commit unless the build's `precheck` already passed it on the change as it stands, and again once the train moves the change. Specified: `templates/checks.md`. Depends on: `change`.
@@ -215,7 +215,7 @@ graph LR
 - **`Sdlc-Blocked`**: the time spent waiting on a change this one depends on. Specified: `scripts/metrics.py`. Depends on: `change`.
 - **`Sdlc-Lead`**: lead time from opened to close, and where it went, a factory change's ready-and-waiting split by what it waited on. Specified: `scripts/metrics.py`. Depends on: `change`.
 - **`Sdlc-Runtime`**: the Claude Code versions, models and plugin version the change ran on. Specified: `scripts/metrics.py`. Depends on: `change`.
-- **`Sdlc-Spec`**: where a Tier 2 spec failed: its requirement count, the spec-writer's model, revisions before the yes, drift after it, and the untestable requirements, escalations and restarts that cite one. Specified: `scripts/metrics.py`. Depends on: `spec.md`, `Tier 2`.
+- **`Sdlc-Spec`**: where a Tier 2 spec failed: its requirement count, the spec-writer's model, revisions before the yes, drift after it, the untestable requirements, escalations and restarts that cite one, and whether a written `plan.md` landed. Specified: `scripts/metrics.py`. Depends on: `spec.md`, `Tier 2`.
 - **`Sdlc-Use`**: what each kind of heavy factory step used of the machine: its runs, wall and CPU seconds, the share it was given, the slots it held and its peak memory. Specified: `scripts/metrics.py`. Depends on: `factory`.
 - **`Sdlc-Machine`**: the machine close ran on, standing for the change's: its cores, memory and architecture, and a class hashed from them, never its name, user or path; the retrospective splits its durations by class. Specified: `scripts/metrics.py`. Depends on: `change`.
 - **`Sdlc-Rework`**: rework within the change: stages re-entered, revises, failed checks, a factory run's rounds and decisions. Specified: `scripts/metrics.py`. Depends on: `Sdlc-Stage`.

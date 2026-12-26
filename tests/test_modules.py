@@ -2077,8 +2077,8 @@ RECORD_NAMES = {
     "AUTOPILOT_STATE", "AUTOPILOT_RUN_LOCK", "AUTOPILOT_FILES", "review_debt", "change_risk",
     "autopilot_state",
     # readers
-    "opening", "no_verdict", "read_stop", "read_land_stop", "landing", "first_build",
-    "upgraded_build", "newest_round", "reasons", "reading", "read_step", "read_land_step",
+    "opening", "no_verdict", "read_stop", "read_land_stop", "landing", "built_by",
+    "plan_owed", "newest_round", "reasons", "reading", "read_step", "read_land_step",
     "read_land_times", "cost", "card_reading", "reviewed", "builder_started", "run_counts",
     "session_roles", "session_models", "gate_kind", "gate_seconds", "gate_attempts", "_login",
     "_terms", "placeholders", "timed_rows", "land_sinces", "autonomy_counts", "spend_rows",

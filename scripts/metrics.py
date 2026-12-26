@@ -33,11 +33,11 @@ the transcripts show: the person's session, never a spec a factory agent or a la
 a Tier 2 spec failed is a line of its own, from git alone:
 
     requirements(text)                            -> {id: text}   a spec's `## Requirements`
-    spec_line(spec, counts, tier)                 -> line | None  `Sdlc-Spec`
+    spec_line(spec, counts, tier, plan)           -> line | None  `Sdlc-Spec`
 
 `Sdlc-Spec: requirements=<n> model=<m> revisions=<n> drift=<lines> drift_reqs=<n>
 drift_ids=R<a>,R<b> untestable=<n> escalations=<n> escalations_cited=<n> restarts=<n>
-restarts_cited=<n>`, read back as `spec`, from the landed `spec.md` and
+restarts_cited=<n> plan=<0|1>`, read back as `spec`, from the landed `spec.md` and
 `run_records.spec_counts()`: `model` is the spec-writer's (`unknown` with none recorded,
 `hand` for a spec written by hand, which has `requirements` and `model` alone, the run's own
 fields when the factory built it, and drift when its intent's `spec_hash:` names the blob
@@ -47,6 +47,8 @@ its reconsider section name one of the spec's ids as a whole word. Every field b
 is left out when it can't be known, never 0. Close writes it on a Tier 2 change's `Close` commit,
 never a dropped one's; a failure leaves it out and `Sdlc-Coverage` gains ` spec=failed`. A `Close`
 commit without it was closed before it was recorded: the retrospective works it out from history.
+`plan` (597) is whether the change landed with a written `plan.md`, 1 or 0, left out of a line
+written before it was recorded, which reads as unrecorded, never 0.
 
 On a factory change, `Sdlc-Rework` counts its ledger: `blocking=`, `defaults=` (every default
 line), `defaults_open=` (those still unticked) and `defaults_settled=` (those the approver
@@ -2307,14 +2309,18 @@ def _drift(draft: str, spec: str) -> int:
     return sum(1 for line in diff[2:] if line[:1] in "+-")
 
 
-def spec_line(spec: str | None, counts: dict | None, tier: int) -> str | None:
+def spec_line(
+    spec: str | None, counts: dict | None, tier: int, plan: bool | None = None
+) -> str | None:
     """The `Sdlc-Spec` line of a Tier 2 change, from its committed `spec.md` and
     `run_records.spec_counts()`' result: `requirements=` and `model=` always, every other
-    field only when it can be known, never written as 0 in its place. None for any other tier, or
-    with no spec. Numbers, model words and `R<n>` ids only: the spec's text and a decision's
-    reasons are read only to count."""
+    field only when it can be known, never written as 0 in its place, and last `plan=1|0` when
+    `plan` says whether a written `plan.md` landed (597). None for any other tier, or with no
+    spec. Numbers, model words and `R<n>` ids only: the spec's text and a decision's reasons are
+    read only to count."""
     if tier != 2 or not isinstance(spec, str):
         return None
+    tail = "" if plan is None else f" plan={int(bool(plan))}"
     landed = requirements(spec)
     writer = bool(counts and counts.get("writer"))
     models = sorted({_model_word(m) for m in (counts or {}).get("models") or () if str(m).strip()})
@@ -2323,7 +2329,7 @@ def spec_line(spec: str | None, counts: dict | None, tier: int) -> str | None:
         "model": ",".join(models) if models else "unknown" if writer else "hand",
     }
     if not counts:
-        return f"Sdlc-Spec: {_pairs(fields)}"
+        return f"Sdlc-Spec: {_pairs(fields)}{tail}"
     if counts.get("revisions") is not None:
         fields["revisions"] = counts["revisions"]
     draft = counts.get("draft")
@@ -2347,7 +2353,7 @@ def spec_line(spec: str | None, counts: dict | None, tier: int) -> str | None:
         fields["escalations_cited"] = len(cited)
         fields["restarts"] = len(restarts)
         fields["restarts_cited"] = sum(1 for archive in restarts if archive in cited)
-    return f"Sdlc-Spec: {_pairs(fields)}"
+    return f"Sdlc-Spec: {_pairs(fields)}{tail}"
 
 
 def landed_unreviewed(summary: dict, tip: dict | None) -> None:

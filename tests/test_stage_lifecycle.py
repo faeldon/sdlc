@@ -794,7 +794,8 @@ RUN_IN_EVERY_STAGE = {
     "factory._start_out": "R18, as `start`", "patch_round.patch_offer": "R18, as `patch`",
     "sdlc.analyze": "R18, beside `artifact_gaps()`", "factory.cmd_stage": "R14, R15",
     "sdlc.cmd_ship": "R14, R16", "sdlc.cmd_drop": "R14",
-} | {step.split()[0]: "R18" for step in GUARDED if step != "factory.cmd_start"}  # fmt: skip
+    "run_records.plan_owed": "R18, as `artifact_gaps()`'s plan (597)",
+} |{step.split()[0]: "R18" for step in GUARDED if step != "factory.cmd_start"}  # fmt: skip
 
 # The functions that ask only whether the stage is one of a few, by the stages each one's source
 # names and those it doesn't: a stage added to the table is in neither, so each group fails until

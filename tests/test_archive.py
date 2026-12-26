@@ -3359,7 +3359,7 @@ def test_close_writes_the_spec_line(tmp_path, gh, capsys, monkeypatch) -> None:
     lines = [ln for ln in body.splitlines() if ln.startswith("Sdlc-")]
     at = lines.index(
         "Sdlc-Spec: requirements=2 model=model-s revisions=0 drift=2 drift_reqs=1 drift_ids=R2 "
-        "untestable=0 escalations=0 escalations_cited=0 restarts=0 restarts_cited=0"
+        "untestable=0 escalations=0 escalations_cited=0 restarts=0 restarts_cited=0 plan=1"
     )
     assert lines[at - 1].startswith("Sdlc-Runtime:") and "spec=failed" not in body
 
@@ -3401,8 +3401,8 @@ def test_a_hand_spec_with_a_recorded_hash_gets_drift(tmp_path, gh, capsys, monke
     code, out = _close(root, capsys, "001")
     assert code == 0, out
     want = (
-        "Sdlc-Spec: requirements=2 model=hand drift=0 drift_reqs=0" if same
-        else "Sdlc-Spec: requirements=2 model=hand drift=2 drift_reqs=1 drift_ids=R2"
+        "Sdlc-Spec: requirements=2 model=hand drift=0 drift_reqs=0 plan=1" if same
+        else "Sdlc-Spec: requirements=2 model=hand drift=2 drift_reqs=1 drift_ids=R2 plan=1"
     )  # fmt: skip
     assert _spec_line(root) == want
 
@@ -3418,7 +3418,7 @@ def test_a_hand_spec_the_factory_built_gets_drift(tmp_path, gh, capsys, monkeypa
     assert code == 0, out
     assert _spec_line(root) == (
         "Sdlc-Spec: requirements=2 model=hand drift=2 drift_reqs=1 drift_ids=R2 untestable=0 "
-        "escalations=0 escalations_cited=0 restarts=0 restarts_cited=0"
+        "escalations=0 escalations_cited=0 restarts=0 restarts_cited=0 plan=1"
     )
 
 
@@ -3438,7 +3438,7 @@ def test_a_spec_writers_drift_ignores_a_hand_mark(tmp_path, gh, capsys, monkeypa
     assert code == 0, out
     assert _spec_line(root) == (
         "Sdlc-Spec: requirements=2 model=model-s revisions=0 drift=2 drift_reqs=1 drift_ids=R2 "
-        "untestable=0 escalations=0 escalations_cited=0 restarts=0 restarts_cited=0"
+        "untestable=0 escalations=0 escalations_cited=0 restarts=0 restarts_cited=0 plan=1"
     )
 
 
@@ -3453,8 +3453,23 @@ def test_a_hand_spec_without_its_approved_text_has_no_drift(
     _tier2_shipped(root, HAND_FILES, spec_hash=hashed)
     code, out = _close(root, capsys, "001")
     assert code == 0, out
-    assert _spec_line(root) == "Sdlc-Spec: requirements=2 model=hand"
+    assert _spec_line(root) == "Sdlc-Spec: requirements=2 model=hand plan=1"
     assert "spec=failed" not in _git(root, "log", "-1", "--format=%B", "main")
+
+
+def test_close_records_a_factory_tier_2_that_landed_with_no_plan(
+    tmp_path, gh, capsys, monkeypatch
+) -> None:
+    """597 R13: a Tier 2 the factory built, its plan left the template, closes with `plan=0` on
+    `Sdlc-Spec`, the template owed by no one."""
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    root = _repo(tmp_path)
+    template = (ROOT / "templates" / "plan.md").read_text(encoding="utf-8")
+    files = {**FACTORY_FILES, "runs/builder.sessions": "s1\n", "plan.md": template}
+    _tier2_shipped(root, files)
+    code, out = _close(root, capsys, "001")
+    assert code == 0, out
+    assert _spec_line(root).endswith(" restarts_cited=0 plan=0"), _spec_line(root)
 
 
 def test_a_spec_line_that_fails_never_stops_close(tmp_path, gh, capsys, monkeypatch) -> None:

@@ -302,18 +302,14 @@ def test_unfilled_spec_at_build_is_a_problem(tmp_path: Path) -> None:
 PLAN_PROBLEM = "plan.md is still the template at stage: build"
 
 
-def _first_build(root: Path, **files: str) -> Path:
+def _factory_build(root: Path) -> Path:
     """A Tier 2 change at stage: build, its plan the scaffold, whose factory builder has started:
-    `runs/builder.sessions` just written, no report yet. `files` adds or overrides run files."""
+    `runs/builder.sessions` written (597)."""
     plan = (REPO / "templates" / "plan.md").read_text(encoding="utf-8")
     d = _change(root, "001-x", _fm(tier=2, stage="build"),
                 {"spec.md": "# spec\n\nWritten.\n", "plan.md": plan})  # fmt: skip
     (d / "runs").mkdir()
     (d / "runs" / "builder.sessions").write_text("s-1\n", encoding="utf-8", newline="\n")
-    for rel, text in files.items():
-        path = d / rel.replace("__", "/")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8", newline="\n")
     return d
 
 
@@ -322,107 +318,10 @@ def _details(root: Path) -> list[str]:
 
 
 @pytest.mark.portable
-@pytest.mark.parametrize(
-    "step",
-    [None, "STEP: build\nROUND: 1\n", "STEP: build\nROUND:\n"],
-    ids=["no-step", "round-1", "no-round"],
-)
-def test_check_leaves_out_the_template_plan_during_a_live_first_build(tmp_path, step) -> None:
-    """105 R10: the builder writes plan.md as its first step; while that build is live, the
-    scaffold is no problem."""
-    _first_build(tmp_path, **({"runs__step.md": step} if step else {}))
-    assert PLAN_PROBLEM not in _details(tmp_path)
-
-
-@pytest.mark.portable
-@pytest.mark.parametrize(
-    "case",
-    ["report", "stopped", "stale", "review-step", "later-round", "no-sessions"],
-)
-def test_the_template_plan_shows_once_the_first_build_is_not_live(tmp_path, case) -> None:
-    """105 R10: a report written, a stop recorded, a session past the agent timeout, a step other
-    than the first build, or no factory session at all: the problem is back."""
-    files = {
-        "report": {"build__round-1.md": "Built.\n"},
-        "stopped": {"runs__stopped.md": "STOPPED: rerun\nNEXT: rerun it\n"},
-        "review-step": {"runs__step.md": "STEP: review\nROUND: 1\n"},
-        "later-round": {"runs__step.md": "STEP: build\nROUND: 2\n"},
-    }.get(case, {})
-    d = _first_build(tmp_path, **files)
-    sessions = d / "runs" / "builder.sessions"
-    if case == "stale":
-        old = time.time() - sdlc.run_records.AGENT_TIMEOUT - 60
-        os.utime(sessions, (old, old))
-    if case == "no-sessions":
-        sessions.unlink()
-    assert PLAN_PROBLEM in _details(tmp_path)
-
-
-def _upgraded_build(root: Path, **files: str) -> Path:
-    """112: a change upgraded to Tier 2 before round 2, its spec approved, at stage: build, its
-    plan the scaffold, whose resumed builder is building round 2 now: the supervisor's reading
-    names it, just written. `files` adds or overrides run files."""
-    plan = (REPO / "templates" / "plan.md").read_text(encoding="utf-8")
-    d = _change(root, "001-x", _fm(tier=2, stage="build"),
-                {"spec.md": "# spec\n\nWritten.\n", "plan.md": plan})  # fmt: skip
-    files = {
-        "build__round-1.md": "Built round 1.\n",
-        "build__round-2.upgraded.md": "UPGRADED: D1\n",
-        "runs__builder.sessions": "s-1\n",
-        "runs__step.md": "STEP: build\nROUND: 2\n",
-        **files,
-    }
-    for rel, text in files.items():
-        path = d / rel.replace("__", "/")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8", newline="\n")
-    old = time.time() - sdlc.run_records.AGENT_TIMEOUT - 60
-    os.utime(d / "runs" / "builder.sessions", (old, old))  # the session began in round 1
-    return d
-
-
-@pytest.mark.portable
-def test_check_leaves_out_the_template_plan_during_a_live_upgraded_build(tmp_path) -> None:
-    """112 R12: the resumed builder rewrites plan.md first; while round P is live, the scaffold is
-    no problem, and nothing else is hidden."""
-    d = _upgraded_build(tmp_path)
-    assert PLAN_PROBLEM not in _details(tmp_path)
-    (d / "spec.md").write_text(
-        (REPO / "templates" / "spec.md").read_text(encoding="utf-8"), encoding="utf-8"
-    )
-    details = _details(tmp_path)
-    assert PLAN_PROBLEM not in details
-    assert "spec.md is still the template at stage: build" in details
-
-
-@pytest.mark.portable
-@pytest.mark.parametrize(
-    "case", ["report", "stopped", "stale", "review-step", "other-round", "no-record", "no-step"]
-)
-def test_the_template_plan_shows_once_the_upgraded_build_is_not_live(tmp_path, case) -> None:
-    """112 R12: round P's report written, a stop recorded, a reading past the agent timeout, a step
-    other than round P's build, no upgrade record, or no reading: the problem is back."""
-    files = {
-        "report": {"build__round-2.md": "Built round 2.\n"},
-        "stopped": {"runs__stopped.md": "STOPPED: rerun\nNEXT: rerun it\n"},
-        "review-step": {"runs__step.md": "STEP: review\nROUND: 2\n"},
-        "other-round": {"runs__step.md": "STEP: build\nROUND: 3\n"},
-    }.get(case, {})
-    d = _upgraded_build(tmp_path, **files)
-    if case == "stale":
-        old = time.time() - sdlc.run_records.AGENT_TIMEOUT - 60
-        os.utime(d / "runs" / "step.md", (old, old))
-    if case == "no-record":
-        (d / "build" / "round-2.upgraded.md").unlink()
-    if case == "no-step":
-        (d / "runs" / "step.md").unlink()
-    assert PLAN_PROBLEM in _details(tmp_path)
-
-
-@pytest.mark.portable
-def test_a_live_first_build_hides_no_other_problem(tmp_path) -> None:
-    """105 R10: only the plan's problem is left out: an unfilled spec or intent still shows."""
-    d = _first_build(tmp_path)
+def test_a_factory_build_hides_no_other_problem(tmp_path) -> None:
+    """597 R3: only the plan's problem is left out of a factory build: an unfilled spec or
+    intent still shows."""
+    d = _factory_build(tmp_path)
     (d / "spec.md").write_text(
         (REPO / "templates" / "spec.md").read_text(encoding="utf-8"), encoding="utf-8"
     )
@@ -433,6 +332,35 @@ def test_a_live_first_build_hides_no_other_problem(tmp_path) -> None:
     assert PLAN_PROBLEM not in details
     assert "spec.md is still the template at stage: build" in details
     assert "intent.md is still the template at stage: build" in details
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("stage", ["plan", "design", "build", "test", "ship"])
+def test_status_hides_a_factory_builds_unwritten_plan(tmp_path, stage) -> None:
+    """597 R9: `status`'s line and the record it is read from leave out a factory build's plan
+    while it is the template, show one its builder wrote as `plan`, and show a hand-built Tier 2's
+    scaffold as `plan~` at every stage."""
+    plan = (REPO / "templates" / "plan.md").read_text(encoding="utf-8")
+    spec = "# spec\n\nWritten.\n"
+    for name, by, text in (("001-x", "factory", plan), ("002-y", "hand", plan),
+                           ("003-z", "factory", "# plan\n\nWritten.\n")):  # fmt: skip
+        fm = _fm(id=name[:3], slug=name[4:], tier=2, stage=stage)
+        d = _change(tmp_path, name, fm, {"spec.md": spec, "plan.md": text})
+        if by == "factory":
+            (d / "runs").mkdir()
+            (d / "runs" / "builder.sessions").write_text("s-1\n", encoding="utf-8")
+    a = sdlc.analyze(tmp_path, today=date(2026, 10, 17))
+    recs = {r["id"]: r for r in a["changes"]}
+    shown = {i: (r["artifacts"], r["unfilled"]) for i, r in recs.items()}
+    assert shown == {
+        "001": (["intent.md", "spec.md"], []),
+        "002": (["intent.md", "plan.md", "spec.md"], ["plan.md"]),
+        "003": (["intent.md", "plan.md", "spec.md"], []),
+    }
+    have = {i: sdlc._change_lines(r, a)[0].rstrip() for i, r in recs.items()}
+    assert have["001"].endswith(" intent spec"), have
+    assert have["002"].endswith(" intent plan~ spec"), have
+    assert have["003"].endswith(" intent plan spec"), have
 
 
 @pytest.mark.parametrize(
@@ -3343,12 +3271,14 @@ def test_upgrade_sets_tier_and_stage_by_line(tmp_path, capsys) -> None:
 
 
 @pytest.mark.portable
-def test_upgrade_scaffolds_only_what_is_missing(tmp_path, capsys) -> None:
-    """R1: spec.md and plan.md from the templates with new's substitutions; a plan the Tier 1
-    builder already wrote is kept, byte for byte."""
+def test_upgrade_scaffolds_the_spec_alone(tmp_path, capsys) -> None:
+    """R1, 597 R8: spec.md from the template with new's substitutions, and no plan.md, the
+    factory builder's to write or not; a plan the Tier 1 builder already wrote is kept, byte
+    for byte."""
     root, folder = _upgradable(tmp_path)
     code, out = _upgrade(root, capsys)
-    assert (code, out["created"], out["kept"]) == (0, ["spec.md", "plan.md"], []), out
+    assert (code, out["created"], out["kept"]) == (0, ["spec.md"], []), out
+    assert not (folder / "plan.md").exists()
     spec = (folder / "spec.md").read_text(encoding="utf-8")
     assert spec.startswith("---\nid: 012\nslug: reopen-drafts\nkind: spec\n")
     assert "# 012 — Reopen saved drafts · spec" in spec and sdlc.is_unfilled(folder / "spec.md")

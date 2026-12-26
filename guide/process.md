@@ -267,10 +267,11 @@ the design.
 No skill; plan mode already *is* this stage, and a skill would only compete with it. Start a
 session in plan mode, point it at `spec.md` (or the intent's Approach), interrogate the plan,
 approve it, save it as `plan.md`, advance `stage: build`, and implement. **Nothing is implemented
-without an accepted plan.** A Tier 2 change owes `plan.md` from `stage: build` on, and
-`sdlc.py vet` says so; for Tier 1 it's worth saving when the plan touches more than a couple of
-files. When the build departs from the plan, update `plan.md` in the same commit: a plan that no
-longer says what was built misleads the review that reads it.
+without an accepted plan.** A Tier 2 change built this way owes `plan.md` from `stage: build` on,
+and `sdlc.py vet` says so; for Tier 1 it's worth saving when the plan touches more than a couple of
+files. A change the factory builds is the exception: its plan is its builder's choice. When the
+build departs from the plan, update `plan.md` in the same commit: a plan that no longer says what
+was built misleads the review that reads it.
 
 **The policy doc is the standing context**: under a page, checked into git. When Claude makes the same
 mistake twice, the correction goes into it; `/sdlc:ship`'s context pass is where that is weighed.

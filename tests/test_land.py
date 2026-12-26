@@ -728,6 +728,41 @@ def test_a_landing_commits_the_agents_findings_and_no_trailer(tmp_path, capsys) 
     assert "By: code" in landed and "Fresh review: skipped" in landed
 
 
+SPEC_597 = (
+    "---\nid: 001\nkind: spec\n---\n\n# 001 — Planless · spec\n\n## Requirements\n\n"
+    "R1. The README's first line says so, and `test_readme` fails without it.\n"
+)
+PLAN_597 = "---\nid: 001\nkind: plan\n---\n\n## Work order\n\n1. Do.\n"
+
+
+@needs_uv
+@pytest.mark.parametrize("plan", [None, PLAN_597])
+def test_a_factory_tier_2_lands_with_no_plan_or_with_the_one_it_wrote(
+    tmp_path, capsys, plan
+) -> None:
+    """597 R5, R6: a Tier 2 the factory built lands with no `plan.md` in its folder, the landing
+    stopping on no gap, and a plan its builder wrote lands in the commit's tree."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "planless", "planless's one")
+    folder = _folder(tree)
+    intent = folder / "intent.md"
+    intent.write_text(
+        intent.read_text(encoding="utf-8").replace("tier: 1", "tier: 2"), encoding="utf-8"
+    )
+    (folder / "spec.md").write_text(SPEC_597, encoding="utf-8")
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "builder.sessions").write_text("s1\n", encoding="utf-8")
+    if plan:
+        (folder / "plan.md").write_text(plan, encoding="utf-8")
+    assert not (folder / "plan.md").exists() or plan
+    _resnap(tree)
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    shown = _git(tree, "show", "--name-only", "--format=").splitlines()
+    assert f".sdlc/work/{tree.name}/spec.md" in shown
+    assert (f".sdlc/work/{tree.name}/plan.md" in shown) == bool(plan), shown
+
+
 CHECKS = "# Checks\n\n> Acceptance checks.\n\n## It runs\n\n```sh\ntrue\n```\n"
 
 

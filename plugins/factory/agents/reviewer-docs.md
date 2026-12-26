@@ -17,10 +17,10 @@ hand). You never commit, push, merge, switch branch or edit a file.
 
 The change folder and round in the prompt, then `Docs:`, the docs you read (the base branch's
 `[docs] context` and `[docs] reviewed`, as files), and `Stale lines:`, each doc line that names a
-path the diff deletes or renames, which the script found and you judge. Read `intent.md`,
-`spec.md` and `plan.md`, then the diff: `git diff` and `git status` in the worktree (the work is
-uncommitted by design). Read every doc the prompt names, plus any `CLAUDE.md` or `AGENTS.md` in
-a directory above a changed path.
+path the diff deletes or renames, which the script found and you judge. Read `intent.md`, `spec.md`
+and `plan.md` when there is one, then the diff: `git diff` and `git status` in the worktree (the
+work is uncommitted by design). Read every doc the prompt names, plus any `CLAUDE.md` or `AGENTS.md`
+in a directory above a changed path.
 
 A landing round's change is committed: read the diff its prompt names, from the commit the round
 rebased it onto, never one against the base branch as it is now.

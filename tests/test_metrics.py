@@ -2567,6 +2567,21 @@ def test_spec_line_round_trips() -> None:
     }  # fmt: skip
 
 
+def test_the_spec_trailer_records_the_plan() -> None:
+    """597 R13: `plan=1` for a written plan and `plan=0` for none, on a hand spec's line and a
+    run's, read back as `spec["plan"]`; a line written before it was recorded reads as
+    unrecorded, never 0."""
+    spec = _spec(3)
+    for counts in (None, {**HOST_CASE, "draft": spec}):
+        for plan, want in ((True, 1), (False, 0)):
+            line = metrics.spec_line(spec, counts, 2, plan=plan)
+            assert line.endswith(f" plan={want}"), line
+            assert metrics.parse_trailers(line)["spec"]["plan"] == want
+        old = metrics.spec_line(spec, counts, 2)
+        assert "plan=" not in old
+        assert "plan" not in metrics.parse_trailers(old)["spec"]
+
+
 def test_the_spec_line_leaves_rework_alone() -> None:
     """240 R7: adding the line beside `Sdlc-Rework` changes none of its fields."""
     events = [

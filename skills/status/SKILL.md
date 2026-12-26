@@ -167,7 +167,7 @@ Read the stage and tier off the status line; look up the action here. No other s
 |---|---|---|
 | 0 | nothing — no folder at all | — |
 | 1 | `intent.md` (its **Approach** section stands in for spec and plan) | Fill in the Approach section |
-| 2 | `intent.md` + `spec.md` + `plan.md` | `/sdlc:spec NNN` for the spec; plan mode for the plan |
+| 2 | `intent.md` + `spec.md` + `plan.md`, but a factory build owes no plan (its builder's choice) | `/sdlc:spec NNN` for the spec; plan mode for the plan |
 
 `sdlc.py vet --strict` is the authority on mismatches. If it exits non-zero, its problems outrank
 everything in this table: they lead WHERE THINGS STAND, and fixing them is the first step.

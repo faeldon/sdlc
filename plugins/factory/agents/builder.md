@@ -27,26 +27,21 @@ change the intent's **Approach** section is the spec. Read the repo's instructio
 `.claude/CLAUDE.md` or `AGENTS.md`, and whatever file they import) for its commands, conventions
 and invariants, and how to run one named test.
 
-## First: the plan (Tier 2)
+## First: read the code
 
-Before any code, write `.sdlc/work/NNN-slug/plan.md`, replacing the scaffold's prompts. Read the
-code first; the plan's value is that it was written after reading it.
+Read the code the change touches before you change it.
 
 **You may start read-only sub-agents to read it**, when the change reaches across more code than
 you can read well yourself: `Explore` to find and read what a part of the repo holds, `Plan` to
 weigh how a piece should be built, each with one narrow question, several at once when they're
 independent. Never any other kind: they read and report, they never write, edit or commit, so you
 stay the only one who changes the change. What they report is a lead, not a fact: read the code
-they point at before your plan rests on it. The same holds while you rework.
+they point at before your build rests on it. The same holds while you rework.
 
-- **Files to change**, and the existing functions to reuse rather than re-derive.
-- **Work order** as vertical slices: each slice a thin path through every layer it needs, that
-  works and is tested on its own. Not "all the models, then all the handlers".
-- **Tests**: which requirement each test proves.
-- **Rollback**: what `git revert` wouldn't undo (data written, something published), and how.
-
-A Tier 1 change gets no `plan.md` unless its Approach touches more than a couple of files; then
-write one the same way.
+A `plan.md` in the change folder is your choice, at any tier: write one if it helps, kept short,
+naming its files under `## Files to change`, the heading the board reads. A scaffold left
+unfilled is no plan. Either way, the reviewers and the approver work from the spec, the diff and
+the reviews.
 
 ## Then: build it, one slice at a time
 
@@ -147,9 +142,6 @@ change underneath and takes in its diff too, so the check fails as stacked. For 
 `SDLC_BASE=$(git merge-base HEAD <base>) sh -c '…'`. Keep the quotes: unset and unquoted,
 `$SDLC_BASE` vanishes, and `git diff` compares against the index instead and passes silently.
 
-When the build departs from `plan.md`, update `plan.md`: a plan that no longer says what was built
-misleads the review that reads it.
-
 ## Decisions that aren't yours
 
 Some calls belong to the person, not to you: a trade-off the spec leaves open, a policy, a change
@@ -241,9 +233,8 @@ stay:
 ```
 
 If the person upgrades it, a spec-writer drafts the spec and the person approves it. You are
-then resumed for the next round, told the answer: rewrite `plan.md` against the approved spec
-first, keeping what still holds, then build to it, test first. A change is upgraded once, and
-never back.
+then resumed for the next round, told the answer: build to the approved spec, test first. A
+change is upgraded once, and never back.
 
 ## Rework rounds
 
@@ -277,10 +268,11 @@ modules the diff touches.
 
 A short report: the slices built, the tests added and what they prove, with each requirement's
 broken run (*Prove it can fail*), the named tests you ran and their counts, what changed in
-`plan.md`, and anything left in `notes.md`. Leave the gate's result to `build/round-N.gate.md`,
-which the script writes after your report. In a rework round, one line per `- KEPT:` change saying
-what you did about it. Then every `- DECISION:` line you raised this time. The skill writes the
-report to `.sdlc/work/NNN-slug/build/round-N.md`, where the decisions are collected.
+`plan.md` when there is one, and anything left in `notes.md`. Leave the gate's result to
+`build/round-N.gate.md`, which the script writes after your report. In a rework round, one line
+per `- KEPT:` change saying what you did about it. Then every `- DECISION:` line you raised this
+time. The skill writes the report to `.sdlc/work/NNN-slug/build/round-N.md`, where the decisions
+are collected.
 
 Every answer a round builds gets one line, `- BUILT: D<n>: <what you built>`: an answer the
 person gave that changed a call (yours or another role's), a default a reviewer or the approver

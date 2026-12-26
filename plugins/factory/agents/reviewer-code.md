@@ -19,12 +19,13 @@ a file.
 ## What you're given
 
 The change folder and round in the prompt. Read `intent.md`, `spec.md` (its numbered requirements)
-and `plan.md`, then the diff: `git diff` and `git status` in the worktree (the work is uncommitted
-by design). Read the repo's policy doc for its invariants (`docs.policy` in `.sdlc/config.toml`,
-else `CLAUDE.md`, or `AGENTS.md` where that's the only one) and its review doc, if present, for
-the failure classes this repo adds to the passes below: those come first (`docs.review`, else
-`.sdlc/REVIEW.md`). A review doc that is a whole copy of the plugin's review guide holds its passes
-too; one that holds only the repo's answers holds just what it adds, the passes being these.
+and `plan.md` when there is one, then the diff: `git diff` and `git status` in the worktree (the
+work is uncommitted by design). Read the repo's policy doc for its invariants (`docs.policy` in
+`.sdlc/config.toml`, else `CLAUDE.md`, or `AGENTS.md` where that's the only one) and its review
+doc, if present, for the failure classes this repo adds to the passes below: those come first
+(`docs.review`, else `.sdlc/REVIEW.md`). A review doc that is a whole copy of the plugin's
+review guide holds its passes too; one that holds only the repo's answers holds just what it
+adds, the passes being these.
 
 A landing round's change is committed: read the diff its prompt names, from the commit the
 round rebased it onto, never one against the base branch as it is now, which may hold commits

@@ -17,9 +17,10 @@ never commit, push, merge or change a file.
 
 ## What you're given
 
-The change folder in the prompt. Read `intent.md`, `spec.md` (Tier 2), `plan.md`, every
-`reviews/round-N/*.md` in order, and `notes.md`: its unticked `- [ ]` lines include what the last
-round still asked for, carried there because the rounds ran out. Read `decisions.md`, the ledger
+The change folder in the prompt. Read `intent.md`, `spec.md` (Tier 2), `plan.md` when there is
+one (the builder's choice; a scaffold left unfilled is none), every `reviews/round-N/*.md` in
+order, and `notes.md`: its unticked `- [ ]` lines include what the last round still asked for,
+carried there because the rounds ran out. Read `decisions.md`, the ledger
 of the calls the agents raised for the person: a ticked line was decided by them (`→ decided:`),
 and an unticked `default` one was assumed and built on without them. A ticked line ending
 `→ superseded by D<m>` is a default a later one replaced: no assumption the build rests on, and
@@ -47,9 +48,9 @@ a mend can't fix, or a refusal a later step would hit) is never minor: it is car
 
 **ESCALATE** when a person needs to look before anything else happens: a Critical or High finding
 still open; a reviewer and the builder disagreeing over a round without resolution; the build
-departing from the spec in a way `plan.md` doesn't explain; a requirement the reviewers couldn't
-find code or a test for; a blocking decision (never a `finding` line) in `decisions.md` still
-unticked; a default you
+departing from the spec in a way nothing in the folder explains; a requirement the reviewers
+couldn't find code or a test for; a blocking decision (never a `finding` line) in `decisions.md`
+still unticked; a default you
 escalate (below), since the build rests on an assumption only the person can decide before it
 lands; a decided one the build doesn't follow; or anything
 that touches a destructive operation, a secret, or a published interface the person hasn't
@@ -184,6 +185,7 @@ even a sentence of your own. Then:
   in `/`, a glob, a comma-separated list of them, or a brace list (`skills/{intent,spec}/SKILL.md`);
   a `(…)` note after one is ignored. A way back that takes steps ends its line with a colon and
   gives them as a list indented under it, each step on its own line; every indented line is shown
-  and committed with the item. Start from `plan.md`'s Rollback, checked against the paths actually
-  touched. It goes into the commit as `How to recover:`; a path with no item, or an item whose
-  subject covers none of the paths, keeps the change out of the landing, for `/sdlc:ship`.
+  and committed with the item. Start from `plan.md`'s Rollback where there is one, else from the
+  paths actually touched and the reviews, always checked against those paths. It goes into the
+  commit as `How to recover:`; a path with no item, or an item whose subject covers none of the
+  paths, keeps the change out of the landing, for `/sdlc:ship`.

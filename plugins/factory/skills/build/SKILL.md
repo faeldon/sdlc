@@ -43,7 +43,7 @@ disable-model-invocation: true
 
 Stages 2 to 4 of the change loop, run by the factory's agents. One approval starts a change; after
 that it runs without the person until it reaches a decision of theirs, runs out of rounds, or hits a
-problem. The builder's `plan.md` is accepted by approving this run: nobody reads it first.
+problem. A `plan.md` is the builder's choice, and approving this run accepts it unseen.
 
 **This session is the supervisor.** It is the person's own session, usually a long-running one in
 the main checkout, and each `/sdlc-factory:build NNN` adds one change to it. It never builds,

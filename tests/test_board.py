@@ -139,6 +139,24 @@ def _cards(root: Path) -> dict[str, dict]:
 
 
 @pytest.mark.portable
+def test_a_factory_builds_unwritten_plan_is_off_its_card(repo) -> None:
+    """597 R9: the card of a Tier 2 the factory builds leaves out its plan while it is the
+    template, and shows one written; a hand-built Tier 2's scaffold still shows, unfilled."""
+    template = (ROOT / "templates" / "plan.md").read_text(encoding="utf-8")
+    hand = repo / ".sdlc" / "work" / "002-draft-history"
+    built = repo / ".sdlc" / "work" / "003-draft-export"
+    _write(hand / "plan.md", template)
+    _write(built / "plan.md", template)
+    cards = _cards(repo)
+    two, three = cards["002-draft-history"], cards["003-draft-export"]
+    assert "plan.md" in two["artifacts"] and "plan.md" in two["unfilled"]
+    assert "plan.md" not in three["artifacts"] and "plan.md" not in three["unfilled"]
+    _write(built / "plan.md", "# plan\n\n## Files to change\n\n- `src/a.py`\n")
+    three = _cards(repo)["003-draft-export"]
+    assert "plan.md" in three["artifacts"] and "plan.md" not in three["unfilled"]
+
+
+@pytest.mark.portable
 def test_every_open_change_is_on_the_board_with_its_next_step(repo) -> None:
     cards = _cards(repo)
     assert list(cards) == ["001-reopen-drafts", "002-draft-history", "003-draft-export",

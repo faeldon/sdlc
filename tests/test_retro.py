@@ -4616,7 +4616,7 @@ def test_spec_view_reads_a_hand_specs_drift_from_history(tmp_path: Path) -> None
     """307 R10: a hand spec closed with no `Sdlc-Spec` gets, from its own commit, the drift its
     `spec_hash:` blob gives (`hand_spec_counts()`), 0 when it is the landed spec; one with no
     `spec_hash:` keeps `requirements` and `model` alone; one the factory built (D1) gets its
-    drift beside the run's own fields."""
+    drift beside the run's own fields. Each landed with no `plan.md`, so `plan` is 0 (597 R13)."""
     root = _repo(tmp_path)
     landed = SPEC_DRAFT.replace("R1. One.", "R1. One, and more.")
     approved = tmp_path / "approved.md"
@@ -4639,13 +4639,14 @@ def test_spec_view_reads_a_hand_specs_drift_from_history(tmp_path: Path) -> None
     rows = sdlc.retro.spec_view(root, sdlc.closed_changes(root, None, "main"))["changes"]
     assert rows == [
         {"name": "001-drifted", "source": "history", "requirements": 2, "model": "hand",
-         "drift": 2, "drift_reqs": 1, "drift_ids": "R1"},
+         "drift": 2, "drift_reqs": 1, "drift_ids": "R1", "plan": 0},
         {"name": "002-same", "source": "history", "requirements": 2, "model": "hand",
-         "drift": 0, "drift_reqs": 0},
-        {"name": "003-unmarked", "source": "history", "requirements": 2, "model": "hand"},
+         "drift": 0, "drift_reqs": 0, "plan": 0},
+        {"name": "003-unmarked", "source": "history", "requirements": 2, "model": "hand",
+         "plan": 0},
         {"name": "004-built", "source": "history", "requirements": 2, "model": "hand",
          "drift": 2, "drift_reqs": 1, "drift_ids": "R1", "untestable": 0, "escalations": 0,
-         "escalations_cited": 0, "restarts": 0, "restarts_cited": 0},
+         "escalations_cited": 0, "restarts": 0, "restarts_cited": 0, "plan": 0},
     ]  # fmt: skip
 
 

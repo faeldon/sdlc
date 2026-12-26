@@ -1847,9 +1847,10 @@ def artifact_gaps(path: Path, home: Path, at: str) -> list[dict]:
     that supplies it (`GAP_STEPS`): the intent's `origin:` and `serves:` (with a product doc in
     the change's checkout), its Problem, Outcome and a Tier 1's Approach, and no template prompt
     line left; a Tier 2's spec, owed from `SPEC_REQUIRED_FROM` or at `ship` (filled, no prompt
-    line, a numbered requirement), and its plan, owed from `PLAN_REQUIRED_FROM` or at `ship`
-    (filled, but while the factory is writing it). `at` is `sync`, `ship` or `vet`: it decides
-    only whether the spec and plan are owed whatever the stage. Writes nothing."""
+    line, a numbered requirement), and its plan, filled, where `run_records.plan_owed()` says
+    it is owed (from `PLAN_REQUIRED_FROM` or at `ship`, by a build done by hand). `at` is `sync`,
+    `ship` or `vet`: it decides only whether the spec and plan are owed whatever the stage.
+    Writes nothing."""
     gaps: list[dict] = []
     intent = path / "intent.md"
     try:
@@ -1897,12 +1898,11 @@ def artifact_gaps(path: Path, home: Path, at: str) -> list[dict]:
             if not metrics.requirements(spec_text):
                 detail = "`## Requirements` holds no numbered requirement"
                 gaps.append(_gap("spec.md", "requirements", detail))
-    if at == "ship" or stage in PLAN_REQUIRED_FROM:
+    if run_records.plan_owed(path, stage, at == "ship"):
         plan = path / "plan.md"
-        writing = run_records.first_build(path) or run_records.upgraded_build(path)
         if not plan.is_file():
             gaps.append(_gap("plan.md", "plan", "no plan.md"))
-        elif is_unfilled(plan) and not (stage == "build" and writing):
+        elif is_unfilled(plan):
             gaps.append(_gap("plan.md", "plan", "plan.md is still the template"))
     return gaps
 
@@ -2000,21 +2000,38 @@ def open_questions(body: str) -> int:
 
 
 def is_unfilled(path: Path) -> bool:
-    """True if this artifact is still mostly the scaffold it was created from. A prompt line inside
-    a fenced code block is an example, not a prompt, so fences are skipped, as `open_items()` skips
-    them; but not in `checks.md`, whose fence is the check itself and holds a prompt until it's
-    written."""
+    """True if this artifact is still mostly the scaffold it was created from, by
+    `unfilled_text()`'s rule; False for a file that won't read."""
     try:
         text = path.read_text(encoding="utf-8")
     except OSError:
         return False
+    return unfilled_text(text, path.name)
+
+
+def unfilled_text(text: str, name: str) -> bool:
+    """True if `text`, an artifact named `name`, is still mostly its scaffold: the one rule, which
+    `is_unfilled()` reads a file by and close a branch's blob by (597). A prompt line inside a
+    fenced code block is an example, not a prompt, so fences are skipped, as `open_items()` skips
+    them; but not in `checks.md`, whose fence is the check itself and holds a prompt until it's
+    written."""
     prompts, fenced = 0, False
     for line in text.splitlines():
         if FENCE_RE.match(line):
             fenced = not fenced
-        elif PROMPT_RE.match(line) and (not fenced or path.name == CHECKS):
+        elif PROMPT_RE.match(line) and (not fenced or name == CHECKS):
             prompts += 1
     return prompts >= UNFILLED_THRESHOLD
+
+
+def shown_artifacts(folder: Path, names: list[str]) -> tuple[list[str], list[str]]:
+    """The artifacts change folder `folder` holds, of `names`, and those still the template, as
+    `status` and the board show them: a `plan.md` still the template that the change's build
+    doesn't owe (`run_records.plan_owed()`, at any stage) is left out of both (597)."""
+    unfilled = [n for n in names if is_unfilled(folder / n)]
+    if "plan.md" in unfilled and not run_records.plan_owed(folder, None, True):
+        return [n for n in names if n != "plan.md"], [n for n in unfilled if n != "plan.md"]
+    return names, unfilled
 
 
 def open_items(folder: Path) -> list[dict]:
@@ -2891,7 +2908,7 @@ def analyze(root: Path, today: date | None = None) -> dict:
     for rec in changes:
         rec["age_days"] = _age_days(rec, today)
         folder = root / rec["dir"]
-        rec["unfilled"] = [n for n in rec["artifacts"] if is_unfilled(folder / n)]
+        rec["artifacts"], rec["unfilled"] = shown_artifacts(folder, rec["artifacts"])
         rec["undone"] = open_items(folder)
 
     problems: list[dict] = []
@@ -2930,8 +2947,12 @@ def analyze(root: Path, today: date | None = None) -> dict:
             problems.append({"dir": where, "kind": "findings", "detail": detail})
         if tier is None or stage is None:
             continue
-        for name, due_from in (("spec.md", SPEC_REQUIRED_FROM), ("plan.md", PLAN_REQUIRED_FROM)):
-            if tier != 2 or stage not in due_from:
+        owed = {
+            "spec.md": stage in SPEC_REQUIRED_FROM,
+            "plan.md": run_records.plan_owed(folder, stage, False),
+        }
+        for name, due in owed.items():
+            if tier != 2 or not due:
                 continue
             if name not in rec["artifacts"]:
                 problems.append(
@@ -2941,14 +2962,7 @@ def analyze(root: Path, today: date | None = None) -> dict:
                         "detail": f"tier 2 at stage: {stage} has no {name}",
                     }
                 )
-            elif is_unfilled(folder / name) and not (
-                # The factory's builder writes plan.md as its first step, and rewrites it first in
-                # an upgraded run's round P: a live build's scaffold is the plan being written,
-                # not one left behind.
-                name == "plan.md"
-                and stage == "build"
-                and (run_records.first_build(folder) or run_records.upgraded_build(folder))
-            ):
+            elif is_unfilled(folder / name):
                 problems.append(
                     {
                         "dir": where,
@@ -3788,19 +3802,21 @@ def render_template(
 
 # A change's title, as `new` wrote it into the intent's heading: `# NNN — TITLE`.
 TITLE_RE = re.compile(r"^# \d{3,} — (.+?)\s*$", re.M)
-# What `upgrade` takes a Tier 1 change from, and the files it owes as a Tier 2.
+# What `upgrade` takes a Tier 1 change from, and the files it scaffolds as a Tier 2: the spec
+# alone, since the factory runs it and a factory build's plan is its builder's choice (597).
 UPGRADE_FROM = run_records.starts_from(run_records.STAGE_LIFECYCLE, "upgrade")
-UPGRADE_SCAFFOLDS = ("spec.md", "plan.md")
+UPGRADE_SCAFFOLDS = ("spec.md",)
 
 
 def cmd_upgrade(root: Path, ident: str) -> int:
     """Upgrade a Tier 1 change to Tier 2 in its own checkout: `tier: 2`, `stage: plan` and
     `updated:` edited in place by `stamp_shipped`'s rule, every other byte of `intent.md` kept,
-    and `spec.md` and `plan.md` scaffolded from the templates `new` uses, only where missing: a
-    file there already is `kept`, never written over. Refused, writing nothing, on the base
-    branch, for an id this checkout's branch doesn't name, a change already at Tier 2, or one at
-    any stage but `plan` or `build`. The factory runs it, through `factory.py upgrade`, once the
-    person's answer to a blocking decision says so; it is one-way, and there is no downgrade."""
+    and `spec.md` scaffolded from the template `new` uses, only where missing: a `spec.md` or a
+    `plan.md` there already is `kept`, never written over, and no `plan.md` is scaffolded (597).
+    Refused, writing nothing, on the base branch, for an id this checkout's branch doesn't name,
+    a change already at Tier 2, or one at any stage but `plan` or `build`. The factory runs it,
+    through `factory.py upgrade`, once the person's answer to a blocking decision says so; it is
+    one-way, and there is no downgrade."""
     home = main_root(root)
     report: dict = {"change": None, "tier": None, "stage": None, "created": [], "kept": [],
                     "refusals": []}  # fmt: skip
@@ -3856,9 +3872,11 @@ def cmd_upgrade(root: Path, ident: str) -> int:
     nid, slug = branch.split("-", 1)
     found = TITLE_RE.search(text)
     heading = found.group(1) if found else slug.replace("-", " ")
-    for name in UPGRADE_SCAFFOLDS:
+    for name in (*UPGRADE_SCAFFOLDS, "plan.md"):
         if (folder / name).exists():
             report["kept"].append(name)
+            continue
+        if name not in UPGRADE_SCAFFOLDS:
             continue
         rendered, _ = render_template(home, name, nid, slug, stamp, heading)
         (folder / name).write_text(rendered, encoding="utf-8", newline="\n")
@@ -3870,7 +3888,7 @@ def cmd_upgrade(root: Path, ident: str) -> int:
 
 @command(
     "upgrade",
-    "make this checkout's Tier 1 change a Tier 2, its spec and plan scaffolded",
+    "make this checkout's Tier 1 change a Tier 2, its spec scaffolded",
     arg("id", help="the change, e.g. 023"),
 )
 def cli_upgrade(root: Path, home: Path, args) -> int:

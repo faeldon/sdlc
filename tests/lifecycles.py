@@ -25,8 +25,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 # A move a person makes by editing the record: no command makes it, so none is asked for.
 BY_HAND = "by hand"
-# A table's keys that are no guard.
-SHAPE = ("states", "transitions", "stays")
+# A table's keys that are no guard: `owes_plan_by` names builds, not states (597).
+SHAPE = ("states", "transitions", "stays", "owes_plan_by")
 
 
 def tables(records) -> dict[str, dict]:

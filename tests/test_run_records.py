@@ -105,3 +105,20 @@ def test_no_factory_script_keeps_its_own_skip_parser() -> None:
         text = path.read_text(encoding="utf-8")
         assert "SKIP REVIEW" not in text, path.relative_to(ROOT).as_posix()
     assert "SKIP REVIEW" in Path(run_records.__file__).read_text(encoding="utf-8")
+
+
+@pytest.mark.portable
+def test_built_by_reads_the_builder_session(tmp_path: Path) -> None:
+    """597 R1: a builder's session file makes the build the factory's; a seed's spec records
+    alone, an empty folder and one that isn't there are a hand's."""
+    folder = tmp_path / "042-keep-drafts"
+    assert run_records.built_by(folder) == "hand", "no folder at all"
+    (folder / "runs").mkdir(parents=True)
+    (folder / run_records.SPEC_SESSIONS).write_text("s1\n", encoding="utf-8")
+    (folder / "runs" / "session-start.jsonl").write_text("{}\n", encoding="utf-8")
+    assert run_records.built_by(folder) == "hand", "a seed's spec drafting builds nothing"
+    (folder / run_records.BUILDER_SESSIONS).write_text("s2\n", encoding="utf-8")
+    assert run_records.built_by(folder) == "factory"
+    (folder / run_records.BUILDER_SESSIONS).unlink()
+    (folder / run_records.BUILDER_SESSIONS).mkdir()
+    assert run_records.built_by(folder) == "hand", "a directory is no session file"

@@ -591,14 +591,15 @@ def _entry(
     for f in findings.get("entries", []):
         counts[f["disposition"]] = counts.get(f["disposition"], 0) + 1
     touched = read("its history", lambda: sdlc.last_touched(root, rec, trunk), None)
+    # A factory build's plan left the template is no file of its card (597).
+    shown = read("its artifacts", lambda: sdlc.shown_artifacts(folder, rec["artifacts"]),
+                 (rec["artifacts"], []))  # fmt: skip
     entry = {
         "change": name, "id": rec["id"], "slug": rec["slug"], "title": rec["title"],
         "tier": rec["tier"], "stage": rec["stage"], "serves": rec["serves"],
         "depends_on": [f"{d:03d}" for d in rec["depends_on"]],
-        "artifacts": rec["artifacts"],
-        "unfilled": read("its artifacts", lambda: [
-            n for n in rec["artifacts"] if sdlc.is_unfilled(folder / n)
-        ], []),
+        "artifacts": shown[0],
+        "unfilled": shown[1],
         "open_questions": rec["open_questions"],
         "undone": [i["text"] for i in read("notes.md", lambda: sdlc.open_items(folder), [])],
         "findings": counts,

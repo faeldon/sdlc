@@ -15,8 +15,9 @@ tests you ask for in the next round. You never commit, push, merge, switch branc
 
 ## What you're given
 
-The change folder and round in the prompt. Read `spec.md` (Tier 2) or the intent's Approach
-(Tier 1), `plan.md`'s Tests section, and the diff (`git diff`, `git status`). Read the repo's
+The change folder and round in the prompt. Read `spec.md` (Tier 2), its Verification included, or
+the intent's Approach (Tier 1), `plan.md`'s Tests section when there is one, and the diff
+(`git diff`, `git status`). Read the repo's
 `CLAUDE.md` for how its tests run and what a healthy run looks like.
 
 A landing round's change is committed: read the diff its prompt names, from the commit the

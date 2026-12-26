@@ -89,9 +89,11 @@ passes it as `trunk`, since `base` already means a boundary or a merge base ther
 would get stuck at that step. A command that writes asks `trunk_refusal()` first.
 
 **Tiers and stages.** Tier 0 gets no folder, Tier 1 an `intent.md`, Tier 2 `intent.md`, `spec.md`
-and `plan.md`. `run_records.py`'s `STAGE_LIFECYCLE` declares the stages in order, what moves a
-change between them and each step's guard, and `STAGES`, `SPEC_REQUIRED_FROM` and
-`PLAN_REQUIRED_FROM` are read from it: with `TIER_ARTIFACTS`, they define what `vet` requires. It
+and `plan.md`, though a factory build's plan is its builder's choice: only a build by hand owes it
+(`owes_plan_by`, read by `run_records.plan_owed()`, by `built_by()`). `run_records.py`'s
+`STAGE_LIFECYCLE` declares the stages in order, what moves a change between them and each step's
+guard, and `STAGES`, `SPEC_REQUIRED_FROM` and `PLAN_REQUIRED_FROM` are read from it: with
+`TIER_ARTIFACTS`, they define what `vet` requires. It
 and the tables for a patch round (`PATCH_LIFECYCLE`), a train (`TRAIN_LIFECYCLE`, and
 `MEMBER_LIFECYCLE` for each change in it), a deploy (`DEPLOY_LIFECYCLE`), a change's pull request
 (`PROPOSAL_LIFECYCLE`) and a release's (`RELEASE_LIFECYCLE`) are where their states, moves and
