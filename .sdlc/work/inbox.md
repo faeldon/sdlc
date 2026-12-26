@@ -292,21 +292,6 @@ Cost: S
 Value: low
 Raised by: 587-pin-what-no-test-proves
 
-## [2026-12-26-28] [bug] A remote gate that falls back doesn't say why, and a slow runner spends its whole budget
-
-When a remote gate exits 75 and the factory runs the local gate instead, the gate record keeps only the
-last 80 lines of output, all of them the local run's, so the remote's "couldn't run: <why>" is lost.
-On 2026-12-26, 585's round-3 gate fell back after one shard's `playwright install --with-deps` took 11
-minutes on a slow apt mirror; the job hit gate.yml's 15-minute limit, the run read as cancelled, and
-the gate took 27 minutes instead of about 10. Whether the job timeout or the 900 s budget fired is
-unknowable from the record. See it: 585's build/round-3.gate.md names no reason for its fallback.
-Fix: a `Fallback: <why>` line in the record; a short `timeout-minutes` on the install step (mirror's
-gate.yml updated too); remote_gate.py's docstring saying a cancelled gate step is also 75.
-
-Severity: low
-Paths: plugins/factory/scripts/factory.py, .github/workflows/gate.yml, tests/remote_gate.py
-Theme: machine
-
 ## [2026-12-26-25] [idea] patch-mend for a train round's unreadable arbiter verified.md
 
 Left undone by 581-landing-yes-covers-patch-rounds, carried forward when it landed: A train round whose arbiter writes a `verified.md` the script can't read stops the train (`cause` `patch`) rather than mending it once, as a landing round's `mend` does. A `patch-mend` for the arbiter's own reply would keep the train going.
