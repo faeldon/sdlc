@@ -195,16 +195,6 @@ Paths: scripts/sdlc.py, plugins/factory/scripts/train.py
 Introduced by: 415-landing-follow-ups-ignore-retry-and-behind
 Theme: landing
 
-## [2026-12-25-25] [nit] `closed_on_base()` trusts a commit subject alone; also check the `Close` commit's trailers or its parent shape against `proposed.commits`
-
-Raised by the security review of 555-factory-lands-through-prs, round 1: plugins/factory/scripts/landing.py:3600: `closed_on_base()` trusts a commit subject alone; also check the `Close` commit's trailers or its parent shape against `proposed.commits`
-
-Theme: robustness
-Paths: plugins/factory/scripts/landing.py
-Cost: S
-Value: med
-Raised by: 555-factory-lands-through-prs (contract)
-
 ## [2026-12-25-26] [nit] a resumed proposal falls through to `close --approved` on `stale` without knowing why it is stale; stop for `/sdlc:close` unless the stale is close's own unfinished push
 
 Raised by the security review of 555-factory-lands-through-prs, round 1: plugins/factory/scripts/landing.py:3545: a resumed proposal falls through to `close --approved` on `stale` without knowing why it is stale; stop for `/sdlc:close` unless the stale is close's own unfinished push
@@ -223,15 +213,6 @@ direction, instead of putting the change back for a second yes. Each round is re
 of change it makes, always by the reviewer whose finding it fixes, beside the round check. It asks
 again only when a patch changes the terms the yes showed, and stops on a loop the records show.
 Partly reverses 456's "the landing never edits code"; autopilot still never patches.
-Theme: landing
-Raised 2026-12-26.
-
-## [2026-12-26-6] [idea] A far-behind change's conflict at train --begin goes to the resolver
-
-A change `train --begin` can't bring up to date is left out for the person today (555 on
-2026-12-26), while a conflict met while stacking goes to the train's resolver and is reviewed
-again. Treat both the same: the resolver settles the far-behind conflict, reviewed again, and the
-change stays in the train; it is left out only when the resolver can't.
 Theme: landing
 Raised 2026-12-26.
 
