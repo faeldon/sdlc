@@ -303,3 +303,14 @@ its base already held 582's rule. Make a piped run's exit trustworthy mechanical
 shells run with `pipefail` on, or the evidence record keeps each pipe stage's exit.
 Theme: evidence
 Raised 2026-12-26.
+
+## [2026-12-26-17] [idea] Warn before the remote gate's Actions budget runs out, and ask to raise it
+
+When the private mirror's Actions budget is spent, GitHub refuses every remote gate and each
+falls back to a full local run until the month resets. Nothing warns before that cliff: on
+2026-12-26 it was found only by a local gate running. Have the remote gate forecast, from the
+budget, this month's usage and the gates actually run, when the budget runs out, and signal a
+fixed line when that is within a few days, which the person sees with the amount to raise it by.
+The person raises it; nothing changes a budget unasked.
+Theme: machine
+Raised 2026-12-26.
