@@ -88,17 +88,6 @@ After: 2026-12-26-7
 Theme: landing
 Raised 2026-12-26.
 
-## [2026-12-26-23] [nit] check whether `_post_once()`'s `there()` skip is reachable, and remove it if not
-
-Left undone by 587-pin-what-no-test-proves, filed as a nit when it landed: `register_github._post_once()` (triage's verdict comment) keeps its own `sending` skip, `there()`, which reads `verdicts(home)`, a read of its own, not `plan()`'s view. 587 looked only at `_Run.once()`; whether `there()` can ever find what a lagging listing hides is unchecked.
-See .sdlc/work/587-pin-what-no-test-proves/notes.md in its commit.
-
-Theme: robustness
-Paths: scripts/register_github.py
-Cost: S
-Value: low
-Raised by: 587-pin-what-no-test-proves
-
 ## [2026-12-26-25] [idea] patch-mend for a train round's unreadable arbiter verified.md
 
 Left undone by 581-landing-yes-covers-patch-rounds, carried forward when it landed: A train round whose arbiter writes a `verified.md` the script can't read stops the train (`cause` `patch`) rather than mending it once, as a landing round's `mend` does. A `patch-mend` for the arbiter's own reply would keep the train going.
@@ -149,26 +138,6 @@ Raised 2026-12-26.
 Left undone by 585-triage-adopts-the-filed-issue, carried forward when it landed: `trackers/github.py`'s `_gh()` sends a body through text-mode stdin, which on Windows turns each `\n` into `\r\n`. A filer's body written in GitHub's web form already holds `\r\n`, so on a Windows machine `adopt()`'s splice and `sync()`'s kept text would reach GitHub as `\r\r\n`, not byte for byte (R7, R8). Before this change, no body the tracker sent held a filer's text. Sending stdin as bytes (`input=body.encode("utf-8")`, no `encoding=`) in `_gh()` would close it, for every body the tracker sends.
 See .sdlc/work/585-triage-adopts-the-filed-issue/notes.md in its commit.
 Raised 2026-12-26.
-
-## [2026-12-26-31] [nit] `issue_drop()` takes an overflow `intent.md` comment from any author; keep only `authorAssociation` in `TRUSTED`, as `history_of()` and `view()` do
-
-Raised by the security review of 590-retro-reads-the-issue-register, round 1: scripts/sdlc.py:9512: `issue_drop()` takes an overflow `intent.md` comment from any author; keep only `authorAssociation` in `TRUSTED`, as `history_of()` and `view()` do
-
-Theme: robustness
-Paths: scripts/sdlc.py
-Cost: S
-Value: med
-Raised by: 590-retro-reads-the-issue-register (contract)
-
-## [2026-12-26-32] [nit] read each pushed file's committed content (`git cat-file blob HEAD:<path>`) rather than the working tree, so symlinks are checked by their target text and a dirty tree can't hide a hit
-
-Raised by the security review of 594-landing-scans-every-pushed-file, round 1: plugins/factory/scripts/train.py:1430: read each pushed file's committed content (`git cat-file blob HEAD:<path>`) rather than the working tree, so symlinks are checked by their target text and a dirty tree can't hide a hit
-
-Theme: robustness
-Paths: plugins/factory/scripts/train.py
-Cost: M
-Value: med
-Raised by: 594-landing-scans-every-pushed-file (contract)
 
 ## [2026-12-26-38] [nit] command-run stops a call whose eval word shlex can't split
 cmd_command_run() calls tool_command() for every Bash call told a stage file, which raises ValueError on an eval word shlex can't close (an ANSI-C $'…' quote), so the agent's command never runs; call it only once a capture would follow.
@@ -256,4 +225,10 @@ Raised 2026-12-26.
 
 Left undone by 602-warn-before-actions-budget-runs-out, carried forward when it landed: pre-existing: plugins/factory/scripts/factory.py:14609: `_spike_drop_branch()` still takes `state['base']` from `state.json` and passes it to `git log` as `f"{state['base']}..{branch}"`. If someone edits a `base` to begin with `-`, for example `--output=<path>`, git reads it as an option and writes a file. R17 is guarding against exactly that kind of `state.json` edit, but this change doesn't touch the base. Fix: check `base` against a full hex object id before using it, or put `--end-of-options` before the range.
 See .sdlc/work/602-warn-before-actions-budget-runs-out/notes.md in its commit.
+Raised 2026-12-26.
+
+## [2026-12-26-50] [idea] `there()` in triage's verdict and notes posters should compare what this call posts, not any earlier verdict or notes
+
+Left undone by 610-trust-what-is-committed-and-trusted, carried forward when it landed: `there()` matches too much: `post_verdict()`'s is `number in verdicts(home)`, any verdict on the issue, and `post_notes()`'s is `ident in seen["notes"]`, any notes for the entry. A run stopped after `sending` but before a *new* verdict (or new notes) was posted, on an issue that already holds an older one, reads the older as this one and never posts it. `there()` should compare the parsed verdict (or the notes' text) with what this call posts. Outside the named function, so left here.
+See .sdlc/work/610-trust-what-is-committed-and-trusted/notes.md in its commit.
 Raised 2026-12-26.
