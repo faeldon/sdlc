@@ -3649,6 +3649,37 @@ def test_a_landing_card_names_the_landing_not_close(repo) -> None:
 
 
 @pytest.mark.portable
+@pytest.mark.parametrize("stage", ["test", "shipped"])
+def test_a_change_left_out_at_begin_needs_you(repo, monkeypatch, capsys, stage) -> None:
+    """583: a change `train --begin` left out, its record the `eject` after `begin` begin writes,
+    is under Needs you on the board and in `status` while the train's loop runs, its need naming
+    why and the way on; once a later landing records another step for it, the need goes."""
+    said = ("left out of the train: couldn't be brought up to date on main: sdlc.py base refused: "
+            "it broke: bring it up to date with /sdlc:ship 030 from its worktree or sdlc.py "
+            "resolve; then /sdlc-factory:land 030")  # fmt: skip
+    folder = _landing_at(repo, "eject", stage=stage, after="begin", problems=(said,))
+    need = f"landing stopped at begin: {said}"
+    fd = _hold_run_lock(repo)
+    try:
+        card = _cards(repo)["030-draft-land"]
+        out = _status(repo, monkeypatch, capsys)[0]
+    finally:
+        _let_go(fd)
+    assert (card["column"], card["needs"]) == ("needs-you", [need]), card
+    assert _placed(out)["030"] == LABEL["needs-you"], out
+    assert f"needs you: {need}" in out, out
+    rec = {"step": "stack", "round": 1, "moves": 0, "limit": 3, "train": {"k": 1, "n": 2}}
+    _write(folder / factory.run_records.LAND_STEP,
+           factory.land_step_text(rec, "2000-01-01T00:00:00Z"))  # fmt: skip
+    fd = _hold_run_lock(repo)
+    try:
+        card = _cards(repo)["030-draft-land"]
+    finally:
+        _let_go(fd)
+    assert (card["column"], card["needs"]) == ("landing", []), card
+
+
+@pytest.mark.portable
 def test_a_stopped_landing_is_in_needs_you(repo) -> None:
     """2026-11-18-17: a landing that stopped moves its card to Needs you, before its commit and
     after, its `needs you:` line naming the step it stopped after, and its next step the way on

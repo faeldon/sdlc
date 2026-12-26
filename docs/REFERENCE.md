@@ -1581,8 +1581,9 @@ line here and never counted as an answer, nor as a default to confirm), the line
 `/sdlc-factory:decide NNN`, where the person answers them one at a time, while it holds a
 decision, a default or a look; `landing stopped at <step>` for a factory landing that stopped
 (`runs/land-step.md`), at `test` before its commit or on a shipped change, whose Landing card says
-so too; and `approve its spec` for a Tier 2 at `plan` whose `spec.md` is written
-but whose stage never moved. An open finding is never among them: it asks nothing, so a change
+so too, and `landing stopped at begin: <why>: <the way on>` for one a train's begin left out;
+and `approve its spec` for a Tier 2 at `plan` whose `spec.md` is written but whose stage never
+moved. An open finding is never among them: it asks nothing, so a change
 whose only open lines are findings is where its work puts it, and the landing lists each for its
 yes (below, *A factory run's words mid-run*). `status` reads the board's reading of a landing (`runs/land-step.md`,
 whether it is in flight and whether its record reads), but no more, so a problem only the board

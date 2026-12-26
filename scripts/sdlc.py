@@ -8856,20 +8856,21 @@ def needs_of(rec: dict) -> list[str]:
     Every problem first, at any stage; then, while a ship by hand is under way (245), nothing
     more but at its question, `answer ship's question`; at `test` or `shipped`, the landing's
     stages, a stopped
-    landing (`land_stop`, `run_records.read_land_stop()`), naming the step it stopped after,
-    or else a train landing whose loop isn't running (`loop_idle`), naming the landing to rerun;
-    a closed change nothing more; at `build` a stop (nothing for a `mend` stop being mended within
-    the agent's timeout, `mend_running()`, and past it the mend left unanswered), or with none a
-    park past its deadline (its supervisor gone before it recorded the stop), then each blocking
-    decision; at `test` with an
-    ESCALATE what its ledger and decision still hold (a `Reconsider` section until its line is
-    answered, `restart it: /sdlc-factory:build NNN` once it is answered with a restart, each
-    current `look` to decide, `decide D<n>` as a blocking line is (465 R9, R11), and
-    `gate it green` while a `gate` reason has no current green hand gate), or, with no reason and
-    no ledger line at all, or a look reason not yet filed, the escalation itself, never when every
-    `D<n>` its reasons name (`refs`, `run_records.reading()`) is ticked (471); a Tier 2 at
-    `plan` whose `spec.md` is written but whose stage never moved, its approval; and last, at
-    `test` for either decision (456 R5): a stopped patch round (`patch`,
+    landing (`land_stop`, `run_records.read_land_stop()`), naming the step it stopped after (for
+    the stop `train --begin` records for a change it leaves out, `begin` and its first problem,
+    commas made `;`, 583), or else a train landing whose loop isn't running (`loop_idle`), naming
+    the landing to rerun; a closed change nothing more; at `build` a stop (nothing for a `mend`
+    stop being mended within the agent's timeout, `mend_running()`, and past it the mend left
+    unanswered), or with none a park past its deadline (its supervisor gone before it recorded the
+    stop), then each blocking decision; at `test` with an ESCALATE what its ledger and decision
+    still hold (a `Reconsider` section until its line is answered, `restart it:
+    /sdlc-factory:build NNN` once it is answered with a restart, each current `look` to decide,
+    `decide D<n>` as a blocking line is (465 R9, R11), and `gate it green` while a `gate` reason
+    has no current green hand gate), or, with no reason and no ledger line at all, or a look
+    reason not yet filed, the escalation itself, never when every `D<n>` its reasons name
+    (`refs`, `run_records.reading()`) is ticked (471); a Tier 2 at `plan` whose `spec.md` is
+    written but whose stage never moved, its approval; and last, at `test` for either decision
+    (456 R5): a stopped patch round (`patch`,
     `run_records.patch_reading()`), `patch round <k> stopped: <why>`, and, while no patch round
     runs, the answers the build doesn't follow (`unbuilt`), `build answers D<n>, …`. An open
     finding is never a need (479 R1): it asks nothing, and the landing lists it for the yes."""
@@ -8879,7 +8880,12 @@ def needs_of(rec: dict) -> list[str]:
         # Ship has it: whose turn it is is ship's, but for the question it asks the person.
         return needs + (["answer ship's question"] if ship.get("step") == "asking" else [])
     if stage in ("test", "shipped") and (stop := rec.get("land_stop")):
-        needs.append(f"landing stopped at {stop.get('after') or 'a step'}")
+        said = f"landing stopped at {stop.get('after') or 'a step'}"
+        # Begin's stop names no landing step to fix and rerun: its problem says why, and the way on,
+        # without a comma, which `status` joins needs with (583).
+        if stop.get("after") == run_records.BEGIN_AFTER and stop.get("problems"):
+            said += ": " + stop["problems"][0].replace(", ", "; ").replace(",", ";")
+        needs.append(said)
     elif stage in ("test", "shipped") and rec.get("loop_idle"):
         needs.append(f"landing loop not running: rerun /sdlc-factory:land {rec.get('id')}")
     if stage in ("shipped", "dropped"):

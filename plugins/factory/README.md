@@ -195,7 +195,9 @@ reviewing, and deciding whether to escalate.
   yes brings it up to date on the base (as `fresh` does before a build) when the train begins,
   before its first stack, so what git can settle is settled once; one whose conflict git can't
   settle stays in the train as it was, and its first stack meets the conflict, which the landing
-  agent resolves and every reviewer at the run's depth reviews again, as any stack's. So is
+  agent resolves and every reviewer at the run's depth reviews again, as any stack's. One that
+  `fresh` refuses for another reason is left out of the train, for you to resolve by hand, under
+  Needs you with why and the way on (`landing stopped at begin: …`). So is
   what your own `[land] probe` says, when the base branch sets one: `land-check` runs that command
   once for each change, with no prompt, from a fresh checkout of the base branch's tip (so a change
   can't edit its own answer), `{checkout}` the change's worktree and `{base}` its merge base, each
@@ -1341,7 +1343,8 @@ sets a session's effort.
                                 cause, for close's splits and the retrospective
   runs/machine-use.jsonl        what each heavy step used once it held its slots, a row as it let
                                 them go, which close reads into its Sdlc-Use lines
-  runs/ejections.jsonl          each time a landing train put the change back: when (at), its
+  runs/ejections.jsonl          each time a landing train put the change back, or its begin left
+                                it out (a refusal): when (at), its
                                 landing round (land), why (cause: gate, review, refusal or
                                 stop) and which train (train, when it began), so the
                                 retrospective counts that landing's runs as waste, and its

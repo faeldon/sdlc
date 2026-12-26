@@ -595,7 +595,31 @@ def _train_begin(
         out["brought_up"] = brought
         out["left_out"] = [{"change": n, "reason": why} for n, why in left.items()]
         out["to_resolve"] = [{"change": n, "reason": why} for n, why in kept.items()]
+    if problems := _record_left_out(state, left):
+        out["problems"] = problems
     return factory.emit(out)
+
+
+def _record_left_out(state: dict, left: dict[str, str]) -> list[str]:
+    """Each change `train --begin` left out recorded as every other ejection is (583): an `eject`
+    in its `runs/land-step.md` after `begin` (`run_records.BEGIN_AFTER`), so `needs_of()` reads
+    it as a stop and puts it under Needs you, its problem the reason and the way on; and a row in
+    its `runs/ejections.jsonl`, cause `refusal`, for the retrospective. Uncommitted, since begin
+    commits nothing for a change it leaves out. The rows that couldn't be written, as problems."""
+    problems = []
+    for name, reason in left.items():
+        tree = Path(state["changes"][name]["worktree"])
+        folder = tree / factory.work_rel(tree) / name
+        num = name.split("-")[0]
+        way = (f"bring it up to date with /sdlc:ship {num} from its worktree or sdlc.py resolve; "
+               f"then /sdlc-factory:land {num}")  # fmt: skip
+        factory._record_land(
+            tree, folder, "eject", [f"left out of the train: {reason}: {way}"],
+            after=factory.run_records.BEGIN_AFTER,
+        )  # fmt: skip
+        if problem := _record_ejection(folder, "refusal", state.get("began")):
+            problems.append(f"{name}: {problem}")
+    return problems
 
 
 def _bring_up_behind(

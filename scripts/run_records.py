@@ -273,6 +273,9 @@ UPGRADED_FILE_RE = re.compile(r"^round-(\d+)\.upgraded\.md$")
 # board's track places (its `LAND_AT`), which are `factory.py`'s.
 LAND_STEP = Path("runs") / "land-step.md"
 LAND_STOPS = ("stop", "eject")
+# The `AFTER:` of the stop `train --begin` records for a change it leaves out (583), which no
+# landing step names: `needs_of()` words that stop from its problem, the reason and the way on.
+BEGIN_AFTER = "begin"
 # The steps a landing records: `checks` and `cases` (its acceptance checks and skills' cases,
 # before its commit; after a rebase the checks run inside the gate's step), `ship` (its commit),
 # `rebase` (a landing again), `stack` (the train stacking it), `wait` (a train's change waiting its

@@ -3150,6 +3150,26 @@ def test_a_landing_stop_needs_the_person() -> None:
     assert "," not in need, "status joins a change's needs with one"
 
 
+@pytest.mark.portable
+def test_a_stop_at_begin_names_its_way_on() -> None:
+    """583: the stop `train --begin` records for a change it leaves out names no landing step, so
+    its need is worded from its first problem, the reason and the way on, at `test` and
+    `shipped`, loop running or not, its commas `;` since `status` joins needs with one; every
+    other stop keeps its words."""
+    said = "left out of the train: it broke in a, b: bring it up to date; then land 001"
+    stop = {"after": sdlc.run_records.BEGIN_AFTER, "problems": [said, "more"]}
+    worded = "landing stopped at begin: left out of the train: it broke in a; b: bring it up to "
+    worded += "date; then land 001"
+    for stage in ("test", "shipped"):
+        for idle in (True, False):
+            rec = _rec(stage=stage, land_stop=stop, loop_idle=idle)
+            assert sdlc.needs_of(rec) == [worded], (stage, idle)
+    bare = stop | {"problems": []}
+    assert sdlc.needs_of(_rec(stage="test", land_stop=bare)) == ["landing stopped at begin"]
+    other = {"after": "gate", "problems": ["red"]}
+    assert sdlc.needs_of(_rec(stage="test", land_stop=other)) == ["landing stopped at gate"]
+
+
 WEIGHED = (
     "# Decisions\n\n"
     "- [x] D1 (code round 1, default): Log the draft id? → settled by the approver: spec R4\n"

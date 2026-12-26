@@ -5007,11 +5007,17 @@ def land_step_text(
 
 
 def _record_land(
-    root: Path, folder: Path, step: str, problems: list[str] = (), waits: str | None = None
+    root: Path,
+    folder: Path,
+    step: str,
+    problems: list[str] = (),
+    waits: str | None = None,
+    after: str | None = None,
 ) -> None:
     """Write `runs/land-step.md` for landing step `step`, keeping `SINCE:` while the step and
     round hold (the reviewers started together share one start); a `stop` or an `eject` records
-    the step it stopped after, the one the record named, and `problems`; a change a train names
+    the step it stopped after, `after` when given (`train --begin`'s, 583), else the one the record
+    named, and `problems`; a change a train names
     carries its place, `TRAIN: k of n`, and the train's moves; a `wait` what it waits on
     (`WAITS:`). When the step or round changes, the one replaced (never a stop) is added to
     `runs/land-times.jsonl` with its seconds since its `SINCE:` and that `since`, for the board's
@@ -5038,8 +5044,9 @@ def _record_land(
     same = old and old["step"] == step and old["round"] == out["round"]
     now = _utc_now()
     since = old["since"] if same and old["since"] else now
-    after = None
-    if step in ("stop", "eject") and old:
+    if step not in ("stop", "eject"):
+        after = None
+    elif after is None and old:
         after = old["after"] if old["step"] in ("stop", "eject") else old["step"]
     path.parent.mkdir(parents=True, exist_ok=True)
     if old and not same and old["since"] and old["step"] not in ("stop", "eject"):

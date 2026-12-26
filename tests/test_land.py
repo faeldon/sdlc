@@ -5450,6 +5450,48 @@ def test_a_kept_far_behind_change_stops_where_it_was(tmp_path, capsys, monkeypat
 
 
 @needs_uv
+def test_a_change_left_out_at_begin_records_its_stop(tmp_path, capsys, monkeypatch) -> None:
+    """583: a change `train --begin` leaves out records the stop every other ejection records, in
+    its `runs/land-step.md`: an `eject` after `begin` (never the step its last landing left), its
+    problem the reason and the way on; and one `runs/ejections.jsonl` row, cause `refusal`, naming
+    the train. A begin that refuses outright records nothing."""
+    L = factory.train
+    root = _repo(tmp_path)
+    stale = _ready(root, "stale", "stale's one")
+    folder = _folder(stale)
+    _behind_by(root, 25, start=1)
+    why = "sdlc.py base refused: it broke"
+    monkeypatch.setattr(factory, "fresh_branch", lambda *a, **k: ("refused", None, why))
+    code, out = _run(capsys, L.cmd_train, root, begin=["001"], by="person")
+    assert code == 1, out
+    assert factory.run_records.read_land_stop(folder) is None, "a refused begin records nothing"
+    assert not (folder / factory.run_records.EJECTIONS).exists()
+    # What an earlier landing left, as 555's read: never the step this stop names.
+    earlier = {"step": "recheck", "round": 1, "moves": 0, "limit": 3}
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / factory.run_records.LAND_STEP).write_text(
+        factory.land_step_text(earlier, "2000-01-01T00:00:00Z"), encoding="utf-8", newline="\n"
+    )
+    _ready(root, "late", "late's one")
+    code, out = _run(capsys, L.cmd_train, root, begin=["001", "002"], by="person")
+    assert code == 0 and [o["change"] for o in out["left_out"]] == [stale.name], out
+    stop = factory.run_records.read_land_stop(folder)
+    assert stop is not None and stop["after"] == factory.run_records.BEGIN_AFTER, stop
+    assert stop["after"] == "begin", "AFTER_RE reads it"
+    said = stop["problems"][0]
+    assert said.startswith("left out of the train: couldn't be brought up to date on main"), said
+    assert why in said and said.endswith(
+        "bring it up to date with /sdlc:ship 001 from its worktree or sdlc.py resolve; then "
+        "/sdlc-factory:land 001"
+    ), said
+    rows = (folder / factory.run_records.EJECTIONS).read_text(encoding="utf-8").splitlines()
+    began = factory.read_train(root)["began"]
+    assert [(json.loads(r)["cause"], json.loads(r)["train"]) for r in rows] == [
+        ("refusal", began)
+    ], rows
+
+
+@needs_uv
 def test_a_begin_killed_after_a_move_leaves_its_undo(tmp_path, capsys, monkeypatch) -> None:
     """422: `train --begin` records a far-behind change's pre-move commit and its undo in the
     train state before it moves the branch, so a begin killed between the move and the state
