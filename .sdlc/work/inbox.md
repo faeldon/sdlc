@@ -270,3 +270,25 @@ Paths: tests/remote_gate.py
 Cost: S
 Value: low
 Raised by: 576-shards-split-by-time
+
+## [2026-12-26-10] [idea] A spike on a seed, run just before its spec
+
+An interactive session with ultracode on, in a throwaway worktree off the base branch, that
+answers an open question only trying can settle (whether something is possible, which of two
+approaches holds, how a built-in behaves headless). It appends a "From a spike" section to the
+seed's design notes (what was tried, what it showed, what was thrown away) and removes the
+worktree, so the spec-writer reads the result unchanged. Measured by specs drafted after a spike
+raising fewer open questions and decisions than those without.
+Theme: spike
+Raised 2026-12-26.
+
+## [2026-12-26-11] [idea] Grilling marks a question that needs a spike, and the build offers it
+
+Grilling gains one outcome: an open question it marks "needs a spike", with what would settle it.
+/sdlc-factory:build on a seed whose notes hold an unanswered one offers the spike before drafting
+the spec, and the build question names the spike's findings when there are some, so the yes sees
+them. A feasibility question, one whose answer decides whether to file at all, is spiked during
+the idea phase instead.
+After: 2026-12-26-10
+Theme: spike
+Raised 2026-12-26.
