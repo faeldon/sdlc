@@ -37,28 +37,6 @@ After: 2026-12-23-23
 Theme: simplification
 Raised by the retrospective of 2026-12-24.
 
-## [2026-12-24-6] [idea] Look again at ten tests their code moved past
-
-Ten tests' code changed in 9 to 12 later changes since each was last touched: test_factory_sweep
-and test_factory_depth (last 517), test_prompts (511), test_deploy (516), test_factory_seed,
-test_lifecycles and test_patch_lifecycle (523), test_metrics (518), test_patch_round (519) and
-in_process (529). Look again at each in one change (merge, rewrite, move or delete it), whose
-review decides. The timed suite again ran out its 600 seconds while factory runs held the
-machine, so no test is named for its time.
-Theme: tests
-Raised by the retrospective of 2026-12-24.
-
-## [2026-12-24-7] [idea] A check never greps a multi-word phrase as one line of prose
-
-The test review's commonest important finding this window was a check that couldn't fail: 16 of
-its 17. Four were a multi-word phrase grepped against one line of a doc, which breaks on a rewrap
-or can't fail (524 F2, 529 F4, 533 F5 fixed, 511 F3 answered wrong), and the same shape is a nit in
-three of the five reviews of changes that escaped (241 F5, 456 F8, 488 F4). Make it a refusal the
-script makes rather than a finding a reviewer keeps raising: vet, or land-check, flags a
-`checks.md` command that greps a phrase of several words in a `.md` file.
-Theme: tests
-Raised by the retrospective of 2026-12-24.
-
 ## [2026-12-24-10] [bug] A tracked name that isn't UTF-8 stops a release partway
 
 Left undone by 543-release-removes-a-closed-proposals-branch, carried forward when it landed: A tracked name that isn't UTF-8 still raises in `_tracked_changes()` (`scripts/sdlc.py`), which reads `git diff --name-only -z` through `_git()`: an `after_bump` that stages such a file (`git add -A`) stops a release, local or through a pull request, with its files edited. It was so before 543. Reading it with replacement characters isn't enough: the paths go back to git to be added and put back, so they have to round-trip.
@@ -265,16 +243,6 @@ Cost: S
 Value: med
 Raised by: 584-spike-on-a-seed (contract)
 
-## [2026-12-26-22] [nit] the no-path check leaves out `why`, the one free-text field in the row
-
-Raised by the security review of 584-spike-on-a-seed, round 1: tests/test_factory_spike.py:561: the no-path check leaves out `why`, the one free-text field in the row
-
-Theme: tests
-Paths: tests/test_factory_spike.py
-Cost: S
-Value: med
-Raised by: 584-spike-on-a-seed (contract)
-
 ## [2026-12-26-23] [nit] check whether `_post_once()`'s `there()` skip is reachable, and remove it if not
 
 Left undone by 587-pin-what-no-test-proves, filed as a nit when it landed: `register_github._post_once()` (triage's verdict comment) keeps its own `sending` skip, `there()`, which reads `verdicts(home)`, a read of its own, not `plan()`'s view. 587 looked only at `_Run.once()`; whether `there()` can ever find what a lagging listing hides is unchecked.
@@ -307,3 +275,47 @@ Paths: plugins/factory/scripts/train.py
 Cost: S
 Value: med
 Raised by: 581-landing-yes-covers-patch-rounds (correctness)
+
+## [2026-12-26-33] [nit] add a test saying whether a patch gate may run `round_remote`
+
+Left undone by 605-tests-moved-past-and-phrase-greps, filed as a nit when it landed: `tests/test_patch_round.py`: a patch round's gate on `round_check` now has scope `round`, and `_gate_step` tries `round_remote` first (`REMOTE_PAIRS["round"]`, added after the file was last touched). `test_a_patch_gate_never_runs_land_remote` checks only `land_remote`; no test says whether a patch gate may run `round_remote`.
+See .sdlc/work/605-tests-moved-past-and-phrase-greps/notes.md in its commit.
+
+Theme: tests
+Paths: tests/test_patch_round.py
+Cost: S
+Value: med
+Raised by: 605-tests-moved-past-and-phrase-greps
+
+## [2026-12-26-34] [nit] exercise `_shell()` as `PowerShell` in the shell-edit test
+
+Left undone by 605-tests-moved-past-and-phrase-greps, filed as a nit when it landed: `tests/test_metrics.py::test_a_shell_edit_is_known_by_its_command` says a `PowerShell` edit is known by its cmdlets, but calls `_shell()` only as `Bash`; the code applies `PS_WRITES` to any tool, so a PowerShell call is never exercised.
+See .sdlc/work/605-tests-moved-past-and-phrase-greps/notes.md in its commit.
+
+Theme: tests
+Paths: tests/test_metrics.py
+Cost: S
+Value: low
+Raised by: 605-tests-moved-past-and-phrase-greps
+
+## [2026-12-26-35] [nit] explain `sdlc.py`'s `_GIT_MEMO` in its own `EXEMPT` entry
+
+Left undone by 605-tests-moved-past-and-phrase-greps, filed as a nit when it landed: `tests/in_process.py`: `EXEMPT["_GIT_MEMO"]` explains `factory.py`'s memo, and covers `sdlc.py`'s own `_GIT_MEMO` only because the names match.
+See .sdlc/work/605-tests-moved-past-and-phrase-greps/notes.md in its commit.
+
+Theme: tests
+Paths: tests/in_process.py
+Cost: S
+Value: low
+Raised by: 605-tests-moved-past-and-phrase-greps
+
+## [2026-12-26-36] [nit] assert the deploy record's why when its lock can't be taken
+
+Left undone by 605-tests-moved-past-and-phrase-greps, filed as a nit when it landed: No test asserts the deploy record's why "its lock couldn't be taken" (`closing.py`'s `_note_deploying` path); the lifecycle test reaches it only as a state.
+See .sdlc/work/605-tests-moved-past-and-phrase-greps/notes.md in its commit.
+
+Theme: tests
+Paths: tests/test_deploy.py, scripts/closing.py
+Cost: S
+Value: med
+Raised by: 605-tests-moved-past-and-phrase-greps
