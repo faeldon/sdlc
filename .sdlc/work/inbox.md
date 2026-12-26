@@ -26,17 +26,6 @@ After: 2026-12-23-23
 Theme: simplification
 Raised by the retrospective of 2026-12-24.
 
-## [2026-12-24-21] [idea] Move a repo's register to GitHub issues in one approved step
-
-A command, `sdlc.py register --to github`, behind one yes listing every entry: each open entry filed
-as an issue through the issues backend, keeping its dated id in its entry marker, so no `After:`,
-`Groups:` or `idea:` line needs rewriting and `REGISTER_SENDS` keeps a rerun from filing twice;
-then `inbox.md` taken out of the tree and `[register] backend` set to `issues` in the same change.
-Today `status` and `vet` name this seed when `inbox.md` is left over.
-After: 2026-12-24-18
-Theme: register
-Raised 2026-12-24.
-
 ## [2026-12-24-23] [idea] Landing through pull requests requires the issue register, and pr-check covers a switch from solo
 
 A repo that starts solo and later turns on `land = "pr"` is the common path. `pr-check` adds two
