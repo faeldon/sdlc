@@ -281,3 +281,14 @@ Raised 2026-12-26.
 Left undone by 583-left-out-at-begin-needs-you, carried forward when it landed: The board's next step for any landing stop reads `fix what it names, then /sdlc-factory:land NNN, or /sdlc:close NNN by hand` (shipped). For begin's stop the close by hand is no way on, as the branch is behind the base. The need itself names the right one.
 See .sdlc/work/583-left-out-at-begin-needs-you/notes.md in its commit.
 Raised 2026-12-26.
+
+## [2026-12-26-15] [idea] Groom the register: refresh, retire and group seeds against the code as it is now
+
+`/sdlc:idea --groom` reads each open seed against the code as it stands and proposes, behind one
+approval, which to reword (names and lines that moved, work a landed change already did), which to
+retire (superseded, stale, duplicate) and which to retag, and which to build together, as
+`/sdlc-factory:build <ids>` groups by the files they share. Status says `Groom due` once enough
+changes have landed since the last groom and seeds name code that has changed since they were
+filed. Old seeds drift as the code changes, and re-checking them by hand is slow.
+Theme: register
+Raised 2026-12-26.
