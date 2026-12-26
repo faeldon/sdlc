@@ -279,3 +279,13 @@ which would have landed without asking; one with a signal is proposed for the ne
 After: 2026-12-26-7
 Theme: landing
 Raised 2026-12-26.
+
+## [2026-12-26-9] [idea] The builder cites only commands whose last run was unpiped
+
+Replace 573's "a | tail adds nothing" sentence in builder.md's Evidence section with an instruction
+the builder can act on when it reads it: rerun any command you cite unpiped before citing it. The
+builder pipes to keep its own context small, and the old sentence comes too late to change a run
+already made (579 on 2026-12-26 cited six piped commands and needed a mend). Checked by `part-run`
+mend causes falling over the next builds; pipefail in the agent's shell is the fallback if they don't.
+Theme: evidence
+Raised 2026-12-26.
