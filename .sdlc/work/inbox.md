@@ -137,26 +137,6 @@ a requirement or a URL.
 Theme: simplification
 Raised 2026-12-25.
 
-## [2026-12-26-1] [nit] move the subtraction (and a non-dict step) inside the `try`/guard so a malformed `jobs` entry gives None rather than an exception after the verdict
-
-Raised by the security review of 575-remote-runs-when-it-pays, round 1: tests/remote_gate.py:331: move the subtraction (and a non-dict step) inside the `try`/guard so a malformed `jobs` entry gives None rather than an exception after the verdict
-
-Theme: robustness
-Paths: tests/remote_gate.py
-Cost: S
-Value: med
-Raised by: 575-remote-runs-when-it-pays (contract)
-
-## [2026-12-25-26] [nit] a resumed proposal falls through to `close --approved` on `stale` without knowing why it is stale; stop for `/sdlc:close` unless the stale is close's own unfinished push
-
-Raised by the security review of 555-factory-lands-through-prs, round 1: plugins/factory/scripts/landing.py:3545: a resumed proposal falls through to `close --approved` on `stale` without knowing why it is stale; stop for `/sdlc:close` unless the stale is close's own unfinished push
-
-Theme: robustness
-Paths: plugins/factory/scripts/landing.py
-Cost: S
-Value: med
-Raised by: 555-factory-lands-through-prs (contract)
-
 ## [2026-12-26-5] [idea] The landing's yes covers its patch rounds
 
 When a landing review keeps findings or a change's own gate fails, the train runs a patch round
@@ -186,17 +166,6 @@ which would have landed without asking; one with a signal is proposed for the ne
 After: 2026-12-26-7
 Theme: landing
 Raised 2026-12-26.
-
-## [2026-12-25-24] [nit] prune deleted files from the kept times in keep_times()
-
-Left undone by 576-shards-split-by-time, filed as a nit when it landed: The kept times file never drops a file that was deleted or renamed: its old entry stays, carried in every scratch commit and never read by `split()`, which weighs only the files the tree has. Harmless at today's size; prune to the tree's test files in `keep_times()` if it ever grows noticeably.
-See .sdlc/work/576-shards-split-by-time/notes.md in its commit.
-
-Theme: robustness
-Paths: tests/remote_gate.py
-Cost: S
-Value: low
-Raised by: 576-shards-split-by-time
 
 ## [2026-12-26-11] [idea] Grilling marks a question that needs a spike, and the build offers it
 
