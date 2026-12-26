@@ -1188,6 +1188,85 @@ def test_a_failed_release_removes_the_changelog_it_created(tmp_path: Path, capsy
     assert (root / "CHANGELOG.md").read_text(encoding="utf-8").count("## 0.4.3") == 1
 
 
+# ---------------------------------------------------------------- a name that isn't UTF-8 (593)
+
+# `caf\xe9.lock`, as Python holds the bytes: the release must hand git back these bytes.
+ODD = "caf\udce9.lock"
+ODD_SH = "$(printf 'caf\\351.lock')"
+# What each command does to the file: on disk, or, where the disk refuses the name, in git's
+# index alone, the way a sparse checkout holds a path it never writes.
+ODD_STEPS = {
+    ("after_bump", "disk"): f'echo {{version}} >> "{ODD_SH}" && git add -A',
+    ("after_bump", "index"): "git update-index --cacheinfo "
+    f"100644,$(echo {{version}} | git hash-object -w --stdin),{ODD_SH}",
+    ("prepare", "disk"): f'echo x >> "{ODD_SH}"',
+    ("prepare", "index"): "git update-index --cacheinfo "
+    f"100644,$(echo x | git hash-object -w --stdin),{ODD_SH}",
+}
+
+
+def odd_name(root: Path, where: str) -> None:
+    """Commit a tracked file named `ODD`: on disk, skipped where the filesystem refuses the name
+    (macOS's does), or held in git's index alone (`skip-worktree`), which every disk takes."""
+    if where == "disk":
+        try:
+            (root / ODD).write_text("old\n", encoding="utf-8")
+        except OSError as e:
+            pytest.skip(f"this filesystem refuses a name that isn't UTF-8: {e}")
+        _git(root, "add", "-A")
+    else:
+        blob = subprocess.run(
+            ["git", "-C", str(root), "hash-object", "-w", "--stdin"], input=b"old\n",
+            capture_output=True, check=True,
+        ).stdout.decode("ascii").strip()  # fmt: skip
+        _git(root, "update-index", "--add", "--cacheinfo", f"100644,{blob},{ODD}")
+        _git(root, "update-index", "--skip-worktree", ODD)
+    _git(root, "commit", "-q", "-m", "an odd name")
+
+
+def odd_text(root: Path, rev: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(root), "cat-file", "blob", f"{rev}:{ODD}"], capture_output=True,
+        check=True,
+    ).stdout.decode("ascii")  # fmt: skip
+
+
+@pytest.mark.parametrize("where", ["disk", "index"])
+def test_a_tracked_name_that_isn_t_utf_8_is_released(tmp_path, capsys, where) -> None:
+    """593: `after_bump` stages a file whose name isn't UTF-8: the release reads the name, hands it
+    back to git as the same bytes, commits it, and prints it as JSON's escape. Held in the index
+    alone, the file isn't on disk for the release's `git add`, which commits it gone: git still
+    matched the name."""
+    root = _locked(tmp_path, ODD_STEPS["after_bump", where])
+    odd_name(root, where)
+    code, out = _run(capsys, sdlc.cmd_release, root)
+    assert code == 0, out["refusals"]
+    assert ODD in out["files"]
+    assert '"caf\\351.lock"' in _git(root, "show", "--name-only", "--format=", "HEAD")
+    if where == "disk":
+        assert odd_text(root, "HEAD") == "old\n0.4.3\n"
+        assert _git(root, "status", "--porcelain", "--untracked-files=no") == ""
+
+
+@pytest.mark.parametrize("where", ["disk", "index"])
+def test_a_prepare_touching_a_name_that_isn_t_utf_8_is_put_back(tmp_path, capsys, where) -> None:
+    """593: `prepare` changes a tracked file whose name isn't UTF-8: it is put back by its own
+    bytes and refused by name, and the release's files with it."""
+    root = _prepared(tmp_path, ODD_STEPS["prepare", where])
+    odd_name(root, where)
+    head = _git(root, "rev-parse", "HEAD")
+    code, out = _run(capsys, sdlc.cmd_release, root)
+    assert code == 1 and out["refusals"] == [
+        f"prepare failed: release.prepare changed tracked files: {ODD}; build into an "
+        "untracked or ignored path"
+    ]
+    assert _git(root, "rev-parse", "HEAD") == head and _git(root, "tag", "-l", "v0.4.3") == ""
+    assert _git(root, "diff", "--cached", "--name-only", "HEAD") == ""
+    if where == "disk":  # held in the index alone, it has no text to check out
+        assert _git(root, "status", "--porcelain", "--untracked-files=no") == ""
+        assert (root / ODD).read_text(encoding="utf-8") == "old\n"
+
+
 def test_reference_names_the_changelog_marker_and_the_notes_push() -> None:
     text = (ROOT / "docs" / "REFERENCE.md").read_text(encoding="utf-8")
     for needed in (

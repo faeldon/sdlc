@@ -412,6 +412,53 @@ def test_a_name_that_isn_t_utf_8_never_stops_a_proposal(
     assert (_record(root) is None) is fails
 
 
+@pytest.mark.parametrize("where", ["disk", "index"])
+@pytest.mark.parametrize("step", ["after_bump", "prepare"])
+def test_a_tracked_name_that_isn_t_utf_8_round_trips_through_a_proposal(
+    tmp_path, fake, remote, capsys, step, where
+) -> None:
+    """593: a tracked file whose name isn't UTF-8, staged by `after_bump`, is proposed under that
+    name; touched by `prepare`, it is put back and refused by name, and nothing is pushed. Held in
+    the index alone, it isn't on disk for the commit's `add -f`, which proposes it gone."""
+    command = rel.ODD_STEPS[step, where]
+    root = _repo(tmp_path, _config(more=LOG + f"{step} = {json.dumps(command)}\n"))
+    rel.odd_name(root, where)
+    _git(root, "push", "-q", "origin", "main")
+    before = _refs(remote)
+    code, out = _release(root, capsys)
+    if step == "prepare":
+        assert code == 1 and f"changed tracked files: {rel.ODD};" in out["refusals"][-1], out
+        assert _refs(remote) == before and _record(root) is None
+    else:
+        assert code == 0 and out["state"] == "proposed" and rel.ODD in out["files"], out
+        shown = _git(remote, "show", "--name-only", "--format=", BRANCH)
+        assert '"caf\\351.lock"' in shown.splitlines(), shown
+        if where == "disk":
+            assert rel.odd_text(remote, BRANCH) == f"old\n{out['next']}\n"
+    assert _git(root, "diff", "--cached", "--name-only", "HEAD") == ""
+    if where == "disk":
+        assert _git(root, "status", "--porcelain", "--untracked-files=no") == ""
+
+
+def test_a_stray_named_with_bytes_that_aren_t_utf_8_is_never_taken(
+    tmp_path, fake, remote, capsys
+) -> None:
+    """593: R4's stray, named with bytes that aren't UTF-8: read before the release and again from
+    what `git add -A` staged, the two names match, so it is refused, never proposed. Skipped where
+    the filesystem refuses the name."""
+    sweep = 'after_bump = "echo new > lock.txt && git add -A"\n'
+    root = _repo(tmp_path, _config(more=LOG + sweep))
+    try:
+        (root / rel.ODD).write_text("my own\n", encoding="utf-8")
+    except OSError as e:
+        pytest.skip(f"this filesystem refuses a name that isn't UTF-8: {e}")
+    before = _refs(remote)
+    out = _refused(root, capsys, rel.ODD, "before the release")
+    assert (root / rel.ODD).read_text(encoding="utf-8") == "my own\n"
+    assert _git(root, "status", "--porcelain", "--untracked-files=no") == ""
+    assert _refs(remote) == before and _record(root) is None and out["done"]
+
+
 def _set_config(root: Path, text: str) -> None:
     (root / ".sdlc" / "config.toml").write_text(text, encoding="utf-8")
     _git(root, "commit", "-q", "-am", "Another setting")

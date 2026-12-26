@@ -1256,6 +1256,30 @@ def _git(root: Path, *args: str) -> str | None:
     return answer
 
 
+def _git_paths(root: Path, *args: str) -> list[str] | None:
+    """The paths a git command run in `root` lists NUL-separated (`args` asks with `-z`), or None
+    if git is absent or the command fails. Each is read with `errors="surrogateescape"`, so a name
+    that isn't UTF-8 goes back to git, or to the disk, as the bytes it was (593): `_git()`'s
+    strict reading would raise on one, and a replaced byte would name a file that doesn't exist.
+    Never memoized: a release reads these as its own commands change them."""
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(root), *args], capture_output=True, encoding="utf-8",
+            errors="surrogateescape", check=True, env=git_env(),
+        )  # fmt: skip
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return None
+    return [p for p in out.stdout.split("\0") if p]
+
+
+def _json_text(data: object) -> str:
+    """`data` as the JSON a command prints: indented, UTF-8 as it is, but a path `_git_paths()`
+    read that isn't UTF-8, whose odd bytes are lone surrogates, written as JSON's own `\\udcXX`
+    escape, which prints as valid UTF-8 and reads back as the same name (593)."""
+    text = json.dumps(data, indent=2, ensure_ascii=False)
+    return text.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
 def _utf8_streams() -> None:
     """Write UTF-8 to stdout and stderr whatever the console's code page, which on Windows has no
     `■` or `→`. A stream that can't be reconfigured (a test's capture) is left as it is."""
@@ -10471,8 +10495,9 @@ def _git_err(root: Path, *args: str) -> str | None:
     """None when the git command succeeds, else what it said: never empty, since a hook can fail
     a command without a word."""
     made = subprocess.run(
-        ["git", "-C", str(root), *args], capture_output=True, encoding="utf-8", env=git_env()
-    )
+        ["git", "-C", str(root), *args], capture_output=True, encoding="utf-8", errors="replace",
+        env=git_env(),
+    )  # fmt: skip
     if made.returncode == 0:
         return None
     return made.stderr.strip() or made.stdout.strip() or f"exited {made.returncode}"
@@ -10497,15 +10522,10 @@ def _release_refusals(root: Path, home: Path, cfg: dict) -> list[str]:
 def _others(home: Path, *flags: str) -> set[str] | None:
     """The files git doesn't track, by path from the repo root, the ignored ones too without
     `--exclude-standard`; None when git can't say. Read while a release's files stand edited, so a
-    name that isn't UTF-8 has its odd bytes replaced, where `_git()` would raise (543)."""
-    try:
-        made = subprocess.run(
-            ["git", "-C", str(home), "ls-files", "--others", *flags, "-z"], capture_output=True,
-            encoding="utf-8", errors="replace", check=True, env=git_env(),
-        )  # fmt: skip
-    except (subprocess.CalledProcessError, FileNotFoundError):
-        return None
-    return {p for p in made.stdout.split("\0") if p}
+    name that isn't UTF-8 is read as `_git_paths()` reads it, where `_git()` would raise (543), and
+    matches the release's own names, read the same way (593)."""
+    made = _git_paths(home, "ls-files", "--others", *flags, "-z")
+    return None if made is None else set(made)
 
 
 def _untracked(home: Path) -> set[str]:
@@ -10516,13 +10536,13 @@ def _untracked(home: Path) -> set[str]:
 def _put_back(home: Path, paths: list[str]) -> None:
     """Put these paths back as HEAD has them: unstaged, and their HEAD text checked out. A path
     HEAD lacks is left untracked, never deleted, and kept out of the checkout, whose whole
-    pathspec git refuses over one path it can't match."""
+    pathspec git refuses over one path it can't match. Each name goes back to git as the bytes it
+    was read as, and git's own words about one, which may hold them raw, never raise (593)."""
     if not paths:
         return
-    _git(home, "reset", "-q", "HEAD", "--", *paths)
-    out = _git(home, "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", *paths) or ""
-    if known := [p for p in out.split("\0") if p]:
-        _git(home, "checkout", "-q", "--", *known)
+    _git_err(home, "reset", "-q", "HEAD", "--", *paths)
+    if known := _git_paths(home, "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", *paths):
+        _git_err(home, "checkout", "-q", "--", *known)
 
 
 def _lean(records: list[dict], metrics: bool) -> list[dict]:
@@ -10837,8 +10857,8 @@ def _restore_release(rel: _Release, built: bool = False) -> None:
     _put_back(home, report["files"])
     gone = list(rel.created)
     if built and report["files"]:
-        out = _git(home, "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", *report["files"])
-        known = set((out or "").split("\0"))
+        out = _git_paths(home, "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", *report["files"])
+        known = set(out or [])
         gone += [f for f in report["files"] if f not in known]
     for rel_path in gone:
         (home / rel_path).unlink(missing_ok=True)
@@ -10875,9 +10895,8 @@ def _release_key(p: dict, key: str) -> str:
 
 def _tracked_changes(home: Path) -> list[str]:
     """Each tracked file changed now, against HEAD, so one a command staged is seen as well as one
-    it only changed."""
-    out = _git(home, "diff", "--name-only", "-z", "HEAD") or ""
-    return [p for p in out.split("\0") if p]
+    it only changed. Read by `_git_paths()`, since each goes back to git (593)."""
+    return _git_paths(home, "diff", "--name-only", "-z", "HEAD") or []
 
 
 def _after_bump(rel: _Release, p: dict) -> str | None:
@@ -10990,7 +11009,7 @@ def cmd_release(
         report["leftover"] = r.leftover
 
     def emit(code: int) -> int:
-        print(json.dumps(report, indent=2, ensure_ascii=False))
+        print(_json_text(report))
         return code
 
     if refusals or not rel.picks:

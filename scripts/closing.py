@@ -1404,8 +1404,9 @@ def _close_here(c: _Close) -> int:
 
 
 def _emit(report: dict, code: int) -> int:
-    """Print close's report, its keys in the order the steps wrote them, and return `code`."""
-    print(json.dumps(report, indent=2, ensure_ascii=False))
+    """Print close's report, its keys in the order the steps wrote them, and return `code`. A name
+    that isn't UTF-8, which a release reads (593), prints as JSON's escape."""
+    print(sdlc._json_text(report))
     return code
 
 
