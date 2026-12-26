@@ -606,9 +606,11 @@ build against the spec, and against the plan when there is one.
   to `factory.py command-run`. A Bash call takes the agent's slot for as long as it runs: it prints
   nothing of its wait, its output and exit pass through unchanged, and it runs in the shell the
   Bash tool uses, so a `cd` still carries to the next call. A piped call also has its final
-  pipeline's stage exits recorded, by a capture after the command in the session's stage file
-  (`sdlc-factory-command-stages-<key>.txt`, removed with the wrapper), which changes nothing the
-  command does and sets no shell option (*Shown, not said*). A **slot-free read** is the exception: it
+  pipeline's stage exits recorded, by a capture after the command, one line for each captured
+  run (its key alone when the capture never ran) in the session's stage file
+  (`sdlc-factory-command-stages-<key>.txt`, removed with the wrapper and any run's scratch file
+  beside it), which changes nothing the command does and sets no shell option (*Shown, not
+  said*). A **slot-free read** is the exception: it
   runs at once, taking no slot and waiting on neither slots nor memory (`slot_free()`). It is a
   call whose every simple command is on the read-only list a landing keeps for acceptance checks
   (`grep`, `cat`, `head`, `tail`, `wc`, `test`, `git log`, `git show`, `git diff` and the rest of

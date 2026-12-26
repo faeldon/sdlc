@@ -5654,6 +5654,60 @@ def test_a_call_run_without_its_capture_notes_its_key(tmp_path, monkeypatch, cap
     capfd.readouterr()
 
 
+@pytest.mark.parametrize("shell", STAGE_SHELLS)
+def test_a_word_shlex_cant_split_runs_as_handed(tmp_path, monkeypatch, capfd, shell) -> None:
+    """611 R4: a Bash tool's script whose eval word is an ANSI-C `$'…'` quote holding `\\'`, which
+    the shell runs fine and `shlex` can't close, runs exactly as handed, its output and exit
+    passing through, and writes no stage line: `tool_command()` is read only once a capture was
+    added, so its `ValueError` never stops the agent's command."""
+    root = _pool(tmp_path, monkeypatch)
+    monkeypatch.setenv("CLAUDE_CODE_SHELL", shell)
+    monkeypatch.chdir(root)
+    stages = _stage_file(tmp_path)
+    for script, code in (("eval $'echo \\'a\\' | cat' < /dev/null && pwd -P >| /dev/null", 0),
+                         ("eval $'echo \\'a\\' | cat; exit 4' < /dev/null && pwd -P >| "
+                          "/dev/null", 4)):  # fmt: skip
+        with pytest.raises(ValueError):
+            factory.tool_command(script)
+        capfd.readouterr()
+        assert _staged_run(root, script, stages) == code, script
+        assert capfd.readouterr().out == "a\n", script
+    assert stages.read_text(encoding="utf-8") == ""
+    assert [p.name for p in tmp_path.iterdir() if p.name.startswith("stages.txt")] == ["stages.txt"]
+
+
+@pytest.mark.parametrize("shell", STAGE_SHELLS)
+def test_every_captured_run_leaves_one_stage_line(tmp_path, monkeypatch, capfd, shell) -> None:
+    """611 R5: every Bash call `command-run` runs with a capture leaves exactly one line in the
+    stage file: its stage exits when the capture ran, else its key alone, for a call errexit or an
+    `exit` stopped before its capture, and one refused as busy past `COMMAND_WAIT`, which never
+    ran; no scratch file is left beside the stage file. A call with no capture (`exit` ending a
+    call whose final pipeline is one stage) writes none."""
+    root = _pool(tmp_path, monkeypatch)
+    monkeypatch.setenv("CLAUDE_CODE_SHELL", shell)
+    monkeypatch.chdir(root)
+    stages = _stage_file(tmp_path)
+    key = factory.evidence.stage_key
+    stopped, exited, bare = "set -e; echo a | false", "exit 3; echo a | cat", "echo a | cat; exit 3"
+    assert _staged_run(root, _tool(stopped), stages) == 1
+    assert _staged_run(root, _tool(exited), stages) == 3
+    assert _staged_run(root, _tool(bare), stages) == 3
+    busy = "sh -c 'echo b' | cat"
+    monkeypatch.setattr(factory, "COMMAND_WAIT", 0.3)
+    with ExitStack() as stack:
+        _hold_slots(stack, root, [2, 3])
+        assert _staged_run(root, _tool(busy), stages) == factory.COMMAND_BUSY_EXIT
+    ran = "sh -c 'echo c; exit 2' | cat"
+    assert _staged_run(root, _tool(ran), stages) == 0
+    # The Bash tool's `eval … && pwd -P` is an `&&` list, where zsh and bash 4 and later ignore
+    # errexit, so the capture runs and gives back the exit; bash 3.2 stops before it.
+    first, *rest = stages.read_text(encoding="utf-8").splitlines(keepends=True)
+    assert first in (f"{key(stopped)}\n", f"{key(stopped)} 0 1\n"), first
+    assert rest == [f"{key(exited)}\n", f"{key(busy)}\n", f"{key(ran)} 2 0\n"], rest
+    assert [p.name for p in tmp_path.iterdir() if p.name.startswith("stages.txt")] == ["stages.txt"]
+    capfd.readouterr()
+
+
 def test_a_word_quoted_another_way_runs_as_handed(tmp_path) -> None:
     """607 F2: a Bash tool's script whose eval word isn't quoted as `shlex.quote()` quotes it
     (here in double quotes, where the shell reads `\\$` as `$` and `shlex` keeps the backslash) is
@@ -5720,8 +5774,9 @@ def _piped_stream(command: str, exit: int) -> str:
 @pytest.mark.parametrize("ending", ["ok", "failed", "timeout"])
 def test_no_stage_file_is_left_after_a_session(tmp_path, monkeypatch, slots_on, ending) -> None:
     """607 R4: a per-command session's stage file is there, empty, while it runs, and gone once
-    it ends, whether it succeeds, fails or times out; a session that succeeds gives back its calls
-    with the stage exits the file held for them."""
+    it ends, whether it succeeds, fails or times out, and so is any scratch file a killed
+    `command-run` left beside it (611 R5); a session that succeeds gives back its calls with the
+    stage exits the file held for them."""
     root = _pool(tmp_path, monkeypatch)
     command = "pytest -q | tail -5"
     seen = {}
@@ -5734,6 +5789,7 @@ def test_no_stage_file_is_left_after_a_session(tmp_path, monkeypatch, slots_on, 
         seen["empty"] = stages.read_text(encoding="utf-8") == ""
         _wrapper_log(k["env"]).write_text("x\n", encoding="utf-8")
         stages.write_text(f"{factory.evidence.stage_key(command)} 1 0\n", encoding="utf-8")
+        stages.with_name(f"{stages.name}.{'0' * 32}").write_text("", encoding="utf-8")
         if ending == "timeout":
             raise subprocess.TimeoutExpired(argv, 1)
         return subprocess.CompletedProcess(argv, ending != "ok", _piped_stream(command, 0), "")

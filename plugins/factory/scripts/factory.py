@@ -9538,8 +9538,9 @@ def _claude(
     Once it ends, its stream is audited (`command_audit()`, R11), the note left in
     `AGENT_HOLD["note"]`, and its wrappers and log are removed, and so is its stage file
     (`COMMAND_STAGES`, 607 R4), made empty before it starts and read once it ends, so its calls
-    carry the stage exits `command-run` wrote for them (`evidence.staged_calls()`); a fallback
-    session's carry none. Under the fallback, its
+    carry the stage exits `command-run` wrote for them (`evidence.staged_calls()`), with any
+    run's scratch file a killed `command-run` left beside it (611 R5); a fallback session's carry
+    none. Under the fallback, its
     environment is `child_env()` with the share of the weight `agent_hold()` holds for it for
     its whole life (355 R11), so a builder's own runs leave room for the steps beside it, and
     that weight in `MACHINE_HELD` (R7), so a `check` it runs counts it. Either way `--by
@@ -9600,6 +9601,10 @@ def _claude(
                 staged = stages.read_text(encoding="utf-8")
             with suppress(OSError):
                 stages.unlink(missing_ok=True)
+            # A run's scratch file a killed `command-run` never removed (611 R5).
+            for left in stages.parent.glob(f"{stages.name}.*"):
+                with suppress(OSError):
+                    left.unlink(missing_ok=True)
     replies, results = _stream(done.stdout or "")
     figures = _figures(results)
     calls = evidence.session_calls(done.stdout or "")
@@ -9668,8 +9673,9 @@ COMMAND_SLOTS_OFF = "sdlc-factory-command-slots-off.json"
 # by `command-run`, read and removed by the audit once the session ends.
 COMMAND_LOG = "sdlc-factory-command-log-{}.txt"
 # Each per-command session's stage file (607 R4), beside its log with the same key: `command-run`
-# appends a line for each piped Bash call's stage exits, which `_claude()` reads once the session
-# ends, then removes with the log.
+# appends one line for each Bash call it captures, its stage exits or its key alone, copied from
+# the run's own scratch file beside it, `<this name>.<hex>` (611 R5), which `_claude()` reads once
+# the session ends, then removes with the log and any scratch file left.
 COMMAND_STAGES = "sdlc-factory-command-stages-{}.txt"
 # Each session's wrapper, the executable `CLAUDE_CODE_SHELL_PREFIX` names, removed with its log.
 COMMAND_PREFIX = "sdlc-factory-command-run-{}.sh"
@@ -10246,12 +10252,54 @@ def _shell_parses(shell: str, command: str) -> bool:
     return done.returncode == 0 or not done.stderr.strip()
 
 
-def _note_unstaged(stages: Path, command: str) -> None:
-    """Append `command`'s key alone to the session's `stages` file: a call `command-run` ran
-    without the capture it would have made (607 F11), so a line another run of the same command
-    wrote is never read as this one's (`staged_calls()`). Nothing when it can't write."""
+def _note_unstaged(stages: Path, command: str, line: str | None = None) -> None:
+    """Append `command`'s stage `line` to the session's `stages` file, else its key alone: a call
+    `command-run` ran without the capture it would have made (607 F11), or one its capture never
+    wrote for (611 R5), so a line another run of the same command wrote is never read as this
+    one's (`staged_calls()`). Nothing when it can't write."""
     with suppress(OSError), stages.open("a", encoding="utf-8", newline="\n") as f:
-        f.write(f"{evidence.stage_key(command)}\n")
+        f.write(f"{line or evidence.stage_key(command)}\n")
+
+
+def _capture_for(command: str, stages: Path) -> tuple[str, str | None, Path | None]:
+    """What `command-run` runs for a Bash tool's `command` told the session's `stages` file
+    (611 R4, R5): `(run, told, scratch)`. `run` is `staged_script()`'s capture, writing to
+    `scratch`, a file of this run's own beside `stages`, made empty here (zsh's `NO_CLOBBER`
+    refuses `>>` to a file not there); `told` is the agent's command, whose line `_note_staged()`
+    appends once the run ends. `tool_command()` is read only once a capture was added, which has
+    parsed the script already, so a word `shlex` can't split runs as handed with no line (R4).
+    A command its shell can't parse (`_shell_parses()`), or a scratch file that can't be made,
+    runs as handed, `scratch` None, its key alone noted."""
+    shell = _agent_shell_path()
+    scratch = stages.with_name(f"{stages.name}.{uuid.uuid4().hex}")
+    staged = staged_script(command, shell, scratch)
+    if staged == command:
+        return command, None, None
+    told = tool_command(command)
+    if not _shell_parses(shell, told):
+        return command, told, None
+    try:
+        scratch.write_text("", encoding="utf-8", newline="\n")
+    except OSError:
+        return command, told, None
+    return staged, told, scratch
+
+
+def _note_staged(stages: Path, told: str, scratch: Path | None) -> None:
+    """Append one line to the session's `stages` file for a run `_capture_for()` meant to capture
+    (611 R5): the line its capture wrote to `scratch` when that holds exactly one readable line of
+    `told`'s key, else the key alone (`_note_unstaged()`): errexit or an `exit` stopped the run
+    before its capture, or it never ran. `scratch` is removed either way; nothing raises."""
+    line = None
+    if scratch is not None:
+        with suppress(OSError, UnicodeDecodeError):
+            text = scratch.read_text(encoding="utf-8")
+            m = evidence.STAGE_LINE_RE.match(text.removesuffix("\n"))
+            if text.count("\n") == 1 and m and m.group(1) == evidence.stage_key(told):
+                line = m.group(0)
+        with suppress(OSError):
+            scratch.unlink(missing_ok=True)
+    _note_unstaged(stages, told, line)
 
 
 def slot_free(script: str, root: Path, cwd: Path) -> bool:
@@ -10410,61 +10458,65 @@ def cmd_command_run(
     `COMMAND_BUSY_EXIT` (R7). A script that is no Bash call runs unheld and unnoted
     (`_run_unheld()`). Told the session's `stages` file, a Bash call, slot-free or held, runs
     with a capture of its final pipeline's stage exits (`staged_script()`, 607 R1), when its shell
-    parses the agent's command (`_shell_parses()`), else with its key alone noted there
-    (`_note_unstaged()`); all the rest is decided from `command` as handed (R3)."""
+    parses the agent's command (`_shell_parses()`), and leaves exactly one line there once it
+    ends, on every way out (`_capture_for()`, `_note_staged()`, 611 R5): the line its capture
+    wrote to a scratch file of its own, else its key alone (stopped before its capture, refused
+    as busy, unparsed, never run). A call no capture can follow, `shlex`'s unsplittable words
+    included (R4), runs as handed and writes none. All the rest is decided from `command` as
+    handed (R3)."""
     bash = BASH_TOOL_RE.search(command) is not None
     if bash and log is not None:
         with suppress(OSError), log.open("a", encoding="utf-8", newline="\n") as f:
             f.write(f"{_utc_now()}\n")
-    run = command
+    run, told, scratch = command, None, None
     if bash and stages is not None and stages.is_file():
-        shell = _agent_shell_path()
-        staged = staged_script(command, shell, stages)
-        told = tool_command(command)
-        if staged != command and _shell_parses(shell, told):
-            run = staged
-        elif staged != command:
-            _note_unstaged(stages, told)
-    if not bash or slot_free(command, root, Path()):
-        try:
-            return _run_unheld(run)
-        except OSError as e:
-            print(f"{change}: the command couldn't be run: {e}", file=sys.stderr, flush=True)
-            return 127
-    machine = load_config(root)[0]["machine"]
-    weight = run_records.step_weight("agent", machine["slots"])
-    size = command_kind(command)
-    if size == "suite":
-        size = command_kind(command, remote=_round_remote(root))
+        run, told, scratch = _capture_for(command, stages)
     try:
-        with ExitStack() as stack:
-            with redirect_stderr(open(os.devnull, "w", encoding="utf-8", newline="\n")) as sink:
-                try:
-                    stack.enter_context(command_hold(
-                        root, machine, change, level, record, size=size
-                    ))  # fmt: skip
-                finally:
-                    sink.close()
-            sys.stdout.flush()
-            sys.stderr.flush()
-            _git_forget()
+        if not bash or slot_free(command, root, Path()):
             try:
-                done = subprocess.run(
-                    _agent_shell(run),
-                    env={**child_env(machine_pool.machine_share(weight, machine["slots"])),
-                         MACHINE_HELD: str(weight), **session_marker()},
-                )  # fmt: skip
+                return _run_unheld(run)
             except OSError as e:
                 print(f"{change}: the command couldn't be run: {e}", file=sys.stderr, flush=True)
                 return 127
-    except SlotWaitExpired as e:
-        what = ROOM_WHAT[0]
-        if isinstance(e, MemoryWaitExpired):
-            what = ROOM_WHAT[2] if machine_pool.outside_pressure(e.reading) else ROOM_WHAT[1]
-        print(ROOM_LINE.format(change=change, what=what, waited=f"{e.waited:g}"),
-              file=sys.stderr, flush=True)  # fmt: skip
-        return COMMAND_BUSY_EXIT
-    return 128 - done.returncode if done.returncode < 0 else done.returncode
+        machine = load_config(root)[0]["machine"]
+        weight = run_records.step_weight("agent", machine["slots"])
+        size = command_kind(command)
+        if size == "suite":
+            size = command_kind(command, remote=_round_remote(root))
+        try:
+            with ExitStack() as stack:
+                with redirect_stderr(open(os.devnull, "w", encoding="utf-8", newline="\n")) as sink:
+                    try:
+                        stack.enter_context(command_hold(
+                            root, machine, change, level, record, size=size
+                        ))  # fmt: skip
+                    finally:
+                        sink.close()
+                sys.stdout.flush()
+                sys.stderr.flush()
+                _git_forget()
+                try:
+                    done = subprocess.run(
+                        _agent_shell(run),
+                        env={**child_env(machine_pool.machine_share(weight, machine["slots"])),
+                             MACHINE_HELD: str(weight), **session_marker()},
+                    )  # fmt: skip
+                except OSError as e:
+                    print(f"{change}: the command couldn't be run: {e}", file=sys.stderr,
+                          flush=True)  # fmt: skip
+                    return 127
+        except SlotWaitExpired as e:
+            what = ROOM_WHAT[0]
+            if isinstance(e, MemoryWaitExpired):
+                what = ROOM_WHAT[2] if machine_pool.outside_pressure(e.reading) else ROOM_WHAT[1]
+            print(ROOM_LINE.format(change=change, what=what, waited=f"{e.waited:g}"),
+                  file=sys.stderr, flush=True)  # fmt: skip
+            return COMMAND_BUSY_EXIT
+        return 128 - done.returncode if done.returncode < 0 else done.returncode
+    finally:
+        # One line for each run a capture was meant for, on every way out (611 R5).
+        if told is not None and stages is not None:
+            _note_staged(stages, told, scratch)
 
 
 @command(
