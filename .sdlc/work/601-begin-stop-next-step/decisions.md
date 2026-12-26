@@ -1,9 +1,0 @@
-# Decisions
-
-- [x] D1 (builder round 1, default): Start the begin stop's next step with `the landing stopped at begin:`, not the Approach's `the train left it out at begin:`. Going ahead with this unless told otherwise. → settled by the approver: The intent's open question recommends that the card and the need agree. `needs_of()` already opens a begin stop with `the landing stopped at begin:`. Begin's problem already starts `left out of the train:`, so the Approach's literal prefix would say the same thing twice. The card's wording is board text only. It changes no contract, and a person reads the choice in the diff.
-  - OPTION: `the landing stopped at begin: <problem>` — the same words as its need under Needs you; begin's problem already starts `left out of the train:`, so the train still gets named
-  - OPTION: `the train left it out at begin: <problem>` — the Approach's literal words; reads `the train left it out at begin: left out of the train: …`, saying it twice
-  - WHY: the intent's open question recommends that the card and the need agree, and the Approach's prefix repeats the problem's own opening words
-  - REASON: spec
-- [x] D2 (behaviour round 1, finding): The builder's D1 (a default, not yet answered) starts the next step with `the landing stopped at begin:` instead of the Approach's `the train left it out at begin:`. The card now opens the way its need does, but it isn't the Approach's literal words. If the person wants the Approach's prefix, that's a small edit. → decided: seen at landing
-- [x] D3 (behaviour round 1, finding): `needs_of()` swaps commas for semicolons in the problem, because `status` joins needs with commas. The board's next step doesn't. It quotes the problem as recorded, so the card and the need differ in punctuation but not in wording. The intent's open question only asks that they agree in substance. → decided: seen at landing
