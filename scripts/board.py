@@ -38,11 +38,12 @@ the gates waiting for a slot, in the order a freed slot goes to them, as `status
 `register` is the register as `status` ranks it, one `sdlc.next_up()` call reshaped and never
 ranked again (`register()`), and `seed_drafts` each seed group `/sdlc-factory:build <register id>`
 is drafting before any change exists, read from its folder under `.sdlc/reports/seeds/` by
-`run_records.seed_drafts()`: a card the page puts in Designing, never a change, and never a
-file `/file` serves. `instructions` is the person's open instructions about the queue, as `status`
-lists them (`sdlc.instructions()`, 434), ranked first, each with its `rank` and `check` (485)
-and `name` (494) and `clarified_from` (497), the first of which the page shows in a panel above the
-Machine strip and the second it doesn't: the supervisor ledger read, never locked or written.
+`run_records.seed_drafts()`: a card the page puts in Designing, never a change (so never given
+to `column()` or `needs_of()`), and never a file `/file` serves. `instructions` is the person's
+open instructions about the queue, as `status` lists them (`sdlc.instructions()`, 434), ranked
+first, each with its `rank` and `check` (485) and `name` (494) and `clarified_from` (497), the
+first of which the page shows in a panel above the Machine strip and the second it doesn't: the
+supervisor ledger read, never locked or written.
 A proposed change's card says what GitHub says of its pull request now (`pull_readings()`, 536):
 the newer of `status`'s cache, read and never written, and this process's own memory, which one
 background thread refreshes at most once in `pr_reading.PR_EVERY`, through the tracker, so no poll

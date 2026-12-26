@@ -2564,6 +2564,8 @@ def cmd_start(root: Path, ident: str, purpose: str, model: str | None = None) ->
     answers now is the answer, and a cause that clears later starts nothing. A hold whose only
     reason is that it still waits on its changes (`only_waiting()`) is left unspent, so
     it still starts by itself once they land (421). Never under autopilot, which asks nothing.
+    Spending it is a write before the build question's WAIT, by a named exception: it only takes
+    the earlier yes away.
     `model` `fable` shows the run with the builder on Fable (454 R8), recorded by `fable` after the
     yes, never here. A build that may start gives `notes`, the design notes' absolute
     path in this checkout (`run_records.CHANGE_NOTES`), whether they exist and their lines,
@@ -12117,7 +12119,9 @@ def cmd_cases(root: Path, ident: str, skip: str | None = None) -> int:
     With `skip`, the person's decline of the paid run: `Skill evals: skipped, <skip>`, nothing run,
     refused for an empty why or a change whose cases already ran. Never `eval` in its name, and no
     skill's rule grants it: each run is paid, so the harness asks first. Before the landing's
-    commit it records the landing step `cases` (`_record_land()`), for the board."""
+    commit it records the landing step `cases` (`_record_land()`), for the board. A write before
+    a WAIT, by a named exception: it writes that `Skill evals:` line before `land`'s WAIT, so the
+    yes approves a failed case it has seen."""
     folder, refusal = find_change(root, ident)
     if refusal:
         return emit({"refusals": [refusal]}, 1)
@@ -12919,7 +12923,12 @@ def cmd_seed(root: Path, ids: list[str] | str, discard: bool = False) -> int:
     are the open nits on the paths the entries name, the group's own left out (`offered_nits()`,
     371 R12). The design notes filed with the group's entries, joined in the order given, start the
     folder's `notes.md` when it has none, the filed ones left as they are, and `notes` says where
-    it is, whether it exists and its lines (545)."""
+    it is, whether it exists and its lines (545).
+
+    The seed path's writes before its WAIT, by a named exception: the folder, which ignores
+    itself, takes the group's intent, its notes, a Tier 2's spec (the spec-writer's run) and the
+    hashes of what the question shows, and nothing makes a branch, worktree, issue, commit or
+    number or runs a host command until `open-seed` runs after the yes (`cmd_open_seed()`)."""
     main = main_checkout(root)
     ids = list(dict.fromkeys([ids] if isinstance(ids, str) else ids))
     ident = ids[0]

@@ -938,7 +938,9 @@ def _close_commit(
     was, and `left` (the report) says why under `register_left`. A folder `main` no longer tracks
     was removed by an earlier run, register and all, which is done, so a rerun writes no second set
     of trailers or entries. `trailers` end the message, where git reads them as trailers; `closes`,
-    the tracker's line for closing its issue on the push, ends the paragraph before."""
+    the tracker's line for closing its issue on the push, ends the paragraph before. With the
+    register on GitHub issues (558), its writes are made there first, after the merge and before
+    this commit; through a pull request, by `_step_register()` once GitHub merged."""
     folder = f"{sdlc.work_rel(main)}/{branch}"
     if not sdlc._git(main, "ls-files", folder):
         return None
@@ -1890,9 +1892,13 @@ def _step_push(c: _Close) -> None:
 
 
 def _step_deploy(c: _Close) -> None:
-    # Never a refusal, like the push and the cleanup: the change has landed. It runs at most once
-    # per close, a rerun included (448 R5, R8; 488 R6): only while this close holds its lock, its
-    # entry is `deploying` and no close has started it.
+    """The base branch's `land_deploy`, read from its config as it was before the merge: the one
+    host command close runs for a landed change, after the push and before the cleanup, never
+    retried, and nothing read into what it prints but a handover exit's one `command` line. Never
+    a refusal, like the push and the cleanup: the change has landed, so `stopped` is a report key,
+    never a failed close. It runs at most once per close, a rerun included (448 R5, R8; 488 R6):
+    only while this close holds `DEPLOY_LOCK`, its entry in `DEPLOY_RECORD` is `deploying` (moved
+    by `DEPLOY_LIFECYCLE`) and no close has started it."""
     plan, report = c.deploy, c.report
     command = plan["command"]
 
@@ -2922,7 +2928,8 @@ def adopt_proposal(
     commit under `sdlc.PROPOSED_REF`, then `entry` in `sdlc.PROPOSALS`, in place of any there, under
     `_main_lock()`. (what puts both back as they were, saying why it couldn't; why they weren't
     written, when they already are). `sdlc.py checkout` alone calls it, with `proposed_entry()`'s
-    reading, so close never takes a commit on a remote branch as its own unasked."""
+    reading, so close never takes a commit on a remote branch as its own unasked. The entry is
+    never made with the pull request's number, so the first close on that machine asks."""
     ref, common = sdlc.PROPOSED_REF + name, sdlc.git_common_dir(main)
     held = sdlc._git(main, "rev-parse", "--verify", "-q", ref)
     before = sdlc.proposals(main).get(name)

@@ -13,7 +13,8 @@ number, a bool, null or a word of a fixed vocabulary (`_vocabulary()`: the plugi
 command, key and template names, its stages and tiers, and the section's own words); each host
 record is reduced to that before anything sums it (`_host_safe()`), and a string outside it is
 dropped as a last guard (`_scrub()`), so no host's name, path, title or prose reaches a figure,
-an insight bundle or a report. Only `sdlc.py hosts` prints paths, to the terminal.
+an insight bundle or a report, and nothing from a host is pooled with this repo's own figures.
+Only `sdlc.py hosts` prints paths, to the terminal.
 
 `sdlc` is unbound while this file loads, so a default argument here can't read it. What `status`
 and release call on every run (`retro_due()`, `next_up()`, the doc readers, the history walks)

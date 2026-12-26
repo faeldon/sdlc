@@ -3,8 +3,8 @@
 Every heavy step the factory starts (a gate, `check`, `precheck`, `accept`, an agent's session or
 each command it runs but a slot-free read, `slot_free()`) holds a share of one pool, the base
 branch's `[machine] slots` (else the usable cores), each slot a lock on a file of its own in the
-git common dir, held on an open descriptor the OS frees however the step ends (`_machine()`,
-`machine_slots()`).
+git common dir (never the core's `sdlc.lock`), held on an open descriptor the OS frees however
+the step ends (`_machine()`, `machine_slots()`).
 
 **Weights.** A step's fixed weight is the plugin's alone, a pure function of the pool
 (`step_weight()`): a gate and an accept `GATE_SHARE` of it, an agent 1, a UI reviewer 2, each

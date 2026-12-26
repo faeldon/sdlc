@@ -949,7 +949,9 @@ def factory_enabled(home: Path) -> tuple[bool, str | None]:
     scope that says so: Claude Code's own `enabledPlugins`, read from the most specific file
     first (`local`, `project`, `user`), the first naming the factory, from any marketplace,
     deciding. Files only: nothing run, nothing of the factory's read, and a missing or unreadable
-    file is skipped, since a wrong answer only hides intent's factory option."""
+    file is skipped, since a wrong answer only hides intent's factory option. It is all `sdlc`
+    knows of the factory's install, as `config`'s `factory`: for intent's `yes, for the factory`,
+    the hand gate and `status`'s `■ Factory: enabled` (its skill's `factory.md`)."""
     files = (
         ("local", home / ".claude" / "settings.local.json"),
         ("project", home / ".claude" / "settings.json"),
@@ -7772,7 +7774,8 @@ def cmd_drop(root: Path, ident: str | None, check_only: bool = False) -> int:
     report's `question` then says (`closing.drop_clause()`). The reason is the human's prose,
     written by /sdlc:drop before this runs: refused without it, and refused while anything else in
     the worktree is uncommitted, which is the human's to commit or discard. A shipped change is
-    refused too, unless it waits on a pull request that never merged (`_undroppable()`). Before the
+    refused too, unless it waits on a pull request that never merged (`_undroppable()`), and so
+    is one whose `entries.md` holds an entry, which a drop would never file. Before the
     stamp, the change's design notes go back to each seed it names that the register still holds
     (`notes_to_return()`, 545), whose ids are the report's `notes`, under `check_only` too."""
     if ident is None:
@@ -13324,7 +13327,8 @@ def _passes_report(root: Path, path: Path, risk: dict | None) -> dict:
     `shots` it can read (`_current_shots()`): `security` on a deep diff (`risk`), `behaviour` on a
     Tier 2 with a filled spec, `ui` when the base branch's `[ui]` is complete and the diff touches
     its paths. `why` says why one doesn't apply, or why `ui` has no shots, with none taken the
-    command that takes them when `sdlc-factory` is enabled. Writes nothing."""
+    command that takes them when `sdlc-factory` is enabled. None applies on a factory run, whose
+    own reviewers ran. Writes nothing."""
     home = main_root(root)
     trunk = load_config(home)[0]["git"]["base"]
 
@@ -14320,7 +14324,8 @@ def cmd_readiness(root: Path) -> int:
     re-run on a repo that is set up is how setup says so: `complete` is true when every item is
     answered (but the `UNSET_IS_A_CHOICE` ones, listed in `unset`, and an `archive.target` of
     `none`) and `drift` has nothing in `breaking`, `refresh` or `report` (`drift_pending()`, the
-    rule `setup_nudge()` shares), and setup then stops before its drafts."""
+    rule `setup_nudge()` shares), and setup then stops before its drafts, having read its
+    `SKILL.md` alone."""
     home = main_root(root)
     cfg, warnings, parsed = load_config(root)
     items: list[dict] = []
@@ -14721,10 +14726,13 @@ def cmd_setup_commit(
     `SETUP_SUBJECTS` (the first setup's when `HEAD` holds no config, else a refresh naming this
     plugin's version), with no body and no trailer. Every refusal is found before anything is
     staged; a commit git refuses is unstaged again, so either every path is committed or none.
+    It holds `_main_lock()`, stages by literal pathspec, never the tree whole, only the paths
+    `setup_writable()` allows, and never pushes the base branch.
 
     `--check` writes nothing and holds no lock: it gives the refusals but "nothing to commit",
     the subject, and `dirty`, each named path that already differs from `HEAD` with its diff (an
-    untracked file whole), so setup's question shows every byte its yes commits.
+    untracked file whole), so setup's question shows every byte its yes commits; run before that
+    question, it is no write before a WAIT.
 
     With `[git] land = "pr"` on the base branch, or a refresh already proposed, the commit goes
     through a pull request of its own instead (`closing._record_pr()`, 554), `approved` the key of
