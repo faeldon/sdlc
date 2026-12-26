@@ -214,6 +214,47 @@ def test_status_prints_utf8_under_a_code_page_without_its_marks(tmp_path: Path) 
     assert "■" in ran.stdout.decode("utf-8")
 
 
+# A stand-in for `gh`: it writes the bytes its stdin held as hex, then output holding a CRLF and a
+# lone CR on each stream, and exits 3.
+FAKE_GH = (
+    "import sys\n"
+    "sys.stdout.buffer.write(sys.stdin.buffer.read().hex().encode() + b'\\r\\nnext\\rlast')\n"
+    "sys.stderr.buffer.write('é\\r\\n'.encode('utf-8'))\n"
+    "sys.exit(3)\n"
+)
+
+
+def test_the_github_tracker_sends_a_body_byte_for_byte(tmp_path: Path, monkeypatch) -> None:
+    """612: `_gh()` hands `gh` the body's exact UTF-8 bytes, so a filer's `\\r\\n` never becomes
+    `\\r\\r\\n` on Windows, where a text-mode stdin writes each `\\n` as `\\r\\n`; what it returns
+    is still `str`, newlines translated as text mode reads them."""
+    spec = importlib.util.spec_from_file_location(
+        "sdlc_github_windows", REPO / "scripts" / "trackers" / "github.py"
+    )
+    github = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(github)
+    fake = tmp_path / "fake_gh.py"
+    fake.write_text(FAKE_GH, encoding="utf-8", newline="\n")
+    real_run = subprocess.run
+
+    def run(argv, *args, **kwargs):
+        # Run the real `subprocess.run`, through a real pipe, with `gh` swapped for the stand-in:
+        # no shebang, so it runs on Windows too.
+        if argv[0] == "gh":
+            argv = [sys.executable, str(fake), *argv[1:]]
+        return real_run(argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    body = "Filed on the web:\r\nline two\r\n\nOurs: ünïcode\n"
+    out = github.Tracker(tmp_path, {})._gh("issue", "edit", "1", "--body-file", "-", stdin=body)
+    sent, _, rest = out.stdout.partition("\n")
+    assert bytes.fromhex(sent) == body.encode("utf-8")
+    assert rest == "next\nlast"
+    assert out.stderr == "é\n"
+    assert out.returncode == 3
+    assert out.args[2:] == ["issue", "edit", "1", "--body-file", "-"]
+
+
 def _calls(path: Path | str | ast.AST, name: str) -> list[ast.Call]:
     """Every call in `path` (or in source text, or under a parsed node) to a function or method
     named `name`."""

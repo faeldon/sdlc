@@ -199,6 +199,11 @@ def json_arrays(text: str) -> list:
         out += page
 
 
+def _text(data: bytes) -> str:
+    """`gh`'s output as text mode reads it: UTF-8, with universal newlines."""
+    return data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+
+
 def _url(made: subprocess.CompletedProcess) -> str:
     return made.stdout.strip().splitlines()[-1] if made.returncode == 0 and made.stdout else ""
 
@@ -223,13 +228,19 @@ class Tracker:
     def _gh(
         self, *args: str, stdin: str | None = None, timeout: float | None = None
     ) -> subprocess.CompletedProcess:
-        return subprocess.run(
+        """Run `gh` with `stdin` as its input, its output read back as `str`. The input goes as
+        bytes: a text-mode stdin on Windows writes each `\\n` as `\\r\\n`, which would turn a
+        filer's own `\\r\\n` (`adopt()`) into `\\r\\r\\n`. The output is decoded as text mode
+        would, a `\\r\\n` or a lone `\\r` read as `\\n`, so no caller sees a difference."""
+        ran = subprocess.run(
             ["gh", *args],
             cwd=self.home,
             capture_output=True,
-            encoding="utf-8",
-            input=stdin,
+            input=None if stdin is None else stdin.encode("utf-8"),
             timeout=timeout,
+        )
+        return subprocess.CompletedProcess(
+            ran.args, ran.returncode, _text(ran.stdout), _text(ran.stderr)
         )
 
     def unavailable(self) -> str | None:
