@@ -17,6 +17,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -821,12 +822,18 @@ def _repo(tmp_path: Path, check: str | None = None) -> Path:
 
 
 def _ready(
-    root: Path, slug: str, edit: dict[str, str], tier: int = 1, gone: tuple[str, ...] = ()
+    root: Path,
+    slug: str,
+    edit: dict[str, str],
+    tier: int = 1,
+    gone: tuple[str, ...] = (),
+    reported: bool = True,
 ) -> Path:
     """A change made by `sdlc.py new`, in process (`uv`'s path is `test_adoption.py`'s and the
     `train --run` tests'), built (each path in `edit` written, each in `gone` deleted), at `stage:
     test` with the approver's READY and a minor impact, one build round every reviewer passed, as a
-    factory run leaves one. Returns its worktree."""
+    factory run leaves one. Returns its worktree. With `reported` false the round is built but
+    holds no report, snapshot or review yet, as when the builder's `check` runs (587)."""
     assert sdlc.cmd_new(root, slug, tier, None, worktree=True) == 0
     tree = next(p for p in (root / ".claude" / "worktrees").iterdir() if p.name.endswith(slug))
     folder = tree / ".sdlc" / "work" / tree.name
@@ -852,19 +859,26 @@ def _ready(
         (tree / path).write_text(content, encoding="utf-8", newline="\n")
     for path in gone:
         (tree / path).unlink()
+    if not reported:
+        return tree
     (folder / "build").mkdir()
     (folder / "build" / "round-1.md").write_text("Built.\n", encoding="utf-8", newline="\n")
     hashes = factory._tree_hashes(tree, "main")
     factory.snapshot_path(folder, 1).write_text(
         "".join(f"{digest}  {p}\n" for p, digest in hashes.items()), encoding="utf-8", newline="\n"
     )
+    _reviewed(folder)
+    return tree
+
+
+def _reviewed(folder: Path) -> None:
+    """Round 1's reviews, every reviewer passing it, each vouched as a factory run leaves it."""
     (folder / "reviews" / "round-1").mkdir(parents=True)
     for role in REVIEWED:
         (folder / "reviews" / "round-1" / f"{role}.md").write_text(
             verdict(factory, role), "utf-8", newline="\n"
         )
         _recorded(folder / "reviews" / "round-1" / f"{role}.md")
-    return tree
 
 
 def _folder(tree: Path) -> Path:
@@ -5359,6 +5373,48 @@ def test_a_remote_round_pass_is_reusable(tmp_path, capsys) -> None:
     [gate] = [r for r in readings if r["next"] == "gate"]
     assert gate.get("rest") == rest, gate
     assert f"Command: {rest}\nScope: land_rest\n" in _landed_gate_text(root, tree.name)
+
+
+@needs_uv
+def test_a_remote_round_gate_taken_before_the_report_runs_land_rest(tmp_path, capfd) -> None:
+    """587: a builder's `check` runs `round_remote` before the round's report exists, and the
+    snapshot takes it as the round's gate; the report and the reviews are written after it. With
+    `land_rest` set, the landing's own changed paths are the ones the round check was told, so
+    their digests match and `land_rest` runs in `check`'s place: the change folder, which the
+    round wrote into after its gate, is in neither list (`_changed_with_fork()`)."""
+    round_told, land_told = tmp_path / "round-told", tmp_path / "land-told"
+    remote = f'printf %s "$SDLC_CHANGED" > {shlex.quote(str(round_told))}'
+    rest = f'printf %s "$SDLC_CHANGED" > {shlex.quote(str(land_told))}'
+    root = _repo(tmp_path)
+    config = (
+        '[commands]\ncheck = "echo full-ran"\nround_check = "echo round-ran"\n'
+        f"round_remote = {json.dumps(remote)}\nland_rest = {json.dumps(rest)}\n"
+    )
+    _commit(root, {".sdlc/config.toml": config, "aa.txt": "before\n"}, "the gates")
+    tree = _ready(root, "aa", {"aa.txt": "aa\n"}, reported=False)
+    folder, ident = _folder(tree), tree.name.split("-")[0]
+    assert not (folder / "build" / "round-1.md").exists()
+    assert factory.cmd_check(tree, ident) == 0
+    (folder / "build").mkdir(exist_ok=True)
+    (folder / "build" / "round-1.md").write_text("Built.\n", encoding="utf-8", newline="\n")
+    capfd.readouterr()
+    assert factory.cmd_snapshot(tree, ident, 1) == 0
+    assert json.loads(capfd.readouterr().out)["gate"]["taken"] is True
+    _reviewed(folder)
+    text = factory.gate_path(folder, 1).read_text(encoding="utf-8")
+    assert f"Command: {remote}\nScope: round\n" in text and "From: check" in text, text
+    [changed] = [x[len("Changed: ") :] for x in text.splitlines() if x.startswith("Changed: ")]
+    _file_an_idea(root, capfd, 1)
+    _begin(root, capfd)
+    readings = drive_train(factory, root, capfd)
+    assert readings[-1]["next"] == "done" and readings[-1]["landed"] == [tree.name], readings[-1]
+    [gate] = [r for r in readings if r["next"] == "gate"]
+    assert gate.get("rest") == rest, gate
+    assert f"Command: {rest}\nScope: land_rest\n" in _landed_gate_text(root, tree.name)
+    told = land_told.read_text(encoding="utf-8")
+    assert told == round_told.read_text(encoding="utf-8"), told
+    assert "aa.txt" in told.split("\n") and ".sdlc/work/" not in told, told
+    assert factory.changed_digest(told) == changed
 
 
 @needs_uv

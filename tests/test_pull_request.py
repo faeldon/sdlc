@@ -10,6 +10,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from datetime import date
 from pathlib import Path
 
@@ -457,11 +458,39 @@ def test_a_pair_apart_by_a_marker_an_entity_or_a_link_is_defused(text, sent) -> 
         "the fix - #12", "a fix 1. #12", "Fix:\n1.5 #12", "Fix:\n- see #12", "fix & #12",
         "fixes [the bug](#12)", "fixes [the bug](https://example.com) in #12",
         "see\n- [ ] #12", "Fix:\n- [ ] see #12", "Fix:\n- [y] #12", "the fix [ ] #12",
+        "Fix:\n" + "* " * 40 + "x",
     ],
 )  # fmt: skip
 def test_prose_with_no_pair_is_sent_as_it_is(text) -> None:
-    """532 R4: byte for byte, where no keyword stands right before a reference."""
-    assert sdlc._tracker_module("github").Tracker.defused(text) == text
+    """532 R4: byte for byte, where no keyword stands right before a reference. 587: within a
+    time limit, so a long run of `* ` (which a `*` marker named without its box would match in
+    ways that grow fourfold per two stars) fails the case rather than hanging the gate."""
+    assert _defused_in_time(text) == text
+
+
+# A child Python that loads the GitHub tracker by path and prints `defused()` of the JSON text on
+# its stdin: a regex can't be stopped from the process running it, but a child can be killed.
+DEFUSE = (
+    "import importlib.util, json, sys\n"
+    "spec = importlib.util.spec_from_file_location('github_tracker', sys.argv[1])\n"
+    "mod = importlib.util.module_from_spec(spec)\n"
+    "spec.loader.exec_module(mod)\n"
+    "print(json.dumps(mod.Tracker.defused(json.load(sys.stdin))))\n"
+)
+
+
+def _defused_in_time(text: str, seconds: float = 30) -> str:
+    """`Tracker.defused(text)`, run in a child killed after `seconds`, which fails the test."""
+    path = ROOT / "scripts" / "trackers" / "github.py"
+    try:
+        done = subprocess.run(
+            [sys.executable, "-c", DEFUSE, str(path)], input=json.dumps(text),
+            capture_output=True, text=True, encoding="utf-8", timeout=seconds,
+        )  # fmt: skip
+    except subprocess.TimeoutExpired:
+        pytest.fail(f"defused() took over {seconds}s on {text[:40]!r}…")
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
 
 
 def test_the_plugin_never_names_a_merge_or_a_review() -> None:

@@ -35,12 +35,13 @@ The calls:
   already sent is read as a rerun (`resumed`).
 - `write(home, plan)`: the GitHub writes that make `before` into `after`, each keyed in
   `REGISTER_SENDS`, `sdlc-register-sends.json` in the git common dir, written only behind a yes
-  (`sending` before the call, `done` after), so a rerun writes nothing twice: one
-  `done` is skipped, and one left `sending` is looked for on GitHub first. A caller may name, by
-  id, why each retired entry went: `plan["reasons"]` (a `RETIRE_REASONS` word, closed as not
-  planned) or `plan["taken"]` (the change's issue number, closed as completed). It sets
-  `plan["issues"]`, what it wrote with each URL, `plan["unlinked"]`, each "blocked by" link it
-  couldn't set, and `plan["renamed"]`, R9's. `undo` does nothing: a filed issue isn't unfiled.
+  (`sending` before the call, `done` after), so a rerun writes nothing twice: one `done` is
+  skipped, even while GitHub's listing lags it, and one left `sending` is sent again unless
+  `plan()`'s fresh read shows it landed, which each step reads before it writes (587). A caller
+  may name, by id, why each retired entry went: `plan["reasons"]` (a `RETIRE_REASONS` word,
+  closed as not planned) or `plan["taken"]` (the change's issue number, closed as completed). It
+  sets `plan["issues"]`, what it wrote with each URL, `plan["unlinked"]`, each "blocked by" link
+  it couldn't set, and `plan["renamed"]`, R9's. `undo` does nothing: a filed issue isn't unfiled.
 - `files(plan)`: always `{}`: no commit holds a register.
 
 `sdlc.py` loads this file by path and binds `sdlc` here to a live view of its own names, as it does
@@ -504,15 +505,13 @@ class _Run:
         self.done: list[dict] = []
         self.unlinked: list[str] = []
 
-    def once(self, key: str, landed, call) -> tuple[dict, str | None]:
-        """Run `call` unless the record says it is `done`, or it was left `sending` and `landed()`
-        finds it on GitHub: (what the record holds of it, why it failed)."""
+    def once(self, key: str, call) -> tuple[dict, str | None]:
+        """Run `call` unless the record says it is `done`: (what the record holds of it, why it
+        failed). One left `sending` runs again: a step that could find it landed has looked in
+        the fresh read already, before it got here (587)."""
         held = sends(self.home).get(key) or {}
         if held.get("state") == "done":
             return held, None
-        if held.get("state") == "sending" and (found := landed()):
-            _record(self.home, key, state="done", **found)
-            return sends(self.home)[key], None
         _record(self.home, key, state="sending")
         found, why = call()
         if why:
@@ -529,10 +528,6 @@ class _Run:
                 return self.view["nits"][theme][0], None
             key = f"open-nits:{theme}:{ident}"
 
-            def landed():
-                n = (self.view["nits"].get(theme) or [None])[0]
-                return {"number": n} if n else None
-
             def call():
                 n, url, why = self.tracker.open_holder(
                     f"Nits: {theme}", {KIND_LABELS["nit"], f"theme:{theme}"},
@@ -540,7 +535,7 @@ class _Run:
                 )  # fmt: skip
                 return {"number": n, "url": url}, why
 
-            held, why = self.once(key, landed, call)
+            held, why = self.once(key, call)
             if why:
                 return None, why
             self.view["nits"].setdefault(theme, []).append(held["number"])
@@ -549,17 +544,13 @@ class _Run:
         if ident in self.view["seeds"]:
             return self.view["seeds"][ident], None
 
-        def landed():
-            n = self.view["seeds"].get(ident)
-            return {"number": n} if n else None
-
         def call():
             n, url, why = self.tracker.open_holder(
                 entry["title"], labels_of(entry), seed_body(ident, entry)
             )
             return {"number": n, "url": url}, why
 
-        held, why = self.once(f"open:{ident}", landed, call)
+        held, why = self.once(f"open:{ident}", call)
         if why:
             return None, why
         self.view["seeds"][ident] = held["number"]
@@ -580,15 +571,11 @@ class _Run:
         body = entry_comment(ident, text)
         key = f"post:{ident}:{_digest(text)}"
 
-        def landed():
-            found = self.view["entries"].get(ident)
-            return {"number": found["issue"], "comment": found["comment"]} if found else None
-
         def call():
             comment, url, why = self.tracker.post(number, body)
             return {"number": number, "comment": comment, "url": url}, why
 
-        held, why = self.once(key, landed, call)
+        held, why = self.once(key, call)
         if why:
             return why
         self.view["entries"][ident] = {
@@ -613,9 +600,7 @@ class _Run:
         if not add and not remove:
             return None
         key = f"labels:{number}:{_digest(sorted(wanted))}"
-        held, why = self.once(
-            key, lambda: None, lambda: (None, self.tracker.edit_holder(number, add, remove))
-        )
+        held, why = self.once(key, lambda: (None, self.tracker.edit_holder(number, add, remove)))
         if not why and number in self.view["issues"]:
             self.view["issues"][number]["labels"] = sorted((have - remove) | add)
         return why
@@ -626,7 +611,7 @@ class _Run:
         if comment is None:
             return f"{ident}'s comment has no id to edit it by"
         key = f"{verb}:{ident}:{_digest(body)}"
-        _, why = self.once(key, lambda: None,
+        _, why = self.once(key,
                            lambda: (None, self.tracker.edit_comment(comment, body)))  # fmt: skip
         return why
 
@@ -641,13 +626,13 @@ class _Run:
             by = self.view["seeds"].get(target) if target else None
             if by is None:
                 continue
-            _, why = self.once(f"block:{number}:{by}", lambda: None,
+            _, why = self.once(f"block:{number}:{by}",
                                lambda by=by: (None, self.tracker.block(number, by)))  # fmt: skip
             if why:
                 self.unlinked.append(f"#{number} blocked by #{by}: {why}")
 
     def close(self, number: int, reason: str) -> str | None:
-        _, why = self.once(f"close:{number}", lambda: None,
+        _, why = self.once(f"close:{number}",
                            lambda: (None, self.tracker.close_holder(number, reason)))  # fmt: skip
         return why
 
@@ -717,7 +702,7 @@ def _update(run: _Run, ident: str, entry: dict, was: dict | None, text: str,
         new = run.view["entries"][ident]["issue"]
         body = retired_comment(ident, found["text"], f"→ moved to #{new}", "moved")
         comment = found.get("comment")
-        _, why = run.once(f"move:{ident}:{new}", lambda: None,
+        _, why = run.once(f"move:{ident}:{new}",
                           lambda: (None, run.tracker.edit_comment(comment, body)))  # fmt: skip
         # Only a theme's holder is settled; a seed's own issue keeps its body.
         touched.update(n for n, k in ((old, was_kind), (new, kind)) if k == "nit")
@@ -760,7 +745,6 @@ def _retire(run: _Run, ident: str, was: dict | None, plan: dict, touched: set[in
     if gone or RETIRED_LABEL not in have:
         _, why = run.once(
             f"unlabel:{number}:{ident}",
-            lambda: None,
             lambda: (None, run.tracker.edit_holder(number, {RETIRED_LABEL}, gone)),
         )
         if why:
@@ -789,7 +773,6 @@ def _settle(run: _Run, touched: set[int]) -> str | None:
             continue
         _, why = run.once(
             f"body:{number}:{_digest(body)}",
-            lambda: None,
             lambda n=number, body=body: (None, run.tracker.edit_holder(n, body=body)),
         )
         if why:
@@ -817,7 +800,6 @@ def _renames(run: _Run, plan: dict) -> str | None:
         body = entry_comment(new, text)
         _, why = run.once(
             f"rename:{i}:{comment}",
-            lambda: None,
             lambda c=comment, body=body: (None, run.tracker.edit_comment(c, body)),
         )
         if why:

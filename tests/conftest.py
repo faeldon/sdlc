@@ -558,7 +558,12 @@ if args[:2] == ["issue", "list"]:
     if "--json" in args:
         keys = args[args.index("--json") + 1].split(",")
     every_state = "--state" not in args or args[args.index("--state") + 1] == "all"
-    found = [i for i in st["issues"] if every_state or i["state"] == "OPEN"]
+    # FAKE_GH_LAG: a listing that lags every write, as GitHub's search index can (587): while it
+    # is set, the issues as the first listing under it found them.
+    issues = st["issues"]
+    if os.environ.get("FAKE_GH_LAG"):
+        issues = st.setdefault("lagged", json.loads(json.dumps(st["issues"])))
+    found = [i for i in issues if every_state or i["state"] == "OPEN"]
     for name in every("--label"):
         found = [i for i in found if name in [lb["name"] for lb in i["labels"]]]
     if "--limit" in args:
@@ -698,6 +703,7 @@ def gh(tmp_path: Path, monkeypatch):
     monkeypatch.delenv("FAKE_GH_HOLD_PR", raising=False)
     monkeypatch.delenv("FAKE_GH_REMOTE", raising=False)
     monkeypatch.delenv("FAKE_GH_FAIL_AFTER", raising=False)
+    monkeypatch.delenv("FAKE_GH_LAG", raising=False)
     monkeypatch.delenv("FAKE_GH_ASSOC", raising=False)
     return lambda: (
         json.loads(state.read_text(encoding="utf-8"))

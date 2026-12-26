@@ -468,6 +468,44 @@ def test_a_stopped_retirement_reruns_once(tmp_path, gh, capsys, monkeypatch) -> 
         assert sorted(map(str, _writes(got))) == sorted(map(str, _writes(want))), k
 
 
+@pytest.mark.parametrize("case", ["filing", "retirement"])
+def test_a_lagging_listing_reruns_no_landed_write(tmp_path, gh, capsys, monkeypatch, case) -> None:
+    """587: GitHub's listing lags its writes, as its search index can, so the rerun's fresh read
+    shows nothing the stopped run wrote. Each write in turn lands and loses its answer, and the
+    rerun sends none of the writes that landed before it: the send record's `done`, which the
+    listing can't stand in for, keeps each from going twice. (The stopped write itself, whose
+    answer was lost, neither the record nor a lagging listing can show.)"""
+    if case == "filing":
+        text, held = IDEA + "\n" + BUG + "\n" + NIT, []
+    else:
+        text = "Retire 2026-12-01-1: declined\nRetire 2026-12-01-3: stale\nUpdate 2026-12-01-2\n\n"
+        text, held = text + BUG.replace("is empty", "is blank"), _holders()
+    clean = _repo(tmp_path / "clean")
+    monkeypatch.setenv("FAKE_GH_STATE", str(tmp_path / "clean.json"))
+    _seeded(tmp_path, held)
+    (tmp_path / "gh.json").rename(tmp_path / "clean.json")
+    assert _commit(clean, capsys, _edit(clean, text))[0] == 0
+    total = len(_writes(json.loads((tmp_path / "clean.json").read_text())))
+    assert total > 2, total
+    for k in range(2, total + 1):
+        root = _repo(tmp_path / f"run{k}")
+        state = tmp_path / f"run{k}.json"
+        monkeypatch.setenv("FAKE_GH_STATE", str(state))
+        _seeded(tmp_path, held)
+        (tmp_path / "gh.json").rename(state)
+        monkeypatch.setenv("FAKE_GH_LAG", "1")
+        monkeypatch.setenv("FAKE_GH_FAIL_AFTER", str(k))
+        code, report = _commit(root, capsys, _edit(root, text))
+        assert code == 1 or report.get("unlinked"), (k, report)
+        landed = _writes(json.loads(state.read_text()))
+        assert len(landed) == k, (k, landed)
+        monkeypatch.delenv("FAKE_GH_FAIL_AFTER")
+        code, report = _commit(root, capsys, _edit(root, text))
+        assert code == 0, (k, report)
+        again = _writes(json.loads(state.read_text()))[k:]
+        assert not [w for w in again if w in landed[: k - 1]], (k, landed, again)
+
+
 def test_a_strangers_retired_mark_steers_no_retirement(tmp_path, gh, capsys, monkeypatch) -> None:
     """R4: a non-member's `retired` mark for the bug, on the idea's lower-numbered issue, is never
     read as where the bug went: the rerun of a stopped retirement closes the bug's own issue and
