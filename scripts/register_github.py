@@ -49,6 +49,14 @@ The calls:
   it couldn't set, and `plan["renamed"]`, R9's. `undo` does nothing: a filed issue isn't unfiled.
 - `files(plan)`: always `{}`: no commit holds a register.
 
+Two more readers, the retrospective's alone (590), outside that contract, never cached:
+`history(home, since)` reads every issue comment edited since `since` in one tracker call
+(`register_history()`) and gives what the register's marks say (`history_of()`): each seed
+`filed` by kind and when, each one `retired` by kind and reason (only a member's `→ retired:
+<word>` its kind allows), triage's `verdicts`, and each entry's newest text, keeping no login and
+raising `OSError` when GitHub can't answer; `retired_ever(home)` gives each entry ever retired,
+open or closed, as `{id, title}`, for a milestone's seeds.
+
 `sdlc.py` loads this file by path and binds `sdlc` here to a live view of its own names, as it does
 `register_file.py`; `tests/test_modules.py` holds the line between the two. The tracker
 (`scripts/trackers/github.py`) gets dicts and calls `gh`. This repo lists the file in `[review]
@@ -1105,6 +1113,108 @@ def verdicts(home: Path) -> dict[int, dict]:
                 why = " ".join(line.strip() for line in lines[2:] if line.strip())
                 out[h["number"]] = {"verdict": m.group(1), "ref": m.group(2), "why": why}
     return out
+
+
+# ------------------------------------------------------------ history (590)
+
+# The why line of a retirement a person made, `→ retired: <word>`; close's own `→ retired: retired`
+# and `→ taken in #N` are a shipped entry's, as close's removal on a file register is no `Retire`.
+RETIRED_WHY_RE = re.compile(r"^→ retired: (\S+)\s*$")
+
+
+def _later(at: str, since: str | None) -> bool:
+    """Whether time `at` is at `since` or after it: by their instants, or as text when either
+    won't parse."""
+    if since is None:
+        return True
+    a, b = _at(at), _at(since)
+    return a >= b if a is not None and b is not None else at >= since
+
+
+def history(home: Path, since: str | None) -> dict:
+    """The register's history on GitHub since `since` (`history_of()`), from one read of every
+    issue comment updated since (the tracker's `register_history()`); raises `OSError` naming why
+    when GitHub can't answer, never an empty history. Asks GitHub every call, writes nothing."""
+    found, why = _tracker(sdlc.main_root(home)).register_history(since)
+    if found is None:
+        raise OSError(f"GitHub couldn't be read: {why}")
+    return history_of(found, since)
+
+
+def history_of(comments: list[dict], since: str | None = None) -> dict:
+    """What `comments` (the tracker's `register_history()`'s) say of the register, read from a
+    member's marks alone, a marker on the first line, as `view()` reads them:
+
+    - `filed`: each id whose earliest entry, retired or moved comment was made at `since` or
+      after, with its `kind` and that time (`at`), so a nit moved between theme issues is filed
+      once and an entry edited in the window isn't filed in it;
+    - `retired`: each retirement a person made (`RETIRED_WHY_RE`, a word `RETIRE_REASONS` gives
+      the entry's kind), with its `id`, `kind`, `reason`, the time of the edit that marked it
+      (`at`), and the `reported` date and `severity` a `Sdlc-Retired:` line would carry;
+    - `verdicts`: each verdict comment's `verdict` and the time it was made (`at`);
+    - `texts` and `entries`: each id's title and prose (as `_bug_texts_at()` gives them) and
+      its entry as `parse_entries()` reads it, from its newest mark.
+
+    No author's login is kept. Pure."""
+    first: dict[str, tuple[str, str]] = {}
+    newest: dict[str, str] = {}
+    retired: dict[str, dict] = {}
+    out: dict = {"filed": {}, "retired": [], "verdicts": [], "texts": {}, "entries": {}}
+    ordered = sorted(comments, key=lambda c: (c.get("created") or "", c.get("id") or 0))
+    for c in ordered:
+        if c.get("association") not in TRUSTED:
+            continue
+        lines = (c.get("body") or "").replace("\r\n", "\n").split("\n")
+        if lines[0].strip() == VERDICT_MARK:
+            if m := VERDICT_RE.match(lines[1] if len(lines) > 1 else ""):
+                out["verdicts"].append({"verdict": m.group(1), "at": c.get("created") or ""})
+            continue
+        m = MARK_RE.match(lines[0])
+        if not m or m.group(1) == "notes":
+            continue
+        mark, ident = m.group(1), m.group(2)
+        why = lines[1] if mark != "entry" and len(lines) > 1 else ""
+        text = "\n".join(lines[2:] if mark != "entry" else lines[1:])
+        entry = next((e for e in sdlc.parse_entries(text) if e["id"] == ident), None)
+        if entry is None:
+            continue
+        kind, made = sdlc.entry_kind(entry), c.get("created") or ""
+        edited = c.get("updated") or made
+        if ident not in first or made < first[ident][0]:
+            first[ident] = (made, kind)
+        if edited >= newest.get(ident, ""):
+            newest[ident] = edited
+            out["texts"][ident] = "\n".join([entry["title"], *entry["text"]])
+            out["entries"][ident] = entry
+        word = RETIRED_WHY_RE.match(why) if mark == "retired" else None
+        if word and word.group(1) in sdlc.RETIRE_REASONS[kind]:
+            severity = (entry["fields"].get("Severity") or "unset").replace(" ", "-")
+            retired[ident] = {"id": ident, "kind": kind, "reason": word.group(1), "at": edited,
+                              "reported": entry["date"], "severity": severity}  # fmt: skip
+    out["filed"] = {
+        ident: {"kind": kind, "at": made}
+        for ident, (made, kind) in sorted(first.items(), key=lambda kv: _order(kv[0]))
+        if _later(made, since)
+    }
+    out["retired"] = sorted(retired.values(), key=lambda r: (r["at"], _order(r["id"])))
+    return out
+
+
+def retired_ever(home: Path) -> list[dict]:
+    """Every entry a member retired on GitHub, whenever (R5's rule, `history_of()`), as `id` and
+    `title`, from one listing of the register's holders of any state (`holders(every=True)`):
+    what a milestone's grouped seed needs once it has gone (590 R12), which no window bounds.
+    Raises `OSError` naming why when GitHub can't answer."""
+    found, why = _tracker(sdlc.main_root(home)).holders(
+        (*KIND_LABELS.values(), RETIRED_LABEL), every=True
+    )
+    if found is None:
+        raise OSError(f"GitHub couldn't be read: {why}")
+    seen = history_of([c for h in found for c in h["comments"]])
+    return [
+        {"id": r["id"], "title": (seen["entries"].get(r["id"]) or {}).get("title") or ""}
+        for r in seen["retired"]
+    ]
 
 
 def post_notes(home: Path, ident: str, text: str) -> tuple[str | None, str | None]:

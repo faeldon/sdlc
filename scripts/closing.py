@@ -4553,6 +4553,8 @@ class _RecordPr:
         self.paths: list[str] = []
         self.build: Callable[[], dict[str, str]] = dict
         self.drafts: list[str] = []
+        # A retrospective's `Sdlc-Seeds:` line on a register on issues (590 R10), or None.
+        self.seeds: str | None = None
 
     @property
     def table(self) -> dict:
@@ -4767,7 +4769,9 @@ def _commit_tree(
 
 def _record_commit(r: _RecordPr, head: str) -> tuple[str, dict[str, str], str | None]:
     """(the commit of what the checkout holds on `head`, the files only it holds, why not), each of
-    the paths as a local commit takes it. A retrospective's says what its figures counted to."""
+    the paths as a local commit takes it. A retrospective's says what its figures counted to, and,
+    on a register on issues, the seeds it filed (`r.seeds`, 590 R10), in the one last paragraph
+    git reads as its trailers."""
     texts = r.build()
     with tempfile.TemporaryDirectory(prefix="sdlc-record-") as tmp:
         env = {"GIT_INDEX_FILE": str(Path(tmp) / "index")}
@@ -4781,6 +4785,8 @@ def _record_commit(r: _RecordPr, head: str) -> tuple[str, dict[str, str], str | 
     if why:
         return "", texts, why
     counted = f"\n{COUNTED}: {head}\n" if r.of == "retro" else ""
+    if counted and r.seeds:
+        counted += f"{r.seeds}\n"
     commit, why = _commit_tree(r.main, tree, head, f"{r.subject}\n{counted}")
     return commit, texts, why
 

@@ -817,3 +817,23 @@ def test_insight_bundles_carry_host_slices(tmp_path: Path) -> None:
             assert set(hosts["window"]) == WINDOW_SLICES[q["pillar"]], q["title"]
         seen.add(q["pillar"])
     assert seen == set(SLICES)
+
+
+def test_hosts_name_drops_through_a_pull_request_unmeasured(tmp_path: Path, gh) -> None:
+    """590 R17: what a host dropped through a pull request is on its GitHub issues, which the
+    hosts' reading, by git alone, never asks: it is named unmeasured, and no `gh` call is made,
+    though the host lands through pull requests on GitHub."""
+    import issue_history as h
+
+    host = _host(tmp_path, "pr-host")
+    (host / ".sdlc").mkdir(exist_ok=True)
+    (host / ".sdlc" / "config.toml").write_text(h.ON_ISSUES_PR, encoding="utf-8", newline="\n")
+    _git(host, "add", "-A")
+    _git(host, "commit", "-q", "-m", "Land through pull requests", when="2026-11-16T12:00:00")
+    _git(host, "remote", "add", "origin", "https://github.com/o/r.git")
+    root = _own(tmp_path, f"{host}\n")
+    hosts = _retro(root)["hosts"]
+    assert hosts["state"] == "read"
+    signals = [u["signal"] for u in hosts["read"]["unmeasured"]]
+    assert "the changes a host dropped through a pull request" in signals
+    assert gh()["calls"] == []

@@ -415,6 +415,10 @@ def shaped(i, keys):
         out["subIssues"] = {"nodes": kids, "totalCount": len(kids)}
     if "comments" in out:
         out["comments"] = i.get("comments") or []
+    if "stateReason" in out:
+        # As GitHub words why an issue closed (590).
+        out["stateReason"] = {"not planned": "NOT_PLANNED", "completed": "COMPLETED"}.get(
+            i.get("reason"), i.get("stateReason"))
     return out
 
 
@@ -456,6 +460,10 @@ def pr_shape(p):
 
 if fail and args[:2] == ["issue", fail]:
     print("boom", file=sys.stderr)
+    done(1)
+# FAKE_GH_FAIL=all fails every call, as a signed-out gh or a dead network would (590).
+if fail == "all":
+    print("boom: gh can't reach GitHub", file=sys.stderr)
     done(1)
 # An edit carrying this flag fails, as GitHub refuses one field and not the rest.
 flag = os.environ.get("FAKE_GH_FAIL_FLAG", "")
@@ -524,15 +532,44 @@ if args[0] == "api" and asked:
         done(1)
     done(out=json.dumps({"html_url": url}))
 if args[0] == "api" and "--method" in args and "/issues/comments/" in " ".join(args):
-    # A comment edited by its database id (558).
+    # A comment edited by its database id (558), its edit time the clock's next tick (590).
     wanted = next(a for a in args if "/issues/comments/" in a).rsplit("/", 1)[1]
     for i in st["issues"]:
         for c in i.get("comments") or []:
             if (c.get("url") or "").endswith(f"#issuecomment-{wanted}"):
                 c["body"] = json.load(sys.stdin)["body"]
+                st["clock"] = st.get("clock", 0) + 1
+                c["updatedAt"] = f"2026-10-26T00:{st['clock']:04d}"
                 done(out="{}")
     print("Not Found (HTTP 404)", file=sys.stderr)
     done(1)
+if args[0] == "api" and any(a.startswith("repos/") and "/issues/comments?" in a for a in args):
+    # Every issue's comments in REST's shape (590), those updated at `since` or after, in pages of
+    # FAKE_GH_PAGE, printed as `gh api --paginate` prints them: one array after another.
+    if fail == "comments":
+        print("boom", file=sys.stderr)
+        done(1)
+    asked = next(a for a in args if "/issues/comments?" in a)
+    query = dict(q.split("=", 1) for q in asked.partition("?")[2].split("&") if "=" in q)
+    rows = []
+    for i in st["issues"]:
+        for c in i.get("comments") or []:
+            if "#issuecomment-" not in (c.get("url") or ""):
+                continue
+            rows.append({
+                "id": int(c["url"].rsplit("-", 1)[1]), "html_url": c["url"],
+                "issue_url": f"https://api.github.com/repos/o/r/issues/{i['number']}",
+                "user": {"login": (c.get("author") or {}).get("login")},
+                "author_association": c.get("authorAssociation") or "NONE",
+                "body": c.get("body") or "", "created_at": c.get("createdAt"),
+                "updated_at": c.get("updatedAt") or c.get("createdAt"),
+            })
+    if query.get("since"):
+        rows = [r for r in rows if (r["updated_at"] or "") >= query["since"]]
+    rows.sort(key=lambda r: r["id"])
+    size = int(os.environ.get("FAKE_GH_PAGE") or 100)
+    pages = [rows[k : k + size] for k in range(0, len(rows), size)] or [[]]
+    done(out="".join(json.dumps(page) for page in pages))
 if args[0] == "api":
     # Lists from the state, as the `--jq` the tracker passes would leave them.
     for kind in ("milestones", "assignees"):
@@ -557,13 +594,13 @@ if args[:2] == ["issue", "list"]:
     keys = ["number", "title", "url", "state"]
     if "--json" in args:
         keys = args[args.index("--json") + 1].split(",")
-    every_state = "--state" not in args or args[args.index("--state") + 1] == "all"
+    wanted = args[args.index("--state") + 1] if "--state" in args else "all"
     # FAKE_GH_LAG: a listing that lags every write, as GitHub's search index can (587): while it
     # is set, the issues as the first listing under it found them.
     issues = st["issues"]
     if os.environ.get("FAKE_GH_LAG"):
         issues = st.setdefault("lagged", json.loads(json.dumps(st["issues"])))
-    found = [i for i in issues if every_state or i["state"] == "OPEN"]
+    found = [i for i in issues if wanted == "all" or i["state"] == wanted.upper()]
     for name in every("--label"):
         found = [i for i in found if name in [lb["name"] for lb in i["labels"]]]
     if "--limit" in args:
@@ -705,6 +742,7 @@ def gh(tmp_path: Path, monkeypatch):
     monkeypatch.delenv("FAKE_GH_FAIL_AFTER", raising=False)
     monkeypatch.delenv("FAKE_GH_LAG", raising=False)
     monkeypatch.delenv("FAKE_GH_ASSOC", raising=False)
+    monkeypatch.delenv("FAKE_GH_PAGE", raising=False)
     return lambda: (
         json.loads(state.read_text(encoding="utf-8"))
         if state.exists()

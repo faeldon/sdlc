@@ -31,6 +31,8 @@ TRIGGERS: dict[str, tuple[str, ...]] = {
         "tests/test_retro.py",
         "scripts/retro.py",
         "scripts/register_file.py",
+        "scripts/register_github.py",
+        "tests/issue_history.py",
     ),  # fmt: skip
 }
 # What those files import or load that brings none of their tests back, and why. Each is shared

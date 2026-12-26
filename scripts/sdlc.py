@@ -9573,10 +9573,94 @@ def _artifact_block(name: str, text: str) -> str:
     )
 
 
+# The line after a dropped change's marker on its issue (590 R13): how far it got and the proposed
+# intents it opened, what a drop made with no commit keeps nowhere else. Core's, never the
+# template's, so a host's `issue.md` can't lose it.
+DROP_LINE_RE = re.compile(r"^<!-- sdlc:dropped reached=(\S+) proposed=(\S+) -->\s*$")
+PROPOSED_ID_RE = re.compile(r"^I\d+$")
+
+
+def drop_line(rec: dict, intent: str) -> str | None:
+    """A dropped change's line for its issue, from its intent's `dropped_at:` (one of `REACHED`,
+    else `unknown`) and the `I<n>` ids on its `proposed:`; None for any other change."""
+    if rec.get("stage") != "dropped":
+        return None
+    reached = (frontmatter_list(intent, "dropped_at") or [""])[0]
+    reached = reached if reached in REACHED else "unknown"
+    proposed = [p for p in rec.get("proposed") or [] if PROPOSED_ID_RE.match(str(p))]
+    return f"<!-- sdlc:dropped reached={reached} proposed={','.join(proposed) or '-'} -->"
+
+
+def issue_drop(issue: dict) -> dict | None:
+    """A change dropped with no commit, as retro counts one (590 R14), from its closed issue
+    (the tracker's `dropped_issues()`): None unless it was closed as not planned and its body's
+    first line is a change's marker. Its `tier` from its `tier: N` label, `created`,
+    `drop_date`, `drop_at` and `days_open` from its times, `dropped_at` and `proposed` from
+    `drop_line()`'s line (`unknown` and [] without it, every value checked again), the `reason`
+    under its intent's `Dropped`, in the body or the comment it overflowed to, that comment read
+    only from an `OWNER`, `MEMBER` or `COLLABORATOR` (its `association`), and no `metrics` or
+    `sha`: what those hold lives on a `Drop` commit. Issue text is untrusted: nothing else is
+    read from it."""
+    if str(issue.get("stateReason") or "").upper() != "NOT_PLANNED":
+        return None
+    lines = (issue.get("body") or "").replace("\r\n", "\n").split("\n")
+    m = re.match(r"^<!-- sdlc:(\S+) -->\s*$", lines[0])
+    if not m or not DIR_RE.match(m.group(1)):
+        return None
+    name = m.group(1)
+    said = DROP_LINE_RE.match(lines[1]) if len(lines) > 1 else None
+    reached = said.group(1) if said and said.group(1) in REACHED else "unknown"
+    proposed = [p for p in (said.group(2) if said else "").split(",") if PROPOSED_ID_RE.match(p)]
+    tiers = [lb.get("name", "")[len("tier: "):] for lb in issue.get("labels") or []
+             if str(lb.get("name", "")).startswith("tier: ")]  # fmt: skip
+    created = str(issue.get("createdAt") or "")[:10]
+    drop_at = str(issue.get("closedAt") or "")
+    # Only a trusted author's comment (`register_github.TRUSTED`): anyone can comment on an
+    # issue, and copy a marker with it (590 patch R1).
+    texts = [issue.get("body") or "", *(
+        c.get("body") or "" for c in issue.get("comments") or []
+        if c.get("association") in register_github.TRUSTED
+        and (c.get("body") or "").startswith(f"<!-- sdlc:{name}:intent.md -->")
+    )]  # fmt: skip
+    m = DIR_RE.match(name)
+    return {
+        "id": m.group(1), "slug": m.group(2), "name": name,
+        "title": TITLE_ID_RE.sub("", str(issue.get("title") or "")),
+        "tier": int(tiers[0]) if tiers and tiers[0].isdigit() else None,
+        "created": created, "drop_date": drop_at[:10], "drop_at": drop_at,
+        "days_open": _days_between(created, drop_at[:10]),
+        "dropped_at": reached, "proposed": proposed,
+        "reason": next((r for t in texts if (r := _dropped_reason(t))), ""),
+        "metrics": None, "sha": None, "drop_sha": None, "source": "issue", "problems": [],
+        "impact": "", "idea": "", "ideas": [], "fixes": [], "reworks": [],
+    }  # fmt: skip
+
+
+def _dropped_reason(text: str) -> str:
+    """The first paragraph under the `Dropped` heading of the `intent.md` block an issue's text
+    holds (`_artifact_block()` demotes it to `####`), or ""."""
+    inside, block, out = False, False, []
+    for line in text.splitlines():
+        if "<b>intent.md</b>" in line:
+            block = True
+        elif block and line.strip() == "</details>":
+            break
+        elif block and HEADING_RE.match(line):
+            if inside:
+                break
+            inside = line.lstrip("#").strip() == DROPPED
+        elif inside and line.strip():
+            out.append(line.strip())
+        elif inside and out:
+            break
+    return " ".join(out)
+
+
 def render_issue(
     home: Path, folder: Path, rec: dict, branch: str | None, sha: str | None
 ) -> tuple[str, str, list[str]] | str:
-    """(marker, body, comments): the change as its issue shows it, from the issue template. The
+    """(marker, body, comments): the change as its issue shows it, from the issue template, a
+    dropped change's `drop_line()` right after its marker. The
     artifacts stay in the body, in order, while it fits; the rest become one comment each, headed
     with a marker of their own so a rerun can tell what it posted. Why not, when one alone is too
     long for any of them."""
@@ -9584,6 +9668,8 @@ def render_issue(
     marker = f"<!-- sdlc:{name} -->"
     files = sorted(folder.glob("*.md"), key=lambda p: (ARTIFACT_ORDER.get(p.name, 9), p.name))
     texts = {p.name: p.read_text(encoding="utf-8") for p in files}
+    dropped = drop_line(rec, texts.get("intent.md", ""))
+    lead = f"{marker}\n{dropped}" if dropped else marker
     blocks = [(n, _artifact_block(n, t)) for n, t in texts.items()]
     intent = _body_of(texts.get("intent.md", ""))
     template = template_path(home, "issue.md")[0].read_text(encoding="utf-8")
@@ -9609,7 +9695,7 @@ def render_issue(
         body = template
         for key, value in {**values, "artifacts": artifacts}.items():
             body = body.replace("{{" + key + "}}", value)
-        return f"{marker}\n{body}"
+        return f"{lead}\n{body}"
 
     keep = len(blocks)
     while keep and len(fill(blocks[:keep], [n for n, _ in blocks[keep:]])) > ISSUE_LIMIT:
@@ -12006,20 +12092,23 @@ def _milestone_verdicts(
     open_names: list[str],
     trunk: str | None,
     history: list[dict] | None = None,
+    retired: Callable[[], list[dict]] | None = None,
 ) -> dict:
     """What each open milestone's grouped seeds and changes have become, from history: a change
     closed (with when), still open, or unknown; a seed still in the register, shipped by the change
     whose `idea:` names it or that fixed it (`_shipped_refs()`, a fix matched id to id alone),
     dropped when gone from the register and an `inbox-commit` `Retire`
     named it (`retired_entries()`, walked only when a seed has gone), or vanished with none of
-    these. `history`, every closed change, when the caller has walked it already."""
+    these. `history`, every closed change, when the caller has walked it already. `retired`, when
+    given, adds the entries (`id`, `title`) retired elsewhere, called only when a seed has gone:
+    retro's, the marks on GitHub issues (590 R12); `next_up()` gives none, so it stays offline."""
     wanted = [i for i in items if i["kind"] == "milestone" and i["status"] == "open"]
     if not wanted:
         return {}
     if history is None:
         history = closed_changes(home, None, trunk)
     entries = inbox_entries(home)
-    retired: list[dict] | None = None
+    gone_ones: list[dict] | None = None
     out: dict[str, list[dict]] = {}
     for item in wanted:
         rows = []
@@ -12046,12 +12135,12 @@ def _milestone_verdicts(
             elif any(ref_matches(seed, e) for e in entries):
                 rows.append({"entry": seed, "kind": "seed", "verdict": "open"})
             else:
-                if retired is None:
-                    retired = [
+                if gone_ones is None:
+                    gone_ones = [
                         {"id": e["id"], "title": e.get("title") or ""}
                         for e in retired_entries(home, trunk)
-                    ]
-                gone = any(ref_matches(seed, e) for e in retired)
+                    ] + (retired() if retired else [])
+                gone = any(ref_matches(seed, e) for e in gone_ones)
                 rows.append({"entry": seed, "kind": "seed",
                              "verdict": "dropped" if gone else "vanished"})  # fmt: skip
         out[item["id"]] = rows

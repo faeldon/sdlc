@@ -806,7 +806,7 @@ NAMES = {
         "factory._open_names holding.dep_states holding.waits_on landing.released_by "
         "machine_pool.gate_dependents retro._intent_follow sdlc._change_record "
         "sdlc._hand_dependents sdlc._nit_claims sdlc._open_claims sdlc._reached_before "
-        "sdlc._tracker_change sdlc.recorded_issues"
+        "sdlc._tracker_change sdlc.drop_line sdlc.recorded_issues"
     ),
     ("shipped dropped", "plan spike design build test ship"): (
         "closing._close_preview closing._through_pr sdlc._open_change_names sdlc.cmd_groups "

@@ -1709,3 +1709,143 @@ def test_a_drop_with_no_notes_says_none(tmp_path: Path, capsys) -> None:
     intent.write_text(text, encoding="utf-8", newline="\n")
     code, out = _drop(root, capsys)
     assert code == 0 and out["notes"] == [] and not (root / ".sdlc" / "reports").exists(), out
+
+
+# ---------------------------------------------------------------- bugs on the issue register (590)
+
+
+def _github_bugs(tmp_path: Path, day: str = "2026-11-02") -> None:
+    """The fake GitHub: a bug retired `wontfix` and an idea retired `declined` on `day`, and
+    triage's verdicts `resolved` and `wontfix` the day after, all by a member."""
+    import issue_history as h
+
+    rg = sdlc.register_github
+    bug = _bug(f"{day}-1", "Drafts vanish")
+    idea = f"## [{day}-2] [idea] Name drafts\n\nWhy.\n"
+    after = f"{day[:-2]}{int(day[-2:]) + 1:02d}"
+    h.seed(tmp_path, [
+        h.issue(1, "Drafts vanish", ["sdlc:retired"], [h.mark(
+            1, 1, rg.retired_comment(f"{day}-1", bug, "→ retired: wontfix"), h.at(day),
+            h.at(day, 11))]),
+        h.issue(2, "Name drafts", ["sdlc:retired"], [h.mark(
+            2, 2, rg.retired_comment(f"{day}-2", idea, "→ retired: declined"), h.at(day),
+            h.at(day, 11))]),
+        h.issue(3, "A report", ["triaged"], [
+            h.mark(3, 3, rg.verdict_comment("resolved", "#1", ""), h.at(after)),
+            h.mark(3, 4, rg.verdict_comment("wontfix", "-", "No."), h.at(after, 11))]),
+    ])  # fmt: skip
+
+
+def test_bugs_on_issues_come_from_the_issues(tmp_path: Path, gh) -> None:
+    """590 R6: on issues, where no commit ever held the register, the bugs retired by reason, the
+    verdicts and the reported bugs are read from the issues' marks."""
+    import issue_history as h
+
+    root = h.repo(tmp_path)
+    _github_bugs(tmp_path)
+    out = sdlc.retro.retro(root, sdlc.load_config(root)[0], date(2026, 11, 24))
+    assert _git(root, "log", "--format=%H", "--", ".sdlc/work/inbox.md") == ""
+    bugs = out["bugs"]
+    assert bugs["retired"] == {"wontfix": 1}
+    assert bugs["triaged"] == {"resolved": 1, "wontfix": 1}
+    assert bugs["reported"] == {"high": 1}
+
+
+def test_a_switched_window_sums_both_spans(tmp_path: Path, gh) -> None:
+    """590 R6: a window that moved the register adds git's trailers before the move to GitHub's
+    marks after it; a mark made before the move counts for nothing."""
+    import issue_history as h
+
+    root = h.repo(tmp_path, h.ON_FILE, "2026-10-20")
+    (root / ".sdlc" / "work").mkdir(parents=True)
+    (root / ".sdlc" / "work" / "inbox.md").write_text(
+        "# Inbox\n\n" + _bug("2026-10-20-1", "Titles vanish"), encoding="utf-8"
+    )
+    h.git(root, "add", "-A")
+    h.git(root, "commit", "-q", "-m", "File 2026-10-20-1", when="2026-10-20")
+    _inbox(root)
+    h.git(root, "add", "-A")
+    trailers = ("Sdlc-Retired: 2026-10-20-1 severity=high reported=2026-10-20 reason=duplicate\n"
+                "Sdlc-Triaged: #9 verdict=resolved ref=-")  # fmt: skip
+    h.git(root, "commit", "-q", "-m", "Retire 2026-10-20-1; Triage #9", "-m", trailers,
+          when="2026-10-21")  # fmt: skip
+    _github_bugs(tmp_path, "2026-10-22")
+    h.configure(root, h.ON_ISSUES, "2026-10-25", "Move the register to GitHub issues")
+    state = json.loads((tmp_path / "gh.json").read_text(encoding="utf-8"))
+    verdict = sdlc.register_github.verdict_comment
+    later = [h.mark(4, 5, verdict("wontfix", "-", "No."), h.at("2026-10-26")),
+             # Made before the move and edited after it: the edit is no verdict.
+             h.mark(4, 6, verdict("duplicate", "#1", ""), h.at("2026-10-23"),
+                    h.at("2026-10-27"))]  # fmt: skip
+    state["issues"].append(h.issue(4, "Another report", ["triaged"], later))
+    (tmp_path / "gh.json").write_text(json.dumps(state), encoding="utf-8")
+    out = sdlc.retro.retro(root, sdlc.load_config(root)[0], date(2026, 11, 24))
+    bugs = out["bugs"]
+    assert bugs["retired"] == {"duplicate": 1}, "GitHub's retirements came before the move"
+    assert bugs["triaged"] == {"resolved": 1, "wontfix": 1}
+    assert bugs["reported"] == {"high": 1}
+
+
+def test_an_escaped_bug_s_text_on_issues_names_its_finding(tmp_path: Path, gh) -> None:
+    """590 R8: a bug fixed by a change that closed on issues has its text from GitHub's marks,
+    the comment close retired, never a register file no commit holds: the finding it cites is
+    named, never null."""
+    import issue_history as h
+
+    root = h.repo(tmp_path)
+    bug = _bug("2026-11-10-1", "Two drafts", extra="F1 of 001 flagged it.\n")
+    h.seed(tmp_path, [h.issue(12, "Two drafts", ["sdlc:retired"], [h.mark(
+        12, 1, sdlc.register_github.retired_comment("2026-11-10-1", bug, "→ taken in #13"),
+        h.at("2026-11-10"), h.at("2026-11-12"))])])  # fmt: skip
+    _reviewed(root, "001-start", "src/drafts.py", FINDINGS, TRAILER)
+    folder = root / ".sdlc" / "work" / "002-fix-drafts"
+    folder.mkdir(parents=True)
+    (folder / "intent.md").write_text(INTENT.format(id="002", slug="fix-drafts"), encoding="utf-8")
+    (root / "src" / "drafts.py").write_text("fixed\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "Fix drafts")
+    _git(root, "rm", "-rq", ".sdlc/work/002-fix-drafts")
+    fixes = (
+        "Sdlc-Fixes: 2026-11-10-1 severity=high reported=2026-11-10 introduced_by=001-start "
+        "paths=src/drafts.py"
+    )
+    _git(root, "commit", "-q", "-m", "Close 002-fix-drafts", "-m", fixes)
+    out = sdlc.retro.retro(root, sdlc.load_config(root)[0], date(2026, 11, 25))["bugs"]
+    (escape,) = out["escapes"]
+    assert {f["id"]: f["names"] for f in escape["review"]["findings"]} == {
+        "F1": True, "F2": False,
+    }  # fmt: skip
+
+
+def test_an_unreadable_github_is_said_never_zeroed(tmp_path: Path, gh, monkeypatch) -> None:
+    """590 R18: with GitHub unreadable, every figure that needed it is null, never 0 or {}: the
+    bugs' and the register's counts, the last retrospective's seeds and an escape's `names`; the
+    register's `unmeasured` gives each its reason, and the report prints it where the figure
+    would be."""
+    import issue_history as h
+
+    root = h.repo(tmp_path)
+    h.git(root, "commit", "-q", "--allow-empty", "-m", "Retrospective 2026-11-05",
+          "-m", "Sdlc-Seeds: 2026-11-05-1", when="2026-11-05")  # fmt: skip
+    h.seed(tmp_path, [])
+    _reviewed(root, "001-start", "src/drafts.py", FINDINGS, TRAILER)
+    fixes = (
+        "Sdlc-Fixes: 2026-11-10-1 severity=high reported=2026-11-10 introduced_by=001-start "
+        "paths=src/drafts.py"
+    )
+    _git(root, "commit", "-q", "--allow-empty", "-m", "Close 002-fix-drafts", "-m", fixes)
+    monkeypatch.setenv("FAKE_GH_FAIL", "all")
+    cfg, day = sdlc.load_config(root)[0], date(2026, 11, 25)
+    out = sdlc.retro.retro(root, cfg, day)
+    bugs, register = out["bugs"], out["register"]
+    assert (bugs["reported"], bugs["retired"], bugs["triaged"]) == (None, None, None)
+    assert (register["filed"], register["retired"]) == (None, None)
+    why = register["unmeasured"]["bugs.reported"]
+    assert why and register["unmeasured"] == dict.fromkeys(sdlc.retro.REGISTER_FIGURES, why)
+    assert out["follow_through"]["seeds"] is None and out["follow_through"]["missing"]
+    (escape,) = bugs["escapes"]
+    assert {f["names"] for f in escape["review"]["findings"]} == {None}
+    assert out["process"]["escapes"]["reported"] is None
+    report = sdlc.retro.retro_report(root, cfg, day)
+    assert f"| unmeasured: {why} |" in report, "the escapes table's Reported cell"
+    assert f"couldn't be read: unmeasured: {why}." in report, "the window's register sentence"

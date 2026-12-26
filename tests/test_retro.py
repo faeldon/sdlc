@@ -8879,3 +8879,383 @@ def test_each_wrap_is_listed_with_its_presence(tmp_path: Path) -> None:
     assert h["wraps"] == [{"feature": "worktree", "built_in": "flag:--worktree", "present": True,
                            "elsewhere": "unmeasured"}]  # fmt: skip
     assert "adopt" not in json.dumps(h).lower()
+
+
+# ------------------------------------------------------------ the issue register's history (590)
+
+
+def test_each_change_s_pipeline_counts_are_read_once(tmp_path: Path, monkeypatch) -> None:
+    """590 R20 (nit 2026-12-26-12): `_pipeline()` and the escape rate's `by_panel` share one
+    `pipeline_counts()` a change, read once a retrospective."""
+    root = _repo(tmp_path)
+
+    def fix(bug: str, by: str) -> str:
+        return f"Sdlc-Fixes: {bug} severity=high reported={bug[:10]} introduced_by={by}"
+
+    _close(root, "001-reopen-drafts")
+    _close(root, "002-draft-titles")
+    _close(root, "003-keep-one-draft", closed="2026-10-20",
+           trailers=(fix("2026-10-18-1", "001"), fix("2026-10-18-2", "002")))  # fmt: skip
+    real, calls = sdlc.run_records.pipeline_counts, Counter()
+
+    def counting(show, listing):
+        intent = show("intent.md") or ""
+        calls[next((x for x in intent.splitlines() if x.startswith("slug:")), "?")] += 1
+        return real(show, listing)
+
+    monkeypatch.setattr(sdlc.run_records, "pipeline_counts", counting)
+    out = _retro(root)
+    assert out["bugs"]["rate"]["window"]["by_panel"]["by hand"]["escapes"] == 2
+    assert len(calls) == 3 and set(calls.values()) == {1}, calls
+
+
+def test_the_register_is_read_span_by_span(tmp_path: Path, gh) -> None:
+    """590 R1: the window splits where the base branch's config moves the register: two spans and
+    the date it switched; a window after the switch one issues span; none, one file span."""
+    import issue_history as h
+
+    root = _repo(tmp_path)
+    _close(root, "001-reopen-drafts", closed="2026-10-02")
+    out = _retro(root)["register"]
+    assert out["spans"] == [{"backend": "file", "from": out["spans"][0]["from"],
+                             "to": "2026-10-24"}] and out["switched"] is None  # fmt: skip
+    h.configure(root, h.ON_FILE, "2026-10-03")
+    h.configure(root, h.ON_ISSUES, "2026-10-05", "Move the register to GitHub issues")
+    _close(root, "002-draft-titles", created="2026-10-05", closed="2026-10-06")
+    out = _retro(root)["register"]
+    assert [(s["backend"], s["to"]) for s in out["spans"]] == [
+        ("file", "2026-10-05"), ("issues", "2026-10-24"),
+    ]  # fmt: skip
+    assert out["spans"][1]["from"] == "2026-10-05" and out["switched"] == "2026-10-05"
+    _record(root, "2026-10-08")
+    _close(root, "003-keep-one-draft", created="2026-10-09", closed="2026-10-10")
+    out = _retro(root)["register"]
+    assert out["spans"] == [{"backend": "issues", "from": "2026-10-08", "to": "2026-10-24"}]
+    assert out["switched"] is None
+
+
+def test_a_file_register_s_retro_calls_no_gh(tmp_path: Path, gh, monkeypatch) -> None:
+    """590 R2: a file register, landing locally, asks GitHub nothing, though the tracker is set
+    and a remote is on GitHub, and its report says nothing of where the register was read."""
+    import issue_history as h
+
+    root = _repo(tmp_path)
+    h.configure(root, h.ON_FILE, "2026-10-01")
+    _git(root, "remote", "add", "origin", "https://github.com/o/r.git")
+    _filed(root, SEEDS)
+    _close(root, "001-reopen-drafts", closed="2026-10-02", idea="2026-10-01-3")
+    monkeypatch.setenv("FAKE_GH_FAIL", "all")
+    cfg = sdlc.load_config(root)[0]
+    out = sdlc.retro.retro(root, cfg, date(2026, 10, 24))
+    report = sdlc.retro.retro_report(root, cfg, date(2026, 10, 24))
+    assert gh()["calls"] == []
+    assert out["register"]["unmeasured"] == {} and out["register"]["switched"] is None
+    assert "GitHub" not in report and "register was read" not in report
+
+
+IDEA_A = "## [2026-10-20-1] [idea] Reopen drafts\n\nWhy.\n"
+NIT_A = "## [2026-10-20-2] [nit] Name the folder\n\nTheme: docs\nCost: S\nValue: low\n\nWhy.\n"
+
+
+def _switched(tmp_path: Path, issues: list[dict] | None = None) -> Path:
+    """A register filed and retired from in git until 2026-10-25, then moved to GitHub issues:
+    an idea and a nit filed on 10-20, the nit retired `stale` on 10-21; on GitHub (`issues`, else
+    an idea filed on 10-26, an idea retired `declined` and a bug retired `wontfix` on 10-27)."""
+    import issue_history as h
+
+    rg = sdlc.register_github
+    root = h.repo(tmp_path, h.ON_FILE, "2026-10-20")
+    register = root / ".sdlc" / "work" / "inbox.md"
+    register.parent.mkdir(parents=True)
+    register.write_text(f"# Inbox\n\n{IDEA_A}\n{NIT_A}", encoding="utf-8")
+    h.git(root, "add", "-A")
+    h.git(root, "commit", "-q", "-m", "File 2026-10-20-1, 2026-10-20-2", when="2026-10-20")
+    register.write_text(f"# Inbox\n\n{IDEA_A}", encoding="utf-8")
+    h.git(root, "add", "-A")
+    h.git(root, "commit", "-q", "-m", "Retire 2026-10-20-2", "-m", "Reason 2026-10-20-2: stale",
+          when="2026-10-21")  # fmt: skip
+    h.configure(root, h.ON_ISSUES, "2026-10-25", "Move the register to GitHub issues")
+    filed = "## [2026-10-26-1] [idea] Share drafts\n\nWhy.\n"
+    dropped = "## [2026-10-26-2] [idea] Print drafts\n\nWhy.\n"
+    bug = "## [2026-10-26-3] [bug] Drafts vanish\n\nWhy.\n\nSeverity: high\n"
+    h.seed(tmp_path, issues if issues is not None else [
+        h.issue(1, "Share drafts", ["sdlc:idea"], [
+            h.mark(1, 1, rg.entry_comment("2026-10-26-1", filed), h.at("2026-10-26"))]),
+        h.issue(2, "Print drafts", ["sdlc:retired"], [h.mark(
+            2, 2, rg.retired_comment("2026-10-26-2", dropped, "→ retired: declined"),
+            h.at("2026-10-26"), h.at("2026-10-27"))]),
+        h.issue(3, "Drafts vanish", ["sdlc:retired"], [h.mark(
+            3, 3, rg.retired_comment("2026-10-26-3", bug, "→ retired: wontfix"),
+            h.at("2026-10-26"), h.at("2026-10-27"))]),
+    ])  # fmt: skip
+    return root
+
+
+def test_register_figures_sum_both_spans(tmp_path: Path, gh) -> None:
+    """590 R7: what the register filed by kind and retired by kind and reason, git's before the
+    move and GitHub's after it, summed."""
+    root = _switched(tmp_path)
+    out = _retro(root)["register"]
+    assert out["filed"] == {"idea": 3, "nit": 1, "bug": 1}
+    assert out["retired"] == {
+        "nit": {"stale": 1}, "idea": {"declined": 1}, "bug": {"wontfix": 1},
+    }  # fmt: skip
+    assert out["unmeasured"] == {} and out["switched"] == "2026-10-25"
+
+
+def test_a_bug_seed_on_issues_classes_its_change_fix(tmp_path: Path, gh) -> None:
+    """590 R9: a change based on issues whose `idea:` names a bug its close retired is classed
+    `fix` by `bug seed`: the register at its base is the register now and GitHub's marks."""
+    import issue_history as h
+
+    root = h.repo(tmp_path)
+    bug = "## [2026-11-10-1] [bug] Drafts vanish\n\nWhy.\n\nSeverity: high\n"
+    h.seed(tmp_path, [h.issue(5, "Drafts vanish", ["sdlc:retired"], [h.mark(
+        5, 1, sdlc.register_github.retired_comment("2026-11-10-1", bug, "→ retired: retired"),
+        h.at("2026-11-10"), h.at("2026-11-12"))])])  # fmt: skip
+    _close(root, "001-keep-drafts", idea="2026-11-10-1", based=True, created="2026-11-11",
+           closed="2026-11-12")  # fmt: skip
+    (change,) = _retro(root)["changes"]
+    assert change["work"]["class"] == "fix" and change["work"]["by"] == "bug seed"
+
+
+def test_a_file_register_s_retrospective_names_no_seeds(tmp_path: Path, capsys) -> None:
+    """590 R10: on a file register its commit holds the register, so it carries no
+    `Sdlc-Seeds:`."""
+    root = _ranked(tmp_path)
+    code, out = _retro_from(root, capsys, f"Set 2026-10-01-1 Priority: high\n\n{SEED}")
+    assert code == 0, out
+    assert "Sdlc-Seeds" not in _git(root, "log", "-1", "--format=%B")
+
+
+def _issues_retro(tmp_path: Path, seeds: str | None) -> Path:
+    """A register on issues from 2026-11-01, and a retrospective on 11-05 whose commit names
+    `seeds` (no line with None); four seeds on GitHub: -1 retired `declined` on 11-08, -2 still
+    open, -3 nowhere, -4 the idea of 001, closed on 11-06."""
+    import issue_history as h
+
+    rg = sdlc.register_github
+    root = h.repo(tmp_path)
+    said = ["-m", f"Sdlc-Seeds: {seeds}"] if seeds is not None else []
+    h.git(root, "commit", "-q", "--allow-empty", "-m", "Retrospective 2026-11-05", *said,
+          when="2026-11-05")  # fmt: skip
+    idea = "## [2026-11-05-{}] [idea] {}\n\nWhy.\n".format
+    h.seed(tmp_path, [
+        h.issue(1, "Print drafts", ["sdlc:retired"], [h.mark(
+            1, 1, rg.retired_comment("2026-11-05-1", idea(1, "Print drafts"),
+                                     "→ retired: declined"),
+            h.at("2026-11-05", 13), h.at("2026-11-08"))]),
+        h.issue(2, "Share drafts", ["sdlc:idea"], [h.mark(
+            2, 2, rg.entry_comment("2026-11-05-2", idea(2, "Share drafts")),
+            h.at("2026-11-05", 13))], body="<!-- sdlc:seed:2026-11-05-2 -->\nsummary\n"),
+    ])  # fmt: skip
+    _close(root, "001-tag-drafts", idea="2026-11-05-4", created="2026-11-06", closed="2026-11-06")
+    return root
+
+
+def test_a_seed_retired_on_github_follows_through_dropped(tmp_path: Path, gh) -> None:
+    """590 R11: on issues the last retrospective's seeds come from its `Sdlc-Seeds:` line, and
+    one retired on GitHub since reads `dropped`, never `vanished`."""
+    root = _issues_retro(tmp_path, "2026-11-05-1, 2026-11-05-2, 2026-11-05-3, 2026-11-05-4")
+    seeds = _retro(root)["follow_through"]["seeds"]
+    assert {r["id"]: r["verdict"] for r in seeds["rows"]} == {
+        "2026-11-05-1": "dropped", "2026-11-05-2": "carried", "2026-11-05-3": "vanished",
+        "2026-11-05-4": "done",
+    }  # fmt: skip
+
+
+def test_a_retrospective_on_issues_with_no_seeds_line_is_missing(tmp_path: Path, gh) -> None:
+    """590 R11: a retrospective on issues with no `Sdlc-Seeds:` line has no seeds to follow:
+    null, and `missing` says why, never every seed vanished."""
+    root = _issues_retro(tmp_path, None)
+    ft = _retro(root)["follow_through"]
+    assert ft["seeds"] is None
+    assert any("Sdlc-Seeds" in line for line in ft["missing"]), ft["missing"]
+
+
+MILESTONE = (
+    "# Direction\n\n## Goals\n\n- G1. Drafts\n\n## Milestones\n\n### M1. Print\n\nGroups: {}\n"
+)
+
+
+def _milestone_on_issues(tmp_path: Path) -> Path:
+    """A register on issues, a direction doc whose open milestone groups seed 2026-11-02-1, and
+    that seed retired `declined` on GitHub, its issue closed."""
+    import issue_history as h
+
+    rg = sdlc.register_github
+    root = h.repo(tmp_path)
+    (root / ".sdlc" / "DIRECTION.md").write_text(MILESTONE.format("2026-11-02-1"), "utf-8")
+    h.git(root, "add", "-A")
+    h.git(root, "commit", "-q", "-m", "Direction", when="2026-11-02")
+    idea = "## [2026-11-02-1] [idea] Print drafts\n\nWhy.\n"
+    h.seed(
+        tmp_path,
+        [
+            h.issue(
+                1,
+                "Print drafts",
+                ["sdlc:retired"],
+                [
+                    h.mark(
+                        1,
+                        1,
+                        rg.retired_comment("2026-11-02-1", idea, "→ retired: declined"),
+                        h.at("2026-11-02", 13),
+                        h.at("2026-11-03"),
+                    )
+                ],
+                state="CLOSED",
+                reason="not planned",
+            )
+        ],
+    )
+    return root
+
+
+def test_a_milestone_seed_retired_on_github_reads_dropped(tmp_path: Path, gh) -> None:
+    """590 R12: a milestone's grouped seed a member retired on GitHub reads `dropped` in retro,
+    read from one listing of the holders of any state."""
+    root = _milestone_on_issues(tmp_path)
+    out = _retro(root)
+    assert out["direction"]["milestones"]["M1"] == [
+        {"entry": "2026-11-02-1", "kind": "seed", "verdict": "dropped"},
+    ]
+    every = [c for c in json.loads((tmp_path / "gh.json").read_text())["calls"]
+             if c[:2] == ["issue", "list"] and c[c.index("--state") + 1] == "all"]  # fmt: skip
+    assert len(every) == 4, "one listing: a call a label"
+
+
+def test_next_reads_no_comments(tmp_path: Path, gh) -> None:
+    """590 R12: `next_up()` on issues passes no `retired`, so it reads neither the comments nor
+    the holders of any state: it stays offline but for the register's present."""
+    root = _milestone_on_issues(tmp_path)
+    cfg = sdlc.load_config(root)[0]
+    out = sdlc.next_up(root, cfg, [], date(2026, 11, 24))
+    calls = json.loads((tmp_path / "gh.json").read_text())["calls"]
+    assert not any(c[:1] == ["api"] for c in calls), calls
+    assert not any("all" in c for c in calls if c[:2] == ["issue", "list"]), calls
+    assert out is not None
+
+
+def _dropped_issue(
+    name: str,
+    n: int,
+    created: str,
+    closed: str,
+    reason: str = "not planned",
+    line: str = "<!-- sdlc:dropped reached=build proposed=I2 -->",
+) -> dict:
+    """The issue of change `name`, dropped with no commit, as close's archive leaves it."""
+    import issue_history as h
+
+    body = (
+        f"<!-- sdlc:{name} -->\n{line}\n| Tier | Stage |\n\n<details>\n<summary><b>intent.md"
+        "</b> — Problem · Dropped</summary>\n\n#### Problem\n\nX.\n\n#### Dropped\n\nNobody "
+        "wanted it.\n\nMore.\n\n</details>\n"
+    )
+    return h.issue(n, name.split("-", 1)[1], ["sdlc", "tier: 2", "stage: dropped"], [], body,
+                   "CLOSED", reason, h.at(created), h.at(closed))  # fmt: skip
+
+
+def _pr_drops(tmp_path: Path) -> Path:
+    """Changes landing through pull requests from 2026-11-01, a retrospective that day proposing
+    I2, then 002 dropped with a `Drop` commit and 001 through its pull request (its issue alone),
+    004 reworking 001; on GitHub, 002's issue too, an issue closed as completed, and one with no
+    change's marker."""
+    import issue_history as h
+
+    root = h.repo(tmp_path, h.ON_FILE.replace("push = []\n", 'push = []\nland = "pr"\n'))
+    (root / ".sdlc" / "DIRECTION.md").write_text(
+        "# Direction\n\n## Proposed intents\n\n- I2. Print drafts\n", encoding="utf-8"
+    )
+    h.git(root, "add", "-A")
+    h.git(root, "commit", "-q", "-m", "Retrospective 2026-11-01", when="2026-11-01")
+    _drop(root, "002-draft-sync", created="2026-11-02", dropped="2026-11-03")
+    _close(root, "004-print-again", reworks="[001]", created="2026-11-06", closed="2026-11-07")
+    stray = _dropped_issue("005-other", 5, "2026-11-02", "2026-11-04")
+    stray["body"] = stray["body"].split("\n", 1)[1]
+    h.seed(tmp_path, [
+        _dropped_issue("001-print-drafts", 1, "2026-11-02", "2026-11-05"),
+        _dropped_issue("002-draft-sync", 2, "2026-11-02", "2026-11-03"),
+        _dropped_issue("003-done-drafts", 3, "2026-11-02", "2026-11-04", "completed"),
+        stray,
+    ])  # fmt: skip
+    return root
+
+
+def test_drops_through_a_pull_request_are_read_from_issues(tmp_path: Path, gh) -> None:
+    """590 R14: where changes land through pull requests, a drop with no commit is read from its
+    issue, closed as not planned with a change's marker, once even when a `Drop` commit records
+    it too; one closed as completed, or with no marker, isn't one."""
+    root = _pr_drops(tmp_path)
+    out = _retro(root)
+    assert [d["name"] for d in out["dropped"]] == ["002-draft-sync", "001-print-drafts"]
+    issued = out["dropped"][1]
+    assert {k: issued[k] for k in ("tier", "created", "drop_date", "days_open", "dropped_at",
+                                   "proposed", "reason", "metrics", "sha", "source",
+                                   "files")} == {
+        "tier": 2, "created": "2026-11-02", "drop_date": "2026-11-05", "days_open": 3,
+        "dropped_at": "build", "proposed": ["I2"], "reason": "Nobody wanted it.",
+        "metrics": None, "sha": None, "source": "issue", "files": None,
+    }  # fmt: skip
+    assert out["dropped_at_counts"] == {"build": 2}
+
+
+def test_an_issue_drop_reaches_every_reader(tmp_path: Path, gh) -> None:
+    """590 R15: a drop read from its issue is counted unrecorded, never at no cost; the proposal it
+    opened reads `dropped`; and a `reworks:` line naming it is no problem."""
+    root = _pr_drops(tmp_path)
+    out = _retro(root)
+    assert out["dropped_cost"]["captured"] == 0 and out["dropped_cost"]["uncaptured"] == 2
+    why = out["cost"]["waste"]["missing_because"]
+    assert why["dropped through a pull request: unrecorded"] == 1
+    (row,) = out["follow_through"]["intents"]["rows"]
+    assert (row["verdict"], row["change"]) == ("dropped", "001-print-drafts")
+    links = [(x["reworks"], x["dropped"]) for x in out["rework"]]
+    assert links == [("001-print-drafts", True)]
+    assert not [p for p in out["problems"] if "001" in p], out["problems"]
+
+
+def test_drops_unmeasured_only_when_unread(tmp_path: Path, gh, monkeypatch) -> None:
+    """590 R16: once the drops' issues are read, neither the data nor the report says drops
+    through a pull request are uncounted; while they can't be, both do."""
+    root = _pr_drops(tmp_path)
+    cfg = sdlc.load_config(root)[0]
+    day = date(2026, 11, 24)
+    assert sdlc.retro.DROPS_UNMEASURED not in sdlc.retro.retro(root, cfg, day)["unmeasured"]
+    assert "isn't in that count" not in sdlc.retro.retro_report(root, cfg, day)
+    monkeypatch.setenv("FAKE_GH_FAIL", "list")
+    out = sdlc.retro.retro(root, cfg, day)
+    assert sdlc.retro.DROPS_UNMEASURED in out["unmeasured"]
+    assert [d["name"] for d in out["dropped"]] == ["002-draft-sync"]
+    assert "isn't in that count" in sdlc.retro.retro_report(root, cfg, day)
+
+
+def test_retro_on_issues_reads_once_and_names_nobody(tmp_path: Path, gh) -> None:
+    """590 R19: a retrospective on issues, landing through pull requests and with a milestone
+    whose seed GitHub retired, sends GitHub reads alone, each reading once, and no comment
+    author's login reaches its JSON or its report."""
+    import issue_history as h
+
+    root = _switched(tmp_path)
+    h.configure(root, h.ON_ISSUES_PR, "2026-10-28", "Land through pull requests")
+    (root / ".sdlc" / "DIRECTION.md").write_text(MILESTONE.format("2026-10-26-2"), "utf-8")
+    h.git(root, "add", "-A")
+    h.git(root, "commit", "-q", "-m", "Direction", when="2026-10-28")
+    state = json.loads((tmp_path / "gh.json").read_text(encoding="utf-8"))
+    for i in state["issues"]:
+        for c in i["comments"]:
+            c["author"]["login"] = "zq-member-login"
+    (tmp_path / "gh.json").write_text(json.dumps(state), encoding="utf-8")
+    out = _retro(root)
+    calls = gh()["calls"]
+    assert out["register"]["filed"], "GitHub was read"
+    writes = [c for c in calls if c[:2] in (["issue", "create"], ["issue", "edit"],
+              ["issue", "comment"], ["issue", "close"]) or "--method" in c]  # fmt: skip
+    assert writes == []
+    assert all(n == 1 for n in Counter(map(tuple, calls)).values()), calls
+    assert sum(c[0] == "api" and "/comments" in " ".join(c) for c in calls) == 1, calls
+    report = sdlc.retro.retro_report(root, sdlc.load_config(root)[0], date(2026, 10, 24))
+    assert "zq-member-login" not in json.dumps(out, default=str)
+    assert "zq-member-login" not in report

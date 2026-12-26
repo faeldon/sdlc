@@ -177,7 +177,8 @@ folder on its branch (`cmd_drop()`); close records it on `main` as a `Drop NNN-s
 keeps `main`'s tree (`_drop_record()`), or, where `land` is `"pr"`, on its issue alone
 (`_close_apart()`). A shipped change is dropped only while its pull request hasn't merged
 (`_undroppable()`), which close withdraws first. `closed_changes()`, and so release, never sees a
-dropped change; `dropped_changes()` gives them to `retro`.
+dropped change; `dropped_changes()` gives them to `retro`, which reads a drop made through a pull
+request back from its closed issue, by the drop line `render_issue()` writes (`issue_drop()`).
 
 **Releasing: `unreleased()`.** `closed_changes()` is the one walk over landed changes, each
 `Close` commit on `main`'s first-parent line. `cmd_release` takes every tracked file it changed
@@ -197,7 +198,10 @@ is `"pr"`), holding the direction doc, the register, the product doc and the rep
 The report is from history but for the day's insights, each from an `sdlc:insight` agent, and the
 person's rating, drafts never committed. It runs the host's `retro.evidence`, `retro.indicators`
 and `retro.test_times` (`_evidence()`, the only place they run), so `retro` is not in `READ_ONLY`.
-Rework across changes is only what a change declares (`_rework()`). Its `surface` is built from
+Rework across changes is only what a change declares (`_rework()`). The register's history is
+read span by span from where it was, git for a file and GitHub's marks for issues, in one reading
+a command (`_register_history()`), and drops through a pull request back from their issues; an
+unreadable GitHub nulls what needed it, never zeroes it. Its `surface` is built from
 the code, never a list kept by hand, and an item no record could show is `unmeasured`, never
 `unused`; `docs/FEATURES.md` and `docs/PROCESS.md` are the maps of it, checked by
 `tests/test_feature_map.py`. In the plugin's

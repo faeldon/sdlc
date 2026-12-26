@@ -1,0 +1,16 @@
+{"session": "dacc3fe2-23f5-464e-9f18-cad9499e0150", "role": "spec-writer", "model": "opus", "effort": "high", "model_from": "config"}
+{"session": "175b4bab-357c-4895-be20-cb1caef54921", "role": "builder", "model": "opus", "effort": "high", "model_from": "config"}
+{"session": "ec58e460-801f-4dfa-892e-e3b23827750a", "role": "code", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "5cd1986a-0e18-4f6a-bfc6-e44f64b01b92", "role": "test", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "1fd8166e-a2a8-4670-855e-2bddb019f0c1", "role": "security", "model": "opus", "effort": "high", "model_from": "config"}
+{"session": "c81e5e24-aa6d-42cf-be45-a583bbebd241", "role": "behaviour", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "0abcdc85-051b-4656-b193-a28df68ce3eb", "role": "docs", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "a659e2ec-21e0-4c19-873d-c53452a7244f", "role": "approver", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "979f20bb-651e-45e6-94fc-21d3b9d3fa03", "role": "code", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "cb644150-8b8e-43a0-86ef-b691fe8a34fe", "role": "security", "model": "opus", "effort": "high", "model_from": "config"}
+{"session": "bc746b2f-0a0d-46b0-9985-3a585a8eb98f", "role": "test", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "8361560d-2f24-4783-87a8-a711b3d503bf", "role": "behaviour", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "3d5ed039-2a4e-4ab7-8965-84ba3f212cd7", "role": "resolver", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "894030c4-c1db-458e-8589-602425dc3927", "role": "resolver", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "54d7ba89-c46c-4137-9c5e-47b70f2b89b2", "role": "resolver", "model": "sonnet", "effort": "medium", "model_from": "config"}
+{"session": "92d2deb8-2d94-4e52-8432-49ae6c4b3456", "role": "security", "model": "opus", "effort": "high", "model_from": "config"}

@@ -1220,8 +1220,9 @@ def test_this_clone_reads_a_kept_drop_as_ended(tmp_path, fake, remote, capsys, m
 
 
 def test_a_reworks_line_may_name_a_kept_drop(tmp_path, fake, remote, capsys, monkeypatch) -> None:
-    """R23: neither `vet` nor `retro` says it names no change, and the retrospective counts no drop:
-    it says it can't, in its data and in its report."""
+    """R23: neither `vet` nor `retro` says it names no change. The retrospective counts the drop
+    from its closed issue (590 R14); while GitHub can't be read it counts none, and says so in its
+    data and in its report (590 R16)."""
     root, branch = _dropped_whole(tmp_path, capsys, monkeypatch)
     folder = root / ".sdlc" / "work" / "002-again"
     folder.mkdir(parents=True)
@@ -1233,9 +1234,15 @@ def test_a_reworks_line_may_name_a_kept_drop(tmp_path, fake, remote, capsys, mon
     links, _, unknown = sdlc.retro._rework(root, "main", later, {}, {"002-again": ""})
     assert unknown == [] and links[0]["reworks"] == branch and links[0]["dropped"] is True
     out = _reads(root)
-    assert out["dropped"] == [] and "changes dropped" in [u["signal"] for u in out["unmeasured"]]
+    assert [(d["name"], d["source"]) for d in out["dropped"]] == [(branch, "issue")]
+    assert "changes dropped" not in [u["signal"] for u in out["unmeasured"]]
     cfg = sdlc.load_config(root)[0]
+    assert "isn't in that count" not in sdlc.retro.retro_report(root, cfg, DAY)
+    monkeypatch.setenv("FAKE_GH_FAIL", "list")
+    out = _reads(root)
+    assert out["dropped"] == [] and "changes dropped" in [u["signal"] for u in out["unmeasured"]]
     assert "isn't in that count" in sdlc.retro.retro_report(root, cfg, DAY)
+    monkeypatch.delenv("FAKE_GH_FAIL")
     _write(root, ".sdlc/config.toml", LOCAL)
     _git(root, "commit", "-qam", "Back to local")
     assert "changes dropped" not in [u["signal"] for u in _reads(root)["unmeasured"]]

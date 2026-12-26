@@ -8,6 +8,14 @@ is not pure, and it is never run on its own: `sdlc.py retro`, `retro-commit`, `t
 key beside its figures, for `/sdlc:setup tune`), `hosts` and `harness` are its commands. The tests
 call this file's own names as `sdlc.retro.<name>`.
 
+The register's history is read from where the register was (590): the window is cut into spans
+where the base branch's config moves it between the file and GitHub issues (`_spans()`), git read
+for a file span and GitHub's marks for an issues span, through `_register_history()`, the one
+place that asks, once a command (`_once()`, opened by `_memoised`). Where changes land through a
+pull request, a drop is read back from its closed issue (`_issue_drops()`). Only `gh` reads are
+sent, through the tracker; a file register that lands locally sends none; and a figure GitHub
+couldn't give is null with its reason, never 0.
+
 In the plugin's own repo alone, with a host list (`.sdlc/hosts.local`, gitignored), it also reads
 the host repos the list names, by git reads alone (`hosts_figures()`). Every figure from them is a
 number, a bool, null or a word of a fixed vocabulary (`_vocabulary()`: the plugin's own skill,
@@ -36,7 +44,7 @@ import subprocess
 import tempfile
 import tomllib
 from collections import Counter
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 sdlc = None  # sdlc.py's own names, bound by sdlc.py right after it loads this file
@@ -146,27 +154,30 @@ UNMEASURED = [
 ]
 
 
-# Added where `[git] land` is `"pr"` on the base branch: a drop there makes no commit (554), and a
-# ref in one clone would give another other figures.
+# Added where `[git] land` is `"pr"` on the base branch while the drops' issues couldn't be read
+# (590 R16): a drop there makes no commit (554), and a ref in one clone would give another other
+# figures, so its closed issue is its one record (`_issue_drops()`).
 DROPS_UNMEASURED = {
     "signal": "changes dropped",
-    "needs": "a reader of each issue's own events: where changes land through a pull request a "
-    "drop is on its closed issue alone",
+    "needs": "the changes' GitHub issues, read: where changes land through a pull request a drop "
+    "is on its closed issue alone",
 }
 
 
 # The report's own word for it, right after the drops it did count.
 DROPS_UNCOUNTED = (
-    " A drop made while changes land through a pull request is on its closed issue alone, and "
-    "isn't in that count."
+    " A drop made while changes land through a pull request is on its closed issue alone, which "
+    "GitHub didn't answer for, and isn't in that count."
 )
 
 
-def _unmeasured(cfg: dict) -> list[dict]:
-    """`UNMEASURED`, with the drops a repo landing through pull requests can't show: read from
-    `cfg`, as every other key the retrospective reads, since it only words a figure, and a read of
-    the base branch's own config would ask git again for what `load_config()` already asked."""
-    return [*UNMEASURED, *([DROPS_UNMEASURED] if cfg["git"]["land"] == "pr" else [])]
+def _unmeasured(cfg: dict, drops_why: str | None = "") -> list[dict]:
+    """`UNMEASURED`, with the drops a repo landing through pull requests can't show while their
+    issues couldn't be read (`drops_why`, 590 R16; None when they were): read from `cfg`, as
+    every other key the retrospective reads, since it only words a figure, and a read of the base
+    branch's own config would ask git again for what `load_config()` already asked."""
+    unread = cfg["git"]["land"] == "pr" and drops_why is not None
+    return [*UNMEASURED, *([DROPS_UNMEASURED] if unread else [])]
 
 
 def _load_indicators():
@@ -387,6 +398,7 @@ def _product(
     open_recs: list[dict],
     direction: dict,
     bases: dict[str, str | None],
+    marked: dict[str, dict] | None = None,
 ) -> dict:
     """What the product pass counts: for each open outcome, the changes closed since the last
     retrospective that serve it and the open ones that do; the closed changes that name no outcome
@@ -422,7 +434,7 @@ def _product(
         "unserved": [o for o, rows in outcomes.items() if not rows["closed"] and not rows["open"]],
         "stale": stale,
         "uncited": _uncited(direction["items"], doc["items"]),
-        "none_themes": _none_themes(home, changes, bases),
+        "none_themes": _none_themes(home, changes, bases, marked),
         "evidence": _evidence(home, cfg["retro"]["evidence"]),
     }
 
@@ -461,18 +473,338 @@ def _uncited(items: list[dict], outcomes: list[dict]) -> list[dict]:
     return rows
 
 
-def _register_at(home: Path, base: str | None, cache: dict[str, list[dict]]) -> list[dict]:
+# ---------------------------------------------------------------- the register's history (590)
+
+# What sorts before any time: a drop whose time won't parse.
+_NEVER = datetime.min.replace(tzinfo=UTC)
+
+# Each reading of the register's history a command made, by what it asked: opened by the
+# outermost `_memoised` call and emptied when it ends, as `sdlc.git_memo()` is, so a retrospective
+# asks GitHub each thing once. None outside one: each call reads afresh.
+_HISTORY: dict | None = None
+
+
+def _once(key: tuple, read):
+    """`read()`, once a command under `_memoised`, else each call."""
+    if _HISTORY is None:
+        return read()
+    if key not in _HISTORY:
+        _HISTORY[key] = read()
+    return _HISTORY[key]
+
+
+def _when_of(at: str | None) -> datetime | None:
+    """An ISO time as an aware instant (a naive one read as UTC), None when it won't parse."""
+    try:
+        when = datetime.fromisoformat(str(at))
+    except (TypeError, ValueError):
+        return None
+    return when if when.tzinfo else when.replace(tzinfo=UTC)
+
+
+def _backend_at(home: Path, ref: str | None) -> tuple[str, str | None]:
+    """Where the register was at commit `ref`, as `sdlc._config_at()` reads the config there:
+    `issues` or `file`, and why an `issues` there can't stand (`backend_problem()`), or None. A
+    ref with no config, or one that won't parse, is the defaults', as `base_config()` reads one."""
+    cfg = sdlc._config_at(home, ref) if ref else None
+    cfg = cfg or {section: dict(keys) for section, keys in sdlc.CONFIG_KEYS.items()}
+    if cfg["register"]["backend"] != "issues":
+        return "file", None
+    return "issues", sdlc.backend_problem(cfg)
+
+
+def _spans(home: Path, cfg: dict, since: dict | None) -> tuple[list[dict], str | None]:
+    """The window cut where the register moved (R1): each first-parent commit that touched the
+    config and put the register somewhere else starts a span. Each span's `backend` and `why`
+    (`_backend_at()`), `from` (a date) and `start` (an instant, None for all of history), `end`
+    (the next span's `start`, None for now) and `commits`, the full shas of the window's commits
+    in it; a span holding none of them, before a switch that is the window's first commit, is
+    left out. Then the date of the first commit in the window that put it on issues, or None.
+    The window's own edge is the retrospective's `counted_at`, else its counted commit's time,
+    as `hosts_figures()` reads it."""
+    trunk = cfg["git"]["base"]
+    if not trunk:
+        return [], None
+    start = sdlc.window_start(since)
+    span = f"{start}..{trunk}" if start else trunk
+    log = sdlc._git(home, "log", "--first-parent", "--reverse", "--format=%H%x00%cI%x00%cs", span)
+    rows = [line.split("\x00") for line in (log or "").splitlines() if line.count("\x00") == 2]
+    rel = f"{sdlc.HOST_DIR}/config.toml"
+    touched = set((sdlc._git(home, "log", "--first-parent", "--format=%H", span, "--", rel)
+                   or "").split())  # fmt: skip
+    backend, why = _backend_at(home, start) if start else ("file", None)
+    if since:
+        edge = since.get("counted_at") or sdlc._git(home, "show", "-s", "--format=%cI", start)
+        day = since["date"]
+    else:
+        edge, day = None, rows[0][2] if rows else None
+    spans = [{"backend": backend, "why": why, "from": day, "start": edge, "end": None,
+              "commits": set()}]  # fmt: skip
+    was, switched = backend, None
+    for sha, at, day in rows:
+        if sha in touched:
+            backend, why = _backend_at(home, sha)
+            if backend == "issues" and was != "issues" and switched is None:
+                switched = day
+            was = backend
+            if backend != spans[-1]["backend"] or why != spans[-1]["why"]:
+                if not spans[-1]["commits"]:
+                    spans.pop()
+                else:
+                    spans[-1]["end"] = at
+                spans.append({"backend": backend, "why": why, "from": day, "start": at,
+                              "end": None, "commits": set()})  # fmt: skip
+        spans[-1].setdefault("first", sha)
+        spans[-1]["commits"].add(sha)
+    return spans, switched
+
+
+def _in_spans(at: str | None, spans: list[dict]) -> bool:
+    """Whether the instant `at` falls in one of `spans`, from its `start` (all of history when
+    None) up to its `end` (now when None). A time that won't parse is in none."""
+    when = _when_of(at)
+    if when is None:
+        return False
+    for s in spans:
+        start, end = _when_of(s["start"]), _when_of(s["end"])
+        if (s["start"] is None or (start is not None and when >= start)) and (
+            s["end"] is None or (end is not None and when < end)
+        ):
+            return True
+    return False
+
+
+def _github_since(at: str | None) -> str | None:
+    """An instant as GitHub's `since` takes it, `YYYY-MM-DDTHH:MM:SSZ`, or None."""
+    when = _when_of(at)
+    return when.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if when else None
+
+
+def _register_history(home: Path, cfg: dict, since: dict | None) -> dict:
+    """Where the register was in the window and what happened to it there (590): the one place
+    the retrospective asks, read once a command (`_once()`). `spans` and `switched` (`_spans()`);
+    `issues`, the spans on issues; `marks`, `register_github.history()` read once from the first
+    issues span's start, or None with `why` it couldn't be (a span whose config can't stand, or
+    GitHub unreadable); `edge`, the window's start as an instant; and, where `[git] land` is
+    `"pr"`, `drops`, every change dropped with no commit (`_issue_drops()`, R14), or [] with
+    `drops_why`. A file register landing locally reads nothing from GitHub (R2)."""
+
+    def read() -> dict:
+        spans, switched = _spans(home, cfg, since)
+        issues = [s for s in spans if s["backend"] == "issues"]
+        out = {"spans": spans, "switched": switched, "issues": issues, "marks": None, "why": None,
+               "drops": [], "drops_why": None}  # fmt: skip
+        if since:
+            start = sdlc.window_start(since)
+            out["edge"] = since.get("counted_at") or sdlc._git(
+                home, "show", "-s", "--format=%cI", start
+            )
+        if cfg["git"]["land"] == "pr":
+            out["drops"], out["drops_why"] = _issue_drops(home, cfg)
+        if issues:
+            bad = next((s["why"] for s in issues if s["why"]), None)
+            if bad:
+                out["why"] = bad
+            else:
+                try:
+                    out["marks"] = sdlc.register_github.history(
+                        home, _github_since(issues[0]["start"])
+                    )
+                except OSError as e:
+                    out["why"] = str(e)
+        return out
+
+    return _once(("history", str(home), sdlc.window_start(since)), read)
+
+
+# The figures that need GitHub wherever a span is on issues, null with their reason while it
+# can't be read (R18): a part read as the whole is the zero this exists to stop.
+REGISTER_FIGURES = (
+    "bugs.retired", "bugs.triaged", "bugs.reported", "register.filed", "register.retired",
+)  # fmt: skip
+RETIRE_PART_RE = re.compile(r"^Retire (.+)$")
+REASON_LINE_RE = re.compile(r"^Reason (\S+): (\S+)\s*$", re.M)
+
+
+def _file_register(home: Path, cfg: dict, spans: list[dict]) -> tuple[Counter, dict]:
+    """What the file spans of the window filed, by kind, and retired, by kind then reason (R7),
+    from git alone: an id is filed when a first-parent commit in a file span adds its heading
+    to the register and the commit before its span's first didn't hold it (one `git log -p`);
+    one is retired when a commit's subject says `Retire` it, its reason from `Sdlc-Retired:` for
+    a bug, else from a `Reason <id>:` line, its kind from the register just before."""
+    filed: Counter = Counter()
+    retired: dict[str, Counter] = {}
+    trunk = cfg["git"]["base"]
+    files = [s for s in spans if s["backend"] == "file" and s.get("first")]
+    if not trunk or not files:
+        return filed, retired
+    rel = f"{sdlc.work_rel(home)}/{sdlc.INBOX}"
+    # From the first file span's first commit: the root's has no parent to start after.
+    first = files[0]["first"]
+    root = sdlc._git(home, "rev-parse", "--verify", "-q", f"{first}^") is None
+    span = trunk if root else f"{first}^..{trunk}"
+    known: dict[str, set[str]] = {}
+
+    def held(s: dict) -> set[str]:
+        if s["first"] not in known:
+            before = sdlc._git(home, "show", f"{s['first']}^:{rel}") or ""
+            known[s["first"]] = {e["id"] for e in sdlc.parse_entries(before)}
+        return known[s["first"]]
+
+    def span_of(sha: str) -> dict | None:
+        return next((s for s in files if sha in s["commits"]), None)
+
+    log = sdlc._git(home, "log", "--first-parent", "-m", "-p", "-U0", "--reverse",
+                    "--format=%x1e%H", span, "--", rel) or ""  # fmt: skip
+    seen: set[str] = set()
+    for block in log.split("\x1e"):
+        sha, _, diff = block.partition("\n")
+        s = span_of(sha.strip())
+        if s is None:
+            continue
+        for line in diff.splitlines():
+            if not line.startswith("+## ["):
+                continue
+            for e in sdlc.parse_entries(line[1:]):
+                if e["id"] not in seen and e["id"] not in held(s):
+                    seen.add(e["id"])
+                    filed[sdlc.entry_kind(e)] += 1
+    log = sdlc._git(home, "log", "--first-parent", "--format=%x1e%H%x00%s%x00%B", span) or ""
+    for block in log.split("\x1e"):
+        sha, _, rest = block.strip("\n").partition("\x00")
+        subject, _, body = rest.partition("\x00")
+        ids = [
+            i.strip() for part in subject.split("; ") if (m := RETIRE_PART_RE.match(part))
+            for i in m.group(1).split(",") if i.strip()
+        ]  # fmt: skip
+        if not ids or span_of(sha) is None:
+            continue
+        bugs = (sdlc.metrics.parse_trailers(body) or {}).get("retired") or {}
+        reasons = dict(REASON_LINE_RE.findall(body))
+        before = {e["id"]: e for e in sdlc.parse_entries(sdlc._git(home, "show", f"{sha}^:{rel}")
+                                                          or "")}  # fmt: skip
+        for i in ids:
+            if i in bugs:
+                kind, reason = "bug", str(bugs[i].get("reason") or "unset")
+            else:
+                kind = sdlc.entry_kind(before[i]) if i in before else "unknown"
+                reason = reasons.get(i, "unset")
+            retired.setdefault(kind, Counter())[reason] += 1
+    return filed, retired
+
+
+def _issue_drops(home: Path, cfg: dict) -> tuple[list[dict], str | None]:
+    """Every change dropped through a pull request (590 R14): each closed issue the tracker's
+    `dropped_issues()` lists that `sdlc.issue_drop()` reads as one (closed as not planned, its
+    body opening with a change's marker) and no `Drop` commit on the base branch records, which
+    counts it already; ([], why) when the issues can't be read."""
+    found = sdlc.tracker(home, cfg)
+    lister = getattr(found, "dropped_issues", None)
+    if lister is None:
+        return [], (
+            "a drop through a pull request is on its GitHub issue, and no GitHub tracker is set"
+        )
+    if away := found.unavailable():
+        return [], f"GitHub can't be reached from here: {away}"
+    issues, why = lister()
+    if issues is None:
+        return [], f"GitHub couldn't be read: {why}"
+    committed = {d["name"] for d in sdlc.dropped_changes(home, None, cfg["git"]["base"])}
+    drops = [d for d in map(sdlc.issue_drop, issues) if d and d["name"] not in committed]
+    return sorted(drops, key=lambda d: d["drop_at"]), None
+
+
+def _issue_dropped(home: Path, cfg: dict, since: dict | None, every: bool = False) -> list[dict]:
+    """The changes dropped through a pull request after the window's start (all of them with
+    `every`), each a copy, so a reader may change its own (R15)."""
+    reading = _register_history(home, cfg, since)
+    edge = None if every else _when_of(reading.get("edge"))
+    return [
+        {**d, "problems": list(d["problems"])}
+        for d in reading["drops"]
+        if edge is None or ((when := _when_of(d["drop_at"])) is not None and when > edge)
+    ]
+
+
+def register_view(home: Path, cfg: dict, since: dict | None, today: date) -> dict:
+    """The JSON's `register` block: each span's `backend`, `from` and `to` (today for the last)
+    and `switched` (R1); what the window `filed`, by kind, and `retired`, by kind then reason,
+    git's for the file spans and GitHub's marks for the issues spans (R7); and `unmeasured`, each
+    figure GitHub was needed for and couldn't give, by its reason, those figures null (R18)."""
+    reading = _register_history(home, cfg, since)
+    spans, why = reading["spans"], reading["why"]
+    unread = bool(reading["issues"]) and reading["marks"] is None
+    filed: Counter = Counter()
+    retired: dict[str, Counter] = {}
+    if not unread:
+        filed, retired = _file_register(home, cfg, spans)
+        marks = reading["marks"] or {"filed": {}, "retired": []}
+        for f in marks["filed"].values():
+            if _in_spans(f["at"], reading["issues"]):
+                filed[f["kind"]] += 1
+        for r in marks["retired"]:
+            if _in_spans(r["at"], reading["issues"]):
+                retired.setdefault(r["kind"], Counter())[r["reason"]] += 1
+    return {
+        "spans": [
+            {
+                "backend": s["backend"],
+                "from": s["from"],
+                "to": spans[k + 1]["from"] if k + 1 < len(spans) else today.isoformat(),
+            }
+            for k, s in enumerate(spans)
+        ],  # fmt: skip
+        "switched": reading["switched"],
+        "filed": None if unread else dict(filed),
+        "retired": None if unread else {k: dict(v) for k, v in retired.items()},
+        "unmeasured": dict.fromkeys(REGISTER_FIGURES, why) if unread else {},
+    }
+
+
+def _marked(home: Path, cfg: dict, since: dict | None) -> dict[str, dict]:
+    """Each entry GitHub's marks hold in the window, by id (`_register_history()`), {} with none:
+    what `_register_at()` adds on issues."""
+    return (_register_history(home, cfg, since)["marks"] or {}).get("entries") or {}
+
+
+def _retired_on_github(home: Path, cfg: dict, since: dict | None):
+    """What `_milestone_verdicts()` takes as `retired` (590 R12): with a span on issues, a reader
+    of every entry a member retired there (`register_github.retired_ever()`), read once a command
+    and only when called; [] when GitHub can't answer. None with no span on issues."""
+    if not _register_history(home, cfg, since)["issues"]:
+        return None
+
+    def read() -> list[dict]:
+        try:
+            return sdlc.register_github.retired_ever(home)
+        except OSError:
+            return []
+
+    return lambda: _once(("retired", str(home)), read)
+
+
+def _register_at(
+    home: Path, base: str | None, cache: dict[str, list[dict]], marked: dict | None = None
+) -> list[dict]:
     """The register's entries as `base` held them, read once a base into `cache`; [] with no
-    base."""
+    base. A base on issues (`_backend_at()`) has no register in git: the register now, and each
+    entry `marked` (`_marked()`) holds that it doesn't (590 R9)."""
     if not base:
         return []
     if base not in cache:
-        rel = f"{sdlc.work_rel(home)}/{sdlc.INBOX}"
-        cache[base] = sdlc.parse_entries(sdlc._git(home, "show", f"{base}:{rel}") or "")
+        if _backend_at(home, base)[0] == "issues":
+            now = sdlc.inbox_entries(home)
+            have = {e["id"] for e in now}
+            cache[base] = [*now, *(e for i, e in (marked or {}).items() if i not in have)]
+        else:
+            rel = f"{sdlc.work_rel(home)}/{sdlc.INBOX}"
+            cache[base] = sdlc.parse_entries(sdlc._git(home, "show", f"{base}:{rel}") or "")
     return cache[base]
 
 
-def _none_themes(home: Path, changes: list[dict], bases: dict[str, str | None]) -> list[dict]:
+def _none_themes(
+    home: Path, changes: list[dict], bases: dict[str, str | None], marked: dict | None = None
+) -> list[dict]:
     """The closed changes serving no outcome, by the `Theme:` of the seeds their `idea:` names, as
     the register held them at each change's base: ship deletes a change's seeds on its branch, so
     the base is the last the base branch saw of them. A change counts once under each theme, and
@@ -483,7 +815,7 @@ def _none_themes(home: Path, changes: list[dict], bases: dict[str, str | None]) 
     for rec in changes:
         if rec["serves"] != ["none"]:
             continue
-        entries = _register_at(home, bases.get(rec["name"]), registers)
+        entries = _register_at(home, bases.get(rec["name"]), registers, marked)
         themes: list[str] = []
         for ref in sdlc.ideas_of(rec):
             for e in entries:
@@ -560,6 +892,7 @@ def _work_mix(
     changes: list[dict],
     bases: dict[str, str | None],
     paths: dict[str, list[str]],
+    marked: dict | None = None,
 ) -> dict:
     """Each change's `work`, set on its record, and the window's mix: `n` classed, `unmeasured`
     no rule classes, the count and share of each class against `n` (shares None at 0), and
@@ -567,7 +900,7 @@ def _work_mix(
     registers: dict[str, list[dict]] = {}
     for rec in changes:
         refs = [*sdlc.ideas_of(rec), *(rec.get("fixes") or [])]
-        entries = _register_at(home, bases.get(rec["name"]), registers) if refs else []
+        entries = _register_at(home, bases.get(rec["name"]), registers, marked) if refs else []
         seeds = [e for e in entries if any(sdlc.ref_matches(r, e) for r in refs)]
         process = _is_process(home, cfg, paths.get(rec["name"]) or [])
         rec["work"] = _work_class(rec, seeds, process)
@@ -630,11 +963,19 @@ def _followed(rows: list[dict]) -> dict:
 
 
 def _seed_follow(
-    home: Path, since: dict, trunk: str, changes: list[dict], missing: list[str]
+    home: Path,
+    since: dict,
+    trunk: str,
+    changes: list[dict],
+    missing: list[str],
+    cfg: dict | None = None,
 ) -> dict | None:
     """The seeds the retrospective at `since` added to the register, each `done` (a change in the
     window names it), `dropped` (a `Retire` subject since names it), `carried` (still in the
-    register) or `vanished`. None, and a line in `missing`, when its register can't be read."""
+    register) or `vanished`. None, and a line in `missing`, when its register can't be read. A
+    retrospective on issues (`_backend_at()`) is read by `_issue_seed_follow()` (590 R11)."""
+    if cfg is not None and _backend_at(home, since["sha"])[0] == "issues":
+        return _issue_seed_follow(home, cfg, since, changes, missing)
     rel = f"{sdlc.work_rel(home)}/{sdlc.INBOX}"
     at = sdlc._git(home, "show", f"{since['sha']}:{rel}")
     if at is None:
@@ -663,6 +1004,54 @@ def _seed_follow(
     return _followed(rows)
 
 
+def _done_by(e: dict, changes: list[dict]) -> str | None:
+    """The change in `changes` whose `idea:` or `fixes:` names entry `e`, or None."""
+    return next(
+        (c["name"] for c in changes
+         if any(sdlc.ref_matches(r, e) for r in [*sdlc.ideas_of(c), *(c.get("fixes") or [])])),
+        None,
+    )  # fmt: skip
+
+
+def _issue_seed_follow(
+    home: Path, cfg: dict, since: dict, changes: list[dict], missing: list[str]
+) -> dict | None:
+    """`_seed_follow()` for a retrospective on issues (590 R11): its seeds are the ids its
+    commit's `Sdlc-Seeds:` line names (`none`, none), each `done` as on a file, `dropped` when a
+    member retired it on GitHub since the window started (R5's), `carried` when the register
+    holds it now, else `vanished`. None, and a line in `missing`, with no line (a retrospective
+    from before it was written) or no reading of GitHub."""
+    line = sdlc._git(home, "show", "-s", f"--format=%(trailers:key={SEEDS_TRAILER},valueonly)",
+                     since["sha"])  # fmt: skip
+    if not (line or "").strip():
+        missing.append(
+            f"the seeds the retrospective of {since['date']} filed on GitHub issues: its commit "
+            f"has no {SEEDS_TRAILER} line"
+        )
+        return None
+    reading = _register_history(home, cfg, since)
+    if reading["marks"] is None:
+        why = reading["why"] or "the register isn't on GitHub issues in this window"
+        missing.append(f"the seeds' retirements on GitHub issues: {why}")
+        return None
+    ids = [i.strip() for i in line.replace("\n", ",").split(",")]
+    ids = list(dict.fromkeys(i for i in ids if i and i != "none"))
+    marks = reading["marks"]
+    retired = {r["id"] for r in marks["retired"]}
+    current = {e["id"]: e for e in sdlc.inbox_entries(home)}
+    rows = []
+    for ident in ids:
+        e = current.get(ident) or marks["entries"].get(ident) or {"id": ident, "title": ""}
+        if by := _done_by(e, changes):
+            rows.append({"id": ident, "verdict": "done", "change": by})
+        else:
+            verdict = (
+                "dropped" if ident in retired else "carried" if ident in current else "vanished"
+            )
+            rows.append({"id": ident, "verdict": verdict})
+    return _followed(rows)
+
+
 def _milestone_follow(
     home: Path, cfg: dict, since: dict, trunk: str, missing: list[str]
 ) -> dict | None:
@@ -683,7 +1072,10 @@ def _milestone_follow(
     now = {i["id"]: i for i in sdlc.direction_items(sdlc._direction_text(home, cfg))["items"]}
     still = [now[i["id"]] for i in then if now.get(i["id"], {}).get("status") == "open"]
     open_names = [p.name for p in sdlc.change_dirs(home)]
-    grouped = sdlc._milestone_verdicts(home, still, open_names, trunk) if still else {}
+    retired = _retired_on_github(home, cfg, since)
+    grouped = (
+        sdlc._milestone_verdicts(home, still, open_names, trunk, retired=retired) if still else {}
+    )
     rows = []
     for item in then:
         cur = now.get(item["id"])
@@ -741,6 +1133,7 @@ def _intent_follow(
     built = [*changes, *(r for r in opened if r["stage"] != "dropped")]
     dropped = [
         *sdlc.dropped_changes(home, sdlc.window_start(since), trunk),
+        *_issue_dropped(home, cfg, since),
         *(r for r in opened if r["stage"] == "dropped"),
     ]
     rows = []
@@ -782,7 +1175,7 @@ def _follow_through(home: Path, cfg: dict, since: dict | None, changes: list[dic
                 "milestones": None, "intents": None,
                 "missing": ["no earlier retrospective to follow through on"]}  # fmt: skip
     trunk = cfg["git"]["base"]
-    seeds = _seed_follow(home, since, trunk, changes, missing)
+    seeds = _seed_follow(home, since, trunk, changes, missing, cfg)
     milestones = _milestone_follow(home, cfg, since, trunk, missing)
     intents = _intent_follow(home, cfg, since, trunk, changes, missing)
     kinds = [k for k in (seeds, milestones, intents) if k]
@@ -805,7 +1198,7 @@ def value_band(
     """The Value band's figures, the one function `retro()` and `retro_report()` both call: work
     mix (setting each change's `work`), time to users and follow-through."""
     return {
-        "work_mix": _work_mix(home, cfg, changes, bases, paths),
+        "work_mix": _work_mix(home, cfg, changes, bases, paths, _marked(home, cfg, since)),
         "time_to_users": _time_to_users(home, cfg, since, changes),
         "follow_through": _follow_through(home, cfg, since, changes),
     }
@@ -1014,9 +1407,12 @@ def _records_at(home: Path, rec: dict):
     sha, folder = rec["sha"], f"{sdlc.work_rel(home)}/{rec['name']}"
 
     def show(rel: str) -> str | None:
-        return sdlc._git(home, "show", f"{sha}:{folder}/{rel}")
+        # A change dropped through a pull request has no commit here (590 R15): nothing to read.
+        return sdlc._git(home, "show", f"{sha}:{folder}/{rel}") if sha else None
 
     def listing(rel: str) -> str:
+        if not sha:
+            return ""
         listed = sdlc._git(home, "ls-tree", "-r", "--name-only", sha, f"{folder}/{rel}") or ""
         return "\n".join(path[len(folder) + 1 :] for path in listed.splitlines())
 
@@ -1032,6 +1428,8 @@ def _cost_why(c: dict, waste: bool = False) -> str:
     """Why a change's cost (174 R8), or with `waste` its waste (R9), isn't measured: no rows (by
     hand, or a factory run that recorded none), rows from before purposes, or rows with no
     dollars, which are never read as $0."""
+    if c["rec"].get("source") == "issue":
+        return "dropped through a pull request: unrecorded"
     if not c["rows"]:
         factory = (c["rec"].get("metrics") or {}).get("mode") == "factory"
         return "no agent runs recorded" if factory else "built by hand"
@@ -1788,7 +2186,22 @@ def _gated(window: list[dict], landings: list[dict]) -> dict:
     }
 
 
-def _pipeline(home: Path, changes: list[dict], previous: list[dict] | None) -> dict:
+def _pipeline_memo(home: Path):
+    """`counts(rec)`: a closed change's `run_records.pipeline_counts()`, read once a change however
+    many readers ask (nit 2026-12-26-12): `report_figures()` hands one to `_pipeline()` and to
+    `bugs_retro()`'s `by_panel`, and each makes its own when called alone."""
+    seen: dict[tuple[str, str], object] = {}
+
+    def counts(rec: dict):
+        key = (rec["name"], rec["sha"])
+        if key not in seen:
+            seen[key] = sdlc.run_records.pipeline_counts(*_records_at(home, rec))
+        return seen[key]
+
+    return counts
+
+
+def _pipeline(home: Path, changes: list[dict], previous: list[dict] | None, counts=None) -> dict:
     """Where the pipeline spends time and takes risks (175), from the records each factory run
     left in its change's commit (`run_records.pipeline_counts()`) and its `Sdlc-Landed`: the
     gates' seconds and slot waits, this window and the one before (`previous`, None with no
@@ -1804,14 +2217,15 @@ def _pipeline(home: Path, changes: list[dict], previous: list[dict] | None) -> d
     printed only with `--metrics`. Each change's machine is its `Close` commit's
     `Sdlc-Machine` class (372): `classes` lists them, `unknown` counts the changes with none, the
     duration figures split by class only when mixed, and `gates.mix` notes a trend the machine
-    mix may have made (`_mix_notes()`). Read-only."""
-    counts = sdlc.run_records.pipeline_counts
-    window = [{"rec": rec, "counts": counts(*_records_at(home, rec))} for rec in changes]
+    mix may have made (`_mix_notes()`). `counts` is `_pipeline_memo()`'s, one made here without
+    it. Read-only."""
+    counts = counts or _pipeline_memo(home)
+    window = [{"rec": rec, "counts": counts(rec)} for rec in changes]
     found = [c["counts"] for c in window if c["counts"] is not None]
     recs = [c["rec"] for c in window if c["counts"] is not None]
     before, before_seconds = None, None
     if previous is not None:
-        read = [(counts(*_records_at(home, rec)), rec) for rec in previous]
+        read = [(counts(rec), rec) for rec in previous]
         last = [(c, rec) for c, rec in read if c is not None]
         before = _gate_spreads([c for c, _ in last], [rec for _, rec in last])
         before_seconds = _gate_seconds([c for c, _ in last], [rec for _, rec in last])
@@ -2402,7 +2816,10 @@ def process_views(
             **(splits or {}),
         },
         "escapes": {
-            "reported": sum((bugs.get("reported") or {}).values()),
+            # Null where GitHub held the reports and couldn't be read: never 0 (590 R18).
+            "reported": None
+            if bugs and bugs.get("reported") is None
+            else sum((bugs.get("reported") or {}).values()),
             "fixed": sum((bugs.get("fixed") or {}).values()),
             "days_to_fix": (bugs.get("days_to_fix") or {}).get("median"),
             "rate": ((bugs.get("rate") or {}).get("window") or {}).get("rate"),
@@ -3617,6 +4034,33 @@ def _simplicity_text(
     return "\n\n".join(parts)
 
 
+def _said(value, why: str | None):
+    """A report cell: `value`, or `unmeasured: <why>` where it is null for a reason (590 R18)."""
+    return f"unmeasured: {why}" if value is None and why else value
+
+
+def _register_text(register: dict) -> str:
+    """The window's sentence on the register, where any of the window had it on GitHub issues
+    (`register_view()`'s, 590 R1, R7, R18): what it filed and retired, from where it was each
+    day, the day it moved, or `unmeasured: <why>`. Nothing for a register kept in a file."""
+    if not any(s["backend"] == "issues" for s in register.get("spans") or []):
+        return ""
+    moved = register.get("switched")
+    where = (
+        f" It moved to GitHub issues on {moved}; each part of the window is read from where the "
+        "register was then."
+        if moved
+        else ""
+    )
+    if register.get("filed") is None:
+        why = next(iter((register.get("unmeasured") or {}).values()), "")
+        said = f"The register was on GitHub issues, which couldn't be read: unmeasured: {why}."
+        return f" {said}{where}"
+    filed = ", ".join(f"{kind} {n}" for kind, n in sorted(register["filed"].items())) or "none"
+    retired = sum(sum(by.values()) for by in (register.get("retired") or {}).values())
+    return f" The register filed {filed} and retired {retired}, read from GitHub issues.{where}"
+
+
 def render_report(
     template: str,
     figures: dict,
@@ -3652,6 +4096,8 @@ def render_report(
     ways, autonomy, pipeline = (figures.get(k) for k in ("by_way", "autonomy", "pipeline"))
     workarounds, surface, card = (figures.get(k) for k in ("workarounds", "surface", "scorecard"))
     w = process["window"]
+    register = figures.get("register") or {}
+    unread = register.get("unmeasured") or {}
     unmeasured = f"Not measured: none of the {w['closed']} changes closed has its numbers."
     tiers = ", ".join(f"tier {t}: {n}" for t, n in w["tiers"].items()) or "none"
     values = {
@@ -3662,6 +4108,7 @@ def render_report(
             f"closed ({tiers}), {w['dropped']} dropped. {w['measured']} of them were measured, and "
             f"the timed views rest on those alone; {w['unmeasured']} weren't."
             + (DROPS_UNCOUNTED if DROPS_UNMEASURED in (figures.get("unmeasured") or []) else "")
+            + _register_text(register)
         ),
         "throughput": _table(
             ["Week of", "Tiers", "Ways", "Classes", "Closed"],
@@ -3676,7 +4123,7 @@ def render_report(
         "escapes": _table(
             ["Reported", "Fixed", "Median days to fix", "Rate by report date",
              "Previous rate by report date", "Trend"],
-            [[process["escapes"][k]
+            [[_said(process["escapes"][k], unread.get("bugs.reported") if k == "reported" else None)
               for k in ("reported", "fixed", "days_to_fix", "rate", "previous", "trend")]],
         ) + _readings_text((figures.get("bugs") or {}).get("rate") or {})
         + _sources_text(process.get("review_sources") or {},
@@ -3990,8 +4437,16 @@ def _memoised(fn):
 
     @functools.wraps(fn)
     def call(*args, **kwargs):
-        with sdlc.git_memo():
-            return fn(*args, **kwargs)
+        global _HISTORY
+        outer = _HISTORY is None
+        if outer:
+            _HISTORY = {}
+        try:
+            with sdlc.git_memo():
+                return fn(*args, **kwargs)
+        finally:
+            if outer:
+                _HISTORY = None
 
     return call
 
@@ -4021,14 +4476,20 @@ def report_figures(home: Path, cfg: dict, today: date, *, surface: bool) -> dict
         paths[rec["name"]] = [path for path, _, _ in rows[rec["name"]]]
         rec["days_open"] = sdlc._days_between(rec["created"], rec["close_date"])
     dropped = sdlc.dropped_changes(home, start, trunk)
+    # And those dropped through a pull request, which no commit records (590 R14).
+    if issued := _issue_dropped(home, cfg, since):
+        dropped = sorted([*dropped, *issued], key=lambda d: _when_of(d["drop_at"]) or _NEVER)
     autonomy, unread = _autonomy(home, changes)
     spec = spec_view(home, changes)
     previous = _previous_window(home, trunk, since)
     diffs = _diffs(home, changes, bases)
-    rework, questions, unnamed = _rework(home, trunk, changes, bases, diffs)
-    bugs = bugs_retro(home, cfg, since, changes, today)
+    rework, questions, unnamed = _rework(
+        home, trunk, changes, bases, diffs, _issue_dropped(home, cfg, since, every=True)
+    )
+    counts = _pipeline_memo(home)
+    bugs = bugs_retro(home, cfg, since, changes, today, counts)
     cost = _cost(home, changes, dropped)
-    pipeline = _pipeline(home, changes, previous)
+    pipeline = _pipeline(home, changes, previous, counts)
     # The passes above read each change's records, once under `retro()`'s memo (429); what
     # follows reads tags, kept since 438, and the working tree, which `sdlc._git()` never keeps,
     # a change's `release` first.
@@ -4051,7 +4512,7 @@ def report_figures(home: Path, cfg: dict, today: date, *, surface: bool) -> dict
     )  # fmt: skip
     return {
         "since": since, "changes": changes, "dropped": dropped, "bases": bases, "rows": rows,
-        "unmeasured": _unmeasured(cfg),
+        "unmeasured": _unmeasured(cfg, _register_history(home, cfg, since)["drops_why"]),
         "paths": paths, "diffs": diffs, "rework": rework, "questions": questions, "bugs": bugs,
         "previous": previous, "value": value, "process": process,
         "metrics": metrics_summary(changes, cfg["metrics"]["stop_allowance"]),
@@ -4062,6 +4523,7 @@ def report_figures(home: Path, cfg: dict, today: date, *, surface: bool) -> dict
         "experience_last": last["experience"],
         "hosts": hosts_figures(home, since),
         "harness": harness,
+        "register": register_view(home, cfg, since, today),
         "problems": [*unread, *unnamed, *unknown, *harness_problems],
     }  # fmt: skip
 
@@ -4799,6 +5261,7 @@ def _rework(
     changes: list[dict],
     bases: dict[str, str | None],
     diffs: dict[str, str],
+    issued: list[dict] | None = None,
 ) -> tuple[list[dict], list[dict], list[str]]:
     """Retro's rework, from what people declared, and the questions blame raises beside it.
 
@@ -4808,7 +5271,8 @@ def _rework(
     no link explains: lines an earlier change in the window wrote that a later one removed or
     replaced, blamed at the later change's start. Appending touches nothing, so it is never one.
     Questions are never counted: a planned follow-up replacing a first draft isn't a fix. Each id
-    naming no change is a problem. `diffs` is `_diffs()`'s, read once for `_spend()` too."""
+    naming no change is a problem. `diffs` is `_diffs()`'s, read once for `_spend()` too, and
+    `issued` the changes dropped through a pull request (`_issue_dropped()`)."""
     if not changes:
         return [], [], []
     closed = {
@@ -4817,6 +5281,8 @@ def _rework(
     # One this clone dropped with no commit has no date any other clone can read (554).
     gone = dict.fromkeys(sdlc.kept_drops(home), "")
     gone |= {d["name"]: d["drop_date"] for d in sdlc.dropped_changes(home, None, trunk)}
+    # And each dropped through a pull request, read from its issue (590 R15).
+    gone |= {d["name"]: d["drop_date"] for d in issued or []}
     links, problems = _declared_links(changes, closed, gone)
 
     # Which change wrote each commit in the window: its branch from where it started. A commit two
@@ -5231,6 +5697,9 @@ def retro(home: Path, cfg: dict, today: date | None = None) -> dict:
         )
     for rec in dropped:
         problems += rec.pop("problems")
+        if not rec.get("drop_sha"):
+            rec["files"] = None  # dropped through a pull request: no commit here to size (R15)
+            continue
         # What the dropped branch touched: its tip against where it left the base.
         fork = sdlc._git(home, "merge-base", f"{rec['drop_sha']}^1", f"{rec['drop_sha']}^2")
         files = (
@@ -5247,10 +5716,16 @@ def retro(home: Path, cfg: dict, today: date | None = None) -> dict:
     ]
     direction = sdlc.direction_items(sdlc._direction_text(home, cfg))
     open_names = [f"{r['id']}-{r['slug']}" for r in a["open"]]
-    direction["milestones"] = sdlc._milestone_verdicts(home, direction["items"], open_names, trunk)
+    direction["milestones"] = sdlc._milestone_verdicts(
+        home, direction["items"], open_names, trunk, retired=_retired_on_github(home, cfg, since)
+    )
     doc = sdlc.product_doc(home, cfg)
     product = (
-        None if doc is None else _product(home, cfg, doc, changes, a["open"], direction, bases)
+        None
+        if doc is None
+        else _product(
+            home, cfg, doc, changes, a["open"], direction, bases, _marked(home, cfg, since)
+        )
     )
     lookback = _lookback(home, trunk, f["rows"]) if trunk else None
     process = f["process"]
@@ -5308,6 +5783,7 @@ def retro(home: Path, cfg: dict, today: date | None = None) -> dict:
         "experience": {"last": f["experience_last"]},
         "hosts": f["hosts"],
         "harness": f["harness"],
+        "register": f["register"],
         **f["value"],
     }
 
@@ -5582,14 +6058,18 @@ def _indicator_rows(home: Path, since: dict | None, ran: list[dict]) -> list[dic
     return ran
 
 
-def bugs_retro(home: Path, cfg: dict, since: dict | None, changes: list[dict], today: date) -> dict:
+def bugs_retro(
+    home: Path, cfg: dict, since: dict | None, changes: list[dict], today: date, counts=None
+) -> dict:
     """What retro counts about bugs in its window: each reported one once, by id and its reported
     date (open in the register, fixed on a `Close` commit's `Sdlc-Fixes:`, retired on a `Retire`
     commit's `Sdlc-Retired:`), the fixed by severity, the retired by reason, the days from report
     to fix, the open ones by age, and the escapes: each introducing change with its tier, and how
     many no one attributed. Each escape and the window's rate (`by_way`) are also given by the
-    introducing change's way (`_way()`). Read from the register and history alone."""
+    introducing change's way (`_way()`). Read from the register and history alone. `counts` is
+    `_pipeline_memo()`'s, one made here without it."""
     trunk = cfg["git"]["base"]
+    counts = counts or _pipeline_memo(home)
     start = since["date"] if since else None
     words = sdlc.severities(home, cfg)
     open_bugs = sdlc.bug_entries(home, words)[0]
@@ -5610,6 +6090,17 @@ def bugs_retro(home: Path, cfg: dict, since: dict | None, changes: list[dict], t
         # Issues triage closed without a change: already resolved, or nothing will be done.
         for f in (trailers.get("triaged") or {}).values():
             triaged[str(f.get("verdict") or "unset")] += 1
+    # On issues no commit records either (590 R6): the issues spans' marks do, and while GitHub
+    # can't be read, every figure that needed it is null, never what git alone gave.
+    reading = _register_history(home, cfg, since)
+    unread = bool(reading["issues"]) and reading["marks"] is None
+    for r in (reading["marks"] or {}).get("retired") or []:
+        if r["kind"] == "bug" and _in_spans(r["at"], reading["issues"]):
+            retired.append({**{k: r[k] for k in ("id", "reason", "reported", "severity")},
+                            "date": r["at"][:10]})  # fmt: skip
+    for v in (reading["marks"] or {}).get("verdicts") or []:
+        if _in_spans(v["at"], reading["issues"]):
+            triaged[v["verdict"]] += 1
 
     def in_window(reported: str | None) -> bool:
         return bool(reported) and reported != "unknown" and (start is None or reported >= start)
@@ -5654,7 +6145,8 @@ def bugs_retro(home: Path, cfg: dict, since: dict | None, changes: list[dict], t
         for b in open_bugs
     ]  # fmt: skip
     # Each escaped bug's own text, for `_names()`: an open one's from the register now, a fixed
-    # one's from the register as its fixing change's own commit held it (R8), each read once.
+    # one's from the register as its fixing change's own commit held it (R8), each read once; on
+    # issues, from GitHub's marks, none while GitHub can't be read (590 R8).
     registers: dict[str, dict[str, str]] = {}
     texts: dict[str, list[tuple[str | None, str | None]]] = {}
 
@@ -5665,7 +6157,9 @@ def bugs_retro(home: Path, cfg: dict, since: dict | None, changes: list[dict], t
         if not at:
             return None
         if at not in registers:
-            registers[at] = _bug_texts_at(home, at)
+            on_issues = _backend_at(home, at)[0] == "issues"
+            marked = ((reading["marks"] or {}).get("texts") or {}) if on_issues else None
+            registers[at] = marked if marked is not None else _bug_texts_at(home, at)
         return registers[at].get(source.get("id") or "")
 
     for source in [*fixed, *opened]:
@@ -5730,8 +6224,7 @@ def bugs_retro(home: Path, cfg: dict, since: dict | None, changes: list[dict], t
     def panel_of(name: str | None) -> str:
         if name not in panels:
             rec = history.get(name or "")
-            counts = sdlc.run_records.pipeline_counts(*_records_at(home, rec)) if rec else None
-            panels[name] = _panel(rec, counts)
+            panels[name] = _panel(rec, counts(rec) if rec else None)
         return panels[name]
 
     panel_by = {by: panel_of(introducer(by)) for _, by in attributed}
@@ -5829,10 +6322,10 @@ def bugs_retro(home: Path, cfg: dict, since: dict | None, changes: list[dict], t
         return {k: counts[k] for k in order}
 
     return {
-        "reported": by_severity(list(reported.values())),
+        "reported": None if unread else by_severity(list(reported.values())),
         "fixed": by_severity(fixed),
-        "retired": dict(Counter(r.get("reason") or "unset" for r in retired)),
-        "triaged": dict(triaged),
+        "retired": None if unread else dict(Counter(r.get("reason") or "unset" for r in retired)),
+        "triaged": None if unread else dict(triaged),
         "days_to_fix": {
             "median": days[len(days) // 2] if days else None,
             "max": days[-1] if days else None,
@@ -6087,6 +6580,11 @@ HOSTS_UNMEASURED = [
     {
         "signal": "friction in a host's sessions outside a change (refusals, prompts, errors)",
         "needs": "a count read from those sessions' transcripts, which this retro never reads",
+    },
+    {
+        # 590 R17: such a drop makes no commit, and its issue would need a `gh` sign-in per host.
+        "signal": "the changes a host dropped through a pull request",
+        "needs": "the host's GitHub issues, which a reading by git alone never asks",
     },
 ]
 TIERS = ("0", "1", "2")
@@ -7633,6 +8131,21 @@ def _register_plan(home: Path, cfg: dict, source: Path | None) -> tuple[dict, li
     return plan, refusals
 
 
+# What a `Retrospective` commit on a register on issues names (590 R10): the seeds it filed there,
+# after any rename, or `none`; since no commit holds that register, the next retrospective's
+# follow-through reads its seeds from it (`_seed_follow()`).
+SEEDS_TRAILER = "Sdlc-Seeds"
+
+
+def _seeds_line(register, plan: dict, source: Path | None) -> str | None:
+    """The `Sdlc-Seeds:` line a retrospective's commit carries on issues; None on a file."""
+    if register is not sdlc.register_github:
+        return None
+    renamed = plan.get("renamed") or {}
+    ids = [renamed.get(i, i) for i in plan["file"]] if source is not None else []
+    return f"{SEEDS_TRAILER}: {', '.join(ids) or 'none'}"
+
+
 def cmd_retro_commit(
     root: Path,
     today: date | None = None,
@@ -7768,6 +8281,7 @@ def _retro_commit(
             if why:
                 refusals.append(f"the register wasn't written: {why}")
                 return emit(1)
+            r.seeds = _seeds_line(register, plan, source)
             r.paths = sorted({*r.paths, *held})
             edits = (home / sdlc.REGISTER_EDITS).resolve()
             if source.resolve().is_relative_to(edits):
@@ -7796,6 +8310,7 @@ def _retro_commit(
         refusals.append(f"the register wasn't written: {why}")
         return emit(1)
     own = held if source is not None else []
+    seeds = _seeds_line(register, plan, source)
     path = home / report_at
     try:
         text = retro_report(home, cfg, day, answers, experience)
@@ -7806,7 +8321,8 @@ def _retro_commit(
         raise
     changed = sorted({*changed, *own, report_at})
     report["paths"] = changed
-    for args in (["add", "--", *changed], ["commit", "-q", "-m", report["commit"], "--", *changed]):
+    said = ["-m", report["commit"], *(["-m", seeds] if seeds else [])]
+    for args in (["add", "--", *changed], ["commit", "-q", *said, "--", *changed]):
         made = subprocess.run(
             ["git", "-C", str(home), *args], capture_output=True, encoding="utf-8",
             env=sdlc.git_env(),

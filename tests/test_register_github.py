@@ -1426,6 +1426,9 @@ def test_retro_commit_on_issues(tmp_path, gh, capsys, monkeypatch) -> None:
     made = [i for i in issues.values() if i["title"] == "Name drafts"]
     assert len(made) == 1 and len(made[0]["comments"]) == 1, "filed once"
     assert not path.exists()
+    # 590 R10: the commit names the seed it filed, since no commit holds this register.
+    seeds = _git(root, "log", "-1", "--format=%(trailers:key=Sdlc-Seeds,valueonly)")
+    assert seeds.strip() == "2026-12-02-1"
 
 
 # ---------------------------------------------------------------- R21
@@ -1448,3 +1451,152 @@ def test_issue_text_names_no_agent() -> None:
     for text in texts:
         cut = text.replace(IDEA, "").replace(NIT, "")
         assert not AGENT.search(cut), cut
+
+
+# ---------------------------------------------------------------- the register's history (590)
+
+
+def _mark(n: int, cid: int, body: str, made: str, edited: str | None = None,
+          assoc: str = "MEMBER", who: str = "pat") -> dict:  # fmt: skip
+    """A comment on issue `n` as the fake GitHub keeps one, with real ISO times."""
+    return {**_comment(n, cid, body, assoc, who), "createdAt": made, "updatedAt": edited or made}
+
+
+def _retired(ident: str, text: str, why: str, kind: str = "retired") -> str:
+    return sdlc.register_github.retired_comment(ident, text, why, kind)
+
+
+def _history_issues() -> list[dict]:
+    """The register's history on GitHub: an idea retired `declined` and a bug closed `wontfix`, a
+    bug close retired with no reason and one taken in a change, a nit moved between two themes'
+    issues, an entry filed before the window and edited inside it, triage's verdicts, and a
+    stranger's retired mark and verdict."""
+    entry = sdlc.register_github.entry_comment
+    verdict = sdlc.register_github.verdict_comment
+    nit5 = NIT.replace("2026-12-01-3", "2026-12-05-1")
+    idea6 = IDEA.replace("2026-12-01-1", "2026-12-06-1")
+    bug7 = BUG.replace("2026-12-01-2", "2026-12-06-2")
+    bug8 = BUG.replace("2026-12-01-2", "2026-12-06-3")
+    bug9 = BUG.replace("2026-12-01-2", "2026-12-06-4")
+    day = "2026-12-{:02d}T10:00:00Z".format
+    return [
+        _issue(1, "Reopen drafts", ["sdlc:retired"], "", [
+            _mark(1, 1, entry("2026-12-01-1", IDEA), day(1), day(1))]),
+        _issue(2, "Name drafts", ["sdlc:retired"], "", [
+            _mark(2, 2, _retired("2026-12-06-1", idea6, "→ retired: declined"), day(6), day(8))]),
+        _issue(3, "Bugs", ["sdlc:retired"], "", [
+            _mark(3, 3, _retired("2026-12-06-2", bug7, "→ retired: wontfix"), day(6), day(9)),
+            _mark(3, 4, _retired("2026-12-06-3", bug8, "→ retired: retired"), day(6), day(9)),
+            _mark(3, 5, _retired("2026-12-06-4", bug9, "→ taken in #12"), day(6), day(9)),
+            _mark(3, 6, _retired("2026-12-01-2", BUG, "→ retired: wontfix"), day(6), day(9),
+                  "NONE", "stranger")]),
+        _issue(4, "Nits: docs", ["sdlc:nit"], "", [
+            _mark(4, 7, _retired("2026-12-05-1", nit5, "→ moved to #5", "moved"), day(5), day(7))]),
+        _issue(5, "Nits: style", ["sdlc:nit"], "", [
+            _mark(5, 8, entry("2026-12-05-1", nit5.replace("Theme: docs", "Theme: style")),
+                  day(7))]),
+        _issue(6, "A report", [], "", [
+            _mark(6, 9, verdict("resolved", "#3", ""), day(8)),
+            _mark(6, 10, verdict("wontfix", "-", "No."), day(9)),
+            _mark(6, 11, verdict("wontfix", "-", "No."), day(9), None, "NONE", "stranger")]),
+        _issue(9, "Drafts", ["sdlc:idea"], "", [
+            _mark(9, 12, entry("2026-12-01-1", IDEA), day(1), day(10))]),
+    ]  # fmt: skip
+
+
+def test_history_counts_members_alone(tmp_path, gh) -> None:
+    """590 R4: a stranger's retired mark and verdict count for nothing; a member's verdicts are
+    read with their time, and no login reaches what is read."""
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _history_issues())
+    seen = sdlc.register_github.history(root, "2026-12-04T00:00:00Z")
+    assert [(r["id"], r["reason"]) for r in seen["retired"]] == [
+        ("2026-12-06-1", "declined"), ("2026-12-06-2", "wontfix"),
+    ]  # fmt: skip
+    assert seen["verdicts"] == [
+        {"verdict": "resolved", "at": "2026-12-08T10:00:00Z"},
+        {"verdict": "wontfix", "at": "2026-12-09T10:00:00Z"},
+    ]
+    assert "pat" not in json.dumps(seen) and "stranger" not in json.dumps(seen)
+
+
+def test_a_moved_nit_is_filed_once(tmp_path, gh) -> None:
+    """590 R4: a nit moved between two themes' issues is filed once, at its first comment's
+    time, its text the newest mark's."""
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _history_issues())
+    seen = sdlc.register_github.history(root, "2026-12-04T00:00:00Z")
+    assert seen["filed"]["2026-12-05-1"] == {"kind": "nit", "at": "2026-12-05T10:00:00Z"}
+    assert sorted(seen["filed"]) == [
+        "2026-12-05-1", "2026-12-06-1", "2026-12-06-2", "2026-12-06-3", "2026-12-06-4",
+    ]  # fmt: skip
+    assert seen["entries"]["2026-12-05-1"]["fields"]["Theme"] == "style"
+
+
+def test_a_retired_idea_s_reason_is_read(tmp_path, gh) -> None:
+    """590 R4: an idea retired on GitHub is read with its kind, its reason and the time of the edit
+    that marked it, and a bug's with the date and severity a `Sdlc-Retired:` line would carry."""
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _history_issues())
+    seen = sdlc.register_github.history(root, "2026-12-04T00:00:00Z")
+    idea, bug = seen["retired"]
+    assert idea == {"id": "2026-12-06-1", "kind": "idea", "reason": "declined",
+                    "at": "2026-12-08T10:00:00Z", "reported": "2026-12-06",
+                    "severity": "unset"}  # fmt: skip
+    assert (bug["kind"], bug["reported"], bug["severity"]) == ("bug", "2026-12-06", "high")
+    assert seen["texts"]["2026-12-06-2"].startswith("Saving a draft loses its title\n")
+
+
+def test_an_entry_edited_in_the_window_is_not_filed_in_it(tmp_path, gh) -> None:
+    """590 R4: an entry filed before `since` and edited after it is read, but not as filed."""
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _history_issues())
+    seen = sdlc.register_github.history(root, "2026-12-04T00:00:00Z")
+    assert "2026-12-01-1" in seen["texts"] and "2026-12-01-1" not in seen["filed"]
+
+
+def test_a_bug_close_retired_is_no_retirement(tmp_path, gh) -> None:
+    """590 R5: `→ retired: retired` and `→ taken in #N` are a shipped entry's marks, never a
+    retirement a person made."""
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _history_issues())
+    seen = sdlc.register_github.history(root, "2026-12-04T00:00:00Z")
+    ids = {r["id"] for r in seen["retired"]}
+    assert "2026-12-06-3" not in ids and "2026-12-06-4" not in ids
+    assert {"2026-12-06-3", "2026-12-06-4"} <= set(seen["texts"])
+
+
+def test_history_raises_when_github_can_t_be_read(tmp_path, gh, monkeypatch) -> None:
+    """590 R4, R18: an unreadable GitHub raises, naming why, never an empty history."""
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _history_issues())
+    monkeypatch.setenv("FAKE_GH_FAIL", "comments")
+    with pytest.raises(OSError, match="boom"):
+        sdlc.register_github.history(root, None)
+
+
+def test_a_proposed_retrospective_names_its_seeds_beside_its_count(tmp_path) -> None:
+    """590 R10: through a pull request, `Sdlc-Seeds:` sits in the one last paragraph with
+    `Sdlc-Counted:`, so git reads both as trailers; a setup refresh's carries neither."""
+    from types import SimpleNamespace
+
+    root = _repo(tmp_path)
+    head = _git(root, "rev-parse", "HEAD")
+    for of in ("retro", "setup"):
+        r = SimpleNamespace(
+            of=of,
+            main=root,
+            paths=[],
+            build=lambda: {"note.md": "x\n"},
+            subject="Retrospective 2026-12-02",
+            seeds="Sdlc-Seeds: 2026-12-02-1",
+        )
+        commit, _, why = sdlc.closing._record_commit(r, head)
+        assert why is None
+        said = _git(root, "show", "-s", "--format=%(trailers:key=Sdlc-Seeds,valueonly)", commit)
+        counted = _git(root, "show", "-s", "--format=%(trailers:key=Sdlc-Counted,valueonly)",
+                       commit)  # fmt: skip
+        if of == "retro":
+            assert (said.strip(), counted.strip()) == ("2026-12-02-1", head)
+        else:
+            assert (said, counted) == ("", "")

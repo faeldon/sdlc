@@ -3585,3 +3585,116 @@ def test_sync_and_close_keep_the_filed_text(tmp_path, gh, capsys) -> None:
     body = _issue(gh, 10)["body"]
     assert mark + body.partition(mark)[2] == kept, body
     assert body.startswith(change["body"].rstrip("\n") + "\n\n" + mark), body
+
+
+# ---------------------------------------------------------------- the register's history (590)
+
+
+def _commented(gh, n: int, *comments: tuple[int, str, str, str]) -> None:
+    """Issue `n` on the fake GitHub holding `comments`, each (id, body, created, updated)."""
+    state = gh()
+    state["issues"].append({
+        "number": n, "title": f"Holder {n}", "url": f"https://github.com/o/r/issues/{n}",
+        "state": "OPEN", "labels": [{"name": "sdlc:idea"}], "body": "", "reason": None,
+        "assignees": [], "blockedBy": [],
+        "comments": [{"body": body, "author": {"login": "pat"}, "authorAssociation": "MEMBER",
+                      "createdAt": made, "updatedAt": edited,
+                      "url": f"https://github.com/o/r/issues/{n}#issuecomment-{cid}"}
+                     for cid, body, made, edited in comments],
+    })  # fmt: skip
+    Path(os.environ["FAKE_GH_STATE"]).write_text(json.dumps(state), encoding="utf-8")
+
+
+def test_register_history_joins_pages_and_passes_since(tmp_path, gh, monkeypatch) -> None:
+    """590 R3: one paginated read of the repo's issue comments since a time, its pages joined
+    whatever `gh` prints between them, each comment as core reads it; a failure says why."""
+    root = _repo(tmp_path)
+    _commented(gh, 7, (1, "old", "2026-11-01T00:00:00Z", "2026-11-01T00:00:00Z"),
+               (2, "edited", "2026-11-01T00:00:00Z", "2026-12-02T00:00:00Z"),
+               (3, "new", "2026-12-03T00:00:00Z", "2026-12-03T00:00:00Z"))  # fmt: skip
+    _commented(gh, 8, (4, "newer", "2026-12-04T00:00:00Z", "2026-12-04T00:00:00Z"))
+    monkeypatch.setenv("FAKE_GH_PAGE", "2")
+    found, why = _github(root).register_history("2026-12-01T00:00:00Z")
+    assert why is None
+    assert [(c["issue"], c["id"], c["body"]) for c in found] == [
+        (7, 2, "edited"), (7, 3, "new"), (8, 4, "newer"),
+    ]  # fmt: skip
+    assert found[0] == {
+        "issue": 7, "id": 2, "author": "pat", "association": "MEMBER", "body": "edited",
+        "created": "2026-11-01T00:00:00Z", "updated": "2026-12-02T00:00:00Z",
+    }  # fmt: skip
+    asked = [c for c in gh()["calls"] if c[:1] == ["api"]]
+    assert len(asked) == 1 and "--paginate" in asked[0]
+    assert any("since=2026-12-01T00:00:00Z" in a for a in asked[0])
+    monkeypatch.setenv("FAKE_GH_FAIL", "comments")
+    assert _github(root).register_history(None) == (None, "boom")
+
+
+def _rendered(root: Path, name: str) -> str:
+    """The issue body `render_issue()` gives the change `name`, in its worktree."""
+    folder = root / ".claude" / "worktrees" / name / ".sdlc" / "work" / name
+    rendered = sdlc.render_issue(root, folder, sdlc.load_change(folder, root), None, None)
+    return rendered[1]
+
+
+def test_a_dropped_change_s_issue_carries_the_drop_line(tmp_path, gh) -> None:
+    """590 R13: a dropped change's issue says how far it got and the proposed intents it opened
+    on the line after its marker, only `I<n>` ids kept; a shipped one's says nothing; and
+    `issue_drop()` reads it back, with the reason under its intent's `Dropped`."""
+    root = _repo(tmp_path)
+    name = _dropped(root, at="build")
+    intent = root / ".claude" / "worktrees" / name / ".sdlc" / "work" / name / "intent.md"
+    intent.write_text(intent.read_text().replace("depends_on:", "proposed: [I3, x9]\ndepends_on:"))
+    body = _rendered(root, name)
+    lines = body.splitlines()
+    assert lines[0] == f"<!-- sdlc:{name} -->"
+    assert lines[1] == "<!-- sdlc:dropped reached=build proposed=I3 -->"
+    shipped = _shipped(root, "other")
+    assert "sdlc:dropped" not in _rendered(root, shipped)
+    issue = {
+        "number": 1, "title": "The thing", "body": body, "stateReason": "NOT_PLANNED",
+        "labels": [{"name": "sdlc"}, {"name": "tier: 1"}, {"name": "stage: dropped"}],
+        "createdAt": "2026-11-01T10:00:00Z", "closedAt": "2026-11-04T10:00:00Z", "comments": [],
+    }  # fmt: skip
+    rec = sdlc.issue_drop(issue)
+    assert {k: rec[k] for k in ("name", "dropped_at", "proposed", "reason", "tier")} == {
+        "name": name, "dropped_at": "build", "proposed": ["I3"],
+        "reason": "The drafts it reopens are gone.", "tier": 1,
+    }  # fmt: skip
+    old = {**issue, "body": body.replace(lines[1] + "\n", "", 1)}
+    assert (sdlc.issue_drop(old)["dropped_at"], sdlc.issue_drop(old)["proposed"]) == ("unknown", [])
+
+
+def _intent_comment(name: str, reason: str, assoc: str, who: str) -> dict:
+    """A comment holding change `name`'s `intent.md` block, its `Dropped` reason `reason`, as
+    `gh issue list --json comments` gives one."""
+    body = (
+        f"<!-- sdlc:{name}:intent.md -->\n<details>\n<summary><b>intent.md</b></summary>\n\n"
+        f"#### Dropped\n\n{reason}\n\n</details>\n"
+    )
+    return {"body": body, "authorAssociation": assoc, "author": {"login": who},
+            "createdAt": "2026-11-04T10:00:00Z"}  # fmt: skip
+
+
+def test_a_drop_s_reason_is_read_from_a_member_s_comment_alone(tmp_path, gh) -> None:
+    """590 patch R1: the tracker hands each comment of a dropped change's issue over with its
+    `association` and no login, and `issue_drop()` reads the reason only from a comment by an
+    `OWNER`, `MEMBER` or `COLLABORATOR`: anyone else's, though it copies the marker, is never
+    read."""
+    import issue_history as h
+
+    root = _repo(tmp_path)
+    name = "001-reopen-drafts"
+    body = f"<!-- sdlc:{name} -->\n<!-- sdlc:dropped reached=build proposed=- -->\n| Tier |\n"
+    h.seed(tmp_path, [h.issue(
+        1, "Reopen drafts", ["sdlc", "tier: 1", "stage: dropped"], [
+            _intent_comment(name, "Anyone's reason.", "NONE", "drive-by"),
+            _intent_comment(name, "The drafts it reopens are gone.", "MEMBER", "zq-member"),
+        ], body, "CLOSED", "not planned", h.at("2026-11-01"), h.at("2026-11-04"))])  # fmt: skip
+    (issue,), why = _github(root).dropped_issues()
+    assert why is None
+    assert [set(c) for c in issue["comments"]] == [{"association", "body"}] * 2
+    assert [c["association"] for c in issue["comments"]] == ["NONE", "MEMBER"]
+    assert sdlc.issue_drop(issue)["reason"] == "The drafts it reopens are gone."
+    untrusted = {**issue, "comments": issue["comments"][:1]}
+    assert sdlc.issue_drop(untrusted)["reason"] == ""

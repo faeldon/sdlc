@@ -12,7 +12,9 @@ itself.
 Loaded by path from `sdlc.py` (`tracker()`), only when `archive.target = "github"`, and by
 `upstream_tracker()`, whatever the target, to file a bug on the plugin's own repo. It also reads a
 teammate's pull request and posts the review the person said yes to (`pull()`, `review()`,
-`reviewed()`, for `scripts/pull_review.py`). It never
+`reviewed()`, for `scripts/pull_review.py`), and, for the retrospective, every issue comment
+edited since a time (`register_history()`) and the changes dropped through a pull request, each a
+closed `stage: dropped` issue (`dropped_issues()`), reads alone. It never
 imports `sdlc.py` and never reads `work/` or `.sdlc/`: what it needs crosses as a `change` dict.
 Only the stdlib and the script's PEP 723 dependencies are available here.
 """
@@ -25,6 +27,7 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
+from urllib.parse import quote
 
 ARCHIVE_LABEL = "sdlc"
 DESCRIPTION = "A change tracked by the sdlc plugin"
@@ -179,6 +182,21 @@ def ci_state(runs: list[dict]) -> tuple[str, str | None]:
     if any(r.get("conclusion") in CI_RED for r in done):
         return "red", None
     return ("pending" if len(done) < len(runs) else "green"), None
+
+
+def json_arrays(text: str) -> list:
+    """The JSON arrays `text` holds one after another, as `gh api --paginate` prints a list's
+    pages, joined into one list; raises `ValueError` on anything else."""
+    decoder, at, out = json.JSONDecoder(), 0, []
+    while True:
+        while at < len(text) and text[at].isspace():
+            at += 1
+        if at == len(text):
+            return out
+        page, at = decoder.raw_decode(text, at)
+        if not isinstance(page, list):
+            raise ValueError("a page that isn't a list")
+        out += page
 
 
 def _url(made: subprocess.CompletedProcess) -> str:
@@ -884,6 +902,70 @@ class Tracker:
         for i in items:
             held.setdefault(i.get("number"), self._holder(i))
         return [held[n] for n in sorted(n for n in held if n is not None)], None
+
+    ISSUE_URL_RE = re.compile(r"/issues/(\d+)$")
+    DROPPED_FIELDS = "number,title,body,labels,stateReason,createdAt,closedAt,comments"
+
+    def dropped_issues(self, limit: int = 1000) -> tuple[list[dict] | None, str | None]:
+        """The closed issues labelled `sdlc` and `stage: dropped`, a change's dropped without a
+        commit among them (590 R14), as `gh` gives them: their `number`, `title`, `body`, `labels`,
+        `stateReason`, `createdAt`, `closedAt` and `comments`, each comment its `association` and
+        `body` alone, no login; (issues, None), or (None, why). Core decides which is a drop, and
+        which comment it trusts."""
+        try:
+            out = self._gh(
+                "issue", "list", "--state", "closed", "--label", ARCHIVE_LABEL,
+                "--label", "stage: dropped", "--json", self.DROPPED_FIELDS,
+                "--limit", str(limit),
+            )  # fmt: skip
+        except OSError as e:
+            return None, f"gh issue list failed: {e}"
+        if out.returncode != 0:
+            return None, out.stderr.strip() or "gh issue list failed"
+        try:
+            items = json.loads(out.stdout or "[]")
+        except json.JSONDecodeError:
+            return None, "gh issue list didn't parse"
+        return [
+            {**i, "comments": [
+                {"association": c.get("authorAssociation") or "NONE", "body": c.get("body") or ""}
+                for c in i.get("comments") or [] if isinstance(c, dict)
+            ]}
+            for i in items if isinstance(i, dict)
+        ], None  # fmt: skip
+
+    def register_history(self, since: str | None) -> tuple[list[dict] | None, str | None]:
+        """Every issue comment in the repo updated at `since` or after (an ISO time; every one
+        with None), what the register's history is read from (590): its `issue` number, `id`,
+        `author`, `association`, `body`, `created` and `updated`; (comments, None), or (None,
+        why). One paginated read, its pages decoded one JSON array after another, whatever `gh`
+        prints between them."""
+        path = "repos/{owner}/{repo}/issues/comments?per_page=100"
+        if since:
+            path += f"&since={quote(since, safe=':-')}"
+        try:
+            out = self._gh("api", "--paginate", path)
+        except OSError as e:
+            return None, f"gh api failed: {e}"
+        if out.returncode != 0:
+            return None, out.stderr.strip() or "gh api failed reading the issues' comments"
+        try:
+            items = json_arrays(out.stdout)
+        except ValueError:
+            return None, "gh api printed something other than the comments' pages"
+        found = []
+        for c in items:
+            m = self.ISSUE_URL_RE.search(c.get("issue_url") or "") if isinstance(c, dict) else None
+            if m is None:
+                continue
+            found.append({
+                "issue": int(m.group(1)), "id": c.get("id"),
+                "author": (c.get("user") or {}).get("login"),
+                "association": c.get("author_association") or "NONE",
+                "body": c.get("body") or "", "created": c.get("created_at") or "",
+                "updated": c.get("updated_at") or c.get("created_at") or "",
+            })  # fmt: skip
+        return found, None
 
     def open_holder(
         self, title: str, labels: set[str], body: str

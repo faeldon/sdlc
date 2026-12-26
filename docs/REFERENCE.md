@@ -511,7 +511,9 @@ it waits on.
 
 **A retrospective's window.** One proposed this way carries `Sdlc-Counted: <sha>`, the base commit
 its figures were counted to, and the next window starts there rather than at the merged commit, so
-what landed while it waited is counted next time. Where two merged retrospectives counted the same
+what landed while it waited is counted next time. With the register on GitHub issues, an
+`Sdlc-Seeds: <ids>` line (`none` with none) follows it, naming the seeds the retrospective filed,
+which the next one's follow-through reads (*Retrospectives*). Where two merged retrospectives counted the same
 window, the next starts at the furthest either counted to. A teammate's still open bounds nothing
 until it merges: `retro-commit --check` lists it under `others`. One that lands while yours waits
 stops yours, which you then close on GitHub. Merged by squash or with a merge commit, there is no
@@ -525,7 +527,12 @@ forcing neither. Nothing is committed on any branch or pushed. With no tracker t
 since the issue is the drop's only record. `git branch <NNN-slug> refs/sdlc/dropped/<NNN-slug>`
 brings the branch back. This clone treats the name as ended (`status`, `checkout`, a `reworks:`
 line); a branch close pushed earlier stays on the remote, and other clones list it until somebody
-deletes it, with the command close prints. The retrospective can't count such drops yet, and lists
+deletes it, with the command close prints. The issue's body opens with its change marker and,
+right under it, a drop line, `<!-- sdlc:dropped reached=<stage> proposed=<I ids or -> -->`: the
+stage the change reached and the direction doc's intents it proposed, which the retrospective reads
+back with the issue's tier label, its dates and the reason (from the body, or from a comment only
+when an owner, member or collaborator wrote it), counting such a drop as it counts one
+with a commit (*Retrospectives*, Where the register was). While GitHub can't be read, it lists
 them under `unmeasured`.
 
 **To switch,** run `sdlc.py pr-check`, which `/sdlc:setup` offers on a repo tracked on GitHub. It
@@ -2574,6 +2581,28 @@ names each source that couldn't be read; a retrospective whose direction doc has
 `## Proposed intents` heading nor an `I` line recorded no intent titles, so its `intents` is null
 and `missing` says so once. With no earlier retrospective `since`, `share`, `seeds`, `milestones`
 and `intents` are null.
+
+**Where the register was.** The register's history is read from where the register was each day.
+The window splits into spans at each first-parent commit whose `.sdlc/config.toml` moves the
+register between the file and GitHub issues (`[register] backend`), and the JSON's `register`
+block gives each span's `backend`, `from` and `to`, and `switched`, the date of the first commit
+in the window that put the register on issues, or null. A file span is read from git as it always
+was. An issues span is read from the register's marks on GitHub, in one reading of the issue
+comments a command: only a member's mark counts, and a seed counts as retired only by a
+`→ retired: <reason>` line. `register.filed` counts the window's new seeds by kind, and
+`register.retired` the retired ones by kind then reason, the two kinds of span summed; the bugs'
+`retired`, `triaged` and `reported` are read the same way. On issues, a retrospective's commit
+names its seeds on an `Sdlc-Seeds:` line, beside `Sdlc-Counted` where it is proposed, since the
+commit no longer holds the register; the next follow-through reads them from that line, a seed
+retired on GitHub since reading `dropped`, and with no line `seeds` is null and `missing` says
+why. A milestone's seed retired on GitHub reads `dropped` too. Where changes land through a pull
+request, a drop makes no commit, so `retro` reads the drops back from their closed GitHub issues
+(*A drop makes no commit*): each with its tier, reason and dates, its cost counted as unrecorded,
+and in rework and follow-through like any drop. Drops are listed under `unmeasured` only while
+GitHub doesn't answer. When GitHub can't be read, every figure that needed it is null, never 0:
+`register.unmeasured` gives each one's reason, and the report prints `unmeasured: <why>` where the
+figure would be. `retro` only reads GitHub, and keeps no commenter's login. A file register that
+lands locally calls `gh` not once.
 
 Each headline says how far it can be trusted. `process.lead`, `process.escapes`, `metrics` (the
 person's response and stops) and `spend` each carry `coverage: {measured, of, greyed}` (`of` being

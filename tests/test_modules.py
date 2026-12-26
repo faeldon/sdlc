@@ -754,6 +754,7 @@ NAMES_THE_REGISTER = {
     ("retro.py", "_seed_follow"): HISTORY,
     ("retro.py", "_restored"): HISTORY,
     ("retro.py", "_bug_texts_at"): HISTORY,
+    ("retro.py", "_file_register"): HISTORY,
     ("retro.py", "_is_process"): LEAVES_OUT,
     ("retro.py", "_rework"): LEAVES_OUT,
     ("retro.py", "_spend"): LEAVES_OUT,
