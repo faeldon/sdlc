@@ -47,13 +47,6 @@ Severity: high
 Paths: scripts/sdlc.py
 Theme: robustness
 
-## [2026-12-24-19] [idea] Triage with the issue register labels and grills, never copies
-
-With seeds on issues, an issue someone filed and a seed the plugin filed are the same object. Triage labels it, asks its author what is unclear, and records its verdict on the issue itself, so a teammate's machine never offers it again.
-After: 2026-12-24-18
-Theme: register
-Raised 2026-12-24.
-
 ## [2026-12-24-20] [idea] Retro reads the issue register's history
 
 After a repo moves its register to issues, the retrospective reads filed, retired, fixed and escaped from issue events, team-wide, and git history for the windows before, saying where it switched. It also counts the changes dropped through a pull request: since 554, such a drop leaves no Drop commit, only its issue closed as not planned with its reason and the stage it reached, so the retrospective reads those from the issue, and says their measured time and tokens are unrecorded rather than zero.
@@ -324,4 +317,10 @@ back to running the later round again on the new stack, one at a time as today: 
 costs one wasted round. In the 585/590/594 train this would have saved about 33 minutes.
 After: 2026-12-26-7
 Theme: landing
+Raised 2026-12-26.
+
+## [2026-12-26-30] [idea] Send the GitHub tracker's bodies as bytes so a filer's `\r\n` survives on Windows
+
+Left undone by 585-triage-adopts-the-filed-issue, carried forward when it landed: `trackers/github.py`'s `_gh()` sends a body through text-mode stdin, which on Windows turns each `\n` into `\r\n`. A filer's body written in GitHub's web form already holds `\r\n`, so on a Windows machine `adopt()`'s splice and `sync()`'s kept text would reach GitHub as `\r\r\n`, not byte for byte (R7, R8). Before this change, no body the tracker sent held a filer's text. Sending stdin as bytes (`input=body.encode("utf-8")`, no `encoding=`) in `_gh()` would close it, for every body the tracker sends.
+See .sdlc/work/585-triage-adopts-the-filed-issue/notes.md in its commit.
 Raised 2026-12-26.
