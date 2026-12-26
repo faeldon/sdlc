@@ -28,7 +28,9 @@ nothing: it reads what the hold waits on every `HOLD_POLL` seconds, for at most 
 seconds, then prints `start`'s reading of the release. `start` spends the yes of an approving hold
 that doesn't start before the question a stop asks, so the answer to that question wins, but never
 for a hold whose only reason is that it still waits on its changes, the hold's own condition,
-whose yes still stands (`factory.only_waiting()`, 421).
+whose yes still stands (`factory.only_waiting()`, 421). A change being landed still holds:
+`dep_states()` reads it waiting while its worktree is mid-rebase, or while the train under way
+holds it (599).
 
 The line between here and `factory.py` is a rule `tests/test_modules.py` holds: a function lives
 here when it is one of the hold's named entries or only code here calls it; anything `factory.py`
@@ -278,9 +280,13 @@ def held_record(folder: Path) -> dict | None:
 
 
 def _change_trees(root: Path) -> dict[str, dict]:
-    """Each change with a worktree of its own, by name: its `tree`, `stage` and `depends_on`."""
+    """Each change with a worktree of its own, by name: its `tree`, `stage` and `depends_on`. A
+    checkout with no branch out counts as the branch a rebase under way in it is rebasing
+    (`current_branch()`), as a train's `stack` or `resolve` leaves it until it ends (599)."""
     found: dict[str, dict] = {}
-    for path, branch in factory.worktrees(root):
+    out = dict(factory.worktrees(root))
+    trees = [(p, out.get(p) or factory.current_branch(p)) for p in factory._all_checkouts(root)]
+    for path, branch in trees:
         intent = path / factory.work_rel(path) / branch / "intent.md"
         if not factory.DIR_RE.match(branch) or not intent.is_file():
             continue
@@ -290,20 +296,36 @@ def _change_trees(root: Path) -> dict[str, dict]:
     return found
 
 
+def _being_landed(root: Path) -> list[str]:
+    """The changes the landing train under way still holds, in its order: each `member_state()`
+    reads `live` or `proposed`, neither landed nor ejected (599). Empty with no train."""
+    train = factory.read_train(root)
+    if train is None:
+        return []
+    return [n for n in train["order"] if isinstance(n, str)
+            and isinstance(train["changes"].get(n), dict)
+            and factory.run_records.member_state(train, n) in ("live", "proposed")]  # fmt: skip
+
+
 def dep_states(
     root: Path, base: str, ids: list[str], me: str | None = None
 ) -> list[tuple[str, str, str | None]]:
-    """Each id as `(id, state, change)`: `waits` on an open change (a worktree's, not dropped)
-    with no `Close` commit on the base branch's first-parent line; `closed` once it has one;
-    `dropped`; `self`; `unknown`, naming no open or closed change. Matched by `names_change()`."""
+    """Each id as `(id, state, change)`: `waits` on an open change (a worktree's, mid-rebase
+    included, not dropped) with no `Close` commit on the base branch's first-parent line, or on
+    one the train under way still holds (`_being_landed()`), whatever its worktree shows (599);
+    `closed` once it has one; `dropped`; `self`; `unknown`, naming no open or closed change.
+    Matched by `names_change()`."""
     trees = _change_trees(root)
     closed = list(factory.closes(root, base)[0])
+    landing = _being_landed(root)
     out = []
     for ident in ids:
         if me and factory.names_change(me, ident):
             out.append((ident, "self", me))
         elif name := next((n for n in closed if factory.names_change(n, ident)), None):
             out.append((ident, "closed", name))
+        elif name := next((n for n in landing if factory.names_change(n, ident)), None):
+            out.append((ident, "waits", name))
         elif live := [n for n, t in trees.items() if factory.names_change(n, ident)
                       and t["stage"] != "dropped"]:  # fmt: skip
             out.append((ident, "waits", live[0]))

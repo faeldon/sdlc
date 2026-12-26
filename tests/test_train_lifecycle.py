@@ -550,6 +550,9 @@ MEMBER_READERS = {
         lambda root, run: _said_of(root),
         {None: None, "live": "no step recorded", "landed": "landed", "ejected": "put back",
          "proposed": "waiting on #7"}),
+    "holding._being_landed": (
+        lambda root, run: NAME in factory.holding._being_landed(root),
+        {None: False, "live": True, "landed": False, "ejected": False, "proposed": True}),
     "train.train_live": (
         lambda root, run: factory.train.train_live(factory.read_train(root)),
         _by_live(["007-below", NAME], ["007-below"])),

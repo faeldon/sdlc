@@ -94,7 +94,10 @@ it waited on was dropped, or when a new `depends_on:` wait has appeared (a new o
 as the run starts: a new overlap stops nothing); `start` spends the yes before that
 question (`released.voided`), so its answer is the one that counts, and a cause that clears later
 starts nothing. A hold that only still waits on its changes is no such stop: `start` reads it
-without spending its yes, and the run still starts by itself once they land. `hold until <numbers> land, then ask
+without spending its yes, and the run still starts by itself once they land. A change being
+landed still holds its waiters until its `Close` commit is on the base branch: one whose worktree
+is mid-rebase (a train's `stack` or `resolve`), and one the train under way still holds, neither
+landed nor ejected, whatever its worktree shows. `hold until <numbers> land, then ask
 me`, typed, holds without approving, as a hold made before 303 reads. A landing that closes the
 last change a hold waits on reports it (`land --close`'s and `train --run`'s `released`), and
 `/sdlc:status` and the board show what the change waits on, and name `/sdlc-factory:build NNN`

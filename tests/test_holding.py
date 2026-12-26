@@ -8,6 +8,7 @@ the other changes in theirs, as `new --worktree` makes them.
 
 from __future__ import annotations
 
+import subprocess
 from datetime import timedelta
 from pathlib import Path
 
@@ -1176,6 +1177,48 @@ def test_a_release_is_spent_once(tmp_path, capsys) -> None:
     code, out = _run(capsys, factory.holding.cmd_hold, tree, "008", None, None, None, True)
     assert code == 1 and _files(folder) == files, out
     assert _waits(capsys, tree)["released"] is None
+
+
+def _only_waits(capsys, tree: Path, folder: Path, on: str) -> None:
+    """`start`'s release says only that the hold still waits on `on`, and spends nothing."""
+    released = _waits(capsys, tree)["released"]
+    assert released["why"] == [f"{factory.STILL_WAITS}{on}"], released
+    assert "RELEASED:" not in (folder / "runs" / "held.md").read_text(encoding="utf-8")
+
+
+def test_a_dependency_mid_rebase_still_waits(tmp_path, capsys) -> None:
+    """599: a change whose worktree stopped mid-rebase, as a train's `stack` or `resolve` leaves
+    it (HEAD detached, `rebase-merge/head-name` naming its branch), still reads `waits`, so the
+    hold waiting on it keeps waiting and its yes stands."""
+    root, tree, folder, _ = _approved(tmp_path, capsys)
+    other = root / ".claude" / "worktrees" / "288-open-one"
+    _write(other / "README.md", "288's\n")
+    _git(other, "commit", "-qam", "288's readme")
+    _write(root / "README.md", "main's\n")
+    _git(root, "commit", "-qam", "main's readme")
+    stopped = subprocess.run(["git", "-C", str(other), "rebase", "main"], capture_output=True)
+    assert stopped.returncode != 0 and _git(other, "branch", "--show-current") == ""
+    said = factory.holding.dep_states(root, "main", ["288"], folder.name)
+    assert said == [("288", "waits", "288-open-one")], said
+    _only_waits(capsys, tree, folder, "288")
+
+
+def test_a_train_member_with_no_branch_out_still_waits(tmp_path, capsys) -> None:
+    """599: a change live in the train under way reads `waits` whatever its worktree shows (here
+    detached, no rebase under way); once the train ejects it, it reads as its worktree does."""
+    root, tree, folder, _ = _approved(tmp_path, capsys, "290")
+    other = root / ".claude" / "worktrees" / "290-open-two"
+    _git(other, "checkout", "-q", "--detach")
+    member = {"worktree": str(other), "landed": None, "ejected": None}
+    state = {"base": "main", "order": ["290-open-two"], "changes": {"290-open-two": member}}
+    factory.train.write_train(root, state)
+    said = factory.holding.dep_states(root, "main", ["290"], folder.name)
+    assert said == [("290", "waits", "290-open-two")], said
+    _only_waits(capsys, tree, folder, "290")
+    member["ejected"] = "it refused"
+    factory.train.write_train(root, state)
+    said = factory.holding.dep_states(root, "main", ["290"], folder.name)
+    assert said == [("290", "unknown", None)], said
 
 
 def test_a_stop_that_asks_spends_the_yes(tmp_path, capsys, monkeypatch) -> None:
