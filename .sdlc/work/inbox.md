@@ -18,18 +18,6 @@ patch round finished and was reported ready alone while 541 was minutes from REA
 Theme: landing
 Raised 2026-12-23.
 
-## [2026-12-24-3] [idea] Let the builder lay out its own review at light depth
-
-At light depth the factory runs a fixed panel (code and behaviour, test for a Tier 2, docs when a
-path calls for it) whatever the diff holds. Reviewers were the window's most runs after the
-builder (at Tier 2, behaviour 103, code 63, test 63, docs 59, security 49). Let the builder name
-the reviewers its diff needs at light depth, the script keeping the full panel for a sensitive path
-and refusing a list that leaves out one a rule requires. Watch escapes at the next retrospective,
-now 0.12 per change by report date, and put the panel back if they rise.
-After: 2026-12-24-2
-Theme: simplification
-Raised by the retrospective of 2026-12-24.
-
 ## [2026-12-24-4] [idea] Make plan.md the builder's choice at Tier 2
 
 A Tier 2 change must have a `plan.md` (`TIER_ARTIFACTS`), which under the factory the builder
@@ -285,4 +273,21 @@ them. A feasibility question, one whose answer decides whether to file at all, i
 the idea phase instead.
 After: 2026-12-26-10
 Theme: spike
+Raised 2026-12-26.
+
+## [2026-12-26-12] [nit] read pipeline_counts() once per retrospective
+
+Left undone by 569-builder-lays-out-light-review, filed as a nit when it landed: `scripts/retro.py`: read each closed change's `pipeline_counts()` once per retrospective and hand it to both `_pipeline()` and the escape rate's `by_panel`, instead of reading it in each.
+See .sdlc/work/569-builder-lays-out-light-review/notes.md in its commit.
+
+Theme: retro
+Paths: scripts/retro.py
+Cost: S
+Value: low
+Raised by: 569-builder-lays-out-light-review
+
+## [2026-12-26-13] [idea] add real `- SKIP REVIEW:` replies to the skipped_reviews() cases
+
+Left undone by 569-builder-lays-out-light-review, carried forward when it landed: `tests/test_run_records.py`: the `skipped_reviews()` cases are shapes the builder invented, since no real `- SKIP REVIEW:` reply exists yet; once the first light runs have them, add a few from a change folder's `build/` (round 1's code nit).
+See .sdlc/work/569-builder-lays-out-light-review/notes.md in its commit.
 Raised 2026-12-26.
