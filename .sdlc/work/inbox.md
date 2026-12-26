@@ -14,17 +14,6 @@ at handback, before any train begins.
 Theme: landing
 Raised 2026-12-23.
 
-## [2026-12-24-4] [idea] Make plan.md the builder's choice at Tier 2
-
-A Tier 2 change must have a `plan.md` (`TIER_ARTIFACTS`), which under the factory the builder
-writes and no person reads before it builds. Requiring the file dictates how the builder organises
-its work. Make it optional for a factory build, kept where the builder writes one, with vet and the
-board reading its absence as sound; the spec stays required. It changes what a Tier 2 needs, so it
-is a Tier 2 change itself.
-After: 2026-12-24-3
-Theme: simplification
-Raised by the retrospective of 2026-12-24.
-
 ## [2026-12-24-5] [idea] Weigh factory.py agent against Claude Code's background sessions
 
 `factory.py agent` starts every agent as a headless claude session, files its reply and keeps its
