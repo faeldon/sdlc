@@ -1057,11 +1057,18 @@ def _progress(
         if name == "gate" and step == "parked":
             state = "parked"
             label = sdlc.park_line(entry["parked"]) if entry.get("parked") else "parked"
+        title = None
         if name == "review" and rnd and rec["reviewers"]:
             label = f"reviews {sdlc.run_records.reviewed(folder, rnd)}/{len(rec['reviewers'])}"
+            # The reviewers the builder's panel left out (569 R11), named, their reasons the
+            # step's title.
+            if skipped := rec.get("skipped"):
+                label += f", builder skipped {', '.join(s['role'] for s in skipped)}"
+                title = "; ".join(f"{s['role']}: {s['why']}" for s in skipped)
         if name == "approve" and kinds:
             label = f"approve ({', '.join(kinds)})"
-        steps.append({"name": name, "state": state, "label": label})
+        step_row = {"name": name, "state": state, "label": label}
+        steps.append({**step_row, "title": title} if title else step_row)
     running = step in AT
     start = rec.get("at") or _since(rec["since"])
     elapsed = max(0, round(now - start)) if running and start is not None else None

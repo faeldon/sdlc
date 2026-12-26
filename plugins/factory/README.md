@@ -838,7 +838,17 @@ spec.
   either tier, the check every landing runs first, and a Tier 2's add the test reviewer too, which
   reads the tests against the spec's numbered requirements, each only when the full depth runs it:
   a Tier 1's light rounds run the code and behaviour reviewers. The tier picks the reviewers,
-  never the depth. A light run whose last light round keeps changes only to docs (files the docs
+  never the depth. **The builder lays out the panel.** With `[light] reviewers` unset, the run's
+  first builder report (a restart's or an upgrade's first round, for its run) may leave out the
+  reviewers added to `code`, one `- SKIP REVIEW: <reviewer>: <why>` line each, and the run's
+  light rounds then run without them. The script writes the lines into a vouched
+  `build/round-<N>.panel.md` and reads that record alone, once a run, at the light depth alone:
+  a later report's lines, a run at the full depth, and a skip of `code`, of any reviewer a set
+  `[light] reviewers` lists, or of `docs`, `ui` and `ux`, which join by their own rules, change
+  nothing, and a list that won't read leaves the whole panel. The build question names what can be
+  skipped, the board's review step and the landing's question name each skip with its reason,
+  and a resolved conflict's landing round runs the panel before skips. A light run whose last
+  light round keeps changes only to docs (files the docs
   reviewer reads, from the base branch's `[docs]`) gets one docs-only round, when
   `[light] rounds` is below `rounds`. That round is one more rework, gated as usual and reviewed
   by the docs reviewer alone, and it stays light. A run whose last light round keeps any change
@@ -1220,6 +1230,10 @@ sets a session's effort.
   build/round-<N>.files         what each round's build left, hashed by path
   build/round-<N>.answered.md   ANSWERED: lines and the report's REPORT: hash, for a round only
                                 answers wrote; read only while the records ledger vouches for it
+  build/round-<N>.panel.md      SKIP: <reviewer>: <why> lines, SKIP: none or UNREAD: <why>: the
+                                skips a run's first report laid out, written beside it by agent
+                                --task build alone; read at the light depth, only while the
+                                records ledger vouches for it
   build/round-<N>.directed.md   DIRECTED: lines, each direction (R<k>) or answer asked again
                                 (D<k>) sent to the builder in round N; read only while the
                                 records ledger vouches for it
@@ -1357,8 +1371,9 @@ sets a session's effort.
                                 stopped early, its - STUCK: and - UNTESTABLE: lines; removed by
                                 the first reading that finds the cause gone
   runs/step.md                  the step the supervisor's last reading named, for the board's
-                                track, the depth it reviews at (DEPTH: full or light), and
-                                - STUCK: and - UNTESTABLE: lines when the run stopped early;
+                                track, the depth it reviews at (DEPTH: full or light), a
+                                SKIPPED: line for each reviewer the builder's panel left out,
+                                and - STUCK: and - UNTESTABLE: lines when the run stopped early;
                                 STEP: mend and its ROLE: while agent --task mend runs
   runs/owed.md                  what the supervisor owes the change at stage: build: NEXT: the
                                 step, ROUND:, OWED: supervisor, person or wait, BY: the command
@@ -1438,8 +1453,10 @@ mode = "auto"                              # the permission mode agent sessions 
 
 [light]                                    # the depth a diff touching no sensitive path gets
 reviewers = ["code"]                       # unset, "behaviour" is added, and "test" for a Tier 2,
-rounds = 2                                 # each when the full depth has it; set, it is used as
-                                           # written at either tier
+rounds = 2                                 # each when the full depth has it, and the run's first
+                                           # builder report may skip either, with a reason; set,
+                                           # it is used as written at either tier, its whole list
+                                           # the floor, so nothing is skipped
 
 [machine]                                  # the machine's budget, read from the base branch
 # slots = 10                               # the pool every heavy step takes its weight from:
@@ -1529,10 +1546,11 @@ timeout = 60                               # seconds the server gets to answer
 # fixture = "fixtures/demo"                # data in the checkout serve is given, as {fixture}
 ```
 
-`mode`, `[machine]`, `[park]`, `[evidence]`, `[models]`, `[effort]`, `[land]`,
-`[autopilot]` and `[ui]` are read from the base branch's copy of the file, never a change's own, so
-a change can't widen what its agents may do unasked, give its own steps more of the machine, give
-its own park a longer deadline, turn its own records' redaction
+`reviewers`, `[light]`, `mode`, `[machine]`, `[park]`, `[evidence]`, `[models]`, `[effort]`,
+`[land]`, `[autopilot]` and `[ui]` are read from the base branch's copy of the file, never a
+change's own, so a change can't narrow its own review panel at either depth, widen what its agents
+may do unasked, give its own steps more of the machine, give its own park a longer deadline, turn
+its own records' redaction
 off, pick its own agents' models or effort, or choose the command a UI review starts, and a setting
 committed on the base branch reaches every open change at once, its worktree made before it or not.
 `[evidence] redact` is for a host whose `[commands] check` refuses a pattern in its tracked text: a
@@ -1722,6 +1740,13 @@ runs' landings caught that their build rounds had passed, read from each change'
   against.
 - **`[light] rounds` stays 2 and `rounds` 3**: each miss came from rounds that passed, not rounds
   that ran out.
+- **The builder may skip the added light reviewers, never `code`** (569): reviewers were the
+  window's largest cost after the builder (2026-12-24: behaviour 103 runs, test 63 at Tier 2),
+  and a diff that only edits prose or a test needs fewer of them. The builder has read the diff it
+  wrote, and the landing still runs behaviour on every change, so a skipped build-round behaviour
+  review moves a catch to the landing rather than losing it. The retrospective's escape rate by
+  panel (`chosen` against `light` and `full`) is the measure: a rise is the case for setting
+  `[light] reviewers`, which makes nothing skippable.
 
 `/sdlc:retro` counts how often this holds, as `Landing catches: k of n factory-reviewed changes`,
 so the next change to these defaults can be decided from a window of runs.

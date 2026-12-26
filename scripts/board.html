@@ -927,11 +927,12 @@ function roundRows(c) {
     pastRow(r, `B${r.round}`, i + 1 < all.length || now !== null));
   if (build && now !== null) {
     // The round under way: the track's own five steps, its live one marked, the approve step said
-    // on the `→ now:` line.
+    // on the `→ now:` line; the review step's title leads with the builder's skips (569 R11).
     const r = (c.rounds || []).find((x) => x.round === now);
     rows.push(h("div", { class: "round-row" }, h("span", { class: "r", title: build.limit ? `of ${build.limit}` : null }, `B${now}`),
       build.steps.filter((s) => s.name !== "approve").map((s) => stepCell(s.state, s.label,
-        s.name === "review" ? reviewsSaid(r) : s.name === "gate" && r ? `gate: ${r.gate || "no vouched record"}` : null,
+        s.name === "review" ? [s.title ? `builder skipped ${s.title}` : null, reviewsSaid(r)].filter(Boolean).join(" · ")
+          : s.name === "gate" && r ? `gate: ${r.gate || "no vouched record"}` : null,
         s.name === "review" && s.state === "done" ? saidChanges(r) : null))));
   }
   // A patch round's rows (516 R13) between the build's and the landing's, the one under way marked.

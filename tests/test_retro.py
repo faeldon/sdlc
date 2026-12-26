@@ -661,6 +661,64 @@ def test_escapes_are_split_by_who_approved_the_landing(tmp_path: Path) -> None:
     assert sum(a["escapes"] for a in window["by_approval"].values()) == window["escapes"] == 5
 
 
+def test_escapes_are_split_by_the_introducing_change_s_review_panel(tmp_path: Path) -> None:
+    """569 R15: the window's escape rate by the panel the introducing change ran under, from its
+    own commit's records: `chosen` (a light run whose builder's skip stood), `light`, `full`,
+    `by hand` (no factory run) and `unrecorded` (a factory run with no depth, or a change history
+    doesn't hold), each over that class's changes, none folded into another."""
+    root = _repo(tmp_path)
+
+    def run(name: str, step: str | None, panel: str | None) -> dict[str, str]:
+        folder = f".sdlc/work/{name}"
+        texts = {f"{folder}/decision.md": "DECISION: READY\n\nThe build holds.\n"}
+        if step is not None:
+            texts[f"{folder}/runs/step.md"] = step
+        if panel is not None:
+            texts[f"{folder}/build/round-1.panel.md"] = panel
+        return texts
+
+    def fix(bug: str, by: str) -> str:
+        return f"Sdlc-Fixes: {bug} severity=high reported={bug[:10]} introduced_by={by}"
+
+    skipped = "STEP: done\nDEPTH: light\nSKIPPED: behaviour: only README prose changed\n"
+    _close(
+        root,
+        "001-reopen-drafts",
+        texts=run("001-reopen-drafts", skipped, "SKIP: behaviour: only README prose changed\n"),
+    )
+    _close(
+        root,
+        "002-draft-titles",
+        texts=run("002-draft-titles", "STEP: done\nDEPTH: light\n", "SKIP: none\n"),
+    )
+    _close(
+        root,
+        "003-keep-one-draft",
+        texts=run("003-keep-one-draft", "STEP: done\nDEPTH: full\n", None),
+    )
+    _close(root, "004-list-drafts")
+    _close(root, "005-share-drafts", texts=run("005-share-drafts", None, None))
+    _close(root, "006-tag-drafts", closed="2026-10-20", trailers=(
+        fix("2026-10-18-1", "001"), fix("2026-10-18-2", "002"), fix("2026-10-18-3", "003"),
+        fix("2026-10-18-4", "004"), fix("2026-10-18-5", "005"), fix("2026-10-18-6", "099"),
+    ))  # fmt: skip
+    out = _retro(root)
+    window = out["bugs"]["rate"]["window"]
+    assert sdlc.retro.PANELS == ("chosen", "light", "full", "by hand", "unrecorded")
+    assert window["by_panel"] == {
+        "chosen": {"escapes": 1, "changes": 1, "rate": 1.0},
+        "light": {"escapes": 1, "changes": 1, "rate": 1.0},
+        "full": {"escapes": 1, "changes": 1, "rate": 1.0},
+        "by hand": {"escapes": 1, "changes": 2, "rate": 0.5},
+        "unrecorded": {"escapes": 2, "changes": 1, "rate": 2.0},
+    }
+    assert sum(p["escapes"] for p in window["by_panel"].values()) == window["escapes"] == 6
+    text = sdlc.retro._panel_text(out["bugs"])
+    assert "Introduced by a change reviewed by" in text
+    for name in sdlc.retro.PANELS:
+        assert f"| {name} |" in text, name
+
+
 def test_rework_links_are_split_by_the_reworked_change_s_approval(tmp_path: Path) -> None:
     """493: each declared link counts under its reworked (earlier) change's approval, over that
     class's closed changes; the unsplit figures stay as they were."""

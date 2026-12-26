@@ -220,6 +220,9 @@ SINCE_RE = re.compile(r"^SINCE: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\s*$")
 AFTER_RE = re.compile(r"^AFTER: ([a-z]+)\s*$")
 # The role a `mend` step answers for, which `factory.py agent --task mend` writes as it starts.
 ROLE_RE = re.compile(r"^ROLE: ([a-z-]+)\s*$")
+# A reviewer the run's builder left out of its light panel, and why (569 R10): one line a skip
+# that stood, as `verdicts` read the panel (`panel_reading()`), for the board's label.
+SKIPPED_RE = re.compile(r"^SKIPPED: ([a-z]+): (.+?)\s*$")
 AGENT_TIMEOUT = 3 * 3600
 # A change parked on a host resource (222): `runs/parked.md`, written only by `gate` (vouched
 # first, as a gate record is), on a build round's busy answer or a slot wait past `SLOT_WAIT`, and
@@ -1201,6 +1204,70 @@ def unfenced_lines(text: str) -> Iterator[str]:
             yield line
 
 
+# A builder report's reviewer left out of a light run's panel (569 R1), `- SKIP REVIEW: <reviewer>:
+# <why>`: the tag in any case, the reviewer bare or in backticks and in any case, then `:`, ` — `
+# or ` - ` before the reason. Read by `skipped_reviews()` alone, from the run's first report alone
+# (`factory.py`'s `record_panel()`).
+SKIP_REVIEW_RE = re.compile(r"^\s*[-*]\s+SKIP REVIEW:\s*(.*?)\s*$", re.I)
+SKIP_WHO_RE = re.compile(r"`?([A-Za-z]+)`?")
+SKIP_SEP_RE = re.compile(r"\s*(?::|—|–|-(?=\s|$))\s*")
+
+
+def skipped_reviews(text: str) -> tuple[list[tuple[str, str]], str | None]:
+    """A builder report's skip lines outside a code fence (569 R1), as `(reviewer, why)` pairs in
+    the report's order, and None; or no pairs and the problem with the first bad line: one with
+    no reason, naming no reviewer `REVIEWERS` holds, or naming one twice. A `none` or `n/a` line
+    is no skip, as `- UNTESTABLE: none` is no requirement. Which skips stand is the factory's
+    (`panel_reading()`), never this reader's."""
+    pairs: list[tuple[str, str]] = []
+    for line in unfenced_lines(text):
+        m = SKIP_REVIEW_RE.match(line)
+        if not m:
+            continue
+        body = m.group(1)
+        if body.lower().rstrip(".") in ("none", "n/a", "na"):
+            continue
+        said = f"`{line.strip()}`"
+        who = SKIP_WHO_RE.match(body)
+        name = who.group(1).lower() if who else body
+        rest = body[who.end() :] if who else ""
+        sep = SKIP_SEP_RE.match(rest)
+        why = rest[sep.end() :].strip() if sep else rest.strip()
+        if name not in REVIEWERS:
+            return [], f"{said}: {name!r} is no reviewer, one of {', '.join(REVIEWERS)}"
+        if rest.strip() and not sep:
+            return [], f"{said}: no `:` between the reviewer and its reason"
+        if not why:
+            return [], f"{said}: no reason, which every skip owes"
+        if any(name == n for n, _ in pairs):
+            return [], f"{said}: names {name} twice"
+        pairs.append((name, why))
+    return pairs, None
+
+
+# The panel record (569 R2), `build/round-<N>.panel.md`, which `factory.py agent --task build`
+# writes beside the run's first report, vouched: a `SKIP: <reviewer>: <why>` line for each skip as
+# `skipped_reviews()` read it, else `SKIP: none`, or `UNREAD: <why>` for a list that didn't read.
+PANEL_RECORD_RE = re.compile(r"^round-(\d+)\.panel\.md$")
+PANEL_SKIP_RE = re.compile(r"^SKIP: ([a-z]+): (.+?)\s*$")
+PANEL_NONE = "SKIP: none"
+PANEL_UNREAD_RE = re.compile(r"^UNREAD: (.+?)\s*$")
+
+
+def read_panel(text: str) -> dict | None:
+    """A panel record's `{"skips": [(reviewer, why)], "unread": why or None}`, or None when its
+    lines are none of the three shapes the factory writes."""
+    lines = [line for line in text.splitlines() if line.strip()]
+    if lines == [PANEL_NONE]:
+        return {"skips": [], "unread": None}
+    if len(lines) == 1 and (m := PANEL_UNREAD_RE.match(lines[0])):
+        return {"skips": [], "unread": m.group(1)}
+    skips = [m.groups() for m in map(PANEL_SKIP_RE.match, lines) if m]
+    if lines and len(skips) == len(lines):
+        return {"skips": [tuple(s) for s in skips], "unread": None}
+    return None
+
+
 def _vouched_record(folder: Path, rel: str, ledger: Path | None) -> str | None:
     """Record `rel` of change `folder` as it stands, only while `ledger` vouches for it; None with
     no ledger, which errs towards Needs you, never Ready (R4)."""
@@ -2111,6 +2178,8 @@ def read_step(text: str) -> dict | None:
         "stuck": [m.group(1) for m in map(STUCK_RE.match, lines) if m],
         "untestable": [m.group(1) for m in map(UNTESTABLE_RE.match, lines) if m],
         "depth": field(DEPTH_RE), "role": field(ROLE_RE),
+        "skipped": [{"role": m.group(1), "why": m.group(2)}
+                    for m in map(SKIPPED_RE.match, lines) if m],
     }  # fmt: skip
 
 
@@ -2574,15 +2643,20 @@ def pipeline_counts(show, listing) -> dict | None:
     its `TRAIN: k of n` line (None without one, 484 R12); `accepts`, the landing's
     attempts in `LAND_ACCEPT` a person ran (`landing_accepts()`); `resolves`, the
     `resolve` rows of `LAND_TIMES`; `conflicts`, the files `CONFLICTS` names; and `depth`,
-    `STEP`'s `DEPTH:`; `machine_waits`, its steps' waits for the machine
+    `STEP`'s `DEPTH:`; `skipped`, the reviewers its last run's builder skipped that stood
+    (569 R15): None with no panel record (`build/round-<N>.panel.md`) in the commit, else
+    `STEP`'s `SKIPPED:` reviewers, as the last reading kept them, none for a record whose skips
+    were refused; `machine_waits`, its steps' waits for the machine
     (`machine_waits()`, 359 R15); and `machine_use`, what they used once they held their slots
     (`machine_use()`, 360 R13). A figure no record holds is None or empty, never a zero made
     up. None for a change built by hand (no `decision.md`). Never raises."""
     if show(DECISION_FILE) is None:
         return None
     gates, builds = [], []
+    panelled = False
     for path in sorted((listing("build") or "").splitlines()):
         parts = path.split("/")
+        panelled = panelled or (len(parts) == 2 and bool(PANEL_RECORD_RE.match(parts[1])))
         kind = gate_kind(parts[1]) if len(parts) == 2 else None
         if kind is None:
             continue
@@ -2620,6 +2694,7 @@ def pipeline_counts(show, listing) -> dict | None:
         ),
         "conflicts": len(resolved_files(show(CONFLICTS) or "")),
         "depth": step["depth"] if step else None,
+        "skipped": [s["role"] for s in (step or {}).get("skipped") or []] if panelled else None,
         "machine_waits": machine_waits(show(MACHINE_WAITS.as_posix()) or ""),
         "machine_use": machine_use(show(MACHINE_USE.as_posix()) or ""),
     }  # fmt: skip

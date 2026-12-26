@@ -290,6 +290,16 @@ def _on_main(root: Path, factory_toml: str) -> None:
     _git(root, "checkout", "-q", NAME)
 
 
+def _on_base(root: Path, factory_toml: str) -> None:
+    """`factory_toml` committed on the base branch too (`_on_main()`), where `reviewers`, `[light]`
+    (569 D8), `[models]` and the rest of what shapes a run are read from, and left in the change's
+    checkout as it was, its untracked copy there first set aside so the checkout can move."""
+    config = root / ".sdlc" / "factory.toml"
+    config.unlink(missing_ok=True)
+    _on_main(root, factory_toml)
+    config.write_text(factory_toml, encoding="utf-8")
+
+
 # ---------------------------------------------------------------- the gate
 
 

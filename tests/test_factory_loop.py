@@ -32,6 +32,7 @@ from factory_helpers import (
     _git,
     _head,
     _main_moves,
+    _on_base,
     _on_main,
     _record,
     _recorded,
@@ -80,8 +81,9 @@ def test_config_defaults_and_its_warnings(tmp_path: Path, monkeypatch) -> None:
         encoding="utf-8",
     )
     cfg, warnings = factory.load_config(tmp_path)
-    assert cfg["reviewers"] == ["code"] and cfg["rounds"] == 3
+    assert cfg["reviewers"] == FULL and cfg["rounds"] == 3, "reviewers are the base's (569 D8)"
     assert cfg["models"] == {}, "[models] is the base branch's, and there is none"
+    assert any("reviewers is read from the base branch" in w for w in warnings)
     assert any("unknown reviewer 'secruity'" in w for w in warnings)
     assert any("rounds must be" in w for w in warnings)
     assert "unknown key loops" in warnings
@@ -114,21 +116,20 @@ def test_the_host_patterns_are_the_base_branchs(tmp_path) -> None:
 
 
 def test_light_is_a_table_checked_like_the_top_level(tmp_path: Path) -> None:
-    (tmp_path / ".sdlc").mkdir(exist_ok=True)
-    config = tmp_path / ".sdlc" / "factory.toml"
-    config.write_text('[light]\nreviewers = ["test"]\nrounds = 1\n', encoding="utf-8")
-    cfg, warnings = factory.load_config(tmp_path)
+    root = _change(tmp_path)
+    _on_base(root, '[light]\nreviewers = ["test"]\nrounds = 1\n')
+    cfg, warnings = factory.load_config(root)
     assert cfg["light"] == {"reviewers": ["test"], "rounds": 1, "chosen": True} and warnings == []
-    config.write_text('[light]\nreviewers = ["nobody"]\nrounds = 0\nloops = 2\n', encoding="utf-8")
-    cfg, warnings = factory.load_config(tmp_path)
+    _on_base(root, '[light]\nreviewers = ["nobody"]\nrounds = 0\nloops = 2\n')
+    cfg, warnings = factory.load_config(root)
     assert cfg["light"] == {"reviewers": ["code"], "rounds": 2, "chosen": False}, (
         "a bad value keeps the default"
     )
     assert "unknown key light.loops" in warnings
     assert any("unknown reviewer 'nobody' in light.reviewers" in w for w in warnings)
     assert any(w.startswith("light.rounds must be") for w in warnings)
-    config.write_text('light = "deep"\n', encoding="utf-8")
-    assert "light must be a table of reviewers and rounds" in factory.load_config(tmp_path)[1]
+    _on_base(root, 'light = "deep"\n')
+    assert "light must be a table of reviewers and rounds" in factory.load_config(root)[1]
 
 
 def test_max_runs_is_shown_before_the_cost_is_approved() -> None:
@@ -2233,7 +2234,7 @@ def test_an_answer_no_reviewer_is_called_for_reviews_in_full(tmp_path, capsys, m
     """257 R4: a run of security and docs alone, and a delta under `tests/`, which calls neither
     the docs reviewer nor any other in."""
     root = _change(tmp_path)
-    (root / ".sdlc" / "factory.toml").write_text('reviewers = ["security"]\n', encoding="utf-8")
+    _on_base(root, 'reviewers = ["security"]\n')
     _answered_round(root, capsys, monkeypatch, "tests/test_b.py")
     out = _verdicts(root, capsys)
     assert out["reviewers"] == ["security", "docs"]

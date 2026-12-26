@@ -955,6 +955,56 @@ def test_an_early_stop_shows_on_the_card(repo) -> None:
     assert card["column"] == "building" and card["needs"] == [], "the approver is still to decide"
 
 
+def test_the_review_step_names_the_reviewers_the_builder_skipped(repo) -> None:
+    """569 R11: a run whose builder skipped reviewers labels its review step `reviews k/n,
+    builder skipped <roles>`, the reasons its title; without skips the label is today's."""
+    folder = _run_at(repo, "review", rnd=1)
+    step = next(s for s in _cards(repo)["016-draft-tags"]["progress"]["steps"]
+                if s["name"] == "review")  # fmt: skip
+    assert step["label"] == "reviews 0/4" and "title" not in step
+    skipped = [{"role": "behaviour", "why": "only README prose changed"},
+               {"role": "test", "why": "no requirement's test changed"}]  # fmt: skip
+    out = {"next": "review", "round": 1, "limit": 2, "reviewers": ["code"], "depth": "light",
+           "panel": {"skipped": skipped}}  # fmt: skip
+    _write(folder / factory.run_records.STEP, factory.step_text(out, "2026-11-17T10:00:00Z"))
+    step = next(s for s in _cards(repo)["016-draft-tags"]["progress"]["steps"]
+                if s["name"] == "review")  # fmt: skip
+    assert step["label"] == "reviews 0/1, builder skipped behaviour, test"
+    assert step["title"] == (
+        "behaviour: only README prose changed; test: no requirement's test changed"
+    )
+
+
+@needs_node
+def test_the_review_cell_s_hover_leads_with_what_the_builder_skipped() -> None:
+    """569 R11, D9: the page renders the round under way's review cell with its hover text led by
+    `builder skipped <role>: <why>`, then what the reviewers said; with no skips, what they said
+    alone, as before."""
+    review = {"name": "review", "state": "current",
+              "label": "reviews 2/2, builder skipped behaviour"}  # fmt: skip
+
+    def hover(step: dict) -> str | None:
+        progress = {
+            "kind": "build",
+            "round": 1,
+            "limit": 2,
+            "fraction": None,
+            "elapsed": None,
+            "steps": [{"name": "build", "state": "done", "label": "build"}, step],
+        }
+        got = _run_cards(
+            "roundRows(input)",
+            {**CARD, "progress": progress, "rounds": [ROUND_ONE], "land_rounds": []},
+        )
+        [cell] = [n for n in _nodes(got, "span") if "reviews" in _text(n)]
+        return cell["attrs"].get("title")  # fmt: skip
+
+    said = "code: CHANGES 2, test: PASS"
+    skipped = hover({**review, "title": "behaviour: only README prose changed"})
+    assert skipped == f"builder skipped behaviour: only README prose changed · {said}", skipped
+    assert hover({**review, "label": "reviews 2/2"}) == said
+
+
 @needs_node
 def test_an_early_stop_is_a_state_line_never_a_flag() -> None:
     """2026-11-18-33, 283: the page says an early stop on a neutral state line, never red, since
@@ -1205,6 +1255,14 @@ def test_the_step_record_is_a_pinned_copy() -> None:
     for out in (
         {"next": "review", "round": 2, "limit": 3, "reviewers": [*FULL, "ui"], "depth": "full"},
         {"next": "decide", "round": None, "limit": 2, "reviewers": ["code"], "depth": "light"},
+        {
+            "next": "review",
+            "round": 1,
+            "limit": 2,
+            "reviewers": ["code"],
+            "depth": "light",
+            "panel": {"skipped": [{"role": "behaviour", "why": "only prose: no command changed"}]},
+        },
         {"next": "mend", "round": 1, "limit": 3, "reviewers": FULL, "role": "builder"},
         {
             "next": "approve",
@@ -1216,12 +1274,28 @@ def test_the_step_record_is_a_pinned_copy() -> None:
         },
     ):
         text = factory.step_text(out, "2026-11-17T10:00:00Z", "rework")
+        skipped = (out.get("panel") or {}).get("skipped") or []
+        assert sdlc.run_records.read_step(text)["skipped"] == skipped, "569 R10"
         assert sdlc.run_records.read_step(text)["role"] == out.get("role")
         assert sdlc.run_records.read_step(text)["reviewers"] == out["reviewers"]
         assert sdlc.run_records.read_step(text)["depth"] == out.get("depth")
     assert sdlc.run_records.read_step(text)["stuck"] == ["code: a"], (
         "the early stop's reason reads back"
     )
+
+
+@pytest.mark.portable
+def test_a_mend_keeps_the_skipped_reviewers_of_the_last_reading(tmp_path) -> None:
+    """569 R10: `_record_mend()` writes the step as a mend keeping the last reading's `SKIPPED:`
+    lines, so the board still names the builder's skips while a reviewer is mended."""
+    path = tmp_path / factory.run_records.STEP
+    skipped = [{"role": "behaviour", "why": "only README prose changed"}]
+    out = {"next": "stop", "round": 1, "limit": 2, "reviewers": ["code"], "depth": "light",
+           "panel": {"skipped": skipped}}  # fmt: skip
+    _write(path, factory.step_text(out, "2026-11-22T14:02:00Z"))
+    factory._record_mend(tmp_path, 1, "code")
+    rec = sdlc.run_records.read_step(path.read_text(encoding="utf-8"))
+    assert (rec["step"], rec["role"], rec["skipped"]) == ("mend", "code", skipped)
 
 
 @pytest.mark.portable

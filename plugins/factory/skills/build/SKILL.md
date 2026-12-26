@@ -197,19 +197,19 @@ ask and the dialog's answers:
 > `⚠ No gate configured: nothing checks a build before its reviewers read it.`
 > `Approve, on the full terms show the details prints? (yes / show the details / change the reviewers or rounds / no)`
 
-`start`'s `details` are the full terms the yes approves, whether or not the person opens them:
-the long question, worded by the script as before, up to its answers. Its fullest form without a
-spec draft, each clause there only when the base branch's config names what it says (a
-`[commands] check`, `[review] sensitive` paths, a `[ui]` with `serve`, `shoot` and `paths`):
+`start`'s `details` are the full terms the yes approves, opened or not: the long question up to
+its answers. Its fullest form without a spec draft, each clause only where the base branch's
+config names it (a `[commands] check`, `[review] sensitive` paths, a `[ui]` with `serve`, `shoot`
+and `paths`):
 
 > `Run the factory on NNN-<slug>: the builder plans and builds it, the base branch's gate <command>
 > runs on each build before any reviewer (up to 2 fixes a round), <reviewers> review it in up to
-> <rounds> rounds (or <light reviewers> in up to <light rounds>, plus one docs-only round when the
-> last keeps only doc changes, when the diff touches no sensitive path), and, on a diff touching <ui
-> paths>, the ui and ux reviewers, which start <serve>, an arbiter weighs each round's findings, the
-> approver decides, its acceptance checks run before stage: test when every command is on the
-> read-only list, at most <max_runs> agent runs, agents in <mode>, all left uncommitted at stage:
-> test?`
+> <rounds> rounds (or <light reviewers> in up to <light rounds>, less any of <skippable> its
+> builder's first report skips with a reason, plus one docs-only round when the last keeps only doc
+> changes, when the diff touches no sensitive path), and, on a diff touching <ui paths>, the ui and
+> ux reviewers, which start <serve>, an arbiter weighs each round's findings, the approver decides,
+> its acceptance checks run before stage: test when every command is on the read-only list, at most
+> <max_runs> agent runs, agents in <mode>, all left uncommitted at stage: test?`
 
 With a spec draft, or `upgraded`, it opens by asking to write the spec and offers `revise a
 requirement` too; with a `restart`, it sends the change back and names the archive and the round.
@@ -289,8 +289,8 @@ person's words, and decides nothing. Then, in the background:
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py agent <NNN> --task spec --revise <R1>
 ```
 
-Changing the reviewers or rounds is an edit to `.sdlc/factory.toml`, and `start` run again for
-its new `question`.
+Reviewers are the base branch's `.sdlc/factory.toml`'s, rounds this checkout's; after an edit
+run `start` again.
 
 ## Step 3 — Run it
 

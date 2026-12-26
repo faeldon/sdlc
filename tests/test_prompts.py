@@ -115,6 +115,8 @@ class Case:
         self.offered: list[dict] = []
         mp.setattr(factory, "offered_nits", lambda *a: (self.offered, None), raising=False)
         mp.setattr(factory, "autopilot_running", lambda root: False)
+        # 569 R14: no sensitive list, so no build prompt offers its light panel's skips.
+        mp.setattr(factory, "_sensitive", lambda root, base: [])
 
     def _git(self, root: Path, *args: str) -> str:
         if args[0] == "merge-base":
@@ -149,6 +151,16 @@ class Case:
         planned = factory._land_task(self.root, self.folder, task, role)
         assert not isinstance(planned, str), planned
         return planned[0]
+
+
+def _build_skip(c: Case) -> str:
+    """569 R14: a run's first build where the base branch lists sensitive paths and the default
+    light panel has reviewers to skip: the prompt ends with the `skip` part naming them."""
+    c.mp.setattr(factory, "_sensitive", lambda root, base: ["src/secret/"])
+    light = {"reviewers": ["code"], "rounds": 2, "chosen": False}
+    cfg = {"reviewers": ["code", "security", "test", "behaviour"], "light": light}
+    c.mp.setattr(factory, "base_config", lambda root: cfg, raising=False)
+    return c.task(_state(), "build", "builder")
 
 
 def _state(**over) -> dict:
@@ -504,6 +516,7 @@ CASES: dict[str, Callable[[Case], str]] = {
     "build-restart-words": lambda c: _restart(c, reconsider=False, words=True),
     "build-restart-reconsider-words": lambda c: _restart(c, reconsider=True, words=True),
     "build-upgraded": lambda c: c.task(_state(round=2, upgraded=UPGRADE), "build", "builder"),
+    "build-skip": _build_skip,
     "fix": lambda c: c.task(_state(next="fix", round=2), "fix", "builder"),
     "review": lambda c: c.task(_state(next="review", missing=["code"]), "review", "code"),
     "review-upgraded": lambda c: c.task(

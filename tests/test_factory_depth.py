@@ -16,9 +16,11 @@ from pathlib import Path
 
 import pytest
 from factory_helpers import (
+    EVIDENCE,
     FULL,
     LISTED,
     NAME,
+    RECONSIDERED,
     ROOT,
     _answered_round,
     _build_report,
@@ -26,6 +28,7 @@ from factory_helpers import (
     _commit_on_main,
     _escalated,
     _git,
+    _on_base,
     _on_main,
     _recorded,
     _report,
@@ -38,6 +41,7 @@ from factory_helpers import (
     _verdicts,
     _verified,
     factory,
+    said_calls,
     sdlc,
 )
 
@@ -147,18 +151,6 @@ def _light_round(tmp_path: Path, tier: object, factory_toml: str | None = None) 
     return root
 
 
-def _on_base(root: Path, factory_toml: str) -> None:
-    """`factory_toml` committed on the base branch too, where `[models]` and the rest of what
-    shapes a run are read from, and left in the change's checkout as it was."""
-    config = root / ".sdlc" / "factory.toml"
-    _git(root, "checkout", "-q", "main")
-    config.write_text(factory_toml, encoding="utf-8")
-    _git(root, "add", ".sdlc/factory.toml")
-    _git(root, "commit", "-q", "-m", "factory.toml")
-    _git(root, "checkout", "-q", NAME)
-    config.write_text(factory_toml, encoding="utf-8")
-
-
 def test_a_tier_2_light_round_includes_the_test_reviewer(tmp_path, capsys) -> None:
     """R1, R2, R3, R7: a Tier 2's light rounds expect the test reviewer; a Tier 1's, or one whose
     tier won't read, don't; `start` names the same list for the run's one question."""
@@ -182,12 +174,14 @@ def test_a_tier_2_light_round_includes_the_test_reviewer(tmp_path, capsys) -> No
 def test_a_set_light_list_is_kept_at_either_tier(tmp_path, capsys) -> None:
     """R4, R5: a host's own `[light] reviewers` is used as set, and the Tier 2 default adds
     `test` only when the full depth runs it."""
-    root = _light_round(tmp_path / "set", 2, '[light]\nreviewers = ["code"]\n')
+    root = _light_round(tmp_path / "set", 2)
+    _on_base(root, '[light]\nreviewers = ["code"]\n')
     assert _verdicts(root, capsys)["missing"] == ["code", "docs"], "a list set by hand is kept"
     cfg = factory.load_config(root)[0]
     assert cfg["light"]["chosen"] is True
     assert factory.light_reviewers(cfg, 2) == factory.light_reviewers(cfg, 1) == ["code"]
-    root = _light_round(tmp_path / "no-test", 2, 'reviewers = ["code", "security"]\n')
+    root = _light_round(tmp_path / "no-test", 2)
+    _on_base(root, 'reviewers = ["code", "security"]\n')
     assert _verdicts(root, capsys)["missing"] == ["code", "docs"], "never one the full depth lacks"
 
 
@@ -265,7 +259,9 @@ def test_a_host_s_own_depth_and_models_are_kept(tmp_path, capsys) -> None:
         _on_base(root, own)
         _, out = _run(capsys, factory.cmd_start, root, "008", "build")
         assert (out["reviewers"], out["rounds"]) == (FULL, 4), tier
-        assert out["light"] == {"reviewers": ["code"], "rounds": 1, "chosen": True}, tier
+        assert out["light"] == {
+            "reviewers": ["code"], "rounds": 1, "chosen": True, "skippable": []
+        }, tier  # fmt: skip
         for level in ("light", "full"):
             models = out["models_at"][level]
             assert (models["code"], models["behaviour"], models["test"]) == (
@@ -361,12 +357,11 @@ def test_the_behaviour_check_owes_evidence_too(tmp_path, capsys) -> None:
 
 
 def test_a_host_s_own_reviewers_are_kept_and_behaviour_is_one_it_can_name(tmp_path) -> None:
-    (tmp_path / ".sdlc").mkdir()
-    config = tmp_path / ".sdlc" / "factory.toml"
-    config.write_text('reviewers = ["code", "test"]\n', encoding="utf-8")
-    assert factory.load_config(tmp_path)[0]["reviewers"] == ["code", "test"]
-    config.write_text('reviewers = ["behaviour"]\n', encoding="utf-8")
-    cfg, warnings = factory.load_config(tmp_path)
+    root = _change(tmp_path)
+    _on_base(root, 'reviewers = ["code", "test"]\n')
+    assert factory.load_config(root)[0]["reviewers"] == ["code", "test"]
+    _on_base(root, 'reviewers = ["behaviour"]\n')
+    cfg, warnings = factory.load_config(root)
     assert cfg["reviewers"] == ["behaviour"] and warnings == []
 
 
@@ -434,8 +429,9 @@ def test_the_build_question_names_the_base_branch_s_gate_and_light_depth(tmp_pat
         f"Run the factory on {NAME}: the builder plans and builds it, the base branch's gate "
         "./check.sh runs on each build before any reviewer (up to 2 fixes a round), code, "
         "security, test and behaviour review it in up to 3 rounds (or code and behaviour in up "
-        "to 2 rounds, plus one docs-only round when the last keeps only doc changes, when the "
-        "diff touches no sensitive path), " + TAIL
+        "to 2 rounds, less any of behaviour its builder's first report skips with a reason, plus "
+        "one docs-only round when the last keeps only doc changes, when the diff touches no "
+        "sensitive path), " + TAIL
     )
     (root / ".sdlc" / "config.toml").write_text('[commands]\ncheck = "true"\n', encoding="utf-8")
     assert "gate ./check.sh runs" in _question(root, capsys), "the change's own copy never counts"
@@ -492,7 +488,8 @@ def test_the_build_question_carries_on_an_upgraded_run(tmp_path, capsys) -> None
         f"Write this spec and carry on {NAME}'s factory run as Tier 2: the builder, resumed, "
         "rewrites plan.md against it and builds round 2, with no gate configured, code, security, "
         "test and behaviour review it in up to 3 more rounds (or code, test and behaviour in up "
-        "to 2 rounds, plus one docs-only round when the last keeps only doc changes, when the "
+        "to 2 rounds, less any of test and behaviour its builder's first report skips with a "
+        "reason, plus one docs-only round when the last keeps only doc changes, when the "
         "diff touches no sensitive path), an arbiter weighs each round's "
         "findings, the approver decides, its acceptance checks run before stage: test when "
         "every command is on the read-only list, at most 29 more agent runs, agents in auto, all "
@@ -536,7 +533,8 @@ def test_start_build_previews_the_run(tmp_path, capsys) -> None:
     assert lines[0] == "Gate: ./check.sh, on each build before any reviewer (up to 2 fixes a round)"
     assert lines[1] == (
         "Rounds: full, up to 3 (code, security, test and behaviour); light, up to 2 "
-        "(code and behaviour), plus one docs-only round; at most 29 agent runs"
+        "(code and behaviour, less any of behaviour its builder skips), plus one docs-only "
+        "round; at most 29 agent runs"
     )
     for at, level in ((2, "full"), (3, "light")):
         assert lines[at] == _models_line(level, out)
@@ -931,7 +929,10 @@ def test_the_build_question_omits_the_docs_round_when_light_rounds_equal_full(tm
     root = _change(tmp_path / "equal", 1, "plan", config=config)
     _on_base(root, "rounds = 2\n")
     out = _preview(root, capsys)
-    assert "(or code and behaviour in up to 2 rounds when the diff touches no" in out["details"]
+    assert (
+        "(or code and behaviour in up to 2 rounds, less any of behaviour its builder's first "
+        "report skips with a reason, when the diff touches no" in out["details"]
+    )
     assert "docs-only" not in out["details"] and "docs-only" not in out["preview"]
     # With no sensitive list, at the defaults' `[light] rounds` below `rounds`: only that rule
     # keeps the docs round out of both.
@@ -948,3 +949,321 @@ def test_readme_names_the_docs_round() -> None:
     assert "one docs-only round" in bullet and "the docs reviewer alone" in bullet
     assert "`[light] rounds` is below `rounds`" in bullet
     assert "exhausts" in bullet and "a docs round that strays" in bullet.lower()
+
+
+# ---------------------------------------------------------------- the builder's panel (569)
+
+SKIP_BEHAVIOUR = "- SKIP REVIEW: behaviour: only a test's fixture changed\n"
+SKIP_TEST = "- SKIP REVIEW: `test` — no requirement's test changed\n"
+
+
+def _panel_round(root: Path, n: int, *lines: str, record: bool = True) -> None:
+    """Round `n`'s builder report holding `lines`, and, with `record`, its panel record as
+    `agent --task build` writes it (`record_panel()`), vouched."""
+    _build_report(root, n, *lines)
+    folder = root / ".sdlc" / "work" / NAME
+    if record:
+        factory.record_panel(root, folder, folder / "build" / f"round-{n}.md")
+
+
+def _tests_only(tmp_path: Path, tier: int = 1, stage: str = "build") -> Path:
+    """A light change whose diff is a test alone, so the docs reviewer never joins."""
+    root = _change(tmp_path, tier, stage, config=LISTED)
+    _touch(root, "tests/test_a.py")
+    return root
+
+
+def test_a_first_report_s_skips_narrow_a_light_run_s_panel(tmp_path, capsys) -> None:
+    """569 R3: at Tier 2 with the default config, round 1 skipping `behaviour` and `test` expects
+    `code` alone, and the round is complete once it replied."""
+    root = _tests_only(tmp_path, 2)
+    _panel_round(root, 1, SKIP_BEHAVIOUR, SKIP_TEST)
+    out = _verdicts(root, capsys)
+    assert (out["depth"], out["missing"], out["reviewers"]) == ("light", ["code"], ["code"])
+    assert [s["role"] for s in out["panel"]["skipped"]] == ["behaviour", "test"]
+    assert out["panel"]["skipped"][0]["why"] == "only a test's fixture changed"
+    _review(root, 1, "code", "VERDICT: PASS")
+    out = _verdicts(root, capsys)
+    assert out["rounds"][0]["complete"] and out["next"] == "approve", out["next"]
+
+
+def test_a_skip_of_the_floor_or_a_joining_reviewer_is_refused(tmp_path, capsys) -> None:
+    """569 R4: a skip of `code`, the floor, or of `docs`, which joins by its own rule, is refused
+    with its fixed why and that reviewer stays; the skip of `behaviour` still stands."""
+    root = _tests_only(tmp_path)
+    _panel_round(
+        root, 1, "- SKIP REVIEW: code: a one-line change\n", SKIP_BEHAVIOUR,
+        "- SKIP REVIEW: docs: no doc changed\n",
+    )  # fmt: skip
+    out = _verdicts(root, capsys)
+    assert out["missing"] == ["code"]
+    assert out["panel"]["refused"] == [
+        {"role": "code", "why": "in [light] reviewers"},
+        {"role": "docs", "why": "joins by its own rule"},
+    ]
+    assert [s["role"] for s in out["panel"]["skipped"]] == ["behaviour"]
+
+
+def test_a_host_s_light_list_is_its_whole_panel(tmp_path, capsys) -> None:
+    """569 R4: with the base branch's `[light] reviewers = ["code", "behaviour"]`, the host's list
+    is the floor, so a skip of `behaviour` is refused and the panel is the host's."""
+    root = _tests_only(tmp_path)
+    _on_base(root, '[light]\nreviewers = ["code", "behaviour"]\n')
+    _panel_round(root, 1, SKIP_BEHAVIOUR)
+    out = _verdicts(root, capsys)
+    # The base's config left in the checkout is in the diff, so `docs` joins by its rule.
+    assert out["missing"] == ["code", "behaviour", "docs"]
+    assert out["panel"]["refused"] == [{"role": "behaviour", "why": "in [light] reviewers"}]
+    assert out["panel"]["skipped"] == [] and "nothing" in out["panel"]["why"]
+
+
+def test_a_change_s_own_factory_toml_never_narrows_its_review_panel(tmp_path, capsys) -> None:
+    """569 D8: `reviewers` and `[light]` are the base branch's, as `[models]` is, so a change's
+    own `factory.toml` narrowing either leaves its panel as the base sets it at both depths, and
+    `config` warns that this checkout's apply once it lands."""
+    own = 'reviewers = ["code"]\n\n[light]\nreviewers = ["code"]\n'
+    root = _light_round(tmp_path / "light", 1, own)
+    out = _verdicts(root, capsys)
+    assert out["depth"] == "light" and "behaviour" in out["missing"], out["missing"]
+    root = _light_round(tmp_path / "full", 1, own)
+    _touch(root, "src/secret/key.py")
+    out = _verdicts(root, capsys)
+    assert out["depth"] == "full", out["depth"]
+    assert set(factory.DEFAULTS["reviewers"]) <= set(out["missing"]), out["missing"]
+    cfg, warnings = factory.load_config(root)
+    assert cfg["reviewers"] == factory.DEFAULTS["reviewers"]
+    assert (cfg["light"]["reviewers"], cfg["light"]["chosen"]) == (["code"], False)
+    read = "is read from the base branch's .sdlc/factory.toml: this checkout's"
+    assert any(w.startswith(f"reviewers {read}") for w in warnings), warnings
+    assert any(w.startswith(f"light {read}") for w in warnings), warnings
+    # With no file in the checkout, or one that won't parse, the base's panel is the run's.
+    _on_base(root, '[light]\nreviewers = ["code", "test"]\n')
+    for text in (None, "reviewers = [\n"):
+        config = root / ".sdlc" / "factory.toml"
+        config.unlink()
+        if text is not None:
+            config.write_text(text, encoding="utf-8")
+        cfg, _ = factory.load_config(root)
+        assert (cfg["light"]["reviewers"], cfg["light"]["chosen"]) == (["code", "test"], True)
+        config.write_text("", encoding="utf-8")
+
+
+def test_a_change_that_drops_the_base_floor_can_skip_no_reviewer(tmp_path, capsys) -> None:
+    """569 R4: the change's own `[light] reviewers = ["behaviour"]` leaves its panel the base's
+    (D8), so the skip of `behaviour` leaves `code`; and a config whose light panel lacks the base
+    branch's floor however it came, handed to `panel_reading()`, refuses every skip with its fixed
+    why, so the run never stands with no reviewer."""
+    root = _tests_only(tmp_path)
+    own = root / ".sdlc" / "factory.toml"
+    own.write_text('[light]\nreviewers = ["behaviour"]\n', encoding="utf-8")
+    _panel_round(root, 1, SKIP_BEHAVIOUR)
+    out = _verdicts(root, capsys)
+    assert out["depth"] == "light" and "code" in out["reviewers"], out["reviewers"]
+    cfg = factory.load_config(root)[0]
+    cfg["light"] = {"reviewers": ["behaviour"], "rounds": 2, "chosen": True}
+    folder = root / ".sdlc" / "work" / NAME
+    reading = factory.panel_reading(root, folder, cfg, 1, 1)
+    assert reading["skipped"] == []
+    assert reading["refused"] == [
+        {"role": "behaviour", "why": "the run's light panel lacks the base branch's floor"}
+    ]
+    assert "lacks the base branch's floor (code)" in reading["why"], reading["why"]
+
+
+@pytest.mark.parametrize("case", ["no record", "unvouched", "unread", "nothing skippable"])
+def test_a_panel_that_can_t_be_read_runs_today_s(tmp_path, capsys, case) -> None:
+    """569 R5: no record, an unvouched one, an `UNREAD:` one, or nothing skippable: the run's
+    reviewers are today's light panel, and `panel.why` names which held."""
+    root = _tests_only(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    record = folder / "build" / "round-1.panel.md"
+    if case == "no record":
+        _panel_round(root, 1, SKIP_BEHAVIOUR, record=False)
+    elif case == "unvouched":
+        _panel_round(root, 1, SKIP_BEHAVIOUR, record=False)
+        record.write_text("SKIP: behaviour: written by hand\n", encoding="utf-8")
+    elif case == "unread":
+        _panel_round(root, 1, SKIP_BEHAVIOUR, "- SKIP REVIEW: behaviour\n")
+        assert record.read_text(encoding="utf-8").startswith("UNREAD: ")
+    else:
+        _on_base(root, '[light]\nreviewers = ["code", "behaviour"]\n')
+        _panel_round(root, 1)
+    out = _verdicts(root, capsys)
+    # The base's config left in the checkout is in the diff, so `docs` joins by its rule.
+    today = ["code", "behaviour", *(["docs"] if case == "nothing skippable" else [])]
+    assert (out["depth"], out["missing"]) == ("light", today), case
+    assert out["panel"]["skipped"] == [], case
+    said = {
+        "no record": "no build/round-1.panel.md",
+        "unvouched": "isn't vouched",
+        "unread": "didn't read",
+        "nothing skippable": "nothing in this run's light panel",
+    }
+    assert said[case] in out["panel"]["why"], out["panel"]["why"]
+
+
+def test_a_full_run_never_reads_the_panel(tmp_path, capsys) -> None:
+    """569 R6: a diff touching a `[review] sensitive` path runs every full reviewer, whatever
+    round 1's report skips, and its panel is empty."""
+    root = _change(tmp_path, 1, "build", config=LISTED)
+    _touch(root, "src/secret/key.py")
+    _panel_round(root, 1, SKIP_BEHAVIOUR)
+    out = _verdicts(root, capsys)
+    assert (out["depth"], out["missing"]) == ("full", [*FULL, "docs"])
+    assert out["panel"] == {"skipped": [], "refused": [], "why": None}
+
+
+def _kept_light(root: Path, n: int, *roles: str) -> None:
+    """Light round `n` reviewed by `roles`, `code` asking for a change the arbiter kept."""
+    _review(root, n, "code", "VERDICT: CHANGES", f"tests/test_a.py:1: fix {n}")
+    for role in roles:
+        _review(root, n, role, "VERDICT: PASS")
+    _verified(root, n, kept=[f"code: tests/test_a.py:1: fix {n}"])
+
+
+def test_a_later_report_s_skips_are_never_read(tmp_path, capsys) -> None:
+    """569 R7: the panel is the run's first report's; round 2's skip of `test`, even with a
+    vouched record beside it, leaves `test` expected."""
+    root = _tests_only(tmp_path, 2)
+    _panel_round(root, 1)
+    _kept_light(root, 1, "test", "behaviour")
+    _panel_round(root, 2, SKIP_TEST)
+    out = _verdicts(root, capsys)
+    assert (out["round"], out["missing"]) == (2, ["code", "test", "behaviour"]), out["missing"]
+
+
+def test_a_restart_reads_its_own_first_round_s_record(tmp_path, capsys) -> None:
+    """569 R7: after a restart the restart round's record decides: round 1 skipped `behaviour`,
+    the restart's round 3 skips nothing, so round 3 expects `behaviour`."""
+    root = _tests_only(tmp_path, 1, "test")
+    folder = root / ".sdlc" / "work" / NAME
+    _panel_round(root, 1, SKIP_BEHAVIOUR)
+    _kept_light(root, 1)
+    _build_report(root, 2)
+    _kept_light(root, 2)
+    (folder / "decision.md").write_text(RECONSIDERED, encoding="utf-8")
+    code, out = _run(capsys, factory.cmd_restart, root, "008", None)
+    assert code == 0, out
+    _panel_round(root, 3)
+    out = _verdicts(root, capsys)
+    assert (out["round"], out["missing"]) == (3, ["code", "behaviour"]), out
+    assert "round 3's report skips no reviewer" in out["panel"]["why"]
+
+
+def test_a_skipped_panel_judges_beyond_against_the_panel_before_skips(tmp_path, capsys) -> None:
+    """569 R8: round 1 skipped `behaviour`, which replied anyway: round 2 is still light, since
+    `beyond` reads the panel before skips; a round that ran `security` makes the run full."""
+    root = _tests_only(tmp_path)
+    _panel_round(root, 1, SKIP_BEHAVIOUR)
+    _kept_light(root, 1, "behaviour")
+    _build_report(root, 2)
+    out = _verdicts(root, capsys)
+    assert (out["depth"], out["round"], out["missing"]) == ("light", 2, ["code"]), out["why"]
+    _review(root, 1, "security", "VERDICT: PASS")
+    out = _verdicts(root, capsys)
+    assert out["depth"] == "full" and "never lightens" in out["why"]
+
+
+def _skip_record(root: Path, n: int, text: str) -> None:
+    """Round `n`'s panel record holding `text`, vouched, as `record_panel()` would write it."""
+    folder = root / ".sdlc" / "work" / NAME
+    path = factory.panel_path(folder, n)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    factory._vouch(root, folder, path, text)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def test_an_answered_round_narrows_from_the_skipped_panel(tmp_path, capsys, monkeypatch):
+    """569 R9: a round only answers wrote narrows from the panel the builder laid out, so a
+    reviewer round 1 skipped is never brought back by the answer's round."""
+    root = _change(tmp_path, config=LISTED)
+    _skip_record(root, 1, "SKIP: behaviour: only a fixture changed\n")
+    _answered_round(root, capsys, monkeypatch, "src/b.py")
+    out = _verdicts(root, capsys)
+    assert out["depth"] == "light" and out["answered"]["narrowed"] is True, out["why"]
+    assert out["round"] == 2 and "code" in out["missing"] and "test" in out["missing"]
+    assert "behaviour" not in out["missing"], out["missing"]
+
+
+def test_a_docs_round_stays_the_docs_reviewer_alone(tmp_path, capsys) -> None:
+    """569 R9: a light run's docs round is reviewed by `docs` alone, whatever its first report
+    skipped."""
+    root = _docs_run(tmp_path, capsys, [README_KEPT])
+    _skip_record(root, 1, "SKIP: behaviour: only prose changed\n")
+    _docs_rework(root, capsys, "README.md")
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["round"], out["missing"]) == ("review", 3, ["docs"]), out
+    assert out["depth"] == "light", out["why"]
+
+
+def test_a_resolved_conflict_s_landing_runs_the_panel_before_skips(tmp_path, capsys) -> None:
+    """569 R9: the build rounds ran `code` alone, but after a resolved conflict the landing round
+    expects the panel before the builder's skips, whose reasons never read the resolver's code."""
+    root = _tests_only(tmp_path, 2)
+    folder = root / ".sdlc" / "work" / NAME
+    _panel_round(root, 1, SKIP_BEHAVIOUR, SKIP_TEST)
+    assert _verdicts(root, capsys)["missing"] == ["code"]
+    (folder / "reviews" / "land-1").mkdir(parents=True)
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "land-resolved").write_text("", encoding="utf-8")
+    _, out = _run(capsys, factory.landing.cmd_land_verdicts, root, "008")
+    assert out["missing"] == ["code", "test", "behaviour"], out
+
+
+def test_the_build_question_names_what_the_builder_may_skip(tmp_path, capsys) -> None:
+    """569 R13: with a sensitive list and the default `[light]`, the light parenthesis names the
+    reviewers the builder's first report may skip; with a host's own `[light] reviewers` nothing
+    is skippable, and it reads as before."""
+    config = '[commands]\ncheck = "./check.sh"\n\n[review]\nsensitive = ["src/auth/"]\n'
+    root = _change(tmp_path / "default", 1, "plan", config=config)
+    assert (
+        "(or code and behaviour in up to 2 rounds, less any of behaviour its builder's first "
+        "report skips with a reason, plus one docs-only round" in _question(root, capsys)
+    )
+    root = _change(tmp_path / "host", 1, "plan", config=config)
+    _on_base(root, '[light]\nreviewers = ["code", "behaviour"]\n')
+    said = _question(root, capsys)
+    assert "(or code and behaviour in up to 2 rounds, plus one docs-only round" in said, said
+    assert "less any of" not in said and "less any of" not in _preview(root, capsys)["preview"]
+
+
+def test_the_run_digest_holds_what_the_builder_may_skip(tmp_path) -> None:
+    """569 R13: `start`'s `light` carries `skippable`, which the run's digest hashes, so a run
+    approved before this change reads as changed and is asked again."""
+    root = _change(tmp_path, 1, "plan", config=LISTED)
+    fields = factory._run_fields(root, 1)
+    assert "light" in factory.RUN_KEYS and fields["light"]["skippable"] == ["behaviour"]
+    before = {**fields, "light": {k: v for k, v in fields["light"].items() if k != "skippable"}}
+    assert factory.run_digest(fields, None, ["src/secret/"]) != factory.run_digest(
+        before, None, ["src/secret/"]
+    )
+
+
+def _first_prompt(root: Path, capsys, monkeypatch) -> str:
+    """The prompt `agent --task build` sends a stand-in builder session."""
+    seen: list[str] = []
+
+    def session(argv, cwd):
+        seen.append(argv[argv.index("-p") + 1])
+        return 0, ["Built it.\n" + EVIDENCE], None, None, said_calls("Built it.\n" + EVIDENCE)
+
+    monkeypatch.setattr(factory, "_claude", session)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 0, out
+    return seen[-1]
+
+
+def test_the_first_build_prompt_names_what_may_be_skipped(tmp_path, capsys, monkeypatch):
+    """569 R14: the run's first build prompt names the skippable reviewers and the line's shape
+    when there are any, and says nothing about skipping when there are none: a host's own
+    `[light] reviewers`, or no sensitive list."""
+    root = _change(tmp_path / "default", 1, "plan", config=LISTED)
+    prompt = _first_prompt(root, capsys, monkeypatch)
+    assert (
+        "any of behaviour whose review" in prompt and "`- SKIP REVIEW: <reviewer>: <why>`" in prompt
+    )
+    root = _change(tmp_path / "host", 1, "plan", config=LISTED)
+    _on_base(root, '[light]\nreviewers = ["code", "behaviour"]\n')
+    assert "SKIP REVIEW" not in _first_prompt(root, capsys, monkeypatch)
+    root = _change(tmp_path / "unlisted", 1, "plan")
+    assert "SKIP REVIEW" not in _first_prompt(root, capsys, monkeypatch)

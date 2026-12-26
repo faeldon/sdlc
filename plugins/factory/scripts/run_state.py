@@ -230,6 +230,8 @@ def loop_state(
     out.update(exhausted=False, stuck=stuck, untestable=untestable, ran_out=ran_out)
     out["person"] = factory.person_steps(folder)
     out.update({k: run[k] for k in ("depth", "sensitive", "why", "reviewers")})
+    # The panel the builder laid out (569 R10): empty at the full depth.
+    out["panel"] = {k: run["panel"][k] for k in ("skipped", "refused", "why")}
     out["limit"] = first - 1 + run["rounds"] + (1 if docs else 0)
     out["first"] = first
     out["restart"] = restart

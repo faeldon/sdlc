@@ -19,6 +19,7 @@ from factory_helpers import (
     _build_report,
     _change,
     _git,
+    _on_base,
     _review,
     _run,
     _touch,
@@ -78,10 +79,7 @@ def test_an_untagged_docs_finding_is_context() -> None:
 def test_docs_is_never_chosen_in_a_reviewers_list(tmp_path) -> None:
     """R3: named in either list, it warns and is dropped."""
     root = _change(tmp_path)
-    (root / ".sdlc").mkdir(exist_ok=True)
-    (root / ".sdlc" / "factory.toml").write_text(
-        'reviewers = ["code", "docs"]\n[light]\nreviewers = ["docs", "code"]\n', encoding="utf-8"
-    )
+    _on_base(root, 'reviewers = ["code", "docs"]\n[light]\nreviewers = ["docs", "code"]\n')
     cfg, warnings = factory.load_config(root)
     assert cfg["reviewers"] == ["code"] and cfg["light"]["reviewers"] == ["code"]
     assert "'docs' joins on its own, never in reviewers" in warnings
@@ -237,8 +235,7 @@ def test_the_round_expects_docs_whatever_the_lists_say(tmp_path, capsys) -> None
     """R4, R11: a host whose `reviewers` is `code` alone still has its docs checked, and a round
     is complete only with the docs review."""
     root = _change(tmp_path)
-    (root / ".sdlc").mkdir(exist_ok=True)
-    (root / ".sdlc" / "factory.toml").write_text('reviewers = ["code"]\n', encoding="utf-8")
+    _on_base(root, 'reviewers = ["code"]\n')
     _touch(root, "src/a.py")
     _build_report(root, 1)
     out = _verdicts(root, capsys)

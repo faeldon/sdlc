@@ -79,7 +79,7 @@ def test_ui_reviewers_are_never_chosen_and_the_table_is_the_base_branch_s(tmp_pa
     )
     cfg, warnings = factory.load_config(root)
     assert cfg["ui"]["paths"] == ["web/"], "a change can't point the UI review elsewhere"
-    assert cfg["reviewers"] == ["code"]
+    assert cfg["reviewers"] == FULL, "a change can't choose its own reviewers either (569 D8)"
     assert any("'ui' joins on its own" in w for w in warnings)
     assert any("ui is read from the base branch" in w for w in warnings)
     table, wrong = factory._ui_table({"timeout": "soon", "widths": [[1, 2, 3]], "colour": 1})

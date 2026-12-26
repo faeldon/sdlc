@@ -2075,6 +2075,28 @@ def _approval(rec: dict | None) -> str:
     return by if by in ("person", "auto", "autopilot") else "unrecorded"
 
 
+# Which review panel a closed change ran under (569 R15), from its own commit's records
+# (`run_records.pipeline_counts()`): `chosen`, a light run with a skip its builder laid out that
+# stood; `light`, a light run without one; `full`, a run at the full depth; `by hand`, no factory
+# run; `unrecorded`, a factory run whose depth no record holds, or a change history doesn't hold.
+# Never folded into another.
+PANELS = ("chosen", "light", "full", "by hand", "unrecorded")
+
+
+def _panel(rec: dict | None, counts: dict | None) -> str:
+    """A closed change's `PANELS` class, from its history record `rec` and what its commit's run
+    records read as (`counts`, None for a change built by hand), never guessed."""
+    if rec is None:
+        return "unrecorded"
+    if counts is None:
+        return "by hand"
+    if counts.get("depth") == "full":
+        return "full"
+    if counts.get("depth") == "light":
+        return "chosen" if counts.get("skipped") else "light"
+    return "unrecorded"
+
+
 def _hand(rec: dict | None) -> str:
     """A closed change's `HANDS` class, from its trailers' `by_hand`."""
     marked = ((rec or {}).get("metrics") or {}).get("by_hand")
@@ -2610,6 +2632,18 @@ def _approval_text(bugs: dict | None) -> str:
     rows = [[a, *(rate.get(a, {}).get(k) for k in ("escapes", "changes", "rate"))]
             for a in APPROVALS]  # fmt: skip
     return "\n\n" + _table(["Introduced by a change approved by", "Escapes", "Changes", "Rate"],
+                            rows)  # fmt: skip
+
+
+def _panel_text(bugs: dict | None) -> str:
+    """The escape rate by the review panel the introducing change ran under (569 R15), a row
+    each of `PANELS`; nothing before the split existed."""
+    rate = ((bugs or {}).get("rate") or {}).get("window", {}).get("by_panel")
+    if not rate:
+        return ""
+    rows = [[p, *(rate.get(p, {}).get(k) for k in ("escapes", "changes", "rate"))]
+            for p in PANELS]  # fmt: skip
+    return "\n\n" + _table(["Introduced by a change reviewed by", "Escapes", "Changes", "Rate"],
                             rows)  # fmt: skip
 
 
@@ -3648,7 +3682,8 @@ def render_report(
         + _sources_text(process.get("review_sources") or {},
                           process.get("landing_catches"), w)
         + _by_hand_text(process.get("by_hand"), figures.get("bugs"))
-        + _approval_text(figures.get("bugs")),  # fmt: skip
+        + _approval_text(figures.get("bugs"))
+        + _panel_text(figures.get("bugs")),  # fmt: skip
 
         "cycle": unmeasured, "time": unmeasured, "capacity": unmeasured,
         "spend": _spend_text(spend, w["closed"]),
@@ -5687,9 +5722,21 @@ def bugs_retro(home: Path, cfg: dict, since: dict | None, changes: list[dict], t
     # And who approved its landing (493), `unrecorded` for one history doesn't hold.
     approval_of = {by: _approval(history.get(introducer(by) or "")) for _, by in attributed}
 
+    # And which review panel it ran under (569 R15), each change's records read once.
+    panels: dict[str, str] = {}
+
+    def panel_of(name: str | None) -> str:
+        if name not in panels:
+            rec = history.get(name or "")
+            counts = sdlc.run_records.pipeline_counts(*_records_at(home, rec)) if rec else None
+            panels[name] = _panel(rec, counts)
+        return panels[name]
+
+    panel_by = {by: panel_of(introducer(by)) for _, by in attributed}
+
     def window_rate(
         first: str | None, last: str | None, closed: int, way: str | None = None,
-        hand: str | None = None, approval: str | None = None,
+        hand: str | None = None, approval: str | None = None, panel: str | None = None,
     ):  # fmt: skip
         n = sum(
             (first is None or r >= first)
@@ -5697,6 +5744,7 @@ def bugs_retro(home: Path, cfg: dict, since: dict | None, changes: list[dict], t
             and (way is None or way_of[by] == way)
             and (hand is None or hand_of[by] == hand)
             and (approval is None or approval_of[by] == approval)
+            and (panel is None or panel_by[by] == panel)
             for r, by in attributed
         )
         return {"escapes": n, "changes": closed, "rate": round(n / closed, 2) if closed else None}
@@ -5714,6 +5762,12 @@ def bugs_retro(home: Path, cfg: dict, since: dict | None, changes: list[dict], t
     now["by_approval"] = {
         a: window_rate(start, None, sum(_approval(c) == a for c in changes), approval=a)
         for a in APPROVALS
+    }
+    # And by the review panel the introducing change ran under, over that class's changes (569
+    # R15): the measure of a builder laying out its own light review.
+    now["by_panel"] = {
+        p: window_rate(start, None, sum(panel_of(c["name"]) == p for c in changes), panel=p)
+        for p in PANELS
     }
     bounds = sdlc.retrospectives(home, trunk)
     before = None

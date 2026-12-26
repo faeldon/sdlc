@@ -1693,7 +1693,9 @@ or to now while it runs) and what its agents cost (`$4.12`, the API-equivalent f
 minutes on hover), then `quiet 2d` once nothing has touched it for as long as `/sdlc:status` calls
 a change quiet (`quiet` alone if nothing ever has). A change the factory ran on (its folder holds
 `runs/`) adds its rounds as one block of rows, each build round `B<n>` and each landing round
-`L<n>`, a row's cells its build, gate, `reviews <k>/<n>` (each reviewer's verdict on hover),
+`L<n>`, a row's cells its build, gate, `reviews <k>/<n>` (each reviewer's verdict on hover;
+`reviews <k>/<n>, builder skipped <reviewers>` on the round under way when the run's builder left
+reviewers out of its light panel, each skip's reason on hover),
 arbitrate and rework, each said `✓`, `now:` or nothing, and a `→ now: <step>` line under them.
 A round that sent work back keeps its `✓` but draws its reviews cell in the changes tone when
 any reviewer said CHANGES, and its arbitrate cell when the arbiter kept any, as the table's
@@ -2445,7 +2447,11 @@ window (with `window.by_way`, the same rate for each way: the bugs whose introdu
 built that way, over that way's changes closed in the window, null with none, and
 `window.by_approval`, the same for who approved the introducing change's landing, from its
 `Sdlc-Landed: by=`: `person`, `auto`, `autopilot`, `shipped` when its commit has no
-`Sdlc-Landed`, or `unrecorded` when history holds no `Close` for it, never folded together) and
+`Sdlc-Landed`, or `unrecorded` when history holds no `Close` for it, never folded together, and
+`window.by_panel`, the same for the review panel the introducing change ran under, from its
+commit's factory records: `chosen` for a light run whose builder skipped a reviewer and the skip
+stood, `light` for one without, `full`, `by hand` with no factory run, or `unrecorded` for a run
+with no depth recorded or a change history doesn't hold) and
 the one
 between the two retrospectives before it, by the bugs' reported dates, with a `trend` of `up`,
 `down`, `flat`, or `unknown` when either window has fewer than five closed changes, and

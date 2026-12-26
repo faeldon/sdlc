@@ -634,6 +634,16 @@ def warnings_by_check(checks: list[dict], warnings: list[str]) -> dict[str, str]
     return out
 
 
+def skipped_reviewers(folder: Path) -> list[dict]:
+    """The reviewers the run's builder skipped that stood (569 R12), each `{"role", "why"}`, from
+    the `SKIPPED:` lines of the run's last reading, `runs/step.md`; none without one."""
+    try:
+        text = (folder / factory.run_records.STEP).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    return (factory.run_records.read_step(text) or {}).get("skipped") or []
+
+
 def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | None = None) -> dict:
     """What the batch's yes approves for change `folder`, each part empty when it has none: its
     acceptance checks, each `passed` when its accept record is a vouched, current `PASS`
@@ -649,8 +659,10 @@ def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | No
     `- CONFIRM:` reason, each None when it has none), the defaults the approver settled, each
     with its reason, never among those to confirm, the `How to recover:` lines its commit will
     carry, and, read from its worktree `root` with `cfg`, the agents' nits to file as `[nit]`
-    entries (`nit_findings()`'s `file`, with the line the question shows of each); and for an
-    ESCALATE, how each of its reasons was cleared (`escalation_lines()`)."""
+    entries (`nit_findings()`'s `file`, with the line the question shows of each); the reviewers
+    its builder's panel skipped, each with its reason (`skipped_reviewers()`, 569 R12): shown,
+    never a risk signal; and for an ESCALATE, how each of its reasons was cleared
+    (`escalation_lines()`)."""
     proposed, recover = read_proposals(folder)
     notes = note_items(folder)
     undone = []
@@ -715,6 +727,9 @@ def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | No
                     if d["settled"]],
         "recover": [recover_item(subject, way) for subject, way in recover],
         "nits": nits,
+        # The reviewers the build rounds left out on the builder's word (569 R12), as the run's
+        # last reading recorded them: shown alone, never a signal.
+        "skipped": skipped_reviewers(folder),
         "escalations": escalation_lines(root or folder.parents[2], folder, ledger),
         # The approver's notes to see at the landing (465 R1, R3), and each look the person asked
         # to file (R7).
@@ -857,7 +872,8 @@ def land_shown(batch: list[dict]) -> str:
 def land_blocks(batch: list[dict]) -> list[str]:
     """Each change's block of what the batch's question calls `as shown`, for the dialog to show
     beside its yes: each change by its name and intent's title, its approver's impact (or none
-    proposed) right under it (275 R1), then each part `land_parts()` gives it, only those it
+    proposed) right under it (275 R1), the reviewers its builder skipped with their reasons on
+    one `Review:` line (569 R12), then each part `land_parts()` gives it, only those it
     has: its checks (one that sets its own limit saying it, 529 R16, each passed one saying so,
     and a check's `warning` on the line after its command, 511 R7), its person's steps, its cases
     and their cap, the host's probe's signal (`Host's probe:`, 365 R9), its deploy and the base's
@@ -880,6 +896,9 @@ def land_blocks(batch: list[dict]) -> list[str]:
         lines.append(
             f"  Impact: {impact} (its approver's)" if impact else "  Impact: none proposed"
         )
+        if skipped := c.get("skipped"):
+            said = ", ".join(f"{s['role']} ({s['why']})" for s in skipped)
+            lines.append(f"  Review: the builder skipped {said}")
         lines += listed("Acceptance checks", [
             f"{k['name']}: {k['command']}{limit_said(k)}"
             + (" (passed on the build as it stands)" if k.get("passed") else "")
@@ -3961,6 +3980,17 @@ def _land_verdicts_step(root: Path, ident: str, record: bool) -> int:
     return factory.emit(out)
 
 
+def unskipped(run: dict) -> list[str]:
+    """The run's reviewers with the builder's skipped ones put back (569 R9), in `REVIEWERS`
+    order: a resolved conflict's landing round, whose code the builder's reasons never read. A
+    run with no skips keeps its reviewers as they are, in its own order."""
+    gone = [s["role"] for s in ((run.get("panel") or {}).get("skipped")) or []]
+    if not gone:
+        return list(run["reviewers"])
+    wanted = {*run["reviewers"], *gone}
+    return [r for r in factory.run_records.REVIEWERS if r in wanted]
+
+
 def land_verdict(root: Path, folder: Path, cfg: dict, n: int, settled: bool = False) -> dict:
     """Landing round `n`'s verdicts and the step it takes next, as `land-verdicts` emits them for
     the round under way: the one reading of whether a landing review passed, which
@@ -3973,7 +4003,8 @@ def land_verdict(root: Path, folder: Path, cfg: dict, n: int, settled: bool = Fa
     # file is read as none, since the landing never edits code.
     resolved = (folder / "runs" / "land-resolved").is_file()
     rounds, _, run = factory._rounds_at_depth(root, folder, cfg)
-    wanted = list(run["reviewers"]) if resolved else ["behaviour"]
+    # The panel before the builder's skips (569 R9): its reasons never covered the resolver's code.
+    wanted = unskipped(run) if resolved else ["behaviour"]
     problems = []
     # Kept apart as they're added, by the role that mends each, as `loop_state()` keeps them: a
     # missing `## Evidence`, no verdict read (lines that disagree, or none at all, 301), the

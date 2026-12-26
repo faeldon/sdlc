@@ -8311,3 +8311,73 @@ def test_a_change_that_turns_pr_mode_on_is_named_at_its_landing(tmp_path, capsys
     (entry,) = out["batch"]
     assert entry.get("commands") == [{"key": "git.land", "base": "unset", "lands": '"pr"'}]
     assert out["clear"] is False and "git.land" in out["shown"]
+
+
+# ---------------------------------------------------------------- the builder's panel (569)
+
+
+def test_the_shown_text_names_the_reviewers_the_builder_skipped() -> None:
+    """569 R12: a change whose build rounds ran a skipped panel has one `Review:` line under its
+    impact, each skip with its reason; a change without skips has none."""
+    skipped = [{"role": "behaviour", "why": "only README prose changed"},
+               {"role": "test", "why": "no requirement's test changed"}]  # fmt: skip
+    assert factory.landing.land_shown([_entry("007-a", skipped=skipped), _entry("008-b")]) == (
+        "007-a\n"
+        "  Impact: none proposed\n"
+        "  Review: the builder skipped behaviour (only README prose changed), test (no "
+        "requirement's test changed)\n\n"
+        "008-b\n"
+        "  Impact: none proposed"
+    )
+
+
+def _light_ready(root: Path, slug: str, skip: bool) -> Path:
+    """A ready Tier 1 change at the light depth (the base lists `src/secret/`), its one build
+    round reviewed by `code` and `docs`, and by `behaviour` too unless its builder's first
+    report skipped it, its panel record vouched."""
+    tree = _ready(root, slug, f"{slug}'s one", reviewed=False)
+    folder = tree / ".sdlc" / "work" / tree.name
+    (folder / "build").mkdir()
+    line = "- SKIP REVIEW: behaviour: only README prose changed\n" if skip else ""
+    (folder / "build" / "round-1.md").write_text(f"Built.\n{line}", encoding="utf-8")
+    factory.record_panel(tree, folder, folder / "build" / "round-1.md")
+    hashes = factory._tree_hashes(tree, "main")
+    factory.snapshot_path(folder, 1).write_text(
+        "".join(f"{digest}  {p}\n" for p, digest in hashes.items()), encoding="utf-8"
+    )
+    (folder / "reviews" / "round-1").mkdir(parents=True)
+    for role in ("code", "docs", *(() if skip else ("behaviour",))):
+        reply = folder / "reviews" / "round-1" / f"{role}.md"
+        reply.write_text(_verdict(role), encoding="utf-8")
+        _recorded(reply)
+    return tree
+
+
+@needs_uv
+def test_a_skipped_panel_is_shown_at_the_landing_and_never_a_signal(tmp_path, capsys) -> None:
+    """569 R12: `land-check` shows the skip under the change and names no new risk signal: a
+    change whose builder skipped `behaviour` is `clear` exactly as the same change reviewed by
+    the whole light panel is."""
+    clears = {}
+    for skip in (False, True):
+        (tmp_path / f"skip-{skip}").mkdir()
+        root = _repo(tmp_path / f"skip-{skip}")
+        (root / ".sdlc").mkdir()
+        (root / ".sdlc" / "config.toml").write_text(
+            '[review]\nsensitive = ["src/secret/"]\n', encoding="utf-8"
+        )
+        _git(root, "add", "-A")
+        _git(root, "commit", "-q", "-m", "sensitive")
+        tree = _light_ready(root, "first", skip)
+        # The run's last reading, recorded as the loop records each (`runs/step.md`).
+        head = _git(tree, "rev-parse", "--short", "HEAD")
+        _run(capsys, factory.cmd_verdicts, tree, tree.name[:3], head, True)
+        step = (tree / ".sdlc" / "work" / tree.name / factory.run_records.STEP).read_text()
+        assert ("SKIPPED: behaviour:" in step) is skip, step
+        code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+        assert code == 0, batch
+        [entry] = batch["batch"]
+        clears[skip] = (batch["clear"], entry["signals"])
+        said = "  Review: the builder skipped behaviour (only README prose changed)"
+        assert (said in factory.landing.land_shown(batch["batch"])) is skip, tree.name
+    assert clears[True] == clears[False] == (True, []), clears

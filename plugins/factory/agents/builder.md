@@ -330,6 +330,17 @@ line then. Never edit `spec.md` yourself. A Tier 1 change, and any later round, 
   - WHY: it is judged by eye, and the repo has no screenshot check
 ```
 
+**The light review your diff needs.** When the prompt for a run's first round (round 1, or a
+restart's or an upgrade's) names reviewers you may leave out, each one this diff's review doesn't
+need is one line, `- SKIP REVIEW: <reviewer>: <why>`, the why saying what in the diff makes that
+review needless (`- SKIP REVIEW: behaviour: only README prose and a test's fixture changed`). The
+script reads these lines from the run's first report alone, and only at the light depth: a later
+round's lines are never read, a diff that touches a sensitive path runs every reviewer, and a skip
+of a floor reviewer (`code`, or any the host's `[light] reviewers` lists) or of one that joins by
+its own rule (`docs`, `ui`, `ux`) is refused. A line with no reason, or naming no reviewer, leaves
+the whole panel. Leaving a reviewer in costs a review; leaving one out wrongly costs an escape, so
+when unsure write no line. Each skip is shown to the person, with its reason.
+
 **End it with `## Evidence`:** cite each command your claims rest on, as `$ <command>`, and cite a
 green run. The script reads each exit from your session, and its record keeps each command's exit
 and the last 20 lines of its output. Pipe what you like while you work, but cite a command only if

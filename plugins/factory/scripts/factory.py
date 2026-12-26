@@ -1051,12 +1051,12 @@ def _load_config(root: Path, text: str | None) -> tuple[dict, list[str]]:
     path = root / CONFIG_FILE
     if text is None:
         if not path.is_file():
-            return cfg, warnings
+            return cfg, [*warnings, *_base_panel(root, {}, cfg)]
         text = path.read_text(encoding="utf-8")
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
-        return cfg, [*warnings, f"{CONFIG_FILE} won't parse: {e}"]
+        return cfg, [*warnings, *_base_panel(root, {}, cfg), f"{CONFIG_FILE} won't parse: {e}"]
     if not removed:
         warnings += _removed_warnings(root, data, text)
     warnings += [
@@ -1069,6 +1069,7 @@ def _load_config(root: Path, text: str | None) -> tuple[dict, list[str]]:
     else:
         warnings += [f"unknown key light.{key}" for key in table if key not in light]
         cfg["light"]["chosen"] = _depth_keys(table, cfg["light"], "light.", warnings)
+    warnings += _base_panel(root, data, cfg)
     if "models" in data and data.get("models") != base_models:
         warnings.append(
             f"models is read from the base branch's {CONFIG_FILE.as_posix()}: this checkout's "
@@ -1138,6 +1139,33 @@ def _base_factory(root: Path) -> dict:
         return tomllib.loads(text or "")
     except tomllib.TOMLDecodeError:
         return {}
+
+
+def _base_panel(root: Path, data: dict, cfg: dict) -> list[str]:
+    """Set `cfg`'s `reviewers` and `[light]` to the base branch's (569 D8), as `[models]` is, so a
+    change's own `factory.toml` can't narrow its review panel at either depth; `rounds` stays this
+    checkout's. This checkout's values were checked into `cfg` first, each bad one warned of
+    there; the base's are read the same way, their warnings left to a checkout of the base. One
+    warning for each of the two this checkout sets otherwise than the base."""
+    base = _base_factory(root)
+    panel = {"reviewers": list(DEFAULTS["reviewers"]), "rounds": cfg["rounds"]}
+    _depth_keys({k: base[k] for k in ("reviewers",) if k in base}, panel, "", [])
+    light = {"reviewers": list(DEFAULTS["light"]["reviewers"]),
+             "rounds": DEFAULTS["light"]["rounds"], "chosen": False}  # fmt: skip
+    table = base.get("light", {})
+    if isinstance(table, dict):
+        light["chosen"] = _depth_keys(table, light, "light.", [])
+    warnings = [
+        f"{key} is read from the base branch's {CONFIG_FILE.as_posix()}: this checkout's "
+        f"{shown} applies once it lands"
+        for key, shown, ours, theirs in (
+            ("reviewers", "reviewers", cfg["reviewers"], panel["reviewers"]),
+            ("light", "[light]", cfg["light"], light),
+        )
+        if key in data and ours != theirs
+    ]
+    cfg["reviewers"], cfg["light"] = panel["reviewers"], light
+    return warnings
 
 
 def _models(table: object) -> tuple[dict, list[str]]:
@@ -1466,6 +1494,31 @@ def light_reviewers(cfg: dict, tier: int | None) -> list[str]:
     return [r for r in run_records.REVIEWERS if r in wanted]
 
 
+def skippable_reviewers(cfg: dict, tier: int | None) -> list[str]:
+    """The light panel's reviewers a run's builder may leave out (569): `light_reviewers()` less
+    its floor, `[light] reviewers` as `cfg` resolves it, so none once a host set the list, and
+    never a reviewer that joins by its own rule (`JOINING`), which neither list holds."""
+    floor = set(cfg["light"]["reviewers"])
+    return [r for r in light_reviewers(cfg, tier) if r not in floor]
+
+
+def light_fields(cfg: dict, tier: int | None) -> dict:
+    """`start`'s `light` for a change at `tier`: `[light]` as `cfg` resolves it, its `reviewers`
+    as `depth()` will expect them and the `skippable` ones (569 R13), which the run's digest
+    hashes with the rest of `RUN_KEYS`."""
+    return {**cfg["light"], "reviewers": light_reviewers(cfg, tier),
+            "skippable": skippable_reviewers(cfg, tier)}  # fmt: skip
+
+
+def base_config(root: Path) -> dict:
+    """`factory.toml` as the base branch holds it, over the defaults, so a change's own copy never
+    sets what its run approves or lightens: `_run_fields()`' reading, and the light panel's floor
+    (`panel_reading()`, 569). The defaults with no base branch or no file there."""
+    base = _base(root)
+    text = (_git(root, "show", f"{base}:{CONFIG_FILE.as_posix()}") if base else None) or ""
+    return load_config(root, text=text)[0]
+
+
 def change_tier(folder: Path) -> int | None:
     """The tier `intent.md` gives, or None when there is none that reads as a number."""
     path = folder / "intent.md"
@@ -1764,8 +1817,9 @@ def depth(
     which reviewers the light depth expects (`light_reviewers()`), never which depth runs, so a
     Tier 2's own test reviewer never counts as beyond `[light]`. Round `excused`, a light run's
     docs round (`docs_round()`), never counts as beyond `[light]` (271); round `strayed`, a docs
-    round whose build left the docs, makes the run full before any reviewer has read it. Writes
-    nothing."""
+    round whose build left the docs, makes the run full before any reviewer has read it. `beyond`
+    is judged against the light panel before the builder's skips (`panel_reading()`, 569 R8),
+    so a skipped reviewer that replied anyway never deepens a run. Writes nothing."""
 
     def place(n: int) -> int:
         return n - max((s for s in starts if s <= n), default=1) + 1
@@ -2165,16 +2219,14 @@ def _run_fields(
     `folder`, each role's effort and the builder's Fable as `start` reads them (454 R12): on Fable
     when `fable` (`--model fable`, shown before its record) or the folder's record names the run,
     `fable` then its `chosen`, `round` and `roles`, else None."""
-    base = _base(root)
-    text = (_git(root, "show", f"{base}:{CONFIG_FILE.as_posix()}") if base else None) or ""
-    cfg, _ = load_config(root, text=text)
+    cfg = base_config(root)
     first = next_first(folder)
     chosen = fable or (folder is not None and fable_recorded(root, folder, first))
     models_at, efforts_at = run_models(root, folder, cfg, tier, chosen)
     offer = {"chosen": True, "round": first, "roles": list(FABLE_ROLES)} if chosen else None
     return {
         "tier": tier, "reviewers": cfg["reviewers"], "rounds": cfg["rounds"],
-        "light": {**cfg["light"], "reviewers": light_reviewers(cfg, tier)},
+        "light": light_fields(cfg, tier),
         "models_at": models_at, "max_runs": max_runs(cfg), "mode": cfg["mode"], "ui": cfg["ui"],
         "efforts_at": efforts_at, "fable": offer,
     }  # fmt: skip
@@ -2230,6 +2282,15 @@ def build_question(start: dict, check: str | None, sensitive: list[str]) -> str:
     return f"{opening}{clauses} (yes / {rest})"
 
 
+def skips_clause(light: dict) -> str:
+    """What the build question's light parenthesis adds after its rounds where the run's builder
+    may skip any of the light panel (569 R13): which, and on what word; nothing with none."""
+    skippable = light.get("skippable") or []
+    if not skippable:
+        return ""
+    return f", less any of {_listed(skippable)} its builder's first report skips with a reason"
+
+
 def run_clauses(start: dict, check: str | None, sensitive: list[str]) -> str:
     """The build gate's run clauses, from the gate to `stage: test`, as `build_question()` and
     `seed_question()` both ask them: each starts `, `, and the last ends with the `?`."""
@@ -2254,9 +2315,10 @@ def run_clauses(start: dict, check: str | None, sensitive: list[str]) -> str:
             if _docs_round_can(start)
             else ""
         )
+        skips = skips_clause(light)
         review += (
-            f" (or {_listed(light['reviewers'])} in up to {n} round{'s' if n != 1 else ''}{docs} "
-            "when the diff touches no sensitive path)"
+            f" (or {_listed(light['reviewers'])} in up to {n} round{'s' if n != 1 else ''}"
+            f"{skips}{docs or (',' if skips else '')} when the diff touches no sensitive path)"
         )
     ui = start["ui"]
     if ui.get("serve") and ui.get("shoot") and ui.get("paths"):
@@ -2295,9 +2357,11 @@ def build_preview(
         else "Gate: no gate configured"
     )
     light = start["light"]
+    skippable = (light.get("skippable") or []) if sensitive else []
+    less = f", less any of {_listed(skippable)} its builder skips" if skippable else ""
     rounds = (
         f"Rounds: full, up to {start['rounds']} ({_listed(start['reviewers'])}); light, up to "
-        f"{light['rounds']} ({_listed(light['reviewers'])})"
+        f"{light['rounds']} ({_listed(light['reviewers'])}{less})"
         f"{DOCS_ROUND_CLAUSE if sensitive and _docs_round_can(start) else ''}; at most "
         f"{start['max_runs']} agent runs"
     )
@@ -2657,7 +2721,7 @@ def _start_out(
     keys = ("round", "decision", "answer")
     out["upgraded"] = {k: upgrade[k] for k in keys} if upgrade else None
     # The light depth's reviewers for this change's tier, as `depth()` will expect them.
-    out["light"] = {**cfg["light"], "reviewers": light_reviewers(cfg, tier)}
+    out["light"] = light_fields(cfg, tier)
     # A park the run left (222 R11): reported, with whether it is past its deadline, so the skill
     # clears an expired one after the yes; written by nothing here.
     out["parked"] = parking.park_now(root, folder, cfg, _clock()) if purpose == "build" else None
@@ -3087,6 +3151,86 @@ def ui_review(cfg: dict, rounds: list[dict], changed: list[str]) -> bool:
     return ran or bool(risk_paths(changed, ui["paths"]))
 
 
+# Why a skip a builder's first report names is refused (569 R4), fixed: the floor's, the joining
+# reviewers', any other reviewer the light panel doesn't hold, and every skip of a run whose own
+# light panel, read from the change's config, lacks a reviewer of the base branch's floor.
+REFUSED_FLOOR = "in [light] reviewers"
+REFUSED_JOINS = "joins by its own rule"
+REFUSED_ABSENT = "not in the light panel"
+REFUSED_UNFLOORED = "the run's light panel lacks the base branch's floor"
+
+
+def panel_reading(root: Path, folder: Path, cfg: dict, first: int, tier: int | None) -> dict:
+    """The light panel the run's builder laid out (569 R3–R5): from the vouched panel record of the
+    run's first round (`first`) alone, each skip of a skippable reviewer kept and every other
+    refused with its fixed why, the floor and what is skippable read from the base branch's
+    `factory.toml` (`base_config()`), never the change's. `{"skipped", "refused"}` as
+    `{"role", "why"}` lists, `why` the reading's, and `before`, the light panel before any skip
+    (`light_reviewers()`), which `depth()`'s `beyond` and a resolved conflict's landing read.
+    No record, an unvouched one, an `UNREAD:` one, nothing skippable, or a run whose own panel
+    lacks a reviewer of the base branch's floor (`REFUSED_UNFLOORED`) keeps no skip, so a
+    change's own `[light] reviewers` never lets its builder empty the panel."""
+    before = light_reviewers(cfg, tier)
+    out = {"skipped": [], "refused": [], "why": None, "before": before}
+    path = panel_path(folder, first)
+    rel = path.relative_to(folder).as_posix()
+    record = None
+    if not path.is_file():
+        out["why"] = f"no {rel}, so the light panel runs whole"
+    elif not vouched(root, folder, path):
+        out["why"] = f"{rel} isn't vouched, so the light panel runs whole"
+    elif (record := run_records.read_panel(path.read_text(encoding="utf-8"))) is None:
+        out["why"] = f"{rel} doesn't read, so the light panel runs whole"
+    elif record["unread"]:
+        out["why"] = (
+            f"round {first}'s skip lines didn't read ({record['unread']}), so the light panel "
+            "runs whole"
+        )
+    if out["why"]:
+        return out
+    base = base_config(root)
+    floor = set(base["light"]["reviewers"])
+    lacking = [r for r in base["light"]["reviewers"] if r not in before]
+    skippable = [r for r in skippable_reviewers(base, tier) if r in before]
+    for role, why in record["skips"]:
+        refused = (
+            REFUSED_UNFLOORED if lacking
+            else REFUSED_JOINS if role in JOINING
+            else REFUSED_FLOOR if role in floor
+            else None if role in skippable
+            else REFUSED_ABSENT
+        )  # fmt: skip
+        if refused:
+            out["refused"].append({"role": role, "why": refused})
+        else:
+            out["skipped"].append({"role": role, "why": why})
+    if lacking:
+        out["why"] = (
+            f"this run's light panel lacks the base branch's floor ({', '.join(lacking)}), so "
+            "it runs whole"
+        )
+    elif not skippable:
+        out["why"] = "nothing in this run's light panel is skippable, so it runs whole"
+    elif out["skipped"]:
+        named = ", ".join(s["role"] for s in out["skipped"])
+        out["why"] = f"round {first}'s report skips {named}"
+    else:
+        out["why"] = f"round {first}'s report skips no reviewer"
+    return out
+
+
+def _apply_panel(run: dict, reading: dict | None) -> None:
+    """Set `run["panel"]` and take its skipped reviewers out of `run["reviewers"]`, in place, at
+    the light depth alone (569 R3, R6): at the full depth the panel is empty and the reviewers
+    are `cfg["reviewers"]` as `depth()` gave them."""
+    if run["depth"] != "light" or reading is None:
+        run["panel"] = {"skipped": [], "refused": [], "why": None, "before": None}
+        return
+    run["panel"] = reading
+    gone = {s["role"] for s in reading["skipped"]}
+    run["reviewers"] = [r for r in run["reviewers"] if r not in gone]
+
+
 def _rounds_at_depth(root: Path, folder: Path, cfg: dict) -> tuple[list[dict], list[str], dict]:
     """The rounds, their problems and the run's depth, each round's `complete` judged against the
     reviewers that depth expects, the UI reviewers among them when they join (`ui_review()`) and
@@ -3096,7 +3240,9 @@ def _rounds_at_depth(root: Path, folder: Path, cfg: dict) -> tuple[list[dict], l
     newer of the two; and the docs round's reading (`docs_round`, or None, 271), a round complete
     once its docs reviewer replied and never beyond `[light]`; and the replies `runs/unrun` lists
     (`unrun`, 419), each left out of its round, an unvouched note a problem (`UNRUN_FORGED`,
-    `UNRUN_CHANGED`)."""
+    `UNRUN_CHANGED`); and at the light depth the panel its builder laid out (`panel`,
+    `panel_reading()`, 569), its skipped reviewers out of `reviewers` before the joining ones
+    are added, so every reader of the run's reviewers sees one panel."""
     unrun, forged = unrun_replies(root, folder)
     rounds, problems = read_rounds(folder, cfg["reviewers"], unrun=unrun)
     problems += [forged] if forged else []
@@ -3118,12 +3264,18 @@ def _rounds_at_depth(root: Path, folder: Path, cfg: dict) -> tuple[list[dict], l
     # it turns out not to be one, once it is built or reviewed.
     n = first + cfg["light"]["rounds"]
     run = depth(root, cfg, rounds, starts, tier, excused=n)
+    # The builder's panel (569), read once, only when a reading is light.
+    panel = panel_reading(root, folder, cfg, first, tier) if run["depth"] == "light" else None
+    _apply_panel(run, panel)
     _judge_rounds(root, folder, cfg, run, rounds, first, listed, docs)
     reading = docs_round(folder, cfg, rounds, n, first, docs) if run["depth"] == "light" else None
     there = build_round(folder) >= n or any(r["round"] == n for r in rounds)
     if there and not (reading and reading["light"]):
         strayed = n if reading else None
         run = depth(root, cfg, rounds, starts, tier, strayed=strayed)
+        if run["depth"] == "light" and panel is None:
+            panel = panel_reading(root, folder, cfg, first, tier)
+        _apply_panel(run, panel)
         _judge_rounds(root, folder, cfg, run, rounds, first, listed, docs)
         reading = None
     run["docs_round"] = reading
@@ -4701,8 +4853,8 @@ def step_text(out: dict, since: str, after: str | None = None) -> str:
     """`runs/step.md`'s text for one `verdicts` reading: the step, its round, the run's round
     limit and expected reviewers, since when, on a pause (`PAUSES`) the step it paused at, the
     depth it reviews at (`DEPTH:`, when the reading has one), on a `mend` the role it mends
-    (`ROLE:`), and on a run stopped early why (`early_lines()`, from the reading's `stuck` and
-    `untestable`)."""
+    (`ROLE:`), each reviewer the builder's panel skipped and why (`SKIPPED:`, 569 R10), and on a
+    run stopped early why (`early_lines()`, from the reading's `stuck` and `untestable`)."""
     rnd = "" if out.get("round") is None else str(out["round"])
     lines = [
         f"STEP: {out['next']}", f"ROUND: {rnd}", f"LIMIT: {out.get('limit') or ''}",
@@ -4714,6 +4866,10 @@ def step_text(out: dict, since: str, after: str | None = None) -> str:
         lines.append(f"DEPTH: {out['depth']}")
     if out.get("role"):
         lines.append(f"ROLE: {out['role']}")
+    lines += [
+        f"SKIPPED: {s['role']}: {' '.join(s['why'].split())}"
+        for s in (out.get("panel") or {}).get("skipped") or []
+    ]
     lines += early_lines(out.get("stuck") or [], out.get("untestable") or [])
     return "\n".join(line.rstrip() for line in lines) + "\n"
 
@@ -4739,9 +4895,9 @@ def _record_mend(folder: Path, rnd: int, role: str) -> str | None:
     """Write `runs/step.md` as a `mend` of `role` for round `rnd`, since now, as `agent --task
     mend` starts its session, so the board and `status` show the stop being mended rather than
     waiting on the person (233), and return the record's text before, or None without one, for a
-    failed session to put back (`_unrecord_mend()`). The last reading's limit, reviewers and depth
-    are kept; the next `verdicts --record` writes the record over, and `runs/stopped.md` stays
-    its own."""
+    failed session to put back (`_unrecord_mend()`). The last reading's limit, reviewers, depth
+    and skipped reviewers (569 R10) are kept; the next `verdicts --record` writes the record over,
+    and `runs/stopped.md` stays its own."""
     path = folder / run_records.STEP
     try:
         before = path.read_text(encoding="utf-8", errors="replace")
@@ -4749,7 +4905,8 @@ def _record_mend(folder: Path, rnd: int, role: str) -> str | None:
         before = None
     old = run_records.read_step(before or "") or {}
     out = {"next": "mend", "round": rnd, "limit": old.get("limit"), "role": role,
-           "reviewers": old.get("reviewers") or [], "depth": old.get("depth")}  # fmt: skip
+           "reviewers": old.get("reviewers") or [], "depth": old.get("depth"),
+           "panel": {"skipped": old.get("skipped") or []}}  # fmt: skip
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(step_text(out, _utc_now()), encoding="utf-8", newline="\n")
     return before
@@ -5468,6 +5625,40 @@ def _append_ledger(root: Path, line: str) -> None:
             _unlock(fd)
     finally:
         os.close(fd)
+
+
+def panel_path(folder: Path, n: int) -> Path:
+    """Round `n`'s panel record (569 R2), beside its builder report."""
+    return folder / "build" / f"round-{n}.panel.md"
+
+
+def panel_text(report: str) -> str:
+    """A panel record's text for a builder `report` (569 R2): its skips as
+    `run_records.skipped_reviews()` reads them, one `SKIP:` line each, else `SKIP: none`, or
+    `UNREAD:` and why for a list that didn't read."""
+    pairs, problem = run_records.skipped_reviews(report)
+    if problem:
+        return f"UNREAD: {' '.join(problem.split())}\n"
+    lines = [f"SKIP: {role}: {' '.join(why.split())}" for role, why in pairs]
+    return "\n".join(lines or [run_records.PANEL_NONE]) + "\n"
+
+
+def record_panel(root: Path, folder: Path, report: Path) -> None:
+    """Write the panel record of the builder `report` just filed, `build/round-<N>.md`, vouched
+    first (569 R2): only `agent --task build` calls it, so a run's first report alone sets its
+    panel, and a fix, rework or answer never does. A record the ledger can't take is never
+    written, so the run reads no record and reviews at today's panel (R5)."""
+    m = re.fullmatch(r"round-(\d+)\.md", report.name)
+    if not m:
+        return
+    path = panel_path(folder, int(m.group(1)))
+    text = panel_text(report.read_text(encoding="utf-8"))
+    try:
+        _vouch(root, folder, path, text)
+    except OSError:
+        path.unlink(missing_ok=True)
+        return
+    path.write_text(text, encoding="utf-8", newline="\n")
 
 
 def vouched(root: Path, folder: Path, path: Path) -> bool:
@@ -8728,7 +8919,8 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
                  "revise": "words", "recheck": "", "autopilot": "policy", "seed": "",
                  "nits": "nits", "notes": "path"},
         "build": {"first": "", "restart": "before rel archive round", "restart-words": "words",
-                  "upgraded": "decision answer round rel", "autopilot": "policy"},
+                  "upgraded": "decision answer round rel", "autopilot": "policy",
+                  "skip": "skippable"},
         "fix": {"main": "round rel"},
         "review": {"main": "round", "upgraded": "decision", "reworked": "reworked kept settled",
                    "directed": "directions",
@@ -8844,6 +9036,20 @@ def prompt_refusal(task: str) -> str | None:
         if isinstance(parts, str):
             return parts
     return None
+
+
+def skip_part(root: Path, folder: Path) -> str:
+    """The build prompt's `skip` part for a run's first report (569 R14): the reviewers its builder
+    may leave out of the light panel and the line's shape, from the base branch's config, only
+    where the base branch lists sensitive paths, without which every run is full, and anything
+    is skippable; else nothing."""
+    base = _base(root)
+    if not (base and _sensitive(root, base)):
+        return ""
+    skippable = skippable_reviewers(base_config(root), change_tier(folder))
+    if not skippable:
+        return ""
+    return "\n\n" + prompt_part("build", "skip", skippable=_listed(skippable))
 
 
 def prompt_part(name: str, key: str, /, **values: object) -> str:
@@ -10298,16 +10504,17 @@ def _task_prompt(
         if restart["words"]:
             words = read_restart_words(folder, restart["words"])
             prompt += "\n\n" + prompt_part("build", "restart-words", words=words)
-        return prompt, folder / "build" / f"round-{rnd}.md", False
+        return prompt + skip_part(root, folder), folder / "build" / f"round-{rnd}.md", False
     if task == "build" and upgrade and rnd == upgrade["round"]:
         # The builder resumed, its context kept: told the answer, the spec, and to replan first.
         prompt = head + prompt_part(
             "build", "upgraded", decision=upgrade["decision"], answer=upgrade["answer"],
             round=rnd, rel=rel,
         )  # fmt: skip
-        return prompt, folder / "build" / f"round-{rnd}.md", False
+        return prompt + skip_part(root, folder), folder / "build" / f"round-{rnd}.md", False
     if task == "build":
-        return head + prompt_part("build", "first"), folder / "build" / "round-1.md", False
+        prompt = head + prompt_part("build", "first") + skip_part(root, folder)
+        return prompt, folder / "build" / "round-1.md", False
     if task == "fix":
         # Added to the round's report, as an answer before review is: the round isn't reviewed.
         return (
@@ -11241,6 +11448,9 @@ def cmd_agent(
     if before is not None:
         text = before + ("" if before.endswith("\n") else "\n") + "\n" + text
     target.write_text(text, encoding="utf-8", newline="\n")
+    # The run's first report sets its light panel (569 R2): recorded once, by this task alone.
+    if task == "build":
+        record_panel(root, folder, target)
     # A round only answers wrote is recorded, so its review reads what they changed (257).
     if task == "decided":
         out["answered"] = record_answer(root, folder, target, decided, before)
@@ -13488,7 +13698,7 @@ def cmd_seed_start(root: Path, seed: str, purpose: str, model: str | None = None
     out["hold_only"] = hold_only
     if refusals:
         return emit(out, 1)
-    out["light"] = {**cfg["light"], "reviewers": light_reviewers(cfg, tier)}
+    out["light"] = light_fields(cfg, tier)
     out["models_at"], out["efforts_at"] = run_models(main, folder, cfg, tier, fable)
     out["fable"] = fable_offer(True, 1) if fable else None
     base = out["base"]

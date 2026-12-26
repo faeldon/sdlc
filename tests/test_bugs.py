@@ -828,6 +828,10 @@ def test_retro_counts_no_bugs_as_nothing(tmp_path: Path) -> None:
                     w: {"escapes": 0, "changes": 0, "rate": None}
                     for w in ("person", "auto", "autopilot", "shipped", "unrecorded")
                 },
+                "by_panel": {
+                    w: {"escapes": 0, "changes": 0, "rate": None}
+                    for w in ("chosen", "light", "full", "by hand", "unrecorded")
+                },
                 "older": 0,
                 "unplaced": 0,
             },  # fmt: skip
@@ -1087,7 +1091,7 @@ def test_the_escape_rate_moves_against_the_window_before(
     _windows(root, before, now, prev_bugs, now_bugs)
     rate = sdlc.retro.retro(root, sdlc.load_config(root)[0], date(2026, 10, 25))["bugs"]["rate"]
     # The readings beside it, pinned on their own.
-    new = ("by_way", "by_hand", "by_approval", "older", "unplaced")
+    new = ("by_way", "by_hand", "by_approval", "by_panel", "older", "unplaced")
     assert {k: v for k, v in rate["window"].items() if k not in new} == {
         "escapes": now_bugs, "changes": now, "rate": round(now_bugs / now, 2)}  # fmt: skip
     assert rate["previous"] == {"escapes": prev_bugs, "changes": before,

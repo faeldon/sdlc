@@ -2646,3 +2646,55 @@ def test_the_shell_note_follows_the_cut_of_a_long_upgraded_preview() -> None:
     assert lines[-1] == factory.SHELL_UNKNOWN, lines[-3:]
     assert len(lines) == factory.PREVIEW_LINES + 2, "the cut, its closing line, then the note"
     assert f"R{factory.PREVIEW_LINES + 9}." not in text, "the spec's tail is past the cut"
+
+
+# ---------------------------------------------------------------- the builder's panel (569)
+
+SKIPS = (
+    "Built it.\n\n- SKIP REVIEW: behaviour: only README prose changed\n"
+    "- SKIP REVIEW: `test` — no requirement's test changed\n"
+)
+
+
+@pytest.mark.portable
+def test_the_build_task_records_its_report_s_skips_vouched(tmp_path, capsys, monkeypatch):
+    """569 R2: `agent --task build` writes `build/round-1.panel.md` beside the report it files,
+    vouched, holding the skips as `skipped_reviews()` read them; a report with none records
+    `SKIP: none`, and one that doesn't read records `UNREAD:`."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    _prompts(monkeypatch, SKIPS)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 0, out
+    record = folder / "build" / "round-1.panel.md"
+    assert record.read_text(encoding="utf-8") == (
+        "SKIP: behaviour: only README prose changed\nSKIP: test: no requirement's test changed\n"
+    )
+    assert factory.vouched(root, folder, record), "the record is the script's, vouched"
+    for reply, want in (
+        ("Built it.\n", "SKIP: none\n"),
+        ("Built it.\n- SKIP REVIEW: behaviour\n", "UNREAD: `- SKIP REVIEW: behaviour`: no reason"),
+    ):
+        (folder / "build" / "round-1.md").unlink()
+        _prompts(monkeypatch, reply)
+        code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+        assert code == 0, out
+        assert record.read_text(encoding="utf-8").startswith(want), reply
+        assert factory.vouched(root, folder, record), reply
+
+
+@pytest.mark.portable
+def test_a_rework_s_skip_lines_write_no_panel_record(tmp_path, capsys, monkeypatch):
+    """569 R2, R7: only the build task writes a panel record; a rework's report with skip lines
+    leaves round 1's record as it was and writes none for round 2."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    _prompts(monkeypatch, "Built it.\n")
+    assert _run(capsys, factory.cmd_agent, root, "008", "build", None, None)[0] == 0
+    first = (folder / "build" / "round-1.panel.md").read_text(encoding="utf-8")
+    _kept(root, 1)
+    _prompts(monkeypatch, SKIPS)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "rework", None, None)
+    assert code == 0 and out["to"].endswith("build/round-2.md"), out
+    assert not (folder / "build" / "round-2.panel.md").exists()
+    assert (folder / "build" / "round-1.panel.md").read_text(encoding="utf-8") == first
