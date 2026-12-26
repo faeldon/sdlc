@@ -1053,7 +1053,7 @@ def test_status_reads_next_up_s_two_groups() -> None:
     text = " ".join((ROOT / "skills" / "status" / "SKILL.md").read_text(encoding="utf-8").split())
     assert "**`Ready to build`**" in text and "**`Needs a decision`**" in text
     assert "the person's call, never yours" in text
-    assert "9. The first `Ready to build` line, else the first `Needs a decision` line" in text
+    assert "10. The first `Ready to build` line, else the first `Needs a decision` line" in text
     assert "one an idea or a bug, the command that takes them as one change" in text
     assert "`held by seed <lead>'s draft`, which is no command to recommend" in text, "306"
 
@@ -1417,7 +1417,54 @@ def test_idea_grants_explore_alone() -> None:
         'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py entries *)',
         'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py next-entry *)',
         'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py inbox-commit *)',
+        'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py groom *)',
     ]
+
+
+def test_idea_takes_groom() -> None:
+    """591 R17: `--groom` is named in the hint and the description, which still says when not to
+    use the skill; it is read alone before an entry's id; a Step 2 bullet names `groom.md`, read
+    only when it is given; and `groom` has its rule."""
+    post = frontmatter.load(BY_ID["sdlc:idea"])
+    assert "--groom" in post["argument-hint"]
+    assert "`--groom`" in post["description"] and "Not for" in post["description"]
+    order = re.search(r"\*\*What the argument is\*\*.*?\n\n", post.content, re.S)
+    assert order, "no argument order"
+    flat = " ".join(order.group(0).split())
+    assert "`--groom`, alone," in flat
+    assert flat.index("`--groom`") < flat.index("an entry's id alone")
+    step2 = post.content[post.content.index("## Step 2") : post.content.index("## Step 3")]
+    bullet = re.search(r"(?m)^- \*\*`--groom`[^\n]*(?:\n  [^\n]*)*", step2)
+    assert bullet, "Step 2 has no `--groom` bullet"
+    words = " ".join(bullet.group(0).split())
+    assert "`groom.md`, beside this file" in words and "only when" in words
+    assert (BY_ID["sdlc:idea"].parent / "groom.md").is_file()
+    rule = 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py groom *)'
+    assert rule in post["allowed-tools"]
+
+
+GROOM_QUESTIONS = (
+    'Make these <n> edits to .sdlc/work/inbox.md and commit them as "<subject>" with an '
+    "Sdlc-Groomed: trailer? (yes / edit a row / no)",
+    'Record a groom of .sdlc/work/inbox.md that changes nothing, as "Groom register"? (yes / no)',
+    "Make these <n> edits on the register's issues and record the groom? (yes / edit a row / no)",
+)
+
+
+def test_idea_groom_asks_one_question() -> None:
+    """591 R18: the one WAIT asks the groom's questions literally, and each yes option's preview
+    holds the groom's table, each entry as it becomes and each retirement with its reason, and
+    says a retired seed's design notes go with it; Step 5 commits it with `--groomed`."""
+    wait = " ".join(_wait_section("sdlc:idea").split())
+    for question in GROOM_QUESTIONS:
+        assert f"`{question}`" in wait, question
+    holds = _preview_holds("sdlc:idea")
+    for words in ("the groom's table", "each entry as it becomes",
+                  "each retirement with its reason", "design notes go with it"):  # fmt: skip
+        assert words in holds, words
+    text = frontmatter.load(BY_ID["sdlc:idea"]).content
+    assert "inbox-commit --from <file> --groomed" in text
+    assert "inbox-commit --groomed" in text
 
 
 def test_the_grilling_writes_nothing_and_asks_no_dialog() -> None:

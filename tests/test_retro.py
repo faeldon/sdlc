@@ -9260,3 +9260,13 @@ def test_retro_on_issues_reads_once_and_names_nobody(tmp_path: Path, gh) -> None
     report = sdlc.retro.retro_report(root, sdlc.load_config(root)[0], date(2026, 10, 24))
     assert "zq-member-login" not in json.dumps(out, default=str)
     assert "zq-member-login" not in report
+
+
+def test_a_groom_commit_is_the_plugins() -> None:
+    """591 R15: a register commit with a `Groom register` part, the groom's alone included, is one
+    the plugin makes, so retro never counts it as a workaround; a hand commit naming it isn't."""
+    commands = sdlc.retro._commands_commit
+    assert commands(sdlc.GROOM_SUBJECT)
+    assert commands(f"Retire 2026-10-02-1; Update 2026-10-01-1; {sdlc.GROOM_SUBJECT}")
+    assert not commands("Groom register by hand")
+    assert not commands(f"Fix a typo; {sdlc.GROOM_SUBJECT}")

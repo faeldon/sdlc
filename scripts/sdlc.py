@@ -445,6 +445,9 @@ CONFIG_KEYS: dict[str, dict[str, object]] = {
     # "github"` alone (`register_of()`).
     "register": {
         "backend": "file",
+        # `Close` commits since the last groom before status says `■ Groom due` (591); 0 turns the
+        # nudge off. Read from the base branch's config, as `backend` is (`groom_due()`).
+        "groom_after_changes": 10,
     },
     # A host's own skills' cases (313), read only from the base branch's config, both or neither.
     "cases": {
@@ -498,7 +501,7 @@ LIST_KEYS = (*DOC_LISTS, "version_files", *COMMAND_LISTS, *REVIEW_LISTS, *KIND_L
 # Every key that holds a whole number, with its least value where that isn't 0.
 INT_KEYS = (
     "after_releases", "due_after_changes", "due_after_days", "idle_minutes", "stop_allowance",
-    "nudge_after_changes", "timeout",
+    "nudge_after_changes", "timeout", "groom_after_changes",
 )  # fmt: skip
 INT_MIN = {"idle_minutes": 1, "timeout": 1}
 # The most one may hold, where there is a most: a check's limit stops at the gate's and the
@@ -1046,7 +1049,8 @@ def cmd_config(root: Path) -> int:
         },
         # Where the register is, as the base branch says (558): `file` or `issues`, and why that
         # can't stand there (`backend_problem()`), or null.
-        "register": dict(zip(("backend", "conflict"), register_backend(root), strict=True)),
+        "register": dict(zip(("backend", "conflict"), register_backend(root), strict=True))
+        | {"groom_after_changes": base_config(root)["register"]["groom_after_changes"]},
         "commands": cfg["commands"],
         "docs": docs,
         # Whether close can archive here, and why not when it can't; no network is touched.
@@ -12697,6 +12701,17 @@ def seed_command(
     return f"/sdlc:intent {refs}"
 
 
+def seed_context(home: Path) -> tuple[bool, bool, dict[str, list[str]]]:
+    """What `seed_command()` reads besides the rows, read once a call: whether build may be named
+    (284), whether nothing can open at all, an ignored part of a change's folder included, since
+    `new` refuses on either (335), and each seed draft's lead to the ids it holds (306). Writes
+    nothing; `next_up()` and `groom --group` word a group's command by it alike."""
+    factory = factory_enabled(home)[0]
+    ignored = work_ignored(home) or bool(folder_ignores(home))
+    drafts = {d["seed"]: d["ids"] for d in run_records.seed_drafts(home, time.time())}
+    return factory, ignored, drafts
+
+
 def next_up(home: Path, cfg: dict, holding: list[dict], today: date) -> dict:
     """What to work on once the open changes are done, from the main checkout's ideas, nits and
     direction doc, ordered by NEXT_RULES. Read-only, and a missing file adds nothing. Also the
@@ -12753,13 +12768,8 @@ def next_up(home: Path, cfg: dict, holding: list[dict], today: date) -> dict:
         shipped = [i for c in history() for i in ideas_of(c)]
         unmet = {t for t in dangling if not any(same_ref(s, t) for s in shipped)}
 
-    # Whether build may be named, and whether nothing can open at all, read once (284).
-    # An ignored part of a change's folder too: `new` refuses on either (335).
-    factory = factory_enabled(home)[0]
-    ignored = work_ignored(home) or bool(folder_ignores(home))
-    # Each seed draft's lead to the ids it holds, and the ids no theme's group may take: a draft's
-    # and a nit an open change takes in (306).
-    drafts = {d["seed"]: d["ids"] for d in run_records.seed_drafts(home, time.time())}
+    factory, ignored, drafts = seed_context(home)
+    # The ids no theme's group may take: a draft's and a nit an open change takes in (306).
     claimed = _nit_claims(home, [n["id"] for n in nits]) if nits else {}
     taken_ids = {i for ids in drafts.values() for i in ids} | set(claimed)
     taken_ids |= {
@@ -13016,6 +13026,430 @@ def retro_due(home: Path, cfg: dict) -> dict:
         if before is not None and now is not None and now > before:
             why.append(f"major release {t['tag']}")
     return {"due": bool(why), "why": why, "releases": [t["tag"] for t in in_range]}
+
+
+# ---------------------------------------------------------------- grooming the register (591)
+#
+# A seed is written against the code as it was the day it was filed. `groom` gives each open seed's
+# facts, so `/sdlc:idea --groom` reads against the code only the seeds whose code moved, and
+# `groom_due()` gives status its nudge from history alone. A groom is recorded by the trailer on
+# its own `inbox-commit` (`GROOM_TRAILER`), or, with the register on GitHub issues, which commits
+# nothing, by `GROOM_RECORD` in the git common dir.
+
+# A backticked token is a path when it holds a `/` or ends in one of these: a token like
+# `store.load` is an attribute far more often than a file, so a bare `.<ext>` is read only for the
+# kinds of file a seed cites.
+CITED_EXTS = frozenset({
+    "py", "md", "toml", "json", "jsonl", "yaml", "yml", "sh", "txt", "js", "mjs", "ts", "tsx",
+    "jsx", "html", "css", "lock", "cfg", "ini", "sql", "go", "rs", "rb", "java", "kt", "swift",
+    "c", "h", "cpp",
+})  # fmt: skip
+CITED_TOKEN_RE = re.compile(r"`([^`\s]+)`")
+CITED_NAME_RE = re.compile(r"`([A-Za-z_][\w.]*)\([^`]*\)`")
+# A cited line or span after a path, `scripts/sdlc.py:120` or `:120-140`, names the same file.
+CITED_LINE_RE = re.compile(r":\d+(?:-\d+)?$")
+GROOM_TRAILER = "Sdlc-Groomed"
+# The part of a register commit's subject that records a groom (`_inbox_commit()`).
+GROOM_SUBJECT = "Groom register"
+# With the register on GitHub issues: the base branch's commit at the last groom, and when.
+GROOM_RECORD = "sdlc-groomed.json"
+
+
+def cited_code(entry: dict) -> dict:
+    """What a register entry cites, each once, in order: `paths`, each value on its `Paths:` line,
+    then each backticked token with no space and no `://` that holds a `/` or ends in a
+    `CITED_EXTS` extension, a trailing `:<line>` dropped; and `names`, each backticked identifier
+    called with `()`, a dotted one (`mod.fn()`) by its last part. Fenced lines are never read:
+    `parse_entries()` skips them."""
+    paths: list[str] = []
+    for value in (entry["fields"].get("Paths") or "").split(","):
+        if p := value.strip().strip("`").strip():
+            paths.append(CITED_LINE_RE.sub("", p))
+    lines = [entry["title"], *entry["fields"].values(), *entry["text"]]
+    names: list[str] = []
+    for line in lines:
+        names += [m.group(1).rsplit(".", 1)[-1] for m in CITED_NAME_RE.finditer(line)]
+        for m in CITED_TOKEN_RE.finditer(line):
+            token = m.group(1)
+            if "://" in token or "(" in token:
+                continue
+            ext = token.rsplit(".", 1)[-1] if "." in token.rsplit("/", 1)[-1] else ""
+            if "/" in token or ext in CITED_EXTS:
+                paths.append(CITED_LINE_RE.sub("", token))
+    return {"paths": list(dict.fromkeys(paths)), "names": list(dict.fromkeys(names))}
+
+
+def _groom_record_path(home: Path) -> Path | None:
+    """Where `GROOM_RECORD` is: the git common dir every worktree shares; None outside a repo."""
+    where = git_common_dir(home)
+    return where / GROOM_RECORD if where else None
+
+
+def last_groom(home: Path, trunk: str | None) -> dict | None:
+    """The last groom of the register, the bound of `groom_due()`'s count and every seed's newest
+    baseline: its `sha` and `date`. On the file backend, the newest commit on the base branch's
+    first-parent line whose trailers hold `Sdlc-Groomed:`, never one whose prose names it; on
+    GitHub issues, `GROOM_RECORD`'s commit while it is an ancestor of the base branch. None with
+    neither, or no base branch."""
+    if not trunk:
+        return None
+    if register_of(home) is register_github:
+        path = _groom_record_path(home)
+        try:
+            said = json.loads(path.read_text(encoding="utf-8")) if path else None
+        except (OSError, ValueError):
+            said = None
+        sha = said.get("sha") if isinstance(said, dict) else None
+        if not isinstance(sha, str) or not sha:
+            return None
+        if _git(home, "merge-base", "--is-ancestor", sha, trunk) is None:
+            return None
+        return {"sha": sha, "date": str(said.get("at") or "")[:10]}
+    fmt = f"--format=%x1e%H%x00%cs%x00%(trailers:key={GROOM_TRAILER},valueonly,separator=%x2C)"
+    log = _git(home, "log", "--first-parent", f"--grep=^{GROOM_TRAILER}:", fmt, trunk) or ""
+    for block in log.split("\x1e"):
+        sha, _, rest = block.strip().partition("\x00")
+        when, _, value = rest.partition("\x00")
+        if sha and value.strip():
+            return {"sha": sha, "date": when}
+    return None
+
+
+def _first_parent_line(home: Path, trunk: str) -> list[tuple[str, str, str]]:
+    """The base branch's first-parent line, newest first: each commit's sha, committer date and
+    subject. One git call, however long the register."""
+    log = _git(home, "log", "--first-parent", "--format=%H%x00%cs%x00%s", trunk) or ""
+    return [tuple((ln.split("\x00") + ["", ""])[:3]) for ln in log.splitlines() if ln]
+
+
+def seed_baselines(
+    home: Path,
+    trunk: str,
+    entries: list[dict],
+    groom: dict | None = None,
+    line: list[tuple[str, str, str]] | None = None,
+) -> dict[str, dict]:
+    """Each entry's baseline (591 R4), the commit its text was last true of, by id: the newest of
+    the last first-parent commit before the day in its id (`filed`: a change landed on its filing
+    day counts as after it, so the reading errs towards rereading a seed; the oldest commit when
+    none is older), on the file backend the newest register commit whose subject's `File` or
+    `Update` part names it (`filed` or `updated`), and the last groom (`groomed`, `last_groom()`).
+    Each gives `sha`, `date`, `from`, and `at`, its place on `line` (0 the newest)."""
+    line = _first_parent_line(home, trunk) if line is None else line
+    if not line:
+        return {}
+    named: dict[str, tuple[int, str]] = {}
+    if register_of(home) is register_file:
+        for i, (_, _, subject) in enumerate(line):
+            for part in subject.split("; "):
+                verb, _, ids = part.partition(" ")
+                if verb in ("File", "Update"):
+                    for ident in ids.split(","):
+                        named.setdefault(
+                            ident.strip(), (i, "filed" if verb == "File" else "updated")
+                        )
+    at = {sha: i for i, (sha, _, _) in enumerate(line)}
+    groomed = at.get(groom["sha"]) if groom else None
+    rank = {"groomed": 0, "updated": 1, "filed": 2}
+    out = {}
+    for e in entries:
+        day = next((i for i, (_, when, _) in enumerate(line) if when < e["date"]), len(line) - 1)
+        found = [(day, "filed")]
+        if e["id"] in named:
+            found.append(named[e["id"]])
+        if groomed is not None:
+            found.append((groomed, "groomed"))
+        i, source = min(found, key=lambda f: (f[0], rank[f[1]]))
+        out[e["id"]] = {"sha": line[i][0], "date": line[i][1], "from": source, "at": i}
+    return out
+
+
+def _cites_path(cited: str, path: str, work: str) -> bool:
+    """Whether repo path `path` is what `cited` names: the same path, a path ending in it (a seed
+    may cite `sdlc.py` for `scripts/sdlc.py`), or one under it, a cited folder. A path under
+    `work` (`work_rel()`), a change's own folder or the register, is one only to a cited path
+    that names it from there: a bare `plan.md` or `inbox.md` is never moved by every landing."""
+    c = cited.strip("/")
+    if path.startswith(f"{work}/") and not c.startswith(f"{work}/"):
+        return False
+    return bool(c) and (f"/{path}".endswith(f"/{c}") or f"/{c}/" in f"/{path}")
+
+
+def _landed_commits(home: Path, trunk: str, since: str) -> list[dict]:
+    """Each commit after `since` on the base branch's first-parent line that a landed change
+    brought, oldest first: its `sha`, the `paths` it touched (`core.quotePath=false`, so a
+    non-ASCII path reads as itself), and the `change` and `close` of the `Close` commit that
+    follows it, which holds it under that change. Commits after the last `Close` belong to no
+    landed change yet, and are left out. One git call; paths alone, never a diff's content."""
+    log = _git(
+        home, "-c", "core.quotePath=false", "log", "--first-parent", "--reverse", "--no-renames",
+        "--name-only", "--format=%x01%H%x00%s", f"{since}..{trunk}",
+    ) or ""  # fmt: skip
+    out, pending = [], []
+    for block in log.split("\x01")[1:]:
+        head, *paths = block.splitlines()
+        sha, _, subject = head.partition("\x00")
+        pending.append({"sha": sha, "paths": [p for p in paths if p]})
+        name = subject[len(CLOSE_PREFIX) :].strip() if subject.startswith(CLOSE_PREFIX) else ""
+        if DIR_RE.match(name):
+            out += [c | {"change": name, "close": sha} for c in pending]
+            pending = []
+    return out
+
+
+def _outside_work(home: Path) -> list[str]:
+    """The pathspecs a name is looked for under: the whole tree but `.sdlc/work/`, where the
+    register and the change folders cite names, so a seed's own words never hold one."""
+    return [".", f":(exclude){work_rel(home)}/"]
+
+
+def _code_now(home: Path, trunk: str, names: list[str]) -> tuple[set[str], dict[str, set[str]]]:
+    """What the base branch holds now, for `cited_code()`'s paths and names: every path and
+    folder tail its tree holds (`a/b/c.py` gives `c.py`, `b/c.py`, `a/b` and the rest), and each
+    of `names` it holds as a whole word outside `.sdlc/work/` (`_outside_work()`), to the
+    files holding it. Two git calls at most."""
+    listed = _git(home, "ls-tree", "-r", "--name-only", "-z", trunk) or ""
+    tails: set[str] = set()
+    for path in listed.split("\0"):
+        parts = path.split("/")
+        tails |= {
+            "/".join(parts[i:j]) for i in range(len(parts)) for j in range(i + 1, len(parts) + 1)
+        }
+    holding: dict[str, set[str]] = {}
+    if names:
+        found = _git(home, "grep", "-o", "-w", "-F", "-z", *(a for n in names for a in ("-e", n)),
+                     trunk, "--", *_outside_work(home)) or ""  # fmt: skip
+        for row in found.splitlines():
+            where, _, name = row.partition("\0")
+            holding.setdefault(name, set()).add(where.removeprefix(f"{trunk}:"))
+    return tails, holding
+
+
+def _seed_moves(
+    home: Path,
+    trunk: str,
+    entries: list[dict],
+    groom: dict | None,
+    line: list[tuple[str, str, str]] | None = None,
+) -> tuple[dict[str, dict], list[dict], dict[str, int]]:
+    """The reading `groom_due()` and `groom` share. By entry id: its `cites`, its `baseline`
+    (`seed_baselines()`), `landed`, each commit a landed change brought after its baseline that
+    touched a cited path, with `hit`, those paths, `by_name`, each that touched a file holding a
+    cited name now, and `gone`, each cited path and name the base branch no longer holds, and
+    `holding`, each cited name's files now. Then every landed commit after the earliest baseline
+    (`_landed_commits()`), and each first-parent commit's place (0 the newest). A fixed number of
+    git calls, whatever the register holds."""
+    line = _first_parent_line(home, trunk) if line is None else line
+    bases = seed_baselines(home, trunk, entries, groom, line)
+    if not bases:
+        return {}, [], {}
+    cites = {e["id"]: cited_code(e) for e in entries}
+    earliest = max(bases.values(), key=lambda b: b["at"])
+    landed = _landed_commits(home, trunk, earliest["sha"])
+    at = {sha: i for i, (sha, _, _) in enumerate(line)}
+    names = list(dict.fromkeys(n for c in cites.values() for n in c["names"]))
+    tails, holding = _code_now(home, trunk, names)
+    work = work_rel(home)
+    out = {}
+    for e in entries:
+        c, base = cites[e["id"]], bases[e["id"]]
+        files = {f for n in c["names"] for f in holding.get(n, ())}
+        hits, by_name = [], []
+        for commit in landed:
+            if at.get(commit["sha"], -1) >= base["at"]:
+                continue
+            if hit := [
+                p for p in commit["paths"] if any(_cites_path(x, p, work) for x in c["paths"])
+            ]:
+                hits.append(commit | {"hit": hit})
+            if hit := [p for p in commit["paths"] if p in files]:
+                by_name.append(commit | {"hit": hit})
+        gone = [p for p in c["paths"] if p.strip("/") not in tails]
+        gone += [n for n in c["names"] if n not in holding]
+        out[e["id"]] = {"cites": c, "baseline": base, "landed": hits, "by_name": by_name,
+                        "gone": gone, "holding": {n: sorted(holding.get(n, ()))
+                                                  for n in c["names"]}}  # fmt: skip
+    return out, landed, at
+
+
+def groom_due(home: Path, cfg: dict) -> dict:
+    """Whether status says `■ Groom due` (591 R8), from history alone: the base branch's
+    `[register] groom_after_changes` is more than 0; at least that many `Close` commits landed
+    since the last groom (`last_groom()`), or, with none yet, since the day of the oldest open
+    seed's id, a `Drop` record never counting (`closed_changes()`); and an open seed no open
+    change takes has a cited path a landed change touched after its baseline, or a cited path or
+    name the base branch no longer holds. It stops at the count below the threshold, and never
+    reads a diff's content, so its git calls are the same for any register (R9). `due`, `why`,
+    the `count` and the ids `moved`; never due when the register can't be read."""
+    threshold = base_config(home)["register"]["groom_after_changes"]
+    out: dict = {"due": False, "why": None, "count": 0, "moved": []}
+    trunk = cfg["git"]["base"]
+    if not threshold or not trunk:
+        return out
+    try:
+        entries = parse_entries(register_of(home).read(home) or "")
+    except (OSError, UnicodeDecodeError):
+        return out
+    if not entries:
+        return out
+    groom = last_groom(home, trunk)
+    line = None
+    since = groom["sha"] if groom else None
+    if groom is None:
+        line = _first_parent_line(home, trunk)
+        oldest = min(e["date"] for e in entries)
+        since = next((sha for sha, when, _ in line if when < oldest), None)
+    out["count"] = len(closed_changes(home, since, trunk, read=False))
+    if out["count"] < threshold:
+        return out
+    claims = _open_claims(home)
+    nits = _nit_claims(home, [e["id"] for e in entries if entry_kind(e) == "nit"])
+    free = [e for e in entries
+            if not (_claimed_by(e, claims) or is_building(e) or e["id"] in nits)]  # fmt: skip
+    moves = _seed_moves(home, trunk, free, groom, line)[0] if free else {}
+    out["moved"] = [i for i, m in moves.items() if m["landed"] or m["gone"]]
+    if out["moved"]:
+        start = "the last groom" if groom else f"{min(e['date'] for e in entries)}, with none yet"
+        n = len(out["moved"])
+        out["due"] = True
+        out["why"] = (
+            f"{out['count']} changes landed since {start}, and {n} open "
+            f"seed{'s' if n != 1 else ''} cite{'' if n != 1 else 's'} code that moved"
+        )
+    return out
+
+
+def _names_touched(
+    home: Path, trunk: str, wanted: dict[str, set[str]], holding: dict[str, set[str]]
+) -> dict[str, set[str]]:
+    """For each baseline sha in `wanted`, to the names cited from it, the words on the `+` and
+    `-` lines and the hunk headers of its diff to the base branch, over the files holding one of
+    those names then or now (`holding`): two git calls a baseline, so a name moved out of a file,
+    or renamed, still reads as touched."""
+    out: dict[str, set[str]] = {}
+    for sha, names in wanted.items():
+        pattern = [a for n in sorted(names) for a in ("-e", n)]
+        then = _git(home, "grep", "-l", "-w", "-F", "-z", *pattern, sha, "--",
+                    *_outside_work(home)) or ""  # fmt: skip
+        files = {p.removeprefix(f"{sha}:") for p in then.split("\0") if p}
+        files |= {f for n in names for f in holding.get(n, ())}
+        if not files:
+            out[sha] = set()
+            continue
+        specs = [f":(literal){f}" for f in sorted(files)]
+        diff = _git(home, "-c", "core.quotePath=false", "diff", "-U0", sha, trunk, "--", *specs)
+        words: set[str] = set()
+        for row in (diff or "").splitlines():
+            if row.startswith(("+++", "---")) or not row.startswith(("+", "-", "@@")):
+                continue
+            words |= set(re.findall(r"[A-Za-z_]\w*", row))
+        out[sha] = words
+    return out
+
+
+def cmd_groom(root: Path, groups: list[str]) -> int:
+    """The facts a groom of the register reads (591 R5), as one JSON object, so `/sdlc:idea
+    --groom` reads against the code only the seeds that moved. For each open entry: `id`,
+    `kind`, `title`, `age_days`; its `baseline` (`seed_baselines()`); what it `cites`
+    (`cited_code()`); `changes`, each change closed since the baseline that touched a cited path,
+    or a file holding a cited name, with those paths; `names_touched`, each cited name the diff
+    from its baseline changes (`_names_touched()`); `gone`, each cited path and name the base
+    branch no longer holds; `named_by`, each change closed since the baseline whose intent names
+    its id; `taken_by`, the open change claiming it (`_open_claims()`, `_nit_claims()`), or null;
+    and `moved`, whether any of the four holds something. Beside them, `last_groom`, `due`
+    (`groom_due()`), `factory` and `shared`, each cited path two or more seeds cite. Each
+    `groups` string, ids apart by spaces, adds `groups`: its ids and the command
+    `seed_command()` names for them, as status would. Writes nothing (R6); exits 1, printing
+    nothing on stdout, for an id the register doesn't hold or a register it can't read."""
+    home = main_root(root)
+    cfg = load_config(home)[0]
+    trunk = cfg["git"]["base"]
+    try:
+        entries = parse_entries(register_of(home).read(home) or "")
+    except (OSError, UnicodeDecodeError) as e:
+        print(f"⚠  the register can't be read: {e}", file=sys.stderr)
+        return 1
+    by_id = {e["id"]: e for e in entries}
+    asked = [g.split() for g in groups]
+    if missing := [i for ids in asked for i in ids if i not in by_id]:
+        print(f"⚠  the register has no entry {_and(missing)}", file=sys.stderr)
+        return 1
+    today = date.today()
+    groom = last_groom(home, trunk)
+    claims = _open_claims(home)
+    nits = _nit_claims(home, [e["id"] for e in entries if entry_kind(e) == "nit"])
+    moves, landed, at = _seed_moves(home, trunk, entries, groom) if trunk else ({}, [], {})
+    wanted: dict[str, set[str]] = {}
+    for m in moves.values():
+        if m["cites"]["names"]:
+            wanted.setdefault(m["baseline"]["sha"], set()).update(m["cites"]["names"])
+    every = {n: set(files) for m in moves.values() for n, files in m["holding"].items()}
+    words = _names_touched(home, trunk, wanted, every) if wanted else {}
+    closes = list(dict.fromkeys((c["change"], c["close"]) for c in landed))
+    intents = {
+        name: _git(home, "show", f"{close}^:{work_rel(home)}/{name}/intent.md") or ""
+        for name, close in closes
+    }  # fmt: skip
+    seeds = []
+    for e in entries:
+        m = moves.get(e["id"])
+        if m is None:  # no base branch, or no commit on it: nothing can have moved
+            m = {"cites": cited_code(e), "baseline": None, "landed": [], "by_name": [],
+                 "gone": [], "holding": {}}  # fmt: skip
+        base = m["baseline"]
+        changed: dict[str, list[str]] = {}
+        for commit in [*m["landed"], *m["by_name"]]:
+            changed.setdefault(commit["change"], [])
+            changed[commit["change"]] += [
+                p for p in commit["hit"] if p not in changed[commit["change"]]
+            ]
+        said = words.get(base["sha"], set()) if base else set()
+        mention = re.compile(rf"(?<![\w-]){re.escape(e['id'])}(?![\w-])")
+        named_by = [
+            name for name, close in closes
+            if base and at.get(close, -1) < base["at"] and mention.search(intents[name])
+        ]  # fmt: skip
+        taken = nits.get(e["id"]) or _claimed_by(e, claims)
+        row = {
+            "id": e["id"], "kind": entry_kind(e), "title": e["title"],
+            "age_days": _age_days({"created": e["date"]}, today),
+            "baseline": {k: base[k] for k in ("sha", "date", "from")} if base else None,
+            "cites": m["cites"],
+            "changes": [{"change": c, "paths": p} for c, p in changed.items()],
+            "names_touched": [n for n in m["cites"]["names"] if n in said],
+            "gone": m["gone"], "named_by": named_by, "taken_by": taken,
+        }  # fmt: skip
+        row["moved"] = any(row[k] for k in ("changes", "names_touched", "gone", "named_by"))
+        seeds.append(row)
+    cited: dict[str, list[str]] = {}
+    for row in seeds:
+        for p in row["cites"]["paths"]:
+            cited.setdefault(p, []).append(row["id"])
+    report = {
+        "last_groom": groom, "due": groom_due(home, cfg), "factory": factory_enabled(home)[0],
+        "seeds": seeds,
+        "shared": [{"path": p, "ids": ids} for p, ids in cited.items() if len(ids) > 1],
+    }  # fmt: skip
+    if asked:
+        context = seed_context(home)
+        report["groups"] = [
+            {"ids": ids, "command": seed_command(
+                [{"id": i, "title": by_id[i]["title"], "issues": entry_issues(by_id[i])}
+                 for i in ids], *context)}
+            for ids in asked
+        ]  # fmt: skip
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+    return 0
+
+
+@command(
+    "groom",
+    "each open seed's facts for a groom: what it cites, what moved since; writes nothing",
+    arg("--group", action="append", default=[], metavar="IDS",
+        help='"<id> <id>": the command that builds these seeds together, as status names it'),
+)  # fmt: skip
+def cli_groom(root: Path, home: Path, args) -> int:
+    return cmd_groom(root, args.group)
 
 
 # Why an entry left the register without a change, by its kind. A fixed bug, a built idea or a
@@ -13284,6 +13718,7 @@ def cmd_inbox_commit(
     whys: list[str] | None = None,
     notes: list[str] | None = None,
     source: Path | None = None,
+    groomed: bool = False,
 ) -> int:
     """File, change and retire entries: one commit of the register alone, on the base branch in the
     main checkout, its subject `File <id>`, `Retire <id>` or `Update <id>` for each entry added,
@@ -13308,20 +13743,28 @@ def cmd_inbox_commit(
     the filed path (`move_notes()`), or, on GitHub issues, are posted on the entry's issue (558
     R14); the report's `notes` gives where each went. Without `source`, it gives where each goes
     (`notes_paths()`), for the skill to write. An id it doesn't file is refused. A retired entry's
-    notes are removed after its commit (`remove_filed_notes()`). The commit never holds one."""
+    notes are removed after its commit (`remove_filed_notes()`). The commit never holds one.
+
+    `groomed` records a groom (591): `Groom register` (`GROOM_SUBJECT`) joins the subject and an
+    `Sdlc-Groomed: open=<entries before> updated=<n> retired=<n>` trailer the message, from any
+    checkout, an empty commit when there is no edit; the main checkout must hold nothing
+    uncommitted. A groom never changes an entry an open change takes, a bug's or a nit's text, or
+    a kind (`_groom_refusals()`). On GitHub issues, `GROOM_RECORD` is written once every write is
+    done (`_inbox_issues()`)."""
     home = main_root(root)
     cfg, _, _ = load_config(home)
     report: dict = {"commit": None, "entries": [], "refusals": [], "done": []}
     refusals = report["refusals"]
     in_tree = root.resolve() != home.resolve()
-    if in_tree and source is None:
+    if in_tree and source is None and not groomed:
         refusals.append("from a change's worktree, give the edits: inbox-commit --from <file>")
     if in_tree and triaged:
         refusals.append(f"triage's verdicts are recorded from the main checkout ({home})")
     if source is not None and reasons:
         refusals.append("with --from, a reason is on the file's `Retire <id>: <reason>` line")
     state = {"cfg": cfg, "reasons": reasons, "triaged": triaged, "whys": whys,
-             "notes": list(dict.fromkeys(notes or [])), "source": source}  # fmt: skip
+             "notes": list(dict.fromkeys(notes or [])), "source": source,
+             "groomed": groomed}  # fmt: skip
     with closing._main_lock(home):
         code = _inbox_commit(home, state, report)
     if source is not None and code == 0:
@@ -13345,9 +13788,13 @@ def cmd_inbox_commit(
     arg("--why", action="append", default=[], help="<N>=<one line>, the reason a verdict gives"),
     arg("--notes", action="append", default=[], metavar="ID",
         help="an entry this commit files that has design notes: report where to write them"),
+    arg("--groomed", action="store_true",
+        help="record a groom of the register: with --from, its edits; alone, an empty commit"),
 )  # fmt: skip
 def cli_inbox_commit(root: Path, home: Path, args) -> int:
-    return cmd_inbox_commit(root, args.reason, args.triaged, args.why, args.notes, args.source)
+    return cmd_inbox_commit(
+        root, args.reason, args.triaged, args.why, args.notes, args.source, args.groomed
+    )
 
 
 def seed_notes(home: Path, ident: str) -> str:
@@ -13491,10 +13938,35 @@ def _as_written(entry: dict | None) -> dict | None:
     return entry and {k: v for k, v in entry.items() if k != "after"}
 
 
+def _groom_refusals(home: Path, updated: list[str], before: dict, after: dict) -> list[str]:
+    """What a groom (591 R13) may not change, among the entries it updates: one an open change
+    takes (`_open_claims()`, `_nit_claims()`), a bug's or a nit's (`/sdlc:bug` owns a bug's words,
+    and a nit's lines are the review's: a groom retires either, or names it), and any entry's kind,
+    a retag being `/sdlc:bug --retag`'s alone. One refusal an entry, each naming it."""
+    found = [k for k in updated if k in before]
+    if not found:
+        return []
+    claims = _open_claims(home)
+    nits = _nit_claims(home, [k for k in found if entry_kind(before[k]) == "nit"])
+    refusals = []
+    for k in found:
+        was, kind = before[k], entry_kind(before[k])
+        by = nits.get(k) or _claimed_by(was, claims)
+        if by or is_building(was):
+            refusals.append(f"{k} is being built{f' by {by}' if by else ''}: a groom leaves it")
+        elif kind in ("bug", "nit"):
+            refusals.append(f"{k} is a {kind}: a groom rewords an idea alone, and retires a {kind} "
+                            "with its kind's reason")  # fmt: skip
+        elif entry_kind(after[k]) != kind:
+            refusals.append(f"{k}'s tag would change from [{was['status']}] to "
+                            f"[{after[k]['status']}]: a retag is /sdlc:bug --retag's")  # fmt: skip
+    return refusals
+
+
 def _inbox_commit(home: Path, state: dict, report: dict) -> int:
     """`cmd_inbox_commit()`'s work, under its lock: the exit code, with `report` filled in.
     `state` is what the command resolved before taking the lock."""
-    cfg, source = state["cfg"], state["source"]
+    cfg, source, groomed = state["cfg"], state["source"], state.get("groomed", False)
     reasons, triaged, whys = state["reasons"], state["triaged"], state["whys"]
     refusals = report["refusals"]
     register, edits, given = register_of(home), register_edits(), {}
@@ -13509,7 +13981,7 @@ def _inbox_commit(home: Path, state: dict, report: dict) -> int:
     # On issues it commits nothing (558): no base branch to be on, and no tree to keep clean.
     issues = register is register_github
     if issues:
-        if source is None and not triaged:
+        if source is None and not triaged and not groomed:
             refusals.append("the register is on GitHub issues: give the edits as a file, "
                             "inbox-commit --from <file>")  # fmt: skip
     elif why := trunk_refusal(home, trunk, cfg["git"]["base_source"]):
@@ -13526,13 +13998,14 @@ def _inbox_commit(home: Path, state: dict, report: dict) -> int:
     own = list(register.files(plan))
     changed = [] if issues else uncommitted(home)
     stray = [p for p in changed if p not in own]
-    if source is not None and changed:
+    # A groom's own commit, edits or none, is made over a clean checkout alone (591 R12).
+    if (source is not None or groomed) and changed:
         refusals.append(
             f"the main checkout ({home}) has uncommitted changes: " + ", ".join(changed)
         )
     elif stray:
         refusals.append(f"only {_and(own)} may be uncommitted; also changed: " + ", ".join(stray))
-    elif source is None and not changed and not triaged:
+    elif source is None and not changed and not triaged and not groomed:
         refusals.append(f"nothing to record: {_and(own)} is unchanged")
     refusals += plan["refusals"]
     verdicts, why_lines, numbers = _triage_verdicts(triaged or [], whys or [], refusals)
@@ -13601,11 +14074,19 @@ def _inbox_commit(home: Path, state: dict, report: dict) -> int:
     refusals += [f"--reason {k}: no entry by that id was removed" for k in unused]
     refusals += [f"--notes {k}: this commit files no entry by that id"
                  for k in state["notes"] if k not in actions["File"]]  # fmt: skip
+    if groomed:
+        refusals += _groom_refusals(home, actions["Update"], before, after)
     if refusals:
         return 1
     parts = [f"{s} {', '.join(i)}" for s, i in actions.items() if i]
     if numbers:
         parts.append(f"{TRIAGE_SUBJECT} " + ", ".join(f"#{n}" for n in numbers))
+    if groomed:
+        parts.append(GROOM_SUBJECT)
+        trailers.append(
+            f"{GROOM_TRAILER}: open={len(before)} updated={len(actions['Update'])} "
+            f"retired={len(actions['Retire'])}"
+        )
     subject = "; ".join(parts)
     if not subject:
         refusals.append(f"nothing to record: {_and(own)} changed, but no entry did")
@@ -13685,7 +14166,9 @@ def _inbox_issues(
     refusals = report["refusals"]
     plan["reasons"] = {k: given[k] for k in actions["Retire"] if k in given}
     report["commit"] = None
-    _, why = register_github.write(home, plan)
+    # A groom with no edit writes nothing on GitHub: only its record, below (591 R14).
+    edited = any(actions[s] for s in INBOX_SUBJECTS)
+    _, why = register_github.write(home, plan) if edited else (None, None)
     report["issues"] = plan.get("issues") or []
     for key in ("unlinked", "renamed"):
         if plan.get(key):
@@ -13722,7 +14205,29 @@ def _inbox_issues(
                 path.unlink()
     if notes:
         report["notes"] = notes
+    if state.get("groomed"):
+        if why := write_groom_record(home, state["cfg"]["git"]["base"]):
+            refusals.append(f"the groom wasn't recorded: {why}. Run it again: what was written "
+                            "is skipped")  # fmt: skip
+            return 1
+        report["done"].append("groomed")
     return 0
+
+
+def write_groom_record(home: Path, trunk: str | None) -> str | None:
+    """Write `GROOM_RECORD`, the base branch's commit now and the time, as the issues register's
+    last groom (591 R14): only once every write of the groom is done, so a refused or failed run
+    leaves none. Why it couldn't, or None."""
+    sha = _git(home, "rev-parse", "--verify", "-q", f"{trunk}^{{commit}}") if trunk else None
+    path = _groom_record_path(home)
+    if not sha or path is None:
+        return f"{trunk or 'the base branch'} has no commit to record it at"
+    at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        path.write_text(json.dumps({"sha": sha, "at": at}) + "\n", encoding="utf-8", newline="\n")
+    except OSError as e:
+        return str(e)
+    return None
 
 
 def uncommitted(home: Path) -> list[str]:
@@ -14904,7 +15409,7 @@ def _task_names(root: Path) -> list[tuple[str, str]]:
 READ_ONLY = (
     "status", "vet", "config", "next", "undone", "checks", "context", "readiness", "unreleased",
     "drift", "next-entry", "bugs", "intake", "closes", "preflight", "nits", "findings", "groups",
-    "tune",
+    "tune", "groom",
 )  # fmt: skip
 ALLOW_RULES = [f"Bash(uv run --quiet --script */scripts/sdlc.py {c} *)" for c in READ_ONLY]
 # The one Claude Code `ask` rule setup offers (428): `new` opens a change, and a public issue with
@@ -16903,6 +17408,8 @@ def print_status(a: dict) -> None:
         print(f"\n■ Retro due: {'; '.join(due['why'])}  /sdlc:retro")
     if moving := a.get("register_move"):  # a register move in flight (589 R12)
         print(f"\n■ Register move: {moving['line']}")
+    if (groom := a.get("groom_due")) and groom["due"]:
+        print(f"\n■ Groom due: {groom['why']}  /sdlc:idea --groom")
 
     print(f"\n■ Problems: {len(a['problems'])}")
     if not a["problems"]:
@@ -17156,6 +17663,8 @@ def cli_status(root: Path, home: Path, args) -> int:
     a["retro_due"] = retro_due(home, cfg)
     a["retro_said"] = record_said(home, a["trunk"], "retro")
     a["register_move"] = record_said(home, a["trunk"], "register")
+    # From history alone, never the seeds' text against the code (591 R8, R9).
+    a["groom_due"] = groom_due(home, cfg)
     a["unpushed"] = _nudge(home, cfg)
     a["cases_nudge"] = cases_nudge(_cases_report(home, None))
     # Here, not in `analyze()`: `vet` never reads the registers for what comes next.

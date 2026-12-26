@@ -175,7 +175,7 @@ def test_the_allowlist_covers_only_subcommands_that_read() -> None:
     readers = {
         "status", "vet", "config", "next", "undone", "checks", "context", "readiness",
         "unreleased", "drift", "next-entry", "bugs", "intake", "closes", "preflight", "nits",
-        "findings", "groups", "tune",
+        "findings", "groups", "tune", "groom",
     }  # fmt: skip
     allowed = {r.split("sdlc.py ", 1)[1].split(" ", 1)[0] for r in sdlc.ALLOW_RULES}
     assert allowed == readers, allowed ^ readers

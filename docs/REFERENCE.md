@@ -64,6 +64,7 @@ command = "my-tracker save {dir} {id}"      # target = "command": archive {dir},
 
 [register]
 backend = "file"                            # the default: .sdlc/work/inbox.md; "issues" = GitHub issues, with target = "github"
+groom_after_changes = 10                    # the default: changes closed since the last groom before status says Groom due; 0 = off
 
 [release]
 version_files = ["package.json"]            # each with one `version` line, edited in place; unset = no releases
@@ -1229,6 +1230,30 @@ Either skill retires an entry straight away, with no other question, given
 for a bug, each taking only its own kind's reasons. `/sdlc:bug --retag <id> <tag>` retags a bug as
 an `idea`, or an idea as a `bug`, the same way, asking only for a new bug's severity; a nit is
 never retagged. A bare id still asks whether to edit (or retag) or retire it.
+
+**Grooming the register: `/sdlc:idea --groom`.** A seed is written against the code as it was the
+day it was filed. `sdlc.py groom` prints, as JSON and writing nothing, each open entry's facts: what
+it cites (its `Paths:` line, each backticked path, and each backticked `name()`), its baseline (the
+newest of the last commit before the day in its id, the newest register commit filing or updating
+it, and the last groom), the changes closed since that touched what it cites, the cited names their
+diff changed, what the base branch no longer holds, the changes whose intent names it, and the open
+change that takes it. `groom --group "<id> <id>"` adds the command that builds those seeds as one
+change, as `status` words it. `/sdlc:idea --groom` has Explore agents check only the seeds that
+moved, and proposes, behind one yes, keeping, rewording (an idea alone), retiring (with its kind's
+reason) or retagging each (the retag is shown as its `/sdlc:bug --retag` command, never written),
+and which seeds to build together, writing only an `After:` line where one must wait.
+`inbox-commit --groomed` records it with its edits, or alone as an empty commit, from any checkout:
+`Groom register` joins the subject and an `Sdlc-Groomed: open=<n> updated=<n> retired=<n>` trailer
+the message, and it refuses to change an entry an open change takes, a bug's or a nit's words, or
+any entry's kind. With the register on GitHub issues, the groom is recorded instead in
+`GROOM_RECORD`, `sdlc-groomed.json` in the git common dir, once every write is done; only that
+clone reads it, and one that hasn't groomed counts from its oldest open seed.
+
+`sdlc.py status` says **■ Groom due: <why>  /sdlc:idea --groom** once `[register]
+groom_after_changes` changes (10 by default; 0 turns it off) have closed since the last groom, or,
+with none yet, since the day of the oldest open seed, and an open seed no change takes cites a path
+a landed change touched after its baseline, or a path or name the base branch no longer holds. It
+reads history alone, never the seeds' text against the code, and is never a problem.
 
 **Filing, changing and retiring an entry.** `sdlc.py entries [<id>…]` prints the main checkout's
 entries exactly as written, all or those named, from any checkout, and exits 1 for an id that isn't
@@ -3460,7 +3485,9 @@ The bugs a change fixes are recorded too, one `Sdlc-Fixes: <id> severity=<w> rep
 introduced_by=<NNN-slug|unknown> paths=<p1>,<p2>|unknown` line each, from its intent's `fixes:`
 and the entry as the branch last held it (a line from before `paths=` reads as paths unknown); a bug
 retired without a fix gets `Sdlc-Retired: <id> severity=<w>
-reported=<date> reason=<word>` on its `Retire` commit. A dropped change fixes nothing. An issue
+reported=<date> reason=<word>` on its `Retire` commit. A groom of the register gets
+`Sdlc-Groomed: open=<entries before> updated=<n> retired=<n>` on its `Groom register` commit
+(*Grooming the register*). A dropped change fixes nothing. An issue
 triage closed gets `Sdlc-Triaged: #<N> verdict=<word> ref=<what it rests on>` on its `Triage` or
 `File` commit, its reason as a `Why #<N>:` line in the body.
 

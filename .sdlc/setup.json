@@ -43,6 +43,7 @@
     "metrics.stop_allowance",
     "metrics.transcripts",
     "register.backend",
+    "register.groom_after_changes",
     "release.after_bump",
     "release.changelog",
     "release.deprecations",

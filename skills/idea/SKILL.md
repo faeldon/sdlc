@@ -1,7 +1,7 @@
 ---
 name: idea
-description: File an idea in .sdlc/work/inbox.md, or edit or retire one, or retire a nit — takes the idea in the person's own words, offers to grill an unclear one nobody discussed (plain-text rounds of decisions, each with a recommended answer, facts looked up by Explore agents rather than asked), checks the register for one that already covers it, drafts the entry with an id from next-entry (and an After line when it follows another seed), or several entries when the idea is better split, and after one approval commits the inbox alone on the base branch as "File <id>" ("File <id>, <id>" for several), "Update <id>" or "Retire <id>". Use from any checkout, a change's worktree included, when someone has an idea for later; `--themes` proposes a Theme line for every idea and bug lacking one, when status says many do; `--retire <id> <reason> [why]` retires that entry straight away, with no edit-or-retire question. Not for something already broken (/sdlc:bug files it), not for building the idea (the command status names opens the change that builds it), and never for editing code.
-argument-hint: "[the idea, an entry's id to edit or retire, --retire <id> <reason> [why], or --themes]"
+description: File an idea in .sdlc/work/inbox.md, or edit or retire one, or retire a nit — takes the idea in the person's own words, offers to grill an unclear one nobody discussed (plain-text rounds of decisions, each with a recommended answer, facts looked up by Explore agents rather than asked), checks the register for one that already covers it, drafts the entry with an id from next-entry (and an After line when it follows another seed), or several entries when the idea is better split, and after one approval commits the inbox alone on the base branch as "File <id>" ("File <id>, <id>" for several), "Update <id>" or "Retire <id>". Use from any checkout, a change's worktree included, when someone has an idea for later; `--themes` proposes a Theme line for every idea and bug lacking one, when status says many do; `--groom` reads every open seed whose code moved against the code as it is now and proposes keeping, rewording, retiring or retagging each, and which to build together, when status says Groom due; `--retire <id> <reason> [why]` retires that entry straight away, with no edit-or-retire question. Not for something already broken (/sdlc:bug files it), not for building the idea (the command status names opens the change that builds it), and never for editing code.
+argument-hint: "[the idea, an entry's id to edit or retire, --retire <id> <reason> [why], --themes, or --groom]"
 allowed-tools:
   - AskUserQuestion
   - Read
@@ -12,6 +12,7 @@ allowed-tools:
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py entries *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py next-entry *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py inbox-commit *)'
+  - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py groom *)'
 disable-model-invocation: true
 ---
 
@@ -37,7 +38,8 @@ Run it from any checkout: ideas come up in the middle of other work. The commit 
 lands on `git.base` from `config`, in the main checkout.
 
 **What the argument is**, read in this order: `--retire <id> <reason> [why]` is that entry to
-retire (Step 2); `--themes`, alone, is the themes pass (Step 2); an entry's id alone
+retire (Step 2); `--themes`, alone, is the themes pass (Step 2); `--groom`, alone, is the groom
+pass (Step 2); an entry's id alone
 (`2026-10-01-2`) is that entry to edit or retire; anything else, a word like `themes` or
 `retire` included, is a new idea in the person's words. No idea starts with `--`.
 
@@ -78,7 +80,7 @@ Offer it once, in plain text, and end the turn: `Grill it before filing? (yes / 
 Only after a yes, read `grill.md`, beside this file
 (`${CLAUDE_PLUGIN_ROOT}/skills/idea/grill.md`), and follow it until it stops. Any other answer goes
 on to Step 3 exactly as it would have. Never offer it for an edit, a retirement, `--retire`,
-`--themes`, an idea already discussed, or one that turns out to be a bug.
+`--themes`, `--groom`, an idea already discussed, or one that turns out to be a bug.
 
 ## Step 2 — Editing or retiring instead
 
@@ -118,6 +120,12 @@ register's `Theme:` lines already hold, nits' included, the one closest to the e
 only where none fits, one word or a short kebab-case phrase, and the same new word for the
 entries that share it. This touches a `[bug]` only to add its `Theme:`, the one edit of a bug
 that isn't `/sdlc:bug`'s. Skip Step 1.
+
+**The seeds against the code**, when status says `■ Groom due`:
+
+- **`--groom`**, alone, is the groom pass: follow `groom.md`, beside this file
+  (`${CLAUDE_PLUGIN_ROOT}/skills/idea/groom.md`), read only when the argument is `--groom`, up to
+  its table, which Step 3 shows. Skip Step 1.
 
 ## Step 3 — Draft and show it
 
@@ -203,8 +211,9 @@ entry. At `edit them` the person may drop a seed, or have it filed as one: take 
 the new count, which spends none, show it, and ask again.
 
 For an edit, the entry as it becomes; for a retirement, the entry and its reason, and that its
-design notes, if it has any, are removed with it. For `--themes`, one table, a row per entry, which
-the person may change, drop or merge any row of:
+design notes, if it has any, are removed with it. For `--groom`, the groom's table, as `groom.md`
+lays it out, which the person may change or drop any row of. For `--themes`, one table, a row per
+entry, which the person may change, drop or merge any row of:
 
 ```
 id             kind  title                                          theme
@@ -230,6 +239,11 @@ retirement: `Remove <id> from .sdlc/work/inbox.md as <reason> and commit it as "
 for `--themes`: `Add these <n> Theme: lines to .sdlc/work/inbox.md and commit them as "Update
 <ids>"? (yes / edit a row / no)`.
 
+For `--groom`, with `<subject>` the commit's subject (`Retire <ids>; Update <ids>; Groom register`):
+`Make these <n> edits to .sdlc/work/inbox.md and commit them as "<subject>" with an Sdlc-Groomed: trailer? (yes / edit a row / no)`,
+or, with every row `keep`: `Record a groom of .sdlc/work/inbox.md that changes nothing, as "Groom register"? (yes / no)`.
+A retag and a build group are shown, never written.
+
 When `config`'s `register.backend` is `issues`, the register is on GitHub issues and nothing is
 committed, so ask in its words instead, naming the issue or comment the yes writes:
 
@@ -241,22 +255,26 @@ With design notes:
 
 For an edit: `Edit <id>'s comment on its issue as shown? (yes / no)`; for a retirement:
 `Mark <id>'s comment retired as <reason> and close its issue? (yes / no)`; for `--themes`:
-`Set these <n> Theme: lines on their entries' comments and issues? (yes / edit a row / no)`. A
-retired nit's issue is its theme's, `Nits: <theme>`, which stays open while it holds another.
+`Set these <n> Theme: lines on their entries' comments and issues? (yes / edit a row / no)`; for
+`--groom`: `Make these <n> edits on the register's issues and record the groom? (yes / edit a row / no)`,
+or, with every row `keep`: `Record a groom of the register's issues that changes nothing? (yes / no)`.
+A retired nit's issue is its theme's, `Nits: <theme>`, which stays open while it holds another.
 
 Ask it with `AskUserQuestion`: the text before its parentheses as the question, each answer in them
 an option in that order, labelled as written, `header` the skill's name, and the entry exactly as it
 will be appended, then its design notes when it has any (for several, every entry, each followed by
 its notes; for an edit, the entry as it becomes; for a retirement, the entry and its reason; for
-`--themes`, the table) as the `preview` of each yes option. A preview past 40 lines keeps its
+`--themes`, the table; for `--groom`, the groom's table, then each entry as it becomes and each
+retirement with its reason, and that a retired seed's design notes go with it) as the `preview` of
+each yes option. A preview past 40 lines keeps its
 approving part and ends "… <k> more lines in <path>", or "… <k> more lines, shown above" when no
 file holds them yet. Only a chosen `yes` (or `yes, …`), or a yes typed in Other, approves;
 dismissed, empty, timed out or refused is a no. If the tool is unavailable or refused, ask the same
 text, answers in parentheses, right after what the preview holds, and stop.
 
 **Write nothing until the human says yes,** the notes included. Approval is for this entry and the
-notes shown with it only, for several, those entries and their notes, or for `--themes`, the rows
-shown.
+notes shown with it only, for several, those entries and their notes, or for `--themes` and
+`--groom`, the rows shown.
 
 ## Step 5 — Write and record it
 
@@ -267,6 +285,9 @@ and `--themes`: the first id's):
 - **an edit:** an `Update <id>` line, a blank line, then the entry as it becomes;
 - **a retirement:** a `Retire <id>: <reason>` line;
 - **`--themes`:** a `Set <id> Theme: <theme>` line for each approved row.
+- **`--groom`:** a `Retire <id>: <reason>` line for each retirement, first, then, for each
+  reworded seed and each added `After:` line, an `Update <id>` line, a blank line and the entry
+  as it becomes.
 
 With design notes approved, `Write` them too, as approved, to `<id>.notes.md` beside it, before
 the command: the script moves them where they are kept, or, on GitHub issues, posts them on the
@@ -279,7 +300,14 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py inbox-commit --f
 ```
 
 `--notes` only for a new entry whose design notes were approved, once for each, so several ideas
-are one `File <id>, <id>` commit. From any checkout, the script makes the edit in the main
+are one `File <id>, <id>` commit. For `--groom`, the groom is recorded with its edits:
+
+```bash
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py inbox-commit --from <file> --groomed
+```
+
+or, with every row `keep`, by `inbox-commit --groomed` alone, writing no file. It refuses an edit a
+groom may not make: an entry an open change takes, a bug's or a nit's words, and a changed tag. From any checkout, the script makes the edit in the main
 checkout, commits the inbox alone and removes the file. It refuses, writing
 nothing, an edit that doesn't fit what is there, and a main checkout with anything uncommitted or
 not on `git.base`. On a refusal, say what it printed and stop. It never pushes. On GitHub issues it
@@ -297,7 +325,9 @@ couldn't remove.
 Give the commit, each entry's id, where its notes are when it has any, and the next action: the
 command `status` names for it when the human wants it built now, which starts the change that builds
 it (`/sdlc-factory:build` with the factory enabled, `/sdlc:intent` otherwise), or nothing, and
-`/sdlc:status` puts it forward.
+`/sdlc:status` puts it forward. After `--groom`, also each retag as the `/sdlc:bug` command
+`groom.md` names for it, each seed an open change takes and was left, and each build group's
+command.
 
 ## Out of scope
 

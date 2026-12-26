@@ -166,6 +166,9 @@ Each is off, or at a sensible default, until you turn it on. `docs/REFERENCE.md`
   `/sdlc:retro` looks across what shipped (cost, architecture, process, product, direction), rewrites
   the direction doc (`.sdlc/DIRECTION.md`) and turns findings into seeds in `.sdlc/work/inbox.md`. It
   never edits code.
+- **Grooming the register.** Once enough changes have landed and a seed's code has moved,
+  `/sdlc:status` says **Groom due**: `/sdlc:idea --groom` checks those seeds against the code and
+  proposes keeping, rewording, retiring or retagging each, behind one yes.
 - **What each change cost.** `/sdlc:close` records each change's time, tokens, stops and rework
   on its `Close` commit, read from this repo's Claude Code transcripts on your machine, numbers
   only, never text. `metrics.transcripts = false` turns it off.

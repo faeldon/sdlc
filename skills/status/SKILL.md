@@ -135,7 +135,7 @@ part of a change's folder, the repo isn't set up for the plugin: recommend
 
 If `.sdlc/work/` doesn't exist or `status` reports nothing open, say so plainly, skip Step 2, and take
 the steps from Step 3's order of picks: unpushed work, a `priority high` line, a due release, retro,
-then `Next up`, and `/sdlc:intent` only when none of those apply.
+a due groom, then `Next up`, and `/sdlc:intent` only when none of those apply.
 
 **`■ Unpushed` is landed work the remote doesn't have**: closed changes on `main` past its
 remote-tracking ref, with the issues a push closes, once there are `git.nudge_after_changes` of
@@ -228,7 +228,7 @@ checkbox:
    milestone it moves, marked high).
 
 **The order of picks** sets the steps' order. Take every pick that applies, not only the first: one
-step for each item under picks 1 to 8, and a change only once, at its highest pick. An open change in
+step for each item under picks 1 to 9, and a change only once, at its highest pick. An open change in
 flight gives no step, but for a landing under pick 2, the side file's among them, and under pick 3.
 
 1. Anything `vet --strict` flags as broken — fix the pipeline before extending it.
@@ -254,7 +254,8 @@ flight gives no step, but for a landing under pick 2, the side file's among them
    there gives this step too, `/sdlc:release`, whether or not one is due, but one only `waiting on
    review` goes after every other pick's step.
 8. `Retro due` — `/sdlc:retro`, which also settles a milestone with nothing left in its groups.
-9. The first `Ready to build` line, else the first `Needs a decision` line — its own command, then
+9. `Groom due` — `/sdlc:idea --groom`, which checks the seeds whose code moved before any is built.
+10. The first `Ready to build` line, else the first `Needs a decision` line — its own command, then
    at most two more from the lines after it. One may be a theme from `Themes:` when its entries
    would go well together as one change.
 

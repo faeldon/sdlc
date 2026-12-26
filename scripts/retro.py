@@ -5376,11 +5376,13 @@ RELEASE_SUBJECT_RE = re.compile(
 def _commands_commit(subject: str) -> bool:
     """Whether a commit on the base branch is one the plugin's commands or skills make there:
     `Close` or `Drop` a change, a register commit (every `; ` part `File`, `Retire`, `Update` or
-    `Triage`), a release, a retrospective, or setup's and uninstall's own (`SETUP_SUBJECTS`)."""
+    `Triage`, or `Groom register`, 591), a release, a retrospective, or setup's and uninstall's own
+    (`SETUP_SUBJECTS`)."""
     if _closing_subject(subject):
         return True
     words = tuple(f"{w} " for w in (*sdlc.INBOX_SUBJECTS, sdlc.TRIAGE_SUBJECT))
-    if all(part.startswith(words) for part in subject.split("; ")):
+    parts = subject.split("; ")
+    if all(part.startswith(words) or part == sdlc.GROOM_SUBJECT for part in parts):
         return True
     if RELEASE_SUBJECT_RE.match(subject) or sdlc.RETRO_RE.match(subject):
         return True

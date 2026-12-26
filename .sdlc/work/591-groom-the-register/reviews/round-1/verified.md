@@ -1,0 +1,5 @@
+- KEPT: code: C1: scripts/sdlc.py:12831: `_landed_commits()` keeps `.sdlc/work/...` paths, and `_cites_path()` matches by suffix. A bare cited `plan.md` or `inbox.md` therefore reads as moved by any change that landed. The fixture's `_land()` also writes `intent.md` under the change folder, so a seed citing `intent.md` would hit the same bug.
+- DROPPED: code: C2: tests/test_groom.py: `cited_code()` tests on real register entries — `test_cited_code_reads_every_shape` already asserts a bare `config.toml`, a `path:line` form (`drafts/view.py:12`), a folder, bare names and a non-path `store.load`. The live defect was in how `_seed_moves()` matches paths, not in how `cited_code()` reads text, and C1's test covers that. Copying real entries would be a taste preference, not a missing requirement.
+
+## Notes
+I only read `scripts/sdlc.py` (`_cites_path`, `_landed_commits`, `_seed_moves`) and `tests/test_groom.py`. I ran no tests. C1 follows from the code as written: `_cites_path("plan.md", ".sdlc/work/x/plan.md")` is true, and `_landed_commits()` does not filter paths under `work_rel(home)`. I did not repeat the reporter's `groom` run on this repo's register.
