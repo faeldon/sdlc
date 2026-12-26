@@ -156,12 +156,6 @@ Cost: S
 Value: low
 Raised by: 569-builder-lays-out-light-review
 
-## [2026-12-26-13] [idea] add real `- SKIP REVIEW:` replies to the skipped_reviews() cases
-
-Left undone by 569-builder-lays-out-light-review, carried forward when it landed: `tests/test_run_records.py`: the `skipped_reviews()` cases are shapes the builder invented, since no real `- SKIP REVIEW:` reply exists yet; once the first light runs have them, add a few from a change folder's `build/` (round 1's code nit).
-See .sdlc/work/569-builder-lays-out-light-review/notes.md in its commit.
-Raised 2026-12-26.
-
 ## [2026-12-26-15] [idea] Groom the register: refresh, retire and group seeds against the code as it is now
 
 `/sdlc:idea --groom` reads each open seed against the code as it stands and proposes, behind one
