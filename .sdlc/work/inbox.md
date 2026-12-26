@@ -128,43 +128,6 @@ Left undone by 585-triage-adopts-the-filed-issue, carried forward when it landed
 See .sdlc/work/585-triage-adopts-the-filed-issue/notes.md in its commit.
 Raised 2026-12-26.
 
-## [2026-12-26-38] [nit] command-run stops a call whose eval word shlex can't split
-cmd_command_run() calls tool_command() for every Bash call told a stage file, which raises ValueError on an eval word shlex can't close (an ANSI-C $'…' quote), so the agent's command never runs; call it only once a capture would follow.
-Theme: evidence
-Paths: plugins/factory/scripts/factory.py
-Cost: S
-Value: low
-Raised by: 607-piped-runs-count-as-evidence (correctness)
-
-## [2026-12-26-39] [nit] A run that wrote no stage line can take another run's line
-staged_calls() hands out readable lines in order, so a run errexit stopped before its capture, or one that left only its key, can take the next run's line, or a sub-agent's, when the exits agree, and a whole-pipe citation of the later run passes on a red producer.
-Theme: evidence
-Paths: plugins/factory/scripts/evidence.py
-Cost: M
-Value: low
-Raised by: 607-piped-runs-count-as-evidence (correctness)
-
-## [2026-12-26-40] [nit] A hook-refused call still costs its rerun the stage line
-staged_calls() leaves only _refused() calls out of `want`; a call a PreToolUse hook refused never reached command-run either, so leave _hook_refused() calls out too.
-Theme: evidence
-Paths: plugins/factory/scripts/evidence.py
-Cost: S
-Value: low
-Raised by: 607-piped-runs-count-as-evidence (correctness)
-
-## [2026-12-26-41] [nit] READING_RE misses set -e -v and shopt -o verbose
-READING_RE reads only the first option word after `set`, so `set -e -v`, `set -x -v`, `set -euo pipefail -o verbose` and `shopt -o -s verbose` still get a capture bash echoes to stderr.
-Theme: evidence
-Paths: plugins/factory/scripts/evidence.py
-Cost: S
-Value: low
-Raised by: 607-piped-runs-count-as-evidence (correctness)
-
-## [2026-12-26-42] [bug] An untold piped run can let a red producer pass
-Found by the review of 607-piped-runs-count-as-evidence. _expected_run() lets an earlier told green outrank a later untold `pytest -q 2>&1 | tail -5`, and a cited pipe before `&&` is judged by its last stage.
-Severity: med
-Paths: plugins/factory/scripts/evidence.py
-
 ## [2026-12-26-43] [idea] Decode `_git()`'s stderr leniently so a non-UTF-8 path in a git error can't raise
 
 Left undone by 593-release-paths-round-trip, carried forward when it landed: `_git()` decodes git's stderr strictly too, though it discards it: any `_git()` call whose git error names a path with bytes that aren't UTF-8 raises. 593 moved only the release's calls that hand such names back (`_put_back()`'s reset and checkout) to `_git_err()`.
