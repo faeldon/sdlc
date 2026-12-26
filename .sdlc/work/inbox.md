@@ -313,3 +313,15 @@ Paths: tests/test_deploy.py, scripts/closing.py
 Cost: S
 Value: med
 Raised by: 605-tests-moved-past-and-phrase-greps
+
+## [2026-12-26-37] [idea] A landing train patches independent faults at the same time
+
+When two live changes each have a fault the train can prove without a bisect (596's R24), and their
+patch rounds touch no path in common, open both rounds at once, each on its own stacked tree, then
+amend in order and gate the tip once. The later round builds against the earlier change before its
+patch, so a conflict at the restack, or a red tip that still holds either fault's evidence, falls
+back to running the later round again on the new stack, one at a time as today: the worst case
+costs one wasted round. In the 585/590/594 train this would have saved about 33 minutes.
+After: 2026-12-26-7
+Theme: landing
+Raised 2026-12-26.
