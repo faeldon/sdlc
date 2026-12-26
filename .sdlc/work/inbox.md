@@ -292,3 +292,14 @@ changes have landed since the last groom and seeds name code that has changed si
 filed. Old seeds drift as the code changes, and re-checking them by hand is slow.
 Theme: register
 Raised 2026-12-26.
+
+## [2026-12-26-16] [idea] Make a builder's piped test runs count as evidence, so its report needs no mend
+
+Builders run their tests through `| tail` while they work, then cite those runs. The evidence
+check rightly refuses them (`CITED_PART_RUN`: behind a pipe the exit is the last stage's), and
+each refusal costs a mend turn. 582 told the builder to cite only unpiped runs, yet four of
+the six builds started this session needed the mend (581, 586, 587, 588), 588 among them though
+its base already held 582's rule. Make a piped run's exit trustworthy mechanically: agent
+shells run with `pipefail` on, or the evidence record keeps each pipe stage's exit.
+Theme: evidence
+Raised 2026-12-26.
