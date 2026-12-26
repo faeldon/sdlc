@@ -47,13 +47,6 @@ Severity: high
 Paths: scripts/sdlc.py
 Theme: robustness
 
-## [2026-12-24-20] [idea] Retro reads the issue register's history
-
-After a repo moves its register to issues, the retrospective reads filed, retired, fixed and escaped from issue events, team-wide, and git history for the windows before, saying where it switched. It also counts the changes dropped through a pull request: since 554, such a drop leaves no Drop commit, only its issue closed as not planned with its reason and the stage it reached, so the retrospective reads those from the issue, and says their measured time and tokens are unrecorded rather than zero.
-After: 2026-12-24-18
-Theme: register
-Raised 2026-12-24.
-
 ## [2026-12-24-21] [idea] Move a repo's register to GitHub issues in one approved step
 
 A command, `sdlc.py register --to github`, behind one yes listing every entry: each open entry filed
@@ -137,17 +130,6 @@ the idea phase instead.
 After: 2026-12-26-10
 Theme: spike
 Raised 2026-12-26.
-
-## [2026-12-26-12] [nit] read pipeline_counts() once per retrospective
-
-Left undone by 569-builder-lays-out-light-review, filed as a nit when it landed: `scripts/retro.py`: read each closed change's `pipeline_counts()` once per retrospective and hand it to both `_pipeline()` and the escape rate's `by_panel`, instead of reading it in each.
-See .sdlc/work/569-builder-lays-out-light-review/notes.md in its commit.
-
-Theme: retro
-Paths: scripts/retro.py
-Cost: S
-Value: low
-Raised by: 569-builder-lays-out-light-review
 
 ## [2026-12-26-15] [idea] Groom the register: refresh, retire and group seeds against the code as it is now
 
@@ -324,3 +306,13 @@ Raised 2026-12-26.
 Left undone by 585-triage-adopts-the-filed-issue, carried forward when it landed: `trackers/github.py`'s `_gh()` sends a body through text-mode stdin, which on Windows turns each `\n` into `\r\n`. A filer's body written in GitHub's web form already holds `\r\n`, so on a Windows machine `adopt()`'s splice and `sync()`'s kept text would reach GitHub as `\r\r\n`, not byte for byte (R7, R8). Before this change, no body the tracker sent held a filer's text. Sending stdin as bytes (`input=body.encode("utf-8")`, no `encoding=`) in `_gh()` would close it, for every body the tracker sends.
 See .sdlc/work/585-triage-adopts-the-filed-issue/notes.md in its commit.
 Raised 2026-12-26.
+
+## [2026-12-26-31] [nit] `issue_drop()` takes an overflow `intent.md` comment from any author; keep only `authorAssociation` in `TRUSTED`, as `history_of()` and `view()` do
+
+Raised by the security review of 590-retro-reads-the-issue-register, round 1: scripts/sdlc.py:9512: `issue_drop()` takes an overflow `intent.md` comment from any author; keep only `authorAssociation` in `TRUSTED`, as `history_of()` and `view()` do
+
+Theme: robustness
+Paths: scripts/sdlc.py
+Cost: S
+Value: med
+Raised by: 590-retro-reads-the-issue-register (contract)
