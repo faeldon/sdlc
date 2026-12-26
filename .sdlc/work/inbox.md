@@ -182,19 +182,6 @@ Left undone by 558-register-on-github-issues, carried forward when it landed: R8
 See .sdlc/work/558-register-on-github-issues/notes.md in its commit.
 Raised 2026-12-26.
 
-## [2026-12-26-4] [bug] A change the train leaves out at begin never shows under Needs you
-
-When `train --begin` leaves a change out (a conflict with main that git can't settle), `status` and
-the board never put it under Needs you, though only the person can move it on. `needs_of()` flags a
-shipped change only on a landing stop or an idle loop, and begin's `left_out` writes neither.
-Seen on 555: it shows only as Landing `→ /sdlc-factory:land 555 (behind main by 28: rebase and ship
-again)` and Train `put back`. It should show a need naming the conflict and its way on.
-
-Severity: med
-Paths: scripts/sdlc.py, plugins/factory/scripts/train.py
-Introduced by: 415-landing-follow-ups-ignore-retry-and-behind
-Theme: landing
-
 ## [2026-12-25-26] [nit] a resumed proposal falls through to `close --approved` on `stale` without knowing why it is stale; stop for `/sdlc:close` unless the stale is close's own unfinished push
 
 Raised by the security review of 555-factory-lands-through-prs, round 1: plugins/factory/scripts/landing.py:3545: a resumed proposal falls through to `close --approved` on `stale` without knowing why it is stale; stop for `/sdlc:close` unless the stale is close's own unfinished push
@@ -283,4 +270,10 @@ Raised by: 569-builder-lays-out-light-review
 
 Left undone by 569-builder-lays-out-light-review, carried forward when it landed: `tests/test_run_records.py`: the `skipped_reviews()` cases are shapes the builder invented, since no real `- SKIP REVIEW:` reply exists yet; once the first light runs have them, add a few from a change folder's `build/` (round 1's code nit).
 See .sdlc/work/569-builder-lays-out-light-review/notes.md in its commit.
+Raised 2026-12-26.
+
+## [2026-12-26-14] [idea] Board's next step for a begin stop should not offer close by hand
+
+Left undone by 583-left-out-at-begin-needs-you, carried forward when it landed: The board's next step for any landing stop reads `fix what it names, then /sdlc-factory:land NNN, or /sdlc:close NNN by hand` (shipped). For begin's stop the close by hand is no way on, as the branch is behind the base. The need itself names the right one.
+See .sdlc/work/583-left-out-at-begin-needs-you/notes.md in its commit.
 Raised 2026-12-26.
