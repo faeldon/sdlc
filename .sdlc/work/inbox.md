@@ -115,13 +115,6 @@ After: 2026-12-24-21, 2026-12-24-22
 Theme: landing
 Raised 2026-12-24.
 
-## [2026-12-24-24] [idea] The factory lands through pull requests
-
-`/sdlc-factory:land` and autopilot refuse a repo whose `[git] land` is `"pr"`, so a solo user who built with the factory loses its landing the day they switch. The train proposes each change through close's pull-request path and finishes it once GitHub merges.
-After: 2026-12-24-17
-Theme: landing
-Raised 2026-12-24.
-
 ## [2026-12-24-25] [idea] Setup asks whether changes land through pull requests
 
 Today setup never asks about `[git] land`: a first setup only mentions it in its report, and a repo already set up stops before any question, so a host on the GitHub tracker updating to the release with pull-request support is never told it exists. Setup should ask it, beside attribution, on a first setup and once on an update, for a repo on the GitHub tracker: an unset `git.land` there makes `readiness` incomplete, so an updating host's setup nudge shows. The question shows facts the script reads through the tracker as its evidence, whether the base branch is protected and requires pull requests, whether an org owns the repo, and how many people pushed to the base branch lately (none on a new repo), and recommends `pr` only when they point that way. It runs `pr-check` before a yes, and the answer is written either way, `land = "local"` included, so it is asked once. On a first setup a yes starts the register on issues, with nothing to move; on an update it covers 2026-12-24-23's switch.
@@ -227,3 +220,23 @@ Severity: med
 Paths: scripts/sdlc.py, plugins/factory/scripts/train.py
 Introduced by: 415-landing-follow-ups-ignore-retry-and-behind
 Theme: landing
+
+## [2026-12-25-25] [nit] `closed_on_base()` trusts a commit subject alone; also check the `Close` commit's trailers or its parent shape against `proposed.commits`
+
+Raised by the security review of 555-factory-lands-through-prs, round 1: plugins/factory/scripts/landing.py:3600: `closed_on_base()` trusts a commit subject alone; also check the `Close` commit's trailers or its parent shape against `proposed.commits`
+
+Theme: robustness
+Paths: plugins/factory/scripts/landing.py
+Cost: S
+Value: med
+Raised by: 555-factory-lands-through-prs (contract)
+
+## [2026-12-25-26] [nit] a resumed proposal falls through to `close --approved` on `stale` without knowing why it is stale; stop for `/sdlc:close` unless the stale is close's own unfinished push
+
+Raised by the security review of 555-factory-lands-through-prs, round 1: plugins/factory/scripts/landing.py:3530: a resumed proposal falls through to `close --approved` on `stale` without knowing why it is stale; stop for `/sdlc:close` unless the stale is close's own unfinished push
+
+Theme: robustness
+Paths: plugins/factory/scripts/landing.py
+Cost: S
+Value: med
+Raised by: 555-factory-lands-through-prs (contract)
