@@ -4,11 +4,13 @@ Seeds, not a backlog. `/sdlc:intent` promotes one into a change.
 
 ## [2026-12-23-21] [idea] Handback prints the facts for landing now or with others
 
-At handback (`stage NNN test`, and a patch round's `done`), print the facts orienting.md's
-*Landing now or waiting* weighs: the other changes within a step of ready and their steps,
-overlaps with them, the measured landing-gate time and the machine's load. Then the supervisor's
-land-now, land-together or wait recommendation can't be skipped. Seen 2026-12-23, when 539's
-patch round finished and was reported ready alone while 541 was minutes from READY.
+At handback (`stage NNN test`, and a patch round's `done`), print the facts that *Landing now, or
+waiting* in `skills/status/factory.md` weighs: the other changes within a step of ready and their
+steps, overlaps with them, the measured landing-gate time and the machine's load. Today the handback
+prints only the run's cost, so the land-now, land-together or wait call is easy to skip. Seen
+2026-12-23, when 539's patch round finished and was reported ready alone while 541 was minutes from
+READY. Seed 2026-12-26-8 adds ready changes to a train already under way; this one comes earlier,
+at handback, before any train begins.
 Theme: landing
 Raised 2026-12-23.
 
@@ -79,15 +81,23 @@ Raised 2026-12-24.
 
 ## [2026-12-24-21] [idea] Move a repo's register to GitHub issues in one approved step
 
-A command, `sdlc.py register --to github`, behind one yes listing every entry: each open entry filed as an issue, an old-id-to-issue map so a rerun files nothing twice, every `After:`, `Groups:` and `idea:` line naming an old id rewritten, and `inbox.md` taken out of the tree in the same change.
+A command, `sdlc.py register --to github`, behind one yes listing every entry: each open entry filed
+as an issue through the issues backend, keeping its dated id in its entry marker, so no `After:`,
+`Groups:` or `idea:` line needs rewriting and `REGISTER_SENDS` keeps a rerun from filing twice;
+then `inbox.md` taken out of the tree and `[register] backend` set to `issues` in the same change.
+Today `status` and `vet` name this seed when `inbox.md` is left over.
 After: 2026-12-24-18
 Theme: register
 Raised 2026-12-24.
 
 ## [2026-12-24-23] [idea] Landing through pull requests requires the issue register, and pr-check covers a switch from solo
 
-A repo that starts solo and later turns on `land = "pr"` is the common path. `pr-check` adds the register on issues (or the command that moves it), GitHub's next issue number above every change number history used, and the factory's refusal of pull-request mode.
-After: 2026-12-24-21, 2026-12-24-22
+A repo that starts solo and later turns on `land = "pr"` is the common path. `pr-check` adds two
+checks: the register is on issues (or it names `sdlc.py register --to github`, 2026-12-24-21, which
+moves it), and GitHub's next issue number is above every change number history used, since
+`ids_from: github` numbers changes by issue. The factory's refusal of pull-request mode, which this
+once named, is gone since 555.
+After: 2026-12-24-21
 Theme: landing
 Raised 2026-12-24.
 
@@ -100,7 +110,7 @@ Raised 2026-12-24.
 
 ## [2026-12-24-26] [nit] nothing guards the reason `*` is named only with a box.
 
-Raised by the test review of 556-task-box-closing-reference, round 1: tests/test_pull_request.py:445: nothing guards the reason `*` is named only with a box. With `*` added back to `[-+*]`, every case here should still give the same output, but matching `"fix\n" + "* " * 20 + "x"` took 0.8 s in my trial and grew about fourfold per two more stars. A case in `test_prose_with_no_pair_is_sent_as_it_is` with a long run such as `"Fix:\n" + "* " * 40 + "x"` would hang on that regression
+Raised by the test review of 556-task-box-closing-reference, round 1: tests/test_pull_request.py:452: nothing guards the reason `*` is named only with a box. With `*` added back to `[-+*]`, every case here should still give the same output, but matching `"fix\n" + "* " * 20 + "x"` took 0.8 s in my trial and grew about fourfold per two more stars. A case in `test_prose_with_no_pair_is_sent_as_it_is` with a long run such as `"Fix:\n" + "* " * 40 + "x"` would hang on that regression
 
 Theme: tests
 Paths: tests/test_pull_request.py
@@ -110,8 +120,11 @@ Raised by: 556-task-box-closing-reference (correctness)
 
 ## [2026-12-24-30] [idea] The factory tunes its own settings from what its runs show
 
-`/sdlc-factory:tune`: `factory.py tune` prints the factory's settings in `.sdlc/factory.toml` (slots, reviewers, rounds, light depth, models, efforts, `round_check` and `land_rest`) beside its runs' figures, reading the core's through its copies; the same short prompt and the same three outlets.
-After: 2026-12-24-29
+`/sdlc-factory:tune`: `factory.py tune` prints the factory's settings in `.sdlc/factory.toml`
+(slots, reviewers, rounds, light depth, models, efforts) beside its runs' figures, reading the
+core's through its copies, with the same short prompt and the same three outlets as `/sdlc:setup
+tune`. `round_check` and `land_rest` are core `[commands]` keys, which `sdlc.py tune` covers since
+561.
 Theme: machine
 Raised 2026-12-24.
 
@@ -142,9 +155,14 @@ Left undone by 564-bisect-by-failing-tests, carried forward when it landed: The 
 See .sdlc/work/564-bisect-by-failing-tests/notes.md in its commit.
 Raised 2026-12-25.
 
-## [2026-12-25-19] [idea] Check whether a remote-taken round gate's `Changed:` digest matches the landing's paths for hosts that set `land_rest`
+## [2026-12-25-19] [idea] Pin that a remote-taken round gate's `Changed:` digest matches the landing's for `land_rest`
 
-Left undone by 571-builder-check-runs-remote-first, carried forward when it landed: A round attempt taken from a remote `check` carries the `Changed:` digest of the paths the remote was told before the builder's report existed, so a landing's own changed paths (which hold `build/round-N.md`) won't match it and `land_rest_for()` runs the full `check` instead. That is safe, and this repo sets no `land_rest`. Not checked: whether a gate's own round attempt fares any better once reviews are written after it. Worth a look for a host that sets `land_rest`.
+Left undone by 571-builder-check-runs-remote-first, carried forward when it landed. Both the
+remote-first round gate's `Changed:` digest and `land_rest_for()`'s paths come from
+`_changed_with_fork()`, which leaves out the change folders, so `build/round-N.md` and reviews
+written after the gate enter neither, and the digests should match. No test proves it: add one
+where a `From: check` remote attempt, taken before the builder's report exists, still lets a host
+that sets `land_rest` run it in place of the full `check`.
 See .sdlc/work/571-builder-check-runs-remote-first/notes.md in its commit.
 Raised 2026-12-25.
 
@@ -189,7 +207,7 @@ Raised by: 555-factory-lands-through-prs (contract)
 
 ## [2026-12-25-26] [nit] a resumed proposal falls through to `close --approved` on `stale` without knowing why it is stale; stop for `/sdlc:close` unless the stale is close's own unfinished push
 
-Raised by the security review of 555-factory-lands-through-prs, round 1: plugins/factory/scripts/landing.py:3530: a resumed proposal falls through to `close --approved` on `stale` without knowing why it is stale; stop for `/sdlc:close` unless the stale is close's own unfinished push
+Raised by the security review of 555-factory-lands-through-prs, round 1: plugins/factory/scripts/landing.py:3545: a resumed proposal falls through to `close --approved` on `stale` without knowing why it is stale; stop for `/sdlc:close` unless the stale is close's own unfinished push
 
 Theme: robustness
 Paths: plugins/factory/scripts/landing.py
