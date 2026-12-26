@@ -15,8 +15,18 @@ Rework within a change, read from the same events and summary, written on lines 
 
     rework(events, summary, factory, final, tier) -> dict      `Sdlc-Rework`, `Sdlc-Review`
     happy(events, summary, factory, tier, done)   -> dict      `Sdlc-Happy`
-    spike(events, summary)                        -> dict | None   `Sdlc-Spike`
+    spike(events, summary, seeded=None)           -> dict | None   `Sdlc-Spike`
     in_change_trailers(done, first_time, spiked)  -> [line]
+
+A spike on a seed, before any change exists (584), is costed at its end from the transcripts on its
+own branch, and its rows reach the change that builds the seed:
+
+    branch_figures(dirs, branch, since)           -> dict | None   one spike's figures
+
+`Sdlc-Spike` then carries, after the change's own keys, `seed=<rows> seed_kept=<rows kept>` and,
+summed over the rows with figures, `seed_elapsed`, `seed_agent` (minutes), `seed_in`,
+`seed_cache_create`, `seed_cache_read` and `seed_out`, each left out, never 0, when no row has
+figures. A change with no rows gets exactly the line, or none, it got before.
 
 `Sdlc-Rework`'s `spec_edits` and `spec_lines` count only the edits to `spec.md` after design that
 the transcripts show: the person's session, never a spec a factory agent or a landing fixed. Where
@@ -1777,20 +1787,103 @@ def happy(
     return out
 
 
-def spike(events: list[dict], summary: dict) -> dict | None:
-    """What the change's spikes cost, apart from everything else; None when it had none."""
+def spike(events: list[dict], summary: dict, seeded: list[dict] | None = None) -> dict | None:
+    """What the change's spikes cost, apart from everything else; None when it had none. With
+    `seeded`, the rows of the spikes run on its seed before it existed (584 R16), their `seed*`
+    keys after its own (`_seed_keys()`)."""
     s = summary["stages"].get("spike")
-    if not s or not s.get("segments"):
+    own = None
+    if s and s.get("segments"):
+        edits = [e for e, stage, _ in _walk(events) if stage == "spike" and e["kind"] == "edit"]
+        own = {
+            "segments": s["segments"],
+            "elapsed": _minutes(s["elapsed"]),
+            "agent": _minutes(s["agent"]),
+            **{k: s[k] for k in TOKEN_KEYS.values()},
+            "edits": len(edits),
+            "lines": sum(e["added"] + e["removed"] for e in edits),
+        }
+    if not seeded:
+        return own
+    return {**(own or {}), **_seed_keys(seeded)}
+
+
+# A seed's spike's figures (`branch_figures()`), summed onto `Sdlc-Spike` as `seed_<key>`.
+SEED_SUMS = ("elapsed", "agent", *TOKEN_KEYS.values())
+
+
+def _seed_keys(rows: list[dict]) -> dict:
+    """`seed` (the rows), `seed_kept` (those kept), then each of `SEED_SUMS` summed over the rows
+    with figures, all left out when none has any."""
+    out = {"seed": len(rows), "seed_kept": sum(1 for r in rows if r.get("kept") is True)}
+    figured = [r["figures"] for r in rows if isinstance(r.get("figures"), dict)]
+    if figured:
+        for key in SEED_SUMS:
+            out[f"seed_{key}"] = sum(f.get(key) or 0 for f in figured)
+    return out
+
+
+def branch_figures(dirs: list[Path], branch: str, since: str) -> dict | None:
+    """One spike's figures (584 R13), from every session in `dirs`: the entries on `branch` at or
+    after `since` (an ISO time), whatever branch the session started on, and the sub-agents a
+    counted entry's tool call started (`<session>/subagents/agent-*.jsonl`, its `.meta.json`'s
+    `toolUseId`), all of theirs. `sessions` counted, `elapsed` (each session's first counted entry
+    to its last) and `agent` (its turns, and each sub-agent's span) in minutes, and the tokens,
+    each message once. None when no entry is on the branch since then. A lower bound: what the
+    session did before it moved onto the branch, or after it left, is the base branch's."""
+    start = datetime.fromisoformat(since.replace("Z", "+00:00"))
+    sessions, elapsed, agent = 0, 0.0, 0.0
+    tokens = dict.fromkeys(TOKEN_KEYS.values(), 0)
+
+    def add(msg: dict, seen: set) -> None:
+        if isinstance(msg.get("usage"), dict) and msg.get("id") not in seen:
+            seen.add(msg.get("id"))
+            for k, v in _usage(msg).items():
+                tokens[k] += v
+
+    for folder in dirs:
+        for path in sorted(folder.glob("*.jsonl")):
+            counted = [
+                e for e in _lines(path) or []
+                if e.get("gitBranch") == branch and (ts := _ts(e)) is not None and ts >= start
+            ]  # fmt: skip
+            if not counted:
+                continue
+            sessions += 1
+            stamps = [_ts(e) for e in counted]
+            elapsed += (stamps[-1] - stamps[0]).total_seconds()
+            seen: set = set()
+            started: set[str] = set()
+            for e in counted:
+                msg = e.get("message") if isinstance(e.get("message"), dict) else {}
+                if e.get("type") == "system" and e.get("subtype") == "turn_duration":
+                    ms = e.get("durationMs")
+                    agent += ms / 1000 if isinstance(ms, int) else 0
+                if e.get("type") != "assistant":
+                    continue
+                add(msg, seen)
+                content = msg.get("content")
+                for block in content if isinstance(content, list) else []:
+                    if isinstance(block, dict) and block.get("type") == "tool_use":
+                        started.add(str(block.get("id")))
+            for sub in sorted((folder / path.stem / "subagents").glob("agent-*.jsonl")):
+                try:
+                    meta = json.loads(sub.with_suffix(".meta.json").read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if not isinstance(meta, dict) or str(meta.get("toolUseId")) not in started:
+                    continue
+                entries = _lines(sub) or []
+                times = [t for t in (_ts(e) for e in entries) if t]
+                if times:
+                    agent += (times[-1] - times[0]).total_seconds()
+                inner: set = set()
+                for e in entries:
+                    if e.get("type") == "assistant" and isinstance(e.get("message"), dict):
+                        add(e["message"], inner)
+    if not sessions:
         return None
-    edits = [e for e, stage, _ in _walk(events) if stage == "spike" and e["kind"] == "edit"]
-    return {
-        "segments": s["segments"],
-        "elapsed": _minutes(s["elapsed"]),
-        "agent": _minutes(s["agent"]),
-        **{k: s[k] for k in TOKEN_KEYS.values()},
-        "edits": len(edits),
-        "lines": sum(e["added"] + e["removed"] for e in edits),
-    }
+    return {"sessions": sessions, "elapsed": _minutes(elapsed), "agent": _minutes(agent), **tokens}
 
 
 # ---------------------------------------------------------------- trailers

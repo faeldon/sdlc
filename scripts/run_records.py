@@ -3945,6 +3945,37 @@ ENTRY_TITLE_RE = re.compile(r"^##\s*\[[^\]]+\]\s*\[[^\]]+\]\s*(.*?)\s*$", re.M)
 SEED_STATES = ("intent", "specifying", "waits", "undrafted")
 
 
+# A spike on a seed (584): `factory.py spike` keeps its state in `.sdlc/reports/spikes/<id>/` of the
+# main checkout, which ignores itself, and only `SPIKE_RECORDS` outlives the spike's end, one row a
+# spike. `open-seed` carries those rows into the change's `SPIKE_ROWS`, which close reads
+# (`spike_rows()`) for `Sdlc-Spike`'s `seed*` keys. A row holds `SPIKE_ROW_KEYS` and nothing else:
+# numbers and names, no question, path or session id.
+SPIKES = REPORTS / "spikes"
+SPIKE_RECORDS = "records.jsonl"
+SPIKE_ROWS = Path("runs") / "spike.jsonl"
+SPIKE_ROW_KEYS = ("seed", "started", "ended", "kept", "base", "figures", "why")
+
+
+def spike_rows(text: str) -> list[dict]:
+    """The rows of a spike record (`SPIKE_RECORDS` or a change's `SPIKE_ROWS`), in order: each line
+    a JSON object with a `seed` and a boolean `kept`, its keys among `SPIKE_ROW_KEYS`; any other
+    line is skipped."""
+    rows = []
+    for line in text.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if (
+            isinstance(row, dict)
+            and isinstance(row.get("seed"), str)
+            and isinstance(row.get("kept"), bool)
+            and set(row) <= set(SPIKE_ROW_KEYS)
+        ):
+            rows.append(row)
+    return rows
+
+
 def seed_entries(text: str) -> list[tuple[str, str]]:
     """A seed folder's `entry.md` as `(id, text)` pairs, in order."""
     found: list[tuple[str, list[str]]] = []

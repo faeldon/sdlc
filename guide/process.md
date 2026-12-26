@@ -179,7 +179,9 @@ dropped_at:        # stamped by /sdlc:drop: the stage a dropped change reached
 **`stage: spike`: trying something to throw away.** Set it from any stage to explore (a library, a
 shape, whether something is possible at all), and set the stage you left when you're done. A spike
 owes no artifact, and `/sdlc:close` reports its cost apart (`Sdlc-Spike`), never as rework: a
-change that chose to learn first shouldn't look worse than one that guessed.
+change that chose to learn first shouldn't look worse than one that guessed. A seed no change has
+taken yet gets its spike with the factory's `/sdlc-factory:spike`, which appends what it showed to
+the seed's notes and carries its cost to the change that builds it.
 
 **`intent.md`: why.** Problem · Outcome · Affected · Constraints · Open questions (+ **Approach**
 for Tier 1). Write the problem as a problem, not a solution in disguise: *"the report page takes

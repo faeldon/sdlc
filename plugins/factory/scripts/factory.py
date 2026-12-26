@@ -64,16 +64,21 @@ A seed's commands write only its private folder, `.sdlc/reports/seeds/<id>/`, be
 `spec.md` and the spec-writer's run under `runs/`, and `start <id> --for build` the hashes of what
 it showed, `shown`; after the yes, `open-seed` runs `sdlc.py new` and `sync`, writes the change's
 `intent.md` and `runs/spec-draft.md`, moves the run's records into its folder and removes the
-seed's (261).
+seed's (261), and carries each of its seeds' spike rows into `runs/spike.jsonl`, removing their
+`.sdlc/reports/spikes/<id>/` (584).
+A spike on a seed (`spike`) writes its state to `.sdlc/reports/spikes/<id>/`, ignored, and
+`--begin` a throwaway checkout of the base, `.claude/worktrees/spike-<id>` on `sdlc-spike/<id>`,
+before its question; only `--end` after a yes appends to the seed's filed notes, and every end
+removes the checkout, its branch and all its state but its row (`cmd_spike()`).
 The landing's commands (`land`, `land --close`, `resolve`, `gate --land`, `agent` on a landing
 task, `train --eject` and `--stop`, and `land-verdicts --record` on a stop) each write the step
 they take to `runs/land-step.md` (`_record_land()`), for the board's landing track; `land --close`
 and `--eject` write the change's place in its train to `runs/land-train.md`.
-Nothing is written outside the change's folder, and nothing under `.git/`, but by the landing and
-`fresh`: `land` commits the change's own branch, the train (`train`, `resolve --onto`, `land
---close`) rebases it, puts it back (`--eject`, `--stop`) and keeps its state in
-`sdlc-factory-train.json` in the git common dir, and `sdlc.py close` lands it; `train --run`
-takes the train's steps itself through those same commands, holding a lock on
+Nothing is written outside the change's folder, and nothing under `.git/`, but by the landing,
+`fresh` and a spike's checkout: `land` commits the change's own branch, the train (`train`,
+`resolve --onto`, `land --close`) rebases it, puts it back (`--eject`, `--stop`) and keeps its
+state in `sdlc-factory-train.json` in the git common dir, and `sdlc.py close` lands it;
+`train --run` takes the train's steps itself through those same commands, holding a lock on
 `sdlc-factory-train-run.lock` in the git common dir while it runs, and `train --cancel` writes
 `sdlc-factory-train.cancel` beside it, which the loop removes; `fresh`, before a
 run, moves the change's own branch onto the base through `sdlc.py base` and `resolve`, and
@@ -286,7 +291,8 @@ def _parser(description: str, required: bool) -> argparse.ArgumentParser:
 
 
 HELP_ORDER = (
-    "config", "start", "seed", "open-seed", "fresh", "verdicts", "decisions", "ask", "carry",
+    "config", "start", "seed", "open-seed", "spike", "fresh", "verdicts", "decisions", "ask",
+    "carry",
     "defuse", "snapshot", "gate", "check", "park", "shots", "write-spec", "stage", "hold",
     "urgent", "restart", "upgrade", "move", "rewrite", "precheck",
     "agent", "sdlc-path", "land-check", "land", "resolve", "train", "land-verdicts", "accept",
@@ -13232,6 +13238,11 @@ def cmd_seed(root: Path, ids: list[str] | str, discard: bool = False) -> int:
         })  # fmt: skip
     if not out["refusals"]:
         out["refusals"] += _other_folders(main, ident, ids)
+    # 584 R14: a spike open on one of them would append to notes this folder has already taken.
+    out["refusals"] += [
+        f"{i} has a spike open: finish it with /sdlc-factory:spike {i} first"
+        for i in ids if (spike_folder(main, i) / SPIKE_STATE).is_file()
+    ]  # fmt: skip
     if out["refusals"]:
         return emit(out, 1)
     _reports(main)
@@ -14028,6 +14039,10 @@ def cmd_open_seed(root: Path, seed: str) -> int:
         if failed := remove_filed_notes(main, [e["id"] for e in _group_of(folder)]):
             out["notes_failed"] = failed
         notes.unlink()
+    # The group's spikes' rows (584 R15), each once, then their folders.
+    group_ids = [e["id"] for e in _group_of(folder)]
+    out["spikes"] = carry_spike_rows(main, change, group_ids)
+    remove_spike_folders(main, group_ids)
     try:
         record_closes(main, change)
     except OSError as e:
@@ -14048,6 +14063,509 @@ def cmd_open_seed(root: Path, seed: str) -> int:
 )
 def cli_open_seed(root: Path, args) -> int:
     return cmd_open_seed(root, args.id)
+
+
+# ---------------------------------------------------------------- a spike on a seed (584)
+#
+# `/sdlc-factory:spike <id>` settles by trying what no one could settle by reading, just before a
+# seed's spec: in a session the person starts (with ultracode on, if they choose), moved into a
+# throwaway checkout of the base branch, `.claude/worktrees/spike-<id>` on `sdlc-spike/<id>`. Both
+# names start with a letter, so `DIR_RE` never takes them for a change. Its state is in
+# `run_records.SPIKES/<id>/` of the main checkout, which ignores itself: `state.json`, the session's
+# `findings.md`, the question's `shown`, and `records.jsonl`, the one file that outlives the end.
+SPIKE_BRANCH = "sdlc-spike/{}"
+SPIKE_TREE = "spike-{}"
+SPIKE_STATE = "state.json"
+SPIKE_FINDINGS = "findings.md"
+SPIKE_SHOWN = "shown"
+# The section the end appends, its date the spike's start and its commit the base it ran on.
+SPIKE_HEADING = "## From a spike, {day}"
+SPIKE_NOTE = (
+    "> From a spike session on {day}, in a throwaway checkout of the base branch at {short}: what "
+    "was tried and what it showed, never the person's decision."
+)
+# A heading at level one or two in the findings, outside a code fence, would end the section.
+SPIKE_HEADING_RE = re.compile(r"^#{1,2}(?:\s|$)")
+SPIKE_ANSWERS = {
+    "kept": ["yes, append and clean up", "edit the findings", "not yet, keep working",
+             "no, throw them away"],
+    "empty": ["yes, clean up", "not yet, keep working"],
+}  # fmt: skip
+
+
+def spike_folder(main: Path, seed: str) -> Path:
+    """Where seed `seed`'s spike keeps its state: `.sdlc/reports/spikes/<id>/`."""
+    return main / run_records.SPIKES / seed
+
+
+def _spike_state(main: Path, seed: str) -> dict | None:
+    """The spike's `state.json`, or None with none (or none that reads as an object)."""
+    try:
+        data = json.loads((spike_folder(main, seed) / SPIKE_STATE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _spike_write_state(main: Path, seed: str, state: dict) -> None:
+    _write_atomic(spike_folder(main, seed) / SPIKE_STATE, json.dumps(state, indent=2) + "\n")
+
+
+def _spike_listed(main: Path, seed: str) -> Path | None:
+    """The checkout git lists on the spike's branch, or None."""
+    branch = SPIKE_BRANCH.format(seed)
+    return next((p for p, b in worktrees(main) if b == branch), None)
+
+
+def _spike_seed_why(main: Path, seed: str) -> str | None:
+    """Why `seed` isn't an open seed a spike can take, its way on named; None when it is: an idea
+    or bug in the register that no open change takes, and no seed folder holds."""
+    _, _, why, seeds = _seed_items(main)
+    if why:
+        return why
+    standing = seeds.get(seed)
+    if standing is None:
+        return f"{seed}: no open idea or bug in the register has that id"
+    if standing.get("state") == "building":
+        change = standing.get("change")
+        if change:
+            return (
+                f"{seed} is taken by open change {change}: a spike on an open change is "
+                f"stage: spike on {change}, set by hand"
+            )
+        return f"{seed} is tagged [building]: an open change takes it, where stage: spike serves"
+    seeds_dir = main / run_records.SEEDS
+    for folder in sorted(seeds_dir.iterdir()) if seeds_dir.is_dir() else []:
+        held = seed_ids(folder) if folder.is_dir() else None
+        if held and seed in held:
+            return (
+                f"seed {folder.name}'s draft folder holds {seed}: run seed {folder.name} "
+                "--discard, or finish its build first"
+            )
+    return None
+
+
+def _spike_refusals(root: Path, main: Path, seed: str) -> list[str]:
+    """Why `--begin` can't make a spike on `seed` from `root` (R4), each naming its way on."""
+    if not ENTRY_ID_RE.match(seed):
+        return [f"{seed!r} isn't a register id (YYYY-MM-DD-N)"]
+    if os.environ.get(AGENT_SESSION_ENV):
+        return [
+            f"a spike is the person's, in a session of their own: {AGENT_SESSION_ENV} is set"
+        ]  # fmt: skip
+    if autopilot_running(main):
+        return ["autopilot never runs a spike: the person runs it, in a session of their own"]
+    if found := _location_refusals(root, main):
+        return found
+    if register_on_issues(main):
+        return [
+            "the register is on GitHub issues, where a seed's notes live on its issue: a spike "
+            "appends to the filed notes, so it can't run here"
+        ]
+    why = _spike_seed_why(main, seed)
+    return [why] if why else []
+
+
+def _spike_brief(main: Path, seed: str, state: dict, resumed: bool) -> dict:
+    """What `--begin` prints: where the spike is, the entry, the filed notes, the command that runs
+    the suite, the heading its end appends under and where its findings go."""
+    notes = filed_notes(main, seed)
+    return {
+        "seed": seed, "state": "open", "resumed": resumed,
+        "worktree": (main / state["worktree"]).as_posix(), "branch": state["branch"],
+        "base": state["base"], "started": state["started"], "entry": entry_text(main, seed),
+        "notes": {"path": notes.relative_to(main).as_posix(), "exists": notes.is_file()},
+        "check": f"factory.py spike {seed} --check",
+        "heading": SPIKE_HEADING.format(day=state["started"][:10]),
+        "findings": (spike_folder(main, seed) / SPIKE_FINDINGS).relative_to(main).as_posix(),
+        "worktree_setup": _base_setup(main), "refusals": [],
+    }  # fmt: skip
+
+
+def _spike_begin(root: Path, main: Path, seed: str) -> int:
+    """`--begin` (R4, R5): refused, writing nothing, by `_spike_refusals()`; else the state first,
+    then the worktree on a new branch at the base branch's tip, each made only when missing, so a
+    rerun while it is open makes nothing and says `resumed`."""
+    out: dict = {"seed": seed, "refusals": _spike_refusals(root, main, seed)}
+    state = _spike_state(main, seed) if not out["refusals"] else None
+    if state and state.get("ending"):
+        out["refusals"].append(
+            f"the spike on {seed} is ending: finish it with /sdlc-factory:spike {seed}"
+        )  # fmt: skip
+    if out["refusals"]:
+        return emit(out, 1)
+    resumed = state is not None
+    if state is None:
+        base = _base(main)
+        tip = _git(main, "rev-parse", "--verify", f"{base}^{{commit}}")
+        if tip is None:
+            return emit(
+                {**out, "refusals": [f"the base branch {base} has no commit to spike on"]}, 1
+            )
+        state = {
+            "seed": seed,
+            "worktree": f".claude/worktrees/{SPIKE_TREE.format(seed)}",
+            "branch": SPIKE_BRANCH.format(seed),
+            "base": tip,
+            "started": _utc_now(),
+        }
+        _reports(main)
+        spike_folder(main, seed).mkdir(parents=True, exist_ok=True)
+        _spike_write_state(main, seed, state)
+    if _spike_listed(main, seed) is None:
+        tree, branch = main / state["worktree"], state["branch"]
+        if _git(main, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}") is None:
+            made = _git(main, "worktree", "add", "-q", "-b", branch, str(tree), state["base"])
+        else:
+            made = _git(main, "worktree", "add", "-q", str(tree), branch)
+        if made is None:
+            why = (
+                f"git worktree add refused {tree.as_posix()}: remove what stands there, then rerun"
+            )
+            return emit({**out, "refusals": [why]}, 1)
+    return emit(_spike_brief(main, seed, state, resumed))
+
+
+def _spike_check(main: Path, seed: str) -> int:
+    """`--check` (R7): the base branch's `[commands] check` in the spike's checkout through
+    `_run_check()`, holding a gate's weight in the pool as `factory.py check` does, its ticket and
+    hold named `spike-<id>`, and its output and exit the command's. No change folder is given, so
+    it writes no gate record, no ledger row and nothing in a change's `runs/`."""
+    state, tree = _spike_state(main, seed), _spike_listed(main, seed)
+    if state is None or state.get("ending") or tree is None:
+        return emit({"seed": seed, "refusals": [f"no spike open on {seed}: begin one first"]}, 1)
+    base = _base(main)
+    command = _base_check(main, base) if base else None
+    if command is None:
+        why = "the base branch's .sdlc/config.toml has no [commands] check"
+        return emit({"seed": seed, "refusals": [why]}, 1)
+    machine = load_config(main)[0]["machine"]
+    cpus = machine_pool.machine_share(machine["gate_weight"], machine["slots"])
+    name = SPIKE_TREE.format(seed)
+    done = None
+    try:
+        with machine_pool.machine_slots(
+            main, machine, name, "gate", "normal", machine_pool.held_weight(), step="check"
+        ):
+            sys.stdout.flush()
+            try:
+                done = _run_check(tree, command, False, cpus)
+            except subprocess.TimeoutExpired:
+                print(f"{name}: timed out after {GATE_TIMEOUT}s", file=sys.stderr, flush=True)
+            except OSError as e:
+                print(f"{name}: didn't run: {e}", file=sys.stderr, flush=True)
+    except SlotWaitExpired as e:
+        print(f"{name}: {e}, so the check didn't run", file=sys.stderr, flush=True)
+    return 1 if done is None else done.returncode
+
+
+def _spike_heading(text: str) -> int | None:
+    """The line number of the first `#` or `##` heading outside a code fence, or None."""
+    fenced = False
+    for n, line in enumerate(text.splitlines(), 1):
+        if FENCE_RE.match(line):
+            fenced = not fenced
+        elif not fenced and SPIKE_HEADING_RE.match(line):
+            return n
+    return None
+
+
+def spike_section(state: dict, findings: str) -> str:
+    """The section the end appends: its heading and whose word it is, then the findings."""
+    day = state["started"][:10]
+    note = SPIKE_NOTE.format(day=day, short=state["base"][:7])
+    return f"{SPIKE_HEADING.format(day=day)}\n\n{note}\n\n{findings.strip(chr(10))}\n"
+
+
+def _spike_question(main: Path, seed: str) -> int:
+    """`--question` (R8): the WAIT's question, its answers and its preview, from `findings.md`, and
+    the findings' hash in `shown`; refused with no open spike, or findings holding a heading that
+    would end the section."""
+    out: dict = {"seed": seed, "refusals": []}
+    state, tree = _spike_state(main, seed), _spike_listed(main, seed)
+    if state is None or state.get("ending"):
+        return emit({**out, "refusals": [f"no spike open on {seed}: begin one first"]}, 1)
+    folder = spike_folder(main, seed)
+    path = folder / SPIKE_FINDINGS
+    raw = path.read_bytes() if path.is_file() else b""
+    text = raw.decode("utf-8", errors="replace")
+    if (n := _spike_heading(text)) is not None:
+        why = (f"{path.relative_to(main).as_posix()} line {n} is a heading at level one or two, "
+               "outside a code fence, which would end the spike's section in the notes: make it "
+               "###, then ask again")  # fmt: skip
+        return emit({**out, "refusals": [why]}, 1)
+    section = spike_section(state, text) if text.strip() else None
+    notes = filed_notes(main, seed)
+    rel = notes.relative_to(main).as_posix()
+    listed = _git(tree, "status", "--porcelain", "--untracked-files=all") if tree else ""
+    thrown = len((listed or "").splitlines())
+    if notes.is_file():
+        where = f"Notes: {rel}, appended to"
+    else:
+        where = f"Notes: {rel}, made with the heading # {seed} — {_spike_title(main, seed)}"
+    if section is None:
+        question = f"End the spike on {seed} with nothing appended, and remove its checkout?"
+        where = f"Notes: {rel}, left as they are"
+    else:
+        question = f"Append these findings to {seed}'s notes and remove the spike's checkout?"
+    preview = "\n".join([
+        (section or "(no findings: nothing is appended)\n").rstrip("\n"), "", where,
+        f"Removes: {state['worktree']} and branch {state['branch']}",
+        f"Thrown away: {thrown} uncommitted paths in the checkout",
+    ])  # fmt: skip
+    _write_atomic(folder / SPIKE_SHOWN, hashlib.sha256(raw).hexdigest() + "\n")
+    out.update(question=question, answers=SPIKE_ANSWERS["kept" if section else "empty"],
+               preview=preview, section=section, thrown_away=thrown)  # fmt: skip
+    return emit(out)
+
+
+def _spike_title(main: Path, seed: str) -> str:
+    """The seed's entry title, from the register; its id when the entry can't be read."""
+    m = run_records.ENTRY_TITLE_RE.match(entry_text(main, seed))
+    return m.group(1) if m and m.group(1) else seed
+
+
+def _spike_answer(main: Path, seed: str, state: dict, discard: bool) -> dict:
+    """The end's first write (R9): the answer, and what it appends (None when it appends nothing:
+    a discard, no findings, or a seed no longer open, `closed`), recorded in the state, so a rerun
+    finishes the same end whatever the findings hold by then."""
+    raw = spike_folder(main, seed) / SPIKE_FINDINGS
+    text = raw.read_text(encoding="utf-8", errors="replace") if raw.is_file() else ""
+    closed = _spike_seed_why(main, seed)
+    keep = not discard and bool(text.strip())
+    state["ending"] = {
+        "answer": "discard" if discard else "keep", "at": _utc_now(), "closed": closed,
+        "section": spike_section(state, text) if keep and not closed else None,
+    }  # fmt: skip
+    _spike_write_state(main, seed, state)
+    return state
+
+
+def _spike_append(main: Path, seed: str, section: str) -> bool:
+    """Append `section` to the seed's filed notes, made with the seed's heading when there are
+    none; only appended to, so the bytes there before are a prefix of the file after. Whether it
+    was appended: a rerun finds the section already held (`run_records.joined_notes()`)."""
+    path = filed_notes(main, seed)
+    if path.is_file():
+        was = path.read_bytes().decode("utf-8", errors="surrogateescape")
+    else:
+        was = f"# {seed} — {_spike_title(main, seed)}\n"
+    if path.is_file() and run_records.joined_notes([was, section]) == was:
+        return False
+    gap = "" if not was or was.endswith("\n\n") else "\n" if was.endswith("\n") else "\n\n"
+    _reports(main)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(was + gap + section, encoding="utf-8", errors="surrogateescape",
+                       newline="\n")  # fmt: skip
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return True
+
+
+def _spike_row(main: Path, seed: str, state: dict) -> dict | None:
+    """The spike's one row in `records.jsonl` (R12): numbers and names alone, its `figures` from
+    `sdlc.py branch-figures` (R13), or with none, `why`: the command's own reason only when it is
+    one of the two this function words itself, else fixed words and its exit, never what it
+    printed, which can name the machine's paths and the user (D2). None when a row for this spike,
+    by `seed` and `started`, is already there."""
+    path = spike_folder(main, seed) / run_records.SPIKE_RECORDS
+    rows = run_records.spike_rows(path.read_text(encoding="utf-8")) if path.is_file() else []
+    if any((r["seed"], r.get("started")) == (seed, state["started"]) for r in rows):
+        return None
+    ending = state["ending"]
+    branch, started = state["branch"], state["started"]
+    code, said, _ = _sdlc(["branch-figures", branch, "--since", started], main)
+    row = {"seed": seed, "started": started, "ended": ending["at"],
+           "kept": ending["section"] is not None, "base": state["base"]}  # fmt: skip
+    figures = (said or {}).get("figures")
+    row["figures"] = figures if isinstance(figures, dict) else None
+    if row["figures"] is None:
+        known = (
+            "metrics.transcripts is off",
+            f"no transcript entry is on {branch} since {started}",
+        )
+        why = (said or {}).get("why")
+        row["why"] = why if why in known else f"sdlc.py branch-figures failed (exit {code})"
+    with open(path, "a", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps(row) + "\n")
+    return row
+
+
+def _spike_remove_tree(main: Path, seed: str) -> str | None:
+    """Remove the checkout git lists on the spike's branch, and only that one, its uncommitted
+    work with it (`--force`); why it couldn't, or None."""
+    listed = _spike_listed(main, seed)
+    if listed is not None and _git(main, "worktree", "remove", "--force", str(listed)) is None:
+        return f"git worktree remove refused {listed.as_posix()}: close what holds it open, rerun"
+    return None
+
+
+def _spike_drop_branch(main: Path, seed: str, state: dict) -> list[str]:
+    """Delete the spike's branch with `git branch -d`, never `-D`, so a commit on it is never lost;
+    the commits it holds when git refuses, else none."""
+    branch = state["branch"]
+    if _git(main, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}") is None:
+        return []
+    if _git(main, "branch", "-d", branch) is not None:
+        return []
+    found = _git(main, "log", "--format=%h %s", f"{state['base']}..{branch}")
+    return (found or "").splitlines() or [f"{branch} isn't merged into the base branch"]
+
+
+def _spike_clear(main: Path, seed: str) -> None:
+    """The findings, `shown` and the state removed, the state last; `records.jsonl` kept, and the
+    folder only when it holds nothing else."""
+    folder = spike_folder(main, seed)
+    for name in (SPIKE_FINDINGS, SPIKE_SHOWN, SPIKE_STATE):
+        (folder / name).unlink(missing_ok=True)
+    with suppress(OSError):
+        folder.rmdir()
+
+
+def _spike_end(root: Path, main: Path, seed: str, discard: bool) -> int:
+    """`--end` (R9–R11): refused from inside the spike's checkout, with none, or while the findings
+    differ from what `--question` showed; then each step, safe to repeat, in order: the answer
+    (`_spike_answer()`), the section appended (`_spike_append()`), the row (`_spike_row()`), the
+    checkout removed, the branch deleted, the files cleared. A branch holding a commit is kept,
+    with the state, for the person to delete: exit 1, and a rerun finishes."""
+    out: dict = {"seed": seed, "answer": None, "appended": False, "row": None, "why": None,
+                 "person": [], "commits": [], "refusals": []}  # fmt: skip
+    state = _spike_state(main, seed)
+    if state is None:
+        return emit({**out, "refusals": [f"no spike on {seed}: nothing to end"]}, 1)
+    tree = (main / state["worktree"]).resolve()
+    if root.resolve() == tree or tree in root.resolve().parents:
+        why = "run it from the main checkout: leave the spike's with ExitWorktree first"
+        return emit({**out, "refusals": [why]}, 1)
+    if not state.get("ending"):
+        folder = spike_folder(main, seed)
+        raw = folder / SPIKE_FINDINGS
+        shown = folder / SPIKE_SHOWN
+        digest = hashlib.sha256(raw.read_bytes() if raw.is_file() else b"").hexdigest()
+        if not shown.is_file() or shown.read_text(encoding="utf-8").strip() != digest:
+            why = (f"{raw.relative_to(main).as_posix()} isn't what the question showed: ask "
+                   f"again with spike {seed} --question")  # fmt: skip
+            return emit({**out, "refusals": [why]}, 1)
+        state = _spike_answer(main, seed, state, discard)
+    ending = state["ending"]
+    out["answer"] = ending["answer"]
+    if ending["answer"] != ("discard" if discard else "keep"):
+        out["note"] = f"this end began as {ending['answer']}, which holds"
+    out["why"] = ending.get("closed")
+    if ending["section"]:
+        _spike_append(main, seed, ending["section"])
+        out["appended"] = True
+    if not ending.get("closed"):
+        out["row"] = _spike_row(main, seed, state)
+    if why := _spike_remove_tree(main, seed):
+        return emit({**out, "refusals": [why]}, 1)
+    if commits := _spike_drop_branch(main, seed, state):
+        out["commits"] = commits
+        out["person"].append(
+            f"{state['branch']} holds commits a spike never makes, kept so none is lost: look at "
+            f"them, then delete it with git branch -D {state['branch']} and run the end again"
+        )
+        return emit(out, 1)
+    _spike_clear(main, seed)
+    return emit(out)
+
+
+def carry_spike_rows(main: Path, change: Path, ids: list[str]) -> int:
+    """Append each row of every id's spike record to change folder `change`'s `SPIKE_ROWS` (584
+    R15), skipping a row already there by `seed` and `started`, so a rerun adds none twice; how
+    many it added."""
+    target = change / run_records.SPIKE_ROWS
+    have = run_records.spike_rows(target.read_text(encoding="utf-8")) if target.is_file() else []
+    seen = {(r["seed"], r.get("started")) for r in have}
+    new = []
+    for ident in ids:
+        path = spike_folder(main, ident) / run_records.SPIKE_RECORDS
+        text = path.read_text(encoding="utf-8") if path.is_file() else ""
+        for row in run_records.spike_rows(text):
+            if (row["seed"], row.get("started")) not in seen:
+                seen.add((row["seed"], row.get("started")))
+                new.append(row)
+    if new:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with open(target, "a", encoding="utf-8", newline="\n") as f:
+            f.write("".join(json.dumps(r) + "\n" for r in new))
+    return len(new)
+
+
+def remove_spike_folders(main: Path, ids: list[str]) -> None:
+    """Remove each id's spike folder once its rows are carried: never one with a spike standing,
+    which `seed` refuses (R14)."""
+    for ident in ids:
+        folder = spike_folder(main, ident)
+        if folder.is_dir() and not (folder / SPIKE_STATE).is_file():
+            shutil.rmtree(folder)
+
+
+@memo_call
+def cmd_spike(root: Path, seed: str, mode: str | None, discard: bool = False) -> int:
+    """A spike on an open seed (584), in a throwaway checkout of the base branch for a session the
+    person starts: given no `mode`, its state, writing nothing (`none`, `open` or `ending`, R3);
+    `begin` makes it (`_spike_begin()`), `check` runs the suite there in the pool
+    (`_spike_check()`), `question` asks the one question (`_spike_question()`), and `end`, after
+    the yes, appends the findings under their own heading and removes it all but its row, or with
+    `discard` appends nothing (`_spike_end()`). It starts no process but git and `sdlc.py`, and
+    the check under `check` alone, and never edits the register.
+
+    A named write before the WAIT, `begin`'s worktree, branch and `state.json` (with `question`'s
+    `shown` in the same ignored folder): a checkout of the base branch as it is, ignored, holding
+    nothing the question approves, and removed on every way out, a no included; it decides
+    nothing the yes hasn't seen. The one write that persists in prose, the notes, waits for it."""
+    main = main_checkout(root)
+    if mode == "begin":
+        return _spike_begin(root, main, seed)
+    refusal = None
+    if not ENTRY_ID_RE.match(seed):
+        refusal = f"{seed!r} isn't a register id (YYYY-MM-DD-N)"
+    elif mode and os.environ.get(AGENT_SESSION_ENV):
+        refusal = f"a spike is the person's, in a session of their own: {AGENT_SESSION_ENV} is set"
+    elif mode and autopilot_running(main):
+        refusal = "autopilot never runs a spike: the person runs it, in a session of their own"
+    if refusal:
+        return emit({"seed": seed, "refusals": [refusal]}, 1)
+    if mode == "check":
+        return _spike_check(main, seed)
+    if mode == "question":
+        return _spike_question(main, seed)
+    if mode == "end":
+        return _spike_end(root, main, seed, discard)
+    state = _spike_state(main, seed)
+    out = {"seed": seed, "state": "none", "refusals": []}
+    if state is not None:
+        ending = state.get("ending") or {}
+        out.update(
+            state="ending" if ending else "open", worktree=(main / state["worktree"]).as_posix(),
+            worktree_stands=_spike_listed(main, seed) is not None, branch=state.get("branch"),
+            base=state.get("base"), started=state.get("started"), answer=ending.get("answer"),
+        )  # fmt: skip
+    return emit(out)
+
+
+@command(
+    "spike",
+    "a spike on an open seed in a throwaway checkout of the base branch: its state, or --begin, "
+    "--check, --question, --end",
+    arg("id", help="the register id, YYYY-MM-DD-N"),
+    exclusive(
+        arg("--begin", action="store_true", help="make the spike's checkout and print the brief"),
+        arg("--check", action="store_true", help="run the base branch's check there, in the pool"),
+        arg("--question", action="store_true", help="the end's question and preview"),
+        arg("--end", action="store_true", help="after the yes: append the findings, clean up"),
+    ),
+    arg("--discard", action="store_true", help="with --end: append nothing, and clean up"),
+)
+def cli_spike(root: Path, args) -> int:
+    mode = next((m for m in ("begin", "check", "question", "end") if getattr(args, m)), None)
+    if args.discard and mode != "end":
+        raise UsageError("--discard goes with --end alone")
+    return cmd_spike(root, args.id, mode, args.discard)
 
 
 # ---------------------------------------------------------------- the page a change shows

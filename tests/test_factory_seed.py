@@ -1034,6 +1034,64 @@ def test_open_seed_rerun_never_runs_new_twice(tmp_path, capsys, monkeypatch) -> 
     assert (change / "runs" / "spec-draft.md").is_file() and not folder.exists()
 
 
+SPIKES = ".sdlc/reports/spikes"
+
+
+@needs_uv
+def test_seed_refuses_a_seed_with_a_spike(tmp_path, capsys) -> None:
+    """584 R14: a seed with a spike open or ending is refused whole, writing nothing, naming
+    `/sdlc-factory:spike <id>` to finish it first."""
+    root = _host(tmp_path)
+    spike = root / SPIKES / IDEA
+    spike.mkdir(parents=True)
+    (spike / "state.json").write_text(json.dumps({"seed": IDEA}), encoding="utf-8")
+    git, files = _git_state(root), _tree(root)
+    code, out = _run(capsys, factory.cmd_seed, root, [BUG, IDEA])
+    assert code == 1 and any(f"/sdlc-factory:spike {IDEA}" in r for r in out["refusals"]), out
+    assert _git_state(root) == git and _tree(root) == files
+    (spike / "state.json").unlink()
+    (spike / "records.jsonl").write_text("", encoding="utf-8")
+    code, out = _run(capsys, factory.cmd_seed, root, [BUG, IDEA])
+    assert code == 0, "an ended spike's record alone is no refusal"
+
+
+SPIKE_ROWS = [
+    {"seed": IDEA, "started": "2026-12-04T01:00:00Z", "ended": "2026-12-04T02:00:00Z",
+     "kept": True, "base": "1a2b3c4d", "figures": None, "why": "metrics.transcripts is off"},
+    {"seed": IDEA, "started": "2026-12-04T03:00:00Z", "ended": "2026-12-04T04:00:00Z",
+     "kept": False, "base": "1a2b3c4d", "figures": None, "why": "metrics.transcripts is off"},
+]  # fmt: skip
+
+
+@needs_uv
+def test_open_seed_carries_a_seeds_spike_rows_once(tmp_path, capsys, monkeypatch) -> None:
+    """584 R15: `open-seed` appends each of the seed's spike rows to the change's
+    `runs/spike.jsonl`, then removes the spike's folder; stopped after the append, a rerun adds no
+    row twice."""
+    root, _ = _opened(tmp_path, capsys, monkeypatch, 1)
+    spike = root / SPIKES / IDEA
+    spike.mkdir(parents=True)
+    rows = "".join(json.dumps(r) + "\n" for r in SPIKE_ROWS)
+    (spike / "records.jsonl").write_text(rows, encoding="utf-8", newline="\n")
+    real = factory.carry_spike_rows
+
+    def stopped(*args, **kwargs):
+        real(*args, **kwargs)
+        raise KeyboardInterrupt("stopped after the append")
+
+    monkeypatch.setattr(factory, "carry_spike_rows", stopped)
+    with pytest.raises(KeyboardInterrupt):
+        factory.cmd_open_seed(root, IDEA)
+    capsys.readouterr()
+    assert spike.is_dir(), "the folder goes once the rows are carried"
+    monkeypatch.setattr(factory, "carry_spike_rows", real)
+    code, out = _run(capsys, factory.cmd_open_seed, root, IDEA)
+    assert code == 0 and out["refusals"] == [], out
+    _, change = _change_of(root, out["change"])
+    assert (change / "runs" / "spike.jsonl").read_text(encoding="utf-8") == rows
+    assert not spike.exists()
+
+
 def _group_opened(tmp_path: Path, capsys, ids: list[str], config: str = "") -> tuple[Path, Path]:
     """A host with the group `ids` prepared, a Tier 1 draft taking in its nits, shown by `start`."""
     root = _host(tmp_path, config)
@@ -2448,6 +2506,8 @@ NOTES_CODE = {
         "cmd_seed_start", "seed_preview", "cmd_start", "_shown_refusals", "cmd_open_seed",
         "SEED_NOTES", "_notes", "notes_part", "notes_refusal", "filed_notes",
         "remove_filed_notes", "seeds_notes",
+        # A spike's brief names the notes, its question previews them, its end appends (584 R9).
+        "_spike_brief", "_spike_question", "_spike_append",
     },
     ROOT / "scripts" / "run_records.py": {"FILED_NOTES", "CHANGE_NOTES", "joined_notes"},
     ROOT / "scripts" / "sdlc.py": {

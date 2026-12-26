@@ -4120,6 +4120,8 @@ SKILL_RUNS = {
     "sdlc-factory:instruct": "outside",
     "sdlc-factory:land": "supervised",
     "sdlc-factory:review": "outside",
+    # Before the change exists: what a spike costs is its row, carried into the change (584).
+    "sdlc-factory:spike": "outside",
 }
 
 # A command's registration, read from a script's text: `@command("name"` or `@command(` with the

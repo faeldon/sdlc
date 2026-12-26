@@ -689,6 +689,15 @@ def _last_lines(main: Path, branch: str, folder: str, way: str, summary: dict) -
     )
 
 
+def _spike_keys(main: Path, at: str, events: list[dict], summary: dict) -> dict | None:
+    """`Sdlc-Spike`'s keys: the change's own `stage: spike`, and the spikes run on its seeds before
+    it existed (584 R16), read from the rows `open-seed` carried into its folder at `at`
+    (`<branch>:<folder>`)."""
+    rows = sdlc._git(main, "show", f"{at}/{sdlc.run_records.SPIKE_ROWS.as_posix()}")
+    seeded = sdlc.run_records.spike_rows(rows or "")
+    return sdlc.metrics.spike(events, summary, seeded=seeded)
+
+
 def measure_change(main: Path, branch: str, cfg: dict) -> tuple[dict, list[str]]:
     """What a change cost, as a summary and its `Sdlc-*` trailer lines: from this repo's
     transcripts when `metrics.transcripts` allows and they hold the change, else what history gives
@@ -728,7 +737,7 @@ def measure_change(main: Path, branch: str, cfg: dict) -> tuple[dict, list[str]]
             )
             first_time = sdlc.metrics.happy(events, summary, factory, tier, done, fixed, landed)
             extra = sdlc.metrics.in_change_trailers(
-                done, first_time, sdlc.metrics.spike(events, summary)
+                done, first_time, _spike_keys(main, f"{branch}:{folder}", events, summary)
             )
         except Exception:
             summary["coverage"] += " rework=failed"

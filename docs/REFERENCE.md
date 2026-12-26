@@ -1136,7 +1136,9 @@ names. Moving the folder again isn't supported.
 `.sdlc/work/` is committed. A change's folder, `.sdlc/work/NNN-slug/`, lives on its own branch, in
 its own worktree (`.claude/worktrees/NNN-slug`), so the session working on it writes its artifacts
 where it works, and `/sdlc:ship` commits them with the code: the review reads the spec next to what
-was built. `sdlc.py status` lists the open changes in every worktree, from any of them, and marks
+was built. The factory's spike on a seed keeps a throwaway checkout there too,
+`.claude/worktrees/spike-<id>` on `sdlc-spike/<id>`, which no reader takes for a change and
+numbering never counts. `sdlc.py status` lists the open changes in every worktree, from any of them, and marks
 one whose branch lacks commits `main` has (`behind main by N`). Since close only fast-forwards,
 `/sdlc:ship` brings such a branch up to date before the gate runs (`sdlc.py base`): a
 fast-forward that carries the uncommitted work, or a rebase of the branch's own commits from a
@@ -1320,6 +1322,7 @@ are kept.
 |---|---|
 | Filing: `inbox-commit --notes <id>`, once for each entry with notes | after its commit, moves each from beside the edit file to its filed path, or posts it on the issue, and reports under `notes` its `path` (or `url`); a null one with its `why` where git wouldn't ignore it or GitHub refused it. With none beside the file, it makes the ignored folder and gives the `path` to write them to, as before. Refused for an id the commit doesn't file |
 | Retiring an entry | removed once the `Retire` commit is made, named in `notes_removed`, or in `notes_failed` when the file couldn't be removed |
+| `/sdlc-factory:spike <id>` ends with a yes | its findings appended as one `## From a spike, <day>` section, made into the ignored file when there was none; with the register on GitHub issues the spike is refused |
 | `/sdlc:intent` takes the seed: `sdlc.py take-notes <NNN>` | the notes of every id on the change's `idea:` and `fixes:` lines move to `.sdlc/reports/notes.md` in the change's worktree, joined, after any already there; `/sdlc:spec` reads them |
 | `/sdlc-factory:build <id>` takes it | copied into the seed folder's `notes.md`, added to there, and moved to the same place in the worktree by `open-seed`, which removes the filed ones; a no leaves them |
 | The change is dropped | put back for each of its seeds the register still holds, which `drop --check` and `drop` name in `notes` |
@@ -3345,7 +3348,16 @@ file and read as unknown). The spec edits are read from the session transcripts,
 factory agent or a landing from before the patch round fixed counts none there; `Sdlc-Spec` measures that from git. Exploration
 you mean to throw
 away goes under `stage: spike`, which owes no artifact; its cost is reported apart as
-`Sdlc-Spike`, never as rework.
+`Sdlc-Spike`, never as rework. A spike run on a seed before any change took it
+(`/sdlc-factory:spike`) is costed at its end by `sdlc.py branch-figures <branch> --since <time>`,
+read-only, which reads this repo's transcripts for the entries on the spike's branch from its start,
+with the sub-agents they started (null, with `why`, when `metrics.transcripts` is off or none is on
+the branch). The factory carries each row into the change's `runs/spike.jsonl`, and close adds to
+`Sdlc-Spike`, after the change's own keys, `seed=<rows> seed_kept=<rows kept>` and, summed over the
+rows with figures, `seed_elapsed=` and `seed_agent=` (minutes) and `seed_in=`,
+`seed_cache_create=`, `seed_cache_read=` and `seed_out=`, each left out when no row has figures.
+A change with seed rows and no spike of its own gets the line with those keys alone; a lower bound,
+since the session's turns before it moved onto the branch are the base branch's.
 
 The bugs a change fixes are recorded too, one `Sdlc-Fixes: <id> severity=<w> reported=<date>
 introduced_by=<NNN-slug|unknown> paths=<p1>,<p2>|unknown` line each, from its intent's `fixes:`

@@ -1264,6 +1264,109 @@ def test_a_change_without_a_spike_reports_none() -> None:
     assert metrics.spike(CLEAN, _summary(CLEAN)) is None
 
 
+# ---------------------------------------------------------------- 584: a spike on a seed
+
+SPIKE_BRANCH = "sdlc-spike/2026-12-26-10"
+SPIKE_FIGURES = {"sessions": 1, "elapsed": 12, "agent": 8, "in": 3, "cache_create": 35,
+                 "cache_read": 3500, "out": 35}  # fmt: skip
+
+
+def _spike_dirs(tmp_path: Path) -> list[Path]:
+    """A session that starts on the base branch and moves onto the spike's branch at minute 40,
+    with a sub-agent it starts there; and an earlier spike's session on the same branch, all before
+    minute 30."""
+    folder = tmp_path / "projects" / "-made-up-repo"
+    _write(folder, "s1", [
+        user(20, "before the spike", "main"), asst(21, "m0", branch="main", tokens=7),
+        turn(22, 1, "main"),
+        user(40, "try it", SPIKE_BRANCH),
+        asst(41, "m1", [tool("Agent", "a1")], SPIKE_BRANCH, tokens=10), turn(45, 4, SPIKE_BRANCH),
+        asst(50, "m2", branch=SPIKE_BRANCH, tokens=20), turn(52, 2, SPIKE_BRANCH),
+    ])  # fmt: skip
+    sub = folder / "s1" / "subagents"
+    _write(sub, "agent-a1", [user(41, "look", SPIKE_BRANCH),
+                             asst(43, "x1", branch=SPIKE_BRANCH, tokens=5)])  # fmt: skip
+    (sub / "agent-a1.meta.json").write_text(json.dumps({"agentType": "Explore", "toolUseId": "a1"}))
+    _write(folder, "s0", [user(0, "an earlier spike", SPIKE_BRANCH),
+                          asst(5, "o1", branch=SPIKE_BRANCH, tokens=99),
+                          turn(6, 5, SPIKE_BRANCH)])  # fmt: skip
+    return [folder]
+
+
+def test_branch_figures_count_a_session_from_where_it_moves_onto_the_branch(tmp_path) -> None:
+    """584 R13: a session that starts on the base branch is counted only from its first entry on
+    the spike's branch: its earlier turn and tokens are not the spike's."""
+    figures = metrics.branch_figures(_spike_dirs(tmp_path), SPIKE_BRANCH, _at(30))
+    assert figures == SPIKE_FIGURES
+    assert figures["cache_create"] != 7 + 10 + 20 + 5, "the turn on main is not counted"
+
+
+def test_branch_figures_count_a_sub_agent_of_a_counted_session(tmp_path) -> None:
+    """584 R13: a sub-agent the counted entries started adds its tokens and its time."""
+    dirs = _spike_dirs(tmp_path)
+    figures = metrics.branch_figures(dirs, SPIKE_BRANCH, _at(30))
+    assert (figures["agent"], figures["out"]) == (6 + 2, 10 + 20 + 5)
+    (dirs[0] / "s1" / "subagents" / "agent-a1.meta.json").write_text(
+        json.dumps({"agentType": "Explore", "toolUseId": "elsewhere"})
+    )
+    alone = metrics.branch_figures(dirs, SPIKE_BRANCH, _at(30))
+    assert (alone["agent"], alone["out"]) == (6, 30), "a sub-agent no counted call started"
+
+
+def test_branch_figures_leave_out_an_earlier_spike_on_the_same_branch(tmp_path) -> None:
+    """584 R13: entries on the branch before `since` are an earlier spike's: never counted; and
+    with no entry on the branch since, there are no figures."""
+    dirs = _spike_dirs(tmp_path)
+    figures = metrics.branch_figures(dirs, SPIKE_BRANCH, _at(30))
+    assert figures["sessions"] == 1 and figures["cache_create"] == 35
+    every = metrics.branch_figures(dirs, SPIKE_BRANCH, _at(0))
+    assert every["sessions"] == 2 and every["cache_create"] == 35 + 99
+    assert metrics.branch_figures(dirs, SPIKE_BRANCH, _at(60)) is None
+    assert metrics.branch_figures(dirs, "sdlc-spike/2026-12-26-11", _at(0)) is None
+
+
+SEED_ROWS = [
+    {"seed": "2026-12-26-10", "started": "2026-12-26T01:00:00Z", "ended": "2026-12-26T02:00:00Z",
+     "kept": True, "base": "1a2b3c4", "figures": SPIKE_FIGURES},
+    {"seed": "2026-12-26-10", "started": "2026-12-26T03:00:00Z", "ended": "2026-12-26T04:00:00Z",
+     "kept": False, "base": "1a2b3c4", "figures": None, "why": "metrics.transcripts is off"},
+]  # fmt: skip
+
+
+def test_a_seeds_spikes_alone_give_the_seed_keys_from_history() -> None:
+    """584 R16: a change with seed rows and no spike of its own gets the line with the seed keys
+    alone, measured from history too; a row with no figures counts, and adds to no sum."""
+    s = metrics.history_summary(60, "factory", 2, CFG, "no transcripts for this change")
+    assert metrics.spike([], s, seeded=SEED_ROWS) == {
+        "seed": 2, "seed_kept": 1, "seed_elapsed": 12, "seed_agent": 8, "seed_in": 3,
+        "seed_cache_create": 35, "seed_cache_read": 3500, "seed_out": 35,
+    }  # fmt: skip
+    assert metrics.spike(CLEAN, _summary(CLEAN), seeded=SEED_ROWS[1:]) == {
+        "seed": 1,
+        "seed_kept": 0,
+    }, "no row has figures: each sum is left out, never 0"
+    line = metrics.in_change_trailers({}, {}, metrics.spike([], s, seeded=SEED_ROWS))[-1]
+    assert metrics.parse_trailers(line)["spike"]["seed_kept"] == 1
+
+
+def test_a_seeds_spikes_follow_the_changes_own_spike_keys() -> None:
+    """584 R16: with a spike of its own, its keys come first, as they were, then the seed's."""
+    events = [stage(0, "build"), stage(10, "spike"), edit(11, "code", 50, 40), stage(30, "build")]
+    s = _summary(events)
+    own = metrics.spike(events, s)
+    both = metrics.spike(events, s, seeded=SEED_ROWS)
+    assert list(both)[: len(own)] == list(own) and {k: both[k] for k in own} == own
+    assert (both["seed"], both["seed_kept"], both["seed_elapsed"]) == (2, 1, 12)
+
+
+def test_no_seed_rows_change_nothing() -> None:
+    """584 R16: a change with no rows gets exactly the line, or none, it got before."""
+    assert metrics.spike(CLEAN, _summary(CLEAN), seeded=[]) is None
+    events = [stage(0, "build"), stage(10, "spike"), edit(11, "code", 5), stage(30, "build")]
+    s = _summary(events)
+    assert metrics.spike(events, s, seeded=[]) == metrics.spike(events, s)
+
+
 def test_a_stage_never_opened_is_unknown_and_tier_one_has_no_design() -> None:
     events = [ev(0, "tokens", **TOKENS), skill(1, "sdlc:ship"), say(2, "approve")]
     _, _, first = _measure(events, tier=1)
@@ -2906,6 +3009,64 @@ def test_close_writes_use_lines_or_says_it_failed(tmp_path: Path, monkeypatch) -
     assert coverage == before + " use=failed"
     rest = [ln for ln in lines if not ln.startswith(("Sdlc-Use:", "Sdlc-Coverage:"))]
     assert [ln for ln in failed if not ln.startswith("Sdlc-Coverage:")] == rest
+
+
+def test_close_reports_a_seeds_spikes_from_the_branch(tmp_path: Path, monkeypatch) -> None:
+    """584 R16: close reads the branch's `runs/spike.jsonl` through `run_records.spike_rows()`, and
+    a change measured from history with seed rows gets `Sdlc-Spike` with the seed keys alone; one
+    with no rows gets no line, and every other line is as it was."""
+    sdlc = _sdlc_module("sdlc_spike_close")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(sdlc.closing, "datetime", _Frozen)
+    name = "008-reopen-drafts"
+
+    def measured(case: str, files: dict) -> list[str]:
+        root = tmp_path / case
+        _factory_branch(root, name, files)
+        cfg = sdlc.load_config(root)[0]
+        cfg["metrics"]["transcripts"] = False
+        return sdlc.closing.measure_change(root, name, cfg)[1]
+
+    built = {"intent.md": INTENT.format(stage="test"), "decision.md": "DECISION: READY\n"}
+    rows = "".join(json.dumps(r) + "\n" for r in SEED_ROWS) + "not a row\n"
+    seeded = measured("seeded", {**built, "runs/spike.jsonl": rows})
+    assert [ln for ln in seeded if ln.startswith("Sdlc-Spike:")] == [
+        "Sdlc-Spike: seed=2 seed_kept=1 seed_elapsed=12 seed_agent=8 seed_in=3 "
+        "seed_cache_create=35 seed_cache_read=3500 seed_out=35"
+    ]
+    plain = measured("plain", built)
+    assert not [ln for ln in plain if ln.startswith("Sdlc-Spike:")]
+    assert [ln for ln in seeded if not ln.startswith("Sdlc-Spike:")] == plain
+
+
+def test_branch_figures_command_reads_this_repos_transcripts(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """584 R13: `sdlc.py branch-figures` gives `branch_figures()` over the repo's transcript
+    folders; null with a `why` when `metrics.transcripts` is off or no entry is on the branch."""
+    sdlc = _sdlc_module("sdlc_branch_figures")
+    root = tmp_path / "repo"
+    _factory_branch(root, "008-reopen-drafts", {"intent.md": INTENT.format(stage="test")})
+    dirs = _spike_dirs(tmp_path)
+    monkeypatch.setattr(sdlc, "_project_dirs", lambda main: dirs)
+
+    def figures(*argv: str) -> tuple[int, dict]:
+        monkeypatch.setattr("sys.argv", ["sdlc.py", "branch-figures", *argv])
+        monkeypatch.chdir(root)
+        code = sdlc.main()
+        return code, json.loads(capsys.readouterr().out)
+
+    code, out = figures(SPIKE_BRANCH, "--since", _at(30))
+    assert code == 0 and out == {"branch": SPIKE_BRANCH, "since": _at(30),
+                                 "figures": SPIKE_FIGURES, "why": None}, out  # fmt: skip
+    code, out = figures(SPIKE_BRANCH, "--since", _at(60))
+    assert code == 0 and out["figures"] is None and SPIKE_BRANCH in out["why"], out
+    (root / ".sdlc" / "config.toml").write_text("[metrics]\ntranscripts = false\n")
+    code, out = figures(SPIKE_BRANCH, "--since", _at(30))
+    assert code == 0 and out["figures"] is None, out
+    assert out["why"] == "metrics.transcripts is off"
+    code, out = figures(SPIKE_BRANCH, "--since", "yesterday")
+    assert code == 1 and out["figures"] is None and "--since" in out["why"], out
 
 
 @pytest.mark.portable

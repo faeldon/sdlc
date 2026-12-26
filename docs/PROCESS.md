@@ -23,6 +23,9 @@ flowchart TD
   setup --> wsetup["WAIT: /sdlc:setup"]
   uninstall["/sdlc:uninstall<br/>calls: config, uninstall<br/>removes what setup wrote"] --> wuninstall["WAIT: /sdlc:uninstall"]
   seeds["inbox.md: seeds"] --> intent
+  seeds -.->|before its spec| fspike["/sdlc-factory:spike, in a session of its own<br/>calls: config, spike<br/>tries it in a throwaway checkout of the base branch"]
+  fspike --> wfspike["WAIT: /sdlc-factory:spike"]
+  wfspike -.->|a From a spike section in the seed's notes; its cost, Sdlc-Spike seed keys at close| fbuild
   intent["/sdlc:intent<br/>calls: config, status, entries, next, lookup, groups, nits, new, take-notes, sync"]
   intent --> wintent["WAIT: /sdlc:intent"]
   wintent --> plan["stage: plan<br/>writes: intent.md, the branch and its worktree"]

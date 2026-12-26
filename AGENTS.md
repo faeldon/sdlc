@@ -125,7 +125,7 @@ included), and core never calls `gh`. `sync` mirrors an open change and never cr
 `register_github.py` is core's too; `intake()` skips `SEED_LABELS`. The interface: CONTRIBUTING.md,
 *Writing a tracker*; what a host sees: REFERENCE.md, *Trackers* and *The project doc*.
 
-**Writes before a WAIT.** Ten, each a named exception to confirm-before-writing whose docstring
+**Writes before a WAIT.** Eleven, each a named exception to confirm-before-writing whose docstring
 says why it decides nothing the yes hasn't seen: ship's `base` and `resolve`, which move only the
 change's own branch and print the undo (`cmd_base()`, `cmd_resolve()`), and the factory's `fresh`,
 those two before a run (`cmd_fresh()`); ship's `findings.md`, which decides nothing; the factory's
@@ -133,10 +133,12 @@ those two before a run (`cmd_fresh()`); ship's `findings.md`, which decides noth
 workspace, `REVIEW_DIR` (`scripts/pull_review.py`); the factory's seed path,
 `/sdlc-factory:build <register id> …`, whose drafts wait in `.sdlc/reports/seeds/<lead>/` until
 `open-seed` runs after the yes (`cmd_seed()`, `cmd_open_seed()`); `start --for build`'s spent hold
-(`cmd_start()`, `spend_hold()`); and autopilot's ranking, `RANKING_FILE` (`preview()`,
-`begin_ranking()`). Never a stash (the stack is shared across worktrees), and never a merge of
-`main` into the branch, which close would put on `main`'s first-parent line, where
-`closed_changes()` walks.
+(`cmd_start()`, `spend_hold()`); autopilot's ranking, `RANKING_FILE` (`preview()`,
+`begin_ranking()`); and `/sdlc-factory:spike`'s throwaway checkout of the base branch, its branch
+and its ignored state in `.sdlc/reports/spikes/<id>/`, removed on every way out, a no included,
+while the notes its question approves wait for the yes (`cmd_spike()`). Never a stash (the stack
+is shared across worktrees), and never a merge of `main` into the branch, which close would put on
+`main`'s first-parent line, where `closed_changes()` walks.
 
 **Closing: `cmd_close()`,** in `scripts/closing.py` with `_main_lock()` and `_push()`. Every git
 step is one git refuses when something would be lost, and a rerun resumes where a failed step
@@ -260,8 +262,8 @@ branch and is never in `READ_ONLY`. REFERENCE.md, *After an update*; `cmd_record
 (`CI_CACHE`, `scripts/ci_reading.py`), each proposed change's pull request as GitHub has it
 (`PR_CACHE`, `scripts/pr_reading.py`), ship's marker of the step a ship by hand is at, holding its
 review rounds (`SHIP_MARKER`, `shipping_of()`), and the issues register's reading
-(`REGISTER_CACHE`, 558) are the five writes made with no WAIT outside the ten above, since each is
-state like the main lock, not an artifact, and dirties no checkout; on a deep diff a round also
+(`REGISTER_CACHE`, 558) are the five writes made with no WAIT outside the eleven above, since each
+is state like the main lock, not an artifact, and dirties no checkout; on a deep diff a round also
 keeps each path's content as an unreferenced blob (`hash-object -w`), which `git gc` prunes. The
 factory makes one more, `land-check --asking`'s record of what the landing question shows
 (`LAND_SHOWN`, `landing.write_shown()`). `update` writes and reaches the network, so it is not in
@@ -354,21 +356,19 @@ Changing a skill or the script usually means satisfying these, so know them befo
   description is >80 chars and says when *not* to use it; `disable-model-invocation: true` and
   `allowed-tools` are set. Skills that write (`intent`, `spec`, `ship`, `close`, `drop`, `update`,
   `setup`, `release`, `publish`, `retro`, `uninstall`, `bug`, `triage`, `idea`, `review-pr`, and
-  the factory's `build`, `eval`, `review`, `land`, `decide` and `instruct`) have exactly one heading
-  containing
-  `WAIT`, in `SKILL.md`, which asks its literal question in an `AskUserQuestion` dialog (2–4
-  answers, publish's and review-pr's `no` first, only a chosen yes approves), its yes options
-  carrying what the yes writes as their `preview` (cut past 40 lines to its approving part, naming
-  where the rest is;
-  the script's own text where a script renders it, as `preflight --preview`, `start`'s and
-  `agent`'s `preview` and `land-check`'s `preview`), and as text, right after the preview's text,
-  where none can be shown (`test_every_wait_asks_in_a_dialog`,
-  `test_every_wait_names_its_preview`); where the script gives `details` beside its `question`,
-  the dialog offers `show the details`, which prints them and asks again, approving nothing;
-  metrics read a dialog's answer in the WAIT's span as the approval. A skill's side files (any
-  other `*.md` in its folder) are part of it: `SKILL.md` names each, none holds frontmatter, a
-  WAIT, a commit or `sdlc.py ship`, and the rules below cover their commands too. Every call to a
-  script is literally
+  the factory's `build`, `eval`, `review`, `land`, `decide`, `instruct` and `spike`) have exactly
+  one heading containing `WAIT`, in `SKILL.md`, which asks its literal question in an
+  `AskUserQuestion` dialog (2–4 answers, publish's and review-pr's `no` first, only a chosen yes
+  approves), its yes options carrying what the yes writes as their `preview` (cut past 40 lines to
+  its approving part, naming where the rest is; the script's own text where a script renders it,
+  as `preflight --preview`, `start`'s and `agent`'s `preview` and `land-check`'s `preview`), and
+  as text, right after the preview's text, where none can be shown
+  (`test_every_wait_asks_in_a_dialog`, `test_every_wait_names_its_preview`); where the script
+  gives `details` beside its `question`, the dialog offers `show the details`, which prints them
+  and asks again, approving nothing; metrics read a dialog's answer in the WAIT's span as the
+  approval. A skill's side files (any other `*.md` in its folder) are part of it: `SKILL.md` names
+  each, none holds frontmatter, a WAIT, a commit or `sdlc.py ship`, and the rules below cover
+  their commands too. Every call to a script is literally
   `uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/<script>`, never a host interpreter,
   where `<script>` is the plugin's own: `sdlc.py`, or `factory.py` for `sdlc-factory`. Each skill
   must run its script's `config` and name the config keys listed in `READS_CONFIG`.

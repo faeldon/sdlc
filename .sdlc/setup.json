@@ -67,7 +67,7 @@
     "process": {
       "path": ".sdlc/SDLC.md",
       "layout": "answers",
-      "guide": "sha256:ce4d71956a8da292"
+      "guide": "sha256:179d83c350d62993"
     },
     "review": {
       "path": ".sdlc/REVIEW.md",

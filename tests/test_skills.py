@@ -110,6 +110,7 @@ GATED = {
     "sdlc-factory:decide",
     "sdlc-factory:autopilot",
     "sdlc-factory:instruct",
+    "sdlc-factory:spike",
 }
 
 # Every config key a skill reads, by skill. A skill that stops naming its key has gone back to
@@ -230,6 +231,7 @@ READS_CONFIG = {
     "sdlc-factory:decide": [],
     "sdlc-factory:autopilot": ["factory.land"],
     "sdlc-factory:instruct": [],
+    "sdlc-factory:spike": [],
 }
 
 
@@ -241,6 +243,7 @@ def test_skills_were_found() -> None:
     assert {f"sdlc:{n}" for n in names | more} | {
         "sdlc-factory:build", "sdlc-factory:eval", "sdlc-factory:review", "sdlc-factory:land",
         "sdlc-factory:decide", "sdlc-factory:autopilot", "sdlc-factory:instruct",
+        "sdlc-factory:spike",
     } == set(BY_ID)  # fmt: skip
 
 
@@ -354,6 +357,7 @@ PREVIEW_NAMES = {
     "sdlc-factory:decide": ["each answer"],
     "sdlc-factory:autopilot": ["`autopilot --preview`'s `shown`"],
     "sdlc-factory:instruct": ["the line exactly as it will be recorded"],
+    "sdlc-factory:spike": ["`spike --question`'s `preview`"],
 }
 
 
@@ -1475,9 +1479,10 @@ def test_idea_themes_leave_out_what_status_lists_as_being_built() -> None:
 def test_only_close_and_drop_leave_the_worktree() -> None:
     """Every stage before close writes its artifacts in the change's worktree, where the session
     already is, so none of them needs to step out and back. Drop ends a change the way close
-    does, after its one approval."""
+    does, after its one approval. A spike on a seed (584) is no change's: its session steps out
+    of its throwaway checkout to write the findings, and back in to keep working."""
     for skill in SKILLS:
-        if _id(skill) not in ("sdlc:close", "sdlc:drop"):
+        if _id(skill) not in ("sdlc:close", "sdlc:drop", "sdlc-factory:spike"):
             assert "ExitWorktree" not in _skill_text(skill), _id(skill)
 
 

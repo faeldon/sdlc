@@ -175,6 +175,23 @@ reviewing, and deciding whether to escalate.
   as one line the supervisor picks by, behind one question that shows it as it will be recorded;
   renames, re-ranks or closes one the same way; with no words, lists the open lines (*Your
   instructions about the queue*, below).
+- **`/sdlc-factory:spike <register id> [question]`**, from the main checkout, in a session of its
+  own that you start (with `claude --effort ultracode` when you want its workflows; nothing in the
+  plugin turns it on), never the supervisor's. It settles by trying what no one could settle by
+  reading, just before a seed's spec: `factory.py spike <id> --begin` makes a throwaway checkout of
+  the base branch, `.claude/worktrees/spike-<id>` on `sdlc-spike/<id>` (names no reader of change
+  worktrees takes for a change, nor numbering for a number), the session moves in with
+  `EnterWorktree`, and works there with Claude Code's own tools, the suite through
+  `spike <id> --check`, which holds a gate's weight in the machine's pool. It commits nothing. Its
+  one question shows the `## From a spike, <date>` section exactly as the end appends it to the
+  seed's filed notes, under a line saying it is what the spike showed and never your decision; the
+  yes appends it, the no throws it away, and either way `--end` records the spike's tokens and
+  minutes from the transcripts on its branch (`sdlc.py branch-figures`) and removes the checkout
+  and its branch (`git branch -d` alone: a branch holding a commit is kept, for you to delete).
+  The spec-writer reads the section once the seed is built, and close reports the cost as
+  `Sdlc-Spike`'s `seed*` keys. Refused on an open change (whose own `stage: spike` serves), a seed
+  `seed` has a folder for, the register on GitHub issues, an agent's session and autopilot; and
+  `seed` refuses a seed with a spike standing.
 - **`/sdlc-factory:land [NNN…]`**, from the main checkout. It lands the ready
   changes as one batch, in that order, each shipped with the impact its approver proposed, or the
   one you give, and
@@ -1343,6 +1360,10 @@ sets a session's effort.
                                 cause, for close's splits and the retrospective
   runs/machine-use.jsonl        what each heavy step used once it held its slots, a row as it let
                                 them go, which close reads into its Sdlc-Use lines
+  runs/spike.jsonl              each spike run on the change's seeds before it existed, a row
+                                open-seed carried from .sdlc/reports/spikes/<id>/: seed, started,
+                                ended, kept, base, and figures or why, in fixed words; close
+                                reads it into Sdlc-Spike's seed keys
   runs/ejections.jsonl          each time a landing train put the change back, or its begin left
                                 it out (a refusal): when (at), its
                                 landing round (land), why (cause: gate, review, refusal or
@@ -1418,6 +1439,23 @@ git, and `open-seed` moves what the change keeps into it:
   shown                         the hashes of the drafts start showed, which open-seed checks
   opened                        the change open-seed made, written as soon as new made it, so a
                                 rerun finishes the opening and never runs new twice
+```
+
+A spike on a seed (`/sdlc-factory:spike`) keeps its state beside them, ignored too, and only its
+record outlives its end, until `open-seed` carries it into the change's `runs/spike.jsonl`:
+
+```
+.sdlc/reports/spikes/<id>/
+  state.json                    the spike: its seed, worktree, branch, base commit and started,
+                                and, once an end begins, the answer and the section it appends,
+                                so a rerun finishes the same end
+  findings.md                   what the session found, which the question shows and the yes
+                                appends to .sdlc/reports/notes/<id>.md under ## From a spike
+  shown                         the hash of the findings the question showed: the end refuses
+                                findings changed since
+  records.jsonl                 a row a spike: seed, started, ended, kept, base, and figures (its
+                                sessions, minutes and tokens) or why there are none, in fixed
+                                words and an exit, never a command's output, which can name paths
 ```
 
 **What a run cost, while it runs.** Every agent run's result reports its cost and tokens, and
@@ -1949,7 +1987,11 @@ notes both keep:
   seed's issue instead, which `seed` reads through `sdlc.py entries --notes` and nothing removes.
   A change's, `.sdlc/reports/notes.md` in its worktree, are written by `open-seed` or by core's
   `take-notes`, read by the spec-writer, and put back by core's `drop` for each seed the register
-  still holds (on GitHub issues, its issue still holds them, so none is put back).
+  still holds (on GitHub issues, its issue still holds them, so none is put back). The factory's
+  `spike --end` appends its section to the filed ones, never rewriting what is there.
+- **A change's spike rows**, `runs/spike.jsonl` on its branch, which close reads through
+  `run_records.spike_rows()` into `Sdlc-Spike`'s seed keys (584); and `sdlc.py branch-figures`,
+  which `spike --end` runs for a row's figures, so transcripts are read by `metrics.py` alone.
 - **The base branch's `[ui]` and the screenshot sets** under `.sdlc/reports/shots/<change>/`, for
   ship's UI review (`_ui_at()`, `_current_shots()`).
 - **Its skill folders' names and `factory.py`'s `@command` names**, as text, for the

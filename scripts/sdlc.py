@@ -11495,6 +11495,40 @@ def cli_tune(root: Path, home: Path, args) -> int:
     return retro.cmd_tune(root)
 
 
+def cmd_branch_figures(root: Path, branch: str, since: str) -> int:
+    """What the transcripts in this repo's folders (`_project_dirs()`) say was spent on `branch`
+    from `since` on (`metrics.branch_figures()`, 584 R13), as JSON: `figures`, or null with `why`
+    when `metrics.transcripts` is off or no entry is on the branch since then. `factory.py spike`
+    runs it as a spike ends, so transcripts are read by `metrics.py` alone. Read-only, but out of
+    `READ_ONLY`: the factory runs it, never a skill."""
+    out = {"branch": branch, "since": since, "figures": None, "why": None}
+    try:
+        datetime.fromisoformat(since.replace("Z", "+00:00"))
+    except ValueError:
+        out["why"] = f"--since {since!r} isn't an ISO time, as 2026-12-26T01:48:00Z"
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+        return 1
+    if not load_config(root)[0]["metrics"]["transcripts"]:
+        out["why"] = "metrics.transcripts is off"
+    else:
+        out["figures"] = metrics.branch_figures(_project_dirs(main_root(root)), branch, since)
+        if out["figures"] is None:
+            out["why"] = f"no transcript entry is on {branch} since {since}"
+    print(json.dumps(out, indent=2, ensure_ascii=False))
+    return 0
+
+
+@command(
+    "branch-figures",
+    "the tokens and minutes this repo's transcripts spent on a branch since a time, as JSON; "
+    "writes nothing",
+    arg("branch", help="the branch, e.g. sdlc-spike/2026-12-26-10"),
+    arg("--since", required=True, help="an ISO time in UTC, e.g. 2026-12-26T01:48:00Z"),
+)
+def cli_branch_figures(root: Path, home: Path, args) -> int:
+    return cmd_branch_figures(root, args.branch, args.since)
+
+
 @command(
     "hosts",
     "the host repos the retrospective reads, from the plugin's own repo's host list, with their "
