@@ -1151,6 +1151,34 @@ def test_open_seed_writes_a_group_on_idea_fixes_and_closes(
 
 
 @needs_uv
+@pytest.mark.parametrize("issues, closes", [("#1, #15", "[15]"), ("#1", "")])
+def test_open_seed_leaves_the_taken_issue_off_closes(
+    tmp_path, capsys, monkeypatch, issues, closes
+) -> None:
+    """585 R10: the group's `Issue:` numbers go on `closes:` less the change's own number, and with
+    none left the line is written blank, never naming the issue the change took as its own."""
+    monkeypatch.setattr(
+        sys.modules[__name__], "REGISTER", REGISTER.replace("Issue: #12, #15", f"Issue: {issues}")
+    )
+    root, _ = _group_opened(tmp_path, capsys, [FILED])
+    code, out = _run(capsys, factory.cmd_open_seed, root, FILED)
+    assert code == 0 and out["refusals"] == [], out
+    assert out["change"].startswith("001-"), out["change"]
+    tree, change = _change_of(root, out["change"])
+    text = (change / "intent.md").read_text(encoding="utf-8")
+    assert _line(text, "closes") == closes, text
+    # Round 1: the ledger records the issue it took as its own, which a branch can't edit, so the
+    # landing's `issue` signal holds whatever the issue's body or the intent says.
+    assert "1" in factory._closes_items(factory.intent_closes(change)), factory.intent_closes(
+        change
+    )
+    kinds: list[str] = []
+    cfg = factory.load_config(tree)[0]
+    factory.landing.land_signals(change, tree, "READY", cfg, pre={"closes": {}}, kinds=kinds)
+    assert "issue" in kinds, kinds
+
+
+@needs_uv
 def test_open_seed_refuses_a_setup_or_group_changed_since_shown(
     tmp_path, capsys, monkeypatch
 ) -> None:

@@ -1360,6 +1360,14 @@ def open_seed(
                       origin=seed_origin(main, seed)),
         encoding="utf-8", newline="\n",
     )  # fmt: skip
+    own = int(created.split("-")[0])
+    if own in [int(n) for n in issues]:
+        # Off its `closes:`, so the ledger keeps it for the landing's `issue` signal (585).
+        try:
+            factory.record_own_issue(main, folder, own)
+        except OSError as e:
+            return {"seed": seed, "hold": f"couldn't record #{own} in the ledger: {e}",
+                    "results": [result]}  # fmt: skip
     head = factory._git(tree, "rev-parse", "--short", "HEAD") or ""
     return {"seed": seed, "change": created, "worktree": str(tree), "tier": int(tier),
             "depends": depends, "after": after, "head": head, "results": [result],
@@ -1416,9 +1424,10 @@ def opened_intent(
     number: str | None = None, serves: str | None = None, origin: str | None = None,
 ) -> str:  # fmt: skip
     """The scaffold `new` wrote, its frontmatter kept line for line (`id:` as it is, never through
-    YAML), `idea:`, `depends_on:`, `closes:` (when the seed names issues), `serves:` (when there
-    is a product doc), `origin:` and `opened_by: autopilot` set by line, then the draft's body,
-    its first `# NNN` heading given the change's `number` (253)."""
+    YAML), `idea:`, `depends_on:`, `closes:` (when the seed names issues besides the change's own
+    `number`, 585 R10), `serves:` (when there is a product doc), `origin:` and `opened_by:
+    autopilot` set by line, then the draft's body, its first `# NNN` heading given the change's
+    `number` (253)."""
     lines = scaffold.splitlines(keepends=True)
     close = next((i for i, ln in enumerate(lines) if i and ln.strip() == "---"), None)
     if not lines or lines[0].strip() != "---" or close is None:
@@ -1426,6 +1435,8 @@ def opened_intent(
     head = lines[1:close]
     values = {"idea": seed, "depends_on": f"[{', '.join(depends)}]" if depends else "",
               "opened_by": "autopilot"}  # fmt: skip
+    # Never the change's own number, which `new` took from the seed's issue (585 R10).
+    closes = [n for n in closes if not number or int(n) != int(number)]
     if closes:
         values["closes"] = f"[{', '.join(str(n) for n in closes)}]"
     if serves is not None:

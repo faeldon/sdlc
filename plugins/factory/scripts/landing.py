@@ -1694,8 +1694,14 @@ def land_signals(
         else:
             excluded += [f"{why}: ship it by hand" for why in bad_bugs(undone, words)]
     # Preflight reads the branch's own intent; the ledger's record of it can't be edited out (219).
-    if (pre.get("closes") or {}).get("closes") or factory.intent_closes(folder):
+    said = pre.get("closes") or {}
+    if said.get("closes") or factory.intent_closes(folder):
         add("issue", "came from a public issue (closes:)")
+    # Its own issue someone filed, or a register that can't say, lands with a person (585 R11).
+    elif said.get("filed"):
+        add("issue", f"came from a public issue (its own, #{said['filed'][0]})")
+    elif said.get("filed_unread"):
+        add("issue", f"may have come from a public issue: {said['filed_unread']}")
     ci = pre.get("ci") or {}
     if ci.get("state") == "red":
         said = f"CI on {ci.get('branch')} is red at {(ci.get('sha') or '')[:7]}"

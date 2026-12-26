@@ -315,7 +315,7 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py new <slug> --tie
 
 `--seed` names the seed the change takes, by its register id, the first of several (the first id
 its `idea:` or `fixes:` line will hold); leave it out for a change from no seed. With the register on GitHub issues, an idea's or a bug's own issue
-becomes the change's.
+becomes the change's, one someone filed included, whose number then stays off `closes:`.
 
 It prints the folder's path, the worktree's and the main checkout's, and the issue's URL when it
 opened one, or took the seed's. If it refuses because GitHub can't be reached, stop and say so: it never falls back to
@@ -354,7 +354,8 @@ change fixes, and `/sdlc:close` deletes it in the `Close` commit, which records 
 `Sdlc-Fixes:` trailer, which is how `/sdlc:retro` counts it fixed.
 
 If a seed or bug it takes has an `Issue:` line, add the `closes:` line Step 3 showed under
-`depends_on:`, every number of each, so the issues they were filed from close with the change. `/sdlc:ship`
+`depends_on:`, every number of each but the number `new` took as the change's own, so the issues
+they were filed from close with the change. When `new` took the only one, leave `closes:` out. `/sdlc:ship`
 asks about each one before it does, and the `sync` below makes each a sub-issue of the change's
 issue and comments on it that the change took it on, so its filer follows the change from now.
 

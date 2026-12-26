@@ -154,13 +154,14 @@ PULL_REVIEW_NAMES = {
 # 553: the register kept as a file, one backend of `sdlc.register_of()`: its four calls.
 REGISTER_FILE_NAMES = {"read", "plan", "write", "files", "plan_text"}
 # 558: the register kept as GitHub issues, its second backend: the four calls, and what core
-# asks of the issues alone.
+# asks of the issues alone; 585: what it asks of an issue someone filed that a change took.
 REGISTER_GITHUB_NAMES = {
     "read", "plan", "write", "files", "fresh", "cached", "view", "render", "problems",
     "holder_of", "notes_of", "ids_used", "sends", "post_notes", "post_verdict", "verdicts",
     "verdict_comment", "entry_comment", "retired_comment", "seed_body", "nits_body",
     "labels_of", "status_line", "adopt", "seed_of", "give_back", "REGISTER_CACHE",
-    "REGISTER_SENDS", "REGISTER_EVERY", "ENTRY_CAP",
+    "REGISTER_SENDS", "REGISTER_EVERY", "ENTRY_CAP", "return_body", "filed_by_someone",
+    "FILED_MARK",
 }  # fmt: skip
 
 # The modules bound to `sdlc.py`, each of whose `sdlc.<name>` calls counts as the script's own for

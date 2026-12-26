@@ -2652,9 +2652,11 @@ def cmd_start(root: Path, ident: str, purpose: str, model: str | None = None) ->
         except OSError as e:
             out["refusals"].append(f"couldn't spend the hold's yes before asking again: {e}")
     if not out["refusals"]:
-        # What the change closes, fixed before any agent can edit its intent (219).
+        # What the change closes, fixed before any agent can edit its intent (219), and its own
+        # issue when someone filed it, while the register still shows it (585 R11).
         try:
             record_closes(root, folder)
+            record_filed_issue(root, folder)
         except OSError as e:
             out["refusals"].append(f"couldn't record the intent's closes: in the ledger: {e}")
     # Where the supervisor may write the design notes, ignored by git before they exist (486 R7).
@@ -6036,6 +6038,49 @@ def record_closes(root: Path, folder: Path) -> None:
     value = _working_closes(folder)
     if value is not None and value not in recorded_closes(folder):
         _append_ledger(root, _closes_line(folder.name, value))
+
+
+def record_own_issue(root: Path, folder: Path, number: int) -> None:
+    """Record that change `folder` closes issue `number`, the seed's issue `new` took as its own,
+    which its `closes:` never names (585 R10): so `intent_closes()`, and the landing's `issue`
+    signal with it, names it whatever a branch or the issue's filer edits later. Once only. Raises
+    OSError when the ledger can't be appended to."""
+    value = f"[{int(number)}]"
+    if value not in recorded_closes(folder):
+        _append_ledger(root, _closes_line(folder.name, value))
+
+
+# The reason `sdlc.py closes` gives in `filed_unread` when a change's own issue isn't open in the
+# register (core's `_closes_report()`), as a filer closing their own issue makes it: a copy of
+# core's words, pinned by `test_an_own_issue_closed_before_start_keeps_its_signal`.
+NOT_OPEN_UNREAD = "isn't open in the register"
+
+
+def record_filed_issue(root: Path, folder: Path) -> None:
+    """Record change `folder`'s own issue in the ledger (`record_own_issue()`) when `sdlc.py
+    closes` names it `filed`, read while it can be: a change opened by hand on a seed's issue has
+    no other record of it, and its filer can close it later, after which the register no longer
+    shows it (585 R11). It records it too when `closes` says `filed_unread` because the issue
+    isn't open (`NOT_OPEN_UNREAD`), its filer having closed it already, so the signal leans on the
+    `idea:` read here, before any agent runs, never on one a branch can edit out later (585 D5).
+    Asked only for a change taking a seed (`idea:` or `fixes:`) with the register on issues, whose
+    number the ledger doesn't hold yet; a `closes` that can't run, or can't read the register,
+    records nothing, and preflight's `filed_unread` still stands for it. Raises OSError when the
+    ledger can't be appended to."""
+    own = folder.name.split("-", 1)[0]
+    path = folder / "intent.md"
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    said = run_records.frontmatter(text)
+    takes = any(said.get(k, "").strip() not in ("", "[]") for k in ("idea", "fixes"))
+    if not own.isdigit() or not takes or f"[{int(own)}]" in recorded_closes(folder):
+        return
+    if not register_on_issues(root):
+        return
+    _, data, _ = _sdlc(["closes", folder.name], main_checkout(root))
+    data = data or {}
+    closed = NOT_OPEN_UNREAD in str(data.get("filed_unread") or "")
+    if int(own) in (data.get("filed") or []) or closed:
+        record_own_issue(root, folder, int(own))
 
 
 # The ledger's fourth row (559): what `check` ran, once its command ended (`_record_check()`), as
@@ -11427,11 +11472,12 @@ def cmd_agent(
                 f" Screenshots: {', '.join(p.as_posix() for p in paths)}. "
                 f"Changed: {', '.join(changed) or 'nothing'}."
             )
-        # Autopilot never runs `start`, so the first agent of a run records `closes:` (219): the
-        # last check that can refuse, so a refused agent leaves no session and no landing step
-        # (228 R6).
+        # Autopilot never runs `start`, so the first agent of a run records `closes:` (219), and
+        # the change's own issue someone filed (585 R11): the last check that can refuse, so a
+        # refused agent leaves no session and no landing step (228 R6).
         try:
             record_closes(root, folder)
+            record_filed_issue(root, folder)
         except OSError as e:
             return emit(
                 {"refusals": [f"couldn't record the intent's closes: in the ledger: {e}"]}, 1
@@ -14074,7 +14120,10 @@ def cmd_open_seed(root: Path, seed: str) -> int:
     values.update({k: meta[k] for k in ("serves",) if k in meta})
     values["origin"] = "host" if group["origin"] == "host" else meta.get("origin") or "self"
     if group["closes"]:
-        values["closes"] = _listed_value([str(n) for n in group["closes"]])
+        # Never the change's own number, which `new` took from the seed's issue (585 R10): with
+        # none left, the line is blank.
+        others = [str(n) for n in group["closes"] if n != int(number)]
+        values["closes"] = _listed_value(others) if others else ""
     if group["fixes"]:
         values["fixes"] = _listed_value(group["fixes"])
     intent = change / "intent.md"
@@ -14120,6 +14169,8 @@ def cmd_open_seed(root: Path, seed: str) -> int:
     remove_spike_folders(main, group_ids)
     try:
         record_closes(main, change)
+        if int(number) in group["closes"]:
+            record_own_issue(main, change, int(number))
     except OSError as e:
         out["refusals"].append(f"couldn't record the intent's closes: in the ledger: {e}; rerun")
         return emit(out, 1)

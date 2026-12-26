@@ -28,7 +28,9 @@ People who don't run a session file issues on GitHub. Until something reads them
 the pipeline: nothing lists them, nothing closes them when the work lands, and their filer never
 hears back. This skill reads them, checks each against the repo, and records a verdict for each one:
 an inbox entry, a place on an open change's `closes:` line, or a verdict that closes it now. Every
-issue it touches ends with a comment and a parent to follow, or is the parent itself.
+issue it touches ends with a comment and a parent to follow, or is the parent itself. With the
+register on GitHub issues, an idea or a bug filed from an issue is held on that issue itself,
+labelled with its kind: no second issue is opened, and the change that takes it up closes it.
 
 **One record per issue, written before the issue is told.** The register's commit, or the change's
 `closes:` line, comes first. The labels, comments and parents come after, from `mark-triaged`, so a
@@ -172,7 +174,7 @@ Ask literally, naming what each kind of line does:
 When `config`'s `register.backend` is `issues`, the register is on GitHub issues and nothing is
 committed, so ask in its words instead:
 
-> `Open an issue for each of these entries (an idea's or a bug's its own, a nit as a comment on its theme's) and comment each verdict that closes an issue on it; add the covered issues to their changes' closes: lines; ask the needs-info issues' authors; then label, comment on and relate every issue above on GitHub? (yes / change a line / no)`
+> `File each idea or bug from an issue held on that issue itself, labelled with its kind, opening no second issue; open an issue for any other idea or bug, and put each nit as a comment on its theme's; comment each verdict that closes an issue on it; add the covered issues to their changes' closes: lines; ask the needs-info issues' authors; then label, comment on and relate every issue above on GitHub? (yes / change a line / no)`
 
 Leave out the clauses with nothing in them. A changed line changes what is written, and nothing is
 checked again unless the human asks.
@@ -202,8 +204,10 @@ only.
 
    With only verdicts, the commit is empty, `Triage #N`. A refusal writes nothing, as when
    anything there is uncommitted: say what it printed and stop. On GitHub issues it commits
-   nothing: the entries go on their issues and each verdict is a comment on its own issue, and a
-   refusal after a write is safe to run again, since what was written is skipped.
+   nothing: an idea or a bug filed from an issue is held on that issue itself, labelled with its
+   kind, and no second issue is opened; any other entry goes on an issue of its own, a nit on its
+   theme's; each verdict is a comment on its own issue; and a refusal after a write is safe to run
+   again, since what was written is skipped.
 3. `Edit` each covered change's intent, at the `intent` path `intake` gave, to add the issue's
    number to its `closes:` line under `depends_on:` (`closes: [54]`, bare numbers). That edit stays
    in the change's worktree, uncommitted: its ship commits it.
@@ -223,7 +227,8 @@ only.
 
    `sync` once per change an issue was added to. `mark-triaged` comments once on each issue the repo
    records, labels it `triaged`, sets its parent (an entry's first issue, or the change's issue),
-   and closes each one a verdict closed. What it couldn't do it lists under `failed`: rerunning it
+   and closes each one a verdict closed. An issue held on itself is told so and never labelled
+   `triaged`: its kind's label already keeps it out of `intake`. What it couldn't do it lists under `failed`: rerunning it
    finishes them.
 
 ## Step 6 — Report and stop

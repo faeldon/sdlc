@@ -2076,6 +2076,22 @@ def test_mark_triaged_marks_what_main_has_committed_once(tmp_path, gh, capsys) -
     assert loose["comments"] == [] and loose["labels"] == [], "an uncommitted entry waits"
 
 
+def test_the_file_register_still_labels_triaged(tmp_path, gh, capsys) -> None:
+    """585 R12: with the file register an entry's first issue is told as before: the comment
+    naming the file, and the `triaged` label `mark()` adds."""
+    root = _repo(tmp_path)
+    _filed(gh, 12)
+    _register(root, "## [2026-10-26-1] [bug] Drafts vanish\n\nx\n\nSeverity: high\nIssue: #12\n")
+    assert sdlc.recorded_issues(root)[12].get("label", True) is True
+    code, out = _json(capsys, lambda: sdlc.cmd_mark_triaged(root))
+    assert code == 0, out
+    issue = _issue(gh, 12)
+    assert {"name": "triaged"} in issue["labels"], issue["labels"]
+    assert [c["body"] for c in issue["comments"]] == [
+        "<!-- sdlc:intake:2026-10-26-1 -->\nFiled as 2026-10-26-1 ([bug]) in .sdlc/work/inbox.md."
+    ]
+
+
 def test_marking_again_views_only_what_one_listing_can_t_settle(tmp_path, gh, capsys) -> None:
     """R8 (nit 2026-10-26-2): a rerun lists the open issues once with their labels and comments,
     and views none already marked; one with a parent is still viewed, since a listing can't show
@@ -3542,3 +3558,30 @@ def test_a_machine_reading_that_fails_leaves_every_other_line(tmp_path, gh, monk
     line, rest = measured(boom)
     assert line == [] and rest == whole
     assert coverage(boom).endswith(" machine=failed")
+
+
+def test_sync_and_close_keep_the_filed_text(tmp_path, gh, capsys) -> None:
+    """585 R8: on a change's issue someone filed, two syncs and close's archive rewrite only the
+    text above `<!-- sdlc:filed -->`, leaving the mark and the filer's body after it exactly as
+    `adopt()` wrote them, and the archive reads back as archived."""
+    import intents
+    import test_register_github as trg
+
+    root, folder = trg._taken(tmp_path, capsys)
+    intents.write(folder / "intent.md")
+    mark = sdlc.register_github.FILED_MARK
+    kept = f"{mark}\n{trg.FILED_BODY}"
+    for _ in range(2):
+        capsys.readouterr()
+        assert sdlc.cmd_sync(root, "010") == 0, capsys.readouterr()
+        body = _issue(gh, 10)["body"]
+        assert mark + body.partition(mark)[2] == kept, body
+        assert body.startswith("<!-- sdlc:010-keep-pins -->"), body
+    change = sdlc._tracker_change(root, folder)
+    assert change["keep_from"] == mark
+    tracker = sdlc.tracker(root, sdlc.load_config(root)[0])
+    url, why = tracker.archive(change)
+    assert why is None and url.endswith("/issues/10"), why
+    body = _issue(gh, 10)["body"]
+    assert mark + body.partition(mark)[2] == kept, body
+    assert body.startswith(change["body"].rstrip("\n") + "\n\n" + mark), body

@@ -8592,3 +8592,29 @@ def test_a_skipped_panel_is_shown_at_the_landing_and_never_a_signal(tmp_path, ca
         said = "  Review: the builder skipped behaviour (only README prose changed)"
         assert (said in factory.landing.land_shown(batch["batch"])) is skip, tree.name
     assert clears[True] == clears[False] == (True, []), clears
+
+
+# ------------------------------------------------------- the filed issue (585)
+
+
+@pytest.mark.parametrize(
+    "closes", [{"closes": [], "filed": [12]}, {"closes": [], "filed_unread": "GitHub couldn't"}]
+)
+def test_a_filed_own_issue_is_an_issue_signal(tmp_path, closes) -> None:
+    """585 R11: a change whose own issue someone filed, or whose register on issues can't be read
+    to say, carries the `issue` signal, so it never lands `Sdlc-Landed: by=auto`; with neither,
+    and no `closes:`, it doesn't."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "keep-pins", "kept")
+    folder = _folder(tree)
+    cfg = factory.load_config(tree)[0]
+    kinds: list[str] = []
+    signals, _ = factory.landing.land_signals(
+        folder, tree, "READY", cfg, pre={"closes": closes}, kinds=kinds
+    )
+    assert "issue" in kinds, signals
+    kinds = []
+    signals, _ = factory.landing.land_signals(
+        folder, tree, "READY", cfg, pre={"closes": {"closes": []}}, kinds=kinds
+    )
+    assert "issue" not in kinds, signals

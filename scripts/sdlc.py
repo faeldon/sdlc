@@ -9675,11 +9675,16 @@ def _tracker_change(home: Path, folder: Path, sha: str | None = None) -> dict:
         change["error"] = parts
     else:
         change["marker"], change["body"], change["comments"] = parts
+    on_issues = register_of(home) is register_github
+    if on_issues:
+        # 585 R8: on an issue someone filed, the tracker rewrites only the text above this line.
+        change["keep_from"] = register_github.FILED_MARK
     # A dropped change whose issue is a seed's (558 R13): the body the issue goes back to, which
     # the tracker sets in place of closing it.
-    seed = rec["stage"] == "dropped" and register_of(home) is register_github
-    if seed and (found := register_github.seed_of(home, int(m.group(1)))):
-        change["seed_body"] = register_github.seed_body(*found)
+    if rec["stage"] == "dropped" and on_issues:
+        number = int(m.group(1))
+        if found := register_github.seed_of(home, number):
+            change["seed_body"] = register_github.return_body(home, number, *found)
     return change
 
 
@@ -13301,25 +13306,31 @@ def recorded_issues(home: Path, committed_only: bool = False) -> dict[int, dict]
             if not issues:
                 continue
             split = next((t for t in e["text"] if t.startswith("Split from ")), None)
+            # The issue holds its own entry (585 R5): told so, never labelled `triaged`.
+            adopted = on_issues and register_github.holder_of(home, e["id"]) == issues[0]
             for k, n in enumerate(issues):
                 if n in out:
                     continue
                 first = issues[0]
+                where = "on this issue" if adopted else f"in {held_in(e['id'])}"
                 if k:
                     comment = f"Filed with #{first} as {e['id']}; follow #{first} for progress."
                 elif split:
                     name = split[len("Split from ") :].split(":", 1)[0].strip()
-                    comment = (
-                        f"Not resolved by {name}; it stays open as {e['id']} in {held_in(e['id'])}."
-                    )
+                    comment = f"Not resolved by {name}; it stays open as {e['id']}"
+                    comment += ", on this issue." if adopted else f" {where}."
+                elif adopted:
+                    comment = (f"Filed as {e['id']} ([{e['status']}]) on this issue, which the "
+                               "change that takes it up will close.")  # fmt: skip
                 else:
-                    comment = f"Filed as {e['id']} ([{e['status']}]) in {held_in(e['id'])}."
+                    comment = f"Filed as {e['id']} ([{e['status']}]) {where}."
                 out[n] = {
                     "filed": e["id"],
                     "comment": comment,
                     "marker": f"<!-- sdlc:intake:{e['id']} -->",
                     "parent": first if k else None,
                     "close": None,
+                    "label": bool(k) or not adopted,
                 }
     for path in change_dirs(home):
         rec = load_change(path, home)
@@ -14044,16 +14055,33 @@ def cli_closes(root: Path, home: Path, args) -> int:
 
 def _closes_report(root: Path, path: Path) -> dict:
     """The issues change `path`'s `closes:` line names, with titles where the tracker answers,
-    for `closes` and `preflight`."""
+    for `closes` and `preflight`. With the register on issues, `filed: [N]` when the change's own
+    issue N is one someone filed (585 R11), or `filed_unread` with why it can't be told: the
+    register can't be read, or, for a change taking a seed (`idea:` or `fixes:`), N isn't open in
+    it, as when its filer closed it. It errs towards the factory's `issue` signal."""
     home = main_root(root)
     cfg = load_config(home)[0]
-    numbers = load_change(path, home).get("closes") or []
+    rec = load_change(path, home)
+    numbers = rec.get("closes") or []
     out: dict = {"change": path.name, "closes": [{"number": n} for n in numbers]}
     found, why = _intake_tracker(home, cfg)
     if numbers and found is not None:
         out["closes"] = found.titles(numbers)
     elif numbers:
         out["unavailable"] = why
+    if register_of(home) is register_github and str(rec.get("id") or "").isdigit():
+        own = int(rec["id"])
+        try:
+            filed = register_github.filed_by_someone(home, own)
+        except OSError as e:
+            out["filed_unread"] = str(e)
+        else:
+            if filed:
+                out["filed"] = [own]
+            elif filed is None and (rec.get("ideas") or rec.get("idea") or rec.get("fixes")):
+                out["filed_unread"] = (
+                    f"#{own} isn't open in the register, so whether someone filed it can't be told"
+                )
     return out
 
 
@@ -14089,16 +14117,19 @@ def mark_issues(home: Path, found, only: set[int] | None = None) -> dict:
         if n not in still_open:
             continue
         seen = marks.get(n)
+        label = r.get("label", True)
         if (
             seen
             and r["parent"] is None
             and not r["close"]
-            and seen["triaged"]
+            and (seen["triaged"] or not label)
             and not seen["needs_info"]
             and any(r["marker"] in body for body in seen["comments"])
         ):
             continue
-        err = found.mark(n, r["comment"], r["marker"], parent=r["parent"], close=r["close"])
+        # An adopted issue (585 R5) is told without `triaged`, and only a tracker that can is asked.
+        more = {} if label else {"label": False}
+        err = found.mark(n, r["comment"], r["marker"], parent=r["parent"], close=r["close"], **more)
         (report["failed"] if err else report["done"]).append(err or f"#{n}: {r['filed']}")
     if only is None and hasattr(found, "unmark"):
         for k, v in unmark_withdrawn(home, found, marks).items():

@@ -901,6 +901,19 @@ def test_an_agent_run_records_closes_without_start(tmp_path, capsys, claude) -> 
     assert factory.intent_closes(folder) == "[12]"
 
 
+def test_an_agent_run_records_a_filed_own_issue_without_start(
+    tmp_path, capsys, claude, monkeypatch
+) -> None:
+    """585 R11 (round 2): autopilot never runs `start`, so an agent's run records the change's
+    own issue someone filed (`record_filed_issue()`) beside `closes:`, before it runs."""
+    root = _change(tmp_path)
+    asked: list[str] = []
+    monkeypatch.setattr(factory, "record_filed_issue", lambda r, f: asked.append(f.name))
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 0, out
+    assert asked == [NAME], asked
+
+
 def test_a_confirmed_default_on_a_plain_change_is_done(tmp_path, capsys) -> None:
     """202 R3: a CONFIRM the change may give leaves the run done, READY."""
     root = _carried(tmp_path, capsys, "- CONFIRM: D1: 50 a page; the landing's yes is enough\n")

@@ -546,7 +546,10 @@ body, comment and marker and keeps the record of what was sent; these only list 
   reason)`: each one write, `post` giving the new comment's id and URL, each why it failed or None;
   `block` adds a "blocked by" link it finds missing, and is safe to repeat;
 - `verdict_comments()`: the issues a verdict comment may be on, in `holders()`' shape, for
-  `_verdicts()`.
+  `_verdicts()`;
+- `issue(number)`: one issue in any state, in `holders()`' shape, `(issue, None)` or `(None,
+  why)`. Read-only: `write()` reads the issue an idea's or a bug's `Issue:` line names, to hold the
+  entry on it when someone filed it (585).
 
 `intake()` passes over every issue carrying a seed label (`SEED_LABELS`), which are the register's.
 
@@ -622,9 +625,11 @@ returns None or why not, and is safe to rerun:
 - `open_marks()`, optional: each open issue's number with whether it is marked triaged, whether it
   waits on its author, and its comments' bodies, in one listing, or None. A full marking pass uses
   it in place of `open_numbers()` to skip an issue already marked;
-- `mark(number, comment, marker, parent=None, close=None)`: record triage on an issue: the comment
-  once (under `marker`), marked triaged and no longer waiting, `parent` as its parent, and closed
-  for `close` (`completed` or `not planned`). `sdlc.py mark-triaged`, `sync` for a change's
+- `mark(number, comment, marker, parent=None, close=None, label=True)`: record triage on an
+  issue: the comment once (under `marker`), marked triaged and no longer waiting, `parent` as its
+  parent, and closed for `close` (`completed` or `not planned`). With `label=False`, for an issue
+  that holds its own seed's entry on the register on GitHub issues (585), it is never marked
+  triaged; core passes the argument only then. `sdlc.py mark-triaged`, `sync` for a change's
   `closes:`, and close once the change has landed;
 - `unmark(number, comment, marker)`, optional: send an issue back to triage: the comment once
   (under `marker`), no longer marked triaged, and no parent. `sdlc.py sync`, for an issue the
@@ -644,7 +649,10 @@ returns None or why not, and is safe to rerun:
 `change` is a dict: the change's record (`id`, `slug`, `name`, `title`, `tier`, `stage`, `impact`,
 `depends_on`, `updated`), its `branch` and `sha`, the `issue_title` its issue carries (the heading
 without its id, or None when unread), the rendered `marker`, `body` and `comments`, an
-`error` when it couldn't be rendered, `vocabulary` (every
+`error` when it couldn't be rendered, `keep_from` with the register on GitHub issues (a line, `<!--
+sdlc:filed -->`: on an issue whose body holds it alone, `sync()` and `archive()` replace only the
+text above it, leave that line and the rest as they are, and never retitle the issue, 585),
+`seed_body` for a dropped change on a seed's issue (the body it goes back to), `vocabulary` (every
 tier, stage and impact, an impact's old name included, so its label comes off) and `fields` (the project doc's fields that are on, with the intent's
 values: mirror these exactly, and never touch one that isn't there). A tracker never imports
 `sdlc.py` and never reads `.sdlc/`, the change folder included; it has the standard library and the script's

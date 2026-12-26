@@ -862,6 +862,15 @@ class Tracker:
                     found[i["number"]] = self._holder(i)
         return [found[n] for n in sorted(found)], None
 
+    def issue(self, number: int) -> tuple[dict | None, str | None]:
+        """Issue `number` as GitHub has it now, in any state, as `_holder()` gives one: (issue,
+        None), or (None, why). Read-only: what the register reads of an issue someone filed before
+        it holds an entry there (585)."""
+        seen = self._view(str(int(number)), self.HOLDER_FIELDS)
+        if seen is None:
+            return None, f"gh issue view failed on #{int(number)}"
+        return self._holder(seen), None
+
     def verdict_comments(self, limit: int = 500) -> tuple[list[dict] | None, str | None]:
         """Where triage's verdicts are, as `_holder()` gives each issue: every open one, and every
         one labelled `triaged`, closed or not; (issues, None), or (None, why)."""
@@ -1094,10 +1103,12 @@ class Tracker:
         marker: str,
         parent: int | None = None,
         close: str | None = None,
+        label: bool = True,
     ) -> str | None:
-        """Record triage on issue `number`: its comment once, the `triaged` label (and no longer
-        `needs-info`), `parent` as its parent when given, and closed for `close` (`completed` or
-        `not planned`) when given and still open. None, or why not; safe to rerun."""
+        """Record triage on issue `number`: its comment once, the `triaged` label unless `label`
+        is false (an issue holding its own seed's entry, 585 R5) and no longer `needs-info`,
+        `parent` as its parent when given, and closed for `close` (`completed` or `not planned`)
+        when given and still open. None, or why not; safe to rerun."""
         ref = str(number)
         seen = self._view(ref, "number,state,comments,labels,parent")
         if seen is None:
@@ -1106,7 +1117,7 @@ class Tracker:
             return err
         names = self._names(seen)
         args = []
-        if TRIAGED not in names:
+        if label and TRIAGED not in names:
             self._labels({TRIAGED})
             args += ["--add-label", TRIAGED]
         if NEEDS_INFO in names:
@@ -1288,6 +1299,23 @@ class Tracker:
             else:
                 done.append(what)
 
+    @staticmethod
+    def _kept(issue: dict, change: dict) -> str | None:
+        """The text from the line `change["keep_from"]` holds alone on, as GitHub holds it, on an
+        issue someone filed that the change took (585 R8): what `sync()` and `archive()` never
+        rewrite. None with no such line, or none handed over."""
+        mark = change.get("keep_from")
+        lines = (issue.get("body") or "").splitlines(keepends=True)
+        at = next((k for k, ln in enumerate(lines) if mark and ln.rstrip("\r\n") == mark), None)
+        return None if at is None else "".join(lines[at:])
+
+    @classmethod
+    def _body(cls, issue: dict, change: dict) -> str:
+        """The change's rendered body, then, on an issue someone filed, a blank line and the text
+        `_kept()` gives, exactly as it was."""
+        kept = cls._kept(issue, change)
+        return change["body"] if kept is None else f"{change['body'].rstrip(chr(10))}\n\n{kept}"
+
     def sync(self, change: dict) -> dict:
         """Rewrite the change's issue from its artifacts as they are now. Never creates one; a
         change at `stage: dropped` closes its issue as not planned."""
@@ -1305,14 +1333,16 @@ class Tracker:
         if change["stage"] != "dropped" and self._labelled(issue, LANDED):
             return {"nothing": f"{url} is {LANDED}: /sdlc:close has archived it"}
         report: dict = {"issue": url, "done": [], "skipped": [], "error": None}
-        edited = self._gh("issue", "edit", url, "--body-file", "-", stdin=change["body"])
+        body = self._body(issue, change)
+        edited = self._gh("issue", "edit", url, "--body-file", "-", stdin=body)
         if edited.returncode != 0:
             report["error"] = f"gh issue edit failed on {url}: {edited.stderr.strip()}"
             return report
         report["done"].append("body")
-        # A retitled intent retitles its issue; one that matches costs no call.
+        # A retitled intent retitles its issue; one that matches costs no call. An issue someone
+        # filed keeps their title (585 R13).
         title = change.get("issue_title")
-        if title and title != issue.get("title"):
+        if title and title != issue.get("title") and self._kept(issue, change) is None:
             named = self._gh("issue", "edit", url, "--title", title)
             if named.returncode != 0:
                 report["error"] = f"gh issue edit --title failed on {url}: {named.stderr.strip()}"
@@ -1479,14 +1509,19 @@ class Tracker:
         if shut:
             self.closed_because = None  # closed already: close closes nothing now
         # A dropped change's issue can be the only record there is, so one closed before the reason
-        # was written, by hand or by an earlier sync, is filled in first.
-        told = reason == "completed" or (issue.get("body") or "").split() == body.split()
+        # was written, by hand or by an earlier sync, is filled in first. On an issue someone
+        # filed, only the text above their part is compared (585 R8).
+        have = issue.get("body") or ""
+        kept = self._kept(issue, change)
+        above = have if kept is None else have[: len(have) - len(kept)]
+        told = reason == "completed" or above.split() == body.split()
         if self._holds(issue, marker, comments) and (shut or land) and told:
             # Archived by an earlier run that stopped before deleting.
             self._settle(change, None if shut else self._closing(url), land)
             return url, None
         # Closed but not archived: sync closes a dropped change's issue without the comments.
         # Landed but no push will close it: close it now.
+        body = self._body(issue, change)
         edited = self._gh("issue", "edit", url, "--body-file", "-", stdin=body)
         if edited.returncode != 0:
             return None, f"gh issue edit failed on {url}: {edited.stderr.strip()}"

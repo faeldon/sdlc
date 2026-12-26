@@ -1,0 +1,5 @@
+docs/REFERENCE.md
+plugins/factory/README.md
+plugins/factory/scripts/factory.py
+scripts/register_github.py
+tests/test_register_github.py

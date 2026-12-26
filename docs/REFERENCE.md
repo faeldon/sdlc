@@ -1276,7 +1276,7 @@ GitHub tracker reads no entries, and every register write refuses, until one of 
 
 | On GitHub | What it holds |
 |---|---|
-| An issue labelled `sdlc:idea` or `sdlc:bug` | one idea or bug: its body opens `<!-- sdlc:seed:<id> -->` and is a summary, never read back; its first comment, opening `<!-- sdlc:entry:<id> -->`, is the entry, word for word |
+| An issue labelled `sdlc:idea` or `sdlc:bug` | one idea or bug: its first comment, opening `<!-- sdlc:entry:<id> -->`, is the entry, word for word. One the plugin opened has a body opening `<!-- sdlc:seed:<id> -->`, a summary never read back. An idea or a bug filed from an issue is held on that issue itself, labelled with its kind, and no second issue is opened: its seed's id is read from the entry, its body is never read, and once a change takes it, its filer's body is kept below `<!-- sdlc:filed -->` |
 | An issue labelled `sdlc:nit`, titled `Nits: <theme>` | one theme's open nits, a comment each; the body opens `<!-- sdlc:nits:<theme> -->` and lists them |
 | `theme:<theme>` and `priority:<word>` labels | mirrored from the entry's lines; the comment decides |
 | A comment opening `<!-- sdlc:retired:<id> -->` or `<!-- sdlc:moved:<id> -->` | an entry retired, with why, or a nit moved to another theme's issue; read as no entry |
@@ -1288,7 +1288,10 @@ comment anyone else wrote, an entry past 20,000 characters, a second entry in on
 two comments hold are `vet` problems, never entries. `entries`, `inbox-commit`, `status`, the
 board, ship, close, triage and the retrospective all read and write through it, and so do the
 factory's readers. Filing an idea or a bug opens its issue; a nit goes on its theme's open issue,
-opened if there is none. An edit edits the comment in place; retiring marks it retired, takes the
+opened if there is none. An idea or a bug whose `Issue:` line's first issue someone filed (open,
+carrying none of the register's labels, `sdlc` or `landed`, and holding no entry) is held on that
+issue itself instead: labelled first, then its entry posted, so no second issue is opened. An edit
+edits the comment in place; retiring marks it retired, takes the
 seed label off for `sdlc:retired`, and closes an idea's or a bug's issue (a theme's once it holds no
 nit). Ids are still `YYYY-MM-DD-N`, the next one counted over every comment GitHub holds, a retired
 or closed one's included; an id a teammate filed at the same moment is renamed to the next free
@@ -1347,8 +1350,9 @@ trailer, and `sdlc.py retro` counts the window's changes by it (`origins`).
 
 **Issues people file.** With `archive.target = "github"`, anyone can file an issue, and
 `/sdlc:triage` reads the open ones that carry neither `sdlc` (a change's own) nor `triaged` nor
-`landed`, through `sdlc.py intake`. It checks each against the code and the closed changes, and
-after one approval records each issue once, in one of three ways:
+`landed`, nor, with the register on GitHub issues, a seed label, through `sdlc.py intake`. It
+checks each against the code and the closed changes, and after one approval records each issue
+once, in one of three ways:
 
 - **An entry** carrying an `Issue: #12, #15` line: the issues it was filed from, the first the
   parent of the rest, so a duplicate follows the original. `vet` reports a value that isn't
@@ -1368,6 +1372,22 @@ after one approval records each issue once, in one of three ways:
   verdict=… ref=…` trailer, on an empty `Triage #N` commit when nothing else changed, and retro
   counts them under `bugs.triaged`.
 
+With the register on GitHub issues, an idea or a bug filed from an issue is held on that issue
+itself, labelled with its kind, and no second issue is opened: `mark-triaged` tells it once that the
+change taking it up will close it, with no `triaged` label and no parent, and the change `new
+--seed` opens takes it as its own issue. What it files is the member's entry: the issue's body is
+never read for it. Once a change takes it, the change's text goes above a `<!-- sdlc:filed -->` line
+and the filer's body is kept below it, never retitled, `sync` and close rewriting only the text
+above, and a dropped change gives the body back as filed. Such a change's own number is never on its
+`closes:` line, and `preflight` names it as `filed`. The member's entry decides, its `Issue:` naming
+its own issue, so a filer editing their body can't clear it; the body's `<!-- sdlc:filed -->` line
+only adds to it. When the register can't be read, or the change takes a seed and its own issue isn't
+open in it, as when its filer closed it, `preflight` reports `filed_unread` with the reason instead.
+The factory's landing reads either as its `issue` signal, and the records ledger keeps the number:
+when `open-seed` or autopilot opens the change, and for one opened by hand at `start` or its first
+agent run, where `closes` says `filed`, or `filed_unread` because the issue isn't open, so the
+signal never rests on an `idea:` line a branch could edit out later.
+
 An issue that opens with `<!-- sdlc:host-bug:` was filed by `/sdlc:bug` in another repo (see
 *Trackers*): `intake` flags it `from_host`, and the entry triage files from it carries
 `Origin: host`.
@@ -1375,8 +1395,8 @@ An issue that opens with `<!-- sdlc:host-bug:` was filed by `/sdlc:bug` in anoth
 An issue too thin to judge gets its author asked, by `sdlc.py needs-info`, and the `needs-info`
 label; `intake` leaves it out until the author comments. Then `sdlc.py mark-triaged`, from the
 main checkout, tells each open issue the repo records where it stands: one comment each, the
-`triaged` label, and its parent (the entry's first issue, or the change's issue), closing those a
-verdict closed. It reads only what is committed on the base branch and the open changes, so a run
+`triaged` label (but on an issue holding its own entry, above), and its parent (the entry's first
+issue, or the change's issue), closing those a verdict closed. It reads only what is committed on the base branch and the open changes, so a run
 that stops halfway is finished by the next. `/sdlc:close` reruns the marking once the change's
 entries are on the base branch. An issue the marking labelled whose record went (an entry's
 `Issue:` line removed by hand) goes back to triage, with a comment saying so, unless a commit

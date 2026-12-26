@@ -173,3 +173,37 @@ def test_intake_skips_seed_issues(tmp_path: Path, gh) -> None:
     found, more, why = sdlc.tracker(root, cfg).intake()
     assert why is None and not more
     assert [i["number"] for i in found] == [1]
+
+
+# 585 R6. An issue someone filed, adopted as its seed's own, is the register's on every machine.
+
+
+def test_intake_never_offers_an_adopted_issue(tmp_path: Path, gh, capsys) -> None:
+    import json
+
+    import test_register_github as trg
+
+    rg = trg.sdlc.register_github
+    root = trg._repo(tmp_path)
+    trg._seeded(tmp_path, [*trg._holders(), trg._filed()])
+    code, report = trg._commit(root, capsys, trg._edit(root, trg.FILED_BUG))
+    assert code == 0, report
+    # The teammate: a clone of its own, its register cache and send record empty.
+    mate = tmp_path / "mate"
+    _git(tmp_path, "clone", "-q", str(root), str(mate))
+    _git(mate, "remote", "set-url", "origin", "https://github.com/o/r.git")
+    common = trg.sdlc.git_common_dir(mate)
+    assert not (common / rg.REGISTER_CACHE).exists() and not (common / rg.REGISTER_SENDS).exists()
+    for where in (root, mate):
+        capsys.readouterr()
+        assert trg.sdlc.cmd_intake(where) == 0
+        out = json.loads(capsys.readouterr().out)
+        assert out["unavailable"] is None, out
+        assert 10 not in [i["number"] for i in out["issues"]], (where, out["issues"])
+        assert 10 not in [i["number"] for i in out["dangling"]], (where, out["dangling"])
+    found, _ = trg.sdlc._intake_tracker(mate, trg.sdlc.load_config(mate)[0])
+    before = len(gh()["calls"])
+    trg.sdlc.unmark_withdrawn(mate, found, found.open_marks())
+    trg.sdlc.withdraw_issues(mate, found, "012-reopen-drafts", set())
+    touched = [c for c in gh()["calls"][before:] if c[:1] == ["issue"] and c[2:3] == ["10"]]
+    assert touched == [], "neither send-back views or edits it"

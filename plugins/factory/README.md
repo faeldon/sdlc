@@ -497,8 +497,12 @@ spec.
   on it, the train stops before copying from it, reuses no round gate or build from it, a hand
   gate clears nothing, and `gate` and `accept` refuse to add to it (remove it and run them
   again). A reused gate's PASS is vouched before it is written, as a gate that ran. It also records the intent's `closes:` when
-  a run starts, before any agent runs, and what a change closes is that record and the intent's
-  `closes:` together: a build can add an issue to it, never drop one, so it can't lift the bar on
+  a run starts, before any agent runs, and the change's own issue when someone filed it for its
+  seed, which `closes:` never names (585): as `open-seed` and autopilot open the change, and for
+  one opened by hand at `start` or its first agent run, where `sdlc.py closes` reads it as
+  `filed`, or as `filed_unread` because its filer closed it already, so its filer closing it, then
+  or later, lifts nothing; what a change closes
+  is those records and the intent's `closes:` together: a build can add an issue to it, never drop one, so it can't lift the bar on
   carrying a default or the landing's `issue` signal. The ledger protects against an agent's Edit
   and Write tools, which work in the change's worktree; it does not protect against a shell
   command that can reach the git common dir, which could append to the ledger itself.
@@ -1733,7 +1737,9 @@ that changed since, and removes the file. The run builds in that order, and its 
 ranking it ran under. A priority only informs the order and the planner: nothing branches on `low`.
 A seed whose `Issue:` line names a public issue only when `--seeds` names it, since its text is an
 outsider's and nobody reads it before it is built. Such a seed is opened with the `closes:` line
-`/sdlc:intent` writes, so its landing carries the `issue` signal and the issue is closed; one whose
+`/sdlc:intent` writes, less the issue the change took as its own, which the records ledger keeps
+and `preflight` names as `filed` (585), so its landing carries the `issue` signal and the issue is
+closed; one whose
 `Issue:` line can't be read is held before any agent runs.
 
 **What it holds**, unlanded, with nothing that depends on it built: a change touching the code

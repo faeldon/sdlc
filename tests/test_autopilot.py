@@ -1677,6 +1677,18 @@ def test_opened_intent_stamps_serves_origin_and_number() -> None:
     assert "serves:" not in bare.split("---")[1] and "origin: self" in bare
 
 
+def test_opened_intent_leaves_its_own_issue_off_closes() -> None:
+    """585 R10: the seed's issues go on `closes:` less the change's own number, the one `new` took
+    from the seed's issue; with none left, no `closes:` line at all."""
+    draft = "---\nslug: keep-drafts\ntier: 1\n---\n\n# NNN — Keep drafts\n"
+    head = ap.opened_intent(SCAFFOLD, draft, S1, [], [7, 12], number="007").split("---")[1]
+    assert re.search(r"^closes: \[12\]$", head, re.M), head
+    head = ap.opened_intent(SCAFFOLD, draft, S1, [], [7], number="007").split("---")[1]
+    assert "closes:" not in head, head
+    head = ap.opened_intent(SCAFFOLD, draft, S1, [], [7, 12], number=None).split("---")[1]
+    assert re.search(r"^closes: \[7, 12\]$", head, re.M), "with no number, every issue"
+
+
 def test_intent_serves_prefers_the_goal_then_the_writer() -> None:
     """253: the goal's outcomes when it has open ones (a goal id read through the direction's
     goals), else the writer's own ids the product doc holds open, else `none`; nothing at all
@@ -1755,6 +1767,24 @@ def test_a_seed_with_an_issue_is_opened_with_closes(tmp_path, capsys, monkeypatc
     assert factory.intent_closes(folder) == "[12, 15]"
     assert "Issue:" in state["seeds"][S2]["why"], state["seeds"][S2]
     assert not steps.ran("agent", "--task", "intent", "--seed", S2), "never drafted"
+
+
+def test_a_seed_on_its_own_issue_records_it_in_the_ledger(tmp_path, capsys, monkeypatch) -> None:
+    """585 R10, R11 (round 1): a seed whose `Issue:` names the issue `new` took as the change's own
+    is opened with that number off `closes:`, and the ledger records it, so `intent_closes()`, and
+    with it the landing's `issue` signal, still names it."""
+    root = _repo(tmp_path)
+    steps = Steps(root, monkeypatch, {S1: _draft("keep-drafts")}, [[S1], []],
+                  {"keep-drafts": ["stop"]})  # fmt: skip
+    steps.items = [{**SEEDS[0], "issues": [1, 15]}]
+    _begin(root, capsys, seeds=[S1])
+    _loop(root, capsys)
+    (name,) = ap.read_state(root)["changes"]
+    assert name.startswith("001-"), name
+    folder = root / ".claude" / "worktrees" / name / ".sdlc" / "work" / name
+    head = (folder / "intent.md").read_text(encoding="utf-8").split("---")[1]
+    assert re.search(r"^closes: \[15\]$", head, re.M), head
+    assert set(factory._closes_items(factory.intent_closes(folder))) == {"1", "15"}
 
 
 ALLOWED = {tuple(t) for ts in ap.AUTOPILOT_STEPS.values() for t in ts}

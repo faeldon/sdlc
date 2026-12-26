@@ -8,7 +8,12 @@ Where an entry lives:
   the file would hold it. Its holder is an open issue carrying a seed label (`KIND_LABELS`): one
   issue per idea or bug, its body marked `<!-- sdlc:seed:<id> -->`; one per theme for the nits,
   `Nits: <theme>`, marked `<!-- sdlc:nits:<theme> -->`. A body is a summary this module writes
-  and never reads.
+  and never reads. An idea or a bug whose `Issue:` line's first issue someone filed is held on that
+  issue itself (585, `_Run.filed()`, `adoptable()`): labelled, its entry posted, its body the
+  filer's and never read, its seed's id read from the entry alone (`view()`), never from a marker
+  in its body, even while a stopped run's `adopt:<id>:<N>` key waits on the entry (`adopting()`),
+  and whether it was filed from itself too (`filed_from_itself()`); once a change takes it, the
+  filer's body is kept below `FILED_MARK` (`adopt()`), and a drop gives it back as filed.
 - A retired entry's comment keeps its text under `<!-- sdlc:retired:<id> -->` and a line saying
   why; a nit moved to another theme's issue, under `<!-- sdlc:moved:<id> -->`. A seed's design notes
   are a comment of their own, `<!-- sdlc:notes:<id> -->`, never part of what `read()` returns.
@@ -56,6 +61,7 @@ import hashlib
 import json
 import re
 import threading
+from collections.abc import Collection
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
@@ -272,11 +278,13 @@ def _marked(out: dict, holder: dict, comment: dict, ident: str) -> None:
     out["retired"].setdefault(ident, {"issue": holder["number"], "comment": comment["id"]})
 
 
-def view(holders: list[dict]) -> dict:
+def view(holders: list[dict], adopted: Collection[int] = ()) -> dict:
     """What the open holders hold: `entries` by id (`text`, `issue`, `comment`, `created`),
     `problems`, each naming its issue, `seeds` (an idea's or a bug's holder by its body's id),
     `nits` (each theme's open holders, lowest first), `retired` (the comments a member marked
-    retired or moved, by id), `notes` by id, and `issues` by number."""
+    retired or moved, by id), `notes` by id, and `issues` by number. `adopted` is the issues an
+    `adopt:<id>:<N>` key names (`adopting()`): someone filed each, so its body never names its
+    seed, even before its entry is posted."""
     out: dict = {"entries": {}, "problems": [], "seeds": {}, "nits": {}, "retired": {},
                  "notes": {}, "issues": {}}  # fmt: skip
     for h in sorted(holders, key=lambda h: h["number"]):
@@ -291,8 +299,8 @@ def view(holders: list[dict]) -> dict:
                 if (m := MARK_RE.match(first)) and m.group(1) in ("retired", "moved"):
                     _marked(out, h, c, m.group(2))
             continue
-        if m := SEED_RE.search(h.get("body") or ""):
-            out["seeds"].setdefault(m.group(1), h["number"])
+        said = SEED_RE.search(h.get("body") or "")
+        held = None  # the first entry a member wrote on it, which decides its seed (585 R4)
         if (theme := _theme_of(h)) is not None and KIND_LABELS["nit"] in h["labels"]:
             out["nits"].setdefault(theme, []).append(h["number"])
         ordered = sorted(h["comments"], key=lambda c: (c.get("created") or "", c.get("id") or 0))
@@ -329,6 +337,28 @@ def view(holders: list[dict]) -> dict:
                     "comment": c.get("id"),
                     "created": c.get("created"),
                 }
+                held = held or ident
+        if KIND_LABELS["nit"] in h["labels"]:
+            continue
+        # An idea's or a bug's seed is its member's entry; the body, which an issue's filer can
+        # edit, decides only while no entry is posted yet (a stopped run's), and never against one.
+        # A marker that disagrees is no problem: a rename (`_renames()`) edits only the entry.
+        # An issue someone filed is named by its entry alone: between `filed()`'s label and
+        # `post()`'s entry, a stopped run's window, a marker its filer planted takes no seed.
+        if held:
+            out["seeds"].setdefault(held, h["number"])
+        elif h["number"] in adopted:
+            out["problems"].append(
+                f"#{h['number']} was labelled to hold a seed someone filed, and its entry isn't "
+                "posted yet: the stopped run's rerun posts it"
+            )
+        elif said:
+            out["seeds"].setdefault(said.group(1), h["number"])
+        else:
+            out["problems"].append(
+                f"#{h['number']} carries a seed label with no seed marker and no entry a member "
+                "wrote: it holds no seed"
+            )
     return out
 
 
@@ -347,14 +377,14 @@ def render(seen: dict) -> str:
 def read(root: Path, at: str | None = None) -> str | None:
     """The register as text, as this module's docstring says; raises `OSError` when it can't be
     read and there is no copy."""
-    return render(view(_holders(root)))
+    return render(view(_holders(root), adopting(root)))
 
 
 def problems(root: Path) -> list[str]:
     """What `vet` names of the register on issues: each comment that carries an entry marker and
     isn't an entry. [] when it can't be read: `status` says that."""
     try:
-        return view(_holders(root))["problems"]
+        return view(_holders(root), adopting(root))["problems"]
     except OSError:
         return []
 
@@ -362,7 +392,7 @@ def problems(root: Path) -> list[str]:
 def holder_of(root: Path, ident: str) -> int | None:
     """The issue that holds entry `ident`, from the copy readers read; None with none."""
     try:
-        return (view(_holders(root))["entries"].get(ident) or {}).get("issue")
+        return (view(_holders(root), adopting(root))["entries"].get(ident) or {}).get("issue")
     except OSError:
         return None
 
@@ -370,7 +400,7 @@ def holder_of(root: Path, ident: str) -> int | None:
 def notes_of(root: Path, ident: str) -> str:
     """Seed `ident`'s notes as its issue holds them, read fresh; "" with none. Raises `OSError`
     when GitHub can't answer."""
-    return view(fresh(root))["notes"].get(ident, {}).get("text", "")
+    return view(fresh(root), adopting(root))["notes"].get(ident, {}).get("text", "")
 
 
 def ids_used(home: Path, day: str) -> list[int]:
@@ -401,6 +431,18 @@ def sends(home: Path) -> dict:
     return _load(sdlc.main_root(home), REGISTER_SENDS)
 
 
+def adopting(home: Path) -> set[int]:
+    """Every issue an `adopt:<id>:<N>` key in `REGISTER_SENDS` names: one someone filed that a run
+    labelled to hold its seed (`_Run.filed()`), for `view()`."""
+    found = set()
+    for key in sends(home):
+        kind, _, rest = key.partition(":")
+        number = rest.rpartition(":")[2]
+        if kind == "adopt" and number.isdigit():
+            found.add(int(number))
+    return found
+
+
 def _record(home: Path, key: str, **fields: object) -> None:
     held = sends(home)
     held[key] = {**held.get(key, {}), **fields}
@@ -428,7 +470,7 @@ def _edit_keys(edits: dict) -> dict[str, str]:
 def plan(home: Path, edits: dict, at: str | None = None, landing: bool = False) -> dict:
     """What `edits` make of the register, read fresh, as this module's docstring says."""
     home = sdlc.main_root(home)
-    seen = view(fresh(home))
+    seen = view(fresh(home), adopting(home))
     held = sends(home)
     keys = _edit_keys(edits)
     resumed = frozenset(i for i, k in keys.items() if k in held)
@@ -481,6 +523,21 @@ def nits_body(theme: str, ids: list[str]) -> str:
         f"a comment below. Open: {held}.\n\nThis text is a summary, rewritten at each change; the "
         "issue closes once it holds no open nit.\n"
     )
+
+
+# The labels an issue someone filed can't carry and still be adopted (585 R1): the register's, a
+# change's (`CHANGE_LABEL`, below) and a landed change's.
+NOT_ADOPTED = (*KIND_LABELS.values(), RETIRED_LABEL, "sdlc", "landed")
+
+
+def adoptable(issue: dict) -> bool:
+    """Whether an issue someone filed, as GitHub reads it now, can hold its own seed's entry
+    (585 R1): open, carrying none of `NOT_ADOPTED`, and holding no comment the register marked."""
+    if issue.get("state") not in (None, "OPEN") or set(issue["labels"]) & set(NOT_ADOPTED):
+        return False
+    firsts = ((c.get("body") or "").replace("\r\n", "\n").partition("\n")[0]
+              for c in issue["comments"])  # fmt: skip
+    return not any(MARK_RE.match(first) for first in firsts)
 
 
 def entry_comment(ident: str, text: str) -> str:
@@ -543,6 +600,9 @@ class _Run:
             return held["number"], None
         if ident in self.view["seeds"]:
             return self.view["seeds"][ident], None
+        number, why = self.filed(ident, entry)
+        if why or number is not None:
+            return number, why
 
         def call():
             n, url, why = self.tracker.open_holder(
@@ -556,6 +616,53 @@ class _Run:
         self.view["seeds"][ident] = held["number"]
         self._opened(held, labels_of(entry), seed_body(ident, entry))
         return held["number"], None
+
+    def filed(self, ident: str, entry: dict) -> tuple[int | None, str | None]:
+        """585 R1–R3: the issue someone filed that idea or bug `ident` is held on, its `Issue:`
+        line's first number N, labelled here (`adopt:<id>:<N>`) before `post()` puts the entry on
+        it: `(N, None)`; `(None, None)` when N can't be adopted, so the entry opens its own; and
+        `(None, why)` when GitHub can't say, never opening a copy in its place. The labels go
+        first because a comment on an issue with no seed label is one no reading finds, so a rerun
+        couldn't see it landed; a label with no entry yet is a `problems()` line the rerun ends."""
+        first = (sdlc.entry_issues(entry) or [None])[0]
+        if first is None:
+            return None, None
+        key = f"adopt:{ident}:{first}"
+        if key not in sends(self.home):
+            if first in self.view["issues"]:
+                return None, None  # a seed's holder already, or a retired one's
+            found, why = self.tracker.issue(first)
+            if found is None:
+                return None, f"#{first}, {ident}'s Issue:, can't be read: {why}"
+            if not adoptable(found):
+                return None, None
+        else:
+            found = None
+        labels = labels_of(entry)
+        # A stopped run's label that landed shows in `plan()`'s fresh read, which this step reads
+        # before it writes (587): recorded done, with no second edit.
+        have = (self.view["issues"].get(first) or {}).get("labels") or []
+        if KIND_LABELS[sdlc.entry_kind(entry)] in have:
+            _record(self.home, key, state="done", number=first)
+
+        def call():
+            return {"number": first}, self.tracker.edit_holder(first, add=labels)
+
+        _, why = self.once(key, call)
+        if why:
+            return None, why
+        found = found or self.view["issues"].get(first)
+        if found is None:
+            found, why = self.tracker.issue(first)
+            if found is None:
+                return None, f"#{first}, {ident}'s Issue:, can't be read: {why}"
+        self.view["seeds"][ident] = first
+        self.view["issues"][first] = {
+            **found,
+            "state": "OPEN",
+            "labels": sorted(set(found["labels"]) | labels),
+        }
+        return first, None
 
     def _opened(self, held: dict, labels: set[str], body: str) -> None:
         """A holder this run opened, or found a stopped run had, as the listing would hold it."""
@@ -784,7 +891,7 @@ def _renames(run: _Run, plan: dict) -> str | None:
     """R9: each entry this write filed whose id an older comment holds too, a teammate's filed at
     the same moment, takes its day's next free id, its comment and its holder's marker edited."""
     try:
-        seen = view(fresh(run.home))
+        seen = view(fresh(run.home), adopting(run.home))
     except OSError:
         return None
     renamed = {}
@@ -813,6 +920,9 @@ def _renames(run: _Run, plan: dict) -> str | None:
 
 # The labels a change's issue carries that a seed's never does: the tracker's own, and its groups.
 CHANGE_LABEL = "sdlc"
+# The line a change's issue someone filed holds alone, above their body (585 R7): `sync` and close's
+# `archive` replace only the text above it (`keep_from`), and a drop gives back what is below it.
+FILED_MARK = "<!-- sdlc:filed -->"
 CHANGE_GROUPS = ("tier: ", "stage: ", "impact: ")
 
 
@@ -822,7 +932,7 @@ def adopt(home: Path, ident: str, slug: str, tier: int, used: set[int]):
     change here holds; `(None, None, None)` for a nit, whose issue is its theme's."""
     home = sdlc.main_root(home)
     try:
-        tracker, seen = _tracker(home), view(fresh(home))
+        tracker, seen = _tracker(home), view(fresh(home), adopting(home))
     except OSError as e:
         return None, None, f"the seed's issue can't be read: {e}"
     found = seen["entries"].get(ident)
@@ -835,11 +945,16 @@ def adopt(home: Path, ident: str, slug: str, tier: int, used: set[int]):
         return None, None, None
     if CHANGE_LABEL in holder["labels"]:
         return None, None, f"#{number}, {ident}'s issue, is a change's already"
-    if (m := SEED_RE.search(holder.get("body") or "")) is None or m.group(1) != ident:
+    if seen["seeds"].get(ident) != number:
         return None, None, f"#{number} isn't marked as {ident}'s issue"
     if number in used:
         return None, None, f"#{number} is a number an open change here holds already"
-    body = f"<!-- sdlc:{slug} -->\n{holder.get('body') or ''}"
+    was = holder.get("body") or ""
+    # An issue someone filed keeps their words below the mark, which sync never rewrites (R7).
+    # Which it is, the member's entry says, never the body its filer can edit.
+    own = filed_from_itself(sdlc.parse_entries(found["text"])[0], number)
+    kept = f"{FILED_MARK}\n" if own else ""
+    body = f"<!-- sdlc:{slug} -->\n{kept}{was}"
     added = {CHANGE_LABEL, f"tier: {tier}", "stage: plan"}
     if why := tracker.edit_holder(number, added, body=body):
         return None, None, why
@@ -852,7 +967,7 @@ def seed_of(root: Path, number: int) -> tuple[str, dict] | None:
     """The seed entry issue `number` holds, `(id, entry)`, from the copy readers read; None when
     it holds none."""
     try:
-        seen = view(_holders(root))
+        seen = view(_holders(root), adopting(root))
     except OSError:
         return None
     for ident, found in seen["entries"].items():
@@ -861,12 +976,67 @@ def seed_of(root: Path, number: int) -> tuple[str, dict] | None:
     return None
 
 
+def filed_text(body: str) -> str | None:
+    """The text below a `FILED_MARK` line alone in `body`, byte for byte: what someone filed on a
+    change's issue the register adopted (585 R7); None with no such line."""
+    lines = body.splitlines(keepends=True)
+    at = next((k for k, ln in enumerate(lines) if ln.rstrip("\r\n") == FILED_MARK), None)
+    return None if at is None else "".join(lines[at + 1 :])
+
+
+def filed_from_itself(entry: dict, number: int) -> bool:
+    """Whether seed `entry`, held on issue `number`, was filed from that issue itself (585): its
+    `Issue:` line's first number is its holder's. Read from the member's entry comment, which the
+    issue's filer can't edit, never from the body, which they can."""
+    return (sdlc.entry_issues(entry) or [None])[0] == number
+
+
+def filed_by_someone(root: Path, number: int) -> bool | None:
+    """Whether issue `number` is a change's issue someone filed (585 R11): the seed entry it holds
+    was filed from it (`filed_from_itself()`), or its body holds `FILED_MARK`, as the copy readers
+    read has it. The entry decides even once the filer has edited the mark out of their body, or
+    planted a seed marker in it. None when the issue isn't open in the register, which a filer
+    closing their own issue makes so: it can't be told. Raises `OSError` when it can't be read."""
+    seen = view(_holders(root), adopting(root))
+    holder = seen["issues"].get(number)
+    if holder is None:
+        return None
+    if KIND_LABELS["nit"] not in holder.get("labels", []) and any(
+        filed_from_itself(sdlc.parse_entries(found["text"])[0], number)
+        for found in seen["entries"].values()
+        if found["issue"] == number
+    ):
+        return True
+    return filed_text(holder.get("body") or "") is not None
+
+
+def _given_body(body: str, ident: str, entry: dict) -> str:
+    """What a seed's issue whose body is `body` goes back to: the filer's text below the mark; the
+    body itself for an issue someone filed that holds neither mark, given back already; else the
+    plugin's own seed's `seed_body()`."""
+    kept = filed_text(body)
+    if kept is not None:
+        return kept
+    return seed_body(ident, entry) if SEED_RE.search(body) or not body else body
+
+
+def return_body(root: Path, number: int, ident: str, entry: dict) -> str:
+    """The body issue `number` goes back to when its change is dropped (585 R9), as the copy
+    readers read holds it (`_given_body()`)."""
+    try:
+        holder = view(_holders(root), adopting(root))["issues"].get(number) or {}
+    except OSError:
+        holder = {}
+    return _given_body(holder.get("body") or "", ident, entry)
+
+
 def give_back(home: Path, number: int) -> str | None:
     """Give issue `number` back to the seed it holds: the change's labels and marker off, the
-    seed's body again, and left open, never closed as not planned (R13). None, or why not."""
+    seed's body again (its filer's, for an issue someone filed, 585 R9), and left open, never
+    closed as not planned (R13). None, or why not."""
     home = sdlc.main_root(home)
     try:
-        tracker, seen = _tracker(home), view(fresh(home))
+        tracker, seen = _tracker(home), view(fresh(home), adopting(home))
     except OSError as e:
         return str(e)
     holder = seen["issues"].get(number)
@@ -874,7 +1044,8 @@ def give_back(home: Path, number: int) -> str | None:
     if holder is None or found is None:
         return f"#{number} holds no open seed"
     gone = {lb for lb in holder["labels"] if lb == CHANGE_LABEL or lb.startswith(CHANGE_GROUPS)}
-    return tracker.edit_holder(number, remove=gone, body=seed_body(*found))
+    return tracker.edit_holder(number, remove=gone, body=_given_body(holder.get("body") or "",
+                                                                     *found))  # fmt: skip
 
 
 VERDICT_MARK = "<!-- sdlc:verdict -->"
@@ -941,7 +1112,7 @@ def post_notes(home: Path, ident: str, text: str) -> tuple[str | None, str | Non
     or None, why not)."""
     home = sdlc.main_root(home)
     try:
-        seen = view(fresh(home))
+        seen = view(fresh(home), adopting(home))
         number = (seen["entries"].get(ident) or {}).get("issue")
         if number is None:
             return None, f"{ident} isn't on GitHub, so its notes have nowhere to go"

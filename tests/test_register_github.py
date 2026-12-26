@@ -890,8 +890,8 @@ def test_notes_go_with_the_entry(tmp_path, gh, capsys, backend) -> None:
 
 
 def test_triage_on_issues(tmp_path, gh, capsys) -> None:
-    """An entry filed from an intake issue is on GitHub before the issue is told, its comment
-    naming the seed's issue; a verdict is a comment on its own issue, read back as the record. No
+    """An entry filed from an intake issue is on GitHub before the issue is told, held on that
+    issue itself (585 R5); a verdict is a comment on its own issue, read back as the record. No
     commit is made."""
     root = _repo(tmp_path)
     filed = _issue(10, "Pinned drafts vanish", [], "They vanish.", [])
@@ -905,9 +905,11 @@ def test_triage_on_issues(tmp_path, gh, capsys) -> None:
     assert code == 0, report
     assert _git(root, "rev-parse", "HEAD") == head, "no commit"
     issues = _issues(gh())
-    holder = next(n for n, i in issues.items() if i["title"] == "Pinned drafts vanish" and n != 10)
+    assert not [n for n, i in issues.items() if i["title"] == "Pinned drafts vanish" and n != 10]
     said = sdlc.recorded_issues(root)
-    assert said[10]["comment"] == f"Filed as 2026-12-02-1 ([bug]) in #{holder}.", said[10]
+    assert said[10]["comment"] == (
+        "Filed as 2026-12-02-1 ([bug]) on this issue, which the change that takes it up will close."
+    ), said[10]
     verdict = issues[11]["comments"][-1]["body"]
     assert verdict.startswith("<!-- sdlc:verdict -->\nTriaged: verdict=duplicate ref=#2\n")
     assert said[11]["close"] == "not planned" and said[11]["parent"] == 2
@@ -934,6 +936,458 @@ def test_triage_on_issues(tmp_path, gh, capsys) -> None:
     (tmp_path / "gh.json").write_text(json.dumps(state), encoding="utf-8")
     assert list(sdlc.register_github.verdicts(root)) == [11]
     assert 20 not in sdlc.recorded_issues(root)
+
+
+# ---------------------------------------------------------------- 585: the filed issue adopted
+
+FILED_BODY = "They vanish.\r\n\r\nSteps: pin one, reload.\n"
+FILED_BUG = ("## [2026-12-02-1] [bug] Pinned drafts vanish\nSeverity: med\nPriority: high\n"
+             "Issue: #10\n\nA pinned draft is gone after a reload.\n")  # fmt: skip
+
+
+def _filed(**more) -> dict:
+    """Issue #10, filed by someone without push access, as intake offers it."""
+    return {**_issue(10, "pinned drafts gone??", [], FILED_BODY, []), "author": "ana", **more}
+
+
+def test_an_idea_filed_from_an_issue_is_held_on_it(tmp_path, gh, capsys) -> None:
+    """585 R1: the bug filed from #10 is held on #10 itself: its labels and the entry comment, no
+    issue opened, #10's title and body as the filer left them."""
+    root = _repo(tmp_path)
+    _seeded(tmp_path, [*_holders(), _filed()])
+    code, report = _commit(root, capsys, _edit(root, FILED_BUG))
+    assert code == 0, report
+    assert not [c for c in gh()["calls"] if c[:2] == ["issue", "create"]], "no issue opened"
+    issues = _issues(gh())
+    assert set(issues) == {1, 2, 3, 10}
+    adopted = issues[10]
+    entry = sdlc.parse_entries(FILED_BUG)[0]
+    assert _labels(adopted) == sdlc.register_github.labels_of(entry) == {
+        "sdlc:bug", "priority:high"}  # fmt: skip
+    assert [c["body"] for c in adopted["comments"]] == [
+        sdlc.register_github.entry_comment("2026-12-02-1", FILED_BUG)]  # fmt: skip
+    assert (adopted["title"], adopted["body"]) == ("pinned drafts gone??", FILED_BODY)
+    held = [n for n, i in issues.items() for c in i["comments"] if "sdlc:entry:2026-12-02-1" in
+            c["body"]]  # fmt: skip
+    assert held == [10]
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["closed", "change", "landed", "retired", "holds-an-entry", "no-issue-line", "unreadable"],
+)
+def test_an_entry_whose_issue_cant_be_adopted_opens_its_own(tmp_path, gh, capsys, case) -> None:
+    """585 R2: an `Issue:` number closed, a change's, landed, retired or already holding an entry,
+    and an entry with no `Issue:` line, get an issue of their own, as before; a number GitHub
+    can't read fails the write and opens nothing."""
+    root = _repo(tmp_path)
+    nit = NIT.replace("01-3]", "01-9]")
+    held = _comment(10, 9, sdlc.register_github.entry_comment("2026-12-01-9", nit))
+    filed = {
+        "closed": _filed(state="CLOSED"),
+        "change": _filed(labels=[{"name": "sdlc"}]),
+        "landed": _filed(labels=[{"name": "landed"}]),
+        "retired": _filed(labels=[{"name": "sdlc:retired"}]),
+        "holds-an-entry": _filed(comments=[held]),
+        "no-issue-line": _filed(),
+        "unreadable": None,
+    }[case]
+    _seeded(tmp_path, [*_holders(), *([filed] if filed else [])])
+    text = FILED_BUG.replace("Issue: #10\n", "") if case == "no-issue-line" else FILED_BUG
+    before = _issues(gh()).get(10)
+    code, report = _commit(root, capsys, _edit(root, text))
+    made = [c for c in gh()["calls"] if c[:2] == ["issue", "create"]]
+    if case == "unreadable":
+        assert code == 1 and any("#10" in r for r in report["refusals"]), report
+        assert not made, "never a copy in its place"
+        return
+    assert code == 0, report
+    assert len(made) == 1, made
+    assert _issues(gh()).get(10) == before, "#10 untouched"
+    [own] = [i for n, i in _issues(gh()).items() if n not in (1, 2, 3, 10)]
+    assert own["comments"][0]["body"].startswith("<!-- sdlc:entry:2026-12-02-1 -->")
+
+
+def test_an_adoption_stopped_part_way_finishes_once(tmp_path, gh, capsys, monkeypatch) -> None:
+    """585 R3: the label edit and the entry's post each land and lose their answer in turn; the
+    rerun finishes, labelling #10 once and posting its entry once, and opens nothing."""
+    clean = _repo(tmp_path / "clean")
+    monkeypatch.setenv("FAKE_GH_STATE", str(tmp_path / "clean.json"))
+    _seeded(tmp_path, [*_holders(), _filed()])
+    (tmp_path / "gh.json").rename(tmp_path / "clean.json")
+    assert _commit(clean, capsys, _edit(clean, FILED_BUG))[0] == 0
+    want = json.loads((tmp_path / "clean.json").read_text())
+    assert [c[:2] for c in _writes(want)] == [["issue", "edit"], ["issue", "comment"]]
+    for k in range(1, len(_writes(want)) + 1):
+        root = _repo(tmp_path / f"run{k}")
+        state = tmp_path / f"run{k}.json"
+        monkeypatch.setenv("FAKE_GH_STATE", str(state))
+        _seeded(tmp_path, [*_holders(), _filed()])
+        (tmp_path / "gh.json").rename(state)
+        monkeypatch.setenv("FAKE_GH_FAIL_AFTER", str(k))
+        assert _commit(root, capsys, _edit(root, FILED_BUG))[0] == 1, k
+        monkeypatch.delenv("FAKE_GH_FAIL_AFTER")
+        code, report = _commit(root, capsys, _edit(root, FILED_BUG))
+        assert code == 0, (k, report)
+        got = json.loads(state.read_text())
+        assert got["issues"] == want["issues"], k
+        assert sorted(map(str, _writes(got))) == sorted(map(str, _writes(want))), k
+
+
+def test_an_adopted_issue_is_read_as_its_seed(tmp_path, gh, capsys) -> None:
+    """585 R4: with no seed marker in the filer's body, the seed's id is read from the member's
+    entry comment, so every reader finds #10 as 2026-12-02-1's issue, and nothing is a problem."""
+    root = _repo(tmp_path)
+    _seeded(tmp_path, [*_holders(), _filed()])
+    assert _commit(root, capsys, _edit(root, FILED_BUG))[0] == 0
+    rg = sdlc.register_github
+    seen = rg.view(rg.fresh(root))
+    assert seen["seeds"].get("2026-12-02-1") == 10, seen["seeds"]
+    assert rg.holder_of(root, "2026-12-02-1") == 10
+    assert rg.seed_of(root, 10) == ("2026-12-02-1", sdlc.parse_entries(FILED_BUG)[0])
+    assert rg.problems(root) == []
+
+
+@pytest.mark.parametrize("who", ["nobody", "stranger"])
+def test_a_seed_label_with_no_entry_is_a_problem(tmp_path, gh, who) -> None:
+    """585 R4: an issue carrying `sdlc:bug` with no seed marker and no entry a member wrote is a
+    problem naming it, and never a seed, whatever entry-shaped comment someone else left."""
+    root = _repo(tmp_path)
+    comments = [] if who == "nobody" else [_comment(10, 9, sdlc.register_github.entry_comment(
+        "2026-12-02-1", FILED_BUG), "NONE", "ana")]  # fmt: skip
+    _seeded(tmp_path, [*_holders(), _filed(labels=[{"name": "sdlc:bug"}], comments=comments)])
+    rg = sdlc.register_github
+    seen = rg.view(rg.fresh(root))
+    assert 10 not in seen["seeds"].values() and "2026-12-02-1" not in seen["entries"]
+    found = rg.problems(root)
+    assert any(p.startswith("#10 ") and "no entry" in p for p in found), found
+
+
+def _taken(tmp_path, capsys) -> tuple[Path, Path]:
+    """#10 adopted as 2026-12-02-1's issue, then taken by change `keep-pins` (`new --seed`)."""
+    root = _repo(tmp_path)
+    _seeded(tmp_path, [*_holders(), _filed()])
+    assert _commit(root, capsys, _edit(root, FILED_BUG))[0] == 0
+    code, said = _new(root, capsys, "keep-pins", "2026-12-02-1")
+    assert code == 0, said
+    assert "took" in said and "issues/10" in said, said
+    return root, root / ".claude/worktrees/010-keep-pins/.sdlc/work/010-keep-pins"
+
+
+def test_a_change_takes_an_adopted_issue(tmp_path, gh, capsys) -> None:
+    """585 R7: `new --seed` takes the adopted #10 as the change's own, its body the change's
+    marker, then `FILED_MARK` alone on a line, then the filer's body byte for byte; no issue opened.
+    """
+    _taken(tmp_path, capsys)
+    assert not [c for c in gh()["calls"] if c[:2] == ["issue", "create"]], "no issue opened"
+    issue = _issues(gh())[10]
+    assert {"sdlc", "tier: 1", "stage: plan", "sdlc:bug"} <= _labels(issue)
+    mark = sdlc.register_github.FILED_MARK
+    assert mark == "<!-- sdlc:filed -->"
+    assert issue["body"] == f"<!-- sdlc:keep-pins -->\n{mark}\n{FILED_BODY}", issue["body"]
+    assert issue["title"] == "pinned drafts gone??"
+
+
+def test_sync_keeps_a_filed_issue_s_title(tmp_path, gh, capsys) -> None:
+    """585 R13: sync never retitles the change's issue someone filed: no `--title` edit, and the
+    filer's title stays."""
+    import intents
+
+    root, folder = _taken(tmp_path, capsys)
+    intents.write(folder / "intent.md")
+    rec = sdlc.load_change(folder, root)
+    assert sdlc.TITLE_ID_RE.sub("", rec["title"]) != "pinned drafts gone??"
+    capsys.readouterr()
+    assert sdlc.cmd_sync(root, "010") == 0, capsys.readouterr()
+    assert not [c for c in gh()["calls"] if c[:2] == ["issue", "edit"] and "--title" in c]
+    assert _issues(gh())[10]["title"] == "pinned drafts gone??"
+
+
+def test_a_dropped_change_gives_the_filed_issue_back(tmp_path, gh, capsys, monkeypatch) -> None:
+    """585 R9: a change dropped from an issue someone filed gives it back as filed: its body the
+    filer's, byte for byte, the change's labels off and the seed's kept, open, through sync and
+    close alike; and `new` failing after it took one gives it back the same way."""
+    import intents
+    import test_archive as ta
+
+    root, folder = _taken(tmp_path, capsys)
+    seed = {"sdlc:bug", "priority:high"}
+    intents.write(folder / "intent.md")
+    intent = folder / "intent.md"
+    intent.write_text(intent.read_text() + "\n## Dropped\n\nNot wanted now.\n", encoding="utf-8")
+    assert sdlc.cmd_drop(sdlc.checkout_of(folder), None) == 0
+    capsys.readouterr()
+    assert sdlc.cmd_sync(root, "010") == 0, capsys.readouterr()
+    issue = _issues(gh())[10]
+    assert (issue["state"], _labels(issue), issue["body"]) == ("OPEN", seed, FILED_BODY), issue
+    code, out = ta._close(root, capsys, "010")
+    assert code == 0, out
+    issue = _issues(gh())[10]
+    assert (issue["state"], _labels(issue), issue["body"]) == ("OPEN", seed, FILED_BODY), issue
+    assert sdlc.register_github.seed_of(root, 10)[0] == "2026-12-02-1"
+    # `new` failing after it took the issue gives the filer's body back.
+    monkeypatch.setattr(sdlc, "_add_worktree", lambda *a: (None, "boom"))
+    code, said = _new(root, capsys, "keep-pins-again", "2026-12-02-1")
+    assert code == 1 and "gave back" in said, said
+    issue = _issues(gh())[10]
+    assert (issue["state"], _labels(issue), issue["body"]) == ("OPEN", seed, FILED_BODY), issue
+
+
+def test_preflight_names_a_filed_own_issue(tmp_path, gh, capsys, monkeypatch) -> None:
+    """585 R11: preflight's `closes` part names the change's own issue when someone filed it
+    (`filed`), and says why when the register on issues can't be read (`filed_unread`); a change
+    on the plugin's own seed issue gets neither."""
+    import intents
+
+    root, folder = _taken(tmp_path, capsys)
+    intents.write(folder / "intent.md")
+    capsys.readouterr()
+    assert sdlc.cmd_preflight(root, "010") == 0
+    said = json.loads(capsys.readouterr().out)["closes"]
+    assert said.get("filed") == [10] and "filed_unread" not in said, said
+    cache = sdlc.git_common_dir(root) / sdlc.register_github.REGISTER_CACHE
+    cache.unlink()
+    monkeypatch.setenv("FAKE_GH_FAIL", "list")
+    said = sdlc._closes_report(root, folder)
+    assert "filed" not in said and "couldn't be read" in said.get("filed_unread", ""), said
+    monkeypatch.delenv("FAKE_GH_FAIL")
+    assert _new(root, capsys, "reopen-drafts", "2026-12-01-1")[0] == 0
+    other = root / ".claude/worktrees/001-reopen-drafts/.sdlc/work/001-reopen-drafts"
+    said = sdlc._closes_report(root, other)
+    assert "filed" not in said and "filed_unread" not in said, said
+
+
+def _rebody(tmp_path: Path, root: Path, number: int, body: str) -> None:
+    """Issue `number`'s body edited on GitHub, as its filer can, and the register's copy dropped."""
+    state = json.loads((tmp_path / "gh.json").read_text())
+    next(i for i in state["issues"] if i["number"] == number)["body"] = body
+    (tmp_path / "gh.json").write_text(json.dumps(state), encoding="utf-8")
+    (sdlc.git_common_dir(root) / sdlc.register_github.REGISTER_CACHE).unlink(missing_ok=True)
+
+
+@pytest.mark.parametrize("edit", ["mark-removed", "seed-marker-planted"])
+def test_a_filed_own_issue_stays_filed_whatever_its_body(tmp_path, gh, capsys, edit) -> None:
+    """585 R11 (round 1): `filed` is read from the member's entry, whose `Issue:` names its own
+    issue, never from the body its filer can edit: removing the mark, or planting a seed marker,
+    leaves it `filed`."""
+    root, folder = _taken(tmp_path, capsys)
+    planted = "<!-- sdlc:seed:2026-12-02-1 -->\n" if edit == "seed-marker-planted" else ""
+    _rebody(tmp_path, root, 10, f"<!-- sdlc:keep-pins -->\n{planted}{FILED_BODY}")
+    said = sdlc._closes_report(root, folder)
+    assert said.get("filed") == [10], said
+
+
+def test_a_planted_seed_marker_still_gets_the_filed_mark(tmp_path, gh, capsys) -> None:
+    """585 R7 (round 1): a filer who plants `<!-- sdlc:seed:<id> -->` in their body before a change
+    takes it still has their body kept below `FILED_MARK`: what decides is the member's entry."""
+    root = _repo(tmp_path)
+    _seeded(tmp_path, [*_holders(), _filed()])
+    assert _commit(root, capsys, _edit(root, FILED_BUG))[0] == 0
+    planted = f"<!-- sdlc:seed:2026-12-02-1 -->\n{FILED_BODY}"
+    _rebody(tmp_path, root, 10, planted)
+    code, said = _new(root, capsys, "keep-pins", "2026-12-02-1")
+    assert code == 0, said
+    mark = sdlc.register_github.FILED_MARK
+    assert _issues(gh())[10]["body"] == f"<!-- sdlc:keep-pins -->\n{mark}\n{planted}"
+
+
+def test_a_planted_seed_marker_takes_no_other_seed() -> None:
+    """585 R4 (round 1): a body marker naming another seed, on a holder whose member's entry is its
+    own, never takes that seed's id: the entry decides."""
+    rg = sdlc.register_github
+
+    def holder(n: int, kind: str, body: str, ident: str, text: str) -> dict:
+        comment = {"id": n, "body": rg.entry_comment(ident, text), "association": "OWNER",
+                   "author": "me", "created": f"2026-12-01T00:0{n}"}  # fmt: skip
+        return {"number": n, "url": "u", "state": "OPEN", "labels": [f"sdlc:{kind}"],
+                "body": body, "comments": [comment]}  # fmt: skip
+
+    seen = rg.view([
+        holder(5, "bug", "<!-- sdlc:seed:2026-12-01-1 -->\nmine", "2026-12-02-1", FILED_BUG),
+        holder(7, "idea", "<!-- sdlc:seed:2026-12-01-1 -->\n", "2026-12-01-1", IDEA),
+    ])  # fmt: skip
+    assert seen["seeds"] == {"2026-12-02-1": 5, "2026-12-01-1": 7}, seen["seeds"]
+
+
+def test_a_pending_adoption_ignores_a_planted_seed_marker(tmp_path, gh, capsys) -> None:
+    """585 R4 (patch 1, D6): between `filed()`'s label and `post()`'s entry, a stopped run's
+    window, the issue someone filed holds no entry yet; a seed marker its filer planted in the body
+    never takes that seed's id while an `adopt:<id>:<N>` key names the issue, and `problems()` says
+    it waits on its entry. With no such key the body's marker still decides, as for a plugin's
+    holder a stopped run opened."""
+    rg = sdlc.register_github
+    real = {"id": 1, "body": rg.entry_comment("2026-12-01-1", IDEA), "association": "OWNER",
+            "author": "me", "created": "2026-12-01T00:01"}  # fmt: skip
+    holders = [
+        {"number": 5, "url": "u", "state": "OPEN", "labels": ["sdlc:bug"],
+         "body": "<!-- sdlc:seed:2026-12-01-1 -->\nmine", "comments": []},
+        {"number": 7, "url": "u", "state": "OPEN", "labels": ["sdlc:idea"],
+         "body": "<!-- sdlc:seed:2026-12-01-1 -->\n", "comments": [real]},
+    ]  # fmt: skip
+    assert rg.view(holders)["seeds"] == {"2026-12-01-1": 5}, "the fallback, with no key"
+    seen = rg.view(holders, {5})
+    assert seen["seeds"] == {"2026-12-01-1": 7}, seen["seeds"]
+    assert [p for p in seen["problems"] if p.startswith("#5 ")], seen["problems"]
+    # The readers pass what `REGISTER_SENDS` holds.
+    root = _repo(tmp_path)
+    planted = {**_filed(labels=[{"name": "sdlc:bug"}]),
+               "body": "<!-- sdlc:seed:2026-12-03-1 -->\n" + FILED_BODY}  # fmt: skip
+    _seeded(tmp_path, [*_holders(), planted])
+    assert not [p for p in rg.problems(root) if p.startswith("#10 ")], rg.problems(root)
+    rg._record(root, "adopt:2026-12-02-1:10", state="done", number=10)
+    (sdlc.git_common_dir(root) / rg.REGISTER_CACHE).unlink(missing_ok=True)
+    assert [p for p in rg.problems(root) if p.startswith("#10 ")], rg.problems(root)
+    # Filing the seed the marker names puts its entry on an issue of its own, never on #10.
+    third = "## [2026-12-03-1] [idea] Keep the pin order\n\nThe order is lost on a reload.\n"
+    code, report = _commit(root, capsys, _edit(root, third))
+    assert code == 0, report
+    assert rg.holder_of(root, "2026-12-03-1") not in (None, 10), rg.holder_of(root, "2026-12-03-1")
+
+
+def test_a_closed_own_issue_is_filed_unread(tmp_path, gh, capsys) -> None:
+    """585 R11 (round 2): a filer who closes their own issue after a change took it drops it out of
+    the open register, so preflight can't tell whether someone filed it: `filed_unread` says so for
+    a change that takes a seed, never nothing; a change taking no seed gets neither."""
+    root, folder = _taken(tmp_path, capsys)
+    intent = folder / "intent.md"  # `/sdlc:intent` names the seed it takes
+    text = intent.read_text(encoding="utf-8").replace("\nidea:\n", "\nidea: 2026-12-02-1\n", 1)
+    intent.write_text(text, encoding="utf-8", newline="\n")
+    state = json.loads((tmp_path / "gh.json").read_text())
+    next(i for i in state["issues"] if i["number"] == 10)["state"] = "CLOSED"
+    (tmp_path / "gh.json").write_text(json.dumps(state), encoding="utf-8")
+    (sdlc.git_common_dir(root) / sdlc.register_github.REGISTER_CACHE).unlink()
+    said = sdlc._closes_report(root, folder)
+    assert "filed" not in said and "#10 isn't open" in said.get("filed_unread", ""), said
+    capsys.readouterr()
+    assert sdlc.cmd_new(root, "plain", 1, None, worktree=True) == 0, capsys.readouterr()
+    plain = next((root / ".claude" / "worktrees").glob("*-plain"))
+    said = sdlc._closes_report(root, plain / ".sdlc" / "work" / plain.name)
+    assert "filed" not in said and "filed_unread" not in said, said
+
+
+def _factory(monkeypatch):
+    """`factory.py`, loaded by path, its `sdlc.py` calls run in this process on this file's
+    `sdlc`."""
+    import in_process
+
+    spec = importlib.util.spec_from_file_location(
+        "factory_for_register", ROOT / "plugins" / "factory" / "scripts" / "factory.py"
+    )
+    factory = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(factory)
+    in_process.in_process(monkeypatch, factory, sdlc)
+    return factory
+
+
+def _naming_its_seed(folder: Path, seed: str | None) -> Path:
+    """The change's intent written as `/sdlc:intent` writes it, its `idea:` naming `seed`, or
+    empty, as a branch could leave it."""
+    import intents
+
+    intent = intents.write(folder / "intent.md")
+    text = intent.read_text(encoding="utf-8")
+    text = re.sub(r"(?m)^idea:.*$", f"idea: {seed}" if seed else "idea:", text, count=1)
+    intent.write_text(text, encoding="utf-8", newline="\n")
+    return intent
+
+
+def _closed(tmp_path: Path, root: Path, number: int) -> None:
+    """Issue `number` closed on GitHub, as its filer can, and the register's copy dropped."""
+    state = json.loads((tmp_path / "gh.json").read_text())
+    next(i for i in state["issues"] if i["number"] == number)["state"] = "CLOSED"
+    (tmp_path / "gh.json").write_text(json.dumps(state), encoding="utf-8")
+    (sdlc.git_common_dir(root) / sdlc.register_github.REGISTER_CACHE).unlink(missing_ok=True)
+
+
+def test_a_hand_opened_change_on_a_filed_issue_keeps_its_signal(tmp_path, gh, capsys, monkeypatch):
+    """585 R11 (round 2): the factory's `start` on a change `/sdlc:intent` opened on an issue
+    someone filed records that issue in the records ledger while it can be read, once, so the
+    filer closing it later still leaves the landing's `issue` signal on, through
+    `intent_closes()`."""
+    factory = _factory(monkeypatch)
+    root, folder = _taken(tmp_path, capsys)
+    _naming_its_seed(folder, "2026-12-02-1")
+    tree = folder.parents[2]
+    assert factory.intent_closes(folder) is None
+    capsys.readouterr()
+    factory.cmd_start(tree, "010", "build")
+    out = capsys.readouterr().out
+    assert factory.intent_closes(folder) == "[10]", out
+    factory.record_filed_issue(tree, folder)
+    assert factory.recorded_closes(folder) == ["[10]"], "once"
+    state = json.loads((tmp_path / "gh.json").read_text())
+    next(i for i in state["issues"] if i["number"] == 10)["state"] = "CLOSED"
+    (tmp_path / "gh.json").write_text(json.dumps(state), encoding="utf-8")
+    kinds: list[str] = []
+    cfg = factory.load_config(tree)[0]
+    factory.landing.land_signals(folder, tree, "READY", cfg, pre={"closes": {}}, kinds=kinds)
+    assert "issue" in kinds, kinds
+
+
+def test_an_own_issue_closed_before_start_keeps_its_signal(tmp_path, gh, capsys, monkeypatch):
+    """585 R11 (patch 1, D5): a filer who closes their own issue before the factory's `start`
+    leaves `closes` saying `filed_unread` (#N isn't open in the register); `start` records N in
+    the ledger on that too, so the landing's `issue` signal holds even once the branch's intent
+    has lost its `idea:` line, after which preflight sees no seed and says neither."""
+    factory = _factory(monkeypatch)
+    root, folder = _taken(tmp_path, capsys)
+    intent = _naming_its_seed(folder, "2026-12-02-1")
+    _closed(tmp_path, root, 10)
+    tree = folder.parents[2]
+    capsys.readouterr()
+    factory.cmd_start(tree, "010", "build")
+    out = capsys.readouterr().out
+    assert factory.intent_closes(folder) == "[10]", out
+    _naming_its_seed(folder, None)
+    assert "idea: 2026" not in intent.read_text(encoding="utf-8")
+    said = sdlc._closes_report(root, folder)
+    assert "filed" not in said and "filed_unread" not in said, said
+    kinds: list[str] = []
+    cfg = factory.load_config(tree)[0]
+    factory.landing.land_signals(folder, tree, "READY", cfg, pre={"closes": said}, kinds=kinds)
+    assert "issue" in kinds, kinds
+
+
+SPLIT = ("## [2026-12-02-2] [idea] Keep the pin order\nIssue: #12\n\n"
+         "Split from 012-reopen-drafts: the change didn't keep the order.\n")  # fmt: skip
+
+
+def test_triage_tells_an_adopted_issue_once(tmp_path, gh, capsys) -> None:
+    """585 R5: the issue holding its own entry is told once that the change taking it up closes
+    it, never labelled `triaged` nor given a parent, its `needs-info` taken off, and passed over by
+    the next full pass; a related issue still follows it; a split seed's says it stays open on this
+    issue."""
+    root = _repo(tmp_path)
+    related = _issue(11, "drafts gone too", [], "Same here.", [])
+    split = _issue(12, "the pin order", [], "Order is lost.", [])
+    _seeded(tmp_path, [*_holders(), _filed(labels=[{"name": "needs-info"}]), related, split])
+    bug = FILED_BUG.replace("Issue: #10\n", "Issue: #10, #11\n")
+    code, report = _commit(root, capsys, _edit(root, bug + "\n" + SPLIT))
+    assert code == 0, report
+    said = sdlc.recorded_issues(root)
+    assert said[10] == {
+        "filed": "2026-12-02-1", "marker": "<!-- sdlc:intake:2026-12-02-1 -->", "parent": None,
+        "comment": "Filed as 2026-12-02-1 ([bug]) on this issue, which the change that takes it up "
+        "will close.", "close": None, "label": False,
+    }  # fmt: skip
+    assert said[11]["comment"] == "Filed with #10 as 2026-12-02-1; follow #10 for progress."
+    assert said[11]["parent"] == 10 and said[11].get("label", True) is True
+    assert said[12]["comment"] == (
+        "Not resolved by 012-reopen-drafts; it stays open as 2026-12-02-2, on this issue."
+    )
+    capsys.readouterr()
+    assert sdlc.cmd_mark_triaged(root) == 0, capsys.readouterr().out
+    issues = _issues(gh())
+    for n in (10, 12):
+        assert not {"triaged", "needs-info"} & _labels(issues[n]), (n, issues[n]["labels"])
+        assert not issues[n].get("parent"), n
+        told = [c["body"] for c in issues[n]["comments"] if "sdlc:intake:" in c["body"]]
+        assert told == [f"{said[n]['marker']}\n{said[n]['comment']}"], told
+    assert "triaged" in _labels(issues[11]) and issues[11]["parent"] == 10
+    before = len(gh()["calls"])
+    assert sdlc.cmd_mark_triaged(root) == 0, capsys.readouterr().out
+    again = [c for c in gh()["calls"][before:] if c[:1] == ["issue"] and c[2:3] in (["10"], ["12"])]
+    assert again == [], again
 
 
 # ---------------------------------------------------------------- R17
