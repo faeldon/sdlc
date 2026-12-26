@@ -132,20 +132,6 @@ The person raises it; nothing changes a budget unasked.
 Theme: machine
 Raised 2026-12-26.
 
-## [2026-12-26-19] [bug] Agents may use only 6 of 18 slots, held back for a local gate that now runs remotely, and status hides it
-
-Agent steps may lock only the slots a local gate leaves (`slot_range()`: the top
-`slots - gate_weight + 1`, with a gate weighing three quarters of the pool), 6 of 18 here. Round
-and landing gates now run on GitHub and hold one local core, so 12 slots sit idle while agents
-queue: on 2026-12-26 581's reviewers waited up to 108 s at CPU 0.2×. `status` and the board say
-"6 of 18 slots in use (agent 6)", which reads as free while the agents' room is full, so the
-"slots full" wait looks false. The agents' room should follow how gates run, and the machine line
-should show it (`agents 6 of 6`).
-
-Severity: med
-Paths: scripts/run_records.py, plugins/factory/scripts/machine_pool.py, scripts/sdlc.py, scripts/board.html
-Theme: machine
-
 ## [2026-12-26-20] [nit] `_spike_row()` puts the last 200 characters of the `sdlc.py` output into `why` when `branch-figures` fails.
 
 Raised by the code review of 584-spike-on-a-seed, round 1: plugins/factory/scripts/factory.py:14190: `_spike_row()` puts the last 200 characters of the `sdlc.py` output into `why` when `branch-figures` fails. R12 says a row holds names and numbers only. That text could carry a path or a stack-trace fragment. A fixed phrase such as "branch-figures failed" would keep the row clean.
