@@ -509,7 +509,7 @@ def _leaks(root: Path, run) -> list[str]:
     for name in ("007-below", NAME):
         text = "/".join(("", "Users", "someone", "notes")) + "\n"
         (root / ".sdlc" / "work" / name / "notes.md").write_text(text, encoding="utf-8")
-    return factory.train.leak_lines(root, _folder(root))
+    return factory.train.leak_scan(root, _folder(root))[0]
 
 
 def _judged(root: Path, run) -> str:
@@ -574,7 +574,7 @@ MEMBER_READERS = {
             factory.train.train_gating(root, _folder(root), "gate"),
             lambda: (root / ".sdlc/work/007-below/runs/land-step.md").is_file()),
         _by_live(True, False)),
-    "train.leak_lines": (
+    "train.leak_scan": (
         _leaks, _by_live([f"007-below/{LEAK}", f"{NAME}/{LEAK}"], [f"{NAME}/{LEAK}"])),
     "train._clearance_now": (
         lambda root, run: "no train under way" in factory.train._clearance_now(

@@ -5551,6 +5551,59 @@ def test_a_leak_under_the_tip_ejects_the_change_that_holds_it(tmp_path, capsys) 
     assert aa.name not in _closes(root)
 
 
+# A term only the main checkout's scratch terms file names, as a host's private one would.
+TERM = "quokka" + "-harbour"
+
+
+@needs_uv
+@pytest.mark.parametrize("held", ["term", "clean"])
+def test_a_term_in_a_pushed_file_is_a_red_landing_gate(tmp_path, capsys, held) -> None:
+    """594: a term of the main checkout's `.sdlc/terms.local` in a doc the change edits, outside
+    its folder, makes its landing gate red with nothing run, though the remote gate stand-in
+    would pass where the terms aren't: the record names `<path>:<line>`, never the text, says the
+    line is in the change's code or docs and offers no `defuse` for it, and the train patches the
+    change in place (581): once its builder takes the term out, it lands. Without the term, it
+    lands through the remote."""
+    root = _repo(tmp_path)
+    config = '[commands]\ncheck = "true"\nland_remote = "echo remote-said"\n'
+    ignore = ".claude/worktrees/\n.sdlc/terms.local\n"
+    _commit(root, {".sdlc/config.toml": config, ".gitignore": ignore}, "the gates")
+    (root / ".sdlc" / "terms.local").write_text(f"{TERM}\n", encoding="utf-8", newline="\n")
+    line = f"Seen at {TERM} first.\n" if held == "term" else "Seen first.\n"
+    tree = _ready(root, "aa", {"docs/guide.md": f"# Guide\n{line}"})
+    _begin(root, capsys)
+    patched = lambda r: r.get("next") == "patch"  # noqa: E731
+    readings = drive_train(factory, root, capsys, until=patched)
+    if held == "clean":
+        assert readings[-1]["landed"] == [tree.name], readings[-1]
+        assert "Remote: land_remote" in _landed_gate_text(root, tree.name)
+        return
+    assert patched(readings[-1]) and readings[-1]["change"] == tree.name, readings[-1]
+    assert not [r for r in readings if r["next"] == "eject"], readings
+    text = factory.land_gate_path(_folder(tree), 1).read_text(encoding="utf-8")
+    assert text.startswith("GATE: FAIL\n") and "Exit: leak\n" in text, text
+    assert "  docs/guide.md:2\n" in text and "remote-said" not in text, text
+    assert "the change's code or docs" in text and "defuse" not in text, text
+    assert TERM not in text and TERM not in json.dumps(readings)
+
+    def builder(tree: Path, folder: Path, k: int, reading: dict) -> None:
+        (tree / "docs" / "guide.md").write_text("# Guide\nSeen first.\n", "utf-8", newline="\n")
+
+    readings = drive_train(factory, root, capsys, builder=builder)
+    assert readings[-1]["landed"] == [tree.name], readings[-1]
+    assert not [r for r in readings if r["next"] == "eject"], readings
+
+
+def test_a_pushed_file_list_git_cannot_give_is_a_hit(tmp_path, monkeypatch) -> None:
+    """594: with terms to look for, a landing whose pushed files git can't list is refused, never
+    read as clean: `pushed_leaks()` gives `UNLISTED`, which reddens the gate."""
+    root = _repo(tmp_path)
+    (root / ".sdlc" / "terms.local").write_text(f"{TERM}\n", encoding="utf-8", newline="\n")
+    assert factory.train.pushed_leaks(root) == []
+    monkeypatch.setattr(factory, "_git_z", lambda root, *args: None)
+    assert factory.train.pushed_leaks(root) == [factory.train.UNLISTED]
+
+
 # ------------------------------------------------ a red tip bisected by `bisect_check` (564)
 
 

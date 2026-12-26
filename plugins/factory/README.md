@@ -481,9 +481,11 @@ spec.
   `gate=full|reused|rest|train|none`, for the retrospective's `gated` figures. Every landing
   gate, a reused or `land_rest` one too, first scans the folder of each change it covers, in its
   own worktree, for what the repo's leak scan refuses (a home path, a change cited by its bare
-  number, a term in the main checkout's `.sdlc/terms.local`): a hit is a red gate with nothing run
-  (`Exit: leak`), naming each file and line, never the text, and `factory.py defuse NNN` rewrites
-  them. A red gate, or one that
+  number, a term in the main checkout's `.sdlc/terms.local`), and every tracked file the landing
+  adds or changes outside the folders for a term, since a remote gate runs where the terms
+  aren't: a hit is a red gate with nothing run (`Exit: leak`), naming each file and line, never
+  the text. `factory.py defuse NNN` rewrites a folder's lines; a term in the change's code or
+  docs is its builder's to take out. A red gate, or one that
   changes the tree, starts no reviewer: the builder fixes it, at most twice a round, and a third
   red gate stops the change for you. Light runs are gated like full ones. The gate's command
   can't be changed by the change, but the script it runs (a `check.sh`) is in the change's tree:

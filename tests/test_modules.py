@@ -268,6 +268,9 @@ TRAIN_NAMES = {
     "reusable_gate",
     "land_rest_for",
     "leak_lines",
+    # 594: the scan apart, the change folders and the files the landing pushes, which `gate
+    # --land` words apart.
+    "leak_scan",
     # 564 R3, R9: what a bisected prefix runs in `check`'s place, which `gate --land` asks too, and
     # the one rule of which train gates cover a change, which the landing's readers ask.
     "bisect_for",

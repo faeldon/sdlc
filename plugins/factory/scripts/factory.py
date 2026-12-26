@@ -6615,15 +6615,26 @@ def forbidden_lines(folder: Path, root: Path | None = None) -> list[str]:
     return found
 
 
-def _leak_output(leaks: list[str]) -> str:
-    """A landing gate's output for the lines the leak scan refuses (`landing.leak_lines()`, 484
-    D6): each `<change>/<path>:<line>`, never the text, and the command that rewrites them."""
-    said = "\n".join(f"  {line}" for line in leaks)
-    return (
-        "gate: not run: the leak scan refuses these lines in the change folders close would push "
-        "(a home path, a change cited by its bare number, a term in .sdlc/terms.local):\n"
-        f"{said}\nrewrite them (factory.py defuse <id> rewrites the shapes), then land again\n"
-    )
+def _leak_output(in_folders: list[str], pushed: list[str] = ()) -> str:
+    """A landing gate's output for the lines the leak scan refuses (`train.leak_scan()`, 484 D6,
+    594): each `<change>/<path>:<line>` in a change folder, with the command that rewrites them,
+    and each `<path>:<line>` in the code or docs the landing pushes, which the change's builder
+    fixes; never the text."""
+    parts = ["gate: not run: the leak scan refuses lines the landing would push\n"]
+    if in_folders:
+        said = "\n".join(f"  {line}" for line in in_folders)
+        parts.append(
+            "in the change folders close would push (a home path, a change cited by its bare "
+            f"number, a term in .sdlc/terms.local):\n{said}\n"
+            "rewrite them (factory.py defuse <id> rewrites the shapes), then land again\n"
+        )
+    if pushed:
+        said = "\n".join(f"  {line}" for line in pushed)
+        parts.append(
+            "in the change's code or docs (a term in .sdlc/terms.local):\n"
+            f"{said}\nthe change's builder takes the term out, in a patch round, then land again\n"
+        )
+    return "".join(parts)
 
 
 @memo_call
@@ -7563,9 +7574,11 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
         if n == 0:
             return emit({"refusals": ["no landing round is under way: run land first"]}, 1)
         named = None if build else train.train_names(root, folder)
-        # 484 D6: the folders close pushes, scanned at every landing gate, whatever it would run;
-        # a hit is red with nothing run, so no reuse or remainder is looked for.
-        leaks = [] if build else train.leak_lines(root, folder)
+        # 484 D6, 594: the folders close pushes and the files the landing pushes, scanned at
+        # every landing gate, whatever it would run; a hit is red with nothing run, so no reuse
+        # or remainder is looked for.
+        in_folders, pushed = ([], []) if build else train.leak_scan(root, folder)
+        leaks = in_folders + pushed
         found = train.reusable_gate(named[0], folder.name) if named and not leaks else None
         if ran := train.land_rest_for(root, base, found):
             # 484 R4: what the round check left out, on the tree it passed, told the same paths.
@@ -7629,7 +7642,7 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
     if leaks:
         # Red with nothing run, so no slot is taken: no check's verdict could clear it (484 D6).
         slot, waited, seconds, busy = None, 0, 0.0, None
-        code, exit_text, output = None, "leak", _leak_output(leaks)
+        code, exit_text, output = None, "leak", _leak_output(in_folders, pushed)
     else:
         runs = []
         pool = {"root": root, "machine": machine, "change": folder.name, "level": level,

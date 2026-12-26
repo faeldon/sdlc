@@ -308,8 +308,8 @@ commands, and only one loop runs at a time (the run lock). The steps:
   `gate <NNN> --land` runs the base branch's `commands.land_rest`, what the round left out, in
   `check`'s place (`Scope: land_rest`). The change's commit then says how it was gated, `gate=` on
   its `Sdlc-Landed:` line. Every landing gate, a reused one too, is red with nothing run (`Exit:
-  leak`) while a change folder it covers holds a line the leak scan refuses: the record names each
-  file and line, and `factory.py defuse NNN` rewrites them.
+  leak`) while a change folder it covers or a file it pushes holds a line the leak scan refuses,
+  named by file and line; `factory.py defuse NNN` fixes a folder's.
 - **`build`**: `gate <NNN> --land --build`, the base branch's `[commands] build`, once at the
   stack's tip after its gate is green, when the base branch sets it and a change calls for it (a
   path matching its `build_when`, `build_when` unset or not a valid regex, or a `[review]

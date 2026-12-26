@@ -871,7 +871,7 @@ def _in_a_train(monkeypatch, *, rest=None, bisect=None, leaks=()) -> None:
     with `rest` its remainder, else `bisect` its bisected prefix's command, or `leaks`."""
     found = {"from": "round-1", "attempt": 1, "tree": "0" * 40, "scope": "round"} if rest else None
     monkeypatch.setattr(factory.train, "train_names", lambda root, folder: ({}, {}))
-    monkeypatch.setattr(factory.train, "leak_lines", lambda root, folder: list(leaks))
+    monkeypatch.setattr(factory.train, "leak_scan", lambda root, folder: (list(leaks), []))
     monkeypatch.setattr(factory.train, "reusable_gate", lambda state, name: found)
     monkeypatch.setattr(
         factory.train,

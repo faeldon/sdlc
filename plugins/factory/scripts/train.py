@@ -1228,8 +1228,9 @@ def _train_gate(main: Path, cfg: dict, state: dict, trees: dict[str, Path]) -> d
     the tree that lands (`reusable_gate()`, 484) is settled: a full-scope one by a reused PASS
     (`_reuse_gate()`), read back as the prefix's verdict, and the step named again; a round-scope
     one, when `land_rest_for()` gives one, names it in the step's `rest`, which `gate --land` runs
-    in `check`'s place. Each reuse settles a prefix, so the loop ends. A folder the leak scan
-    refuses (`leak_lines()`, 484 D6) is never reused: its `gate` is named, and is red. A prefix
+    in `check`'s place. Each reuse settles a prefix, so the loop ends. A folder or pushed file the
+    leak scan refuses (`leak_lines()`, 484 D6, 594) is never reused: its `gate` is named, and is
+    red. A prefix
     the reuse rules leave to run, below a red tip, names in `bisect` the `bisect_check` that
     `gate --land` runs there in `check`'s place, when `bisect_for()` gives one (564 R3)."""
 
@@ -1660,12 +1661,20 @@ def bisect_for(tree: Path, state: dict, name: str) -> tuple[str, dict, str] | No
 
 
 def leak_lines(root: Path, folder: Path) -> list[str]:
-    """Each line the repo's leak scan refuses (`factory.forbidden_lines()`: a home path, a change
-    cited by its bare number, a term of the main checkout's `.sdlc/terms.local`) in change
-    `folder`'s folder and, in a train, in each live change's stacked under it, read from its own
-    worktree, as `<change>/<path>:<line>`, the text never quoted (484 D6). A landing gate is red
-    while one is left, a reused or `land_rest` one too: either may never run the scan `check`
-    does, and close pushes what the folders hold."""
+    """Every line `leak_scan()` refuses, the change folders' first. A landing gate is red while
+    one is left, a reused or `land_rest` one too: either may never run the scan `check` does, and
+    a remote one runs where the main checkout's terms aren't (594)."""
+    in_folders, pushed = leak_scan(root, folder)
+    return in_folders + pushed
+
+
+def leak_scan(root: Path, folder: Path) -> tuple[list[str], list[str]]:
+    """The lines the repo's leak scan refuses at a landing gate in checkout `root`, apart, the
+    text never quoted (484 D6): in change `folder`'s folder and, in a train, in each live
+    change's stacked under it, read from its own worktree, each `<change>/<path>:<line>`
+    (`factory.forbidden_lines()`: a home path, a change cited by its bare number, a term of the
+    main checkout's `.sdlc/terms.local`), which close pushes; and in the files the landing pushes
+    outside them (`pushed_leaks()`)."""
     folders = [folder]
     if named := train_names(root, folder):
         state, live = named[0], train_live(named[0])
@@ -1674,7 +1683,45 @@ def leak_lines(root: Path, folder: Path) -> list[str]:
             where = state["changes"][name].get("worktree")
             tree = Path(where) if where and name != folder.name else None
             folders.append(tree / factory.work_rel(tree) / name if tree else folder.parent / name)
-    return [f"{f.name}/{line}" for f in folders for line in factory.forbidden_lines(f, root)]
+    in_folders = [f"{f.name}/{line}" for f in folders for line in factory.forbidden_lines(f, root)]
+    return in_folders, pushed_leaks(root)
+
+
+# `pushed_leaks()`'s hit when git can't list what the landing pushes: refused, never read as clean.
+UNLISTED = "(git couldn't list the files the landing pushes, so none could be read)"
+
+
+def pushed_leaks(root: Path) -> list[str]:
+    """Each line a term of the main checkout's `.sdlc/terms.local` (`factory._main_terms()`)
+    matches in a tracked file checkout `root` adds or changes against its merge base with the
+    base branch, outside every change folder, as `<path>:<line>`, the text never quoted (594):
+    at a train's tip, every change under it too, since each is stacked below. Only the terms: the
+    shapes a remote runner reads already, in the repo's own scan. Never an untracked file, and
+    nothing read when the main checkout names no term. A file that is gone, or isn't UTF-8
+    text, is skipped, as `factory.forbidden_lines()` skips one. When git can't list the files,
+    `UNLISTED` alone, a hit: the scan never fails open."""
+    base, terms = factory._base(root), factory._main_terms(root)
+    if not base or not terms:
+        return []
+    fork = factory._git(root, "merge-base", base, "HEAD")
+    listed = factory._git_z(root, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=d",
+                            fork) if fork else None  # fmt: skip
+    if listed is None:
+        return [UNLISTED]
+    folders = Path(factory.work_rel(root)).parts
+    paths = [
+        p for p in listed
+        if not (Path(p).parts[: len(folders)] == folders and len(Path(p).parts) > len(folders) + 1)
+    ]  # fmt: skip
+    pattern = re.compile("|".join(terms), re.IGNORECASE)
+    found = []
+    for rel in sorted(paths):
+        try:
+            lines = (root / rel).read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError):
+            continue
+        found += [f"{rel}:{n}" for n, line in enumerate(lines, 1) if pattern.search(line)]
+    return found
 
 
 def _reuse_gate(tree: Path, name: str, stacked: str, found: dict) -> str | None:

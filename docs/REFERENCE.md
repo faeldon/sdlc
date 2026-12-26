@@ -819,10 +819,12 @@ your contract that `round_check` and `land_rest` together check what `check` doe
 and paths; without it a round check's gate is never reused. So nothing lands unless `check`, or
 `round_check` and `land_rest`, passed on its tree as it lands. Every factory landing gate, a
 reused one included, first scans the change folders it covers for a home path, a change cited by
-its bare number and a term in the main checkout's `.sdlc/terms.local`, and is red on a hit, with
-nothing run (`Exit: leak`). `commands.bisect_check`, when you set it beside `check`, narrows a
-factory landing train's bisect: when the tip's `check` is red, each prefix below it that the reuse
-rules don't settle runs it in `check`'s place, told the absolute path of the tip's red gate record
+its bare number and a term in the main checkout's `.sdlc/terms.local`, and every tracked file
+the landing adds or changes outside them for a term, so a gate run where the terms aren't (a
+remote one) can't push one, and is red on a hit, with nothing run (`Exit: leak`).
+`commands.bisect_check`, when you set it beside `check`, narrows a factory landing train's
+bisect: when the tip's `check` is red, each prefix below it that the reuse rules don't settle runs
+it in `check`'s place, told the absolute path of the tip's red gate record
 in `SDLC_RED_GATE` and the red attempt's number in `SDLC_RED_ATTEMPT`, its attempt marked
 `Scope: bisect`. It is your contract to run what failed there, or all of `check` when it can't
 tell. Read from the base branch alone, a bisect's pass settles only which change is at fault and

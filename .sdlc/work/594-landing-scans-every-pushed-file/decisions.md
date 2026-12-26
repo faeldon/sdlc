@@ -1,0 +1,14 @@
+# Decisions
+
+- [x] D1 (builder round 1, default): Outside the change folders, should the landing scan look only for the main checkout's `.sdlc/terms.local` terms, not the leak patterns (the `DEFUSE` shapes)? The Outcome asks for both, and the open question recommends the change-number pattern everywhere. Going ahead with terms only unless told otherwise. → decided: the assumed default, confirmed
+  - OPTION: terms only — this closes the bug's gap, because the terms are what a remote runner never sees. The repo's own scan already applies the patterns there. It leaves `tests/test_nothing_local.py` alone; that file plants home paths on purpose. It also adds no new rule for a host's code: a README saying `~/<dir>/` stays fine.
+  - OPTION: patterns and terms, as the Outcome says — every landing that edits `tests/test_nothing_local.py` would fail, and a host's own legitimate home-path text in any file a change touches would block its landing. It would need a skip list or a config key, which is new scope.
+  - WHY: the bug is the terms file missing on the runner, and the patterns already run there. Switching back is a one-line change in `pushed_leaks()`.
+  - REASON: spec
+- [x] D2 (code round 1, default): (builder's D1, still open) Outside the change folders, scan only for the main checkout's `.sdlc/terms.local` terms, not the `DEFUSE` shapes. I'd keep it. → decided: the assumed default, confirmed
+  - OPTION: terms only — this closes the bug. The remote runner is missing the terms file but already runs the shape scan. `tests/test_nothing_local.py` plants home paths on purpose, so scanning shapes would fail any landing that edits it.
+  - OPTION: terms and shapes, as the intent's Outcome says — this also catches shapes in code. It needs a skip list or config key, which is new scope.
+  - WHY: the intent's open question and its Approach both lean toward shapes, so the person should confirm this narrowing. The code is correct either way.
+- [x] D3 (behaviour round 1, finding): The build scans only the terms in `.sdlc/terms.local` outside the change folders. The intent's Outcome says the same shapes as well (`DEFUSE`). The builder filed this as `decisions.md` D1 (default: spec), and I haven't raised it again. If the person picks "patterns and terms", `pushed_leaks()` needs that one change before landing. → decided: seen
+- [x] D4 (approver round 2, look): `plugins/factory/scripts/train.py: pushed_leaks()` — the build departs from the intent's Outcome (terms only, no `DEFUSE` shapes outside change folders), and the plan only partly explains it. The person picks terms only or terms and shapes. → decided: accepted as built
+  - RISK: medium: with terms only, a leak-shaped string such as a home path or change number in code or docs passes the landing gate. The remote gate may not catch it either if its own scan differs.
