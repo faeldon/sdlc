@@ -978,6 +978,15 @@ def test_the_budget_fits_the_gate_timeout() -> None:
         assert 0 < job["timeout-minutes"] * 60 <= remote_gate.BUDGET, name
 
 
+def test_the_install_step_times_out_before_the_job() -> None:
+    """600: `gate.yml`'s playwright install step has a `timeout-minutes` of its own, under its
+    job's, so a stalled install fails its step, a 75, and the run ends with the other shards."""
+    jobs = yaml.safe_load(GATE_YML.read_text(encoding="utf-8"))["jobs"]
+    for name, job in jobs.items():
+        [step] = [s for s in job["steps"] if "playwright install" in s.get("run", "")]
+        assert 0 < step.get("timeout-minutes", 0) < job["timeout-minutes"], name
+
+
 def test_every_gh_call_names_github_com(world, capsys, fake_time) -> None:
     """567 R14 (nit 2026-12-25-14): with the caller's `GH_HOST` another host, every `gh api` call
     ends `--hostname github.com`, and every call, the `--repo` ones included, is given

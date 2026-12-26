@@ -199,11 +199,13 @@ two hours old. Then:
 - **The remote couldn't run** (no mirror set, a mirror GitHub doesn't say is private, `gh` not
   signed in, the push refused twice, the
   dispatch refused, the mirror's `gate.yml` not this tree's, a run that never reached its gate
-  steps, as when the minutes run out, or 15 minutes spent): it says why, names `./check.sh
-  --round` as the gate to run here, and exits 75 with nothing else run, so a fault of the
-  remote's never reads as a red build. The factory, reading `round_remote` beside `round_check`
-  (567), then runs `./check.sh --round` itself in the same attempt, on a gate's share, waiting its
-  turn as any gate does; run by hand, run `./check.sh --round` yourself.
+  steps, as when the minutes run out, a setup step that failed, as the playwright install does
+  past its own 4 minutes, a gate step cancelled by the job's 15-minute timeout, or 15 minutes
+  spent): it says why, names `./check.sh --round` as the gate to run here, and exits 75 with
+  nothing else run, so a fault of the remote's never reads as a red build. The factory, reading
+  `round_remote` beside `round_check` (567), then runs `./check.sh --round` itself in the same
+  attempt, on a gate's share, waiting its turn as any gate does, and its gate record keeps the
+  remote's why on a `Fallback:` line (600); run by hand, run `./check.sh --round` yourself.
 
 A landing's gate and a bisect's run the same way (572). `./check.sh --remote`, this repo's
 `[commands] land_remote`, is `remote_gate.py run --full`: the runners run the whole of pytest,
@@ -214,8 +216,9 @@ bisect_remote`, asks `tests/failed_gate.py` first, as `--failed` does: with ids 
 subject, and each runner reads them from its checkout's `HEAD` and runs those ids alone, told
 `--failed` (`SDLC_FAILED_IDS`, which `tests/conftest.py` takes in place of the record); with none
 it runs as `./check.sh --remote` does. Its 75 names `./check.sh --failed`, `bisect_check`. The gate
-record says which remote decided an attempt on its `Remote:` line, and nothing runs the whole suite
-on macOS before a change lands unless a remote can't run.
+record says which remote decided an attempt on its `Remote:` line, or why it fell back on its
+`Fallback:` line, and nothing runs the whole suite on macOS before a change lands unless a remote
+can't run.
 
 Each remote runs first only when it pays (575). After a verdict of 0 or 1, `remote_gate.py`
 prints `SDLC-REMOTE-CHECK: <seconds>`, the longest job's span over its gate steps, and the factory

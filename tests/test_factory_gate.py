@@ -486,6 +486,7 @@ def test_a_remote_round_gate_decides_on_its_own_exit(tmp_path, capsys, exit_code
     build = next(i for i, x in enumerate(lines) if x.startswith("Build: "))
     assert lines[build - 1] == "Remote: round_remote", lines
     assert lines.count("Remote: round_remote") == 1 and out["remote"] == "round_remote", out
+    assert not [x for x in lines if x.startswith("Fallback: ")], lines
 
 
 def test_a_remote_fallback_runs_the_round_check_on_a_gates_share(
@@ -545,12 +546,59 @@ def test_a_remote_fallback_is_one_attempt(tmp_path, capsys, monkeypatch) -> None
     [seconds] = [x for x in lines if x.startswith("Seconds: ")]
     assert float(seconds.split()[1]) >= 1.0, seconds
     assert lines.index("    remote-said") < lines.index("    round-said"), lines
-    # The same lines a round attempt with no remote has, no more and no fewer.
+    # The same lines a round attempt with no remote has, and its `Fallback:` line (600).
     monkeypatch.setattr(factory.machine_pool, "machine_slots", real)
     _round_config(root, "echo full-ran", fast)
     assert _gate(root, capsys)[0] == 0
-    assert _attempt_keys(folder, 1) == _attempt_keys(folder, 2), text
+    keys = _attempt_keys(folder, 1)
+    assert [k for k in keys if k != "Fallback"] == _attempt_keys(folder, 2), text
+    assert keys.count("Fallback") == 1 and "Fallback" not in _attempt_keys(folder, 2), text
     assert "Scope" in _attempt_keys(folder, 1)
+
+
+@pytest.mark.parametrize(
+    "said, why",
+    [
+        (
+            [
+                "The remote gate couldn't run: an older try. The gate to run here: ./check.sh.",
+                "polling the run",
+                "The remote gate couldn't run: the run was cancelled. The gate to run here: "
+                "./check.sh --round.",
+            ],
+            "the run was cancelled",
+        ),
+        (["nothing to say"], "no reason printed"),
+    ],
+)
+def test_a_remote_fallback_says_why(tmp_path, capsys, said, why) -> None:
+    """600: a remote's 75 writes `Fallback: <why>` where `Remote:` would stand, the remote's own
+    reason from its last "The remote gate couldn't run: " line, up to the gate to run here, or
+    `no reason printed`; the output's `why` says the same."""
+    root = _change(tmp_path)
+    remote = "; ".join(f"echo {shlex.quote(line)}" for line in said) + "; exit 75"
+    _remote_config(root, "echo round-said", remote)
+    _build_report(root, 1)
+    code, out = _gate(root, capsys)
+    assert code == 0 and out["verdict"] == "PASS", out
+    assert out["why"].endswith(f": {why}"), out
+    lines = _attempt_lines(root / ".sdlc" / "work" / NAME)
+    build = next(i for i, x in enumerate(lines) if x.startswith("Build: "))
+    assert lines[build - 1] == f"Fallback: {why}", lines
+    assert [x for x in lines if x.startswith("Fallback: ")] == [f"Fallback: {why}"], lines
+
+
+def test_a_fallbacks_reason_names_no_path_here(tmp_path, capsys) -> None:
+    """600: the `Fallback:` line is the remote's reason as the tail is, through `_placeholders()`,
+    so a path on this machine reads as its mark."""
+    root = _change(tmp_path)
+    said = f"The remote gate couldn't run: no {root}/x. The gate to run here: ./check.sh --round."
+    _remote_config(root, "echo round-said", f"echo {shlex.quote(said)}; exit 75")
+    _build_report(root, 1)
+    assert _gate(root, capsys)[0] == 0
+    lines = _attempt_lines(root / ".sdlc" / "work" / NAME)
+    [line] = [x for x in lines if x.startswith("Fallback: ")]
+    assert str(root) not in line and "<path-to-clone>/x" in line, line
 
 
 def _attempt_keys(folder: Path, n: int) -> list[str]:
@@ -748,7 +796,7 @@ def test_a_remote_landing_fallback_is_one_attempt_of_check(tmp_path, capsys, mon
     code, out = _gate_landing(root, capsys)
     assert code == 0 and out["verdict"] == "PASS" and "remote" not in out, out
     assert out["why"] == ("[commands] land_remote couldn't run (exit 75), so [commands] check "
-                          "ran here"), out  # fmt: skip
+                          "ran here: no reason printed"), out  # fmt: skip
     assert out["waited"] == 3.5 and out["seconds"] >= 1.0, out
     holds, cpus = _read_holds(local)
     assert [(h["kind"], h["step"], h["weight"]) for h in holds] == [("gate", "gate", 4)], holds
@@ -953,18 +1001,20 @@ def test_a_remote_bisect_fallback_runs_bisect_check_here(tmp_path, capsys, monke
     _cores(monkeypatch, 18)
     code, out = _gate_landing(root, capsys)
     assert code == 0 and (out["verdict"], out["scope"]) == ("PASS", "bisect"), out
-    why = "[commands] bisect_remote couldn't run (exit 75), so [commands] bisect_check ran here"
+    why = "[commands] bisect_remote couldn't run (exit 75), so [commands] bisect_check ran here: "
+    why += "no reason printed"
     assert out["why"] == why and "remote" not in out, out
     holds, cpus = _read_holds(local)
     assert [(h["kind"], h["step"], h["weight"]) for h in holds] == [("gate", "gate", 4)], holds
     assert cpus == "12" and told.read_text(encoding="utf-8") == "/x/land-1.gate.md|1"
     lines = _land_lines(root)
     at = lines.index(f"Command: {check}")
-    assert lines[at + 1 : at + 3] == [
+    assert lines[at + 1 : at + 4] == [
         "Scope: bisect",
         "Bisects: 009-x/build/land-1.gate.md attempt 1",
+        "Fallback: no reason printed",
     ], lines
-    assert lines[at + 3].startswith("Build: ") and not [x for x in lines if "Remote:" in x], lines
+    assert lines[at + 4].startswith("Build: ") and not [x for x in lines if "Remote:" in x], lines
     assert lines.index("    remote-said") < lines.index("    local-said"), lines
 
 
@@ -2957,7 +3007,7 @@ def test_a_long_step_still_runs_remote_first(tmp_path, capfd, monkeypatch, local
     text = f"round_check {local:.1f}s here, round_remote {overhead:.1f}s overhead, so remote"
     assert f"Weighed: {text}" in lines and out["weighed"] == text, lines
     assert out["why"] == ("[commands] round_remote couldn't run (exit 75), so [commands] "
-                          "round_check ran here"), out  # fmt: skip
+                          "round_check ran here: no reason printed"), out  # fmt: skip
 
 
 def _unusable(root: Path, at: str, remote_key: str) -> None:

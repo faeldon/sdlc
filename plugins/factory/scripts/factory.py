@@ -7301,6 +7301,20 @@ def cli_check(root: Path, args) -> int:
 # What a remote gate exits when it couldn't run (567, 572): its local command then runs here.
 # Fixed, as a host's busy code is not: no key sets it.
 REMOTE_FALLBACK_EXIT = 75
+# What a remote prints before why it couldn't run, and after the why (`tests/remote_gate.py`'s
+# `run()`), read into a fallback's `Fallback:` line (600).
+REMOTE_SAID, REMOTE_SAID_END = "The remote gate couldn't run: ", " The gate to run here"
+
+
+def remote_reason(output: str) -> str:
+    """Why a remote that exited `REMOTE_FALLBACK_EXIT` couldn't run, in its own words: the text
+    after `REMOTE_SAID` on the last line holding it, up to `REMOTE_SAID_END`, its closing `.`
+    dropped; `no reason printed` where no line holds it, or the reason is empty (600)."""
+    said = [line for line in output.splitlines() if REMOTE_SAID in line]
+    why = said[-1].split(REMOTE_SAID, 1)[1].split(REMOTE_SAID_END, 1)[0] if said else ""
+    return why.strip().removesuffix(".").strip() or "no reason printed"
+
+
 # Each gate a remote form may stand in for, by where it runs (an attempt's scope, or `land` for a
 # landing's full `check`): the remote's `[commands]` key, and the local key its 75 falls back to.
 REMOTE_PAIRS = {
@@ -7563,8 +7577,9 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
                 f"[commands] {local_key} ran here: its {local_s:.1f}s here is under "
                 f"{REMOTE_PAYS} times [commands] {remote_key}'s {over:.1f}s overhead"
             )
-    # The remote that decided the attempt, when one did: none on its 75's fallback (572 R7).
-    decided = None
+    # The remote that decided the attempt, when one did: none on its 75's fallback (572 R7), whose
+    # own reason is kept instead (600).
+    decided, reason = None, None
     changed: list[str] = []
     if leaks:
         # Red with nothing run, so no slot is taken: no check's verdict could clear it (484 D6).
@@ -7586,10 +7601,11 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
                 # command runs here on a gate's share, admitted as any gate is (R4, R7; 572 R5).
                 if runs[0]["code"] == REMOTE_FALLBACK_EXIT and not runs[0]["changed"]:
                     held = {**pool, "kind": "gate", "step": "gate"}
+                    reason = _placeholders(remote_reason(runs[0]["output"]), root)
                     runs.append(_held_run(held, base, command, cpus, extra, land, {"scope": scope}))
                     fallback = (
                         f"[commands] {remote_key} couldn't run (exit {REMOTE_FALLBACK_EXIT}), so "
-                        f"[commands] {local_key} ran here"
+                        f"[commands] {local_key} ran here: {reason}"
                     )
             else:
                 held = {**pool, "kind": "gate", "step": "build" if build else "gate"}
@@ -7661,6 +7677,9 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
     # 572 R7: where it ran, apart from what part of the check ran, the last line before `Build:`.
     if decided is not None:
         said += f"Remote: {decided}\n"
+    # 600: a remote's 75 says why it couldn't run, where `Remote:` would stand.
+    if reason is not None:
+        said += f"Fallback: {reason}\n"
     lines = (
         f"Command: {command}\n{said}Build: {built}\nExit: {exit_text}\nPython: {python}\n"
         f"Seconds: {seconds}\nWaited: {waited}\nTree: {tree}\n"
@@ -7715,12 +7734,13 @@ def cmd_gate(
     branch's `[commands] land_remote` and `bisect_remote` first, as a round's `round_check` tries
     `round_remote` (`REMOTE_PAIRS`, 572), the 75 falling back to the local key's command; an
     attempt a remote decided ends its lines before `Build:` with `Remote: <key>`, and the output
-    names it as `remote`. Each remote runs first only when it pays (575, `remote_pays()`): a step
-    whose local figure is under `REMOTE_PAYS` times its remote's overhead runs its local command
-    here at once on a gate's share, and an attempt weighed with both figures says how in a
-    `Weighed:` line before where `Remote:` stands (the output's `weighed`), with a `why` when kept
-    here. PASS only on exit 0, within `GATE_TIMEOUT`, with
-    the tree as it found it. Writes only that file, its copy of the output holding no path of
+    names it as `remote`; a fallback's ends them with `Fallback: <why>`, the remote's own reason
+    (`remote_reason()`, 600), which its `why` ends with too. Each remote runs first only when it
+    pays (575, `remote_pays()`): a step whose local figure is under `REMOTE_PAYS` times its
+    remote's overhead runs its local command here at once on a gate's share, and an attempt
+    weighed with both figures says how in a `Weighed:` line before where `Remote:` stands (the
+    output's `weighed`), with a `why` when kept here. PASS only on exit 0, within `GATE_TIMEOUT`,
+    with the tree as it found it. Writes only that file, its copy of the output holding no path of
     this machine's (`_placeholders()`): the record is committed with the change. git's answers
     are kept for this call alone (`memo_call`, 326, 388 R8), emptied once its slot is taken. With
     `patch`, on the running patch round's build, into `build/patch-<k>.gate.md` (456 R12)."""

@@ -23,7 +23,8 @@ Its exit, which `check.sh` hands on:
 - 2, usage.
 
 The factory's gate record names the remote that decided an attempt on its `Remote: <key>` line
-(`round_remote`, `land_remote` or `bisect_remote`), and none where the local command did.
+(`round_remote`, `land_remote` or `bisect_remote`), and none where the local command did: a
+fallback's says why the remote couldn't run instead, on its `Fallback: <why>` line (600).
 
 After a verdict of 0 or 1 it prints `SDLC-REMOTE-CHECK: <seconds>` once, before the verdict's own
 lines (`check_seconds()`): the longest job's span over its gate steps, which only the run's jobs
@@ -37,10 +38,14 @@ the clone's `git config gate.mirror` names, only once GitHub says that repo is p
 commit carries the change's uncommitted folder, under `refs/gates/<login>/` alone, dispatches
 `.github/workflows/gate.yml` on the mirror's `main`, polls the run, prints what a red run found,
 cancels a run still going and deletes the ref. Anything short of a run that reached its gate steps
-is 75, so an infrastructure fault never reads as a red build. Nothing it prints names the mirror:
-the gate record's tail is committed with the change, which reaches the public repo at close.
-Every `gh` call goes to github.com, the host the push always reaches: `--hostname github.com` on
-each `gh api`, and `GH_HOST=github.com` over the caller's for the `--repo` calls.
+is 75, so an infrastructure fault never reads as a red build; so is a run whose gate step was
+cancelled rather than failed, by a job's `timeout-minutes` or otherwise, even mid-pytest, and one
+whose setup step timed out, as `gate.yml`'s playwright install does past its own 4 minutes. The
+line a 75 prints, "The remote gate couldn't run: <why>. The gate to run here: <command>.", is
+where the factory reads the `Fallback: <why>` line of its gate record (600). Nothing it prints
+names the mirror: the gate record's tail is committed with the change, which reaches the public
+repo at close. Every `gh` call goes to github.com, the host the push always reaches: `--hostname
+github.com` on each `gh api`, and `GH_HOST=github.com` over the caller's for the `--repo` calls.
 
 `shard <i> <n>` is the runner's side, which `gate.yml` calls: pytest, told `--round`, on shard
 `i`'s test files, with `SDLC_CHANGED` set from the dispatch's `changed` and `changed_set` inputs

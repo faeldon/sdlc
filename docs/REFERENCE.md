@@ -828,7 +828,9 @@ anywhere else, nor `round_remote` at a landing. Each holds one agent slot at the
 in line, and its exit decides, but for 75, on which its local command runs here in the same
 attempt, on a gate's share. An attempt a remote decided says so, after its `Scope:` and
 `Bisects:` lines and right before `Build:`, in a line of its own, `Remote: round_remote`,
-`Remote: land_remote` or `Remote: bisect_remote`; a fallback's says none. A `land_remote` pass is
+`Remote: land_remote` or `Remote: bisect_remote`; a fallback's says none, and in its place
+`Fallback: <why>`, the text after `The remote gate couldn't run: ` on the last such line your
+remote printed (up to ` The gate to run here`), or `no reason printed`. A `land_remote` pass is
 all of `check`, so the change lands `gate=full`. It is your contract that each checks what its
 local command does, and never exits 75 having judged the build; with all three set, nothing runs
 the whole of `check` on your own machine before a change lands, unless a remote can't run.

@@ -426,7 +426,9 @@ spec.
   gate's share, admitted as any gate is, its `Command:` and `Exit:` the attempt's and both
   outputs in its tail; its rows never teach the gates' measured history. An attempt a remote
   decided ends its lines before `Build:` with `Remote: round_remote` (`Remote: land_remote` and
-  `Remote: bisect_remote` at a landing, below); a fallback's has none. Each round attempt
+  `Remote: bisect_remote` at a landing, below); a fallback's has none, and ends them with
+  `Fallback: <why>` instead, the remote's own reason from its output, or `no reason printed`,
+  which the output's `why` ends with too (600). Each round attempt
   records the tree it ran on (`Worktree:`) and a round check's the digest of its changed paths
   (`Changed:`). A green `factory.py check` stands for the round's gate when nothing has changed
   since: `factory.py snapshot`, run after every builder report, takes it as the attempt, vouched as

@@ -60,7 +60,10 @@ jobs:
           enable-cache: true
       - run: git config --global user.name ci && git config --global user.email ci@example.com
       - run: uv sync --group dev
+      # Its own timeout, well under the job's: a stalled apt mirror fails this step, which the
+      # helper reads as 75, and the run ends with the other shards, not at the job's timeout.
       - run: uv run --group dev playwright install --with-deps --only-shell chromium
+        timeout-minutes: 4
       # Named as `remote_gate.GATE_STEPS` reads them: a failure here is a red build, one anywhere
       # else the remote's. They run on every shard, so each step of each job concludes `success`
       # on a green run, and do their work on shard 1 alone.
