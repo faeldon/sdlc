@@ -2204,10 +2204,14 @@ def _close_pr(c: _Close) -> int:
     said = (c.answer or {}).get("state")
     if said not in ("merged", "closed"):
         _read_fixups(c)
-    moved = (c.tip, commit) != (entry.get("base"), entry.get("commit")) or _unfinished(entry)
-    moved = moved or c.fold is not None
+    shifted = (c.tip, commit) != (entry.get("base"), entry.get("commit")) or c.fold is not None
+    moved = shifted or _unfinished(entry)
     c.state = sdlc.run_records.proposal_state(c.entry, said, moved)
     c.report["state"] = c.state
+    if c.state == "stale" and not shifted:
+        # Stale only because close's own push or text was left unfinished (588): what a rerun
+        # finishes as the yes already saw it, which a resuming landing train may go on to.
+        c.report["unfinished"] = True
     if c.answer:
         c.report["pr"] = {k: v for k, v in c.answer.items() if k not in ("state", "head", "sha")}
     if c.tidy and c.state != "merged":

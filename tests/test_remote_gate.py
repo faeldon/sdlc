@@ -655,19 +655,33 @@ TIMES_LOG = "\n".join(
 )
 
 
+def _suite(w: SimpleNamespace, *names: str) -> None:
+    """The checkout's suite as `suite_files()` reads it: `pyproject.toml`'s `testpaths` and each
+    of `names` under `tests/`."""
+    (w.repo / "pyproject.toml").write_text(
+        '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n', newline="\n"
+    )
+    (w.repo / "tests").mkdir(exist_ok=True)
+    for name in names:
+        (w.repo / "tests" / name).write_text("def test_it():\n    pass\n", newline="\n")
+
+
 @pytest.mark.parametrize("outcome", ["pass", "red"])
 def test_a_run_keeps_the_times_its_log_reports(world, capsys, fake_time, outcome) -> None:
     """576: after a run that reached its tests, the times its pytest steps' lines give are merged
     into the file in the git common dir, a file no line names keeping its time; the exit and all
-    `run` prints are as without them."""
+    `run` prints are as without them. 588 (nit 2026-12-25-24): a file the tree no longer has, by
+    the suite `split()` is given, drops out."""
+    _suite(world, "test_a.py", "test_b.py", "test_kept.py")
     kept = _times_here(world)
-    kept.write_text(json.dumps({"tests/test_old.py": 5.0, "tests/test_a.py": 1.0}))
+    kept.write_text(json.dumps({"tests/test_old.py": 5.0, "tests/test_kept.py": 4.0,
+                                "tests/test_a.py": 1.0}))  # fmt: skip
     view = {"pass": PASSED_RUN, "red": RED_RUN}[outcome]
     _plan(world, view=[{"out": view}], times=[{"out": TIMES_LOG + "\n"}])
     code, out = _gate(world, capsys)
     assert code == {"pass": 0, "red": 1}[outcome], out
     assert json.loads(kept.read_text(encoding="utf-8")) == {
-        "tests/test_old.py": 5.0,
+        "tests/test_kept.py": 4.0,
         "tests/test_a.py": 12.5,
         "tests/test_b.py": 3.0,
     }
@@ -702,6 +716,24 @@ def test_unreadable_times_change_no_exit(world, capsys, fake_time, monkeypatch, 
     assert kept.read_bytes() == before
     if how == "fallback":
         assert not [c for c in _gh_calls(world) if "--log" in c]
+
+
+@pytest.mark.parametrize("how", ["no suite", "nothing new"])
+def test_kept_times_drop_only_what_the_tree_lost(world, capsys, fake_time, how) -> None:
+    """588 (nit 2026-12-25-24): a tree whose suite can't be read leaves the kept file as it was,
+    deleted files' times and all; a merge that changes nothing writes nothing."""
+    kept = _times_here(world)
+    if how == "no suite":
+        kept.write_text('{"tests/test_old.py": 5.0}')
+    else:
+        _suite(world, "test_a.py", "test_b.py")
+        kept.write_text('{"tests/test_a.py": 12.5, "tests/test_b.py": 3.0}')
+    os.utime(kept, ns=(0, 0))
+    before = kept.read_bytes()
+    _plan(world, times=[{"out": TIMES_LOG + "\n"}])
+    code, out = _gate(world, capsys)
+    assert code == 0, out
+    assert kept.read_bytes() == before and kept.stat().st_mtime_ns == 0
 
 
 def test_the_scratch_commit_carries_the_times(world, capsys, fake_time) -> None:
@@ -1246,3 +1278,35 @@ def test_no_check_time_without_step_times_or_on_a_fallback(world, capsys, fake_t
     _plan(world, view=[{"out": run}])
     got, out = _gate(world, capsys)
     assert got == code and _check_lines(out) == [], (how, got, out)
+
+
+def _malformed(how: str) -> dict:
+    """The passing run with its second job, or that job's steps, given the shape `how` names."""
+    jobs = [_job(n) for n in (1, 2, 3, 4)]
+    if how == "job not a dict":
+        jobs[1] = "gate (2)"
+    elif how == "step not a dict":
+        jobs[1]["steps"].insert(0, ["Set up job"])
+    elif how == "steps not a list":
+        jobs[1]["steps"] = 7
+    else:  # an aware start, a naive end
+        last = [s for s in jobs[1]["steps"] if s["name"] in remote_gate.GATE_STEPS][-1]
+        last["completedAt"] = "2026-12-25T10:04:00"
+    return _run(jobs, conclusion="success")
+
+
+@pytest.mark.parametrize(
+    "how", ["job not a dict", "step not a dict", "steps not a list", "aware and naive"]
+)
+def test_a_malformed_run_has_no_check_time(world, capsys, fake_time, how) -> None:
+    """588 (nit 2026-12-26-1): a `jobs` entry that isn't a dict, a step that isn't one, steps that
+    aren't a list, or an aware time beside a naive one gives no check time rather than raising.
+    The run's own reading already falls back on the first three; the last reaches a verdict, which
+    stands."""
+    run = _malformed(how)
+    assert remote_gate.check_seconds(run) is None, how
+    if how != "aware and naive":
+        return
+    _plan(world, view=[{"out": run}])
+    got, out = _gate(world, capsys)
+    assert got == 0 and _check_lines(out) == [], (how, got, out)

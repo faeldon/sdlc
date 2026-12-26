@@ -3544,7 +3544,9 @@ def _pr_propose(root: Path, main: Path, folder: Path, named: tuple | None) -> in
     named stopped before anything is proposed (R7), then `close` with `--approved` only as
     `_approved()` allows, and `proposed` recorded in the train's state alone, with how many
     commits of its own it proposed (R13). `proposing` is set before close runs, so a rerun after
-    a kill resumes close's own proposal and never writes in the worktree again (R16)."""
+    a kill resumes close's own proposal and never writes in the worktree again (R16): a `stale`
+    one only when `--check` says `unfinished`, close's own push or text left undone, and any other
+    stale stops for `/sdlc:close NNN` (588)."""
     name, num = folder.name, folder.name.split("-")[0]
     state, mine = named
     code, shown, said = _close_check(main, num)
@@ -3562,6 +3564,12 @@ def _pr_propose(root: Path, main: Path, folder: Path, named: tuple | None) -> in
         return stop(f"sdlc.py close {num} --check couldn't be read: {said.strip()[-300:]}")
     if code or shown.get("refusals"):
         return stop("; ".join(shown.get("refusals") or []) or f"close --check exited {code}")
+    if stand == "stale" and resuming and not shown.get("unfinished"):
+        # Close's own push left unfinished is resumed below; a stale for anything else is a base
+        # or a branch that moved under a proposal the yes didn't see (588).
+        return stop(f"close --check calls {name}'s proposal stale for more than its own "
+                    "unfinished push: the base or the branch moved under what the landing's yes "
+                    f"saw, so /sdlc:close {num} asks about it")  # fmt: skip
     if stand is not None and not (stand == "stale" and resuming):
         # Proposed already, by close's own record: the train records it and waits (R16).
         mine["proposed"] = {**_proposal(shown), "commits": _own_commits(root, state["base"])}

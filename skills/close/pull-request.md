@@ -9,16 +9,17 @@ holds but for what is here.
 
 `state` is where the change stands: `null` (nothing proposed yet), `proposed`, `stale` (the base
 branch moved, the change was shipped again, or a teammate pushed to its branch), `merged` or
-`closed`. `pr` is the pull request: `number` and `url`, `approvals`, `checks`, whether `auto_merge`
-is on and `why` it isn't, and, when this run sends them, its `title` and `body` as they will be
-sent. `question`, `preview` and `asks` are Step 2's, and `approves` Step 3's. `deletes` holds what
-the change itself takes off the main checkout's disk from the first run on, since the run that lands
-it asks nothing. `--check` writes nothing here: it fetches only a teammate's commits on the change's
-branch, into a folder it removes, and never the base branch. So its `unknown` can say that the base
-branch's new commits aren't here to read yet: what others' changes delete is then unlisted, and the
-paths beside it still stand. `fold` is there when a teammate pushed plain commits to the change's
-branch: its `commits`, each with `sha`, `author`, `subject` and `paths`, which this run folds into
-the change's own commit after a yes.
+`closed`. `unfinished`, true, is there when a `stale` is only an earlier close's own push or pull
+request left half-done, which this run finishes. `pr` is the pull request: `number` and `url`,
+`approvals`, `checks`, whether `auto_merge` is on and `why` it isn't, and, when this run sends them,
+its `title` and `body` as they will be sent. `question`, `preview` and `asks` are Step 2's, and
+`approves` Step 3's. `deletes` holds what the change itself takes off the main checkout's disk from
+the first run on, since the run that lands it asks nothing. `--check` writes nothing here: it
+fetches only a teammate's commits on the change's branch, into a folder it removes, and never the
+base branch. So its `unknown` can say that the base branch's new commits aren't here to read yet:
+what others' changes delete is then unlisted, and the paths beside it still stand. `fold` is there
+when a teammate pushed plain commits to the change's branch: its `commits`, each with `sha`,
+`author`, `subject` and `paths`, which this run folds into the change's own commit after a yes.
 
 A refusal here is said and stopped on as any other is. Four have a way on of their own:
 

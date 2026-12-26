@@ -478,6 +478,9 @@ the first is proposed only once GitHub has merged the one before and close has f
   reads once each time, and the run builds on meanwhile.
 - **A proposal close calls stale** is never pushed again by the train: GitHub's rebase merge may
   still take it, and `/sdlc:close NNN` brings it up to date behind its own question.
+- **A proposal a stopped run left half-made** is finished by the next run only when close's
+  `--check` says its own push or pull request was left `unfinished`. Stale for any other reason,
+  the base or the branch moved under what the yes saw, it stops the train for `/sdlc:close NNN`.
 - **A merge onto a base that moved** meanwhile restacks the next change and gates it again before
   its proposal.
 - **Close asking something the landing's yes didn't name** stops the train, naming

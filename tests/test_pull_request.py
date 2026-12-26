@@ -1352,6 +1352,9 @@ def test_a_refresh_that_stopped_before_its_push_is_finished(
         with pytest.raises(Stopped):
             _close(root, "001", capsys, monkeypatch)
     assert _git(remote, "rev-parse", branch) != _record(root)[branch]["close"]
+    # 588: `--check` tells this stale, close's own push left unfinished, from a base that moved.
+    code, out = _close(root, "001", capsys, monkeypatch, check_only=True)
+    assert (code, out["state"], out.get("unfinished")) == (0, "stale", True), out
     _once(root, remote, branch, fake, _close(root, "001", capsys, monkeypatch))
     assert "Theirs" in _line(remote, branch)
 
@@ -2015,6 +2018,7 @@ def test_check_writes_nothing_and_asks_only_what_no_yes_covers(
     _push_theirs(_teammate(tmp_path, remote), "main", {"theirs.txt": "x\n"}, "Theirs")
     stale = check()
     assert (stale["state"], stale["asks"]) == ("stale", False)
+    assert "unfinished" not in stale, "588: the base moved, which no push of close's left"
     assert _yes(root, "001", capsys, monkeypatch)[0] == 0
     (tree / "thing.txt").write_text("better\n", encoding="utf-8")
     _git(tree, "commit", "-q", "-am", "better")
@@ -2210,6 +2214,7 @@ def test_check_names_every_fixup_and_writes_nothing(
     assert now() == before
     assert not sdlc.closing._held_here(root, one), "nothing was fetched"
     assert (out["state"], out["asks"]) == ("stale", True), out
+    assert "unfinished" not in out, "588: a teammate's commits, not close's own push"
     assert "Ana: Fix a typo; Bo: Add two files" in out["question"]
     assert "none of them gated or reviewed here" in out["question"]
     assert out["fold"] == {"tip": two, "commits": [

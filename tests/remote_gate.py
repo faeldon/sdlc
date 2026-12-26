@@ -395,18 +395,23 @@ def check_seconds(run: dict) -> float | None:
     """The seconds a finished run's check took on its runners, which only the remote knows (575
     R7): the longest job's span from its first gate step's (`GATE_STEPS`) `startedAt` to its last
     gate step's `completedAt`, to one decimal; None when a job has no gate step, or one of those
-    times is missing or won't parse."""
+    times is missing or won't parse, and for any malformed `jobs` entry (588): a job or a step
+    that isn't a dict, steps that aren't a list, or an aware time beside a naive one. It is read
+    after the run's verdict, so it never raises."""
     spans = []
-    for job in run.get("jobs") or []:
-        steps = [s for s in job.get("steps") or [] if s.get("name") in GATE_STEPS]
-        if not steps:
-            return None
-        try:
+    try:
+        for job in run.get("jobs") or []:
+            listed = job.get("steps") or [] if isinstance(job, dict) else None
+            if not isinstance(listed, list) or not all(isinstance(s, dict) for s in listed):
+                return None
+            steps = [s for s in listed if s.get("name") in GATE_STEPS]
+            if not steps:
+                return None
             start = dt.datetime.fromisoformat(steps[0]["startedAt"])
             end = dt.datetime.fromisoformat(steps[-1]["completedAt"])
-        except (KeyError, TypeError, ValueError):
-            return None
-        spans.append((end - start).total_seconds())
+            spans.append((end - start).total_seconds())
+    except (KeyError, TypeError, ValueError):
+        return None
     return round(max(spans), 1) if spans and max(spans) >= 0 else None
 
 
@@ -601,16 +606,21 @@ class Gate:
             return
 
     def keep_times(self) -> None:
-        """Merge the times the run's log gives into the kept file, each file's newest, written
-        whole through a temp file; anything failing leaves the file as it was and prints
-        nothing, since measuring never changes a gate (576)."""
+        """Merge the times the run's log gives into the kept file, each file's newest, keeping
+        only the files the tree's suite still has, as `split()` is given them (`suite_files()`,
+        588), written whole through a temp file and only when it changed; anything failing leaves
+        the file as it was and prints nothing, since measuring never changes a gate (576)."""
         try:
             logs = self.gh("run", "view", str(self.run_id), "--repo", self.mirror, "--log")
             found = log_times(logs.stdout) if not logs.returncode else {}
             if not found:
                 return
             path = self.times_file()
-            merged = read_times(path) | found
+            had = read_times(path)
+            suite = {name for name, _ in suite_files(self.root)}
+            merged = {k: v for k, v in (had | found).items() if k in suite}
+            if merged == had:
+                return
             temp = path.with_name(f"{TIMES_FILE}.{os.getpid()}.tmp")
             temp.write_text(json.dumps(merged, sort_keys=True, indent=0) + "\n", encoding="utf-8",
                             newline="\n")  # fmt: skip

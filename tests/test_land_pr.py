@@ -788,6 +788,47 @@ def test_a_killed_train_proposes_once(tmp_path, fake, remote, capsys, monkeypatc
     assert _first_parent(root).count(f"Close {a.name}") == 1
 
 
+@pytest.mark.parametrize("why", ["unfinished", "moved"])
+def test_a_resumed_stale_proposal_goes_on_only_for_close_s_own_push(
+    tmp_path, fake, remote, capsys, monkeypatch, why
+) -> None:
+    """588 (nit 2026-12-25-26): a train resuming a proposal that `close --check` calls `stale` goes
+    on to `close` only when `--check` says the stale is close's own unfinished push or pull request
+    (`unfinished`); a stale for any other reason, read here as `--check` without that key, stops the
+    train naming `/sdlc:close NNN`, runs no close and writes nothing in the worktree."""
+    root = _repo(tmp_path)
+    a = _ready(root, "aa")
+    assert _begin(root, capsys)[0] == 0
+    _kill_before_close_records(monkeypatch)
+    with pytest.raises(KeyboardInterrupt):
+        _close(_to(root, capsys), capsys)
+    capsys.readouterr()
+    real = factory.landing._close_check
+
+    def checked(main, num):
+        code, shown, said = real(main, num)
+        assert (shown["state"], shown.get("unfinished")) == ("stale", True), shown
+        if why == "moved":
+            shown.pop("unfinished")
+        return code, shown, said
+
+    monkeypatch.setattr(factory.landing, "_close_check", checked)
+    calls = _spy(monkeypatch)
+    before = _git(a, "status", "--porcelain"), _git(root, "rev-parse", a.name)
+    code, out = _close(_to(root, capsys), capsys)
+    ran = [c for c in calls if c[0] == "close" and "--check" not in c]
+    if why == "unfinished":
+        assert code == 0 and out["state"] == "proposed" and len(ran) == 1, out
+        assert len(fake.created()) == 1, fake.created()
+        return
+    assert code == 1 and not ran, (out, calls)
+    assert "/sdlc:close 001" in out["refusals"][0] + out["way_on"], out
+    assert "stale" in out["refusals"][0], out
+    after = _git(a, "status", "--porcelain"), _git(root, "rev-parse", a.name)
+    assert after == before
+    assert factory.read_train(root)["changes"][a.name].get("proposing"), "still close's to finish"
+
+
 # ---------------------------------------------------------------- R13: a merge onto a moved base
 
 
