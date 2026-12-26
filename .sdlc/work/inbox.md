@@ -122,12 +122,6 @@ After: 2026-12-26-7
 Theme: landing
 Raised 2026-12-26.
 
-## [2026-12-26-30] [idea] Send the GitHub tracker's bodies as bytes so a filer's `\r\n` survives on Windows
-
-Left undone by 585-triage-adopts-the-filed-issue, carried forward when it landed: `trackers/github.py`'s `_gh()` sends a body through text-mode stdin, which on Windows turns each `\n` into `\r\n`. A filer's body written in GitHub's web form already holds `\r\n`, so on a Windows machine `adopt()`'s splice and `sync()`'s kept text would reach GitHub as `\r\r\n`, not byte for byte (R7, R8). Before this change, no body the tracker sent held a filer's text. Sending stdin as bytes (`input=body.encode("utf-8")`, no `encoding=`) in `_gh()` would close it, for every body the tracker sends.
-See .sdlc/work/585-triage-adopts-the-filed-issue/notes.md in its commit.
-Raised 2026-12-26.
-
 ## [2026-12-26-43] [idea] Decode `_git()`'s stderr leniently so a non-UTF-8 path in a git error can't raise
 
 Left undone by 593-release-paths-round-trip, carried forward when it landed: `_git()` decodes git's stderr strictly too, though it discards it: any `_git()` call whose git error names a path with bytes that aren't UTF-8 raises. 593 moved only the release's calls that hand such names back (`_put_back()`'s reset and checkout) to `_git_err()`.
@@ -184,3 +178,13 @@ Raised 2026-12-26.
 Left undone by 610-trust-what-is-committed-and-trusted, carried forward when it landed: `there()` matches too much: `post_verdict()`'s is `number in verdicts(home)`, any verdict on the issue, and `post_notes()`'s is `ident in seen["notes"]`, any notes for the entry. A run stopped after `sending` but before a *new* verdict (or new notes) was posted, on an issue that already holds an older one, reads the older as this one and never posts it. `there()` should compare the parsed verdict (or the notes' text) with what this call posts. Outside the named function, so left here.
 See .sdlc/work/610-trust-what-is-committed-and-trusted/notes.md in its commit.
 Raised 2026-12-26.
+
+## [2026-12-27-1] [nit] the new test isn't marked `@pytest.mark.portable` the way the intent's Outcome asks (unless the module marks it portable as a whole), so CI's Windows job might skip the one platform where the bug happens
+
+Raised by the security review of 612-tracker-sends-bodies-as-bytes, round 1: tests/test_windows.py:257: the new test isn't marked `@pytest.mark.portable` the way the intent's Outcome asks (unless the module marks it portable as a whole), so CI's Windows job might skip the one platform where the bug happens
+
+Theme: tests
+Paths: tests/test_windows.py
+Cost: S
+Value: med
+Raised by: 612-tracker-sends-bodies-as-bytes (contract)
