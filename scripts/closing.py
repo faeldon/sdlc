@@ -5430,6 +5430,26 @@ def _found(name: str, state: bool | None, do: str) -> dict:
     return {"name": name, "state": said, **({} if state else {"do": do})}
 
 
+def _numbers_line(main: Path, found, unread: str | None) -> dict:
+    """`pr-check`'s `numbers above history` (595): met when GitHub's next issue number stands above
+    every change number the repo has used, which `ids_from: github` would otherwise hand out again:
+    `.sdlc/last-id`, the change folders, the open changes' worktrees, and each `Close` or `Drop`
+    commit. Unknown, never guessed, when GitHub can't be read (`unread`, why) or no tracker reads
+    it. It names the way on, and files nothing to pad the count."""
+    guess = found.next_guess() if not unread and hasattr(found, "next_guess") else None
+    if guess is None:
+        return _found("numbers above history", None, unread or "GitHub couldn't be read")
+    used = max(sdlc.read_last_id(main) or 0, sdlc._highest(main), sdlc._worktree_highest(main),
+               sdlc._history_highest(main))  # fmt: skip
+    short = used - guess + 1
+    return _found(
+        "numbers above history", short <= 0,
+        f"GitHub's next issue is #{guess}, but changes have used numbers up to {used:03d}: open "
+        f"and close {short} issue{'s' if short > 1 else ''} on GitHub, or wait until its "
+        f"numbers pass {used}, so no change takes a number twice",
+    )  # fmt: skip
+
+
 def _part_closed(main: Path, trunk: str) -> list[str]:
     """The changes a stopped close left part way: landed on the base branch with their folder still
     in its tree, or closed there with their worktree still here."""
@@ -5479,6 +5499,7 @@ def cmd_pr_check(root: Path) -> int:
     open_ = [sdlc.deploy_line(name, entry, running=sdlc.deploy_running(main, name))
              for name, entry in sorted(sdlc.deploy_record(main).items())]  # fmt: skip
     signed = allows.get("signed_in")
+    stands = sdlc.backend_problem(cfg)
     if based:
         base = _found("base branch", False, based)
     elif here:
@@ -5490,6 +5511,9 @@ def cmd_pr_check(root: Path) -> int:
                away or f'set [archive] target = "github": {target!r} opens no pull requests'),
         _found("numbers", sdlc.ids_mode(main, cfg) == "github",
                'number changes by GitHub\'s issues: set [archive] target = "github"'),
+        _numbers_line(main, found, None if opens and not away else unread),
+        _found("register", cfg["register"]["backend"] == "issues" and not stands,
+               stands or "move the register to GitHub's issues: /sdlc:setup register"),
         _found("remote", here, f"add a remote named {remote!r}, or set release.remote"),
         _found("gh signed in", signed, "run `gh auth login`" if signed is False else unread),
         _found("rebase merging", allows.get("rebase"),

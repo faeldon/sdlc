@@ -2857,8 +2857,12 @@ def test_a_local_close_is_shown_as_before(tmp_path, fake, remote, capsys, monkey
 
 # ---------------------------------------------------------------- phase 6: the prerequisites
 
-REQUIRED = ["tracker", "numbers", "remote", "gh signed in", "rebase merging", "git",
-            "base branch", "closes", "deploys"]  # fmt: skip
+REQUIRED = ["tracker", "numbers", "numbers above history", "register", "remote", "gh signed in",
+            "rebase merging", "git", "base branch", "closes", "deploys"]  # fmt: skip
+# A repo ready for pull requests: GitHub's tracker, and its register on GitHub's issues (595).
+READY = GITHUB + '[register]\nbackend = "issues"\n'
+# What pr-check asks GitHub: what the repo allows, then its newest issue's number (595).
+ASKED = [["api", "graphql"], ["api", "repos/{owner}/{repo}/issues?state=all&per_page=1"]]
 ADVICE = ["auto-merge", "squash merging off", "merge commits off", "merged branches deleted",
           "land_deploy"]  # fmt: skip
 
@@ -2873,8 +2877,8 @@ def _pr_check(root: Path, capsys) -> tuple[int, dict, dict]:
 
 def test_pr_check_on_a_repo_that_is_ready(tmp_path, fake, remote, capsys) -> None:
     """R29: every line of Design's list, all met, exit 0, with nothing changed here or there; and
-    GitHub asked once, for all it is asked (532 R14)."""
-    root = _repo(tmp_path, GITHUB)
+    GitHub asked once for all it allows (532 R14), and once for its newest number (595)."""
+    root = _repo(tmp_path, READY)
     before = _refs(root), _refs(remote), _git(root, "status", "--porcelain"), fake()["prs"]
     code, out, _ = _pr_check(root, capsys)
     assert code == 0 and out["land"] == "local"
@@ -2884,7 +2888,7 @@ def test_pr_check_on_a_repo_that_is_ready(tmp_path, fake, remote, capsys) -> Non
     assert not any("do" in p for p in out["prerequisites"] + out["advice"])
     after = _refs(root), _refs(remote), _git(root, "status", "--porcelain"), fake()["prs"]
     assert after == before and not _record(root)
-    assert [c[:2] for c in fake()["calls"]] == [["api", "graphql"]]
+    assert [c[:2] for c in fake()["calls"]] == ASKED
     assert "pr-check" in sdlc.COMMANDS and "pr-check" not in sdlc.READ_ONLY
 
 
@@ -2916,13 +2920,15 @@ def _behind_theirs(root: Path) -> None:
         ("base branch", lambda r, f, m: _behind_theirs(r), "git pull --ff-only"),
         ("closes", lambda r, f, m: _half_closed(r), "/sdlc:close 001"),
         ("deploys", lambda r, f, m: _open_deploy(r), "sdlc.py deployed 000"),
+        ("register", lambda r, f, m: _set_config(r, GITHUB), "/sdlc:setup register"),
+        ("numbers above history", lambda r, f, m: _last_id(r, 7, m, 5), "open and close 2 "),
     ],
 )  # fmt: skip
 def test_pr_check_names_each_prerequisite_unmet(
     tmp_path, fake, remote, capsys, monkeypatch, name, broken, do
 ) -> None:
     """R29: each on its own, with what to do, and exit 1."""
-    root = _repo(tmp_path, GITHUB)
+    root = _repo(tmp_path, READY)
     broken(root, fake, monkeypatch)
     code, out, by_name = _pr_check(root, capsys)
     assert code == 1 and by_name[name]["state"] == "unmet", out
@@ -2935,10 +2941,86 @@ def _set_config(root: Path, text: str) -> None:
     (root / ".sdlc" / "config.toml").write_text(text, encoding="utf-8")
 
 
+def _last_id(root: Path, used: int, monkeypatch, newest: int) -> None:
+    """History has used numbers up to `used`, by `.sdlc/last-id` on the base branch; GitHub's
+    newest issue or pull request is `newest`."""
+    (root / ".sdlc" / "last-id").write_text(f"{used}\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "Counter")
+    _git(root, "push", "-q", "origin", "main")
+    monkeypatch.setenv("FAKE_GH_START", str(newest))
+
+
+def _closed_at(root: Path, number: int) -> None:
+    _git(root, "commit", "-q", "--allow-empty", "-m", f"Close {number:03d}-earlier")
+    _git(root, "push", "-q", "origin", "main")
+
+
+def _folder_at(root: Path, number: int) -> None:
+    folder = root / ".sdlc" / "work" / f"{number:03d}-open"
+    folder.mkdir()
+    # Uncommitted: one committed on the base branch is a close stopped part way, `closes`.
+    (folder / "intent.md").write_text("x\n", encoding="utf-8")
+
+
+def _worktree_at(root: Path, number: int) -> None:
+    _git(root, "worktree", "add", "-q", "-b", f"{number:03d}-open",
+         str(root / ".claude" / "worktrees" / f"{number:03d}-open"))  # fmt: skip
+
+
+@pytest.mark.parametrize("used", [_closed_at, _folder_at, _worktree_at])
+def test_pr_check_s_numbers_stand_above_every_one_history_used(
+    tmp_path, fake, remote, capsys, monkeypatch, used
+) -> None:
+    """595: GitHub's next number at or below one a `Close` commit, a change folder or an open
+    change's worktree holds is unmet, naming both and how many issues short; above it, met."""
+    root = _repo(tmp_path, READY)
+    used(root, 12)
+    monkeypatch.setenv("FAKE_GH_START", "11")
+    code, out, by_name = _pr_check(root, capsys)
+    line = by_name["numbers above history"]
+    assert code == 1 and line["state"] == "unmet", out
+    assert "012" in line["do"] and "#12" in line["do"] and "open and close 1 " in line["do"], line
+    monkeypatch.setenv("FAKE_GH_START", "12")
+    code, out, by_name = _pr_check(root, capsys)
+    assert code == 0 and by_name["numbers above history"]["state"] == "met", out
+
+
+def test_pr_check_s_numbers_are_unknown_when_github_can_t_say(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """595: never guessed met: GitHub unread, or no tracker to ask, is `unknown` with why."""
+    root = _repo(tmp_path, READY)
+    monkeypatch.setenv("FAKE_GH_FAIL", "all")
+    _, _, by_name = _pr_check(root, capsys)
+    line = by_name["numbers above history"]
+    assert line["state"] == "unknown" and "GitHub" in line["do"], line
+    monkeypatch.delenv("FAKE_GH_FAIL")
+    _set_config(root, '[archive]\ntarget = "none"\n')
+    _, _, by_name = _pr_check(root, capsys)
+    line = by_name["numbers above history"]
+    assert line["state"] == "unknown" and "opens no pull requests" in line["do"], line
+
+
+def test_pr_check_s_register_is_met_on_issues_alone(tmp_path, fake, remote, capsys) -> None:
+    """595: the file register is unmet, its file there or not; issues are met; issues without
+    GitHub's tracker say why they can't stand."""
+    root = _repo(tmp_path, GITHUB)
+    (root / ".sdlc" / "work" / "inbox.md").unlink()
+    _, _, by_name = _pr_check(root, capsys)
+    assert by_name["register"]["state"] == "unmet" and "/sdlc:setup register" in by_name[
+        "register"]["do"]  # fmt: skip
+    _set_config(root, READY)
+    assert _pr_check(root, capsys)[2]["register"]["state"] == "met"
+    _set_config(root, '[register]\nbackend = "issues"\n')
+    line = _pr_check(root, capsys)[2]["register"]
+    assert line["state"] == "unmet" and 'archive.target = "github"' in line["do"], line
+
+
 def test_pr_check_s_advice_never_fails_it(tmp_path, fake, remote, capsys) -> None:
     """R29: what only helps is said and changes no exit; a deploy the repo names may be right, so
     it is `unknown`."""
-    root = _repo(tmp_path, GITHUB + '[commands]\nland_deploy = "true"\n')
+    root = _repo(tmp_path, READY + '[commands]\nland_deploy = "true"\n')
     fake.set(allows={"autoMergeAllowed": False, "squashMergeAllowed": True,
                      "mergeCommitAllowed": True, "deleteBranchOnMerge": False})  # fmt: skip
     code, _, by_name = _pr_check(root, capsys)
@@ -2951,7 +3033,7 @@ def test_pr_check_s_advice_never_fails_it(tmp_path, fake, remote, capsys) -> Non
 
 def test_pr_check_says_what_it_couldn_t_read(tmp_path, fake, remote, capsys, monkeypatch) -> None:
     """R29: a GitHub that didn't answer is `unknown`, which fails nothing by itself."""
-    root = _repo(tmp_path, GITHUB)
+    root = _repo(tmp_path, READY)
     monkeypatch.setenv("FAKE_GH_FAIL_PR", "settings")
     code, _, by_name = _pr_check(root, capsys)
     assert code == 0 and by_name["rebase merging"]["state"] == "unknown"

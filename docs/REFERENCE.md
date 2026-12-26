@@ -540,6 +540,13 @@ them under `unmeasured`.
 changes nothing and lists each of these as `met`, `unmet` or `unknown`, with what to do:
 
 - the GitHub tracker, changes numbered by its issues, a remote, and `gh` signed in;
+- GitHub's next issue number above every change number the repo has used (`.sdlc/last-id`, the
+  change folders, open changes' worktrees, and each `Close` or `Drop` commit), or a change would
+  take a number twice. When it isn't, it says how many issues short GitHub is: open and close that
+  many, or wait. It files none itself;
+- the register on GitHub's issues (`[register] backend = "issues"`), since `/sdlc:idea`,
+  `/sdlc:bug` and `/sdlc:triage` would otherwise commit to a base branch no pull request carries:
+  `/sdlc:setup register` moves it;
 - *Allow rebase merging* on in the repo's settings;
 - git 2.40 or later;
 - the local base branch where the remote's is, no change part way through a close, and no open
@@ -551,11 +558,6 @@ Then land an ordinary change that sets `land = "pr"`.
 
 **Its limits:**
 
-- **Commits only the local base branch has stop it.** `/sdlc:idea`, `/sdlc:bug` and `/sdlc:triage`
-  still commit there, and no pull request carries them. Close and release list them:
-  `/sdlc:publish` pushes them where the remote takes a push; where it doesn't, set them aside with
-  `git branch <name> <base>`, then `git reset --keep <remote>/<base>`.
-  Register entries set aside this way are out of the register until you bring them back.
 - **A factory train proposes one change at a time.** Each pull request waits for the one before it
   to merge, so a batch takes as many merges on GitHub as it has changes (*A factory landing*,
   above).

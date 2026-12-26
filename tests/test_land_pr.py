@@ -36,7 +36,8 @@ factory = _load("factory_land_pr", ROOT / "plugins" / "factory" / "scripts" / "f
 board = sdlc._load_board()
 REVIEWED = [*factory.DEFAULTS["reviewers"], "docs"]
 GITHUB = '[archive]\ntarget = "github"\n'
-PR = GITHUB + '[git]\nland = "pr"\n'
+# Landing through pull requests, its register on GitHub's issues as pr-check asks (595).
+PR = GITHUB + '[register]\nbackend = "issues"\n[git]\nland = "pr"\n'
 INBOX = ".sdlc/work/inbox.md"
 
 
@@ -214,8 +215,22 @@ def _behind_theirs(root: Path, fake) -> None:
     _push_theirs(clone, "main", {"theirs.txt": "x\n"}, "Theirs")
 
 
+def _file_register(root: Path, fake) -> None:
+    """595: the register back on the file, committed on the base branch and pushed."""
+    config = root / ".sdlc" / "config.toml"
+    text = config.read_text(encoding="utf-8").replace('backend = "issues"', 'backend = "file"')
+    config.write_text(text, encoding="utf-8", newline="\n")
+    _git(root, "commit", "-q", "-am", "Register on the file")
+    _git(root, "push", "-q", "origin", "main")
+
+
 @pytest.mark.parametrize(
-    "broken, name", [(_rebase_off, "rebase merging"), (_behind_theirs, "base branch")]
+    "broken, name",
+    [
+        (_rebase_off, "rebase merging"),
+        (_behind_theirs, "base branch"),
+        (_file_register, "register"),
+    ],
 )
 def test_an_unmet_prerequisite_refuses_before_the_question(
     tmp_path, fake, remote, capsys, broken, name

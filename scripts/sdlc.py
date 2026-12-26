@@ -9536,7 +9536,8 @@ def archive_unavailable(home: Path, cfg: dict) -> str | None:
 
 def _history_highest(home: Path) -> int:
     """The highest id a `Close` or `Drop` commit names on any branch, to seed a missing counter
-    offline; 0 with none, or outside git. Only ever called when the counter is missing."""
+    offline; 0 with none, or outside git. Numbering calls it only when the counter is missing;
+    `pr-check` counts it among the numbers history used (595)."""
     subjects = _git(home, "log", "--all", "--format=%s") or ""
     ids = [
         _number(m.group(1))
