@@ -112,16 +112,6 @@ After: 2026-12-24-23
 Theme: landing
 Raised 2026-12-24.
 
-## [2026-12-24-26] [nit] nothing guards the reason `*` is named only with a box.
-
-Raised by the test review of 556-task-box-closing-reference, round 1: tests/test_pull_request.py:452: nothing guards the reason `*` is named only with a box. With `*` added back to `[-+*]`, every case here should still give the same output, but matching `"fix\n" + "* " * 20 + "x"` took 0.8 s in my trial and grew about fourfold per two more stars. A case in `test_prose_with_no_pair_is_sent_as_it_is` with a long run such as `"Fix:\n" + "* " * 40 + "x"` would hang on that regression
-
-Theme: tests
-Paths: tests/test_pull_request.py
-Cost: S
-Value: med
-Raised by: 556-task-box-closing-reference (correctness)
-
 ## [2026-12-24-30] [idea] The factory tunes its own settings from what its runs show
 
 `/sdlc-factory:tune`: `factory.py tune` prints the factory's settings in `.sdlc/factory.toml`
@@ -147,17 +137,6 @@ a requirement or a URL.
 Theme: simplification
 Raised 2026-12-25.
 
-## [2026-12-25-19] [idea] Pin that a remote-taken round gate's `Changed:` digest matches the landing's for `land_rest`
-
-Left undone by 571-builder-check-runs-remote-first, carried forward when it landed. Both the
-remote-first round gate's `Changed:` digest and `land_rest_for()`'s paths come from
-`_changed_with_fork()`, which leaves out the change folders, so `build/round-N.md` and reviews
-written after the gate enter neither, and the digests should match. No test proves it: add one
-where a `From: check` remote attempt, taken before the builder's report exists, still lets a host
-that sets `land_rest` run it in place of the full `check`.
-See .sdlc/work/571-builder-check-runs-remote-first/notes.md in its commit.
-Raised 2026-12-25.
-
 ## [2026-12-26-1] [nit] move the subtraction (and a non-dict step) inside the `try`/guard so a malformed `jobs` entry gives None rather than an exception after the verdict
 
 Raised by the security review of 575-remote-runs-when-it-pays, round 1: tests/remote_gate.py:331: move the subtraction (and a non-dict step) inside the `try`/guard so a malformed `jobs` entry gives None rather than an exception after the verdict
@@ -167,12 +146,6 @@ Paths: tests/remote_gate.py
 Cost: S
 Value: med
 Raised by: 575-remote-runs-when-it-pays (contract)
-
-## [2026-12-26-2] [idea] Prove or drop `_Run.once()`'s two skips with a lagging-listing test
-
-Left undone by 558-register-on-github-issues, carried forward when it landed: R8's `_Run.once()` skips a `done` write and looks for a `sending` one on GitHub, but neither is what the rerun tests rest on: the fresh read in `plan()` already shows a landed holder or comment (so it is `skipped`), and the tracker's label, link and close calls compare first. With either skip broken, `test_a_stopped_filing_reruns_once` and `test_a_stopped_retirement_reruns_once` stay green; with the record's `resumed` read broken, both fail. A test whose listing lags a write (GitHub's search index does) would prove the two skips; or they could go, if the fresh read is judged enough.
-See .sdlc/work/558-register-on-github-issues/notes.md in its commit.
-Raised 2026-12-26.
 
 ## [2026-12-25-26] [nit] a resumed proposal falls through to `close --approved` on `stale` without knowing why it is stale; stop for `/sdlc:close` unless the stale is close's own unfinished push
 
@@ -360,3 +333,14 @@ Paths: tests/test_factory_spike.py
 Cost: S
 Value: med
 Raised by: 584-spike-on-a-seed (contract)
+
+## [2026-12-26-23] [nit] check whether `_post_once()`'s `there()` skip is reachable, and remove it if not
+
+Left undone by 587-pin-what-no-test-proves, filed as a nit when it landed: `register_github._post_once()` (triage's verdict comment) keeps its own `sending` skip, `there()`, which reads `verdicts(home)`, a read of its own, not `plan()`'s view. 587 looked only at `_Run.once()`; whether `there()` can ever find what a lagging listing hides is unchecked.
+See .sdlc/work/587-pin-what-no-test-proves/notes.md in its commit.
+
+Theme: robustness
+Paths: scripts/register_github.py
+Cost: S
+Value: low
+Raised by: 587-pin-what-no-test-proves
