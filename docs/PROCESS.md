@@ -19,7 +19,7 @@ of building, by hand or by the factory, ends at the same ship and close. `/sdlc:
 flowchart TD
   update["/sdlc:update, when a session says a release is out<br/>calls: config, update<br/>runs: claude plugin update, per install"] --> wupdate["WAIT: /sdlc:update"]
   wupdate -->|restart Claude Code| setup
-  setup["/sdlc:setup, once a repo<br/>calls: config, readiness, drift, update --installed, record, setup-commit, reset, vet, tune, next-entry, inbox-commit<br/>writes: .sdlc/config.toml, the process and review docs, with tune seeds in the register"]
+  setup["/sdlc:setup, once a repo<br/>calls: config, readiness, drift, update --installed, record, setup-commit, reset, vet, tune, next-entry, inbox-commit, register<br/>writes: .sdlc/config.toml, the process and review docs, with tune seeds in the register; with register, moves the register to GitHub issues"]
   setup --> wsetup["WAIT: /sdlc:setup"]
   uninstall["/sdlc:uninstall<br/>calls: config, uninstall<br/>removes what setup wrote"] --> wuninstall["WAIT: /sdlc:uninstall"]
   seeds["inbox.md: seeds"] --> intent
@@ -357,4 +357,30 @@ stateDiagram-v2
     closed --> proposed: by hand
     merged --> [*]: setup-commit
     closed --> [*]: setup-commit
+```
+
+### A register move's pull request: `REGISTER_RECORD_LIFECYCLE`
+
+The same states and moves for a register moved to GitHub issues, one at a time and beside the
+other two, with `register` in `setup-commit`'s place. It is `proposed` while it waits, `stale` once
+the base branch moved or a run stopped, when `register` first brings the issues in line with the
+base branch's register and then makes its commit again on it, and `merged` or `closed` when GitHub
+says so.
+
+```mermaid
+stateDiagram-v2
+    proposed
+    stale
+    merged
+    closed
+    [*] --> proposed: register
+    stale --> proposed: register
+    proposed --> stale: by hand
+    proposed --> merged: by hand
+    stale --> merged: by hand
+    proposed --> closed: by hand
+    stale --> closed: by hand
+    closed --> proposed: by hand
+    merged --> [*]: register
+    closed --> [*]: register
 ```

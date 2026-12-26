@@ -46,8 +46,16 @@ The calls:
   may name, by id, why each retired entry went: `plan["reasons"]` (a `RETIRE_REASONS` word,
   closed as not planned) or `plan["taken"]` (the change's issue number, closed as completed). It
   sets `plan["issues"]`, what it wrote with each URL, `plan["unlinked"]`, each "blocked by" link
-  it couldn't set, and `plan["renamed"]`, R9's. `undo` does nothing: a filed issue isn't unfiled.
+  it couldn't set, and `plan["renamed"]`, R9's; with `plan["keep_ids"]`, a register move's (589),
+  it renames nothing and stops at such an id, naming both comments. `undo` does nothing: a filed
+  issue isn't unfiled.
 - `files(plan)`: always `{}`: no commit holds a register.
+
+A register moved here from its file (589) asks two more: `move_plan(home, text, retiring)`, what
+filing the file's `text` would do, read fresh, each entry `file`, `filed` (there word for word),
+`update` or `retire`, and its refusals; and `moving(home, ids)`, which records each id as the
+move's own (`move:<id>` in `REGISTER_SENDS`) before it is sent, so its later edit on the base
+branch is an `update`, never a clash.
 
 Two more readers, the retrospective's alone (590), outside that contract, never cached:
 `history(home, since)` reads every issue comment edited since `since` in one tracker call
@@ -909,6 +917,13 @@ def _renames(run: _Run, plan: dict) -> str | None:
         first = seen["entries"].get(i)
         if comment is None or first is None or first.get("comment") == comment:
             continue
+        if plan.get("keep_ids"):
+            return (
+                f"{i} is held on GitHub twice: by #{first['issue']}'s comment {first['comment']}, "
+                f"filed first, and by #{mine.get('number')}'s comment {comment}, which this move "
+                "filed. It is never renamed: retire the one that isn't the register's on GitHub, "
+                "then run it again"
+            )
         day = i.rpartition("-")[0]
         new = sdlc.next_entry_ids(run.home, day)[0]
         text = _chunks(plan["text"])[i].replace(f"[{i}]", f"[{new}]", 1)
@@ -922,6 +937,88 @@ def _renames(run: _Run, plan: dict) -> str | None:
         renamed[i] = new
     plan["renamed"] = renamed
     return None
+
+
+# ------------------------------------------------------------ a register moved here (589)
+
+
+def _reads_back(ident: str, chunk: str) -> str | None:
+    """Why entry `ident`'s text wouldn't read back from its comment by `view()`'s rules (past
+    `ENTRY_CAP` with its marker, a fence left open, a second entry), or None."""
+    found = _entry_of({"number": 0}, {"id": 0, "body": entry_comment(ident, chunk),
+                                      "association": "OWNER"})  # fmt: skip
+    if isinstance(found, tuple) and len(found) == 2 and found[1] == chunk:
+        return None
+    said = found if isinstance(found, str) else found[2] if len(found) > 2 else "its text changes"
+    said = said.replace(f"#0's comment 0 ({ident}) ", "").replace("#0's comment 0: ", "")
+    return f"{ident} wouldn't read back from its issue comment ({said}): mend it in the register"
+
+
+def move_plan(home: Path, text: str | None, retiring: bool = False) -> dict:
+    """What moving the file register `text` here does, GitHub read fresh (589): each entry in id
+    order under `entries`, with its `kind`, `title`, where it `goes` (`own issue`, or `Nits:
+    <theme>`) and its `action`: `file` (not here), `filed` (here word for word, a stopped run's),
+    `update` (here with other text, filed by a move, its `move:<id>` key says) or `retire` (filed by
+    a move and gone from `text` since, read only when `retiring`). Then `already`, the entries
+    here that `text` lacks, left alone; `refusals`, GitHub unreadable, each id another filed with
+    other text, and each entry that wouldn't read back; and what `write()`'s plan is made of:
+    `file` (the `filed` ones too, which a landing's plan skips), `update`, `retire` and the
+    `chunks` by id. Writes nothing but `REGISTER_CACHE`."""
+    home = sdlc.main_root(home)
+    out: dict = {"entries": [], "already": [], "refusals": [], "file": [], "update": [],
+                 "retire": [], "chunks": {}}  # fmt: skip
+    found = sorted(sdlc.parse_entries(text or ""), key=lambda e: _order(e["id"]))
+    chunks = _chunks(text or "")
+    try:
+        seen = view(fresh(home), adopting(home))
+    except OSError as e:
+        out["refusals"].append(f"{e}: nothing is filed until it can be")
+        return out
+    held = sends(home)
+    for e in found:
+        ident, chunk = e["id"], chunks[e["id"]]
+        on = seen["entries"].get(ident)
+        if on is None:
+            action = "file"
+        elif on["text"] == chunk:
+            action = "filed"
+        elif f"move:{ident}" in held:
+            action = "update"
+        else:
+            action = "clash"
+            out["refusals"].append(
+                f"{ident} is on GitHub already, on #{on['issue']}, with other text than the "
+                "register's, and this move didn't file it: retire one of the two, or give the "
+                "register's a new id from `next-entry`, then run it again"
+            )
+        kind = sdlc.entry_kind(e)
+        goes = f"Nits: {sdlc.entry_theme(e) or NO_THEME}" if kind == "nit" else "own issue"
+        out["entries"].append({"id": ident, "kind": kind, "title": e["title"], "goes": goes,
+                               "action": action})  # fmt: skip
+        if action in ("file", "update") and (why := _reads_back(ident, chunk)):
+            out["refusals"].append(why)
+        if action != "clash":
+            out["update" if action == "update" else "file"].append(ident)
+            out["chunks"][ident] = chunk
+    for ident in sorted(set(seen["entries"]) - set(chunks), key=_order):
+        on = seen["entries"][ident]
+        title = next(iter(sdlc.parse_entries(on["text"])), {}).get("title")
+        if retiring and f"move:{ident}" in held:
+            out["retire"].append(ident)
+            out["entries"].append({"id": ident, "kind": None, "title": title, "goes": None,
+                                   "action": "retire"})  # fmt: skip
+        else:
+            out["already"].append({"id": ident, "title": title, "issue": on["issue"]})
+    return out
+
+
+def moving(home: Path, ids: list[str]) -> None:
+    """Record each of `ids` as filed by a register move (589), `move:<id>`, before it is sent: what
+    tells the move's own entry, changed on the base branch since, from one someone else filed."""
+    held = sends(home)
+    for ident in ids:
+        held.setdefault(f"move:{ident}", {"state": "done"})
+    _save(sdlc.main_root(home), REGISTER_SENDS, held)
 
 
 # ------------------------------------------------------------ a seed's issue, a change's (R12, R13)

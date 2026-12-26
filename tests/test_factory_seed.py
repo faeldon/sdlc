@@ -2547,6 +2547,9 @@ NOTES_CODE = {
         "cmd_config", "filed_notes", "notes_paths", "remove_filed_notes", "cmd_inbox_commit",
         "cli_inbox_commit", "_inbox_commit", "cmd_take_notes", "cli_take_notes", "notes_to_return",
         "return_notes", "cmd_drop", "move_notes", "seed_notes", "cmd_entries", "cli_entries",
+        # A register's move to issues names the notes it leaves local, and its preview says so
+        # (589 R2, R14).
+        "_move_plan", "_move_preview",
     },
     ROOT / "scripts" / "closing.py": {"_step_remove_notes"},
     # The register on GitHub issues posts a seed's notes on its issue (558 R14).

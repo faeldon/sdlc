@@ -625,7 +625,9 @@ def test_a_leftover_file_is_named(tmp_path, gh, capsys, monkeypatch) -> None:
     _git(root, "commit", "-q", "-m", "an old register")
     assert sdlc.inbox_entries(root) == [], "never read as the register"
     said = [p["detail"] for p in sdlc.analyze(root)["problems"]]
-    assert any("still holds 4 entries" in p and "2026-12-24-21" in p for p in said), said
+    (line,) = [p for p in said if "still holds 4 entries" in p]
+    assert 'set [register] backend back to "file" on main' in line, line
+    assert "then run /sdlc:setup register" in line and "2026-12-24-21" not in line
     assert "still holds 4 entries" in _status(root, capsys, monkeypatch)
 
 

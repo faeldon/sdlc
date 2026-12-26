@@ -506,7 +506,7 @@ appended, under the next free id where theirs was taken meanwhile, and its ranki
 still there); it refuses a conflict, and never overwrites a commit somebody else pushed to its
 branch; once GitHub has merged it, it fast-forwards the local base branch and deletes the branch,
 committing nothing. One of each goes at a time. A closed one is begun afresh, its text kept at its
-ref. How far each got is in `sdlc-records.json` in the git common dir, and `/sdlc:status` says what
+ref. A register move (`/sdlc:setup register`) goes the same way, on `sdlc-register-<hex>`. How far each got is in `sdlc-records.json` in the git common dir, and `/sdlc:status` says what
 it waits on.
 
 **A retrospective's window.** One proposed this way carries `Sdlc-Counted: <sha>`, the base commit
@@ -1318,8 +1318,28 @@ only show read GitHub again at most every five minutes, and the board never asks
 as `status` last read it. Offline, `status` says how old the copy it shows is and why GitHub
 couldn't be reached, a write refuses, writing nothing, and `next-entry` gives no id. The
 issues filed this way are the register's, never intake's: triage passes over every one. When the
-base branch's `.sdlc/work/inbox.md` still holds entries, `status` and `vet` say how many and that
-moving them to issues is its own step; they are never read as the register.
+base branch's `.sdlc/work/inbox.md` still holds entries, `status` and `vet` say how many and the
+way on, a move: set `backend` back to `"file"` there, then run `/sdlc:setup register`. They are
+never read as the register.
+
+**Moving a register to GitHub issues: `/sdlc:setup register`.** A repo whose register is the file
+moves it with one yes. The question's preview names the repo the issues go on and lists every
+entry, where it goes and what is done with it, and says that each entry's text becomes a comment
+there, readable by anyone who can see the repo. `sdlc.py register --to github` then files every
+entry under its own id, so no `After:`, `Groups:`, `idea:`, `fixes:` or `entries.md` line changes,
+and makes the move's one commit on the base branch, `Move the register to GitHub issues`: the
+config's `[register] backend = "issues"`, its one line, and the file's removal, nothing else. The
+file and the setting never disagree there, and history keeps the file as it was. A move stopped
+part way commits nothing, and a rerun on the same yes files nothing twice. It refuses, before
+filing anything, a tracker that isn't GitHub, a register already on issues, a main checkout that
+isn't clean or on the base branch, an id GitHub holds with other text and an entry that wouldn't
+read back; and it never renames an entry. Where the base branch's `[git] land` is `"pr"`, the
+commit goes on a branch of its own, `sdlc-register-<hex7>`, through a pull request, and a later
+`/sdlc:setup register` brings it in once merged. While it waits, an entry the base branch gains,
+changes or loses is filed, updated or retired on GitHub after the question is asked again, and
+the commit is made again on that base. A seed's design notes kept in
+`.sdlc/reports/notes/<id>.md` stay local: the move posts none, and `entries --notes` reads that
+file when the seed's issue holds no notes.
 
 **Design notes, kept when an entry is filed.** An entry is short and committed; the discussion
 behind it is neither. When there is more than the entry says, `/sdlc:idea` and `/sdlc:bug` draft

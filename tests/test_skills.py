@@ -973,7 +973,9 @@ def test_only_the_named_steps_push() -> None:
     assert _callers_of(sources, "_leave_proposal") == {"cmd_release"}
     assert _callers_of(sources, "_push_record") == {"_propose_record", "_refresh_record"}
     assert _callers_of(sources, "_drop_record_branch") == {"_propose_record", "_finish_record"}
-    assert _callers_of(sources, "_record_pr") == {"_retro_commit", "cmd_setup_commit"}
+    assert _callers_of(sources, "_record_pr") == {
+        "_retro_commit", "cmd_setup_commit", "cmd_register_move",
+    }  # fmt: skip
 
     # Close pushes in its own `push` step (172), which only its run of the steps calls, once
     # `_close_preview()` has read `git.push` through `_push_plan()`. Release pushes the tags of one

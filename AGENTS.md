@@ -234,7 +234,9 @@ code that commits the register alone, always on the base branch in the main chec
 never rides on a change's branch, where a drop would lose it and every landing would conflict on it.
 Release, publish and measuring never read it. What ship and the factory's landing file or retire is
 held in the change's `entries.md` (`held_entries()`) until close files it; design notes are never
-in it (`FILED_NOTES`). REFERENCE.md, *`.sdlc/work/` and worktrees*.
+in it (`FILED_NOTES`). `/sdlc:setup register` moves a file register to issues under the same ids,
+and its one commit (`cmd_register_move()`) sets the backend and removes the file together.
+REFERENCE.md, *`.sdlc/work/` and worktrees*.
 
 **Intake: `recorded_issues()`.** Each issue the repo records has exactly one record (an entry's
 `Issue:` line, a change's `closes:` line, or an `Sdlc-Triaged:` trailer, on issues a comment,
@@ -388,11 +390,11 @@ Changing a skill or the script usually means satisfying these, so know them befo
   release's `_propose_release()` and `_drop_release_branch()`, for `sdlc-release` alone, which the
   second deletes: once a release has merged, or, in the local release made after its pull request
   was closed unmerged (`_leave_proposal()`), when `git.push` names release and the question named
-  the deletion; and by `_push_record()` and `_drop_record_branch()`, for a retrospective's or a
-  setup refresh's own branch alone (`RECORD_BRANCH_RE`), which the second deletes once merged, or
-  as a new one replaces one closed unmerged, only while it holds the commit pushed there. Each
-  names in its lease the exact commit expected there, and the base branch is always refused. Ship
-  never pushes.
+  the deletion; and by `_push_record()` and `_drop_record_branch()`, for a retrospective's, a
+  setup refresh's or a register move's own branch alone (`RECORD_BRANCH_RE`), which the second
+  deletes once merged, or as a new one replaces one closed unmerged, only while it holds the
+  commit pushed there. Each names in its lease the exact commit expected there, and the base
+  branch is always refused. Ship never pushes.
 - **Narrow `allowed-tools`** (`tests/test_skills.py`): a skill's `allowed-tools` *grants* each tool
   without a prompt for the turn that runs it; it restricts nothing. So no skill lists plain `Bash`:
   each lists a `Bash(...)` rule per command it runs, written exactly as the skill runs it (quotes

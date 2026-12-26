@@ -5803,24 +5803,26 @@ def release_said(home: Path, trunk: str | None) -> dict | None:
             "url": entry.get("url")}  # fmt: skip
 
 
-# The retrospective and the setup refresh landing through a pull request (554), at most one of each,
-# under `retro` and `setup`, in the git common dir: `branch`, its own on the remote, and `subject`;
-# `made`, the commit first made of the checkout's files, and `cleared`, whether those were put back;
+# The retrospective, the setup refresh and the register move landing through a pull request (554,
+# 589), at most one of each, under `retro`, `setup` and `register`, in the git common dir:
+# `branch`, its own on the remote, and `subject`; `made`, the commit first made of the checkout's
+# files, and `cleared`, whether those were put back;
 # `commit` and `base`, the commit now, and the base branch's it sits on; `pushed`, the sha last
 # pushed to `branch`; `told`, the commit the pull request was last told of, and `text`, a hash of
 # what it says; `number` and `url`, the pull request; `approved`, the key of what the yes covered;
-# `seen`, the tracker's last answer and when. Written by `retro-commit` and `setup-commit` alone,
-# under `_main_lock()`, and gone once merged; `status`, `readiness` and the nudge only read it.
+# `seen`, the tracker's last answer and when; and a move's `terms`, what its yes was given on.
+# Written by `retro-commit`, `setup-commit` and `register` alone, under `_main_lock()`, and gone
+# once merged; `status`, `readiness` and the nudge only read it.
 RECORDS = "sdlc-records.json"
 RECORD_KEY_HELP = (
     "the key `--check` gave with what its question named, where the commit goes through a pull "
     "request"
 )
 # The skill that moves each kind on.
-RECORD_STEPS = {"retro": "/sdlc:retro", "setup": "/sdlc:setup"}
+RECORD_STEPS = {"retro": "/sdlc:retro", "setup": "/sdlc:setup", "register": "/sdlc:setup register"}
 # The branch each is pushed as, its hex from the first commit made of it, so no two clones share
 # one. Never a local branch: `PROPOSED_REF` keeps its commit.
-RECORD_BRANCH_RE = re.compile(r"sdlc-(?:retro-\d{4}-\d{2}-\d{2}|setup)-[0-9a-f]{7}")
+RECORD_BRANCH_RE = re.compile(r"sdlc-(?:retro-\d{4}-\d{2}-\d{2}|setup|register)-[0-9a-f]{7}")
 
 
 def record_proposals(home: Path) -> dict[str, dict]:
@@ -11603,8 +11605,8 @@ def register_of(root: Path):
 
 def leftover_register(root: Path) -> str | None:
     """With the register on issues, what the base branch's `.sdlc/work/inbox.md` still holds, as
-    one line naming the move (2026-12-24-21); None when it holds no entry (558 R19). Never read
-    as the register."""
+    one line naming the way on, a move (589 R13); None when it holds no entry (558 R19), as after a
+    move, which removes the file. Never read as the register."""
     home = main_root(root)
     trunk = load_config(home)[0]["git"]["base"]
     try:
@@ -11616,9 +11618,368 @@ def leftover_register(root: Path) -> str | None:
         return None
     return (
         f"{trunk}'s {work_rel(home)}/{register_path(work_dir(home)).name} still holds {count} "
-        f"entr{'y' if count == 1 else 'ies'} the register on GitHub issues doesn't read: moving "
-        "them to issues is its own step (2026-12-24-21)"
+        f"entr{'y' if count == 1 else 'ies'} the register on GitHub issues doesn't read: to move "
+        f'them there, set [register] backend back to "file" on {trunk}, then run /sdlc:setup '
+        "register"
     )
+
+
+# ---------------------------------------------------------------- moving the register (589)
+
+REGISTER_TABLE_RE = re.compile(r"^\s*\[\s*register\s*\]\s*(?:#.*)?$")
+TABLE_START_RE = re.compile(r"^\s*\[")
+BACKEND_LINE_RE = re.compile(r"^(\s*backend\s*=\s*)(\"[^\"]*\"|'[^']*'|[^\s#]+)(.*)$", re.S)
+
+
+def _backend_edit(text: str) -> tuple[str | None, str | None]:
+    """(`text`, a `.sdlc/config.toml`, with `[register] backend = "issues"`, why not): the
+    `backend =` line under its `[register]` table replaced, its comment kept, or added right under
+    the table's heading, or the table appended when there is none, every other byte kept, line
+    endings included (589 R10). Refused unless what it gives parses to the same config with only
+    `register.backend` changed, as a dotted or an inline `register` would not."""
+    where = f"{HOST_DIR}/config.toml"
+    try:
+        was = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        return None, f"{where} doesn't parse, so it isn't edited: {e}"
+    eol = "\r\n" if "\r\n" in text else "\n"
+    lines = text.splitlines(keepends=True)
+    head = next(
+        (n for n, line in enumerate(lines) if REGISTER_TABLE_RE.match(line.rstrip("\r\n"))), None
+    )
+    if head is None:
+        tail = text if not text or text.endswith("\n") else text + eol
+        made = f'{tail}{eol if tail else ""}[register]{eol}backend = "issues"{eol}'
+    else:
+        end = next((n for n in range(head + 1, len(lines)) if TABLE_START_RE.match(lines[n])),
+                   len(lines))  # fmt: skip
+        at = next((n for n in range(head + 1, end) if BACKEND_LINE_RE.match(lines[n])), None)
+        if at is None:
+            if not lines[head].endswith("\n"):
+                lines[head] += eol
+            lines.insert(head + 1, f'backend = "issues"{eol}')
+        else:
+            m = BACKEND_LINE_RE.match(lines[at])
+            lines[at] = f'{m.group(1)}"issues"{m.group(3)}'
+        made = "".join(lines)
+    try:
+        now = tomllib.loads(made)
+    except tomllib.TOMLDecodeError:
+        now = None
+    if now != {**was, "register": {**(was.get("register") or {}), "backend": "issues"}}:
+        return None, (
+            f'{where} can\'t be given backend = "issues" by one line, as its register table is '
+            "written: make it a `[register]` table, commit that, and run it again"
+        )
+    return made, None
+
+
+MOVE_SUBJECT = "Move the register to GitHub issues"
+# Where a move's preview, cut past `PREVIEW_LINES`, says the rest is.
+MOVE_CHECK = "the `register --to github --check` output"
+
+
+def _shown_text(home: Path, ref: str, path: str) -> str | None:
+    """The text of `path` at `ref`, every byte kept; None with none there."""
+    made = subprocess.run(["git", "-C", str(home), "show", f"{ref}:{path}"],
+                          capture_output=True, env=git_env())  # fmt: skip
+    return made.stdout.decode("utf-8") if made.returncode == 0 else None
+
+
+def _move_plan(home: Path, text: str | None, retiring: bool = False) -> dict:
+    """`register_github.move_plan()` of the register `text`, with the seeds whose design notes are
+    kept locally under `notes` (R14): they stay local, and the preview says so."""
+    out = register_github.move_plan(home, text, retiring)
+    kept = [e["id"] for e in out["entries"] if e["action"] != "retire"]
+    out["notes"] = [i for i in kept if read_notes(filed_notes(home, i))]
+    return out
+
+
+def _move_terms(plan: dict, config: str) -> dict:
+    """What a yes to a move is given on, for its key: each entry it moves and its text, and the
+    config it commits; never which of them are filed yet, so a rerun keeps its key."""
+    texts = sorted([i, plan["chunks"][i]] for i in (*plan["file"], *plan["update"]))
+    named = json.dumps([texts, config], ensure_ascii=False).encode("utf-8")
+    return {"register": hashlib.sha256(named).hexdigest()[:16]}
+
+
+def _move_repo(home: Path, cfg: dict) -> str:
+    """The `owner/name` the move's issues go on, by the remote's URL, as the tracker reads one."""
+    url = _git(home, "remote", "get-url", cfg["release"]["remote"]) or ""
+    found = tracker(home, {**cfg, "archive": {**cfg["archive"], "target": "github"}})
+    page = found.issues_url(url) if hasattr(found, "issues_url") else None
+    return "/".join(page.removesuffix("/issues/").split("/")[-2:]) if page else "GitHub"
+
+
+def _move_preview(report: dict, repo: str, commit: str) -> str:
+    """What a yes to a move is shown (R2): where the entries go and who reads them, that the local
+    notes stay, the commit and its config edit, then every entry; cut past `PREVIEW_LINES`."""
+    notes = f" ({', '.join(report['notes'])})" if report["notes"] else ""
+    lines = [
+        f"Issues on: {repo}",
+        f"Each entry's text becomes a comment on an issue there, readable by anyone who can see "
+        f"{repo}: everyone, if it is public.",
+        f"Design notes kept locally stay local{notes}: nothing posts them.",
+        commit,
+        "",
+        *report["config"].splitlines(),
+        "",
+        "Entries:" if report["entries"] else "Entries: none",
+        *(f"- {e['id']} [{e['kind'] or 'retired'}] {e['title']}"
+          + (f" → {e['goes']}: {e['action']}" if e["goes"] else ": retire")
+          for e in report["entries"]),
+        *(f"- {e['id']} {e['title']}: on #{e['issue']} already, left as it is"
+          for e in report["already"]),
+    ]  # fmt: skip
+    return _preview_cut("\n".join(lines), MOVE_CHECK)
+
+
+def _move_count(plan: dict) -> str:
+    """What a move's question says it files."""
+    n = len(plan["file"]) + len(plan["update"])
+    return f"file {n} entr{'y' if n == 1 else 'ies'}" if n else "file nothing"
+
+
+def _move_file(home: Path, plan: dict, reasons: dict | None = None) -> str | None:
+    """Make GitHub hold `plan`'s entries, each under its own id (589 R5): through
+    `register_github.plan()`, as a landing reads a rerun, and `write()`, which never renames one
+    here (`keep_ids`, R8). Each id is recorded as this move's (`move:<id>`) before it is sent.
+    Why it stopped, or None."""
+    if not (plan["file"] or plan["update"] or plan["retire"]):
+        return None
+    edits = register_edits(retire=plan["retire"], update=plan["update"], file=plan["file"],
+                           chunks=plan["chunks"])  # fmt: skip
+    try:
+        planned = register_github.plan(home, edits, landing=True)
+    except OSError as e:
+        return str(e)
+    if planned["refusals"]:
+        return "; ".join(planned["refusals"])
+    planned.update(keep_ids=True, reasons=reasons or {})
+    register_github.moving(home, plan["file"])
+    return register_github.write(home, planned)[1]
+
+
+def _move_commit(home: Path, report: dict, made: str, paths: list[str]) -> int:
+    """The move's one commit, on the base branch here (R5): the config as `made` and the register
+    removed, only those paths, put back as `HEAD` has them when git refuses it."""
+    conf = Path(home, HOST_DIR, "config.toml")
+    conf.write_bytes(made.encode("utf-8"))
+    for path in paths[1:]:
+        (home / path).unlink(missing_ok=True)
+    report["commit"] = paths
+    code = _setup_commit(home, report)
+    if code:
+        _git(home, "--literal-pathspecs", "checkout", "-q", "HEAD", "--", *paths)
+    return code
+
+
+def _move_record(
+    home: Path, cfg: dict, report: dict, repo: str, check_only: bool, approved: str | None
+):
+    """A register move through a pull request (R12), as `closing`'s record steps take it: a record
+    of kind `register` whose `prepare()` reads the remote's base branch's register, whose
+    `before()` brings GitHub in line with it (filing, updating, and retiring what the base branch
+    has dropped since this move filed it, naming the commit that did) and, for a new one, writes
+    the config's edit and the register's removal in the checkout, whose `remade()` builds a commit
+    made again from that base's tree, and whose `shown()` words its question."""
+    trunk = cfg["git"]["base"]
+    reg, conf = f"{work_rel(home)}/{INBOX}", f"{HOST_DIR}/config.toml"
+    r = closing._RecordPr(home, cfg, "register", report["land"], check_only, approved, report)
+    r.subject = MOVE_SUBJECT
+    tracked = _git(home, "cat-file", "-e", f"HEAD:{reg}") is not None
+    r.paths = [conf, *([reg] if tracked else [])]
+    report.update(done=[])
+    held: dict = {}
+
+    def prepare() -> list[str]:
+        if not r.fresh:
+            r.paths = []  # one in flight holds its files in its commit, never in the checkout
+        if _git(home, "cat-file", "-e", f"{r.tip}^{{commit}}") is None:
+            return [
+                f"{r.remote}'s {trunk} is at {r.tip[:7]}, which this clone hasn't fetched, so its "
+                f"register can't be read: `git fetch {r.remote}`, then run it again"
+            ]
+        text = register_file.read(home, r.tip)
+        was = _shown_text(home, r.tip, conf) or ""
+        made, why = _backend_edit(was)
+        plan = _move_plan(home, text, retiring=True)
+        report.update({k: plan[k] for k in ("entries", "already", "notes")})
+        report["config"] = "".join(difflib.unified_diff(
+            was.splitlines(keepends=True), (made or was).splitlines(keepends=True),
+            f"a/{conf}", f"b/{conf}",
+        ))  # fmt: skip
+        held.update(plan=plan, made=made)
+        found = plan["refusals"] + ([why] if why else [])
+        if not found:
+            r.terms = _move_terms(plan, made)
+        return found
+
+    def before() -> str | None:
+        plan = held["plan"]
+        reasons = {
+            i: f"removed from {trunk}'s register in "
+            + (_git(home, "log", "-1", "--format=%h", "-S", f"## [{i}]", r.tip, "--", reg) or "?")
+            for i in plan["retire"]
+        }
+        if why := _move_file(home, plan, reasons):
+            return (f"filing stopped: {why}. Nothing is proposed, and {trunk}'s {reg} is still the "
+                    "register: run it again, which files nothing twice")  # fmt: skip
+        if r.fresh:
+            Path(home, conf).write_bytes(held["made"].encode("utf-8"))
+            (home / reg).unlink(missing_ok=True)
+        return None
+
+    def shown(question: str, preview: str) -> tuple[str, str]:
+        plan = held.get("plan")
+        if plan is None:
+            return question, preview
+        count = _move_count(plan) + (f", retire {len(plan['retire'])}" if plan["retire"] else "")
+        if r.fresh:
+            clause = closing._record_clause(r).replace(
+                "commit them as", f"commit the config's edit and {reg}'s removal as", 1
+            )
+            question = f"{MOVE_SUBJECT}: {count} on {repo} as issues, then {clause}? (yes / no)"
+            line = (f'Proposed: "{MOVE_SUBJECT}" on a branch of its own, into {trunk}, setting '
+                    f'[register] backend = "issues" and removing {reg}')  # fmt: skip
+        else:
+            question = (
+                f"{MOVE_SUBJECT}: {count} on {repo} as {trunk}'s register now has them, "
+                f"then {question[0].lower()}{question[1:]}"
+            )
+            line = f"Goes on with {r.entry.get('url') or r.entry['branch']}"
+        return question, _move_preview(report, repo, line)
+
+    r.prepare, r.before, r.shown = prepare, before, shown
+    r.remade = lambda: {conf: held["made"], reg: None}
+    return r
+
+
+def cmd_register_move(
+    root: Path, to: str = "github", check_only: bool = False, approved: str | None = None
+) -> int:
+    """Move the base branch's register file to GitHub issues behind one yes (589): every entry
+    filed under its own id through `register_github`, then one commit, `MOVE_SUBJECT`, of the
+    config with `[register] backend = "issues"` (`_backend_edit()`) and the register file removed,
+    on the base branch here, or proposed through a pull request of its own where the base branch's
+    `[git] land` is `"pr"` (`closing._record_pr()`, a record of kind `register`).
+
+    Every refusal comes before the first write: a tracker that isn't GitHub, a register already
+    on issues with no move in flight, a main checkout that isn't clean or on the base branch, a
+    run from a change's worktree, GitHub unreadable, an id GitHub holds with other text this move
+    didn't file, and an entry that wouldn't read back. `--check` writes nothing but
+    `REGISTER_CACHE`: what it moves, where, the config's diff, the question and the key its yes
+    covers (`approves`), which the run takes back in `approved`. A run holds `_main_lock()` from
+    GitHub's fresh read to the commit, and a rerun after a stop files nothing twice
+    (`REGISTER_SENDS`)."""
+    home = main_root(root)
+    cfg = load_config(home)[0]
+    trunk = cfg["git"]["base"]
+    reg, conf = f"{work_rel(home)}/{INBOX}", f"{HOST_DIR}/config.toml"
+    report: dict = {"subject": MOVE_SUBJECT, "land": None, "entries": [], "already": [],
+                    "notes": [], "config": "", "refusals": [], "question": None, "preview": None,
+                    "approves": None, "sha": None}  # fmt: skip
+    refusals = report["refusals"]
+
+    def emit(code: int) -> int:
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+        return code
+
+    if to != "github":
+        refusals.append(f"the register moves only to github, not {to!r}")
+    if root.resolve() != home.resolve():
+        refusals.append(f"run it from the main checkout ({home}), not a change's worktree")
+    if why := trunk_refusal(home, trunk, cfg["git"]["base_source"]):
+        refusals.append(why)
+    elif _git(home, "branch", "--show-current") != trunk:
+        refusals.append(f"the main checkout ({home}) isn't on {trunk}")
+    base = base_config(home)
+    in_flight = "register" in record_proposals(home)
+    if (target := base["archive"]["target"]) != "github":
+        refusals.append(f"{trunk}'s archive.target is {target!r}: the register moves only to "
+                        'GitHub issues, which need archive.target = "github"')  # fmt: skip
+    elif base["register"]["backend"] == "issues" and not in_flight:
+        refusals.append(f'{trunk}\'s [register] backend is "issues" already: the register is on '
+                        "GitHub issues")  # fmt: skip
+    # What a proposal that stopped before putting the checkout back left is its own (R12).
+    left = (record_proposals(home).get("register") or {}).get("cleared") is False
+    status = [(xy, p) for xy, p in _status_entries(home) if not (left and p in (reg, conf))]
+    if any(xy != "??" or p in (reg, conf) for xy, p in status):
+        refusals.append(f"the main checkout ({home}) has uncommitted changes: commit them or set "
+                        "them aside, and run it again")  # fmt: skip
+    land = report["land"] = _base_land(home, cfg)
+    if refusals:
+        return emit(1)
+    repo = _move_repo(home, cfg)
+    r = None
+    if land != LAND_MODES[0] or in_flight:
+        r = _move_record(home, cfg, report, repo, check_only, approved)
+        with nullcontext() if check_only else closing._main_lock(home):
+            code = closing._record_pr(r, [], [])
+        if code is not None:
+            if code and not check_only and (r.entry or {}).get("cleared") is not False:
+                # What `before()` wrote and no commit kept goes back as `HEAD` has it.
+                _git(home, "--literal-pathspecs", "checkout", "-q", "HEAD", "--", *r.paths)
+            _BASE_CONFIGS.clear()
+            return code
+        for key in ("done", "state", "pr", "skipped", "asks"):
+            report.pop(key, None)
+        report["land"] = land
+    with nullcontext() if check_only else closing._main_lock(home):
+        text = register_file.read(home, f"refs/heads/{trunk}")
+        was = _shown_text(home, f"refs/heads/{trunk}", conf) or ""
+        made, why = _backend_edit(was)
+        plan = _move_plan(home, text)
+        refusals += plan["refusals"] + ([why] if why else [])
+        report.update({k: plan[k] for k in ("entries", "already", "notes")})
+        report["config"] = "".join(difflib.unified_diff(
+            was.splitlines(keepends=True), (made or was).splitlines(keepends=True),
+            f"a/{conf}", f"b/{conf}",
+        ))  # fmt: skip
+        if refusals:
+            return emit(1)
+        terms = {**_move_terms(plan, made), "land": land, "base": trunk, "subject": MOVE_SUBJECT}
+        key = hashlib.sha256(json.dumps(terms, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+        tracked = _git(home, "cat-file", "-e", f"HEAD:{reg}") is not None
+        if check_only:
+            gone = f" and removing {reg}" if tracked else ""
+            commit = (f'Commit: "{MOVE_SUBJECT}" on {trunk}, setting [register] backend = '
+                      f'"issues"{gone}')  # fmt: skip
+            report.update(
+                question=f"{MOVE_SUBJECT}: {_move_count(plan)} on {repo} as issues, then commit "
+                f'"{MOVE_SUBJECT}" on {trunk}, setting [register] backend = "issues"{gone}? '
+                "(yes / no)",
+                preview=_move_preview(report, repo, commit),
+                approves=key,
+            )
+            return emit(0)
+        if approved != key:
+            refusals.append("no yes covers this register as it is now: the register, the config "
+                            "or where it lands changed since the question, or none was asked. "
+                            "Run `register --to github --check` and ask again")  # fmt: skip
+            return emit(1)
+        if why := _move_file(home, plan):
+            refusals.append(
+                f"filing stopped: {why}. Nothing is committed, and {trunk}'s {reg} is still the "
+                "register: run it again, which files nothing twice"
+            )
+            return emit(1)
+        code = _move_commit(home, report, made, [conf, *([reg] if tracked else [])])
+        if code == 0 and r is not None:
+            closing._leave_record(r, report)
+    _BASE_CONFIGS.clear()
+    return emit(code)
+
+
+@command(
+    "register",
+    "move the base branch's register file to GitHub issues, behind one yes",
+    arg("--to", required=True, choices=["github"], help="where the register goes: github"),
+    arg("--check", action="store_true", help="write nothing: what it moves, and its question"),
+    arg("--approved", help="the key `--check` printed with the question the person said yes to"),
+)
+def cli_register(root: Path, home: Path, args) -> int:
+    return cmd_register_move(root, args.to, args.check, args.approved)
 
 
 def _load_updates():
@@ -12991,10 +13352,11 @@ def cli_inbox_commit(root: Path, home: Path, args) -> int:
 
 def seed_notes(home: Path, ident: str) -> str:
     """Seed `ident`'s design notes, wherever its register keeps them: on its issue, with the
-    register on GitHub issues (558 R14), read fresh, else the filed file; "" with none. Raises
-    `OSError` when GitHub can't answer."""
-    if register_of(home) is register_github:
-        return register_github.notes_of(home, ident)
+    register on GitHub issues (558 R14), read fresh, or the filed file when the issue holds none, as
+    a seed whose register was moved there keeps them (589 R14); else the filed file; "" with none.
+    Raises `OSError` when GitHub can't answer."""
+    if register_of(home) is register_github and (posted := register_github.notes_of(home, ident)):
+        return posted
     return read_notes(filed_notes(home, ident))
 
 
@@ -16539,6 +16901,8 @@ def print_status(a: dict) -> None:
         print(f"\n■ Retro: {proposed['line']}")
     elif due and due["due"]:
         print(f"\n■ Retro due: {'; '.join(due['why'])}  /sdlc:retro")
+    if moving := a.get("register_move"):  # a register move in flight (589 R12)
+        print(f"\n■ Register move: {moving['line']}")
 
     print(f"\n■ Problems: {len(a['problems'])}")
     if not a["problems"]:
@@ -16791,6 +17155,7 @@ def cli_status(root: Path, home: Path, args) -> int:
     a["release_due_after"] = (rel_cfg["due_after_changes"], rel_cfg["due_after_days"])
     a["retro_due"] = retro_due(home, cfg)
     a["retro_said"] = record_said(home, a["trunk"], "retro")
+    a["register_move"] = record_said(home, a["trunk"], "register")
     a["unpushed"] = _nudge(home, cfg)
     a["cases_nudge"] = cases_nudge(_cases_report(home, None))
     # Here, not in `analyze()`: `vet` never reads the registers for what comes next.

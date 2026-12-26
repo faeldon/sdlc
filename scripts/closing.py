@@ -2983,7 +2983,7 @@ def _push_change(
     main: Path, remote: str, branch: str, sha: str, expected: str | None, trunk: str
 ) -> str | None:
     """Push the commit `sha` to a change's own branch on the remote, to the release's
-    (`sdlc.RELEASE_BRANCH`) or to a retrospective's or a setup refresh's
+    (`sdlc.RELEASE_BRANCH`) or to a retrospective's, a setup refresh's or a register move's
     (`sdlc.RECORD_BRANCH_RE`), or with an empty `sha` delete that branch; why not, or None. The
     plugin's only forced push, and only this far: with a lease naming the exact commit expected
     there (`expected`, None for no branch yet), so a commit anyone else pushed since is refused and
@@ -4521,7 +4521,8 @@ def _ask_release(r: _ReleasePr, names: list[str]) -> int:
 
 # ---------------------------------------------------------------- a record through a pull request
 #
-# `[git] land = "pr"` (554): a retrospective and a setup refresh, one path for both. The commit is
+# `[git] land = "pr"` (554): a retrospective, a setup refresh and a register move (589), one path
+# for all three. The commit is
 # made off the checkout, from the files the skill wrote there, and pushed to a branch of its own;
 # `sdlc.PROPOSED_REF` keeps it, and `sdlc.RECORDS` how far it got. Both are written before a file is
 # put back, so what was approved is always in the checkout or under that ref. The merged commit is
@@ -4532,12 +4533,20 @@ COUNTED = "Sdlc-Counted"
 
 
 class _RecordPr:
-    """What the steps of a retrospective or a setup refresh through a pull request share, under the
-    names of `_Close` that the readers of a base branch and its remote ask for: `of` is which of the
-    two, never `kind`, which is a close's (`shipped` or `dropped`) wherever this file reads it. The
-    command that hands it over sets what a new one is made of: `subject`, the `paths` changed in the
-    checkout, `build`, giving the files only the commit holds (the report), and the `drafts` read
-    into those, which go once the commit is kept."""
+    """What the steps of a retrospective, a setup refresh or a register move through a pull request
+    share, under the names of `_Close` that the readers of a base branch and its remote ask for:
+    `of` is which of them, never `kind`, which is a close's (`shipped` or `dropped`) wherever this
+    file reads it. The command that hands it over sets what a new one is made of: `subject`, the
+    `paths` changed in the checkout, `build`, giving the files only the commit holds (the report),
+    and the `drafts` read into those, which go once the commit is kept.
+
+    A register move (589) sets three more. `prepare()`, run once the remote's base is known and
+    unless the record is to be finished, reads that base's register and sets `terms`, what its yes
+    is given on, folded into the key and kept in the record; it gives the refusals. `before()`, run
+    after the yes and before the commit is made or made again, brings GitHub in line with that
+    register: why not, or None. `remade()` gives the files a commit made again on the newer base
+    holds, built on that base's tree in place of git's three-way merge. `shown(question, preview)`
+    gives the question and the preview `--check` asks in their place."""
 
     def __init__(
         self, main: Path, cfg: dict, kind: str, land: str, check_only: bool, asked: str | None,
@@ -4559,6 +4568,11 @@ class _RecordPr:
         self.drafts: list[str] = []
         # A retrospective's `Sdlc-Seeds:` line on a register on issues (590 R10), or None.
         self.seeds: str | None = None
+        self.terms: dict = {}
+        self.prepare: Callable[[], list[str]] | None = None
+        self.before: Callable[[], str | None] | None = None
+        self.remade: Callable[[], dict[str, str | None]] | None = None
+        self.shown: Callable[[str, str], tuple[str, str]] | None = None
 
     @property
     def table(self) -> dict:
@@ -4614,8 +4628,14 @@ def _record_pr(r: _RecordPr, refused: list[str], unfit: list[str]) -> int | None
     moved = r.tip != entry.get("base") or sdlc.record_unfinished(entry)
     r.stands = sdlc.run_records.record_state(r.entry, said, moved)
     r.report["state"] = r.stands
-    r.key = _commands_key({"kind": r.of, "base": r.trunk, "remote": r.remote,
-                           "subject": r.subject if r.fresh else entry["subject"]})  # fmt: skip
+    if r.prepare is not None:
+        if r.stands in r.table["finishes"]:
+            r.terms = dict(entry.get("terms") or {})
+        elif refusals := r.prepare():
+            return _refuse(r, *refusals)
+    subject = r.subject if r.fresh else entry["subject"]
+    r.key = _commands_key({"kind": r.of, "base": r.trunk, "remote": r.remote, "subject": subject,
+                           **r.terms})  # fmt: skip
     if r.stands in r.table["finishes"]:
         return _finish_record(r)
     if r.fresh:
@@ -4726,6 +4746,11 @@ def _record_agreed(r: _RecordPr) -> bool:
     return r.asked == r.key or (not r.fresh and (r.entry or {}).get("approved") == r.key)
 
 
+def _approved(r: _RecordPr) -> dict:
+    """What the record keeps of the yes this run carries: its key, and what it was given on."""
+    return {"approved": r.key, **({"terms": r.terms} if r.terms else {})}
+
+
 def _unagreed(r: _RecordPr) -> int:
     return _refuse(r, f"no yes covers this: `sdlc.py {r.of}-commit --check` words what it does, "
                       "and the key it prints goes in --approved")  # fmt: skip
@@ -4823,6 +4848,9 @@ def _remake_record(r: _RecordPr, commit: str, base: str) -> tuple[str, str | Non
     main = r.main
     if why := _other_retrospective(r, base):
         return "", why
+    if r.remade is not None:
+        tree, why = _tree_with(main, r.tip, r.remade())
+        return ("", why) if why else _remade_on_tip(r, commit, tree)
     side, register = commit, {}
     if r.of == "retro":
         side, register, why = _replayed_register(r, commit, base)
@@ -4840,6 +4868,13 @@ def _remake_record(r: _RecordPr, commit: str, base: str) -> tuple[str, str | Non
     tree, why = _tree_with(main, tree, register)
     if why:
         return "", why
+    return _remade_on_tip(r, commit, tree)
+
+
+def _remade_on_tip(r: _RecordPr, commit: str, tree: str) -> tuple[str, str | None]:
+    """(`tree` committed on the base branch's tip with `commit`'s message and author, why not), or
+    why not when the tip holds all of it already."""
+    main = r.main
     if tree == sdlc._git(main, "rev-parse", f"{r.tip}^{{tree}}"):
         way = "" if r.fresh else f": close {r.entry.get('url') or 'its pull request'} on GitHub"
         return "", f"{r.trunk} holds all it changes already, so nothing is left to propose{way}"
@@ -5000,6 +5035,8 @@ def _propose_record(r: _RecordPr, unfit: list[str]) -> int:
         return _ask_record(r, names) if r.check_only else _emit(report, 1)
     if not _record_agreed(r):
         return _unagreed(r)
+    if r.before is not None and (why := r.before()):
+        return _refuse(r, why)
     made, texts, why = _record_commit(r, head)
     commit, why = (made, why) if why or r.tip == head else _remake_record(r, made, head)
     if why:
@@ -5011,8 +5048,8 @@ def _propose_record(r: _RecordPr, unfit: list[str]) -> int:
     kept = _save_record(
         r, branch="-".join(["sdlc", r.of, *day, made[:7]]), subject=r.subject, base=r.tip,
         commit=commit, made=made, paths=r.paths, files=sorted({*r.paths, *texts}),
-        drafts=r.drafts, cleared=False, approved=r.key, number=None, url=None, pushed=None,
-        told=None, text=None, seen={},
+        drafts=r.drafts, cleared=False, number=None, url=None, pushed=None, told=None, text=None,
+        seen={}, **_approved(r),
     )  # fmt: skip
     if kept:
         return _refuse(r, kept)
@@ -5075,6 +5112,8 @@ def _refresh_record(r: _RecordPr) -> int:
         return _emit(report, 1)
     if not _record_agreed(r):
         return _unagreed(r)
+    if moved and r.before is not None and (why := r.before()):
+        return _refuse(r, why)
     if moved:
         commit, why = _remake_record(r, entry["commit"], entry["base"])
         why = why or _save_record(r, commit=commit, base=r.tip)
@@ -5094,7 +5133,7 @@ def _push_record(r: _RecordPr) -> int:
             return _refuse(r, f"pushing {branch} failed: {err}. Nothing is lost: run {r.skill} "
                               "again once the cause is fixed", *_record_foreign(r))  # fmt: skip
         r.report["done"].append("push branch")
-    if err := _save_record(r, pushed=commit, approved=r.key):
+    if err := _save_record(r, pushed=commit, **_approved(r)):
         return _refuse(r, err)
     return _tell_record(r)
 
@@ -5126,7 +5165,7 @@ def _tell_record(r: _RecordPr) -> int:
 
 def _record_text(r: _RecordPr) -> str:
     """The pull request's text, from the commit it proposes: how to merge it, then a retrospective's
-    report or a setup's files, no closing keyword in either left live."""
+    report, a setup's files or what a register move does, no closing keyword in any left live."""
     entry, main = r.entry, r.main
     if r.of == "retro":
         day = date.fromisoformat(entry["subject"].removeprefix(sdlc.RETRO_PREFIX))
@@ -5134,6 +5173,13 @@ def _record_text(r: _RecordPr) -> str:
         prose = _git_said(main, "show", f"{entry['commit']}:{where}") or ""
         folder = where.rsplit("/", 1)[0]
         lost = "the next retrospective wouldn't start from it"
+    elif r.of == "register":
+        prose = (
+            "It moves the register to GitHub issues, where every entry it held is already, each "
+            'under its own id: it sets `[register] backend = "issues"` and removes the file.\n\n'
+            "It changes:\n\n" + "".join(f"- `{p}`\n" for p in entry["files"])
+        )
+        folder, lost = sdlc.HOST_DIR, "its subject no longer says the register moved"
     else:
         prose = "It changes:\n\n" + "".join(f"- `{p}`\n" for p in entry["files"])
         folder, lost = sdlc.HOST_DIR, "the next retrospective would read it as made by hand"
@@ -5162,7 +5208,7 @@ def _wait_record(r: _RecordPr) -> int:
         return _ask_record(r, [])
     if not _record_agreed(r):
         return _unagreed(r)
-    if err := _save_record(r, approved=r.key):
+    if err := _save_record(r, **_approved(r)):
         return _refuse(r, err)
     return _said_record(r)
 
@@ -5212,6 +5258,8 @@ def _record_uncounted(r: _RecordPr) -> str | None:
         "no retrospective finds it: the next one starts from the one before, and scores none of "
         "what this one planned"
         if r.of == "retro"
+        else "the register moved all the same, under another subject"
+        if r.of == "register"
         else "the next retrospective reads it as made by hand, not as setup's"
     )
     return (
@@ -5341,8 +5389,10 @@ def _ask_record(r: _RecordPr, names: list[str]) -> int:
             lines = [f"Commit: {r.subject}", *(f"File: {p}" for p in r.paths)]
         else:
             lines = [r.entry["url"] or r.entry["branch"], *(f"File: {p}" for p in r.entry["files"])]
-        report.update(question=_record_question(r), approves=r.key,
-                      preview=sdlc._preview_cut("\n".join(lines), None))  # fmt: skip
+        question, preview = _record_question(r), sdlc._preview_cut("\n".join(lines), None)
+        if r.shown is not None:
+            question, preview = r.shown(question, preview)
+        report.update(question=question, approves=r.key, preview=preview)
     return _emit(report, 0)
 
 

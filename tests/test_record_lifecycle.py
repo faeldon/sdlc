@@ -106,6 +106,21 @@ def test_both_kinds_go_the_same_way() -> None:
     assert renamed == list(setup["transitions"])
 
 
+@pytest.mark.portable
+def test_a_register_move_goes_the_way_setup_does() -> None:
+    """589 R12: the register move's table differs from setup's in the command that moves it alone,
+    `register`, which `sdlc.py` registers, and its branch is a record's."""
+    (setup, register) = (TABLES[k] for k in ("setup", "register"))
+    assert {k: v for k, v in register.items() if k != "transitions"} == {
+        k: v for k, v in setup.items() if k != "transitions"
+    }
+    renamed = [(a, b, by.replace("setup-commit", "register")) for a, b, by in setup["transitions"]]
+    assert renamed == list(register["transitions"])
+    assert "register" in sdlc.COMMANDS and sdlc.RECORD_STEPS["register"] == "/sdlc:setup register"
+    assert sdlc.RECORD_BRANCH_RE.fullmatch("sdlc-register-0a1b2c3")
+    assert not sdlc.RECORD_BRANCH_RE.fullmatch("sdlc-register-0a1b2c")
+
+
 @both
 def test_its_command_makes_its_declared_moves_and_no_other(host, capsys, monkeypatch, kind) -> None:
     """R8: the command, run in each state, makes the declared moves alone, each write of the record
@@ -315,7 +330,7 @@ READERS = {
         "merged": (False, True), "closed": (False, False),
     }),
     "closing._conflicted": (_clashed, OPEN),
-    "closing._remake_record": (_nothing_left, OPEN),
+    "closing._remade_on_tip": (_nothing_left, OPEN),
 }  # fmt: skip
 # The two whose answer is one kind's alone.
 OF_ONE_KIND = {
@@ -327,6 +342,7 @@ PASSES_ON = {
     "sdlc.record_proposals": "reads the records, whatever their state",
     "sdlc.cli_status": "puts `record_said()` in what `print_status()` shows",
     "sdlc.cmd_setup_commit": "goes the pull request's way while one is in flight, whatever its key",
+    "sdlc.cmd_register_move": "as `cmd_setup_commit()`, and reads whether one left the checkout",
     "retro._retro_commit": "as `cmd_setup_commit()`",
     "closing._tell_record": "reads the state it leaves, for the report",
     "closing._save_record": "keeps the other kind's record beside it",

@@ -96,6 +96,8 @@ CLOSING_NAMES = {
     "_RecordPr",
     "_record_pr",
     "_leave_record",
+    # 589: a register move's question, in a record's words.
+    "_record_clause",
     "_drops_apart",
     "drop_clause",
     # 535: what `checkout` asks of close: the remote, and the record of a proposal made elsewhere.
@@ -161,7 +163,7 @@ REGISTER_GITHUB_NAMES = {
     "verdict_comment", "entry_comment", "retired_comment", "seed_body", "nits_body",
     "labels_of", "status_line", "adopt", "seed_of", "give_back", "REGISTER_CACHE",
     "REGISTER_SENDS", "REGISTER_EVERY", "ENTRY_CAP", "return_body", "filed_by_someone",
-    "FILED_MARK",
+    "FILED_MARK", "move_plan", "moving",
 }  # fmt: skip
 
 # The modules bound to `sdlc.py`, each of whose `sdlc.<name>` calls counts as the script's own for
@@ -740,6 +742,7 @@ def test_the_register_github_docstring_holds_the_rules() -> None:
 HISTORY = "reads what a commit held, which stays a file whatever the backend"
 NAMES_IT = "names the path in a message or a report"
 LEAVES_OUT = "leaves the path out of what it counts"
+MOVES_IT = "reads the base branch's file to move it to issues, and its one commit removes it (589)"
 NAMES_THE_REGISTER = {
     ("sdlc.py", "INBOX"): "the file's name itself",
     ("sdlc.py", "DOC_TEMPLATES"): "the name of the template a new register starts from",
@@ -753,6 +756,8 @@ NAMES_THE_REGISTER = {
     ("sdlc.py", "cmd_ship"): NAMES_IT,
     ("sdlc.py", "recorded_issues"): NAMES_IT,
     ("sdlc.py", "cmd_ship_question"): NAMES_IT,
+    ("sdlc.py", "cmd_register_move"): MOVES_IT,
+    ("sdlc.py", "_move_record"): MOVES_IT,
     ("sdlc.py", "next_entry_ids"): HISTORY,
     ("sdlc.py", "retired_entries"): HISTORY,
     ("closing.py", "fix_trailers"): HISTORY,
@@ -1821,7 +1826,7 @@ GIT_OVERRIDES = {
     # 554: a retrospective's or setup's, each tree off any index too, made again as its author's.
     ("closing.py", "_record_commit"): ["{'GIT_INDEX_FILE': str(Path(tmp) / 'index')}"],
     ("closing.py", "_tree_with"): ["{'GIT_INDEX_FILE': str(Path(tmp) / 'index')}"],
-    ("closing.py", "_remake_record"): [
+    ("closing.py", "_remade_on_tip"): [
         "{'GIT_AUTHOR_NAME': name, 'GIT_AUTHOR_EMAIL': email, 'GIT_AUTHOR_DATE': at}"
     ],
     ("updates.py", "latest_release"): ["{'GIT_TERMINAL_PROMPT': '0'}"],
@@ -1945,7 +1950,7 @@ GIT_PASSED = {
     ("closing.py", "_record_commit"): [("_git_bytes", "env")],
     ("closing.py", "_tree_with"): [("_git_bytes", "env")] * 3 + [("_git_said", "env")],
     ("closing.py", "_commit_tree"): [("_git_bytes", "env")],
-    ("closing.py", "_remake_record"): [("_commit_tree", "env")],
+    ("closing.py", "_remade_on_tip"): [("_commit_tree", "env")],
     ("updates.py", "latest_release"): [
         ("git_env", "{'GIT_TERMINAL_PROMPT': '0'}"),
         ("run", "sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"),

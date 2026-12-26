@@ -1,7 +1,7 @@
 ---
 name: setup
-description: Set a repo up for the sdlc plugin, or check that it still is, and after a plugin update refresh what the update changed under it — first asks whether it's a lightweight repo or a product, run by one person or a team, tracked on GitHub or locally, then gitignores the change worktrees, writes .sdlc/config.toml with the commands the repo's own task files suggest and the numbering the answers pick, scaffolds the process doc and the review passes from the plugin's defaults, generates an AGENTS.md (imported by a one-line CLAUDE.md) when the repo has neither, or proposes additions to the one there is, and allowlists the plugin's read-only commands; for a product it interviews for the product doc (users, outcomes, the evidence commands the retrospective reads), and for a team on GitHub it drafts the project doc (issue fields). Drafts everything, and after one approval writes it and commits what it wrote, never pushing the base branch (where git.land is pr, a refresh goes through a pull request of its own). Use before a repo's first /sdlc:intent, when /sdlc:status says the repo isn't set up, after `claude plugin update`, with `product` or `project` to add that doc to a repo already set up, with `tune` to propose settings, and seeds for the code they need, from what the repo's own history shows, or with `reset` to put a doc or template override back to the plugin's default. Not for opening a change (/sdlc:intent), the repo's own drift scans (/sdlc:health), or taking the plugin back out (/sdlc:uninstall).
-argument-hint: "[product | project — add that doc | tune — fit the settings to the history | reset <doc | template | all>]"
+description: Set a repo up for the sdlc plugin, or check that it still is, and after a plugin update refresh what the update changed under it — first asks whether it's a lightweight repo or a product, run by one person or a team, tracked on GitHub or locally, then gitignores the change worktrees, writes .sdlc/config.toml with the commands the repo's own task files suggest and the numbering the answers pick, scaffolds the process doc and the review passes from the plugin's defaults, generates an AGENTS.md (imported by a one-line CLAUDE.md) when the repo has neither, or proposes additions to the one there is, and allowlists the plugin's read-only commands; for a product it interviews for the product doc (users, outcomes, the evidence commands the retrospective reads), and for a team on GitHub it drafts the project doc (issue fields). Drafts everything, and after one approval writes it and commits what it wrote, never pushing the base branch (where git.land is pr, a refresh goes through a pull request of its own). Use before a repo's first /sdlc:intent, when /sdlc:status says the repo isn't set up, after `claude plugin update`, with `product` or `project` to add that doc to a repo already set up, with `tune` to propose settings, and seeds for the code they need, from what the repo's own history shows, with `register` to move the register from its file to GitHub issues, every entry kept under its own id, or with `reset` to put a doc or template override back to the plugin's default. Not for opening a change (/sdlc:intent), the repo's own drift scans (/sdlc:health), or taking the plugin back out (/sdlc:uninstall).
+argument-hint: "[product | project — add that doc | tune — fit the settings to the history | register — move the register to GitHub issues | reset <doc | template | all>]"
 allowed-tools:
   - AskUserQuestion
   - Read
@@ -22,6 +22,7 @@ allowed-tools:
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py tune *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py next-entry *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py inbox-commit *)'
+  - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py register *)'
 disable-model-invocation: true
 ---
 
@@ -59,12 +60,11 @@ rerun `/sdlc:setup`. `null` can't tell, and doesn't stop setup.
 usually sets, and stop.** Nothing below applies but two parts of Step 6: with `git.land` `pr`, its
 `pr-check` offer; with `uncommitted` not empty, its refresh commit for those paths.
 
-**With the argument `tune`**, complete or not, `Read` `${CLAUDE_PLUGIN_ROOT}/skills/setup/tune.md`
-instead of the drafts, or, with no `.sdlc/config.toml`, say to run `/sdlc:setup` first and stop.
-
-**Otherwise** (not `complete`, or the argument `product`, `project` or `reset`), `Read`
-`${CLAUDE_PLUGIN_ROOT}/skills/setup/drafts.md` now. `drafts.md` holds what `drift`'s lists mean,
-what each argument drafts, and Steps 1 to 3, which draft every file. Then come back for Step 4.
+**Otherwise**, `Read` `${CLAUDE_PLUGIN_ROOT}/skills/setup/drafts.md` now (not `complete`, or the
+argument `product`, `project` or `reset`), or, complete or not, `tune.md` or `register.md` beside
+it for the argument `tune` or `register` (with no `.sdlc/config.toml`, say to run `/sdlc:setup`
+first and stop). `drafts.md` holds what `drift`'s lists mean, what each argument drafts, and Steps
+1 to 3, which draft every file. Then come back for Step 4, which `register.md` words for its own.
 
 ## Step 4 — WAIT for explicit approval
 

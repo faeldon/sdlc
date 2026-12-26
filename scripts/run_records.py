@@ -1691,11 +1691,35 @@ SETUP_RECORD_LIFECYCLE = {
     "refreshes": ("stale",),
     "finishes": ("merged",),
 }
-RECORD_LIFECYCLES = {"retro": RETRO_RECORD_LIFECYCLE, "setup": SETUP_RECORD_LIFECYCLE}
+# A register moved to GitHub issues through a pull request (589): the same, `register` moving it.
+REGISTER_RECORD_LIFECYCLE = {
+    "states": ("proposed", "stale", "merged", "closed"),
+    "transitions": (
+        (None, "proposed", "register"),
+        ("proposed", "stale", "by hand"),
+        ("stale", "proposed", "register"),
+        ("proposed", "merged", "by hand"),
+        ("stale", "merged", "by hand"),
+        ("proposed", "closed", "by hand"),
+        ("stale", "closed", "by hand"),
+        ("closed", "proposed", "by hand"),
+        ("merged", None, "register"),
+        ("closed", None, "register"),
+    ),
+    "begins": (None, "closed"),
+    "refreshes": ("stale",),
+    "finishes": ("merged",),
+}
+RECORD_LIFECYCLES = {
+    "retro": RETRO_RECORD_LIFECYCLE,
+    "setup": SETUP_RECORD_LIFECYCLE,
+    "register": REGISTER_RECORD_LIFECYCLE,
+}
 
 
 def record_state(entry: dict | None, answer: str | None, moved: bool) -> str | None:
-    """The state of a retrospective or a setup refresh in flight, one of `RECORD_LIFECYCLES`', read
+    """The state of a retrospective, a setup refresh or a register move in flight, one of
+    `RECORD_LIFECYCLES`', read
     as `proposal_state()` reads a change's: an answer that couldn't be read never makes it merged
     or closed."""
     return proposal_state(entry, answer, moved)
