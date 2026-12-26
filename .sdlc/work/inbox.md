@@ -260,16 +260,6 @@ After: 2026-12-26-7
 Theme: landing
 Raised 2026-12-26.
 
-## [2026-12-26-9] [idea] The builder cites only commands whose last run was unpiped
-
-Replace 573's "a | tail adds nothing" sentence in builder.md's Evidence section with an instruction
-the builder can act on when it reads it: rerun any command you cite unpiped before citing it. The
-builder pipes to keep its own context small, and the old sentence comes too late to change a run
-already made (579 on 2026-12-26 cited six piped commands and needed a mend). Checked by `part-run`
-mend causes falling over the next builds; pipefail in the agent's shell is the fallback if they don't.
-Theme: evidence
-Raised 2026-12-26.
-
 ## [2026-12-25-24] [nit] prune deleted files from the kept times in keep_times()
 
 Left undone by 576-shards-split-by-time, filed as a nit when it landed: The kept times file never drops a file that was deleted or renamed: its old entry stays, carried in every scratch commit and never read by `split()`, which weighs only the files the tree has. Harmless at today's size; prune to the tree's test files in `keep_times()` if it ever grows noticeably.
