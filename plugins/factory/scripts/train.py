@@ -574,14 +574,16 @@ def _train_begin(
         "began": factory._utc_now(),
     }  # fmt: skip
     # Each far-behind change's undo is in the state before its branch moves (422).
-    brought, left = _bring_up_behind(main, cfg, state, picked, base)
+    brought, left, kept = _bring_up_behind(main, cfg, state, picked, base)
     if len(left) == len(picked):
         # Nothing moved, and no train began: the provisional state goes, logged as no train.
         if path := train_path(main):
             path.unlink(missing_ok=True)
         return factory.emit({"refusals": list(left.values())}, 1)
-    # A far-behind change git couldn't bring up to date is left out from the start, as ejected
-    # on a refusal: nothing was stacked or committed, so there is nothing to put back (415).
+    # A far-behind change whose move `fresh` refused other than on a conflict is left out from
+    # the start, as ejected on a refusal: nothing was stacked or committed, so there is nothing to
+    # put back (415). One whose conflict git couldn't settle stays live, its conflict met at its
+    # first stack (580).
     for name, reason in left.items():
         state["changes"][name]["ejected"] = reason
         state["ejections"].append({"change": name, "reason": reason, "cause": "refusal",
@@ -589,24 +591,27 @@ def _train_begin(
     write_train(main, state)
     _log_train(main, {"began": state["began"]})
     out = {"state": "begun", "order": state["order"], "by": by, "base": base, "tip": tip}
-    if brought or left:
+    if brought or left or kept:
         out["brought_up"] = brought
         out["left_out"] = [{"change": n, "reason": why} for n, why in left.items()]
+        out["to_resolve"] = [{"change": n, "reason": why} for n, why in kept.items()]
     return factory.emit(out)
 
 
 def _bring_up_behind(
     main: Path, cfg: dict, state: dict, picked: list[dict], base: str
-) -> tuple[dict[str, str], dict[str, str]]:
+) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
     """Each picked change at or past `[land] behind` commits behind `base` (`_behind_base()`),
     brought up to date in its worktree before the train's first stack, by `fresh`'s own move
-    (`factory.fresh_branch()`), so its conflicts are settled once, by git (415). The landing's
-    question names it (`BEHIND_SAID`). Before any branch moves, each one's entry in `state`
-    records `moved`: the commit it was at (`from`) and the undo, `sdlc.py base`'s own, and the
-    state is written, so a begin killed part way leaves the record `--stop` and the person can
-    use; each move then records `fresh`'s own state and undo, written again (422). `fresh`'s
-    state by change, and why by change for one it refused: a conflict git can't settle, aborted
-    and left as it was for the person, never resolved by an agent."""
+    (`factory.fresh_branch()`), so what git can settle is settled once, before the stack (415).
+    The landing's question names it (`BEHIND_SAID`). Before any branch moves, each one's entry in
+    `state` records `moved`: the commit it was at (`from`) and the undo, `sdlc.py base`'s own, and
+    the state is written, so a begin killed part way leaves the record `--stop` and the person can
+    use; each move then records `fresh`'s own state and undo, written again (422). Three dicts:
+    `fresh`'s state by change; why by change for one left out, every refusal but a conflict; and
+    why by change for one kept (580), whose conflict git can't settle, aborted and left as it was,
+    its move recorded as never made: its first stack meets the conflict, where the landing agent
+    resolves it and the landing round reviews it again. No agent runs here."""
     bound = cfg["land"].get("behind", factory.DEFAULTS["land"]["behind"])
     due = [r for r in picked if factory.landing._behind_base(Path(r["worktree"]), base)[0] >= bound]
     for r in due:
@@ -617,18 +622,28 @@ def _bring_up_behind(
         }  # fmt: skip
     if due:
         write_train(main, state)
-    brought, left = {}, {}
+    brought, left, kept = {}, {}, {}
     for r in due:
         moved = state["changes"][r["change"]]["moved"]
         done, undo, why = factory.fresh_branch(Path(r["worktree"]), r["change"], base)
-        if why:
+        if why and done == "conflict":
+            kept[r["change"]] = f"{why}{KEPT_FOR_THE_STACK}"
+            moved.update(state="refused", undo=None)
+        elif why:
             left[r["change"]] = f"couldn't be brought up to date on {base}: {why}"
             moved.update(state="refused", undo=None)
         else:
             brought[r["change"]] = done
             moved.update(state=done, undo=undo or moved["undo"])
         write_train(main, state)
-    return brought, left
+    return brought, left, kept
+
+
+# What begin says of a far-behind change it keeps (580), after `fresh_branch()`'s words.
+KEPT_FOR_THE_STACK = (
+    ": left as it was for its first stack, where the landing agent resolves it and every reviewer "
+    "at the run's depth reviews it again"
+)
 
 
 def _back_to(mine: dict) -> str | None:
@@ -736,7 +751,8 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
             continue
         return stopping(
             f"{name}'s worktree is gone while it waits on #{mine['proposed'].get('number')}, and "
-            f"{base} has no Close {name}: /sdlc:close {name.split('-')[0]} by hand"
+            f"{base} has no Close {name} that close proposed: /sdlc:close {name.split('-')[0]} by "
+            "hand"
         )
     live = train_live(state)
     if not live:

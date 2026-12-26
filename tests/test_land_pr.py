@@ -882,3 +882,49 @@ def test_autopilot_builds_on_while_a_proposal_waits(tmp_path, monkeypatch) -> No
     asked = ap.preview_question(goal, bounds, cfg, pr=True)
     assert ap.PR_LANDS in asked and "git.push" not in asked, asked
     assert ap.LOCAL_LANDS in ap.preview_question(goal, bounds, cfg)
+
+
+# ---------------------------------------------------------------- nit 2026-12-25-25 (580 R10)
+
+
+def _a_close(root: Path, name: str, trailer: str | None, *parents: str) -> str:
+    """A `Close <name>` commit on main, on main and `parents`, with `trailer` in its body."""
+    body = f"Close {name}\n\nIts artifacts are in the commit before it." + (
+        f"\n\n{trailer}" if trailer else ""
+    )
+    tree = _git(root, "rev-parse", "main^{tree}")
+    sides = [a for p in ("main", *parents) for a in ("-p", p)]
+    made = _git(root, "commit-tree", tree, *sides, "-m", body)
+    _git(root, "update-ref", "refs/heads/main", made)
+    return made
+
+
+def test_a_close_subject_alone_never_finishes_a_proposed_change(tmp_path, capsys) -> None:
+    """580 R10: `closed_on_base()` takes a `Close <name>` on the base's first-parent line as the
+    change's own only with one parent and `Sdlc-LandedVia: way=pr commits=<n>`, `n` the train's
+    `proposed.commits` where recorded; a subject alone, a miscount or a merge is passed over, and
+    the reading stops for `/sdlc:close` by hand, recording nothing landed."""
+    root = _repo(tmp_path, config=GITHUB)
+    name, tip = "001-aa", _git(root, "rev-parse", "main")
+    pr = {"number": 7, "url": "https://github.com/o/r/pull/7", "commits": 1}
+    mine = {"worktree": str(tmp_path / "gone"), "pre": None, "on": None, "stacked": None,
+            "landed": None, "ejected": None, "failed": None, "proposed": pr}  # fmt: skip
+    state = {"base": "main", "by": "person", "order": [name], "changes": {name: mine},
+             "base_tip": tip, "expected": tip, "moves": 0, "register_moves": 0, "gates": [],
+             "ejections": []}  # fmt: skip
+    closed_on_base = factory.landing.closed_on_base
+    _a_close(root, name, None)
+    _a_close(root, name, "Sdlc-LandedVia: way=pr commits=2")
+    _a_close(root, name, "Sdlc-LandedVia: way=local commits=1")
+    side = _git(root, "commit-tree", _git(root, "rev-parse", "main^{tree}"), "-m", "aside")
+    _a_close(root, name, "Sdlc-LandedVia: way=pr commits=1", side)
+    assert closed_on_base(root, state, name) is None, "no Close close proposed"
+    code, out = _run(capsys, factory.train._train_reading, root, factory.load_config(root)[0],
+                     state)  # fmt: skip
+    assert out["next"] == "stop" and "/sdlc:close 001 by hand" in out["reason"], out
+    assert f"no Close {name} that close proposed" in out["reason"], out
+    assert mine["landed"] is None, "never recorded landed"
+    made = _a_close(root, name, "Sdlc-Base: abc\nSdlc-LandedVia: way=pr commits=1")
+    assert closed_on_base(root, state, name) == made
+    mine["proposed"].pop("commits")
+    assert closed_on_base(root, state, name) == made, "no count recorded: any count"

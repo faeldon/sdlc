@@ -1604,6 +1604,38 @@ def test_fresh_resolves_what_git_can_and_stops_on_a_real_conflict(tmp_path, caps
     _no_stash_or_merge(root)
 
 
+@needs_uv
+def test_fresh_refuses_a_real_conflict_for_the_person(tmp_path, capsys, monkeypatch) -> None:
+    """580 R5: `fresh_branch()` tells a real conflict it aborted cleanly (`conflict`, its bare
+    words) from every other refusal, while `fresh`'s own output stays as it was: `state: refused`,
+    the files named, left for the person; an abort that fails is still `refused`, its undo said."""
+    root, tree = _behind(tmp_path)
+    (tree / "README.md").write_text("the change's one\ntwo\nthree\n", encoding="utf-8")
+    _commit_on_main(root, "README.md", "main's one\ntwo\nthree\n")
+    head = _git(tree, "rev-parse", "HEAD")
+    said = f"{tree.name} conflicts with main in README.md"
+    assert factory.fresh_branch(tree, tree.name, "main") == ("conflict", None, said)
+    assert _git(tree, "rev-parse", "HEAD") == head, "aborted: as it was"
+    code, out = _run(capsys, factory.cmd_fresh, tree, "001")
+    assert (code, out["state"]) == (1, "refused"), out
+    assert out["refusals"] == [
+        f"{said}: left as it was, for the person to resolve with /sdlc:ship from its worktree, "
+        "or sdlc.py resolve"
+    ], out
+
+    def stand(args: list[str], cwd: Path, **more) -> tuple[int, dict, str]:
+        if args[0] == "base":
+            return 1, {"action": "refused", "resolvable": True, "reason": "a conflict"}, ""
+        if "--abort" in args:
+            return 1, {"state": "refused", "reason": "no rebase to abort"}, ""
+        return 1, {"state": "conflict", "conflicted": ["README.md"], "undo": "the undo"}, ""
+
+    monkeypatch.setattr(factory, "_sdlc", stand)
+    state, undo, why = factory.fresh_branch(tree, tree.name, "main")
+    assert (state, undo) == ("refused", None) and why.startswith(f"{said}: left as it was"), why
+    assert "resolve --abort refused (no rebase to abort): undo: the undo" in why
+
+
 def test_fresh_refuses_without_its_own_sdlc(tmp_path, capsys, monkeypatch) -> None:
     """101 R5: no `sdlc.py` of the factory's version, and nothing moves."""
     root = _change(tmp_path, 2, "design")

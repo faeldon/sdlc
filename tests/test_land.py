@@ -5239,6 +5239,10 @@ def test_a_far_behind_change_signals_behind(tmp_path, capsys) -> None:
     said = entry["signals"][entry["signal_kinds"].index("behind")]
     assert "25 commits behind main" in said and "README.md" in said, said
     assert factory.landing.BEHIND_SAID in said, said
+    # 580 R8: a conflict git can't settle goes to the landing agent, never to the person.
+    behind_said = factory.landing.BEHIND_SAID
+    assert "landing agent" in behind_said and "reviewed again" in behind_said, behind_said
+    assert "by hand" not in behind_said, behind_said
     assert "elsewhere-" not in said, "only the paths both sides changed"
     code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
     assert batch["clear"] is False
@@ -5268,33 +5272,181 @@ def test_a_far_behind_change_is_brought_up_to_date_before_its_first_stack(tmp_pa
     assert (out["next"], out["change"], out["ejected"]) == ("commit", tree.name, []), out
 
 
-@needs_uv
-def test_a_far_behind_change_git_cant_bring_up_is_left_out_as_it_was(tmp_path, capsys):
-    """415: a far-behind change whose conflict git can't settle is never handed to an agent:
-    `train --begin` aborts it as `fresh` does, leaves its worktree as it was and the change out of
-    the train, ejected on a refusal naming the conflict; the rest begin. With nothing left, begin
-    refuses and writes no train."""
-    L = factory.train
-    root = _repo(tmp_path)
+def _far_conflict(root: Path) -> Path:
+    """A ready change 25 commits behind main, main having edited the line its work edits, so git
+    can't bring it up to date: its worktree."""
     stale = _ready(root, "stale", "stale's one")
     (root / "README.md").write_text("main's one\ntwo\nthree\n", encoding="utf-8")
     _git(root, "commit", "-q", "-am", "main edits the same line")
     for k in range(1, 25):
         _move(root, k)
-    head = _git(stale, "rev-parse", "HEAD")
-    code, out = _run(capsys, L.cmd_train, root, begin=["001"], by="person")
-    assert code == 1 and "conflicts with main in README.md" in out["refusals"][0], out
-    assert factory.read_train(root) is None
-    late = _ready(root, "late", "late's one")
-    code, out = _run(capsys, L.cmd_train, root, begin=["001", "002"], by="person")
-    assert code == 0 and out["brought_up"] == {}, out
-    assert [o["change"] for o in out["left_out"]] == [stale.name], out
+    return stale
+
+
+def _kept_to_resolve(root: Path, stale: Path, capsys, monkeypatch, by: str = "person") -> dict:
+    """`train --begin` over the far-behind `stale` alone, no agent allowed to run, then `land` and
+    the stack the reading names: the stack's output, its conflict met."""
+    L = factory.train
+    with monkeypatch.context() as patched:
+        patched.setattr(factory, "cmd_agent", lambda *a, **k: pytest.fail("no agent at begin"))
+        code, out = _run(capsys, L.cmd_train, root, begin=["001"], by=by)
+    assert code == 0 and out["state"] == "begun", out
+    code, out = _run(capsys, L.cmd_train, root)
+    assert (out["next"], out["change"], out["ejected"]) == ("commit", stale.name, []), out
+    code, out = _run(capsys, factory.landing.cmd_land, stale, "001", by)
+    assert (code, out["state"]) == (0, "committed"), out
+    code, reading = _run(capsys, L.cmd_train, root)
+    assert (reading["next"], reading["change"]) == ("stack", stale.name), reading
+    assert reading["onto"] == _git(root, "rev-parse", "main"), "onto the base's tip"
+    code, out = _run(capsys, L.cmd_resolve, stale, "001", False, onto=reading["onto"])
+    assert (code, out["state"], out["conflicted"]) == (0, "conflict", ["README.md"]), out
+    return out
+
+
+@needs_uv
+def test_a_far_behind_change_git_cant_bring_up_stays_in_the_train(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """580 R1, R2: a far-behind change whose conflict git can't settle stays in the train: begin
+    aborts the move as `fresh` does, leaves its branch and worktree as they were, ejects nothing
+    and lists it under `to_resolve`, never `left_out`, a batch of it alone beginning. No agent
+    runs at begin; its landing commit is made on the base it had, and its first stack onto the
+    base's tip meets the conflict, which the reading hands to the resolver."""
+    L = factory.train
+    root = _repo(tmp_path)
+    stale = _far_conflict(root)
+    head, old = _git(stale, "rev-parse", "HEAD"), _git(stale, "merge-base", "HEAD", "main")
+    with monkeypatch.context() as patched:
+        patched.setattr(factory, "cmd_agent", lambda *a, **k: pytest.fail("no agent at begin"))
+        code, out = _run(capsys, L.cmd_train, root, begin=["001"], by="person")
+    assert code == 0 and out["state"] == "begun", out
+    assert out["brought_up"] == {} and out["left_out"] == [], out
+    assert [o["change"] for o in out["to_resolve"]] == [stale.name], out
+    reason = out["to_resolve"][0]["reason"]
+    assert "conflicts with main in README.md" in reason, reason
+    assert "first stack" in reason and "landing agent" in reason and "again" in reason, reason
+    train = factory.read_train(root)
+    assert train["changes"][stale.name]["ejected"] is None and train["ejections"] == [], train
     assert _git(stale, "rev-parse", "HEAD") == head, "never moved"
+    assert not factory._rebasing(stale), "the move aborted"
     assert (stale / "README.md").read_text(encoding="utf-8").startswith("stale's one\n")
+    code, out = _run(capsys, L.cmd_train, root)
+    assert (out["next"], out["change"], out["ejected"]) == ("commit", stale.name, []), out
+    code, out = _run(capsys, factory.landing.cmd_land, stale, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert _git(stale, "merge-base", "HEAD", "main") == old, "committed on the base it had"
+    code, reading = _run(capsys, L.cmd_train, root)
+    assert (reading["next"], reading["change"]) == ("stack", stale.name), reading
+    assert reading["onto"] == _git(root, "rev-parse", "main"), "onto the base's tip"
+    code, out = _run(capsys, L.cmd_resolve, stale, "001", False, onto=reading["onto"])
+    assert (code, out["state"], out["conflicted"]) == (0, "conflict", ["README.md"]), out
+    code, out = _run(capsys, L.cmd_train, root)
+    assert (out["next"], out["change"], out["files"]) == ("resolve", stale.name, ["README.md"])
+
+
+@needs_uv
+def test_a_far_behind_conflict_is_reviewed_again_before_it_closes(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """580 R3: the kept change's resolution takes the stack's own path: `resolve --continue`
+    marks the round the stack opened as resolved, and the reading names that round's review, and
+    never `close`, until every reviewer at the run's depth passes it; landed `--by auto`, `land
+    --close` refuses it until then too."""
+    L = factory.train
+    root = _repo(tmp_path)
+    stale = _far_conflict(root)
+    stacked = _kept_to_resolve(root, stale, capsys, monkeypatch, by="auto")
+    resolved = "stale's one, and main's\ntwo\nthree\n"
+    (stale / "README.md").write_text(resolved, encoding="utf-8")
+    code, out = _run(capsys, L.cmd_resolve, stale, "001", True)
+    assert (code, out["state"]) == (0, "resolved"), out
+    assert _git(stale, "rev-parse", "HEAD^") == _git(root, "rev-parse", "main"), "stacked"
+    folder = stale / ".sdlc" / "work" / stale.name
+    marker = (folder / "runs" / "land-resolved").read_text(encoding="utf-8").splitlines()
+    assert marker == [f"land-{stacked['round']}", "README.md"], marker
+    code, out = _run(capsys, L.cmd_train, root)
+    assert (out["next"], out["change"]) == ("review", stale.name), out
+    assert set(out["verdict"]["missing"]) == set(REVIEWED)
+    code, out = _run(capsys, factory.landing.cmd_land_close, stale, "001")
+    assert code == 1 and "no landing review has passed it" in out["refusals"][0], out
+    reviews = folder / "reviews" / f"land-{stacked['round']}"
+    for role in REVIEWED:
+        evidence = "\n\n## Evidence\n$ true\nexit: 0\n" if role == "behaviour" else "\n"
+        (reviews / f"{role}.md").write_text(f"VERDICT: PASS{evidence}", encoding="utf-8")
+        _recorded(reviews / f"{role}.md")
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, stale, "001")
+    assert out["next"] == "pass", out
+    code, out = _run(capsys, L.cmd_train, root)
+    assert (out["next"], out["change"]) == ("close", stale.name), out
+
+
+@needs_uv
+def test_a_begin_move_refused_otherwise_is_left_out(tmp_path, capsys, monkeypatch) -> None:
+    """580 R4: every other refusal of begin's move (`base` not running or refusing as not
+    resolvable, `resolve` refusing, `resolve --abort` refusing) is `refused`, and leaves the change
+    out from the start, ejected on a refusal with its reason, as before; the rest begin."""
+    stands = {
+        "base didn't run": {"base": None},
+        "base not resolvable": {"base": {"action": "refused", "resolvable": False,
+                                         "reason": "a merge under way"}},
+        "resolve refused": {"base": {"action": "refused", "resolvable": True},
+                            "resolve": {"state": "refused", "reason": "dirty"}},
+        "abort refused": {"base": {"action": "refused", "resolvable": True},
+                          "resolve": {"state": "conflict", "conflicted": ["README.md"]},
+                          "--abort": {"state": "refused", "reason": "no rebase"}},
+    }  # fmt: skip
+    for kind, said in stands.items():
+        with monkeypatch.context() as patched:
+            patched.setattr(factory, "_sdlc", lambda args, cwd, said=said, **more: (
+                1, said["--abort" if "--abort" in args else args[0]], "it didn't run"
+            ))  # fmt: skip
+            state, undo, why = factory.fresh_branch(tmp_path, "001-stale", "main")
+        assert (state, undo) == ("refused", None) and why, (kind, state, why)
+    L = factory.train
+    root = _repo(tmp_path)
+    stale = _far_conflict(root)
+    late = _ready(root, "late", "late's one")
+    why = "sdlc.py base refused: a merge under way"
+    monkeypatch.setattr(factory, "fresh_branch", lambda tree, name, base: (
+        ("refused", None, why) if name == stale.name else ("current", None, None)
+    ))  # fmt: skip
+    code, out = _run(capsys, L.cmd_train, root, begin=["001", "002"], by="person")
+    assert code == 0 and out["to_resolve"] == [], out
+    assert [o["change"] for o in out["left_out"]] == [stale.name], out
     code, out = _run(capsys, L.cmd_train, root)
     assert (out["next"], out["change"]) == ("commit", late.name), out
     assert [(e["change"], e["cause"]) for e in out["ejected"]] == [(stale.name, "refusal")], out
-    assert "conflicts with main in README.md" in out["ejected"][0]["reason"], out
+    assert why in out["ejected"][0]["reason"], out
+
+
+@needs_uv
+def test_a_kept_far_behind_change_stops_where_it_was(tmp_path, capsys, monkeypatch) -> None:
+    """580 R6: a kept change's move is recorded as never made, so `--stop` offers no undo of it:
+    stopped straight after begin it is where begin found it; stopped mid-stack, back at its
+    landing commit, `pre`."""
+    L = factory.train
+    root = _repo(tmp_path)
+    stale = _far_conflict(root)
+    head = _git(stale, "rev-parse", "HEAD")
+    code, out = _run(capsys, L.cmd_train, root, begin=["001"], by="person")
+    assert code == 0 and [o["change"] for o in out["to_resolve"]] == [stale.name], out
+    moved = factory.read_train(root)["changes"][stale.name]["moved"]
+    assert (moved["from"], moved["state"], moved["undo"]) == (head, "refused", None), moved
+    code, out = _run(capsys, L.cmd_train, root, stop=True)
+    assert code == 0 and out["state"] == "stopped", out
+    assert "moved_undo" not in out["put_back"][0], out
+    assert _git(stale, "rev-parse", "HEAD") == head, "where begin found it"
+    _kept_to_resolve(root, stale, capsys, monkeypatch)
+    landed = L._landing_commit(stale, stale.name)
+    assert landed is not None
+    code, out = _run(capsys, L.cmd_train, root, stop=True)
+    assert code == 0 and out["state"] == "stopped", out
+    assert "moved_undo" not in out["put_back"][0], out
+    assert not factory._rebasing(stale)
+    # Its landing commit, the stop's record amended in: on the base it had, its work on it.
+    assert L._landing_commit(stale, stale.name) == _git(stale, "rev-parse", "HEAD")
+    assert _git(stale, "rev-parse", "HEAD^") == _git(stale, "rev-parse", f"{landed}^")
+    assert _git(stale, "show", "HEAD:README.md").startswith("stale's one\n")
 
 
 @needs_uv

@@ -215,7 +215,7 @@ def test_each_command_makes_a_changes_declared_moves_and_no_other(
     """R8: each command, run on a train whose change is in each state, makes the change's declared
     moves alone; `land --close` runs on one the train has brought to its close."""
     ways = {
-        (None, "train --begin"): ("ready", "conflicts"),
+        (None, "train --begin"): ("ready", "refused", "conflict"),
         ("landed", "train"): ("next", "nothing left"),
         ("ejected", "train"): ("next", "nothing left"),
         ("live", "land --close"): ("here", "pr"),
@@ -227,11 +227,12 @@ def test_each_command_makes_a_changes_declared_moves_and_no_other(
         begins = state is None and command == "train --begin"
         lifecycles.copy_repo(made["ready" if begins else "begun"], root)
         with monkeypatch.context() as patched:
-            if way == "conflicts":
-                # Both far behind the base, and git can't bring the first up to date.
+            if way in ("refused", "conflict"):
+                # Both far behind the base, and the first's move refused: left out, or, a conflict
+                # git can't settle, kept for its first stack (580).
                 patched.setattr(factory.landing, "_behind_base", lambda tree, base: (99, None))
                 patched.setattr(factory, "fresh_branch", lambda tree, name, base: (
-                    ("stacked", None, None) if name == NEXT else (None, None, "a conflict")
+                    ("stacked", None, None) if name == NEXT else (way, None, "it didn't move")
                 ))  # fmt: skip
             if state is None and not begins:
                 _only_next(root)
@@ -264,7 +265,10 @@ def _through_pr(root: Path, patched, way: str) -> None:
         if stand is None:
             return 0, {"state": "proposed", "pr": pr, "done": ["pull request"]}, ""
         tree = _git(root, "rev-parse", "main^{tree}")
-        made = _git(root, "commit-tree", tree, "-p", "main", "-m", f"Close {MINE}")
+        # As close writes it (580 R10): the train finds it by its trailer, not its subject alone.
+        commits = ENTRY["proposed"]["proposed"]["commits"]
+        body = f"Close {MINE}\n\nSdlc-LandedVia: way=pr commits={commits}"
+        made = _git(root, "commit-tree", tree, "-p", "main", "-m", body)
         _git(root, "update-ref", "refs/heads/main", made)
         return 0, {"state": "merged", "done": ["merge"]}, ""
 

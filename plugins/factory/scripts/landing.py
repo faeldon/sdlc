@@ -1216,10 +1216,11 @@ def _unlanded(root: Path, base: str, paths: list[str]) -> set[str]:
 
 UNREVIEWED_UNKNOWN = "no snapshot of its last review"
 # What the yes does for a change past `[land] behind` (415): `train --begin` brings it up to date
-# on the base before its first stack (`_bring_up_behind()`), said in its signal and the question.
+# on the base before its first stack (`_bring_up_behind()`), said in its signal and the question;
+# a conflict git can't settle there is met at that stack, by the landing agent (580).
 BEHIND_SAID = (
-    "brought up to date on the base before its first stack, a conflict git can't settle left out "
-    "for you to resolve by hand"
+    "brought up to date on the base before its first stack, a conflict git can't settle resolved "
+    "at that stack by the landing agent and reviewed again"
 )
 # What the gate's clause says of a reused gate (484 R9): whether one is reused is decided after
 # the yes, as the base moves, so the question names it whenever it gates.
@@ -3641,16 +3642,39 @@ def _pr_waiting(root: Path, folder: Path, state: dict, shown: dict | None = None
     return factory.emit({**closed, "change": name}, code)
 
 
+# The trailer close writes on a `Close` it proposes (`closing.LANDED_VIA`), read here by
+# `factory._words()`, as `closing.proposed_entry()` reads it with `metrics.parse_trailers`.
+LANDED_VIA = "Sdlc-LandedVia"
+
+
 def closed_on_base(main: Path, state: dict, name: str) -> str | None:
-    """The `Close <name>` commit on the base branch's own line since the tip the train expects,
-    or None: how a train finds a change close finished, its worktree gone (R12, R16)."""
+    """The `Close <name>` commit close proposed for change `name`, on the base branch's own line
+    since the tip the train expects, or None: how a train finds a change close finished, its
+    worktree gone (R12, R16). A subject alone isn't enough (580 R10, nit 2026-12-25-25): the
+    commit has one parent and `Sdlc-LandedVia: way=pr commits=<n>`, `n` the train's
+    `proposed.commits` where that is recorded and not 0, the shape `closing.proposed_entry()`
+    checks on the remote's."""
     base, since = state["base"], state.get("expected")
     span = f"{since}..refs/heads/{base}" if since else f"refs/heads/{base}"
     lines = factory._git(main, "log", "--first-parent", "--format=%H %s", span) or ""
+    proposed = ((state.get("changes") or {}).get(name) or {}).get("proposed") or {}
+    want = str(proposed.get("commits") or "")
     for line in lines.splitlines():
         sha, _, subject = line.partition(" ")
-        if subject == f"Close {name}":
-            return sha
+        if subject != f"Close {name}":
+            continue
+        shown = factory._git(main, "show", "-s", "--format=%P%x00%B", sha) or ""
+        parents, _, body = shown.partition("\0")
+        if len(parents.split()) != 1:
+            continue
+        for said in body.splitlines():
+            key, _, rest = said.partition(":")
+            if key.strip() != LANDED_VIA:
+                continue
+            fields = factory._words(rest)[1]
+            count = fields.get("commits", "")
+            if fields.get("way") == "pr" and count.isdigit() and want in ("", "0", count):
+                return sha
     return None
 
 

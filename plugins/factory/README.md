@@ -193,8 +193,9 @@ reviewing, and deciding whether to escalate.
   two sides are the same; one a review or a refusal ejected is resolved afresh. A change at least
   `[land] behind` commits behind the base branch is a signal, so you see it before the yes, and the
   yes brings it up to date on the base (as `fresh` does before a build) when the train begins,
-  before its first stack, so its conflicts are settled once; one whose conflict git can't settle
-  is left out of the train, as it was, for you to resolve by hand. So is
+  before its first stack, so what git can settle is settled once; one whose conflict git can't
+  settle stays in the train as it was, and its first stack meets the conflict, which the landing
+  agent resolves and every reviewer at the run's depth reviews again, as any stack's. So is
   what your own `[land] probe` says, when the base branch sets one: `land-check` runs that command
   once for each change, with no prompt, from a fresh checkout of the base branch's tip (so a change
   can't edit its own answer), `{checkout}` the change's worktree and `{base}` its merge base, each

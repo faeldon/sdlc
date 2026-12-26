@@ -11837,12 +11837,23 @@ def _sdlc(
     return done.returncode, data if isinstance(data, dict) else None, done.stdout + done.stderr
 
 
+# What `fresh` says of a real conflict it aborted: the person's, since no agent runs before a
+# run's yes (`cmd_fresh()`).
+FRESH_FOR_THE_PERSON = (
+    ": left as it was, for the person to resolve with /sdlc:ship from its worktree, or sdlc.py "
+    "resolve"
+)
+
+
 def fresh_branch(root: Path, name: str, base: str | None) -> tuple[str, str | None, str | None]:
     """`fresh`'s move of change `name`'s branch onto `base` in its worktree `root`, whatever its
     stage: `sdlc.py base`, and `sdlc.py resolve` when `base` refuses on a conflict it can take on,
-    a real conflict aborted (`resolve --abort`) and left for the person, no agent run. Its state
-    (`current`, `fast-forwarded`, `rebased` or `resolved`), the undo, and why it refused, or None.
-    `cmd_fresh()` before a run, and the landing train's begin for a far-behind change (415)."""
+    a real conflict aborted (`resolve --abort`), no agent run. Its state (`current`,
+    `fast-forwarded`, `rebased` or `resolved`), the undo, and why it didn't move, or None. A real
+    conflict aborted cleanly is `conflict`, its words naming the files and nothing of who settles
+    it: `cmd_fresh()` before a run leaves it for the person, and the landing train's begin keeps a
+    far-behind change for its first stack, where the landing agent resolves it (415, 580). Every
+    other refusal, an abort that failed included (the worktree left mid-rebase), is `refused`."""
     _, based, said = _sdlc(["base", name], root)
     action = (based or {}).get("action")
     if based is None:
@@ -11860,15 +11871,13 @@ def fresh_branch(root: Path, name: str, base: str | None) -> tuple[str, str | No
         why = (resolved or {}).get("reason") or said
         return "refused", None, f"sdlc.py resolve refused: {str(why).strip()[-500:]}"
     files = ", ".join(resolved.get("conflicted") or [])
-    way = (
-        f"{name} conflicts with {base or 'the base branch'} in {files}: left as it was, for the "
-        "person to resolve with /sdlc:ship from its worktree, or sdlc.py resolve"
-    )
+    said_of = f"{name} conflicts with {base or 'the base branch'} in {files}"
     _, aborted, said = _sdlc(["resolve", name, "--abort"], root)
-    if (aborted or {}).get("state") != "aborted":
-        why = (aborted or {}).get("reason") or said
-        undo = resolved.get("undo")
-        way = f"{way}; resolve --abort refused ({str(why).strip()[-300:]}): undo: {undo}"
+    if (aborted or {}).get("state") == "aborted":
+        return "conflict", None, said_of
+    why = str((aborted or {}).get("reason") or said).strip()[-300:]
+    undo = resolved.get("undo")
+    way = f"{said_of}{FRESH_FOR_THE_PERSON}; resolve --abort refused ({why}): undo: {undo}"
     return "refused", None, way
 
 
@@ -11937,7 +11946,7 @@ def cmd_fresh(root: Path, ident: str) -> int:
         return refuse(why)
     state, undo, why = fresh_branch(root, folder.name, out["base"])
     if why:
-        return refuse(why)
+        return refuse(why + (FRESH_FOR_THE_PERSON if state == "conflict" else ""))
     out.update(state=state, undo=undo)
     out["head"] = _git(root, "rev-parse", "--short", "HEAD")
     return emit(out)
