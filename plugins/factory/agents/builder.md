@@ -332,10 +332,11 @@ line then. Never edit `spec.md` yourself. A Tier 1 change, and any later round, 
 
 **End it with `## Evidence`:** cite each command your claims rest on, as `$ <command>`, and cite a
 green run. The script reads each exit from your session, and its record keeps each command's exit
-and the last 20 lines of its output, so a `| tail` or `| head` adds nothing to your evidence and
-hides the exit: behind a pipe the exit is the last stage's, unless `set -o pipefail` is on earlier
-in the same call, and before a `;` it can't be read. A check whose success is a non-zero exit is
-cited negated: `! git grep -n "<old name>" -- docs`.
+and the last 20 lines of its output. Pipe what you like while you work, but cite a command only if
+its last run was unpiped and not before a `;`: behind a pipe the exit is the last stage's, and
+before a `;` it can't be read. Before citing one whose last run was piped, run it again unpiped
+and cite that run. A check whose success is a non-zero exit is cited negated:
+`! git grep -n "<old name>" -- docs`.
 
 ````
 ## Evidence

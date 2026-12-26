@@ -843,10 +843,11 @@ AGENTS = Path(__file__).resolve().parents[1] / "plugins" / "factory" / "agents"
 CITES_GREEN = (
     "**End it with `## Evidence`:** cite each command your claims rest on, as `$ <command>`, and "
     "cite a green run. The script reads each exit from your session, and its record keeps each "
-    "command's exit and the last 20 lines of its output, so a `| tail` or `| head` adds nothing to "
-    "your evidence and hides the exit: behind a pipe the exit is the last stage's, unless `set -o "
-    "pipefail` is on earlier in the same call, and before a `;` it can't be read. A check whose "
-    'success is a non-zero exit is cited negated: `! git grep -n "<old name>" -- docs`.'
+    "command's exit and the last 20 lines of its output. Pipe what you like while you work, but "
+    "cite a command only if its last run was unpiped and not before a `;`: behind a pipe the exit "
+    "is the last stage's, and before a `;` it can't be read. Before citing one whose last run was "
+    "piped, run it again unpiped and cite that run. A check whose success is a non-zero exit is "
+    'cited negated: `! git grep -n "<old name>" -- docs`.'
 )
 SAYS_WHAT_RAN = (
     "**End with `## Evidence`:** what you ran and what it showed, in prose, for the approver and "
@@ -859,10 +860,11 @@ SAYS_WHAT_RAN = (
 @pytest.mark.portable
 def test_the_evidence_prompts_ask_for_citations() -> None:
     """R12, 550 R15, 563: the builder and the resolver are asked to cite each command their claims
-    rest on, a green run of it, and told no more of how to run or word one: the script matches a
-    citation by what ran. The behaviour check is asked for prose, with no citation syntax: its
+    rest on, a green run of it, and told no more of how to word one: the script matches a citation
+    by what ran. The behaviour check is asked for prose, with no citation syntax: its
     record alone is judged. 573: they are told the record keeps each command's exit and its
-    output's last `EVIDENCE_TAIL` lines, and how a pipeline's exit is read (`_pipefail()`)."""
+    output's last `EVIDENCE_TAIL` lines. 582: as they write the citations, they are asked to cite
+    a command only if its last run was unpiped, and to rerun one that wasn't before citing it."""
     assert f"the last {factory.evidence.EVIDENCE_TAIL} lines of its output" in CITES_GREEN
     for name in ("builder.md", "resolver.md"):
         text = " ".join((AGENTS / name).read_text(encoding="utf-8").split())
