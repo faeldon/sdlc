@@ -1279,6 +1279,27 @@ def test_the_factory_reviewers_weigh_their_nits() -> None:
         assert "`docs.process`" in text, role
 
 
+def test_a_comment_is_written_only_where_the_code_cant_say_it() -> None:
+    """613: the builder's prompt names the three kinds of comment allowed and the three not, and
+    the code reviewer's readability pass asks for each added comment outside them to be removed,
+    judging only the comments the change adds."""
+    agents = ROOT / "plugins" / "factory" / "agents"
+    builder = (agents / "builder.md").read_text(encoding="utf-8")
+    rule = builder[builder.index("**Comments.**") :].split("\n\n", 1)[0]
+    rule = " ".join(rule.split())
+    for allowed in ("an external reference", "a constraint the code can't show", "requirement"):
+        assert allowed in rule, allowed
+    for refused in ("restates the code or a docstring", "history", "a shortcut"):
+        assert refused in rule, refused
+    assert "`- DECISION:`" in rule and "`notes.md`" in rule
+    reviewer = " ".join((agents / "reviewer-code.md").read_text(encoding="utf-8").split())
+    readability = reviewer[reviewer.index("**Readability and architecture.**") :]
+    readability = readability[: readability.index("4. **Cost.**")]
+    assert "each comment the diff adds" in readability
+    assert "`CHANGE` line" in readability and "never a nit" in readability
+    assert "comments already there are left" in readability
+
+
 def test_bug_files_by_the_script_and_never_writes_introduced_by_unasked() -> None:
     """A bug's id comes from `next-entry`, its commit from `inbox-commit`, and its `Introduced by:`
     only from a person's word: retro counts escapes by it."""

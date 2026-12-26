@@ -79,7 +79,10 @@ last command's alone. Wait with a bounded loop in PowerShell's own form,
    refusal that doesn't say how to fix the reply, is a finding.
 2. **Contract.** Every invariant in the policy doc the diff comes near.
 3. **Readability and architecture.** Names, control flow, existing patterns followed or a new one
-   justified, module boundaries, abstraction at the level of its neighbours.
+   justified, module boundaries, abstraction at the level of its neighbours. For each comment the
+   diff adds that isn't an external reference, a constraint the code can't show or a pointer to
+   the requirement that sets it, write a `CHANGE` line asking for it to be removed, never a nit;
+   comments already there are left.
 4. **Cost.** Reuse over reimplementation; nothing speculative; obvious waste (N+1 work, unbounded
    loops).
 

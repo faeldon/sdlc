@@ -105,6 +105,12 @@ Edit files with the Edit tool, never `sed -i`: BSD `sed` reads the flag after `-
 suffix and leaves a stray `<file>-E` beside the file.
 Test behaviour, not implementation; prefer real code over mocks except at real boundaries.
 
+**Comments.** Write one only where the code can't say it: an external reference (a URL, an
+upstream bug), a constraint the code can't show (a platform's, performance, an invariant held
+elsewhere), or a pointer to the requirement that sets it. Never one that restates the code or a
+docstring, tells its history or narrates it, or justifies a shortcut: a shortcut's reason is a
+`- DECISION:` line or a `notes.md` line, where the person sees it.
+
 A requirement only a deliberate revert could break (a file moved, a key renamed, a line added) is
 proved by an acceptance check, not a test in the suite. Write it as a `## ` section of
 `.sdlc/work/NNN-slug/checks.md`, one `sh` block that exits 0 while the outcome holds and leaves the
