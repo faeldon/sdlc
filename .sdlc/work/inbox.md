@@ -237,17 +237,6 @@ Cost: S
 Value: low
 Raised by: 576-shards-split-by-time
 
-## [2026-12-26-10] [idea] A spike on a seed, run just before its spec
-
-An interactive session with ultracode on, in a throwaway worktree off the base branch, that
-answers an open question only trying can settle (whether something is possible, which of two
-approaches holds, how a built-in behaves headless). It appends a "From a spike" section to the
-seed's design notes (what was tried, what it showed, what was thrown away) and removes the
-worktree, so the spec-writer reads the result unchanged. Measured by specs drafted after a spike
-raising fewer open questions and decisions than those without.
-Theme: spike
-Raised 2026-12-26.
-
 ## [2026-12-26-11] [idea] Grilling marks a question that needs a spike, and the build offers it
 
 Grilling gains one outcome: an open question it marks "needs a spike", with what would settle it.
@@ -353,3 +342,33 @@ run that test locally after a remote landing gate passes, or scan the whole diff
 Severity: high
 Paths: tests/test_nothing_local.py, plugins/factory/scripts/train.py, tests/remote_gate.py
 Theme: machine
+
+## [2026-12-26-20] [nit] `_spike_row()` puts the last 200 characters of the `sdlc.py` output into `why` when `branch-figures` fails.
+
+Raised by the code review of 584-spike-on-a-seed, round 1: plugins/factory/scripts/factory.py:14190: `_spike_row()` puts the last 200 characters of the `sdlc.py` output into `why` when `branch-figures` fails. R12 says a row holds names and numbers only. That text could carry a path or a stack-trace fragment. A fixed phrase such as "branch-figures failed" would keep the row clean.
+
+Theme: robustness
+Paths: plugins/factory/scripts/factory.py
+Cost: S
+Value: med
+Raised by: 584-spike-on-a-seed (correctness)
+
+## [2026-12-26-21] [nit] rebuild the branch and worktree from the seed id rather than reading them back from `state.json`
+
+Raised by the security review of 584-spike-on-a-seed, round 1: plugins/factory/scripts/factory.py:14347: rebuild the branch and worktree from the seed id rather than reading them back from `state.json`
+
+Theme: robustness
+Paths: plugins/factory/scripts/factory.py
+Cost: S
+Value: med
+Raised by: 584-spike-on-a-seed (contract)
+
+## [2026-12-26-22] [nit] the no-path check leaves out `why`, the one free-text field in the row
+
+Raised by the security review of 584-spike-on-a-seed, round 1: tests/test_factory_spike.py:561: the no-path check leaves out `why`, the one free-text field in the row
+
+Theme: tests
+Paths: tests/test_factory_spike.py
+Cost: S
+Value: med
+Raised by: 584-spike-on-a-seed (contract)
