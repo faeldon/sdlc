@@ -68,12 +68,14 @@ branch yet. It also proposes each other open change whose diff touches a path th
 (or a seed's drafts) names, for the person to confirm, with a measure of each shared file: the
 lines it changes, and whether it is the same code (a function, symbol or section the intent or
 spec names, whose lines the open change edits), layout only, or only mentioned. On a change no
-builder has started, the question's first answer is `yes, build once <numbers> land`
-only for a `depends_on:` wait (or a path git couldn't read; the rule is `waits_on()`'s docstring).
-An overlap, the same code included, is shown with its measure, but `yes` comes first: the
-landing train absorbs it, and the hold is taken only when typed. The question says when an
-overlap is in the same code, so a real clash (two changes giving one function different
-meanings) can still be held by typing the hold. That answer approves the run the question's details name (the
+builder has started, a `depends_on:` wait (or a path git couldn't read; the rule is
+`waits_on()`'s docstring) holds it: the question's first answer is `yes, build once <numbers>
+land`.
+An overlap, the same code included, is shown with its measure, and holds nothing unless the
+hold is chosen: the landing train absorbs it. The question offers both `yes` and the hold, and
+recommends one (`hold.recommended`): the hold, first, when an overlap is in the same code, so a
+real clash (two changes giving one function different meanings) is one click to hold; `yes`,
+first, when they only share files. The hold's answer approves the run the question's details name (the
 gate, each depth's reviewers and rounds, every role's model, `max_runs`, the mode), to start once
 those changes land, with no second question. It opens the change, for a seed through `open-seed`
 and for a Tier 2 through `write-spec` and `stage design`. It then runs `hold <NNN> --on <numbers>

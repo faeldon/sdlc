@@ -119,6 +119,17 @@ def wait_lines(waits: list[dict] | None) -> list[str]:
     return [f"Waits on: {w['change']} ({wait_text(w)})" for w in waits or []]
 
 
+def _recommended(ws: list[dict]) -> str:
+    """The overlap question's recommendation and its reason, in one sentence (592): the hold when
+    any of `ws` is in the same code (`same_code()`), naming each open change's symbols it
+    reaches; `yes` when they only share files."""
+    if same := [w for w in ws if same_code(w)]:
+        reach = factory._listed([f"{w['change']}'s {factory._listed(same_code(w))}" for w in same])
+        return f"Recommended: hold, since it reaches the same code as {reach}."
+    shared = factory._listed([w["change"] for w in ws])
+    return f"Recommended: yes, since it only shares files with {shared}."
+
+
 def held_question(
     question: str, waits: list[dict], who: str, seed: bool, spec_on_release: bool = False,
     run: str | None = None,
@@ -127,9 +138,10 @@ def held_question(
     order; `answer`, `yes, build once <on> land` (`yes, draft the spec once <on> land` with
     `spec_on_release`), the hold that approves the run (303 R1); `plain`, `hold until <on> land,
     then ask me`, the hold that approves nothing and asks again; `typed`, each answer the dialog
-    leaves out, still taken when typed, `plain` last; `first`, whether the hold is the first
-    answer; `approves`, `build` or `spec`; and `run`, the digest of the run it approves
-    (`run_digest()`), which `hold --run` checks.
+    leaves out, still taken when typed, `plain` last; `first`, whether a wait holds;
+    `recommended`, with overlaps alone, `hold` or `yes`, the answer offered first (592);
+    `approves`, `build` or `spec`; and `run`, the digest of the run it approves (`run_digest()`),
+    which `hold --run` checks.
 
     With any wait that holds (460 R1: `depends_on`, or a path git couldn't read), the hold is
     first (291 R3),
@@ -142,11 +154,13 @@ def held_question(
     hold's and `yes` first, cut to four. With `spec_on_release` (a Tier 2 seed with no spec draft,
     294 R9) the hold opens the change with no spec, and its answers are the hold's, `draft the
     spec now`, `edit the intent` and `change the tier`, with no plain `yes`. With none that holds
-    (302 R9), `first` is false: the question names each overlap, says the train absorbs it and
-    that `answer`, typed, holds instead, then asks `question` with its answers as they were, `yes`
-    first, and `answer` only on `typed`. Either way an overlap that doesn't hold is named in the
-    same code as the open change's symbols it reaches (`same_code()`, 460 R4), or not in the same
-    code (`_overlaps()`)."""
+    (302 R9), `first` is false and the overlap holds nothing unless the hold is chosen (592): the
+    question names each overlap, says the train absorbs it or `answer` holds instead, and gives
+    the recommendation (`_recommended()`), then asks `question` with both offered, `answer` then
+    `yes` when any overlap is in the same code (`recommended` `hold`), `yes` then `answer` when
+    they only share files (`recommended` `yes`), the rest after them, cut to four. Either way an
+    overlap that doesn't hold is named in the same code as the open change's symbols it reaches
+    (`same_code()`, 460 R4), or not in the same code (`_overlaps()`)."""
     body, _, answers = question.rpartition(" (")
     holding = [w for w in waits if w.get("hold", True)] or (waits if spec_on_release else [])
     first = bool(holding)
@@ -157,12 +171,14 @@ def held_question(
     answer = f"yes, {verb} once {factory._listed(on)} land"
     plain_hold = f"hold until {factory._listed(on)} land, then ask me"
     plain = answers.rstrip(")").split(" / ")
+    rest = [a for a in plain if a != "yes"]
+    recommended = "hold" if first or any(same_code(w) for w in held_on) else "yes"
     if spec_on_release:
         shown = [answer, "draft the spec now", "edit the intent", "change the tier"]
-    elif first:
-        shown = [answer, "yes", *(a for a in plain if a != "yes")]
+    elif recommended == "hold":
+        shown = [answer, "yes", *rest]
     else:
-        shown = plain
+        shown = ["yes", answer, *rest]
     items = factory._listed([f"{w['change']} ({wait_text(w)})" for w in held_on])
     if spec_on_release:
         opens = (
@@ -190,10 +206,11 @@ def held_question(
             "approves": approves, "run": run}  # fmt: skip
     if not first:
         clause = (
-            f"{who} overlaps {_overlaps(held_on, closed=True)}: the landing train absorbs that. "
-            f"Typed, `{answer}` holds it instead: {sets}"
+            f"{who} overlaps {_overlaps(held_on, closed=True)}: the landing train absorbs that, "
+            f"or `{answer}` holds it instead: {sets} {_recommended(held_on)}"
         )
-        hold["typed"] = [*shown[4:], answer, plain_hold]
+        hold["recommended"] = recommended
+        hold["typed"] = [*shown[4:], plain_hold]
         return f"{clause} {body} ({' / '.join(shown[:4])})", hold
     clause = f"{who} waits on {items}, not yet closed: {sets}"
     if rest := [w for w in waits if w not in holding]:
@@ -208,7 +225,8 @@ def held_lines(waits: list[dict], hold: dict) -> list[str]:
     """The hold's `⚠ ` lines for the short question (499 R4), from what `held_question()` reads:
     each wait that holds, by `wait_text()`, and that `hold.answer` starts the run (or drafts the
     spec, for `hold.approves` `spec`) once they all close; then each overlap, in the same code as
-    the open change's symbols (`same_code()`) or not in the same code, absorbed by the train."""
+    the open change's symbols (`same_code()`) or not in the same code, absorbed by the train, and,
+    with overlaps alone, that `hold.answer` holds instead, with the recommendation (592)."""
     spec_on_release = hold["approves"] == "spec"
     holding = [w for w in waits if w.get("hold", True)] or (waits if spec_on_release else [])
     lines = [f"Waits on {w['change']} ({wait_text(w)}), not yet closed." for w in holding]
@@ -228,6 +246,11 @@ def held_lines(waits: list[dict], hold: dict) -> list[str]:
         )
         lines.append(
             f"Overlaps {w['change']} ({wait_text(w)}), {where}: the landing train absorbs it."
+        )
+    if not holding:
+        lines.append(
+            f"Or `{hold['answer']}` sets depends_on: and starts this run once they all close, "
+            f"with no second question. {_recommended(waits)}"
         )
     return lines
 

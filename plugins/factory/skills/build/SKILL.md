@@ -111,8 +111,8 @@ back), read `patch-round.md`: it says how the patch round is shown, asked and ru
 
 **What the change waits on.** Show each of `start`'s `waits_on` with its measure, as the question
 and preview word it. Only a `depends_on` wait, or a path git couldn't read, holds the change and
-puts the hold first (`hold.first`). An overlap, in the same code or not, holds nothing: the landing
-train absorbs it.
+puts the hold first (`hold.first`). An overlap, in the same code or not, holds nothing unless
+chosen: the landing train absorbs it.
 
 **Once `start` gives a `hold`, or a `released` that isn't null, or when the person answers
 `hold.answer` or `hold.plain`,** read `hold.md`: it says what the hold and its release mean, and
@@ -252,16 +252,14 @@ Fable, the words after it the direction: never read `on Fable` as direction word
 
 **With a `hold`**, the question opens by naming what the change waits on, and that the hold's
 answer approves the run to start, with no second question, once they have all closed. With
-`hold.first` true, which is
-only for a `depends_on:` wait (or a path git couldn't read), its first answer is
-`hold.answer` (`yes, build once 288 and 290 land`), with `yes` second. With `hold.first` false,
-overlaps alone, its answers are the question's as printed, `yes` first: `hold.answer` is no
-option, and sits on `hold.typed`; the question says which overlap is in the same code.
+`hold.first` true (a `depends_on:` wait, or a path git couldn't read), `hold.answer` (`yes, build
+once 288 and 290 land`) is first, `yes` second. With it false, overlaps alone, both are offered as
+printed, the one `hold.recommended` names (`hold` or `yes`) labelled ` (Recommended)`, which is no
+part of the answer; the question says which overlap is in the same code.
 That answer, chosen or typed, is the hold, never a `yes, <words>` direction: run
 `hold.md`'s hold, and nothing after it but its wait. `hold.plain` (`hold until 288 land, then ask
 me`), typed, holds without approving the run: the next `/sdlc-factory:build NNN` asks again. An answer in `hold.typed` is left out of the dialog, and is still taken when
-typed in Other. `hold.answer`, when offered, is a yes option and carries the same preview as
-`yes`. A seed's `hold_only` question
+typed in Other. `hold.answer` is a yes option and carries the same preview as `yes`. A seed's `hold_only` question
 has no plain `yes`: its answers are `hold.answer`, `draft the spec now`, `edit the intent` and
 `change the tier`, and `hold.answer`, its one yes, carries `start`'s `preview`.
 

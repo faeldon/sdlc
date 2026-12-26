@@ -323,13 +323,16 @@ def test_a_held_question_approves_the_run(tmp_path, capsys) -> None:
     assert hold["approves"] == "spec" and hold["run"] == "abc", hold
     assert hold["typed"] == ["hold until 288 land, then ask me"], hold
 
-    # No wait in the same code: the hold is typed only, the plain hold after it.
+    # No wait in the same code (592): `yes` first and recommended, the hold second, only the
+    # plain hold typed.
     question, hold = factory.holding.held_question(
         plain, [{"change": "290-edits-script", "why": "edits x", "hold": False}],
         "NNN-keep-drafts", seed=True, run="abc",
     )  # fmt: skip
-    assert hold["first"] is False and hold["typed"][-2:] == [
-        "yes, build once 290 land", "hold until 290 land, then ask me"], hold  # fmt: skip
+    assert _answers(question)[:2] == ["yes", "yes, build once 290 land"], question
+    assert hold["first"] is False and hold["recommended"] == "yes", hold
+    assert hold["typed"][-1] == "hold until 290 land, then ask me", hold
+    assert "yes, build once 290 land" not in hold["typed"], hold
     assert OLD_HOLD not in question
 
 
@@ -913,42 +916,53 @@ def test_each_wait_is_shown_with_its_measure(tmp_path, capsys) -> None:
     ]
 
 
-def test_a_same_code_overlap_asks_yes_first_and_says_so(tmp_path, capsys) -> None:
-    """460 R4: with an overlap in the same code and no `depends_on:`, `hold` is given with
-    `first` false: `yes` first, the plain question's answers, the hold typed; the question says
-    the overlap is in the same code as the open change's named function, never `not in the same
-    code`, and the preview opens with its `Waits on:` line; a seed's held question the same."""
+def test_a_same_code_overlap_offers_the_hold_first_and_recommends_it(tmp_path, capsys) -> None:
+    """592 (460 R4): with an overlap in the same code and no `depends_on:`, `hold` is given with
+    `first` false and `recommended` `hold`: the dialog offers the hold first and `yes` second,
+    then `show the details`; the hold is on no `typed`, its plain hold is; the question says the
+    overlap is in the same code as the open change's named function, never `not in the same
+    code`, and why the hold is recommended; the preview opens with its `Waits on:` line; a seed's
+    held question the same."""
     [wait] = _wait(tmp_path, capsys, SAME, EDIT_NAMED)
     tree = tmp_path / "host" / ".claude" / "worktrees" / "008-reopen-drafts"
     out = _waits(capsys, tree)
     hold = out["hold"]
     assert hold["first"] is False and hold["on"] == ["288"], hold
-    assert hold["typed"][-2:] == [hold["answer"], hold["plain"]], hold
+    assert hold["recommended"] == "hold", hold
+    assert hold["answer"] not in hold["typed"] and hold["typed"][-1] == hold["plain"], hold
     plain = factory.build_question(out, None, [])
-    assert _answers(plain)[0] == "yes"
-    assert _answers(out["question"]) == factory.dialog_answers(_answers(plain))[0]
-    assert out["typed"][-2:] == [hold["answer"], hold["plain"]], "499 R5: the hold stays typed"
+    assert _answers(out["question"]) == [
+        "yes, build once 288 land", "yes", "show the details", "change the reviewers or rounds"
+    ], out["question"]  # fmt: skip
+    assert out["typed"] == ["no", hold["plain"]], out["typed"]
+    assert out["details"].endswith(_upto(plain)), out["details"]
     measure = factory.holding.wait_text(wait)
     assert "same code: named_fn" in measure, measure
     approves = APPROVES.format(what="this run")
     assert out["details"].startswith(
         f"008-reopen-drafts overlaps 288-open-one ({measure}), not yet closed, in the same code "
-        "as 288-open-one's named_fn: the landing train absorbs that. Typed, `yes, build once 288 "
-        f"land` holds it instead: the hold sets 288 on its depends_on:; {approves} "
+        "as 288-open-one's named_fn: the landing train absorbs that, or `yes, build once 288 "
+        f"land` holds it instead: the hold sets 288 on its depends_on:; {approves} Recommended: "
+        "hold, since it reaches the same code as 288-open-one's named_fn. "
     ), out["details"]
     assert "not in the same code" not in out["details"], out["details"]
     assert "in the same code as 288-open-one's named_fn" in out["question"], "499 R4"
+    assert "Recommended: hold, since it reaches the same code" in out["question"], "the short form"
     assert out["preview"].startswith(f"Waits on: 288-open-one ({measure})\n"), out["preview"]
 
-    seed_plain = factory.seed_question(_seed_start(1), None, [], None, "self", "local")
-    question, hold = factory.holding.held_question(seed_plain, [wait], "NNN-keep-drafts", seed=True)
-    assert _answers(question) == _answers(seed_plain) and _answers(question)[0] == "yes"
-    assert hold["typed"] == [hold["answer"], hold["plain"]] and hold["first"] is False, hold
-    assert question.startswith(
-        f"NNN-keep-drafts overlaps 288-open-one ({measure}), not yet closed, in the same code as "
-        "288-open-one's named_fn: the landing train absorbs that."
-    ), question
-    assert "not in the same code" not in question, question
+    for tier in (1, 2):
+        seed_plain = factory.seed_question(_seed_start(tier), None, [], None, "self", "local")
+        question, hold = factory.holding.held_question(
+            seed_plain, [wait], "NNN-keep-drafts", seed=True
+        )
+        assert _answers(question)[:2] == [hold["answer"], "yes"], question
+        assert hold["recommended"] == "hold" and hold["first"] is False, hold
+        assert hold["typed"][-1] == hold["plain"] and hold["answer"] not in hold["typed"], hold
+        assert question.startswith(
+            f"NNN-keep-drafts overlaps 288-open-one ({measure}), not yet closed, in the same code "
+            "as 288-open-one's named_fn: the landing train absorbs that, or"
+        ), question
+        assert "not in the same code" not in question, question
 
 
 def test_a_mixed_wait_holds_only_on_depends_on(tmp_path, capsys) -> None:
@@ -986,11 +1000,12 @@ def test_a_mixed_wait_holds_only_on_depends_on(tmp_path, capsys) -> None:
     ), clause
 
 
-def test_a_small_overlap_asks_yes_first_and_takes_the_hold_typed(tmp_path, capsys) -> None:
-    """302 R9: with waits and none in the same code, `hold` is still given, `first` false: the
-    question names each overlap with its measure, says the train absorbs it and that typing
-    `hold.answer` holds instead, then asks the plain question with its answers as they were,
-    `yes` first; the preview opens with a `Waits on:` line, for a change and for a seed."""
+def test_a_small_overlap_offers_yes_first_and_the_hold_second(tmp_path, capsys) -> None:
+    """592 (302 R9): with waits and none in the same code, `hold` is given, `first` false and
+    `recommended` `yes`: the question names each overlap with its measure, says the train absorbs
+    it or `hold.answer` holds it, and why `yes` is recommended; the dialog offers `yes` first and
+    the hold second, the plain hold typed; the preview opens with a `Waits on:` line, for a change
+    and for a seed."""
     [wait] = _wait(tmp_path, capsys, SAME, EDIT_OTHER)
     tree = tmp_path / "host" / ".claude" / "worktrees" / "008-reopen-drafts"
     out = _waits(capsys, tree)
@@ -998,24 +1013,30 @@ def test_a_small_overlap_asks_yes_first_and_takes_the_hold_typed(tmp_path, capsy
     plain_hold = "hold until 288 land, then ask me"
     run = factory.run_digest(factory._run_fields(tree, 2), None, [])
     assert hold == {"on": ["288"], "answer": "yes, build once 288 land", "plain": plain_hold,
-                    "typed": ["yes, build once 288 land", plain_hold], "first": False,
+                    "typed": [plain_hold], "first": False, "recommended": "yes",
                     "approves": "build", "run": run}, hold  # fmt: skip
     plain = factory.build_question(out, None, [])
-    assert _answers(plain)[0] == "yes"
-    assert _answers(out["question"]) == factory.dialog_answers(_answers(plain))[0]
+    assert _answers(out["question"]) == [
+        "yes", "yes, build once 288 land", "show the details", "change the reviewers or rounds"
+    ], out["question"]  # fmt: skip
+    assert out["typed"] == ["no", plain_hold], out["typed"]
+    assert "Recommended: yes, since it only shares files" in out["question"], "the short form"
     assert out["details"].endswith(_upto(plain)), out["details"]
     measure = factory.holding.wait_text(wait)
     assert out["details"].startswith(
         f"008-reopen-drafts overlaps 288-open-one ({measure}), not yet closed, but not in the "
-        "same code: the landing train absorbs that. Typed, `yes, build once 288 land` holds it "
-        "instead: the hold sets 288 on its depends_on:; " + APPROVES.format(what="this run") + " "
+        "same code: the landing train absorbs that, or `yes, build once 288 land` holds it "
+        "instead: the hold sets 288 on its depends_on:; "
+        + APPROVES.format(what="this run")
+        + " Recommended: yes, since it only shares files with 288-open-one. "
     ), out["details"]
     assert out["preview"].startswith(f"Waits on: 288-open-one ({measure})\n"), out["preview"]
 
     seed_plain = factory.seed_question(_seed_start(1), None, [], None, "self", "local")
     question, hold = factory.holding.held_question(seed_plain, [wait], "NNN-keep-drafts", seed=True)
-    assert _answers(question) == _answers(seed_plain) and _answers(question)[0] == "yes"
-    assert hold["typed"] == [hold["answer"], hold["plain"]] and hold["first"] is False, hold
+    assert _answers(question) == ["yes", hold["answer"], "edit the intent", "change the tier"]
+    assert hold["typed"] == ["no", hold["plain"]] and hold["first"] is False, hold
+    assert hold["recommended"] == "yes", hold
     assert "the hold still opens the change" in question, question
     draft = INTENT.format(id="NNN", slug="keep-drafts", tier=1, stage="plan", depends="",
                           problem="Keep them.")  # fmt: skip
@@ -1023,7 +1044,6 @@ def test_a_small_overlap_asks_yes_first_and_takes_the_hold_typed(tmp_path, capsy
     assert preview.startswith(f"Waits on: 288-open-one ({measure})\n"), preview
 
 
-@pytest.mark.portable
 def test_the_hold_rule_is_stated_where_it_is_read() -> None:
     """302 R11: `waits_on()`'s docstring, the build skill and the factory README say a hold is
     first only for the same code, and the skill says what `hold.first` false asks."""

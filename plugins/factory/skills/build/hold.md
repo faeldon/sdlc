@@ -8,7 +8,8 @@ Read when `start` gives a `hold`, or a `released` that isn't null, or when the p
 
 `hold.answer` approves the run, or a seed's spec draft (`hold.approves`), to start once `hold.on` has
 landed; `hold.plain` approves nothing and asks again then. `start`'s question words both, and
-`hold.first` says whether the hold comes first.
+`hold.first` says whether a wait holds, the hold first; with overlaps alone, `hold.recommended`
+says which of the hold and `yes` comes first.
 
 **A hold whose yes approved the run.** `start` gives such a change `released`.
 
