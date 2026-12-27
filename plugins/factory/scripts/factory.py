@@ -9150,7 +9150,7 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
         "land-arbitrate": {"main": "round diff", "patch": "round base paths"},
         "land-checks": {"main": "approved current changed removed"},
         "marshal": {"plan": "count call change", "ruling": "why change failure call red",
-                    "records": "order changes calls failures instructions"},
+                    "records": "order changes calls failures instructions candidates"},
         "patch": {"main": "round rel", "answers": "answers", "kept": "kept",
                   "direction": "id words", "fix": "round rel", "train": "round rel",
                   "gate": "file", "decide": ""},

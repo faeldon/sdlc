@@ -209,7 +209,9 @@ stateDiagram-v2
 
 The change's own entry in that file: `live` while the train still has it to land, `proposed` once
 its pull request is open where the base branch lands through pull requests, `landed` once it is on
-the base branch, and `ejected` once it was taken out. No build starts on a live or proposed one.
+the base branch, and `ejected` once it was taken out. A change the marshal adds mid-train
+comes in `live`, and leaves the train again if it is refused before its commit (604). No build
+starts on a live or proposed one.
 
 ```mermaid
 stateDiagram-v2
@@ -217,16 +219,16 @@ stateDiagram-v2
     proposed
     landed
     ejected
-    state "live, proposed, landed or ejected" as any_1
-    [*] --> live: train --begin
+    state "live, landed or ejected" as any_1
+    state "live, proposed, landed or ejected" as any_2
+    [*] --> live: train --begin, train
     [*] --> ejected: train --begin
+    any_1 --> [*]: train
     live --> landed: land --close
     proposed --> landed: land --close
     live --> proposed: land --close
     live --> ejected: train --eject
-    any_1 --> [*]: train --stop
-    landed --> [*]: train
-    ejected --> [*]: train
+    any_2 --> [*]: train --stop
 ```
 
 ### A landed change's deploy: `DEPLOY_LIFECYCLE`

@@ -3316,7 +3316,11 @@ last review round (a hand edit after the approver) says how many on the same lin
 compare, with the paths in the commit's body, never in a trailer. A change whose impact the
 person changed at the landing (`yes, with a change`) says so on the same line,
 `Sdlc-Landed: by=person impact=<part> proposed=<part|unset>`, the person's and the approver's,
-before any `unreviewed=`; a landing without them shipped the approver's impact. Its last field
+before any `unreviewed=`; a landing without them shipped the approver's impact. A change the
+marshal added to a train under way, one that became ready after the yes and had no signal, says
+`Sdlc-Landed: by=auto joined=mid-train`, `joined=` right after `by=` and before the rest: an
+extension of the line, `by=` still one of its three values and never `person`, since you never
+saw it. Its last field
 says how the landing was gated, `gate=<kind>`, written by `land --close` from the passing gate
 that covered the change: `full` (`check` ran on its own stacked commit, or `commands.land_remote`
 passed in its place, its attempt `Remote: land_remote`: `gate=` says what ran, never where),

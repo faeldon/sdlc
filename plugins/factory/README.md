@@ -228,7 +228,13 @@ reviewing, and deciding whether to escalate.
   `marshal`, back to you under Needs you), `STOP`, or, on a red tip, `FAULT <change>` with whole
   lines of the red output quoted as `EVIDENCE:`, none of them a part of a line or as short as
   `FAIL`, which skips the bisect. The script checks each ruling before it acts on it, records it
-  beside the reply, and takes the rule's own step on one it refuses or on no reply. A change the
+  beside the reply, and takes the rule's own step on one it refuses or on no reply. Beside any
+  ruling but `STOP`, its `ADD: <change>` lines may name a change that became ready while the train
+  ran (604): where `[land] auto` is on, and only in a train you began, the script adds one on top
+  only when `land-check`'s own reading finds no signal, its dependencies are in the train or
+  closed and `[land] batch` holds; it lands `by=auto joined=mid-train`, never as yours. One with
+  a signal is proposed for the next landing instead, in the loop's report and `status`; a change
+  you left out at the begin, or one an open instruction names, is never added. A change the
   gate ejected keeps its stack's conflict resolution (`runs/land-resolution`), and its next stack
   replays it with no resolver when the conflict's two sides are the same; one a review or a
   refusal ejected is resolved afresh. A change at least
@@ -1448,9 +1454,12 @@ sets a session's effort.
                                 ejections and stops as overrides; a row that can't be written
                                 is a problem in the eject's or stop's output, never a refusal
   runs/marshal-<k>.md           the marshal's reply to a train's call k, filed vouched by agent
-                                --task marshal: its RULING:, WHY: and EVIDENCE: lines
+                                --task marshal: its RULING:, WHY:, EVIDENCE: and ADD: lines
   runs/marshal-<k>.checked.md   the script's reading of that reply, vouched: CALL:, FAILURE:,
-                                RULING:, WHY:, EVIDENCE: and OUTCOME: acted, or fell back: <why>
+                                RULING:, WHY:, EVIDENCE:, an ADD: <change>: <outcome> line
+                                for each change it added (joined, proposed for the next
+                                landing: <signals>, or refused: <why>, 604) and OUTCOME:
+                                acted, or fell back: <why>
   runs/land-fix-carried         R<n>: a fix a landing from before 456 stored, which a train's
                                 eject or stop took off the branch, its words read from
                                 decisions.md, written vouched; the next build offers it as a
@@ -2060,8 +2069,10 @@ notes both keep:
 - **The train's run lock**, for the board and `status` (`train_run_held()`); the train state
   (`TRAIN_STATE`), for a landed change's deploy's way on, whether its `order` names the change
   (`deploys_of()`, 463), and for `status`'s Train section, each change's state in it
-  (`run_records.train_members()`), a live one's step read from its `runs/land-step.md`
-  (`train_of()`, 524); and the train log in the git common dir (`TRAIN_LOG`), for close's split
+  (`run_records.train_members()`), whether the marshal added it mid-train (`joined`), a live
+  one's step read from its `runs/land-step.md` (`train_of()`, 524), and each change the train
+  proposed for the next landing, with why (`next`, `run_records.train_next()`, 604); and the
+  train log in the git common dir (`TRAIN_LOG`), for close's split
   of `ready_wait` by cause (`_ready_split()`, 308).
 - **The supervisor ledger in the git common dir** (`SUPERVISOR_LEDGER`), for `status`'s and the
   board's *Your instructions* (`instructions()`, 434).

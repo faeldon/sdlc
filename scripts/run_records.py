@@ -782,7 +782,8 @@ def train_members(text: str) -> list[dict] | None:
     as `member_state()` gives it, None for one with no entry that reads; None for a text
     `factory.py`'s `read_train()` wouldn't accept (524). An item of the order that is no name is
     passed over, so a garbled state never raises. Opens no file, as `train_order()`. A proposed
-    one also carries its pull request's `number` (555 R19), None when its record names none."""
+    one also carries its pull request's `number` (555 R19), None when its record names none, and
+    one the marshal added `joined: true` (604 R13)."""
     train = _train_table(text)
     if train is None:
         return None
@@ -795,8 +796,28 @@ def train_members(text: str) -> list[dict] | None:
         if state == "proposed":
             said = entries[n]["proposed"]
             member["number"] = said.get("number") if isinstance(said, dict) else None
+        # One the marshal added while the train ran (604 R13).
+        if (entries.get(n) or {}).get("joined"):
+            member["joined"] = True
         found.append(member)
     return found
+
+
+def train_next(text: str) -> list[dict] | None:
+    """Each change the train state's `text` proposed for the next landing (604 R13): its
+    `change` and `why`, both text, in order; an entry that doesn't read is passed over. None for
+    a text `factory.py`'s `read_train()` wouldn't accept (`_train_table()`). Opens no file."""
+    train = _train_table(text)
+    if train is None:
+        return None
+    said = train.get("next")
+    return [
+        {"change": e["change"], "why": e["why"]}
+        for e in (said if isinstance(said, list) else [])
+        if isinstance(e, dict)
+        and isinstance(e.get("change"), str)
+        and isinstance(e.get("why"), str)
+    ]
 
 
 def upgraded(folder: Path) -> bool:
@@ -1195,6 +1216,8 @@ RULING_WHY_RE = re.compile(r"^WHY:\s*(.+?)\s*$", re.I)
 RULING_EVIDENCE_RE = re.compile(r"^EVIDENCE:\s*(.+?)\s*$", re.I)
 RULING_BODY_RE = re.compile(r"^(CONTINUE|STOP|PUT BACK|ORDER|FAULT)\b\s*(.*)$", re.I)
 RULING_CHANGE_RE = re.compile(r"^\d+(?:-[a-z0-9][a-z0-9-]*)?$")
+# A change the marshal adds to the train (604 R1), beside whatever its ruling is.
+RULING_ADD_RE = re.compile(r"^ADD:\s*(.*?)\s*$", re.I)
 # What an agent wraps a line in: backticks, bold or italic marks, a list's dash.
 RULING_WRAP_RE = re.compile(r"^(?:[-*]\s+)?[`*_]*(.*?)[`*_]*$")
 
@@ -1216,7 +1239,9 @@ def read_ruling(text: str) -> dict | None:
     as read), `why` (its last `WHY:` line) and `evidence` (each `EVIDENCE:` line, in order). The
     shapes agents write read: a line in backticks or bold, indented, a lowercase keyword, a
     trailing period, changes split by commas or spaces. None when no such line names an answer
-    with the changes it takes: `PUT BACK` and `FAULT` one, `ORDER` one or more, the others none."""
+    with the changes it takes: `PUT BACK` and `FAULT` one, `ORDER` one or more, the others none.
+    `adds` (604 R1) is every change an `ADD:` line outside a fence names, in order and once each,
+    read in the same shapes, a line naming anything else kept as `{"unread": <its text>}`."""
     lines = [_unwrapped(line) for line in unfenced_lines(text)]
     rulings = [m.group(1) for m in map(RULING_RE.match, lines) if m]
     if not rulings:
@@ -1235,8 +1260,23 @@ def read_ruling(text: str) -> dict | None:
     whys = [w.group(1) for w in map(RULING_WHY_RE.match, lines) if w]
     evidence = [_unwrapped(e.group(1)) for e in map(RULING_EVIDENCE_RE.match, lines) if e]
     said = " ".join([kind, ", ".join(changes)]).strip()
+    adds: list = []
+    for found in map(RULING_ADD_RE.match, lines):
+        for added in _added(found.group(1)) if found else []:
+            if added not in adds:
+                adds.append(added)
     return {"kind": kind, "changes": changes, "said": said, "why": whys[-1] if whys else None,
-            "evidence": [e for e in evidence if e]}  # fmt: skip
+            "evidence": [e for e in evidence if e], "adds": adds}  # fmt: skip
+
+
+def _added(body: str) -> list:
+    """What one `ADD:` line's `body` names (604 R1): each change number or folder name, split by
+    commas or spaces; or, when any word is neither, the line as `{"unread": <its text>}`."""
+    text = _unwrapped(body).rstrip(".").strip()
+    names = [c.strip("`*.").lower() for c in re.split(r"[,\s]+", text) if c.strip("`*.")]
+    if names and all(RULING_CHANGE_RE.match(c) for c in names):
+        return names
+    return [{"unread": text}]
 
 
 # A builder report's reviewer left out of a light run's panel (569 R1), `- SKIP REVIEW: <reviewer>:
@@ -1533,6 +1573,8 @@ MEMBER_LIFECYCLE = {
     "transitions": (
         (None, "live", "train --begin"),
         (None, "ejected", "train --begin"),  # it couldn't be brought up to date
+        (None, "live", "train"),  # the marshal added it, ready since the train began (604)
+        ("live", None, "train"),  # added, then refused before its commit (604)
         ("live", "landed", "land --close"),
         ("live", "proposed", "land --close"),  # its pull request opened (555)
         ("proposed", "landed", "land --close"),  # GitHub merged it, and close finished it

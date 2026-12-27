@@ -31,7 +31,7 @@ from factory_helpers import (
 )
 from test_factory_gate import _behind
 from test_train import _three
-from train_driver import _run, drive_train
+from train_driver import _run, drive_train, file_ruling
 
 records = factory.run_records
 TRAIN, MEMBER = records.TRAIN_LIFECYCLE, records.MEMBER_LIFECYCLE
@@ -216,6 +216,9 @@ def test_each_command_makes_a_changes_declared_moves_and_no_other(
     moves alone; `land --close` runs on one the train has brought to its close."""
     ways = {
         (None, "train --begin"): ("ready", "refused", "conflict"),
+        # 604 R14: the marshal adds it, or, added, it leaves at its commit.
+        (None, "train"): (None, "joins"),
+        ("live", "train"): (None, "leaves"),
         ("landed", "train"): ("next", "nothing left"),
         ("ejected", "train"): ("next", "nothing left"),
         ("live", "land --close"): ("here", "pr"),
@@ -236,6 +239,13 @@ def test_each_command_makes_a_changes_declared_moves_and_no_other(
                 ))  # fmt: skip
             if state is None and not begins:
                 _only_next(root)
+                if way == "joins":
+                    _marshal_adds_mine(root)
+            elif way == "leaves":
+                _edit(root, aa={"joined": {"call": 1, "on": NEXT}, "by": "auto"},
+                      _train={"marshal": {"plan": None, "calls": []}})  # fmt: skip
+                refused = {"refusal": "the gate is the person's: a signal", "before": []}
+                patched.setattr(factory.landing, "_land_readiness", lambda *a: refused)
             elif state == "live" and command == "land --close":
                 drive_train(factory, root, capsys, until=lambda out: out["next"] == "close")
             elif state:
@@ -273,6 +283,21 @@ def _through_pr(root: Path, patched, way: str) -> None:
         return 0, {"state": "merged", "done": ["merge"]}, ""
 
     patched.setattr(factory, "_sdlc", close)
+
+
+def _marshal_adds_mine(root: Path) -> None:
+    """The train over 002 alone, begun before 001 was ready, its marshal's call on 002 answered,
+    vouched, with an `ADD:` of 001 (604): the next reading adds it."""
+    path = factory.train.train_path(root)
+    state = json.loads(path.read_text(encoding="utf-8"))
+    state["ready_at_begin"] = [NEXT]
+    state["marshal"] = {"plan": None, "calls": [{"k": 1, "why": "round", "change": NEXT,
+                                                 "failure": None, "ruling": None,
+                                                 "outcome": None}]}  # fmt: skip
+    path.write_text(json.dumps(state), encoding="utf-8", newline="\n")
+    tree = root / ".claude" / "worktrees" / NEXT
+    folder = tree / ".sdlc" / "work" / NEXT
+    file_ruling(factory, root, folder, "runs/marshal-1.md", "RULING: CONTINUE\nADD: 001\n")
 
 
 def _only_next(root: Path) -> None:
@@ -318,6 +343,14 @@ def test_train_members_never_raises_on_a_garbled_entry() -> None:
     assert records.train_members(text) == [
         {"change": "002-bb", "state": None}, {"change": "001-aa", "state": "live"}
     ]  # fmt: skip
+    # 604 R13: the train's `next` read the same way, an entry that doesn't read passed over.
+    good = {"change": "003-cc", "why": "touches sensitive paths: a.py"}
+    garbled = [1, "003-cc", {"change": 3, "why": "x"}, {"change": "004-dd"}, good]
+    text = json.dumps({"order": [], "changes": {}, "next": garbled})
+    assert records.train_next(text) == [good]
+    for text in ('{"order": [], "changes": {}, "next": "003-cc"}', '{"order": [], "changes": {}}'):
+        assert records.train_next(text) == [], text
+    assert records.train_next("not json") is None
 
 
 # ---------------------------------------------------------------- when a train may begin (R10)
@@ -779,6 +812,8 @@ PASSES_ON = {
     "`_land_close_step()`",
     "patch_round._patch_task": "finds the checkout holding a red the marshal laid on another "
     "change (596), deciding nothing by the train's state",
+    "landing._land_commit": "reads whether the marshal added the change, for its commit's "
+    "`joined=` (604), deciding nothing by its state",
 }
 # The train's own steps, each on a train it was handed: they choose or take its next step, record
 # it, or read the gates under it. A schedule from many inputs, not a lifecycle's state.
@@ -788,6 +823,11 @@ SCHEDULES = {
     "train._named_gate": "the prefix of live changes to gate, and the one at fault",
     "train._tip_red": "the live tip's newest red that isn't a bisect, which a bisect is told",
     "train.bisect_for": "what a live prefix below a red tip runs in `check`'s place",
+    "train._gating": "the live changes the gate reads, a change added above a red waiting (604)",
+    "train._join_refusal": "whether a change the marshal adds is in the train already, in any "
+    "state (604)",
+    "train.addition_refusal": "whether an addition's dependencies are in the train and not "
+    "ejected, and the batch limit, over its changes (604)",
     "train._train_build": "whether the live changes' tip is built",
     "train._reusable_build": "the earlier build the live changes' tip may stand on",
     "train.reusable_gate": "the round gate the tip may stand on, no live change calling a build",
@@ -811,7 +851,8 @@ SCHEDULES = {
     "moved",
 }
 ASKED = {
-    "read_train", "train_live", "train_names", "train_running", "train_run_held", "_train_order",
+    "read_train", "train_live", "_gating", "train_names", "train_running", "train_run_held",
+    "_train_order",
     "train_order", "in_train", "train_state", "member_state", "run_lock", "_loop_reading",
     "_mark_loops", "train_members", "train_of", "_train_lines",
 }  # fmt: skip

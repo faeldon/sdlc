@@ -232,7 +232,10 @@ passed the batch's gate; `auto`, a batch with no risk signal that passed itself;
 (216), a change the factory's autopilot landed while the person was away, signals and all. A
 reader that branches on the value names all three. An `autopilot` landing is counted as
 `autopilot=1` in `Sdlc-Totals`, beside `auto=`, and its ship and close read `autopilot` in
-`Sdlc-Happy`, which no first-time rate counts: neither is ever the person's.
+`Sdlc-Happy`, which no first-time rate counts: neither is ever the person's. A change the
+marshal added to a landing train under way (604) carries `joined=mid-train` right after `by=`, an
+extension of the line: `by=` still takes only those three values, and such a landing is always
+`by=auto`, counted as `auto=1` like any landing that passed itself.
 
 What each kind of heavy factory step used of the machine, on lines of their own (360):
 

@@ -1,4 +1,4 @@
-Change folder: .sdlc/work/008-reopen-drafts. Worktree: <root>. A landing train of 3 live changes is about to stack them, and you plan its order, before anything is stacked or gated (call 1, filed on 008-reopen-drafts). Put first the changes others overlap, put large or risky ones last, and keep each change after every live change it depends on. Answer `RULING: ORDER <change>, …` with every live change once, or `RULING: CONTINUE` to keep the order below; any other answer is not taken here.
+Change folder: .sdlc/work/008-reopen-drafts. Worktree: <root>. A landing train of 3 live changes is about to stack them, and you plan its order, before anything is stacked or gated (call 1, filed on 008-reopen-drafts). Put first the changes others overlap, put large or risky ones last, and keep each change after every live change it depends on. Answer `RULING: ORDER <change>, …` with every live change once, or `RULING: CONTINUE` to keep the order below; any other answer is not taken here. After the ruling, an `ADD: <change>` line may name a change below that became ready since the train began: the script adds only one `land-check` reads as clear, on top, where it lands by=auto, and proposes the rest for the next landing.
 
 The train's order, each change's place in it: 006-landed (landed), 007-keep-tabs (live), 008-reopen-drafts (live), 009-trim-logs (live).
 
@@ -13,4 +13,7 @@ Every failure the train recorded, with who broke whom (`after` is the change who
 
 The person's open instructions: I1: land 007 before the others.
 
-Read what you need of the change folders and records; edit nothing and run nothing. End your reply with one `RULING:` line, then a `WHY:` line.
+The changes that became ready since the train began and may join, each its paths since its merge base, its overlaps with the live changes, its dependencies and its sensitive paths:
+- 010-sort-tabs: 010 — sort-tabs. Paths: README.md, src/tabs.py. Overlaps: 007-keep-tabs, 008-reopen-drafts, 009-trim-logs. Depends on: 007. Sensitive: none.
+
+Read what you need of the change folders and records; edit nothing and run nothing. End your reply with one `RULING:` line, then a `WHY:` line, then any `ADD:` lines.

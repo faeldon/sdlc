@@ -428,8 +428,25 @@ def _marshal(c: Case, why: str) -> str:
                   "ruling": None, **({"red": red} if why == "fault" else {})})  # fmt: skip
     if why == "plan":
         calls = calls[1:]
+    # 604 R15: a change ready since the train began, which may join.
+    newer = c.root / ".sdlc" / "work" / "010-sort-tabs"
+    newer.mkdir(parents=True, exist_ok=True)
+    (newer / "intent.md").write_text("---\nstage: test\n---\n\n# 010 — sort-tabs\n", "utf-8")
+    ready = [
+        {
+            "change": "010-sort-tabs",
+            "worktree": str(c.root),
+            "depends_on": ["007"],
+            "paths": {"src/tabs.py", "README.md"},
+            "decision": "READY",
+            "overlaps": [],
+        }
+    ]
+    c.mp.setattr(factory.parking, "ready", lambda root: ready)
+    c.mp.setattr(factory.train, "_landing_commit", lambda tree, name: None)
     state = {
-        "base": "main", "order": ["006-landed", *names],
+        "base": "main", "by": "person", "ready_at_begin": ["006-landed", *names],
+        "order": ["006-landed", *names],
         "changes": {
             "006-landed": {"worktree": str(c.root), "landed": "abc"},
             **{n: {"worktree": str(c.root), "depends_on": ["007"] if n == NAME else []}
@@ -448,7 +465,7 @@ def _marshal(c: Case, why: str) -> str:
         {"verdict": "FAIL", "tail": tails.get(path.name, ["FAILED tests/test_a.py::test_one"])},
         {"verdict": "FAIL", "tail": ["FAILED tests/test_a.py::test_one", "1 failed"]},
     ]})  # fmt: skip
-    lines = [{"id": "I1", "words": "land 007 before the others"}]
+    lines = [{"id": "I1", "words": "land 007 before the others", "names": ["007"]}]
     c.mp.setattr(factory, "open_instructions", lambda root, base=None: (lines, []))
     planned = factory._land_task(c.root, c.folder, "marshal", "marshal")
     assert not isinstance(planned, str), planned

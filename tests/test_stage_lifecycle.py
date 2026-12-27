@@ -819,7 +819,7 @@ NAMES = {
     ),
     ("ship shipped dropped", "plan spike design build test"): "sdlc.cmd_intake",
     ("test", "plan spike design build ship shipped dropped"): (
-        "factory._before_commit factory.cmd_ask sdlc.cmd_gate"
+        "factory._before_commit factory.cmd_ask sdlc.cmd_gate train._join_refusal"
     ),
     ("test shipped", "plan spike design build ship dropped"): (
         "landing._land_step landing._unreviewed_at_test"

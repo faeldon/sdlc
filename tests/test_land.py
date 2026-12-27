@@ -1491,6 +1491,45 @@ def test_the_landing_question_names_the_marshal_for_two_or_more() -> None:
     assert landing.land_short(one, "main") == (ONE_SHORT, [])
     assert "marshal" not in landing.land_question(one, "main", gated=False, pr=True)
     assert "marshal" not in landing.land_short(one, "main", gated=False, pr=True)[0]
+    # 604 R16: with `[land] auto` on, the yes also covers the marshal adding a change that became
+    # ready since, only one with no signal, which lands by=auto; with it off, the words stay.
+    joins = (
+        "a marshal agent able to change this order (each change kept after what it depends on), "
+        "put back a change that can't land on these terms, stop the train for you, or add a "
+        "change that became ready since, only one with no signal, which lands by=auto"
+    )
+    joins_short = (
+        "The marshal may change the order (dependencies kept), put back a change that can't land "
+        "on these terms, stop the train for you, or add a change that became ready since, only "
+        "one with no signal, which lands by=auto."
+    )
+    for kw in ({}, {"gated": False}, {"pr": True}):
+        asked = landing.land_question(two, "main", joins=True, **kw)
+        assert f"), {joins}, brought up to date as often as main moves" in asked, (kw, asked)
+        assert landing.land_short(two, "main", joins=True, **kw)[0].endswith(f" {joins_short}")
+        assert said in landing.land_question(two, "main", joins=False, **kw)
+    assert landing.land_question(one, "main", joins=True) == ONE_ASKED, "one: no marshal"
+    assert landing.land_short(one, "main", joins=True) == (ONE_SHORT, [])
+
+
+def test_land_message_says_a_change_joined_mid_train(tmp_path) -> None:
+    """604 R11: a change the marshal added says `joined=mid-train` on its `Sdlc-Landed:` line,
+    right after `by=` and before `impact=`, `proposed=` and `unreviewed=`; one that didn't join
+    says nothing of it."""
+    folder = tmp_path / ".sdlc" / "work" / "008-reopen-drafts"
+    folder.mkdir(parents=True)
+    (folder / "intent.md").write_text(
+        "---\nid: 008\n---\n\n# 008 — Reopen saved drafts\n\n## Problem\n\nNo way back.\n",
+        encoding="utf-8",
+    )
+    message = factory.landing.land_message(
+        tmp_path, folder, "auto", False, unreviewed=["a.py"], persons="minor", joined=True
+    )
+    assert message.rstrip().splitlines()[-1] == (
+        "Sdlc-Landed: by=auto joined=mid-train impact=minor proposed=unset unreviewed=1"
+    )
+    plain = factory.landing.land_message(tmp_path, folder, "auto", False)
+    assert plain.rstrip().endswith("Sdlc-Landed: by=auto") and "joined" not in plain
 
 
 def test_the_landing_question_names_only_what_the_batch_holds() -> None:

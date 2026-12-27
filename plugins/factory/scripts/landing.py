@@ -1825,6 +1825,7 @@ def land_question(
     deploy: str | None = None,
     cleanup: str | None = None,
     pr: bool = False,
+    joins: bool = False,
 ) -> str:
     """The batch's question, worded here so the skill never words its own: each change shipped
     with its approver's impact or the one the person gives; a clause for the checks
@@ -1855,7 +1856,8 @@ def land_question(
     requests, `through_pr()`), it opens `Propose` and ends with each change proposed one at a
     time in order and finished as GitHub merges it, never merged by the plugin and the base never
     pushed, in place of the close and its push (`PR_CLOSED`, 555 R3). A batch of two or more
-    says what the marshal may do to it (`MARSHAL_SAID`, 596 R17)."""
+    says what the marshal may do to it (`MARSHAL_SAID`, 596 R17), adding a change that became
+    ready since, with no signal, where `joins` (`[land] auto` on, `MARSHAL_JOINS_SAID`, 604 R16)."""
     if moves is None:
         moves = factory.DEFAULTS["land"]["moves"]
     n = len(batch)
@@ -1929,7 +1931,7 @@ def land_question(
     )
     verb = "Propose" if pr else "Land"
     closed = PR_CLOSED.format(base=base) if pr else "closed in order, pushed as git.push says"
-    marshal = f"{MARSHAL_SAID}, " if n >= 2 else ""
+    marshal = f"{MARSHAL_JOINS_SAID if joins else MARSHAL_SAID}, " if n >= 2 else ""
     return (
         f"{verb} {n} change{'s' if n != 1 else ''} in this order, {names}, {', '.join(parts)}, "
         f"committed, stacked in this order on {base}, {gate}, {marshal}"
@@ -1978,10 +1980,22 @@ MARSHAL_SHORT = (
     "The marshal may change the order (dependencies kept), put back a change that can't land on "
     "these terms, or stop the train for you."
 )
+# The same, where the base branch's `[land] auto` is on, so the marshal may also add a change that
+# became ready while the train ran (604 R16).
+MARSHAL_JOINS_SAID = (
+    "a marshal agent able to change this order (each change kept after what it depends on), put "
+    "back a change that can't land on these terms, stop the train for you, or add a change that "
+    "became ready since, only one with no signal, which lands by=auto"
+)
+MARSHAL_JOINS_SHORT = (
+    "The marshal may change the order (dependencies kept), put back a change that can't land on "
+    "these terms, stop the train for you, or add a change that became ready since, only one with "
+    "no signal, which lands by=auto."
+)
 
 
 def land_short(
-    batch: list[dict], base: str, gated: bool = True, pr: bool = False
+    batch: list[dict], base: str, gated: bool = True, pr: bool = False, joins: bool = False
 ) -> tuple[str, list[str]]:
     """The batch's short form (499 R4), from the batch `land_question()` reads: the opening line
     naming each change in order, then a `⚠ ` line for each change's signals, joined by `; ` and
@@ -1989,7 +2003,8 @@ def land_short(
     total ceiling when any change has cases. With `pr`, the opening says each is proposed, one
     pull request at a time, and finished once GitHub merges it (555 R3). Either way it ends
     saying a red or a kept change is patched in place (`PATCHED_SHORT`, 581 R16), and, for two
-    or more, what the marshal may do (`MARSHAL_SHORT`, 596 R17)."""
+    or more, what the marshal may do (`MARSHAL_SHORT`, 596 R17), adding a change that became ready
+    since where `joins` (`[land] auto` on, `MARSHAL_JOINS_SHORT`, 604 R16)."""
     n = len(batch)
     names = ", ".join(c["change"] for c in batch)
     gate = "gated once at the tip, " if gated else ""
@@ -2005,7 +2020,7 @@ def land_short(
         )
     opening += " " + PATCHED_SHORT.format(n=factory.TRAIN_PATCHES)
     if n >= 2:
-        opening += " " + MARSHAL_SHORT
+        opening += " " + (MARSHAL_JOINS_SHORT if joins else MARSHAL_SHORT)
     eye = [f"{c['change']}: {'; '.join(c['signals'])}." for c in batch if c["signals"]]
     if not gated:
         eye.append(f"Not gated, since {base} names no [commands] check.")
@@ -2029,6 +2044,60 @@ def _behind_base(worktree: Path, base: str) -> tuple[int, list[str]]:
                        f"refs/heads/{base}") if fork else None  # fmt: skip
     mine = set(factory._changed_paths(worktree, base))
     return int(count), [p for p in moved or [] if p in mine]
+
+
+def change_entry(r: dict, cfg: dict, probe: bool = True) -> dict:
+    """Ready change `r`'s entry in a landing's batch, as `parking.ready()` lists it: what it is,
+    what the yes approves for it, its `signals` and their `signal_kinds`, and `excluded`, why it
+    can only land by hand. It is clear when both are empty: `cmd_land_check()` builds its batch
+    from it, and a train's `addition_refusal()` reads a change the marshal adds by it, with no
+    `probe` (604 R3), which `land --by auto` runs before its commit."""
+    worktree = Path(r["worktree"])
+    folder = worktree / factory.work_rel(worktree) / r["change"]
+    pre, said = _preflight(folder, worktree)
+    unreviewed = _unreviewed_at_test(worktree, folder, cfg)
+    base = factory._base(worktree)
+    kinds: list[str] = []
+    named: list[dict] = []
+    signals, excluded = land_signals(
+        folder,
+        worktree,
+        r["decision"],
+        cfg,
+        pre or {},
+        unreviewed=unreviewed,
+        kinds=kinds,
+        behind=_behind_base(worktree, base) if base else None,
+        probe=probe,
+        named=named,
+    )
+    if pre is None:
+        signals = [f"preflight couldn't be read: {said.strip()[-300:]}"]
+        kinds = ["unread"]
+    entry = {
+        "change": r["change"], "worktree": r["worktree"], "decision": r["decision"],
+        "impact": read_impact(folder), "signals": signals, "signal_kinds": kinds,
+        "overlaps": r["overlaps"],
+        "intent": intent_parts(folder), **land_parts(folder, pre or {}, worktree, cfg),
+        "build": bool(base) and factory.train.build_due(worktree, base),
+    }  # fmt: skip
+    # Only a change with a probe signal carries the key, so an unset probe changes nothing
+    # (365 R2).
+    if "probe" in kinds:
+        entry["probe"] = signals[kinds.index("probe")]
+    # Only a change `train --begin` brings up to date carries the key (415).
+    if "behind" in kinds:
+        entry["behind"] = True
+    # Only with the base branch's `land_deploy` set (448 R12): the command its close runs.
+    if "deploy" in kinds:
+        entry["deploy"] = _deploy_for(base_deploy(worktree), r["change"])
+    # Only a change whose own config sets what a close runs (452 R6): each key, as read once.
+    if "commands" in kinds:
+        entry["commands"] = named
+    # Only with the base branch's cleanup on (452 R8): the command its close runs last.
+    if cleanup := base_cleanup(worktree):
+        entry["cleanup"] = _deploy_for(cleanup, r["change"])
+    return {**entry, "excluded": excluded}
 
 
 def cmd_land_check(root: Path, idents: list[str], asking: bool = False) -> int:
@@ -2058,51 +2127,8 @@ def cmd_land_check(root: Path, idents: list[str], asking: bool = False) -> int:
         return factory.emit({"refusals": refused}, 1)
     batch, left_out, over = [], [], []
     for r in picked:
-        worktree = Path(r["worktree"])
-        folder = worktree / factory.work_rel(worktree) / r["change"]
-        pre, said = _preflight(folder, worktree)
-        unreviewed = _unreviewed_at_test(worktree, folder, cfg)
-        base = factory._base(worktree)
-        kinds: list[str] = []
-        named: list[dict] = []
-        signals, excluded = land_signals(
-            folder,
-            worktree,
-            r["decision"],
-            cfg,
-            pre or {},
-            unreviewed=unreviewed,
-            kinds=kinds,
-            behind=_behind_base(worktree, base) if base else None,
-            named=named,
-        )
-        if pre is None:
-            signals = [f"preflight couldn't be read: {said.strip()[-300:]}"]
-            kinds = ["unread"]
-        entry = {
-            "change": r["change"], "worktree": r["worktree"], "decision": r["decision"],
-            "impact": read_impact(folder), "signals": signals, "signal_kinds": kinds,
-            "overlaps": r["overlaps"],
-            "intent": intent_parts(folder), **land_parts(folder, pre or {}, worktree, cfg),
-            "build": bool(base) and factory.train.build_due(worktree, base),
-        }  # fmt: skip
-        # Only a change with a probe signal carries the key, so an unset probe changes nothing
-        # (365 R2).
-        if "probe" in kinds:
-            entry["probe"] = signals[kinds.index("probe")]
-        # Only a change `train --begin` brings up to date carries the key (415).
-        if "behind" in kinds:
-            entry["behind"] = True
-        # Only with the base branch's `land_deploy` set (448 R12): the command its close runs.
-        if "deploy" in kinds:
-            entry["deploy"] = _deploy_for(base_deploy(worktree), r["change"])
-        # Only a change whose own config sets what a close runs (452 R6): each key, as read once.
-        if "commands" in kinds:
-            entry["commands"] = named
-        # Only with the base branch's cleanup on (452 R8): the command its close runs last.
-        if cleanup := base_cleanup(worktree):
-            entry["cleanup"] = _deploy_for(cleanup, r["change"])
-        if excluded:
+        entry = change_entry(r, cfg)
+        if excluded := entry.pop("excluded"):
             left_out.append({**entry, "excluded": excluded})
         elif len(batch) >= cfg["land"]["batch"]:
             over.append(r["change"])
@@ -2117,8 +2143,9 @@ def cmd_land_check(root: Path, idents: list[str], asking: bool = False) -> int:
     asked = {"question": None, "details": None, "typed": None}
     if batch:
         pr = through_pr(root)
-        long = land_question(batch, base, cfg["land"]["moves"], gated, deploy, cleanup, pr)
-        asked = factory.ask_fields(long, *land_short(batch, base, gated, pr))
+        joins = bool(cfg["land"]["auto"])  # the marshal may add a clear change (604 R16)
+        long = land_question(batch, base, cfg["land"]["moves"], gated, deploy, cleanup, pr, joins)
+        asked = factory.ask_fields(long, *land_short(batch, base, gated, pr, joins))
     # What changed since each change was last asked, leading the preview (510 R4, R6): read from
     # the record always, written only as the question is asked, and only one that asks (R2).
     warnings = list(warnings)
@@ -2579,6 +2606,7 @@ def land_message(
     unreviewed: list[str] | None = (),
     persons: str | None = None,
     proposed: str | None = None,
+    joined: bool = False,
 ) -> str:
     """The landed change's commit message: its title, its Problem's first sentence and its folder,
     a `Retired nits:` paragraph naming each nit it took in, ship's `Carried forward:`, `Dropped:`
@@ -2590,7 +2618,8 @@ def land_message(
     snapshot to compare), a `Patched (patch-<k>): …` paragraph (`_patched_line()`) for each done
     patch round whose `.amended` record is vouched, oldest first (`patch_amended()`, 480), so a
     patch round done before the first landing is named there as `_amend_patch()` names a later
-    one, `Refs #N` when its number is its issue's, and who passed the gate, with
+    one, `Refs #N` when its number is its issue's, and who passed the gate, then `joined=mid-train`
+    for a change the marshal added to a train under way (`joined`, 604 R11), with
     `impact=<persons> proposed=<the approver's, or unset>` when the person gave the impact (275
     R5), then `unreviewed=<n|unknown>` when anything is. No `Sdlc-Findings`: the factory's
     rounds stood in for ship's review, and retro reads a missing line as unanswered. Paths go in
@@ -2627,6 +2656,8 @@ def land_message(
         if lines:
             paragraphs.append("\n".join([head, *lines]))
     landed = f"{factory.run_records.LANDED}: by={by}"
+    if joined:
+        landed += " joined=mid-train"
     if persons:
         landed += f" impact={persons} proposed={proposed or 'unset'}"
     if unreviewed is None:
@@ -3130,7 +3161,9 @@ def _land_commit(
     why it failed, in git's own words (the tail of its stderr, else its stdout)."""
     _, cfg_out, _ = factory._sdlc(["config"], root)
     refs = ((cfg_out or {}).get("archive") or {}).get("ids_from") == "github"
-    message = land_message(root, folder, by, refs, nits, unreviewed, persons, proposed)
+    named = factory.train.train_names(root, folder)
+    joined = bool(named and named[1].get("joined"))
+    message = land_message(root, folder, by, refs, nits, unreviewed, persons, proposed, joined)
     try:
         done = _git_run(root, ["commit", "-q", "-F", "-"], input=message)
     except OSError as e:
@@ -3841,9 +3874,12 @@ def _relanded_by_person(root: Path, folder: Path) -> str | None:
     entry's `relanded`, an earlier train having ejected it) lands as the person's: its commit's
     `Sdlc-Landed: by=auto` (or `autopilot`) is rewritten `by=person`, the line's other keys as
     they were, since this train's yes is the one that passed it (311 D2). Nothing else in the
-    message moves; once rewritten, a rerun finds nothing to do. Why not, or None."""
+    message moves; once rewritten, a rerun finds nothing to do. Never a change the marshal added
+    (`joined`, 604 R11): the person never saw it. Why not, or None."""
     named = factory.train.train_names(root, folder)
     if not named or named[0].get("by") != "person" or not named[1].get("relanded"):
+        return None
+    if named[1].get("joined"):
         return None
     landed_by = re.compile(
         rf"^({re.escape(factory.run_records.LANDED)}: by=)(auto|autopilot)\b", re.M

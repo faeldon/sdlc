@@ -50,7 +50,10 @@ a new order re-stacks the live changes and gates them again; a put-back is an `e
 `WHY`. A ruling the script refuses, or no reply (a session that failed never stops the loop),
 takes the rule's own step. A reply the records ledger doesn't vouch for stops the train, naming
 the file, as a forged gate record does. Report each call from the exit JSON's `marshal`: its why,
-change, ruling and outcome.
+change, ruling and outcome. Beside its ruling the marshal may add a change that became ready
+while the train ran (604); the script adds only one with no signal, which lands `by=auto
+joined=mid-train`. Report each addition from the exit JSON's `joined` (the changes that joined,
+in order) and `next` (each change proposed for the next landing, with why), each by name.
 
 ## Resuming
 

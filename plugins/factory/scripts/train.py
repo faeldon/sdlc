@@ -33,7 +33,10 @@ The marshal (596): with two or more changes live, the reading names the step `ma
 fixed rule can't see across changes (the order before anything stacks, a second patch round, a
 failure pair seen before, a second resolution, a red tip before its bisect); the reply is read,
 checked (`marshal_check()`) and acted on or fallen back from at the next reading
-(`_settle_call()`), never by the agent, which only rules.
+(`_settle_call()`), never by the agent, which only rules. Beside its ruling it may add a change
+that became ready since the train began (604): checked (`addition_refusal()`), joined on top, where
+it lands `by=auto` and waits above a red tip until that red is settled (`_gating()`), or proposed
+for the next landing, or refused; one refused before its commit leaves the train (`_unjoin()`).
 
 The branches move only by `resolve --onto`, `land --close`, `--eject` and `--stop`, each printing
 its undo; `--stop` puts every change not landed back the same way. Nothing here commits: the
@@ -629,11 +632,8 @@ def _train_begin(
         return factory.emit(
             {"refusals": ["no base branch: set [git] base in .sdlc/config.toml"]}, 1
         )
-    picked = [
-        r
-        for r in factory.parking.ready(main)
-        if any(factory.names_change(r["change"], i) for i in idents)
-    ]
+    ready = factory.parking.ready(main)
+    picked = [r for r in ready if any(factory.names_change(r["change"], i) for i in idents)]
     unmatched = [i for i in idents if not any(factory.names_change(r["change"], i) for r in picked)]
     if unmatched:
         return factory.emit({"refusals": [f"not ready to land: {', '.join(unmatched)}"]}, 1)
@@ -641,35 +641,20 @@ def _train_begin(
     if why:
         return factory.emit({"refusals": [why]}, 1)
     tip = factory._git(main, "rev-parse", f"refs/heads/{base}") or ""
-    # The landing round each change already has, from an earlier train: this train never judges
-    # a change by that round's replies (`_fresh_round()` opens a new one).
-    before, approved = {}, {}
+    changes = {}
     for r in picked:
         tree = Path(r["worktree"])
         folder = tree / factory.work_rel(tree) / r["change"]
-        before[r["change"]] = factory.land_round(folder)
-        # What the person's yes covered of its acceptance checks (185 R1): the file's hash, and
-        # each check as the parser that runs them reads it. Where preflight can't be read, this
-        # records `checks: []` beside the hash, which is safe: every check then counts as changed.
-        sha = factory.landing.checks_sha(folder)
-        # And the findings its question listed (479 R7): only those does `land --by person` tick.
+        # The findings its question listed (479 R7): only those does `land --by person` tick.
         saw = [f["id"] for f in factory.landing.open_findings(factory.read_ledger(folder))]
-        approved[r["change"]] = {
-            "checks_sha": sha,
-            "checks": factory.landing._checks_now(folder, tree)[0] if sha else [],
-            "findings": saw,
-        }
+        changes[r["change"]] = _member_entry(r, saw)
+        if r["change"] in given:
+            changes[r["change"]]["impact"] = given[r["change"]]
     state = {
-        "base": base, "by": by, "order": [r["change"] for r in picked],
-        "changes": {
-            r["change"]: {"worktree": r["worktree"], "pre": None, "on": None, "stacked": None,
-                          "stacking": None, "landed": None, "ejected": None, "failed": None,
-                          "fault": None, "rounds_before": before[r["change"]],
-                          "relanded": _landing_commit(Path(r["worktree"]), r["change"]) is not None,
-                          "depends_on": r["depends_on"], **approved[r["change"]],
-                          **({"impact": given[r["change"]]} if r["change"] in given else {})}
-            for r in picked
-        },
+        "base": base, "by": by, "order": [r["change"] for r in picked], "changes": changes,
+        # Every change ready now, those the person left out included: none of them is ever added
+        # to this train (604 R2).
+        "ready_at_begin": [r["change"] for r in ready],
         "base_tip": tip, "expected": tip, "moves": 0, "register_moves": 0, "gates": [],
         "ejections": [],
         # The marshal's calls and the failures it reads (596): its plan due once two or more
@@ -707,6 +692,28 @@ def _train_begin(
     if problems := _record_left_out(state, left):
         out["problems"] = problems
     return factory.emit(out)
+
+
+def _member_entry(r: dict, findings: list[str]) -> dict:
+    """Ready change `r`'s entry in a train, as `train --begin` writes it and as a change the
+    marshal adds joins (604 R9), with the `findings` the person's yes saw. `rounds_before` is the
+    landing round it already has, from an earlier train: this train never judges it by that
+    round's replies (`_fresh_round()` opens a new one). `checks_sha` and `checks` are what the
+    yes covered of its acceptance checks (185 R1): the file's hash, and each check as the parser
+    that runs them reads it; where preflight can't be read, `checks: []` beside the hash, which is
+    safe: every check then counts as changed."""
+    tree = Path(r["worktree"])
+    folder = tree / factory.work_rel(tree) / r["change"]
+    sha = factory.landing.checks_sha(folder)
+    return {
+        "worktree": r["worktree"], "pre": None, "on": None, "stacked": None, "stacking": None,
+        "landed": None, "ejected": None, "failed": None, "fault": None,
+        "rounds_before": factory.land_round(folder),
+        "relanded": _landing_commit(tree, r["change"]) is not None,
+        "depends_on": r["depends_on"], "checks_sha": sha,
+        "checks": factory.landing._checks_now(folder, tree)[0] if sha else [],
+        "findings": findings,
+    }  # fmt: skip
 
 
 def _record_left_out(state: dict, left: dict[str, str]) -> list[str]:
@@ -857,6 +864,9 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
             n: {k: c.get(k) for k in ("pre", "on", "stacked", "landed", "ejected", "failed")}
             for n, c in state["changes"].items()
         }
+        # What the marshal added and proposed (604 R12), here too since `done` removes the state.
+        out["joined"] = [n for n in state["order"] if state["changes"][n].get("joined")]
+        out["next_landing"] = list(state.get("next") or [])
         write_train(main, None if step == "done" else state)
         return factory.emit(out)
 
@@ -983,6 +993,9 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
             # it is the person's to leave out.
             now = _worktree_print(tree, folder) if mine.get("failed_print") else None
             if now is None or now == mine["failed_print"]:
+                if mine.get("joined") and _landing_commit(tree, name) is None:
+                    _unjoin(state, name, mine["failed"])  # nothing of it to put back (604 R10)
+                    continue
                 said = ": nothing in its worktree changed since it refused" if now else ""
                 return ejecting(name, mine["failed"] + said, "refusal")
             mine.update(failed=None, failed_print=None, retried=bool(mine.get("failed_in_rebase")),
@@ -991,17 +1004,26 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
                 mine.update(fault=None, fault_cause=None)
         head = _landing_commit(tree, name)
         if head is None:
-            ready_ = factory.landing._land_readiness(tree, folder, state["by"])
+            # A change the marshal added lands `by=auto` whoever began the train (604 R9).
+            by = mine.get("by") or state["by"]
+            ready_ = factory.landing._land_readiness(tree, folder, by)
+            if ready_["refusal"] and mine.get("joined"):
+                _unjoin(state, name, ready_["refusal"])  # nothing of it committed (604 R10)
+                continue
             if ready_["refusal"]:
                 return ejecting(name, ready_["refusal"], "refusal")
-            return done("commit", name, before=ready_["before"])
+            return done("commit", name, before=ready_["before"], by=by)
         if mine.get("pre") is None and factory.patch_round.patch_unamended(tree, folder):
             # A change put back with a done patch round: `land` amends it into the landing commit
             # before `pre` is set, so a later put-back keeps it (456 R18).
-            return done("commit", name, before=[])
+            return done("commit", name, before=[], by=mine.get("by") or state["by"])
         if mine.get("pre") is None:
             mine["pre"] = head
             mine["on"] = factory._git(tree, "merge-base", f"refs/heads/{base}", head)
+    live = train_live(state)  # less any change that left at its commit
+    out.update(order=state["order"], live=live)
+    if not live:
+        return done("done")
     # 2. Each stacked on the one before it. A fix a state from before 456 stored is never made: the
     # reading stops on it once its change sits there, before any gate (R21).
     for name in live:
@@ -1351,7 +1373,7 @@ def _named_gate(main: Path, cfg: dict, state: dict, trees: dict[str, Path]) -> d
     base = state["base"]
     if factory._base_check(main, base) is None:
         return None
-    live = train_live(state)
+    live = _gating(state)  # a change added above a red waits for it (604)
     m = len(live)
     # A train of one is gated too, even one that never moved (217): its build's gate ran on the
     # uncommitted tree, perhaps on an older base, never on the commit that lands.
@@ -1706,20 +1728,39 @@ def covers(gate: dict) -> bool:
     return gate["verdict"] == "PASS" and gate.get("scope") != "bisect"
 
 
-def _tip_red(state: dict) -> dict | None:
-    """The train tip's red (564 R7): the newest gate entry on the tip change's stacked commit that
-    isn't a bisect, when it is a FAIL; else None."""
-    live = train_live(state)
-    if not live:
-        return None
-    tip = live[-1]
-    stacked = state["changes"][tip].get("stacked")
+def _red_on(state: dict, name: str) -> dict | None:
+    """The newest gate entry on change `name`'s stacked commit that isn't a bisect, when it is a
+    FAIL; else None."""
+    stacked = state["changes"][name].get("stacked")
     mine = [
         g
         for g in state["gates"]
-        if g["change"] == tip and g["commit"] == stacked and g.get("scope") != "bisect"
+        if g["change"] == name and g["commit"] == stacked and g.get("scope") != "bisect"
     ]
     return mine[-1] if stacked and mine and mine[-1]["verdict"] != "PASS" else None
+
+
+def _gating(state: dict) -> list[str]:
+    """The live changes the gate reads: every one, but the changes the marshal added on top of a
+    red tip (604), never yet gated, wait above it, out of the gate's reading, until that red is
+    settled (a patch or an ejection re-stacks what is below them); the tip is then gated with
+    them."""
+    live = train_live(state)
+    cut = len(live)
+    while (
+        cut > 1
+        and state["changes"][live[cut - 1]].get("joined")
+        and not any(g["change"] == live[cut - 1] for g in state["gates"])
+    ):
+        cut -= 1
+    return live[:cut] if cut < len(live) and _red_on(state, live[cut - 1]) else live
+
+
+def _tip_red(state: dict) -> dict | None:
+    """The train tip's red (564 R7), the tip as the gate reads it (`_gating()`): the newest gate
+    entry on the tip change's stacked commit that isn't a bisect, when it is a FAIL; else None."""
+    live = _gating(state)
+    return _red_on(state, live[-1]) if live else None
 
 
 def _red_said(red: dict) -> str:
@@ -1734,7 +1775,7 @@ def bisect_for(tree: Path, state: dict, name: str) -> tuple[str, dict, str] | No
     record, from the tip change's worktree, and the red attempt's number), and the `Bisects:` line
     its attempt records. Only while `name` is live and not the train's last change, the tip has a
     red (`_tip_red()`), and its record is still there; None otherwise, which runs `check`."""
-    live = train_live(state)
+    live = _gating(state)
     if name not in live or name == live[-1]:
         return None
     red = _tip_red(state)
@@ -2437,8 +2478,11 @@ def _settle_call(main: Path, cfg: dict, state: dict, trees: dict[str, Path], cal
     call.update(ruling=ruling["said"] if ruling and not halt else None, outcome=outcome)
     if call["why"] == "plan":
         state["marshal"]["plan"] = "settled"
+    # Its additions, once its ruling is acted on or fallen back from, never on a stop (604 R8).
+    taken = ruling and not halt and ruling["kind"] != "STOP"
+    call["adds"] = _take_adds(main, cfg, state, call, ruling["adds"]) if taken else []
     said = {"call": k, "why": call["why"], "change": name, "failure": call["failure"],
-            "ruling": call["ruling"], "outcome": outcome}  # fmt: skip
+            "ruling": call["ruling"], "outcome": outcome, "adds": call["adds"]}  # fmt: skip
     if folder is not None and (problem := _write_checked(tree, folder, call, ruling)):
         said["problem"] = problem
     return said
@@ -2455,6 +2499,7 @@ def _write_checked(tree: Path, folder: Path, call: dict, ruling: dict | None) ->
         f"RULING: {call['ruling'] or 'none'}",
         f"WHY: {(ruling or {}).get('why') or 'none'}",
         *(f"EVIDENCE: {e}" for e in (ruling or {}).get("evidence") or []),
+        *(f"ADD: {a['change']}: {a['outcome']}" for a in call.get("adds") or []),
         f"OUTCOME: {call['outcome']}{skipped}",
     ]
     text = "\n".join(lines) + "\n"
@@ -2478,6 +2523,143 @@ def _fault_said(state: dict, trees: dict[str, Path], tip_red: dict) -> bool:
         for c in _marshal_calls(state) if _settled(c, "FAULT")
         for line in c.get("evidence") or []
     )  # fmt: skip
+
+
+# ---------------------------------------------------------------- the marshal's additions
+#
+# An `ADD:` line beside a ruling names a change that became ready while the train ran (604): the
+# script checks it (`addition_refusal()`) and adds it on top, where it lands `by=auto` (`_join()`),
+# or proposes it for the next landing, or refuses it, each outcome recorded beside the call.
+
+
+# Why a train takes no addition at all (604 R7).
+NO_ADDITION_AUTOPILOT = "autopilot's train takes no addition"
+NO_ADDITION_BEFORE = "a train begun before 604 takes no addition"
+
+
+def _no_additions(state: dict) -> str | None:
+    """Why the train takes no addition (R7): one autopilot began, or one begun before 604, whose
+    state has no `ready_at_begin`; else None."""
+    if state.get("by") == "autopilot":
+        return NO_ADDITION_AUTOPILOT
+    if not isinstance(state.get("ready_at_begin"), list):
+        return NO_ADDITION_BEFORE
+    return None
+
+
+def _join_refusal(state: dict, ready: list[dict], lines: list[dict],
+                  ident: str) -> tuple[dict | None, str | None]:  # fmt: skip
+    """The ready change `ident` names, from `ready` (`parking.ready()`), when it may be checked
+    for joining (R2), or why not, the first that fails: it is in the train already, in any state;
+    it isn't ready now; it was ready at `train --begin`, so the person's yes left it out; its
+    branch's tip is a landing commit, or its intent isn't at `stage: test`; or an open
+    instruction line of `lines` names it."""
+    member = next((n for n in state["order"] if factory.names_change(n, ident)), None)
+    if member is not None:
+        said = factory.run_records.member_state(state, member)
+        return None, f"{member} is in this train already ({said})"
+    r = next((r for r in ready if factory.names_change(r["change"], ident)), None)
+    if r is None:
+        return None, f"{ident} isn't ready to land"
+    name, tree = r["change"], Path(r["worktree"])
+    if name in state.get("ready_at_begin") or []:
+        return None, f"{name} was ready when the train began, and the person's yes left it out"
+    if _landing_commit(tree, name) is not None:
+        return None, f"{name} was committed to land outside this train"
+    intent = tree / factory.work_rel(tree) / name / "intent.md"
+    if factory.run_records.frontmatter(intent.read_text(encoding="utf-8")).get("stage") != "test":
+        return None, f"{name}'s intent isn't at stage: test"
+    if named := factory.instructions_naming(lines, name):
+        return None, f"an open instruction names {name} ({named[0]['id']})"
+    return r, None
+
+
+def addition_refusal(main: Path, cfg: dict, state: dict, ready: list[dict], lines: list[dict],
+                     ident: str | dict) -> tuple[dict | None, tuple[str, str] | None]:  # fmt: skip
+    """Whether change `ident`, an `ADD:` of the marshal's, joins the train: its ready entry, and
+    None when it does; else `("refused", why)` or `("next", its signals)`, proposed for the next
+    landing. In order: a train that takes none (`_no_additions()`, R7); a line that names no
+    change; `_join_refusal()` (R2); each change its `depends_on:` names in this train and not
+    ejected, or closed on the base branch (R5); the train's live, proposed and landed changes past
+    `[land] batch` with it (R6); then any exclusion or signal of `land-check`'s own per-change
+    reading, its probe left to `land --by auto` (R3)."""
+    if why := _no_additions(state):
+        return None, ("refused", why)
+    if isinstance(ident, dict):
+        return None, ("refused", f"ADD: {ident['unread']} names no change")
+    r, why = _join_refusal(state, ready, lines, ident)
+    if why:
+        return None, ("refused", why)
+    name, base = r["change"], state["base"]
+    member_state = factory.run_records.member_state
+    kept = [n for n in state["order"] if member_state(state, n) != "ejected"]
+    closed = list(factory.closes(main, base)[0]) if r["depends_on"] else []
+    for dep in r["depends_on"]:
+        if not any(factory.names_change(n, dep) for n in kept + closed):
+            why = f"{name} depends on {dep}, which is neither in this train nor closed on {base}"
+            return r, ("refused", why)
+    limit = cfg["land"].get("batch", factory.DEFAULTS["land"]["batch"])
+    if len(kept) >= limit:
+        return r, ("refused", f"past [land] batch = {limit}")
+    entry = factory.landing.change_entry(r, cfg, probe=False)
+    if said := [*entry["excluded"], *entry["signals"]]:
+        return r, ("next", "; ".join(said))
+    return r, None
+
+
+def _take_adds(main: Path, cfg: dict, state: dict, call: dict, adds: list) -> list[dict]:
+    """Each change of `adds`, a reply's `ADD:` lines, checked in their order against the state
+    the ones before left (R8) and joined, proposed for the next landing or refused: its
+    `{change, outcome}`, each change once."""
+    if not adds:
+        return []
+    ready = factory.parking.ready(main)
+    lines, _ = factory.open_instructions(main, state["base"])
+    said: list[dict] = []
+    for ident in adds:
+        known = [*state["order"], *(r["change"] for r in ready)]
+        name = (
+            ident["unread"] if isinstance(ident, dict)
+            else next((n for n in known if factory.names_change(n, ident)), ident)
+        )  # fmt: skip
+        if any(s["change"] == name for s in said):
+            continue
+        r, refused = addition_refusal(main, cfg, state, ready, lines, ident)
+        if refused is None:
+            _join(state, r, call)
+            outcome = "joined"
+        elif refused[0] == "next":
+            _propose_next(state, name, refused[1])
+            outcome = f"proposed for the next landing: {refused[1]}"
+        else:
+            outcome = f"refused: {refused[1]}"
+        said.append({"change": name, "outcome": outcome})
+    return said
+
+
+def _join(state: dict, r: dict, call: dict) -> None:
+    """Ready change `r` added on top of the train (R9): `train --begin`'s entry, with no findings
+    the person saw, `by: auto` and the call that added it (`joined`), at the end of the order."""
+    name = r["change"]
+    entry = _member_entry(r, [])
+    state["changes"][name] = {**entry, "by": "auto", "joined": {"call": call["k"],
+                                                                 "on": call["change"]}}  # fmt: skip
+    state["order"].append(name)
+    state["next"] = [n for n in state.get("next") or [] if n["change"] != name]
+
+
+def _propose_next(state: dict, name: str, why: str) -> None:
+    """Change `name` proposed for the next landing, `why` its reason (R12): the newest wins."""
+    state["next"] = [*(n for n in state.get("next") or [] if n["change"] != name),
+                     {"change": name, "why": why}]  # fmt: skip
+
+
+def _unjoin(state: dict, name: str, why: str) -> None:
+    """A joined change refused before its commit leaves the train (R10): out of the order and the
+    changes, nothing of it committed or moved, and proposed for the next landing with `why`."""
+    state["order"].remove(name)
+    del state["changes"][name]
+    _propose_next(state, name, why)
 
 
 # ---------------------------------------------------------------- the marshal's prompt
@@ -2535,6 +2717,42 @@ def _change_said(state: dict, trees: dict[str, Path], name: str, paths: dict[str
         f"{', '.join(sorted(mine)) or 'none'}. Overlaps: {', '.join(overlaps) or 'none'}. "
         f"Depends on: {', '.join(deps) or 'none'}. Sensitive: {', '.join(risky) or 'none'}."
     )
+
+
+def _candidates_said(root: Path, state: dict, paths: dict[str, set[str]],
+                     sensitive: list[str]) -> str:  # fmt: skip
+    """The changes that may join (604 R15), for the marshal's prompt: each change that passes
+    `_join_refusal()` now, on a line like a live change's (`_change_said()`), its paths since its
+    merge base outside the change folders and the counter, its overlaps with the live changes'
+    `paths`, the changes its `depends_on:` names and its sensitive paths; else `none` and why."""
+    if why := _no_additions(state):
+        return f" none: {why}."
+    lines, _ = factory.open_instructions(root, state["base"])
+    ready = factory.parking.ready(root)
+    said = []
+    for r in ready:
+        if _join_refusal(state, ready, lines, r["change"])[1]:
+            continue
+        tree = Path(r["worktree"])
+        folder = tree / factory.work_rel(tree) / r["change"]
+        try:
+            intent = (folder / "intent.md").read_text(encoding="utf-8")
+        except OSError:
+            intent = ""
+        title = next((ln[2:].strip() for ln in intent.splitlines() if ln.startswith("# ")),
+                     r["change"])  # fmt: skip
+        work = factory.work_rel(tree) + "/"
+        mine = {p for p in r["paths"] if not p.startswith(work) and p != factory.COUNTER}
+        overlaps = [n for n in paths if paths[n] & mine]
+        risky = factory.risk_paths(sorted(mine), sensitive) if sensitive else []
+        said.append(
+            f"- {r['change']}: {title}. Paths: {', '.join(sorted(mine)) or 'none'}. Overlaps: "
+            f"{', '.join(overlaps) or 'none'}. Depends on: {', '.join(r['depends_on']) or 'none'}. "
+            f"Sensitive: {', '.join(risky) or 'none'}."
+        )
+    if not said:
+        return " none: no change has become ready since the train began."
+    return "\n" + "\n".join(said)
 
 
 def _calls_said(state: dict, now: dict) -> str:
@@ -2612,6 +2830,7 @@ def marshal_prompt(root: Path, folder: Path) -> tuple[str, Path] | str:
     records = factory.prompt_part(
         "marshal", "records", order=order, changes=changes, calls=_calls_said(state, call),
         failures=_failures_said(state), instructions=instructions,
+        candidates=_candidates_said(root, state, paths, sensitive),
     )  # fmt: skip
     return f"{head} {why}\n\n{records}", target
 
@@ -2969,7 +3188,9 @@ def _run_end(
     made, `released`, each hold its closes released (303 R8), as `land --close` gave them,
     `deploys`, each close's deploy as it reported it (448 R13), `gates_reused`, each round gate a
     reading said a landing gate stood on (484 R6), `proposed`, each change waiting on its pull
-    request with its `number` and `url` (555), `marshal`, each call to the marshal a reading of
+    request with its `number` and `url` (555), `joined`, each change the marshal added, in order,
+    and `next`, each it proposed for the next landing with why (604 R12), `marshal`, each call to
+    the marshal a reading of
     this loop read, with its why, change, ruling and outcome (596), and `done` or `stopped`. A stop
     that names a change is recorded in its
     `runs/land-step.md` (R2), with its reason and the way on, unless the command that failed
@@ -2994,6 +3215,8 @@ def _run_end(
     else:
         keys = ("landed", "live", "moves", "register_moves", "gates", "ungated", "ejected")
         summary = {k: reading.get(k) for k in keys} | {"proposed": []}
+    # From the last reading, which alone adds or takes out a change (604 R12), even once `done`.
+    summary |= {"joined": reading.get("joined") or [], "next": reading.get("next_landing") or []}
     out = {**summary, "undos": undos, "released": released or [], "deploys": deploys or [],
            "gates_reused": gates_reused or [], "marshal": marshal or []}  # fmt: skip
     if stopped is None:
@@ -3088,6 +3311,9 @@ def _run_steps(main: Path) -> int:
             print(f"train: marshal call {said['call']} ({said['why']}) on {said['change']}: "
                   f"{said['ruling'] or 'no ruling'}, {said['outcome']}", file=sys.stderr,
                   flush=True)  # fmt: skip
+            for added in said.get("adds") or []:
+                print(f"train: ADD {added['change']}: {added['outcome']}", file=sys.stderr,
+                      flush=True)  # fmt: skip
         if nxt == "done":
             return end()
         path = train_path(main)

@@ -5972,8 +5972,10 @@ def train_of(home: Path) -> dict | None:
     what it `waits` on, from its own `runs/land-step.md` in its checkout, each None when nothing
     says; whether a loop is `running` it (`train_run_held()`, tried only with a train); and with
     none, the `command` that takes it on, for its first live change or the one it proposed (555),
-    whose pull request's `number` it carries. It writes nothing."""
-    members = run_records.train_members(_train_text(home))
+    whose pull request's `number` it carries; and `next`, each change it proposed for the next
+    landing with why (`train_next()`, 604 R13). It writes nothing."""
+    text = _train_text(home)
+    members = run_records.train_members(text)
     if members is None:
         return None
     trees = {branch: tree for tree, branch in _change_trees(home)}
@@ -5993,12 +5995,15 @@ def train_of(home: Path) -> dict | None:
     running = train_run_held(home)
     first = next((c["change"] for c in changes if c["state"] in ("proposed", "live")), None)
     command = f"/sdlc-factory:land {first.split('-')[0]}" if first and not running else None
-    return {"changes": changes, "running": running, "command": command}
+    return {"changes": changes, "running": running, "command": command,
+            "next": run_records.train_next(text) or []}  # fmt: skip
 
 
 def _train_lines(train: dict) -> list[str]:
     """`status`'s Train section under its heading, from `train_of()`'s reading: a line for each
-    change, then whether a loop runs it and, with none, the command that does."""
+    change, `(joined mid-train)` after one the marshal added, a line for each change proposed for
+    the next landing (604 R13), then whether a loop runs it and, with none, the command that
+    does."""
     lines = []
     for i, c in enumerate(train["changes"], 1):
         if c["state"] == "proposed":
@@ -6012,7 +6017,12 @@ def _train_lines(train: dict) -> list[str]:
             said = f"stopped at {c['after'] or 'a step'}"
         else:
             said = f"at {c['step']}" + (f": {c['waits']}" if c["waits"] else "")
-        lines.append(f"    {i}. {c['change']}  {said}")
+        joined = " (joined mid-train)" if c.get("joined") else ""
+        lines.append(f"    {i}. {c['change']}  {said}{joined}")
+    lines += [
+        f"    proposed for the next landing: {n['change']} ({n['why']})"
+        for n in train.get("next") or []
+    ]
     if train["running"]:
         return [*lines, "    its loop is running"]
     if not train["command"]:

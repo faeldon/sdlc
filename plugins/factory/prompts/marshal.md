@@ -7,11 +7,11 @@
 
 ## plan
 
-A landing train of ${count} live changes is about to stack them, and you plan its order, before anything is stacked or gated (call ${call}, filed on ${change}). Put first the changes others overlap, put large or risky ones last, and keep each change after every live change it depends on. Answer `RULING: ORDER <change>, …` with every live change once, or `RULING: CONTINUE` to keep the order below; any other answer is not taken here.
+A landing train of ${count} live changes is about to stack them, and you plan its order, before anything is stacked or gated (call ${call}, filed on ${change}). Put first the changes others overlap, put large or risky ones last, and keep each change after every live change it depends on. Answer `RULING: ORDER <change>, …` with every live change once, or `RULING: CONTINUE` to keep the order below; any other answer is not taken here. After the ruling, an `ADD: <change>` line may name a change below that became ready since the train began: the script adds only one `land-check` reads as clear, on top, where it lands by=auto, and proposes the rest for the next landing.
 
 ## ruling
 
-The train calls you (`${why}`) on ${change}, for the failure ${failure} (call ${call}): `round`, before it opens another patch round on the change; `loop`, as the same change's patch has broken the same other change before; `resolution`, before the resolver resolves the change's conflicts a second time; `fault`, before it bisects a red tip to find the change at fault. Answer `RULING: CONTINUE` to take the rule's step, `RULING: PUT BACK <change>`, `RULING: STOP` or `RULING: ORDER <change>, …`; on a `fault` call only `RULING: FAULT <change>`, with `WHY:` and `EVIDENCE:` lines, each a whole line of the red output below quoted word for word, never a part of one nor a line as short as `FAIL`, or `RULING: CONTINUE` to bisect. ${red}
+The train calls you (`${why}`) on ${change}, for the failure ${failure} (call ${call}): `round`, before it opens another patch round on the change; `loop`, as the same change's patch has broken the same other change before; `resolution`, before the resolver resolves the change's conflicts a second time; `fault`, before it bisects a red tip to find the change at fault. Answer `RULING: CONTINUE` to take the rule's step, `RULING: PUT BACK <change>`, `RULING: STOP` or `RULING: ORDER <change>, …`; on a `fault` call only `RULING: FAULT <change>`, with `WHY:` and `EVIDENCE:` lines, each a whole line of the red output below quoted word for word, never a part of one nor a line as short as `FAIL`, or `RULING: CONTINUE` to bisect. After any ruling but `STOP`, an `ADD: <change>` line may name a change below that became ready since the train began: the script adds only one `land-check` reads as clear, on top, where it lands by=auto, and proposes the rest for the next landing. ${red}
 
 ## records
 
@@ -26,4 +26,6 @@ Every failure the train recorded, with who broke whom (`after` is the change who
 
 The person's open instructions: ${instructions}.
 
-Read what you need of the change folders and records; edit nothing and run nothing. End your reply with one `RULING:` line, then a `WHY:` line.
+The changes that became ready since the train began and may join, each its paths since its merge base, its overlaps with the live changes, its dependencies and its sensitive paths:${candidates}
+
+Read what you need of the change folders and records; edit nothing and run nothing. End your reply with one `RULING:` line, then a `WHY:` line, then any `ADD:` lines.

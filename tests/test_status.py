@@ -511,6 +511,31 @@ def test_status_prints_the_train_and_json_carries_it(tmp_path, capsys, monkeypat
     assert (train["running"], train["command"]) == (True, None)
 
 
+def test_status_names_a_joined_change_and_the_next_landing(tmp_path, capsys, monkeypatch) -> None:
+    """604 R13: a change the marshal added says `(joined mid-train)` after its line, and each
+    change the train proposed for the next landing has a line of its own, with why, before
+    whether a loop runs it; `--json`'s `train` holds the same."""
+    root = _repo(tmp_path)
+    rows = [TRAIN[2], ("004-dd", {"joined": {"call": 1, "on": "008-reopen-drafts"}},
+                       "STEP: wait\nWAITS: stack on 008-reopen-drafts\n", "")]  # fmt: skip
+    state = _train(root, rows)
+    data = json.loads(state.read_text(encoding="utf-8"))
+    data["next"] = [{"change": "009-ee", "why": "touches sensitive paths: a.py"}]
+    state.write_text(json.dumps(data), encoding="utf-8")
+    section = _section(_status(root, capsys, monkeypatch), "Train")
+    assert section[2].strip() == (
+        "2. 004-dd  at wait: stack on 008-reopen-drafts (joined mid-train)"
+    ), section
+    assert section[1].strip() == "1. 008-reopen-drafts  at gate", section
+    assert section[3].strip() == (
+        "proposed for the next landing: 009-ee (touches sensitive paths: a.py)"
+    ), section
+    assert section[4].strip() == "no loop runs it: /sdlc-factory:land 008", section
+    train = json.loads(_status(root, capsys, monkeypatch, "--json"))["train"]
+    assert [c.get("joined") for c in train["changes"]] == [None, True], train
+    assert train["next"] == data["next"], train
+
+
 def test_status_leaves_the_train_out_with_none(tmp_path, capsys, monkeypatch) -> None:
     """524 R5, R6: no state file, or one that won't read, bytes that are no text among them: no
     section, and `train` is null. One with nothing left to land names no command."""
