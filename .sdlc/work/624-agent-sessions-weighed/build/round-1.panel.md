@@ -1,0 +1,1 @@
+SKIP: behaviour: the diff is prose (the evaluation, the README paragraph, notes) and seven overlap markers in `docs/FEATURES.md`; it changes no code path, and no requirement asks for an end-to-end behaviour.

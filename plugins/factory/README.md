@@ -1255,6 +1255,15 @@ Only the builder and the resolver edit, the resolver only the files a conflict n
 `factory.py resolve --continue` refuses a resolution that changed any other file. The others
 return text, and the skill writes it to the change's folder.
 
+**Why each agent is a `claude -p` of the factory's own** (624). Claude Code's background sessions
+(`claude --bg`, `claude agents`, `stop`, and a session's `SendMessage`, `ListAgents`, `TaskStop`
+and `Monitor`) were weighed against `factory.py agent`, and the factory keeps its own call. A
+background session starts and resumes one as the call does, but hands back neither the reply nor
+the `stream-json` events that the evidence, the cost and the command audit are read from, nor an
+exit to wake on, and runs in a worktree of its own rather than the change's. The guards around
+the call (the records ledger, the `HEAD` stop, the machine's slots, the busy lock) have no
+counterpart either way.
+
 **What each agent is told** for each step is text in `plugins/factory/prompts/`, one file per task
 (`build.md`, `review.md`, `land-review.md` …) and `common.md` for what several share. Each file's
 `## <part>` sections are the pieces the script picks and joins, one line each, and what varies is a
