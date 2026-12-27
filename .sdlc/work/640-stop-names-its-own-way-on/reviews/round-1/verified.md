@@ -1,4 +1,0 @@
-- KEPT: docs: C1: plugins/factory/README.md:360-364: The text says `--eject` and `--stop` each name the `git -C <worktree> reset --keep <sha>` reset. The code differs for left edits. `_left_way_on("eject")` (train.py:724-731) says to discard or change the edits and run `train --eject <NNN>` again, with no reset. Only `_rounds_way_on` (the patch-rounds refusal) names the reset for both `--eject` and `--stop`. `_left_way_on("stop")` also names it.
-
-## Notes
-I read README lines 350-372 and train.py lines 700-745, and ran nothing. The README paragraph's own later sentence about left edits already matches the code. The fix is to reword the parenthetical so the reset by hand belongs to the patch-rounds refusal and to `--stop`. The left-edits `--eject` refusal should name only the edit-and-eject-again way on.
