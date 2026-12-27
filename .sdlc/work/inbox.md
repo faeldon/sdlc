@@ -43,16 +43,6 @@ tune`. `round_check` and `land_rest` are core `[commands]` keys, which `sdlc.py 
 Theme: machine
 Raised 2026-12-24.
 
-## [2026-12-26-7] [idea] A marshal agent plans the landing train and rules on its patch rounds
-
-A read-only `marshal` agent, its own role, plans the stack's order at `train --begin` and rules on
-every patch round past the first, on a loop the records show, and before a resolution is patched
-again: CONTINUE, PUT BACK <change> or STOP. `train --run` checks its plan before taking any step.
-Its goal is to land what can land on the yes's terms and put back what can't.
-After: 2026-12-26-5
-Theme: landing
-Raised 2026-12-26.
-
 ## [2026-12-26-8] [idea] The marshal adds ready changes with no signal to a train under way
 
 The marshal's plan may add a change that became ready mid-landing, but only one with no signal,
@@ -73,27 +63,6 @@ Raised 2026-12-26.
 Left undone by 581-landing-yes-covers-patch-rounds, carried forward when it landed: The land skill sits at 32,992 of its 33,000 bytes: the next addition to Step 3 needs another side file, or the `commit` bullet's disposition list moved to one.
 See .sdlc/work/581-landing-yes-covers-patch-rounds/notes.md in its commit.
 Raised 2026-12-26.
-
-## [2026-12-26-27] [nit] D1 has the put-back carry each done round's own diff, while spec R15 says "from the first train round's `BASE-TREE` to the stacked tip".
-
-Raised by the code review of 581-landing-yes-covers-patch-rounds, round 2: plugins/factory/scripts/train.py:451: D1 has the put-back carry each done round's own diff, while spec R15 says "from the first train round's `BASE-TREE` to the stacked tip". This is still an open default. Tick D1, or amend the spec when the change lands.
-
-Theme: docs
-Paths: plugins/factory/scripts/train.py
-Cost: S
-Value: med
-Raised by: 581-landing-yes-covers-patch-rounds (correctness)
-
-## [2026-12-26-33] [nit] add a test saying whether a patch gate may run `round_remote`
-
-Left undone by 605-tests-moved-past-and-phrase-greps, filed as a nit when it landed: `tests/test_patch_round.py`: a patch round's gate on `round_check` now has scope `round`, and `_gate_step` tries `round_remote` first (`REMOTE_PAIRS["round"]`, added after the file was last touched). `test_a_patch_gate_never_runs_land_remote` checks only `land_remote`; no test says whether a patch gate may run `round_remote`.
-See .sdlc/work/605-tests-moved-past-and-phrase-greps/notes.md in its commit.
-
-Theme: tests
-Paths: tests/test_patch_round.py
-Cost: S
-Value: med
-Raised by: 605-tests-moved-past-and-phrase-greps
 
 ## [2026-12-26-37] [idea] A landing train patches independent faults at the same time
 
@@ -173,3 +142,13 @@ and each acceptance check's seconds in `land-accept.md` aren't read at all. Read
 would show whether patching, building or checking is what's getting slower.
 Theme: retro
 Raised 2026-12-27.
+
+## [2026-12-27-2] [nit] `_fault_refusal` checks each `EVIDENCE:` line with `line not in tail`, a substring test.
+
+Raised by the code review of 596-marshal-plans-the-train, round 1: plugins/factory/scripts/train.py:2332: `_fault_refusal` checks each `EVIDENCE:` line with `line not in tail`, a substring test. A very short line such as `error` passes the "word for word" check and also matches the evidence's own-gate-record test. Require the evidence to match a whole output line, or set a minimum length.
+
+Theme: robustness
+Paths: plugins/factory/scripts/train.py
+Cost: S
+Value: med
+Raised by: 596-marshal-plans-the-train (correctness)
