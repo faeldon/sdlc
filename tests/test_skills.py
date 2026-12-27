@@ -2217,6 +2217,8 @@ AGENT_TOOLS = {
     # It runs tests to settle a claim, like the reviewers; no Write or Edit, like every judge.
     "arbiter": {"Read", "Grep", "Glob", *SHELLS},
     "approver": {"Read", "Grep", "Glob"},
+    # 596: it rules on a landing train from its records; the script checks and acts on the ruling.
+    "marshal": {"Read", "Grep", "Glob"},
     # 216: autopilot's two judges, whose replies the script files and checks.
     "autopilot-planner": {"Read", "Grep", "Glob"},
     "intent-writer": {"Read", "Grep", "Glob"},

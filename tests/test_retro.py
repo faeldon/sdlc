@@ -6263,7 +6263,10 @@ def test_pipeline_landing_train_figures(tmp_path: Path) -> None:
     pipeline = _pipeline(root)
     landing = pipeline["landing"]
     text = sdlc.retro._pipeline_speed_text(pipeline, {})
-    assert "- Ejections: 2 (gate 1, review 0, refusal 0, stop 0, patch 1), in 2 of 2" in text, text
+    assert (
+        "- Ejections: 2 (gate 1, review 0, refusal 0, stop 0, patch 1, marshal 0), in 2 of 2"
+        in text
+    )
     assert landing["n"] == 2
     assert landing["coverage"] == {"measured": 2, "of": 4, "greyed": False}
     assert landing["missing_because"] == {"built by hand": 1, "no landing record": 1}
@@ -6276,6 +6279,27 @@ def test_pipeline_landing_train_figures(tmp_path: Path) -> None:
     assert landing["accept_stops"] == {"total": 2, "changes": 1, "per_change": 1.0}
     assert landing["conflicts"] == {"landing": 1, "ship": 2}
     assert sdlc.CONFLICTS == sdlc.run_records.CONFLICTS, "one name for the record"
+
+
+def test_a_marshal_put_back_counts_as_its_own_cause(tmp_path: Path) -> None:
+    """596 R15: a change the marshal put back (`cause` `marshal` in its `runs/ejections.jsonl`)
+    is counted under its own cause, beside the others and never folded into one of them; a window
+    with none counts it 0."""
+    root = _repo(tmp_path)
+    red = "GATE: 1 PASS 0123456789ab 001-reopen-drafts/build/land-1.gate.md"
+    put_back = json.dumps({"at": "2026-10-01T10:00:00Z", "land": 1, "cause": "marshal"}) + "\n"
+    _factory(root, "001-reopen-drafts", {
+        "decision.md": READY, "runs/land-step.md": _land_step(2),
+        "runs/land-train.md": _train_record("001-reopen-drafts", 1, red),
+        "build/land-1.gate.md": _gate_file(("PASS", 1, 0)),
+        "runs/ejections.jsonl": put_back,
+    })  # fmt: skip
+    pipeline = _pipeline(root)
+    landing = pipeline["landing"]
+    assert landing["ejections"]["marshal"] == 1, landing["ejections"]
+    assert landing["ejections"]["gate"] == 0 and landing["ejections"]["patch"] == 0
+    text = sdlc.retro._pipeline_speed_text(pipeline, {})
+    assert "(gate 0, review 0, refusal 0, stop 0, patch 0, marshal 1)" in text, text
 
 
 def _ejected(*causes: str) -> str:

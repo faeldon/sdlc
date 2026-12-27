@@ -777,6 +777,8 @@ PASSES_ON = {
     "`_land_close_step()`",
     "landing._pr_first": "refuses a proposal unless the change is live and next, for "
     "`_land_close_step()`",
+    "patch_round._patch_task": "finds the checkout holding a red the marshal laid on another "
+    "change (596), deciding nothing by the train's state",
 }
 # The train's own steps, each on a train it was handed: they choose or take its next step, record
 # it, or read the gates under it. A schedule from many inputs, not a lifecycle's state.
@@ -795,6 +797,15 @@ SCHEDULES = {
     "train._train_waits": "records what each live change after this one waits on",
     "train.train_record": "a change's place and what it stacked on, for its commit",
     "train._run_end": "the loop's exit JSON: who landed, who is live, who was ejected",
+    "train._act": "acts on the marshal's checked ruling over the live changes (596)",
+    "train._order_live": "puts the marshal's order in the live changes' places",
+    "train._change_said": "a live change's line in the marshal's prompt",
+    "train._reds_said": "the live changes' earlier reds, for the marshal's fault call",
+    "train._marshal_due": "whether two or more live changes let the marshal be called",
+    "train.marshal_check": "whether a ruling names a live change, before it is acted on",
+    "train.order_refusal": "whether an order names exactly the live changes, in their order",
+    "train._fault_refusal": "whether a fault's evidence names a path only that live change edits",
+    "train.marshal_prompt": "the train's order and its live changes, for the marshal's prompt",
     "landing._train_moved": "unstacks every live change once the base moved",
     "landing.finished": "records a merged change landed, unstacking the live ones if the base "
     "moved",

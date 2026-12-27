@@ -309,7 +309,7 @@ CONFLICT_MARKER_RE = re.compile(r"^(?:<{7} |={7}$|>{7} )", re.M)
 # Every role a model can be set for, and the reviewers a repo can choose among.
 ROLES = (
     "spec-writer", "builder", "code", "security", "test", "behaviour", "ui", "ux", "docs",
-    "arbiter", "approver", "resolver",
+    "arbiter", "approver", "resolver", "marshal",
 )  # fmt: skip
 # The reviewers that look at the page a change shows, from `factory.py shots`: never chosen in
 # `reviewers`, they join a round once the base branch's `[ui]` is complete and the diff touches its
@@ -372,11 +372,12 @@ MODES = ("acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan"
 # exploits on the strongest; the other reviewers (`SCALED`) on `sonnet` at either depth and tier,
 # since a light round on `haiku` passed what its landing then kept (README, *Why these defaults*);
 # the resolver on `sonnet`, since merging two finished changes is narrower work than building one,
-# and the gate and the landing review read what it merged.
+# and the gate and the landing review read what it merged; the marshal (596) on `opus`, since a
+# landing train acts on its rulings with no question, and it is called rarely.
 # The supervisor is the person's own session, never set here.
 FIXED_MODELS = {
     "spec-writer": "opus", "builder": "opus", "security": "opus", "arbiter": "sonnet",
-    "approver": "opus", "resolver": "sonnet",
+    "approver": "opus", "resolver": "sonnet", "marshal": "opus",
 }  # fmt: skip
 SCALED = ("code", "test", "behaviour", "ui", "ux", "docs")
 # Each session's effort (454): what `claude --effort` takes, and `default`, which passes no flag,
@@ -5646,6 +5647,7 @@ RECORD_GLOBS = (
     "build/land-*.untracked",
     "runs/unrecorded",
     "runs/unrun",
+    "runs/marshal-*.md",
 )
 
 
@@ -9060,7 +9062,7 @@ TASKS = (
     "spec", "build", "fix", "review", "arbitrate", "rework", "decided", "direct", "mend", "approve",
     "resolve", "train-resolve", "land-review", "land-arbitrate", "land-mend",
     "land-checks", "reask", "land-reask", "patch", "patch-fix", "patch-review", "patch-mend",
-    "patch-arbitrate",
+    "patch-arbitrate", "marshal",
 )  # fmt: skip
 # The role each task runs as; `review`, `mend` and `land-review` are told theirs.
 TASK_ROLE = {
@@ -9069,7 +9071,7 @@ TASK_ROLE = {
     "resolve": "builder",
     "train-resolve": "resolver", "land-arbitrate": "arbiter",
     "land-checks": "approver", "patch": "builder", "patch-fix": "builder",
-    "patch-arbitrate": "arbiter",
+    "patch-arbitrate": "arbiter", "marshal": "marshal",
 }  # fmt: skip
 # Each task's purpose, but those `purpose_of()` reads from the round (`ROUND_PURPOSE`).
 TASK_PURPOSE = {
@@ -9079,15 +9081,15 @@ TASK_PURPOSE = {
     "reask": "rerun", "land-reask": "rerun",
     # A patch round's (456 R11): the purposes a build's rework, fix and mend already have.
     "patch": "rework", "patch-fix": "gate-fix", "patch-review": "rework", "patch-mend": "mend",
-    "patch-arbitrate": "rework",
+    "patch-arbitrate": "rework", "marshal": "land",
 }  # fmt: skip
 # The landing's tasks: the builder resolving a rebase's conflicts, the resolver resolving a
 # train's, the review of the change as it now stands on the base branch, and the mend and the
-# reask of a landing reply `land-verdicts` names. Never steps of the build's loop, so `verdicts`
-# names none.
+# reask of a landing reply `land-verdicts` names, and the marshal ruling on a train's step (596).
+# Never steps of the build's loop, so `verdicts` names none.
 LAND_TASKS = (
     "resolve", "train-resolve", "land-review", "land-arbitrate", "land-mend",
-    "land-checks", "land-reask",
+    "land-checks", "land-reask", "marshal",
 )  # fmt: skip
 # The step `verdicts` must name for a task to run, so no step is taken out of turn.
 TASK_STEP = {"build": "build", "fix": "fix", "review": "review", "arbitrate": "arbitrate",
@@ -9146,6 +9148,8 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
                         "replayed": "", "clean": ""},
         "land-arbitrate": {"main": "round diff", "patch": "round base paths"},
         "land-checks": {"main": "approved current changed removed"},
+        "marshal": {"plan": "count call change", "ruling": "why change failure call red",
+                    "records": "order changes calls failures instructions"},
         "patch": {"main": "round rel", "answers": "answers", "kept": "kept",
                   "direction": "id words", "fix": "round rel", "train": "round rel",
                   "gate": "file", "decide": ""},
@@ -9168,7 +9172,7 @@ TASK_PROMPTS = {
     "patch-mend": ("mend", "patch-review"), "patch-arbitrate": ("land-arbitrate",),
     **{t: (t,) for t in ("spec", "build", "fix", "review", "arbitrate", "rework", "approve",
                          "decided", "resolve", "train-resolve", "land-review",
-                         "land-arbitrate", "land-checks")},
+                         "land-arbitrate", "land-checks", "marshal")},
     "wave": ("autopilot",), "intent": ("autopilot",),
 }  # fmt: skip
 # Autopilot's own tasks (216): judgments with no change of their own, run only in its run's
@@ -10560,6 +10564,8 @@ def holds(role: str, reply: str, task: str | None = None) -> bool:
         return any(line.rstrip("\r\n") == "---" for line in lines)
     if role == "autopilot-planner":
         return any(re.match(r"^\s*(- WAVE:|NONE\s*$)", line) for line in lines)
+    if role == "marshal":
+        return run_records.read_ruling(reply) is not None
     return evidence.EVIDENCE in [line.strip() for line in lines]
 
 
@@ -11240,6 +11246,10 @@ def _land_task(root: Path, folder: Path, task: str, role: str) -> tuple[str, Pat
     reading the change's diff from the commit the round rebased it onto (`_land_diff()`); the
     arbiter on what they asked for, against that diff. Each reply goes under
     `reviews/land-<n>/`, the builder's and the resolver's to `build/land-<n>.md`."""
+    if task == "marshal":
+        # A ruling on the train's step (596 R3), its call named before any landing round opens.
+        planned = train.marshal_prompt(root, folder)
+        return planned if isinstance(planned, str) else (*planned, False)
     n = land_round(folder)
     if not n:
         return "no landing round is under way: run land first"
@@ -11506,6 +11516,9 @@ def cmd_agent(
         return emit({"refusals": [why]}, 1)
     if task == "land-checks" and role not in (None, "approver"):
         why = f"land-checks runs the approver, never the {role}: drop --role, or pass approver"
+        return emit({"refusals": [why]}, 1)
+    if task == "marshal" and role not in (None, "marshal"):
+        why = f"marshal runs the marshal, never the {role}: drop --role, or pass marshal"
         return emit({"refusals": [why]}, 1)
     role = role or TASK_ROLE.get(task)
     if task == "review" and role not in run_records.REVIEWERS:
@@ -11816,6 +11829,12 @@ def cmd_agent(
     before = target.read_text(encoding="utf-8") if append else None
     if before is not None:
         text = before + ("" if before.endswith("\n") else "\n") + "\n" + text
+    if task == "marshal":
+        # Vouched before it is written (596 R3): the train acts only on a reply the script filed.
+        try:
+            _vouch(root, folder, target, text)
+        except OSError as e:
+            return emit({**out, "problem": f"couldn't vouch for the marshal's reply: {e}"}, 1)
     target.write_text(text, encoding="utf-8", newline="\n")
     # The run's first report sets its light panel (569 R2): recorded once, by this task alone.
     if task == "build":
@@ -11883,7 +11902,10 @@ def cmd_agent(
     arg("id", nargs="?", help="the change; none for autopilot's wave and intent"),
     arg("--task", choices=[*TASKS, *AUTOPILOT_TASKS], required=True),
     arg("--seed", help="the seed an intent is drafted for, for --task intent"),
-    arg("--role", choices=[*run_records.REVIEWERS, "builder", "approver", "arbiter", "resolver"]),
+    arg(
+        "--role",
+        choices=[*run_records.REVIEWERS, "builder", "approver", "arbiter", "resolver", "marshal"],
+    ),
     arg("--decision", help="the decided ledger id, for --task decided"),
     arg("--revise", help="the person's revision in decisions.md (R1), for spec"),
     arg("--recheck", action="store_true", help="send a spec draft back once"),
@@ -12896,7 +12918,8 @@ def deleted_sides(root: Path) -> list[dict]:
 RESOLVE_RECORDS = (
     run_records.COSTS, run_records.LAND_STEP, run_records.LAND_TIMES,
     Path("runs") / "builder.sessions", Path("runs") / "resolver.sessions",
-    run_records.MACHINE_WAITS, run_records.MACHINE_USE, run_records.SESSION_STARTS,
+    Path("runs") / "marshal.sessions", run_records.MACHINE_WAITS, run_records.MACHINE_USE,
+    run_records.SESSION_STARTS,
 )  # fmt: skip
 
 

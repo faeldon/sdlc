@@ -3357,3 +3357,32 @@ def test_process_names_stay_out_of_the_commit(tmp_path: Path, monkeypatch, capsy
     cfg["metrics"]["transcripts"] = False
     lines = sdlc.closing.measure_change(root, NAME, cfg)[1]
     assert lines and not [ln for ln in lines if name in ln], lines
+
+
+def test_a_marshal_session_gets_its_own_role_line(tmp_path) -> None:
+    """596 R16: a change folder whose `runs/marshal.sessions` names a session, with its
+    `costs.jsonl` row, measures that session under a role of its own: an `Sdlc-Role: marshal …`
+    line with its runs, time, tokens and model, never folded into the builder's or another's."""
+    files = {
+        "runs/marshal.sessions": "sess-m\n",
+        "runs/builder.sessions": "sess-b\n",
+        "runs/costs.jsonl": json.dumps({"session": "sess-m", "role": "marshal",
+                                        "model": "claude-opus-4", "purpose": "land"}) + "\n"
+        + json.dumps({"session": "sess-b", "role": "builder", "model": "claude-sonnet-4"}) + "\n",
+    }  # fmt: skip
+    listing = lambda d: "\n".join(p for p in files if p.startswith(d + "/"))  # noqa: E731
+    roles = records.session_roles(files.get, listing)
+    models = records.session_models(files.get)
+    assert roles == {"sess-m": "marshal", "sess-b": "builder"}, roles
+    sessions = {
+        "sess-m": [user(0, "Rule on the train."), asst(1, "m1", tokens=9), turn(2, 2)],
+        "sess-b": [user(10, "Build it."), asst(11, "m2", tokens=4), turn(12, 2)],
+    }
+    events = _role_events(tmp_path, sessions, roles, models)
+    lines = metrics.trailers(_summary(events, way="factory"))
+    [line] = [ln for ln in lines if ln.startswith("Sdlc-Role: marshal ")]
+    back = metrics.parse_trailers(line)["roles"]["marshal"]
+    assert back["runs"] == 1 and back["out"] == 9 and back["model"] == "claude-opus-4", back
+    assert back["agent"] > 0, "its time"
+    builder = _role_line(events)
+    assert builder["out"] == 4 and builder["model"] == "claude-sonnet-4", "never folded in"

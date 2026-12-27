@@ -1,0 +1,23 @@
+Change folder: .sdlc/work/008-reopen-drafts. Worktree: <root>. The train calls you (`fault`) on 008-reopen-drafts, for the failure gate 008-reopen-drafts/build/land-1.gate.md attempt 2 (call 2): `round`, before it opens another patch round on the change; `loop`, as the same change's patch has broken the same other change before; `resolution`, before the resolver resolves the change's conflicts a second time; `fault`, before it bisects a red tip to find the change at fault. Answer `RULING: CONTINUE` to take the rule's step, `RULING: PUT BACK <change>`, `RULING: STOP` or `RULING: ORDER <change>, …`; on a `fault` call only `RULING: FAULT <change>`, with `WHY:` and `EVIDENCE:` lines, each a whole line of the red output below quoted word for word, never a part of one nor a line as short as `FAIL`, or `RULING: CONTINUE` to bisect. The red attempt, 008-reopen-drafts/build/land-1.gate.md attempt 2, ends:
+FAILED tests/test_a.py::test_one
+1 failed
+
+007-keep-tabs's earlier red gates end:
+FAILED tests/test_tabs.py::test_keep
+FAILED tests/test_a.py::test_one
+1 failed
+
+The train's order, each change's place in it: 006-landed (landed), 007-keep-tabs (live), 008-reopen-drafts (live), 009-trim-logs (live).
+
+Each live change, its own size and paths (since what it stacked on, or its merge base before it stacks, outside the change folders), its overlaps, its dependencies among the live changes and its paths on the base branch's sensitive list:
+- 007-keep-tabs: 007 — keep-tabs. Size: +12 -3. Paths: README.md, src/a.py. Overlaps: 008-reopen-drafts, 009-trim-logs. Depends on: none. Sensitive: none.
+- 008-reopen-drafts: 008 — Reopen saved drafts. Size: +12 -3. Paths: README.md, src/a.py. Overlaps: 007-keep-tabs, 009-trim-logs. Depends on: 007-keep-tabs. Sensitive: none.
+- 009-trim-logs: 009 — trim-logs. Size: +12 -3. Paths: README.md, src/a.py. Overlaps: 007-keep-tabs, 008-reopen-drafts. Depends on: none. Sensitive: none.
+
+Every earlier call in this train, with its ruling and its outcome: call 1 (plan on 007-keep-tabs, failure none): ruling CONTINUE, acted.
+
+Every failure the train recorded, with who broke whom (`after` is the change whose patch round was amended most recently before it): gate 008-reopen-drafts/build/land-1.gate.md attempt 1: gate hit 008-reopen-drafts, after no patch round.
+
+The person's open instructions: I1: land 007 before the others.
+
+Read what you need of the change folders and records; edit nothing and run nothing. End your reply with one `RULING:` line, then a `WHY:` line.

@@ -1182,6 +1182,63 @@ def unfenced_lines(text: str) -> Iterator[str]:
             yield line
 
 
+# A landing train's marshal (596): its reply to call `<k>` in a change's folder, filed by
+# `factory.py agent --task marshal`, and the train's record of that call, the ruling as read and
+# its outcome, written beside it by the reading that read it (R14); both vouched before written.
+# `<k>` is the call's number, the next free in that folder (`marshal_path()`).
+MARSHAL_REPLY = Path("runs") / "marshal-<k>.md"
+MARSHAL_CHECKED = Path("runs") / "marshal-<k>.checked.md"
+# The answers a ruling may give (R11), and its lines: the ruling, why, and a red's quoted lines.
+RULINGS = ("CONTINUE", "STOP", "PUT BACK", "ORDER", "FAULT")
+RULING_RE = re.compile(r"^RULING:\s*(.*?)\s*$", re.I)
+RULING_WHY_RE = re.compile(r"^WHY:\s*(.+?)\s*$", re.I)
+RULING_EVIDENCE_RE = re.compile(r"^EVIDENCE:\s*(.+?)\s*$", re.I)
+RULING_BODY_RE = re.compile(r"^(CONTINUE|STOP|PUT BACK|ORDER|FAULT)\b\s*(.*)$", re.I)
+RULING_CHANGE_RE = re.compile(r"^\d+(?:-[a-z0-9][a-z0-9-]*)?$")
+# What an agent wraps a line in: backticks, bold or italic marks, a list's dash.
+RULING_WRAP_RE = re.compile(r"^(?:[-*]\s+)?[`*_]*(.*?)[`*_]*$")
+
+
+def marshal_path(k: int, checked: bool = False) -> Path:
+    """Call `k`'s reply (`MARSHAL_REPLY`) or its checked record (`MARSHAL_CHECKED`), from the
+    change's folder."""
+    return Path((MARSHAL_CHECKED if checked else MARSHAL_REPLY).as_posix().replace("<k>", str(k)))
+
+
+def _unwrapped(line: str) -> str:
+    """`line` without its indent, a list's dash, and the backticks or bold around it."""
+    return RULING_WRAP_RE.match(line.strip()).group(1).strip()
+
+
+def read_ruling(text: str) -> dict | None:
+    """A marshal's reply read (596 R11): its last `RULING:` line outside a fence, as `kind` (one of
+    `RULINGS`), `changes` (the numbers or folder names it names, in its order), `said` (the ruling
+    as read), `why` (its last `WHY:` line) and `evidence` (each `EVIDENCE:` line, in order). The
+    shapes agents write read: a line in backticks or bold, indented, a lowercase keyword, a
+    trailing period, changes split by commas or spaces. None when no such line names an answer
+    with the changes it takes: `PUT BACK` and `FAULT` one, `ORDER` one or more, the others none."""
+    lines = [_unwrapped(line) for line in unfenced_lines(text)]
+    rulings = [m.group(1) for m in map(RULING_RE.match, lines) if m]
+    if not rulings:
+        return None
+    body = _unwrapped(rulings[-1]).rstrip(".").strip()
+    m = RULING_BODY_RE.match(body)
+    if not m:
+        return None
+    kind = " ".join(m.group(1).upper().split())
+    changes = [c.strip("`*.").lower() for c in re.split(r"[,\s]+", m.group(2)) if c.strip("`*.")]
+    if not all(RULING_CHANGE_RE.match(c) for c in changes):
+        return None
+    wants = {"PUT BACK": 1, "FAULT": 1}.get(kind, 0)
+    if (kind == "ORDER" and not changes) or (kind != "ORDER" and len(changes) != wants):
+        return None
+    whys = [w.group(1) for w in map(RULING_WHY_RE.match, lines) if w]
+    evidence = [_unwrapped(e.group(1)) for e in map(RULING_EVIDENCE_RE.match, lines) if e]
+    said = " ".join([kind, ", ".join(changes)]).strip()
+    return {"kind": kind, "changes": changes, "said": said, "why": whys[-1] if whys else None,
+            "evidence": [e for e in evidence if e]}  # fmt: skip
+
+
 # A builder report's reviewer left out of a light run's panel (569 R1), `- SKIP REVIEW: <reviewer>:
 # <why>`: the tag in any case, the reviewer bare or in backticks and in any case, then `:`, ` — `
 # or ` - ` before the reason. Read by `skipped_reviews()` alone, from the run's first report alone

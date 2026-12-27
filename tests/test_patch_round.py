@@ -11,6 +11,7 @@ import uuid
 from pathlib import Path
 
 import pytest
+import test_train as trains
 from factory_helpers import (
     NAME,
     RECONSIDERED,
@@ -298,6 +299,24 @@ def test_a_patch_gate_never_runs_land_remote(tmp_path, capsys) -> None:
         code, out = _run(capsys, factory.cmd_gate, root, "008", False, False, True)
         assert code == 0 and out["verdict"] == "PASS" and "remote" not in out, out
         assert not ran.exists(), "land_remote ran in a patch round"
+
+
+def test_a_patch_gate_may_run_round_remote(tmp_path, capsys) -> None:
+    """Nit 2026-12-26-33 (596 R23): a patch round's gate on the base branch's `round_check` runs
+    its `round_remote` first, as a build round's gate does (571), the remote's answer standing for
+    the round check; one on `check`, with no `round_check` to stand in for, never runs it."""
+    for extra, scope in (('round_check = "echo round-ran"\n', "round"), ("", "full")):
+        ran = tmp_path / f"remote-ran-{scope}"
+        root = _ready(tmp_path / scope, extra=f'{extra}round_remote = "touch {ran.as_posix()}"\n')
+        assert _patch(root, capsys)[0] == 0
+        (root / "after.py").write_text("x = 1\n", encoding="utf-8")
+        _report(root, 1, "D1")
+        code, out = _run(capsys, factory.cmd_gate, root, "008", False, False, True)
+        assert (code, out["verdict"], out["scope"]) == (0, "PASS", scope), out
+        assert ran.exists() is (scope == "round"), (scope, out)
+        if scope == "round":
+            text = factory.patch_path(_folder(root), 1, "gate").read_text(encoding="utf-8")
+            assert "round-ran" not in text, "the remote's answer stood for the round check"
 
 
 def test_a_patch_gate_runs_after_a_green_check(tmp_path, capfd, no_evidence_check) -> None:
@@ -938,3 +957,26 @@ def test_fixed_lines_read_in_several_shapes(line, want) -> None:
     reports write their tagged lines; a text under 4 characters, or a line in a fence, names
     nothing."""
     assert factory.patch_round.fixed_lines(f"Fixed.\n{line}\n") == want
+
+
+@trains.needs_uv
+def test_a_second_train_round_asks_the_marshal_first(tmp_path, capsys) -> None:
+    """596 R8 (a): a change whose train round kept a line asks the marshal (`round`) before each
+    further round the train opens on it, never before its first, and only once 581's halts find
+    nothing: the fourth round halts the train for the person (`eject`, `cause` `patch`) with no
+    call asked for it."""
+    marshal = trains._ruling(round="RULING: CONTINUE\nWHY: another round\n")
+    root, trees, readings = trains._round_called(
+        tmp_path, capsys, marshal, n=2, until=lambda r: r["next"] == "eject"
+    )
+    name = trees[1].name
+    steps = [(r["next"], r.get("why"), r.get("failure")) for r in readings]
+    patches = [i for i, s in enumerate(steps) if s[0] == "patch"]
+    assert len(patches) == 3, steps
+    calls = [(i, s[2]) for i, s in enumerate(steps) if s[:2] == ("marshal", "round")]
+    assert [f for _, f in calls] == [f"kept {name} patch-1", f"kept {name} patch-2"], steps
+    assert calls[0][0] > patches[0] and calls[0][0] == patches[1] - 1, "first round: no call"
+    assert calls[1][0] == patches[2] - 1, "asked just before the third round"
+    last = readings[-1]
+    assert (last["next"], last["cause"]) == ("eject", "patch") and "fourth" in last["reason"], last
+    assert [r["why"] for r in marshal.seen] == ["plan", "round", "round"], "none for the halt"

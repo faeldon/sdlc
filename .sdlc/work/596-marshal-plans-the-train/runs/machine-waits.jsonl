@@ -1,0 +1,15 @@
+{"step": "command", "kind": "agent", "since": "2026-12-26T12:20:15Z", "until": "2026-12-26T12:20:16Z", "pool": 0.8, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-26T12:20:31Z", "until": "2026-12-26T12:20:32Z", "pool": 0.8, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-26T12:21:07Z", "until": "2026-12-26T12:21:08Z", "pool": 0.5, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-26T12:23:01Z", "until": "2026-12-26T12:24:00Z", "pool": 58.9, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-26T12:26:37Z", "until": "2026-12-26T12:27:31Z", "pool": 54.1, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-26T12:27:49Z", "until": "2026-12-26T12:32:18Z", "pool": 269.6, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-26T12:36:00Z", "until": "2026-12-26T12:36:02Z", "pool": 1.8, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-26T12:37:49Z", "until": "2026-12-26T12:39:34Z", "pool": 105.6, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-26T12:37:49Z", "until": "2026-12-26T12:39:34Z", "pool": 105.5, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-26T12:58:10Z", "until": "2026-12-26T13:01:51Z", "pool": 221.2, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-26T13:01:52Z", "until": "2026-12-26T13:02:12Z", "pool": 20.1, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-26T13:10:58Z", "until": "2026-12-26T13:15:00Z", "pool": 241.4, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-26T13:15:02Z", "until": "2026-12-26T13:15:07Z", "pool": 5.0, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-26T13:15:20Z", "until": "2026-12-26T13:15:50Z", "pool": 30.1, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-26T13:16:07Z", "until": "2026-12-26T13:16:12Z", "pool": 5.0, "memory": 0.0, "took": true}

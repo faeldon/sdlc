@@ -219,9 +219,19 @@ reviewing, and deciding whether to escalate.
   tip is bisected by prefix, and the train patches the change at fault in place (below); in
   autopilot's train it is ejected instead, back to its commit as it was before the train with the
   reason and the gate file in its commit, while the rest land; nothing of it reaches the base
-  branch. A change the gate ejected keeps its stack's conflict resolution
-  (`runs/land-resolution`), and its next stack replays it with no resolver when the conflict's
-  two sides are the same; one a review or a refusal ejected is resolved afresh. A change at least
+  branch. With two or more changes live, the `marshal`, a read-only agent, rules where a fixed
+  rule can't see across changes: it plans the order before anything stacks, and is asked again
+  before a change's second patch round, on a failure whose pair (the change patched last, the
+  change it hit) the train met before, before a change's conflict is resolved a second time, and
+  before a red tip is bisected. It answers `CONTINUE` (the rule's own step), `ORDER <change>, …`
+  (each change kept after what it `depends_on:`), `PUT BACK <change>` (ejected, `cause`
+  `marshal`, back to you under Needs you), `STOP`, or, on a red tip, `FAULT <change>` with whole
+  lines of the red output quoted as `EVIDENCE:`, none of them a part of a line or as short as
+  `FAIL`, which skips the bisect. The script checks each ruling before it acts on it, records it
+  beside the reply, and takes the rule's own step on one it refuses or on no reply. A change the
+  gate ejected keeps its stack's conflict resolution (`runs/land-resolution`), and its next stack
+  replays it with no resolver when the conflict's two sides are the same; one a review or a
+  refusal ejected is resolved afresh. A change at least
   `[land] behind` commits behind the base branch is a signal, so you see it before the yes, and the
   yes brings it up to date on the base (as `fresh` does before a build) when the train begins,
   before its first stack, so what git can settle is settled once; one whose conflict git can't
@@ -388,7 +398,8 @@ The builder may start read-only `Explore` and `Plan` sub-agents of its own while
 reworks, to read code across the repo; they never write, so it stays the only editor. Each
 reviewer runs on sonnet at either depth and tier, but the security reviewer, which runs on opus
 like the builder and the approver (*Why these defaults*, below, says why); the resolver runs on
-sonnet, its runs recorded under its own role, apart from the builder's. The supervisor runs on
+sonnet, its runs recorded under its own role, apart from the builder's; the marshal runs on opus,
+since a train acts on its rulings with no question, and it is called rarely. The supervisor runs on
 whatever model your session does.
 
 Two more skills stand outside any change, each run only when you ask, behind one approval that
@@ -1231,6 +1242,7 @@ to read:`, and your yes ticks it `→ decided: seen at landing` and lists it in 
 | `reviewer-docs` | whether the docs still tell the truth after the diff, on sonnet; joins on its own when the diff could make a doc false | no |
 | `arbiter` | keeps or drops each requested change, checked against the code | no |
 | `resolver` | resolves a landing train's conflicted files, keeping every change's intent | only those files |
+| `marshal` | rules on a landing train's order, its repeated failures and a red tip's fault, for the script to check and act on | no |
 | `approver` | READY or ESCALATE, for the person at ship | no |
 
 Only the builder and the resolver edit, the resolver only the files a conflict names:
@@ -1430,10 +1442,14 @@ sets a session's effort.
   runs/ejections.jsonl          each time a landing train put the change back, or its begin left
                                 it out (a refusal): when (at), its
                                 landing round (land), why (cause: gate, review, refusal,
-                                stop or patch) and which train (train, when it began), so the
+                                stop, patch or marshal) and which train (train, when it began), so the
                                 retrospective counts that landing's runs as waste, and its
                                 ejections and stops as overrides; a row that can't be written
                                 is a problem in the eject's or stop's output, never a refusal
+  runs/marshal-<k>.md           the marshal's reply to a train's call k, filed vouched by agent
+                                --task marshal: its RULING:, WHY: and EVIDENCE: lines
+  runs/marshal-<k>.checked.md   the script's reading of that reply, vouched: CALL:, FAILURE:,
+                                RULING:, WHY:, EVIDENCE: and OUTCOME: acted, or fell back: <why>
   runs/land-fix-carried         R<n>: a fix a landing from before 456 stored, which a train's
                                 eject or stop took off the branch, its words read from
                                 decisions.md, written vouched; the next build offers it as a
@@ -1892,7 +1908,8 @@ context summary); the landing's batch, its
 signals and its question (`land-check`, whose `sdlc.py preflight` runs a host's `[cases] scope`, offline
 and free by the host's contract, inside `sdlc.py`, never `factory.py`), the train and its next step (`train`, with `--begin`, its
 `--eject`, `--stop` and `--patch`, the last opening a train's own patch round; `train --run`, the
-loop that takes each step, under the run lock, and `--cancel`), each change's landing (`land`,
+loop that takes each step, under the run lock, and `--cancel`; the marshal's rulings on it,
+`agent --task marshal`, the loop's step `marshal`), each change's landing (`land`,
 `land --patched`, `resolve --onto`, `land-verdicts`), a patch round (`patch`, `gate --patch`,
 `patch-verdicts`, and `agent`'s `patch`, `patch-fix`, `patch-review`, `patch-arbitrate` and
 `patch-mend`), each landing step recorded as it starts in `runs/land-step.md` for the board's

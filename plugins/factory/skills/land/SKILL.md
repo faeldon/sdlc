@@ -256,9 +256,8 @@ And start the loop with the Bash tool's `run_in_background`:
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py train --run
 ```
 
-Say `landing <NNN-slug, …> in the background` and end the turn. To cancel it, the person runs
-`train --cancel` (it exits after the step in flight, the train still under way), or kills the
-task, the hard stop, which a rerun resumes from too.
+Say `landing <NNN-slug, …> in the background` and end the turn. The person cancels it with
+`train --cancel` (after the step in flight) or by killing the task; a rerun resumes either.
 
 **What the loop does.** It reads the train, takes the one step the reading names through the
 command the script pins for it, and reads again, writing each step to the change's
@@ -319,12 +318,12 @@ commands, and only one loop runs at a time (the run lock). The steps:
   landing arbiter kept, is patched in place (`train --patch <NNN>`, then `patch-build` to
   `patch-end`, amending it in: `land <NNN> --patched`); the rest re-stack and are gated again.
   Up to 3 rounds a change; a fourth, a loop or changed terms stop the train.
+- **`marshal`**: the marshal's ruling, two or more changes live (`agent <NNN> --task marshal`),
+  acted on once checked: reorder, put back (`eject`, `cause` `marshal`, the loop's own) or stop.
 - **`eject`** with `cause` `gate`, in a train of autopilot's alone: the change at fault leaves the
   train (`train --eject <NNN>`): its branch goes back to its pre-train commit (`git reset --keep`;
   the `undo` is kept in the loop's output), with the reason and the gate file amended into its
-  commit; the rest re-stack and the new tip is gated again. A put-back keeps the landing's
-  records and the train's patch rounds, and a patch round built since the change's own commit is
-  amended into it at its next `commit`. When the first change is at fault
+  commit; the rest re-stack and the new tip is gated again. When the first change is at fault
   twice in a row, the base branch's own check is the likelier fault: the train stops.
 - **`review`**, **`arbitrate`**, **`mend`**: the change's landing round, as `land-verdicts` reads it:
   each missing reviewer, started together (`agent <NNN> --task land-review --role <role>`), the
@@ -361,9 +360,9 @@ on, and that rerunning `/sdlc-factory:land` takes it. Never take the step yourse
 Say whether the WAIT approved itself or the person did, how many times the tip was gated
 and the base branch moved. When `ungated` is set, say that no gate ran and why, in its words. Then each change: landed (its `Close` commit and where it was
 archived, and its `Patched (patch-<k>):` lines), ejected
-(why, in the script's words; whether the loop made it on a gate fault, its `cause` `gate`, with
-its undo, or the person resumed past it; and what the person does next: for a `patch` stop or
-changes its landing review kept, `/sdlc-factory:build <NNN>`, whose patch round builds them,
+(why, in the script's words; whether the loop made it, its `cause` `gate` or `marshal`, with
+its undo, or the person resumed past it; and what the person does next: for a `patch` or
+`marshal` cause or changes its landing review kept, `/sdlc-factory:build <NNN>`, whose patch round builds them,
 then `/sdlc-factory:land <NNN>`; otherwise `/sdlc-factory:land <NNN>` once fixed, and `/sdlc:ship <NNN>`
 from its worktree only where the reason says `ship it by hand`), put back by a stop,
 excluded, or not reached. For a landed change, each acceptance check and its result, passed, failed or timed out (and again as stacked), the

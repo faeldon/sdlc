@@ -499,6 +499,9 @@ def test_a_batch_lands_in_order_and_a_conflict_is_resolved_reviewed_and_closed(
     assert [c["impact"] for c in batch["batch"]] == ["minor", "minor"]
 
     _train(root, capsys, [first, second])
+    # The marshal's plan first (596 R6): with no reply, the next reading keeps this order.
+    code, out = _run(capsys, factory.train.cmd_train, root)
+    assert (out["next"], out["change"], out["why"]) == ("marshal", first.name, "plan"), out
     for tree in (first, second):
         code, out = _run(capsys, factory.train.cmd_train, root)
         assert (out["next"], out["change"]) == ("commit", tree.name), out
@@ -1443,6 +1446,53 @@ def _entry(name: str, **parts) -> dict:
     return {"change": name, **empty, **parts}
 
 
+ONE_ASKED = (
+    "Land 1 change in this order, 001-a, each shipped with its approver's impact as shown, or the "
+    "one you give, committed, stacked in this order on main, gated once at the tip (a change "
+    "alone on the base reusing its round gate where that passed on the tree that lands, running "
+    "only what a round check left out; a red tip bisected and the change at fault patched in "
+    "place by the builder; a change whose landing review keeps changes patched in place too; up "
+    "to 3 patch rounds a change, each gated and, beside its gate, reviewed by what it changes; "
+    "the train stopping for you on a fourth round, a loop, or a patch that changes these terms; "
+    "a conflict resolved by one landing agent and reviewed again), brought up to date as often "
+    "as main moves while landing, up to 3 times (a move that touches only the register rebased "
+    "as each change closes, never gated or reviewed again), and closed in order, pushed as "
+    "git.push says? (yes / yes, with a change / leave one out / no)"
+)
+ONE_SHORT = (
+    "Yes lands 1 change in this order, 001-a: each committed, stacked on main, gated once at the "
+    "tip, and closed in order. A red or a kept change is patched in place, up to 3 rounds a "
+    "change."
+)
+
+
+def test_the_landing_question_names_the_marshal_for_two_or_more() -> None:
+    """596 R17: for a batch of two or more, the long form and the short form each say the marshal
+    may change the order (dependencies kept), put back a change that can't land on these terms,
+    and stop the train for you, gated or not, landed or proposed; a batch of one reads exactly as
+    before."""
+    landing = factory.landing
+    two = [_entry("001-a", signals=[]), _entry("002-b", signals=[])]
+    said = (
+        "a marshal agent able to change this order (each change kept after what it depends on), "
+        "put back a change that can't land on these terms, or stop the train for you"
+    )
+    short = (
+        "The marshal may change the order (dependencies kept), put back a change that can't land "
+        "on these terms, or stop the train for you."
+    )
+    for kw in ({}, {"gated": False}, {"pr": True}):
+        asked = landing.land_question(two, "main", **kw)
+        assert f"), {said}, brought up to date as often as main moves" in asked, (kw, asked)
+        opening, _ = landing.land_short(two, "main", **kw)
+        assert opening.endswith(f" {short}"), (kw, opening)
+    one = [_entry("001-a", signals=[])]
+    assert landing.land_question(one, "main") == ONE_ASKED
+    assert landing.land_short(one, "main") == (ONE_SHORT, [])
+    assert "marshal" not in landing.land_question(one, "main", gated=False, pr=True)
+    assert "marshal" not in landing.land_short(one, "main", gated=False, pr=True)[0]
+
+
 def test_the_landing_question_names_only_what_the_batch_holds() -> None:
     """103 R3: the script words the question, a clause for each thing some change holds."""
     plain = factory.landing.land_question([_entry("001-a"), _entry("002-b")], "main")
@@ -1456,6 +1506,8 @@ def test_the_landing_question_names_only_what_the_batch_holds() -> None:
         "too; up to 3 patch rounds a change, each gated and, beside its gate, reviewed by what "
         "it changes; the train stopping for you on a fourth round, a loop, or a patch that "
         "changes these terms; a conflict resolved by one landing agent and reviewed again), "
+        "a marshal agent able to change this order (each change kept after what it depends on), "
+        "put back a change that can't land on these terms, or stop the train for you, "
         "brought up to date as often as main moves while "
         "landing, up to 3 times (a move that touches only the register rebased as each "
         "change closes, never gated or reviewed again), and closed in order, pushed as git.push "
@@ -1491,6 +1543,8 @@ def test_the_landing_question_names_only_what_the_batch_holds() -> None:
         "too; up to 3 patch rounds a change, each gated and, beside its gate, reviewed by what "
         "it changes; the train stopping for you on a fourth round, a loop, or a patch that "
         "changes these terms; a conflict resolved by one landing agent and reviewed again), "
+        "a marshal agent able to change this order (each change kept after what it depends on), "
+        "put back a change that can't land on these terms, or stop the train for you, "
         "brought up to date as often as trunk moves while "
         "landing, up to 3 times (a move that touches only the register rebased as each "
         "change closes, never gated or reviewed again), and closed in order, pushed as git.push "
@@ -1620,8 +1674,8 @@ def test_the_landing_question_names_person_steps() -> None:
 @needs_uv
 def test_a_person_step_is_never_an_acceptance_check(tmp_path, capsys) -> None:
     """250 R10: a step is never a check: not among `checks`, not run by `accept` or the loop, no
-    `command`, and the train's steps are the ones they were, with 555's `wait` and 581's patch
-    round beside them."""
+    `command`, and the train's steps are the ones they were, with 555's `wait`, 581's patch
+    round and 596's `marshal` beside them."""
     root = _repo(tmp_path)
     tree = _stepped(root, "stepped")
     folder = _folder(tree)
@@ -1634,7 +1688,7 @@ def test_a_person_step_is_never_an_acceptance_check(tmp_path, capsys) -> None:
     assert set(factory.train.RUN_STEPS) == {
         "commit", "stack", "resolve", "gate", "build", "eject", "accept", "checks", "review",
         "arbitrate", "mend", "close", "wait", "patch", "patch-build", "patch-check", "patch-fix",
-        "patch-arbitrate", "patch-mend", "patch-end",
+        "patch-arbitrate", "patch-mend", "patch-end", "marshal",
     }  # fmt: skip
 
 
@@ -4701,7 +4755,8 @@ def test_a_batch_with_checks_a_note_and_an_irreversible_path_lands_through_facto
     # change committed, stacked (each numbered locally conflicts on `.sdlc/last-id` alone, which
     # settles itself), reviewed as stacked, and closed in order.
     readings = drive_train(factory, root, capsys, [checked, deployed], "person", strict=True)
-    assert readings[0]["next"] == "commit" and readings[0]["before"] == ["accept"], readings[0]
+    assert (readings[0]["next"], readings[0]["why"]) == ("marshal", "plan"), readings[0]  # 596
+    assert readings[1]["next"] == "commit" and readings[1]["before"] == ["accept"], readings[1]
 
     log = _git(root, "log", "--format=%s", "--first-parent", "main").splitlines()
     for tree in (checked, deployed):

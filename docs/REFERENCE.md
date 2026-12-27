@@ -2976,7 +2976,8 @@ check's misses: a train's prefix can fail on two changes meeting as well as on a
 failed attempt (`red`), and `rate`. `landing` is over the factory changes a factory landing made
 (with a `runs/land-step.md`), its `coverage` and `missing_because` under `built by hand` or `no
 landing record`: the landing gates' attempts (`gates`, `total` and `per_change`); `ejections` by
-cause (`gate`, `review`, `refusal`, `stop`, `patch`), with a `total` and the changes with any;
+cause (`gate`, `review`, `refusal`, `stop`, `patch`, `marshal`), with a `total` and the changes
+with any;
 `bisections`,
 the distinct red gates over a prefix of more than one change, which a train must bisect, counted
 once though every change in the prefix names it, with `per_change`; `base_moves`, each change's last

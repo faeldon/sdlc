@@ -1854,7 +1854,8 @@ def land_question(
     yes covers it taking effect (452 R6, R8). With `pr` (the base branch lands through pull
     requests, `through_pr()`), it opens `Propose` and ends with each change proposed one at a
     time in order and finished as GitHub merges it, never merged by the plugin and the base never
-    pushed, in place of the close and its push (`PR_CLOSED`, 555 R3)."""
+    pushed, in place of the close and its push (`PR_CLOSED`, 555 R3). A batch of two or more
+    says what the marshal may do to it (`MARSHAL_SAID`, 596 R17)."""
     if moves is None:
         moves = factory.DEFAULTS["land"]["moves"]
     n = len(batch)
@@ -1928,9 +1929,10 @@ def land_question(
     )
     verb = "Propose" if pr else "Land"
     closed = PR_CLOSED.format(base=base) if pr else "closed in order, pushed as git.push says"
+    marshal = f"{MARSHAL_SAID}, " if n >= 2 else ""
     return (
         f"{verb} {n} change{'s' if n != 1 else ''} in this order, {names}, {', '.join(parts)}, "
-        f"committed, stacked in this order on {base}, {gate}, "
+        f"committed, stacked in this order on {base}, {gate}, {marshal}"
         f"brought up to date as often as {base} moves while "
         f"landing, up to {moves} times (a move that touches only the register rebased as each "
         f"change closes, never gated or reviewed again), and {closed}? "
@@ -1966,6 +1968,18 @@ PATCHED_KEPT_SAID = (
 PATCHED_SHORT = "A red or a kept change is patched in place, up to {n} rounds a change."
 
 
+# What the landing's yes covers of the marshal (596 R17), for a batch of two or more alone: the
+# long form's clause and the short form's line.
+MARSHAL_SAID = (
+    "a marshal agent able to change this order (each change kept after what it depends on), put "
+    "back a change that can't land on these terms, or stop the train for you"
+)
+MARSHAL_SHORT = (
+    "The marshal may change the order (dependencies kept), put back a change that can't land on "
+    "these terms, or stop the train for you."
+)
+
+
 def land_short(
     batch: list[dict], base: str, gated: bool = True, pr: bool = False
 ) -> tuple[str, list[str]]:
@@ -1974,7 +1988,8 @@ def land_short(
     led by its name, `not gated` and why without a `[commands] check`, and the skills' cases'
     total ceiling when any change has cases. With `pr`, the opening says each is proposed, one
     pull request at a time, and finished once GitHub merges it (555 R3). Either way it ends
-    saying a red or a kept change is patched in place (`PATCHED_SHORT`, 581 R16)."""
+    saying a red or a kept change is patched in place (`PATCHED_SHORT`, 581 R16), and, for two
+    or more, what the marshal may do (`MARSHAL_SHORT`, 596 R17)."""
     n = len(batch)
     names = ", ".join(c["change"] for c in batch)
     gate = "gated once at the tip, " if gated else ""
@@ -1989,6 +2004,8 @@ def land_short(
             "finished once GitHub merges it."
         )
     opening += " " + PATCHED_SHORT.format(n=factory.TRAIN_PATCHES)
+    if n >= 2:
+        opening += " " + MARSHAL_SHORT
     eye = [f"{c['change']}: {'; '.join(c['signals'])}." for c in batch if c["signals"]]
     if not gated:
         eye.append(f"Not gated, since {base} names no [commands] check.")

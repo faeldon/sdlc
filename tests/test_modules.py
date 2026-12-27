@@ -227,6 +227,8 @@ LANDING_NAMES = {
 # resolve, every entry `landing.py` held for them before 500, and the names the spec adds.
 TRAIN_NAMES = {
     "cmd_train",
+    # 596: the marshal's prompt, which `agent --task marshal` sends.
+    "marshal_prompt",
     "_train_fail",
     "_train_took_part",
     "_train_begin",

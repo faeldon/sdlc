@@ -912,8 +912,13 @@ def _patch_task(root: Path, folder: Path, task: str, role: str) -> tuple[str, Pa
             if (words := read_patch_words(folder, d)) is not None:
                 told.append(factory.prompt_part("patch", "direction", id=d, words=words))
         if ask["gate"]:
-            red = (folder.parent / ask["gate"]["file"]).relative_to(root).as_posix()
-            told.append(factory.prompt_part("patch", "gate", file=red))
+            red = folder.parent / ask["gate"]["file"]
+            if not red.exists() and (state := factory.read_train(root)):
+                # A red the marshal laid on this change from the tip's record, which is held in
+                # the tip's own checkout (596 R24): named where it is.
+                red = factory.train._red_record(state, {}, ask["gate"]) or red
+            shown = red.relative_to(root) if red.is_relative_to(root) else red
+            told.append(factory.prompt_part("patch", "gate", file=shown.as_posix()))
         if ask["opened"] is not None:
             told.append(factory.prompt_part("patch", "decide"))
         prompt = " ".join(told)

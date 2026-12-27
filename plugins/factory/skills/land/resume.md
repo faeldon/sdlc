@@ -5,8 +5,8 @@ summary has happened. Its sections add to `SKILL.md`'s Step 3.
 
 ## Where the loop stops
 
-**The loop stops at the first of these**, exits, and changes nothing more: an ejection with any other
-`cause` (`review`: a reply still unreadable after its one mend, acceptance checks failing or
+**The loop stops at the first of these**, exits, and changes nothing more: an ejection whose
+`cause` the loop doesn't take itself, as it takes `gate` in autopilot's train and `marshal` (`review`: a reply still unreadable after its one mend, acceptance checks failing or
 running out of time as stacked, or, in autopilot's train, a landing review that kept a change;
 `refusal`: a landing command's own; `patch`: a change the train patched in place that would open a
 fourth round, loops, or changed the terms the landing showed), a train `stop`
@@ -39,13 +39,26 @@ merges it, or GitHub's auto-merge does, then `/sdlc-factory:land` again finishes
 names `/sdlc:close <NNN>` for bringing it up to date behind its own question. A pull request closed
 unmerged is a stop like any other, with close's two ways on, and nothing is put back.
 
+**The marshal.** With two or more changes live, the train calls the marshal (step `marshal`,
+`agent <NNN> --task marshal`, a fresh session on opus) to plan the order before anything stacks,
+and again before a change's second patch round, on a failure two changes keep trading, before a
+second resolution of a change's conflict, and before a red tip is bisected. The next reading
+checks its ruling, records it in `runs/marshal-<k>.checked.md` beside the reply, and acts on it:
+a new order re-stacks the live changes and gates them again; a put-back is an `eject` with
+`cause` `marshal`, which the loop makes itself, the change's reason naming `/sdlc-factory:build
+<NNN>`, then `/sdlc-factory:land <NNN>`; a `STOP` is a train `stop`, its reason the marshal's
+`WHY`. A ruling the script refuses, or no reply (a session that failed never stops the loop),
+takes the rule's own step. A reply the records ledger doesn't vouch for stops the train, naming
+the file, as a forged gate record does. Report each call from the exit JSON's `marshal`: its why,
+change, ruling and outcome.
+
 ## Resuming
 
 A rerun of this skill finds the train under way (Step 0). With `running: true`, a loop is still
 landing it: say so and stop. Otherwise its reading's `next` says what the person's rerun asked
 for, and this skill runs that one command, then the loop again in the background:
 
-- `eject`, any `cause` but `gate`: the person chose to leave the change out and go on:
+- `eject`, any `cause` but `gate` or `marshal`: the person chose to leave the change out and go on:
 
   ```bash
   uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py train --eject <NNN>
@@ -54,7 +67,8 @@ for, and this skill runs that one command, then the loop again in the background
   Its branch goes back to its pre-train commit with the reason amended in, as for a gate's
   ejection, carrying the code of each patch round the train ran on it; where that code won't
   apply to the pre-train commit, `--eject` refuses, naming the rounds, and the branch stays where
-  it was. A `cause` `patch` has these two ways on and no other: leave it out and go on, then
+  it was. Every put-back keeps the landing's records and the train's patch rounds, and a patch
+  round built since the change's own commit is amended into it at its next `commit`. A `cause` `patch` has these two ways on and no other: leave it out and go on, then
   `/sdlc-factory:build <NNN>` opens the person's own patch round on it; or `train --stop`. The
   train never opens another round on it. A `cause` `refusal` reads `eject` only while nothing
   in the change's worktree changed since it refused, its reason saying so: once the person fixed

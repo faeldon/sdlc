@@ -29,6 +29,12 @@ bisect_check`, a bisected prefix runs it in `check`'s place, told the tip's red 
 (`bisect_for()`, 564); its verdict counts only below the tip and for the red it was told, and its
 pass never covers a change (`covers()`), so the tip, and whatever lands, is gated by `check`.
 
+The marshal (596): with two or more changes live, the reading names the step `marshal` where a
+fixed rule can't see across changes (the order before anything stacks, a second patch round, a
+failure pair seen before, a second resolution, a red tip before its bisect); the reply is read,
+checked (`marshal_check()`) and acted on or fallen back from at the next reading
+(`_settle_call()`), never by the agent, which only rules.
+
 The branches move only by `resolve --onto`, `land --close`, `--eject` and `--stop`, each printing
 its undo; `--stop` puts every change not landed back the same way. Nothing here commits: the
 commit, and every amend, is `landing.py`'s, the factory's one place that commits, through
@@ -38,7 +44,8 @@ replays a change's own commits onto its new base, as `git rebase` does.
 The loop: `train --run` takes the steps `train` names, each through the command the land skill
 ran, a subprocess of `factory.FACTORY_SCRIPT`, never this file, which has no path of its own; it
 runs `RUN_STEPS` and no other command, holds `TRAIN_RUN_LOCK` in the git common dir for its whole
-life, tells its children by `TRAIN_RUN_ENV`, ejects only a gate's fault (`RUN_EJECTS`) and stops at
+life, tells its children by `TRAIN_RUN_ENV`, ejects only a gate's fault and the marshal's put-back
+(`RUN_EJECTS`) and stops at
 every step that is the person's (`RUN_STOPS`), and `--cancel` stops it between steps.
 
 The line between here, `landing.py` and `factory.py` is a rule `tests/test_modules.py` holds: a
@@ -481,10 +488,11 @@ def _round_diffs(
 ) -> tuple[list[tuple[int, Path]], str | None]:
     """Each done patch round of `rounds` (a train's), oldest first, as `(round, file)`:
     its diff from its ask's `BASE-TREE` to its done record's `DONE-TREE`, outside the change
-    folders, written into `tmp`; one that changed nothing left out. Each round's own diff, never
-    the stack's from the first round on, so a change below it or a move of the base isn't carried
-    with it (581 R15). All checked to apply three-way on `back` in an index of their own, so a put
-    back that can't carry them resets nothing. Or why not, naming the rounds."""
+    folders, written into `tmp`; one that changed nothing left out. Each round's own diff, by
+    581's D1, in place of R15's diff from the first train round's `BASE-TREE` to the stacked tip:
+    so a change below it, or a move of the base, isn't carried with it. All checked to apply
+    three-way on `back` in an index of their own, so a put back that can't carry them resets
+    nothing. Or why not, naming the rounds."""
     work = factory.work_rel(tree)
     out: list[tuple[int, Path]] = []
     for k in sorted(set(factory.done_patches(tree, folder)) & set(rounds)):
@@ -658,12 +666,15 @@ def _train_begin(
                           "stacking": None, "landed": None, "ejected": None, "failed": None,
                           "fault": None, "rounds_before": before[r["change"]],
                           "relanded": _landing_commit(Path(r["worktree"]), r["change"]) is not None,
-                          **approved[r["change"]],
+                          "depends_on": r["depends_on"], **approved[r["change"]],
                           **({"impact": given[r["change"]]} if r["change"] in given else {})}
             for r in picked
         },
         "base_tip": tip, "expected": tip, "moves": 0, "register_moves": 0, "gates": [],
         "ejections": [],
+        # The marshal's calls and the failures it reads (596): its plan due once two or more
+        # changes are live, set below once begin knows which are.
+        "marshal": {"plan": None, "calls": []}, "failures": [],
         # What the question named for each close to run, `{id}` unfilled (555 R6): a close through
         # a pull request runs with the yes only while close names these.
         "close_plans": {"deploy": factory.landing.base_deploy(main),
@@ -685,6 +696,7 @@ def _train_begin(
         state["changes"][name]["ejected"] = reason
         state["ejections"].append({"change": name, "reason": reason, "cause": "refusal",
                                    "first": False})  # fmt: skip
+    state["marshal"]["plan"] = "due" if len(train_live(state)) >= 2 else None
     write_train(main, state)
     _log_train(main, {"began": state["began"]})
     out = {"state": "begun", "order": state["order"], "by": by, "base": base, "tip": tip}
@@ -833,7 +845,7 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
                      "cause": e.get("cause") or "refusal"} for e in state["ejections"]],
         "moves": state["moves"], "register_moves": state.get("register_moves", 0),
         "limit": cfg["land"]["moves"], "gates": len(state["gates"]),
-        "ungated": _ungated(main, base), "problems": [],
+        "ungated": _ungated(main, base), "problems": [], "marshal": [],
     }  # fmt: skip
 
     def done(step: str, name: str | None = None, **more) -> int:
@@ -860,13 +872,28 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
         state["changes"][name].update(fault=why, fault_cause=cause)
         return done("eject", name, reason=why, cause=cause, **more)
 
-    def patching(name: str, need: dict) -> int:
+    def asking(why: str, name: str, failure: str | None, red: dict | None = None) -> int:
+        """The marshal called on change `name` (596): the step `marshal`, its reply read at the
+        next reading."""
+        call = _ask_marshal(state, trees, why, name, failure, red)
+        reply = factory.run_records.marshal_path(call["k"]).as_posix()
+        return done("marshal", name, why=why, call=call["k"], failure=failure, reply=reply)
+
+    def patching(name: str, need: dict, failure: str | None = None) -> int:
         """The round the train opens on change `name` for `need` (581 R1, R2), unless its cap or a
-        loop halts the train for the person first (R11, R12)."""
+        loop halts the train for the person first (R11, R12); then, past those halts, the marshal
+        asked first on a loop or a change that already had a round in this train (596 R8 (a),
+        (b)), once for `failure`."""
         tree = trees[name]
         folder = tree / factory.work_rel(tree) / name
-        if why := _patch_halt(tree, folder, state, need):
+        if why := _patch_halt(tree, folder, state, need, trees):
             return ejecting(name, why, "patch")
+        if _marshal_due(state, failure):
+            row = next((r for r in state.get("failures") or [] if r["key"] == failure), None)
+            if _loops(state, row):
+                return asking("loop", name, failure)
+            if factory.patch_round.train_rounds(tree, folder, state.get("began")):
+                return asking("round", name, failure)
         state["changes"][name]["patching"] = need
         return done("patch", name, cause=need["cause"],
                     **{k: v for k, v in need.items() if k != "cause"})  # fmt: skip
@@ -894,6 +921,26 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
     live = train_live(state)
     if not live:
         return done("done")
+    # 0a. The marshal (596): a reply to the call the last reading named is read, checked and
+    # acted on or fallen back from (R10–R14); a halt it left stops the train, a change it put back
+    # is ejected by the loop (R15); and its plan is asked first, before anything stacks (R6).
+    if marshal_on(state):
+        for call in [c for c in _marshal_calls(state) if c["outcome"] is None]:
+            out["marshal"].append(_settle_call(main, cfg, state, trees, call))
+        live = train_live(state)
+        out.update(order=state["order"], live=live)  # as an `ORDER` left them
+        if halt := state["marshal"].get("halt"):
+            return stopping(halt)
+        for name in live:
+            mine = state["changes"][name]
+            if mine.get("fault_cause") == "marshal" and mine.get("fault"):
+                return ejecting(name, mine["fault"], "marshal")
+        if state["marshal"].get("plan") == "due":
+            if len(live) < 2 or live[0] not in trees:
+                state["marshal"]["plan"] = None
+            else:
+                state["marshal"]["plan"] = "asked"
+                return asking("plan", live[0], None)
     # 0b. A round the train opened on a live change, running or done and not yet amended in, takes
     # its next step before anything else in the train moves (581 R9, R14); a stopped one halts the
     # train for the person; a done one's kept lines are the next round's (R8); an empty round on a
@@ -911,7 +958,10 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
             if nxt == "eject":
                 return ejecting(name, step["reason"], "patch")
             if nxt == "patch":
-                return patching(name, step["need"])
+                kept = f"kept {name} {step['need']['kept'][0].split(': ', 1)[0]}"
+                if _settled(_call_for(state, kept), "ORDER"):
+                    continue  # dropped: re-stacked by the new order, and reviewed again (596 R10)
+                return patching(name, step["need"], kept)
             if nxt.startswith("patch-"):
                 factory._record_land(tree, folder, "patch")
                 return done(nxt, name, **step)
@@ -958,6 +1008,17 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
         mine, tree = state["changes"][name], trees[name]
         if factory._rebasing(tree):
             n = factory.land_round(tree / factory.work_rel(tree) / name)
+            # A conflict the resolver must resolve is a failure (596 R9), never a replayed or a
+            # retried one; on a loop, or a second resolution of this change, the marshal first.
+            if marshal_on(state) and not (mine.get("replayed") or mine.get("retried")):
+                key = f"conflict {name} land-{n}"
+                row = _record_failure(state, key, "conflict", name)
+                if _marshal_due(state, key):
+                    if _loops(state, row):
+                        return asking("loop", name, key)
+                    if any(r["cause"] == "conflict" and r["hit"] == name and r["key"] != key
+                           for r in state["failures"]):  # fmt: skip
+                        return asking("resolution", name, key)
             # `retried`: a refused `--continue` whose cause was removed in this same rebase, whose
             # resolution is already written (400 R10).
             return done("resolve", name, files=factory._conflicted(tree), round=n,
@@ -987,12 +1048,20 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
     if gate is not None:
         if gate["next"] == "stop":
             return stopping(gate["reason"])
+        if gate["next"] == "marshal":
+            # A red tip, before any bisect (596 R24).
+            return asking("fault", gate["change"], gate["failure"], gate["red"])
+        failure = None
+        if gate["next"] == "eject":
+            # Keyed by the tip's red, so the fault call made on it stands for the failure (R8).
+            failure = f"gate {_red_said(_tip_red(state) or gate['red'])}"
+            _record_failure(state, failure, "gate", gate["change"])
         if gate["next"] == "eject" and state["by"] in TRAIN_PATCHERS:
             # Patched in place, behind the landing's yes (581 R1): nothing is put back.
             red = gate["red"]
             return patching(gate["change"], {
                 "cause": "gate", "gate": {"file": red["file"], "attempt": red["attempt"]},
-            })  # fmt: skip
+            }, failure)  # fmt: skip
         if gate["next"] == "eject":
             return ejecting(gate["change"], gate["reason"], "gate")
         return done(gate["next"], gate.get("change"), **{
@@ -1008,10 +1077,13 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
         verdict = factory.landing.land_verdict(tree, folder, cfg, n)
         if verdict["next"] == "pass":
             continue
+        failure = f"review {name} land-{n}"
+        if verdict["next"] == "stop" and verdict["kept"]:
+            _record_failure(state, failure, "review", name)  # 596 R9
         if verdict["next"] == "stop" and verdict["kept"] and state["by"] in TRAIN_PATCHERS:
             # Kept lines alone, patched in place (581 R2); every other stop still ejects.
             kept = [f"land-{n}: {line}" for line in verdict["kept"]]
-            return patching(name, {"cause": "review", "kept": kept})
+            return patching(name, {"cause": "review", "kept": kept}, failure)
         if verdict["next"] == "stop":
             # Only checks out of time, alone in the round: running them again may land it (529 R12).
             only = verdict["timed_out"] if len(verdict["problems"]) == 1 else None
@@ -1069,6 +1141,7 @@ def _round_step(tree: Path, folder: Path, state: dict, cfg: dict) -> dict | None
         # The amended commit is the one that lands, though an empty round changed only its
         # records, which step 2 never re-reads: what is above re-stacks on it, the gates read it.
         mine["patched"] = k
+        state["last_patch"] = folder.name  # who patched before the next failure (596 R9)
         head = factory._git(tree, "rev-parse", f"refs/heads/{folder.name}")
         mine["stacked"] = head or mine.get("stacked")
     done = factory.patch_round.done_record(tree, folder, k) or {"kept": []}
@@ -1096,7 +1169,9 @@ def _rounds_said(rounds: dict[int, dict]) -> str:
     return f"{len(rounds)} patch round{'s' if len(rounds) != 1 else ''} in this train ({named})"
 
 
-def _patch_halt(tree: Path, folder: Path, state: dict, need: dict) -> str | None:
+def _patch_halt(
+    tree: Path, folder: Path, state: dict, need: dict, trees: dict[str, Path] | None = None
+) -> str | None:
     """Why the train halts for the person rather than open another round on change `folder` for
     `need` (581 R11, R12), or None: the cap, `TRAIN_PATCHES`, reached; (a) a red laid on it again
     whose output names a failure an earlier round of this train said it fixed (`- FIXED:`); (b) a
@@ -1108,7 +1183,10 @@ def _patch_halt(tree: Path, folder: Path, state: dict, need: dict) -> str | None
                 "change gets")  # fmt: skip
     if need["cause"] == "gate":
         red = need["gate"]
-        record = factory.read_gate_file(folder.parent / red["file"]) or {"attempts": []}
+        # The red's record in the checkout of the change whose folder holds it: a fault the
+        # marshal laid on a change below the tip is the tip's red (596 R24).
+        at = _red_record(state, trees or {}, red) or folder.parent / red["file"]
+        record = factory.read_gate_file(at) or {"attempts": []}
         attempts = record["attempts"]
         said = attempts[red["attempt"] - 1] if len(attempts) >= red["attempt"] else {}
         tail = "\n".join(said.get("tail") or [])
@@ -1321,6 +1399,20 @@ def _named_gate(main: Path, cfg: dict, state: dict, trees: dict[str, Path]) -> d
                 ),
             }
         return {"next": "eject", "change": fault, "reason": reason, "prefix": red, "red": g}
+    if marshal_on(state) and m >= 2 and tip_red is not None:
+        # 596 R24: before any bisect, the marshal may lay the red on a change, on quoted
+        # evidence; once, and never again on a red still holding a line an accepted fault quoted.
+        key = f"gate {_red_said(tip_red)}"
+        call = _call_for(state, key)
+        if _settled(call, "FAULT") and call["fault"] in live:
+            fault = call["fault"]
+            reason = (f"the gate failed at the tip (exit {tip_red['exit']}), in {tip_red['file']}, "
+                      f"and the marshal laid it on {fault}: {call.get('reason')}")  # fmt: skip
+            return {"next": "eject", "change": fault, "reason": reason,
+                    "prefix": live.index(fault) + 1, "red": tip_red}  # fmt: skip
+        if call is None and not _fault_said(state, trees, tip_red):
+            red_at = {"file": tip_red["file"], "attempt": tip_red["attempt"]}
+            return {"next": "marshal", "change": live[-1], "failure": key, "red": red_at}
     p = (green + red) // 2
     return {"next": "gate", "change": live[p - 1], "prefix": p, "of": m, "green": green, "red": red}
 
@@ -1884,7 +1976,8 @@ def _carry_fix(tree: Path, folder: Path, fix: dict | None) -> str | None:
 
 def _record_ejection(folder: Path, cause: str, train: str | None) -> str | None:
     """One row appended to the change's `runs/ejections.jsonl` (`run_records.EJECTIONS`) as a train
-    puts it back: when, its landing round, why (`gate`, `review`, `refusal`, `stop` or `patch`),
+    puts it back: when, its landing round, why (`gate`, `review`, `refusal`, `stop`, `patch` or
+    `marshal`),
     and which train, by its `began` (180 R4), the new key last. The retrospective reads it to count
     the landing's runs before it as `ejected` (174 R4), and its ejections and stops as overrides
     (180 R6); the caller amends it into the change's commit with the rest of the landing's record.
@@ -1996,6 +2089,533 @@ def _train_stop(main: Path, state: dict) -> int:
                          "left_proposed": left, "problems": problems})  # fmt: skip
 
 
+# ---------------------------------------------------------------- the marshal (596)
+#
+# A read-only agent that rules on the steps a fixed rule can't see across changes: the train's
+# order before anything is stacked (`plan`), another patch round on a change (`round`), a failure
+# whose pair (the change whose train round was amended last, the change it hit) repeats (`loop`),
+# a second resolution of a change's conflicts (`resolution`), and the change a red tip is at fault
+# for, before any bisect (`fault`). Only while two or more changes are live, and only in a state
+# `train --begin` wrote since (`marshal_on()`, R19). Each call is named once as the step
+# `marshal`, run by `agent <NNN> --task marshal` in that change's worktree, and its reply read at
+# the next reading (`_settle_call()`): checked (`marshal_check()`), recorded beside it
+# (`run_records.MARSHAL_CHECKED`), then acted on or fallen back from. A reply the ledger doesn't
+# vouch for stops the train. The script takes every step.
+
+
+# Why the train calls the marshal (R6, R8, R24), and the answers each call takes (R11).
+MARSHAL_WHYS = ("plan", "round", "loop", "resolution", "fault")
+MARSHAL_ANSWERS = {
+    "plan": ("ORDER", "CONTINUE"),
+    "fault": ("FAULT", "CONTINUE"),
+}
+RULING_ANSWERS = ("CONTINUE", "PUT BACK", "STOP", "ORDER")
+
+
+def marshal_on(state: dict) -> bool:
+    """Whether the train calls the marshal: a state `train --begin` wrote since 596 (R19)."""
+    return isinstance(state.get("marshal"), dict)
+
+
+def _marshal_calls(state: dict) -> list[dict]:
+    return state["marshal"].setdefault("calls", [])
+
+
+def _call_for(state: dict, failure: str | None) -> dict | None:
+    """The call made for `failure`, a failure gets one at most (R8)."""
+    if not failure or not marshal_on(state):
+        return None
+    return next((c for c in _marshal_calls(state) if c.get("failure") == failure), None)
+
+
+def _next_call(folder: Path, state: dict) -> int:
+    """The next free call number in change `folder` (R3): past every reply and checked record
+    there, and every call the train made on it."""
+    found = [
+        int(m.group(1)) for p in (folder / "runs").glob("marshal-*.md")
+        if (m := re.fullmatch(r"marshal-(\d+)(?:\.checked)?\.md", p.name))
+    ]  # fmt: skip
+    found += [c["k"] for c in _marshal_calls(state) if c["change"] == folder.name]
+    return max(found, default=0) + 1
+
+
+def _record_failure(state: dict, key: str, cause: str, hit: str) -> dict | None:
+    """R9's row for a failure, recorded once by its `key` (the gate file and attempt, or the change
+    and its landing round): its `cause` (`gate`, `review` or `conflict`), the change it `hit`, and
+    the change whose train patch round was amended most recently before it (`after`, None before
+    any). None in a state from before the marshal."""
+    if not marshal_on(state):
+        return None
+    rows = state.setdefault("failures", [])
+    if found := next((r for r in rows if r["key"] == key), None):
+        return found
+    rows.append({"key": key, "cause": cause, "hit": hit, "after": state.get("last_patch")})
+    return rows[-1]
+
+
+def _loops(state: dict, row: dict | None) -> bool:
+    """Whether failure `row`'s pair (`after`, `hit`), two different changes, was recorded before
+    it in this train (R8 (b))."""
+    if not row or not row["after"] or row["after"] == row["hit"]:
+        return False
+    rows = state.get("failures") or []
+    before = rows[: rows.index(row)] if row in rows else rows
+    return any((r["after"], r["hit"]) == (row["after"], row["hit"]) for r in before)
+
+
+def _marshal_due(state: dict, failure: str | None) -> bool:
+    """Whether a call may be made for `failure`: the marshal is on, two or more changes are live
+    (R5), and no call was made for it yet."""
+    return marshal_on(state) and len(train_live(state)) >= 2 and _call_for(state, failure) is None
+
+
+def _ask_marshal(state: dict, trees: dict[str, Path], why: str, name: str,
+                 failure: str | None, red: dict | None = None) -> dict:  # fmt: skip
+    """A new call on change `name`, unanswered, its reply's number the next free in its folder."""
+    tree = trees[name]
+    k = _next_call(tree / factory.work_rel(tree) / name, state)
+    call = {"k": k, "why": why, "change": name, "failure": failure, "ruling": None,
+            "outcome": None}  # fmt: skip
+    if red:
+        call["red"] = red
+    _marshal_calls(state).append(call)
+    return call
+
+
+def _settled(call: dict | None, kind: str | None = None) -> bool:
+    """Whether `call` was read and acted on, as `kind` when given."""
+    return bool(call and call.get("outcome") == "acted" and (kind is None or call["kind"] == kind))
+
+
+def marshal_check(main: Path, cfg: dict, state: dict, trees: dict[str, Path], call: dict,
+                  ruling: dict) -> str | None:  # fmt: skip
+    """Why a `ruling` read from `call`'s reply is never acted on (R7, R11, R24), or None: an answer
+    the call doesn't take (the plan `ORDER` or `CONTINUE`, a red tip `FAULT` or `CONTINUE`, any
+    other call any but `FAULT`), a `PUT BACK` or `FAULT` naming no live change, a `PUT BACK`,
+    `STOP` or `FAULT` with no `WHY:`, an `ORDER` that fails `order_refusal()`, a `FAULT` whose
+    evidence `_fault_refusal()` refuses."""
+    kind, why = ruling["kind"], call["why"]
+    allowed = MARSHAL_ANSWERS.get(why, RULING_ANSWERS)
+    if kind not in allowed:
+        return f"{kind} isn't an answer at a {why} call, which takes {' or '.join(allowed)}"
+    live = train_live(state)
+    named = None
+    if kind in ("PUT BACK", "FAULT"):
+        ident = ruling["changes"][0]
+        named = next((n for n in live if factory.names_change(n, ident)), None)
+        if named is None:
+            return f"{kind} names {ident}, which isn't a live change of the train"
+    if kind in ("PUT BACK", "STOP", "FAULT") and not ruling["why"]:
+        return f"{kind} gives no WHY:"
+    if kind == "ORDER":
+        return order_refusal(cfg, state, ruling["changes"])
+    if kind == "FAULT":
+        return _fault_refusal(state, trees, call, named, ruling["evidence"])
+    return None
+
+
+def _order_names(state: dict, idents: list[str]) -> tuple[list[str], str | None]:
+    """Each of `idents` as the change of the batch it names, in order, or why one names none."""
+    names = []
+    for ident in idents:
+        found = next((n for n in state["order"] if factory.names_change(n, ident)), None)
+        if found is None:
+            return [], f"ORDER names {ident}, which isn't a change the yes covered"
+        names.append(found)
+    return names, None
+
+
+def order_refusal(cfg: dict, state: dict, idents: list[str]) -> str | None:
+    """Why an `ORDER` is refused (R7), or None: it must name exactly the live changes, each once;
+    each after every live change its `depends_on:` names; no more than `[land] batch`; and no live
+    change may have a train patch round running, or done but not yet amended in."""
+    names, why = _order_names(state, idents)
+    if why:
+        return why
+    live = train_live(state)
+    if twice := sorted({n for n in names if names.count(n) > 1}):
+        return f"ORDER names {', '.join(twice)} twice"
+    if out := [n for n in names if n not in live]:
+        return f"ORDER names {', '.join(out)}, which isn't live"
+    if left := [n for n in live if n not in names]:
+        return f"ORDER leaves out {', '.join(left)}, which is live"
+    for i, name in enumerate(names):
+        for dep in state["changes"][name].get("depends_on") or []:
+            if later := next((n for n in names[i + 1 :] if factory.names_change(n, dep)), None):
+                return f"ORDER puts {name} before {later}, which it depends on"
+    limit = cfg["land"].get("batch", factory.DEFAULTS["land"]["batch"])
+    if len(names) > limit:
+        return f"ORDER holds {len(names)} changes, past [land] batch = {limit}"
+    for name in live:
+        tree = Path(state["changes"][name]["worktree"])
+        folder = tree / factory.work_rel(tree) / name
+        rounds = factory.patch_round.train_rounds(tree, folder, state.get("began"))
+        now = factory.patch_state(tree, folder) if rounds else None
+        if (
+            now
+            and now["round"] in rounds
+            and (
+                now["state"] == "running"
+                or now["round"] in factory.patch_round.patch_unamended(tree, folder)
+            )
+        ):
+            return f"{name}'s patch round {now['round']} is open: no order changes under it"
+    return None
+
+
+def _red_record(state: dict, trees: dict[str, Path], red: dict) -> Path | None:
+    """The gate record a red names (`<change>/build/…`), in that change's checkout."""
+    owner = red["file"].split("/", 1)[0]
+    tree = trees.get(owner) or (
+        Path(state["changes"][owner]["worktree"]) if owner in state["changes"] else None
+    )
+    return tree / factory.work_rel(tree) / red["file"] if tree else None
+
+
+def _red_tail(state: dict, trees: dict[str, Path], red: dict) -> list[str]:
+    """The output tail of the red attempt `red` names, from its record; none when it can't be
+    read."""
+    path = _red_record(state, trees, red)
+    record = factory.read_gate_file(path) if path else None
+    attempts = (record or {}).get("attempts") or []
+    if not 0 < red["attempt"] <= len(attempts):
+        return []
+    return list(attempts[red["attempt"] - 1].get("tail") or [])
+
+
+def _own_reds(trees: dict[str, Path], name: str, red: dict) -> list[str]:
+    """Every line of a red attempt in change `name`'s own vouched gate records, this train's or an
+    earlier one's, but the red the call is about (R24)."""
+    tree = trees[name]
+    folder = tree / factory.work_rel(tree) / name
+    lines = []
+    for path in sorted((folder / "build").glob("*.gate.md")):
+        if not factory.vouched(tree, folder, path):
+            continue
+        record = factory.read_gate_file(path) or {"attempts": []}
+        file = f"{name}/{path.relative_to(folder).as_posix()}"
+        for i, attempt in enumerate(record["attempts"], 1):
+            if attempt["verdict"] != "PASS" and (file, i) != (red["file"], red["attempt"]):
+                lines += attempt.get("tail") or []
+    return lines
+
+
+def _own_from(state: dict, trees: dict[str, Path], name: str) -> str | None:
+    """Where change `name`'s own work begins: the commit it stacked on, once stacked, so what is
+    below it is never counted as its own; else its merge base with the base branch."""
+    mine = state["changes"][name]
+    if mine.get("stacked") and mine.get("on"):
+        return mine["on"]
+    return factory._git(trees[name], "merge-base", state["base"], "HEAD")
+
+
+def _own_paths(state: dict, trees: dict[str, Path], name: str) -> set[str]:
+    """The paths change `name` edits itself since `_own_from()`, its uncommitted and untracked
+    work included, leaving out the change folders and the counter (`.sdlc/last-id`), which every
+    locally numbered change edits and the stack settles itself."""
+    tree, fork = trees[name], _own_from(state, trees, name)
+    work = factory.work_rel(tree) + "/"
+    tracked = (
+        factory._git_z(tree, "diff", "--name-only", "-z", "--no-renames", fork) if fork else None
+    )
+    untracked = factory._git_z(tree, "ls-files", "-z", "--others", "--exclude-standard")
+    return {
+        p for p in (tracked or []) + (untracked or [])
+        if p and not p.startswith(work) and p != factory.COUNTER
+    }  # fmt: skip
+
+
+def _names_path(line: str, paths: set[str]) -> bool:
+    """Whether evidence `line` names one of `paths` as a whole path, not a part of a longer one."""
+    return any(re.search(rf"(?<![\w./-]){re.escape(p)}(?![\w/-]|\.\w)", line) for p in paths if p)
+
+
+# The fewest characters an `EVIDENCE:` line holds, stripped (D3): a line as short as `FAIL` or
+# `Error` is in nearly every red output, and would lay any red on any change.
+EVIDENCE_MIN = 12
+
+
+def _whole_lines(lines: list[str]) -> set[str]:
+    """`lines` stripped, each a line an `EVIDENCE:` line may be, whole (D3)."""
+    return {line.strip() for line in lines}
+
+
+def _fault_refusal(state: dict, trees: dict[str, Path], call: dict, name: str,
+                   evidence: list[str]) -> str | None:  # fmt: skip
+    """Why a `FAULT` on live change `name` is refused (R24), or None: it quotes no `EVIDENCE:`; a
+    line, stripped, is shorter than `EVIDENCE_MIN` or isn't a whole line of the red attempt's
+    output, stripped, never a part of one (D3); or a line is a whole line of no red attempt of
+    `name`'s own vouched gate records and names no path `name` edits that no other live change
+    edits."""
+    if not evidence:
+        return "FAULT quotes no EVIDENCE: line from the red output"
+    red = call.get("red") or {}
+    tail = _whole_lines(_red_tail(state, trees, red)) if red else set()
+    edits = {n: _own_paths(state, trees, n) for n in train_live(state)}
+    only = edits[name] - set().union(*(p for n, p in edits.items() if n != name))
+    own = _whole_lines(_own_reds(trees, name, red)) if red else set()
+    for said in evidence:
+        line = said.strip()
+        if len(line) < EVIDENCE_MIN:
+            return (f"EVIDENCE {line!r} is shorter than {EVIDENCE_MIN} characters: quote a whole "
+                    "line")  # fmt: skip
+        if line not in tail:
+            where = _red_said(red) if red else "?"
+            return f"EVIDENCE {line!r} isn't a whole line of the red output of {where}"
+        if line in own or _names_path(line, only):
+            continue
+        return (f"EVIDENCE {line!r} is in no red gate of {name}'s own and names no path only "
+                f"{name} edits")  # fmt: skip
+    return None
+
+
+def _order_live(state: dict, names: list[str]) -> None:
+    """The live part of the train's order replaced by `names`, every other change where it was."""
+    slots = iter(names)
+    live = set(train_live(state))
+    state["order"] = [next(slots) if n in live else n for n in state["order"]]
+
+
+# What a change the marshal puts back says, for its builder and the next landing (R15).
+MARSHAL_PUT_BACK = (
+    "put back by the marshal: {why}: /sdlc-factory:build {num}, then /sdlc-factory:land {num}"
+)
+
+
+def _act(state: dict, call: dict, ruling: dict) -> None:
+    """A checked ruling acted on (R10, R24): `ORDER` re-orders the live changes (the same order is
+    `CONTINUE`); `PUT BACK` lays the fault on its change, cause `marshal`, for the reading to eject;
+    `STOP` halts the train for the person; `FAULT` names the change the red is laid on."""
+    kind = ruling["kind"]
+    call["kind"] = kind
+    if kind == "ORDER":
+        names, _ = _order_names(state, ruling["changes"])
+        if names != train_live(state):
+            _order_live(state, names)
+        else:
+            call["kind"] = "CONTINUE"
+    elif kind == "PUT BACK":
+        name = next(n for n in train_live(state) if factory.names_change(n, ruling["changes"][0]))
+        why = MARSHAL_PUT_BACK.format(why=ruling["why"], num=name.split("-")[0])
+        state["changes"][name].update(fault=why, fault_cause="marshal")
+    elif kind == "STOP":
+        state["marshal"]["halt"] = f"the marshal stopped the train: {ruling['why']}"
+    elif kind == "FAULT":
+        call["fault"] = next(
+            n for n in train_live(state) if factory.names_change(n, ruling["changes"][0])
+        )
+        call["evidence"], call["reason"] = ruling["evidence"], ruling["why"]
+
+
+def _settle_call(main: Path, cfg: dict, state: dict, trees: dict[str, Path], call: dict) -> dict:
+    """Read the reply to `call`, named by the reading before (R10–R14): no reply, or none that
+    reads, or a ruling `marshal_check()` refuses, falls back to the rule's step; a reply the ledger
+    doesn't vouch for stops the train, naming it (R13); a checked one is acted on (`_act()`). The
+    outcome is settled in the state and in the vouched checked record beside the reply. What this
+    reading says of it, for its `marshal` field."""
+    name, k = call["change"], call["k"]
+    tree = trees.get(name)
+    folder = tree / factory.work_rel(tree) / name if tree else None
+    reply = folder / factory.run_records.marshal_path(k) if folder else None
+    ruling, why, halt = None, None, None
+    if reply is None or not reply.is_file():
+        why = "no reply"
+    elif not factory.vouched(tree, folder, reply):
+        halt = f"{name}/{factory.run_records.marshal_path(k).as_posix()}"
+        state["marshal"]["halt"] = _forged_reason([halt])
+    elif (ruling := factory.run_records.read_ruling(reply.read_text(encoding="utf-8"))) is None:
+        why = "its reply holds no RULING: line that reads"
+    else:
+        why = marshal_check(main, cfg, state, trees, call, ruling)
+    if halt:
+        outcome = f"stopped: {halt} isn't a record the script wrote"
+    elif why:
+        outcome = f"fell back: {why}"
+    else:
+        outcome = "acted"
+        _act(state, call, ruling)
+    call.update(ruling=ruling["said"] if ruling and not halt else None, outcome=outcome)
+    if call["why"] == "plan":
+        state["marshal"]["plan"] = "settled"
+    said = {"call": k, "why": call["why"], "change": name, "failure": call["failure"],
+            "ruling": call["ruling"], "outcome": outcome}  # fmt: skip
+    if folder is not None and (problem := _write_checked(tree, folder, call, ruling)):
+        said["problem"] = problem
+    return said
+
+
+def _write_checked(tree: Path, folder: Path, call: dict, ruling: dict | None) -> str | None:
+    """`run_records.MARSHAL_CHECKED` for `call` (R14): the call (why, on what failure), the
+    ruling as read and its outcome, an accepted `FAULT`'s with `bisect skipped` (R24), vouched
+    before it is written; why not, or None."""
+    skipped = ", bisect skipped" if _settled(call, "FAULT") else ""
+    lines = [
+        f"CALL: {call['k']} {call['why']} {call['change']}",
+        f"FAILURE: {call['failure'] or 'none'}",
+        f"RULING: {call['ruling'] or 'none'}",
+        f"WHY: {(ruling or {}).get('why') or 'none'}",
+        *(f"EVIDENCE: {e}" for e in (ruling or {}).get("evidence") or []),
+        f"OUTCOME: {call['outcome']}{skipped}",
+    ]
+    text = "\n".join(lines) + "\n"
+    path = folder / factory.run_records.marshal_path(call["k"], checked=True)
+    try:
+        factory._vouch(tree, folder, path, text)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+    except OSError as e:
+        return f"couldn't write {path.relative_to(folder).as_posix()}: {e.strerror or e}"
+    return None
+
+
+def _fault_said(state: dict, trees: dict[str, Path], tip_red: dict) -> bool:
+    """Whether the tip's red `tip_red` still holds a line already given as evidence for a fault
+    accepted in this train (R24): it bisects, with no second `fault` call. A line counts only as a
+    whole line of the output, stripped, and no shorter than `EVIDENCE_MIN` (D3)."""
+    tail = _whole_lines(_red_tail(state, trees, tip_red))
+    return any(
+        len(line.strip()) >= EVIDENCE_MIN and line.strip() in tail
+        for c in _marshal_calls(state) if _settled(c, "FAULT")
+        for line in c.get("evidence") or []
+    )  # fmt: skip
+
+
+# ---------------------------------------------------------------- the marshal's prompt
+
+
+def _size_said(state: dict, trees: dict[str, Path], name: str) -> str:
+    """Change `name`'s lines added and removed since `_own_from()`, outside the change folders and
+    the counter, its uncommitted and untracked work included: `+<added> -<removed>`, `binary`
+    beside them when a binary file is among them, or `unknown` when git can't say."""
+    tree, fork = trees[name], _own_from(state, trees, name)
+    work = factory.work_rel(tree)
+    excluded = (f":(exclude){work}", f":(exclude){factory.COUNTER}")
+    out = factory._git(tree, "diff", "--numstat", "--no-renames", fork, "--", ".",
+                       *excluded) if fork else None  # fmt: skip
+    if out is None:
+        return "unknown"
+    added = removed = 0
+    binary = False
+    for line in out.splitlines():
+        a, _, rest = line.partition("\t")
+        r = rest.partition("\t")[0]
+        if a.isdigit() and r.isdigit():
+            added, removed = added + int(a), removed + int(r)
+        else:
+            binary = True
+    for path in factory._git_z(tree, "ls-files", "-z", "--others", "--exclude-standard") or []:
+        if path.startswith(work + "/") or path == factory.COUNTER:
+            continue
+        try:
+            added += len((tree / path).read_bytes().splitlines())
+        except OSError:
+            continue
+    return f"+{added} -{removed}" + (", binary" if binary else "")
+
+
+def _change_said(state: dict, trees: dict[str, Path], name: str, paths: dict[str, set[str]],
+                 sensitive: list[str]) -> str:  # fmt: skip
+    """One live change's line in the marshal's prompt (R4)."""
+    tree = trees[name]
+    folder = tree / factory.work_rel(tree) / name
+    try:
+        intent = (folder / "intent.md").read_text(encoding="utf-8")
+    except OSError:
+        intent = ""
+    title = next((ln[2:].strip() for ln in intent.splitlines() if ln.startswith("# ")), name)
+    mine = paths[name]
+    overlaps = [n for n in paths if n != name and paths[n] & mine]
+    deps = [
+        n for n in train_live(state)
+        for d in state["changes"][name].get("depends_on") or [] if factory.names_change(n, d)
+    ]  # fmt: skip
+    risky = factory.risk_paths(sorted(mine), sensitive) if sensitive else []
+    return (
+        f"- {name}: {title}. Size: {_size_said(state, trees, name)}. Paths: "
+        f"{', '.join(sorted(mine)) or 'none'}. Overlaps: {', '.join(overlaps) or 'none'}. "
+        f"Depends on: {', '.join(deps) or 'none'}. Sensitive: {', '.join(risky) or 'none'}."
+    )
+
+
+def _calls_said(state: dict, now: dict) -> str:
+    said = [
+        f"call {c['k']} ({c['why']} on {c['change']}, failure {c['failure'] or 'none'}): ruling "
+        f"{c['ruling'] or 'none'}, {c['outcome']}"
+        for c in _marshal_calls(state) if c is not now
+    ]  # fmt: skip
+    return "; ".join(said) or "none"
+
+
+def _failures_said(state: dict) -> str:
+    said = [
+        f"{r['key']}: {r['cause']} hit {r['hit']}, after {r['after'] or 'no patch round'}"
+        for r in state.get("failures") or []
+    ]  # fmt: skip
+    return "; ".join(said) or "none"
+
+
+def _reds_said(state: dict, trees: dict[str, Path], call: dict) -> str:
+    """For a `fault` call: the red attempt's output tail, then each live change's earlier red gate
+    records (vouched alone), with their tails; else nothing."""
+    red = call.get("red")
+    if call["why"] != "fault" or not red:
+        return ""
+    tail = "\n".join(_red_tail(state, trees, red)) or "(no output recorded)"
+    parts = [f"The red attempt, {_red_said(red)}, ends:\n{tail}"]
+    for name in train_live(state):
+        lines = _own_reds(trees, name, red)
+        if lines:
+            parts.append(f"{name}'s earlier red gates end:\n" + "\n".join(lines))
+    return "\n\n".join(parts)
+
+
+def marshal_prompt(root: Path, folder: Path) -> tuple[str, Path] | str:
+    """`agent --task marshal`'s prompt and where its reply goes (R3, R4), or why it can't run: no
+    train under way, no call on change `folder` waiting for a reply, or one already filed. The
+    prompt says why it is called and on what, the train's order and each change's place in it,
+    each live change's title, size, paths, overlaps, dependencies and sensitive paths, every
+    earlier call with its ruling and outcome, every failure with who broke whom, and the open
+    instruction lines (`open_instructions()`); a `fault` call the red's output and each live
+    change's earlier reds too."""
+    state = factory.read_train(root)
+    if state is None:
+        return "no train is under way: the marshal rules on a train's step"
+    call = next(
+        (c for c in (_marshal_calls(state) if marshal_on(state) else [])
+         if c["change"] == folder.name and c["outcome"] is None),
+        None,
+    )  # fmt: skip
+    if call is None:
+        return f"the train names no call on {folder.name} waiting for a reply: run train first"
+    target = folder / factory.run_records.marshal_path(call["k"])
+    if target.exists():
+        return f"call {call['k']} on {folder.name} already has its reply: run train to read it"
+    trees = {n: Path(state["changes"][n]["worktree"]) for n in train_live(state)}
+    base = state["base"]
+    paths = {n: _own_paths(state, trees, n) for n in trees}
+    sensitive = factory._sensitive(root, base)
+    member_state = factory.run_records.member_state
+    order = ", ".join(f"{n} ({member_state(state, n)})" for n in state["order"])
+    changes = "\n".join(_change_said(state, trees, n, paths, sensitive) for n in trees)
+    lines, _ = factory.open_instructions(root, base)
+    instructions = "; ".join(f"{i['id']}: {i['words']}" for i in lines) or "none"
+    rel = folder.relative_to(root).as_posix()
+    head = factory.prompt_part("common", "head", rel=rel, root=root)
+    if call["why"] == "plan":
+        why = factory.prompt_part("marshal", "plan", count=len(trees), call=call["k"],
+                                  change=folder.name)  # fmt: skip
+    else:
+        why = factory.prompt_part(
+            "marshal", "ruling", why=call["why"], change=folder.name,
+            failure=call["failure"] or "none", call=call["k"], red=_reds_said(state, trees, call),
+        )  # fmt: skip
+    records = factory.prompt_part(
+        "marshal", "records", order=order, changes=changes, calls=_calls_said(state, call),
+        failures=_failures_said(state), instructions=instructions,
+    )  # fmt: skip
+    return f"{head} {why}\n\n{records}", target
+
+
 # ---------------------------------------------------------------- the loop: train --run
 #
 # `train --run` takes the steps `train` names, each through the command the land skill ran, until
@@ -2020,7 +2640,7 @@ RUN_UNDER_WAY = "a train --run is under way: wait for it to end, or train --canc
 TRAIN_STEPS = (
     "commit", "stack", "resolve", "gate", "build", "eject", "accept", "checks", "review",
     "arbitrate", "mend", "reask", "patch", "patch-build", "patch-check", "patch-fix",
-    "patch-arbitrate", "patch-mend", "patch-end", "close", "wait", "stop", "done",
+    "patch-arbitrate", "patch-mend", "patch-end", "close", "wait", "marshal", "stop", "done",
 )  # fmt: skip
 
 
@@ -2055,13 +2675,16 @@ RUN_STEPS = {
     "patch-arbitrate": (("agent", "{change}", "--task", "patch-arbitrate"),),
     "patch-mend": (("agent", "{change}", "--task", "patch-mend", "--role", "{role}"),),
     "patch-end": (("patch-verdicts", "{change}", "--record"), ("land", "{change}", "--patched")),
+    # The marshal's ruling (596 R18), read and acted on at the next reading.
+    "marshal": (("agent", "{change}", "--task", "marshal"),),
 }  # fmt: skip
 
 
-# The one ejection the loop makes itself: a gate's fault, in a train of autopilot's alone, whose
-# run approved leaving it out; a person's or an auto batch's patches it in place (581 R1). Every
-# other cause pauses, `patch` (a fourth round, a loop, changed terms) included (R11).
-RUN_EJECTS = ("gate",)
+# The ejections the loop makes itself: a gate's fault, in a train of autopilot's alone, whose
+# run approved leaving it out; a person's or an auto batch's patches it in place (581 R1); and a
+# change the marshal put back (596 R10), which the landing's yes covers. Every other cause pauses,
+# `patch` (a fourth round, a loop, changed terms) included (R11).
+RUN_EJECTS = ("gate", "marshal")
 
 
 # The steps that are the person's: a train that stops, `accept` when the reading doesn't clear
@@ -2338,7 +2961,7 @@ def _wait_stop(name: str, out: dict) -> dict:
 def _run_end(
     main: Path, reading: dict, undos: list[dict], stopped: dict | None = None,
     released: list[dict] | None = None, deploys: list[dict] | None = None,
-    gates_reused: list[dict] | None = None,
+    gates_reused: list[dict] | None = None, marshal: list[dict] | None = None,
 ) -> int:  # fmt: skip
     """The loop's exit JSON: the train as it now stands (`landed`, `live`, `moves`,
     `register_moves`, `gates`,
@@ -2346,7 +2969,8 @@ def _run_end(
     made, `released`, each hold its closes released (303 R8), as `land --close` gave them,
     `deploys`, each close's deploy as it reported it (448 R13), `gates_reused`, each round gate a
     reading said a landing gate stood on (484 R6), `proposed`, each change waiting on its pull
-    request with its `number` and `url` (555), and `done` or `stopped`. A stop
+    request with its `number` and `url` (555), `marshal`, each call to the marshal a reading of
+    this loop read, with its why, change, ruling and outcome (596), and `done` or `stopped`. A stop
     that names a change is recorded in its
     `runs/land-step.md` (R2), with its reason and the way on, unless the command that failed
     recorded its own. A stop while a pull request waits (`waiting`, `_wait_stop()`) exits 0:
@@ -2371,7 +2995,7 @@ def _run_end(
         keys = ("landed", "live", "moves", "register_moves", "gates", "ungated", "ejected")
         summary = {k: reading.get(k) for k in keys} | {"proposed": []}
     out = {**summary, "undos": undos, "released": released or [], "deploys": deploys or [],
-           "gates_reused": gates_reused or []}  # fmt: skip
+           "gates_reused": gates_reused or [], "marshal": marshal or []}  # fmt: skip
     if stopped is None:
         return factory.emit({**out, "done": True})
     record = stopped.pop("record", False)
@@ -2433,13 +3057,14 @@ def _run_steps(main: Path) -> int:
     released: dict[str, dict] = {}
     deploys: list[dict] = []
     reused_gates: list[dict] = []
+    ruled: list[dict] = []
     reading: dict = {}
     last = None
     waits: dict[str, datetime] = {}  # when this loop began waiting on each change's pull request
 
     def end(stopped: dict | None = None) -> int:
         return _run_end(main, reading, undos, stopped, list(released.values()), deploys,
-                        reused_gates)  # fmt: skip
+                        reused_gates, ruled)  # fmt: skip
 
     while True:
         if cancel is not None and cancel.is_file():
@@ -2458,6 +3083,11 @@ def _run_steps(main: Path) -> int:
             })  # fmt: skip
         reading = found
         nxt, name = reading.get("next"), reading.get("change")
+        for said in reading.get("marshal") or []:
+            ruled.append(said)
+            print(f"train: marshal call {said['call']} ({said['why']}) on {said['change']}: "
+                  f"{said['ruling'] or 'no ruling'}, {said['outcome']}", file=sys.stderr,
+                  flush=True)  # fmt: skip
         if nxt == "done":
             return end()
         path = train_path(main)
@@ -2505,6 +3135,11 @@ def _run_steps(main: Path) -> int:
                                       f"{LOCK_TRIES} tries: {why}",
                             "way_on": f"{RERUN} once the other git process is done",
                         })  # fmt: skip
+                    if nxt == "marshal":
+                        # No reply is no ruling (596 R12): the next reading falls back.
+                        print(f"train: the marshal on {name} gave no reply: {why}",
+                              file=sys.stderr, flush=True)  # fmt: skip
+                        continue
                     # A proposed change's stop names close's own way on (555 R14): nothing of it
                     # is put back.
                     return end({
@@ -2844,8 +3479,10 @@ def cmd_resolve(root: Path, ident: str, cont: bool, onto: str | None = None) -> 
     marker = folder / "runs" / "land-resolved"
     report = Path("build") / f"land-{n}.md"
     record = factory.evidence.evidence_record(folder, folder / report).relative_to(folder)
+    # The marshal's replies and checked records, filed mid-rebase by a `resolution` call (596).
+    ruled = sorted(p.relative_to(folder) for p in (folder / "runs").glob("marshal-*.md"))
     own = (*factory.RESOLVE_RECORDS, marker.relative_to(folder), report, record,
-           factory.evidence.UNRECORDED, LAND_RESOLUTION)  # fmt: skip
+           factory.evidence.UNRECORDED, LAND_RESOLUTION, *ruled)  # fmt: skip
     records = [(folder / r).relative_to(root).as_posix() for r in own]
     stray = _stray([*records, *moved], entries)
     allowed = {*replayed, *files, *moved, *records}

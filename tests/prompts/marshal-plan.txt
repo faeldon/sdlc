@@ -1,0 +1,16 @@
+Change folder: .sdlc/work/008-reopen-drafts. Worktree: <root>. A landing train of 3 live changes is about to stack them, and you plan its order, before anything is stacked or gated (call 1, filed on 008-reopen-drafts). Put first the changes others overlap, put large or risky ones last, and keep each change after every live change it depends on. Answer `RULING: ORDER <change>, …` with every live change once, or `RULING: CONTINUE` to keep the order below; any other answer is not taken here.
+
+The train's order, each change's place in it: 006-landed (landed), 007-keep-tabs (live), 008-reopen-drafts (live), 009-trim-logs (live).
+
+Each live change, its own size and paths (since what it stacked on, or its merge base before it stacks, outside the change folders), its overlaps, its dependencies among the live changes and its paths on the base branch's sensitive list:
+- 007-keep-tabs: 007 — keep-tabs. Size: +12 -3. Paths: README.md, src/a.py. Overlaps: 008-reopen-drafts, 009-trim-logs. Depends on: none. Sensitive: none.
+- 008-reopen-drafts: 008 — Reopen saved drafts. Size: +12 -3. Paths: README.md, src/a.py. Overlaps: 007-keep-tabs, 009-trim-logs. Depends on: 007-keep-tabs. Sensitive: none.
+- 009-trim-logs: 009 — trim-logs. Size: +12 -3. Paths: README.md, src/a.py. Overlaps: 007-keep-tabs, 008-reopen-drafts. Depends on: none. Sensitive: none.
+
+Every earlier call in this train, with its ruling and its outcome: none.
+
+Every failure the train recorded, with who broke whom (`after` is the change whose patch round was amended most recently before it): none.
+
+The person's open instructions: I1: land 007 before the others.
+
+Read what you need of the change folders and records; edit nothing and run nothing. End your reply with one `RULING:` line, then a `WHY:` line.

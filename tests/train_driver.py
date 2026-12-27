@@ -73,6 +73,7 @@ def drive_train(
     builder=None,
     patch_review=None,
     patch_arbitrate=None,
+    marshal=None,
 ) -> list[dict]:
     """Run the train as the land skill did, step by step, in process. With `begin`, first begin
     one over those worktrees' changes `by` auto or person, unless one is under way.
@@ -90,7 +91,10 @@ def drive_train(
     (it edits the worktree, and returns the report's text, `Patched.` with its evidence when it
     returns None), `patch_review(folder, k, role)` for a reviewer at `patch-check` (PASS by
     default), each reply recorded with the build it read, and `patch_arbitrate(folder, k,
-    verdict)` for its arbiter (every change dropped by default). A `commit` runs what the reading
+    verdict)` for its arbiter (every change dropped by default). `marshal(reading)` is the
+    marshal's reply to the call a reading names (596), filed where `agent --task marshal` files it
+    and vouched as it vouches it (`RULING: CONTINUE` by default; None files no reply, as a session
+    that failed). A `commit` runs what the reading
     says comes `before` it (`accept`, `cases`); an `eject` runs `--eject` whatever its cause. With
     `strict`, every gate must pass, no stack may conflict, a close must merge and a `stop` is a
     failure. Stops at `done`, at `stop` (after `--stop`), or once `until(reading)` holds. Returns
@@ -203,12 +207,27 @@ def drive_train(
             # A proposed change's pull request read once (555 R10): GitHub's merge is the test's.
             code, done = _run(capsys, factory.landing.cmd_land_close, tree, num)
             assert code == 0, done
+        elif nxt == "marshal":
+            text = marshal(out) if marshal is not None else "RULING: CONTINUE\nWHY: as planned\n"
+            if text is not None:
+                file_ruling(factory, root, folder, out["reply"], text)
         elif nxt in ("patch", "patch-build", "patch-check", "patch-fix", "patch-arbitrate",
                      "patch-mend", "patch-end"):  # fmt: skip
             _patch_step(factory, root, capsys, out, builder, patch_review, patch_arbitrate)
         else:
             raise AssertionError(f"the driver can't take the step {nxt!r}: {out}")
     raise AssertionError(f"the train didn't finish in {limit} steps: {readings[-1]}")
+
+
+def file_ruling(factory, root: Path, folder: Path, reply: str, text: str) -> Path:
+    """The marshal's reply `text` filed at `reply` in change `folder`, vouched first, as `agent
+    --task marshal` files it (596 R3)."""
+    path = folder / reply
+    tree = folder.parents[2]
+    factory._vouch(tree, folder, path, text)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return path
 
 
 def _patch_step(factory, root, capsys, out, builder, review, arbitrate) -> None:
@@ -347,6 +366,9 @@ if entry.get("run"):
 with open(os.environ["TRAIN_AGENTS_LOG"], "a", encoding="utf-8") as f:
     f.write(json.dumps({"agent": agent, "change": cwd.name, "start": start, "end": time.time(),
                         "prompt": argv[argv.index("-p") + 1], "markers": markers}) + "\\n")
+if entry.get("exit"):
+    print("the session failed", file=sys.stderr)
+    sys.exit(entry["exit"])
 reply = entry.get("reply")
 if reply is None:
     if agent.startswith("reviewer-"):
@@ -370,7 +392,8 @@ def fake_claude(tmp_path: Path, monkeypatch, plan: dict | None = None):
     `sleep`, seconds; `run`, a command (an argv) to run before it replies; `block`, a flag file:
     the first call writes it and `<flag>.started`, then waits for good; `once`, the entry used
     on the agent's first call in that worktree alone, every later call replying `then_reply` (a
-    passing one when unset) and doing nothing else. Returns a reader of the calls it finished,
+    passing one when unset) and doing nothing else; `exit`, a code it exits with, once logged,
+    replying nothing (596 R12). Returns a reader of the calls it finished,
     each with `agent`, `change`, `start`, `end`, `prompt` and `markers`, the loops' markers
     (`AUTOPILOT_RUN_ENV`, `TRAIN_RUN_ENV`) its env held, by name (228 R2)."""
     bin_dir = tmp_path / "claude-bin"

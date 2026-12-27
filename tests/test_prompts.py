@@ -409,6 +409,52 @@ def _land_arbitrate(c: Case) -> str:
     return c.land("land-arbitrate", "arbiter")
 
 
+def _marshal(c: Case, why: str) -> str:
+    """596 R4: the marshal's call on this change in a train of three, one of them landed: the
+    plan, or a red tip's fault call with the red's output and an earlier red of 007's own."""
+    names = ["007-keep-tabs", NAME, "009-trim-logs"]
+    for name in names:
+        folder = c.root / ".sdlc" / "work" / name
+        folder.mkdir(parents=True, exist_ok=True)
+        if name != NAME:
+            (folder / "intent.md").write_text(f"# {name[:3]} — {name[4:]}\n", encoding="utf-8")
+    (c.root / ".sdlc" / "work" / "007-keep-tabs" / "build").mkdir()
+    (c.root / ".sdlc" / "work" / "007-keep-tabs" / "build" / "round-1.gate.md").write_text("")
+    red = {"file": f"{NAME}/build/land-1.gate.md", "attempt": 2}
+    calls = [{"k": 1, "why": "plan", "change": "007-keep-tabs", "failure": None,
+              "ruling": "CONTINUE", "outcome": "acted"}]  # fmt: skip
+    calls.append({"k": 2 if why == "fault" else 1, "why": why, "change": NAME, "outcome": None,
+                  "failure": f"gate {red['file']} attempt 2" if why == "fault" else None,
+                  "ruling": None, **({"red": red} if why == "fault" else {})})  # fmt: skip
+    if why == "plan":
+        calls = calls[1:]
+    state = {
+        "base": "main", "order": ["006-landed", *names],
+        "changes": {
+            "006-landed": {"worktree": str(c.root), "landed": "abc"},
+            **{n: {"worktree": str(c.root), "depends_on": ["007"] if n == NAME else []}
+               for n in names},
+        },
+        "marshal": {"plan": "settled", "calls": calls},
+        "failures": [{"key": f"gate {red['file']} attempt 1", "cause": "gate", "hit": NAME,
+                      "after": None}] if why == "fault" else [],
+    }  # fmt: skip
+    tails = {"round-1.gate.md": ["FAILED tests/test_tabs.py::test_keep"]}
+    c.mp.setattr(factory, "read_train", lambda root: state)
+    c.mp.setattr(factory.train, "_own_paths", lambda state, trees, n: {"src/a.py", "README.md"})
+    c.mp.setattr(factory.train, "_size_said", lambda state, trees, n: "+12 -3")
+    c.mp.setattr(factory, "vouched", lambda root, folder, path: True)
+    c.mp.setattr(factory, "read_gate_file", lambda path: {"attempts": [
+        {"verdict": "FAIL", "tail": tails.get(path.name, ["FAILED tests/test_a.py::test_one"])},
+        {"verdict": "FAIL", "tail": ["FAILED tests/test_a.py::test_one", "1 failed"]},
+    ]})  # fmt: skip
+    lines = [{"id": "I1", "words": "land 007 before the others"}]
+    c.mp.setattr(factory, "open_instructions", lambda root, base=None: (lines, []))
+    planned = factory._land_task(c.root, c.folder, "marshal", "marshal")
+    assert not isinstance(planned, str), planned
+    return planned[0]
+
+
 def _land_checks(c: Case) -> str:
     approved = [{"name": "Its file", "command": "test -f src/a.py"}]
     edited = {"name": "Says it", "command": "grep -q 'keep' src/a.py"}
@@ -614,6 +660,8 @@ CASES: dict[str, Callable[[Case], str]] = {
     "land-review-replayed": lambda c: _land_review(c, "replayed"),
     "land-arbitrate": _land_arbitrate,
     "land-checks": _land_checks,
+    "marshal-plan": lambda c: _marshal(c, "plan"),
+    "marshal-fault": lambda c: _marshal(c, "fault"),
     "land-mend-arbiter": lambda c: _land_mend(c, "arbiter"),
     "land-mend-verdict": lambda c: _land_mend(c, "code"),
     "land-mend-evidence": lambda c: _land_mend(c, "behaviour"),

@@ -196,6 +196,16 @@ def _round_step(root: Path, folder: Path, run) -> str | None:
     return out and out["next"]
 
 
+def _order(root: Path, folder: Path, run) -> str | None:
+    """Why the marshal's `ORDER` of the train's one change is refused (596 R7)."""
+    _trained(root, folder)
+    state = {
+        "began": BEGAN, "order": [NAME], "changes": {NAME: {"worktree": str(root)}},
+        "ejections": [], "landed": [],
+    }  # fmt: skip
+    return factory.train.order_refusal(factory.load_config(root)[0], state, [NAME])
+
+
 def _apart(root: Path, folder: Path) -> tuple[Path, Path]:
     """A copy of the repo, for a reader that writes: every reader is asked on the one change."""
     copy = Path(shutil.copytree(root, root.parent / f"apart-{len(list(root.parent.iterdir()))}"))
@@ -223,6 +233,7 @@ def _review_build(root: Path, folder: Path, run) -> int | None:
 NO_ROUND = "no patch round is running: patch opens one"
 STUB = "the stand-in session ran"
 WAIT = "wait for it, or /sdlc-factory:build 008 if its session ended"
+OPEN_ROUND = f"{NAME}'s patch round 1 is open: no order changes under it"
 # What each function that decides by a patch round's state says of it in each state (R11): the
 # function, as `<module>.<name>`, how it is asked, and its answer by state.
 READERS = {
@@ -269,6 +280,10 @@ READERS = {
     }),
     "patch_round.open_train_round": (_open_train, {
         None: 1, "running": None, "done": None, "stopped": None,
+    }),
+    # The marshal's ORDER waits on a train round still open (596 R7).
+    "train.order_refusal": (_order, {
+        None: None, "running": OPEN_ROUND, "done": OPEN_ROUND, "stopped": None,
     }),
 }  # fmt: skip
 # The functions that read a patch round's state and pass it on, deciding nothing by it, each why.
