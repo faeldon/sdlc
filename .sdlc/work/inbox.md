@@ -8,17 +8,6 @@ Left undone by 614-train-patches-faults-together, carried forward when it landed
 See .sdlc/work/614-train-patches-faults-together/notes.md in its commit.
 Raised 2026-12-27.
 
-## [2026-12-27-19] [nit] reword "the one place `factory.py` runs a `claude` session" to include `seed-spec`
-
-Left undone by 627-sweep-sees-live-sessions, filed as a nit when it landed: AGENTS.md and the factory README say `agent` is the one place `factory.py` runs a `claude` session, but `seed-spec` (`cmd_seed_spec()`) runs `claude -p` too. That predates this change, so the sentence is left as it was on that point.
-See .sdlc/work/627-sweep-sees-live-sessions/notes.md in its commit.
-
-Theme: docs
-Paths: AGENTS.md, plugins/factory/README.md
-Cost: S
-Value: low
-Raised by: 627-sweep-sees-live-sessions
-
 ## [2026-12-27-23] [bug] Autopilot's landing runs acceptance checks before train --begin, so one far-behind change stops its whole train
 
 `land_batch()` in `autopilot.py` runs `factory.py accept` for each change, then `train --begin
@@ -47,16 +36,6 @@ Cost: S
 Value: low
 Raised by: 632-landing-runs-once-on-the-yes
 
-## [2026-12-27-25] [nit] `unseen_cases()` matches result lines against the change's whole recorded block, not just the items under its `Skills' cases` head; restrict it with `block_items()`
-
-Raised by the security review of 632-landing-runs-once-on-the-yes, round 1: plugins/factory/scripts/landing.py:2935: `unseen_cases()` matches result lines against the change's whole recorded block, not just the items under its `Skills' cases` head; restrict it with `block_items()`
-
-Theme: robustness
-Paths: plugins/factory/scripts/landing.py
-Cost: S
-Value: med
-Raised by: 632-landing-runs-once-on-the-yes (contract)
-
 ## [2026-12-27-26] [bug] Board shows no step track for a decide after a mend, or a decided builder at work
 
 A factory card whose builder raised a blocking decision right after a mend (`runs/step.md`: `STEP: decide`, `AFTER: mend`) shows no build › gate › review track, no round and no elapsed time: `_progress()` places a paused step by `AT.get(after)`, and `AT` has no `mend` key. While `agent --task decided` (or `direct`) then runs on the answer, nothing moves `step.md` off `decide`, so the card still reads as waiting on the person; only a running mend gets its own track (`_mend_progress()`). Expected: a decide after a mend paused at the mended role's step, with its round, and a running decided or direct builder shown current at the builder's step with elapsed time.
@@ -65,3 +44,25 @@ Severity: med
 Paths: scripts/board.py, scripts/run_records.py
 Issue: #637
 Theme: board
+
+## [2026-12-27-27] [nit] drop "the one place" from the `claude` sentence
+
+Left undone by 636-unseen-cases-under-their-head, filed as a nit when it landed: docs: [context] plugins/factory/README.md:1984: The new text reads "`agent`, the one place it runs `claude` for a session, a seed's spec draft and autopilot's included". That still calls `agent` the one place and then lists seed-spec as included. The intent asks the docs to say `agent` and `seed-spec` are where it runs one, both through `_claude()`. Reword it to: "(`agent`, which runs `claude` for a change's session, and `seed-spec` for a seed's spec draft, both through `_claude()`)". The reworded clause must not say "the one place". Autopilot's agent is also covered if you keep it, as in AGENTS.md.
+See .sdlc/work/636-unseen-cases-under-their-head/notes.md in its commit.
+
+Theme: docs
+Paths: plugins/factory/README.md, AGENTS.md
+Cost: S
+Value: low
+Raised by: 636-unseen-cases-under-their-head
+
+## [2026-12-27-28] [nit] drop "the one place" from the module docstring
+
+Left undone by 636-unseen-cases-under-their-head, filed as a nit when it landed: docs: [context] plugins/factory/scripts/landing.py:18-21: The module docstring has the same contradiction: "`agent` (the landing tasks included, the one place the factory runs `claude`, a seed's spec draft … and autopilot's … among them …)". Reword it to say the factory runs `claude` only through `_claude()`, from `agent`, `seed-spec` (`cmd_seed_spec()`) and autopilot's (`cmd_autopilot_agent()`). Drop "the one place".
+See .sdlc/work/636-unseen-cases-under-their-head/notes.md in its commit.
+
+Theme: docs
+Paths: plugins/factory/scripts/landing.py
+Cost: S
+Value: low
+Raised by: 636-unseen-cases-under-their-head
