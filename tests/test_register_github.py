@@ -1017,6 +1017,22 @@ def test_stopped_notes_are_posted_over_older_ones(tmp_path, gh) -> None:
     assert bodies == [mark + "Old notes.\n", mark + text], bodies
 
 
+def test_an_entrys_newest_notes_are_read(tmp_path, gh) -> None:
+    """623: an entry with two notes comments reads as the newer a member wrote; an outsider's
+    newer comment carrying the mark never replaces it."""
+    root = _repo(tmp_path)
+    rg = sdlc.register_github
+    mark = "<!-- sdlc:notes:2026-12-01-1 -->\n"
+    holders = _holders()
+    holders[0]["comments"] += [
+        _comment(1, 7, mark + "Old notes.\n"),
+        _comment(1, 8, mark + "New notes.\n"),
+        _comment(1, 9, mark + "Not theirs.\n", "NONE", "stranger"),
+    ]
+    _seeded(tmp_path, holders)
+    assert rg.notes_of(root, "2026-12-01-1") == "New notes.\n"
+
+
 # ---------------------------------------------------------------- 585: the filed issue adopted
 
 FILED_BODY = "They vanish.\r\n\r\nSteps: pin one, reload.\n"

@@ -8654,6 +8654,16 @@ def test_an_addition_outside_the_newly_ready_is_refused(tmp_path, capsys, monkey
     assert all(r["order"] == names[:3] for r in readings), "the order never grew"
 
 
+def test_a_join_check_reads_a_state_with_no_ready_at_begin(tmp_path) -> None:
+    """623: `_join_refusal()` on a state with no `ready_at_begin` gives its own answer, here that
+    the ready change may be checked, never a `TypeError`."""
+    root = _repo(tmp_path, "true")
+    tree = _ready(root, "aa", {"aa.txt": "aa\n"})
+    ready = factory.parking.ready(root)
+    r, why = factory.train._join_refusal({"order": []}, ready, [], "001")
+    assert why is None and r["change"] == tree.name, (r, why)
+
+
 @needs_uv
 def test_an_addition_with_a_signal_is_proposed_for_the_next_landing(
     tmp_path, capsys, monkeypatch

@@ -2562,7 +2562,7 @@ def _join_refusal(state: dict, ready: list[dict], lines: list[dict],
     if r is None:
         return None, f"{ident} isn't ready to land"
     name, tree = r["change"], Path(r["worktree"])
-    if name in state.get("ready_at_begin") or []:
+    if name in (state.get("ready_at_begin") or []):
         return None, f"{name} was ready when the train began, and the person's yes left it out"
     if _landing_commit(tree, name) is not None:
         return None, f"{name} was committed to land outside this train"

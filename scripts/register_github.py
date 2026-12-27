@@ -298,9 +298,9 @@ def view(holders: list[dict], adopted: Collection[int] = ()) -> dict:
     """What the open holders hold: `entries` by id (`text`, `issue`, `comment`, `created`),
     `problems`, each naming its issue, `seeds` (an idea's or a bug's holder by its body's id),
     `nits` (each theme's open holders, lowest first), `retired` (the comments a member marked
-    retired or moved, by id), `notes` by id, and `issues` by number. `adopted` is the issues an
-    `adopt:<id>:<N>` key names (`adopting()`): someone filed each, so its body never names its
-    seed, even before its entry is posted."""
+    retired or moved, by id), `notes` by id (each entry's newest a member wrote), and `issues` by
+    number. `adopted` is the issues an `adopt:<id>:<N>` key names (`adopting()`): someone filed
+    each, so its body never names its seed, even before its entry is posted."""
     out: dict = {"entries": {}, "problems": [], "seeds": {}, "nits": {}, "retired": {},
                  "notes": {}, "issues": {}}  # fmt: skip
     for h in sorted(holders, key=lambda h: h["number"]):
@@ -327,14 +327,11 @@ def view(holders: list[dict], adopted: Collection[int] = ()) -> dict:
                 continue
             if m and m.group(1) == "notes":
                 if c.get("association") in TRUSTED:
-                    out["notes"].setdefault(
-                        m.group(2),
-                        {
-                            "issue": h["number"],
-                            "comment": c["id"],
-                            "text": c["body"].partition("\n")[2],
-                        },
-                    )
+                    out["notes"][m.group(2)] = {
+                        "issue": h["number"],
+                        "comment": c["id"],
+                        "text": c["body"].partition("\n")[2],
+                    }
                 continue
             found = _entry_of(h, c)
             if isinstance(found, str):
@@ -1324,7 +1321,7 @@ def retired_ever(home: Path) -> list[dict]:
 
 def _notes_posted(holders: list[dict], ident: str) -> set[str]:
     """The text of every notes comment a member wrote for seed `ident`, stripped: `view()` keeps
-    only the first, which an older one would be (621)."""
+    only the newest, which a rerun's own post may not be (621)."""
     mark = _mark("notes", ident)
     return {
         c["body"].replace("\r\n", "\n").partition("\n")[2].strip()
