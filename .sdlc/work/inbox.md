@@ -2,36 +2,6 @@
 
 Seeds, not a backlog. `/sdlc:intent` promotes one into a change.
 
-## [2026-12-23-21] [idea] Handback prints the facts for landing now or with others
-
-At handback (`stage NNN test`, and a patch round's `done`), print the facts that *Landing now, or
-waiting* in `skills/status/factory.md` weighs: the other changes within a step of ready and their
-steps, overlaps with them, the measured landing-gate time and the machine's load. Today the handback
-prints only the run's cost, so the land-now, land-together or wait call is easy to skip. Seen
-2026-12-23, when 539's patch round finished and was reported ready alone while 541 was minutes from
-READY. Seed 2026-12-26-8 adds ready changes to a train already under way; this one comes earlier,
-at handback, before any train begins.
-Theme: landing
-Raised 2026-12-23.
-
-## [2026-12-26-25] [idea] patch-mend for a train round's unreadable arbiter verified.md
-
-Left undone by 581-landing-yes-covers-patch-rounds, carried forward when it landed: A train round whose arbiter writes a `verified.md` the script can't read stops the train (`cause` `patch`) rather than mending it once, as a landing round's `mend` does. A `patch-mend` for the arbiter's own reply would keep the train going.
-See .sdlc/work/581-landing-yes-covers-patch-rounds/notes.md in its commit.
-Raised 2026-12-26.
-
-## [2026-12-26-37] [idea] A landing train patches independent faults at the same time
-
-When two live changes each have a fault the train can prove without a bisect (596's R24), and their
-patch rounds touch no path in common, open both rounds at once, each on its own stacked tree, then
-amend in order and gate the tip once. The later round builds against the earlier change before its
-patch, so a conflict at the restack, or a red tip that still holds either fault's evidence, falls
-back to running the later round again on the new stack, one at a time as today: the worst case
-costs one wasted round. In the 585/590/594 train this would have saved about 33 minutes.
-After: 2026-12-26-7
-Theme: landing
-Raised 2026-12-26.
-
 ## [2026-12-27-11] [idea] Probe whether `claude --bg` can keep the stream-json output and what it costs
 
 Left undone by 624-agent-sessions-weighed, carried forward when it landed: [idea] Run the paid probe in `evaluation.md`'s *Cost*: does `claude --bg` take `-p` with `--output-format stream-json`, and does its cost differ from `factory.py agent`'s own call? It settles whether a wrap of the session start could ever keep the stream.
@@ -69,4 +39,10 @@ Raised 2026-12-27.
 
 Left undone by 625-tunes-are-pointed-to, which shipped the retrospective's pointer to `/sdlc:setup tune` alone, since `/sdlc-factory:tune` (616) wasn't on its base. `/sdlc-factory:tune` should end its report by naming `/sdlc:setup tune` when `sdlc.py tune` holds figures for the core keys that shape a factory run (`commands.check`, `commands.round_check`, `commands.land_rest`, `[review] sensitive`), saying which, read through `sdlc-path` and never editing `.sdlc/config.toml`. The retrospective's process pass should name `/sdlc-factory:tune` too when the setting its figures argue against is a `.sdlc/factory.toml` key.
 Theme: retro
+Raised 2026-12-27.
+
+## [2026-12-27-18] [idea] train put-back refuses naming the round's code edits, or carries them
+
+Left undone by 614-train-patches-faults-together, carried forward when it landed: `train._put_back()` ignores `landing._amend_record()`'s refusal. A change whose train round left code edits outside its folder (a round stopped on its third red gate, or ejected while running) keeps `runs/land-step.md` dirty, and `git reset --keep` refuses: `--eject` exits "couldn't put <change> back", and `--stop` reports it as a problem (581's own running-round case asserts only its exit). This predates 614; 614's R11 test ejects before the builders run, so it never meets it. Worth a change of its own: refuse naming the round's edits, or carry them.
+See .sdlc/work/614-train-patches-faults-together/notes.md in its commit.
 Raised 2026-12-27.

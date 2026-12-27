@@ -1,9 +1,0 @@
-- KEPT: test: C1: tests/test_train.py: `_train_aside()` has two guards, `mine.get("aside") is None` and `autopilot_running`. Only `train_driver.py:224` calls it, and only with the change the reading just named. Neither guard has a test, so either can be deleted and the suite still passes. Add a no-`patch-aside` refusal case that asserts no `build/patch-<k>.aside.md` is written and the worktree is untouched, and an autopilot case.
-- KEPT: test: C2: tests/test_train.py: R8 says a set-aside round counts towards `TRAIN_PATCHES`, is never amended, is never carried by `_round_diffs()` and is never read as a stop. A grep finds no test of the cap count, the put-back carry or the stop reading for an `aside` round. Only the amend side is covered, through the commit message. The request's list after "Add the following:" is empty, so the three missing cases are taken from R8's text.
-- KEPT: test: C3: tests/test_patch_round.py:914: `test_a_round_paired_below_is_gated_at_the_tip` calls `_reviewed(root, capsys, v["missing"])` and never checks what `missing` holds. R6 says reviewers run as today, `test` included for a red. Assert the paired round's `missing` roles equal those of an unpaired round with the same red.
-- KEPT: test: C4: tests/test_train.py:9207: `test_a_red_tip_after_a_pair_runs_the_upper_round_again` covers only a red that holds the paired `FAULT`'s evidence, plus the second red bisecting. No integration case has a red tip after a pair that holds none of the evidence lines (R9's "takes today's path"). `_pair_rerun()` could return the upper change for every red and nothing would fail.
-
-## Notes
-I read the spec (R6, R8, R9), `train.py`'s `_train_aside` and `cmd_train`, and the named tests. I ran no tests.
-
-The C2 request cuts off after "Add the following:", so I can't tell which three cases the reviewer meant. I kept it on the strength of R8's own text, and the builder should write one case per clause.
