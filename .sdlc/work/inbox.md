@@ -2,34 +2,6 @@
 
 Seeds, not a backlog. `/sdlc:intent` promotes one into a change.
 
-## [2026-12-27-23] [bug] Autopilot's landing runs acceptance checks before train --begin, so one far-behind change stops its whole train
-
-`land_batch()` in `autopilot.py` runs `factory.py accept` for each change, then `train --begin
---by autopilot`, which brings a far-behind change up to date (`_bring_up_behind()`), so that run
-no longer covers its tree. `train --run` stops at the change's `commit` ("needs accept run before
-its commit"), a step autopilot can't take, and `train_ran()` ends it with `train --stop`, putting
-back and holding every change not yet landed: a check is spent, and the rest of the train waits on
-the person. Autopilot should run each change's checks once, after `--begin`, on the tree that lands.
-
-How to see it: let autopilot land a batch holding a change `land-check` marks `behind`, with
-acceptance checks; its train stops at that change's commit, and every later change is held.
-
-Severity: med
-Paths: plugins/factory/scripts/autopilot.py
-Introduced by: 415-landing-follow-ups-ignore-retry-and-behind
-Theme: landing
-
-## [2026-12-27-24] [nit] name the change and way on in the all-left-out bring-up refusal
-
-Left undone by 632-landing-runs-once-on-the-yes, filed as a nit when it landed: When `train --begin` leaves out every change, a bring-up's refusal is said without its change's name or way on (`couldn't be brought up to date on main: …`), while a change left out over its skills' cases is said as `<NNN-slug>: <reason>: <way on>`; naming the change and way on for the bring-up too would make the two read alike.
-See .sdlc/work/632-landing-runs-once-on-the-yes/notes.md in its commit.
-
-Theme: style
-Paths: plugins/factory/scripts/train.py
-Cost: S
-Value: low
-Raised by: 632-landing-runs-once-on-the-yes
-
 ## [2026-12-27-29] [idea] Give `train --stop` its own refusal wording for left edits that won't apply
 
 Left undone by 634-put-back-keeps-a-stopped-rounds-edits, carried forward when it landed: R6's refusal names `train --eject <NNN>` as the way on, and `--stop` reports the same words (as the spec asks), though a stopped train has no change left to eject: after a `--stop` the way on is to keep or discard the edits and reset the branch by hand. The 581 "won't apply" refusal has the same gap. A wording for `--stop` alone would need `_put_back()` to know its caller.
