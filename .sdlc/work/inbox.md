@@ -74,3 +74,21 @@ Paths: plugins/factory/scripts/train.py
 Cost: S
 Value: med
 Raised by: 604-marshal-adds-ready-changes (contract)
+
+## [2026-12-27-9] [bug] A flaky stage-line test can turn a landing gate red
+
+`tests/test_machine.py::test_every_captured_run_leaves_one_stage_line[bash]` runs `set -e; echo a | false` and expects the first stage to exit 0. When `false` exits before `echo` writes, `echo` dies of a broken pipe and exits 141, so the test reads `<key> 141 1` and fails with nothing wrong. It turned a landing train's tip gate red (3,284 other tests passed) and opened a patch round that changed nothing. Give the pipeline a first stage that writes nothing (`true | false`), or accept 141 too.
+
+Severity: high
+Paths: tests/test_machine.py
+Introduced by: 611-untold-pipes-never-pass
+Theme: robustness
+
+## [2026-12-27-10] [bug] A gate-opened patch round's commit line says "the person's words"
+
+`_patched_line()` in `plugins/factory/scripts/landing.py` builds a landed commit's `Patched (patch-<k>): …` line from the round's answers, kept lines and direction, and falls back to "the person's words" when there are none, which is exactly a round the landing gate opened. A landed commit then says `Patched (patch-1): the person's words` though the person gave none and the round changed nothing. It should name what opened the round (the landing gate) and whether it changed anything.
+
+Severity: high
+Paths: plugins/factory/scripts/landing.py
+Introduced by: 581-landing-yes-covers-patch-rounds
+Theme: landing
