@@ -59,3 +59,20 @@ Raised 2026-12-27.
 Left undone by 624-agent-sessions-weighed, carried forward when it landed: [idea] Offer a stop for one running agent session, as `claude stop` gives for a background one: today only the three-hour `AGENT_TIMEOUT` or a train's `--cancel` ends one early.
 See .sdlc/work/624-agent-sessions-weighed/notes.md in its commit.
 Raised 2026-12-27.
+
+## [2026-12-27-14] [idea] The groom takes over the themes pass and asks the person to rank the unranked seeds
+
+`/sdlc:idea --groom` also proposes a theme for every idea and bug that has none, not only the
+seeds whose code moved, so `--themes` and its status nudge can go: one pass, one question, one
+commit for the register. It lists the seeds under *Needs a decision* with their evidence for the
+person to rank, and never sets a priority the person didn't give.
+Theme: register
+Raised 2026-12-27.
+
+## [2026-12-27-15] [idea] The retrospective points to tune when its figures say a setting is off
+
+Nothing ever points to `/sdlc:setup tune` or `/sdlc-factory:tune`: each runs only when someone
+remembers it. The retrospective already reads the history tune reads, so its report ends by naming
+them when its figures differ from a setting's value, with no new nudge or counter in status.
+Theme: retro
+Raised 2026-12-27.
