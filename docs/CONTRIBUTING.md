@@ -518,6 +518,7 @@ agent wrote it: no `Co-Authored-By` naming Claude, no session links (`AGENTS.md`
 | `plugins/factory/scripts/run_state.py` | the build loop's one reading, `loop_state()`, which `verdicts` prints, loaded and bound as `landing.py` is |
 | `plugins/factory/scripts/evidence.py` | the evidence check, a reply's `## Evidence` judged against the record of its session's own calls, loaded and bound as `landing.py` is |
 | `plugins/factory/scripts/parking.py` | a busy host's park and `ready`'s list, loaded and bound as `landing.py` is |
+| `plugins/factory/scripts/tuning.py` | `tune`'s figures: each `factory.toml` setting beside what the window's run records show, read through `run_records.py`, loaded and bound as `landing.py` is |
 | `plugins/factory/scripts/holding.py` | what a build waits on and the hold, loaded and bound as `landing.py` is |
 | `plugins/factory/scripts/machine_pool.py` | the machine's slots, weights, queue, holds, readings and pressure, loaded and bound as `landing.py` is |
 | `.claude-plugin/` | `plugin.json` and `marketplace.json`: this repo is its own marketplace |

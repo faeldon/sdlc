@@ -106,6 +106,8 @@ flowchart TD
   wreviewpr --> posted["posts: one review, as the person"]
   feval["/sdlc-factory:eval<br/>calls: config, escapes, score, report-dir<br/>replays reviewers on escaped bugs"] --> wfeval["WAIT: /sdlc-factory:eval"]
   freview["/sdlc-factory:review<br/>calls: config, slice, report-dir<br/>reviews code no change touched"] --> wfreview["WAIT: /sdlc-factory:review"]
+  ftune["/sdlc-factory:tune<br/>calls: config, tune<br/>each factory.toml setting beside what its runs show"] --> wftune["WAIT: /sdlc-factory:tune"]
+  wftune --> tuned["writes: .sdlc/factory.toml, one commit through setup-commit"]
   written --> seeds["inbox.md: seeds"]
   widea --> seeds
   wbug --> seeds

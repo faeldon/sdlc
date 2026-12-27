@@ -252,6 +252,9 @@ the CPU.
 
 ## Tuning
 
+`/sdlc-factory:tune` puts `[machine] slots` beside the window's waits for the machine, by cause,
+and the cores each step used against its share, and proposes an edit behind one question.
+
 - **`[machine] slots`** on the base branch is the pool's size, and the one bound. Raising it lets
   more start at once, and each step's `SDLC_CPUS` shrinks to match. Lowering it does the
   opposite. Size it from the evidence below, not by feel.

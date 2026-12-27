@@ -5369,6 +5369,20 @@ def test_row_dollars_sum_to_the_changes_cost(tmp_path: Path) -> None:
 
 
 @pytest.mark.portable
+def test_spend_rows_carry_their_effort() -> None:
+    """616 R8: each row carries the effort its `costs.jsonl` row names, or null without one (a row
+    from before 454, or one whose session passed no flag), never a default."""
+    costs = "\n".join([
+        _row("a", 0.5, effort="high"),
+        _row("b", 0.25),
+        _row("c", 0.25, effort=None),
+        _row("d", 0.25, effort=3),
+    ]) + "\n"  # fmt: skip
+    rows = sdlc.run_records.spend_rows(_run({"runs/costs.jsonl": costs})[0])["rows"]
+    assert [r["effort"] for r in rows] == ["high", None, None, None]
+
+
+@pytest.mark.portable
 def test_each_row_counts_in_one_part() -> None:
     """174 R6: untagged first, then a dropped change's every row, then a landing's runs that ended
     by an ejection, then the row's own purpose; the parts sum to the total, and an untagged row of

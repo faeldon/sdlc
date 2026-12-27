@@ -423,10 +423,14 @@ itself, so neither ever dirties a checkout.
   entries. It files nothing: `/sdlc:bug <report>` files the ones you pick. To run it regularly,
   put `/sdlc-factory:review` on a `/schedule` routine: it still stops at its approval.
 
+A third, **`/sdlc-factory:tune`**, runs no agent: it puts each `.sdlc/factory.toml` setting beside
+what the runs show and, behind one approval, edits the file and commits it alone (*Tuning the
+settings*, below).
+
 The agents never commit, push or merge, and the run stops if `HEAD` moves; only the landing
-commits, through `sdlc`'s own ship, and pushes, through its close. **Under the factory, no plan
-is read by you in plan mode first**: the builder writes a `plan.md` only if it helps, and your
-approval of the run accepts it unseen. That is the trade this layer makes; the reviewers check the
+commits a change, through `sdlc`'s own ship, and pushes, through its close. **Under the factory,
+no plan is read by you in plan mode first**: the builder writes a `plan.md` only if it helps, and
+your approval of the run accepts it unseen. That is the trade this layer makes; the reviewers check the
 build against the spec, and against the plan when there is one.
 
 ## Rounds that converge
@@ -1722,6 +1726,23 @@ defaults: each round's reviewers, the arbiter, the builder's rework and its two 
 gate; two more a round with `[ui]` set), and the build skill shows the number before you approve
 it, whatever depth the diff turns out to need.
 
+### Tuning the settings
+
+`/sdlc-factory:tune`, from the main checkout, puts each of these settings beside what the factory's
+own run records show, and proposes edits behind one question. `factory.py tune` prints the
+figures, read-only: every key once, its value, its default, whether your file sets it, whether
+changing it could lighten a review, and each figure with the `n` changes it was taken over, over
+the newest `TUNE_WINDOW` (30) closed changes. A figure over fewer than `TUNE_FEW` (5) is `few`,
+and the skill proposes nothing from it. The keys with figures today are the panel and its rounds
+at each depth (each reviewer's lines the arbiter kept and dropped), each role's model and effort
+(its spend per change), `[machine] slots` (the waits and the cores used against the share),
+`[land] batch` and `moves`, and `[autopilot] debt`. A proposal that would lighten a review (a key
+in `LIGHTENS_REVIEW`, judged by its effect) starts `lightens review:`. After the yes, `tune
+--commit` commits `.sdlc/factory.toml` alone through `sdlc.py setup-commit`, under setup's
+subject, or through its pull request where `[git] land` is `"pr"`: the base branch's file is the
+one every run reads. A seed for code a setting needs, or a gap in the plugin, is a `/sdlc:idea`
+or `/sdlc:bug` line for you to type. `/sdlc:setup tune` tunes `.sdlc/config.toml` the same way.
+
 ## Autopilot
 
 `/sdlc-factory:autopilot` is for when you're away. It asks one WAIT, which names the run's goal and
@@ -1973,6 +1994,11 @@ What a build waits on (`depends_on:` and the open changes that touch what it nam
 overlap's measure) and the hold (`runs/held.md`, `hold`, `hold --release` and `hold --wait`) live
 in `scripts/holding.py`, loaded and bound the same way. Its docstring is the hold's rules: change
 a rule there, not here.
+
+The settings beside what the runs show (`tune`: the window, each key's figures, `few` and the keys
+that can lighten a review) live in `scripts/tuning.py`, loaded and bound the same way, reading
+every record through `run_records.py`. Its docstring is tuning's rules: change a rule there, not
+here.
 
 The machine's pool (the budget and the weights, the gate queue and its slots, the holds and the
 records they leave, admission by measured fit, and the memory and CPU readings) lives in

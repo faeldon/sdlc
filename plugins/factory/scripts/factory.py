@@ -297,7 +297,7 @@ HELP_ORDER = (
     "urgent", "restart", "upgrade", "move", "rewrite", "precheck",
     "agent", "sdlc-path", "land-check", "land", "resolve", "train", "land-verdicts", "accept",
     "cases", "ready", "sweep", "escapes", "report-dir", "score", "slice", "answer",
-    "autopilot",
+    "autopilot", "tune",
 )  # fmt: skip
 
 
@@ -15674,6 +15674,77 @@ def _load_holding():
 
 
 holding = _load_holding()
+
+
+def _load_tuning():
+    """`tuning.py`, beside this file: each `factory.toml` setting beside what the runs show
+    (616), its docstring the rules, kept apart so a change to them needn't reopen this whole
+    file. Loaded by path, never imported, and bound to a live view of this module's globals as
+    `factory`."""
+    spec = importlib.util.spec_from_file_location(
+        "factory_tuning", Path(__file__).resolve().parent / "tuning.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.factory = _Names(globals())
+    _memo_commands(mod)
+    return mod
+
+
+tuning = _load_tuning()
+
+
+@memo_call
+def cmd_tune(
+    root: Path, commit: bool = False, check: bool = False, approved: str | None = None
+) -> int:
+    """`tuning.tune()` of the main checkout as JSON, a key or an `overall` row a line, as `sdlc.py
+    tune` prints: read-only. Exit 1, why on stderr, when its `factory.toml` won't parse.
+
+    With `commit`, the approved edit's commit (616 R14): this version's `sdlc.py setup-commit`,
+    pinned, from the main checkout, naming `.sdlc/factory.toml` alone, with `--check` (which
+    writes nothing) and `--approved` passed through; its JSON and exit as given. Refused, running
+    nothing, in an agent's session and while autopilot runs: the edit is the person's."""
+    main = main_checkout(root)
+    if commit:
+        why = _agent_refusal("tune --commit") or (
+            "tune --commit is the person's, never autopilot's: autopilot is running"
+            if autopilot_running(main) else None
+        )  # fmt: skip
+        if why:
+            return emit({"refusals": [why]}, 1)
+        flags = [*(["--check"] if check else []), *(["--approved", approved] if approved else [])]
+        code, data, said = _sdlc(["setup-commit", *flags, CONFIG_FILE.as_posix()], main,
+                                 pinned=True)  # fmt: skip
+        if data is None:
+            print(said.strip() or "sdlc.py setup-commit printed nothing", file=sys.stderr)
+            return code or 1
+        return emit(data, code)
+    out, why = tuning.tune(main)
+    if out is None:
+        print(f"factory.py tune: {why}", file=sys.stderr)
+        return 1
+    parts = []
+    for name, part in out.items():
+        rows = [json.dumps(r, ensure_ascii=False) for r in (part if isinstance(part, list) else [])]
+        said = "[\n" + ",\n".join(rows) + "\n]" if rows else json.dumps(part, ensure_ascii=False)
+        parts.append(f'"{name}": {said}')
+    print("{" + ",\n".join(parts) + "}")
+    return 0
+
+
+@command(
+    "tune",
+    f"each {CONFIG_FILE} setting beside what the factory's runs show, read-only; --commit "
+    "commits the approved edit",
+    arg("--commit", action="store_true", help="commit .sdlc/factory.toml through setup-commit"),
+    arg("--check", action="store_true", help="with --commit: write nothing, show the commit"),
+    arg("--approved", help="with --commit: the key of what the pull request's question named"),
+)
+def cli_tune(root: Path, args) -> int:
+    if (args.check or args.approved) and not args.commit:
+        raise UsageError("--check and --approved go with --commit")
+    return cmd_tune(root, args.commit, args.check, args.approved)
 
 
 def _load_machine_pool():

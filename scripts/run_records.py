@@ -2963,7 +2963,7 @@ def land_asks(listing) -> int:
 def spend_rows(show, dropped: bool = False) -> dict:
     """Each agent run's spend in a change's `runs/costs.jsonl`, read through `show`, in order:
     `{"rows": [...], "unknown": n, "untagged": n}`, each row its `usd`, `minutes`, `role`,
-    `model`, `session` and `part` (one of `PARTS`).
+    `model`, `session`, `part` (one of `PARTS`) and `effort` (the row's, None without one, 616).
 
     A row's `cost_usd` is its session's running total across `--resume`, so its `usd` is that
     total less the highest an earlier row of the session reported, floored at 0; a row with no
@@ -2996,10 +2996,11 @@ def spend_rows(show, dropped: bool = False) -> dict:
             part = row["purpose"]
         ms = row.get("duration_ms")
         minutes = ms / 60000 if isinstance(ms, int | float) and not isinstance(ms, bool) else 0.0
-        task, rnd = row.get("task"), row.get("round")
+        task, rnd, effort = row.get("task"), row.get("round"), row.get("effort")
         rows.append({
             "usd": usd, "minutes": round(minutes, 4), "role": str(row.get("role") or "unknown"),
             "model": str(row.get("model") or "unknown"), "session": session, "part": part,
+            "effort": effort if isinstance(effort, str) else None,
             "task": task if isinstance(task, str) else None,
             "round": rnd if isinstance(rnd, int) and not isinstance(rnd, bool) else None,
         })  # fmt: skip

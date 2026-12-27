@@ -39,6 +39,7 @@ HOLDING_PY = ROOT / "plugins" / "factory" / "scripts" / "holding.py"
 MACHINE_PY = ROOT / "plugins" / "factory" / "scripts" / "machine_pool.py"
 TRAIN_PY = ROOT / "plugins" / "factory" / "scripts" / "train.py"
 PATCH_PY = ROOT / "plugins" / "factory" / "scripts" / "patch_round.py"
+TUNING_PY = ROOT / "plugins" / "factory" / "scripts" / "tuning.py"
 
 # R1's named entries: the lock family, close and its own helpers, and the push.
 CLOSING_NAMES = {
@@ -444,6 +445,10 @@ VERDICTS_NAMES = {
     "_record_step",
 }
 
+# 616 R19: the settings beside what the runs show: the window, `few`, which keys can lighten a
+# review, and the one entry `factory.py` calls.
+TUNING_NAMES = {"tune", "TUNE_WINDOW", "TUNE_FEW", "LIGHTENS_REVIEW"}
+
 # The modules `factory.py` loads by path and binds, by what it calls each, and each one's named
 # entries.
 FACTORY_BOUND = {
@@ -456,6 +461,7 @@ FACTORY_BOUND = {
     "machine_pool": MACHINE_PY,
     "train": TRAIN_PY,
     "patch_round": PATCH_PY,
+    "tuning": TUNING_PY,
 }
 FACTORY_NAMES = {
     "landing": LANDING_NAMES,
@@ -467,6 +473,7 @@ FACTORY_NAMES = {
     "machine_pool": MACHINE_NAMES,
     "train": TRAIN_NAMES,
     "patch_round": PATCH_NAMES,
+    "tuning": TUNING_NAMES,
 }
 
 
@@ -626,6 +633,7 @@ def _load(name: str, path: Path):
         pytest.param(FACTORY_PY, MACHINE_PY, MACHINE_NAMES, id="machine_pool"),
         pytest.param(FACTORY_PY, TRAIN_PY, TRAIN_NAMES, id="train"),
         pytest.param(FACTORY_PY, PATCH_PY, PATCH_NAMES, id="patch_round"),
+        pytest.param(FACTORY_PY, TUNING_PY, TUNING_NAMES, id="tuning"),
     ],
 )
 def test_the_named_code_lives_in_its_module(script: Path, module: Path, names: set[str]) -> None:
@@ -956,6 +964,12 @@ def test_no_name_is_defined_twice_across_the_split() -> None:
         elsewhere = set().union(*(_defined(_tree(p)) for p in (FACTORY_PY, LANDING_PY, other)))
         both = (_defined(_tree(module)) & elsewhere) - {"factory"}
         assert not both, f"{module.name} defines these again: {sorted(both)}"
+    # 616 R19: nor does `tuning.py` define one `factory.py`, a module bound beside it or the
+    # records' reader defines.
+    others = [p for p in (*FACTORY_BOUND.values(), RECORDS_PY) if p != TUNING_PY]
+    elsewhere = set().union(*(_defined(_tree(p)) for p in (FACTORY_PY, *others)))
+    both = (_defined(_tree(TUNING_PY)) & elsewhere) - {"factory"}
+    assert not both, f"tuning.py defines these again: {sorted(both)}"
 
 
 # 500 R8: the calls that start git, by the function's own name under any owner, and the commands
@@ -1434,6 +1448,7 @@ def test_the_modules_are_bound_live() -> None:
     assert factory.machine_pool.factory.__dict__ is vars(factory)
     assert factory.train.factory.__dict__ is vars(factory)
     assert factory.patch_round.factory.__dict__ is vars(factory)
+    assert factory.tuning.factory.__dict__ is vars(factory)
 
 
 def _at_load(tree: ast.Module):
@@ -1471,6 +1486,7 @@ def _at_load(tree: ast.Module):
         pytest.param(MACHINE_PY, "factory", id="machine_pool"),
         pytest.param(TRAIN_PY, "factory", id="train"),
         pytest.param(PATCH_PY, "factory", id="patch_round"),
+        pytest.param(TUNING_PY, "factory", id="tuning"),
     ],
 )
 def test_the_modules_read_nothing_while_loading(module: Path, binding: str) -> None:
@@ -1517,6 +1533,7 @@ def test_close_keys_are_config_keys() -> None:
         HOLDING_PY,
         TRAIN_PY,
         PATCH_PY,
+        TUNING_PY,
     ],  # fmt: skip
     ids=lambda p: p.name,
 )
@@ -1551,7 +1568,7 @@ def test_the_factory_never_loads_sdlc_py(path: Path) -> None:
 # marker on purpose. Every other child is git's, or is given `child_env()`.
 FACTORY_SCRIPTS = [
     FACTORY_PY, LANDING_PY, AUTOPILOT_PY, RUN_STATE_PY, EVIDENCE_PY, PARKING_PY, HOLDING_PY,
-    TRAIN_PY, PATCH_PY,
+    TRAIN_PY, PATCH_PY, TUNING_PY,
 ]  # fmt: skip
 # `_kill_group` runs `taskkill` on Windows, a fixed tool, to end the landing probe's tree (365);
 # `memory_figures` runs `vm_stat` and `sysctl`, as `memory_pressure` runs `sysctl` (464), and
@@ -2339,7 +2356,7 @@ def test_the_factory_refuses_without_its_own_sdlc(tmp_path) -> None:
 # 495 R5: the factory's scripts, none of which may define a name `run_records.py` defines.
 FACTORY_SIDE = [
     FACTORY_PY, LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY, EVIDENCE_PY, PARKING_PY, HOLDING_PY,
-    TRAIN_PY, PATCH_PY, MACHINE_PY,
+    TRAIN_PY, PATCH_PY, MACHINE_PY, TUNING_PY,
 ]  # fmt: skip
 
 # 495 R5, 515 R9: the names a factory script and the module each define, by script, and how the
@@ -2479,7 +2496,7 @@ def test_every_bound_record_name_exists() -> None:
     ours = set(_definitions(_tree(RECORDS_PY)))
     factory_names = _bindings(_tree(FACTORY_PY))
     bound = {LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY, EVIDENCE_PY, PARKING_PY, HOLDING_PY,
-             TRAIN_PY, PATCH_PY, MACHINE_PY}  # fmt: skip
+             TRAIN_PY, PATCH_PY, MACHINE_PY, TUNING_PY}  # fmt: skip
     scripts = [
         *sorted((ROOT / "scripts").glob("*.py")),
         *sorted((ROOT / "scripts" / "trackers").glob("*.py")),

@@ -114,6 +114,7 @@ GATED = {
     "sdlc-factory:autopilot",
     "sdlc-factory:instruct",
     "sdlc-factory:spike",
+    "sdlc-factory:tune",
 }
 
 # Every config key a skill reads, by skill. A skill that stops naming its key has gone back to
@@ -235,6 +236,7 @@ READS_CONFIG = {
     "sdlc-factory:autopilot": ["factory.land"],
     "sdlc-factory:instruct": [],
     "sdlc-factory:spike": [],
+    "sdlc-factory:tune": [],
 }
 
 
@@ -246,7 +248,7 @@ def test_skills_were_found() -> None:
     assert {f"sdlc:{n}" for n in names | more} | {
         "sdlc-factory:build", "sdlc-factory:eval", "sdlc-factory:review", "sdlc-factory:land",
         "sdlc-factory:decide", "sdlc-factory:autopilot", "sdlc-factory:instruct",
-        "sdlc-factory:spike",
+        "sdlc-factory:spike", "sdlc-factory:tune",
     } == set(BY_ID)  # fmt: skip
 
 
@@ -361,6 +363,7 @@ PREVIEW_NAMES = {
     "sdlc-factory:autopilot": ["`autopilot --preview`'s `shown`"],
     "sdlc-factory:instruct": ["the line exactly as it will be recorded"],
     "sdlc-factory:spike": ["`spike --question`'s `preview`"],
+    "sdlc-factory:tune": ["diff"],
 }
 
 

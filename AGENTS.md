@@ -333,15 +333,17 @@ Write; only the builder and the resolver edit, no agent commits, and no agent bu
 runs `claude`, and `_run_check()` the one place it runs a host's command, but for `open-seed`'s
 `worktree_setup`, `shots`' `[ui]` commands and `land-check`'s `[land] probe`, whose `SDLC-PROBE:`
 line is a signal alone. Every child gets `child_env()`, built on `host_env()`, and every git call
-`git_env()`. `landing.py` is the one place it commits, through `sdlc`'s own `ship` and `close`; a
-batch lands as a train (`train.py`), its `train --run` stopped between steps by `--cancel`. No agent
-edits an approved spec (`move`, `amend` and `rewrite`, on the person's answer, are its only edits),
-and `tell` and `instruct` are refused in an agent's session. A record is a verdict only while the
+`git_env()`. `landing.py` is the one place it commits, through `sdlc`'s own `ship` and `close`,
+but for `tune --commit`, which commits `.sdlc/factory.toml` alone through `sdlc`'s own
+`setup-commit`, behind `/sdlc-factory:tune`'s yes (616); a batch lands as a train (`train.py`),
+its `train --run` stopped between steps by `--cancel`. No agent edits an approved spec (`move`,
+`amend` and `rewrite`, on the person's answer, are its only edits), and `tell` and `instruct` are
+refused in an agent's session. A record is a verdict only while the
 records ledger vouches for it (`vouched()`), and the landing approves itself only when no change
 carries a risk signal (`Sdlc-Landed: by=auto`). `landing.py`, `train.py`, `patch_round.py`,
-`autopilot.py`, `evidence.py`, `parking.py`, `holding.py`, `machine_pool.py` and `run_state.py` are
-each loaded by path and bound to `factory.py`'s names, each one's docstring its rules, and the
-README's *Mechanism* names each; `STEPS` and the README's table bound every step.
+`autopilot.py`, `evidence.py`, `parking.py`, `holding.py`, `machine_pool.py`, `tuning.py` and
+`run_state.py` are each loaded by path and bound to `factory.py`'s names, each one's docstring its
+rules, and the README's *Mechanism* names each; `STEPS` and the README's table bound every step.
 
 **Autopilot: `scripts/autopilot.py`.** `/sdlc-factory:autopilot` is the one mode whose single WAIT
 approves a bounded run in which intents are opened and specs copied and built on unseen. A seed
@@ -366,8 +368,8 @@ Changing a skill or the script usually means satisfying these, so know them befo
   description is >80 chars and says when *not* to use it; `disable-model-invocation: true` and
   `allowed-tools` are set. Skills that write (`intent`, `spec`, `ship`, `close`, `drop`, `update`,
   `setup`, `release`, `publish`, `retro`, `uninstall`, `bug`, `triage`, `idea`, `review-pr`, and
-  the factory's `build`, `eval`, `review`, `land`, `decide`, `instruct` and `spike`) have exactly
-  one heading containing `WAIT`, in `SKILL.md`, which asks its literal question in an
+  the factory's `build`, `eval`, `review`, `land`, `decide`, `instruct`, `spike` and `tune`) have
+  exactly one heading containing `WAIT`, in `SKILL.md`, which asks its literal question in an
   `AskUserQuestion` dialog (2–4 answers, publish's and review-pr's `no` first, only a chosen yes
   approves), its yes options carrying what the yes writes as their `preview` (cut past 40 lines to
   its approving part, naming where the rest is; the script's own text where a script renders it,
