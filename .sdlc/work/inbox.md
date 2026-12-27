@@ -2,12 +2,6 @@
 
 Seeds, not a backlog. `/sdlc:intent` promotes one into a change.
 
-## [2026-12-27-13] [idea] Stop one running agent session without waiting for the timeout or a train cancel
-
-Left undone by 624-agent-sessions-weighed, carried forward when it landed: [idea] Offer a stop for one running agent session, as `claude stop` gives for a background one: today only the three-hour `AGENT_TIMEOUT` or a train's `--cancel` ends one early.
-See .sdlc/work/624-agent-sessions-weighed/notes.md in its commit.
-Raised 2026-12-27.
-
 ## [2026-12-27-17] [idea] The factory's tune and the retrospective point to each other's tune
 
 Left undone by 625-tunes-are-pointed-to, which shipped the retrospective's pointer to `/sdlc:setup tune` alone, since `/sdlc-factory:tune` (616) wasn't on its base. `/sdlc-factory:tune` should end its report by naming `/sdlc:setup tune` when `sdlc.py tune` holds figures for the core keys that shape a factory run (`commands.check`, `commands.round_check`, `commands.land_rest`, `[review] sensitive`), saying which, read through `sdlc-path` and never editing `.sdlc/config.toml`. The retrospective's process pass should name `/sdlc-factory:tune` too when the setting its figures argue against is a `.sdlc/factory.toml` key.
