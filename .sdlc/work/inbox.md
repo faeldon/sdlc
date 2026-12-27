@@ -14,16 +14,6 @@ at handback, before any train begins.
 Theme: landing
 Raised 2026-12-23.
 
-## [2026-12-24-30] [idea] The factory tunes its own settings from what its runs show
-
-`/sdlc-factory:tune`: `factory.py tune` prints the factory's settings in `.sdlc/factory.toml`
-(slots, reviewers, rounds, light depth, models, efforts) beside its runs' figures, reading the
-core's through its copies, with the same short prompt and the same three outlets as `/sdlc:setup
-tune`. `round_check` and `land_rest` are core `[commands]` keys, which `sdlc.py tune` covers since
-561.
-Theme: machine
-Raised 2026-12-24.
-
 ## [2026-12-26-25] [idea] patch-mend for a train round's unreadable arbiter verified.md
 
 Left undone by 581-landing-yes-covers-patch-rounds, carried forward when it landed: A train round whose arbiter writes a `verified.md` the script can't read stops the train (`cause` `patch`) rather than mending it once, as a landing round's `mend` does. A `patch-mend` for the arbiter's own reply would keep the train going.
@@ -75,4 +65,10 @@ Nothing ever points to `/sdlc:setup tune` or `/sdlc-factory:tune`: each runs onl
 remembers it. The retrospective already reads the history tune reads, so its report ends by naming
 them when its figures differ from a setting's value, with no new nudge or counter in status.
 Theme: retro
+Raised 2026-12-27.
+
+## [2026-12-27-16] [idea] tune lists autopilot's signal-kind and pushed/stacked risk weights
+
+Left undone by 616-factory-tunes-its-settings, carried forward when it landed: `tune` lists `autopilot.risk_weights.<k>` for `RISK_WEIGHTS`' keys alone, as R2 says, but `autopilot_config()` also takes a weight for every landing signal kind (`RISK_OTHER` by default) and for the `pushed` and `stacked` factors (`RISK_FACTORS`). A host setting one of those sees no key for it in `tune`. Listing them would need R2 widened.
+See .sdlc/work/616-factory-tunes-its-settings/notes.md in its commit.
 Raised 2026-12-27.
