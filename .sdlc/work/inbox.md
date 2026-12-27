@@ -14,15 +14,6 @@ Left undone by 624-agent-sessions-weighed, carried forward when it landed: [idea
 See .sdlc/work/624-agent-sessions-weighed/notes.md in its commit.
 Raised 2026-12-27.
 
-## [2026-12-27-14] [idea] The groom takes over the themes pass and asks the person to rank the unranked seeds
-
-`/sdlc:idea --groom` also proposes a theme for every idea and bug that has none, not only the
-seeds whose code moved, so `--themes` and its status nudge can go: one pass, one question, one
-commit for the register. It lists the seeds under *Needs a decision* with their evidence for the
-person to rank, and never sets a priority the person didn't give.
-Theme: register
-Raised 2026-12-27.
-
 ## [2026-12-27-16] [idea] tune lists autopilot's signal-kind and pushed/stacked risk weights
 
 Left undone by 616-factory-tunes-its-settings, carried forward when it landed: `tune` lists `autopilot.risk_weights.<k>` for `RISK_WEIGHTS`' keys alone, as R2 says, but `autopilot_config()` also takes a weight for every landing signal kind (`RISK_OTHER` by default) and for the `pushed` and `stacked` factors (`RISK_FACTORS`). A host setting one of those sees no key for it in `tune`. Listing them would need R2 widened.
