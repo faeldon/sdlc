@@ -2,12 +2,6 @@
 
 Seeds, not a backlog. `/sdlc:intent` promotes one into a change.
 
-## [2026-12-27-12] [idea] Show `claude agents --json` live sessions beside busy locks in sweep or the board
-
-Left undone by 624-agent-sessions-weighed, carried forward when it landed: [idea] Let `sweep` or the board show `claude agents --json`'s live sessions beside the factory's busy locks, read-only: a second witness that a step's session is still running, by its `sessionId` against `runs/<agent>.sessions`.
-See .sdlc/work/624-agent-sessions-weighed/notes.md in its commit.
-Raised 2026-12-27.
-
 ## [2026-12-27-13] [idea] Stop one running agent session without waiting for the timeout or a train cancel
 
 Left undone by 624-agent-sessions-weighed, carried forward when it landed: [idea] Offer a stop for one running agent session, as `claude stop` gives for a background one: today only the three-hour `AGENT_TIMEOUT` or a train's `--cancel` ends one early.
@@ -35,3 +29,14 @@ cases and their cap, the yes runs them, and the train goes on when they pass; a 
 stops that change and shows it, so nothing lands on a failure nobody saw.
 Theme: landing
 Raised 2026-12-27.
+
+## [2026-12-27-19] [nit] reword "the one place `factory.py` runs a `claude` session" to include `seed-spec`
+
+Left undone by 627-sweep-sees-live-sessions, filed as a nit when it landed: AGENTS.md and the factory README say `agent` is the one place `factory.py` runs a `claude` session, but `seed-spec` (`cmd_seed_spec()`) runs `claude -p` too. That predates this change, so the sentence is left as it was on that point.
+See .sdlc/work/627-sweep-sees-live-sessions/notes.md in its commit.
+
+Theme: docs
+Paths: AGENTS.md, plugins/factory/README.md
+Cost: S
+Value: low
+Raised by: 627-sweep-sees-live-sessions
