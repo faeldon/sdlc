@@ -26,13 +26,6 @@ After: 2026-12-23-23
 Theme: simplification
 Raised by the retrospective of 2026-12-24.
 
-## [2026-12-24-25] [idea] Setup asks whether changes land through pull requests
-
-Today setup never asks about `[git] land`: a first setup only mentions it in its report, and a repo already set up stops before any question, so a host on the GitHub tracker updating to the release with pull-request support is never told it exists. Setup should ask it, beside attribution, on a first setup and once on an update, for a repo on the GitHub tracker: an unset `git.land` there makes `readiness` incomplete, so an updating host's setup nudge shows. The question shows facts the script reads through the tracker as its evidence, whether the base branch is protected and requires pull requests, whether an org owns the repo, and how many people pushed to the base branch lately (none on a new repo), and recommends `pr` only when they point that way. It runs `pr-check` before a yes, and the answer is written either way, `land = "local"` included, so it is asked once. On a first setup a yes starts the register on issues, with nothing to move; on an update it covers 2026-12-24-23's switch.
-After: 2026-12-24-23
-Theme: landing
-Raised 2026-12-24.
-
 ## [2026-12-24-30] [idea] The factory tunes its own settings from what its runs show
 
 `/sdlc-factory:tune`: `factory.py tune` prints the factory's settings in `.sdlc/factory.toml`
@@ -152,3 +145,9 @@ Paths: plugins/factory/scripts/train.py
 Cost: S
 Value: med
 Raised by: 596-marshal-plans-the-train (correctness)
+
+## [2026-12-27-3] [idea] land_facts reads further commit pages until the 90-day window ends or two authors are seen
+
+Left undone by 603-setup-asks-about-pr-landing, carried forward when it landed: `land_facts()` reads one page of 100 commits (spec R3). On this repo, read live, one author filled that page well inside the 90 days, so `capped` held and `land_advice()` recommended nothing. A busy repo with one author gets no recommendation. A follow-up could read further pages until the window ends or `LAND_TEAM` people are seen, whichever comes first.
+See .sdlc/work/603-setup-asks-about-pr-landing/notes.md in its commit.
+Raised 2026-12-27.
