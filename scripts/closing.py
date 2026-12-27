@@ -1122,7 +1122,7 @@ def _handoff(main: Path, argv: list[str], ran: str, report: dict, release=None) 
         out = None
     if isinstance(out, dict):
         out.setdefault("ran", RAN[ran])  # the innermost close says what ran it
-        print(json.dumps(out, indent=2, ensure_ascii=False))
+        print(sdlc._json_text(out))
         return code
     why = said[-1].strip() if said else f"exited {code}"
     if ran == "home":
@@ -1132,7 +1132,7 @@ def _handoff(main: Path, argv: list[str], ran: str, report: dict, release=None) 
         report["refusals"].append(
             f"merged code didn't run: {why}; main is merged, rerun /sdlc:close {number}"
         )
-    print(json.dumps(report, indent=2, ensure_ascii=False))
+    print(sdlc._json_text(report))
     return 1
 
 
@@ -3989,8 +3989,8 @@ def _release_unready(r: _ReleasePr) -> list[str]:
     # Once the commit is made its new files leave the disk, so one that is there alone would have
     # its only copy in the pull request.
     if files := r.report["files"]:
-        held = sdlc._git(r.main, "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", *files)
-        known = set((held or "").split("\0"))
+        listed = ("--literal-pathspecs", "ls-tree", "-r", "--name-only", "-z", "HEAD", "--")
+        known = set(sdlc._git_paths(r.main, *listed, *files) or [])
         if loose := [f for f in files if f not in known and (r.main / f).exists()]:
             found.append(
                 f"{', '.join(loose)} isn't committed on {r.trunk}, and the release would take it "
@@ -4087,7 +4087,7 @@ def _release_commit(r: _ReleasePr) -> tuple[str, str | None]:
         env = {"GIT_INDEX_FILE": str(Path(tmp) / "index")}
         # Forced: a file `after_bump` staged goes in as a local release takes it, ignored or not.
         for args in (["read-tree", r.tip], ["add", "-f", "--", *report["files"]], ["write-tree"]):
-            made = _git_bytes(r.main, *args, env=env)
+            made = _git_bytes(r.main, "--literal-pathspecs", *args, env=env)
             if made.returncode:
                 break
     if not made.returncode:

@@ -440,6 +440,24 @@ def test_a_tracked_name_that_isn_t_utf_8_round_trips_through_a_proposal(
         assert _git(root, "status", "--porcelain", "--untracked-files=no") == ""
 
 
+def test_a_file_named_as_a_glob_is_proposed_alone(tmp_path, fake, remote, capsys) -> None:
+    """617: `after_bump` changes a tracked file named `*`: the commit's forced `add` in its own
+    index takes that file alone, never the ignored file beside it."""
+    bump = f"after_bump = {json.dumps(f'echo {{version}} >> {rel.GLOB_SH}')}\n"
+    root = _repo(tmp_path, _config(more=VERSIONS + bump))
+    (root / "*").write_text("old\n", encoding="utf-8")
+    (root / ".gitignore").write_text("secret.env\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "a glob name")
+    _git(root, "push", "-q", "origin", "main")
+    (root / "secret.env").write_text("TOKEN=1\n", encoding="utf-8")
+    code, out = _release(root, capsys)
+    assert code == 0 and out["state"] == "proposed", out
+    shown = _git(remote, "show", "--name-only", "--format=", BRANCH).splitlines()
+    assert sorted(shown) == ["*", "pkg.json"], shown
+    assert (root / "secret.env").exists()
+
+
 def test_a_stray_named_with_bytes_that_aren_t_utf_8_is_never_taken(
     tmp_path, fake, remote, capsys
 ) -> None:

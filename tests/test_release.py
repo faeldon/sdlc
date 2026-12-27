@@ -1267,6 +1267,79 @@ def test_a_prepare_touching_a_name_that_isn_t_utf_8_is_put_back(tmp_path, capsys
         assert (root / ODD).read_text(encoding="utf-8") == "old\n"
 
 
+def test_git_answers_none_when_its_error_names_a_path_that_isn_t_utf_8(tmp_path) -> None:
+    """617: git's error holds the name's raw bytes, which `_git()` throws away: it answers None
+    rather than raise on decoding them."""
+    root = _repo(tmp_path)
+    assert sdlc._git(root, "ls-files", "--error-unmatch", "--", ODD) is None
+    assert sdlc._git(root, "rev-parse", "--abbrev-ref", "HEAD") == "main"
+
+
+def _bare_release(root: Path, files: list[str]):
+    """What `closing._release_unready()` reads of a release through a pull request, the remote's
+    side of it standing clear."""
+    from types import SimpleNamespace
+
+    tip = _git(root, "rev-parse", "HEAD")
+    return SimpleNamespace(main=root, trunk="main", tip=tip, report={"files": files})
+
+
+def test_a_committed_name_that_isn_t_utf_8_is_never_unready(tmp_path, monkeypatch) -> None:
+    """617: the release's committed files are read through `_git_paths()`: a name that isn't
+    UTF-8 neither raises nor is reported as off the base branch."""
+    root = _repo(tmp_path)
+    odd_name(root, "index")
+    closing = sdlc.closing
+    monkeypatch.setattr(closing, "_local_ahead", lambda r: [])
+    monkeypatch.setattr(closing, "_release_foreign", lambda r: [])
+    monkeypatch.setattr(closing, "_no_rebase_merge", lambda r: None)
+    (root / "pkg.json").write_text("{}\n", encoding="utf-8")
+    assert closing._release_unready(_bare_release(root, [ODD, "pkg.json"])) == []
+
+
+# ------------------------------------------------------------ a name git would read as a glob (617)
+
+GLOB_SH = "'*'"
+
+
+def _globbed(tmp_path: Path, step: str, command: str) -> Path:
+    """A repo with a tracked file named `*`, `step` set to `command`, a patch to release, and, once
+    the patch is closed, an untracked file and an ignored one beside it."""
+    root = _repo(tmp_path, config=CONFIG + f"{step} = {json.dumps(command)}\n")
+    (root / "*").write_text("old\n", encoding="utf-8")
+    (root / ".gitignore").write_text("secret.env\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "a glob name")
+    _close(root, "002-reopen-drafts", "patch")
+    (root / "notes.txt").write_text("my own\n", encoding="utf-8")
+    (root / "secret.env").write_text("TOKEN=1\n", encoding="utf-8")
+    return root
+
+
+def test_a_file_named_as_a_glob_is_released_alone(tmp_path, capsys) -> None:
+    """617: `after_bump` changes a tracked file named `*`: the release commit takes that file, and
+    neither the untracked file nor the ignored one beside it."""
+    root = _globbed(tmp_path, "after_bump", f"echo {{version}} >> {GLOB_SH}")
+    code, out = _run(capsys, sdlc.cmd_release, root)
+    assert code == 0, out["refusals"]
+    shown = _git(root, "show", "--name-only", "--format=", "HEAD").splitlines()
+    assert sorted(shown) == ["*", "pkg.json", "pyproject.toml"], shown
+    assert (root / "notes.txt").exists() and (root / "secret.env").exists()
+
+
+def test_putting_back_a_file_named_as_a_glob_leaves_the_rest(tmp_path) -> None:
+    """617: `_put_back()` resets and checks out the file named `*` alone, never every file the
+    pattern would match."""
+    root = _globbed(tmp_path, "after_bump", "true")
+    (root / "*").write_text("changed\n", encoding="utf-8")
+    (root / "pkg.json").write_text("{}\n", encoding="utf-8")
+    _git(root, "add", "--", "pkg.json")
+    sdlc._put_back(root, ["*"])
+    assert (root / "*").read_text(encoding="utf-8") == "old\n"
+    assert (root / "pkg.json").read_text(encoding="utf-8") == "{}\n"
+    assert _git(root, "diff", "--cached", "--name-only") == "pkg.json"
+
+
 def test_reference_names_the_changelog_marker_and_the_notes_push() -> None:
     text = (ROOT / "docs" / "REFERENCE.md").read_text(encoding="utf-8")
     for needed in (

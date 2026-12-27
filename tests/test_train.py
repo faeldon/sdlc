@@ -405,6 +405,29 @@ def _fake_children(monkeypatch) -> list[dict | None]:
 
 
 @pytest.mark.portable
+def test_the_handoff_prints_a_child_s_escaped_name_as_it_was_printed(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """617: a child's report holding JSON's `\\udcXX` escape, a name that isn't UTF-8, is printed
+    with that escape, valid UTF-8 that reads back as the same name."""
+    root = _plain_repo(tmp_path)
+    real = subprocess.Popen
+    said = '{"done": [], "refusals": [], "files": ["caf\\udce9.lock"]}'
+
+    def popen(argv, *args, **kwargs):
+        if Path(str(argv[0])).stem == "git":
+            return real(argv, *args, **kwargs)
+        return _FakeChild(said)
+
+    monkeypatch.setattr(sdlc.closing.subprocess, "Popen", popen)
+    capsys.readouterr()
+    sdlc.closing._handoff(root, ["001"], "merged", {"change": "001", "refusals": [], "done": []})
+    printed = capsys.readouterr().out
+    assert '"caf\\udce9.lock"' in printed, printed
+    assert json.loads(printed)["files"] == ["caf\udce9.lock"]
+
+
+@pytest.mark.portable
 def test_the_handoff_asks_for_the_release_only_on_its_own_hold(tmp_path, monkeypatch) -> None:
     """451 R1: `LOCK_RELEASE_ENV` goes beside `LOCK_HELD_ENV` only when the caller gave a
     `release` and this thread holds the lock at depth 1 by its own OS lock; never with no hold, an

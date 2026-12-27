@@ -1236,7 +1236,8 @@ def _grep_names_a_revision(rest: list[str]) -> bool:
 
 
 def _git(root: Path, *args: str) -> str | None:
-    """stdout of a git command run in `root`, or None if git is absent or the command fails. While
+    """stdout of a git command run in `root`, or None if git is absent or the command fails, its
+    error never read, so one naming a path that isn't UTF-8 can't raise (617). While
     `git_memo()` is open, a `keep` command's answer is kept under `(root, args)`, a failure kept
     as one, and any `write` empties the memo before it runs; with none open, git runs every
     time, and on any thread but the main one nothing is served from it or kept in it."""
@@ -1249,8 +1250,8 @@ def _git(root: Path, *args: str) -> str | None:
         _GIT_MEMO.clear()
     try:
         out = subprocess.run(
-            ["git", "-C", str(root), *args], capture_output=True, encoding="utf-8", check=True,
-            env=git_env(),
+            ["git", "-C", str(root), *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            encoding="utf-8", check=True, env=git_env(),
         )  # fmt: skip
         answer = out.stdout.strip()
     except (subprocess.CalledProcessError, FileNotFoundError):
@@ -10599,9 +10600,10 @@ def _put_back(home: Path, paths: list[str]) -> None:
     was read as, and git's own words about one, which may hold them raw, never raise (593)."""
     if not paths:
         return
-    _git_err(home, "reset", "-q", "HEAD", "--", *paths)
-    if known := _git_paths(home, "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", *paths):
-        _git_err(home, "checkout", "-q", "--", *known)
+    _git_err(home, "--literal-pathspecs", "reset", "-q", "HEAD", "--", *paths)
+    listed = ("--literal-pathspecs", "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", *paths)
+    if known := _git_paths(home, *listed):
+        _git_err(home, "--literal-pathspecs", "checkout", "-q", "--", *known)
 
 
 def _lean(records: list[dict], metrics: bool) -> list[dict]:
@@ -11075,7 +11077,7 @@ def cmd_release(
         return emit(1)
 
     def commit() -> str | None:
-        err = _git_err(home, "add", "--", *report["files"]) or _git_err(
+        err = _git_err(home, "--literal-pathspecs", "add", "--", *report["files"]) or _git_err(
             home, "commit", "-q", "-m", rel.subject, "-m", report["notes"]
         )
         if err:
