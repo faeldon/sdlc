@@ -6061,9 +6061,15 @@ def cli_deployed(root: Path, home: Path, args) -> int:
     "pr-check",
     'what this repo needs before [git] land = "pr", each met, unmet or unknown with what to do; '
     "reads the remote and GitHub and changes nothing; exit 1 when one is unmet",
+    arg(
+        "--setup",
+        action="store_true",
+        help="also the facts setup's landing question shows, and its recommendation; with no "
+        "config, judged against what a first setup would write",
+    ),
 )
 def cli_pr_check(root: Path, home: Path, args) -> int:
-    return closing.cmd_pr_check(root)
+    return closing.cmd_pr_check(root, setup=args.setup)
 
 
 def _vouch(root: Path, folder: Path, path: Path, text: str) -> None:
@@ -15471,6 +15477,19 @@ def attribution_status(root: Path, cfg: dict) -> tuple[str, str, str, dict | Non
     return "attribution", "missing", detail, dict(ATTRIBUTION_OFF)
 
 
+def land_unchosen(root: Path) -> bool:
+    """Whether setup still has the landing question to ask here (603): the checkout's own config
+    parses, tracks on GitHub and holds no `land` under `[git]`. The file is read, never
+    `load_config()`, where an unset `land` already reads as `"local"`. One file read, no git and no
+    network, so the session-start hook can afford it: `readiness`'s `land` item and
+    `setup_nudge()` both read it."""
+    data, _ = _config_data(root)
+    archive = (data or {}).get("archive")
+    git = (data or {}).get("git")
+    target = archive.get("target") if isinstance(archive, dict) else None
+    return target == "github" and not (isinstance(git, dict) and "land" in git)
+
+
 def permissions_status(root: Path) -> tuple[str, str, str]:
     """(name, status, detail) for the read-only allowlist in the shared settings."""
     try:
@@ -15532,9 +15551,10 @@ def cmd_readiness(root: Path) -> int:
     `required` items stop a skill until fixed; the rest the plugin works without, less well. A
     re-run on a repo that is set up is how setup says so: `complete` is true when every item is
     answered (but the `UNSET_IS_A_CHOICE` ones, listed in `unset`, and an `archive.target` of
-    `none`) and `drift` has nothing in `breaking`, `refresh` or `report` (`drift_pending()`, the
-    rule `setup_nudge()` shares), and setup then stops before its drafts, having read its
-    `SKILL.md` alone."""
+    `none`) and `drift` has nothing in `breaking`, `refresh` or `report` (`drift_pending()`), and
+    setup then stops before its drafts, having read its `SKILL.md` alone. On the GitHub tracker a
+    `land` item asks whether changes land through pull requests until the file answers
+    (`land_unchosen()`); `setup_nudge()` shares both rules."""
     home = main_root(root)
     cfg, warnings, parsed = load_config(root)
     items: list[dict] = []
@@ -15643,6 +15663,17 @@ def cmd_readiness(root: Path) -> int:
     item("ask", "ok", f"{SETTINGS} asks before `sdlc.py new`" if asked else "not asked: offered")
     name, status, detail, merge = attribution_status(root, cfg)
     item(name, status, detail)
+    if cfg["archive"]["target"] == "github":
+        if land_unchosen(root):
+            item(
+                "land",
+                "missing",
+                "not chosen: setup asks whether changes land through pull requests",
+            )
+        else:
+            land = cfg["git"]["land"]
+            how = "through pull requests on GitHub" if land == "pr" else "on the base branch here"
+            item("land", "ok", f"{land}: changes land {how}")
     found = drift(root) if cfg_file.is_file() else None
     if found is None:
         item("drift", "n/a", "not set up yet")
@@ -16467,9 +16498,9 @@ def cli_drift(root: Path, home: Path, args) -> int:
 
 
 def drift_pending(found: dict) -> bool:
-    """Whether `drift()` found anything setup would draft from: the one rule `readiness`'s
-    `complete` and `setup_nudge()` share, so setup never says complete while status sends the
-    person to it."""
+    """Whether `drift()` found anything setup would draft from: with `land_unchosen()`, the rule
+    `readiness`'s `complete` and `setup_nudge()` share, so setup never says complete while status
+    sends the person to it."""
     return bool(found["breaking"] or found["refresh"] or found["report"])
 
 
@@ -16485,8 +16516,9 @@ def _setup_proposed(root: Path) -> dict | None:
 def setup_nudge(root: Path) -> str | None:
     """One line for status (and the hook) when setup has something to do since the plugin it last
     recorded: no record, one that won't read, or one older than the running plugin with
-    `drift_pending()`. None when the repo isn't set up, the record is current (one file read, no
-    drift), or an older record's drift is clean, which is where setup would stop at `complete`.
+    `drift_pending()` or the landing question still unasked (`land_unchosen()`, 603). None when
+    the repo isn't set up, the record is current (one file read, no drift), or an older record has
+    neither, which is where setup would stop at `complete`.
     A drift that can't be read keeps the line. A refresh already proposed (554) is what it waits on
     instead, read from its record alone, whatever the versions say."""
     if not (root / HOST_DIR / "config.toml").is_file():
@@ -16503,7 +16535,7 @@ def setup_nudge(root: Path) -> str | None:
         return None
     line = f"set up with {manifest.get('version')}, the plugin is {plugin}  /sdlc:setup"
     try:
-        return line if drift_pending(drift(root)) else None
+        return line if land_unchosen(root) or drift_pending(drift(root)) else None
     except (OSError, ValueError):  # it can't tell: the line stays, never a crash
         return line
 

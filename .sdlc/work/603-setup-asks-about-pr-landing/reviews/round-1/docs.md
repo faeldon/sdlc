@@ -1,0 +1,8 @@
+VERDICT: CHANGES
+
+- CHANGE: [context] docs/REFERENCE.md:1049-1052: This passage says `status` names `.sdlc/setup.json` when the record is older than the plugin "and `drift` finds something setup would draft (the same rule that makes `readiness` say `complete: false`)". It then says "after a release that changed nothing under your setup there is no nudge". That is now false on a repo tracked on GitHub with `[git] land` unset. `setup_nudge()` and `complete` also fire on `land_unchosen()`. Edit: after "setup would draft", add "or, on a repo tracked on GitHub with `[git] land` unset, the landing question is still unasked (*Landing through a pull request*, To switch)". Then qualify the next sentence: "So after a release that changed nothing under your setup, and with the landing question answered or the repo tracked locally, there is no nudge".
+
+## Notes
+- NIT: docs/REFERENCE.md:104 `{docs S low}`: the `land` comment now ends "; setup asks on GitHub". It could say "unset on GitHub = setup asks once", which makes clear that the question is asked while the key is unset.
+- Done well: the docs cover the change in several places (README, the *To switch* section, the `land_facts` tracker contract in CONTRIBUTING, the AGENTS.md Setup map, the PROCESS.md `calls:` line, and setup's `SKILL.md` and `drafts.md`). The `pr-check` prerequisite list also records the new "remote has no base branch yet" case.
+- I read `intent.md`, the full doc diffs, and the `sdlc.py` and `closing.py` diffs. I ran no commands. I did not read `docs/FEATURES.md` in full; its only `pr-check` mention (line 59) still holds.

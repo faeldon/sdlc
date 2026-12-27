@@ -570,6 +570,41 @@ if args[0] == "api" and any(a.startswith("repos/") and "/issues/comments?" in a 
     size = int(os.environ.get("FAKE_GH_PAGE") or 100)
     pages = [rows[k : k + size] for k in range(0, len(rows), size)] or [[]]
     done(out="".join(json.dumps(page) for page in pages))
+land = st.get("land", {})
+if args[0] == "api" and "/rules/branches/" in args[1]:
+    # What the landing question reads (603), each from the state's `land` as GitHub answers it:
+    # the rules active on a branch, a list anyone who can read the repo may see; ...
+    if land.get("rules") == "fail":
+        print("gh: boom (HTTP 500)", file=sys.stderr)
+        done(1)
+    done(out=json.dumps(land.get("rules", [])))
+if args[0] == "api" and args[1].endswith("/protection/required_pull_request_reviews"):
+    # ... classic protection's pull request reviews, which GitHub shows only to an admin; ...
+    said = land.get("reviews", "off")
+    if said == "on":
+        done(out=json.dumps({"required_approving_review_count": 1}))
+    words = {"off": "Required pull request reviews not enabled", "denied": "Not Found"}[said]
+    print(f"gh: {words} (HTTP 404)", file=sys.stderr)
+    done(1, out=json.dumps({"message": words, "status": "404"}))
+if args[0] == "api" and "/branches/" in args[1]:
+    # ... the branch, `missing` where GitHub has no such branch yet; ...
+    branch = land.get("branch", "unprotected")
+    if branch in ("missing", "fail"):
+        words = "Branch not found (HTTP 404)" if branch == "missing" else "boom (HTTP 500)"
+        print(f"gh: {words}", file=sys.stderr)
+        done(1)
+    done(out=json.dumps({"name": args[1].rsplit("/", 1)[1], "protected": branch == "protected"}))
+if args[0] == "api" and "/commits?" in args[1]:
+    # ... and its commits, newest first, a page at most; `empty` as GitHub answers an empty repo.
+    commits = land.get("commits", [])
+    if commits in ("empty", "fail"):
+        words = "Git Repository is empty. (HTTP 409)" if commits == "empty" else "boom (HTTP 500)"
+        print(f"gh: {words}", file=sys.stderr)
+        done(1)
+    query = dict(q.split("=", 1) for q in args[1].partition("?")[2].split("&") if "=" in q)
+    rows = [{"sha": f"{k:040x}", "author": {"login": c["login"]} if c.get("login") else None,
+             "commit": {"author": {"email": c.get("email", "")}}} for k, c in enumerate(commits)]
+    done(out=json.dumps(rows[: int(query.get("per_page", 30))]))
 if args[0] == "api":
     # Lists from the state, as the `--jq` the tracker passes would leave them.
     for kind in ("milestones", "assignees"):
@@ -583,6 +618,11 @@ if args[:2] == ["repo", "view"]:
             done(1)
         name = os.environ.get("FAKE_GH_DEFAULT", "main")
         done(out=json.dumps({"defaultBranchRef": {"name": name}}))
+    if "isInOrganization" in args:
+        if land.get("org") == "fail":
+            print("boom", file=sys.stderr)
+            done(1)
+        done(out=json.dumps({"isInOrganization": land.get("org", False)}))
     done(out="o")
 if args[:2] == ["project", "list"]:
     if fail == "project":

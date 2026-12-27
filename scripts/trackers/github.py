@@ -14,7 +14,9 @@ Loaded by path from `sdlc.py` (`tracker()`), only when `archive.target = "github
 teammate's pull request and posts the review the person said yes to (`pull()`, `review()`,
 `reviewed()`, for `scripts/pull_review.py`), and, for the retrospective, every issue comment
 edited since a time (`register_history()`) and the changes dropped through a pull request, each a
-closed `stage: dropped` issue (`dropped_issues()`), reads alone. It never
+closed `stage: dropped` issue (`dropped_issues()`), and, for setup's landing question, whether the
+base branch requires pull requests, who owns the repo and who commits to it (`land_facts()`),
+reads alone. It never
 imports `sdlc.py` and never reads `work/` or `.sdlc/`: what it needs crosses as a `change` dict.
 Only the stdlib and the script's PEP 723 dependencies are available here.
 """
@@ -123,6 +125,8 @@ AUTO_MERGE = (
     "mutation($id: ID!, $head: GitObjectID) { enablePullRequestAutoMerge(input: "
     "{pullRequestId: $id, expectedHeadOid: $head, mergeMethod: REBASE}) { clientMutationId } }"
 )
+# How many of the base branch's commits `land_facts()` reads: one page, GitHub's largest.
+LAND_PAGE = 100
 # A check's or a commit status's words that are not a pass: still going, and failed.
 PR_PENDING = ("PENDING", "EXPECTED")
 PR_PASSED = ("SUCCESS", "NEUTRAL", "SKIPPED")
@@ -398,6 +402,85 @@ class Tracker:
             # `gh` asks for a sign-in by exit 4, or in its answer to a token GitHub refused.
             out = seen.returncode == 4 or "gh auth login" in why
             return {**dict.fromkeys(ALLOWS), "signed_in": False if out else None, "why": why}
+
+    def land_facts(self, base: str, since: str, timeout: float) -> dict:
+        """What setup's landing question shows as its evidence (603): `{requires_pr, protected,
+        organisation, authors, capped, why}`. `requires_pr` is whether a pull request is the only
+        way onto `base`, by a ruleset's `pull_request` rule or classic protection's reviews;
+        `authors` the distinct authors of `base`'s commits since `since`, by login, else email,
+        bots left out, from one page of `LAND_PAGE`, `capped` when it was full. A `base` GitHub
+        doesn't have yet, or an empty repo, has none and needs no pull request. Each fact that
+        can't be read within `timeout` seconds a call is None, never guessed, with why under its
+        name in `why`. Reads alone: `gh repo view` and `gh api` GETs."""
+        repo, branch = "repos/{owner}/{repo}", quote(base, safe="")
+        facts: dict = {"requires_pr": None, "protected": None, "organisation": None,
+                       "authors": None, "capped": False}  # fmt: skip
+        why: dict[str, str] = {}
+        seen, said = self._read("api", f"{repo}/branches/{branch}", timeout=timeout)
+        if seen is None and "Branch not found" in said:
+            facts.update(requires_pr=False, protected=False, authors=0)
+        else:
+            if isinstance(seen, dict) and isinstance(seen.get("protected"), bool):
+                facts["protected"] = seen["protected"]
+            else:
+                why["protected"] = said or f"GitHub said nothing of {base}'s protection"
+            facts["requires_pr"], unread = self._requires_pr(repo, branch, facts["protected"],
+                                                             timeout)  # fmt: skip
+            if unread:
+                why["requires_pr"] = unread
+            facts["authors"], facts["capped"], unread = self._authors(repo, base, since, timeout)
+            if unread:
+                why["authors"] = unread
+        seen, said = self._read("repo", "view", "--json", "isInOrganization", timeout=timeout)
+        owned = seen.get("isInOrganization") if isinstance(seen, dict) else None
+        if isinstance(owned, bool):
+            facts["organisation"] = owned
+        else:
+            why["organisation"] = said or "GitHub said nothing of the repo's owner"
+        return {**facts, "why": why}
+
+    def _requires_pr(
+        self, repo: str, branch: str, protected: bool | None, timeout: float
+    ) -> tuple[bool | None, str | None]:
+        """Whether a pull request is the only way onto the branch, in three values: a ruleset's
+        rule, which anyone who reads the repo may see, or else classic protection's reviews, which
+        GitHub shows only to an admin; None, with why, when neither settles it."""
+        rules, said = self._read("api", f"{repo}/rules/branches/{branch}", timeout=timeout)
+        ruled = isinstance(rules, list)
+        if ruled and any(isinstance(r, dict) and r.get("type") == "pull_request" for r in rules):
+            return True, None
+        unread = None if ruled else said or "GitHub listed no rules for the branch"
+        if protected is None:
+            return None, unread or "the branch's protection couldn't be read"
+        if protected:
+            path = f"{repo}/branches/{branch}/protection/required_pull_request_reviews"
+            reviews, said = self._read("api", path, timeout=timeout)
+            if reviews is not None:
+                return True, None
+            if "not enabled" not in said:
+                return None, said or "GitHub said nothing of the branch's reviews"
+        return (False, None) if ruled else (None, unread)
+
+    def _authors(
+        self, repo: str, base: str, since: str, timeout: float
+    ) -> tuple[int | None, bool, str | None]:
+        """(people, capped, why): the distinct authors of one page of `base`'s commits since
+        `since`, by login, else email, a login ending `[bot]` left out; 0 in an empty repo."""
+        query = f"sha={quote(base, safe='')}&since={quote(since, safe='')}&per_page={LAND_PAGE}"
+        rows, said = self._read("api", f"{repo}/commits?{query}", timeout=timeout)
+        if rows is None and "Git Repository is empty" in said:
+            return 0, False, None
+        if not isinstance(rows, list):
+            return None, False, said or "GitHub listed no commits"
+        people = set()
+        for row in (r for r in rows if isinstance(r, dict)):
+            login = (row.get("author") or {}).get("login")
+            email = ((row.get("commit") or {}).get("author") or {}).get("email")
+            if login and not login.endswith("[bot]"):
+                people.add(login)
+            elif not login and email:
+                people.add(email)
+        return len(people), len(rows) >= LAND_PAGE, None
 
     def owns(self, change: dict) -> str | None:
         """Why issue `change["id"]` isn't the one this change was numbered from, or None when it

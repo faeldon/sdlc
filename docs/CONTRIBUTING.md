@@ -600,7 +600,14 @@ first two, and close and release refuse a tracker without them by name:
   as it was. Core passes a pull request's prose through it, the intent and the findings, before it
   adds `closing()`'s lines. Pure, and a second pass changes nothing;
 - `owns(change)`: why the issue with the change's number isn't the one it was numbered from, or
-  None: a pull request that says `Closes #N` closes it as it merges. Read before a first proposal.
+  None: a pull request that says `Closes #N` closes it as it merges. Read before a first proposal;
+- `land_facts(base, since, timeout)`: the evidence setup's landing question shows, read and never
+  set, each call within `timeout` seconds: `{requires_pr, protected, organisation, authors,
+  capped, why}`, `requires_pr` whether a pull request is the only way onto `base`, `authors` the
+  distinct people with commits on `base` since `since` (an ISO time), from one page, `capped` when
+  it was full, and `why` the reason under each fact's name that couldn't be read, which is then
+  None. A `base` the host doesn't have yet has none and needs no pull request. Only `pr-check
+  --setup` calls it; a tracker without it gives every fact as None.
 
 `/sdlc:review-pr` needs five more, and refuses a tracker without them:
 

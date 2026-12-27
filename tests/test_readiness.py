@@ -442,3 +442,48 @@ def test_readiness_lists_the_uncommitted_paths_setup_owns(tmp_path: Path, capsys
     assert out["complete"] == clean["complete"]
     (root / ".sdlc" / "REVIEW.md").write_text("# Review\n\nmore\n", encoding="utf-8")
     assert ".sdlc/REVIEW.md" in _readiness(root, capsys)["uncommitted"]
+
+
+# ---------------------------------------------------------------- 603: the landing question
+
+
+def _on_github(root: Path, land: str | None = None) -> None:
+    """The set-up repo tracked on GitHub, with `land` written under `[git]` when given."""
+    config = root / ".sdlc" / "config.toml"
+    text = config.read_text(encoding="utf-8").replace('target = "none"', 'target = "github"')
+    if land is not None:
+        text = text.replace("[git]\n", f'[git]\nland = "{land}"\n')
+    config.write_text(text, encoding="utf-8", newline="\n")
+    if not _git(root, "remote"):
+        _git(root, "remote", "add", "origin", "https://github.com/o/r.git")
+
+
+def test_an_unset_land_on_github_is_a_question_for_setup(tmp_path: Path, capsys, gh) -> None:
+    """603 R1: no `land` under `[git]` on the GitHub tracker is a question setup still asks, so
+    setup isn't complete until it is answered."""
+    root = _set_up(tmp_path, capsys)
+    _on_github(root)
+    out = _readiness(root, capsys)
+    item = _by_name(root, capsys)["land"]
+    assert item["status"] == "missing" and item["detail"].startswith("not chosen"), item
+    assert not item["required"] and out["complete"] is False
+    _on_github(root, "local")
+    assert _readiness(root, capsys)["complete"] is True, "the answer alone was missing"
+
+
+@pytest.mark.parametrize("value", ["local", "pr"])
+def test_a_written_land_is_answered_either_way(tmp_path: Path, capsys, gh, value) -> None:
+    """603 R1: either value written is an answer, named in the item."""
+    root = _set_up(tmp_path, capsys)
+    _on_github(root, value)
+    item = _by_name(root, capsys)["land"]
+    assert item["status"] == "ok" and item["detail"].startswith(f"{value}:"), item
+
+
+def test_a_local_tracker_gets_no_land_item(tmp_path: Path, capsys) -> None:
+    """603 R1: off GitHub nothing is asked, and `complete` is what it was."""
+    root = _set_up(tmp_path, capsys)
+    out = _readiness(root, capsys)
+    assert "land" not in _items(out) and out["complete"] is True
+    (tmp_path / "bare").mkdir()
+    assert "land" not in _items(_readiness(_repo(tmp_path / "bare"), capsys))

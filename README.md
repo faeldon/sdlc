@@ -67,6 +67,9 @@ It reads the repo the way `/init` does and first asks what kind of repo it is, p
 answer: lightweight (a throwaway, a spike) or a product with users, one person or a team, and
 changes tracked on GitHub or locally. It asks whether Claude's attribution should appear in your
 commits and pull requests, and with it off, hides those lines through `.claude/settings.json`.
+Tracked on GitHub, it also asks whether changes land through pull requests, showing what it read
+there (branch protection, an organisation, who commits) and recommending an answer when that
+settles it.
 Then it asks only what it can't work out (your gate command,
 anything slow worth checking separately, what a design here must never break), and drafts:
 

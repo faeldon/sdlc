@@ -104,7 +104,7 @@ irreversible = ["migrations/"]              # optional: paths a revert doesn't u
 [git]
 base = "master"                             # optional: the branch changes start from and land on; unset = detected
 attribution = false                         # unset until setup asks: false hides the agent's lines, true keeps them
-land = "local"                              # the default: close and release land on the local base branch; "pr" = through a pull request
+land = "local"                              # the default: close and release land on the local base branch; "pr" = through a pull request; setup asks on GitHub
 push = ["close", "release"]                 # optional: the steps that push main, inside their own approval; unset = both with archive.target github, else []
 nudge_after_changes = 1                     # the default: status says Unpushed once this many closed changes aren't on the remote; 0 = off
 
@@ -536,8 +536,17 @@ when an owner, member or collaborator wrote it), counting such a drop as it coun
 with a commit (*Retrospectives*, Where the register was). While GitHub can't be read, it lists
 them under `unmeasured`.
 
-**To switch,** run `sdlc.py pr-check`, which `/sdlc:setup` offers on a repo tracked on GitHub. It
-changes nothing and lists each of these as `met`, `unmet` or `unknown`, with what to do:
+**To switch,** answer `pr` to `/sdlc:setup`'s landing question. On a repo tracked on GitHub, setup
+asks it once, on a first setup or the next one after an update while `[git] land` is unset:
+whether changes land through pull requests. With it, the facts `sdlc.py pr-check --setup` reads
+from GitHub: whether the base branch requires pull requests, whether an organisation owns the repo,
+and how many people committed to the base branch in the last 90 days, each `unknown` where GitHub
+won't say, and a recommendation only when they settle it. Either answer is written, `land =
+"local"` included, so it is never asked again. A `pr` that `pr-check` refuses writes nothing, and
+setup says each prerequisite unmet with what to do. On an update whose register is still a file,
+the register moves first: `/sdlc:setup register`, then `/sdlc:setup` asks again. On a first setup
+a `pr` puts the register on issues from the start. `sdlc.py pr-check` itself changes nothing and
+lists each of these as `met`, `unmet` or `unknown`, with what to do:
 
 - the GitHub tracker, changes numbered by its issues, a remote, and `gh` signed in;
 - GitHub's next issue number above every change number the repo has used (`.sdlc/last-id`, the
@@ -549,12 +558,13 @@ changes nothing and lists each of these as `met`, `unmet` or `unknown`, with wha
   `/sdlc:setup register` moves it;
 - *Allow rebase merging* on in the repo's settings;
 - git 2.40 or later;
-- the local base branch where the remote's is, no change part way through a close, and no open
-  deploy.
+- the local base branch where the remote's is (a remote that has no base branch yet says to push
+  it there first), no change part way through a close, and no open deploy.
 
 It advises, and never fails on, auto-merge allowed, squash merging and merge commits turned off,
 merged branches deleted by GitHub, and `commands.land_deploy` unset where your CI deploys on a merge.
-Then land an ordinary change that sets `land = "pr"`.
+Setup's own commit then sets `land = "pr"`, landing here as every commit before the switch did, and
+the next close proposes; an ordinary change that sets it does the same.
 
 **Its limits:**
 
@@ -949,7 +959,10 @@ issue to its change is written above it by `sdlc.py`, so no template can lose it
 
 The docs setup copies from the plugin's defaults are yours once copied, so updating the plugin
 never touches them. Rerun `/sdlc:setup` after `claude plugin update`: it shows what the new version
-changed under them, and drafts the changes you haven't made yourself, behind its one approval.
+changed under them, and drafts the changes you haven't made yourself, behind its one approval. On a
+repo tracked on GitHub with `[git] land` unset, it also asks the landing question once, whether
+changes land through pull requests (*Landing through a pull request*, To switch), so that repo's
+setup nudge shows after an update even when the release changed nothing under its docs.
 
 **Taking a release** is five steps, which `sdlc.py update` prints for this repo and
 `/sdlc:update` runs the first of, behind one approval, from the main checkout:
@@ -1033,10 +1046,12 @@ of each block of each default behind one of your docs (`process`, `review`, `hea
 `project`), a hash of each plugin template, the files setup created, and whether it added the
 `.claude/worktrees/` line to `.gitignore`. A block is a `##`, `###` or `####` section, or a
 `- **lead**` bullet. Nothing else reads it, and `sdlc.py status` names it when it is missing or
-won't read, or when it is older than the plugin and `drift` finds something setup would draft (the
-same rule that makes `readiness` say `complete: false`). So after a release that changed nothing
-under your setup there is no nudge, and the record keeps the version setup last wrote at: setup
-stops at `complete` and writes nothing.
+won't read, or when it is older than the plugin and `drift` finds something setup would draft, or,
+on a repo tracked on GitHub with `[git] land` unset, the landing question is still unasked
+(*Landing through a pull request*, To switch): the same rule that makes `readiness` say `complete:
+false`. So after a release that changed nothing under your setup, and with the landing question
+answered or the repo tracked locally, there is no nudge, and the record keeps the version setup
+last wrote at: setup stops at `complete` and writes nothing.
 
 **`sdlc.py setup-commit`** is how setup commits what it wrote, behind its one yes: one commit on
 the base branch, in the main checkout, of exactly the paths that run wrote and `.sdlc/setup.json`,

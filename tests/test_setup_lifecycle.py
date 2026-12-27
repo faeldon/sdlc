@@ -869,6 +869,39 @@ def test_a_release_that_changed_nothing_leaves_no_nudge(tmp_path, monkeypatch, c
     assert "■ Setup" not in _status(repo, capsys)
 
 
+def _land(repo: Path, target: str, land: str | None) -> None:
+    text = f'[commands]\ncheck = "true"\n\n[archive]\ntarget = "{target}"\n'
+    if land is not None:
+        text += f'\n[git]\nland = "{land}"\n'
+    (repo / ".sdlc" / "config.toml").write_text(text, encoding="utf-8", newline="\n")
+
+
+def test_an_unchosen_land_keeps_the_nudge_until_setup_records(
+    repo: Path, plugin: Path, monkeypatch
+) -> None:
+    """603 R2: on GitHub with no `land` written, an older record nudges though the release changed
+    nothing; a written `land`, another tracker or a current record leaves none, and the
+    predicate is the file alone, no git and no network."""
+    _land(repo, "github", None)
+    _record(repo)
+    monkeypatch.setattr(sdlc, "plugin_version", lambda: "1.2.0")
+    assert not sdlc.drift_pending(sdlc.drift(repo))
+    assert sdlc.setup_nudge(repo) == "set up with 1.1.0, the plugin is 1.2.0  /sdlc:setup"
+    for target, land in (("github", "local"), ("github", "pr"), ("none", None)):
+        _land(repo, target, land)
+        assert sdlc.setup_nudge(repo) is None, (target, land)
+    _land(repo, "github", None)
+
+    def run(*args, **kwargs):
+        raise AssertionError(f"land_unchosen ran {args}")
+
+    with monkeypatch.context() as m:
+        m.setattr(sdlc.subprocess, "run", run)
+        assert sdlc.land_unchosen(repo) is True
+    _record(repo)
+    assert sdlc.setup_nudge(repo) is None, "once setup records, the nudge goes"
+
+
 def test_a_release_that_changed_a_default_nudges_until_setup_records(
     repo: Path, plugin: Path, monkeypatch
 ) -> None:

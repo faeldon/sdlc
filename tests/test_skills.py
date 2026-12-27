@@ -1694,10 +1694,13 @@ def test_setup_commit_is_never_allowed_unasked(skill: Path) -> None:
         assert not granted, f"{_id(skill)} could commit setup's paths"
 
 
-def test_setup_never_allows_pr_check() -> None:
-    """532 R16: setup only names `pr-check`, which reads the network: no rule of its own, or of the
-    ones it proposes for every session, runs it unasked."""
-    assert not [r for r in _bash_rules(BY_ID["sdlc:setup"]) if "pr-check" in r]
+def test_setup_alone_runs_pr_check_for_its_question() -> None:
+    """603 R7, after 532 R16: `pr-check` reads the network, so setup's own rule grants it only as
+    its landing question runs it, `--setup`, for that turn; the rules setup proposes for every
+    session hold none, so nothing runs it unasked."""
+    granted = [r for r in _bash_rules(BY_ID["sdlc:setup"]) if "pr-check" in r]
+    script = SETUP_COMMIT.removesuffix(" setup-commit")
+    assert granted == [f"Bash({script} pr-check --setup *)"], granted
     assert not [r for r in sdlc.ALLOW_RULES if "pr-check" in r]
 
 

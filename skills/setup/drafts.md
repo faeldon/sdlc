@@ -81,6 +81,24 @@ so a later setup reads what was written, not what was said.
 this repo's commits and pull requests? (on / off)". Propose no answer: it is the host's to make,
 and the answer is written down, so it is asked once.
 
+**Then landing, beside attribution, on GitHub alone**: on a first setup where the person picked
+GitHub, or whenever `readiness`'s `land` item says `not chosen`; never on a repo tracked locally.
+First read the evidence, which changes nothing here or on GitHub:
+
+```bash
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py pr-check --setup
+```
+
+Ask "Should changes land through pull requests on GitHub, opened and merged there, rather than
+here? (local / pr)". Above it, its `facts`, one line each, a null one as `unknown (<its why>)`:
+`requires pull requests: yes / no` (`requires_pr`), `owned by an organisation: yes / no`, and
+`<authors> people with commits on <base> in the last <days> days`, `<authors> or more` when
+`capped`. Propose `recommend`, with `recommend_why`; when it is null, propose no answer and say
+`no recommendation: <recommend_why>`. When the answer is `pr` and `pr-check` exited 1, say each
+`unmet` prerequisite with its `do` now, before Step 4, and draft no `land` line for it: the item
+stays `not chosen`, and a later setup asks again. On an update whose register is still a file, the
+way on it names is `/sdlc:setup register`, then `/sdlc:setup`.
+
 **Then the `ask` rule, when this run drafts `.claude/settings.json` and `readiness`'s
 `ask.present` is false**: ask "Should Claude Code ask before every `sdlc.py new`, which opens a
 change and, with a tracker, its public issue, even inside `/sdlc:intent`? (no / yes)". Propose
@@ -145,6 +163,10 @@ title: it says what the plugin reads from the doc, which whoever edits it later 
   isn't `main`: the branch Step 2 was given, or the one `config` detected (`git.base_source` is
   `detected` and `git.base` isn't `main`), so a later change to `origin/HEAD` never moves it.
   Include `[git] attribution` when Step 2 asked: `true` for on, `false` for off. Include
+  `[git] land` whenever Step 2 asked it and `pr-check` didn't refuse the answer: `"local"` or
+  `"pr"`, with a comment saying it was asked at setup, so it is asked once. With `"pr"` on a first
+  setup whose `assumed` names `register.backend`, also `[register] backend = "issues"`: the
+  register starts on issues, with nothing to move. Include
   `[review] sensitive` and `[review] irreversible` when Step 2's answer named any, and
   `[retro] indicators` when Step 2's answer gave a command.
 - **The process doc** (`docs.process`, `.sdlc/SDLC.md` by default): start from `defaults.process`,

@@ -1,6 +1,6 @@
 ---
 name: setup
-description: Set a repo up for the sdlc plugin, or check that it still is, and after a plugin update refresh what the update changed under it — first asks whether it's a lightweight repo or a product, run by one person or a team, tracked on GitHub or locally, then gitignores the change worktrees, writes .sdlc/config.toml with the commands the repo's own task files suggest and the numbering the answers pick, scaffolds the process doc and the review passes from the plugin's defaults, generates an AGENTS.md (imported by a one-line CLAUDE.md) when the repo has neither, or proposes additions to the one there is, and allowlists the plugin's read-only commands; for a product it interviews for the product doc (users, outcomes, the evidence commands the retrospective reads), and for a team on GitHub it drafts the project doc (issue fields). Drafts everything, and after one approval writes it and commits what it wrote, never pushing the base branch (where git.land is pr, a refresh goes through a pull request of its own). Use before a repo's first /sdlc:intent, when /sdlc:status says the repo isn't set up, after `claude plugin update`, with `product` or `project` to add that doc to a repo already set up, with `tune` to propose settings, and seeds for the code they need, from what the repo's own history shows, with `register` to move the register from its file to GitHub issues, every entry kept under its own id, or with `reset` to put a doc or template override back to the plugin's default. Not for opening a change (/sdlc:intent), the repo's own drift scans (/sdlc:health), or taking the plugin back out (/sdlc:uninstall).
+description: Set a repo up for the sdlc plugin, or check that it still is, and after a plugin update refresh what the update changed under it — first asks whether it's a lightweight repo or a product, run by one person or a team, tracked on GitHub or locally (and on GitHub, whether changes land through pull requests), then gitignores the change worktrees, writes .sdlc/config.toml with the commands the repo's own task files suggest and the numbering the answers pick, scaffolds the process doc and the review passes from the plugin's defaults, generates an AGENTS.md (imported by a one-line CLAUDE.md) when the repo has neither, or proposes additions to the one there is, and allowlists the plugin's read-only commands; for a product it interviews for the product doc (users, outcomes, the evidence commands the retrospective reads), and for a team on GitHub it drafts the project doc (issue fields). Drafts everything, and after one approval writes it and commits what it wrote, never pushing the base branch (where git.land is pr, a refresh goes through a pull request of its own). Use before a repo's first /sdlc:intent, when /sdlc:status says the repo isn't set up, after `claude plugin update`, with `product` or `project` to add that doc to a repo already set up, with `tune` to propose settings, and seeds for the code they need, from what the repo's own history shows, with `register` to move the register from its file to GitHub issues, every entry kept under its own id, or with `reset` to put a doc or template override back to the plugin's default. Not for opening a change (/sdlc:intent), the repo's own drift scans (/sdlc:health), or taking the plugin back out (/sdlc:uninstall).
 argument-hint: "[product | project — add that doc | tune — fit the settings to the history | register — move the register to GitHub issues | reset <doc | template | all>]"
 allowed-tools:
   - AskUserQuestion
@@ -23,6 +23,7 @@ allowed-tools:
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py next-entry *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py inbox-commit *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py register *)'
+  - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py pr-check --setup *)'
 disable-model-invocation: true
 ---
 
@@ -57,8 +58,7 @@ installed` and stop.** A refresh drafted now would be the old version's: restart
 rerun `/sdlc:setup`. `null` can't tell, and doesn't stop setup.
 
 **With `complete` true and no argument, say the repo is set up, list `unset` as the commands a repo
-usually sets, and stop.** Nothing below applies but two parts of Step 6: with `git.land` `pr`, its
-`pr-check` offer; with `uncommitted` not empty, its refresh commit for those paths.
+usually sets, and stop.** Nothing below applies but Step 6's refresh commit, for `uncommitted`.
 
 **Otherwise**, `Read` `${CLAUDE_PLUGIN_ROOT}/skills/setup/drafts.md` now (not `complete`, or the
 argument `product`, `project` or `reset`), or, complete or not, `tune.md` or `register.md` beside
@@ -125,13 +125,12 @@ it passed; a gate that fails on a clean tree isn't one yet.
 ## Step 6 — Report and stop
 
 Start with the three profile answers and what each decided: which optional docs were drafted or left
-out, and how changes are numbered and archived. Then the attribution answer, when Step 2 asked it,
-and what it wrote. Then each item and what became of it, what was left at its default and why, and
-anything the human still has to do (a `<` line left in a doc, `gh auth login`); after a refresh or a
-reset, what was taken and what was left in `report` and why. With `archive.target` `github`, offer
-`sdlc.py pr-check` (what `[git] land = "pr"` needs), run only if the human asks. End with each
-commit's subject and short `sha`. When `setup-commit` refused (say why), print the commit for the
-human to run, naming exactly the paths written, `.sdlc/setup.json` among them: the first line
+out, and how changes are numbered and archived. Then the attribution and landing answers, when Step
+2 asked them, and what each wrote. Then each item and what became of it, what was left at its
+default and why, and anything the human still has to do (a `<` line left in a doc, `gh auth
+login`); after a refresh or a reset, what was taken and what was left in `report` and why. End with
+each commit's subject and short `sha`. When `setup-commit` refused (say why), print the commit for
+the human to run, naming exactly the paths written, `.sdlc/setup.json` among them: the first line
 below, or the second for a refresh's, or for `uncommitted` paths an earlier run left:
 
 ```

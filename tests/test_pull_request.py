@@ -3040,3 +3040,210 @@ def test_pr_check_says_what_it_couldn_t_read(tmp_path, fake, remote, capsys, mon
     assert by_name["gh signed in"]["state"] == "unknown" and "boom" in by_name["auto-merge"]["do"]
     left = by_name["merged branches deleted"]
     assert left["state"] == "unknown" and "boom" in left["do"], "532 R13"
+
+
+# ---------------------------------------------------------------- 603: the landing question's facts
+
+SINCE = "2026-09-28T00:00:00Z"
+TEAM = [{"login": "ana"}, {"login": "bo"}, {"login": "ana"}, {"login": "dependabot[bot]"},
+        {"email": "cy@example.com"}]  # fmt: skip
+
+
+def _facts(home: Path, base: str = "main") -> dict:
+    return _tracker(home).land_facts(base, SINCE, 15.0)
+
+
+@pytest.mark.parametrize(
+    "land, requires_pr, protected",
+    [
+        ({"branch": "protected", "rules": [{"type": "pull_request"}]}, True, True),
+        ({"rules": [{"type": "deletion"}, {"type": "pull_request"}]}, True, False),
+        ({"branch": "protected", "reviews": "on"}, True, True),
+        ({"branch": "protected", "reviews": "off"}, False, True),
+        ({"rules": [{"type": "deletion"}]}, False, False),
+    ],
+)
+def test_land_facts_reads_each_fact(tmp_path, fake, land, requires_pr, protected) -> None:
+    """603 R3: a ruleset's pull request rule, or classic protection's reviews, requires pull
+    requests; distinct authors by login, else email, bots left out, from one page since `since`."""
+    fake.set(land={**land, "org": True, "commits": TEAM})
+    facts = _facts(tmp_path)
+    assert facts == {"requires_pr": requires_pr, "protected": protected, "organisation": True,
+                     "authors": 3, "capped": False, "why": {}}  # fmt: skip
+    (commits,) = [c for c in fake.ran("api") if "/commits?" in c[1]]
+    assert "sha=main" in commits[1] and "per_page=100" in commits[1], commits
+    assert "since=2026-09-28" in commits[1].replace("%3A", ":"), commits
+
+
+def test_land_facts_says_a_full_page_is_capped(tmp_path, fake) -> None:
+    """603 R3: one page of 100 is read, and a full one says so."""
+    fake.set(land={"commits": [{"login": f"p{k}"} for k in range(120)]})
+    facts = _facts(tmp_path)
+    assert facts["authors"] == 100 and facts["capped"] is True, facts
+
+
+@pytest.mark.parametrize("land", [{"branch": "missing"}, {"commits": "empty"}])
+def test_land_facts_on_a_new_repo_is_none_and_unprotected(tmp_path, fake, land) -> None:
+    """603 R3: a base GitHub doesn't have yet, or an empty repo, is 0 authors, unprotected and
+    needing no pull request; a missing branch's commits aren't read at all."""
+    fake.set(land=land)
+    facts = _facts(tmp_path)
+    assert (facts["authors"], facts["requires_pr"], facts["protected"]) == (0, False, False), facts
+    assert facts["why"] == {} and facts["organisation"] is False
+    if land.get("branch") == "missing":
+        assert not [c for c in fake.ran("api") if "/commits?" in c[1]]
+
+
+def test_land_facts_is_unknown_where_github_can_t_say(tmp_path, fake, monkeypatch) -> None:
+    """603 R3: what can't be read is null with why, never guessed: a protected branch whose
+    reviews only an admin may see, with no ruleset rule; or GitHub not answering at all."""
+    fake.set(land={"branch": "protected", "reviews": "denied", "org": True, "commits": TEAM})
+    facts = _facts(tmp_path)
+    assert facts["requires_pr"] is None and "Not Found" in facts["why"]["requires_pr"], facts
+    assert facts["protected"] is True and facts["authors"] == 3 and set(facts["why"]) == {
+        "requires_pr"}  # fmt: skip
+    fake.set(land={"branch": "protected", "reviews": "off", "rules": "fail"})
+    facts = _facts(tmp_path)
+    assert facts["requires_pr"] is None and "boom" in facts["why"]["requires_pr"], facts
+    monkeypatch.setenv("FAKE_GH_FAIL", "all")
+    facts = _facts(tmp_path)
+    fields = ("requires_pr", "protected", "organisation", "authors")
+    assert [facts[f] for f in fields] == [None] * 4, facts
+    assert set(facts["why"]) == set(fields) and all(facts["why"].values()), facts
+
+
+WRITES = {"--method", "-X", "-f", "-F", "--field", "--raw-field", "--input"}
+
+
+@pytest.mark.parametrize(
+    "land",
+    [{"branch": "protected", "reviews": "denied", "commits": TEAM}, {"branch": "missing"},
+     {"branch": "protected", "reviews": "on"}, {"commits": "empty", "org": "fail"}],
+)  # fmt: skip
+def test_land_facts_only_reads(tmp_path, fake, land) -> None:
+    """603 R3: every call is `gh repo view` or a `gh api` GET: no method, no field, no input."""
+    fake.set(land=land)
+    _facts(tmp_path)
+    calls = fake()["calls"]
+    assert calls and all(c[:2] == ["repo", "view"] or c[0] == "api" for c in calls), calls
+    assert not [c for c in calls if WRITES & set(c)], calls
+    assert not fake()["issues"] and not fake()["prs"]
+
+
+U = None
+# requires_pr, organisation, authors (2 a team, 1 not, None unread), and what it recommends: the
+# rule `requires_pr or (organisation and a team)` in three-valued logic, row by row.
+ADVICE_TABLE = [
+    (True, True, 2, "pr"), (True, True, 1, "pr"), (True, True, U, "pr"),
+    (True, False, 2, "pr"), (True, False, 1, "pr"), (True, False, U, "pr"),
+    (True, U, 2, "pr"), (True, U, 1, "pr"), (True, U, U, "pr"),
+    (False, True, 2, "pr"), (False, True, 1, "local"), (False, True, U, U),
+    (False, False, 2, "local"), (False, False, 1, "local"), (False, False, U, "local"),
+    (False, U, 2, U), (False, U, 1, "local"), (False, U, U, U),
+    (U, True, 2, "pr"), (U, True, 1, U), (U, True, U, U),
+    (U, False, 2, U), (U, False, 1, U), (U, False, U, U),
+    (U, U, 2, U), (U, U, 1, U), (U, U, U, U),
+]  # fmt: skip
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("requires_pr, organisation, authors, said", ADVICE_TABLE)
+def test_land_advice_truth_table(requires_pr, organisation, authors, said) -> None:
+    """603 R4: a definite true is `pr`, a definite false `local`, anything undetermined None, with
+    why either way; a capped count is a lower bound, so it can only make the result true."""
+    facts = {"requires_pr": requires_pr, "organisation": organisation, "authors": authors,
+             "capped": False, "protected": None, "why": {}}  # fmt: skip
+    recommend, why = sdlc.closing.land_advice(facts)
+    assert recommend == said and why, (recommend, why)
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    "requires_pr, organisation, authors, said",
+    [(False, True, 1, U), (False, U, 1, U), (False, False, 1, "local"), (True, False, 1, "pr"),
+     (False, True, 2, "pr")],
+)  # fmt: skip
+def test_a_capped_count_only_makes_it_true(requires_pr, organisation, authors, said) -> None:
+    """603 R4: a full page's count is a lower bound: below the team it is undetermined, never a
+    `local`, and at the team it counts as one."""
+    facts = {"requires_pr": requires_pr, "organisation": organisation, "authors": authors,
+             "capped": True, "protected": None, "why": {}}  # fmt: skip
+    assert sdlc.closing.land_advice(facts)[0] == said
+
+
+# ---------------------------------------------------------------- 603: pr-check for setup
+
+
+def _for_setup(root: Path, capsys) -> tuple[int, dict, dict]:
+    capsys.readouterr()
+    code = sdlc.closing.cmd_pr_check(root, setup=True)
+    out = json.loads(capsys.readouterr().out)
+    return code, out, {p["name"]: p for p in out["prerequisites"]}
+
+
+def _untouched(root: Path, remote: Path, fake) -> tuple:
+    return _refs(root), _refs(remote), _git(root, "status", "--porcelain", "--ignored"), fake()[
+        "prs"], fake()["issues"]  # fmt: skip
+
+
+def test_pr_check_for_setup_reads_the_facts_and_recommends(tmp_path, fake, remote, capsys) -> None:
+    """603 R5: `--setup` adds the facts, with the base and the window, the recommendation and
+    nothing assumed on a repo with its config; it changes nothing here or on the remote."""
+    root = _repo(tmp_path, READY)
+    fake.set(land={"branch": "protected", "rules": [{"type": "pull_request"}], "org": True,
+                   "commits": TEAM})  # fmt: skip
+    before = _untouched(root, remote, fake)
+    code, out, _ = _for_setup(root, capsys)
+    assert code == 0 and out["recommend"] == "pr" and out["assumed"] == {}, out
+    facts = out["facts"]
+    assert facts["base"] == "main" and facts["days"] == 90 and facts["requires_pr"] is True, facts
+    assert facts["authors"] == 3 and facts["organisation"] is True and facts["why"] == {}, facts
+    since = next(c[1] for c in fake.ran("api") if "/commits?" in c[1]).replace("%3A", ":")
+    back = sdlc.closing.datetime.now(sdlc.closing.UTC) - sdlc.closing.timedelta(days=90)
+    assert f"since={back.date().isoformat()}T00:00:00Z" in since, since
+    assert _untouched(root, remote, fake) == before
+    fake.set(land={"rules": "fail", "branch": "fail"})
+    _, out, _ = _for_setup(root, capsys)
+    assert out["recommend"] is None and out["recommend_why"], out
+    capsys.readouterr()
+    sdlc.closing.cmd_pr_check(root)
+    assert not {"facts", "recommend", "assumed"} & set(json.loads(capsys.readouterr().out))
+
+
+@pytest.mark.parametrize("register", [False, True])
+def test_pr_check_for_a_first_setup_judges_the_config_it_would_write(
+    tmp_path, fake, remote, capsys, register
+) -> None:
+    """603 R5: with no config, the prerequisites are judged as on the GitHub tracker, and with no
+    register file, on issues too, each named in `assumed`; nothing is written for either."""
+    root = _repo(tmp_path, READY)
+    gone = [".sdlc/config.toml"] + ([] if register else [".sdlc/work/inbox.md"])
+    _git(root, "rm", "-q", *gone)
+    _git(root, "commit", "-q", "-m", "Not set up")
+    _git(root, "push", "-q", "origin", "main")
+    before = _untouched(root, remote, fake)
+    code, out, by_name = _for_setup(root, capsys)
+    issues = {} if register else {"register.backend": "issues"}
+    assert out["assumed"] == {"archive.target": "github", **issues}, out
+    assert by_name["tracker"]["state"] == by_name["numbers"]["state"] == "met", out
+    assert by_name["register"]["state"] == ("unmet" if register else "met"), out
+    assert code == (1 if register else 0) and out["facts"]["base"] == "main"
+    assert _untouched(root, remote, fake) == before
+    assert not (root / ".sdlc" / "config.toml").exists()
+    code, out, by_name = _pr_check(root, capsys)
+    assert code == 1 and by_name["tracker"]["state"] == "unmet", "without --setup, as it is"
+
+
+def test_pr_check_s_base_branch_the_remote_lacks(tmp_path, fake, capsys) -> None:
+    """603 R6: a remote with no base branch yet is said so, with the push it needs first, never
+    as behind or with a pull."""
+    root = _repo(tmp_path, READY, remote=False)
+    bare = _bare(tmp_path)
+    bare.parent.mkdir(parents=True)
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(bare))
+    _git(root, "remote", "add", "origin", str(bare))
+    code, _, by_name = _pr_check(root, capsys)
+    line = by_name["base branch"]
+    assert code == 1 and line["state"] == "unmet", line
+    assert "origin has no main yet" in line["do"] and "push" in line["do"], line
+    assert "behind" not in line["do"] and "git pull" not in line["do"], line

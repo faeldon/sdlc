@@ -764,6 +764,8 @@ NAMES_THE_REGISTER = {
     ("sdlc.py", "retired_entries"): HISTORY,
     ("closing.py", "fix_trailers"): HISTORY,
     ("closing.py", "_replayed_register"): HISTORY,
+    ("closing.py", "cmd_pr_check"): "asks only whether a first setup finds the file there, to "
+    "judge the backend its yes would write, and never opens it (603)",
     ("retro.py", "_register_at"): HISTORY,
     ("retro.py", "_seed_follow"): HISTORY,
     ("retro.py", "_restored"): HISTORY,

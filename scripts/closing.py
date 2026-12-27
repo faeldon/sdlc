@@ -5462,12 +5462,15 @@ def _part_closed(main: Path, trunk: str) -> list[str]:
 
 def _base_line(main: Path, trunk: str, remote: str) -> dict:
     """Whether the local base branch is where the remote's is, by `ls-remote`: nothing is
-    fetched."""
+    fetched. A remote with no such branch yet says to push it there first (603 R6)."""
     name = "base branch"
     made = _ask_remote(main, "ls-remote", remote, f"refs/heads/{trunk}")
     if made.returncode != 0:
         return _found(name, None, f"{remote} couldn't be read: {made.stderr.strip()}")
-    theirs, ours = (made.stdout.split() or [""])[0], sdlc._git(main, "rev-parse", trunk)
+    if not made.stdout.strip():
+        first = f"`git push -u {remote} {trunk}`, so a pull request has a base to go into"
+        return _found(name, False, f"{remote} has no {trunk} yet: push it there first, {first}")
+    theirs, ours = made.stdout.split()[0], sdlc._git(main, "rev-parse", trunk)
     if theirs == ours:
         return _found(name, True, "")
     since = theirs if _held_here(main, theirs) else f"refs/remotes/{remote}/{trunk}"
@@ -5478,12 +5481,84 @@ def _base_line(main: Path, trunk: str, remote: str) -> dict:
     return _found(name, False, f"{trunk} is behind {remote}'s: run `git pull --ff-only` on it")
 
 
-def cmd_pr_check(root: Path) -> int:
+# The landing question's evidence (603): how far back `pr-check --setup` counts the people with
+# commits on the base branch, how many make a team, and how long each of GitHub's reads may take.
+LAND_DAYS = 90
+LAND_TEAM = 2
+LAND_FACTS_TIMEOUT = 15.0
+LAND_FACTS = ("requires_pr", "protected", "organisation", "authors")
+
+
+def _any(*values: bool | None) -> bool | None:
+    """Three-valued or: true when one is, false when all are, else undetermined."""
+    return True if True in values else False if all(v is False for v in values) else None
+
+
+def _all(*values: bool | None) -> bool | None:
+    """Three-valued and: false when one is, true when all are, else undetermined."""
+    return False if False in values else True if all(v is True for v in values) else None
+
+
+def land_advice(facts: dict) -> tuple[str | None, str]:
+    """(recommend, why) for setup's landing question (603 R4): `requires_pr or (organisation and
+    a team)` in three-valued logic, a definite true `pr`, a definite false `local`, anything
+    undetermined None. A base branch that takes no push without a pull request would strand a
+    local landing; an organisation's repo with `LAND_TEAM` people committing is where a review
+    usually pays. A `capped` count is a lower bound, so it can only make the result true."""
+    authors, capped = facts.get("authors"), facts.get("capped")
+    if authors is None:
+        team = None
+    elif authors >= LAND_TEAM:
+        team = True
+    else:
+        team = None if capped else False
+    recommend = _any(facts.get("requires_pr"), _all(facts.get("organisation"), team))
+    if recommend:
+        if facts.get("requires_pr"):
+            return "pr", "the base branch takes no push without a pull request"
+        many = f"{authors} or more" if capped else str(authors)
+        return "pr", f"an organisation owns the repo, and {many} people committed to it lately"
+    if recommend is False:
+        return "local", "nothing read points to pull requests: changes land here, as today"
+    why = facts.get("why") or {}
+    unread = [f"{k}: {why.get(k) or 'unread'}" for k in ("requires_pr", "organisation", "authors")
+              if facts.get(k) is None]  # fmt: skip
+    return None, "; ".join(unread) or "a full page of commits leaves the team's size unknown"
+
+
+def _land_facts(found, trunk: str | None, away: str | None, target: str) -> dict:
+    """The facts `land_facts()` reads, with the base and the window; each None, with why, where
+    there is no base branch, no tracker to read them or none that can run here."""
+    said = {"base": trunk, "days": LAND_DAYS}
+    if not trunk:
+        why = "no base branch"
+    elif away:
+        why = away
+    elif not hasattr(found, "land_facts"):
+        why = f"archive.target {target!r} reads none of them"
+    else:
+        since = (datetime.now(UTC) - timedelta(days=LAND_DAYS)).strftime("%Y-%m-%dT00:00:00Z")
+        return {**found.land_facts(trunk, since, LAND_FACTS_TIMEOUT), **said}
+    blank = dict.fromkeys(LAND_FACTS)
+    return {**blank, "capped": False, "why": dict.fromkeys(LAND_FACTS, why), **said}
+
+
+def cmd_pr_check(root: Path, setup: bool = False) -> int:
     """What a repo needs before `[git] land = "pr"` (527 R29), each `met`, `unmet` or `unknown`
     with what to do; then `advice`, what only helps. It reads the remote and GitHub, and changes
-    nothing in either or here. Exit 1 when a prerequisite is unmet, whatever the advice says."""
+    nothing in either or here. Exit 1 when a prerequisite is unmet, whatever the advice says.
+
+    With `setup`, the evidence for setup's landing question as well (603 R5): `facts`
+    (`_land_facts()`), `recommend` and `recommend_why` (`land_advice()`), and `assumed`. With no
+    config file, the prerequisites are judged against what a first setup's yes would write, the
+    GitHub tracker and, with no register file, the register on issues, each named in `assumed`."""
     main = sdlc.main_root(root)
     cfg, _, _ = sdlc.load_config(main)
+    assumed: dict[str, str] = {}
+    if setup and not (main / sdlc.HOST_DIR / "config.toml").is_file():
+        assumed["archive.target"] = cfg["archive"]["target"] = "github"
+        if not sdlc.register_path(sdlc.work_dir(main)).is_file():
+            assumed["register.backend"] = cfg["register"]["backend"] = "issues"
     trunk, remote, target = cfg["git"]["base"], cfg["release"]["remote"], cfg["archive"]["target"]
     found = sdlc.tracker(main, cfg)
     opens = hasattr(found, "propose") and hasattr(found, "proposal")
@@ -5542,5 +5617,11 @@ def cmd_pr_check(root: Path) -> int:
         _found("merged branches deleted", deletes, unread if deletes is None else delete),
         _found("land_deploy", None if cfg["commands"]["land_deploy"] else True, twice),
     ]
-    _emit({"land": cfg["git"]["land"], "prerequisites": required, "advice": advice}, 0)
+    report = {"land": cfg["git"]["land"], "prerequisites": required, "advice": advice}
+    if setup:
+        facts = _land_facts(found, trunk, away, target)
+        recommend, because = land_advice(facts)
+        report |= {"facts": facts, "recommend": recommend, "recommend_why": because,
+                   "assumed": assumed}  # fmt: skip
+    _emit(report, 0)
     return 1 if any(p["state"] == "unmet" for p in required) else 0

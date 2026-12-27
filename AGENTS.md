@@ -254,7 +254,9 @@ is `Sdlc-Coverage: none: <reason>`. A change's own numbers are printed only with
 **Setup: `drift()` and `readiness`.** `sdlc.py record` writes `.sdlc/setup.json` each time setup
 writes, and `drift` compares three ways (the default now, the recorded hash, the host's text), so a
 block the host changed is never proposed. `status`'s nudge (`setup_nudge()`) and `complete` share
-one rule (`drift_pending()`), so a release that changed nothing leaves no nudge. `breaking` is only
+one rule, `drift_pending()` or `land_unchosen()`, so a release that changed nothing leaves no nudge
+but on a repo tracked on GitHub with `[git] land` unset, nudged once to answer the landing question
+(603). `breaking` is only
 what the plugin would now misread: rename or drop a config key, or make the script read a new
 template heading, and `RETIRED_KEYS` or `TEMPLATE_READS` gets the entry in the same change.
 `git.attribution` has no default on purpose: unset is a question setup asks. `readiness`'s
