@@ -1274,9 +1274,17 @@ return text, and the skill writes it to the change's folder.
 and `Monitor`) were weighed against `factory.py agent`, and the factory keeps its own call. A
 background session starts and resumes one as the call does, but hands back neither the reply nor
 the `stream-json` events that the evidence, the cost and the command audit are read from, nor an
-exit to wake on, and runs in a worktree of its own rather than the change's. The guards around
-the call (the records ledger, the `HEAD` stop, the machine's slots, the busy lock) have no
-counterpart either way.
+exit to wake on. A spike on claude 2.1.352 (2026-12-27) measured it: `--bg` refuses `--print`
+(`--bg and --print conflict`), and without it takes `--output-format stream-json` silently and
+prints no stream, `claude logs` giving the terminal's screen; it ignores `--session-id` and picks
+its own, so the factory couldn't choose the id it resumes; and its `cost-state` reaches the
+transcript only once `claude stop` runs, the session sitting idle or done with a live process
+until then. On a short prompt asking for a one-word reply, in the same checkout on the same model,
+a `--bg` session read 26% more input tokens and cost 7.6% more than `claude -p`, a single sample,
+in which the working directory moved the cost more than `--bg` did. The spike's session ran in the
+directory it was started in, with no worktree of its own; `claude rm` deletes a session's worktree
+when it has one. The guards around the call (the records ledger, the `HEAD` stop, the machine's
+slots, the busy lock) have no counterpart either way.
 
 **What each agent is told** for each step is text in `plugins/factory/prompts/`, one file per task
 (`build.md`, `review.md`, `land-review.md` …) and `common.md` for what several share. Each file's
