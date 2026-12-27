@@ -3125,6 +3125,23 @@ def test_the_retro_proposes_pruning_as_one_seed_and_edits_no_test() -> None:
     assert "editing or deleting a test" in out.lower()
 
 
+def test_the_retro_points_to_tune_only_when_a_figure_argues_against_a_setting() -> None:
+    """625: a figure from the counts that argues against a setting's value is a finding naming
+    the key, its value and the figure, disposed of as tune, never a seed or a proposed value; the
+    report ends naming `/sdlc:setup tune` only when the pass found one."""
+    steps = _steps("retro")
+    for phrase in ("argues against a setting's value", "the key, its value and the figure",
+                   "tune: `/sdlc:setup tune`, never a seed and never a proposed value",
+                   "Read no tune output for it"):  # fmt: skip
+        assert phrase in steps["2"], phrase
+    assert "**Tune**" in steps["3"] and "`/sdlc:setup tune`" in steps["3"]
+    assert (
+        "When the process pass found a setting the figures argue against, end with: `<n> "
+        "setting(s) the figures argue against: run /sdlc:setup tune to see their figures and "
+        "propose values.`" in steps["7"]
+    )
+
+
 def test_intent_proposes_what_a_change_serves_and_its_gate_names_it() -> None:
     """Asking which outcomes a change serves was most of intent's stops beyond its gate, though the
     seed usually said: intent proposes the line in its draft, and the retrospective still counts

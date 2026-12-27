@@ -374,6 +374,15 @@ Each finding is one line: what it is, the evidence from Step 0 or 1, and its dis
 
    A bug open long, or `days_to_fix` growing, is a finding whose disposition is the intent that
    fixes it. Bugs themselves are `/sdlc:bug`'s to file and retire, never this skill's.
+
+   Last, the settings: a figure these counts already hold that argues against a setting's value
+   in `.sdlc/config.toml` (`pipeline`'s gate seconds and slot waits against `commands.check`, its
+   round checks a landing put back against `commands.round_check`, its landings by how they were
+   gated against `commands.land_rest`, `metrics`' stops far past `target` against
+   `metrics.stop_allowance`) is a finding naming the key, its value and the figure, whose
+   disposition is tune: `/sdlc:setup tune`, never a seed and never a proposed value, since tune's
+   own question decides. `[review]`'s depth stays with `rate`, above, as a seed. Read no tune
+   output for it, and a small `n` argues against nothing.
 4. **Product**, only when `product` isn't null. Whether the work is going where the users are,
    judged from `product.evidence` against each outcome's measure in the product doc. Score every
    open outcome in `product.items` the way the direction pass scores its items (done, dropped,
@@ -464,6 +473,9 @@ Every finding ends in exactly one of these, or it doesn't go in the report:
   `- I<n>. <title>` line under the direction doc's `## Proposed intents`, so the next
   retrospective's follow-through scores it. Don't open it: that skill has its own approval.
 - **Dropped**: with its reason, which goes under the direction doc's *Dropped findings*.
+- **Tune**: a setting the figures argue against (Step 2's process pass), shown with the key, its
+  value and the figure, and named in Step 7's end line for `/sdlc:setup tune` to propose a value
+  behind its own question. It writes nothing here.
 
 A finding that duplicates an open change (in `open`) or an existing seed is dropped, naming which.
 
@@ -591,8 +603,10 @@ on run times too.` When `hosts.read.unlisted` is above 0, end with: `<n> install
 in your host list: run sdlc.py hosts in a terminal to see them and add or exclude each.` When
 `hosts.read.at.local` is above 0, end with: `<n> host repo(s) read at their local base: run sdlc.py hosts --fetch in a terminal before the next retrospective to read them at their remote's.` When
 `harness.state` is `unmeasured`, end with: `No Claude Code snapshot: run sdlc.py harness in a
-terminal (free), or sdlc.py harness --probe (one paid call) to record its built-ins too.` Then
-stop.
+terminal (free), or sdlc.py harness --probe (one paid call) to record its built-ins too.` When
+the process pass found a setting the figures argue against, end with: `<n> setting(s) the figures
+argue against: run /sdlc:setup tune to see their figures and propose values.`; with none, leave it
+out. Then stop.
 
 ## Out of scope
 

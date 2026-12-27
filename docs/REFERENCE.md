@@ -1166,7 +1166,9 @@ plugin, as a `/sdlc:bug` line for you to type. One that would make a review chec
 `lightens review:`, with what is no longer checked. Its one question names each path and each seed.
 After a yes the seeds are committed first (`File <ids>`, by `inbox-commit`), then the config
 (`Refresh the sdlc setup for <plugin version>`, by `setup-commit`): two commits, neither pushed.
-With nothing worth changing it says so, asks nothing and writes nothing.
+With nothing worth changing it says so, asks nothing and writes nothing. A retrospective whose
+figures argue against a setting's value names the key, its value and the figure, and ends its
+report by pointing here; it never proposes the value itself.
 
 ## `.sdlc/work/` and worktrees
 
