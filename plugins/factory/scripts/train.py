@@ -526,7 +526,8 @@ def _index_entries(tree: Path, paths: list[str]) -> list[str]:
 def _clear(tree: Path, kept: str, left: list[str]) -> str | None:
     """Each left path back to its content in commit `kept`, removed where `kept` lacks it, in the
     index and the worktree, so `reset --keep` and a done round's `apply --index` find them clean
-    (634). Why git refused, or None."""
+    (634). Each removal checked first, so one `_left_refusal()` refuses moves nothing (639). Why
+    git refused, or why a path won't be removed, or None."""
     git = factory.landing._git_run
     held = factory._git_z(tree, "--literal-pathspecs", "ls-tree", "-z", "--name-only", kept, "--",
                           *left)  # fmt: skip
@@ -534,6 +535,9 @@ def _clear(tree: Path, kept: str, left: list[str]) -> str | None:
         return f"git couldn't read {kept[:12]}'s copy of the edits outside its folder"
     present = [p for p in left if p in held]
     absent = [p for p in left if p not in held]
+    for p in absent:
+        if why := _left_refusal(tree, p):
+            return f"couldn't clear the edits outside its folder: {why}"
     if present and git(tree, ["--literal-pathspecs", "checkout", "-q", kept, "--", *present]
                        ).returncode:  # fmt: skip
         return "git couldn't clear the edits outside its folder"
@@ -541,7 +545,41 @@ def _clear(tree: Path, kept: str, left: list[str]) -> str | None:
                              "--", *absent]).returncode:  # fmt: skip
         return "git couldn't clear the edits outside its folder"
     for p in absent:
-        (tree / p).unlink(missing_ok=True)
+        if why := _remove_left(tree, p):
+            return f"couldn't clear the edits outside its folder: {why}"
+    return None
+
+
+def _left_refusal(tree: Path, path: str) -> str | None:
+    """Why the put-back won't remove left path `path` from worktree `tree` (639): a parent below
+    `tree` that is a symlink or not a directory, a path outside `tree`, or a directory. None where
+    it may, a missing path or parent included."""
+    here = tree
+    for part in Path(path).parts[:-1]:
+        here = here / part
+        if here.is_symlink():
+            return f"won't remove {path}: {here.relative_to(tree).as_posix()} is a symlink"
+        if not here.exists():
+            return None
+        if not here.is_dir():
+            return f"won't remove {path}: {here.relative_to(tree).as_posix()} isn't a directory"
+    target = tree / path
+    if not target.parent.resolve().is_relative_to(tree.resolve()):
+        return f"won't remove {path}: it is outside the worktree"
+    if target.is_dir() and not target.is_symlink():
+        return f"won't remove {path}: it is a directory"
+    return None
+
+
+def _remove_left(tree: Path, path: str) -> str | None:
+    """Left path `path` removed from worktree `tree`, a symlink as a link, where
+    `_left_refusal()` allows it. Why not, or None."""
+    if why := _left_refusal(tree, path):
+        return why
+    try:
+        (tree / path).unlink(missing_ok=True)
+    except OSError as e:
+        return f"couldn't remove {path}: {e.strerror or e}"
     return None
 
 
@@ -563,8 +601,9 @@ def _reapply(tree: Path, diff: Path | None, left: list[str]) -> str | None:
 def _give_back(tree: Path, edits: str, left: list[str], index: list[str], why: str) -> str:
     """After git refused a put-back step once the left paths were cleared: each written back from
     the worktree's tree `edits`, removed where it lacks one, and the index at those paths as it
-    was (`index`, `_index_entries()`), so the edits stand as they began (634 R7). `why`, naming
-    the tree and the paths, and whether giving them back failed."""
+    was (`index`, `_index_entries()`), so the edits stand as they began (634 R7), a path removed
+    only by `_remove_left()` (639). `why`, naming the tree and the paths, and whether giving them
+    back failed, naming each path it wouldn't or couldn't remove."""
     git = factory.landing._git_run
     named = f"{why}; the edits outside its folder ({', '.join(left)}) are kept in tree {edits}"
     held = factory._git_z(tree, "--literal-pathspecs", "ls-tree", "-z", "--name-only", edits, "--",
@@ -575,9 +614,7 @@ def _give_back(tree: Path, edits: str, left: list[str], index: list[str], why: s
     failed = bool(present) and bool(
         git(tree, ["--literal-pathspecs", "checkout", "-q", edits, "--", *present]).returncode
     )
-    for p in left:
-        if p not in held:
-            (tree / p).unlink(missing_ok=True)
+    unremoved = [said for p in left if p not in held and (said := _remove_left(tree, p))]
     indexed = {e.split("\t", 1)[1] for e in index}
     if unindexed := [p for p in left if p not in indexed]:
         failed |= bool(git(tree, ["--literal-pathspecs", "rm", "-q", "--cached", "--ignore-unmatch",
@@ -585,6 +622,8 @@ def _give_back(tree: Path, edits: str, left: list[str], index: list[str], why: s
     if index:
         entries = "".join(f"{e}\0" for e in index)
         failed |= bool(git(tree, ["update-index", "-z", "--index-info"], input=entries).returncode)
+    if unremoved:
+        return f"{named}, and couldn't give them all back: {'; '.join(unremoved)}"
     return f"{named}, and git couldn't give them all back" if failed else named
 
 

@@ -7779,6 +7779,47 @@ def test_a_refused_reset_gives_the_edits_back(tmp_path, capsys, monkeypatch) -> 
     assert _git(bb, "status", "--porcelain", "--", "bb.txt", "new.txt") == status
 
 
+def test_a_put_back_never_removes_through_a_symlinked_parent(tmp_path) -> None:
+    """639: a left path the put-back's target lacks, under a parent that is a symlink out of the
+    worktree, is never removed: `_clear()` refuses naming it before it removes any other path,
+    `_give_back()` says it couldn't give them all back, and the file outside survives. A symlink
+    at the left path itself is removed as a link, never followed."""
+    root = _repo(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "b").write_text("outside\n", encoding="utf-8")
+    (root / "a").symlink_to(outside, target_is_directory=True)
+    _git(root, "add", "a")
+    _git(root, "commit", "-q", "-m", "a symlink out")
+    kept = _git(root, "rev-parse", "HEAD")
+    (root / "0.txt").write_text("left\n", encoding="utf-8")
+    why = factory.train._clear(root, kept, ["0.txt", "a/b"])
+    assert why and "a/b" in why, why
+    assert (outside / "b").read_text(encoding="utf-8") == "outside\n"
+    assert (root / "0.txt").is_file(), "nothing removed before every path was checked"
+    said = factory.train._give_back(root, f"{kept}^{{tree}}", ["a/b"], [], "refused")
+    assert "couldn't give them all back" in said and "a/b" in said, said
+    assert (outside / "b").is_file()
+    (root / "l").symlink_to(outside, target_is_directory=True)
+    assert factory.train._clear(root, kept, ["l"]) is None
+    assert not (root / "l").is_symlink() and (outside / "b").is_file()
+
+
+def test_a_left_path_turned_directory_gives_a_why_not_a_traceback(tmp_path) -> None:
+    """639: a left path the put-back's target lacks that is a directory in the worktree is never
+    removed: `_clear()` returns why naming it and `_give_back()` says it couldn't give them all
+    back, rather than raising out of `unlink`."""
+    root = _repo(tmp_path)
+    kept = _git(root, "rev-parse", "HEAD")
+    (root / "d").mkdir()
+    (root / "d" / "f").write_text("f\n", encoding="utf-8")
+    why = factory.train._clear(root, kept, ["d"])
+    assert why and "d" in why.split(":")[-1], why
+    said = factory.train._give_back(root, f"{kept}^{{tree}}", ["d"], [], "refused")
+    assert "couldn't give them all back" in said, said
+    assert (root / "d" / "f").is_file()
+
+
 @needs_uv
 def test_amend_record_leaves_what_it_is_told_to(tmp_path, capsys) -> None:
     """634 R9: a dirty path `leave` names is neither refused nor staged, and alone makes no amend;
