@@ -442,60 +442,193 @@ def test_autopilot_holds_a_change_with_an_unbuilt_signal(tmp_path, monkeypatch) 
     assert got["landed"] == [plain]
 
 
-def test_land_batch_skips_a_current_pass(tmp_path, monkeypatch) -> None:
-    """308 R10: a change whose accept record is a current `PASS` (`precheck`'s, during its build)
-    lands with no `accept` run first; one without runs it, as before."""
-    passed, plain = "008-passed", "009-plain"
-    state = {"changes": {n: {"worktree": str(tmp_path)} for n in (passed, plain)}}
-    check = [{"name": "It runs", "command": "true"}]
-    monkeypatch.setattr(factory.landing, "_checks_now", lambda folder, tree: (check, None))
-    monkeypatch.setattr(
-        factory.landing,
-        "_accept_state",
-        lambda root, folder, settled=False: "PASS" if folder.name == passed else None,
-    )
-    batch = [{"change": n, "signal_kinds": [], "signals": []} for n in (passed, plain)]
-    outs = {"land-check": {"batch": batch}, "train": {"landed": [passed, plain]},
-            "accept": {"verdict": "PASS"}}  # fmt: skip
-    calls: list[list[str]] = []
+def _landing_steps(monkeypatch, replies: dict) -> list[tuple[list[str], Path]]:
+    """`run_step`'s stand-in for a landing, logging each argv with where it ran: its reply, a
+    `(code, out)`, looked up by the whole argv, then its first two words, then its first."""
+    calls: list[tuple[list[str], Path]] = []
 
     def step(main, argv, cwd):
-        calls.append(list(argv))
-        return {"argv": list(argv), "code": 0, "out": outs.get(argv[0], {}), "said": ""}
+        calls.append((list(argv), Path(cwd)))
+        code, out = replies.get(
+            " ".join(argv), replies.get(" ".join(argv[:2]), replies.get(argv[0], (0, {})))
+        )
+        return {"argv": list(argv), "code": code, "out": out, "said": ""}
 
     monkeypatch.setattr(ap, "run_step", step)
+    return calls
+
+
+def _with_checks(tmp_path: Path, monkeypatch, names: list[str]) -> dict:
+    """Autopilot's state over `names`, each in its own worktree with one acceptance check and no
+    accept record."""
+    for n in names:
+        (tmp_path / n).mkdir()
+    check = [{"name": "It runs", "command": "true"}]
+    monkeypatch.setattr(factory.landing, "_checks_now", lambda folder, tree: (check, None))
+    return {"changes": {n: {"worktree": str(tmp_path / n)} for n in names}}
+
+
+def _batch_of(*names: str) -> tuple[int, dict]:
+    return 0, {"batch": [{"change": n, "signal_kinds": [], "signals": []} for n in names]}
+
+
+def _at(calls: list[tuple[list[str], Path]], *head: str) -> list[int]:
+    return [i for i, (argv, _) in enumerate(calls) if argv[: len(head)] == list(head)]
+
+
+def test_land_batch_runs_the_checks_begin_names_after_it(tmp_path, monkeypatch) -> None:
+    """635 R1: no acceptance check runs before `train --begin`; after it, `accept` runs once for
+    each change its `accept` names, in its worktree, and for no other, though that one has checks
+    and no `PASS` either: `--begin`'s list is the one rule, never `_accept_state()`."""
+    due, other = "008-due", "009-other"
+    state = _with_checks(tmp_path, monkeypatch, [due, other])
+    monkeypatch.setattr(
+        factory.landing, "_accept_state", lambda *a, **k: pytest.fail("begin's list decides")
+    )
+    calls = _landing_steps(monkeypatch, {
+        "land-check": _batch_of(due, other),
+        "train --begin": (0, {"state": "begun", "accept": [due]}),
+        "accept": (0, {"verdict": "PASS"}),
+        "train --run": (0, {"landed": [due, other]}),
+    })  # fmt: skip
+    got = ap.land_batch(tmp_path, state, [due, other])
+    accepts = _at(calls, "accept")
+    assert [calls[i] for i in accepts] == [(["accept", "008"], tmp_path / due)], calls
+    assert accepts[0] > _at(calls, "train", "--begin")[0], "no check before the train begins"
+    assert got["held"] == {} and got["landed"] == [due, other], got
+
+
+def test_land_batch_lands_a_far_behind_change_whose_checks_pass_after_begin(
+    tmp_path, monkeypatch
+) -> None:
+    """635 R2 (bug 2026-12-27-23): a far-behind change `--begin` brought up has its checks run
+    once on that tree, passes, and lands with the rest: no eject, no `train --stop`, no hold."""
+    far, plain = "008-far", "009-plain"
+    state = _with_checks(tmp_path, monkeypatch, [far, plain])
+    calls = _landing_steps(monkeypatch, {
+        "land-check": _batch_of(far, plain),
+        "train --begin": (0, {"state": "begun", "brought_up": {far: "moved"}, "accept": [far]}),
+        "accept": (0, {"verdict": "PASS"}),
+        "train --run": (0, {"landed": [far, plain]}),
+    })  # fmt: skip
+    got = ap.land_batch(tmp_path, state, [far, plain])
+    assert [calls[i][0] for i in _at(calls, "accept")] == [["accept", "008"]], calls
+    assert not _at(calls, "train", "--stop") and not _at(calls, "train", "--eject"), calls
+    assert got["held"] == {} and got["landed"] == [far, plain], got
+
+
+def test_a_change_whose_checks_fail_after_begin_leaves_the_train_alone(
+    tmp_path, monkeypatch
+) -> None:
+    """635 R3, R4: after `--begin`, a change whose checks fail and one whose checks run out of
+    time are each ejected before `train --run`, held in 529's words, which the train's own
+    `ejected` list never replaces; the passing one lands; no `train --stop`; every command is one
+    of `TRAIN_COMMANDS` or `AUTOPILOT_STEPS`."""
+    assert ap.TRAIN_COMMANDS["eject"] == ("train", "--eject", "{num}")
+    broke, late, fine = "008-broke", "009-late", "010-fine"
+    names = [broke, late, fine]
+    state = _with_checks(tmp_path, monkeypatch, names)
+    calls = _landing_steps(monkeypatch, {
+        "land-check": _batch_of(*names),
+        "train --begin": (0, {"state": "begun", "accept": names}),
+        "accept 008": (1, {"verdict": "FAIL"}),
+        "accept 009": (1, {"verdict": "FAIL", "timed_out": ["It runs (300s)"]}),
+        "accept 010": (0, {"verdict": "PASS"}),
+        "train --eject": (0, {"state": "ejected", "cause": "refusal"}),
+        "train --run": (0, {"landed": [fine], "ejected": [
+            {"change": broke, "reason": "its acceptance checks failed on its tree as it stands"},
+            {"change": late, "reason": "its acceptance checks timed out on its tree as it stands"},
+        ]}),
+    })  # fmt: skip
+    got = ap.land_batch(tmp_path, state, names)
+    assert got["held"] == {
+        broke: "its acceptance checks didn't pass",
+        late: "its acceptance checks timed out",
+    }, got["held"]
+    assert got["landed"] == [fine], got
+    order = [argv[:2] if argv[0] == "train" else argv[:1] for argv, _ in calls]
+    assert order == [
+        ["land-check"], ["train", "--begin"], ["accept"], ["accept"], ["accept"],
+        ["train", "--eject"], ["train", "--eject"], ["train", "--run"],
+    ], calls  # fmt: skip
+    assert [calls[i][0] for i in _at(calls, "train", "--eject")] == [
+        ["train", "--eject", "008"], ["train", "--eject", "009"],
+    ]  # fmt: skip
+    assert all(_named(argv) for argv, _ in calls), calls
+
+
+def test_land_batch_stops_the_train_when_an_eject_is_refused(tmp_path, monkeypatch) -> None:
+    """635 R9: an eject autopilot runs that is refused leaves a change `train --run` would stop
+    at, so the train is ended with `train --stop`, `--run` never runs, and every change is held:
+    the refused one with the eject's words, the rest naming that stop."""
+    broke, fine = "008-broke", "009-fine"
+    state = _with_checks(tmp_path, monkeypatch, [broke, fine])
+    why = "the train names no fault in 008-broke: run train first"
+    calls = _landing_steps(monkeypatch, {
+        "land-check": _batch_of(broke, fine),
+        "train --begin": (0, {"state": "begun", "accept": [broke, fine]}),
+        "accept 008": (1, {"verdict": "FAIL"}),
+        "accept 009": (0, {"verdict": "PASS"}),
+        "train --eject": (1, {"refusals": [why]}),
+        "train --stop": (0, {"state": "stopped", "put_back": []}),
+    })  # fmt: skip
+    got = ap.land_batch(tmp_path, state, [broke, fine])
+    assert len(_at(calls, "train", "--stop")) == 1 and not _at(calls, "train", "--run"), calls
+    assert got["held"] == {
+        broke: f"train --eject 008: {why}",
+        fine: f"the train stopped at train --eject 008: {why}",
+    }, got["held"]
+    assert got["landed"] == [], got
+
+
+def test_land_batch_skips_a_current_pass(tmp_path, monkeypatch) -> None:
+    """308 R10, 635 R10: a change whose `PASS` stands on a tree `--begin` didn't move (its
+    `accept` leaves it out) lands with no `accept` run; one it names runs it, after the begin."""
+    passed, plain = "008-passed", "009-plain"
+    state = _with_checks(tmp_path, monkeypatch, [passed, plain])
+    calls = _landing_steps(monkeypatch, {
+        "land-check": _batch_of(passed, plain),
+        "train --begin": (0, {"state": "begun", "accept": [plain]}),
+        "accept": (0, {"verdict": "PASS"}),
+        "train --run": (0, {"landed": [passed, plain]}),
+    })  # fmt: skip
     got = ap.land_batch(tmp_path, state, [passed, plain])
-    assert [c for c in calls if c[0] == "accept"] == [["accept", "009"]], calls
+    assert [calls[i][0] for i in _at(calls, "accept")] == [["accept", "009"]], calls
+    assert _at(calls, "accept")[0] > _at(calls, "train", "--begin")[0], calls
     assert got["held"] == {} and got["landed"] == [passed, plain]
 
 
 def test_autopilot_holds_a_check_out_of_time_and_never_reruns_it(tmp_path, monkeypatch) -> None:
-    """529 R13: a change whose own `accept` ran out of time is held saying so, one that failed in
-    the words it was; one whose record on the build as it stands already says it ran out of time
-    (`precheck`'s) is held with nothing run again. Each is only the person's to run again."""
+    """529 R13, 635 R10: a change whose record on the build as it stands already says its checks
+    ran out of time (`precheck`'s) is held before `land-check` and `--begin`, nothing run again;
+    after `--begin`, one whose own `accept` runs out of time is held saying so, one that failed in
+    the words it was. Each is only the person's to run again."""
     late, broke, before = "008-late", "009-broke", "010-before"
     names = [late, broke, before]
-    state = {"changes": {n: {"worktree": str(tmp_path)} for n in names}}
-    check = [{"name": "It builds", "command": "true"}]
-    monkeypatch.setattr(factory.landing, "_checks_now", lambda folder, tree: (check, None))
+    state = _with_checks(tmp_path, monkeypatch, names)
     monkeypatch.setattr(factory, "accept_build", lambda root, folder: "f0f0")
-    record = tmp_path / ".sdlc" / "work" / before / "build" / "land-accept.md"
+    record = tmp_path / before / ".sdlc" / "work" / before / "build" / "land-accept.md"
     record.parent.mkdir(parents=True)
     record.write_text(
         "ACCEPT: FAIL\n\n## Attempt 1\n\nVerdict: FAIL\nBuild: f0f0\nBy: precheck\n"
         "Timed out: It builds (300s)\n\n- It builds: timed out after 300s\n",
         encoding="utf-8",
     )
-    calls: list[list[str]] = []
-
-    def step(main, argv, cwd):
-        calls.append(list(argv))
-        out = {"verdict": "FAIL", "timed_out": argv[1] == "008"}
-        return {"argv": list(argv), "code": 1, "out": out, "said": ""}
-
-    monkeypatch.setattr(ap, "run_step", step)
+    calls = _landing_steps(monkeypatch, {
+        "land-check": _batch_of(late, broke),
+        "train --begin": (0, {"state": "begun", "accept": [late, broke]}),
+        "accept 008": (1, {"verdict": "FAIL", "timed_out": ["It builds (300s)"]}),
+        "accept 009": (1, {"verdict": "FAIL"}),
+        "train --eject": (0, {"state": "ejected"}),
+        "train --run": (0, {"landed": [], "done": True}),
+    })  # fmt: skip
     got = ap.land_batch(tmp_path, state, names)
-    assert calls == [["accept", "008"], ["accept", "009"]], calls
+    assert [calls[i][0] for i in _at(calls, "accept")] == [["accept", "008"], ["accept", "009"]]
+    assert _at(calls, "train", "--begin") and min(_at(calls, "accept")) > max(
+        _at(calls, "train", "--begin")
+    ), calls
+    for i in _at(calls, "land-check") + _at(calls, "train", "--begin"):
+        assert "010" not in calls[i][0], calls[i]
     assert got["held"] == {
         late: "its acceptance checks timed out",
         broke: "its acceptance checks didn't pass",
@@ -1422,7 +1555,10 @@ class Steps:
             }
         if argv[:2] == ["train", "--begin"]:
             self.batch = [n for n in self.names() if n.split("-")[0] in argv[2:-2]]
-            return {"state": "begun"}
+            # Each change with checks is due: none has an accept record here (632 R3).
+            due = [n for n in self.batch
+                   if factory.landing._checks_now(cwd / ".sdlc" / "work" / n, cwd)[0]]  # fmt: skip
+            return {"state": "begun", "accept": due}
         if argv[:2] == ["train", "--run"]:
             for name in self.batch:
                 _git(self.main, "commit", "-q", "--allow-empty", "-m", f"Close {name}")
@@ -2356,9 +2492,9 @@ def test_the_run_s_end_hands_back_a_held_change_it_missed(tmp_path, capsys, monk
 
 
 def test_autopilot_runs_no_paid_or_unlisted_command(tmp_path, capsys, monkeypatch) -> None:
-    """R21: acceptance checks every one of which `read_only_command()` passes run through
-    `accept` before the train; one it refuses holds the change; `cases` and `run-cases` never
-    run."""
+    """R21, 635 R1: acceptance checks every one of which `read_only_command()` passes run
+    through `accept` once the train has begun, never before; one it refuses holds the change;
+    `cases` and `run-cases` never run."""
     root, steps = _one_change(tmp_path, capsys, monkeypatch, list(HAPPY))
     monkeypatch.setattr(
         factory.landing,
@@ -2368,9 +2504,9 @@ def test_autopilot_runs_no_paid_or_unlisted_command(tmp_path, capsys, monkeypatc
     _loop(root, capsys)
     assert _only(root)[1]["place"] == "landed"
     accepts = steps.ran("accept")
-    assert len(accepts) == 1 and steps.log.index(accepts[0]) < steps.log.index(
+    assert len(accepts) == 1 and steps.log.index(accepts[0]) > steps.log.index(
         steps.ran("train", "--begin")[0]
-    )
+    ), steps.log
     assert not [a for _, a in steps.log if a[0] in ("cases", "run-cases")]
 
 

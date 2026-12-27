@@ -10045,6 +10045,122 @@ def test_a_far_behind_changes_checks_run_once_after_begin_and_the_commit_needs_n
     assert reading["before"] == [], reading
 
 
+def _timed_out_on(tree: Path) -> None:
+    """An accept attempt on the change's build as it stands that ran out of time, as `precheck`
+    or `accept` records one."""
+    folder = _folder(tree)
+    build = factory.accept_build(tree, folder)
+    path = factory.accept_path(folder)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        f"ACCEPT: FAIL\n\n## Attempt 1\n\nVerdict: FAIL\nBuild: {build}\nBy: autopilot\n"
+        "Timed out: Its file (300s)\n\n- Its file: timed out after 300s\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+
+EJECT_ON_CHECKS = {
+    "failed": "its acceptance checks failed on its tree as it stands",
+    "timed_out": "its acceptance checks timed out on its tree as it stands",
+    "none": "its acceptance checks haven't passed on its tree as it stands",
+}
+
+
+@needs_uv
+@pytest.mark.parametrize("attempt", ["failed", "timed_out", "none", "passed"])
+def test_eject_takes_checks_still_due_as_the_fault(tmp_path, capsys, attempt) -> None:
+    """635 R5, R6: with no other fault named, a live change whose checks are still due before its
+    commit (`accept_due()`) is ejected, cause `refusal`, the reason worded from its newest attempt,
+    its branch never moved, recorded as begin records a change it leaves out: an `eject` after
+    `begin` whose problem ends with the way on, and one `refusal` row. One whose checks passed is
+    still refused."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "aa", {"aa.txt": "aa\n"})
+    _checks(tree, ("Its file", "test -f bb.txt" if attempt == "failed" else "test -f aa.txt"))
+    code, out = _begun(root, capsys, tree)
+    assert code == 0 and out["accept"] == [tree.name], out
+    folder = _folder(tree)
+    if attempt in ("failed", "passed"):
+        _run(capsys, factory.cmd_accept, tree, "001")
+        verdict = factory.landing._accept_state(tree, folder)
+        assert verdict == ("PASS" if attempt == "passed" else "FAIL"), verdict
+    elif attempt == "timed_out":
+        _timed_out_on(tree)
+    head = _git(tree, "rev-parse", "HEAD")
+    code, out = _run(capsys, factory.train.cmd_train, root, eject="001")
+    assert _git(tree, "rev-parse", "HEAD") == head, "nothing moves"
+    if attempt == "passed":
+        assert code == 1 and "the train names no fault in" in out["refusals"][0], out
+        return
+    assert code == 0 and out["state"] == "ejected", out
+    assert (out["reason"], out["cause"]) == (EJECT_ON_CHECKS[attempt], "refusal"), out
+    stop = factory.run_records.read_land_stop(folder)
+    assert stop["after"] == factory.run_records.BEGIN_AFTER, stop
+    said = stop["problems"][0]
+    assert EJECT_ON_CHECKS[attempt] in said, said
+    assert said.endswith(
+        "fix what they say, then /sdlc-factory:land 001, which runs them again after its yes"
+    ), said
+    rows = (folder / factory.run_records.EJECTIONS).read_text(encoding="utf-8").splitlines()
+    assert [json.loads(r)["cause"] for r in rows] == ["refusal"], rows
+
+
+@needs_uv
+def test_an_ejected_brought_up_change_offers_its_bring_up_undo(tmp_path, capsys) -> None:
+    """635 R7: a far-behind change `--begin` brought up, ejected on its checks still due, which
+    the eject can't undo, offers the bring-up's recorded undo as `moved_undo`, by `--stop`'s
+    rule."""
+    root = _repo(tmp_path)
+    tree = _checked_behind(root)
+    _passed(capsys, tree)
+    _main_edits_readme(root)
+    code, out = _begun(root, capsys, tree)
+    assert code == 0 and list(out["brought_up"]) == [tree.name], out
+    moved = factory.read_train(root)["changes"][tree.name]["moved"]
+    code, out = _run(capsys, factory.train.cmd_train, root, eject="001")
+    assert code == 0 and out["reason"] == EJECT_ON_CHECKS["none"], out
+    assert moved["undo"] and out.get("moved_undo") == moved["undo"], out
+
+
+@needs_uv
+def test_a_train_whose_every_change_left_on_its_checks_ends_done(tmp_path, capsys) -> None:
+    """635 R8: once every change has left on its checks, the train's reading says `done` with
+    nothing landed, and no train state is left."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "aa", {"aa.txt": "aa\n"})
+    _checks(tree, ("Its file", "test -f aa.txt"))
+    code, out = _begun(root, capsys, tree)
+    assert code == 0, out
+    code, out = _run(capsys, factory.train.cmd_train, root, eject="001")
+    assert code == 0, out
+    code, reading = _run(capsys, factory.train.cmd_train, root)
+    assert reading["next"] == "done", reading
+    assert factory.read_train(root) is None
+
+
+@needs_uv
+def test_begin_refuses_a_batch_whose_every_change_couldnt_be_brought_up(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """635 R11 (nit 2026-12-27-24): when `fresh` refuses every far-behind change, no train begins
+    and each refusal names its change, the reason, and the bring-up's way on, the one text
+    `_record_left_out()` writes too."""
+    root = _repo(tmp_path)
+    _behind_one(root)
+    trees = [_ready(root, slug, {f"{slug}.txt": f"{slug}\n"}) for slug in ("aa", "bb")]
+    _move(root, 1)
+    monkeypatch.setattr(
+        factory, "fresh_branch", lambda tree, name, base: ("refused", None, "it is dirty")
+    )
+    code, out = _begun(root, capsys, *trees)
+    assert code == 1 and factory.read_train(root) is None, out
+    for tree, said in zip(trees, out["refusals"], strict=True):
+        way = factory.train.BRING_UP_WAY.format(num=tree.name.split("-")[0])
+        assert said.startswith(f"{tree.name}: couldn't be brought up to date"), said
+        assert said.endswith(f": {way}"), said
+
+
 @needs_uv
 @pytest.mark.parametrize("due", [True, False])
 def test_one_rule_says_whether_a_changes_checks_are_due(tmp_path, capsys, monkeypatch, due) -> None:

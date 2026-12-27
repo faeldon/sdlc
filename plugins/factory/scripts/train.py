@@ -746,7 +746,10 @@ def cmd_train(
     `patch` (`train --patch <NNN>`, with `with` the change above when a pair opens, 614 R3), each
     running round's, the upper's of a pair under `with`, and `patch-aside` (`train --aside <NNN>`,
     614 R8).
-    `--eject` puts the change at fault back at its pre-train commit, its records and the reason
+    `--eject` takes, where the train names no fault, a change's acceptance checks still due
+    before its commit (`landing.accept_due()`) as its fault, cause `refusal`, recorded as begin
+    records a change it leaves out (635 R5).
+    It puts the change at fault back at its pre-train commit, its records and the reason
     amended in (its kept resolution with them on a gate's fault, removed on any other, and an
     unmade fix a state from before 456 stored carried, `runs/land-fix-carried`, 400 R2, 456 R21),
     and the rest re-stack; `--stop` puts every change not landed back, each such fix carried the
@@ -885,9 +888,8 @@ def _train_begin(
         # Nothing moved, and no train began: the provisional state goes, logged as no train.
         if path := train_path(main):
             path.unlink(missing_ok=True)
-        return factory.emit(
-            {"refusals": [f"{n}: {why}" if n in ways else why for n, why in said.items()]}, 1
-        )
+        refusals = [f"{n}: {why}: {ways.get(n) or _bring_up_way(n)}" for n, why in left.items()]
+        return factory.emit({"refusals": refusals}, 1)
     # A far-behind change whose move `fresh` refused other than on a conflict is left out from
     # the start, as ejected on a refusal: nothing was stacked or committed, so there is nothing to
     # put back (415). One whose conflict git couldn't settle stays live, its conflict met at its
@@ -938,24 +940,33 @@ def _member_entry(r: dict, findings: list[str]) -> dict:
     }  # fmt: skip
 
 
+# The way on for a far-behind change `fresh` refused to bring up, `{num}` its number (415).
+BRING_UP_WAY = (
+    "bring it up to date with /sdlc:ship {num} from its worktree or sdlc.py resolve; "
+    "then /sdlc-factory:land {num}"
+)
+
+
+def _bring_up_way(name: str) -> str:
+    return BRING_UP_WAY.format(num=name.split("-")[0])
+
+
 def _record_left_out(
     state: dict, left: dict[str, str], ways: dict[str, str] | None = None
 ) -> list[str]:
-    """Each change `train --begin` left out recorded as every other ejection is (583): an `eject`
-    in its `runs/land-step.md` after `begin` (`run_records.BEGIN_AFTER`), so `needs_of()` reads
-    it as a stop and puts it under Needs you, its problem the reason and the way on, its own in
-    `ways` (632 R6), else the bring-up's; and a row in its `runs/ejections.jsonl`, cause
-    `refusal`, for the retrospective. Uncommitted, since begin commits nothing for a change it
-    leaves out. The rows that couldn't be written, as problems."""
+    """Each change left out of the train before its commit recorded as every other ejection is
+    (583): one `train --begin` left out, or one `--eject` took out on its checks still due (635
+    R6). An `eject` in its `runs/land-step.md` after `begin` (`run_records.BEGIN_AFTER`), so
+    `needs_of()` reads it as a stop and puts it under Needs you, its problem the reason and the
+    way on, its own in `ways` (632 R6), else the bring-up's (`BRING_UP_WAY`); and a row in its
+    `runs/ejections.jsonl`, cause `refusal`, for the retrospective. Uncommitted, since nothing is
+    committed for a change left out before its commit. The rows that couldn't be written, as
+    problems."""
     problems = []
     for name, reason in left.items():
         tree = Path(state["changes"][name]["worktree"])
         folder = tree / factory.work_rel(tree) / name
-        num = name.split("-")[0]
-        way = (ways or {}).get(name) or (
-            f"bring it up to date with /sdlc:ship {num} from its worktree or sdlc.py resolve; "
-            f"then /sdlc-factory:land {num}"
-        )
+        way = (ways or {}).get(name) or _bring_up_way(name)
         factory._record_land(
             tree, folder, "eject", [f"left out of the train: {reason}: {way}"],
             after=factory.run_records.BEGIN_AFTER,
@@ -2566,15 +2577,17 @@ def _train_eject(main: Path, state: dict, ident: str) -> int:
     if name is None or name not in train_live(state):
         return factory.emit({"refusals": [f"{ident} isn't a live change of the train"]}, 1)
     mine = state["changes"][name]
+    tree = Path(mine["worktree"])
+    folder = tree / factory.work_rel(tree) / name
     reason = mine.get("fault") or mine.get("failed")
+    due = None if reason else _accept_fault(tree, folder, mine)
+    reason = reason or due
     if not reason:
         return factory.emit(
             {"refusals": [f"the train names no fault in {name}: run train first"]}, 1
         )
     # A fault from a state written before the cause was kept reads as a refusal, which pauses.
     cause = (mine.get("fault_cause") if mine.get("fault") else None) or "refusal"
-    tree = Path(mine["worktree"])
-    folder = tree / factory.work_rel(tree) / name
     out = {"change": name, "state": "ejected", "reason": reason, "cause": cause, "undo": None,
            "edits": None, "problems": []}  # fmt: skip
     undo, why, edits = _put_back(
@@ -2596,6 +2609,13 @@ def _train_eject(main: Path, state: dict, ident: str) -> int:
         factory.landing._write_train_record(tree, folder, state, name)
         if problem := _amend_left(tree, folder, edits):
             out["problems"].append(problem)
+    elif due:
+        num = name.split("-")[0]
+        way = (f"fix what they say, then /sdlc-factory:land {num}, which runs them again after "
+               "its yes")  # fmt: skip
+        out["problems"] += _record_left_out(state, {name: reason}, {name: way})
+    if moved_undo := _moved_undo(tree, name, mine):
+        out["moved_undo"] = moved_undo
     first = train_live(state)[0] == name
     mine.update(ejected=reason, stacked=None, stacking=None, fault=None, fault_cause=None,
                 failed=None, failed_print=None, failed_in_rebase=None, retried=None,
@@ -2604,6 +2624,30 @@ def _train_eject(main: Path, state: dict, ident: str) -> int:
     write_train(main, state)
     out.update(undo=undo, edits=edits, head=(factory._git(tree, "rev-parse", "HEAD") or "")[:12])
     return factory.emit(out)
+
+
+def _accept_fault(tree: Path, folder: Path, mine: dict) -> str | None:
+    """Change `folder`'s fault when its acceptance checks are still due before its commit
+    (`landing.accept_due()`, with the checks `--begin` recorded, the rule its `accept` and the
+    commit step's `before` follow, 632 R5), worded from its newest attempt on its build
+    (`landing._accept_last()`); None when they aren't due (635 R5)."""
+    if not factory.landing.accept_due(tree, folder, mine.get("checks") or []):
+        return None
+    last = factory.landing._accept_last(tree, folder)
+    said = "haven't passed" if last is None else "timed out" if last.get("timed_out") else "failed"
+    return f"its acceptance checks {said} on its tree as it stands"
+
+
+def _moved_undo(tree: Path, name: str, mine: dict) -> str | None:
+    """The undo of `train --begin`'s move of change `mine` (422), offered once it is put back
+    only while the put-back didn't undo the move and the work is still uncommitted: once a
+    landing commit holds it, a reset to before the move would take the work off the branch."""
+    moved = mine.get("moved") or {}
+    if not moved.get("undo") or moved.get("state") == "refused":
+        return None
+    if _back_to(mine) == moved.get("from") or _landing_commit(tree, name) is not None:
+        return None
+    return moved["undo"]
 
 
 def _amend_left(tree: Path, folder: Path, edits: dict | None) -> str | None:
@@ -2638,14 +2682,8 @@ def _train_stop(main: Path, state: dict) -> int:
                 problems.append(f"{name}: {problem}")
         entry = {"change": name, "undo": undo, "edits": edits,
                  "head": (factory._git(tree, "rev-parse", "HEAD") or "")[:12]}  # fmt: skip
-        # A move the put-back couldn't undo, offered to the person only while the work is still
-        # uncommitted (422): once a landing commit holds it, a reset to before the move would
-        # take the work off the branch, so only the base under it moved, and nothing is offered.
-        moved = mine.get("moved") or {}
-        undone = _back_to(mine) == moved.get("from")
-        committed = _landing_commit(tree, name) is not None
-        if moved.get("undo") and moved.get("state") != "refused" and not undone and not committed:
-            entry["moved_undo"] = moved["undo"]
+        if moved_undo := _moved_undo(tree, name, mine):
+            entry["moved_undo"] = moved_undo
         put_back.append(entry)
     # A proposed change is left as it is, out of the train: its branch on the remote, close's
     # record and its worktree untouched, its pull request finished by close by hand (555 R15).

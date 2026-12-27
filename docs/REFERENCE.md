@@ -3026,7 +3026,7 @@ person ran (at the landing's Step 3, behind a train's `accept` stop, or after a 
 of time as stacked), each a stop for the
 person, with `per_change` and the changes with any (an attempt run unasked isn't counted: the
 build's `precheck`'s, run or held, marked `By: precheck`; the train loop's, on a change as stacked,
-`By: train`; autopilot's, before its train, `By: autopilot`; a loop's attempt recorded before its
+`By: train`; autopilot's, after its train begins, `By: autopilot`; a loop's attempt recorded before its
 `By:` line existed can't be told from a person's, and is counted); and `conflicts`, the landing's
 resolved conflicts (`landing`) and the files ship's `conflicts.md` names (`ship`); and `gated`,
 how the landings were gated (484): `kinds`, each `Sdlc-Landed` `gate=` (`full`, a `land_remote`

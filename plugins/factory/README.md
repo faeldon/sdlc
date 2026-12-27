@@ -1810,7 +1810,14 @@ plan's tier and reason), opened by `sdlc.py new` with `idea:`, `serves:` (the go
 outcomes, else the writer's, else `none`), the seed's `origin:`, its number in the heading and
 `opened_by: autopilot`; and
 lands what is ready as a train (`land-check`, `train --begin --by autopilot`, `train --run`),
-waiting up to `wait` minutes for a change nearly ready when landing them together saves a run.
+running each change's acceptance checks after its train begins, never before it: `factory.py
+accept` for each change `--begin` names as still to run, on the tree as brought up, so each runs
+once. A change whose checks don't pass there is held in the words a run out of time or a failure
+gets, and taken out with `train --eject`, whose fault, where the train names none, is checks still
+due before the commit (cause `refusal`, recorded as a change `--begin` leaves out, its way on
+`/sdlc-factory:land <NNN>`, which runs them again after its yes); the rest lands. An eject
+refused there ends the train with `train --stop`. It waits up to `wait` minutes for a change
+nearly ready when landing them together saves a run.
 Where the base branch lands through pull requests, its question says it proposes the rest as pull
 requests, and a train stopped at `wait` is no stop: each change it proposed is placed `proposed`
 with its pull request, the run builds on, reads the train again at most once in `MERGE_EVERY` and

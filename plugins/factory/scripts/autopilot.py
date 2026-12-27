@@ -127,6 +127,7 @@ TRAIN_COMMANDS = {
     "run": ("train", "--run"),
     "stop": ("train", "--stop"),
     "cancel": ("train", "--cancel"),
+    "eject": ("train", "--eject", "{num}"),
 }
 
 
@@ -1509,38 +1510,28 @@ def landing_due(state: dict, batch: int) -> list[str]:
 
 # Why a change whose own acceptance checks ran out of time is held.
 CHECKS_TIMED_OUT = "its acceptance checks timed out"
+# Why a change whose own acceptance checks failed, or were refused a run, is held.
+CHECKS_FAILED = "its acceptance checks didn't pass"
 
 
 def land_batch(main: Path, state: dict, names: list[str]) -> dict:
-    """Land `names` as a train by autopilot: each one's read-only checks run first (`accept`),
-    unless its accept record is already a current `PASS` (`precheck`'s, 308); one whose checks ran
-    out of time is held, there or in that record, and never run again (529 R13): only the person
-    weighs another run. Then
+    """Land `names` as a train by autopilot: a change whose acceptance checks' newest attempt on
+    the build as it stands ran out of time is held first, never run again (529 R13): only the
+    person weighs another run. Then
     `land-check` (a change it excludes, or one with skills' cases in scope, a person's step,
     a signal from the host's probe, 365 R10, a config of its own that sets what a close runs,
     a `commands` signal, 452 R10, or what the build doesn't follow yet, an `unbuilt` signal,
-    456 R27, held), then `train --begin --by autopilot` and
-    `train --run`; a train stop the loop can't take is ended with `train --stop`, which puts
-    every change not landed back, and those are held."""
+    456 R27, held), then `train --begin --by autopilot`, and after it, never before, the checks
+    `--begin`'s `accept` names as still to run on the trees as brought up (`accept_checks()`,
+    635), then `train --run`; a train stop the loop can't take is ended with `train --stop`, which
+    puts every change not landed back, and those are held."""
     held, results, kinds = {}, [], {}
     for name in names:
-        mine = state["changes"][name]
-        tree = Path(mine["worktree"])
+        tree = Path(state["changes"][name]["worktree"])
         folder = tree / factory.work_rel(tree) / name
-        # A current `PASS`, `precheck`'s during the build (308 R10), needs no run before the
-        # train, which runs the checks again as stacked.
-        if (
-            factory.landing._checks_now(folder, tree)[0]
-            and factory.landing._accept_state(tree, folder) != "PASS"
-        ):
-            if (factory.landing._accept_last(tree, folder) or {}).get("timed_out"):
-                held[name] = CHECKS_TIMED_OUT
-                continue
-            result = run_step(main, commands("accept", num=name.split("-")[0])[0], tree)
-            results.append(result)
-            if _failed(result) or (result["out"] or {}).get("verdict") not in (None, "PASS"):
-                late = (result["out"] or {}).get("timed_out")
-                held[name] = CHECKS_TIMED_OUT if late else "its acceptance checks didn't pass"
+        last = factory.landing._accept_last(tree, folder) or {}
+        if last.get("timed_out") and factory.landing._checks_now(folder, tree)[0]:
+            held[name] = CHECKS_TIMED_OUT
     left = [n for n in names if n not in held]
     if not left:
         return {"held": held, "landed": [], "results": results, "kinds": kinds}
@@ -1581,7 +1572,42 @@ def land_batch(main: Path, state: dict, names: list[str]) -> dict:
     if why := _failed(begin):
         return {"held": {**held, **dict.fromkeys(batch, f"train --begin: {why}")},
                 "landed": [], "results": results, "kinds": kinds}  # fmt: skip
+    if stopped := accept_checks(main, state, batch, (begin["out"] or {}).get("accept") or [],
+                                held, results):  # fmt: skip
+        results.append(run_step(main, list(TRAIN_COMMANDS["stop"]), main))
+        for name in batch:
+            held.setdefault(name, f"the train stopped at {stopped}")
+        return {"held": held, "landed": [], "results": results, "kinds": kinds}
     return train_ran(main, batch, held, results, kinds)
+
+
+def accept_checks(
+    main: Path, state: dict, batch: list[str], due: list[str], held: dict, results: list
+) -> str | None:
+    """The acceptance checks `train --begin` named (`due`, its `accept`: `landing.accept_due()`,
+    the land skill's rule too, 632 R5), each run once by `accept` in its change's worktree, in
+    that order, on the tree that will be committed (635 R1). A change whose checks don't pass is
+    held in 529's words, then ejected (`train --eject`, its fault the checks still due), so the
+    rest lands. The first eject refused, as `train --eject <NNN>: <why>`, its change held so,
+    for the caller to stop the train on: a change left in it would stop `train --run` at its
+    commit, a step autopilot can't take. Else None."""
+    failing = []
+    for name in [n for n in due if n in batch]:
+        tree = Path(state["changes"][name]["worktree"])
+        result = run_step(main, commands("accept", num=name.split("-")[0])[0], tree)
+        results.append(result)
+        out = result["out"] or {}
+        if _failed(result) or out.get("verdict") not in (None, "PASS"):
+            held[name] = CHECKS_TIMED_OUT if out.get("timed_out") else CHECKS_FAILED
+            failing.append(name)
+    for name in failing:
+        num = name.split("-")[0]
+        eject = [part.format(num=num) for part in TRAIN_COMMANDS["eject"]]
+        results.append(result := run_step(main, eject, main))
+        if why := _failed(result):
+            held[name] = f"train --eject {num}: {why}"
+            return held[name]
+    return None
 
 
 def train_ran(
@@ -1599,7 +1625,8 @@ def train_ran(
     run_out = ran["out"] or {}
     landed = list(run_out.get("landed") or [])
     for e in run_out.get("ejected") or []:
-        held[e["change"]] = f"ejected by the train: {e.get('reason')}"
+        # A hold `land_batch()` gave before the run keeps its words (635 R3).
+        held.setdefault(e["change"], f"ejected by the train: {e.get('reason')}")
     stopped = run_out.get("stopped")
     prs = {p["change"]: p for p in run_out.get("proposed") or []}
     proposed: dict[str, dict] = {}

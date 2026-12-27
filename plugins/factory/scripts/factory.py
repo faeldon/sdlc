@@ -13053,10 +13053,10 @@ def cmd_accept(root: Path, ident: str) -> int:
     `checks.md` itself. No skill's rule grants it, so the harness asks before a person's run; a
     landing train's loop runs it unasked only on a change as stacked whose checks
     `landing.checks_clearance()` clears: the commands the person's yes covered word for word, or
-    changed ones both the read-only list and the approver cleared; and autopilot before its
-    train. A loop's attempt carries its `By:` line (`_accept_by()`), so only a person's is counted
-    as a stop. Before
-    the landing's commit it records the landing step `checks` (`_record_land()`), for the board;
+    changed ones both the read-only list and the approver cleared; and autopilot after its train
+    begins, for the changes `train --begin`'s `accept` names (635). A loop's attempt carries its
+    `By:` line (`_accept_by()`), so only a person's is counted as a stop. Before the landing's
+    commit it records the landing step `checks` (`_record_land()`), for the board;
     after, `recheck`, its own step after the gate. Both after it holds an accept's weight in the
     machine's pool at `land` (355 R4): past the wait, a refusal with no attempt recorded (R8),
     only the wait's own row (359 R10)."""

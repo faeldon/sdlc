@@ -2904,7 +2904,8 @@ def _see_findings(root: Path, folder: Path) -> list[str]:
 
 def accept_due(root: Path, folder: Path, checks: list) -> bool:
     """Whether change `folder`'s acceptance checks must run before its landing commit, the one
-    rule `_land_readiness()` (its `before`) and `train --begin` (its `accept`) read (632 R5): it
+    rule `_land_readiness()` (its `before`), `train --begin` (its `accept`, 632 R5) and `train
+    --eject` (its checks fault, 635 R5) read: it
     has `checks`, isn't committed yet (`stage: test`, or a change shipped whose commit failed,
     316), and has no `PASS` from `_accept_state()` on its build as it stands."""
     if not checks:
