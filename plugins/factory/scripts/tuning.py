@@ -37,8 +37,17 @@ measured row whose `n` is below `TUNE_FEW` carries `"few": true`, a fact about `
 judgement fixed here: the skill proposes nothing from one. With no base branch, or no `Close` yet,
 every figure taken from history is unmeasured with that one reason.
 
+**The core keys (631).** `core` holds, for each of `CORE_TUNE_KEYS` (the `.sdlc/config.toml`
+keys that most decide how a factory run goes, which `/sdlc:setup tune` edits), the figures `sdlc.py
+tune` gives it, copied as they are, and `measured` while one of them is neither unmeasured nor
+taken over fewer than `TUNE_FEW` changes (`sdlc.py tune` marks no row `few`): read by running
+this version's `sdlc.py tune` once (`factory._sdlc()`), never by importing `sdlc.py` or reading
+`.sdlc/config.toml`. When it can't be run or read, `core` is null and
+`core_why` says why; the factory's own keys print as they would.
+
 It proposes, ranks and scores nothing: judgement is the skill's. Read-only: git reads and files
-alone, no agent, no host command, no network.
+alone, and the one run of `sdlc.py tune`, itself read-only; no agent, no host command, no
+network.
 
 The line between here and `factory.py` is a rule `tests/test_modules.py` holds: a function lives
 here when it is one of tuning's named entries or only code here calls it. `factory.py` loads this
@@ -84,6 +93,13 @@ ESCAPES_FIGURE = "escapes each reviewer let through"
 ESCAPES_WHY = "no run record holds them: run /sdlc-factory:eval to replay the reviewers on them"
 NO_CLOSE = "no change has closed here yet"
 NO_BASE = "no base branch: set [git] base in .sdlc/config.toml"
+# The core keys whose `sdlc.py tune` figures the factory's tune reports beside its own.
+CORE_TUNE_KEYS = (
+    "commands.check",
+    "commands.round_check",
+    "commands.land_rest",
+    "review.sensitive",
+)
 
 
 def tune(main: Path) -> tuple[dict | None, str | None]:
@@ -111,6 +127,7 @@ def tune(main: Path) -> tuple[dict | None, str | None]:
             "figures": figures.get(key, []),
         }  # fmt: skip
         keys.append(entry | ({"note": notes[key]} if key in notes else {}))
+    core, core_why = _core(main)
     return {
         "window": {
             "changes": len(changes), "of": TUNE_WINDOW, "factory": len(ran),
@@ -119,10 +136,38 @@ def tune(main: Path) -> tuple[dict | None, str | None]:
             "last": changes[0]["name"] if changes else None,
         },
         "keys": keys,
+        "core": core,
+        "core_why": core_why,
         "overall": overall,
         "max_runs": factory.max_runs(cfg),
         "warnings": [*warnings, *more],
     }, None  # fmt: skip
+
+
+def _core(main: Path) -> tuple[list[dict] | None, str | None]:
+    """`CORE_TUNE_KEYS`' figures from one run of `sdlc.py tune` in `main`, or None and why."""
+    code, data, said = factory._sdlc(["tune"], main, pinned=True)
+    if data is None:
+        first = said.strip().splitlines()[0] if said.strip() else "nothing"
+        return None, f"sdlc.py tune printed no JSON: {first}" if code == 0 else first
+    if code != 0:
+        return None, f"sdlc.py tune exited {code}"
+    rows = data.get("keys")
+    if not isinstance(rows, list):
+        return None, "sdlc.py tune's output has no keys"
+    by = {r.get("key"): r for r in rows if isinstance(r, dict)}
+    core = []
+    for key in CORE_TUNE_KEYS:
+        figures = by.get(key, {}).get("figures")
+        if not isinstance(figures, list):
+            return None, f"sdlc.py tune names no {key} with its figures"
+        measured = any(
+            isinstance(f, dict) and f.get("value") is not None and not f.get("few")
+            and "unmeasured" not in f and isinstance(f.get("n"), int) and f["n"] >= TUNE_FEW
+            for f in figures
+        )  # fmt: skip
+        core.append({"key": key, "figures": figures, "measured": measured})
+    return core, None
 
 
 def _settings(cfg: dict, auto: dict) -> list[tuple[str, object, object]]:

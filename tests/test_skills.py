@@ -3142,11 +3142,31 @@ def test_the_retro_points_to_tune_only_when_a_figure_argues_against_a_setting() 
                    "Read no tune output for it"):  # fmt: skip
         assert phrase in steps["2"], phrase
     assert "**Tune**" in steps["3"] and "`/sdlc:setup tune`" in steps["3"]
+    step7 = " ".join(steps["7"].split())
     assert (
         "When the process pass found a setting the figures argue against, end with: `<n> "
-        "setting(s) the figures argue against: run /sdlc:setup tune to see their figures and "
-        "propose values.`" in steps["7"]
+        "setting(s) the figures argue against: run <tunes> to see their figures and propose "
+        "values.`" in step7
     )
+
+
+def test_the_retro_points_to_the_factory_s_tune_for_its_keys() -> None:
+    """631: where the factory is in play, a figure the counts hold that argues against a
+    `.sdlc/factory.toml` value is a tune finding for `/sdlc-factory:tune`; the end line names the
+    tune each finding's key belongs to, and the retrospective runs neither."""
+    steps = {k: " ".join(v.split()) for k, v in _steps("retro").items()}
+    for phrase in ("only where `prose.factory_skills` is present",
+                   "`machine.slots`", "`land.moves`", "`land.batch`", "`rounds`",
+                   "tune: `/sdlc-factory:tune`"):  # fmt: skip
+        assert phrase in steps["2"], phrase
+    assert "`/sdlc-factory:tune` for a `.sdlc/factory.toml` key" in steps["3"]
+    assert (
+        "end with: `<n> setting(s) the figures argue against: run <tunes> to see their figures "
+        "and propose values.`, `<tunes>` naming `/sdlc:setup tune` for a `.sdlc/config.toml` key, "
+        "`/sdlc-factory:tune` for a `.sdlc/factory.toml` key, or both" in steps["7"]
+    )
+    text = " ".join(BY_ID["sdlc:retro"].read_text(encoding="utf-8").split())
+    assert "Run neither tune" in text
 
 
 def test_intent_proposes_what_a_change_serves_and_its_gate_names_it() -> None:

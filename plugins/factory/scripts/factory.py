@@ -13,12 +13,12 @@ frontmatter line a step moves.
 
 It never imports `sdlc.py`. Installed from the marketplace, each plugin is cached on its own, so
 it reads the change folder itself, the same way: frontmatter by line, edited by line, never
-round-tripped (`sdlc.py`'s `stamp_shipped` rule). For `fresh`, `upgrade` and landing alone it runs
-the `sdlc.py` of its own version, beside it (`sdlc_path()`), so ship, base, resolve, upgrade and
-close keep one implementation. And every run loads `run_records.py`, the one reader of a run's
-records, from beside that `sdlc.py`, through `sdlc_path()`, as it starts (495): core reads the
-records with the same module, so a record is parsed in one place. Without the `sdlc` of its own
-version beside it, no command runs.
+round-tripped (`sdlc.py`'s `stamp_shipped` rule). For `fresh`, `upgrade`, landing and `tune` it
+runs the `sdlc.py` of its own version, beside it (`sdlc_path()`), so ship, base, resolve, upgrade,
+close and core's tune figures keep one implementation. And every run loads `run_records.py`, the
+one reader of a run's records, from beside that `sdlc.py`, through `sdlc_path()`, as it starts
+(495): core reads the records with the same module, so a record is parsed in one place. Without
+the `sdlc` of its own version beside it, no command runs.
 
     uv run --script factory.py config
     uv run --script factory.py start 008 --for build

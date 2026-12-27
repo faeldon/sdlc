@@ -1168,7 +1168,9 @@ After a yes the seeds are committed first (`File <ids>`, by `inbox-commit`), the
 (`Refresh the sdlc setup for <plugin version>`, by `setup-commit`): two commits, neither pushed.
 With nothing worth changing it says so, asks nothing and writes nothing. A retrospective whose
 figures argue against a setting's value names the key, its value and the figure, and ends its
-report by pointing here; it never proposes the value itself.
+report by pointing here, or, for a `.sdlc/factory.toml` value, to `/sdlc-factory:tune`; it never
+proposes the value itself. `/sdlc-factory:tune` points here in turn for the core keys whose
+figures shape a factory run.
 
 ## `.sdlc/work/` and worktrees
 

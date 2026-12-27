@@ -1770,6 +1770,11 @@ in `LIGHTENS_REVIEW`, judged by its effect) starts `lightens review:`. After the
 subject, or through its pull request where `[git] land` is `"pr"`: the base branch's file is the
 one every run reads. A seed for code a setting needs, or a gap in the plugin, is a `/sdlc:idea`
 or `/sdlc:bug` line for you to type. `/sdlc:setup tune` tunes `.sdlc/config.toml` the same way.
+The core keys that most decide how a run goes (`[commands] check`, `round_check` and
+`land_rest`, and `[review] sensitive`) are its, not this skill's: `tune` runs `sdlc.py tune` once
+to report their figures beside the factory's own, as `core` (null, with `core_why`, when that
+run fails), and the skill's report ends naming `/sdlc:setup tune` and each of them with a measured
+figure. A retrospective whose counts argue against a `.sdlc/factory.toml` value points here.
 
 ## Autopilot
 

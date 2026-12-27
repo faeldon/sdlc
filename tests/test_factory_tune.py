@@ -20,6 +20,17 @@ from test_retro import _close, _config, _factory, _git, _repo
 
 tuning = factory.tuning
 SKILL = ROOT / "plugins" / "factory" / "skills" / "tune" / "SKILL.md"
+REAL_SDLC = factory._sdlc
+
+
+@pytest.fixture(autouse=True)
+def _no_core_run(monkeypatch) -> None:
+    """Every test but those of the core part runs no `sdlc.py tune`: each run of it is a process."""
+
+    def no_tune(args, cwd, **kw):
+        return (1, None, "not run here") if args[:1] == ["tune"] else REAL_SDLC(args, cwd, **kw)
+
+    monkeypatch.setattr(factory, "_sdlc", no_tune)
 
 
 def _run(root: Path, capsys) -> tuple[int, str, str]:
@@ -83,10 +94,12 @@ def _run_files(
 # ---------------------------------------------------------------- the output and the keys
 
 
-def test_tune_prints_a_key_a_line_and_writes_nothing(tmp_path: Path, capsys) -> None:
-    """R1: one JSON object, its parts `window`, `keys`, `overall`, `max_runs` and `warnings`, a
-    key or an `overall` row a line, read from the main checkout from any checkout; nothing in the
-    checkout, the git common dir or the refs changes."""
+def test_tune_prints_a_key_a_line_and_writes_nothing(tmp_path: Path, capsys, monkeypatch) -> None:
+    """R1: one JSON object, its parts `window`, `keys`, `core`, `core_why`, `overall`, `max_runs`
+    and `warnings`, a key or an `overall` row a line, read from the main checkout from any
+    checkout; nothing in the checkout, the git common dir or the refs changes, the one run of
+    `sdlc.py tune` included (631)."""
+    monkeypatch.setattr(factory, "_sdlc", REAL_SDLC)
     root = _repo(tmp_path)
     _factory(root, "001-reopen-drafts", _run_files())
     _close(root, "002-draft-titles")
@@ -105,11 +118,13 @@ def test_tune_prints_a_key_a_line_and_writes_nothing(tmp_path: Path, capsys) -> 
     assert code == 0, err
     assert state() == before
     data = json.loads(out)
-    assert list(data) == ["window", "keys", "overall", "max_runs", "warnings"]
+    assert list(data) == ["window", "keys", "core", "core_why", "overall", "max_runs", "warnings"]
+    assert data["core_why"] is None, data["core_why"]
+    assert [c["key"] for c in data["core"]] == list(tuning.CORE_TUNE_KEYS)
     lines = out.splitlines()
     assert lines[0].startswith('{"window": ')
     keys = [json.loads(ln.rstrip(",")) for ln in lines if ln.startswith('{"key": ')]
-    assert [k["key"] for k in keys] == [k["key"] for k in data["keys"]]
+    assert [k["key"] for k in keys] == [k["key"] for k in data["keys"] + data["core"]]
     assert data["window"]["changes"] == 2 and data["window"]["factory"] == 1
     assert data["max_runs"] == factory.max_runs(factory.load_config(root)[0])
 
@@ -523,6 +538,96 @@ def test_tune_notes_only_what_holds(tmp_path: Path, capsys) -> None:
     assert notes() == {}
 
 
+# ---------------------------------------------------------------- the core keys (631)
+
+MEASURED = {"figure": "gate seconds", "value": {"median": 40}, "n": 9, "of": "changes"}
+# As `sdlc.py tune` gives them: its rows never carry `few`, only their `n`.
+FEW = {"figure": "round checks", "value": 1, "n": tuning.TUNE_FEW - 1, "of": "changes"}
+AT_FEW = {"figure": "sensitive hits", "value": 2, "n": tuning.TUNE_FEW, "of": "changes"}
+UNMEASURED = {"figure": "landings", "value": None, "n": 0, "unmeasured": "no landing"}
+
+
+def _core_out(keys: list[dict]) -> dict:
+    return {"window": {}, "keys": keys, "overall": []}
+
+
+def test_tune_copies_the_core_keys_figures_from_sdlc_tune(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """631: `core` holds the four core keys, in order, each with the figures `sdlc.py tune` gave
+    it as they are, and `measured` while one of them is neither unmeasured nor taken over fewer
+    than `TUNE_FEW` changes, which `sdlc.py tune` doesn't mark itself; `sdlc.py tune`
+    is run once, pinned, from the main checkout; the core part neither reads nor writes
+    `.sdlc/config.toml`."""
+    root = _repo(tmp_path)
+    config = root / ".sdlc" / "config.toml"
+    before = config.read_bytes() if config.is_file() else None
+    given = {
+        "commands.check": [MEASURED, FEW],
+        "commands.round_check": [FEW, UNMEASURED],
+        "commands.land_rest": [],
+        "review.sensitive": [UNMEASURED, AT_FEW],
+    }
+    keys = [{"key": "git.base", "figures": [MEASURED]}]
+    keys += [{"key": k, "value": "x", "figures": f} for k, f in given.items()]
+    calls = []
+
+    def fake(args, cwd, *, pinned=False, **kw):
+        if args[0] != "tune":
+            return REAL_SDLC(args, cwd, pinned=pinned, **kw)
+        calls.append((args, Path(cwd).resolve(), pinned))
+        return 0, _core_out(keys), "{}"
+
+    monkeypatch.setattr(factory, "_sdlc", fake)
+    out = _tune(root, capsys)
+    assert calls == [(["tune"], root.resolve(), True)]
+    real_read = Path.read_text
+
+    def read_text(self, *a, **kw):
+        assert self.name != "config.toml", "the core part read .sdlc/config.toml itself"
+        return real_read(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    assert tuning._core(root) == (out["core"], None)
+    monkeypatch.setattr(Path, "read_text", real_read)
+    assert out["core_why"] is None
+    assert out["core"] == [
+        {"key": k, "figures": f, "measured": k in ("commands.check", "review.sensitive")}
+        for k, f in given.items()
+    ]
+    assert tuple(given) == tuning.CORE_TUNE_KEYS
+    assert (config.read_bytes() if config.is_file() else None) == before
+
+
+@pytest.mark.parametrize(
+    "said, why",
+    [
+        ((1, None, "no sdlc 9.9 beside this factory"), "no sdlc 9.9 beside this factory"),
+        ((0, None, "not json"), "sdlc.py tune printed no JSON"),
+        ((0, {"keys": "rows"}, "{}"), "sdlc.py tune's output has no keys"),
+        ((0, _core_out([{"key": "commands.check", "figures": []}]), "{}"),
+         "sdlc.py tune names no commands.round_check"),
+        ((1, {"refusals": ["config.toml won't parse"]}, "{}"), "sdlc.py tune exited 1"),
+    ],
+)  # fmt: skip
+def test_tune_s_core_part_is_null_with_why_when_sdlc_tune_can_t_be_read(
+    tmp_path: Path, capsys, monkeypatch, said, why
+) -> None:
+    """631: with no `sdlc.py`, a failed run or output that won't parse, `core` is null and
+    `core_why` says which; the factory's own keys print as they would."""
+    root = _repo(tmp_path)
+    _factory(root, "001-reopen-drafts", _run_files())
+    plain = _tune(root, capsys)
+    monkeypatch.setattr(
+        factory, "_sdlc",
+        lambda args, cwd, **kw: said if args[:1] == ["tune"] else REAL_SDLC(args, cwd, **kw),
+    )  # fmt: skip
+    out = _tune(root, capsys)
+    assert out["core"] is None
+    assert why in out["core_why"], out["core_why"]
+    assert out["keys"] == plain["keys"] and out["overall"] == plain["overall"]
+
+
 # ---------------------------------------------------------------- the commit (R14)
 
 
@@ -586,3 +691,21 @@ def test_tune_skill_writes_nothing_before_its_wait() -> None:
     assert {m.group(1).strip() for m in TUNE_CALL.finditer(side)} <= {
         "--commit --approved <approves>", "--commit --check",
     }  # fmt: skip
+
+
+CORE_LINE = (
+    "`<keys> have figures in sdlc.py tune: run /sdlc:setup tune to see them and propose values.`"
+)
+
+
+def test_tune_skill_points_to_setup_tune_for_the_core_keys() -> None:
+    """631: Step 0 names `core`; the report, and the stop with no edit, end naming
+    `/sdlc:setup tune` and the core keys `measured`, and nothing with none or a null `core`."""
+    text = " ".join(frontmatter.load(SKILL).content.split())
+    step0 = text.split("## Step 0")[1].split("## Step 1")[0]
+    assert "`core`" in step0 and "`core_why`" in step0
+    rule = "naming each key in `core` that is `measured`; with none, or `core` null, leave it out"
+    step4 = text.split("## Step 4")[1].split("## Out of scope")[0]
+    assert CORE_LINE in step4 and rule in step4
+    step1 = text.split("## Step 1")[1].split("## Step 2")[0]
+    assert "**With no edit to propose, print any seed and bug lines and Step 4's core line" in step1

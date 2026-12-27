@@ -33,6 +33,10 @@ when `.sdlc/factory.toml` won't parse: say so and stop.
 - **`guards_review`**: changing this key can lighten a review or a landing check.
 - **`note`**: a fact the value alone doesn't show. `max_runs` is worked out from `rounds` and
   `reviewers`, never set.
+- **`core`**: the `.sdlc/config.toml` keys that most decide how a run goes (the gate each round
+  and landing waits on, `review.sensitive`), each with the figures `sdlc.py tune` holds for it
+  and whether one is `measured`; `/sdlc:setup tune` edits them, never this skill. Null, with
+  `core_why` saying why, when `sdlc.py tune` couldn't be read.
 
 ## Step 1 — Draft
 
@@ -50,8 +54,8 @@ person asked about that key. Each proposal is one of:
 checked, here and in the question's preview. Judge the effect, not the key: a cheaper model on the
 approver reviews less; more `machine.slots` doesn't.
 
-**With no edit to propose, print any seed and bug lines, say so and stop**: it asks nothing and
-writes nothing. With an edit, ask the script what the commit would be:
+**With no edit to propose, print any seed and bug lines and Step 4's core line, say so and
+stop**: it asks nothing and writes nothing. With an edit, ask the script what the commit would be:
 
 ```bash
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py tune --commit --check
@@ -94,7 +98,9 @@ setup-commit`. If it refuses, say what it printed: the edit stays in the file, a
 ## Step 4 — Report
 
 Give the commit's subject and short `sha`. Then print each `/sdlc:idea` and `/sdlc:bug` line from
-Step 1. Every factory run reads the committed file from now on.
+Step 1. Every factory run reads the committed file from now on. End with `<keys> have figures in
+sdlc.py tune: run /sdlc:setup tune to see them and propose values.`, naming each key in `core`
+that is `measured`; with none, or `core` null, leave it out.
 
 ## Out of scope
 

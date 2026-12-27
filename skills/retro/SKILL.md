@@ -382,7 +382,11 @@ Each finding is one line: what it is, the evidence from Step 0 or 1, and its dis
    `metrics.stop_allowance`) is a finding naming the key, its value and the figure, whose
    disposition is tune: `/sdlc:setup tune`, never a seed and never a proposed value, since tune's
    own question decides. `[review]`'s depth stays with `rate`, above, as a seed. Read no tune
-   output for it, and a small `n` argues against nothing.
+   output for it, and a small `n` argues against nothing. The same holds for a value in
+   `.sdlc/factory.toml`, only where `prose.factory_skills` is present (`pipeline`'s slot waits
+   against `machine.slots`, its base moves against `land.moves`, its ejections against
+   `land.batch`, its share of runs at full depth against `rounds` and `[light]`), its disposition
+   tune: `/sdlc-factory:tune`. Run neither tune: each edits its own file behind its own question.
 4. **Product**, only when `product` isn't null. Whether the work is going where the users are,
    judged from `product.evidence` against each outcome's measure in the product doc. Score every
    open outcome in `product.items` the way the direction pass scores its items (done, dropped,
@@ -474,8 +478,9 @@ Every finding ends in exactly one of these, or it doesn't go in the report:
   retrospective's follow-through scores it. Don't open it: that skill has its own approval.
 - **Dropped**: with its reason, which goes under the direction doc's *Dropped findings*.
 - **Tune**: a setting the figures argue against (Step 2's process pass), shown with the key, its
-  value and the figure, and named in Step 7's end line for `/sdlc:setup tune` to propose a value
-  behind its own question. It writes nothing here.
+  value and the figure, and named in Step 7's end line for its tune to propose a value behind its
+  own question: `/sdlc:setup tune` for a `.sdlc/config.toml` key, `/sdlc-factory:tune` for a
+  `.sdlc/factory.toml` key. It writes nothing here.
 
 A finding that duplicates an open change (in `open`) or an existing seed is dropped, naming which.
 
@@ -605,8 +610,10 @@ in your host list: run sdlc.py hosts in a terminal to see them and add or exclud
 `harness.state` is `unmeasured`, end with: `No Claude Code snapshot: run sdlc.py harness in a
 terminal (free), or sdlc.py harness --probe (one paid call) to record its built-ins too.` When
 the process pass found a setting the figures argue against, end with: `<n> setting(s) the figures
-argue against: run /sdlc:setup tune to see their figures and propose values.`; with none, leave it
-out. Then stop.
+argue against: run <tunes> to see their figures and propose values.`, `<tunes>` naming
+`/sdlc:setup tune` for a `.sdlc/config.toml` key, `/sdlc-factory:tune` for a `.sdlc/factory.toml`
+key, or both, joined by `and`, by the files the findings' keys live in; with none, leave it out.
+Then stop.
 
 ## Out of scope
 
