@@ -1,0 +1,4 @@
+OPENED-BY: train 2026-12-27T22:57:38Z
+CAUSE: review
+KEPT: land-1: behaviour: .sdlc/work/642-evidence-informs-never-stops/checks.md (section *The citation judge is gone*, first line): the pattern includes `CITED_[A-Z_]+` and searches `scripts/`. `scripts/sdlc.py:13118-13154` defines `CITED_EXTS`, `CITED_TOKEN_RE`, `CITED_NAME_RE` and `CITED_LINE_RE`, which belong to the context-doc citation reader and have nothing to do with the evidence judge. Under a regex engine that supports `\b` (GNU, `-P`), `git grep` matches them, so the `!` fails and the check exits 1. On this macOS `git grep -E`, `\b` after the group matches nothing, so the check passes without testing anything. Either way it can't be trusted. Narrow it to `plugins/factory/scripts` plus the names that are really the judge's, and drop the `\b`.
+BASE-TREE: c47ddaab99377a7cca90bf6b452c22d539b17a07

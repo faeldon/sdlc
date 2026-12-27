@@ -34,6 +34,13 @@ build, the landing's question shows it, and its yes records it seen. It is neith
 decision nor a default: never a reason to escalate, never an `- ESCALATED: D<n>:` line, never a
 look, and never listed under *Decisions to confirm*.
 
+Beside the builder's report (`build/round-N.md`, `build/land-N.md` at a landing, where a resolver's
+report goes too) is its session's evidence record, `build/<kind>-<n>.evidence.md`, written by the
+script from the session's own stream: every command it ran, its exit, its pipe's stage exits when
+recorded, and its output's last lines. The report's `## Evidence` says in prose what was run; a
+claim in the report the record contradicts is a finding weighed like any other, named with the
+record's path, and never a refusal of how the report is worded.
+
 You have no shell. You judge from the files, the reviewers' findings and how they changed round to
 round.
 

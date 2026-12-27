@@ -931,26 +931,26 @@ build against the spec, and against the plan when there is one.
   approved spec. Round P is gated, reviewed against the spec and decided like any, its round limit
   counted from P. Nothing is moved by hand. A change is upgraded once and never back, and `fresh`
   holds an upgraded run where it is.
-- **Shown, not said.** Every builder report and resolver report ends with `## Evidence`: each
-  command its claims rest on, cited as `$ <command>`. The agent never copies an exit or output:
-  after each run, `agent` writes every shell call the session ran, from its own stream, into the
-  reply's evidence record (`build/round-<N>.evidence.md` and its kin), credentials redacted and
-  vouched for in the records ledger, and the script checks each citation against that record
-  (`evidence_problems()`), never the reply's own lines. A citation the check refuses is a stop, and
-  its mend names each one. A behaviour check has a record too, and is judged by it alone: its
-  `## Evidence` says in prose what it ran and what it showed, which the script never parses, and it
-  stops only when its record's latest run holds no command that started and gave an exit; its
-  failing command is its finding. A citation is matched by what ran, not by how it is worded: by
-  a call that is that command or holds it as one or more of its commands, whatever folder a `cd`
-  before it names.
-  The rules (whose exit a chain tells, a pipe stage's recorded exit, `set -o pipefail`, a `! `
-  citation, a run the harness refused before it started, a record never written) are
-  `scripts/evidence.py`'s docstring.
+- **Shown, not said.** Working, high-quality code matters more than a step that adds nothing to
+  it: proof of a claim is welcome, and never required, since proof is neither necessary nor
+  sufficient for working code. So the script shows what ran rather than asking an agent to prove
+  it. After each run, `agent` writes every shell call the session ran, from its own stream, into
+  the reply's evidence record (`build/round-<N>.evidence.md` and its kin), credentials redacted and
+  vouched for in the records ledger: each command, its exit, its pipe's stage exits when recorded,
+  and its output's last lines. The record is written for the reviewers and you. A builder report,
+  a resolver report and a behaviour check each end with `## Evidence` saying in prose what was run
+  and what it showed, which the script never parses; the code and test reviewers and the approver
+  read the record beside it, and a claim it contradicts is their finding, never a stop. The record
+  stops a report only when it can't be trusted (none written, or one the script didn't write) or
+  shows its session ran nothing (`evidence_problems()`): a behaviour check's latest run, or any of
+  a builder's runs, must hold a command that started and gave an exit, whatever the exit. The rules
+  are `scripts/evidence.py`'s docstring.
   A shell call is a `Bash` one, or a `PowerShell` one where Windows gives a session
-  that tool instead: each agent that runs commands lists both, the check reads both alike, and
+  that tool instead: each agent that runs commands lists both, the record reads both alike, and
   close counts each by its own name (`Bash:git:push`, `PowerShell:git:push`). A verdict or
   decision that follows prose is read where it stands (`opening()`). A reply
-  without its evidence, or holding answers the script can't read (verdict or decision lines that
+  whose session ran nothing or whose record can't be trusted, or holding answers the script can't
+  read (verdict or decision lines that
   disagree, none of them first, a reply with no verdict or decision line at all, or an arbiter's
   answers in another shape), goes back to the agent that wrote it once a round, a
   landing round included, and its new reply is written over the old; a second stops the run.
@@ -1066,7 +1066,7 @@ the train stacks it next.
 | `fix` | the builder's fix (`agent --task patch-fix`), gated again; a third red gate is a `stop` | `AGENT_TIMEOUT`, twice a round |
 | `review` | every full-depth reviewer's reply (`agent --task patch-review`), when the review is due | `AGENT_TIMEOUT`, the reviewers together |
 | `arbitrate` | a train's round alone: the arbiter's `reviews/patch-<k>/verified.md` (`agent --task patch-arbitrate`), when a reviewer asks for changes, weighed only for the build it read and as `agent` wrote it (`verified.build`) | `AGENT_TIMEOUT` |
-| `mend` | one mend of a reply whose evidence or verdict won't read, or of a train round's `verified.md` that won't (`agent --task patch-mend`) | `AGENT_TIMEOUT`, once a role a round |
+| `mend` | one mend of a reply whose session ran nothing, whose record can't be trusted or whose verdict won't read, or of a train round's `verified.md` that won't (`agent --task patch-mend`) | `AGENT_TIMEOUT`, once a role a round |
 | `done` | nothing: `patch-verdicts --record` wrote its done record and snapshot (a train's round, its arbiter's kept lines and `DONE-TREE:` too, and a pair's upper round `GATE: tip`, never gated but at the tip) | terminal |
 | `stop` | your next `/sdlc-factory:build NNN`: a third red gate, changes a review asked for (a person's round), a reply still unread after its mend, an agent's edit of `decisions.md` or `spec.md`, a record the script didn't write, or, a train's round, a loop or a term the landing didn't show; written as `build/patch-<k>.stop.md` | you |
 
@@ -1422,9 +1422,9 @@ sets a session's effort.
                                 ledger vouches for it, and one it doesn't is a stop for every
                                 reply
   runs/never-ran.jsonl          one JSON line for each citation a mend's stop refused as never
-                                ran: the mend, the reply, the citation, its shape and the calls
-                                the refusal named; written by agent, never vouched, and read only
-                                by the retrospective, so it decides nothing
+                                ran, in a change built before 642, when citations were judged:
+                                no longer written, never vouched, and read only by the
+                                retrospective, so it decides nothing
   runs/mended                   the mends and reasks agent filed, <role> <round> for a build's
                                 and <role> land-<n> for a landing's: one of each a role a round
   runs/mend-causes              each mend's runs/mended line, then its causes, comma-joined, for
@@ -1741,8 +1741,8 @@ off, pick its own agents' models or effort, or choose the command a UI review st
 committed on the base branch reaches every open change at once, its worktree made before it or not.
 `[evidence] redact` is for a host whose `[commands] check` refuses a pattern in its tracked text: a
 builder that greps for that pattern would otherwise leave it in its evidence record, which the
-change commits and no one may edit, and the landing's gate would go red on it. A citation of the
-command as it ran still matches its redacted run. A pattern that isn't a regular expression, or
+change commits and no one may edit, and the landing's gate would go red on it. A pattern that
+isn't a regular expression, or
 that matches the empty string, is a warning naming it in `config` and `start`, and is left out.
 The reply the record sits beside is filed with each match written the same way, as are
 autopilot's planner and intent-writer replies and a seed's spec draft, which owe no record (the
@@ -2061,10 +2061,10 @@ which `verdicts` reads as a `stop` whose way is `rerun`, yours. `start --for bui
 vouched `RERUN:` line, so the loop names the step again. A gate, check, precheck, landing or patch
 round's session is never stopped this way: a landing's loop has `train --cancel`.
 
-The evidence check (the session's calls read from its stream, the record `agent` writes, its
-redaction, a reply's citations, the refusals' words and `evidence_problems()`, the one judge)
-lives in `scripts/evidence.py`, loaded and bound the same way. Its docstring is the evidence
-rules: change a rule there, not here.
+The evidence record (the session's calls read from its stream, the record `agent` writes, its
+redaction, a pipe's stage exits, and `evidence_problems()`, the one judgement of it) lives in
+`scripts/evidence.py`, loaded and bound the same way. Its docstring is the record's rules: change a
+rule there, not here.
 
 The park (the host's busy answer, `runs/parked.md`, `park --wait` and `park --clear`) and `ready`'s
 list live in `scripts/parking.py`, loaded and bound the same way. Its docstring is the park's
@@ -2127,9 +2127,10 @@ calls. Its docstring is the reading's rules: change a rule there, not here.
 A few rules hold across those modules. A gate, build or accept record is read as a verdict only
 while the records ledger in the git common dir vouches for it (`vouched()`, `RECORDS_LEDGER`),
 which its writer appends to before it writes, so a record written in a worktree is never one. A
-reply's evidence is judged by `evidence_problems()` alone, against the record `agent` writes from
-the session's own stream (`build/*.evidence.md`, vouched), never the reply's own `exit:` lines.
-The one stop a run mends is a reply whose evidence fails, one holding verdict or decision lines
+reply's evidence is judged by `evidence_problems()` alone, from the record `agent` writes from
+the session's own stream (`build/*.evidence.md`, vouched), never the reply's own lines.
+The one stop a run mends is a reply whose session ran nothing or whose record can't be trusted,
+one holding verdict or decision lines
 that disagree, none of them first, or none at all, a READY decision that leaves an open default it
 may not carry to the landing, an ESCALATE with no reason the script reads, or a `verified.md` the
 script can't read: mended once a round for each role, a landing round counting as its own

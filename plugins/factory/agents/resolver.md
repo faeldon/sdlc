@@ -69,22 +69,14 @@ For each file: what you took from each side and why; where both sides changed th
 you combined them; and anything you couldn't keep, with which spec it leaves short. Then anything
 you noticed and left alone.
 
-**End it with `## Evidence`:** cite each command your claims rest on, as `$ <command>`, and cite a
-green run. The script reads each exit from your session, and its record keeps each command's exit
-and the last 20 lines of its output. Pipe what you like: a piped run counts for its command when
-your session's record holds the pipe's stage exits, which the factory records for a call it runs
-through its command wrapper, but not for one holding a comment, a heredoc, a loop or another
-compound command, `trap`, `set -v` or `alias`. They count only for the call's last pipeline, when
-it ran first, after a `;`, or after `&&` in a call that exited 0; elsewhere the check refuses the
-citation, saying they don't tell for it. Where it didn't record them, the check refuses the
-citation and says so; run that command again unpiped. A command before a `;`, or run in the
-background, still can't be read. A check whose success is a non-zero exit is cited negated:
-`! git grep -n "<old name>" -- docs`.
+**End it with `## Evidence`:** what you ran and what it showed, in prose: each command your claims
+rest on, named, with what it gave. The script reads none of it. It keeps its own record of your
+session beside the report, every command with its exit and the last 20 lines of its output, and
+the reviewers and the approver check your claims against it: a claim the record contradicts is
+their finding. The report stops only when the record shows your session ran nothing.
 
-````
+```
 ## Evidence
 
+`uv run pytest -q tests/test_drafts.py`: 12 passed.
 ```
-$ uv run pytest -q tests/test_drafts.py
-```
-````

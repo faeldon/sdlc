@@ -1750,6 +1750,13 @@ def _autonomy(home: Path, changes: list[dict]) -> tuple[dict, list[str]]:
             "seen_share": _share(get("looks", "seen"), looked),
             "n": looked,
         },
+        # The reviewers' findings that rest on an evidence record (642 R9), where a false claim
+        # of a report is caught now that no citation is judged.
+        "record_findings": {
+            "count": sum(c.get("record_findings") or 0 for _, c in found),
+            "changes": sum(1 for _, c in found if c.get("record_findings")),
+            "n": n,
+        },
     }, problems
 
 
@@ -3853,7 +3860,7 @@ def _autonomy_text(autonomy: dict | None, metrics: dict | None) -> str:
         f"person {auto['person']}, by autopilot {auto['autopilot']}, shipped {auto['shipped']}.",
         f"- Spurious stops: build {stops['build']}, landing {stops['landing']}, in "
         f"{stops['changes']} of {stops['n']} changes ({_num(stops['per_change'])} per change)"
-        f"{_stops_by(stops)}.",
+        f"{_stops_by(stops)}{_record_findings_text(a.get('record_findings'))}.",
         f"- Looks: seen {looks['seen']}, checked {looks['checked']}, accepted "
         f"{looks.get('accepted', 0)}, filed {looks.get('filed', 0)}, fixed "
         f"{looks.get('fixed', 0)}, open {looks['open']} (seen share "
@@ -3914,6 +3921,17 @@ def _stops_by(stops: dict) -> str:
             f"{sum(shapes.values())} citations: {listed(shapes) or 'none'}"
         )
     return text
+
+
+def _record_findings_text(found: dict | None) -> str:
+    """The spurious-stops line's clause for the reviewers' findings resting on an evidence record
+    (642 R9); empty for a report from before they were counted."""
+    if not found:
+        return ""
+    return (
+        f"; review findings resting on an evidence record: {found['count']} in "
+        f"{found['changes']} of {found['n']} changes"
+    )
 
 
 def _cost_text(cost: dict | None) -> str:

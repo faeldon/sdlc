@@ -212,7 +212,7 @@ run_records = _load_run_records()
 
 
 def _load_evidence():
-    """`evidence.py`, beside this file: the evidence check (292), its docstring the rules, kept
+    """`evidence.py`, beside this file: the evidence record (292), its docstring the rules, kept
     apart so a change to it needn't reopen this whole file. Loaded by path, never imported, and
     bound to a live view of this module's globals as `factory`. Loaded here, before any other
     name, since this module reads its words while it loads (`MEND_MARKERS`); it reads nothing of
@@ -1340,8 +1340,7 @@ def _evidence_table(table: object) -> tuple[dict, list[str]]:
 
 def evidence_redact(root: Path) -> tuple[re.Pattern, ...]:
     """The base branch's `[evidence] redact`, compiled, its bad patterns left out (`_evidence()`):
-    what `evidence.py` writes as `REDACTED` in a record, and in a citation before it is matched
-    against one, so the two never disagree. Empty when unset."""
+    what `evidence.py` writes as `REDACTED` in a record. Empty when unset."""
     return tuple(re.compile(p) for p in _evidence(root)[0]["redact"])
 
 
@@ -11585,36 +11584,16 @@ def _reask_prompt(
 
 
 # Each problem's marker and the cause it is (290 R3), the first that a problem holds naming it, so
-# a more specific marker comes before one it holds (`READ_NOT_RUN` before `CITED_NEVER_RAN`).
+# a more specific marker comes before one it holds (`RAN_NOTHING`'s words name the evidence record).
+# The causes a citation's stop gave (`read-cited`, `never-run`, `no-exit`, `red-run`, `part-run`,
+# `refused`, `hook-refused`) are no longer written (642): only a record from before holds them.
 MEND_MARKERS = (
     (run_records.NO_DECISION, "decision-lines"), (UNCARRIED, "uncarried-default"),
     (NO_REASON, "no-reason"),
     (NO_RISK, "no-reason"), (UNRUN_MARK, "unrun"), ("holds no VERDICT", "verdict-lines"),
     (NO_CHANGE_LINE, "change-lines"),
-    (evidence.EVIDENCE_NO_SECTION, "no-evidence"),
-    (evidence.EVIDENCE_CITES_NOTHING, "no-evidence"), (evidence.RAN_NOTHING, "no-evidence"),
-    (evidence.EVIDENCE_NO_RECORD, "no-record"),
-    (evidence.READ_NOT_RUN, "read-cited"), (evidence.CITED_REFUSED, "refused"),
-    (evidence.CITED_HOOK_REFUSED, "hook-refused"),
-    (evidence.CITED_NEVER_RAN, "never-run"), (evidence.CITED_NO_EXIT, "no-exit"),
-    (evidence.CITED_PART_RUN, "part-run"), (evidence.CITED_RED_RUN, "red-run"),
+    (evidence.RAN_NOTHING, "no-evidence"), (evidence.EVIDENCE_NO_RECORD, "no-record"),
 )  # fmt: skip
-
-
-def replaced_digest(target: Path, root: Path | None = None) -> str | None:
-    """The digest of the citations of the reply at `target` (`evidence.citations_digest()`),
-    which a mending session is about to write over (337 R6); None when it has no `## Evidence`
-    or can't be read. The reply was filed through `_placeholders()`, and, given `root`, each
-    citation is redacted by the base branch's `[evidence] redact` as the judge redacts it (354),
-    so its keys are the ones the judge computes."""
-    try:
-        cited = evidence.cited_commands(target.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError):
-        return None
-    if cited is None:
-        return None
-    shapes = evidence_redact(root) if root is not None else ()
-    return evidence.citations_digest([evidence._redacted(c, shapes) for c in cited])
 
 
 def mend_causes(role: str, problems: list[str]) -> list[str]:
@@ -11629,28 +11608,6 @@ def mend_causes(role: str, problems: list[str]) -> list[str]:
         for p in problems
     } or {"other"}
     return [c for c in run_records.MEND_CAUSE_NAMES if c in found]
-
-
-def never_ran_line(root: Path, folder: Path, mend: str, target: Path, finding: dict) -> str:
-    """One line of the never-ran record (490 R1, R3) for `finding`, a citation of the reply at
-    `target` its mend `mend` (its `runs/mended` line) answers (`evidence.never_ran_findings()`):
-    JSON on one line, the citation and each call named as the evidence record writes them,
-    through `_own_folder()` and `_placeholders()`, each credential shape and each match of the
-    base branch's `[evidence] redact` as `<redacted>`. Pure but for the base branch's config."""
-    shapes = evidence_redact(root)
-
-    def recorded(text: str) -> str:
-        redacted = evidence._redacted(text, shapes)
-        return _placeholders(_own_folder(redacted, folder.name), root)
-
-    row = {
-        "mend": mend,
-        "reply": target.relative_to(folder).as_posix(),
-        "cited": recorded(finding["cited"]),
-        "shape": finding["shape"],
-        "named": [recorded(n) for n in finding["named"]],
-    }
-    return json.dumps(row, ensure_ascii=False) + "\n"
 
 
 def mend_problems(
@@ -11669,9 +11626,9 @@ def mend_problems(
 
 def evidence_mend(problems: list[str], where: str) -> str:
     """The evidence mend's prompt for the reply at `where`, naming every problem found in it
-    (those starting with its path), joined by `; `, and no other reply's. A behaviour check's,
-    under `reviews/`, is the `behaviour-evidence` part, which asks for no citation: its record
-    alone is judged (563)."""
+    (those starting with its path), joined by `; `, and no other reply's. Neither part asks for a
+    citation (642): a builder's is `evidence`, a behaviour check's, under `reviews/`, the
+    `behaviour-evidence` part, which asks for its verdict line too (563)."""
     found = "; ".join(p for p in problems if p.startswith(where))
     if where.startswith("reviews/"):
         return prompt_part("mend", "behaviour-evidence", problems=found)
@@ -12019,21 +11976,8 @@ def cmd_agent(
     mending = task in ("mend", "land-mend", REASK, "land-reask", "patch-mend")
     # The patch round a patch task works on (456).
     patching = (patch_state(root, folder) or {}).get("round") if task in PATCH_TASKS else None
-    # And what it writes over, known by its citations' digest before it is gone, so the judge can
-    # tell a reply that repeats it (337 R6).
-    replaced = replaced_digest(target, root) if mending else None
     if mending:
         causes = mend_causes(role, mend_problems(root, folder, cfg, state, task, target))
-    # And each citation it refused as never ran, judged before the session writes over the reply
-    # (490 R1), for the retrospective alone.
-    never_ran = (
-        evidence.never_ran_findings(root, folder, target, role)
-        if mending
-        and role in evidence.EVIDENCE_ROLES
-        and "never-run" in causes
-        and target.is_file()
-        else []
-    )
     # A mend or reask of a reply whose session couldn't run its commands holds its session whole,
     # so it waits for room and none of its commands can be refused for it (419 R11).
     starved = (
@@ -12317,9 +12261,7 @@ def cmd_agent(
     # What the session ran, from its own stream, beside the reply that owes evidence for it: a
     # record that can't be written is noted in `runs/unrecorded`, and the reply stops (280).
     if role in evidence.EVIDENCE_ROLES and evidence.evidence_record(folder, target) is not None:
-        out["evidence"] = evidence._record_evidence(
-            root, folder, target, session, task, calls, replaced
-        )
+        out["evidence"] = evidence._record_evidence(root, folder, target, session, task, calls)
     # Whether a reviewer's session could run its commands, from its own stream: its line in
     # `runs/unrun` dropped, and added only when this run's session couldn't (419 R7).
     if role in run_records.REVIEWERS and task in (*reviewing, "mend", "land-mend"):
@@ -12338,10 +12280,6 @@ def cmd_agent(
         kind = f" {REASK}" if task in (REASK, "land-reask") else ""
         with (folder / run_records.MEND_CAUSES).open("a", encoding="utf-8", newline="\n") as f:
             f.write(f"{role} {rnd}{kind} {','.join(causes)}\n")
-        if never_ran:
-            with (folder / run_records.NEVER_RAN).open("a", encoding="utf-8", newline="\n") as f:
-                for finding in never_ran:
-                    f.write(never_ran_line(root, folder, f"{role} {rnd}{kind}", target, finding))
         with (folder / run_records.MENDED).open("a", encoding="utf-8", newline="\n") as f:
             f.write(f"{role} {rnd}{kind}\n")
     # The reply is filed for the person to read, and the run stops on the edit (276).

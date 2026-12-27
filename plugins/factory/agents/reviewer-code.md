@@ -31,6 +31,13 @@ A landing round's change is committed: read the diff its prompt names, from the 
 round rebased it onto, never one against the base branch as it is now, which may hold commits
 that landed since and aren't the change's.
 
+Beside the builder's report (`build/round-N.md`, `build/land-N.md` at a landing, where a resolver's
+report goes too) is its session's evidence record, `build/<kind>-<n>.evidence.md`, written by the
+script from the session's own stream: every command it ran, its exit, its pipe's stage exits when
+recorded, and its output's last lines. The report's `## Evidence` says in prose what was run; a
+claim in the report the record contradicts is a finding weighed like any other, named with the
+record's path, and never a refusal of how the report is worded.
+
 Read the tests before the code; they show what the builder meant.
 
 The repo's gate is the script's, not yours. It is the base branch's `[commands] check`, or on a

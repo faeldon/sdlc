@@ -350,36 +350,22 @@ AUTOPILOT_NAMES = {
     "write_summary",
 }
 
-# 292 R1: the evidence check: the session's calls read from its stream, the record `agent` writes,
-# its redaction, a reply's citations, the refusals' words and `evidence_problems()`'s judgement.
+# 292 R1: the evidence record: the session's calls read from its stream, the record `agent`
+# writes, its redaction, and `evidence_problems()`'s one judgement of it (642: the record alone).
 EVIDENCE_NAMES = {
     "EVIDENCE", "EXIT_RE", "RUNS_THE_CHANGE", "EVIDENCE_ROLES", "UNRECORDED",
     "EVIDENCE_TAIL", "EVIDENCE_WIDTH", "EVIDENCE_INDENT", "EVIDENCE_NOTE",
     "REPLY_RE", "RECORD_EXIT_RE", "REDACTED", "SECRET_NAME", "SECRET_SHAPES",
     "_redacted", "redacted_calls", "_record_evidence", "_note_unrecorded", "unrecorded",
     "evidence_record", "_indented", "evidence_run_text", "read_evidence_record",
-    "write_evidence_record", "REPLACED", "citations_digest",
-    "_command_key", "BARE_CLONE", "BARE_CLONE_RE", "_cloned", "HEREDOC_RE", "_still_open",
-    "cited_commands",
-    "_heredoc_end", "command_parts",
-    "_pipefail", "_piped", "_part_exit", "NEGATED", "_expected_run", "_flipped",
-    "EVIDENCE_NO_SECTION", "EVIDENCE_CITES_NOTHING", "EVIDENCE_NO_RECORD",
-    "CITED_NEVER_RAN", "CITED_NO_EXIT", "CITED_PART_RUN", "CITED_RED_RUN",
-    "CITED_REFUSED", "REFUSED_BEFORE_RUN", "NOT_EXECUTED", "_refused",
-    "_not_executed",
-    "FILE_READERS", "READ_NOT_RUN", "_reads_a_file", "evidence_problems",
+    "write_evidence_record", "HEREDOC_RE", "_heredoc_end", "command_parts",
+    "EVIDENCE_NO_RECORD", "RAN_NOTHING", "REFUSED_BEFORE_RUN", "NOT_EXECUTED", "_refused",
+    "_not_executed", "evidence_problems", "_judged",
     "EXIT_CODE_RE", "ECHO_EXIT_RE", "_result_text", "session_calls", "_read_result",
-    # 490: one judgement, its never-ran findings and their shapes.
-    "_judged", "_problem", "never_ran_findings", "SHAPE_INSIDE", "SHAPE_PIPE", "SHAPE_CHAIN",
-    "SHAPE_CD", "SHAPE_ALIKE", "SHAPE_UNSEEN", "_never_ran_shape",
-    # 550: the readings a citation's run is looked up by.
-    "BACKSLASHES_RE", "_unescaped", "Run", "_keys", "_rows", "_run_in", "_named", "LEADING_CD_RE",
-    "_bare_cd", "_chain", "_found", "SEPARATOR_RE", "_nested", "_inside_run", "WORD_EDGE",
-    "_unread_run", "_wrong",
-    # 607: a pipe's stage exits, captured, kept in the record and judged by.
+    # 607: a pipe's stage exits, captured and kept in the record.
     "stage_key", "CAPTURE_PROBE", "TRAP_RE", "READING_RE", "capture_joiner", "STAGE_LINE_RE",
     "_agrees", "staged_calls", "STAGES_FIELD", "RECORD_STAGES_RE", "COMPOUND_WORDS",
-    "_final_start", "_compound", "_final_stages",
+    "_final_start", "_compound",
 }  # fmt: skip
 
 # 293 R1: the park (the host's busy answer, the record and its two moves) and readiness.
@@ -1130,12 +1116,12 @@ def test_evidence_reaches_only_its_named_factory_names() -> None:
 
 
 def test_the_evidence_docstring_holds_the_rules() -> None:
-    """292 R9: the module's docstring is the evidence rules' contract: the section and its
-    citations, the record's redaction, a pipe's exit, the negation, the note of a record never
-    written, and who runs the change."""
+    """292 R9, 642 R12: the module's docstring is the record's contract: the prose section it
+    sits beside, the record's redaction and paths, its vouching and the note of a record never
+    written, a pipe's stage exits, who runs the change, and the one judgement, ran nothing."""
     doc = " ".join((ast.get_docstring(_tree(EVIDENCE_PY)) or "").split())
-    rules = ("## Evidence", "$ <command>", "<redacted>", "pipefail", "`! `", "runs/unrecorded",
-             "RUNS_THE_CHANGE", "<path-to-clone>")  # fmt: skip
+    rules = ("## Evidence", "<redacted>", "[evidence] redact", "<path-to-clone>", "runs/unrecorded",
+             "Stages:", "RUNS_THE_CHANGE", "RAN_NOTHING", "never parses")  # fmt: skip
     missing = [rule for rule in rules if rule not in doc]
     assert not missing, f"evidence.py's docstring lacks {missing}"
 
@@ -2993,13 +2979,6 @@ def test_preview_cut_keeps_forty_lines(script: Path) -> None:
     assert cut == forty + "\n… 1 more line in a/b.md"
     cut = mod._preview_cut(forty + "\nline 41\nline 42", None)
     assert cut == forty + "\n… 2 more lines, shown above"
-
-
-def test_the_evidence_marks_are_the_factorys() -> None:
-    """305: the mark the evidence check reads a checkout by is the one `_placeholders()`
-    writes."""
-    factory = _load("factory_clone_mark", FACTORY_PY)
-    assert factory.evidence.BARE_CLONE == factory.run_records.CLONE_MARK
 
 
 def test_the_bands_figures_are_autopilots(tmp_path) -> None:

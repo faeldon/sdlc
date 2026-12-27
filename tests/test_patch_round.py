@@ -11,6 +11,7 @@ import uuid
 from pathlib import Path
 
 import pytest
+import test_evidence_record as evidence_tests
 import test_train as trains
 from factory_helpers import (
     NAME,
@@ -595,6 +596,49 @@ def test_every_patch_step_has_a_readme_row() -> None:
     assert len(table) == 3, "the README marks its patch table"
     rows = re.findall(r"^\| `([a-z]+)` \|", table[1], re.M)
     assert rows == list(factory.PATCH_STEPS), rows
+
+
+# ---------------------------------------------------------------- 642: citations stop nothing
+
+
+def _patch_report(root: Path, text: str, calls: list[dict]) -> Path:
+    """Patch round 1's builder report, `text`, with a vouched record of `calls`."""
+    path = factory.patch_path(_folder(root), 1, "report")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    factory.evidence.write_evidence_record(root, _folder(root), path, "s-1", "patch", calls)
+    return path
+
+
+@pytest.mark.parametrize("cause", sorted(evidence_tests.FORMER_CAUSES))
+def test_a_patch_report_is_never_stopped_for_its_citations(tmp_path, capsys, cause) -> None:
+    """642 R2: a patch round's builder report whose record holds a call that started and gave an
+    exit goes on to `gate` whatever its `## Evidence` cites, each case a former cause's."""
+    root = _ready(tmp_path)
+    assert _patch(root, capsys)[0] == 0
+    text, calls = evidence_tests._former(cause)
+    _patch_report(root, text, calls)
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["mend"], out["problems"]) == ("gate", [], []), out
+
+
+def test_a_patch_report_whose_session_ran_nothing_is_mended(tmp_path, capsys) -> None:
+    """642 R3: a patch round's builder report whose record holds no call that started and gave an
+    exit is a `mend` for the builder, naming `RAN_NOTHING` and the record, its cause
+    `no-evidence`."""
+    root = _ready(tmp_path)
+    assert _patch(root, capsys)[0] == 0
+    background = {"command": "./check.sh", "exit": None, "why": "it ran in the background",
+                  "output": ""}  # fmt: skip
+    _patch_report(root, "Patched.\n\n## Evidence\n\nIt passed.\n", [background])
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["mend"]) == ("mend", ["builder"]), out
+    [problem] = out["problems"]
+    assert problem == (
+        f"build/patch-1.md: {factory.evidence.RAN_NOTHING}, by its evidence record, "
+        "build/patch-1.evidence.md"
+    ), problem
+    assert factory.mend_causes("builder", out["problems"]) == ["no-evidence"]
 
 
 # ---------------------------------------------------------------- R15, R16

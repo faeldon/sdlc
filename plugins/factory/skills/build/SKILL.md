@@ -452,8 +452,8 @@ the rest. Tell the person any `disagree` line and its change; take no step.
      and leave it at `stage: build`; the other changes run on. Whatever stopped it, never patch a
      verdict in, and never reset a commit. **A stop whose
      `way` is `mend` is the one kind this run can mend itself,** once for each role its `mend`
-     names: a missing `## Evidence`, a cited command that doesn't hold, a reviewer's verdict lines
-     that disagree, or another reply not in its shape. The agent is asked for the reply again:
+     names: a report whose session ran nothing or whose evidence record is missing, a reviewer's
+     verdict lines that disagree, or another reply not in its shape. The agent is asked for the reply again:
 
      ```bash
      uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py agent <NNN> --task mend --role <a role in mend>

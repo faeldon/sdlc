@@ -2461,10 +2461,10 @@ def test_the_script_gates_each_build_before_any_reviewer() -> None:
 
 
 def _evidence_commands(prompt: str) -> list[str]:
-    """The `$` lines of the fenced `## Evidence` example an agent's prompt shows: its own `$`
-    lines fenced inside it (402), the example fenced in four backticks around them."""
-    example = prompt.split("````\n## Evidence\n", 1)[1].split("````", 1)[0]
-    return [line[2:] for line in example.splitlines() if line.startswith("$ ")]
+    """The commands the fenced `## Evidence` example an agent's prompt shows names, each in
+    backticks in its prose (642: no `$ ` line)."""
+    example = prompt.split("```\n## Evidence\n", 1)[1].split("```", 1)[0]
+    return re.findall(r"`([^`]+)`", example)
 
 
 def test_the_builder_leaves_the_whole_suite_to_the_gate() -> None:
@@ -2521,9 +2521,9 @@ def test_the_resolver_runs_the_conflicts_tests_and_check_for_a_full_run() -> Non
 
 
 def test_what_runs_the_change_shows_its_evidence_and_never_runs_checks() -> None:
-    """The builder and the behaviour check end every reply with `## Evidence`, `$` lines the
-    script checks against the session (244 R12); the behaviour check reads checks.md and never
-    runs it, since an agent may have written those commands and `accept` runs them only under a
+    """The builder and the behaviour check end every reply with `## Evidence`, in prose since 642,
+    which the script never parses (244 R12); the behaviour check reads checks.md and never runs
+    it, since an agent may have written those commands and `accept` runs them only under a
     person's prompt."""
     builder = (FACTORY / "agents" / "builder.md").read_text(encoding="utf-8")
     assert "**End it with `## Evidence`:**" in builder
@@ -2531,13 +2531,14 @@ def test_what_runs_the_change_shows_its_evidence_and_never_runs_checks() -> None
     assert "## checks.md: read, never run" in behaviour
     assert "**Never run\nthem yourself**" in behaviour or "**Never run them yourself**" in behaviour
     assert "End with `## Evidence`" in behaviour and "[commands] check" in behaviour
-    assert "as `$ <command>`" in " ".join(builder.split()), "244 R12, 550 R15"
+    assert "$ <command>" not in builder and "in prose" in " ".join(builder.split()), "642 R10"
     assert "$ <command>" not in behaviour, "563: its record alone is judged"
     assert "- PREEXISTING:" in behaviour and "never raise a settled point again" in behaviour
     build = frontmatter.load(BY_ID["sdlc-factory:build"]).content
     stop = " ".join(build.split("**`stop`**")[1].split("## Step 4")[0].split())
     assert "is the one kind this run can mend itself,** once" in stop
-    assert "a missing `## Evidence`" in stop and "a reviewer's verdict lines that disagree" in stop
+    assert "a report whose session ran nothing or whose evidence record is missing" in stop
+    assert "a reviewer's verdict lines that disagree" in stop
     assert "Never write the evidence or the verdict yourself" in stop, (
         "the agent re-runs; the session never fakes it"
     )

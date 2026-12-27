@@ -4371,6 +4371,45 @@ def test_retro_autonomy_splits_never_ran(tmp_path: Path) -> None:
     assert list(never["by_shape"]) == ["cd", "pipe", "chain"], "a tie in the tuple's order"
 
 
+RESTS_ON_RECORD = "- CHANGE: build/round-1.evidence.md: run 2's pytest exited 1, not 0\n"
+ELSEWHERE = "- CHANGE: build/round-1.md:4: the report names the wrong test\n"
+
+
+def test_autonomy_counts_read_the_findings_that_rest_on_a_record() -> None:
+    """642 R9: `record_findings` counts a reviewer's `- CHANGE:` lines naming an evidence record,
+    across every `reviews/*/<role>.md`, never the arbiter's `verified.md`, nor a line naming
+    another path; a change with none, one closed before 642 among them, counts 0."""
+    fr = sdlc.run_records
+    files = {
+        "decision.md": READY,
+        "reviews/round-1/code.md": f"VERDICT: CHANGES\n{RESTS_ON_RECORD}{ELSEWHERE}",
+        "reviews/round-2/test.md": "VERDICT: CHANGES\n- CHANGE: see build/round-2.evidence.md\n",
+        "reviews/land-1/code.md": f"VERDICT: CHANGES\n{ELSEWHERE}",
+        "reviews/round-1/verified.md": f"- KEPT: code: C1: the record shows it\n{RESTS_ON_RECORD}",
+        "build/round-1.md": RESTS_ON_RECORD,
+    }
+    assert fr.autonomy_counts(*_run(files))["record_findings"] == 2
+    plain = fr.autonomy_counts(*_run({"decision.md": READY}))
+    assert plain["record_findings"] == 0
+
+
+def test_retro_autonomy_sums_the_findings_that_rest_on_a_record(tmp_path: Path) -> None:
+    """642 R9: `autonomy.record_findings` sums the window's: `count`, the `changes` holding any,
+    and `n`, the factory changes read; the spurious-stops line states it."""
+    root = _repo(tmp_path)
+    _factory(root, "001-keep-one-draft", {
+        "decision.md": READY,
+        "reviews/round-1/code.md": f"VERDICT: CHANGES\n{RESTS_ON_RECORD}",
+        "reviews/round-1/test.md": f"VERDICT: CHANGES\n{RESTS_ON_RECORD}{ELSEWHERE}",
+    })  # fmt: skip
+    _factory(root, "002-draft-titles", {"decision.md": READY})
+    found = _autonomy(root)["record_findings"]
+    assert found == {"count": 2, "changes": 1, "n": 2}, found
+    text = sdlc.retro._autonomy_text(_autonomy(root), None)
+    [line] = [x for x in text.splitlines() if x.startswith("- Spurious stops:")]
+    assert "review findings resting on an evidence record: 2 in 1 of 2 changes" in line, line
+
+
 def test_autonomy_text_names_never_ran() -> None:
     """490 R13: the spurious-stops line adds the never-ran split by role and by shape when the
     window has a never-run mend, and reads as before with none, or in a report from before."""

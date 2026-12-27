@@ -82,9 +82,14 @@ MEND_CAUSE_NAMES = (
     "refused", "copied", "hook-refused", "change-lines", "unrun", "other",
 )  # fmt: skip
 # Each citation a mend refused as never ran (490): one JSON line, `mend` its `MENDED` line and
-# `shape` one of `NEVER_RAN_SHAPES`.
+# `shape` one of `NEVER_RAN_SHAPES`. Written only before 642, when citations were judged; read for
+# the changes that hold it.
 NEVER_RAN = Path("runs") / "never-ran.jsonl"
 NEVER_RAN_SHAPES = ("inside", "pipe", "chain", "cd", "alike", "unseen")
+# A reviewer's reply in a change's folder, `reviews/<round>/<role>.md`, and a path its finding
+# names that is an evidence record (642 R9): where a claim the record contradicts is found now.
+REVIEW_REPLY_RE = re.compile(r"^reviews/[^/]+/([a-z-]+)\.md$")
+EVIDENCE_PATH_RE = re.compile(r"\S\.evidence\.md\b")
 BUILDER_SESSIONS = Path("runs") / "builder.sessions"
 SESSIONS = ".sessions"
 # A Tier 2's spec-writer: its sessions, one id a line, each added as it starts, and the draft it
@@ -2530,7 +2535,9 @@ def autonomy_counts(show, listing) -> dict | None:
     retrospective's `asked` sums (blocking lines answered, defaults kept or changed, looks seen or
     checked) by the role of the source (`RENAMED` applied), its round (`first` or `later`) and the
     line's reason (`ledger_reasons()`, `look` for a look), each `unknown` where the line doesn't
-    say (442). None for a change built by hand (no `decision.md`). Never raises."""
+    say (442). `record_findings` (642 R9): the reviewers' `- CHANGE:` lines naming an evidence
+    record (`_record_findings()`). None for a change built by hand (no `decision.md`). Never
+    raises."""
     decision = show(DECISION_FILE)
     if decision is None:
         return None
@@ -2630,7 +2637,23 @@ def autonomy_counts(show, listing) -> dict | None:
         "autopilot_calls": _autopilot_calls(show(AUTOPILOT_NOTES.as_posix()) or "", by_id),
         "asked_roles": splits["roles"], "asked_rounds": splits["rounds"],
         "asked_reasons": splits["reasons"], "never_ran": _never_ran(show, never),
+        "record_findings": _record_findings(show, listing),
     }  # fmt: skip
+
+
+def _record_findings(show, listing) -> int:
+    """`autonomy_counts()`'s `record_findings` (642 R9): every reviewer's `- CHANGE:` line
+    (`CHANGE_RE`), in each `reviews/<round>/<role>.md` but the arbiter's `verified.md`, whose text
+    names an evidence record (`EVIDENCE_PATH_RE`). 0 for a change with none. Never raises."""
+    found = 0
+    for rel in (listing("reviews") or "").splitlines():
+        m = REVIEW_REPLY_RE.match(rel)
+        if not m or m.group(1) == "verified":
+            continue
+        for line in (show(rel) or "").splitlines():
+            change = CHANGE_RE.match(line)
+            found += bool(change and EVIDENCE_PATH_RE.search(change.group(1)))
+    return found
 
 
 def _never_ran(show, never: dict[str, str]) -> dict:

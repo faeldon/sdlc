@@ -1,0 +1,9 @@
+# Decisions
+
+- [x] D1 (builder round 1, default): R5 says four behaviour tests pass "with their assertions unchanged", but two of them also assert the builder's side of the citation judge, which R1, R10 and R12 remove. I kept every behaviour-check assertion word for word and changed only the builder halves: one call to the removed `never_ran_findings` and one builder citation stop are gone, and the builder mend's "Run each command named again" is now asserted absent. Going ahead with this unless told otherwise. → settled by the approver: The spec answers it. R1, R10 and R12 require removing the builder's citation judge and its "Run each command named again" mend, while R5 is about the behaviour role's assertions. The code reviewer, the test reviewer and the behaviour check all confirm the behaviour assertions are kept word for word and only the builder halves changed.
+  - OPTION: keep the behaviour assertions, change the builder halves — the behaviour check stays pinned as R5 asks, and R1, R10 and R12 hold; R5's wording is met for the behaviour role alone
+  - OPTION: leave both tests exactly as they were — meets R5's words, but keeps `never_ran_findings` and the "Run each command named again" mend, against R1, R10 and R12
+  - OPTION: split each into a behaviour test and a builder test — same result as the first, with more test renames
+  - WHY: R5 is about the behaviour role, so its assertions are the ones to keep word for word
+  - REASON: spec
+- [x] D2 (behaviour round 1, finding): Decision D1 in `decisions.md` is unanswered and still open. R5 says four behaviour tests pass "with their assertions unchanged", but the builder changed the builder-side halves of two of them. The behaviour assertions are kept word for word. The change is consistent with R1, R10 and R12, so I don't count it as a failure. The person should still see it at landing. → decided: seen at landing

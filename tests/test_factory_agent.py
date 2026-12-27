@@ -522,8 +522,8 @@ def test_each_agent_run_records_its_figures_and_a_resume_is_not_counted_twice(
     assert sessions == session + "\n", "one id a line, as measuring reads it"
 
     # The mend resumes the builder, whose total so far is 0.75: 0.25 more, never 1.25. It mends
-    # only a report `verdicts` names: here one without its evidence.
-    (folder / "build" / "round-1.md").write_text("Built, no evidence.\n", encoding="utf-8")
+    # only a report `verdicts` names: here one whose evidence record is gone.
+    (folder / "build" / "round-1.evidence.md").unlink()
     monkeypatch.setenv("FAKE_CLAUDE_FIGURES", _figures(0.75, tokens_in=20))
     code, out = _run(capsys, factory.cmd_agent, worktree, "008", "mend", "builder", None)
     assert code == 0 and out["session"] == session
@@ -836,8 +836,8 @@ def test_an_agent_runs_as_its_own_session_in_the_worktree_and_files_its_reply(
     assert pairs["--session-id"] == session[0] == out["session"]
 
     # A mend resumes the same builder, with its context, and writes over the report it mends:
-    # one `verdicts` names, here a report without its evidence.
-    (folder / "build" / "round-1.md").write_text("Built, no evidence.\n", encoding="utf-8")
+    # one `verdicts` names, here a report whose evidence record is gone.
+    (folder / "build" / "round-1.evidence.md").unlink()
     code, out = _run(capsys, factory.cmd_agent, worktree, "008", "mend", "builder", None)
     assert code == 0 and claude()[-1]["argv"][-2:] == ["--resume", session[0]]
     assert (folder / "runs" / "builder.sessions").read_text().split() == session
@@ -2227,34 +2227,6 @@ def _stop(folder: Path, cause: str) -> tuple[str, list[str]]:
         (folder / "build").mkdir(parents=True, exist_ok=True)
         (folder / report).write_text("Built it.\n" + EVIDENCE, encoding="utf-8", newline="\n")
         return "builder", judged(report, "builder")
-    if cause == "read-cited":
-        # R4: the gate record read with Read, then cited as run (2026-12-07-5): the builder's now,
-        # since a behaviour check's citations are never read (563).
-        gate = f"cat .sdlc/work/{NAME}/build/round-1.gate.md"
-        _cited(folder, report, gate, [_call("uv run pytest -q tests/test_a.py")])
-        return "builder", judged(report, "builder")
-    if cause == "never-run":
-        _cited(folder, report, "uv run pytest -q tests/test_a.py", [_call("./check.sh")])
-        return "builder", judged(report, "builder")
-    if cause == "no-exit":
-        _cited(folder, report, "./check.sh", [_call("./check.sh", None)])
-        return "builder", judged(report, "builder")
-    if cause == "refused":
-        # 322 R7: every run of it refused by the harness before it started (2026-12-08-19).
-        why = "The server-side auto mode classifier gave no verdict for Bash: another call"
-        _cited(folder, report, "./check.sh", [{**_call("./check.sh", None), "why": why}])
-        return "builder", judged(report, "builder")
-    if cause == "hook-refused":
-        # 402: a `PreToolUse` hook refused its one run, and it is cited plainly.
-        why = "PreToolUse:Bash hook error: the guard refuses it"
-        _cited(folder, report, "./check.sh", [{**_call("./check.sh", None), "why": why}])
-        return "builder", judged(report, "builder")
-    if cause == "red-run":
-        _cited(folder, report, "./check.sh", [_call("./check.sh", 1)])
-        return "builder", judged(report, "builder")
-    if cause == "part-run":
-        _cited(folder, report, "./check.sh", [_call("./check.sh | tail -3")])
-        return "builder", judged(report, "builder")
     if cause == "verdict-lines":
         return "code", [factory._no_verdict(1, "code")]
     if cause == "change-lines":
@@ -2288,14 +2260,20 @@ def _stop(folder: Path, cause: str) -> tuple[str, list[str]]:
     return "arbiter", factory.read_verified(path, 1, reviews)[1]
 
 
+# The causes only an earlier change's record holds: `copied` since 550, and since 642 every cause a
+# citation's stop gave, which no stop gives now.
+PAST_CAUSES = (
+    "copied", "read-cited", "never-run", "no-exit", "red-run", "part-run", "refused", "hook-refused"
+)  # fmt: skip
+
+
 @pytest.mark.portable
-# 550 R14: `copied` is a cause only an earlier change's record holds.
 @pytest.mark.parametrize(
-    "cause", [c for c in factory.run_records.MEND_CAUSE_NAMES if c not in ("copied", "other")]
+    "cause", [c for c in factory.run_records.MEND_CAUSE_NAMES if c not in (*PAST_CAUSES, "other")]
 )
 def test_each_mend_cause_comes_from_its_own_stop(tmp_path, cause) -> None:
     """290 R3, R4: each problem a mend answers, made by the real function that makes it, is named
-    by its own cause; a citation of a file read with Read is `read-cited`, never `never-run`."""
+    by its own cause."""
     folder = _change(tmp_path) / ".sdlc" / "work" / NAME
     role, problems = _stop(folder, cause)
     assert problems and all(problems), (cause, problems)
@@ -2309,14 +2287,12 @@ def test_a_mend_cause_of_no_known_shape_is_other() -> None:
     assert factory.mend_causes("builder", ["build/round-1.md: something new"]) == ["other"]
     assert factory.mend_causes("builder", []) == ["other"]
     assert factory.mend_causes("arbiter", []) == ["other"]
-    exit_ = "build/round-1.md: `a`: its last run has no exit (x)"
+    ran = f"build/round-1.md: {factory.evidence.RAN_NOTHING}, by its evidence record, x"
+    forged = "build/round-1.md: its evidence record, x, isn't one the script wrote: y"
+    assert factory.mend_causes("builder", [forged, ran, forged]) == ["no-evidence", "no-record"]
+    # 642: a citation's refusal, which no stop says now, is no cause of its own.
     never = "build/round-1.md: `b`: the session never ran it"
-    assert factory.mend_causes("builder", [exit_, never, exit_]) == ["never-run", "no-exit"]
-    refused = (
-        f"build/round-1.md: `c`: {factory.evidence.CITED_REFUSED} (Permission for this action was "
-        "denied): run it again in a response of its own, with no other call beside it"
-    )
-    assert factory.mend_causes("builder", [refused]) == ["refused"], "322 R7"
+    assert factory.mend_causes("builder", [never]) == ["other"]
 
 
 @pytest.mark.portable
@@ -2333,7 +2309,7 @@ def test_a_mend_records_its_cause_beside_its_line(tmp_path, capsys, monkeypatch)
     monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (1, [], "the session failed", None))
     code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", "builder", None)
     assert code == 1 and not causes.exists() and not mended.exists(), out
-    # The mended reply cites a command its session never ran: the reask's cause, not the mend's.
+    # The mend's session ran nothing: the reask's cause, not the mend's.
     again = "Built it.\n\n## Evidence\n\n$ ./check.sh\n"
     monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, [again], None, None, []))
     code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", "builder", None)
@@ -2344,7 +2320,7 @@ def test_a_mend_records_its_cause_beside_its_line(tmp_path, capsys, monkeypatch)
     code, out = _run(capsys, factory.cmd_agent, root, "008", "reask", "builder", None)
     assert code == 0, out
     assert causes.read_text(encoding="utf-8").splitlines() == [
-        "builder 1 no-record", "builder 1 reask never-run"
+        "builder 1 no-record", "builder 1 reask no-evidence"
     ]  # fmt: skip
     assert mended.read_text(encoding="utf-8") == "builder 1\nbuilder 1 reask\n"
     assert not set(factory.run_records.MEND_CAUSE_NAMES) & set(
@@ -2366,11 +2342,9 @@ def _run_headers(record: Path) -> list[list[str]]:
 
 
 @pytest.mark.portable
-def test_a_mending_session_records_what_it_replaced(tmp_path, capsys, monkeypatch) -> None:
-    """337 R6: a mend or reask that writes over a reply holding `## Evidence` adds `Replaced:
-    <digest>` after `Task:` in its run's header, the digest of that earlier reply's citations,
-    taken before the overwrite; a first reply, and one that replaces a reply with no `## Evidence`,
-    get no such line."""
+def test_a_mending_session_records_no_replaced_line(tmp_path, capsys, monkeypatch) -> None:
+    """642 R6: a mend or a reask that writes over a reply, whatever its `## Evidence` held, adds
+    no `Replaced:` line to its run's header: each run's header is its session and task alone."""
     root = _change(tmp_path)
     folder = root / ".sdlc" / "work" / NAME
     record = folder / "build" / "round-1.evidence.md"
@@ -2378,23 +2352,17 @@ def test_a_mending_session_records_what_it_replaced(tmp_path, capsys, monkeypatc
     monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, [cites], None, None, []))
     code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
     assert code == 0, out
-    assert [h[1:] for h in _run_headers(record)] == [["Task: build"]], "a first reply: no line"
-    # A reply with no `## Evidence` replaced: no line.
-    _report(root, 1, "Built it. The gate passed.\n")
+    assert [h[1:] for h in _run_headers(record)] == [["Task: build"]]
+    # The build's session ran nothing, so its report is mended, then reasked, each over a reply
+    # citing two commands.
     code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", "builder", None)
     assert code == 0, out
-    assert _run_headers(record)[-1][1:] == ["Task: mend"], "nothing cited was replaced"
-    # The mend's reply cites what its session never ran, so the reask replaces it.
-    digest = factory.evidence.citations_digest(["uv run pytest -q tests/test_a.py", "./check.sh"])
-    assert len(digest) == 16 and int(digest, 16) >= 0
     code, out = _run(capsys, factory.cmd_agent, root, "008", "reask", "builder", None)
     assert code == 0, out
-    assert _run_headers(record)[-1][1:] == ["Task: reask", f"Replaced: {digest}"]
-    calls = factory.evidence.read_evidence_record(record.read_text(encoding="utf-8"))
     assert [h[1:] for h in _run_headers(record)] == [
-        ["Task: build"], ["Task: mend"], ["Task: reask", f"Replaced: {digest}"]
+        ["Task: build"], ["Task: mend"], ["Task: reask"]
     ]  # fmt: skip
-    assert calls == [], "no run made a call"
+    assert "Replaced:" not in record.read_text(encoding="utf-8")
 
 
 @pytest.mark.portable
@@ -2423,142 +2391,45 @@ def test_mend_causes_decide_nothing(tmp_path, capsys) -> None:
             assert not named.search(path.read_text(encoding="utf-8")), path.name
 
 
-# ---------------------------------------------------------------- 490: the never-ran record
+# ---------------------------------------------------------------- 642: no citation's records
 
 
-def _never_ran_stop(root: Path, cited: str, ran: str) -> tuple[Path, Path]:
-    """Round 1 built, its report citing `cited` while its session ran only `ran`: the folder and
-    the report, the stop a `mend` of the builder, its session's id kept. A builder's, since a
-    behaviour check's citations are never read (563)."""
+@pytest.mark.portable
+def test_a_ran_nothing_mend_writes_no_citation_record(tmp_path, capsys, monkeypatch) -> None:
+    """642 R6, R7: a builder mend answering a report whose session ran nothing, the report citing
+    a command no call ran, writes `no-evidence` alone to `runs/mend-causes`, no
+    `runs/never-ran.jsonl`, and no `Replaced:` line in its run of the record."""
+    root = _change(tmp_path)
     folder = root / ".sdlc" / "work" / NAME
-    _report(root, 1, f"Built it.\n\n## Evidence\n\n$ {cited}\n")
+    _report(root, 1, "Built it.\n\n## Evidence\n\n$ uv run pytest -q tests/test_a.py\n")
     reply = folder / "build" / "round-1.md"
-    record = factory.evidence.evidence_record(folder, reply)
-    if record.is_file():
-        record.unlink()
-    calls = [{"command": ran, "exit": 0, "why": None, "output": ""}]
-    factory.evidence.write_evidence_record(root, folder, reply, "s-1", "build", calls)
-    (folder / "runs").mkdir(exist_ok=True)
-    sessions = folder / "runs" / "builder.sessions"
-    sessions.write_text("s-1\n", encoding="utf-8", newline="\n")
-    return folder, reply
-
-
-def _never_ran_rows(folder: Path) -> list[dict]:
-    path = folder / factory.run_records.NEVER_RAN
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
-
-
-@pytest.mark.portable
-def test_a_never_ran_mend_records_each_refused_citation(tmp_path, capsys, monkeypatch) -> None:
-    """490 R1: a mend of a builder report citing a command no call ran appends one JSON line to
-    `runs/never-ran.jsonl`, read before the session writes over the reply: the mend's own
-    `runs/mended` line, the reply, the citation, its shape and the calls the refusal names."""
-    root = _change(tmp_path)
-    cited = "uv run --group dev pytest tests/test_x.py -q -n 1 2>&1 | tail -5"
-    ran = "uv run --group dev pytest tests/test_x.py -q -n 1"
-    folder, reply = _never_ran_stop(root, cited, ran)
-    out = _verdicts(root, capsys)
-    assert (out["next"], out["way"], out["mend"]) == ("stop", "mend", ["builder"]), out
-    [problem] = [p for p in out["problems"] if "round-1.md" in p]
-    again = f"Built it.\n\n## Evidence\n\n$ {ran}\n"
-    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, [again], None, None, []))
-    code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", "builder", None)
-    assert code == 0, out
-    assert (folder / factory.run_records.MEND_CAUSES).read_text(
-        encoding="utf-8"
-    ) == "builder 1 never-run\n"
-    assert (folder / factory.run_records.MENDED).read_text(encoding="utf-8") == "builder 1\n"
-    assert _never_ran_rows(folder) == [{
-        "mend": "builder 1", "reply": "build/round-1.md", "cited": cited,
-        "shape": "pipe", "named": [ran],
-    }], "the reply was written over after the line was read"  # fmt: skip
-    assert problem.endswith(f"`{cited}`: {factory.evidence.CITED_NEVER_RAN}; it ran `{ran}`")
-    assert reply.read_text(encoding="utf-8") == again
-
-
-@pytest.mark.portable
-def test_only_a_never_ran_refusal_is_recorded(tmp_path, capsys, monkeypatch) -> None:
-    """490 R2: a mend whose causes are others writes no line, and of a stop's citations only the
-    never-ran ones get one: never a file read cited (`read-cited`). A reply that repeats the one
-    it replaced, its session having run none of it, is never ran like any other (550 R14)."""
-    ev = factory.evidence
-    root = _change(tmp_path)
-    folder = root / ".sdlc" / "work" / NAME
-    _report(root, 1, "Built it.\n\n## Evidence\n\n$ ./check.sh\n")
-    calls = [{"command": "./check.sh", "exit": 1, "why": None, "output": "1 failed"}]
-    target = folder / "build" / "round-1.md"
-    ev.write_evidence_record(root, folder, target, "s-b", "build", calls)
+    factory.evidence.write_evidence_record(root, folder, reply, "s-b", "build", [])
     (folder / "runs").mkdir()
     (folder / "runs" / "builder.sessions").write_text("s-b\n", encoding="utf-8")
-    assert _verdicts(root, capsys)["way"] == "mend"
-    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, ["Fixed."], None, None, []))
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["way"], out["mend"]) == ("stop", "mend", ["builder"]), out
+    again = "Built it.\n\n## Evidence\n\nThe suite passed.\n"
+    ran = [{"command": "uv run pytest -q", "exit": 0, "why": None, "output": "3 passed"}]
+    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, [again], None, None, ran))
     code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", "builder", None)
     assert code == 0, out
-    assert (folder / factory.run_records.MEND_CAUSES).read_text(
-        encoding="utf-8"
-    ) == "builder 1 red-run\n"
-    assert not (folder / factory.run_records.NEVER_RAN).exists(), (
-        "a red run is no never-ran refusal"
-    )
-    # A file read cited beside a command never run: the one never run alone is found.
-    target.write_text("Built.\n\n## Evidence\n\n$ cat intent.md\n$ make\n", encoding="utf-8")
-    found = ev.never_ran_findings(root, folder, target, "builder")
-    assert [f["cited"] for f in found] == ["make"], found
-    assert len(ev.evidence_problems(root, folder, target, "builder")) == 2
-    # A reply that repeats the one it replaced.
-    target.write_text("Built.\n\n## Evidence\n\n$ make\n", encoding="utf-8")
-    record = ev.evidence_record(folder, target)
-    record.unlink()
-    ev.write_evidence_record(root, folder, target, "s-b", "build", [])
-    ev.write_evidence_record(
-        root, folder, target, "s-c", "reask", [], ev.citations_digest(["make"])
-    )
-    found = ev.never_ran_findings(root, folder, target, "builder")
-    assert [f["cited"] for f in found] == ["make"], found
-    problems = ev.evidence_problems(root, folder, target, "builder")
-    assert factory.mend_causes("builder", problems) == ["never-run"], problems
+    causes = (folder / factory.run_records.MEND_CAUSES).read_text(encoding="utf-8")
+    assert causes == "builder 1 no-evidence\n", causes
+    assert not (folder / factory.run_records.NEVER_RAN).exists()
+    record = factory.evidence.evidence_record(folder, reply)
+    assert [h[1:] for h in _run_headers(record)] == [["Task: build"], ["Task: mend"]]
+    assert "Replaced:" not in record.read_text(encoding="utf-8")
+    assert _verdicts(root, capsys)["mend"] == []
 
 
-@pytest.mark.portable
-def test_the_never_ran_record_is_written_as_the_evidence_record_is(
-    tmp_path, capsys, monkeypatch
-) -> None:
-    """490 R3: the citation and the calls named reach `runs/never-ran.jsonl` as the evidence
-    record writes them: the checkout's path as `<path-to-clone>`, the change's own folder by its
-    full name, and a token and the base branch's `[evidence] redact` match as `<redacted>`."""
-    root = _change(tmp_path)
-    _on_main(root, '[evidence]\nredact = ["HOSTWORD[0-9]+"]\n')
-    token = "sk-" + "a1" * 12
-    # The change's folder by its bare number, built from parts so this file holds none of it whole.
-    bare = "work" + "/008"
-    cited = f"ls {root}/src --key={token} --tag=HOSTWORD42"
-    ran = f"ls {root}/.sdlc/{bare}/build --tag=HOSTWORD42"
-    folder, _ = _never_ran_stop(root, cited, ran)
-    assert _verdicts(root, capsys)["mend"] == ["builder"]
-    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, ["Built it."], None, None, []))
-    code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", "builder", None)
-    assert code == 0, out
-    text = (folder / factory.run_records.NEVER_RAN).read_text(encoding="utf-8")
-    for raw in (token, str(root), root.as_posix(), "HOSTWORD42", f"{bare}/"):
-        assert raw not in text, raw
-    [row] = _never_ran_rows(folder)
-    assert row["cited"] == "ls <path-to-clone>/src --key=<redacted> --tag=<redacted>", row
-    work = f"<path-to-clone>/.sdlc/work/{NAME}/build"
-    assert row["named"] == [f"ls {work} --tag=<redacted>"], row
-    # The writer passes each text through the record's own functions, whatever the judge gave.
-    line = factory.never_ran_line(
-        root, folder, "behaviour 1", folder / "x.md",
-        {"cited": f"cat {root}/.sdlc/{bare}/a {token}", "shape": "unseen", "named": []},
-    )  # fmt: skip
-    assert json.loads(line)["cited"] == f"cat <path-to-clone>/.sdlc/work/{NAME}/a <redacted>"
+# ---------------------------------------------------------------- 490: the never-ran record
 
 
 @pytest.mark.portable
 def test_the_never_ran_record_decides_nothing(tmp_path, capsys) -> None:
     """490 R4: `runs/never-ran.jsonl`, absent, garbled or present, changes no reading of the run
-    (`verdicts`, `land-verdicts`, `status --json`, the board), and only `agent`'s writer names it
-    in the factory; in core, only the retrospective's reader."""
+    (`verdicts`, `land-verdicts`, `status --json`, the board). Since 642 nothing in the factory
+    names it, so nothing writes it; in core, only the retrospective's reader of past records."""
     import argparse
 
     root = _change(tmp_path)
@@ -2594,13 +2465,9 @@ def test_the_never_ran_record_decides_nothing(tmp_path, capsys) -> None:
         path.write_text(text, encoding="utf-8")
         assert readings() == before, text
     named = re.compile(r"\bNEVER_RAN\b")
-    source = FACTORY_PY.read_text(encoding="utf-8")
-    assert len(named.findall(source)) == 1, "agent's writer, its name `run_records`' (495)"
-    writer = source[source.index("def cmd_agent(") :]
-    assert named.search(writer[: writer.index("\ndef ")]), "the writer is agent's"
     for path in FACTORY_PY.parent.glob("*.py"):
-        if path != FACTORY_PY:
-            assert not named.search(path.read_text(encoding="utf-8")), path.name
+        text = path.read_text(encoding="utf-8")
+        assert not named.search(text) and "never-ran.jsonl" not in text, path.name
     scripts = FACTORY_PY.parents[3] / "scripts"
     for path in scripts.rglob("*.py"):
         text = path.read_text(encoding="utf-8")

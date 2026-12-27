@@ -2893,18 +2893,23 @@ apart as `autopilot` in each of the ledger's counts, never as asked, kept or cha
 `spurious_stops`: the mends, the one stop a run clears
 without the person, a build's (`build`) apart from a landing's (`landing`), the changes with any,
 and `per_change`; then `by_cause`, the mends by the cause the factory recorded for each in
-`runs/mend-causes` (a missing `## Evidence`, a citation never run, a file read with Read cited
-as run, verdict or decision lines, an arbiter's unread answers and the rest; `copied`, a reply
-that repeated the one it replaced, comes only from earlier changes: its citations are now counted
-as never run), a mend with two causes counted under each and a mend recorded before causes were
-(no line) as `unknown`, and `by_role`, the same mends by the role mended; each commonest first.
-Then `never_ran`, the mends a citation never run stopped: `mends`, `by_role` (from
+`runs/mend-causes` (a session that ran nothing, a record that can't be trusted, verdict or
+decision lines, an arbiter's unread answers and the rest), a mend with two causes counted under
+each and a mend recorded before causes were (no line) as `unknown`, and `by_role`, the same mends
+by the role mended; each commonest first. The causes a judged citation gave (`read-cited`,
+`never-run`, `no-exit`, `red-run`, `part-run`, `refused`, `hook-refused`, and `copied`, a reply
+that repeated the one it replaced) come only from changes built before 642, when the factory still
+judged a report's citations. Then `never_ran`, from those changes alone, the mends a citation
+never run stopped: `mends`, `by_role` (from
 `runs/mend-causes`, so a change from before counts too), `by_shape`, their refused citations by the
 shape the factory recorded for each in `runs/never-ran.jsonl` (`inside` a call the script couldn't
 read, `pipe`, `chain`, `cd`, `alike` a command it ran with other arguments, `unseen` none of these,
 `other` a name it doesn't know), each commonest first, and `unshaped`, the never-run mends with no
 line there, as every mend from
-before the file was kept has. `looks`: `seen` (answered `seen`,
+before the file was kept has. `record_findings`, beside them: `count`, the reviewers' `- CHANGE:`
+lines (in each `reviews/<round>/<role>.md`, never the arbiter's `verified.md`) that name an
+evidence record (a path ending `.evidence.md`), where a report's false claim is caught now; the
+`changes` holding any, and `n`, the factory changes read, a change with none counted 0. `looks`: `seen` (answered `seen`,
 the answer before 465), `checked` (words of the person's own), `accepted` (`accepted as built`),
 `filed` (`file as …`), `fixed` (`fix: …`), `open` and `autopilot` (a look autopilot answered
 before it stopped answering any), with `seen_share`, over every answer but `open` and
