@@ -69,34 +69,6 @@ After: 2026-12-26-7
 Theme: landing
 Raised 2026-12-26.
 
-## [2026-12-26-43] [idea] Decode `_git()`'s stderr leniently so a non-UTF-8 path in a git error can't raise
-
-Left undone by 593-release-paths-round-trip, carried forward when it landed: `_git()` decodes git's stderr strictly too, though it discards it: any `_git()` call whose git error names a path with bytes that aren't UTF-8 raises. 593 moved only the release's calls that hand such names back (`_put_back()`'s reset and checkout) to `_git_err()`.
-See .sdlc/work/593-release-paths-round-trip/notes.md in its commit.
-Raised 2026-12-26.
-
-## [2026-12-26-44] [idea] Make `closing._handoff()` print a child's JSON through `_json_text()` so a surrogate can't raise
-
-Left undone by 593-release-paths-round-trip, carried forward when it landed: `closing._handoff()` reparses a child's JSON and prints it with `json.dumps(…, ensure_ascii=False)`: a surrogate in it would raise there. Close reads no such names today.
-See .sdlc/work/593-release-paths-round-trip/notes.md in its commit.
-Raised 2026-12-26.
-
-## [2026-12-26-45] [idea] Run the release's add, reset and checkout with `--literal-pathspecs` so a glob-named file can't pull in ignored files
-
-Left undone by 593-release-paths-round-trip, carried forward when it landed: pre-existing: scripts/closing.py:4089: a proposed release's `add -f -- *report["files"]` reads each name as a pathspec, not a literal path. The local release's `git add` in `commit()` (scripts/sdlc.py:11072) and `_put_back()`'s `reset`, `ls-tree` and `checkout` (scripts/sdlc.py:10596–10598) do the same. A tracked file named `*` or `[ab]` that `after_bump` or `prepare` changes therefore matches other files too. I tried it in a scratch repo: with a tracked file named `*`, `read-tree HEAD` and then `add -f -- '*'` in a separate index also staged an ignored `secret.env`. The `swept` check compares only against `report["files"]`, so it wouldn't catch that file, and the release commit would push it to the remote. 593 made `_put_back()`'s names byte-exact but left them as pathspecs. Fix: run these calls with `--literal-pathspecs` (or `GIT_LITERAL_PATHSPECS=1` in their env), as `_record_commit()` (scripts/closing.py:4809) and `_clear_checkout()` (scripts/closing.py:5081–5086) already do.
-See .sdlc/work/593-release-paths-round-trip/notes.md in its commit.
-Raised 2026-12-26.
-
-## [2026-12-26-46] [nit] `_release_unready()` still reads `ls-tree … -z` through the strict `sdlc._git()`, then splits on `\0` by hand.
-
-Raised by the code review of 593-release-paths-round-trip, round 1: scripts/closing.py:3989: `_release_unready()` still reads `ls-tree … -z` through the strict `sdlc._git()`, then splits on `\0` by hand. This is the one release-path read that 593 left on the strict decode. It only sees `report["files"]`, which looks empty before a release's commands run, so I couldn't show it raising. Switch it to `sdlc._git_paths()` so no path read in the release code can raise
-
-Theme: robustness
-Paths: scripts/closing.py
-Cost: S
-Value: med
-Raised by: 593-release-paths-round-trip (correctness)
-
 ## [2026-12-26-47] [nit] name `--without-spike` in the build skill's argument-hint, with a cut elsewhere to stay in budget
 
 Left undone by 608-grilling-marks-a-spike, filed as a nit when it landed: The build skill's `argument-hint` doesn't name `--without-spike`: the skill sits at its byte budget, so naming it there needs a cut elsewhere in `plugins/factory/skills/build/SKILL.md`.
@@ -151,3 +123,14 @@ Raised by: 596-marshal-plans-the-train (correctness)
 Left undone by 603-setup-asks-about-pr-landing, carried forward when it landed: `land_facts()` reads one page of 100 commits (spec R3). On this repo, read live, one author filled that page well inside the 90 days, so `capped` held and `land_advice()` recommended nothing. A busy repo with one author gets no recommendation. A follow-up could read further pages until the window ends or `LAND_TEAM` people are seen, whichever comes first.
 See .sdlc/work/603-setup-asks-about-pr-landing/notes.md in its commit.
 Raised 2026-12-27.
+
+## [2026-12-27-4] [nit] give `_git_call()` the same stderr handling as `_git()`
+
+Left undone by 617-release-paths-stay-literal, filed as a nit when it landed: `plugins/factory/scripts/factory.py`'s `_git_call()` decodes git's stderr strictly as `_git()` did. It is on no release path, so the intent's open question leaves it out here. It could take the same fix if one of its callers ever passes a name that isn't UTF-8.
+See .sdlc/work/617-release-paths-stay-literal/notes.md in its commit.
+
+Theme: code
+Paths: plugins/factory/scripts/factory.py
+Cost: S
+Value: low
+Raised by: 617-release-paths-stay-literal
