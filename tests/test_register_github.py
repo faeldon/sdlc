@@ -961,6 +961,62 @@ def test_a_stopped_verdict_posts_once(tmp_path, gh, monkeypatch) -> None:
     assert held["state"] == "done", held
 
 
+def _stopped(root: Path, key: str) -> None:
+    """A run that recorded `sending` under `key` and stopped before its post went up."""
+    sdlc.register_github._record(sdlc.main_root(root), key, state="sending")
+
+
+def test_a_stopped_verdict_is_posted_over_an_older_one(tmp_path, gh) -> None:
+    """621: the issue holds an older verdict; a run stopped after `sending` and before its new
+    one went up. The rerun posts the new verdict, once, and a third run posts nothing."""
+    root = _repo(tmp_path)
+    rg = sdlc.register_github
+    old = {
+        **_comment(11, 5, rg.verdict_comment("wontfix", "-", "Not now.")),
+        "createdAt": "2026-10-26T00:0005",
+    }  # before the fake's clock, as an older one is
+    _seeded(tmp_path, [_issue(11, "Saving loses the title", [], "Again.", [old])])
+    body = rg.verdict_comment("duplicate", "#2", "Filed twice.")
+    _stopped(root, f"verdict:11:{rg._digest(body)}")
+    for _ in range(2):
+        url, why = rg.post_verdict(root, 11, "duplicate", "#2", "Filed twice.")
+        assert why is None and url, (url, why)
+    bodies = [c["body"] for c in _issues(gh())[11]["comments"]]
+    assert bodies.count(body) == 1 and len(bodies) == 2, bodies
+    assert rg.verdicts(root)[11] == {"verdict": "duplicate", "ref": "#2", "why": "Filed twice."}
+
+
+def test_a_stopped_verdict_with_spaced_words_posts_once(tmp_path, gh, monkeypatch) -> None:
+    """621: a why with a doubled space or a tab, whose post landed before the run stopped, is
+    found as itself on the rerun, never posted again."""
+    root = _repo(tmp_path)
+    rg = sdlc.register_github
+    _seeded(tmp_path, [_issue(11, "Saving loses the title", [], "Again.", [])])
+    monkeypatch.setenv("FAKE_GH_FAIL_AFTER", "1")
+    assert rg.post_verdict(root, 11, "duplicate", "#2", "Filed  twice,\tsadly.")[1]
+    monkeypatch.delenv("FAKE_GH_FAIL_AFTER")
+    assert rg.post_verdict(root, 11, "duplicate", "#2", "Filed  twice,\tsadly.")[1] is None
+    assert len(_issues(gh())[11]["comments"]) == 1
+
+
+def test_stopped_notes_are_posted_over_older_ones(tmp_path, gh) -> None:
+    """621: the entry holds older notes; a run stopped after `sending` and before the new notes
+    went up. The rerun posts them, once, and a third run posts nothing."""
+    root = _repo(tmp_path)
+    rg = sdlc.register_github
+    mark = "<!-- sdlc:notes:2026-12-01-1 -->\n"
+    holders = _holders()
+    holders[0]["comments"].append(_comment(1, 7, mark + "Old notes.\n"))
+    _seeded(tmp_path, holders)
+    text = "New notes.\n"
+    _stopped(root, f"notes:2026-12-01-1:{rg._digest(text)}")
+    for _ in range(2):
+        url, why = rg.post_notes(root, "2026-12-01-1", text)
+        assert why is None and url, (url, why)
+    bodies = [c["body"] for c in _issues(gh())[1]["comments"] if c["body"].startswith(mark)]
+    assert bodies == [mark + "Old notes.\n", mark + text], bodies
+
+
 # ---------------------------------------------------------------- 585: the filed issue adopted
 
 FILED_BODY = "They vanish.\r\n\r\nSteps: pin one, reload.\n"

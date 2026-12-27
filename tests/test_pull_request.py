@@ -3075,11 +3075,60 @@ def test_land_facts_reads_each_fact(tmp_path, fake, land, requires_pr, protected
     assert "since=2026-09-28" in commits[1].replace("%3A", ":"), commits
 
 
-def test_land_facts_says_a_full_page_is_capped(tmp_path, fake) -> None:
-    """603 R3: one page of 100 is read, and a full one says so."""
+def _pages(fake) -> list[str]:
+    """The `page` each commits read asked for, in order."""
+    calls = [c[1] for c in fake.ran("api") if "/commits?" in c[1]]
+    return [dict(q.split("=", 1) for q in c.partition("?")[2].split("&")).get("page", "1")
+            for c in calls]  # fmt: skip
+
+
+def test_land_facts_stops_once_a_team_is_seen(tmp_path, fake) -> None:
+    """621: a full first page that already holds a team is read alone, and is no cap."""
     fake.set(land={"commits": [{"login": f"p{k}"} for k in range(120)]})
     facts = _facts(tmp_path)
-    assert facts["authors"] == 100 and facts["capped"] is True, facts
+    assert facts["authors"] == 100 and facts["capped"] is False, facts
+    assert _pages(fake) == ["1"]
+
+
+def test_land_facts_reads_a_second_author_on_page_two(tmp_path, fake) -> None:
+    """621: one author fills the first page; the second page brings a second, and it stops."""
+    fake.set(land={"commits": [{"login": "ana"}] * 100 + [{"login": "bo"}] * 100 + [{}] * 50})
+    facts = _facts(tmp_path)
+    assert facts["authors"] == 2 and facts["capped"] is False, facts
+    assert _pages(fake) == ["1", "2"]
+
+
+def test_land_facts_reads_one_author_to_the_window_s_end(tmp_path, fake) -> None:
+    """621: one author over two pages, the second short, has read the whole window: 1, not
+    capped, so the advice can say `local`."""
+    fake.set(land={"commits": [{"login": "ana"}] * 150, "org": True})
+    facts = _facts(tmp_path)
+    assert facts["authors"] == 1 and facts["capped"] is False, facts
+    assert _pages(fake) == ["1", "2"]
+    assert sdlc.closing.land_advice(facts)[0] == "local"
+
+
+def test_land_facts_says_a_count_stopped_at_the_cap_is_capped(tmp_path, fake) -> None:
+    """621: one author past the page cap: `LAND_PAGES` reads, every one full, and capped."""
+    pages = sdlc._tracker_module("github").LAND_PAGES
+    fake.set(land={"commits": [{"login": "ana"}] * (100 * pages + 30)})
+    facts = _facts(tmp_path)
+    assert facts["authors"] == 1 and facts["capped"] is True, facts
+    assert _pages(fake) == [str(n) for n in range(1, pages + 1)]
+
+
+def test_core_asks_the_tracker_for_a_team_s_worth() -> None:
+    """621: `_land_facts()` passes `enough=LAND_TEAM`, so the tracker stops as soon as a team is
+    seen."""
+    asked = {}
+
+    class Found:
+        def land_facts(self, base, since, timeout, enough=0):
+            asked["enough"] = enough
+            return {}
+
+    sdlc.closing._land_facts(Found(), "main", None, "github")
+    assert asked["enough"] == sdlc.closing.LAND_TEAM
 
 
 @pytest.mark.parametrize("land", [{"branch": "missing"}, {"commits": "empty"}])

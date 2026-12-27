@@ -5523,7 +5523,7 @@ def land_advice(facts: dict) -> tuple[str | None, str]:
     why = facts.get("why") or {}
     unread = [f"{k}: {why.get(k) or 'unread'}" for k in ("requires_pr", "organisation", "authors")
               if facts.get(k) is None]  # fmt: skip
-    return None, "; ".join(unread) or "a full page of commits leaves the team's size unknown"
+    return None, "; ".join(unread) or "the commits read up to the cap leave the team's size unknown"
 
 
 def _land_facts(found, trunk: str | None, away: str | None, target: str) -> dict:
@@ -5538,7 +5538,7 @@ def _land_facts(found, trunk: str | None, away: str | None, target: str) -> dict
         why = f"archive.target {target!r} reads none of them"
     else:
         since = (datetime.now(UTC) - timedelta(days=LAND_DAYS)).strftime("%Y-%m-%dT00:00:00Z")
-        return {**found.land_facts(trunk, since, LAND_FACTS_TIMEOUT), **said}
+        return {**found.land_facts(trunk, since, LAND_FACTS_TIMEOUT, enough=LAND_TEAM), **said}
     blank = dict.fromkeys(LAND_FACTS)
     return {**blank, "capped": False, "why": dict.fromkeys(LAND_FACTS, why), **said}
 

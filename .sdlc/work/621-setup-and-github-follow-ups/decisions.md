@@ -1,0 +1,10 @@
+# Decisions
+
+- [x] D1 (builder round 1, default): Should notes count as landed when any member's notes comment for the entry has this text, rather than only the newest? Going ahead with any. → settled by the approver: The builder's choice is already in the code. `_notes_posted()` counts an older identical member comment as landed, and the round-2 security review checked it. It adds no exposure because only member comments count, and the spec's "nothing is posted twice" rule asks for exactly this.
+  - OPTION: any matching comment — the same text never goes up twice; an identical older comment counts as landed, which changes nothing a reader sees
+  - OPTION: newest only — matches the verdict check, but a rerun could post the text a second time if someone commented after it landed
+  - WHY: unlike a verdict, where which one is newest decides the state, a repeated notes text adds nothing
+  - REASON: spec
+- [x] D2 (docs round 1, default): REFERENCE.md:545-547 says setup reads "how many people committed to the base branch in the last 90 days". That still holds. The new behaviour is that a busy one-author repo now gets `local` recommended, and a repo whose history reaches the page cap gets no recommendation. The docs say the recommendation is made "only when they settle it", which also still holds. I'd assume no edit. The alternative is a clause saying the read stops once two authors are seen or the cap is reached. → settled by the approver: The text at `docs/REFERENCE.md:543-547` still holds. It says "last 90 days" and "a recommendation only when they settle it", and a capped read gives no recommendation. The round-2 docs reviewer read that paragraph and raised no edit. Both the `land_facts` docstring and CONTRIBUTING state the cap.
+  - OPTION: No edit — the existing text stays true, and the cap is an implementation bound that `land_advice` states when it applies. Pro: nothing to maintain. Con: a reader doesn't learn why a very busy repo can still get no advice.
+  - REASON: scope

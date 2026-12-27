@@ -15612,6 +15612,16 @@ def cmd_readiness(root: Path) -> int:
             "; ".join(warnings) or f"{HOST_DIR}/config.toml parses",
             required=not parsed,
         )
+    # The base branch setup asks for when there is none to use (621): refused, or none found. A
+    # base set to a branch this clone lacks is no question setup asks, so it says so and stops
+    # nothing.
+    base, source = cfg["git"]["base"], cfg["git"]["base_source"]
+    if ignored is None:
+        item("git.base", "n/a", "not a git repo")
+    elif not base:
+        item("git.base", "missing", trunk_refusal(home, base, source), required=True)
+    else:
+        item("git.base", "ok", trunk_refusal(home, base, source) or f"{base} ({source})")
     for key in ("process", "review", "policy"):
         rel = cfg["docs"][key]
         found = doc_path(root, key, rel) if rel else None

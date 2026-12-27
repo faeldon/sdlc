@@ -1183,9 +1183,17 @@ def post_verdict(home: Path, number: int, verdict: str, ref: str, why: str):
     """Record triage's verdict on issue `number` as its comment, once: (its URL, why not)."""
     home = sdlc.main_root(home)
     body = verdict_comment(verdict, ref, why)
+    # The newest verdict is this one, never merely an older one there (621), its why compared
+    # by words, as `verdicts()` keeps spaces inside a line.
+    words = lambda said: " ".join(said.split())  # noqa: E731
+    this = (verdict, ref, words(why))
+
+    def there() -> bool:
+        newest = verdicts(home).get(number)
+        return bool(newest) and (newest["verdict"], newest["ref"], words(newest["why"])) == this
+
     try:
-        return _post_once(home, f"verdict:{number}:{_digest(body)}", number, body,
-                          lambda: number in verdicts(home))  # fmt: skip
+        return _post_once(home, f"verdict:{number}:{_digest(body)}", number, body, there)
     except OSError as e:
         return None, str(e)
 
@@ -1314,12 +1322,26 @@ def retired_ever(home: Path) -> list[dict]:
     ]
 
 
+def _notes_posted(holders: list[dict], ident: str) -> set[str]:
+    """The text of every notes comment a member wrote for seed `ident`, stripped: `view()` keeps
+    only the first, which an older one would be (621)."""
+    mark = _mark("notes", ident)
+    return {
+        c["body"].replace("\r\n", "\n").partition("\n")[2].strip()
+        for h in holders
+        for c in h["comments"]
+        if (c.get("body") or "").replace("\r\n", "\n").partition("\n")[0].strip() == mark
+        and c.get("association") in TRUSTED
+    }
+
+
 def post_notes(home: Path, ident: str, text: str) -> tuple[str | None, str | None]:
     """Post seed `ident`'s design notes as a comment on its holder, once (R8's record): (its URL
     or None, why not)."""
     home = sdlc.main_root(home)
     try:
-        seen = view(fresh(home), adopting(home))
+        holders = fresh(home)
+        seen = view(holders, adopting(home))
         number = (seen["entries"].get(ident) or {}).get("issue")
         if number is None:
             return None, f"{ident} isn't on GitHub, so its notes have nowhere to go"
@@ -1328,7 +1350,7 @@ def post_notes(home: Path, ident: str, text: str) -> tuple[str | None, str | Non
             f"notes:{ident}:{_digest(text)}",
             number,
             f"{_mark('notes', ident)}\n{text}",
-            lambda: ident in seen["notes"],
+            lambda: text.strip() in _notes_posted(holders, ident),
         )
     except OSError as e:
         return None, str(e)

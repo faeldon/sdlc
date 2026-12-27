@@ -401,6 +401,73 @@ def test_anything_left_to_draft_is_not_complete(
     assert out["complete"] is False and _items(out)[item] == status
 
 
+def _refused_base(root: Path) -> None:
+    config = root / ".sdlc" / "config.toml"
+    text = config.read_text(encoding="utf-8").replace("[git]\n", '[git]\nbase = "-trunk"\n')
+    config.write_text(text, encoding="utf-8", newline="\n")
+
+
+def _no_base(root: Path) -> None:
+    _git(root, "branch", "-m", "main", "trunk")
+    sdlc._TRUNKS.clear()  # one command's cache of the branch it detected
+
+
+@pytest.mark.parametrize(
+    "spoil, said", [(_refused_base, "read as an option"), (_no_base, "no main")]
+)
+def test_a_base_branch_setup_must_ask_for_is_missing(spoil, said, tmp_path, capsys) -> None:
+    """621: a refused `[git] base`, or none to detect, is missing and required, with why, so
+    setup runs and asks for it; a set-up repo's base is ok."""
+    root = _set_up(tmp_path, capsys)
+    assert _by_name(root, capsys)["git.base"]["status"] == "ok"
+    spoil(root)
+    out = _readiness(root, capsys)
+    item = next(i for i in out["items"] if i["name"] == "git.base")
+    assert item["status"] == "missing" and item["required"] and said in item["detail"], item
+    assert out["complete"] is False and out["ready"] is False
+
+
+def _base_set(root: Path, name: str) -> None:
+    config = root / ".sdlc" / "config.toml"
+    text = config.read_text(encoding="utf-8").replace("[git]\n", f'[git]\nbase = "{name}"\n')
+    config.write_text(text, encoding="utf-8", newline="\n")
+
+
+def test_a_set_base_branch_that_isn_t_here_is_not_setup_s_to_ask(tmp_path, capsys) -> None:
+    """621: a `[git] base` set to a branch this clone lacks is no question for setup, which asks
+    only when the base is null: ok, not required, with why, and setup stays complete."""
+    root = _set_up(tmp_path, capsys)
+    _base_set(root, "nowhere")
+    out = _readiness(root, capsys)
+    item = next(i for i in out["items"] if i["name"] == "git.base")
+    assert item["status"] == "ok" and not item["required"] and "nowhere" in item["detail"], item
+    assert out["complete"] is True, out
+
+
+def test_a_repo_with_no_commits_and_its_base_set_is_complete(tmp_path, capsys) -> None:
+    """621: before its first commit a repo's `main` can't be found; once setup has written
+    `[git] base`, setup has nothing more to ask of it."""
+    root = tmp_path / "fresh"
+    root.mkdir()
+    _git(root, "init", "-q", "-b", "main")
+    shutil.copytree(ROOT / "evals" / "fixtures" / "base", root, dirs_exist_ok=True)
+    shutil.copytree(SET_UP, root, dirs_exist_ok=True)
+    assert _by_name(root, capsys)["git.base"]["status"] == "missing", "unset: setup asks"
+    _base_set(root, "main")
+    assert sdlc.cmd_record(root, [], False) == 0
+    out = _readiness(root, capsys)
+    assert _items(out)["git.base"] == "ok" and out["complete"] is True, out
+
+
+def test_setup_asks_for_a_base_branch_unset_or_refused() -> None:
+    """621: Step 2 asks for the base branch on `unset` and on `refused: <why>`, saying why."""
+    text = (ROOT / "skills" / "setup" / "drafts.md").read_text(encoding="utf-8")
+    step = text.split("## Step 2", 1)[1].split("## Step 3", 1)[0]
+    (ask,) = [b for b in step.split("\n- ") if b.startswith("**The base branch**")]
+    ask = " ".join(ask.split())
+    assert "`unset`" in ask and "`refused: <why>`" in ask and "its why" in ask, ask
+
+
 @pytest.mark.parametrize("found", ["breaking", "refresh", "report"])
 def test_anything_drift_finds_is_not_complete(
     found: str, tmp_path: Path, capsys, monkeypatch

@@ -125,8 +125,10 @@ AUTO_MERGE = (
     "mutation($id: ID!, $head: GitObjectID) { enablePullRequestAutoMerge(input: "
     "{pullRequestId: $id, expectedHeadOid: $head, mergeMethod: REBASE}) { clientMutationId } }"
 )
-# How many of the base branch's commits `land_facts()` reads: one page, GitHub's largest.
+# How many of the base branch's commits `land_facts()` reads a page, GitHub's largest, and at
+# most how many pages, so a long history is ten reads at worst.
 LAND_PAGE = 100
+LAND_PAGES = 10
 # A check's or a commit status's words that are not a pass: still going, and failed.
 PR_PENDING = ("PENDING", "EXPECTED")
 PR_PASSED = ("SUCCESS", "NEUTRAL", "SKIPPED")
@@ -403,12 +405,14 @@ class Tracker:
             out = seen.returncode == 4 or "gh auth login" in why
             return {**dict.fromkeys(ALLOWS), "signed_in": False if out else None, "why": why}
 
-    def land_facts(self, base: str, since: str, timeout: float) -> dict:
+    def land_facts(self, base: str, since: str, timeout: float, enough: int = 2) -> dict:
         """What setup's landing question shows as its evidence (603): `{requires_pr, protected,
         organisation, authors, capped, why}`. `requires_pr` is whether a pull request is the only
         way onto `base`, by a ruleset's `pull_request` rule or classic protection's reviews;
         `authors` the distinct authors of `base`'s commits since `since`, by login, else email,
-        bots left out, from one page of `LAND_PAGE`, `capped` when it was full. A `base` GitHub
+        bots left out, read a page of `LAND_PAGE` at a time until the window ends, `enough` are
+        seen or `LAND_PAGES` are read, `capped` when it stopped at that cap short of `enough`, its
+        count then only a lower bound (621). A `base` GitHub
         doesn't have yet, or an empty repo, has none and needs no pull request. Each fact that
         can't be read within `timeout` seconds a call is None, never guessed, with why under its
         name in `why`. Reads alone: `gh repo view` and `gh api` GETs."""
@@ -428,7 +432,8 @@ class Tracker:
                                                              timeout)  # fmt: skip
             if unread:
                 why["requires_pr"] = unread
-            facts["authors"], facts["capped"], unread = self._authors(repo, base, since, timeout)
+            facts["authors"], facts["capped"], unread = self._authors(repo, base, since, timeout,
+                                                                      enough)  # fmt: skip
             if unread:
                 why["authors"] = unread
         seen, said = self._read("repo", "view", "--json", "isInOrganization", timeout=timeout)
@@ -462,25 +467,30 @@ class Tracker:
         return (False, None) if ruled else (None, unread)
 
     def _authors(
-        self, repo: str, base: str, since: str, timeout: float
+        self, repo: str, base: str, since: str, timeout: float, enough: int
     ) -> tuple[int | None, bool, str | None]:
-        """(people, capped, why): the distinct authors of one page of `base`'s commits since
-        `since`, by login, else email, a login ending `[bot]` left out; 0 in an empty repo."""
+        """(people, capped, why): the distinct authors of `base`'s commits since `since`, by
+        login, else email, a login ending `[bot]` left out; 0 in an empty repo. Pages are read
+        until one comes back short (the window has ended), `enough` people are seen, or
+        `LAND_PAGES` are read; `capped` only for the last, on a full page short of `enough`."""
         query = f"sha={quote(base, safe='')}&since={quote(since, safe='')}&per_page={LAND_PAGE}"
-        rows, said = self._read("api", f"{repo}/commits?{query}", timeout=timeout)
-        if rows is None and "Git Repository is empty" in said:
-            return 0, False, None
-        if not isinstance(rows, list):
-            return None, False, said or "GitHub listed no commits"
-        people = set()
-        for row in (r for r in rows if isinstance(r, dict)):
-            login = (row.get("author") or {}).get("login")
-            email = ((row.get("commit") or {}).get("author") or {}).get("email")
-            if login and not login.endswith("[bot]"):
-                people.add(login)
-            elif not login and email:
-                people.add(email)
-        return len(people), len(rows) >= LAND_PAGE, None
+        people: set[str] = set()
+        for page in range(1, LAND_PAGES + 1):
+            rows, said = self._read("api", f"{repo}/commits?{query}&page={page}", timeout=timeout)
+            if rows is None and "Git Repository is empty" in said:
+                return 0, False, None
+            if not isinstance(rows, list):
+                return None, False, said or "GitHub listed no commits"
+            for row in (r for r in rows if isinstance(r, dict)):
+                login = (row.get("author") or {}).get("login")
+                email = ((row.get("commit") or {}).get("author") or {}).get("email")
+                if login and not login.endswith("[bot]"):
+                    people.add(login)
+                elif not login and email:
+                    people.add(email)
+            if len(rows) < LAND_PAGE or len(people) >= enough:
+                return len(people), False, None
+        return len(people), True, None
 
     def owns(self, change: dict) -> str | None:
         """Why issue `change["id"]` isn't the one this change was numbered from, or None when it

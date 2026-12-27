@@ -595,7 +595,8 @@ if args[0] == "api" and "/branches/" in args[1]:
         done(1)
     done(out=json.dumps({"name": args[1].rsplit("/", 1)[1], "protected": branch == "protected"}))
 if args[0] == "api" and "/commits?" in args[1]:
-    # ... and its commits, newest first, a page at most; `empty` as GitHub answers an empty repo.
+    # ... and its commits, newest first, the `page` asked for (the first unless named), a page
+    # at most; `empty` as GitHub answers an empty repo.
     commits = land.get("commits", [])
     if commits in ("empty", "fail"):
         words = "Git Repository is empty. (HTTP 409)" if commits == "empty" else "boom (HTTP 500)"
@@ -604,7 +605,8 @@ if args[0] == "api" and "/commits?" in args[1]:
     query = dict(q.split("=", 1) for q in args[1].partition("?")[2].split("&") if "=" in q)
     rows = [{"sha": f"{k:040x}", "author": {"login": c["login"]} if c.get("login") else None,
              "commit": {"author": {"email": c.get("email", "")}}} for k, c in enumerate(commits)]
-    done(out=json.dumps(rows[: int(query.get("per_page", 30))]))
+    size, page = int(query.get("per_page", 30)), int(query.get("page", 1))
+    done(out=json.dumps(rows[(page - 1) * size : page * size]))
 if args[0] == "api":
     # Lists from the state, as the `--jq` the tracker passes would leave them.
     for kind in ("milestones", "assignees"):

@@ -132,8 +132,9 @@ Then one short round, only for what Step 1 couldn't settle:
   the file: the counter numbers changes, nothing is mirrored and close files no issue. When the person picks GitHub and `readiness`'s `gh auth` isn't `ok`,
   still set github, and say that `/sdlc:intent` refuses until `gh auth login` has run. Never leave
   it local in its place: a repo that later moves to GitHub would hand out a number twice.
-- **The base branch** (`git.base`), only when `config` gives it as null (`git.base_source` is
-  `unset`: no `main`, and `origin/HEAD` names no local branch): which branch every change starts
+- **The base branch** (`git.base`), only when `config` gives it as null: `git.base_source` is
+  `unset` (no `main`, and `origin/HEAD` names no local branch), or `refused: <why>` (the
+  `[git] base` set can't be used), and then say its why first: which branch every change starts
   from and lands on. Every change refuses to start until it is set.
 - **Evidence** (`retro.evidence`), only when a product doc is being drafted: commands that print
   what users did with the product, as counts and summaries, for the retrospective's product pass.
@@ -161,7 +162,8 @@ title: it says what the plugin reads from the doc, which whoever edits it later 
 - **`.sdlc/config.toml`**: only the keys that differ from their defaults, each with a comment
   saying why. Include `[archive] target`, either way. Include `[git] base` when the base branch
   isn't `main`: the branch Step 2 was given, or the one `config` detected (`git.base_source` is
-  `detected` and `git.base` isn't `main`), so a later change to `origin/HEAD` never moves it.
+  `detected` and `git.base` isn't `main`), so a later change to `origin/HEAD` never moves it. A
+  refused `[git] base` line is always replaced with Step 2's answer, `main` included.
   Include `[git] attribution` when Step 2 asked: `true` for on, `false` for off. Include
   `[git] land` whenever Step 2 asked it and `pr-check` didn't refuse the answer: `"local"` or
   `"pr"`, with a comment saying it was asked at setup, so it is asked once. With `"pr"` on a first
