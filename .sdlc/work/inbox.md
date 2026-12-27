@@ -56,3 +56,12 @@ Paths: plugins/factory/scripts/landing.py
 Cost: S
 Value: med
 Raised by: 632-landing-runs-once-on-the-yes (contract)
+
+## [2026-12-27-26] [bug] Board shows no step track for a decide after a mend, or a decided builder at work
+
+A factory card whose builder raised a blocking decision right after a mend (`runs/step.md`: `STEP: decide`, `AFTER: mend`) shows no build › gate › review track, no round and no elapsed time: `_progress()` places a paused step by `AT.get(after)`, and `AT` has no `mend` key. While `agent --task decided` (or `direct`) then runs on the answer, nothing moves `step.md` off `decide`, so the card still reads as waiting on the person; only a running mend gets its own track (`_mend_progress()`). Expected: a decide after a mend paused at the mended role's step, with its round, and a running decided or direct builder shown current at the builder's step with elapsed time.
+
+Severity: med
+Paths: scripts/board.py, scripts/run_records.py
+Issue: #637
+Theme: board
