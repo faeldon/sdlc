@@ -69,17 +69,6 @@ After: 2026-12-26-7
 Theme: landing
 Raised 2026-12-26.
 
-## [2026-12-26-47] [nit] name `--without-spike` in the build skill's argument-hint, with a cut elsewhere to stay in budget
-
-Left undone by 608-grilling-marks-a-spike, filed as a nit when it landed: The build skill's `argument-hint` doesn't name `--without-spike`: the skill sits at its byte budget, so naming it there needs a cut elsewhere in `plugins/factory/skills/build/SKILL.md`.
-See .sdlc/work/608-grilling-marks-a-spike/notes.md in its commit.
-
-Theme: docs
-Paths: plugins/factory/skills/build/SKILL.md
-Cost: S
-Value: low
-Raised by: 608-grilling-marks-a-spike
-
 ## [2026-12-26-50] [idea] `there()` in triage's verdict and notes posters should compare what this call posts, not any earlier verdict or notes
 
 Left undone by 610-trust-what-is-committed-and-trusted, carried forward when it landed: `there()` matches too much: `post_verdict()`'s is `number in verdicts(home)`, any verdict on the issue, and `post_notes()`'s is `ident in seen["notes"]`, any notes for the entry. A run stopped after `sending` but before a *new* verdict (or new notes) was posted, on an issue that already holds an older one, reads the older as this one and never posts it. `there()` should compare the parsed verdict (or the notes' text) with what this call posts. Outside the named function, so left here.
@@ -111,17 +100,6 @@ Raised by: 596-marshal-plans-the-train (correctness)
 Left undone by 603-setup-asks-about-pr-landing, carried forward when it landed: `land_facts()` reads one page of 100 commits (spec R3). On this repo, read live, one author filled that page well inside the 90 days, so `capped` held and `land_advice()` recommended nothing. A busy repo with one author gets no recommendation. A follow-up could read further pages until the window ends or `LAND_TEAM` people are seen, whichever comes first.
 See .sdlc/work/603-setup-asks-about-pr-landing/notes.md in its commit.
 Raised 2026-12-27.
-
-## [2026-12-27-4] [nit] give `_git_call()` the same stderr handling as `_git()`
-
-Left undone by 617-release-paths-stay-literal, filed as a nit when it landed: `plugins/factory/scripts/factory.py`'s `_git_call()` decodes git's stderr strictly as `_git()` did. It is on no release path, so the intent's open question leaves it out here. It could take the same fix if one of its callers ever passes a name that isn't UTF-8.
-See .sdlc/work/617-release-paths-stay-literal/notes.md in its commit.
-
-Theme: code
-Paths: plugins/factory/scripts/factory.py
-Cost: S
-Value: low
-Raised by: 617-release-paths-stay-literal
 
 ## [2026-12-27-5] [idea] `/sdlc:setup` offers to fix a refused `git.base`
 
