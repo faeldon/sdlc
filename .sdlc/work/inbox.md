@@ -31,3 +31,13 @@ Paths: plugins/factory/scripts/train.py
 Cost: S
 Value: low
 Raised by: 640-stop-names-its-own-way-on
+
+## [2026-12-28-4] [idea] A round gate stays fresh while the code it passed is unchanged
+
+`build_hash()` hashes the round's report together with its snapshot, so a mend or any rewrite of
+`build/round-<N>.md` makes the gate due again on code it already passed. Over 80 changes (564 to
+635), 36 round gates re-ran the full suite on an unchanged `Changed:` digest, all 36 PASS, about
+4.9 h. Key the gate's freshness on the code alone (the snapshot), so only a change to the code
+re-runs it.
+Theme: gates
+Raised 2026-12-28.
