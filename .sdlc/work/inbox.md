@@ -63,12 +63,6 @@ After: 2026-12-26-7
 Theme: landing
 Raised 2026-12-26.
 
-## [2026-12-26-50] [idea] `there()` in triage's verdict and notes posters should compare what this call posts, not any earlier verdict or notes
-
-Left undone by 610-trust-what-is-committed-and-trusted, carried forward when it landed: `there()` matches too much: `post_verdict()`'s is `number in verdicts(home)`, any verdict on the issue, and `post_notes()`'s is `ident in seen["notes"]`, any notes for the entry. A run stopped after `sending` but before a *new* verdict (or new notes) was posted, on an issue that already holds an older one, reads the older as this one and never posts it. `there()` should compare the parsed verdict (or the notes' text) with what this call posts. Outside the named function, so left here.
-See .sdlc/work/610-trust-what-is-committed-and-trusted/notes.md in its commit.
-Raised 2026-12-26.
-
 ## [2026-12-27-2] [nit] `_fault_refusal` checks each `EVIDENCE:` line with `line not in tail`, a substring test.
 
 Raised by the code review of 596-marshal-plans-the-train, round 1: plugins/factory/scripts/train.py:2332: `_fault_refusal` checks each `EVIDENCE:` line with `line not in tail`, a substring test. A very short line such as `error` passes the "word for word" check and also matches the evidence's own-gate-record test. Require the evidence to match a whole output line, or set a minimum length.
@@ -79,14 +73,13 @@ Cost: S
 Value: med
 Raised by: 596-marshal-plans-the-train (correctness)
 
-## [2026-12-27-3] [idea] land_facts reads further commit pages until the 90-day window ends or two authors are seen
+## [2026-12-27-7] [nit] `view()` keeps the first notes comment, not the newest
 
-Left undone by 603-setup-asks-about-pr-landing, carried forward when it landed: `land_facts()` reads one page of 100 commits (spec R3). On this repo, read live, one author filled that page well inside the 90 days, so `capped` held and `land_advice()` recommended nothing. A busy repo with one author gets no recommendation. A follow-up could read further pages until the window ends or `LAND_TEAM` people are seen, whichever comes first.
-See .sdlc/work/603-setup-asks-about-pr-landing/notes.md in its commit.
-Raised 2026-12-27.
+Left undone by 621-setup-and-github-follow-ups, filed as a nit when it landed: `register_github.view()` keeps the *first* notes comment a member wrote for an entry (`setdefault`), so `entries --notes` on an issues register shows the oldest notes once newer ones are posted. 621's `post_notes()` reads every notes comment (`_notes_posted()`) so its rerun check isn't fooled by that, but the reader itself still shows the oldest.
+See .sdlc/work/621-setup-and-github-follow-ups/notes.md in its commit.
 
-## [2026-12-27-5] [idea] `/sdlc:setup` offers to fix a refused `git.base`
-
-Left undone by 618-no-base-read-as-an-option, carried forward when it landed: `/sdlc:setup` asks for `git.base` only when `git.base_source` is `unset` (`skills/setup/drafts.md`, Step 2). A refused base (`refused: <why>`) is now a `config` warning, but setup doesn't offer to fix it; it could ask then too.
-See .sdlc/work/618-no-base-read-as-an-option/notes.md in its commit.
-Raised 2026-12-27.
+Theme: correctness
+Paths: scripts/register_github.py
+Cost: S
+Value: med
+Raised by: 621-setup-and-github-follow-ups
