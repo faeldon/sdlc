@@ -331,7 +331,7 @@ PREVIEW_NAMES = {
         "the entry exactly as it will be appended",
         "design notes",
         "retirement",
-        "--themes",
+        "the groom's table",
     ],
     "sdlc:bug": [
         "the entry exactly as it will be appended",
@@ -1442,7 +1442,6 @@ def test_idea_grants_explore_alone() -> None:
         "Write",
         "Agent(Explore)",
         'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py config *)',
-        'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py status *)',
         'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py entries *)',
         'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py next-entry *)',
         'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py inbox-commit *)',
@@ -1475,21 +1474,25 @@ def test_idea_takes_groom() -> None:
 GROOM_QUESTIONS = (
     'Make these <n> edits to .sdlc/work/inbox.md and commit them as "<subject>" with an '
     "Sdlc-Groomed: trailer? (yes / edit a row / no)",
-    'Record a groom of .sdlc/work/inbox.md that changes nothing, as "Groom register"? (yes / no)',
+    'Record a groom of .sdlc/work/inbox.md that changes nothing, as "Groom register"? '
+    "(yes / edit a row / no)",
     "Make these <n> edits on the register's issues and record the groom? (yes / edit a row / no)",
+    "Record a groom of the register's issues that changes nothing? (yes / edit a row / no)",
 )
 
 
 def test_idea_groom_asks_one_question() -> None:
-    """591 R18: the one WAIT asks the groom's questions literally, and each yes option's preview
-    holds the groom's table, each entry as it becomes and each retirement with its reason, and
-    says a retired seed's design notes go with it; Step 5 commits it with `--groomed`."""
+    """591 R18, 626 R8: the one WAIT asks the groom's questions literally, the two that record no
+    edit offering `edit a row` too, and each yes option's preview holds the groom's table, each
+    entry as it becomes, each retirement with its reason and the unranked seeds, and says a
+    retired seed's design notes go with it; Step 5 commits it with `--groomed`."""
     wait = " ".join(_wait_section("sdlc:idea").split())
     for question in GROOM_QUESTIONS:
         assert f"`{question}`" in wait, question
     holds = _preview_holds("sdlc:idea")
     for words in ("the groom's table", "each entry as it becomes",
-                  "each retirement with its reason", "design notes go with it"):  # fmt: skip
+                  "each retirement with its reason", "design notes go with it",
+                  "the unranked seeds"):  # fmt: skip
         assert words in holds, words
     text = frontmatter.load(BY_ID["sdlc:idea"]).content
     assert "inbox-commit --from <file> --groomed" in text
@@ -1531,27 +1534,13 @@ def test_idea_retires_a_nit() -> None:
     change takes in to the script to refuse, and no longer calls nits ship's alone."""
     text = (ROOT / "skills" / "idea" / "SKILL.md").read_text(encoding="utf-8")
     flat = " ".join(text.split())
-    retire = flat[flat.index("## Step 2") : flat.index("**Themes for what has none**")]
+    retire = flat[flat.index("## Step 2") : flat.index("**The seeds against the code**")]
     assert "`[nit]`" in retire
     for word in sdlc.RETIRE_REASONS["nit"]:
         assert f"`{word}`" in retire, word
     assert "takes in" in retire and "refuses" in retire
     assert "a `[nit]` is ship's" not in flat
     assert "Nits: ship writes those." not in flat
-
-
-def test_idea_themes_leave_out_what_status_lists_as_being_built() -> None:
-    """116: an open change's `idea:` or `fixes:` line is all that marks a seed taken, so the themes
-    pass reads status's being-built list, the open changes as status reads them, rather than the
-    register's tags, and proposes no theme for a seed being built."""
-    text = (ROOT / "skills" / "idea" / "SKILL.md").read_text(encoding="utf-8")
-    flat = " ".join(text.split())
-    run = 'uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py status --all'
-    assert run in text
-    assert f"Bash({run.rsplit(' ', 1)[0]} *)" in text
-    themes = flat[flat.index("**Themes for what has none**") : flat.index("## Step 3")]
-    assert "being built" in themes and "`idea:` or `fixes:`" in themes
-    assert "leaving out those tagged `[building]`" not in themes
 
 
 def test_only_close_and_drop_leave_the_worktree() -> None:

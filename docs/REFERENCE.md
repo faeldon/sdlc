@@ -1268,15 +1268,20 @@ it cites (its `Paths:` line, each backticked path, and each backticked `name()`)
 newest of the last commit before the day in its id, the newest register commit filing or updating
 it, and the last groom), the changes closed since that touched what it cites, the cited names their
 diff changed, what the base branch no longer holds, the changes whose intent names it, and the open
-change that takes it. `groom --group "<id> <id>"` adds the command that builds those seeds as one
+change that takes it; beside them, `themeless`, `themes` with their counts, `unranked` and
+`open_milestones`. `groom --group "<id> <id>"` adds the command that builds those seeds as one
 change, as `status` words it. `/sdlc:idea --groom` has Explore agents check only the seeds that
 moved, and proposes, behind one yes, keeping, rewording (an idea alone), retiring (with its kind's
 reason) or retagging each (the retag is shown as its `/sdlc:bug --retag` command, never written),
-and which seeds to build together, writing only an `After:` line where one must wait.
+and which seeds to build together, writing only an `After:` line where one must wait. It also
+proposes a theme for every idea and bug with none, moved or not, and lists the seeds status puts
+under *Needs a decision* that have no `Priority:` line, with their milestone, cost, value and age,
+for the person to rank at `edit a row`; it never ranks one itself, and writes a `Priority:` line
+only where the person gave it.
 `inbox-commit --groomed` records it with its edits, or alone as an empty commit, from any checkout:
 `Groom register` joins the subject and an `Sdlc-Groomed: open=<n> updated=<n> retired=<n>` trailer
-the message, and it refuses to change an entry an open change takes, a bug's or a nit's words, or
-any entry's kind. With the register on GitHub issues, the groom is recorded instead in
+the message, and it refuses to change an entry an open change takes, a nit, any line of a bug but
+its `Theme:` and `Priority:` (`RERANK_KEYS`, as a retrospective's re-rank), or any entry's kind. With the register on GitHub issues, the groom is recorded instead in
 `GROOM_RECORD`, `sdlc-groomed.json` in the git common dir, once every write is done; only that
 clone reads it, and one that hasn't groomed counts from its oldest open seed.
 
@@ -1576,9 +1581,6 @@ after a stop makes only what it didn't.
 Below
 them, `Themes:` counts each theme's open entries by kind (nits of every cost included), the theme
 with the best-ranked line first and `(no theme)` last, then how many seeds wait on an `After:`.
-With five or more open ideas and bugs lacking a `Theme:`, a line names `/sdlc:idea --themes`, which
-proposes one for each behind a single approval, from any checkout, and commits them in the main
-checkout as one `Update <id>, …`.
 An open milestone whose grouped changes and seeds are all closed says so, for `/sdlc:retro` to
 settle, and an `After:` line that can never be met (it names nothing, or seeds that wait on each
 other) is a `⚠`, never a `vet` problem.

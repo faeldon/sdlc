@@ -12676,10 +12676,6 @@ READY_RULES = ("priority", "bug", "milestone", "series", "nits")
 NEXT_SHOWN = 10
 # The theme an entry without a `Theme:` line is counted under, printed last.
 NO_THEME = "(no theme)"
-# How many open ideas and bugs with no `Theme:` make status point at `/sdlc:idea --themes`, which
-# proposes them all behind one approval. Fewer is the trickle `/sdlc:idea` and `/sdlc:bug` theme
-# as they file.
-THEMELESS_NUDGE = 5
 
 
 def _seed_state(entry: dict, open_titles: set[str], building: set[str]) -> str:
@@ -12933,9 +12929,6 @@ def next_up(home: Path, cfg: dict, holding: list[dict], today: date) -> dict:
     for loop in _after_loops(waiting):
         names = ", ".join(f'"{t}"' for t in loop)
         warnings.append(f"these seeds wait on each other, so none will come up: {names}")
-    themeless = sum(
-        1 for e in ideas if states[e["title"]] in ("ready", "waiting") and not entry_theme(e)
-    )
     # What open changes build, by their `idea:` and `fixes:` lines, and what a legacy `[building]`
     # tag alone says is (`change` None): counted in status, listed under `--all`.
     being_built = [
@@ -12944,7 +12937,7 @@ def next_up(home: Path, cfg: dict, holding: list[dict], today: date) -> dict:
         if states[e["title"]] == "building"
     ]
     return {"items": items, "done_milestones": done, "warnings": warnings, "themes": themes,
-            "waiting": len(waiting), "building": being_built, "themeless": themeless,
+            "waiting": len(waiting), "building": being_built,
             "all": grouped, "seeds": _standings(ideas, states, holder, taker),
             "startable": startable}  # fmt: skip
 
@@ -12987,11 +12980,11 @@ def _next_themes(
     waiting: list[dict],
     taken: set[str] = frozenset(),
 ) -> tuple[list[dict], list[dict]]:
-    """Every theme the open ideas and bugs (ready or waiting, so the counts match the no-theme
-    nudge's) and the open nits (of any cost) carry, each with its
-    entries counted by kind, its oldest's age and its best-ranked line in `items`, ordered by that
-    rank (a theme with no line, after those with one, oldest first), and NO_THEME last. And beside
-    it, for `status --all`, each theme's entries in rank order: its ranked seeds, then its nits,
+    """Every theme the open ideas and bugs (ready or waiting) and the open nits (of any cost)
+    carry, each with its entries counted by kind, its oldest's age and its best-ranked line in
+    `items`, ordered by that rank (a theme with no line, after those with one, oldest first), and
+    NO_THEME last. And beside it, for `status --all`, each theme's entries in rank order: its
+    ranked seeds, then its nits,
     with the command that takes the theme as one change, `command`'s for its ranked ideas and bugs
     then its nits, less the `taken` ids (a draft's, or a nit an open change takes in), offered
     while two or more are left, one an idea or a bug to lead it (284, 306), and its `waiting`
@@ -13402,6 +13395,30 @@ def _names_touched(
     return out
 
 
+def _groom_unranked(home: Path, cfg: dict, entries: list[dict], today: date) -> dict:
+    """`unranked`: each seed `next_up()` puts under *Needs a decision* (its `decide` group) with no
+    `Priority:` line, in status's order, with its `id`, `title`, `kind`, `age_days` and
+    `milestones`, the open milestones whose groups name it; and `open_milestones`, each open
+    milestone's `id` and `name` (626 R3). Read from the one `next_up()` status and the board
+    make, so the groom and status never disagree on what needs a decision. Writes nothing."""
+    found = next_up(home, cfg, analyze(home, today)["holding"], today)
+    doc = direction_items(_direction_text(home, cfg))
+    milestones = [i for i in doc["items"] if i["kind"] == "milestone" and i["status"] == "open"]
+    by_id = {e["id"]: e for e in entries if e["id"]}
+    unranked = []
+    for i in found["items"]:
+        if i["group"] != "decide" or i.get("priority") or i["id"] not in by_id:
+            continue
+        e = by_id[i["id"]]
+        unranked.append({k: i[k] for k in ("id", "title", "kind", "age_days")} | {"milestones": [
+            m["id"] for m in milestones if any(ref_matches(r, e) for r in m["groups"]["seeds"])
+        ]})  # fmt: skip
+    return {
+        "unranked": unranked,
+        "open_milestones": [{"id": m["id"], "name": m["name"] or m["title"]} for m in milestones],
+    }
+
+
 def cmd_groom(root: Path, groups: list[str]) -> int:
     """The facts a groom of the register reads (591 R5), as one JSON object, so `/sdlc:idea
     --groom` reads against the code only the seeds that moved. For each open entry: `id`,
@@ -13411,8 +13428,11 @@ def cmd_groom(root: Path, groups: list[str]) -> int:
     from its baseline changes (`_names_touched()`); `gone`, each cited path and name the base
     branch no longer holds; `named_by`, each change closed since the baseline whose intent names
     its id; `taken_by`, the open change claiming it (`_open_claims()`, `_nit_claims()`), or null;
-    and `moved`, whether any of the four holds something. Beside them, `last_groom`, `due`
-    (`groom_due()`), `factory` and `shared`, each cited path two or more seeds cite. Each
+    its `theme` and `priority`; and `moved`, whether any of the four holds something. Beside them,
+    `last_groom`, `due` (`groom_due()`), `factory`, `shared`, each cited path two or more seeds
+    cite, `themeless`, each open idea and bug with no theme that no change takes and that isn't
+    tagged `[building]`, moved or not, `themes`, each theme the register holds with its count, and
+    `_groom_unranked()`'s `unranked` and `open_milestones` (626 R2, R3). Each
     `groups` string, ids apart by spaces, adds `groups`: its ids and the command
     `seed_command()` names for them, as status would. Writes nothing (R6); exits 1, printing
     nothing on stdout, for an id the register doesn't hold or a register it can't read."""
@@ -13473,6 +13493,7 @@ def cmd_groom(root: Path, groups: list[str]) -> int:
             "changes": [{"change": c, "paths": p} for c, p in changed.items()],
             "names_touched": [n for n in m["cites"]["names"] if n in said],
             "gone": m["gone"], "named_by": named_by, "taken_by": taken,
+            "theme": entry_theme(e), "priority": entry_priority(e),
         }  # fmt: skip
         row["moved"] = any(row[k] for k in ("changes", "names_touched", "gone", "named_by"))
         seeds.append(row)
@@ -13480,11 +13501,17 @@ def cmd_groom(root: Path, groups: list[str]) -> int:
     for row in seeds:
         for p in row["cites"]["paths"]:
             cited.setdefault(p, []).append(row["id"])
+    counts = Counter(t for e in entries if (t := entry_theme(e)))
     report = {
         "last_groom": groom, "due": groom_due(home, cfg), "factory": factory_enabled(home)[0],
         "seeds": seeds,
         "shared": [{"path": p, "ids": ids} for p, ids in cited.items() if len(ids) > 1],
-    }  # fmt: skip
+        "themeless": [
+            r["id"] for e, r in zip(entries, seeds, strict=True)
+            if r["kind"] != "nit" and not r["theme"] and not r["taken_by"] and not is_building(e)
+        ],
+        "themes": dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))),
+    } | _groom_unranked(home, cfg, entries, today)  # fmt: skip
     if asked:
         context = seed_context(home)
         report["groups"] = [
@@ -13997,18 +14024,27 @@ def _groom_refusals(home: Path, updated: list[str], before: dict, after: dict) -
     """What a groom (591 R13) may not change, among the entries it updates: one an open change
     takes (`_open_claims()`, `_nit_claims()`), a bug's or a nit's (`/sdlc:bug` owns a bug's words,
     and a nit's lines are the review's: a groom retires either, or names it), and any entry's kind,
-    a retag being `/sdlc:bug --retag`'s alone. One refusal an entry, each naming it."""
+    a retag being `/sdlc:bug --retag`'s alone. A bug whose only changed lines are
+    `retro.RERANK_KEYS`, its theme and its priority, passes, as a retrospective's re-rank does
+    (`retro.register_drift()`, 626 R1). One refusal an entry, each naming it."""
     found = [k for k in updated if k in before]
     if not found:
         return []
     claims = _open_claims(home)
     nits = _nit_claims(home, [k for k in found if entry_kind(before[k]) == "nit"])
+
+    def kept(e: dict) -> tuple:
+        rest = {k: v for k, v in e["fields"].items() if k not in retro.RERANK_KEYS}
+        return e["status"], e["title"], e["text"], rest
+
     refusals = []
     for k in found:
         was, kind = before[k], entry_kind(before[k])
         by = nits.get(k) or _claimed_by(was, claims)
         if by or is_building(was):
             refusals.append(f"{k} is being built{f' by {by}' if by else ''}: a groom leaves it")
+        elif kind == "bug" and kept(after[k]) == kept(was):
+            continue
         elif kind in ("bug", "nit"):
             refusals.append(f"{k} is a {kind}: a groom rewords an idea alone, and retires a {kind} "
                             "with its kind's reason")  # fmt: skip
@@ -17458,9 +17494,6 @@ def print_status(a: dict) -> None:
             for b in nxt["building"]:
                 by = b["change"] or "tagged [building]"
                 print(f"      {b['id']} {b['title']} — {by}")
-        if nxt["themeless"] >= THEMELESS_NUDGE:
-            n = nxt["themeless"]
-            print(f"    {n} ideas and bugs have no theme: /sdlc:idea --themes proposes them")
         for m in nxt["done_milestones"]:
             print(f"    {m} has nothing left in its groups: /sdlc:retro decides whether it's done")
         for w in nxt["warnings"]:

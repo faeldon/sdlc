@@ -96,8 +96,8 @@ flowchart TD
   insights --> wretro["WAIT: /sdlc:retro"]
   wretro --> written["writes: the direction doc, the product doc's outcomes, seeds, the insights draft and the experience draft, the report with its Insights and Experience; one Retrospective commit, never the drafts"]
   health["/sdlc:health<br/>calls: config, vet<br/>tiers each finding"] --> idea
-  idea["/sdlc:idea<br/>calls: config, entries, status, next-entry, inbox-commit, groom<br/>offers a grilling: Explore agents look facts up"] --> widea["WAIT: /sdlc:idea"]
-  groomdue["status: ■ Groom due, from history alone"] --> groom["/sdlc:idea --groom<br/>calls: groom, then Explore agents on the seeds whose code moved<br/>keep, reword, retire or retag each; build groups as commands"]
+  idea["/sdlc:idea<br/>calls: config, entries, next-entry, inbox-commit, groom<br/>offers a grilling: Explore agents look facts up"] --> widea["WAIT: /sdlc:idea"]
+  groomdue["status: ■ Groom due, from history alone"] --> groom["/sdlc:idea --groom<br/>calls: groom, then Explore agents on the seeds whose code moved<br/>keep, reword, retire or retag each; a theme for every idea and bug with none; the unranked listed for the person to rank; build groups as commands"]
   groom --> widea
   bug["/sdlc:bug<br/>calls: config, bugs, entries, next-entry, inbox-commit"] --> wbug["WAIT: /sdlc:bug"]
   triage["/sdlc:triage<br/>calls: config, entries, intake, bugs, next-entry, inbox-commit, mark-triaged, needs-info, sync"] --> wtriage["WAIT: /sdlc:triage"]

@@ -136,7 +136,7 @@ def test_next_up_is_empty_without_registers(tmp_path: Path, capsys, monkeypatch)
     root = _repo(tmp_path)
     assert _next(root) == {
         "items": [], "done_milestones": [], "warnings": [], "themes": [], "waiting": 0,
-        "building": [], "themeless": 0, "all": [], "seeds": {}, "startable": 0,
+        "building": [], "all": [], "seeds": {}, "startable": 0,
     }  # fmt: skip
     assert "Next up" not in _status(root, capsys, monkeypatch)
 
@@ -735,17 +735,13 @@ def test_a_stopped_factory_run_is_marked_on_its_status_line(
     assert "stopped" not in line and "⚠ the gate" not in out and STOP_NEXT not in out
 
 
-NUDGE = "ideas and bugs have no theme: /sdlc:idea --themes proposes them"
-
-
 @pytest.mark.portable
-def test_status_points_at_the_themes_pass_from_five_themeless(
-    tmp_path: Path, capsys, monkeypatch
-) -> None:
-    """Ideas and bugs without a theme count, waiting ones too; a themed one, a nit or a seed
-    being built never does."""
+def test_status_counts_the_themeless_under_themes(tmp_path: Path, capsys, monkeypatch) -> None:
+    """626 R10: ideas and bugs without a theme are counted under `Themes:`, waiting ones too, and
+    no line points at a themes pass; a themed one, a nit or a seed being built is never counted."""
     root = _repo(tmp_path)
-    four = [
+    _ideas(
+        root,
         _entry("2026-10-01", "Reopen drafts"),
         _entry("2026-10-02", "Share drafts", "idea", 'After: "Reopen drafts"'),
         _entry("2026-10-03", "Drafts lose their title", "bug", "Severity: high"),
@@ -753,15 +749,12 @@ def test_status_points_at_the_themes_pass_from_five_themeless(
         _entry("2026-10-05", "Merge drafts", "idea", "Theme: drafts"),
         _entry("2026-10-06", "Rename drafts", "building"),
         _nit("004-1", "style", "2026-10-07"),
-    ]
-    _ideas(root, *four)
-    assert _next(root)["themeless"] == 4
-    assert NUDGE not in _status(root, capsys, monkeypatch)
-    _ideas(root, *four, _entry("2026-10-08", "Print drafts"))
+        _entry("2026-10-08", "Print drafts"),
+    )
+    assert "themeless" not in _next(root)
     out = _status(root, capsys, monkeypatch)
-    assert f"    5 {NUDGE}\n" in out
-    # The same five, the waiting seed among them, as Themes: counts them.
     assert "      (no theme)  5 (1 bug, 4 ideas), oldest " in out
+    assert "--themes" not in out and "have no theme" not in out
 
 
 @pytest.mark.portable

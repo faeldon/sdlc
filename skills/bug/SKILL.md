@@ -81,8 +81,9 @@ Don't ask for these two; propose the first and take the second only when it's sa
 
 - **Its theme**: a word the open entries already use in their `Theme:` lines, the one closest to the
   bug, or a new one when none fits. Status groups entries by it. The person may change it or drop
-  it. A bug filed without one may get it later from `/sdlc:idea --themes`, the one edit of a bug
-  that isn't this skill's.
+  it. A bug filed without one gets it later from `/sdlc:idea --groom`, which proposes a theme for
+  every idea and bug with none: its `Theme:`, and a `Priority:` the person gives, are the only
+  lines of a bug the groom changes.
 - **Its priority**, only when the person says it's more urgent than its severity
   (`Priority: high`) or can wait (`Priority: low`). Status puts high before everything else, low
   after it; with no line, a bug ranks by its severity.

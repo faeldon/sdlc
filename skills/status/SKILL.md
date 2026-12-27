@@ -111,9 +111,8 @@ choose. A seed already being built, or waiting on
 an earlier seed in its series, is left out; the counts of those waiting and of those being built
 come after the list, and `status --all` lists each one being built with the change that builds it.
 `Themes:` counts the open entries of each theme by kind, best-ranked theme first and `(no theme)`
-last: a theme is work that can be taken on together. With five or more ideas and bugs lacking a
-theme, a line says so and names `/sdlc:idea --themes`, which proposes them all behind one approval:
-mention it when `(no theme)` is most of the list. The lines below say which milestone has
+last: a theme is work that can be taken on together. `/sdlc:idea --groom` proposes a theme for
+every idea and bug with none, so `(no theme)` waits for the next groom. The lines below say which milestone has
 nothing left in its groups, and which `After:` lines can never be met (`⚠`).
 
 **The `~` markers in the artifact column are load-bearing.** `sdlc.py new --tier 2` scaffolds

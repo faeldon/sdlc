@@ -1,7 +1,8 @@
 # Idea — the groom
 
 > What `/sdlc:idea --groom` follows once `SKILL.md`'s Step 2 sends it here: the pass that checks
-> every open seed against the code as it is now. `SKILL.md` names this file in its Step 2, and
+> every open seed against the code as it is now, themes what has no theme, and lists what nobody
+> ranked. `SKILL.md` names this file in its Step 2, and
 > holds the WAIT that approves what the pass proposes, and the commit that records it.
 
 ## What it is for
@@ -24,8 +25,10 @@ It prints one JSON object, and writes nothing. For each open entry: what it cite
 commit its words were last true of (`baseline`), the changes closed since that touched what it
 cites (`changes`), the cited names those changes edited (`names_touched`), what the base branch no
 longer holds (`gone`), the changes whose intent names it (`named_by`), the open change that takes
-it (`taken_by`), and `moved`, whether any of those four holds something. Beside them, `shared`:
-each path two or more seeds cite.
+it (`taken_by`), its `theme` and `priority`, and `moved`, whether any of those four holds
+something. Beside them, `shared`, each path two or more seeds cite, then `themeless`, `themes`
+with their counts, `unranked` (status's *Needs a decision*, less any with a priority) and
+`open_milestones`.
 
 A seed whose `moved` is false keeps its row as `keep` with no agent: nothing it cites changed.
 
@@ -60,6 +63,9 @@ Propose one of these for each moved seed:
 - **retag**: the kind is wrong. It is shown and never written: the report names
   `/sdlc:bug --retag <id> <tag>`, since a bug needs a severity the person picks.
 
+**A theme for each `themeless` id** not retired, moved or not: the closest word `themes` holds;
+a new one, a word or short kebab-case phrase, only where none fits, shared by the entries it fits.
+
 ## 4. What to build together
 
 From `shared` and the agents' answers on what each seed would touch, propose the seeds to build
@@ -81,13 +87,29 @@ Lay the rows out as one table, which `SKILL.md`'s Step 3 shows, followed by each
 becomes and each retirement with its reason:
 
 ```
-id             kind  action    why
-2026-10-24-1   idea  reword    `cmd_close()` is in closing.py now; 512 did the push half
-2026-10-25-4   nit   retire    stale: the line it names went with 530
-2026-10-26-2   idea  retag     a broken step, not an idea: /sdlc:bug --retag 2026-10-26-2 bug
-2026-10-27-1   idea  —         taken by 588-reopen-drafts
+id             kind  action    theme     why
+2026-10-24-1   idea  reword    —         `cmd_close()` is in closing.py now; 512 did the push half
+2026-10-25-4   nit   retire    —         stale: the line it names went with 530
+2026-10-26-2   idea  retag     —         a broken step, not an idea: /sdlc:bug --retag 2026-10-26-2 bug
+2026-10-27-1   idea  —         —         taken by 588-reopen-drafts
+2026-10-28-3   bug   keep      +drafts   no theme
 ```
 
-Then the groups, each with its command. A seed `moved` false is counted in a line under the
-table, not listed. With every row `keep`, the table says so, and the groom is still recorded:
-status counts from the last one.
+Then the groups, each with its command. A seed `moved` false that gets a theme has a `keep` row;
+any other is counted in a line under the table, not listed. With every row `keep` and no theme,
+the table says so, and the groom is still recorded: status counts from the last one.
+
+## 6. Needs a decision
+
+Then a table of the `unranked` ids not retired, with no agent: each one's milestone
+(`milestones`, else the open one it would fit, else none), its cost and value as its entry and
+cited code show them (`unknown` where they don't), and its age.
+
+```
+id             title                 milestone  cost     value  age  priority
+2026-10-29-1   Share drafts by link  M2 (fits)  S        high   40d
+```
+
+The groom never proposes a priority: the cell stays empty. The person gives `high`, `med` or
+`low` at `edit a row`, or leaves it, and a `Priority:` line is written only where the person gave
+it.

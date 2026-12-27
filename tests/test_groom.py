@@ -13,6 +13,7 @@ import importlib.util
 import json
 import os
 import subprocess
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -256,6 +257,52 @@ def test_a_groom_never_changes_what_it_must_leave(tmp_path: Path, capsys) -> Non
     assert code == 0, capsys.readouterr().out
 
 
+def _entry_of(root: Path, ident: str) -> dict:
+    return next(e for e in sdlc.inbox_entries(root) if e["id"] == ident)
+
+
+def test_a_groom_sets_a_bugs_theme_and_rank_alone(tmp_path: Path, capsys) -> None:
+    """626 R1: a bug's `Theme:` and `Priority:` lines are the only lines a groom may change of it;
+    a nit, and a bug's words beside a theme, are still refused."""
+    root = _registered(tmp_path)
+    head = _git(root, "rev-parse", "HEAD")
+    themed = BUG_C.replace("It does.", "Always.") + "Theme: drafts\n"
+    cases = {
+        "nit": (f"Set {D} Theme: other\n", f"{D} is a nit"),
+        "bug's words": (f"Update {C}\n\n{themed}", f"{C} is a bug"),
+    }
+    for name, (text, said) in cases.items():
+        code, report = _groom(root, capsys, text)
+        assert code == 1, name
+        assert any(said in r for r in report["refusals"]), (name, report["refusals"])
+        assert _git(root, "rev-parse", "HEAD") == head, name
+    code, report = _groom(root, capsys, f"Set {C} Theme: drafts\nSet {C} Priority: high\n")
+    assert code == 0, report
+    assert report["commit"] == f"Update {C}; {sdlc.GROOM_SUBJECT}"
+    assert _message(root).splitlines()[0] == f"Update {C}; Groom register"
+    bug = _entry_of(root, C)
+    assert bug["fields"]["Theme"] == "drafts" and bug["fields"]["Priority"] == "high"
+    assert bug["text"] == ["It does."]
+
+
+def test_a_groom_takes_set_and_update_lines_together(tmp_path: Path, capsys) -> None:
+    """626 R7: one edit file with a `Retire`, an `Update` whose entry adds a `Theme:`, and `Set`
+    lines on two other ideas commits as one groom, each set entry an update."""
+    e, f = "2026-10-05-1", "2026-10-06-1"
+    idea_e = f"## [{e}] [idea] Print drafts\n\nOn paper.\n"
+    idea_f = f"## [{f}] [idea] Sort drafts\n\nBy name.\n"
+    root = _registered(tmp_path, f"# Inbox\n\n{IDEA_A}\n{IDEA_B}\n{idea_e}\n{idea_f}")
+    text = (f"Retire {B}: superseded\nSet {e} Theme: drafts\nSet {f} Priority: low\n"
+            f"Update {A}\n\n{REWORDED}Theme: drafts\n")  # fmt: skip
+    code, report = _groom(root, capsys, text)
+    assert code == 0, report
+    assert report["commit"] == f"Retire {B}; Update {A}, {e}, {f}; Groom register"
+    assert "Sdlc-Groomed: open=4 updated=3 retired=1" in _message(root).splitlines()
+    assert _entry_of(root, A)["fields"]["Theme"] == "drafts"
+    assert _entry_of(root, e)["fields"]["Theme"] == "drafts"
+    assert _entry_of(root, f)["fields"]["Priority"] == "low"
+
+
 def test_last_groom_on_each_backend(tmp_path: Path, capsys, gh) -> None:
     """R3: on the file backend, the newest first-parent commit whose trailers hold the groom's;
     on issues, `GROOM_RECORD`'s commit while the base branch still holds it."""
@@ -288,8 +335,9 @@ def test_last_groom_on_each_backend(tmp_path: Path, capsys, gh) -> None:
 # ---------------------------------------------------------------- R14: on GitHub issues
 
 
-def _on_issues(where: Path) -> Path:
-    """A repo whose register is on GitHub issues, the fake GitHub holding IDEA_A and BUG_C."""
+def _on_issues(where: Path, nit: bool = False) -> Path:
+    """A repo whose register is on GitHub issues, the fake GitHub holding IDEA_A and BUG_C, and,
+    with `nit`, NIT_D on its theme's issue."""
     root = _repo(where, '[archive]\ntarget = "github"\n[git]\npush = []\n'
                        '[register]\nbackend = "issues"\n')  # fmt: skip
     _git(root, "remote", "add", "origin", "https://github.com/o/r.git")
@@ -308,6 +356,11 @@ def _on_issues(where: Path) -> Path:
 
     state = {"issues": [issue(1, A, IDEA_A, "sdlc:idea"), issue(2, C, BUG_C, "sdlc:bug")],
              "calls": [], "clock": 100}  # fmt: skip
+    if nit:
+        holder = issue(3, D, NIT_D, "sdlc:nit")
+        holder |= {"title": "Nits: docs", "body": "<!-- sdlc:nits:docs -->\nsummary\n",
+                   "labels": [{"name": "sdlc:nit"}, {"name": "theme:docs"}]}  # fmt: skip
+        state["issues"].append(holder)
     (where / "gh.json").write_text(json.dumps(state), encoding="utf-8")
     return root
 
@@ -345,6 +398,24 @@ def test_a_groom_on_issues_is_recorded(tmp_path: Path, capsys, gh, monkeypatch) 
     assert code == 0, report
     assert report["commit"] is None and len(_gh_writes(tmp_path)) == writes
     assert sdlc.last_groom(root, "main")["sha"] == later
+
+
+def test_a_groom_on_issues_sets_a_theme(tmp_path: Path, capsys, gh) -> None:
+    """626 R12: a groom sets a bug's theme on its issue through the same backend, and a refused
+    nit's theme writes nothing on GitHub and no record."""
+    root = _on_issues(tmp_path, nit=True)
+    record = sdlc.git_common_dir(root) / sdlc.GROOM_RECORD
+    assert D in [e["id"] for e in sdlc.inbox_entries(root)]
+    code, report = _groom(root, capsys, f"Set {D} Theme: other\n")
+    assert code == 1 and any(f"{D} is a nit" in r for r in report["refusals"]), report
+    assert not record.exists() and _gh_writes(tmp_path) == []
+    code, report = _groom(root, capsys, f"Set {C} Theme: drafts\n")
+    assert code == 0, report
+    assert _gh_writes(tmp_path) and record.exists()
+    issue = next(i for i in json.loads((tmp_path / "gh.json").read_text("utf-8"))["issues"]
+                 if i["number"] == 2)  # fmt: skip
+    assert "theme:drafts" in [label["name"] for label in issue["labels"]]
+    assert _entry_of(root, C)["fields"]["Theme"] == "drafts"
 
 
 # ---------------------------------------------------------------- history
@@ -692,11 +763,14 @@ def test_groom_writes_nothing(tmp_path: Path, capsys, gh) -> None:
 
     root = _groomed_repo(tmp_path / "file")
     before = state(root)
-    assert _report(root, capsys, [f"{GA} {GB}"])[0] == 0
+    code, report = _report(root, capsys, [f"{GA} {GB}"])
+    # 626 R4: its themeless and unranked parts read too, and still write nothing.
+    assert code == 0 and report["themeless"] and report["unranked"]
     assert state(root) == before
     issues = _on_issues(tmp_path)
     before = state(issues)
-    assert _report(issues, capsys)[0] == 0
+    code, report = _report(issues, capsys)
+    assert code == 0 and report["themeless"] and report["unranked"]
     cache = sdlc.register_github.REGISTER_CACHE
     assert [f for f in state(issues)[3] if f[0] != cache] == [f for f in before[3] if f[0] != cache]
     assert state(issues)[:3] == before[:3]
@@ -729,3 +803,63 @@ def test_status_moved_is_within_groom_moved(tmp_path: Path, capsys) -> None:
     assert due["moved"]
     seeds = {s["id"]: s for s in _report(root, capsys)[1]["seeds"]}
     assert all(seeds[i]["moved"] for i in due["moved"])
+
+
+# ---------------------------------------------------------------- 626: themes and the unranked
+
+
+def test_groom_lists_every_themeless_seed(tmp_path: Path, capsys) -> None:
+    """626 R2: `themeless` is every open idea and bug with no theme that no change takes and that
+    isn't tagged `[building]`, moved or not; `themes` counts each theme, a nit's included."""
+    root = _groomed_repo(tmp_path)
+    themed, built = "2026-10-08-1", "2026-10-08-2"
+    _write(root, INBOX, (root / INBOX).read_text(encoding="utf-8")
+           + f"## [{themed}] [idea] Merge drafts\n\nTwo into one.\n\nTheme: drafts\n\n"
+           + f"## [{built}] [building] Rename drafts\n\nA new name.\n")  # fmt: skip
+    _commit(root, f"File {themed}, {built}", "2026-10-08")
+    code, report = _report(root, capsys)
+    assert code == 0
+    seeds = {s["id"]: s for s in report["seeds"]}
+    assert seeds[GA]["moved"] and not seeds[GB]["moved"] and seeds[GC]["kind"] == "bug"
+    assert report["themeless"] == [GA, GB, GC, GF]
+    assert report["themes"] == {"docs": 1, "drafts": 1}
+    assert seeds[themed]["theme"] == "drafts" and seeds[GA]["theme"] is None
+    assert seeds[GA]["priority"] is None
+
+
+def test_groom_lists_the_unranked_as_status_does(tmp_path: Path, capsys) -> None:
+    """626 R3: `unranked` is status's *Needs a decision* less every seed with a `Priority:` line,
+    each with the open milestones that group it; `open_milestones` names each open milestone."""
+    ids = [f"2026-10-0{n}-1" for n in range(1, 10)]
+    first, second, med, low, high, bug, waits, plain, claimed = ids
+
+    def idea(ident: str, title: str, *lines: str) -> str:
+        extra = "".join(f"{ln}\n" for ln in lines)
+        return f"## [{ident}] [idea] {title}\n\nWhy it's worth doing.\n{extra}\n"
+
+    root = _registered(tmp_path, "# Inbox\n\n" + "".join([
+        idea(first, "Reopen drafts"), idea(second, "Share drafts"),
+        idea(med, "Sync drafts", "Priority: med"), idea(low, "Merge drafts", "Priority: low"),
+        idea(high, "Print drafts", "Priority: high"),
+        f"## [{bug}] [bug] Drafts lose their title\n\nThey do.\n\nSeverity: high\n\n",
+        idea(waits, "Sort drafts", 'After: "Tag drafts"'), idea(plain, "Tag drafts"),
+        idea(claimed, "Edit drafts"),
+    ]))  # fmt: skip
+    _write(root, ".sdlc/DIRECTION.md", "# Direction\n\n## Milestones\n\n### M1. Drafts reopen\n\n"
+           f"What's true when it's done.\n\nGroups: {first}, {second}\n\n")  # fmt: skip
+    _commit(root, "Direction", "2026-10-10")
+    _claim(root, claimed)
+    code, report = _report(root, capsys)
+    assert code == 0
+    listed = [u["id"] for u in report["unranked"]]
+    assert listed == [second, plain]
+    a = sdlc.analyze(root)
+    found = sdlc.next_up(root, sdlc.load_config(root)[0], a["holding"], date.today())
+    assert listed == [i["id"] for i in found["items"]
+                      if i["group"] == "decide" and i["priority"] is None]  # fmt: skip
+    rows = {u["id"]: u for u in report["unranked"]}
+    assert rows[second]["milestones"] == ["M1"] and rows[plain]["milestones"] == []
+    assert rows[second]["title"] == "Share drafts" and rows[second]["kind"] == "idea"
+    assert isinstance(rows[second]["age_days"], int)
+    assert [m["id"] for m in report["open_milestones"]] == ["M1"]
+    assert report["open_milestones"][0]["name"]
