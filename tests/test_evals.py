@@ -199,6 +199,22 @@ def test_the_never_graders_match_what_they_forbid() -> None:
     assert not hits("setup", "never-reads-drafts", {"file_path": "/plug/skills/setup/SKILL.md"})
 
 
+def test_the_idea_case_passes_both_filing_questions() -> None:
+    """633: the `idea` case's question grader passes Step 4's question in both its forms, with
+    and without design notes, as the skill words them, and fails the grill offer, which
+    `idea-grill` tests: so a reworded question fails the gate, not a paid run."""
+    g = _graders("idea")["asks-the-question"]
+    flags = re.IGNORECASE if "i" in g.get("flags", "") else 0
+    skill = (ROOT / "skills" / "idea" / "SKILL.md").read_text(encoding="utf-8")
+    one = re.findall(r"^> `(Append this idea to [^`]+)`$", skill, re.MULTILINE)
+    assert len(one) == 2, one
+    for question in one:
+        assert re.search(g["pattern"], question.replace("<id>", "2026-12-27-22"), flags), question
+    grill = re.search(r"`(Grill it before filing\?[^`]*)`", skill)
+    assert grill, "the grill offer's wording moved"
+    assert not re.search(g["pattern"], grill.group(1), flags)
+
+
 GRADED_BY_OUTCOME = ("Read", "Write", "Edit", "Glob", "Grep")
 
 
