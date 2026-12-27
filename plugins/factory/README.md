@@ -331,8 +331,18 @@ reviewing, and deciding whether to escalate.
   patches it on its stacked commit (`train --patch NNN`, then the round's steps), its gate and
   its reviewers by what it changes run together, its arbiter weighs what they ask, and `land
   NNN --patched` amends the done round into its landing commit before anything else in the train
-  moves; what is above re-stacks, and the tip is gated again with the whole check. Up to 3
-  rounds a change. The train stops for you, `eject` with `cause` `patch`, on a fourth round; on a
+  moves; what is above re-stacks, and the tip is gated again with the whole check. Where the
+  marshal's `FAULT` names two changes, each `EVIDENCE:` line proving one of them alone (a red of
+  its own folder, or a path only it edits), the two are **paired rounds**: `train --patch` opens
+  both, each builder on its own stacked commit, the upper one told which lines of the red are the
+  lower's; they take their steps side by side, neither amended until both are done, the lower's
+  gated as any round and the upper's only at the tip, gated once. A tip still red with a line of
+  that `FAULT` runs the upper change's round again, once, with no bisect. An upper round that
+  changed a path the lower's changed too is set aside (`train --aside`, its code put back) and
+  runs again on the lower amended in. A `FAULT` naming three changes or one twice is refused and
+  bisects; a pair whose upper round would halt, or need a marshal `round` call, takes the
+  serial path; a stop, an ejection or `train --stop` ends the pair, each round read alone. Up to
+  3 rounds a change, a set-aside one counted. The train stops for you, `eject` with `cause` `patch`, on a fourth round; on a
   loop (a red showing a failure an earlier round's `- FIXED:` line said it fixed, a finding kept
   again, a round undoing another's lines); or on a round whose build changes the terms the
   landing showed (a sensitive or irreversible path, what a close runs, a skill's case, an open or
@@ -1042,8 +1052,8 @@ the train stacks it next.
 | `fix` | the builder's fix (`agent --task patch-fix`), gated again; a third red gate is a `stop` | `AGENT_TIMEOUT`, twice a round |
 | `review` | every full-depth reviewer's reply (`agent --task patch-review`), when the review is due | `AGENT_TIMEOUT`, the reviewers together |
 | `arbitrate` | a train's round alone: the arbiter's `reviews/patch-<k>/verified.md` (`agent --task patch-arbitrate`), when a reviewer asks for changes, weighed only for the build it read and as `agent` wrote it (`verified.build`) | `AGENT_TIMEOUT` |
-| `mend` | one mend of a reply whose evidence or verdict won't read (`agent --task patch-mend`) | `AGENT_TIMEOUT`, once a role a round |
-| `done` | nothing: `patch-verdicts --record` wrote its done record and snapshot (a train's round, its arbiter's kept lines and `DONE-TREE:` too) | terminal |
+| `mend` | one mend of a reply whose evidence or verdict won't read, or of a train round's `verified.md` that won't (`agent --task patch-mend`) | `AGENT_TIMEOUT`, once a role a round |
+| `done` | nothing: `patch-verdicts --record` wrote its done record and snapshot (a train's round, its arbiter's kept lines and `DONE-TREE:` too, and a pair's upper round `GATE: tip`, never gated but at the tip) | terminal |
 | `stop` | your next `/sdlc-factory:build NNN`: a third red gate, changes a review asked for (a person's round), a reply still unread after its mend, an agent's edit of `decisions.md` or `spec.md`, a record the script didn't write, or, a train's round, a loop or a term the landing didn't show; written as `build/patch-<k>.stop.md` | you |
 
 <!-- patch steps -->
@@ -1481,13 +1491,17 @@ sets a session's effort.
                                 ledger vouches for it
   build/patch-<k>.ask.md        a patch round's opening, vouched: ANSWER: D<n>, KEPT: <round>:
                                 <role>: <change>, DIRECTION: R<n>, BASE-TREE: <the tree it
-                                opened on> and UNTRACKED: <path>, a line each
+                                opened on> and UNTRACKED: <path>, a line each; one of a pair,
+                                PAIRED-ABOVE: or PAIRED-BELOW: <the change beside it>
   build/patch-<k>.md            its builder's report, with a BUILT: line for each answer built
                                 and its ## Evidence; build/patch-<k>.evidence.md its record
   build/patch-<k>.gate.md       its gate's attempts, in a build round's shape; .fixes, one line
                                 for each time its red gate went back to the builder
   build/patch-<k>.done.md       DONE and REVIEWED: yes or no, with build/patch-<k>.snapshot, the
-                                round's hashes; or build/patch-<k>.stop.md, STOP and WHY:
+                                round's hashes, and GATE: tip for a pair's upper round; or
+                                build/patch-<k>.stop.md, STOP and WHY:
+  build/patch-<k>.aside.md      a pair's upper round set aside, vouched: ASIDE, WHY:, SHARED:
+                                <path> a line each and ASIDE-TREE: <its tree as set aside>
   build/patch-<k>.amended       the paths a landing took into the change's commit: its first
                                 commit, or an amend of a put-back change's
   reviews/patch-<k>/<role>.md   each reviewer's reply, when the round's review was due
@@ -1947,7 +1961,8 @@ build`, the step its supervisor owes it, whether anything runs on it and whether
 context summary); the landing's batch, its
 signals and its question (`land-check`, whose `sdlc.py preflight` runs a host's `[cases] scope`, offline
 and free by the host's contract, inside `sdlc.py`, never `factory.py`), the train and its next step (`train`, with `--begin`, its
-`--eject`, `--stop` and `--patch`, the last opening a train's own patch round; `train --run`, the
+`--eject`, `--stop`, `--patch`, opening a train's own patch round, and `--aside`, setting a
+pair's upper round aside; `train --run`, the
 loop that takes each step, under the run lock, and `--cancel`; the marshal's rulings on it,
 `agent --task marshal`, the loop's step `marshal`), each change's landing (`land`,
 `land --patched`, `resolve --onto`, `land-verdicts`), a patch round (`patch`, `gate --patch`,
@@ -2029,7 +2044,9 @@ whole script: a change to the landing is reviewed in depth, a change elsewhere i
 needn't be. The train (`train`, its state, its tip's gate and its `--run` loop) and `resolve`, the
 code that moves a host's branches, live in `scripts/train.py`, loaded and bound the same way and
 listed in this repo's `[review] sensitive` too; it commits nothing, leaving every commit to
-`landing.py`. The patch round's commands (`patch`, `patch-verdicts`) and their own readers live in
+`landing.py`; a two-change `FAULT`'s proof and the paired rounds it opens (`_fault_proof()`,
+`_pair_step()`, `_set_aside()`) are its too. The patch round's commands (`patch`, `patch-verdicts`)
+and their own readers live in
 `scripts/patch_round.py`, loaded and bound the same way, its constants and record readers left in
 `factory.py`, but for its records' names and its lifecycle (`PATCH_LIFECYCLE`), read in
 `run_records.py`. The train's states and each change's in it (`TRAIN_LIFECYCLE`,
@@ -2055,8 +2072,8 @@ script can't read: mended once a round for each role, a landing round counting a
 after its mend is a `reask` stop, one fresh session of that role a round, the landing's counted
 apart, run only behind your yes (`--task reask` or `--task land-reask`, recorded there too), and
 after it `hand`, shipped by hand. The builder's sub-agents are `Agent(Explore, Plan)` alone. The
-train's run lock is refused to a second `--run`, `--begin`, `--eject`, `--stop` and `--patch`
-while held.
+train's run lock is refused to a second `--run`, `--begin`, `--eject`, `--stop`, `--patch` and
+`--aside` while held.
 `Sdlc-Landed: by=auto` is written as a key and value, never a bare word, which the trailers'
 parser drops. Every git call either script makes gets `git_env()`, `host_env()` with the call's
 own values over it, so a hook git fires finds your `python`.

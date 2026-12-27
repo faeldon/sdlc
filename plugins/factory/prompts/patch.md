@@ -33,6 +33,10 @@ A landing train holding this change found something in it, and the person's yes 
 
 The landing gate failed on the stack up to this change: read ${file}, fix what it shows, and name each failure you fixed on a line of its own, `- FIXED: <the failing test or check, as the output names it>`. If nothing in this change causes it, change nothing and say so.
 
+## paired
+
+${change}, below this change in the train, has its own patch round running beside this one, for its own fault in the same red: these lines of the red are its, so leave them alone, and fix only what this change causes:${evidence}This round is gated at the tip of the train, once both rounds are amended in, never by a round gate of its own.
+
 ## decide
 
 A fix that needs a requirement changed, another impact, or a call only the person can make is not yours to build here: write it in your report as `- DECISION: [blocking] <the question>`, build none of it, and the train stops for the person.

@@ -475,8 +475,9 @@ then what the person needs to land it:
 - the decisions they made during the run, and the defaults still assumed, by id, with what the build
   rests on (one marked `→ superseded by D<m>` is no assumption), which `/sdlc-factory:decide <NNN>`
   asks one at a time; the ones the approver settled apart, as its calls, never the person's;
-- what `carry` added to `notes.md`, the files changed (`git diff --stat` in its worktree), and the
-  `cost` that `stage <NNN> test` printed, an API-equivalent figure, not a bill.
+- what `carry` added to `notes.md`, the files changed (`git diff --stat` in its worktree), and
+  `stage <NNN> test`'s `cost`, API-equivalent, not a bill, and `landing`, as facts (others ready
+  or nearly, shared paths, gate time, load, queue): waiting is the person's call.
 
 Say plainly that nothing is committed, and end with the next step: `/sdlc-factory:land <NNN>`, from
 the main checkout, an ESCALATE included; `/sdlc:ship <NNN>`, from the change's worktree, only for a
@@ -489,9 +490,8 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py ready
 ```
 
 Show each change in its order, with its decision, its `cost`'s `usd` and the others it `overlaps`,
-and how to land them: `/sdlc-factory:land`, from the main checkout, takes them as one batch in this
-order; only one it refuses is shipped by hand, `cd <worktree> && claude`, then `/sdlc:ship NNN`.
-Never start either yourself.
+and how to land them: `/sdlc-factory:land` takes them as one batch in this order, and only one it
+refuses is shipped by hand, as above. Never start either yourself.
 
 ## Out of scope
 

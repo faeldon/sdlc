@@ -1714,7 +1714,7 @@ def test_the_landing_question_names_person_steps() -> None:
 def test_a_person_step_is_never_an_acceptance_check(tmp_path, capsys) -> None:
     """250 R10: a step is never a check: not among `checks`, not run by `accept` or the loop, no
     `command`, and the train's steps are the ones they were, with 555's `wait`, 581's patch
-    round and 596's `marshal` beside them."""
+    round, 596's `marshal` and 614's `patch-aside` beside them."""
     root = _repo(tmp_path)
     tree = _stepped(root, "stepped")
     folder = _folder(tree)
@@ -1727,7 +1727,7 @@ def test_a_person_step_is_never_an_acceptance_check(tmp_path, capsys) -> None:
     assert set(factory.train.RUN_STEPS) == {
         "commit", "stack", "resolve", "gate", "build", "eject", "accept", "checks", "review",
         "arbitrate", "mend", "close", "wait", "patch", "patch-build", "patch-check", "patch-fix",
-        "patch-arbitrate", "patch-mend", "patch-end", "marshal",
+        "patch-arbitrate", "patch-mend", "patch-end", "marshal", "patch-aside",
     }  # fmt: skip
 
 

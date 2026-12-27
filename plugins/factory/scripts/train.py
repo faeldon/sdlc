@@ -73,6 +73,7 @@ import time
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager, suppress
 from datetime import datetime
+from itertools import zip_longest
 from pathlib import Path
 
 factory = None  # factory.py's own names, bound by factory.py right after it loads this file
@@ -538,6 +539,7 @@ def cmd_train(
     cancel: bool = False,
     impacts: list[str] | None = None,
     patch: str | None = None,
+    aside: str | None = None,
 ) -> int:
     """The landing train. `--begin <NNN…> --by auto|person` starts one over the named ready
     changes in `ready`'s order, refused while one is under way (R19), with the person's own
@@ -551,7 +553,10 @@ def cmd_train(
     once its worktree's print has changed, 400 R8), `accept`, `review`, `arbitrate` and
     `mend` (as `land-verdicts` names them, in `verdict`), `close` (`land <NNN> --close`), `wait`
     (`land <NNN> --close` again, for a change waiting on its pull request, with its `pr`, 555),
-    `stop` (`train --stop`, with its `reason`) or `done`.
+    `stop` (`train --stop`, with its `reason`) or `done`. A patch round's steps (581) are
+    `patch` (`train --patch <NNN>`, with `with` the change above when a pair opens, 614 R3), each
+    running round's, the upper's of a pair under `with`, and `patch-aside` (`train --aside <NNN>`,
+    614 R8).
     `--eject` puts the change at fault back at its pre-train commit, its records and the reason
     amended in (its kept resolution with them on a gate's fault, removed on any other, and an
     unmade fix a state from before 456 stored carried, `runs/land-fix-carried`, 400 R2, 456 R21),
@@ -563,7 +568,7 @@ def cmd_train(
     nothing, but in the loop's own children (`TRAIN_RUN_ENV`). Each call keeps git's answers for
     itself alone (`factory.memo_call`, 310, 388 R1): each fact asked once, nothing kept past its
     return, and `--run`'s loop none at all (`factory.git_memo_off()`)."""
-    return _train_command(root, begin, by, eject, stop, run, cancel, impacts, patch)
+    return _train_command(root, begin, by, eject, stop, run, cancel, impacts, patch, aside)
 
 
 def _train_command(
@@ -576,16 +581,17 @@ def _train_command(
     cancel: bool = False,
     impacts: list[str] | None = None,
     patch: str | None = None,
+    aside: str | None = None,
 ) -> int:
     trees = factory.worktrees(root)
     main = trees[0][0] if trees else root
     cfg, _ = factory.load_config(main)
     if cancel:
         return _train_cancel(main)
-    if patch and factory.autopilot_running(main):
+    if (patch or aside) and factory.autopilot_running(main):
         return factory.emit({"refusals": [factory.NO_PATCH_AUTOPILOT]}, 1)
     if (run or not factory.loop_marker(TRAIN_RUN_ENV)) and train_running(main):
-        if begin or eject or stop or run or patch:
+        if begin or eject or stop or run or patch or aside:
             return factory.emit({"refusals": [RUN_UNDER_WAY]}, 1)
         return factory.emit({"under_way": factory.read_train(main) is not None, "running": True})
     if run:
@@ -594,11 +600,13 @@ def _train_command(
         return _train_begin(main, cfg, begin, by, impacts)
     state = factory.read_train(main)
     if state is None:
-        if eject or stop or patch:
+        if eject or stop or patch or aside:
             return factory.emit({"refusals": ["no train is under way: run train --begin first"]}, 1)
         return factory.emit({"under_way": False, "next": None})
     if patch:
         return _train_patch(main, state, patch)
+    if aside:
+        return _train_aside(main, state, aside)
     if eject:
         return _train_eject(main, state, eject)
     if stop:
@@ -889,28 +897,35 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
         reply = factory.run_records.marshal_path(call["k"]).as_posix()
         return done("marshal", name, why=why, call=call["k"], failure=failure, reply=reply)
 
-    def patching(name: str, need: dict, failure: str | None = None) -> int:
+    def patching(name: str, need: dict, failure: str | None = None, upper: str | None = None,
+                 rerun: bool = False) -> int:  # fmt: skip
         """The round the train opens on change `name` for `need` (581 R1, R2), unless its cap or a
         loop halts the train for the person first (R11, R12); then, past those halts, the marshal
         asked first on a loop or a change that already had a round in this train (596 R8 (a),
-        (b)), once for `failure`."""
+        (b)), once for `failure`, but on a rerun after a pair (614 R9). With `upper`, the change
+        above it the same `FAULT` proved, both rounds open at once (614 R3) unless `pair_open()`
+        says otherwise, and then `name`'s alone, as ever."""
         tree = trees[name]
         folder = tree / factory.work_rel(tree) / name
         if why := _patch_halt(tree, folder, state, need, trees):
             return ejecting(name, why, "patch")
-        if _marshal_due(state, failure):
+        if _marshal_due(state, failure) and not rerun:
             row = next((r for r in state.get("failures") or [] if r["key"] == failure), None)
             if _loops(state, row):
                 return asking("loop", name, failure)
             if factory.patch_round.train_rounds(tree, folder, state.get("began")):
                 return asking("round", name, failure)
+        if upper and pair_open(state, trees, name, upper, need, failure):
+            need = {**need, "with": upper}
         state["changes"][name]["patching"] = need
         return done("patch", name, cause=need["cause"],
                     **{k: v for k, v in need.items() if k != "cause"})  # fmt: skip
 
-    # What the last reading named a round for is named again or not at all (581 R4).
+    # What the last reading named a round for, or set aside, is named again or not at all (581 R4,
+    # 614 R8).
     for mine in state["changes"].values():
         mine.pop("patching", None)
+        mine.pop("aside", None)
 
     # 0. A change proposed through its pull request waits on it, before anything else moves (555
     # R10): one pull request at a time, and nothing written in its worktree.
@@ -962,11 +977,24 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
                 continue  # step 1 stops on it
             folder = tree / factory.work_rel(tree) / name
             step = _round_step(tree, folder, state, cfg)
+            if upper := _paired_above(state, trees, name):
+                # A pair's two rounds, read together (614 R5, R7, R8, R11).
+                said = _pair_step(state, cfg, trees, name, upper, step)
+                if said is None:
+                    continue
+                name, step = said["change"], said["step"]
+                tree = trees[name]
+                folder = tree / factory.work_rel(tree) / name
+                if step["next"] == "patch-aside":
+                    state["changes"][name]["aside"] = step["shared"]
+                    return done("patch-aside", name, round=step["round"], shared=step["shared"])
             if step is None:
                 continue
             nxt = step.pop("next")
             if nxt == "eject":
                 return ejecting(name, step["reason"], "patch")
+            if nxt == "patch" and step.get("aside"):
+                return patching(name, step["need"], rerun=True)  # no marshal call (614 R8)
             if nxt == "patch":
                 kept = f"kept {name} {step['need']['kept'][0].split(': ', 1)[0]}"
                 if _settled(_call_for(state, kept), "ORDER"):
@@ -974,6 +1002,10 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
                 return patching(name, step["need"], kept)
             if nxt.startswith("patch-"):
                 factory._record_land(tree, folder, "patch")
+                if beside := step.get("with"):
+                    other = Path(beside["worktree"])
+                    factory._record_land(other, other / factory.work_rel(other) / beside["change"],
+                                         "patch")  # fmt: skip
                 return done(nxt, name, **step)
     if state["moves"] > cfg["land"]["moves"]:
         return stopping(
@@ -1079,11 +1111,12 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
             failure = f"gate {_red_said(_tip_red(state) or gate['red'])}"
             _record_failure(state, failure, "gate", gate["change"])
         if gate["next"] == "eject" and state["by"] in TRAIN_PATCHERS:
-            # Patched in place, behind the landing's yes (581 R1): nothing is put back.
+            # Patched in place, behind the landing's yes (581 R1): nothing is put back. Two proven
+            # by one `FAULT` are patched together (614 R3), and a red after them reruns (R9).
             red = gate["red"]
             return patching(gate["change"], {
                 "cause": "gate", "gate": {"file": red["file"], "attempt": red["attempt"]},
-            }, failure)  # fmt: skip
+            }, failure, gate.get("with"), bool(gate.get("rerun")))  # fmt: skip
         if gate["next"] == "eject":
             return ejecting(gate["change"], gate["reason"], "gate")
         return done(gate["next"], gate.get("change"), **{
@@ -1138,8 +1171,10 @@ def _round_step(tree: Path, folder: Path, state: dict, cfg: dict) -> dict | None
     records alone (R14), or None: its next step while it runs (`ROUND_STEPS`, with the round,
     the `roles` it starts and whether its gate runs), `patch-end` while it is done and not yet
     amended in, `eject` with the reason once it stopped (R13's halt), `patch` with the next
-    round's need while a done round's arbiter kept lines (R8), and, once, `regate` set on the
-    change for an empty round on a red (R10), whose second such round halts the train."""
+    round's need while a done round's arbiter kept lines (R8), or, `aside`, for the red a round
+    set aside was opened for once the lower change's round is amended in and every live change up
+    to this one is stacked again (614 R8), and, once, `regate` set on
+    the change for an empty round on a red (R10), whose second such round halts the train."""
     rounds = factory.patch_round.train_rounds(tree, folder, state.get("began"))
     if not rounds:
         return None
@@ -1151,11 +1186,30 @@ def _round_step(tree: Path, folder: Path, state: dict, cfg: dict) -> dict | None
     if now["state"] == "stopped":
         why = f"{folder.name}'s patch round {k} stopped: {now['why']}; {_rounds_said(rounds)}"
         return {"next": "eject", "reason": f"{why}: /sdlc-factory:build {num}"}
+    if now["state"] == "aside":
+        # Set aside (614 R8): once the change sits on the lower round amended in, a new round for
+        # the same red, never a stop.
+        live = train_live(state)
+        below = live[: live.index(folder.name) + 1] if folder.name in live else [folder.name]
+        if not all(_stacked(state, n) for n in below):
+            return None
+        lower = ask["paired_below"]
+        ltree = Path((state["changes"].get(lower) or {}).get("worktree") or "")
+        if lower in live and ltree.is_dir():
+            lfolder = ltree / factory.work_rel(ltree) / lower
+            theirs = factory.patch_round.train_rounds(ltree, lfolder, state.get("began"))
+            if theirs and max(theirs) not in factory.patch_round.patch_amended(ltree, lfolder):
+                return None  # the lower round isn't amended in yet
+        return {"next": "patch", "aside": True,
+                "need": {"cause": "gate", "gate": dict(ask["gate"] or {})}}  # fmt: skip
     if now["state"] == "running":
         v = factory.patch_round.patch_verdicts(tree, folder, cfg)
         roles = v["missing"] if v["next"] == "check" else v["mend"]
-        return {"next": ROUND_STEPS[v["next"]], "round": k, "roles": roles,
+        step = {"next": ROUND_STEPS[v["next"]], "round": k, "roles": roles,
                 "gate": bool(v.get("gate"))}  # fmt: skip
+        if v["next"] in ("done", "stop"):
+            step["ending"] = v["next"]  # which end `patch-end` records, for a pair (614 R11)
+        return step
     if k in factory.patch_round.patch_unamended(tree, folder):
         return {"next": "patch-end", "round": k, "roles": [], "gate": False}
     mine = state["changes"][folder.name]
@@ -1195,9 +1249,10 @@ def _patch_halt(
     tree: Path, folder: Path, state: dict, need: dict, trees: dict[str, Path] | None = None
 ) -> str | None:
     """Why the train halts for the person rather than open another round on change `folder` for
-    `need` (581 R11, R12), or None: the cap, `TRAIN_PATCHES`, reached; (a) a red laid on it again
-    whose output names a failure an earlier round of this train said it fixed (`- FIXED:`); (b) a
-    kept line equal to one kept earlier in this train."""
+    `need` (581 R11, R12), or None: the cap, `TRAIN_PATCHES`, reached, a round set aside counted
+    (614 R8); (a) a red laid on it again whose output names a failure an earlier round of this
+    train said it fixed (`- FIXED:`), but a round no gate checked, a paired upper one's (`GATE:
+    tip`) or one set aside (614 R9); (b) a kept line equal to one kept earlier in this train."""
     rounds = factory.patch_round.train_rounds(tree, folder, state.get("began"))
     name = folder.name
     if len(rounds) >= factory.TRAIN_PATCHES:
@@ -1214,7 +1269,7 @@ def _patch_halt(
         tail = "\n".join(said.get("tail") or [])
         for k, ask in rounds.items():
             report = factory.patch_path(folder, k, "report")
-            if ask["cause"] != "gate" or not report.is_file():
+            if ask["cause"] != "gate" or not report.is_file() or _never_gated(tree, folder, k):
                 continue
             text = report.read_text(encoding="utf-8", errors="replace")
             if hit := [f for f in factory.patch_round.fixed_lines(text) if f in tail]:
@@ -1233,10 +1288,214 @@ def _patch_halt(
     return None
 
 
+def _never_gated(tree: Path, folder: Path, k: int) -> bool:
+    """Whether round `k` of change `folder` ended with no gate of its own: a paired upper round,
+    gated at the tip (`GATE: tip`, 614 R6), or one set aside (R8)."""
+    if factory.vouched(tree, folder, factory.patch_path(folder, k, "aside")):
+        return True
+    return bool((factory.patch_round.done_record(tree, folder, k) or {}).get("tip"))
+
+
+# The steps of a running round (`ROUND_STEPS`), which a pair takes side by side (614 R5).
+RUNNING_ROUND = ("patch-build", "patch-check", "patch-fix", "patch-arbitrate", "patch-mend")
+
+
+def pair_open(state: dict, trees: dict[str, Path], lower: str, upper: str, need: dict,
+              failure: str | None) -> bool:  # fmt: skip
+    """Whether change `lower`'s round opens with `upper`'s beside it (614 R3): the train patches,
+    `upper` is live with its worktree, its own round would open past its cap and loops
+    (`_patch_halt()`), and no marshal `round` or `loop` call (596 R8) would be due for either
+    change opened alone: neither had a round in this train, and `failure` repeats no pair. Any
+    doubt is the serial path."""
+    if state["by"] not in TRAIN_PATCHERS or upper not in train_live(state) or upper not in trees:
+        return False
+    utree = trees[upper]
+    if _patch_halt(utree, utree / factory.work_rel(utree) / upper, state, need, trees):
+        return False
+    row = next((r for r in state.get("failures") or [] if r["key"] == failure), None)
+    if _loops(state, row):
+        return False
+    for name in (lower, upper):
+        tree = trees[name]
+        if factory.patch_round.train_rounds(tree, tree / factory.work_rel(tree) / name,
+                                            state.get("began")):  # fmt: skip
+            return False
+    return True
+
+
+def _newest_ask(state: dict, trees: dict[str, Path], name: str) -> tuple[int, dict] | None:
+    """Change `name`'s newest round of this train and its ask, or None."""
+    tree = trees.get(name)
+    if tree is None:
+        return None
+    rounds = factory.patch_round.train_rounds(
+        tree, tree / factory.work_rel(tree) / name, state.get("began")
+    )
+    return (max(rounds), rounds[max(rounds)]) if rounds else None
+
+
+def _paired_above(state: dict, trees: dict[str, Path], name: str) -> str | None:
+    """The live change whose newest train round runs beside live change `name`'s newest, above
+    it (614 R3): each round's ask names the other (`PAIRED-ABOVE:`, `PAIRED-BELOW:`). Worked out
+    from the records alone, so a pair ends when either change leaves the train or opens another
+    round (R11). Else None."""
+    mine = _newest_ask(state, trees, name)
+    upper = mine and mine[1].get("paired_above")
+    if not upper or upper not in train_live(state):
+        return None
+    theirs = _newest_ask(state, trees, upper)
+    return upper if theirs and theirs[1].get("paired_below") == name else None
+
+
+def _shared_paths(state: dict, trees: dict[str, Path], lower: str, upper: str) -> list[str] | None:
+    """The paths both rounds of a pair changed, each its diff from its `BASE-TREE` to its
+    worktree's tree outside the change folders (`_patch_diff()`, 614 R7); None when git can't say
+    for either."""
+    found = []
+    for name in (lower, upper):
+        newest = _newest_ask(state, trees, name)
+        _, paths = factory.patch_round._patch_diff(trees[name], newest[1]["base"]) if newest else (
+            None, None)  # fmt: skip
+        if paths is None:
+            return None
+        found.append(set(paths))
+    return sorted(found[0] & found[1])
+
+
+def _ends(step: dict | None, how: str) -> bool:
+    """Whether a round's `step` is its `patch-end` recording `how` (`done` or `stop`): a round
+    recorded done and not yet amended in names no `ending`, and is done."""
+    return bool(step) and step["next"] == "patch-end" and step.get("ending", "done") == how
+
+
+def _pair_step(state: dict, cfg: dict, trees: dict[str, Path], lower: str, upper: str,
+               step: dict | None) -> dict | None:  # fmt: skip
+    """What a pair owes the train (614 R5, R7, R8, R11), as `{change, step}`, from the lower
+    round's `step` (`_round_step()`) and the upper's: both running, the lower's step with the
+    upper's under `with`; one done whose partner runs, the partner's alone; both done, the lower's
+    `patch-end` when they share no path, else `patch-aside` on the upper, with the `shared` paths
+    (none when git couldn't compare them, a doubt); a stopped or stopping round, each read alone,
+    the lower's first but that a done one beside it is amended first; once the lower is amended,
+    the upper's. None when neither owes a step."""
+    utree = trees[upper]
+    other = _round_step(utree, utree / factory.work_rel(utree) / upper, state, cfg)
+    mine, theirs = (step or {}).get("next"), (other or {}).get("next")
+
+    def stopping(s: dict | None) -> bool:
+        return bool(s) and (s["next"] == "eject" or _ends(s, "stop"))
+
+    if mine in RUNNING_ROUND and theirs in RUNNING_ROUND:
+        beside = {"change": upper, "worktree": str(utree), **other}
+        return {"change": lower, "step": {**step, "with": beside}}
+    if stopping(step) and _ends(other, "done"):
+        return {"change": upper, "step": other}
+    if stopping(step) or stopping(other):
+        return {"change": lower, "step": step} if step else {"change": upper, "step": other}
+    if _ends(step, "done") and theirs in RUNNING_ROUND:
+        return {"change": upper, "step": other}
+    if _ends(step, "done") and _ends(other, "done"):
+        shared = _shared_paths(state, trees, lower, upper)
+        if shared is None or shared:
+            return {"change": upper, "step": {"next": "patch-aside", "round": other["round"],
+                                              "shared": shared or []}}  # fmt: skip
+        return {"change": lower, "step": step}
+    if mine in (None, "patch") and other is not None:
+        return {"change": upper, "step": other}
+    return {"change": lower, "step": step} if step is not None else None
+
+
+def _train_aside(main: Path, state: dict, ident: str) -> int:
+    """`train --aside <NNN>` (614 R8): set aside the paired upper round the train's last reading
+    named (`patch-aside`), whose paths the lower round's share (`_set_aside()`). It commits
+    nothing. Refused, writing nothing, for any other change and under autopilot."""
+    if state["by"] not in TRAIN_PATCHERS or factory.autopilot_running(main):
+        return factory.emit({"refusals": [factory.NO_PATCH_AUTOPILOT]}, 1)
+    name = next((n for n in train_live(state) if factory.names_change(n, ident)), None)
+    if name is None:
+        return factory.emit({"refusals": [f"{ident} isn't a live change of the train"]}, 1)
+    mine = state["changes"][name]
+    shared = mine.get("aside")
+    if shared is None:
+        why = f"the train's reading sets no patch round of {name} aside: run train first"
+        return factory.emit({"refusals": [why]}, 1)
+    tree = Path(mine["worktree"])
+    out, why = _set_aside(tree, tree / factory.work_rel(tree) / name, shared)
+    if out is None:
+        return factory.emit({"refusals": [why]}, 1)
+    mine["aside"] = None
+    write_train(main, state)
+    return factory.emit(out, 1 if out["problems"] else 0)
+
+
+# Each path a git call names read as itself, never as a pathspec, a glob or a `:(` magic (614 D2).
+LITERAL = "--literal-pathspecs"
+
+
+def _set_aside(tree: Path, folder: Path, shared: list[str]) -> tuple[dict | None, str]:
+    """Set aside change `folder`'s running paired upper round (614 R8), in its worktree `tree`:
+    the vouched record `build/patch-<k>.aside.md` first (its `WHY:`, each `SHARED:` path, and the
+    worktree's tree as it was, `ASIDE-TREE:`), then each path the round changed outside the change
+    folder put back as its `BASE-TREE` holds it, each it added removed, every path read as itself
+    (`LITERAL`, D2), and the undo said. The tree object stays unreferenced, as `worktree_tree()`
+    leaves it. What it did, or None and why."""
+    now = factory.patch_state(tree, folder)
+    ask = factory.patch_asks(tree, folder).get(now["round"]) if now else None
+    if not now or now["state"] != "running" or not ask or not ask["paired_below"]:
+        return None, f"{folder.name} has no paired round running to set aside"
+    k = now["round"]
+    held, paths = factory.patch_round._patch_diff(tree, ask["base"])
+    if held is None or paths is None:
+        return None, "git couldn't read the round's diff"
+    said = ", ".join(shared) if shared else "paths git couldn't compare"
+    why = f"set aside: it shares {said} with {ask['paired_below']}'s round, so it runs again on it"
+    text = "".join([f"ASIDE\nWHY: {why}\n", *(f"SHARED: {s}\n" for s in shared),
+                    f"ASIDE-TREE: {held}\n"])  # fmt: skip
+    record = factory.patch_path(folder, k, "aside")
+    try:
+        factory._vouch(tree, folder, record, text)
+    except OSError as e:
+        return None, f"couldn't vouch for the aside record, so wrote nothing: {e}"
+    record.write_text(text, encoding="utf-8", newline="\n")
+
+    def listed(at: str) -> set[str]:
+        if not paths:
+            return set()
+        said = factory._git_z(tree, LITERAL, "ls-tree", "-r", "-z", "--name-only", at, "--", *paths)
+        return set(said or [])
+
+    had, kept = listed(ask["base"]), listed(held)
+    problems = []
+    back = [p for p in paths if p in had]
+    if back and factory._git_call(tree, [LITERAL, "checkout", ask["base"], "--", *back], "text")[0]:
+        problems.append(f"git couldn't put {', '.join(back)} back")
+    if untracked := [p for p in back if p in ask["untracked"]]:
+        factory._git_call(tree, [LITERAL, "rm", "-q", "--cached", "--", *untracked], "text")
+    added = [p for p in paths if p not in had]
+    if added:
+        unstage = [LITERAL, "rm", "-q", "-f", "--cached", "--ignore-unmatch", "--", *added]
+        factory._git_call(tree, unstage, "text")
+        for p in added:
+            (tree / p).unlink(missing_ok=True)
+    undo = [f"git checkout {held} -- {' '.join(shlex.quote(p) for p in sorted(kept))}"] * bool(kept)
+    if gone := sorted(set(back) - kept):
+        undo.append(f"rm -f -- {' '.join(shlex.quote(p) for p in gone)}")
+    return {
+        "change": folder.name,
+        "round": k,
+        "state": "aside",
+        "shared": shared,
+        "aside_tree": held,
+        "undo": " && ".join(undo) or None,
+        "problems": problems,
+    }, ""
+
+
 def _train_patch(main: Path, state: dict, ident: str) -> int:
     """`train --patch <NNN>` (581 R4): open the round the train's last reading named on a live
     change (`patching`), through `patch_round.open_train_round()`, which refuses while one of its
-    rounds is open; refused, writing nothing, for any other change and under autopilot."""
+    rounds is open; refused, writing nothing, for any other change and under autopilot. A pair's
+    (`with`, 614 R3) opens both rounds, or neither when either is refused: each checked first
+    (`check_only`), then each ask written with its `PAIRED-ABOVE:` or `PAIRED-BELOW:` line."""
     if state["by"] not in TRAIN_PATCHERS:
         return factory.emit({"refusals": [factory.NO_PATCH_AUTOPILOT]}, 1)
     name = next((n for n in train_live(state) if factory.names_change(n, ident)), None)
@@ -1249,12 +1508,36 @@ def _train_patch(main: Path, state: dict, ident: str) -> int:
         return factory.emit({"refusals": [why]}, 1)
     tree = Path(mine["worktree"])
     folder = tree / factory.work_rel(tree) / name
-    out, why = factory.patch_round.open_train_round(tree, folder, state["began"], need)
-    if out is None:
-        return factory.emit({"refusals": [why]}, 1)
+    upper = need.get("with")
+    if upper is None:
+        out, why = factory.patch_round.open_train_round(tree, folder, state["began"], need)
+        if out is None:
+            return factory.emit({"refusals": [why]}, 1)
+        mine["patching"] = None
+        write_train(main, state)
+        return factory.emit(out)
+    # A pair (614 R3): both rounds checked before either ask is written, then both written.
+    utree = Path(state["changes"][upper]["worktree"])
+    plain = {k: v for k, v in need.items() if k != "with"}
+    opens = [
+        (tree, folder, {**plain, "paired_above": upper}),
+        (utree, utree / factory.work_rel(utree) / upper, {**plain, "paired_below": name}),
+    ]
+    for where, at, asked in opens:
+        found, why = factory.patch_round.open_train_round(
+            where, at, state["began"], asked, check_only=True
+        )
+        if found is None:
+            return factory.emit({"refusals": [f"{at.name}: {why}"]}, 1)
+    said = []
+    for where, at, asked in opens:
+        found, why = factory.patch_round.open_train_round(where, at, state["began"], asked)
+        if found is None:
+            return factory.emit({"refusals": [f"{at.name}: {why}"], "opened": said}, 1)
+        said.append(found)
     mine["patching"] = None
     write_train(main, state)
-    return factory.emit(out)
+    return factory.emit({**said[0], "with": said[1]})
 
 
 def _train_waits(state: dict, trees: dict[str, Path], name: str) -> None:
@@ -1369,7 +1652,9 @@ def _named_gate(main: Path, cfg: dict, state: dict, trees: dict[str, Path]) -> d
     change's stacked commit. A bisect's verdict (564 R7) counts only below the tip, and only while
     its `bisects` names the tip's red as it is now (`_tip_red()`): it never settles a tip, and a
     pass told of one red never settles another after an ejection. A bisect's red next to a green
-    ejects as any red does, its reason naming `bisect_check` (R8)."""
+    ejects as any red does, its reason naming `bisect_check` (R8). A settled `FAULT` that proved two
+    changes names the lower, `with` the upper (614 R3); a red after a pair that still holds its
+    evidence names the upper again, `rerun` (614 R9, `_pair_rerun()`)."""
     base = state["base"]
     if factory._base_check(main, base) is None:
         return None
@@ -1421,17 +1706,30 @@ def _named_gate(main: Path, cfg: dict, state: dict, trees: dict[str, Path]) -> d
                 ),
             }
         return {"next": "eject", "change": fault, "reason": reason, "prefix": red, "red": g}
+    if tip_red is not None and (upper := _pair_rerun(state, trees, tip_red, live)):
+        # 614 R9: a red tip after a pair still holding its evidence is the upper side's: its
+        # round runs again on it, with no marshal call and no bisect.
+        reason = (
+            f"the gate failed at the tip (exit {tip_red['exit']}), in {tip_red['file']}, "
+            f"still holding a line of the fault {upper}'s paired round was opened for"
+        )
+        return {"next": "eject", "change": upper, "reason": reason,
+                "prefix": live.index(upper) + 1, "red": tip_red, "rerun": True}  # fmt: skip
     if marshal_on(state) and m >= 2 and tip_red is not None:
         # 596 R24: before any bisect, the marshal may lay the red on a change, on quoted
         # evidence; once, and never again on a red still holding a line an accepted fault quoted.
         key = f"gate {_red_said(tip_red)}"
         call = _call_for(state, key)
-        if _settled(call, "FAULT") and call["fault"] in live:
-            fault = call["fault"]
+        faults = [n for n in (call or {}).get("faults") or [(call or {}).get("fault")] if n in live]
+        if _settled(call, "FAULT") and faults:
+            fault = faults[0]
             reason = (f"the gate failed at the tip (exit {tip_red['exit']}), in {tip_red['file']}, "
-                      f"and the marshal laid it on {fault}: {call.get('reason')}")  # fmt: skip
+                      f"and the marshal laid it on {' and '.join(faults)}: "
+                      f"{call.get('reason')}")  # fmt: skip
+            # With two proven, the lower's round opens with the upper's beside it (614 R3).
             return {"next": "eject", "change": fault, "reason": reason,
-                    "prefix": live.index(fault) + 1, "red": tip_red}  # fmt: skip
+                    "prefix": live.index(fault) + 1, "red": tip_red,
+                    "with": faults[1] if len(faults) == 2 else None}  # fmt: skip
         if call is None and not _fault_said(state, trees, tip_red):
             red_at = {"file": tip_red["file"], "attempt": tip_red["attempt"]}
             return {"next": "marshal", "change": live[-1], "failure": key, "red": red_at}
@@ -2151,6 +2449,8 @@ MARSHAL_ANSWERS = {
     "fault": ("FAULT", "CONTINUE"),
 }
 RULING_ANSWERS = ("CONTINUE", "PUT BACK", "STOP", "ORDER")
+# The most changes one `FAULT` may lay a red tip on (614 R1): two, whose rounds run at once.
+PAIRED_FAULTS = 2
 
 
 def marshal_on(state: dict) -> bool:
@@ -2232,26 +2532,35 @@ def marshal_check(main: Path, cfg: dict, state: dict, trees: dict[str, Path], ca
                   ruling: dict) -> str | None:  # fmt: skip
     """Why a `ruling` read from `call`'s reply is never acted on (R7, R11, R24), or None: an answer
     the call doesn't take (the plan `ORDER` or `CONTINUE`, a red tip `FAULT` or `CONTINUE`, any
-    other call any but `FAULT`), a `PUT BACK` or `FAULT` naming no live change, a `PUT BACK`,
-    `STOP` or `FAULT` with no `WHY:`, an `ORDER` that fails `order_refusal()`, a `FAULT` whose
-    evidence `_fault_refusal()` refuses."""
+    other call any but `FAULT`), a `PUT BACK` or `FAULT` naming no live change, a `FAULT` naming
+    more than `PAIRED_FAULTS` changes or one twice (614 R1), a `PUT BACK`, `STOP` or `FAULT` with
+    no `WHY:`, an `ORDER` that fails `order_refusal()`, a `FAULT` whose evidence `_fault_proof()`
+    refuses. A `FAULT` it passes holds what that proved, `proofs` (614 R2), for `_act()`."""
     kind, why = ruling["kind"], call["why"]
     allowed = MARSHAL_ANSWERS.get(why, RULING_ANSWERS)
     if kind not in allowed:
         return f"{kind} isn't an answer at a {why} call, which takes {' or '.join(allowed)}"
     live = train_live(state)
-    named = None
+    named: list[str] = []
+    if kind == "FAULT" and len(ruling["changes"]) > PAIRED_FAULTS:
+        return (f"FAULT names {len(ruling['changes'])} changes, past the {PAIRED_FAULTS} one "
+                "ruling may lay a red on")  # fmt: skip
     if kind in ("PUT BACK", "FAULT"):
-        ident = ruling["changes"][0]
-        named = next((n for n in live if factory.names_change(n, ident)), None)
-        if named is None:
-            return f"{kind} names {ident}, which isn't a live change of the train"
+        for ident in ruling["changes"]:
+            found = next((n for n in live if factory.names_change(n, ident)), None)
+            if found is None:
+                return f"{kind} names {ident}, which isn't a live change of the train"
+            if found in named:
+                return f"{kind} names {found} twice"
+            named.append(found)
     if kind in ("PUT BACK", "STOP", "FAULT") and not ruling["why"]:
         return f"{kind} gives no WHY:"
     if kind == "ORDER":
         return order_refusal(cfg, state, ruling["changes"])
     if kind == "FAULT":
-        return _fault_refusal(state, trees, call, named, ruling["evidence"])
+        proofs, refused = _fault_proof(state, trees, call, named, ruling["evidence"])
+        ruling["proofs"] = proofs
+        return refused
     return None
 
 
@@ -2410,6 +2719,45 @@ def _fault_refusal(state: dict, trees: dict[str, Path], call: dict, name: str,
     return None
 
 
+def _fault_proof(state: dict, trees: dict[str, Path], call: dict, names: list[str],
+                 evidence: list[str]) -> tuple[dict[str, list[str]], str | None]:  # fmt: skip
+    """What a `FAULT` on live changes `names` proves (614 R2), each proven change with the
+    `EVIDENCE:` lines that prove it, in `names`' order, or why the ruling is refused. One change is
+    `_fault_refusal()`'s, as 596 R24 checks it. Of two, each line must pass the same whole-line
+    checks (`_whole_lines()`, `EVIDENCE_MIN`, R19), and proves the one change whose own vouched
+    reds hold it whole (`_own_reds()`), or that alone edits a path it names (`_names_path()`); a
+    line that would prove both proves neither, and a line that proves neither refuses the ruling.
+    A change no line proves is left out, `unproven`, by `_act()`."""
+    if len(names) == 1:
+        why = _fault_refusal(state, trees, call, names[0], evidence)
+        return ({} if why else {names[0]: list(evidence)}), why
+    if not evidence:
+        return {}, "FAULT quotes no EVIDENCE: line from the red output"
+    red = call.get("red") or {}
+    tail = _whole_lines(_red_tail(state, trees, red)) if red else set()
+    edits = {n: _own_paths(state, trees, n) for n in train_live(state)}
+    only = {n: edits[n] - set().union(*(p for o, p in edits.items() if o != n)) for n in names}
+    own = {n: _whole_lines(_own_reds(trees, n, red)) if red else set() for n in names}
+    proofs: dict[str, list[str]] = {}
+    for said in evidence:
+        line = said.strip()
+        if len(line) < EVIDENCE_MIN:
+            return {}, (f"EVIDENCE {line!r} is shorter than {EVIDENCE_MIN} characters: quote a "
+                        "whole line")  # fmt: skip
+        if line not in tail:
+            where = _red_said(red) if red else "?"
+            return {}, f"EVIDENCE {line!r} isn't a whole line of the red output of {where}"
+        hits = [n for n in names if line in own[n] or _names_path(line, only[n])]
+        if len(hits) == 2:
+            return {}, (f"EVIDENCE {line!r} would prove both {names[0]} and {names[1]}, so it "
+                        "proves neither: quote a line only one of them holds")  # fmt: skip
+        if not hits:
+            return {}, (f"EVIDENCE {line!r} is in no red gate of {names[0]}'s or {names[1]}'s "
+                        "own and names no path only one of them edits")  # fmt: skip
+        proofs.setdefault(hits[0], []).append(said)
+    return {n: proofs[n] for n in names if n in proofs}, None
+
+
 def _order_live(state: dict, names: list[str]) -> None:
     """The live part of the train's order replaced by `names`, every other change where it was."""
     slots = iter(names)
@@ -2426,7 +2774,9 @@ MARSHAL_PUT_BACK = (
 def _act(state: dict, call: dict, ruling: dict) -> None:
     """A checked ruling acted on (R10, R24): `ORDER` re-orders the live changes (the same order is
     `CONTINUE`); `PUT BACK` lays the fault on its change, cause `marshal`, for the reading to eject;
-    `STOP` halts the train for the person; `FAULT` names the change the red is laid on."""
+    `STOP` halts the train for the person; `FAULT` names the change the red is laid on, `fault`,
+    and with a pair (614 R2) both, `faults`, in the train's order, each one's proving lines in
+    `proofs` and a change no line proved in `unproven`."""
     kind = ruling["kind"]
     call["kind"] = kind
     if kind == "ORDER":
@@ -2442,9 +2792,14 @@ def _act(state: dict, call: dict, ruling: dict) -> None:
     elif kind == "STOP":
         state["marshal"]["halt"] = f"the marshal stopped the train: {ruling['why']}"
     elif kind == "FAULT":
-        call["fault"] = next(
-            n for n in train_live(state) if factory.names_change(n, ruling["changes"][0])
-        )
+        proofs = ruling.get("proofs") or {}
+        named = [
+            n for i in ruling["changes"] for n in train_live(state) if factory.names_change(n, i)
+        ]
+        call["faults"] = [n for n in train_live(state) if n in proofs]
+        call["fault"] = call["faults"][0]
+        call["proofs"] = {n: proofs[n] for n in call["faults"]}
+        call["unproven"] = [n for n in named if n not in proofs]
         call["evidence"], call["reason"] = ruling["evidence"], ruling["why"]
 
 
@@ -2490,8 +2845,9 @@ def _settle_call(main: Path, cfg: dict, state: dict, trees: dict[str, Path], cal
 
 def _write_checked(tree: Path, folder: Path, call: dict, ruling: dict | None) -> str | None:
     """`run_records.MARSHAL_CHECKED` for `call` (R14): the call (why, on what failure), the
-    ruling as read and its outcome, an accepted `FAULT`'s with `bisect skipped` (R24), vouched
-    before it is written; why not, or None."""
+    ruling as read and its outcome, an accepted `FAULT`'s with `bisect skipped` (R24) and each
+    change it named that no line proved (`UNPROVEN:`, 614 R2), vouched before it is written; why
+    not, or None."""
     skipped = ", bisect skipped" if _settled(call, "FAULT") else ""
     lines = [
         f"CALL: {call['k']} {call['why']} {call['change']}",
@@ -2499,6 +2855,7 @@ def _write_checked(tree: Path, folder: Path, call: dict, ruling: dict | None) ->
         f"RULING: {call['ruling'] or 'none'}",
         f"WHY: {(ruling or {}).get('why') or 'none'}",
         *(f"EVIDENCE: {e}" for e in (ruling or {}).get("evidence") or []),
+        *(f"UNPROVEN: {n}" for n in call.get("unproven") or []),
         *(f"ADD: {a['change']}: {a['outcome']}" for a in call.get("adds") or []),
         f"OUTCOME: {call['outcome']}{skipped}",
     ]
@@ -2511,6 +2868,43 @@ def _write_checked(tree: Path, folder: Path, call: dict, ruling: dict | None) ->
     except OSError as e:
         return f"couldn't write {path.relative_to(folder).as_posix()}: {e.strerror or e}"
     return None
+
+
+def _paired_call(state: dict) -> dict | None:
+    """The newest settled `FAULT` that laid a red on two changes (614 R2), or None."""
+    calls = [c for c in _marshal_calls(state) if _settled(c, "FAULT")] if marshal_on(state) else []
+    return next((c for c in reversed(calls) if len(c.get("faults") or []) == 2), None)
+
+
+def paired_evidence(state: dict, lower: str) -> list[str]:
+    """The `EVIDENCE:` lines that proved change `lower`'s fault, for the prompt of the round beside
+    its own (614 R6): from the newest `FAULT` that laid the red on it and one above it."""
+    call = _paired_call(state)
+    return list((call or {}).get("proofs", {}).get(lower) or []) if call else []
+
+
+def _pair_rerun(state: dict, trees: dict[str, Path], tip_red: dict, live: list[str]) -> str | None:
+    """The upper change of the newest pair (`_paired_call()`) when the tip's red `tip_red` holds any
+    `EVIDENCE:` line of that `FAULT`, whole and no shorter than `EVIDENCE_MIN` (R19), and the upper
+    change's newest train round is its paired one, amended in (614 R9); else None. Once that
+    round's rerun opens it is the newest, so the rerun happens once."""
+    call = _paired_call(state)
+    if call is None or state.get("by") not in TRAIN_PATCHERS:
+        return None
+    lower, upper = call["faults"]
+    if upper not in live or upper not in trees:
+        return None
+    tail = _whole_lines(_red_tail(state, trees, tip_red))
+    lines = {e.strip() for e in call.get("evidence") or [] if len(e.strip()) >= EVIDENCE_MIN}
+    if not lines & tail:
+        return None
+    tree = trees[upper]
+    folder = tree / factory.work_rel(tree) / upper
+    rounds = factory.patch_round.train_rounds(tree, folder, state.get("began"))
+    k = max(rounds, default=None)
+    if k is None or rounds[k].get("paired_below") != lower:
+        return None
+    return upper if k in factory.patch_round.patch_amended(tree, folder) else None
 
 
 def _fault_said(state: dict, trees: dict[str, Path], tip_red: dict) -> bool:
@@ -2859,7 +3253,8 @@ RUN_UNDER_WAY = "a train --run is under way: wait for it to end, or train --canc
 TRAIN_STEPS = (
     "commit", "stack", "resolve", "gate", "build", "eject", "accept", "checks", "review",
     "arbitrate", "mend", "reask", "patch", "patch-build", "patch-check", "patch-fix",
-    "patch-arbitrate", "patch-mend", "patch-end", "close", "wait", "marshal", "stop", "done",
+    "patch-arbitrate", "patch-mend", "patch-end", "patch-aside", "close", "wait", "marshal",
+    "stop", "done",
 )  # fmt: skip
 
 
@@ -2894,6 +3289,8 @@ RUN_STEPS = {
     "patch-arbitrate": (("agent", "{change}", "--task", "patch-arbitrate"),),
     "patch-mend": (("agent", "{change}", "--task", "patch-mend", "--role", "{role}"),),
     "patch-end": (("patch-verdicts", "{change}", "--record"), ("land", "{change}", "--patched")),
+    # A paired upper round whose paths the lower round's share, set aside to run again (614 R8).
+    "patch-aside": (("train", "--aside", "{change}"),),
     # The marshal's ruling (596 R18), read and acted on at the next reading.
     "marshal": (("agent", "{change}", "--task", "marshal"),),
 }  # fmt: skip
@@ -3024,7 +3421,19 @@ def _run_group(main: Path, group: list[tuple[list[str], Path]]) -> list[dict]:
 
 def _run_plan(main: Path, reading: dict) -> tuple[list | None, dict | None]:
     """The groups of commands the reading's step takes, each group started together; or, for a
-    step that is the person's (R4), the stop: `next`, `change`, `cause`, `reason`, `way_on`."""
+    step that is the person's (R4), the stop: `next`, `change`, `cause`, `reason`, `way_on`. A
+    pair's two steps (`with`, 614 R5) are planned each on its own, in its own worktree, then
+    joined group by group, so both changes' commands start together."""
+    beside = reading.get("with")
+    if isinstance(beside, dict):
+        mine, stopped = _run_plan(main, {**reading, "with": None})
+        if stopped is not None:
+            return None, stopped
+        theirs, stopped = _run_plan(main, {**reading, **beside, "with": None})
+        if stopped is not None:
+            return None, stopped
+        joined = [a + b for a, b in zip_longest(mine, theirs, fillvalue=[])]
+        return joined, None
     nxt, name = reading.get("next"), reading.get("change")
     num = name.split("-")[0] if name else ""
 

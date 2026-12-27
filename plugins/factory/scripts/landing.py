@@ -1609,6 +1609,8 @@ def unbuilt_signals(root: Path, folder: Path) -> list[str]:
             out.append(f"{said} stopped: {state['why']}: {build} again")
         elif state["state"] == "running":
             out.insert(0, f"{said} is running: wait for it, or {build} if its session ended")
+        elif state["state"] == "aside":
+            out.append(f"{said} was {state['why']}: {build} again")  # 614 R8
         else:
             out.insert(0, f"{said} is {state['state']}: {build}")
     return out

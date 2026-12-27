@@ -846,6 +846,12 @@ SCHEDULES = {
     "train.order_refusal": "whether an order names exactly the live changes, in their order",
     "train._fault_refusal": "whether a fault's evidence names a path only that live change edits",
     "train.marshal_prompt": "the train's order and its live changes, for the marshal's prompt",
+    "train._fault_proof": "which of two live changes each line of a fault's evidence proves, by "
+    "the paths only one of them edits (614)",
+    "train.pair_open": "whether a live upper change's round opens beside the lower's (614)",
+    "train._paired_above": "the live change whose round runs beside a live change's (614)",
+    "train._round_step": "a set-aside round waits for every live change below it to restack (614)",
+    "train._train_aside": "sets aside a live change's paired round the reading named (614)",
     "landing._train_moved": "unstacks every live change once the base moved",
     "landing.finished": "records a merged change landed, unstacking the live ones if the base "
     "moved",

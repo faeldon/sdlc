@@ -501,6 +501,34 @@ def _to_done(root: Path, capsys, k: int) -> None:
     assert _verdicts(root, capsys, record=True)["next"] == "done"
 
 
+def test_a_patch_rounds_done_prints_what_landing_now_weighs(
+    tmp_path, capsys, monkeypatch, terms, no_evidence_check
+) -> None:
+    """614 R14: `patch-verdicts --record` prints `landing` (`landing_facts()`) as it records `done`
+    on a person's round; a reading that records nothing, and a train round's done record, print
+    none."""
+    facts = {"others": [], "gate_seconds": None, "machine": {"load": None, "stalled": None,
+                                                              "queue": 0}}  # fmt: skip
+    monkeypatch.setattr(factory, "landing_facts", lambda root, folder: facts)
+    root = _ready(tmp_path)
+    assert _patch(root, capsys)[0] == 0
+    _report(root, 1)
+    assert _run(capsys, factory.cmd_gate, root, "008", False, False, True)[0] == 0
+    assert "landing" not in _verdicts(root, capsys), "no record, no facts"
+    out = _verdicts(root, capsys, record=True)
+    assert (out["next"], out["recorded"], out["landing"]) == ("done", True, facts), out
+
+    other = tmp_path / "train"
+    other.mkdir()
+    root = _ready(other)
+    _train_round(root, capsys)
+    v = _verdicts(root, capsys)
+    _reviewed(root, capsys, v["missing"])
+    out = _verdicts(root, capsys, record=True)
+    assert (out["next"], out["recorded"], out["train"]) == ("done", True, True), out
+    assert "landing" not in out, out
+
+
 def test_a_kept_line_is_offered_until_a_done_round_names_it(
     tmp_path, capsys, no_evidence_check
 ) -> None:
@@ -824,6 +852,82 @@ def test_a_train_round_s_asks_are_arbitrated(tmp_path, capsys, terms, no_evidenc
     asks = factory.patch_asks(root, folder)
     kept = factory.patch_round.patch_kept(root, folder, asks)
     assert "patch-1: code: src/a.py:1: say why" in kept, kept
+
+
+def test_a_train_rounds_unreadable_arbiter_reply_is_mended_once(
+    tmp_path, capsys, terms, no_evidence_check
+) -> None:
+    """614 R12: a train round whose `verified.md` won't read names `mend` of the arbiter, its
+    problems the file's, and `patch-mend --role arbiter` prompts it with them, aimed at the file;
+    a reply that reads after its mend ends the round `done`, and one still unread stops it,
+    naming the file."""
+    for ending in ("reads", "unread"):
+        where = tmp_path / ending
+        where.mkdir()
+        root = _ready(where)
+        folder = _train_round(root, capsys, kept=("land-1: code: name the flag",))
+        v = _verdicts(root, capsys)
+        _reviewed(root, capsys, v["missing"], {"code": "src/a.py:1: say why"})
+        _arbitrated(root, "- KEPT: code: C9: no such change\n")
+        v = _verdicts(root, capsys)
+        assert (v["next"], v["mend"]) == ("mend", ["arbiter"]), v
+        rel = f"reviews/patch-1/{factory.run_records.VERIFIED}"
+        assert v["problems"] and all(p.startswith(rel) for p in v["problems"]), v
+        prompt, target, _ = factory.patch_round._patch_task(root, folder, "patch-mend", "arbiter")
+        assert target == factory.patch_path(folder, 1, "reviews") / factory.run_records.VERIFIED
+        assert "couldn't read your answers" in prompt and v["problems"][0] in prompt, prompt
+        with (folder / factory.run_records.MENDED).open("a", encoding="utf-8") as f:
+            f.write("arbiter patch-1\n")
+        if ending == "reads":
+            _arbitrated(root, "- DROPPED: code: src/a.py:1: say why — not needed\n")
+            v = _verdicts(root, capsys, record=True)
+            assert (v["next"], v["recorded"]) == ("done", True), v
+        else:
+            v = _verdicts(root, capsys, record=True)
+            assert (v["next"], v["recorded"]) == ("stop", True), v
+            assert rel in v["why"], v
+
+
+def test_a_round_paired_below_is_gated_at_the_tip(
+    tmp_path, capsys, terms, no_evidence_check
+) -> None:
+    """614 R6: the upper round of a pair (`PAIRED-BELOW:`) never names a gate or a fix, even with
+    a red check on the base branch and a red attempt on its build; its reviewers are those of an
+    unpaired round on the same red, `test` among them; done, its record says `GATE: tip`; its
+    builder is told the change below has its own round beside it, gated at the tip."""
+    red = {"file": f"{NAME}/build/land-1.gate.md", "attempt": 1}
+    plain = _ready(tmp_path / "plain", check="false")
+    out, why = factory.patch_round.open_train_round(
+        plain, _folder(plain), BEGAN, {"cause": "gate", "kept": [], "gate": red}
+    )
+    assert out is not None, why
+    (plain / "src").mkdir(exist_ok=True)
+    (plain / "src" / "a.py").write_text("NAME = 'keep_drafts'\n", encoding="utf-8")
+    _report(plain, 1)
+    unpaired = _verdicts(plain, capsys)["missing"]
+    assert "test" in unpaired, unpaired
+    root = _ready(tmp_path / "paired", check="false")
+    folder = _folder(root)
+    need = {"cause": "gate", "kept": [], "paired_below": "007-low", "gate": red}
+    out, why = factory.patch_round.open_train_round(root, folder, BEGAN, need)
+    assert out is not None, why
+    prompt, _, _ = factory.patch_round._patch_task(root, folder, "patch", "builder")
+    assert "007-low, below this change in the train, has its own patch round" in prompt, prompt
+    assert "gated at the tip of the train" in prompt, prompt
+    (root / "src").mkdir(exist_ok=True)
+    (root / "src" / "a.py").write_text("NAME = 'keep_drafts'\n", encoding="utf-8")
+    _report(root, 1)
+    v = _verdicts(root, capsys)
+    assert (v["next"], v["gate"]) == ("check", False), v
+    assert v["missing"] == unpaired, (v["missing"], unpaired)
+    assert _run(capsys, factory.cmd_gate, root, "008", False, False, True)[0] != 0
+    v = _verdicts(root, capsys)
+    assert (v["next"], v["gate"]) == ("check", False), "a red attempt names no fix"
+    _reviewed(root, capsys, v["missing"])
+    v = _verdicts(root, capsys, record=True)
+    assert (v["next"], v["recorded"]) == ("done", True), v
+    done = factory.patch_path(folder, 1, "done").read_text(encoding="utf-8").splitlines()
+    assert factory.run_records.PATCH_GATE_TIP in done, done
 
 
 def test_a_reply_rewritten_after_its_record_counts_for_nothing(

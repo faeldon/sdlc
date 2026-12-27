@@ -122,3 +122,24 @@ def test_built_by_reads_the_builder_session(tmp_path: Path) -> None:
     (folder / run_records.BUILDER_SESSIONS).unlink()
     (folder / run_records.BUILDER_SESSIONS).mkdir()
     assert run_records.built_by(folder) == "hand", "a directory is no session file"
+
+
+@pytest.mark.portable
+def test_a_fault_names_one_or_two_changes() -> None:
+    """614 R1: a `FAULT` reads with one change or more, split by commas or spaces, in backticks or
+    bold, in the order it names them, so `marshal_check()` can refuse a third with its reason; a
+    `PUT BACK` still takes one alone, and a `FAULT` naming none reads as no ruling."""
+    read = run_records.read_ruling
+    shapes = {
+        "RULING: FAULT 101\nWHY: x\nEVIDENCE: FAIL a\n": ["101"],
+        "RULING: FAULT 101, 102-b\nWHY: x\n": ["101", "102-b"],
+        "RULING: `FAULT 102 101`\nWHY: x\n": ["102", "101"],
+        "**RULING: fault `101-a`, **102**.**\nWHY: x\n": ["101-a", "102"],
+        "RULING: FAULT 101, 102, 103\nWHY: x\n": ["101", "102", "103"],
+    }
+    for text, changes in shapes.items():
+        got = read(text)
+        assert got is not None and (got["kind"], got["changes"]) == ("FAULT", changes), (text, got)
+        assert got["said"] == f"FAULT {', '.join(changes)}", got
+    assert read("RULING: FAULT\nWHY: x\n") is None
+    assert read("RULING: PUT BACK 101, 102\nWHY: x\n") is None

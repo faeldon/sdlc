@@ -19,12 +19,15 @@ board = sdlc._load_board()
 LIFECYCLE = factory.run_records.PATCH_LIFECYCLE
 STATES = lifecycles.states(LIFECYCLE)
 
+# Why a paired upper round was set aside (614 R8), as its aside record says.
+ASIDE_WHY = "set aside: it shares a.txt with 007-low's round, so it runs again on it"
 # The records that put patch round 1 in each state, each one the ledger vouches for.
 RECORDS = {
     None: {},
     "running": {"ask": "ANSWER: D1\nBASE-TREE: {tree}\n"},
     "done": {"ask": "ANSWER: D1\nBASE-TREE: {tree}\n", "done": "DONE\nREVIEWED: no\n"},
     "stopped": {"ask": "ANSWER: D1\nBASE-TREE: {tree}\n", "stop": "STOP\nWHY: red\n"},
+    "aside": {"ask": "ANSWER: D1\nBASE-TREE: {tree}\n", "aside": f"ASIDE\nWHY: {ASIDE_WHY}\n"},
 }
 
 
@@ -111,7 +114,9 @@ def test_each_command_makes_its_declared_transitions_and_no_other(
 
     def trail(state: str | None, command: str, way) -> list[str | None]:
         name, *flags = command.split()
-        root, folder = _at(tmp_path / f"{state}-{name}-{way and way.__name__}", state)
+        root, folder = _at(
+            tmp_path / f"{state}-{'-'.join(command.split())}-{way and way.__name__}", state
+        )
         seen = [_state(root, folder)]
         if way:
             way(root, folder, capsys)
@@ -119,6 +124,11 @@ def test_each_command_makes_its_declared_transitions_and_no_other(
             # It opens the round its train's reading names through `open_train_round()`, run here
             # on the change as the command runs it: no train is under way to name one.
             factory.patch_round.open_train_round(root, folder, BEGAN, NEED)
+            return [*seen, _state(root, folder)]
+        if command == "train --aside":
+            # And it sets a paired upper round aside through `_set_aside()` (614 R8), the same way.
+            _trained(root, folder, "PAIRED-BELOW: 007-low\n")
+            factory.train._set_aside(root, folder, ["a.txt"])
             return [*seen, _state(root, folder)]
         args = factory._parser("", True).parse_args([name, "008", *flags])
         _run(capsys, factory.COMMANDS[name].run, root, args)
@@ -180,18 +190,18 @@ def _live(root: Path, folder: Path, run) -> str | None:
     return got and got["step"]
 
 
-def _trained(root: Path, folder: Path) -> None:
-    """Round 1's ask made a landing train's (581 R5), vouched again."""
+def _trained(root: Path, folder: Path, more: str = "") -> None:
+    """Round 1's ask made a landing train's (581 R5), with `more` lines, vouched again."""
     path = factory.patch_path(folder, 1, "ask")
     if path.is_file():
-        text = f"OPENED-BY: train {BEGAN}\nCAUSE: review\n" + path.read_text(encoding="utf-8")
+        text = f"OPENED-BY: train {BEGAN}\nCAUSE: review\n{more}" + path.read_text(encoding="utf-8")
         factory._vouch(root, folder, path, text)
         path.write_text(text, encoding="utf-8", newline="\n")
 
 
 def _round_step(root: Path, folder: Path, run) -> str | None:
     _trained(root, folder)
-    state = {"began": BEGAN, "changes": {NAME: {}}, "gates": []}
+    state = {"began": BEGAN, "order": [NAME], "base_tip": None, "changes": {NAME: {}}, "gates": []}
     out = factory.train._round_step(root, folder, state, factory.load_config(root)[0])
     return out and out["next"]
 
@@ -224,6 +234,13 @@ def _open_train(root: Path, folder: Path, run) -> int | None:
     return (factory.patch_round.open_train_round(root, folder, BEGAN, NEED)[0] or {}).get("round")
 
 
+def _set_aside(root: Path, folder: Path, run) -> str | None:
+    root, folder = _apart(root, folder)
+    _trained(root, folder, "PAIRED-BELOW: 007-low\n")
+    out, _ = factory.train._set_aside(root, folder, ["a.txt"])
+    return out and out["state"]
+
+
 def _review_build(root: Path, folder: Path, run) -> int | None:
     _trained(root, folder)
     read = factory.patch_round.review_build(root, folder)
@@ -240,50 +257,65 @@ READERS = {
     "landing.unbuilt_signals": (_signals, {
         None: [], "done": [], "running": [f"patch round 1 is running: {WAIT}"],
         "stopped": ["patch round 1 stopped: red: /sdlc-factory:build 008 again"],
+        "aside": [f"patch round 1 was {ASIDE_WHY}: /sdlc-factory:build 008 again"],
     }),
     "patch_round.patch_offer": (_offer, {
         None: (1, False), "running": (1, True), "done": (2, False), "stopped": (2, False),
+        "aside": (2, False),
     }),
     "patch_round.patch_verdicts": (_next, {
         None: ("stop", False), "running": ("build", False), "done": ("done", True),
-        "stopped": ("stop", True),
+        "stopped": ("stop", True), "aside": ("stop", True),
     }),
     "factory._gate_step": (_gate, {
         None: NO_ROUND, "running": "PASS", "done": NO_ROUND, "stopped": NO_ROUND,
+        "aside": NO_ROUND,
     }),
     "factory.cmd_agent": (_agent, {
         None: "patch-verdicts says 'stop', not 'build'", "running": STUB,
         "done": "patch-verdicts says 'done', not 'build'",
         "stopped": "patch-verdicts says 'stop', not 'build'",
+        "aside": "patch-verdicts says 'stop', not 'build'",
     }),
     "sdlc.needs_of": (_needs, {
         None: ["build answers D1"], "running": [], "done": ["build answers D1"],
         "stopped": ["patch round 1 stopped: red", "build answers D1"],
+        "aside": ["build answers D1"],
     }),
     "sdlc.column": (_column, {
         None: "ready", "running": "building", "done": "ready", "stopped": "needs-you",
+        "aside": "ready",
     }),
     "sdlc.patching_step": (_step, {
         None: None, "running": f"the factory is patching it, in patch round 1: {WAIT}",
-        "done": None, "stopped": None,
+        "done": None, "stopped": None, "aside": None,
     }),
-    "board._patching": (_live, {None: None, "running": "build", "done": None, "stopped": None}),
+    "board._patching": (_live, {
+        None: None, "running": "build", "done": None, "stopped": None, "aside": None,
+    }),
     # A landing train's own round (581), its ask made the train's.
     "train._round_step": (_round_step, {
         None: None, "running": "patch-build", "done": "patch-end", "stopped": "eject",
+        "aside": None,  # not yet stacked on the lower round amended in (614 R8)
     }),
     "patch_round.stop_train_round": (_stop_train, {
         None: None, "running": "stopped", "done": "done", "stopped": "stopped",
+        "aside": "aside",
+    }),
+    # A paired upper round set aside (614 R8): only a running one.
+    "train._set_aside": (_set_aside, {
+        None: None, "running": "aside", "done": None, "stopped": None, "aside": None,
     }),
     "patch_round.review_build": (_review_build, {
-        None: None, "running": 1, "done": None, "stopped": None,
+        None: None, "running": 1, "done": None, "stopped": None, "aside": None,
     }),
     "patch_round.open_train_round": (_open_train, {
-        None: 1, "running": None, "done": None, "stopped": None,
+        None: 1, "running": None, "done": None, "stopped": None, "aside": 2,
     }),
     # The marshal's ORDER waits on a train round still open (596 R7).
     "train.order_refusal": (_order, {
         None: None, "running": OPEN_ROUND, "done": OPEN_ROUND, "stopped": None,
+        "aside": None,
     }),
 }  # fmt: skip
 # The functions that read a patch round's state and pass it on, deciding nothing by it, each why.

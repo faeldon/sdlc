@@ -470,9 +470,11 @@ def _train_verdicts(
     only for the build it read (`reviews/patch-<k>/<role>.build`); `fix` after a red attempt, at
     most `PATCH_FIXES` times; `check` while the gate hasn't passed on the build as it stands or a
     reviewer's reply for it is missing, both started together; one mend of a reply that won't
-    read; `arbitrate` when a review asks for changes; then `done`, its arbiter's kept lines in
-    `kept`, or `stop` on a finding kept again or a patch undone (`loop_stop()`) or on terms the
-    landing didn't show (`terms_stop()`)."""
+    read; `arbitrate` when a review asks for changes, and one mend of its `verified.md` when that
+    won't read (614 R12); then `done`, its arbiter's kept lines in `kept`, or `stop` on a reply
+    still unread after its mend, a finding kept again or a patch undone (`loop_stop()`) or on
+    terms the landing didn't show (`terms_stop()`). The upper round of a pair (its ask
+    `PAIRED-BELOW`, 614 R6) never names a gate or a fix: it is gated at the tip."""
     k = out["round"]
     now, paths = _patch_diff(root, ask["base"])
     if paths is None or built is None:
@@ -487,11 +489,13 @@ def _train_verdicts(
     missing = [r for r in roles if not _reply_current(root, folder, where, r, built)]
     out.update(review={"due": due, "why": why, "roles": roles}, missing=missing)
     last = attempts[-1] if attempts else None
-    if last and last["verdict"] != "PASS" and patch_fixes(folder, k) < len(attempts):
+    # The upper round of a pair is gated at the tip, never by a round gate of its own (614 R6).
+    tip = ask["paired_below"] is not None
+    if not tip and last and last["verdict"] != "PASS" and patch_fixes(folder, k) < len(attempts):
         if len(attempts) > factory.PATCH_FIXES:
             return stop(f"the gate was red {len(attempts)} times")
         return {**out, "next": "fix"}
-    gate_due = last is None or last["verdict"] != "PASS" or last["build"] != built
+    gate_due = not tip and (last is None or last["verdict"] != "PASS" or last["build"] != built)
     if gate_due or missing:
         return {**out, "next": "check", "gate": gate_due}
     unread, problems = [], []
@@ -521,8 +525,11 @@ def _train_verdicts(
         )
         if verified is None:
             return {**out, "next": "arbitrate"}
+        if wrong and "arbiter" not in mended_:
+            # Asked for once more, as a landing round's `mend` asks it (614 R12).
+            return {**out, "next": "mend", "mend": ["arbiter"], "problems": wrong}
         if wrong:
-            return stop(f"{rel} doesn't read: {wrong[0]}", wrong)
+            return stop(f"{rel} doesn't read after its mend: {wrong[0]}", wrong)
         kept = verified["kept"]
     out["kept"] = [f"{c['role']}: {c['change']}" for c in kept]
     if why := loop_stop(root, folder, k, ask, out["kept"], now):
@@ -617,14 +624,17 @@ def train_rounds(root: Path, folder: Path, began: str | None) -> dict[int, dict]
 
 
 def done_record(root: Path, folder: Path, k: int) -> dict | None:
-    """A done round's record (581 R8, R12): `{kept, tree}`, its `KEPT:` lines as `<role>:
-    <change>` each and its `DONE-TREE:`, or None when round `k` isn't done."""
+    """A done round's record (581 R8, R12): `{kept, tree, tip}`, its `KEPT:` lines as `<role>:
+    <change>` each, its `DONE-TREE:` and whether it was gated at the tip alone (`GATE: tip`, 614
+    R6), or None when round `k` isn't done."""
     path = factory.patch_path(folder, k, "done")
     if not factory.vouched(root, folder, path):
         return None
-    out: dict = {"kept": [], "tree": None}
+    out: dict = {"kept": [], "tree": None, "tip": False}
     for line in path.read_text(encoding="utf-8").splitlines():
-        if m := factory.run_records.PATCH_KEPT_RE.match(line):
+        if line.strip() == factory.run_records.PATCH_GATE_TIP:
+            out["tip"] = True
+        elif m := factory.run_records.PATCH_KEPT_RE.match(line):
             out["kept"].append(f"{m.group(2)}: {m.group(3)}")
         elif m := factory.PATCH_DONE_TREE_RE.match(line):
             out["tree"] = m.group(1)
@@ -763,14 +773,19 @@ def terms_stop(root: Path, folder: Path, k: int, ask: dict) -> str | None:
     return f"terms: {'; '.join(said)}" if said else None
 
 
-def open_train_round(root: Path, folder: Path, began: str, need: dict) -> tuple[dict | None, str]:
+def open_train_round(
+    root: Path, folder: Path, began: str, need: dict, check_only: bool = False
+) -> tuple[dict | None, str]:
     """Open the patch round the train's reading names on change `folder` (581 R4), in its
     worktree `root` as stacked: `build/patch-<k>.ask.md`, vouched before it is written, with
     `OPENED-BY: train <began>`, its `CAUSE:`, its direction (`KEPT:` lines, or the red's `GATE:`
     line), the terms the landing showed (`TERMS:`, `terms_reading()`), the worktree's tree
-    (`BASE-TREE:`) and each untracked path outside the folder. Writes nothing else but the step
-    the board shows. Refused while its newest round runs, stopped, or is done and not yet amended
-    in: the train takes that round's step, or halts on it, first. The round, or None and why."""
+    (`BASE-TREE:`) and each untracked path outside the folder; one of a pair (614 R3) names the
+    change it runs beside, `PAIRED-ABOVE:` or `PAIRED-BELOW:` (`need`'s `paired_above` or
+    `paired_below`). Writes nothing else but the step the board shows, and with `check_only`
+    nothing at all. Refused while its newest round runs, stopped, or is done and not yet amended
+    in: the train takes that round's step, or halts on it, first; a round set aside has ended. The
+    round, or None and why."""
     now = factory.patch_state(root, folder)
     if now and now["state"] == "stopped":
         return None, f"{folder.name}'s patch round {now['round']} stopped: the train halts on it"
@@ -786,7 +801,11 @@ def open_train_round(root: Path, folder: Path, began: str, need: dict) -> tuple[
     untracked = factory._git_z(root, "ls-files", "-z", "--others", "--exclude-standard") or []
     work = factory.work_rel(root) + "/"
     k = max(factory.patch_rounds(folder), default=0) + 1
+    if check_only:
+        return {"change": folder.name, "round": k, "cause": need["cause"]}, ""
     lines = [f"OPENED-BY: train {began}", f"CAUSE: {need['cause']}"]
+    lines += [f"PAIRED-{side.upper()}: {need[f'paired_{side}']}" for side in ("above", "below")
+              if need.get(f"paired_{side}")]  # fmt: skip
     lines += [f"KEPT: {line}" for line in need.get("kept") or []]
     if red := need.get("gate"):
         lines.append(f"GATE: {red['file']} attempt {red['attempt']}")
@@ -823,7 +842,8 @@ def stop_train_round(root: Path, folder: Path, why: str) -> str | None:
 def _record_patch_end(root: Path, folder: Path, out: dict) -> str | None:
     """`patch-verdicts --record`'s writes (R14), each vouched before it is written: on `done`, the
     round's snapshot (`build/patch-<k>.snapshot`, `_landing_hashes()`, a build round's shape) and
-    `build/patch-<k>.done.md` saying whether it was reviewed; on `stop`,
+    `build/patch-<k>.done.md` saying whether it was reviewed, and for a paired upper round that its
+    gate is the tip's (`GATE: tip`, 614 R6); on `stop`,
     `build/patch-<k>.stop.md` with its `WHY:`. Why not, or None."""
     k = out["round"]
     base = factory._base(root)
@@ -837,6 +857,8 @@ def _record_patch_end(root: Path, folder: Path, out: dict) -> str | None:
             # A train round's kept lines, the next round's direction, and its tree (581 R8, R12).
             done += "".join(f"KEPT: patch-{k}: {line}\n" for line in out.get("kept") or [])
             done += f"DONE-TREE: {factory.worktree_tree(root)}\n"
+            if (factory.patch_asks(root, folder).get(k) or {}).get("paired_below"):
+                done += f"{factory.run_records.PATCH_GATE_TIP}\n"  # never round-gated (614 R6)
         writes = [
             (factory.patch_path(folder, k, "snapshot"), snap),
             (factory.patch_path(folder, k, "done"), done),
@@ -856,7 +878,8 @@ def _record_patch_end(root: Path, folder: Path, out: dict) -> str | None:
 
 def cmd_patch_verdicts(root: Path, ident: str, record: bool) -> int:
     """Print the patch round's next step (`patch_verdicts()`); with `record`, write its end on
-    `done` or `stop` (`_record_patch_end()`), never under autopilot (R23)."""
+    `done` or `stop` (`_record_patch_end()`), never under autopilot (R23), and with a `done` it
+    records on a round no train opened, what landing now weighs (`landing_facts()`, 614 R14)."""
     folder, refusal = factory.find_change(root, ident)
     if refusal:
         return factory.emit({"refusals": [refusal]}, 1)
@@ -868,6 +891,8 @@ def cmd_patch_verdicts(root: Path, ident: str, record: bool) -> int:
         if why := _record_patch_end(root, folder, out):
             return factory.emit({**out, "refusals": [why]}, 1)
         out["recorded"] = True
+        if out["next"] == "done" and not out["train"]:
+            out["landing"] = factory.landing_facts(root, folder)  # the handback's facts (614 R14)
     return factory.emit(out)
 
 
@@ -919,6 +944,12 @@ def _patch_task(root: Path, folder: Path, task: str, role: str) -> tuple[str, Pa
                 red = factory.train._red_record(state, {}, ask["gate"]) or red
             shown = red.relative_to(root) if red.is_relative_to(root) else red
             told.append(factory.prompt_part("patch", "gate", file=shown.as_posix()))
+        if lower := ask["paired_below"]:
+            # The lower change's round runs beside this one, on its own fault (614 R6).
+            state = factory.read_train(root)
+            lines = factory.train.paired_evidence(state, lower) if state else []
+            evidence = "".join(f"\n{line}" for line in lines) + "\n"
+            told.append(factory.prompt_part("patch", "paired", change=lower, evidence=evidence))
         if ask["opened"] is not None:
             told.append(factory.prompt_part("patch", "decide"))
         prompt = " ".join(told)
@@ -952,6 +983,12 @@ def _patch_task(root: Path, folder: Path, task: str, role: str) -> tuple[str, Pa
             "land-arbitrate", "patch", round=k, base=ask["base"], paths=listed
         )
         return head + told + "\n" + "\n".join(asked), where / factory.run_records.VERIFIED, False
+    if role == "arbiter":
+        # Its `verified.md` that won't read, as a landing round's `land-mend` tells it (614 R12).
+        rel = f"reviews/patch-{k}/{factory.run_records.VERIFIED}"
+        gone = [p for p in v["problems"] if p.startswith(rel)]
+        told = factory.prompt_part("mend", "arbitrate", problems="; ".join(gone))
+        return told, where / factory.run_records.VERIFIED, False
     reply = report if role == "builder" else where / f"{role}.md"
     told = (
         factory.reviewer_told(v["problems"], folder, reply)

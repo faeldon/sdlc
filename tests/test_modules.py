@@ -646,6 +646,15 @@ def test_the_named_code_lives_in_its_module(script: Path, module: Path, names: s
     assert not missing, f"{module.name} lacks {sorted(missing)}"
 
 
+def test_nearly_ready_is_one_rule_in_factory() -> None:
+    """614 R16: the rule for a building change nearly ready lives in `factory.py` alone, as
+    `nearly_ready()`, which autopilot's `landing_due()` and the handback both call: autopilot keeps
+    no `near()` of its own."""
+    assert "nearly_ready" in _defined(_tree(FACTORY_PY))
+    assert not {"near", "nearly_ready"} & _defined(_tree(AUTOPILOT_PY))
+    assert "factory.nearly_ready(" in AUTOPILOT_PY.read_text(encoding="utf-8")
+
+
 def test_close_push_and_the_lock_live_in_closing() -> None:
     """R1, by its own name."""
     test_the_named_code_lives_in_its_module(SDLC_PY, CLOSING_PY, CLOSING_NAMES)

@@ -1175,12 +1175,21 @@ PATCH_OPENED_RE = re.compile(r"^OPENED-BY: train (\S+)\s*$")
 PATCH_CAUSE_RE = re.compile(r"^CAUSE: (gate|review)\s*$")
 PATCH_GATE_RE = re.compile(r"^GATE: (\S+) attempt (\d+)\s*$")
 PATCH_TERMS_RE = re.compile(r"^TERMS: ([a-z]+): (.+?)\s*$")
+# One of a pair of train rounds run at once (614 R3): the lower change's ask names the change
+# above it (`ABOVE`), the upper's the change below it (`BELOW`).
+PATCH_PAIRED_RE = re.compile(r"^PAIRED-(ABOVE|BELOW): (\S+)\s*$")
+# A paired upper round's done record (614 R6): gated at the tip, never by a round gate of its own.
+PATCH_GATE_TIP = "GATE: tip"
+# A paired upper round the train set aside (614 R8), `build/patch-<k>.aside.md`: its `WHY:`, each
+# path it shared with the lower round, and the worktree's tree as it was set aside.
+PATCH_SHARED_RE = re.compile(r"^SHARED: (.+?)\s*$")
+PATCH_ASIDE_TREE_RE = re.compile(r"^ASIDE-TREE: ([0-9a-f]{40,64})\s*$")
 PATCH_RECORDS = {
     "ask": "build/patch-{k}.ask.md", "report": "build/patch-{k}.md",
     "gate": "build/patch-{k}.gate.md", "done": "build/patch-{k}.done.md",
     "stop": "build/patch-{k}.stop.md", "snapshot": "build/patch-{k}.snapshot",
     "amended": "build/patch-{k}.amended", "fixes": "build/patch-{k}.fixes",
-    "reviews": "reviews/patch-{k}",
+    "aside": "build/patch-{k}.aside.md", "reviews": "reviews/patch-{k}",
 }  # fmt: skip
 
 
@@ -1239,7 +1248,8 @@ def read_ruling(text: str) -> dict | None:
     as read), `why` (its last `WHY:` line) and `evidence` (each `EVIDENCE:` line, in order). The
     shapes agents write read: a line in backticks or bold, indented, a lowercase keyword, a
     trailing period, changes split by commas or spaces. None when no such line names an answer
-    with the changes it takes: `PUT BACK` and `FAULT` one, `ORDER` one or more, the others none.
+    with the changes it takes: `PUT BACK` one, `ORDER` and `FAULT` one or more (614 R1), the
+    others none.
     `adds` (604 R1) is every change an `ADD:` line outside a fence names, in order and once each,
     read in the same shapes, a line naming anything else kept as `{"unread": <its text>}`."""
     lines = [_unwrapped(line) for line in unfenced_lines(text)]
@@ -1254,8 +1264,12 @@ def read_ruling(text: str) -> dict | None:
     changes = [c.strip("`*.").lower() for c in re.split(r"[,\s]+", m.group(2)) if c.strip("`*.")]
     if not all(RULING_CHANGE_RE.match(c) for c in changes):
         return None
-    wants = {"PUT BACK": 1, "FAULT": 1}.get(kind, 0)
-    if (kind == "ORDER" and not changes) or (kind != "ORDER" and len(changes) != wants):
+    # `ORDER` and `FAULT` name one or more (614 R1: how many a `FAULT` may is `marshal_check()`'s).
+    wants = {"PUT BACK": 1}.get(kind, 0)
+    if kind in ("ORDER", "FAULT"):
+        if not changes:
+            return None
+    elif len(changes) != wants:
         return None
     whys = [w.group(1) for w in map(RULING_WHY_RE.match, lines) if w]
     evidence = [_unwrapped(e.group(1)) for e in map(RULING_EVIDENCE_RE.match, lines) if e]
@@ -1503,7 +1517,7 @@ def _done_patches(folder: Path, ledger: Path | None) -> set[int]:
 # read. Every function that reads it answers for each state in `tests/test_patch_lifecycle.py`'s
 # table.
 PATCH_LIFECYCLE = {
-    "states": ("running", "done", "stopped"),
+    "states": ("running", "done", "stopped", "aside"),
     "transitions": (
         (None, "running", "patch"),
         ("done", "running", "patch"),
@@ -1513,6 +1527,10 @@ PATCH_LIFECYCLE = {
         ("done", "running", "train --patch"),
         ("running", "done", "patch-verdicts --record"),
         ("running", "stopped", "patch-verdicts --record"),
+        # A paired upper round whose paths the lower round's share, run again (614 R8).
+        ("running", "aside", "train --aside"),
+        ("aside", "running", "train --patch"),
+        ("aside", "running", "patch"),
     ),
     "lands": (None, "done"),
 }
@@ -1843,13 +1861,17 @@ def _patch_asked(folder: Path) -> list[int]:
 
 def _patch_end(folder: Path, name: dict[str, str], ledger: Path | None) -> dict:
     """How a patch round whose records are `name` stands, `{state, why}`: `done` with a vouched
-    done record, `stopped` with a vouched stop record (its `WHY:`), else `running`."""
+    done record, `stopped` with a vouched stop record (its `WHY:`), `aside` with a vouched aside
+    record (its `WHY:`, 614 R8), else `running`."""
     if _vouched_record(folder, name["done"], ledger) is not None:
         return {"state": "done", "why": None}
-    stop = _vouched_record(folder, name["stop"], ledger)
-    if stop is not None:
-        why = next((m.group(1) for x in stop.splitlines() if (m := PATCH_WHY_RE.match(x))), None)
-        return {"state": "stopped", "why": why or "no WHY: line"}
+    for record, state in (("stop", "stopped"), ("aside", "aside")):
+        text = _vouched_record(folder, name[record], ledger)
+        if text is not None:
+            why = next(
+                (m.group(1) for x in text.splitlines() if (m := PATCH_WHY_RE.match(x))), None
+            )
+            return {"state": state, "why": why or "no WHY: line"}
     return {"state": "running", "why": None}
 
 
@@ -1875,7 +1897,10 @@ def patch_ask_builds(text: str) -> dict | None:
 
 
 # The ask record's lines besides what it builds (`PATCH_UNTRACKED_RE`'s, and a train round's, 581).
-TRAIN_ASK_RES = (PATCH_UNTRACKED_RE, PATCH_OPENED_RE, PATCH_CAUSE_RE, PATCH_GATE_RE, PATCH_TERMS_RE)
+TRAIN_ASK_RES = (
+    PATCH_UNTRACKED_RE, PATCH_OPENED_RE, PATCH_CAUSE_RE, PATCH_GATE_RE, PATCH_TERMS_RE,
+    PATCH_PAIRED_RE,
+)  # fmt: skip
 
 
 def patch_opener(text: str) -> dict:

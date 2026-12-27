@@ -172,7 +172,8 @@ another machine (`cmd_checkout()`). One yes covers the later runs unless what it
 (`_covered()`, `_question()`). A factory train proposes this way, one change at a time
 (`landing._pr_propose()`). REFERENCE.md, *Landing through a pull request*; `closing.py`'s docstring.
 
-**A train patches in place** (581), bar autopilot's, halting on a fourth round, a loop or new terms.
+**A train patches in place** (581), bar autopilot's, halting on a fourth round, a loop or new terms;
+a marshal's `FAULT` proving two changes patches both as paired rounds, gated once at the tip (614).
 
 **Dropping.** `/sdlc:drop` writes the reason; `sdlc.py drop` stamps `stage: dropped` and commits the
 folder on its branch (`cmd_drop()`); close records it on `main` as a `Drop NNN-slug` merge that

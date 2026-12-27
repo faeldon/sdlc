@@ -91,7 +91,9 @@ def drive_train(
     (it edits the worktree, and returns the report's text, `Patched.` with its evidence when it
     returns None), `patch_review(folder, k, role)` for a reviewer at `patch-check` (PASS by
     default), each reply recorded with the build it read, and `patch_arbitrate(folder, k,
-    verdict)` for its arbiter (every change dropped by default). `marshal(reading)` is the
+    verdict)` for its arbiter (every change dropped by default). A pair's upper round (614) takes
+    its step, under the reading's `with`, right after the lower's, and `patch-aside` runs `train
+    --aside`. `marshal(reading)` is the
     marshal's reply to the call a reading names (596), filed where `agent --task marshal` files it
     and vouched as it vouches it (`RULING: CONTINUE` by default; None files no reply, as a session
     that failed). A `commit` runs what the reading
@@ -214,6 +216,14 @@ def drive_train(
         elif nxt in ("patch", "patch-build", "patch-check", "patch-fix", "patch-arbitrate",
                      "patch-mend", "patch-end"):  # fmt: skip
             _patch_step(factory, root, capsys, out, builder, patch_review, patch_arbitrate)
+            if isinstance(beside := out.get("with"), dict):
+                # A pair's upper round, its step taken beside the lower's (614 R5).
+                both = {**out, **beside, "with": None}
+                _patch_step(factory, root, capsys, both, builder, patch_review, patch_arbitrate)
+        elif nxt == "patch-aside":
+            code, done = _run(capsys, factory.train.cmd_train, root, aside=out["change"])
+            assert code == 0, done
+            out["did"] = done
         else:
             raise AssertionError(f"the driver can't take the step {nxt!r}: {out}")
     raise AssertionError(f"the train didn't finish in {limit} steps: {readings[-1]}")
@@ -282,17 +292,24 @@ def _patch_step(factory, root, capsys, out, builder, review, arbitrate) -> None:
         assert factory.patch_round.record_review_build(tree, folder, verified, read) is None
     elif nxt == "patch-mend":
         for role in out["roles"]:
-            reply = (
-                report
-                if role == "builder"
-                else factory.patch_path(folder, k, "reviews") / f"{role}.md"
+            where = factory.patch_path(folder, k, "reviews")
+            reply = {"builder": report, "arbiter": where / factory.run_records.VERIFIED}.get(
+                role, where / f"{role}.md"
             )
-            reply.write_text(
-                verdict(factory, role)
-                if role != "builder"
-                else "Patched.\n\n## Evidence\n\n$ true\nexit: 0\n",
-                encoding="utf-8",
-            )
+            if role == "arbiter":
+                # Its answers again (614 R12): every change asked dropped.
+                found = factory.patch_round.patch_verdicts(
+                    tree, folder, factory.load_config(tree)[0]
+                )
+                reviews = factory.patch_round.patch_reviews(folder, k, found["review"]["roles"])
+                said = [f"- DROPPED: {r}: {c}" for r, v in reviews.items() for c in v["changes"]
+                        if v["verdict"] == "CHANGES"]  # fmt: skip
+                text = "\n".join(said) + "\n"
+            elif role == "builder":
+                text = "Patched.\n\n## Evidence\n\n$ true\nexit: 0\n"
+            else:
+                text = verdict(factory, role)
+            reply.write_text(text, encoding="utf-8")
             _recorded(reply)
             if role != "builder":
                 read = factory.patch_round.review_build(tree, folder)

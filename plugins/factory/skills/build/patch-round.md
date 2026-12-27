@@ -48,5 +48,6 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py patch-verdict
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py patch-verdicts <NNN> --record
 ```
 
-Report `NNN-slug: patch round <k> done, ready to land`, with whether a review read it, or the stop's
-why and `/sdlc-factory:build NNN` as the way on. Autopilot never opens or steps a patch round.
+Report `NNN-slug: patch round <k> done, ready to land`, with whether a review read it and the
+`landing` the record printed, as facts, as Step 4 of `SKILL.md` reports them, the call left to the
+person; or the stop's why and `/sdlc-factory:build NNN` as the way on. Autopilot never opens or steps a patch round.

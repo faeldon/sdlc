@@ -3152,6 +3152,8 @@ def test_the_loop_runs_only_its_named_commands() -> None:
         "agent {change} --task patch-mend --role {role}",
         "patch-verdicts {change} --record",
         "land {change} --patched",
+        # A pair's upper round set aside, its code put back (614 R8).
+        "train --aside {change}",
         # The marshal's ruling (596 R18), and nothing else for its step.
         "agent {change} --task marshal",
     }, commands
@@ -8364,7 +8366,8 @@ def test_fault_evidence_is_a_whole_line_of_its_length(monkeypatch) -> None:
     """596 R24, as D3 answered: each `EVIDENCE:` line must be a whole line of the red output,
     stripped, and no shorter than `EVIDENCE_MIN`, in `_fault_refusal()` and `_fault_said()` alike:
     a short line (`FAIL`), or a part of a longer one, is refused even though the output holds it;
-    the whole line, indented in the output or not, is taken."""
+    the whole line, indented in the output or not, is taken. 614 R19: so in a two-change `FAULT`'s
+    proof of each change (`_fault_proof()`) and in a pair's rerun (`_pair_rerun()`)."""
     train = factory.train
     whole = "FAIL tests/test_bad.py::test_it - assert 1 == 2"
     tail = ["FAIL", f"   {whole}  ", "Error: tests/test_bad.py"]
@@ -8396,6 +8399,26 @@ def test_fault_evidence_is_a_whole_line_of_its_length(monkeypatch) -> None:
         "002-bb/build/land-1.gate.md attempt 1"
     )
     assert not said(part)
+
+    # 614 R19: a two-change `FAULT`'s proof (R2) and the pair's rerun (R9) read lines the same way.
+    both = ["001-aa", "002-bb"]
+    assert train._fault_proof({}, {}, call, both, [whole]) == ({"002-bb": [whole]}, None)
+    assert "shorter than" in train._fault_proof({}, {}, call, both, ["FAIL"])[1]
+    assert "isn't a whole line" in train._fault_proof({}, {}, call, both, [part])[1]
+    trees = {"002-bb": Path("002-bb")}
+    paired = {1: {"paired_below": "001-aa"}}
+    monkeypatch.setattr(factory.patch_round, "train_rounds", lambda *a: paired)
+    monkeypatch.setattr(factory.patch_round, "patch_amended", lambda *a: {1: "x"})
+    monkeypatch.setattr(factory, "work_rel", lambda tree: Path(".sdlc/work"))
+
+    def rerun(line: str) -> str | None:
+        state = {"by": "person", "marshal": {"calls": [
+            {"outcome": "acted", "kind": "FAULT", "evidence": [line], "faults": both},
+        ]}}  # fmt: skip
+        return train._pair_rerun(state, trees, call["red"], both)
+
+    assert rerun(whole) == "002-bb" and rerun(f"  {whole} ") == "002-bb"
+    assert rerun("FAIL") is None and rerun(part) is None
 
 
 @needs_uv
@@ -8864,3 +8887,604 @@ def test_the_marshal_prompt_lists_the_changes_that_may_join(tmp_path, capsys) ->
     path.write_text(json.dumps(state), encoding="utf-8")
     prompt, _ = factory.train.marshal_prompt(root, folder)
     assert f"sensitive paths: none: {factory.train.NO_ADDITION_BEFORE}." in prompt, prompt
+
+
+# ---------------------------------------------------------------- 614: two faults patched together
+
+# A check that names each file it refuses on a line of its own.
+SAYS_EACH = (
+    'f=0; for x in bad-a.txt bad-b.txt; do if test -f "$x"; then echo "FAIL $x"; f=1; fi; done; '
+    "exit $f"
+)
+FAULT_PAIR = (
+    "RULING: FAULT 001, 003\nWHY: each adds a file the check refuses\n"
+    "EVIDENCE: FAIL bad-a.txt\nEVIDENCE: FAIL bad-b.txt\n"
+)
+
+
+def _two_faults(where: Path, check: str = SAYS_EACH, **edits) -> tuple[Path, list[Path]]:
+    """Three ready changes: 001-aa adds bad-a.txt and 003-cc bad-b.txt, each a file the check
+    refuses on a line of its own; 002-bb touches neither. `edits` replaces a slug's files."""
+    root = _repo(where, check)
+    files = {
+        "aa": {"aa.txt": "aa\n", "bad-a.txt": "bad\n"},
+        "bb": {"bb.txt": "bb\n"},
+        "cc": {"cc.txt": "cc\n", "bad-b.txt": "bad\n"},
+    } | edits
+    return root, [_ready(root, slug, files[slug]) for slug in ("aa", "bb", "cc")]
+
+
+def _own_fix(tree: Path, folder: Path, k: int, reading: dict) -> str:
+    """A builder that removes the one file its own change added, and says it fixed it."""
+    own = {"001-aa": "bad-a.txt", "003-cc": "bad-b.txt"}[tree.name]
+    (tree / own).unlink(missing_ok=True)
+    return f"Removed {own}.\n\n- FIXED: `FAIL {own}`\n\n## Evidence\n\n$ true\nexit: 0\n"
+
+
+def _paired_at(root: Path, capsys, marshal=None, **more) -> list[dict]:
+    """A person's train over `_two_faults()`, driven to the reading that names `patch`."""
+    _begin(root, capsys, "person")
+    return drive_train(factory, root, capsys, marshal=marshal or _ruling(fault=FAULT_PAIR),
+                       until=lambda r: r["next"] == "patch", **more)  # fmt: skip
+
+
+def _ask_lines(tree: Path, k: int = 1) -> list[str]:
+    return factory.patch_path(_folder(tree), k, "ask").read_text(encoding="utf-8").splitlines()
+
+
+@pytest.mark.portable
+def test_a_two_change_fault_proves_each_change_alone(monkeypatch) -> None:
+    """614 R2, R19: each `EVIDENCE:` line of a two-change `FAULT` is given to the one named change
+    it proves, by that change's own vouched reds or a path only it edits: both proven, the pair;
+    one proven, that change alone, the other `unproven`; a line both would claim proves neither,
+    and refuses the ruling; a line in neither refuses it; a short line, or part of a longer one,
+    proves nothing."""
+    train = factory.train
+    tail = ["FAIL bad-a.txt", "FAIL bad-b.txt", "FAIL shared.txt", "FAIL a test both broke"]
+    monkeypatch.setattr(train, "_red_tail", lambda *a: tail)
+    reds = {"001-aa": ["FAIL a test both broke"], "003-cc": ["FAIL a test both broke"]}
+    monkeypatch.setattr(train, "_own_reds", lambda trees, n, red: reds[n])
+    monkeypatch.setattr(train, "train_live", lambda state: ["001-aa", "002-bb", "003-cc"])
+    edits = {"001-aa": {"bad-a.txt", "shared.txt"}, "002-bb": {"bb.txt"},
+             "003-cc": {"bad-b.txt", "shared.txt"}}  # fmt: skip
+    monkeypatch.setattr(train, "_own_paths", lambda state, trees, n: edits[n])
+    call = {"red": {"file": "003-cc/build/land-1.gate.md", "attempt": 1}}
+    both = ["001-aa", "003-cc"]
+
+    def proof(*lines: str):
+        return train._fault_proof({}, {}, call, both, list(lines))
+
+    assert proof("FAIL bad-a.txt", "FAIL bad-b.txt") == (
+        {"001-aa": ["FAIL bad-a.txt"], "003-cc": ["FAIL bad-b.txt"]},
+        None,
+    )
+    assert proof("FAIL bad-b.txt") == ({"003-cc": ["FAIL bad-b.txt"]}, None), "001 unproven"
+    proofs, why = proof("FAIL bad-a.txt", "FAIL a test both broke")
+    assert proofs == {} and "would prove both 001-aa and 003-cc, so it proves neither" in why, why
+    proofs, why = proof("FAIL bad-a.txt", "FAIL shared.txt")
+    assert proofs == {} and "names no path only one of them edits" in why, why
+    proofs, why = proof("FAIL bad-a.txt", "FAIL bad-b.txt", "FAIL bb.txt..")
+    assert proofs == {} and "isn't a whole line of the red output" in why, why
+    proofs, why = proof("FAIL bad-a.tx")
+    assert proofs == {} and "isn't a whole line" in why, why
+    assert "shorter than" in proof("FAIL a")[1]
+    state = {"marshal": {"calls": []}}
+    ruling = {
+        "kind": "FAULT",
+        "changes": ["001", "003"],
+        "why": "x",
+        "evidence": ["FAIL bad-b.txt"],
+        "proofs": {"003-cc": ["FAIL bad-b.txt"]},
+    }
+    acted = {}
+    train._act(state, acted, ruling)
+    assert (acted["fault"], acted["faults"], acted["unproven"]) == ("003-cc", ["003-cc"],
+                                                                   ["001-aa"])  # fmt: skip
+
+
+@needs_uv
+def test_a_fault_naming_three_changes_falls_back(tmp_path, capsys) -> None:
+    """614 R1: a `FAULT` naming three changes, or one change twice, is refused with its reason in
+    the checked record, nothing is laid on any change it names, and the red tip bisects."""
+    for name, ruling in {
+        "three": "RULING: FAULT 001, 002, 003\nWHY: all\nEVIDENCE: FAIL bad-a.txt\n",
+        "twice": "RULING: FAULT 001, 001-aa\nWHY: aa\nEVIDENCE: FAIL bad-a.txt\n",
+    }.items():
+        where = tmp_path / name
+        where.mkdir()
+        root, trees = _two_faults(where)
+        readings = _paired_at(root, capsys, _ruling(fault=ruling))
+        at = next(i for i, r in enumerate(readings) if r.get("why") == "fault")
+        said = readings[at + 1]["marshal"][0]
+        why = ("FAULT names 3 changes, past the 2 one ruling may lay a red on" if name == "three"
+               else "FAULT names 001-aa twice")  # fmt: skip
+        assert said["outcome"] == f"fell back: {why}", said
+        assert _bisect_gates(readings, len(readings)), "bisected"
+        assert "with" not in readings[-1] or readings[-1]["with"] is None, readings[-1]
+        assert f"OUTCOME: fell back: {why}" in _checked(root, trees[2].name, said["call"])
+
+
+@needs_uv
+def test_a_proven_pair_opens_both_rounds_at_once(tmp_path, capsys, monkeypatch) -> None:
+    """614 R3: a `FAULT` proving 001 and 003 names `patch` on 001 `with` 003, before any bisect;
+    `train --patch 001` opens both rounds, each ask vouched with its `PAIRED-` line and the tip's
+    red; refused for either, it opens neither."""
+    root, trees = _two_faults(tmp_path)
+    names = [t.name for t in trees]
+    readings = _paired_at(root, capsys)
+    named = readings[-1]
+    assert (named["next"], named["change"], named["with"]) == ("patch", names[0], names[2])
+    assert not _bisect_gates(readings, len(readings)), "no bisect"
+    real = factory.patch_round.terms_reading
+    monkeypatch.setattr(factory.patch_round, "terms_reading", lambda root, folder: (
+        (None, "no terms") if folder.name == names[2] else real(root, folder)))  # fmt: skip
+    code, out = _run(capsys, factory.train.cmd_train, root, patch=names[0])
+    assert code == 1 and out["refusals"] == [f"{names[2]}: no terms"], out
+    assert not [p for t in trees for p in _folder(t).glob("build/patch-*")], "neither opened"
+    monkeypatch.setattr(factory.patch_round, "terms_reading", real)
+    code, out = _run(capsys, factory.train.cmd_train, root, patch=names[0])
+    assert code == 0 and (out["change"], out["with"]["change"]) == (names[0], names[2]), out
+    low, up = _ask_lines(trees[0]), _ask_lines(trees[2])
+    assert f"PAIRED-ABOVE: {names[2]}" in low and f"PAIRED-BELOW: {names[0]}" in up
+    assert [x for x in low if x.startswith("GATE:")] == [x for x in up if x.startswith("GATE:")]
+    for tree in (trees[0], trees[2]):
+        assert factory.vouched(tree, _folder(tree), factory.patch_path(_folder(tree), 1, "ask"))
+        assert factory.patch_asks(tree, _folder(tree))[1]["opened"] is not None
+
+
+@needs_uv
+@pytest.mark.parametrize("why", ["cap", "loop", "round"])
+def test_a_pair_that_would_halt_takes_the_serial_path(tmp_path, capsys, monkeypatch, why) -> None:
+    """614 R3: a pair whose upper round would halt at its cap, whose failure loops, or where a
+    marshal `round` call would be due (the upper had a round in this train) opens the lower's
+    round alone, as today."""
+    root, trees = _two_faults(tmp_path)
+    upper = trees[2].name
+    train = factory.train
+    if why == "cap":
+        real = train._patch_halt
+        monkeypatch.setattr(train, "_patch_halt", lambda tree, folder, *a: (
+            "a fourth round" if folder.name == upper else real(tree, folder, *a)))  # fmt: skip
+    elif why == "loop":
+        monkeypatch.setattr(train, "_loops", lambda state, row: True)
+    else:
+        real = factory.patch_round.train_rounds
+        earlier = {1: {"cause": "review", "kept": [], "base": "0" * 40, "gate": None,
+                       "paired_above": None, "paired_below": None}}  # fmt: skip
+        monkeypatch.setattr(factory.patch_round, "train_rounds", lambda root, folder, began: (
+            earlier if folder.name == upper else real(root, folder, began)))  # fmt: skip
+    named = _paired_at(root, capsys)[-1]
+    assert (named["next"], named["change"]) == ("patch", trees[0].name), named
+    assert named.get("with") is None, named
+
+
+@needs_uv
+def test_a_pair_builds_each_round_on_its_own_stack(tmp_path, capsys) -> None:
+    """614 R4: the lower round's `BASE-TREE` is its own stacked commit outside the change folders,
+    holding nothing of the upper change; the upper's is the upper's stacked commit, holding the
+    lower change as it was before its patch."""
+    root, trees = _two_faults(tmp_path)
+    _paired_at(root, capsys)
+    assert _run(capsys, factory.train.cmd_train, root, patch=trees[0].name)[0] == 0
+    state = json.loads(_state_file(root).read_text(encoding="utf-8"))
+    for tree in (trees[0], trees[2]):
+        base = factory.patch_asks(tree, _folder(tree))[1]["base"]
+        stacked = state["changes"][tree.name]["stacked"]
+        diff = _git(tree, "diff", "--name-only", base, stacked, "--", ".", ":(exclude).sdlc/work")
+        assert diff == "", (tree.name, diff)
+    low = factory.patch_asks(trees[0], _folder(trees[0]))[1]["base"]
+    up = factory.patch_asks(trees[2], _folder(trees[2]))[1]["base"]
+    assert not _git(trees[0], "ls-tree", "--name-only", low, "cc.txt", "bad-b.txt")
+    assert _git(trees[2], "ls-tree", "--name-only", up, "bad-a.txt") == "bad-a.txt"
+
+
+@pytest.mark.portable
+def test_a_pairs_run_plan_joins_its_groups(tmp_path) -> None:
+    """614 R5: a reading naming the lower round's step and the upper's under `with` plans each in
+    its own worktree and joins them group by group, so `train --run` starts both together."""
+    low, up = tmp_path / "001-aa", tmp_path / "003-cc"
+    reading = {"next": "patch-check", "change": "001-aa", "worktree": str(low), "by": "person",
+               "round": 1, "roles": ["test"], "gate": True,
+               "with": {"change": "003-cc", "worktree": str(up), "next": "patch-check",
+                        "round": 1, "roles": ["code", "test"], "gate": False}}  # fmt: skip
+    groups, stopped = factory.train._run_plan(tmp_path, reading)
+    assert stopped is None and len(groups) == 1, groups
+    assert groups[0] == [
+        (["gate", "001-aa", "--patch"], low),
+        (["agent", "001-aa", "--task", "patch-review", "--role", "test"], low),
+        (["agent", "003-cc", "--task", "patch-review", "--role", "code"], up),
+        (["agent", "003-cc", "--task", "patch-review", "--role", "test"], up),
+    ]
+    built = {**reading, "next": "patch-build", "with": {**reading["with"], "next": "patch-build"}}
+    groups, _ = factory.train._run_plan(tmp_path, built)
+    assert groups == [[(["agent", "001-aa", "--task", "patch"], low),
+                       (["agent", "003-cc", "--task", "patch"], up)]]  # fmt: skip
+
+
+@needs_uv
+@pytest.mark.real_processes
+def test_the_loop_runs_a_pairs_steps_in_one_group(tmp_path, capsys, monkeypatch) -> None:
+    """614 R5: `train --run` over two proven faults starts the two builders' sessions together,
+    each in its own worktree, and lands the batch. Its pool fits both, whatever this machine's
+    cores (355)."""
+    root, trees = _two_faults(tmp_path)
+    (root / ".sdlc" / "factory.toml").write_text("[machine]\nslots = 24\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "machine.slots = 24")
+    names = [t.name for t in trees]
+    for tree in (trees[0], trees[2]):
+        (_folder(tree) / "runs").mkdir(exist_ok=True)
+        (_folder(tree) / "runs" / "builder.sessions").write_text("s-b\n", encoding="utf-8")
+    reply = "Removed it.\n\n## Evidence\n\n$ true\nexit: 0\n"
+    calls = fake_claude(tmp_path, monkeypatch, {
+        "marshal": {"reply": FAULT_PAIR},
+        f"{names[0]}:builder": {"run": ["rm", "-f", "bad-a.txt"], "reply": reply, "sleep": 1},
+        f"{names[2]}:builder": {"run": ["rm", "-f", "bad-b.txt"], "reply": reply, "sleep": 1},
+    })  # fmt: skip
+    _begin(root, capsys, "person")
+    code, out, err = _loop(root, capsys)
+    assert (code, out.get("done")) == (0, True), out
+    assert out["landed"] == names and out["ejected"] == [], out
+    assert f"train: patch-build {names[0]}\n" in err, err
+    builders = [c for c in calls() if c["agent"] == "builder"]
+    assert sorted(c["change"] for c in builders) == [names[0], names[2]], builders
+    assert max(c["start"] for c in builders) < min(c["end"] for c in builders), "together"
+
+
+@needs_uv
+def test_independent_faults_are_patched_together_and_gated_once(tmp_path, capsys) -> None:
+    """614 R5, R7: the two rounds take their steps side by side, the upper's under `with`; neither
+    is amended until both are done (the lower, done, waits for the upper's arbiter), then the
+    lower's `patch-end`, then the upper's, with no gate between; the changes above restack and the
+    tip is gated once, green, and the batch lands."""
+    root, trees = _two_faults(tmp_path)
+    names = [t.name for t in trees]
+
+    def review(folder: Path, k: int, role: str) -> None:
+        asks = folder.name == names[2]
+        text = verdict(factory, role, "CHANGES", ("cc.txt:1: say why",)) if asks else None
+        reply = factory.patch_path(folder, k, "reviews") / f"{role}.md"
+        reply.write_text(text or verdict(factory, role), encoding="utf-8")
+
+    readings = _paired_at(root, capsys)
+    readings += drive_train(factory, root, capsys, builder=_own_fix, marshal=_ruling(),
+                            patch_review=review)  # fmt: skip
+    steps = [(r["next"], r.get("change")) for r in readings]
+    builds = [r for r in readings if r["next"] == "patch-build"]
+    assert len(builds) == 1 and builds[0]["with"]["change"] == names[2], builds
+    ends = [i for i, s in enumerate(steps) if s[0] == "patch-end"]
+    assert [steps[i][1] for i in ends] == [names[0], names[2]], steps
+    assert ends[1] == ends[0] + 1, "no gate between the two amends"
+    assert steps.index(("patch-arbitrate", names[2])) < ends[0], ("none amended early", steps)
+    gates = [s for s in steps[ends[1] :] if s[0] == "gate"]
+    assert gates == [("gate", names[2])], gates
+    assert readings[-1]["next"] == "done" and readings[-1]["landed"] == names, readings[-1]
+    for name in (names[0], names[2]):
+        assert "Patched (patch-1): " in _git(root, "log", "-1", "--format=%B", _closes(root)[name])
+    assert not (root / "bad-a.txt").exists() and not (root / "bad-b.txt").exists()
+
+
+@needs_uv
+def test_rounds_sharing_a_path_set_the_upper_aside_and_run_it_again(tmp_path, capsys) -> None:
+    """614 R8: an upper round that also changed the lower's path is set aside once both are done:
+    `patch-aside` on it, `train --aside` writing the vouched aside record and putting its code back
+    as its `BASE-TREE` held it; the lower is amended, the upper restacks, and a new round opens on
+    it for the same red, gated itself, with no marshal call and no bisect; the set-aside round is
+    never amended, and the batch lands."""
+    root, trees = _two_faults(tmp_path)
+    names = [t.name for t in trees]
+    seen: dict[int, bool] = {}
+
+    def builder(tree: Path, folder: Path, k: int, reading: dict) -> str:
+        if tree.name == names[2]:
+            seen[k] = (tree / "bad-b.txt").is_file()
+            if k == 1:
+                (tree / "bad-a.txt").unlink(missing_ok=True)  # the lower's own path
+        return _own_fix(tree, folder, k, reading)
+
+    marshal = _ruling(fault=FAULT_PAIR)
+    readings = _paired_at(root, capsys, marshal)
+    readings += drive_train(factory, root, capsys, builder=builder, marshal=marshal,
+                            until=lambda r: r["next"] == "patch-end")  # fmt: skip
+    asides = [i for i, r in enumerate(readings) if r["next"] == "patch-aside"]
+    assert asides, [(r["next"], r.get("change")) for r in readings]
+    at = asides[0]
+    aside = readings[at]
+    assert (aside["change"], aside["shared"]) == (names[2], ["bad-a.txt"]), aside
+    assert aside["did"]["undo"] == "rm -f -- bad-a.txt bad-b.txt", "it put both deletions back"
+    folder = _folder(trees[2])
+    record = factory.patch_path(folder, 1, "aside")
+    assert factory.vouched(trees[2], folder, record)
+    assert "SHARED: bad-a.txt" in record.read_text(encoding="utf-8").splitlines()
+    assert (trees[2] / "bad-b.txt").is_file(), "its code was put back"
+    red = factory.patch_asks(trees[2], folder)[1]["gate"]
+    readings = readings[:-1] + drive_train(factory, root, capsys, builder=builder, marshal=marshal)
+    rest = [(r["next"], r.get("change")) for r in readings[at + 1 :]]
+    assert rest[0] == ("patch-end", names[0]), rest
+    reopened = next(r for r in readings[at:] if r["next"] == "patch" and r["change"] == names[2])
+    assert reopened["gate"] == red, (reopened, red)
+    assert seen == {1: True, 2: True}, "the set-aside round's code was gone before round 2 built"
+    checks = [r for r in readings[at:] if r["next"] == "patch-check" and r["change"] == names[2]]
+    assert checks and checks[0]["gate"] is True, "the new round gated itself"
+    assert [r["why"] for r in marshal.seen].count("fault") == 1, "no second marshal call"
+    assert not _bisect_gates(readings, len(readings)), "no bisect"
+    assert readings[-1]["next"] == "done" and readings[-1]["landed"] == names, readings[-1]
+    message = _git(root, "log", "-1", "--format=%B", _closes(root)[names[2]])
+    assert "Patched (patch-2): " in message and "(patch-1)" not in message, message
+
+
+def _taking_the_lowers(names: list[str], seen: dict[int, bool] | None = None):
+    """A builder whose upper (003) first round also removes the lower's file, `bad-a.txt`, so the
+    two rounds share a path; `seen` records, by round, whether its own `bad-b.txt` was there."""
+
+    def builder(tree: Path, folder: Path, k: int, reading: dict) -> str:
+        if tree.name == names[2]:
+            if seen is not None:
+                seen[k] = (tree / "bad-b.txt").is_file()
+            if k == 1:
+                (tree / "bad-a.txt").unlink(missing_ok=True)
+        return _own_fix(tree, folder, k, reading)
+
+    return builder
+
+
+def _set_aside_now(tmp_path: Path, capsys) -> tuple[Path, list[Path], Path]:
+    """`_two_faults()` driven until the upper's first round is set aside, the lower's `patch-end`
+    next: the root, the worktrees, the upper's folder."""
+    root, trees = _two_faults(tmp_path)
+    names = [t.name for t in trees]
+    marshal = _ruling(fault=FAULT_PAIR)
+    _paired_at(root, capsys, marshal)
+    readings = drive_train(factory, root, capsys, builder=_taking_the_lowers(names),
+                           marshal=marshal, until=lambda r: r["next"] == "patch-end")  # fmt: skip
+    assert [r for r in readings if r["next"] == "patch-aside"], readings
+    folder = _folder(trees[2])
+    assert factory.patch_state(trees[2], folder)["state"] == "aside"
+    return root, trees, folder
+
+
+@needs_uv
+def test_train_aside_is_refused_unless_the_reading_named_it(tmp_path, capsys, monkeypatch) -> None:
+    """614 R8: `train --aside` on the upper change of a pair whose rounds still run, with no
+    `patch-aside` reading, is refused, writing no aside record and leaving the worktree as it was;
+    and under autopilot it is refused even where the reading named it."""
+    root, trees = _two_faults(tmp_path)
+    names = [t.name for t in trees]
+    _paired_at(root, capsys)
+    drive_train(factory, root, capsys, builder=_taking_the_lowers(names),
+                until=lambda r: r["next"] == "patch-check")  # fmt: skip
+    folder = _folder(trees[2])
+    before = (_git(trees[2], "rev-parse", "HEAD"), _git(trees[2], "status", "--porcelain"))
+    code, out = _run(capsys, factory.train.cmd_train, root, aside=names[2])
+    assert code == 1 and "sets no patch round of 003-cc aside" in out["refusals"][0], out
+    assert not factory.patch_path(folder, 1, "aside").exists()
+    assert (_git(trees[2], "rev-parse", "HEAD"), _git(trees[2], "status", "--porcelain")) == before
+    assert factory.patch_state(trees[2], folder)["state"] == "running"
+
+    state = json.loads(_state_file(root).read_text(encoding="utf-8"))
+    state["changes"][names[2]]["aside"] = ["bad-a.txt"]  # as a `patch-aside` reading leaves it
+    _state_file(root).write_text(json.dumps(state), encoding="utf-8")
+    monkeypatch.setattr(factory, "autopilot_running", lambda root: True)
+    code, out = _run(capsys, factory.train.cmd_train, root, aside=names[2])
+    assert code == 1 and out["refusals"] == [factory.NO_PATCH_AUTOPILOT], out
+    code, out = _run(capsys, factory.train._train_aside, root, state, names[2])
+    assert code == 1 and out["refusals"] == [factory.NO_PATCH_AUTOPILOT], out
+    assert not factory.patch_path(folder, 1, "aside").exists()
+    assert (_git(trees[2], "rev-parse", "HEAD"), _git(trees[2], "status", "--porcelain")) == before
+
+
+@needs_uv
+def test_setting_aside_reads_each_path_literally(tmp_path, capsys) -> None:
+    """614 D2: `_set_aside()` puts back and removes each path the round changed as itself, never
+    as a pathspec: a round's edit of `app/[id]/page.tsx` is put back, and the path it added,
+    `app/*.tsx`, is removed alone, though as a glob it names every `.tsx` under `app/`: the
+    index and the worktree hold the base's `app/` after, nothing staged."""
+    cc = {"cc.txt": "cc\n", "bad-b.txt": "bad\n", "app/[id]/page.tsx": "id\n",
+          "app/i/page.tsx": "i\n", "app/d/page.tsx": "d\n"}  # fmt: skip
+    root, trees = _two_faults(tmp_path, cc=cc)
+    _paired_at(root, capsys)
+    drive_train(factory, root, capsys, builder=_own_fix,
+                until=lambda r: r["next"] == "patch-check")  # fmt: skip
+    tree = trees[2]
+    folder = _folder(tree)
+    (tree / "app" / "[id]" / "page.tsx").write_text("the round's\n", encoding="utf-8")
+    (tree / "app" / "*.tsx").write_text("added\n", encoding="utf-8")
+    did, why = factory.train._set_aside(tree, folder, ["app/[id]/page.tsx"])
+    assert did is not None and did["problems"] == [], (did, why)
+    assert (tree / "app" / "[id]" / "page.tsx").read_text(encoding="utf-8") == "id\n"
+    assert not (tree / "app" / "*.tsx").exists(), "the added path was removed"
+    assert (tree / "app" / "d" / "page.tsx").read_text(encoding="utf-8") == "d\n"
+    assert _git(tree, "status", "--porcelain", "--", "app") == "", "nothing in app/ moved"
+    assert (tree / "bad-b.txt").is_file(), "its own fix was put back too"
+
+
+@needs_uv
+def test_a_set_aside_round_counts_and_is_never_amended_carried_or_a_stop(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """614 R8: a round set aside counts towards `TRAIN_PATCHES` (`_patch_halt()`), is never a
+    done round to amend (`patch_unamended()`) or to carry when its change is put back
+    (`_round_diffs()`), and is never read as a stop: no `eject`, and `--stop` leaves it aside."""
+    root, trees, folder = _set_aside_now(tmp_path, capsys)
+    tree, name = trees[2], trees[2].name
+    state = factory.read_train(root)
+    need = {"cause": "review", "kept": []}
+    assert factory.train._patch_halt(tree, folder, state, need) is None
+    monkeypatch.setattr(factory, "TRAIN_PATCHES", 1)
+    halt = factory.train._patch_halt(tree, folder, state, need)
+    assert halt and "1 patch round in this train (patch-1)" in halt, halt
+    monkeypatch.undo()
+    assert 1 not in factory.patch_round.patch_unamended(tree, folder)
+    rounds = factory.patch_round.train_rounds(tree, folder, state["began"])
+    back = factory.train._back_to(state["changes"][name])
+    assert factory.train._round_diffs(tree, folder, rounds, back, tmp_path) == ([], None)
+    step = factory.train._round_step(tree, folder, state, factory.load_config(tree)[0])
+    assert step is None, step  # waiting to restack, never an `eject`
+    code, out = _run(capsys, factory.train.cmd_train, root, stop=True)
+    assert code == 0, out
+    now = factory.patch_state(tree, folder)
+    assert (now["round"], now["state"]) == (1, "aside"), now
+
+
+@needs_uv
+def test_a_red_tip_after_a_pair_with_none_of_its_lines_takes_todays_path(tmp_path, capsys) -> None:
+    """614 R9: after both paired rounds are amended, a tip red with a line the pair's `FAULT`
+    never quoted is no rerun: the marshal is asked about it and the tip is bisected."""
+    check = SAYS_EACH.replace("bad-b.txt;", "bad-b.txt bad-c.txt;")
+    root, trees = _two_faults(tmp_path, check=check)
+    names = [t.name for t in trees]
+
+    def builder(tree: Path, folder: Path, k: int, reading: dict) -> str:
+        if tree.name == names[2] and k == 1:
+            (tree / "bad-c.txt").write_text("bad\n", encoding="utf-8")  # a new red, its own
+        return _own_fix(tree, folder, k, reading)
+
+    marshal = _ruling(fault=[FAULT_PAIR, "RULING: CONTINUE\nWHY: bisect it\n"])
+    patches: list[dict] = []
+
+    def second(r: dict) -> bool:
+        patches.extend([r] if r["next"] == "patch" else [])
+        return len(patches) == 2 or r["next"] in ("eject", "stop")
+
+    readings = _paired_at(root, capsys, marshal)  # its `patch` is read again, the drive's first
+    readings += drive_train(factory, root, capsys, builder=builder, marshal=marshal, until=second)
+    ends = [i for i, r in enumerate(readings) if r["next"] == "patch-end"]
+    assert len(ends) == 2, [(r["next"], r.get("change")) for r in readings]
+    assert len(patches) == 2 and patches[1]["change"] == names[2], patches[-1:]
+    at = readings.index(patches[1])
+    assert [r["why"] for r in marshal.seen].count("fault") == 2, "asked about the new red"
+    assert _bisect_gates(readings[ends[1] :], at - ends[1]), "the new red was bisected"
+    assert not [x for x in readings if x is not patches[1] and x["next"] == "eject"]
+
+
+@needs_uv
+def test_a_red_tip_after_a_pair_runs_the_upper_round_again(tmp_path, capsys) -> None:
+    """614 R9: a tip still red with a line the pair's `FAULT` quoted, after both rounds are
+    amended, opens a round on the upper change for the new red at once: no marshal call, no
+    bisect, and no loop halt for the paired round's ungated `- FIXED:` line; the rerun is a
+    plain round, and a red after it holding the same line is bisected, never rerun again."""
+    root, trees = _two_faults(tmp_path)
+    config = root / ".sdlc" / "config.toml"
+    config.write_text(config.read_text("utf-8") + 'round_check = "true"\n', encoding="utf-8")
+    _git(root, "commit", "-q", "-am", "a narrow round check: only the train's gate sees the red")
+    names = [t.name for t in trees]
+
+    def builder(tree: Path, folder: Path, k: int, reading: dict) -> str:
+        if tree.name == names[2] and k == 1:
+            return _claiming(tree, folder, k, reading).replace("bad.txt", "bad-b.txt")
+        if tree.name == names[2]:  # the rerun claims nothing, so a loop can't halt what follows
+            return _undoing(tree, folder, k, reading)
+        return _own_fix(tree, folder, k, reading)
+
+    marshal = _ruling(fault=FAULT_PAIR)
+    patches: list[dict] = []
+
+    def third(r: dict) -> bool:
+        patches.extend([r] if r["next"] == "patch" else [])
+        return len(patches) == 3 or r["next"] in ("eject", "stop")
+
+    readings = _paired_at(root, capsys, marshal)  # its `patch` is read again, the drive's first
+    readings += drive_train(factory, root, capsys, builder=builder, marshal=marshal, until=third)
+    rerun = patches[1]
+    assert (rerun["change"], rerun.get("with")) == (names[2], None), rerun
+    at = readings.index(rerun)
+    assert (readings[at - 1]["next"], readings[at - 1]["change"]) == ("gate", names[2])
+    assert [r["why"] for r in marshal.seen].count("fault") == 1, "no marshal call for the rerun"
+    assert not _bisect_gates(readings, at), "no bisect before the rerun"
+    assert not [r for r in readings if r["next"] == "eject"], "no loop halt"
+    ask = _ask_lines(trees[2], 2)
+    assert not [x for x in ask if x.startswith("PAIRED-")], "a plain round"
+    assert _bisect_gates(readings[at:], len(readings) - at), "the next red bisects"
+
+
+@needs_uv
+def test_a_restack_conflict_after_a_pair_resolves_as_serial(tmp_path, capsys) -> None:
+    """614 R10: the lower round's code clashing with the upper change's own (not its round's)
+    meets the upper's restack after both amends as a conflict, which `resolve` takes as today,
+    and the batch lands."""
+    readme = {"README.md": "cc's one\ntwo\nthree\n"}
+    root, trees = _two_faults(tmp_path, cc={"cc.txt": "cc\n", "bad-b.txt": "bad\n", **readme})
+    names = [t.name for t in trees]
+
+    def builder(tree: Path, folder: Path, k: int, reading: dict) -> str:
+        if tree.name == names[0]:
+            (tree / "README.md").write_text("aa's one\ntwo\nthree\n", encoding="utf-8")
+        return _own_fix(tree, folder, k, reading)
+
+    def resolve(tree: Path, files: list[str]) -> None:
+        (tree / "README.md").write_text("aa's and cc's one\ntwo\nthree\n", encoding="utf-8")
+
+    readings = _paired_at(root, capsys)
+    readings += drive_train(factory, root, capsys, builder=builder, resolve=resolve,
+                            marshal=_ruling())  # fmt: skip
+    steps = [(r["next"], r.get("change")) for r in readings]
+    assert ("patch-aside", names[2]) not in steps, "the rounds shared no path"
+    resolving = [r for r in readings if r["next"] == "resolve"]
+    assert [(r["change"], r["files"]) for r in resolving] == [(names[2], ["README.md"])]
+    assert readings[-1]["next"] == "done" and readings[-1]["landed"] == names, readings[-1]
+    assert (root / "README.md").read_text(encoding="utf-8").startswith("aa's and cc's one")
+
+
+def _raising(tree: Path, folder: Path, k: int, reading: dict) -> str:
+    """The lower's builder fixes nothing and raises a decision, so its round stops; the upper
+    fixes its own."""
+    if tree.name == "001-aa":
+        return (
+            "Can't.\n\n- DECISION: [blocking] Keep bad-a.txt?\n\n## Evidence\n\n$ true\nexit: 0\n"
+        )
+    return _own_fix(tree, folder, k, reading)
+
+
+@needs_uv
+@pytest.mark.parametrize("way", ["stop", "eject", "put back", "--stop"])
+def test_a_pair_ends_on_every_way_out(tmp_path, capsys, way) -> None:
+    """614 R11: a round that stops leaves the other read alone, a done one amended first and the
+    stop halting the train; a change ejected or put back leaves the other's round read alone, gated
+    at the tip if it was the upper; `train --stop` records each running round stopped. After any of
+    these no reading names a `with` step or holds back a `patch-end`. An ejection is taken before
+    the builders run: a change whose round left edits is never put back (581 R15)."""
+    root, trees = _two_faults(tmp_path)
+    names = [t.name for t in trees]
+    _paired_at(root, capsys)
+    at = "patch-build" if way in ("eject", "put back") else "patch-check"
+    readings = drive_train(factory, root, capsys, builder=_raising if way == "stop" else _own_fix,
+                           until=lambda r: r["next"] == at)  # fmt: skip
+    assert readings[-1].get("with"), readings[-1]
+    if way == "stop":
+        after = drive_train(factory, root, capsys, builder=_raising,
+                            until=lambda r: r["next"] == "eject")  # fmt: skip
+        steps = [(r["next"], r.get("change")) for r in after]
+        assert ("patch-end", names[2]) in steps, ("the done round is amended first", steps)
+        upper_end = steps.index(("patch-end", names[2]))
+        assert steps[-1] == ("eject", names[0]) and upper_end < len(steps) - 1, steps
+        assert after[-1]["reason"].startswith(f"{names[0]}'s patch round 1 stopped: "), after[-1]
+        assert 1 in factory.patch_round.patch_amended(trees[2], _folder(trees[2]))
+        after = after[upper_end:]
+    elif way == "--stop":
+        code, out = _run(capsys, factory.train.cmd_train, root, stop=True)
+        assert code == 0, out
+        for tree in (trees[0], trees[2]):
+            now = factory.patch_state(tree, _folder(tree))
+            assert (now["state"], now["why"]) == ("stopped", factory.train.PUT_BACK_WHY), now
+        return
+    else:
+        gone = names[2] if way == "eject" else names[0]
+        state = json.loads(_state_file(root).read_text(encoding="utf-8"))
+        cause = "refusal" if way == "eject" else "marshal"
+        state["changes"][gone].update(fault=f"{way} in a test", fault_cause=cause)
+        _state_file(root).write_text(json.dumps(state), encoding="utf-8")
+        code, out = _run(capsys, factory.train.cmd_train, root, eject=gone)
+        assert code == 0, out["refusals"]
+        after = []
+        if gone == names[0]:
+            after = drive_train(factory, root, capsys, builder=_own_fix, marshal=_ruling(),
+                                until=lambda r: r["next"] == "patch-end")  # fmt: skip
+            assert after[-1]["change"] == names[2], after[-1]
+            kept = factory.patch_asks(trees[2], _folder(trees[2]))[1]
+            gated = factory.patch_path(_folder(trees[2]), 1, "gate").exists()
+            assert kept["paired_below"] == names[0] and not gated, "its gate stays at the tip"
+            after = after[:-1]
+        after += drive_train(factory, root, capsys, builder=_own_fix, marshal=_ruling())
+        assert after[-1]["next"] == "done", after[-1]
+        assert gone not in after[-1]["landed"], after[-1]
+    assert not [r for r in after if isinstance(r.get("with"), dict)], "no with after the way out"

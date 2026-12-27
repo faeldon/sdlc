@@ -826,7 +826,7 @@ NAMES = {
     ),
     ("build", "plan spike design test ship shipped dropped"): (
         "autopilot.hand_back factory._record_owed factory.cmd_sweep factory.cmd_tell "
-        "factory.fable_refusals run_state.loop_state"
+        "factory.fable_refusals factory.landing_facts run_state.loop_state"
     ),
     ("build test shipped", "plan spike design ship dropped"): "factory.accept_build",
     ("plan", "spike design build test ship shipped dropped"): "factory.cmd_write_spec",

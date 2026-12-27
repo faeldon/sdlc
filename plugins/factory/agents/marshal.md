@@ -63,6 +63,11 @@ WHY: 102's patch broke 101's test twice, and 101's patch broke 102 in between
   holds; and each either seen in a red gate of that change's own folder, or naming a path that
   change edits and no other live change does. An accepted fault takes the step a bisect would
   have found, without the bisect; anything else bisects.
+- `RULING: FAULT <change>, <change>`, the same, when the red holds two independent faults: each
+  `EVIDENCE:` line proves one of the two alone, by a red of its own folder or a path only it
+  edits, and a line both would claim refuses the ruling. Both proven, the train patches the two
+  side by side, in paired rounds, and gates the tip once; one proven, that one alone. Three
+  changes, or one named twice, is refused and bisects.
 
 At the plan, only `ORDER` and `CONTINUE` are taken; on a red tip, only `FAULT` and `CONTINUE`.
 

@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import copy
 import inspect
+import json
 import re
+import subprocess
 import tomllib
 from pathlib import Path
 
@@ -223,7 +225,7 @@ def test_handback_marks_its_time(tmp_path, capsys, monkeypatch) -> None:
     assert waits.read_text(encoding="utf-8") == checks, "no mark for another stage"
     for _ in range(2):
         code, out = _run(capsys, factory.cmd_stage, root, "008", "test")
-        assert code == 0 and set(out) == {"change", "stage", "cost"}, out
+        assert code == 0 and set(out) == {"change", "stage", "cost", "landing"}, out
     code, out = _run(capsys, factory.cmd_stage, root, "008", "shipped")
     assert code == 1 and out["refusals"], out
     assert waits.read_bytes() == (
@@ -231,6 +233,126 @@ def test_handback_marks_its_time(tmp_path, capsys, monkeypatch) -> None:
         + '{"mark": "handback", "at": "2026-12-21T10:00:00Z"}\n'
         + '{"mark": "handback", "at": "2026-12-21T11:00:00Z"}\n'
     ).encode("utf-8")
+
+
+HANDED = """\
+---
+id: {num}
+slug: {slug}
+tier: 1
+impact: minor
+stage: {stage}
+created: 2026-10-01
+updated: 2026-10-02
+depends_on: []
+origin: self
+---
+
+# {num} — {slug}
+"""
+
+
+def _open_change(root: Path, num: str, slug: str, stage: str, files: dict[str, str],
+                 ready: bool = False, step: str | None = None) -> Path:  # fmt: skip
+    """A change in a worktree of its own beside `root`: at `stage`, `files` changed, READY when
+    `ready`, its `runs/step.md` `step` when given."""
+    name = f"{num}-{slug}"
+    tree = root.parent / name
+    _git(root, "worktree", "add", "-q", "-b", name, str(tree), "main")
+    folder = tree / ".sdlc" / "work" / name
+    (folder / "runs").mkdir(parents=True)
+    (folder / "intent.md").write_text(
+        HANDED.format(num=num, slug=slug, stage=stage), encoding="utf-8"
+    )
+    if ready:
+        (folder / "decision.md").write_text("DECISION: READY\n\nIt holds.\n", encoding="utf-8")
+    if step is not None:
+        (folder / "runs" / "step.md").write_text(step, encoding="utf-8")
+    for path, text in files.items():
+        (tree / path).write_text(text, encoding="utf-8")
+    return tree
+
+
+def _handing_back(tmp_path: Path) -> tuple[Path, Path]:
+    """The base checkout and change 010's worktree, about to be handed back, editing a.txt and
+    b.txt, beside four others: 011 ready, sharing a.txt; 012 building in its last round's review,
+    sharing b.txt; 013 building in round 1 of 3; 014 at approve, sharing nothing."""
+    root = tmp_path / "base"
+    root.mkdir()
+    (root / "README.md").write_text("a repo\n", encoding="utf-8")
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "init")
+    mine = _open_change(root, "010", "mine", "build", {"a.txt": "a\n", "b.txt": "b\n"})
+    _open_change(root, "011", "ready", "test", {"a.txt": "a!\n"}, ready=True)
+    last = "STEP: review\nROUND: 3\nLIMIT: 3\n"
+    _open_change(root, "012", "near", "build", {"b.txt": "b!\n"}, step=last)
+    _open_change(root, "013", "far", "build", {"a.txt": "far\n"}, step="STEP: review\nROUND: 1\n"
+                 "LIMIT: 3\n")  # fmt: skip
+    _open_change(root, "014", "approving", "build", {"c.txt": "c\n"}, step="STEP: approve\n")
+    return root, mine
+
+
+def test_handback_prints_what_landing_now_weighs(tmp_path, capsys, monkeypatch) -> None:
+    """614 R13: `stage <NNN> test` prints `landing` beside `cost`: every other change ready or
+    nearly ready, with its step, round, limit and the paths it shares with this one, and none that
+    is far from ready; the landing gate's measured time, null with too few runs; the machine's
+    load, whether it stalls and the gate queue's length. It words no advice."""
+    root, mine = _handing_back(tmp_path)
+    monkeypatch.setattr(
+        factory.machine_pool, "cpu_reading", lambda: {"load": 3.5, "stalled": False}
+    )
+    code, out = _run(capsys, factory.cmd_stage, mine, "010", "test")
+    assert code == 0 and set(out) == {"change", "stage", "cost", "landing"}, out
+    landing = out["landing"]
+    assert set(landing) == {"others", "gate_seconds", "machine"}, landing
+    others = {o["change"]: o for o in landing["others"]}
+    assert set(others) == {"011-ready", "012-near", "014-approving"}, others
+    assert others["011-ready"]["step"] == "ready" and others["011-ready"]["shares"] == ["a.txt"]
+    assert others["012-near"] == {"change": "012-near", "step": "review", "round": 3, "limit": 3,
+                                  "shares": ["b.txt"]}  # fmt: skip
+    assert others["014-approving"]["shares"] == [], others
+    assert landing["gate_seconds"] is None, "fewer than HISTORY_MIN landing gates"
+    assert landing["machine"] == {"load": 3.5, "stalled": False, "queue": 0}, landing
+    common = Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    rows = [{"step": "gate", "level": "land", "scope": "full", "seconds": s}
+            for s in (100, 200, 300, 400, 500)]  # fmt: skip
+    (common / factory.MACHINE_HISTORY).write_text(
+        "".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8"
+    )
+    monkeypatch.setattr(factory.machine_pool, "cpu_reading", lambda: None)
+    code, out = _run(capsys, factory.cmd_stage, mine, "010", "test")
+    landing = out["landing"]
+    assert landing["gate_seconds"] == factory.measured_seconds(rows, "gate", "land", "full")
+    assert landing["gate_seconds"] is not None
+    assert landing["machine"] == {"load": None, "stalled": None, "queue": 0}, landing
+
+
+def test_the_handback_facts_run_nothing_but_git(tmp_path, capsys, monkeypatch) -> None:
+    """614 R15: gathering the handback's facts starts no process but `git`, and leaves a dead gate
+    ticket where it was, which the queue's own readers remove."""
+    root, mine = _handing_back(tmp_path)
+    common = Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    dead = common / factory.run_records.TICKET_NAME.format("gone")
+    dead.write_text(json.dumps({"change": "099-gone", "level": "normal", "dependents": 0,
+                                "pid": 1, "since": 1.0}), encoding="utf-8")  # fmt: skip
+    ran: list[str] = []
+    real_run, real_popen = subprocess.run, subprocess.Popen
+
+    def run(argv, *a, **kw):
+        ran.append(Path(str(argv[0])).name)
+        return real_run(argv, *a, **kw)
+
+    def popen(argv, *a, **kw):
+        ran.append(Path(str(argv[0])).name)
+        return real_popen(argv, *a, **kw)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    code, out = _run(capsys, factory.cmd_stage, mine, "010", "test")
+    assert code == 0 and out["landing"]["others"], out
+    assert ran and set(ran) == {"git"}, ran
+    assert dead.is_file(), "the reading removed nothing"
 
 
 # ---------------------------------------------------------------- verdicts and the loop

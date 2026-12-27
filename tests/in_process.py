@@ -27,6 +27,7 @@ REAL_PROCESS_TESTS = frozenset(
     {
         "test_train.py::test_train_run_records_each_step",
         "test_train.py::test_train_run_starts_a_rounds_reviewers_together",
+        "test_train.py::test_the_loop_runs_a_pairs_steps_in_one_group",
         "test_train.py::test_train_run_cancels_between_steps",
         "test_train.py::test_a_killed_train_run_resumes",
         "test_train.py::test_a_train_run_killed_at_its_gate_resumes",

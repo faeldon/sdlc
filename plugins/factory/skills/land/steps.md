@@ -64,7 +64,11 @@ commands, and only one loop runs at a time (the run lock). The steps:
 - **`patch`**: as the yes approved, a red bisected to a change, or changes only its
   landing arbiter kept, is patched in place (`train --patch <NNN>`, then `patch-build` to
   `patch-end`, amending it in: `land <NNN> --patched`); the rest re-stack and are gated again.
-  Up to 3 rounds a change; a fourth, a loop or changed terms stop the train.
+  Up to 3 rounds a change; a fourth, a loop or changed terms stop the train. A marshal's `FAULT`
+  proving two changes pairs their rounds: one `train --patch <NNN>` opens both, the upper's step
+  under the reading's `with`, taken beside the lower's; neither is amended until both are done,
+  and the tip is gated once. `patch-aside` (`train --aside <NNN>`) sets aside an upper round that
+  changed a path the lower's did, to run again once the lower is amended in.
 - **`marshal`**: the marshal's ruling, two or more changes live (`agent <NNN> --task marshal`),
   acted on once checked: reorder, put back (`eject`, `cause` `marshal`, the loop's own) or stop.
 - **`eject`** with `cause` `gate`, in a train of autopilot's alone: the change at fault leaves the

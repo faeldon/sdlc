@@ -4451,17 +4451,23 @@ def patch_rounds(folder: Path) -> list[int]:
 
 def read_patch_ask(folder: Path, k: int) -> dict | None:
     """Patch round `k`'s ask record (R10) as `{answers, kept, directions, base, untracked, opened,
-    cause, gate, terms}`, `kept` each `{round, role, change}`; a round a landing train opened (581
-    R4) has `opened` its `began` (else None), its `cause`, the red `gate` it was opened for
-    (`{file, attempt}`) and the `terms` the landing showed, by kind; None when it is missing, a
-    line of it won't read, or it holds other than exactly one `BASE-TREE:` line."""
+    cause, gate, terms, paired_above, paired_below}`, `kept` each `{round, role, change}`; a round
+    a landing train opened (581 R4) has `opened` its `began` (else None), its `cause`, the red
+    `gate` it was opened for (`{file, attempt}`) and the `terms` the landing showed, by kind; one
+    of a pair (614 R3) names the change it runs beside, above it or below it (else None). None
+    when it is missing, a line of it won't read, or it holds other than exactly one `BASE-TREE:`
+    line."""
     try:
         lines = patch_path(folder, k, "ask").read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeDecodeError):
         return None
     out: dict = {"answers": [], "kept": [], "directions": [], "base": None, "untracked": [],
-                 "opened": None, "cause": None, "gate": None, "terms": {}}  # fmt: skip
+                 "opened": None, "cause": None, "gate": None, "terms": {},
+                 "paired_above": None, "paired_below": None}  # fmt: skip
     for line in filter(None, lines):
+        if m := run_records.PATCH_PAIRED_RE.match(line):
+            out[f"paired_{m.group(1).lower()}"] = m.group(2)
+            continue
         if m := run_records.PATCH_OPENED_RE.match(line):
             out["opened"] = m.group(1)
             continue
@@ -4505,19 +4511,21 @@ def patch_asks(root: Path, folder: Path) -> dict[int, dict]:
 def patch_state(root: Path, folder: Path) -> dict | None:
     """The newest patch round whose ask record the records ledger vouches for, as `{round, state,
     why}`: `done` with a vouched done record, `stopped` with a vouched stop record (its `WHY:`),
-    else `running`; None with none. An ask record the ledger doesn't vouch for opens nothing."""
+    `aside` with a vouched aside record (its `WHY:`, 614 R8), else `running`; None with none. An
+    ask record the ledger doesn't vouch for opens nothing."""
     for k in reversed(patch_rounds(folder)):
         if not vouched(root, folder, patch_path(folder, k, "ask")):
             continue
         if vouched(root, folder, patch_path(folder, k, "done")):
             return {"round": k, "state": "done", "why": None}
-        stop = patch_path(folder, k, "stop")
-        if vouched(root, folder, stop):
-            lines = stop.read_text(encoding="utf-8").splitlines()
-            why = next(
-                (m.group(1) for x in lines if (m := run_records.PATCH_WHY_RE.match(x))), None
-            )
-            return {"round": k, "state": "stopped", "why": why or "no WHY: line"}
+        for record, state in (("stop", "stopped"), ("aside", "aside")):
+            path = patch_path(folder, k, record)
+            if vouched(root, folder, path):
+                lines = path.read_text(encoding="utf-8").splitlines()
+                why = next(
+                    (m.group(1) for x in lines if (m := run_records.PATCH_WHY_RE.match(x))), None
+                )
+                return {"round": k, "state": state, "why": why or "no WHY: line"}
         return {"round": k, "state": "running", "why": None}
     return None
 
@@ -7923,11 +7931,73 @@ def set_stage(text: str, stage: str, today: str) -> tuple[str, list[str]]:
     return "".join(lines), [k for k in wanted if k not in seen]
 
 
+def nearly_ready(reading: dict) -> bool:
+    """A building change nearly ready (614 R16), from a `verdicts` reading or `runs/step.md` as
+    `{next, round, limit}`: at `approve`, or reviewed in its last round. Autopilot's
+    `landing_due()` and the handback's `landing_facts()` both judge by it."""
+    return reading.get("next") == "approve" or (
+        reading.get("round") is not None and reading.get("round") == reading.get("limit")
+        and reading.get("next") in ("review", "arbitrate", "gate", "fix")
+    )  # fmt: skip
+
+
+def landing_facts(root: Path, folder: Path) -> dict:
+    """What *Landing now, or waiting* weighs, at change `folder`'s handback (614 R13), read-only
+    and deciding nothing: `others`, each other change in an open worktree that is ready
+    (`parking.ready()`) or nearly ready (at `stage: build`, its `runs/step.md` meeting
+    `nearly_ready()`), with its `step`, `round`, `limit` and the paths it `shares` with this one;
+    `gate_seconds`, the landing gate's measured time (`measured_seconds()`), None with too few
+    runs; and `machine`, its `load` and `stalled` (`cpu_reading()`, None with no reading) and the
+    gate `queue`'s length. Runs no process but git, and writes nothing (R15)."""
+    base = _base(root)
+    mine = set(_changed_paths(root, base)) if base else set()
+    others: list[dict] = []
+    for r in parking.ready(root):
+        if r["change"] == folder.name:
+            continue
+        tree = Path(r["worktree"])
+        step = _step_of(tree / work_rel(tree) / r["change"]) or {}
+        shares = sorted(mine & r["paths"])
+        others.append({"change": r["change"], "step": "ready", "round": step.get("round"),
+                       "limit": step.get("limit"), "shares": shares})  # fmt: skip
+    listed = {o["change"] for o in others} | {folder.name}
+    for path, branch in worktrees(root):
+        other = path / work_rel(path) / branch
+        if branch in listed or not DIR_RE.match(branch) or not (other / "intent.md").is_file():
+            continue
+        meta = run_records.frontmatter((other / "intent.md").read_text(encoding="utf-8"))
+        step = _step_of(other)
+        if meta.get("stage") != "build" or not step or not nearly_ready(step):
+            continue
+        paths = set(_changed_paths(path, base)) if base else set()
+        others.append({"change": branch, "step": step["next"], "round": step["round"],
+                       "limit": step["limit"], "shares": sorted(mine & paths)})  # fmt: skip
+    where = _slot_dir(root)
+    rows = machine_pool._history_rows(where) if where is not None else []
+    cpu = machine_pool.cpu_reading() or {}
+    queue = machine_pool.gate_queue_at(where, drop=False) if where is not None else []
+    return {
+        "others": others,
+        "gate_seconds": measured_seconds(rows, *REMOTE_LOCAL["land"]),
+        "machine": {"load": cpu.get("load"), "stalled": cpu.get("stalled"), "queue": len(queue)},
+    }
+
+
+def _step_of(folder: Path) -> dict | None:
+    """Change `folder`'s `runs/step.md` as `{next, round, limit}`, or None without one."""
+    try:
+        step = run_records.read_step((folder / run_records.STEP).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        return None
+    return {"next": step["step"], "round": step["round"], "limit": step["limit"]} if step else None
+
+
 @memo_call
 def cmd_stage(root: Path, ident: str, stage: str) -> int:
     """Set change `ident`'s `stage:` line to `stage`, in place, by a move `STAGE_LIFECYCLE`
     declares for `stage`; any other is refused, writing nothing. At `test`, the handback, it also
-    notes the time in `runs/ready-waits.jsonl` and prints what the run cost."""
+    notes the time in `runs/ready-waits.jsonl` and prints what the run cost and what landing now
+    weighs (`landing_facts()`, 614 R13)."""
     folder, refusal = find_change(root, ident)
     if refusal:
         return emit({"refusals": [refusal]}, 1)
@@ -7955,6 +8025,7 @@ def cmd_stage(root: Path, ident: str, stage: str) -> int:
         with waits.open("a", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps({"mark": run_records.HANDBACK, "at": _utc_now()}) + "\n")
         out["cost"] = run_cost(folder)
+        out["landing"] = landing_facts(root, folder)
     return emit(out)
 
 
@@ -9153,7 +9224,7 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
                     "records": "order changes calls failures instructions candidates"},
         "patch": {"main": "round rel", "answers": "answers", "kept": "kept",
                   "direction": "id words", "fix": "round rel", "train": "round rel",
-                  "gate": "file", "decide": ""},
+                  "gate": "file", "decide": "", "paired": "change evidence"},
         "patch-review": {"main": "round base paths", "train": "round base paths kept"},
         "autopilot": {"wave": "brief", "intent": "brief seed template"},
     }.items()
@@ -15863,6 +15934,7 @@ def cli_resolve(root: Path, args) -> int:
     arg("--run", action="store_true", help="take every step until done or a stop"),
     arg("--cancel", action="store_true", help="stop a running loop between steps"),
     arg("--patch", metavar="NNN", help="open the patch round the reading names (581)"),
+    arg("--aside", metavar="NNN", help="set aside the paired round the reading names (614)"),
     arg(
         "--impact",
         action="append",
@@ -15881,6 +15953,7 @@ def cli_train(root: Path, args) -> int:
         args.cancel,
         args.impact,
         args.patch,
+        args.aside,
     )
 
 

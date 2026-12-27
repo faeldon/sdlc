@@ -1866,7 +1866,10 @@ builder patches it, its gate and its reviewers by what it changes run together, 
 is amended into its landing commit before the train moves on; the tip is gated again. Up to 3
 rounds a change; a fourth, a loop (the same failure again, a finding kept again, a round undoing
 another) or a round that changes the terms the landing showed stops the train for the person, an
-ejection with `cause` `patch`. A put-back keeps the rounds' code. Autopilot's train ejects a
+ejection with `cause` `patch`. Two changes the marshal's `FAULT` proves at fault in one red are
+patched side by side in paired rounds (`build/patch-<k>.ask.md`'s `PAIRED-ABOVE:` and
+`PAIRED-BELOW:`), the tip gated once after both; an upper round sharing a path with the lower's is
+set aside (`build/patch-<k>.aside.md`) and runs again. A put-back keeps the rounds' code. Autopilot's train ejects a
 change the gate found at fault and lands the rest. The loop stops at any other ejection, a train
 stop, checks to run again as stacked (its own run of them ran out of time, or they changed since
 the yes) or a refused push, recording the stop and the way on in the change's

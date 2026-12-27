@@ -416,9 +416,10 @@ def _history_rows(where: Path) -> list[dict]:
     return rows
 
 
-def _live_tickets(where: Path, mine: str | None = None) -> list[dict]:
+def _live_tickets(where: Path, mine: str | None = None, drop: bool = True) -> list[dict]:
     """Every live ticket in line, each with its `token`; a dead one is removed, json first
-    (309 R9). `mine` is this gate's own, never tried."""
+    (309 R9), unless `drop` is false, for a reader that writes nothing (614 R15). `mine` is this
+    gate's own, never tried."""
     head, tail = factory.run_records.TICKET_NAME.split("{}")
     out = []
     for path in sorted(where.glob(factory.run_records.TICKET_GLOB)):
@@ -426,7 +427,8 @@ def _live_tickets(where: Path, mine: str | None = None) -> list[dict]:
         if token != mine and not factory._ticket_alive(
             where / factory.run_records.TICKET_LOCK.format(token)
         ):
-            _drop_ticket(where, token, None)
+            if drop:
+                _drop_ticket(where, token, None)
             continue
         try:
             ticket = factory.run_records.read_ticket(path.read_text(encoding="utf-8"))
@@ -437,14 +439,15 @@ def _live_tickets(where: Path, mine: str | None = None) -> list[dict]:
     return out
 
 
-def gate_queue_at(where: Path, mine: str | None = None) -> list[dict]:
-    """The queue now, in order: every live ticket, the person's urgent marks, the clock."""
+def gate_queue_at(where: Path, mine: str | None = None, drop: bool = True) -> list[dict]:
+    """The queue now, in order: every live ticket, the person's urgent marks, the clock; a dead
+    ticket removed unless `drop` is false (`_live_tickets()`)."""
     records = factory.run_records
     try:
         urgent = records.read_urgent((where / records.URGENT_FILE).read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError):
         urgent = set()
-    return records.queue_order(_live_tickets(where, mine), urgent, time.time())
+    return records.queue_order(_live_tickets(where, mine, drop), urgent, time.time())
 
 
 def _short_of_memory() -> bool:

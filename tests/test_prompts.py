@@ -493,6 +493,7 @@ PATCH_ASK = {
     "answers": ["D1"], "kept": [{"round": "land-1", "role": "code", "change": "src/a.py:1: x"}],
     "directions": ["R1"], "base": "b" * 40, "untracked": [],
     "opened": None, "cause": None, "gate": None, "terms": {},
+    "paired_above": None, "paired_below": None,
 }  # fmt: skip
 # 581 R4: a round a landing train opened, for the red its bisection laid on the change, and for
 # the changes its landing arbiter kept.
@@ -504,6 +505,8 @@ TRAIN_KEPT_ASK = {
     **PATCH_ASK, "answers": [], "directions": [], "opened": "2026-12-26T01:00:00Z",
     "cause": "review",
 }  # fmt: skip
+# 614 R6: the upper round of a pair, for the same red, beside the lower change's own round.
+TRAIN_PAIRED_ASK = {**TRAIN_GATE_ASK, "paired_below": "007-keep-tabs"}
 
 
 def _patch(
@@ -524,6 +527,20 @@ def _patch(
                  "open": False}]  # fmt: skip
     c.write("decisions.md", "# Decisions\n\n- [x] R1 (person, patch): name the flag keep_drafts\n")
     return c.task({"round": None}, task, role)
+
+
+def _patch_paired(c: Case) -> str:
+    """614 R6: a pair's upper round, told which lines of the red the lower change's own round
+    fixes, from the `FAULT` that proved both, and that its gate is the tip's."""
+    c.write("build/land-1.gate.md", "GATE: FAIL\n")
+    call = {
+        "outcome": "acted",
+        "kind": "FAULT",
+        "faults": ["007-keep-tabs", NAME],
+        "proofs": {"007-keep-tabs": ["FAIL tests/test_tabs.py::test_keep - assert 1 == 2"]},
+    }
+    c.mp.setattr(factory, "read_train", lambda root: {"marshal": {"calls": [call]}})
+    return _patch(c, "patch", "builder", ask=TRAIN_PAIRED_ASK, train=True)
 
 
 def _patch_arbitrate(c: Case) -> str:
@@ -686,6 +703,7 @@ CASES: dict[str, Callable[[Case], str]] = {
     "patch-fix": lambda c: _patch(c, "patch-fix", "builder"),
     "patch-review": lambda c: _patch(c, "patch-review", "code"),
     "patch-train": lambda c: _patch(c, "patch", "builder", ask=TRAIN_GATE_ASK, train=True),
+    "patch-paired": _patch_paired,
     "patch-review-train": lambda c: _patch(
         c, "patch-review", "code", ask=TRAIN_KEPT_ASK, train=True, next="check"
     ),

@@ -176,18 +176,25 @@ The round's records in `build/`, each vouched for by the records ledger, put it 
 `running` once its ask record is written, `done` with a done record and `stopped` with a stop
 record. The person opens one with `patch`; a landing train under a person's or an auto yes opens
 its own with `train --patch`, in place, up to 3 a change, and stops for the person on a fourth
-round, a loop or a patch that changes the terms the landing showed.
+round, a loop or a patch that changes the terms the landing showed. Where the marshal's `FAULT`
+proved two changes at fault, the train runs both changes' rounds side by side, and the upper
+round is `aside` with an aside record, written by `train --aside` when it changed a path the lower
+round changed too: its code put back, it never lands, and the next round opens for the same red.
 
 ```mermaid
 stateDiagram-v2
     running
     done
     stopped
+    aside
+    state "done, stopped or aside" as any_1
     [*] --> running: patch, train --patch
-    done --> running: patch, train --patch
-    stopped --> running: patch
+    any_1 --> running: patch
+    done --> running: train --patch
+    aside --> running: train --patch
     running --> done: patch-verdicts --record
     running --> stopped: patch-verdicts --record
+    running --> aside: train --aside
 ```
 
 ### The landing train: `TRAIN_LIFECYCLE`

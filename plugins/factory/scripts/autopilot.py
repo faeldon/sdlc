@@ -1481,15 +1481,6 @@ def open_wave(main: Path, state: dict, items: list[dict], room: int) -> dict:
 # ---------------------------------------------------------------- landing (R15, R21)
 
 
-def near(mine: dict) -> bool:
-    """A building change nearly ready: at `approve`, or reviewed in its last round."""
-    reading = mine.get("reading") or {}
-    return reading.get("next") == "approve" or (
-        reading.get("round") is not None and reading.get("round") == reading.get("limit")
-        and reading.get("next") in ("review", "arbitrate", "gate", "fix")
-    )  # fmt: skip
-
-
 def landing_due(state: dict, batch: int) -> list[str]:
     """The ready changes to land now, or []: none while a change still building is nearly ready
     and has been for less than `wait` minutes, unless the ready ones already fill a batch."""
@@ -1500,7 +1491,7 @@ def landing_due(state: dict, batch: int) -> list[str]:
         return ready[:batch]
     wait_s = state["config"]["wait"] * 60
     for mine in state["changes"].values():
-        if mine["place"] == "building" and near(mine):
+        if mine["place"] == "building" and factory.nearly_ready(mine.get("reading") or {}):
             since = mine.get("near_since")
             if since is None or _since(since) < wait_s:
                 return []
@@ -1749,7 +1740,7 @@ def apply_change(main: Path, state: dict, name: str, got: dict) -> None:
         ):
             got = {**got, "hold": f"verdicts named {reading['next']} twice with nothing changed"}
         mine["last"] = key
-        if near({"reading": reading}):
+        if factory.nearly_ready(reading):
             mine.setdefault("near_since", _stamp())
         mine["reading"] = reading
         # A park's retry and deadline, kept on the change while its reading names one (R15).
