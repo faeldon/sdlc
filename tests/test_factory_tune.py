@@ -124,7 +124,7 @@ def _expected_keys() -> list[str]:
         elif top == "autopilot":
             names += [f"autopilot.{k}" for k in factory.autopilot.CONFIG]
             names += [f"autopilot.debt_weights.{k}" for k in factory.autopilot.DEBT_WEIGHTS]
-            names += [f"autopilot.risk_weights.{k}" for k in factory.autopilot.RISK_WEIGHTS]
+            names += [f"autopilot.risk_weights.{k}" for k in factory.autopilot.risk_defaults()]
         elif isinstance(default, dict):
             names += [f"{top}.{k}" for k in default]
         else:
@@ -159,6 +159,34 @@ def test_tune_lists_every_key_once(tmp_path: Path, capsys) -> None:
     assert _key(out, "light.reviewers")["value"] == ["code"]
     for entry in out["keys"]:
         assert {"key", "value", "default", "set", "guards_review", "figures"} <= set(entry)
+
+
+def test_tune_lists_every_risk_weight_autopilot_reads(tmp_path: Path, capsys) -> None:
+    """628: every landing signal kind and risk factor once, each default what `autopilot_config()`
+    resolves with no `[autopilot.risk_weights]` table, and never a retired kind."""
+    root = _repo(tmp_path)
+    empty, _ = factory.autopilot.autopilot_config(root)
+    _factory_toml(root, "[autopilot.risk_weights]\ndeploy = 4\nstacked = 2.5\n")
+    out = _tune(root, capsys)
+    prefix = "autopilot.risk_weights."
+    risk = [k for k in out["keys"] if k["key"].startswith(prefix)]
+    names = [k["key"].removeprefix(prefix) for k in risk]
+    assert len(set(names)) == len(names)
+    assert set(names) == {*factory.landing.SIGNAL_KINDS, *factory.autopilot.RISK_FACTORS}
+    assert not set(names) & set(factory.autopilot.RETIRED_RISK)
+    defaults = {k: e["default"] for k, e in zip(names, risk, strict=True)}
+    assert defaults == empty["risk_weights"]
+    ap = factory.autopilot
+    assert defaults == {
+        **{k: factory.run_records.RISK_OTHER for k in factory.landing.SIGNAL_KINDS},
+        **ap.RISK_WEIGHTS, **ap.RISK_FACTORS,
+    }  # fmt: skip
+    deploy = _key(out, f"{prefix}deploy")
+    assert (deploy["value"], deploy["default"], deploy["set"]) == (
+        4, factory.run_records.RISK_OTHER, True,
+    )  # fmt: skip
+    assert _key(out, f"{prefix}stacked")["value"] == 2.5
+    assert all(k["guards_review"] is True for k in risk)
 
 
 # What R3 lists, by pattern: each key it matches can lighten a review.

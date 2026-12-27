@@ -1688,7 +1688,8 @@ blocking = 3                               # a blocking call answered with its r
 spec = 2                                   # a spec copied unseen
 intent = 1                                 # an intent opened
 
-[autopilot.risk_weights]                   # each landed change's signal kinds; any other is 1
+[autopilot.risk_weights]                   # each landed change's signal kinds; any other is 1,
+                                           # and `tune` lists every kind it weighs
 sensitive = 3
 impact = 3                                 # a breaking impact; any other impact signal is 1
 escalated = 3

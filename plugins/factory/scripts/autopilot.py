@@ -178,7 +178,7 @@ def autopilot_lock(root: Path) -> Iterator[bool]:
 
 def autopilot_config(root: Path) -> tuple[dict, list[str]]:
     """`[autopilot]` as the base branch's `factory.toml` holds it, over `CONFIG`, its debt and
-    risk weights over `DEBT_WEIGHTS` and `RISK_WEIGHTS`, and what was wrong with it: a change in
+    risk weights over `DEBT_WEIGHTS` and `risk_defaults()`, and what was wrong with it: a change in
     flight can't loosen the run it's in (R28). `guards` unset is the base branch's policy and
     review docs, its `[review] irreversible` and its `[review] sensitive`."""
     table = factory._base_factory(root).get("autopilot", {})
@@ -202,11 +202,7 @@ def autopilot_config(root: Path) -> tuple[dict, list[str]]:
         dict(DEBT_WEIGHTS), debt, "debt_weights", set(DEBT_WEIGHTS)
     )
     warnings += more
-    kinds = {*factory.landing.SIGNAL_KINDS, *RISK_FACTORS}
-    base_risk = {
-        **{k: factory.run_records.RISK_OTHER for k in factory.landing.SIGNAL_KINDS},
-        **RISK_WEIGHTS,
-    }
+    defaults = risk_defaults()
     retired = {k: v for k, v in risk.items() if k in RETIRED_RISK}
     warnings += [
         f"autopilot.risk_weights.{k} is retired: the landing no longer makes a fix, and what it "
@@ -214,11 +210,22 @@ def autopilot_config(root: Path) -> tuple[dict, list[str]]:
         for k in retired
     ]
     risk = {k: v for k, v in risk.items() if k not in RETIRED_RISK}
-    cfg["risk_weights"], more = _weights({**base_risk, **RISK_FACTORS}, risk, "risk_weights", kinds)
+    cfg["risk_weights"], more = _weights(dict(defaults), risk, "risk_weights", set(defaults))
     warnings += more
     if cfg["guards"] is None:
         cfg["guards"] = _default_guards(root)
     return cfg, warnings
+
+
+def risk_defaults() -> dict:
+    """Every `[autopilot.risk_weights]` key autopilot accepts, with its default, in a fixed
+    order: each landing signal kind (`landing.SIGNAL_KINDS`) at `run_records.RISK_OTHER`,
+    `RISK_WEIGHTS` over them, then `RISK_FACTORS`. `tune` lists these keys (628)."""
+    return {
+        **{k: factory.run_records.RISK_OTHER for k in factory.landing.SIGNAL_KINDS},
+        **RISK_WEIGHTS,
+        **RISK_FACTORS,
+    }
 
 
 def _whole(value: object) -> bool:

@@ -2,7 +2,8 @@
 
 `factory.py tune` prints every key `.sdlc/factory.toml` takes, once, in a fixed order: the
 top-level keys of `DEFAULTS` and its tables' keys, dotted; `models.<role>` for each role and
-`effort.<key>` for each effort key; and autopilot's keys with its debt and risk weights. Never a
+`effort.<key>` for each effort key; and autopilot's keys with its debt weights and every risk
+weight `autopilot.risk_defaults()` gives, each landing signal kind and factor (628). Never a
 removed key. Each has its `value` as the factory resolves it now, its `default`, `set` (whether the
 main checkout's file sets it, the file `/sdlc-factory:tune` edits), `guards_review` (whether a
 change to it can lighten a review or a landing check: the keys `LIGHTENS_REVIEW` matches, never a
@@ -147,7 +148,7 @@ def _settings(cfg: dict, auto: dict) -> list[tuple[str, object, object]]:
             out += [(f"autopilot.{k}", auto[k], v) for k, v in ap.CONFIG.items()]
             for table, weights in (
                 ("debt_weights", ap.DEBT_WEIGHTS),
-                ("risk_weights", ap.RISK_WEIGHTS),
+                ("risk_weights", ap.risk_defaults()),
             ):
                 out += [(f"autopilot.{table}.{k}", auto[table][k], v) for k, v in weights.items()]
         elif isinstance(default, dict):
