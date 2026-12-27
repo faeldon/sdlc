@@ -1356,6 +1356,7 @@ sets a session's effort.
                                 opened round land-<n>, so the fix's own new files are told from
                                 strays; read only while the records ledger vouches for it
   build/land-accept.md          the acceptance checks a landing ran, in a gate record's shape,
+                                each check's line ending with its seconds, and
                                 with Timed out: <name> (<n>s) under a FAIL that only timeouts made;
                                 read only while the records ledger vouches for it
   runs/land-train.md            a train change's record of its train: GATE: <prefix> <verdict>

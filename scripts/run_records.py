@@ -2711,24 +2711,24 @@ def resolved_files(text: str) -> list[str]:
 
 def pipeline_counts(show, listing) -> dict | None:
     """The pipeline's raw figures from what a run left in the change's commit, for the
-    retrospective's `pipeline` (175): `gates`, each gate attempt (`gate_kind()`: a round's or a
-    landing's, never the hand gate's) as its `kind`, `seconds`, `waited`, `verdict`, `scope`
-    (321), `remote` (572) and `source` (559); `scoped`, whether any round attempt ran a round
-    check; `builds`, each round gate file with attempts, whether any failed; `landed`, whether
-    `LAND_STEP` exists,
-    and `moves`, its last `MOVES:`; `ejections`, `EJECTIONS`' rows by cause, and
-    `gate_ejections`, those whose cause is `gate`; `train_gates`, each
-    `GATE:` line of `LAND_TRAIN` as `(prefix, verdict, commit, file)`, and `train_size`, the `n` of
-    its `TRAIN: k of n` line (None without one, 484 R12); `accepts`, the landing's
-    attempts in `LAND_ACCEPT` a person ran (`landing_accepts()`); `resolves`, the
-    `resolve` rows of `LAND_TIMES`; `conflicts`, the files `CONFLICTS` names; and `depth`,
-    `STEP`'s `DEPTH:`; `skipped`, the reviewers its last run's builder skipped that stood
-    (569 R15): None with no panel record (`build/round-<N>.panel.md`) in the commit, else
-    `STEP`'s `SKIPPED:` reviewers, as the last reading kept them, none for a record whose skips
-    were refused; `machine_waits`, its steps' waits for the machine
-    (`machine_waits()`, 359 R15); and `machine_use`, what they used once they held their slots
-    (`machine_use()`, 360 R13). A figure no record holds is None or empty, never a zero made
-    up. None for a change built by hand (no `decision.md`). Never raises."""
+    retrospective's `pipeline` (175): `gates`, each gate attempt (`gate_kind()`: a round's, a
+    landing's, a patch round's or the slow gate's, never the hand gate's) as its `kind`, `seconds`,
+    `waited`, `verdict`, `scope` (321), `remote` (572) and `source` (559); `scoped`, whether any
+    round attempt ran a round check; `builds`, each round gate file with attempts, whether any
+    failed; `landed`, whether `LAND_STEP` exists, and `moves`, its last `MOVES:`; `ejections`,
+    `EJECTIONS`' rows by cause, and `gate_ejections`, those whose cause is `gate`; `train_gates`,
+    each `GATE:` line of `LAND_TRAIN` as `(prefix, verdict, commit, file)`, and `train_size`, the
+    `n` of its `TRAIN: k of n` line (None without one, 484 R12); `accepts`, the landing's attempts
+    in `LAND_ACCEPT` a person ran (`landing_accepts()`), and `check_times`, its check lines' seconds
+    (`accept_check_times()`, 619); `check_steps`, the seconds of the `checks` rows of `LAND_TIMES`;
+    `resolves`, the `resolve` rows of `LAND_TIMES`; `conflicts`, the files `CONFLICTS` names; and
+    `depth`, `STEP`'s `DEPTH:`; `skipped`, the reviewers its last run's builder skipped that stood
+    (569 R15): None with no panel record (`build/round-<N>.panel.md`) in the commit, else `STEP`'s
+    `SKIPPED:` reviewers, as the last reading kept them, none for a record whose skips were refused;
+    `machine_waits`, its steps' waits for the machine (`machine_waits()`, 359 R15); and
+    `machine_use`, what they used once they held their slots (`machine_use()`, 360 R13). A figure no
+    record holds is None or empty, never a zero made up. None for a change built by hand (no
+    `decision.md`). Never raises."""
     if show(DECISION_FILE) is None:
         return None
     gates, builds = [], []
@@ -2761,16 +2761,18 @@ def pipeline_counts(show, listing) -> dict | None:
     ]
     size = next((int(m.group(2)) for m in map(TRAIN_RE.match, train_text) if m), None)
     step = read_step(show(STEP.as_posix()) or "")
+    accepted = show(LAND_ACCEPT.as_posix()) or ""
+    land_times = read_land_times(show(LAND_TIMES.as_posix()) or "")
     return {
         "gates": gates, "builds": builds, "landed": step_text is not None,
         "scoped": any(g["kind"] == "round" and g["scope"] == "round" for g in gates),
         "gate_ejections": ejections.get("gate", 0),
         "moves": land["moves"] if land else None, "ejections": ejections, "train_gates": train,
         "train_size": size,
-        "accepts": landing_accepts(show(LAND_ACCEPT.as_posix()) or ""),
-        "resolves": sum(
-            1 for r in read_land_times(show(LAND_TIMES.as_posix()) or "") if r["step"] == "resolve"
-        ),
+        "accepts": landing_accepts(accepted),
+        "check_times": accept_check_times(accepted),
+        "check_steps": [r["seconds"] for r in land_times if r["step"] == "checks"],
+        "resolves": sum(1 for r in land_times if r["step"] == "resolve"),
         "conflicts": len(resolved_files(show(CONFLICTS) or "")),
         "depth": step["depth"] if step else None,
         "skipped": [s["role"] for s in (step or {}).get("skipped") or []] if panelled else None,
@@ -2835,10 +2837,32 @@ def builder_model(folder: Path) -> dict | None:
 
 def gate_kind(name: str) -> str | None:
     """Which gate a file in `build/` records: `round` for a round's script gate
-    (`round-<N>.gate.md`), `land` for a landing's (`land-<N>.gate.md`), else None."""
+    (`round-<N>.gate.md`), `land` for a landing's (`land-<N>.gate.md`), `patch` for a patch
+    round's (`patch-<k>.gate.md`), `build` for the slow gate a train's tip ran
+    (`land-<n>.build.md`, 619), else None. A reader of one kind matches it exactly."""
+    if name.startswith("land-") and name.endswith(".build.md"):
+        return "build"
     if not name.endswith(".gate.md"):
         return None
-    return next((k for k in ("round", "land") if name.startswith(f"{k}-")), None)
+    return next((k for k in ("round", "land", "patch") if name.startswith(f"{k}-")), None)
+
+
+# A check's line in `LAND_ACCEPT` (`factory.py`'s `_accept_attempt()`): its name, how it ended,
+# and since 619 its seconds; the output under it is indented, so never one.
+ACCEPT_CHECK_RE = re.compile(
+    r"^- (.+): (?:exit \S+, (?:passed|failed)|timed out after \d+s)(?:, (\d+(?:\.\d+)?)s)?"
+    r"(?:, left .*)?$"
+)
+
+
+def accept_check_times(text: str) -> list[dict]:
+    """Each check line of `LAND_ACCEPT`'s `text`, every attempt's, oldest first, as `{"name",
+    "seconds"}`: seconds None for a line written before they were kept (619), never 0."""
+    found = []
+    for m in map(ACCEPT_CHECK_RE.match, text.splitlines()):
+        if m:
+            found.append({"name": m.group(1), "seconds": float(m.group(2)) if m.group(2) else None})
+    return found
 
 
 def gate_seconds(text: str) -> list[float]:

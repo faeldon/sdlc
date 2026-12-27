@@ -2031,7 +2031,8 @@ problem in the file, and the limit is never off. `checks`, `accept` and `preflig
 check's `timeout` and whether its own line set it (`timeout_set`). A check past its limit is
 stopped with everything it started and is never a pass, but it isn't a failure either: `accept`
 marks it `timed_out`, and the whole run too when nothing but timeouts kept it from passing. The
-factory's record, `build/land-accept.md`, then says `Verdict: FAIL` with a `Timed out: <name>
+factory's record, `build/land-accept.md`, where each check's line ends with its seconds
+(`- <name>: exit 0, passed, 0.7s`), then says `Verdict: FAIL` with a `Timed out: <name>
 (<n>s)` line under it, and a train that meets one as stacked stops, asking you to run it again or
 raise the limit. Every check `accept` runs is told `SDLC_BASE`, the
 commit the change's own work sits on: its merge base with the base branch, or, while a landing
@@ -2959,8 +2960,8 @@ tier's, or a line when no change recorded its version, and a `Rework by cause:` 
 waste share.
 
 Its `pipeline` is where the factory's pipeline spends time and takes risks, read from the records
-each factory run left in its change's own commit (the gate records `build/round-<N>.gate.md` and
-`build/land-<n>.gate.md`, `runs/step.md`, `runs/land-step.md`, `runs/land-train.md`,
+each factory run left in its change's own commit (the gate records `build/round-<N>.gate.md`,
+`build/land-<n>.gate.md`, `build/patch-<k>.gate.md` and `build/land-<n>.build.md`, `runs/step.md`, `runs/land-step.md`, `runs/land-train.md`,
 `runs/land-times.jsonl`, `runs/ejections.jsonl`, `runs/machine-waits.jsonl`,
 `runs/machine-use.jsonl`, `build/land-accept.md` and `conflicts.md`) and from its `Sdlc-Landed`. `factory` and `by_hand` are as in `autonomy`; a change built by hand is in
 no other figure but `classes` and `unknown`, which count every change. Every figure carries `n`, and a rate, share, median or percentile is null when
@@ -2970,9 +2971,16 @@ retrospective before it) give the `round` and `land` gates' attempts, each its `
 and nearest-rank `p85`, and `round_check` the same over the round attempts that ran
 `commands.round_check`, or `commands.round_remote` (their `Scope: round` line; where it ran is
 the `Remote:` line's, since 572); an attempt from before `Waited:` counts in
-`seconds` alone, and the hand gate's `build/gate.md` is in neither. The round gates' `from_check`
+`seconds` alone, and the hand gate's `build/gate.md` is in neither. `patch` gives the same over
+a patch round's gate attempts (`build/patch-<k>.gate.md`), and `build` over the slow gate's, the
+base branch's `[commands] build` run at a train's tip (`build/land-<n>.build.md`), each apart
+from `round` and `land`. The round gates' `from_check`
 counts the attempts taken from a `factory.py check` (their `From: check` line, *Configuration*),
-which are in neither `seconds` nor `wait`: that run's time is the builder's own. `machine` is those changes'
+which are in neither `seconds` nor `wait`: that run's time is the builder's own. `accepts` is the
+acceptance checks' times: `seconds`, over each check's line in `build/land-accept.md` that kept
+its seconds; `untimed`, the lines written before they were, in no figure; `step`, the landing's
+`checks` steps in `runs/land-times.jsonl`; and `slowest`, the ten checks with the highest median,
+each its `change`, `name`, `median` and `n`. `machine` is those changes'
 waits for the machine, by step and by cause, from `runs/machine-waits.jsonl`, and `use` what
 each kind of step used against the share it was given, from `runs/machine-use.jsonl` (*Metrics*),
 each step's `cpu_per_run` its CPU seconds over its runs. Each change's machine is its `Close`

@@ -1372,6 +1372,18 @@ def _closed(
 
 
 @pytest.mark.portable
+def test_patch_and_slow_gates_stay_out_of_typical_gate_times(repo) -> None:
+    """619: a patch round's gate record and the slow gate's, gate kinds of their own now, add
+    nothing to a round's or a landing's samples, and break no reading of the run."""
+    slow = "BUILD: PASS\n\n## Attempt 1\n\nVerdict: PASS\nSeconds: 900.0\n\n"
+    patch = "GATE: PASS\n\n## Attempt 1\n\nVerdict: PASS\nSeconds: 700.0\n\n"
+    _closed(repo, "020-draft-a", 2, files={"build/land-1.build.md": slow,
+                                           "build/patch-1.gate.md": patch})  # fmt: skip
+    samples = board.history_samples(repo, "main")
+    assert samples[("gate", 2, None)] == {"020-draft-a": [5.0, 6.0]}
+
+
+@pytest.mark.portable
 def test_typical_times_come_from_closed_factory_runs(repo) -> None:
     """R9: each step's samples, split by role and order, at the change's tier."""
     _closed(repo, "020-draft-a", 2)

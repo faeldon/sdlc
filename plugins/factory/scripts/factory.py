@@ -12608,10 +12608,10 @@ def _accept_attempt(
     """Run change `folder`'s acceptance checks through `sdlc.py accept`, told `cpus` as their
     `SDLC_CPUS` and the train's base for them as `--base` (`accept_base()`), and add the attempt
     on `build` to `build/land-accept.md`, vouched: what `cmd_accept()` and `cmd_precheck()` both
-    run, each holding its weight in the machine's pool. A check stopped at its limit is recorded
-    as timed out, and a run that only timeouts kept from passing names them in its header (529
-    R8). `sdlc.py accept`'s JSON with the `verdict`, `attempt` and `to`; or why nothing was
-    recorded."""
+    run, each holding its weight in the machine's pool, each check's line ending with its seconds
+    (619). A check stopped at its limit is recorded as timed out, and a run that only timeouts
+    kept from passing names them in its header (529 R8). `sdlc.py accept`'s JSON with the
+    `verdict`, `attempt` and `to`; or why nothing was recorded."""
     path = accept_path(folder)
     base = accept_base(root, folder)
     told = ["--base", base] if base else []
@@ -12631,6 +12631,9 @@ def _accept_attempt(
         if check.get("timed_out"):
             mark = f"timed out after {check.get('timeout')}s"
             late.append(f"{check.get('name')} ({check.get('timeout')}s)")
+        # Each check's time, for the retrospective (619, `run_records.accept_check_times()`).
+        if isinstance(check.get("seconds"), int | float):
+            mark += f", {check['seconds']}s"
         left = f", left {', '.join(check['left'])}" if check.get("left") else ""
         lines.append(f"- {check.get('name')}: {mark}{left}\n")
         output = _placeholders(str(check.get("output") or ""), root).rstrip().splitlines()

@@ -1289,7 +1289,7 @@ def history_samples(
             continue
         gates: dict[str, list[float]] = {"round": [], "land": []}
         for gate in (sdlc._git(home, "ls-tree", "--name-only", f"{at}/build") or "").splitlines():
-            if kind := sdlc.run_records.gate_kind(gate):
+            if (kind := sdlc.run_records.gate_kind(gate)) in gates:
                 text = sdlc._git(home, "show", f"{at}/build/{gate}") or ""
                 gates[kind] += sdlc.run_records.gate_seconds(text)
         times = sdlc._git(home, "show", f"{at}/{sdlc.run_records.LAND_TIMES.as_posix()}") or ""

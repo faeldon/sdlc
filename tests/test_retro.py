@@ -6176,6 +6176,101 @@ def test_pipeline_gates_by_window(tmp_path: Path) -> None:
     assert gates["previous"]["land"]["seconds"] == {"n": 0, "median": None, "p85": None}
 
 
+def test_patch_and_slow_gates_have_figures_of_their_own(tmp_path: Path) -> None:
+    """619: a patch round's gate attempts (`build/patch-<k>.gate.md`) reach the `patch` figures
+    and the slow gate's (`build/land-<n>.build.md`) the `build` figures, each with its seconds,
+    slot wait and the last window's, and neither moves the `round` or `land` figures; the report
+    prints a line for each."""
+    root = _repo(tmp_path)
+    _factory(root, "001-old-run", {
+        "decision.md": READY,
+        "build/patch-1.gate.md": _gate_file(("PASS", 100.0, 1.0)),
+        "build/land-1.build.md": _gate_file(("PASS", 600.0, 0.0)).replace("GATE:", "BUILD:", 1),
+    })  # fmt: skip
+    _retrospective(root, "2026-10-05", "# Direction\n")
+    _factory(root, "002-reopen-drafts", {
+        "decision.md": READY,
+        "build/round-1.gate.md": _gate_file(("PASS", 20.0, 2.0)),
+        "build/land-1.gate.md": _gate_file(("PASS", 50.0, 5.0)),
+        "build/patch-1.gate.md": _gate_file(("FAIL", 300.0, 3.0), ("PASS", 500.0, 4.0)),
+        "build/patch-2.gate.md": _gate_file(("PASS", 400.0, None)),
+        "build/land-1.build.md": _gate_file(("PASS", 900.0, 9.0)).replace("GATE:", "BUILD:", 1),
+    }, closed="2026-10-06")  # fmt: skip
+    out = _pipeline(root)
+    gates = out["gates"]
+    assert gates["window"]["patch"]["seconds"] == {"n": 3, "median": 400.0, "p85": 500.0}
+    assert gates["window"]["patch"]["wait"] == {"n": 2, "median": 3.5, "p85": 4.0}
+    assert gates["window"]["build"]["seconds"] == {"n": 1, "median": 900.0, "p85": 900.0}
+    assert gates["window"]["round"]["seconds"] == {"n": 1, "median": 20.0, "p85": 20.0}
+    assert gates["window"]["land"]["seconds"] == {"n": 1, "median": 50.0, "p85": 50.0}
+    assert gates["previous"]["patch"]["seconds"] == {"n": 1, "median": 100.0, "p85": 100.0}
+    assert gates["previous"]["build"]["seconds"] == {"n": 1, "median": 600.0, "p85": 600.0}
+    assert gates["previous"]["round"]["seconds"]["n"] == 0
+    assert gates["previous"]["land"]["seconds"]["n"] == 0
+    assert out["red_gate"]["builds"] == 1, "a patch gate is no build round's"
+    speed = _part(_report(root), "Speed")
+    assert "- Patch round gates, this window: median 400s, 85th percentile 500s, over 3" in speed
+    assert "- Slow build gates, this window: median 900s, 85th percentile 900s, over 1" in speed
+    assert "- Patch round gates, the last: median 100s" in speed, speed
+
+
+ACCEPTED = (
+    "ACCEPT: PASS\n\n## Attempt 1\n\nVerdict: FAIL\nBuild: abc123\n\n- It holds: exit 1, failed\n"
+    "    Seconds: 999\n\n## Attempt 2\n\nVerdict: PASS\nBuild: abc124\nBy: train\n\n"
+    "- It holds: exit 0, passed, 4.0s\n    - It lies: exit 0, passed, 999.0s\n"
+    "- It: is slow: exit 0, passed, 30.0s, left ?? x.txt, ?? y.txt\n    (no output)\n"
+    "- It hangs: timed out after 9s, 9.1s\n    stopped\n- problem: a check had no block\n"
+)
+
+
+def test_acceptance_checks_are_timed_by_name(tmp_path: Path) -> None:
+    """619: each check line's seconds in `build/land-accept.md` reach `accepts`: their spread,
+    the lines from before seconds were kept counted apart and in no figure, the landing's
+    `checks` step from `runs/land-times.jsonl` (its `recheck` not) beside it, and the slowest
+    checks by name and change; the report prints a line from it."""
+    root = _repo(tmp_path)
+    _factory(root, "001-reopen-drafts", {"decision.md": READY,
+             "build/land-accept.md": ACCEPTED})  # fmt: skip
+    times = [{"step": "checks", "round": 1, "seconds": 40.0},
+             {"step": "recheck", "round": 1, "seconds": 999.0},
+             {"step": "checks", "round": 2, "seconds": 60.0}]  # fmt: skip
+    _factory(root, "002-draft-titles", {
+        "decision.md": READY,
+        "build/land-accept.md": ACCEPTED.split("\n\n## Attempt 2")[0] + "\n",
+        "runs/land-times.jsonl": "".join(json.dumps(t) + "\n" for t in times),
+    })  # fmt: skip
+    _close(root, "003-by-hand")
+    accepts = _pipeline(root)["accepts"]
+    assert accepts["seconds"] == {"n": 3, "median": 9.1, "p85": 30.0}
+    assert accepts["untimed"] == 2, "a line from before seconds were kept is never 0s"
+    assert accepts["step"] == {"n": 2, "median": 50.0, "p85": 60.0}
+    assert accepts["slowest"] == [
+        {"change": "001-reopen-drafts", "name": "It: is slow", "median": 30.0, "n": 1},
+        {"change": "001-reopen-drafts", "name": "It hangs", "median": 9.1, "n": 1},
+        {"change": "001-reopen-drafts", "name": "It holds", "median": 4.0, "n": 1},
+    ]
+    speed = _part(_report(root), "Speed")
+    assert (
+        "- Acceptance checks: median 9.1s, 85th percentile 30s, over 3 (2 untimed, from before "
+        "their seconds were kept); the landing's checks step median 50s, 85th percentile 60s, "
+        "over 2; slowest It: is slow (001-reopen-drafts) 30s, It hangs (001-reopen-drafts) "
+        "9.1s, It holds (001-reopen-drafts) 4s."
+    ) in speed, speed
+
+
+def test_an_accept_line_reads_back_its_seconds() -> None:
+    """619: each check line of an accept record as `{"name", "seconds"}`, oldest attempt first,
+    seconds None for a line written before they were kept; an indented output line and a
+    `problem` line are never a check's."""
+    assert sdlc.run_records.accept_check_times(ACCEPTED) == [
+        {"name": "It holds", "seconds": None},
+        {"name": "It holds", "seconds": 4.0},
+        {"name": "It: is slow", "seconds": 30.0},
+        {"name": "It hangs", "seconds": 9.1},
+    ]
+    assert sdlc.run_records.accept_check_times("") == []
+
+
 def _from_check(i: int) -> str:
     """Attempt `i` as `factory.py snapshot` takes one from a `check` (559)."""
     return (

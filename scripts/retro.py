@@ -1949,17 +1949,22 @@ def _gate_figure(attempts: list[tuple]) -> dict:
     }
 
 
+# The gate kinds the pipeline gives figures for: `run_records.gate_kind()`'s, a patch round's and
+# the slow gate's among them (619), and the round attempts that ran a round check (321).
+GATE_KINDS = ("round", "land", "round_check", "patch", "build")
+
+
 def _gate_spreads(read: list[dict], recs: list[dict] | None = None) -> dict:
-    """The round and landing gates' attempts over `read` (each a factory change's counts), as
-    their seconds and slot waits, and `round_check`, the round attempts that ran a round check
-    (321), apart; an attempt without a `Waited:` line counts in `seconds` alone. With `recs`,
-    each change's record, `core_seconds` is each attempt's seconds times its change's cores,
-    over the attempts whose cores are known (372 R11), and `by_class` the same figures per
-    machine class when the attempts span two or more (R10). The round gates' `from_check` is how
-    many attempts were taken from a `factory.py check` (559), whose time is the builder's own and
-    in neither spread."""
+    """The round and landing gates' attempts over `read` (each a factory change's counts), as their
+    seconds and slot waits, `round_check`, the round attempts that ran a round check (321), apart,
+    and `patch` and `build`, a patch round's gates and the slow gate's (619); an attempt without a
+    `Waited:` line counts in `seconds` alone. With `recs`, each change's record, `core_seconds` is
+    each attempt's seconds times its change's cores, over the attempts whose cores are known (372
+    R11), and `by_class` the same figures per machine class when the attempts span two or more
+    (R10). The round gates' `from_check` is how many attempts were taken from a `factory.py check`
+    (559), whose time is the builder's own and in neither spread."""
     out = {}
-    for kind in ("round", "land", "round_check"):
+    for kind in GATE_KINDS:
         attempts = _kind_attempts(read, recs, kind)
         core = [g["seconds"] * cores for _, (g, cores) in attempts
                 if g["seconds"] is not None and cores]  # fmt: skip
@@ -1977,7 +1982,7 @@ def _gate_seconds(read: list[dict], recs: list[dict]) -> dict:
     return {
         kind: {g: [a["seconds"] for a, _ in mine if a["seconds"] is not None]
                for g, mine in _grouped(_kind_attempts(read, recs, kind)).items()}
-        for kind in ("round", "land", "round_check")
+        for kind in GATE_KINDS
     }  # fmt: skip
 
 
@@ -2189,6 +2194,34 @@ def _gated(window: list[dict], landings: list[dict]) -> dict:
     }
 
 
+def _accepts(window: list[dict]) -> dict:
+    """The acceptance checks' times over `window`'s factory changes (619): `seconds`, each check
+    line's that recorded them, and `untimed`, those from before they were kept, in no figure;
+    `step`, the landing's `checks` steps' seconds; and `slowest`, the `indicators.TOP` checks by
+    their median, each by `change` and `name`, with its `n`."""
+    by_check: dict[tuple[str, str], list[float]] = {}
+    untimed = 0
+    for c in window:
+        for check in c["counts"]["check_times"] if c["counts"] is not None else []:
+            if check["seconds"] is None:
+                untimed += 1
+            else:
+                by_check.setdefault((c["rec"]["name"], check["name"]), []).append(check["seconds"])
+    ranked = sorted(
+        ({"change": change, "name": name, "median": round(statistics.median(values), 2),
+          "n": len(values)} for (change, name), values in by_check.items()),
+        key=lambda r: (-r["median"], r["change"], r["name"]),
+    )  # fmt: skip
+    return {
+        "seconds": _spread([s for values in by_check.values() for s in values]),
+        "untimed": untimed,
+        "step": _spread(
+            [s for c in window if c["counts"] is not None for s in c["counts"]["check_steps"]]
+        ),
+        "slowest": ranked[: indicators.TOP],
+    }
+
+
 def _pipeline_memo(home: Path):
     """`counts(rec)`: a closed change's `run_records.pipeline_counts()`, read once a change however
     many readers ask (nit 2026-12-26-12): `report_figures()` hands one to `_pipeline()` and to
@@ -2210,6 +2243,7 @@ def _pipeline(home: Path, changes: list[dict], previous: list[dict] | None, coun
     gates' seconds and slot waits, this window and the one before (`previous`, None with no
     retrospective before it); the red-gate rate per build; the landing's gates, ejections,
     bisections, base moves, accept stops and conflicts, over the changes a factory landing made;
+    the acceptance checks' times (`accepts`, 619);
     the share of runs at full depth; the landings with paths no review read; and `round_check`
     (321), over the landed changes whose round gate ran a round check, those a landing's gate
     then ejected: an upper bound on the round check's misses, since a train's prefix can fail on
@@ -2285,6 +2319,7 @@ def _pipeline(home: Path, changes: list[dict], previous: list[dict] | None, coun
         },
         "machine": machine,
         "use": _machine_use(found, recs),
+        "accepts": _accepts(window),
         "red_gate": {
             "builds": len(builds),
             "red": sum(builds),
@@ -3537,14 +3572,17 @@ def _pipeline_speed_text(pipeline: dict | None, window: dict) -> str:
     if not pipeline["factory"]:
         return _no_factory_text(window).strip()
     lines = _classes_text(pipeline)
-    named = (("round", "round"), ("land", "landing"), ("round_check", "round check"))
+    named = (("round", "round"), ("land", "landing"), ("round_check", "round check"),
+             ("patch", "patch round"), ("build", "slow build"))  # fmt: skip
     for side, gates in (("this window", pipeline["gates"]["window"]),
                         ("the last", pipeline["gates"]["previous"])):  # fmt: skip
         if gates is None:
             lines.append(f"- Gates, {side}: no earlier window to compare.")
             continue
         for kind, said in named:
-            g = gates[kind]
+            # A report from before 619 gave no patch or slow-build figures.
+            if (g := gates.get(kind)) is None:
+                continue
             core = g.get("core_seconds")
             per_core = f"; core-seconds {_spread_text(core, '')}" if core and core["n"] else ""
             taken = g.get("from_check")
@@ -3578,6 +3616,7 @@ def _pipeline_speed_text(pipeline: dict | None, window: dict) -> str:
         f"- Conflicts: {land['conflicts']['landing']} at landing, {land['conflicts']['ship']} at "
         "ship.",
         *_gated_text(land.get("gated")),
+        *_accepts_text(pipeline.get("accepts")),
         _coverage_line("landing", land),
         *_machine_text(pipeline.get("machine")),
         *_use_text(pipeline.get("use")),
@@ -3603,6 +3642,26 @@ def _gated_text(gated: dict | None) -> list[str]:
         f"({s['land_rest']['n']}){far}; saved about {_secs(saved)} (an estimate); ready and "
         f"waiting alone median {_num(w['alone']['median'])} ({w['alone']['n']}), in trains "
         f"median {_num(w['trains']['median'])} ({w['trains']['n']})."
+    ]
+
+
+def _accepts_text(accepts: dict | None) -> list[str]:
+    """The `Acceptance checks:` line (619): their seconds, the untimed ones from before, the
+    landing's `checks` step beside them, and the slowest by name; none for a report from
+    before."""
+    if not accepts:
+        return []
+    untimed = accepts["untimed"]
+    before = f" ({untimed} untimed, from before their seconds were kept)" if untimed else ""
+    slowest = ", ".join(
+        f"{r['name']} ({r['change']}) {_secs(r['median'])}"
+        + (f" over {r['n']}" if r["n"] > 1 else "")
+        for r in accepts["slowest"]
+    )
+    named = f"; slowest {slowest}" if slowest else ""
+    return [
+        f"- Acceptance checks: {_spread_text(accepts['seconds'])}{before}; the landing's checks "
+        f"step {_spread_text(accepts['step'])}{named}."
     ]
 
 

@@ -2962,6 +2962,12 @@ def test_factory_accept_records_sdlc_accepts_verdict(tmp_path, capsys) -> None:
          "bisects": None, "source": None, "tail": []}
     ]  # fmt: skip
     assert factory.accept_build(tree, folder) == build, "the record is outside what it records"
+    # 619: each check's line keeps its seconds, which read back as `sdlc.py accept` gave them.
+    text = record.read_text(encoding="utf-8")
+    assert re.search(r"(?m)^- It runs: exit 0, passed, \d+(\.\d+)?s$", text), text
+    assert factory.run_records.accept_check_times(text) == [
+        {"name": c["name"], "seconds": c["seconds"]} for c in out["checks"]
+    ] and isinstance(out["checks"][0]["seconds"], float)
 
     (folder / "checks.md").write_text(CHECKS.replace("true", "pwd; false"), encoding="utf-8")
     code, said, _ = factory._sdlc(["accept", tree.name], tree)
@@ -3051,6 +3057,13 @@ def test_precheck_runs_read_only_checks_and_marks_no_landing(tmp_path, capsys) -
     assert all(r["since"] <= r["until"] for r in rows)
 
 
+def _unclocked(text: str) -> str:
+    """An accept record with each check line's seconds (619) taken out, for a test of the rest of
+    its text, which no clock moves."""
+    return re.sub(r"(?m)^(- .+: (?:exit \S+, (?:passed|failed)|timed out after \d+s)), [\d.]+s",
+                  r"\1", text)  # fmt: skip
+
+
 def _named(name: str, command: str, why: str = "") -> str:
     """A `checks.md` section, `why` its prose."""
     return f"## {name}\n\n{why}\n\n```sh\n{command}\n```\n"
@@ -3071,7 +3084,7 @@ def test_a_check_out_of_time_is_recorded_as_timed_out(tmp_path, capsys, cmd) -> 
     code, out = _run(capsys, fn, tree, "001")
     assert (code, out["verdict"], out["timed_out"]) == (code_, "FAIL", True), out
     record = folder / "build" / "land-accept.md"
-    text = record.read_text(encoding="utf-8")
+    text = _unclocked(record.read_text(encoding="utf-8"))
     by = "By: precheck\n" if cmd == "precheck" else ""
     head = (f"ACCEPT: FAIL\n\n## Attempt 1\n\nVerdict: FAIL\nBuild: "
             f"{factory.accept_build(tree, folder)}\n{by}"
@@ -3086,7 +3099,7 @@ def test_a_check_out_of_time_is_recorded_as_timed_out(tmp_path, capsys, cmd) -> 
     (folder / "checks.md").write_text(f"# Checks\n\n> x.\n\n{slow[0]}\n{broke}", encoding="utf-8")
     code, out = _run(capsys, fn, tree, "001")
     assert (code, out["verdict"], out["timed_out"]) == (code_, "FAIL", False), out
-    second = record.read_text(encoding="utf-8").split("## Attempt 2")[1]
+    second = _unclocked(record.read_text(encoding="utf-8")).split("## Attempt 2")[1]
     assert "Timed out:" not in second and "- It hangs: timed out after 1s\n" in second, second
     assert "- It broke: exit 1, failed\n" in second, second
     assert factory.read_gate_file(record)["attempts"][1]["timed_out"] is None
@@ -3095,7 +3108,7 @@ def test_a_check_out_of_time_is_recorded_as_timed_out(tmp_path, capsys, cmd) -> 
 @needs_uv
 def test_a_record_with_no_timeout_reads_as_it_did(tmp_path, capsys) -> None:
     """529 R10: with no check out of time, a passing and a failing attempt are byte for byte what
-    they were before a check could time out."""
+    they were before a check could time out, but for each check's seconds (619)."""
     root = _repo(tmp_path)
     tree, folder = _at_build(root, "plain", CHECKS.replace("true", "echo three"))
     first = factory.accept_build(tree, folder)
@@ -3104,13 +3117,13 @@ def test_a_record_with_no_timeout_reads_as_it_did(tmp_path, capsys) -> None:
     passed = (
         f"## Attempt 1\n\nVerdict: PASS\nBuild: {first}\n\n- It runs: exit 0, passed\n    three\n"
     )
-    assert record.read_text(encoding="utf-8") == f"ACCEPT: PASS\n\n{passed}"
+    assert _unclocked(record.read_text(encoding="utf-8")) == f"ACCEPT: PASS\n\n{passed}"
     (folder / "checks.md").write_text(
         CHECKS.replace("true", "touch left.txt; exit 3") + _named("Holds", "true"), "utf-8"
     )
     second = factory.accept_build(tree, folder)
     assert _run(capsys, factory.cmd_accept, tree, "001")[0] == 1
-    assert record.read_text(encoding="utf-8") == (
+    assert _unclocked(record.read_text(encoding="utf-8")) == (
         f"ACCEPT: FAIL\n\n{passed}\n## Attempt 2\n\nVerdict: FAIL\nBuild: {second}\n\n"
         "- It runs: exit 3, failed, left ?? left.txt\n    (no output)\n"
         "- Holds: exit 0, passed\n    (no output)\n"
