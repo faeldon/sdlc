@@ -80,18 +80,6 @@ Cost: S
 Value: low
 Raised by: 608-grilling-marks-a-spike
 
-## [2026-12-26-48] [idea] Refuse an option-shaped or invalid `git.base` in `_resolve_trunk()`
-
-Left undone by 591-groom-the-register, carried forward when it landed: pre-existing: scripts/sdlc.py:832: `_resolve_trunk()` accepts any `git.base` string, so an option-shaped value (for example `--output=<file>` on `git log`/`git diff`) reaches every git call that passes `trunk` positionally. Refuse a base that `git check-ref-format --branch` rejects, or that starts with `-`, as a config problem.
-See .sdlc/work/591-groom-the-register/notes.md in its commit.
-Raised 2026-12-26.
-
-## [2026-12-26-49] [idea] Harden `_spike_drop_branch()` against a `state.json` `base` that begins with `-`
-
-Left undone by 602-warn-before-actions-budget-runs-out, carried forward when it landed: pre-existing: plugins/factory/scripts/factory.py:14918: `_spike_drop_branch()` still takes `state['base']` from `state.json` and passes it to `git log` as `f"{state['base']}..{branch}"`. If someone edits a `base` to begin with `-`, for example `--output=<path>`, git reads it as an option and writes a file. R17 (`_spike_names()`, :14589) guards against exactly that kind of `state.json` edit for the worktree and branch, but not for the base. `_spike_begin()`'s resume passes the same base to `git worktree add` at :14721. Fix: check `base` against a full hex object id when `_spike_state()` (:14601) reads it, since `--begin` writes one from `rev-parse --verify` (:14701), or put `--end-of-options` before each use.
-See .sdlc/work/602-warn-before-actions-budget-runs-out/notes.md in its commit.
-Raised 2026-12-26.
-
 ## [2026-12-26-50] [idea] `there()` in triage's verdict and notes posters should compare what this call posts, not any earlier verdict or notes
 
 Left undone by 610-trust-what-is-committed-and-trusted, carried forward when it landed: `there()` matches too much: `post_verdict()`'s is `number in verdicts(home)`, any verdict on the issue, and `post_notes()`'s is `ident in seen["notes"]`, any notes for the entry. A run stopped after `sending` but before a *new* verdict (or new notes) was posted, on an issue that already holds an older one, reads the older as this one and never posts it. `there()` should compare the parsed verdict (or the notes' text) with what this call posts. Outside the named function, so left here.
@@ -134,3 +122,9 @@ Paths: plugins/factory/scripts/factory.py
 Cost: S
 Value: low
 Raised by: 617-release-paths-stay-literal
+
+## [2026-12-27-5] [idea] `/sdlc:setup` offers to fix a refused `git.base`
+
+Left undone by 618-no-base-read-as-an-option, carried forward when it landed: `/sdlc:setup` asks for `git.base` only when `git.base_source` is `unset` (`skills/setup/drafts.md`, Step 2). A refused base (`refused: <why>`) is now a `config` warning, but setup doesn't offer to fix it; it could ask then too.
+See .sdlc/work/618-no-base-read-as-an-option/notes.md in its commit.
+Raised 2026-12-27.
