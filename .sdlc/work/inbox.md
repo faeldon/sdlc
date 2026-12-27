@@ -30,15 +30,6 @@ Cost: S
 Value: low
 Raised by: 632-landing-runs-once-on-the-yes
 
-## [2026-12-27-26] [bug] Board shows no step track for a decide after a mend, or a decided builder at work
-
-A factory card whose builder raised a blocking decision right after a mend (`runs/step.md`: `STEP: decide`, `AFTER: mend`) shows no build › gate › review track, no round and no elapsed time: `_progress()` places a paused step by `AT.get(after)`, and `AT` has no `mend` key. While `agent --task decided` (or `direct`) then runs on the answer, nothing moves `step.md` off `decide`, so the card still reads as waiting on the person; only a running mend gets its own track (`_mend_progress()`). Expected: a decide after a mend paused at the mended role's step, with its round, and a running decided or direct builder shown current at the builder's step with elapsed time.
-
-Severity: med
-Paths: scripts/board.py, scripts/run_records.py
-Issue: #637
-Theme: board
-
 ## [2026-12-27-29] [idea] Give `train --stop` its own refusal wording for left edits that won't apply
 
 Left undone by 634-put-back-keeps-a-stopped-rounds-edits, carried forward when it landed: R6's refusal names `train --eject <NNN>` as the way on, and `--stop` reports the same words (as the spec asks), though a stopped train has no change left to eject: after a `--stop` the way on is to keep or discard the edits and reset the branch by hand. The 581 "won't apply" refusal has the same gap. A wording for `--stop` alone would need `_put_back()` to know its caller.
