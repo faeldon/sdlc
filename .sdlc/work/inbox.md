@@ -36,15 +36,6 @@ tune`. `round_check` and `land_rest` are core `[commands]` keys, which `sdlc.py 
 Theme: machine
 Raised 2026-12-24.
 
-## [2026-12-26-8] [idea] The marshal adds ready changes with no signal to a train under way
-
-The marshal's plan may add a change that became ready mid-landing, but only one with no signal,
-which would have landed without asking; one with a signal is proposed for the next landing.
-`train --run` checks it against dependencies, the batch limit and the signals.
-After: 2026-12-26-7
-Theme: landing
-Raised 2026-12-26.
-
 ## [2026-12-26-25] [idea] patch-mend for a train round's unreadable arbiter verified.md
 
 Left undone by 581-landing-yes-covers-patch-rounds, carried forward when it landed: A train round whose arbiter writes a `verified.md` the script can't read stops the train (`cause` `patch`) rather than mending it once, as a landing round's `mend` does. A `patch-mend` for the arbiter's own reply would keep the train going.
@@ -63,16 +54,6 @@ After: 2026-12-26-7
 Theme: landing
 Raised 2026-12-26.
 
-## [2026-12-27-2] [nit] `_fault_refusal` checks each `EVIDENCE:` line with `line not in tail`, a substring test.
-
-Raised by the code review of 596-marshal-plans-the-train, round 1: plugins/factory/scripts/train.py:2332: `_fault_refusal` checks each `EVIDENCE:` line with `line not in tail`, a substring test. A very short line such as `error` passes the "word for word" check and also matches the evidence's own-gate-record test. Require the evidence to match a whole output line, or set a minimum length.
-
-Theme: robustness
-Paths: plugins/factory/scripts/train.py
-Cost: S
-Value: med
-Raised by: 596-marshal-plans-the-train (correctness)
-
 ## [2026-12-27-7] [nit] `view()` keeps the first notes comment, not the newest
 
 Left undone by 621-setup-and-github-follow-ups, filed as a nit when it landed: `register_github.view()` keeps the *first* notes comment a member wrote for an entry (`setdefault`), so `entries --notes` on an issues register shows the oldest notes once newer ones are posted. 621's `post_notes()` reads every notes comment (`_notes_posted()`) so its rerun check isn't fooled by that, but the reader itself still shows the oldest.
@@ -83,3 +64,13 @@ Paths: scripts/register_github.py
 Cost: S
 Value: med
 Raised by: 621-setup-and-github-follow-ups
+
+## [2026-12-27-8] [nit] `name in state.get("ready_at_begin") or []` is read by Python as `(name in …) or []`, so it raises TypeError if `ready_at_begin` is None.
+
+Raised by the security review of 604-marshal-adds-ready-changes, round 1: plugins/factory/scripts/train.py:2566: `name in state.get("ready_at_begin") or []` is read by Python as `(name in …) or []`, so it raises TypeError if `ready_at_begin` is None. Today `_no_additions()` always runs first and guarantees a list. Write `name in (state.get("ready_at_begin") or [])`.
+
+Theme: robustness
+Paths: plugins/factory/scripts/train.py
+Cost: S
+Value: med
+Raised by: 604-marshal-adds-ready-changes (contract)
