@@ -12123,6 +12123,70 @@ def busy_live(root: Path, change: str) -> bool | None:
     return any(_ticket_alive(p) for p in where.glob(run_records.BUSY_GLOB.format(change)))
 
 
+# How long sweep waits on `claude agents --json`, its one listing of the machine's sessions.
+SESSIONS_TIMEOUT = 15
+
+
+def live_sessions() -> tuple[dict[str, str | None] | None, str | None]:
+    """The sessions `claude agents --json` lists now, each `sessionId` to its `status` (None in a
+    row without one, as a background session's), and None; or None and why it couldn't be read:
+    no `claude`, a failed call, or output that isn't a JSON array of rows each with a string
+    `sessionId` (627). Read-only, run once a sweep; nothing but `sessionId` and `status` is read,
+    so no row's `cwd` or `name` leaves here."""
+    try:
+        done = subprocess.run(
+            ["claude", "agents", "--json"], capture_output=True, encoding="utf-8",
+            errors="replace", stdin=subprocess.DEVNULL, timeout=SESSIONS_TIMEOUT, env=child_env(),
+        )  # fmt: skip
+    except FileNotFoundError:
+        return None, "no claude to run"
+    except subprocess.TimeoutExpired:
+        return None, f"claude agents --json gave no answer in {SESSIONS_TIMEOUT} seconds"
+    except (OSError, subprocess.SubprocessError) as e:
+        return None, f"claude agents --json didn't run: {e}"
+    if done.returncode:
+        return None, f"claude agents --json exited {done.returncode}"
+    try:
+        rows = json.loads(done.stdout)
+    except ValueError:
+        return None, "claude agents --json printed no JSON"
+    if not isinstance(rows, list):
+        return None, "claude agents --json printed no JSON array"
+    found: dict[str, str | None] = {}
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("sessionId"), str):
+            return None, "claude agents --json listed a row without a sessionId"
+        status = row.get("status")
+        found[row["sessionId"]] = status if isinstance(status, str) else None
+    return found, None
+
+
+def change_session(folder: Path, listed: dict[str, str | None]) -> dict | str:
+    """The change's agent session `listed` holds (627): the first role, by name, whose newest id
+    in `runs/<agent>.sessions` is listed, as its role, id and status; `none` when none is."""
+    for path in sorted((folder / "runs").glob(f"*{run_records.SESSIONS}")):
+        try:
+            ids = [line.strip() for line in path.read_text(encoding="utf-8").splitlines()]
+        except (OSError, UnicodeDecodeError):
+            continue
+        ids = [i for i in ids if i]
+        if ids and ids[-1] in listed:
+            role = path.name.removesuffix(run_records.SESSIONS)
+            return {"role": run_records.RENAMED.get(role, role), "session_id": ids[-1],
+                    "status": listed[ids[-1]]}  # fmt: skip
+    return "none"
+
+
+def disagreement(live: bool | None, session: dict | str | None) -> str | None:
+    """What the busy lock and the listed session say against each other (627), or None: a lock
+    held with no session listed, or a session busy with no lock. Shown, never a vote."""
+    if live is True and session == "none":
+        return "a busy lock is held, and no agent session of the change is listed"
+    if live is False and isinstance(session, dict) and session["status"] == "busy":
+        return f"the {session['role']}'s session is busy, and no busy lock is held"
+    return None
+
+
 def stalled(owed: str, live: bool | None, since: str | None, now: datetime) -> bool | None:
     """Whether a change is stalled (R5): its step the supervisor's, nothing running on it, and
     idle more than `STALL_MINUTES` since `since`; None when liveness or the time can't be read."""
@@ -12137,10 +12201,14 @@ def cmd_sweep(root: Path, now: datetime | None = None) -> int:
     """Each open change at `stage: build`, in every checkout of the repo, as the supervisor would
     find it now (435 R5): `next` and `round` from a fresh `loop_state()` reading with no
     `--head`, `owed` (`owed_by()`), `live` (`busy_live()`), `idle_since` (the owed record's
-    `AT:`, None without one) and `stalled` (`stalled()`). Read-only: it writes, creates and
-    removes nothing (R8), and takes no step; a change listed stalled is taken by reading
+    `AT:`, None without one) and `stalled` (`stalled()`); and `session`, the change's agent
+    session `claude agents --json` lists (`change_session()`), null with a `why` when the listing
+    can't be read, and `disagree` (`disagreement()`), a second witness shown and never a vote
+    (627). Read-only: it writes, creates and removes nothing (R8), lists sessions once however
+    many changes it reads, and takes no step; a change listed stalled is taken by reading
     `verdicts` for it, as the build skill's Step 0 does."""
     now = now or _clock()
+    listed, why = live_sessions()
     found = []
     for path, branch in worktrees(root):
         folder = path / work_rel(path) / branch
@@ -12163,9 +12231,12 @@ def cmd_sweep(root: Path, now: datetime | None = None) -> int:
         since = record["at"] if record else None
         live = busy_live(path, branch)
         step = "mend" if out["next"] == "stop" and out.get("way") == "mend" else out["next"]
+        session = change_session(folder, listed) if listed is not None else None
         found.append({
             "change": branch, "next": step, "round": out.get("round"), "owed": owed,
             "live": live, "idle_since": since, "stalled": stalled(owed, live, since, now),
+            "session": session, **({"why": why} if session is None else {}),
+            "disagree": disagreement(live, session),
         })  # fmt: skip
     return emit({"changes": found})
 

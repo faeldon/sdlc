@@ -331,15 +331,16 @@ factory README's *What sdlc reads and writes of the factory's* lists all `sdlc` 
 records alone are read in `scripts/run_records.py`, which both load. Agents that judge have no
 Write; only the builder and the resolver edit, no agent commits, and no agent but the builder runs
 `checks.md` (`test_no_agent_but_the_builder_runs_checks`). `factory.py agent` is the one place it
-runs `claude`, and `_run_check()` the one place it runs a host's command, but for `open-seed`'s
-`worktree_setup`, `shots`' `[ui]` commands and `land-check`'s `[land] probe`, whose `SDLC-PROBE:`
-line is a signal alone. Every child gets `child_env()`, built on `host_env()`, and every git call
-`git_env()`. `landing.py` is the one place it commits, through `sdlc`'s own `ship` and `close`,
-but for `tune --commit`, which commits `.sdlc/factory.toml` alone through `sdlc`'s own
-`setup-commit`, behind `/sdlc-factory:tune`'s yes (616); a batch lands as a train (`train.py`),
-its `train --run` stopped between steps by `--cancel`. No agent edits an approved spec (`move`,
-`amend` and `rewrite`, on the person's answer, are its only edits), and `tell` and `instruct` are
-refused in an agent's session. A record is a verdict only while the
+runs a `claude` session, the only other runs the read-only `claude --version` and `sweep`'s
+`claude agents --json` (`live_sessions()`), and `_run_check()` the one place it runs a host's
+command, but for `open-seed`'s `worktree_setup`, `shots`' `[ui]` commands and `land-check`'s
+`[land] probe`, whose `SDLC-PROBE:` line is a signal alone. Every child gets `child_env()`, built
+on `host_env()`, and every git call `git_env()`. `landing.py` is the one place it commits, through
+`sdlc`'s own `ship` and `close`, but for `tune --commit`, which commits `.sdlc/factory.toml` alone
+through `sdlc`'s own `setup-commit`, behind `/sdlc-factory:tune`'s yes (616); a batch lands as a
+train (`train.py`), its `train --run` stopped between steps by `--cancel`. No agent edits an
+approved spec (`move`, `amend` and `rewrite`, on the person's answer, are its only edits), and
+`tell` and `instruct` are refused in an agent's session. A record is a verdict only while the
 records ledger vouches for it (`vouched()`), and the landing approves itself only when no change
 carries a risk signal (`Sdlc-Landed: by=auto`). `landing.py`, `train.py`, `patch_round.py`,
 `autopilot.py`, `evidence.py`, `parking.py`, `holding.py`, `machine_pool.py`, `tuning.py` and

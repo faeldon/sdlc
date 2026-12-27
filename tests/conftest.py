@@ -289,6 +289,17 @@ def no_command_slots(monkeypatch) -> None:
         monkeypatch.setattr(script, "_claude_version", lambda: None)
 
 
+@pytest.fixture(autouse=True)
+def no_session_listing(request, monkeypatch) -> None:
+    """A sweep in a test never lists this machine's sessions (627): each loaded `factory.py`'s
+    `live_sessions()` reads none, with a fixed why; a test marked `real_sessions` runs it, against
+    the `claude` it puts on PATH."""
+    if request.node.get_closest_marker("real_sessions"):
+        return
+    for script in _factory_scripts():
+        monkeypatch.setattr(script, "live_sessions", lambda: (None, "not read in a test"))
+
+
 def _scripts_that_read_memory() -> list[ModuleType]:
     """Every copy of `factory.py` and `sdlc.py` the test modules loaded by path (each a global of
     some module in `sys.modules`, never one itself): those with a `memory_pressure()`."""

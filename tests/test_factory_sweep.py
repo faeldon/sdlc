@@ -11,6 +11,7 @@ import argparse
 import ast
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -346,7 +347,8 @@ def test_sweep_lists_a_change_idle_at_gate(tmp_path, capsys) -> None:
     at = _age(root, factory.run_records.STALL_MINUTES + 1)
     found = _sweep(root, capsys)[NAME]
     assert found == {"change": NAME, "next": "gate", "round": 1, "owed": "supervisor",
-                     "live": False, "idle_since": at, "stalled": True}, found  # fmt: skip
+                     "live": False, "idle_since": at, "stalled": True, "session": None,
+                     "why": "not read in a test", "disagree": None}, found  # fmt: skip
     (_folder(root) / factory.run_records.OWED).unlink()
     found = _sweep(root, capsys)[NAME]
     assert (found["idle_since"], found["stalled"]) == (None, None)
@@ -432,3 +434,135 @@ def test_sweep_writes_nothing(tmp_path, capsys) -> None:
     before = _tree(root, _common(root))
     assert _sweep(root, capsys)[NAME]["stalled"] is True
     assert _tree(root, _common(root)) == before
+
+
+# ---------------------------------------------------------------- 627: the change's live session
+
+# A stand-in `claude` that logs each call and prints `AGENTS_OUT` for `agents --json`, exiting
+# `AGENTS_EXIT`.
+FAKE_AGENTS = """\
+#!/usr/bin/env python3
+import os, sys
+with open(os.environ["AGENTS_LOG"], "a", encoding="utf-8") as f:
+    f.write(" ".join(sys.argv[1:]) + "\\n")
+sys.stdout.write(os.environ.get("AGENTS_OUT", ""))
+sys.exit(int(os.environ.get("AGENTS_EXIT", "0")))
+"""
+
+
+def _agents(tmp_path: Path, monkeypatch, rows, code: int = 0) -> Path:
+    """A `claude` on PATH whose `agents --json` prints `rows` (JSON unless already text); returns
+    the log of its calls."""
+    bin_dir = tmp_path / "agents-bin"
+    bin_dir.mkdir(exist_ok=True)
+    (bin_dir / "claude").write_text(FAKE_AGENTS, encoding="utf-8")
+    (bin_dir / "claude").chmod(0o755)
+    log = tmp_path / "agents.log"
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("AGENTS_LOG", str(log))
+    monkeypatch.setenv("AGENTS_OUT", rows if isinstance(rows, str) else json.dumps(rows))
+    monkeypatch.setenv("AGENTS_EXIT", str(code))
+    return log
+
+
+def _sessions(root: Path, role: str, *ids: str) -> None:
+    runs = _folder(root) / "runs"
+    runs.mkdir(parents=True, exist_ok=True)
+    (runs / f"{role}.sessions").write_text("".join(f"{i}\n" for i in ids), encoding="utf-8")
+
+
+@pytest.mark.real_sessions
+def test_sweep_names_the_changes_listed_session(tmp_path, capsys, monkeypatch) -> None:
+    """627: a session `claude agents --json` lists whose id is the newest in one of the change's
+    `runs/<agent>.sessions` is the change's `session`, its role, id and status; busy with no busy
+    lock held, the two disagree, and `stalled` keeps its rule."""
+    root = _gated(tmp_path, capsys)
+    _age(root, factory.run_records.STALL_MINUTES + 1)
+    _sessions(root, "builder", "s-old", "s-new")
+    _sessions(root, "arbiter", "s-arb")
+    rows = [
+        {"sessionId": "s-new", "status": "busy", "cwd": str(root), "kind": "interactive"},
+        {"sessionId": "s-elsewhere", "status": "idle", "cwd": "/somewhere", "name": "x"},
+        {"sessionId": "s-background", "state": "blocked", "kind": "background"},
+    ]
+    _agents(tmp_path, monkeypatch, rows)
+    found = _sweep(root, capsys)[NAME]
+    assert found["session"] == {"role": "builder", "session_id": "s-new", "status": "busy"}
+    assert "why" not in found
+    assert found["live"] is False and found["stalled"] is True, found
+    assert found["disagree"] and "busy" in found["disagree"], found
+    _agents(tmp_path, monkeypatch, [{**rows[0], "status": "idle"}])
+    found = _sweep(root, capsys)[NAME]
+    assert (found["session"]["status"], found["disagree"]) == ("idle", None), found
+
+
+@pytest.mark.real_sessions
+def test_sweep_matches_a_session_by_its_id_alone(tmp_path, capsys, monkeypatch) -> None:
+    """627: a session in the change's own worktree under another id, or one listed under an id
+    older than the newest, is not the change's: `none`; held with a busy lock, the two disagree."""
+    root = _gated(tmp_path, capsys)
+    _sessions(root, "builder", "s-old", "s-new")
+    rows = [
+        {"sessionId": "s-person", "status": "busy", "cwd": str(root), "name": NAME},
+        {"sessionId": "s-old", "status": "busy", "cwd": str(root)},
+    ]
+    _agents(tmp_path, monkeypatch, rows)
+    found = _sweep(root, capsys)[NAME]
+    assert (found["session"], found["disagree"]) == ("none", None), found
+    monkeypatch.setattr(factory, "busy_live", lambda root, change: True)
+    found = _sweep(root, capsys)[NAME]
+    assert found["session"] == "none" and found["live"] is True, found
+    assert found["disagree"] and "lock is held" in found["disagree"], found
+    assert str(root) not in json.dumps(found) and "/somewhere" not in json.dumps(found)
+
+
+@pytest.mark.real_sessions
+@pytest.mark.parametrize(
+    ("out", "code"),
+    [("{}", 0), ("not json", 0), ("[]", 3), ('[{"id": "x", "status": "busy"}]', 0), ("[1]", 0)],
+)
+def test_an_unreadable_listing_leaves_sweep_as_it_was(tmp_path, capsys, monkeypatch, out, code):
+    """627: output that isn't a JSON array of rows with a `sessionId`, or a failed call, gives a
+    null `session` with a `why`, never `none`, and every other field as without the reading."""
+    root = _gated(tmp_path, capsys)
+    _age(root, factory.run_records.STALL_MINUTES + 1)
+    _sessions(root, "builder", "s-new")
+    _agents(tmp_path, monkeypatch, [])
+    before = _sweep(root, capsys)[NAME]
+    _agents(tmp_path, monkeypatch, out, code)
+    found = _sweep(root, capsys)[NAME]
+    assert found["session"] is None and found["why"], found
+    assert found["disagree"] is None
+    rest = {k: v for k, v in found.items() if k not in ("session", "why", "disagree")}
+    assert rest == {k: v for k, v in before.items() if k not in ("session", "disagree")}
+
+
+@pytest.mark.real_sessions
+def test_no_claude_leaves_sweep_as_it_was(tmp_path, capsys, monkeypatch) -> None:
+    """627: with no `claude` to run, `session` is null with a `why`."""
+    root = _gated(tmp_path, capsys)
+    bin_dir = tmp_path / "git-only"
+    bin_dir.mkdir()
+    (bin_dir / "git").symlink_to(shutil.which("git"))
+    monkeypatch.setenv("PATH", str(bin_dir))
+    found = _sweep(root, capsys)[NAME]
+    assert found["session"] is None and "claude" in found["why"], found
+    assert (found["next"], found["owed"], found["live"]) == ("gate", "supervisor", False)
+
+
+@pytest.mark.real_sessions
+def test_sweep_lists_sessions_once_however_many_changes(tmp_path, capsys, monkeypatch) -> None:
+    """627: one `claude agents --json` a sweep, never one a change."""
+    root = _gated(tmp_path, capsys)
+    other = "009-other-drafts"
+    tree = tmp_path / "other"
+    _git(root, "worktree", "add", "-q", "-b", other, str(tree))
+    folder = tree / ".sdlc" / "work" / other
+    folder.mkdir(parents=True)
+    intent = (_folder(root) / "intent.md").read_text(encoding="utf-8")
+    (folder / "intent.md").write_text(intent, encoding="utf-8")
+    log = _agents(tmp_path, monkeypatch, [])
+    code = factory.run_command(root, _args("sweep"))
+    out = json.loads(capsys.readouterr().out)
+    assert code == 0 and {NAME, other} <= {c["change"] for c in out["changes"]}, out
+    assert log.read_text(encoding="utf-8").splitlines() == ["agents --json"]

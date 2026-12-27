@@ -1962,12 +1962,14 @@ too, through pinned copies; the change brought up to the base before a run (`fre
 `resolve`); a seed's private draft folder before its yes (`seed`, and `seed --discard`), and the
 change opened from it after (`open-seed`, through `sdlc`'s own `new` and `sync`); each agent
 session, its prompt, model and reply's file, and the session ids under `runs/` that measuring reads
-(`agent`, the one place it runs `claude`); an approved spec draft copied into `spec.md` byte for
+(`agent`, the one place it runs `claude` for a session); an approved spec draft copied into `spec.md` byte for
 byte (`write-spec`); the screenshots a UI review reads, from `[ui]`'s own commands (`shots`, which
 `agent` runs first); the changes ready to land and their order (`ready`); each change at `stage:
 build`, the step its supervisor owes it, whether anything runs on it and whether it is stalled
 (`sweep`, read-only, from `runs/owed.md` and the busy locks, which the build skill reads after a
-context summary); the landing's batch, its
+context summary), and beside them each change's live agent session, its `runs/<agent>.sessions`
+newest id matched in one `claude agents --json` a sweep, and a `disagree` line where the lock and
+the session differ, shown and never a vote; the landing's batch, its
 signals and its question (`land-check`, whose `sdlc.py preflight` runs a host's `[cases] scope`, offline
 and free by the host's contract, inside `sdlc.py`, never `factory.py`), the train and its next step (`train`, with `--begin`, its
 `--eject`, `--stop`, `--patch`, opening a train's own patch round, and `--aside`, setting a

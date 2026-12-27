@@ -314,15 +314,15 @@ Run every `agent`, `gate` and `precheck` call below with `run_in_background`; wh
 its JSON and take the next step for that change. A `note` in it is said to the person once, and
 stops nothing. A `problem` or a refusal is a stop, reported for that change alone.
 
-**After a context summary, and before answering "what's next",** read the sweep: an exit you
-were woken for may have been summarised away, and nothing else would take its step.
+**After a context summary, and before answering "what's next",** read the sweep: a summary may
+have lost an exit, whose step nothing else takes.
 
 ```bash
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py sweep
 ```
 
-For each change it lists `stalled: true`, read `verdicts` for it (step 2), and take the step
-`verdicts` names; leave the others as they are.
+For each change listed `stalled: true`, read `verdicts` (step 2) and take the step it names; leave
+the rest. Tell the person any `disagree` line and its change; take no step.
 
 1. **Build.**
 

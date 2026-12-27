@@ -105,6 +105,9 @@ not a host's: a real gate never has it set. Agents hold per command by default (
 `conftest.py` also stands in `_claude_version()` giving no version for every loaded copy of
 `factory.py`: no test runs `claude --version`, and every session a test starts falls back to its
 whole-session hold; a test of per-command slots stands in a version of its own (`slots_on`).
+It likewise stands in `live_sessions()`, sweep's `claude agents --json` (627), reading no
+sessions with a fixed why, so no test lists this machine's sessions; a test marked
+`real_sessions` runs the real reader against the `claude` it puts on `PATH`.
 On macOS, `conftest.py` also starts the git a test process runs by `posix_spawn`, not fork and
 exec, which is most of the gate's time there (396): it wraps `subprocess.Popen.__init__` so a
 bare `git` call with none of the arguments that rule the spawn path out gets the `git` its own
