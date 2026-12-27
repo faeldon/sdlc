@@ -652,3 +652,14 @@ def test_a_worker_thread_never_opens_or_reads_the_memo(tmp_path) -> None:
         assert memo == before, f"the worker added to the memo: {set(memo) - set(before)}"
     assert seen["tip"] == _git(root, "rev-parse", "main"), "the main thread's answer"
     assert "config" in seen
+
+
+def test_git_call_returns_the_failure_when_git_s_error_isn_t_utf_8(tmp_path) -> None:
+    """620: git's error quotes a name's raw bytes, which `_git_call()` never reads: it returns
+    the failing exit rather than raise on decoding them."""
+    root = _repo(tmp_path)
+    exit_, out = factory._git_call(
+        root, ("ls-files", "--error-unmatch", "--", "caf\udce9.lock"), "text"
+    )
+    assert exit_ != 0 and out == ""
+    assert factory._git(root, "rev-parse", "--abbrev-ref", "HEAD") == "main"

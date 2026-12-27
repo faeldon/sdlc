@@ -815,7 +815,8 @@ def _git_forget() -> None:
 
 def _git_call(root: Path, args: tuple[str, ...] | list[str], kind: str) -> tuple[int, str]:
     """Every git command the factory reads through: its exit and stdout, run in `root`, UTF-8,
-    no shell; -1 and nothing when git is absent. While `git_memo()` is open, a `keep` command's
+    no shell; -1 and nothing when git is absent. Its error is never read, so one naming a path
+    that isn't UTF-8 can't raise (617, 620). While `git_memo()` is open, a `keep` command's
     answer is kept under `(root, kind, args)` (`kind` is `text` for `_git()`, `z` for `_git_z()`,
     so neither's reading reaches the other's, 246), a failure kept as one; a `write` empties
     the memo before it runs. With no memo open, git runs every time; and on any thread but the
@@ -831,8 +832,8 @@ def _git_call(root: Path, args: tuple[str, ...] | list[str], kind: str) -> tuple
         _git_forget()
     try:
         done = subprocess.run(
-            ["git", "-C", str(root), *args], capture_output=True, encoding="utf-8",
-            env=git_env(),
+            ["git", "-C", str(root), *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            encoding="utf-8", env=git_env(),
         )  # fmt: skip
         answer = (done.returncode, done.stdout)
     except FileNotFoundError:
