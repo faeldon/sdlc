@@ -14622,12 +14622,16 @@ def spike_folder(main: Path, seed: str) -> Path:
 
 
 def _spike_state(main: Path, seed: str) -> dict | None:
-    """The spike's `state.json`, or None with none (or none that reads as an object)."""
+    """The spike's `state.json`, or None with none (or none that reads as an object). A `base`
+    that isn't the full object id `--begin` wrote reads as none too, since git is handed it
+    positionally and would read an edited `-…` as an option (618)."""
     try:
         data = json.loads((spike_folder(main, seed) / SPIKE_STATE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    return data if isinstance(data, dict) else None
+    if not isinstance(data, dict) or not isinstance(data.get("base"), str):
+        return None
+    return data if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", data["base"]) else None
 
 
 def _spike_write_state(main: Path, seed: str, state: dict) -> None:

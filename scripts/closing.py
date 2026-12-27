@@ -5569,7 +5569,7 @@ def cmd_pr_check(root: Path, setup: bool = False) -> int:
     here = sdlc._git(main, "remote", "get-url", remote) is not None
     ours = re.search(r"(\d+)\.(\d+)", sdlc._git(main, "version") or "")
     needed = ".".join(map(str, GIT_NEEDED))
-    based = sdlc.trunk_refusal(main, trunk)
+    based = sdlc.trunk_refusal(main, trunk, cfg["git"]["base_source"])
     part = _part_closed(main, trunk) if not based else []
     open_ = [sdlc.deploy_line(name, entry, running=sdlc.deploy_running(main, name))
              for name, entry in sorted(sdlc.deploy_record(main).items())]  # fmt: skip

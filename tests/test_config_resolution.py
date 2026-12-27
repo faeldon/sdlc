@@ -597,6 +597,62 @@ def test_the_configured_base_wins_over_one_detected(tmp_path: Path, capsys):
     assert "'gone' doesn't exist here" in sdlc.trunk_refusal(root, "gone")
 
 
+@pytest.mark.parametrize(
+    ("base", "why"),
+    [
+        ("--output=OUT", "begins with '-'"),
+        ("bad..name", "isn't a branch name git accepts"),
+        ("@{-1}", "isn't a branch name git accepts"),
+    ],
+)
+def test_a_base_git_would_misread_is_refused(tmp_path: Path, capsys, monkeypatch, base, why):
+    """618: a `git.base` git would read as an option, or that isn't a branch name, is never
+    resolved, never replaced by the one detected, and never reaches git: `status`, which passes
+    the base to `git log` positionally, writes no `--output` file, and says why."""
+    import sys
+
+    root = _repo_on(tmp_path / "repo", "main")
+    # A branch checked out before, so `@{-1}` is one git can expand.
+    _git(root, "checkout", "-q", "-b", "before")
+    _git(root, "checkout", "-q", "main")
+    written = tmp_path / "written"
+    base = base.replace("OUT", written.as_posix())
+    (root / ".sdlc").mkdir()
+    (root / ".sdlc" / "config.toml").write_text(
+        f"[git]\nbase = {json.dumps(base)}\n", encoding="utf-8"
+    )
+    _, out = _config(root, capsys)
+    assert out["git"]["base"] is None
+    refusal = sdlc.trunk_refusal(root, None, out["git"]["base_source"])
+    assert refusal.startswith(f"git.base {base!r}") and why in refusal, refusal
+    assert refusal in out["warnings"], out["warnings"]
+    monkeypatch.chdir(root)
+    monkeypatch.setattr(sys, "argv", ["sdlc.py", "status"])
+    sdlc.main()
+    assert refusal in capsys.readouterr().out
+    assert not written.exists()
+
+
+def test_a_base_name_is_checked_once(tmp_path: Path, monkeypatch):
+    """618: `check-ref-format` runs once per name however often the config is read."""
+    root = _repo_on(tmp_path, "main")
+    _git(root, "branch", "trunk")
+    calls = []
+    real = sdlc._git
+
+    def counted(where, *args):
+        calls.append(args)
+        return real(where, *args)
+
+    monkeypatch.setattr(sdlc, "_git", counted)
+    monkeypatch.setattr(sdlc, "_BASE_NAMES", {})
+    for _ in range(3):
+        assert sdlc._resolve_trunk(root, "trunk") == ("trunk", "config")
+    assert [a for a in calls if a[0] == "check-ref-format"] == [
+        ("check-ref-format", "--branch", "trunk")
+    ]
+
+
 def test_a_base_that_isnt_a_string_is_a_warning(tmp_path: Path, capsys):
     root = _repo_on(tmp_path, "main")
     (root / ".sdlc").mkdir(exist_ok=True)

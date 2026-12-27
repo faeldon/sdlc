@@ -828,8 +828,12 @@ def _resolve_trunk(root: Path, given: str | None) -> tuple[str | None, str]:
     Never the checkout's current branch or `init.defaultBranch`, which describe one machine, and
     never GitHub's default branch, which would be a network call from core. A detected branch is
     cached per checkout, since `load_config` runs many times in one command; `unset` never is, as
-    the branch can still be made."""
+    the branch can still be made. A `git.base` git would read as an option, or that isn't a branch
+    name, is (None, `refused: <why>`), never the one detected, so a typo never quietly becomes
+    `main` (618)."""
     if given:
+        if why := _base_name_refusal(root, given):
+            return None, f"{BASE_REFUSED}{why}"
         return given, "config"
     key = root.resolve()
     if key in _TRUNKS:
@@ -848,6 +852,26 @@ def _resolve_trunk(root: Path, given: str | None) -> tuple[str | None, str]:
 
 _TRUNKS: dict[Path, str] = {}
 
+BASE_REFUSED = "refused: "
+
+
+def _base_name_refusal(root: Path, name: str) -> str | None:
+    """Why git can't be handed `name` as the base branch, or None: a leading `-` makes it an
+    option to every git call that takes the base positionally, and `check-ref-format --branch`
+    must give the name back unchanged (it expands `@{-1}`). Asked once per name: the answer
+    doesn't depend on the repo."""
+    if name not in _BASE_NAMES:
+        if name.startswith("-"):
+            _BASE_NAMES[name] = f"{name!r} begins with '-', which git would read as an option"
+        elif _git(root, "check-ref-format", "--branch", name) != name:
+            _BASE_NAMES[name] = f"{name!r} isn't a branch name git accepts (check-ref-format)"
+        else:
+            _BASE_NAMES[name] = None
+    return _BASE_NAMES[name]
+
+
+_BASE_NAMES: dict[str, str | None] = {}
+
 
 # The one name the plugin assumes, and only when it exists: every other use of the base branch
 # reads `git.base` as resolved.
@@ -859,6 +883,8 @@ def trunk_refusal(home: Path, trunk: str | None, source: str = "config") -> str 
     """Why a command that moves or reads the base branch can't run here, or None. Every command
     that writes asks this before anything else, so nothing is half made on a branch that isn't
     there."""
+    if not trunk and source.startswith(BASE_REFUSED):
+        return f"git.base {source.removeprefix(BASE_REFUSED)}; set {TRUNK_KEY} to a branch's name"
     if not trunk:
         return f"no base branch: there is no main and origin/HEAD names none; set {TRUNK_KEY}"
     if _git(home, "rev-parse", "--verify", "-q", f"refs/heads/{trunk}") is None:
@@ -1027,7 +1053,8 @@ def cmd_config(root: Path) -> int:
     if ignores:
         warnings.append(ignores_message(ignores))
     if not cfg["git"]["base"]:
-        warnings.append(f"git.base: {trunk_refusal(home, None)}")
+        why = trunk_refusal(home, None, cfg["git"]["base_source"])
+        warnings.append(why if why.startswith("git.base") else f"git.base: {why}")
     cfg_file = root / HOST_DIR / "config.toml"
     out = {
         "config_file": f"{HOST_DIR}/config.toml" if cfg_file.is_file() else None,
@@ -6126,8 +6153,9 @@ def cmd_gate(root: Path, ident: str) -> int:
     gates it); at `stage: test`, where the factory's own gate has stopped, it gates it too, and its
     record clears the approver's `gate` reasons while it is current (`needs_of()`)."""
     home = main_root(root)
-    trunk = load_config(home)[0]["git"]["base"]
-    if refusal := trunk_refusal(home, trunk):
+    based = load_config(home)[0]["git"]
+    trunk = based["base"]
+    if refusal := trunk_refusal(home, trunk, based["base_source"]):
         return _refused(refusal)
     cfg = _config_at(home, f"refs/heads/{trunk}")
     if cfg is None:
@@ -10395,7 +10423,7 @@ def unreleased(home: Path, cfg: dict, open_ids: list[str] | None = None, read: b
         head = _unit_head(home, cfg, release_units(cfg)[0])
         out.update(head)
         if not trunk:
-            out["problems"].append(trunk_refusal(home, trunk))
+            out["problems"].append(trunk_refusal(home, trunk, cfg["git"]["base_source"]))
         out["changes"] = _landed(home, out["since"], trunk, read)
         for rec in out["changes"]:
             out["problems"] += rec.pop("problems")
@@ -10404,7 +10432,8 @@ def unreleased(home: Path, cfg: dict, open_ids: list[str] | None = None, read: b
         _unit_plan(out, out["changes"], rel, reg["shims"])
         return out
 
-    shared = ([trunk_refusal(home, trunk)] if not trunk else []) + unit_problems(cfg)
+    based = [trunk_refusal(home, trunk, cfg["git"]["base_source"])] if not trunk else []
+    shared = based + unit_problems(cfg)
     shared += reg["problems"]
     heads = [_unit_head(home, cfg, u) | {"name": u["name"], "paths": u["paths"]} for u in units]
     sinces = [h["since"] for h in heads]
@@ -17587,7 +17616,8 @@ def cli_status(root: Path, home: Path, args) -> int:
     # but `vet --strict` refuses on any problem, and a repo whose `main` has no commit yet has
     # none to name.
     if not a["trunk"]:
-        a["problems"].append({"dir": "git.base", "detail": trunk_refusal(home, None)})
+        detail = trunk_refusal(home, None, cfg["git"]["base_source"])
+        a["problems"].append({"dir": "git.base", "detail": detail})
     # And a red CI on its tip, read through the tracker at most once in `CI_EVERY`.
     if ci := ci_reading.ci_problem(
         ci_reading.base_ci(home, cfg, ci_reading.CI_EVERY), cfg["release"]["remote"]

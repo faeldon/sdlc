@@ -49,6 +49,7 @@ REAL_PROCESS_TESTS = frozenset(
 # name)`, where the module is `sdlc`, `factory`, or one `sdlc` binds by that attribute (`retro`).
 RESET = (
     ("sdlc", "_TRUNKS"),
+    ("sdlc", "_BASE_NAMES"),
     ("sdlc", "_COMMON_DIRS"),
     ("sdlc", "_TRACKERS"),
     ("sdlc", "_BASE_CONFIGS"),

@@ -327,9 +327,12 @@ say `main`, they mean this branch.
 It is never the branch the checkout happens to be on, `init.defaultBranch`, or what GitHub
 reports, since the first two describe one machine rather than the repo and the third is a network
 call. `config` prints the answer as `git.base`, with `git.base_source` saying which way it came:
-`config`, `detected` or `unset`. `/sdlc:setup` writes `base` when the branch it detects isn't
-`main`, so a later change to `origin/HEAD` can't move it, and asks for it when nothing is
-detected.
+`config`, `detected` or `unset`, or `refused: <why>` when `base` is set to a value git would read
+as an option (one starting with `-`) or that `git check-ref-format --branch` doesn't give back
+unchanged. A refused value is never replaced by the detected one: `config` warns, and every
+command that needs the base branch refuses, until it is fixed. `/sdlc:setup` writes `base` when
+the branch it detects isn't `main`, so a later change to `origin/HEAD` can't move it, and asks for
+it when nothing is detected.
 
 **`git.attribution`** is the host's answer to whether a session's commits and pull requests name
 the agent (the harness's `Co-Authored-By:` line and "Generated with" footer; the commits

@@ -5681,7 +5681,9 @@ def retro(home: Path, cfg: dict, today: date | None = None) -> dict:
     trunk = cfg["git"]["base"]
     f = report_figures(home, cfg, today, surface=True)
     since, changes, dropped, bases = f["since"], f["changes"], f["dropped"], f["bases"]
-    problems: list[str] = [] if trunk else [sdlc.trunk_refusal(home, trunk)]
+    problems: list[str] = (
+        [] if trunk else [sdlc.trunk_refusal(home, trunk, cfg["git"]["base_source"])]
+    )
     kind = _kind(cfg)
     for rec in changes:
         problems += rec.pop("problems")
@@ -7873,7 +7875,10 @@ def _tune_figures(
     out again, but the hand gate's, read from each change's own record. A figure of the history's
     is unmeasured with the one reason when there is no base branch or no closed change."""
     trunk = cfg["git"]["base"]
-    gone = None if changes else sdlc.trunk_refusal(home, trunk) or "no change has closed here yet"
+    gone = None
+    if not changes:
+        based = sdlc.trunk_refusal(home, trunk, cfg["git"]["base_source"])
+        gone = based or "no change has closed here yet"
 
     def row(figure: str, value: object, n: int | None, of: str, why: str) -> dict:
         return _tune_row(figure, value, n, of, gone or why)

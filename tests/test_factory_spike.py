@@ -738,3 +738,61 @@ def test_a_spike_names_its_branch_and_worktree_from_its_id(tmp_path, capsys) -> 
     assert code == 0 and out["refusals"] == [], out
     _cleaned(root)
     assert other_tree.is_dir() and _git(root, "branch", "--list", "other-branch"), "kept"
+
+
+# ---------------------------------------------------------------- 618: a base git can't misread
+
+
+def _based(root: Path, base: str) -> None:
+    path = _folder(root) / "state.json"
+    state = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({**state, "base": base}), encoding="utf-8")
+
+
+@needs_uv
+def test_a_spike_state_whose_base_isnt_an_object_id_reads_as_none(tmp_path, capsys) -> None:
+    """618 (2026-12-26-49): a `base` that isn't a full hex object id is no state, so no git call
+    is handed it; the id `--begin` wrote reads as it did."""
+    root, _ = _begun(tmp_path, capsys)
+    tip = _git(root, "rev-parse", "main")
+    assert factory._spike_state(root, IDEA)["base"] == tip
+    for base in ("--output=x", tip[:7], tip.upper(), f"{tip}\n", "main", ""):
+        _based(root, base)
+        assert factory._spike_state(root, IDEA) is None, base
+
+
+@needs_uv
+def test_a_spike_resumes_on_its_tip_not_an_edited_base(tmp_path, capsys) -> None:
+    """618: with its checkout gone and `base` edited to an option, `--begin` starts afresh on the
+    base branch's tip and never hands git the option."""
+    root, _ = _begun(tmp_path, capsys)
+    _git(root, "worktree", "remove", "--force", str(_tree(root)))
+    _git(root, "branch", "-D", BRANCH)
+    written = tmp_path / "written"
+    _based(root, f"--output={written.as_posix()}")
+    code, out = _spike(capsys, root, "begin")
+    assert code == 0 and out["refusals"] == [], out
+    assert _git(_tree(root), "rev-parse", "HEAD") == _git(root, "rev-parse", "main")
+    state = json.loads((_folder(root) / "state.json").read_text(encoding="utf-8"))
+    assert state["base"] == _git(root, "rev-parse", "main")
+    assert not written.exists()
+
+
+@needs_uv
+def test_a_spike_end_never_hands_git_an_edited_base(tmp_path, capsys) -> None:
+    """618: a branch holding a commit makes `--end` list it with `git log <base>..<branch>`; with
+    `base` edited to `--output=<path>` the end is refused and that file is never written."""
+    root, _ = _begun(tmp_path, capsys)
+    tree = _tree(root)
+    (tree / "kept.txt").write_text("a commit\n", encoding="utf-8")
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-q", "-m", "a commit")
+    _asked(capsys, root)
+    written = tmp_path / "written"
+    # git appends `..<branch>` to the option's value, so the file it would write is under here.
+    (tmp_path / f"written..{BRANCH.split('/')[0]}").mkdir()
+    _based(root, f"--output={written.as_posix()}")
+    code, out = _spike(capsys, root, "end")
+    assert not (tmp_path / f"written..{BRANCH}").exists()
+    assert code == 1 and out["refusals"], out
+    assert _git(root, "rev-parse", "--verify", "-q", BRANCH)
