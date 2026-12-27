@@ -39,17 +39,6 @@ Paths: scripts/board.py, scripts/run_records.py
 Issue: #637
 Theme: board
 
-## [2026-12-27-28] [nit] drop "the one place" from the module docstring
-
-Left undone by 636-unseen-cases-under-their-head, filed as a nit when it landed: docs: [context] plugins/factory/scripts/landing.py:18-21: The module docstring has the same contradiction: "`agent` (the landing tasks included, the one place the factory runs `claude`, a seed's spec draft … and autopilot's … among them …)". Reword it to say the factory runs `claude` only through `_claude()`, from `agent`, `seed-spec` (`cmd_seed_spec()`) and autopilot's (`cmd_autopilot_agent()`). Drop "the one place".
-See .sdlc/work/636-unseen-cases-under-their-head/notes.md in its commit.
-
-Theme: docs
-Paths: plugins/factory/scripts/landing.py
-Cost: S
-Value: low
-Raised by: 636-unseen-cases-under-their-head
-
 ## [2026-12-27-29] [idea] Give `train --stop` its own refusal wording for left edits that won't apply
 
 Left undone by 634-put-back-keeps-a-stopped-rounds-edits, carried forward when it landed: R6's refusal names `train --eject <NNN>` as the way on, and `--stop` reports the same words (as the spec asks), though a stopped train has no change left to eject: after a `--stop` the way on is to keep or discard the edits and reset the branch by hand. The 581 "won't apply" refusal has the same gap. A wording for `--stop` alone would need `_put_back()` to know its caller.
