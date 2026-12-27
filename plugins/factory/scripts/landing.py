@@ -15,12 +15,13 @@ change elsewhere in `factory.py` can stay light.
 The line between here and `factory.py` is a rule `tests/test_modules.py` holds: a function lives
 here when it is one of those commands, or when only code here calls it; anything `factory.py`
 also calls stays there, and one only `train.py` or `patch_round.py` calls goes there. So
-`factory.py` keeps `agent` (the landing tasks
-included, the one place the factory runs `claude`), `gate` and `check` (`_run_check()`, the one
-function that runs a host's check and build; the host's other commands are `open-seed`'s worktree
-setup, `_run_setup()`, and `shots()`'s `[ui] serve` and `[ui] shoot`), the landing-step record
-(`_record_land()`, `read_land_step()`, which the board's copies follow) and the review's depth. A
-constant moves only when it is named or its whole commented block moves.
+`factory.py` keeps `agent` (the landing tasks included: the factory runs a `claude` session only
+through `_claude()`, reached from `agent`, which calls `cmd_seed_spec()` for a seed's spec draft
+and `cmd_autopilot_agent()` for autopilot's sessions), `gate` and `check` (`_run_check()`, the one
+function that runs a host's check and build; the host's other commands are `open-seed`'s
+worktree setup, `_run_setup()`, and `shots()`'s `[ui] serve` and `[ui] shoot`), the landing-step
+record (`_record_land()`, `read_land_step()`, which the board's copies follow) and the review's
+depth. A constant moves only when it is named or its whole commented block moves.
 
 `factory.py` loads this file by path and binds `factory` here to a live view of its own names right
 after (its own `_Names`: the factory never imports `sdlc.py`, and neither does this file). Every
@@ -2925,17 +2926,19 @@ CASES_WAY = "/sdlc-factory:land {id} shows the result and asks"
 def unseen_cases(root: Path, folder: Path, record: dict | None) -> list[str]:
     """Each result change `folder`'s cases note gives that only the person accepts (`failed`,
     `hit the environment`, `inconclusive`, `skipped`), worded as `land_blocks()` shows it, that
-    `record` (`read_shown()`, the landing's last question) never showed among the change's lines,
-    bare of its `  - ` (632 R6). [] with no note. A change with no entry in `record`, or no
-    record, has every result unseen: a missing or shorter record leaves more out, never less. The
-    record is the factory's own state, as trusted as the train's: a hand edit by the same user
-    could claim a result was shown."""
+    `record` (`read_shown()`, the landing's last question) never showed as an item under the
+    change's `Skills' cases` head (`block_items()`), bare of its `  - ` (632 R6, 636): the same
+    words under any other head, an agent's among them, leave it unseen. [] with no note. A change
+    with no entry in `record`, or no record, has every result unseen: a missing or shorter record
+    leaves more out, never less. The record is the factory's own state, as trusted as the train's:
+    a hand edit by the same user could claim a result was shown."""
     if factory.read_cases_note(folder) is None:
         return []
     lines = _cases_shown(_cases_part(root, folder, {}))
     entry = ((record or {}).get("changes") or {}).get(folder.name) or {}
-    seen = set(entry.get("lines") or [])
-    return [ln[4:] for ln in lines if ln.startswith(CASES_RESULTS) and ln not in seen]
+    items = block_items(entry.get("lines") or [])
+    seen = {item for head, item in items if head == "Skills' cases"}
+    return [ln[4:] for ln in lines if ln.startswith(CASES_RESULTS) and ln[4:] not in seen]
 
 
 def cases_unseen(

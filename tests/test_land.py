@@ -8741,6 +8741,29 @@ def test_every_single_line_land_blocks_writes_is_an_item_of_its_own() -> None:
     assert ("Skills' cases", "failed: one") in items, items
 
 
+@pytest.mark.portable
+def test_a_cases_result_is_seen_only_under_its_own_head(tmp_path) -> None:
+    """636: a cases result counts as seen only when the last question showed it under the change's
+    `Skills' cases` head; the same words under another head (a `Shown at landing` note) leave it
+    unseen, as no record or no entry does."""
+    folder = tmp_path / "001-a"
+    folder.mkdir()
+    factory._note_line(folder, factory.CASES_RE, "Skill evals: skipped, declined at landing")
+    result = "skipped: declined at landing"
+    head = ["001-a — a title", "  Impact: none proposed"]
+    elsewhere = [*head, "  Shown at landing:", f"  - {result}"]
+    under = [*head, "  Skills' cases (at most $5): one", f"  - {result}"]
+
+    def unseen(lines: list[str] | None) -> list[str]:
+        record = None if lines is None else {"changes": {"001-a": {"lines": lines}}}
+        return factory.landing.unseen_cases(tmp_path, folder, record)
+
+    assert unseen(elsewhere) == [result]
+    assert unseen(under) == []
+    assert unseen(None) == [result]
+    assert unseen([]) == [result]
+
+
 # ------------------------------------------------------- landing through a pull request (527)
 
 
