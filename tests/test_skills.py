@@ -58,9 +58,12 @@ def _land_as_run() -> str:
     """The land skill as a run reads it (508), its body with each side file spliced back where its
     text stood: `cases.md`'s Step 1 before *With `clear` true* and its Step 3 after the `accept`
     bullet; `resume.md`'s stops before *When the harness says the loop has exited*, and its
-    *Resuming* (with its after-summary paragraph, a level down) at Step 3's end."""
+    *Resuming* (with its after-summary paragraph, a level down) at Step 3's end; `steps.md`'s
+    steps (615) before `resume.md`'s pointer."""
     skill = BY_ID["sdlc-factory:land"]
     text = frontmatter.load(skill).content
+    steps = (skill.parent / "steps.md").read_text(encoding="utf-8").split("\n## The steps\n", 1)[1]
+    text = _splice(text, "**When Step 0's `train` says `under_way`", steps)
     cases = (skill.parent / "cases.md").read_text(encoding="utf-8")
     step1, step3 = cases.split("\n## Step 1\n", 1)[1].split("\n## Step 3\n", 1)
     text = _splice(text, "**With `clear` true, the WAIT approves itself.**", step1)
@@ -1256,7 +1259,9 @@ def test_ship_files_the_agents_recorded_nits() -> None:
     assert "its agents' nits filed" in description
     assert "its agents' nits filed as shown" in land.split("## Step 2")[1].split("## Step 3")[0]
     assert "`nits`" in land.split("## Step 0")[1].split("## Step 1")[0]
-    assert "`filed_nits`" in land.split("## Step 3")[1]
+    # 615: Step 3's steps the loop takes are in `steps.md`, `commit`'s filing among them.
+    steps = (ROOT / "plugins" / "factory" / "skills" / "land" / "steps.md").read_text("utf-8")
+    assert "`filed_nits`" in steps.split("- **`commit`**")[1].split("- **`stack`**")[0]
 
 
 def test_the_land_description_names_what_a_landing_runs() -> None:
@@ -3309,7 +3314,7 @@ def test_every_place_that_takes_a_nit_in_names_the_marker() -> None:
         ROOT / "skills" / "intent" / "SKILL.md",
         ROOT / "skills" / "intent" / "batch.md",
         ROOT / "skills" / "spec" / "SKILL.md",
-        FACTORY / "skills" / "land" / "SKILL.md",
+        FACTORY / "skills" / "land" / "steps.md",
         FACTORY / "README.md",
         FACTORY / "agents" / "spec-writer.md",
         FACTORY / "prompts" / "spec.md",
