@@ -3253,13 +3253,22 @@ def _amend_message(root: Path, message: str, staged: bool = True) -> str | None:
 
 def _patched_line(folder: Path, k: int, ask: dict) -> str:
     """The commit message's paragraph for patch round `k` (R18): what its ask record sent, the
-    answers' ids, the kept lines and the person's words, `; `-joined."""
+    answers' ids, the kept lines and the person's words, `; `-joined. With none of them, the
+    round's cause (622), never the person: `the landing gate (<its GATE: record>)` for a round the
+    gate opened, else the cause's own name."""
     said = [", ".join(ask["answers"])] if ask["answers"] else []
     said += [f"{c['round']}: {c['role']}: {c['change']}" for c in ask["kept"]]
     for d in ask["directions"]:
         words = factory.patch_round.read_patch_words(folder, d)
         said.append(f"{d}: {words}" if words is not None else d)
-    return f"Patched (patch-{k}): " + ("; ".join(said) or "the person's words")
+    if not said:
+        if ask.get("cause") == "gate":
+            red = ask.get("gate")
+            read = f" ({red['file']} attempt {red['attempt']})" if red else ""
+            said = [f"the landing gate{read}"]
+        else:
+            said = [f"the landing's {ask['cause']}" if ask.get("cause") else "no recorded cause"]
+    return f"Patched (patch-{k}): " + "; ".join(said)
 
 
 def _patch_item(root: Path, folder: Path, k: int, ask: dict | None) -> tuple[dict, str | None]:

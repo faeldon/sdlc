@@ -5688,7 +5688,9 @@ def test_every_captured_run_leaves_one_stage_line(tmp_path, monkeypatch, capfd, 
     monkeypatch.chdir(root)
     stages = _stage_file(tmp_path)
     key = factory.evidence.stage_key
-    stopped, exited, bare = "set -e; echo a | false", "exit 3; echo a | cat", "echo a | cat; exit 3"
+    # The stopped call's first stage writes nothing, so it can't die of a broken pipe (exit 141)
+    # when `false` exits first (622).
+    stopped, exited, bare = "set -e; true | false", "exit 3; echo a | cat", "echo a | cat; exit 3"
     assert _staged_run(root, _tool(stopped), stages) == 1
     assert _staged_run(root, _tool(exited), stages) == 3
     assert _staged_run(root, _tool(bare), stages) == 3

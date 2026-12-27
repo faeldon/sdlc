@@ -2219,6 +2219,27 @@ PATCH_WORDS = "- [x] R1 (person, patch): say more\n"
 PATCH_LINE = "Patched (patch-1): R1: say more"
 
 
+def test_a_gate_rounds_paragraph_names_the_gate_not_the_person(tmp_path) -> None:
+    """622: a patch round the landing gate opened, its ask record holding no answers, kept lines
+    or directions, has a `Patched (patch-<k>):` paragraph naming the gate and the red record it
+    read, never the person; a round opened on the person's words keeps naming them."""
+    folder = tmp_path / "622-reopen-drafts"
+    (folder / "build").mkdir(parents=True)
+    base = f"BASE-TREE: {'a' * 40}\n"
+    gate = "OPENED-BY: train 2026-12-27T03:00Z\nCAUSE: gate\n"
+    gate += "GATE: 622-reopen-drafts/build/land-1.gate.md attempt 2\n" + base
+    factory.patch_path(folder, 1, "ask").write_text(gate, encoding="utf-8")
+    line = factory.landing._patched_line(folder, 1, factory.read_patch_ask(folder, 1))
+    assert line == (
+        "Patched (patch-1): the landing gate (622-reopen-drafts/build/land-1.gate.md attempt 2)"
+    ), line
+    assert "person" not in line
+    (folder / "decisions.md").write_text("# Decisions\n\n" + PATCH_WORDS, encoding="utf-8")
+    factory.patch_path(folder, 2, "ask").write_text("DIRECTION: R1\n" + base, encoding="utf-8")
+    line = factory.landing._patched_line(folder, 2, factory.read_patch_ask(folder, 2))
+    assert line == "Patched (patch-2): R1: say more", line
+
+
 def _patched_at_test(root: Path, capsys, monkeypatch, slug: str) -> Path:
     """A change at `stage: test` whose patch round 1, opened on the person's words `R1`, wrote
     `patched.txt` and ended `done`, before any landing commit: the 476 bug's shape (480). The base
