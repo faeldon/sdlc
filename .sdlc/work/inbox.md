@@ -8,16 +8,6 @@ Left undone by 614-train-patches-faults-together, carried forward when it landed
 See .sdlc/work/614-train-patches-faults-together/notes.md in its commit.
 Raised 2026-12-27.
 
-## [2026-12-27-20] [idea] The landing's yes runs the skills' cases
-
-`/sdlc-factory:land` runs a change's skills' cases before its question (`skills/land/cases.md`,
-Step 1), behind a prompt of their own, so a batch with cases in scope asks twice: once for the
-paid run, once to land. The landing's one yes should cover the run: the question shows the
-cases and their cap, the yes runs them, and the train goes on when they pass; a case that fails
-stops that change and shows it, so nothing lands on a failure nobody saw.
-Theme: landing
-Raised 2026-12-27.
-
 ## [2026-12-27-19] [nit] reword "the one place `factory.py` runs a `claude` session" to include `seed-spec`
 
 Left undone by 627-sweep-sees-live-sessions, filed as a nit when it landed: AGENTS.md and the factory README say `agent` is the one place `factory.py` runs a `claude` session, but `seed-spec` (`cmd_seed_spec()`) runs `claude -p` too. That predates this change, so the sentence is left as it was on that point.
@@ -28,24 +18,6 @@ Paths: AGENTS.md, plugins/factory/README.md
 Cost: S
 Value: low
 Raised by: 627-sweep-sees-live-sessions
-
-## [2026-12-27-21] [bug] A far-behind change's acceptance checks run twice at landing, behind two prompts
-
-`/sdlc-factory:land`'s Step 3 runs `factory.py accept` before `train --begin`, and `--begin` then
-brings a far-behind change up to date (`_bring_up_behind()`), so that run no longer covers the
-tree as it stands: `train --run` stops at its first `commit` ("needs accept run before its
-commit"), and the person approves `accept` a second time. A check that is a paid build bills
-twice. The checks should run once, on the tree that lands.
-
-How to see it: land a change `land-check` marks `behind`, with acceptance checks, and follow
-Step 3 as written; the loop stops at `commit`, naming `factory.py accept`. A far-behind change
-whose checks precheck had already `passed` stops the same way once brought up.
-
-Severity: med
-Paths: plugins/factory/skills/land/SKILL.md, plugins/factory/scripts/train.py
-Introduced by: 415-landing-follow-ups-ignore-retry-and-behind
-Theme: landing
-Origin: host
 
 ## [2026-12-27-23] [bug] Autopilot's landing runs acceptance checks before train --begin, so one far-behind change stops its whole train
 
@@ -63,3 +35,24 @@ Severity: med
 Paths: plugins/factory/scripts/autopilot.py
 Introduced by: 415-landing-follow-ups-ignore-retry-and-behind
 Theme: landing
+
+## [2026-12-27-24] [nit] name the change and way on in the all-left-out bring-up refusal
+
+Left undone by 632-landing-runs-once-on-the-yes, filed as a nit when it landed: When `train --begin` leaves out every change, a bring-up's refusal is said without its change's name or way on (`couldn't be brought up to date on main: …`), while a change left out over its skills' cases is said as `<NNN-slug>: <reason>: <way on>`; naming the change and way on for the bring-up too would make the two read alike.
+See .sdlc/work/632-landing-runs-once-on-the-yes/notes.md in its commit.
+
+Theme: style
+Paths: plugins/factory/scripts/train.py
+Cost: S
+Value: low
+Raised by: 632-landing-runs-once-on-the-yes
+
+## [2026-12-27-25] [nit] `unseen_cases()` matches result lines against the change's whole recorded block, not just the items under its `Skills' cases` head; restrict it with `block_items()`
+
+Raised by the security review of 632-landing-runs-once-on-the-yes, round 1: plugins/factory/scripts/landing.py:2935: `unseen_cases()` matches result lines against the change's whole recorded block, not just the items under its `Skills' cases` head; restrict it with `block_items()`
+
+Theme: robustness
+Paths: plugins/factory/scripts/landing.py
+Cost: S
+Value: med
+Raised by: 632-landing-runs-once-on-the-yes (contract)
