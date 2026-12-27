@@ -51,12 +51,6 @@ Left undone by 581-landing-yes-covers-patch-rounds, carried forward when it land
 See .sdlc/work/581-landing-yes-covers-patch-rounds/notes.md in its commit.
 Raised 2026-12-26.
 
-## [2026-12-26-26] [idea] move the land skill's commit-bullet dispositions to a side file
-
-Left undone by 581-landing-yes-covers-patch-rounds, carried forward when it landed: The land skill sits at 32,992 of its 33,000 bytes: the next addition to Step 3 needs another side file, or the `commit` bullet's disposition list moved to one.
-See .sdlc/work/581-landing-yes-covers-patch-rounds/notes.md in its commit.
-Raised 2026-12-26.
-
 ## [2026-12-26-37] [idea] A landing train patches independent faults at the same time
 
 When two live changes each have a fault the train can prove without a bisect (596's R24), and their
