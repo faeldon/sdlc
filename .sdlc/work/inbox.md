@@ -69,16 +69,6 @@ Left undone by 610-trust-what-is-committed-and-trusted, carried forward when it 
 See .sdlc/work/610-trust-what-is-committed-and-trusted/notes.md in its commit.
 Raised 2026-12-26.
 
-## [2026-12-27-6] [idea] The retrospective times patch-round gates, slow gates and each acceptance check
-
-The retrospective reports medians and trends for round and landing gate times, but not for every
-timed check. Patch-round gates (`build/patch-<k>.gate.md`) record `Seconds:` that `gate_kind()`
-never reads, the slow gate (`land-<n>.build.md`) appears only in the summed `Sdlc-Use` build line,
-and each acceptance check's seconds in `land-accept.md` aren't read at all. Reading all three
-would show whether patching, building or checking is what's getting slower.
-Theme: retro
-Raised 2026-12-27.
-
 ## [2026-12-27-2] [nit] `_fault_refusal` checks each `EVIDENCE:` line with `line not in tail`, a substring test.
 
 Raised by the code review of 596-marshal-plans-the-train, round 1: plugins/factory/scripts/train.py:2332: `_fault_refusal` checks each `EVIDENCE:` line with `line not in tail`, a substring test. A very short line such as `error` passes the "word for word" check and also matches the evidence's own-gate-record test. Require the evidence to match a whole output line, or set a minimum length.
