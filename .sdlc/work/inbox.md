@@ -14,12 +14,6 @@ Left undone by 624-agent-sessions-weighed, carried forward when it landed: [idea
 See .sdlc/work/624-agent-sessions-weighed/notes.md in its commit.
 Raised 2026-12-27.
 
-## [2026-12-27-16] [idea] tune lists autopilot's signal-kind and pushed/stacked risk weights
-
-Left undone by 616-factory-tunes-its-settings, carried forward when it landed: `tune` lists `autopilot.risk_weights.<k>` for `RISK_WEIGHTS`' keys alone, as R2 says, but `autopilot_config()` also takes a weight for every landing signal kind (`RISK_OTHER` by default) and for the `pushed` and `stacked` factors (`RISK_FACTORS`). A host setting one of those sees no key for it in `tune`. Listing them would need R2 widened.
-See .sdlc/work/616-factory-tunes-its-settings/notes.md in its commit.
-Raised 2026-12-27.
-
 ## [2026-12-27-17] [idea] The factory's tune and the retrospective point to each other's tune
 
 Left undone by 625-tunes-are-pointed-to, which shipped the retrospective's pointer to `/sdlc:setup tune` alone, since `/sdlc-factory:tune` (616) wasn't on its base. `/sdlc-factory:tune` should end its report by naming `/sdlc:setup tune` when `sdlc.py tune` holds figures for the core keys that shape a factory run (`commands.check`, `commands.round_check`, `commands.land_rest`, `[review] sensitive`), saying which, read through `sdlc-path` and never editing `.sdlc/config.toml`. The retrospective's process pass should name `/sdlc-factory:tune` too when the setting its figures argue against is a `.sdlc/factory.toml` key.

@@ -1,4 +1,0 @@
-d8bf87e062cbdac3a1e944fe6745a0410ac085951e25b1d52ffd796c0c9b2b80  plugins/factory/README.md
-927241d44ae16f9e10c178a6469029cc2a003b009f8f1fc2ff8584f00042c311  plugins/factory/scripts/autopilot.py
-db08b15396fd02b1560aa1d4d424cd26927c2de5a86a12a397adc980fd1ec913  plugins/factory/scripts/tuning.py
-d3bbf85cdb460f150761bef7a3d5085ebbea3b834bfae5366c6e8b0104e2c678  tests/test_factory_tune.py
