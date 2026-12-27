@@ -3271,11 +3271,13 @@ def _land_commit(
     return None
 
 
-def _status_entries(root: Path) -> list[tuple[str, str]] | None:
+def _status_entries(root: Path, olds: bool = False) -> list[tuple[str, str]] | None:
     """Each entry `git status --porcelain -z --untracked-files=all` prints for `root`, as its
     two-letter `XY` code and its path, read as git printed it: never through `_git()`, whose strip
     takes the first entry's leading space (` M path`) and so a character of its path. A rename's
-    old path is skipped. None when git fails."""
+    or copy's old path is skipped, or, with `olds`, listed after the new one under the same code:
+    a put-back's left edits (634 D2), so the old path's staged deletion is never committed. None
+    when git fails."""
     code, out = factory._git_call(
         root, ("status", "--porcelain", "-z", "--untracked-files=all"), "z"
     )
@@ -3289,6 +3291,8 @@ def _status_entries(root: Path) -> list[tuple[str, str]] | None:
             found.append((entry[:2], entry[3:]))
             if entry[0] in "RC":
                 i += 1
+                if olds and i < len(entries) and entries[i]:
+                    found.append((entry[:2], entries[i]))
         i += 1
     return found
 
@@ -3299,24 +3303,36 @@ def _z_listing(root: Path, *args: str) -> list[str] | None:
     return factory._git_z(root, *args)
 
 
+def _counted_dirty(root: Path, folder: Path, entries: list[tuple[str, str]]) -> list[str]:
+    """The paths `entries` (`_status_entries()`) name as uncommitted in worktree `root`, but an
+    untracked one outside change `folder` that the base branch ignores (`_base_ignored()`, 405):
+    it can never land, and stays where it is. A tracked one always counts."""
+    ignored = _base_ignored(root, untracked_outside(entries, root, folder))
+    return [p for xy, p in entries if not (xy == "??" and p in ignored)]
+
+
 def _amend_record(
-    root: Path, folder: Path, also: list[str] = (), message: str | None = None
+    root: Path,
+    folder: Path,
+    also: list[str] = (),
+    message: str | None = None,
+    leave: list[str] = (),
 ) -> str | None:
     """The landing's own record (its gate, its review, a resolved conflict's marker, the run's
     costs), written after the change's commit, amended into that commit, so the change lands as
     one commit, and `sdlc.py base` and `close` find the worktree clean. Why not, or None: anything
     dirty outside the change's folder is not the landing's, and is refused, but the paths `also`
     names: a done patch round's paths on a change a train put back (456 R18), staged with the
-    record. An
-    untracked path outside the folder that the base branch ignores is not counted at all
-    (`_base_ignored()`, 405): it can never land, and stays where it is. A tracked one always
-    counts. With `message`, the commit's message becomes it in the same amend, or in one of its
-    own with nothing to amend in (`_landed_gate()`, 484 R11)."""
-    entries = _status_entries(root)
+    record; and the paths `leave` names: a put-back's left edits (634 R9), neither refused nor
+    committed, alone making no amend, and unstaged first where git had them staged; with `leave`,
+    a rename's or copy's old path counts as a path of its own (634 D2), so its staged deletion is
+    left out too. An untracked path the base branch ignores is not counted at all
+    (`_counted_dirty()`). With `message`, the commit's message becomes it in the same amend, or in
+    one of its own with nothing to amend in (`_landed_gate()`, 484 R11)."""
+    entries = _status_entries(root, olds=bool(leave))
     if entries is None:
         return "git status couldn't be read"
-    ignored = _base_ignored(root, untracked_outside(entries, root, folder))
-    dirty = [p for xy, p in entries if not (xy == "??" and p in ignored)]
+    dirty = [p for p in _counted_dirty(root, folder, entries) if p not in leave]
     rel = folder.relative_to(root).as_posix() + "/"
     stray = [p for p in dirty if not p.startswith(rel) and p not in also]
     if stray:
@@ -3324,6 +3340,10 @@ def _amend_record(
     said = factory._git(root, "log", "-1", "--format=%B") if dirty or message else ""
     if (dirty or message) and f"\n{factory.run_records.LANDED}: " not in "\n" + (said or ""):
         return "HEAD isn't the landing's commit, so its record has nothing to be amended into"
+    staged = [p for xy, p in entries if p in leave and xy[0] not in " ?"]
+    unstage = ["--literal-pathspecs", "restore", "--staged", "--", *staged]
+    if dirty and staged and _git_run(root, unstage).returncode:
+        return f"git couldn't unstage {', '.join(staged)}, which the amend must leave out"
     if message:
         if dirty:
             _stage(root, rel, *also)

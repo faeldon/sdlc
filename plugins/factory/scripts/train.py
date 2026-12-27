@@ -24,10 +24,12 @@ a change alone on the base whose round gate passed on the tree that lands reuses
 the base branch's `[commands] build` runs once at the tip when a change calls for it
 (`build_due()`). A red tip is bisected by prefix, and the change at fault ejected (`--eject`) back
 to its pre-train commit by `git reset --keep`, its landing records amended into its commit first
-through `factory.landing._amend_record()`. Where the base branch names `[commands]
-bisect_check`, a bisected prefix runs it in `check`'s place, told the tip's red record
-(`bisect_for()`, 564); its verdict counts only below the tip and for the red it was told, and its
-pass never covers a change (`covers()`), so the tip, and whatever lands, is gated by `check`.
+through `factory.landing._amend_record()`, and what is left uncommitted outside its folder kept
+uncommitted on top or, where it won't apply there, nothing moved (`_put_back()`, 634). Where the
+base branch names `[commands] bisect_check`, a bisected prefix runs it in `check`'s place, told
+the tip's red record (`bisect_for()`, 564); its verdict counts only below the tip and for the red
+it was told, and its pass never covers a change (`covers()`), so the tip, and whatever lands, is
+gated by `check`.
 
 The marshal (596): with two or more changes live, the reading names the step `marshal` where a
 fixed rule can't see across changes (the order before anything stacks, a second patch round, a
@@ -410,41 +412,66 @@ def _landing_commit(tree: Path, name: str) -> str | None:
 
 
 def _put_back(
-    tree: Path, folder: Path, mine: dict, began: str | None = None
-) -> tuple[str | None, str | None]:
+    tree: Path, folder: Path, mine: dict, began: str | None = None, save=None
+) -> tuple[str | None, str | None, dict | None]:
     """A change's branch back at its pre-train commit (`_back_to()`: before `train --begin` moved
     it, 422), `git reset --keep`, its records from the
     train's attempt (the gate files, its landing round, its steps) checked out into its folder
-    for the caller to record over and amend in: the undo, and why it couldn't. The patch rounds
+    for the caller to record over and amend in: the undo, why it couldn't, and what became of the
+    left edits (`{"tree", "paths"}` when carried, else None). The patch rounds
     the train begun at `began` ran on it keep their code (581 R15): a running one recorded
-    stopped first, its edits left where they are; one done but not yet amended in refused, for
+    stopped first; one done but not yet amended in refused, for
     `patch-end` to amend first; and each done one's diff carried onto the pre-train commit
     (`_round_diffs()`, `_carry_rounds()`), checked first, so where one won't apply nothing is
-    reset."""
+    reset. The left edits (634), what is uncommitted outside the folder (`_stray_paths()`: a
+    running or stopped round's, or anyone's), are kept uncommitted on the pre-train commit: their
+    diff checked to apply after the done rounds', the undo (`put_back_from`) written by `save`
+    before anything moves, the paths cleared for the reset and the carry and applied again after,
+    and written back from their tree where git refuses a step between (`_give_back()`)."""
     if factory._rebasing(tree):
         factory._git(tree, "rebase", "--abort")
     if began and (why := factory.patch_round.stop_train_round(tree, folder, PUT_BACK_WHY)):
-        return None, why
+        return None, why, None
     head = factory._git(tree, "rev-parse", "HEAD") or ""
     back = _back_to(mine)
     if not back or head == back:
-        return None, None
+        return None, None, None
     rounds = factory.patch_round.train_rounds(tree, folder, began)
+    left = _stray_paths(tree, folder)
+    if left is None:
+        return None, "git status couldn't be read", None
     with tempfile.TemporaryDirectory() as tmp:
-        patches, why = _round_diffs(tree, folder, rounds, back, Path(tmp))
+        edits = diff = None
+        if left:
+            edits = factory.worktree_tree(tree)
+            if not edits:
+                return None, "git couldn't keep the edits outside its folder as a tree", None
+            diff, why = _left_diff(tree, head, edits, left, Path(tmp))
+            if why:
+                return None, why, None
+        patches, why = _round_diffs(tree, folder, rounds, back, Path(tmp), (diff, left))
         if why:
-            return None, why
+            return None, why, None
         if open_ := sorted(set(rounds) & set(factory.patch_round.patch_unamended(tree, folder))):
             # Only between `patch-end`'s two commands: its `land --patched` amends it first.
             return None, (f"patch round {open_[0]} is done but not yet amended in: run train, "
                           "whose patch-end step amends it, then put the change back")  # fmt: skip
-        factory.landing._amend_record(
-            tree, folder
-        )  # dirty records into the stacked commit, so the reset is clean
+        if left:
+            mine["put_back_from"] = {"commit": head, "tree": edits, "paths": left}
+            if save:
+                save()
+        # Dirty records into the stacked commit, so the reset is clean.
+        if why := factory.landing._amend_record(tree, folder, leave=left):
+            return None, why, None
         kept = factory._git(tree, "rev-parse", "HEAD") or head
+        index = _index_entries(tree, left) if left else []
+        if left and (why := _clear(tree, kept, left)):
+            return None, _give_back(tree, edits, left, index, why), None
         done = factory.landing._git_run(tree, ["reset", "-q", "--keep", back])
         if done.returncode:
-            return None, f"git reset --keep {back[:12]} refused: {done.stderr.strip()[-300:]}"
+            why = f"git reset --keep {back[:12]} refused: {done.stderr.strip()[-300:]}"
+            return None, _give_back(tree, edits, left, index, why) if left else why, None
+        undo = f"git reset --keep {kept}"
         rel = folder.relative_to(tree).as_posix()
         factory._git(tree, "checkout", "-q", kept, "--", rel)
         marker = folder / "runs" / "land-resolved"
@@ -454,8 +481,111 @@ def _put_back(
                 marker.unlink()  # the resolution it names went with the stacked commit
         if patches and (why := _carry_rounds(tree, kept, patches)):
             # Checked to apply, so only git itself refuses here: the stacked commit is the undo.
-            return f"git reset --keep {kept}", f"{why}: git reset --keep {kept[:12]} restores it"
-    return f"git reset --keep {kept}", None
+            why = f"{why}: git reset --keep {kept[:12]} restores it"
+            return undo, _give_back(tree, edits, left, index, why) if left else why, None
+        if left and (why := _reapply(tree, diff, left)):
+            return undo, _give_back(tree, edits, left, index, why), None
+    return undo, None, {"tree": edits, "paths": left} if left else None
+
+
+def _stray_paths(tree: Path, folder: Path) -> list[str] | None:
+    """Each path uncommitted outside change `folder` in worktree `tree`, sorted, counted as
+    `landing._amend_record()` counts the ones it refuses (`_counted_dirty()`): what a put-back
+    finds a train round, or anyone, left there (634), a rename's or copy's old path among them
+    (D2). None when git status can't be read."""
+    entries = factory.landing._status_entries(tree, olds=True)
+    if entries is None:
+        return None
+    rel = folder.relative_to(tree).as_posix() + "/"
+    counted = factory.landing._counted_dirty(tree, folder, entries)
+    return sorted(p for p in counted if not p.startswith(rel))
+
+
+def _left_diff(
+    tree: Path, head: str, edits: str, left: list[str], tmp: Path
+) -> tuple[Path | None, str | None]:
+    """The left edits' diff (634): stacked commit `head` to the worktree's tree `edits` at the
+    paths `left`, binary, written into `tmp`; None for one that changed nothing. Or why not."""
+    diff = factory.landing._git_run(
+        tree, ["--literal-pathspecs", "diff", "--binary", head, edits, "--", *left], binary=True
+    )
+    if diff.returncode:
+        return None, "git couldn't read the diff of the edits outside its folder"
+    if not diff.stdout.strip():
+        return None, None
+    path = tmp / "left.diff"
+    path.write_bytes(diff.stdout)
+    return path, None
+
+
+def _index_entries(tree: Path, paths: list[str]) -> list[str]:
+    """The index's entries at `paths`, as `git ls-files -s` prints them, for `_give_back()`."""
+    return factory._git_z(tree, "--literal-pathspecs", "ls-files", "-s", "-z", "--", *paths) or []
+
+
+def _clear(tree: Path, kept: str, left: list[str]) -> str | None:
+    """Each left path back to its content in commit `kept`, removed where `kept` lacks it, in the
+    index and the worktree, so `reset --keep` and a done round's `apply --index` find them clean
+    (634). Why git refused, or None."""
+    git = factory.landing._git_run
+    held = factory._git_z(tree, "--literal-pathspecs", "ls-tree", "-z", "--name-only", kept, "--",
+                          *left)  # fmt: skip
+    if held is None:
+        return f"git couldn't read {kept[:12]}'s copy of the edits outside its folder"
+    present = [p for p in left if p in held]
+    absent = [p for p in left if p not in held]
+    if present and git(tree, ["--literal-pathspecs", "checkout", "-q", kept, "--", *present]
+                       ).returncode:  # fmt: skip
+        return "git couldn't clear the edits outside its folder"
+    if absent and git(tree, ["--literal-pathspecs", "rm", "-q", "--cached", "--ignore-unmatch",
+                             "--", *absent]).returncode:  # fmt: skip
+        return "git couldn't clear the edits outside its folder"
+    for p in absent:
+        (tree / p).unlink(missing_ok=True)
+    return None
+
+
+def _reapply(tree: Path, diff: Path | None, left: list[str]) -> str | None:
+    """The left edits' diff applied three-way on the put-back commit, then unstaged, so they are
+    worktree edits alone and the caller's amend leaves them out (634). Unstaged by `reset --
+    <paths>`, which writes the index at those paths alone and, unlike `restore --staged`, passes
+    over a path neither HEAD nor the index holds. Why git refused, or None."""
+    git = factory.landing._git_run
+    if diff is not None:
+        done = git(tree, ["apply", "--3way", str(diff)])
+        if done.returncode:
+            return ("the edits outside its folder won't apply again: "
+                    + (done.stderr or done.stdout).strip()[-300:])  # fmt: skip
+    done = git(tree, ["--literal-pathspecs", "reset", "-q", "--", *left])
+    return "git couldn't unstage the edits outside its folder" if done.returncode else None
+
+
+def _give_back(tree: Path, edits: str, left: list[str], index: list[str], why: str) -> str:
+    """After git refused a put-back step once the left paths were cleared: each written back from
+    the worktree's tree `edits`, removed where it lacks one, and the index at those paths as it
+    was (`index`, `_index_entries()`), so the edits stand as they began (634 R7). `why`, naming
+    the tree and the paths, and whether giving them back failed."""
+    git = factory.landing._git_run
+    named = f"{why}; the edits outside its folder ({', '.join(left)}) are kept in tree {edits}"
+    held = factory._git_z(tree, "--literal-pathspecs", "ls-tree", "-z", "--name-only", edits, "--",
+                          *left)  # fmt: skip
+    if held is None:
+        return f"{named}, and git couldn't read it to give them back"
+    present = [p for p in left if p in held]
+    failed = bool(present) and bool(
+        git(tree, ["--literal-pathspecs", "checkout", "-q", edits, "--", *present]).returncode
+    )
+    for p in left:
+        if p not in held:
+            (tree / p).unlink(missing_ok=True)
+    indexed = {e.split("\t", 1)[1] for e in index}
+    if unindexed := [p for p in left if p not in indexed]:
+        failed |= bool(git(tree, ["--literal-pathspecs", "rm", "-q", "--cached", "--ignore-unmatch",
+                                  "--", *unindexed]).returncode)  # fmt: skip
+    if index:
+        entries = "".join(f"{e}\0" for e in index)
+        failed |= bool(git(tree, ["update-index", "-z", "--index-info"], input=entries).returncode)
+    return f"{named}, and git couldn't give them all back" if failed else named
 
 
 def _carry_rounds(tree: Path, kept: str, patches: list[tuple[int, Path]]) -> str | None:
@@ -488,15 +618,22 @@ PUT_BACK_WHY = "the landing train put the change back"
 
 
 def _round_diffs(
-    tree: Path, folder: Path, rounds: dict[int, dict], back: str, tmp: Path
+    tree: Path,
+    folder: Path,
+    rounds: dict[int, dict],
+    back: str,
+    tmp: Path,
+    left: tuple[Path | None, list[str]] = (None, []),
 ) -> tuple[list[tuple[int, Path]], str | None]:
     """Each done patch round of `rounds` (a train's), oldest first, as `(round, file)`:
     its diff from its ask's `BASE-TREE` to its done record's `DONE-TREE`, outside the change
     folders, written into `tmp`; one that changed nothing left out. Each round's own diff, by
     581's D1, in place of R15's diff from the first train round's `BASE-TREE` to the stacked tip:
     so a change below it, or a move of the base, isn't carried with it. All checked to apply
-    three-way on `back` in an index of their own, so a put back that can't carry them resets
-    nothing. Or why not, naming the rounds."""
+    three-way on `back` in an index of their own, and after them the left edits' diff, `left` as
+    `(file, paths)` (`_left_diff()`, 634), so a put back that can't carry them resets nothing.
+    Or why not, naming the rounds, or the left paths and the way on (R6)."""
+    left_diff, paths = left
     work = factory.work_rel(tree)
     out: list[tuple[int, Path]] = []
     for k in sorted(set(factory.done_patches(tree, folder)) & set(rounds)):
@@ -513,19 +650,28 @@ def _round_diffs(
             path = tmp / f"patch-{k}.diff"
             path.write_bytes(diff.stdout)
             out.append((k, path))
-    if not out:
+    if not out and left_diff is None:
         return [], None
     env = {"GIT_INDEX_FILE": str(tmp / "index")}
     git = factory.landing._git_run
     named = ", ".join(f"patch-{k}" for k, _ in out)
     if git(tree, ["read-tree", back], env=env).returncode:
-        return [], f"git couldn't read {back[:12]} to carry patch rounds {named} onto"
+        what = f"patch rounds {named}" if out else "the edits outside its folder"
+        return [], f"git couldn't read {back[:12]} to carry {what} onto"
     for k, path in out:
         done = git(tree, ["apply", "--cached", "--3way", str(path)], env=env)
         if done.returncode:
             said = (done.stderr or done.stdout).strip()[-300:]
             return [], (f"the train's patch rounds ({named}) won't apply to its pre-train commit "
                         f"{back[:12]}: patch-{k}: {said}")  # fmt: skip
+    if left_diff is not None:
+        done = git(tree, ["apply", "--cached", "--3way", str(left_diff)], env=env)
+        if done.returncode:
+            said = (done.stderr or done.stdout).strip()[-300:]
+            num = folder.name.split("-")[0]
+            return [], (f"the edits left uncommitted outside its folder ({', '.join(paths)}) "
+                        f"won't apply to its pre-train commit {back[:12]}: {said}: discard or "
+                        f"change them in {tree}, then run train --eject {num} again")  # fmt: skip
     return out, None
 
 
@@ -565,7 +711,9 @@ def cmd_train(
     amended in (its kept resolution with them on a gate's fault, removed on any other, and an
     unmade fix a state from before 456 stored carried, `runs/land-fix-carried`, 400 R2, 456 R21),
     and the rest re-stack; `--stop` puts every change not landed back, each such fix carried the
-    same way, and ends the train (R11).
+    same way, and ends the train (R11). Each says, as `edits`, what became of the edits left
+    uncommitted outside a change's folder: carried uncommitted onto its pre-train commit (their
+    tree and paths), or None for none (634 R8).
     `--run` takes the steps itself until `done` or a stop (`_run_loop()`), holding the run lock;
     `--cancel` asks a running loop to stop after the step in flight. While a loop runs, `--run`,
     `--begin`, `--eject` and `--stop` refuse and the plain reading says `running`, writing
@@ -2389,8 +2537,10 @@ def _train_eject(main: Path, state: dict, ident: str) -> int:
     tree = Path(mine["worktree"])
     folder = tree / factory.work_rel(tree) / name
     out = {"change": name, "state": "ejected", "reason": reason, "cause": cause, "undo": None,
-           "problems": []}  # fmt: skip
-    undo, why = _put_back(tree, folder, mine, state.get("began"))
+           "edits": None, "problems": []}  # fmt: skip
+    undo, why, edits = _put_back(
+        tree, folder, mine, state.get("began"), lambda: write_train(main, state)
+    )
     if why:
         return factory.emit(
             {**out, "state": "refused", "refusals": [f"couldn't put {name} back: {why}"]}, 1
@@ -2405,15 +2555,22 @@ def _train_eject(main: Path, state: dict, ident: str) -> int:
         if problem := _record_ejection(folder, cause, state.get("began")):
             out["problems"].append(problem)
         factory.landing._write_train_record(tree, folder, state, name)
-        factory.landing._amend_record(tree, folder)
+        if problem := _amend_left(tree, folder, edits):
+            out["problems"].append(problem)
     first = train_live(state)[0] == name
     mine.update(ejected=reason, stacked=None, stacking=None, fault=None, fault_cause=None,
                 failed=None, failed_print=None, failed_in_rebase=None, retried=None,
                 conflict=None, replayed=None)  # fmt: skip
     state["ejections"].append({"change": name, "reason": reason, "cause": cause, "first": first})
     write_train(main, state)
-    out.update(undo=undo, head=(factory._git(tree, "rev-parse", "HEAD") or "")[:12])
+    out.update(undo=undo, edits=edits, head=(factory._git(tree, "rev-parse", "HEAD") or "")[:12])
     return factory.emit(out)
+
+
+def _amend_left(tree: Path, folder: Path, edits: dict | None) -> str | None:
+    """An eject's or a stop's amend of its own records after the put-back (634 R1), leaving the
+    edits the put-back carried (`edits`, R8) where they are (R9): what git said, or None."""
+    return factory.landing._amend_record(tree, folder, leave=(edits or {}).get("paths") or [])
 
 
 def _train_stop(main: Path, state: dict) -> int:
@@ -2426,7 +2583,9 @@ def _train_stop(main: Path, state: dict) -> int:
             problems.append(f"{name}'s worktree is gone")
             continue
         folder = tree / factory.work_rel(tree) / name
-        undo, why = _put_back(tree, folder, mine, state.get("began"))
+        undo, why, edits = _put_back(
+            tree, folder, mine, state.get("began"), lambda: write_train(main, state)
+        )
         if why:
             problems.append(f"couldn't put {name} back: {why}")
             continue
@@ -2436,8 +2595,9 @@ def _train_stop(main: Path, state: dict) -> int:
             factory._record_land(tree, folder, "stop", [f"the train stopped: {reason}"])
             if problem := _record_ejection(folder, "stop", state.get("began")):
                 problems.append(f"{name}: {problem}")
-            factory.landing._amend_record(tree, folder)
-        entry = {"change": name, "undo": undo,
+            if problem := _amend_left(tree, folder, edits):
+                problems.append(f"{name}: {problem}")
+        entry = {"change": name, "undo": undo, "edits": edits,
                  "head": (factory._git(tree, "rev-parse", "HEAD") or "")[:12]}  # fmt: skip
         # A move the put-back couldn't undo, offered to the person only while the work is still
         # uncommitted (422): once a landing commit holds it, a reset to before the move would

@@ -70,7 +70,11 @@ for, and this skill runs that one command, then the loop again in the background
   Its branch goes back to its pre-train commit with the reason amended in, as for a gate's
   ejection, carrying the code of each patch round the train ran on it; where that code won't
   apply to the pre-train commit, `--eject` refuses, naming the rounds, and the branch stays where
-  it was. Every put-back keeps the landing's records and the train's patch rounds, and a patch
+  it was. A running or stopped round's edits, and anything else uncommitted outside the change's
+  folder, come back uncommitted on the pre-train commit, never committed (the output's `edits`
+  names their tree and paths); where they won't apply there, `--eject` refuses naming each path,
+  nothing moved, for the person to keep or discard them in the worktree before this step runs
+  again. Every put-back keeps the landing's records and the train's patch rounds, and a patch
   round built since the change's own commit is amended into it at its next `commit`. A `cause` `patch` has these two ways on and no other: leave it out and go on, then
   `/sdlc-factory:build <NNN>` opens the person's own patch round on it; or `train --stop`. The
   train never opens another round on it. A `cause` `refusal` reads `eject` only while nothing

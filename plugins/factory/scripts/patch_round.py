@@ -829,7 +829,8 @@ def open_train_round(
 
 def stop_train_round(root: Path, folder: Path, why: str) -> str | None:
     """A train round still running on change `folder`, recorded `stop` with `why` before the train
-    puts the change back (581 R15): its edits are left where they are. Why it couldn't, or None."""
+    puts the change back (581 R15): its edits are left where they are, for the put-back to carry
+    uncommitted (`train._put_back()`, 634). Why it couldn't, or None."""
     state = factory.patch_state(root, folder)
     if not state or state["state"] != "running":
         return None

@@ -2251,9 +2251,9 @@ def test_resolve_continue_reads_status_once(tmp_path, capsys, monkeypatch) -> No
     calls: list[Path] = []
     real = factory.landing._status_entries
 
-    def counted(root: Path):
+    def counted(root: Path, olds: bool = False):
         calls.append(root)
-        return real(root)
+        return real(root, olds)
 
     monkeypatch.setattr(factory.landing, "_status_entries", counted)
     monkeypatch.setattr(factory.train, "_worktree_print", lambda tree, folder: "a print")
@@ -2284,7 +2284,7 @@ def test_resolve_continue_refuses_when_status_cant_be_read(tmp_path, capsys, mon
     drive_train(factory, root, capsys, until=lambda o: o.get("next") == "resolve")
     tree = trees[1]
     _resolving(tree, ["README.md"])
-    monkeypatch.setattr(factory.landing, "_status_entries", lambda root: None)
+    monkeypatch.setattr(factory.landing, "_status_entries", lambda root, olds=False: None)
     code, out = _run(capsys, factory.train.cmd_resolve, tree, "002", True)
     assert code == 1 and out["refusals"][0] == "git status failed in the change's worktree", out
     assert factory._rebasing(tree), "the rebase was never continued"
@@ -3557,7 +3557,7 @@ def test_the_worktree_print_is_none_when_a_listed_file_is_gone(tmp_path, monkeyp
     root = _repo(tmp_path, "true")
     tree = _ready(root, "lone", {"lone.txt": "lone\n"})
     entries = [*factory.landing._status_entries(tree), ("??", "gone.txt")]
-    monkeypatch.setattr(factory.landing, "_status_entries", lambda root: entries)
+    monkeypatch.setattr(factory.landing, "_status_entries", lambda root, olds=False: entries)
     assert factory.train._worktree_print(tree, _folder(tree)) is None
 
 
@@ -6648,8 +6648,9 @@ COMPARED = ("next", "change", "state", "verdict", "refusals")
 # branch's `round_check` and `round_remote` in every `load_config()` (the wide room), 533 once that
 # reading is kept a commit a process (`_base_file()`) and shown with the argv the base's other
 # readers give, the bound that exactly. 546 with the marshal's plan and its call on the red tip
-# (596), each reply read and its checked record vouched, the bound that exactly.
-TRAIN_GIT_BOUND = 546
+# (596), each reply read and its checked record vouched, the bound that exactly. 547 with the
+# put-back's one `git status` for the edits left outside the ejected change's folder (634).
+TRAIN_GIT_BOUND = 547
 
 
 @needs_uv
@@ -7499,13 +7500,25 @@ def test_a_put_back_keeps_the_train_s_patches(tmp_path, capsys) -> None:
     root, trees = _red_middle(other)
     _begin(root, capsys, "person")
     drive_train(factory, root, capsys, until=lambda r: r["next"] == "patch-check")
-    (trees[1] / "bb.txt").write_text("bb\nmid-round\n", encoding="utf-8")
+    bb = trees[1]
+    pre = json.loads(_state_file(root).read_text(encoding="utf-8"))["changes"][bb.name]["pre"]
+    (bb / "bb.txt").write_text("bb\nmid-round\n", encoding="utf-8")
     code, out = _run(capsys, factory.train.cmd_train, root, stop=True)
     assert code == 0, out
-    folder = _folder(trees[1])
-    now = factory.patch_state(trees[1], folder)
+    # 634 R2, R4, R8: back on its pre-train commit, the round's edit kept and never committed.
+    assert not [p for p in out["problems"] if bb.name in p], out["problems"]
+    folder = _folder(bb)
+    now = factory.patch_state(bb, folder)
     assert (now["state"], now["why"]) == ("stopped", factory.train.PUT_BACK_WHY), now
-    assert (trees[1] / "bb.txt").read_text(encoding="utf-8") == "bb\nmid-round\n", "kept"
+    assert (bb / "bb.txt").read_text(encoding="utf-8") == "bb\nmid-round\n", "kept"
+    assert _git(bb, "rev-parse", "HEAD~1") == _git(bb, "rev-parse", f"{pre}~1"), "on its old base"
+    assert _git(bb, "show", "HEAD:bb.txt") == _git(bb, "show", f"{pre}:bb.txt")
+    assert _git(bb, "status", "--porcelain") == "M bb.txt", "the round's edit alone, uncommitted"
+    assert "Patched (patch-1): " not in _git(bb, "log", "-1", "--format=%B")
+    entry = next(e for e in out["put_back"] if e["change"] == bb.name)
+    assert entry["edits"]["paths"] == ["bb.txt"], entry
+    assert _git(bb, "show", f"{entry['edits']['tree']}:bb.txt") == "bb\nmid-round"
+    assert all(e["edits"] is None for e in out["put_back"] if e["change"] != bb.name), out
 
 
 def _clashing(tree: Path, folder: Path, k: int, reading: dict) -> str:
@@ -7537,6 +7550,262 @@ def test_a_put_back_that_cannot_carry_them_refuses(tmp_path, capsys) -> None:
     code, out = _run(capsys, factory.train.cmd_train, root, stop=True)
     assert any("won't apply" in p for p in out["problems"]), out
     assert _git(trees[1], "rev-parse", "HEAD") == head, "nothing reset"
+
+
+# ------------------------------------------- a put-back keeps a stopped round's edits (634)
+
+
+def _pre_of(root: Path, name: str) -> str:
+    return json.loads(_state_file(root).read_text(encoding="utf-8"))["changes"][name]["pre"]
+
+
+@needs_uv
+def test_a_put_back_reads_the_record_s_refusal(tmp_path, capsys, monkeypatch, ejecting) -> None:
+    """634 R1: a refusal of the put-back's own amend of the records is its `why`, nothing reset:
+    `--eject` exits 1 with its words, `--stop` lists it as a problem. One from the eject's or the
+    stop's own amend after the move is in that command's `problems`."""
+    refused = "uncommitted outside the change's folder: stand-in.txt"
+    real = factory.landing._amend_record
+
+    def refusing(*args, **kwargs):
+        return refused
+
+    root, trees = _red_middle(tmp_path)
+    name = trees[1].name
+    _begin(root, capsys, "person")
+    drive_train(factory, root, capsys, until=lambda r: r["next"] == "eject")
+    head = _git(trees[1], "rev-parse", "HEAD")
+    monkeypatch.setattr(factory.landing, "_amend_record", refusing)
+    code, out = _run(capsys, factory.train.cmd_train, root, eject=name)
+    assert code == 1 and refused in out["refusals"][0], out
+    assert _git(trees[1], "rev-parse", "HEAD") == head, "nothing reset"
+    code, out = _run(capsys, factory.train.cmd_train, root, stop=True)
+    assert any(name in p and refused in p for p in out["problems"]), out
+    assert _git(trees[1], "rev-parse", "HEAD") == head, "nothing reset"
+
+    def after_the_move(*args, **kwargs):
+        if sys._getframe(1).f_code.co_name != "_put_back":
+            return refused
+        return real(*args, **kwargs)
+
+    for way in ("eject", "stop"):
+        monkeypatch.setattr(factory.landing, "_amend_record", real)
+        where = tmp_path / way
+        where.mkdir()
+        root, trees = _red_middle(where)
+        name = trees[1].name
+        _begin(root, capsys, "person")
+        drive_train(factory, root, capsys, until=lambda r: r["next"] == "eject")
+        monkeypatch.setattr(factory.landing, "_amend_record", after_the_move)
+        kwargs = {"eject": name} if way == "eject" else {"stop": True}
+        code, out = _run(capsys, factory.train.cmd_train, root, **kwargs)
+        assert code == 0, out
+        assert any(refused in p for p in out["problems"]), (way, out)
+        pre = _pre_of(root, name) if way == "eject" else None
+        if pre:
+            assert _git(trees[1], "rev-parse", "HEAD~1") == _git(trees[1], "rev-parse", f"{pre}~1")
+
+
+def _stopping_halfway(tree: Path, folder: Path, k: int, reading: dict) -> str:
+    """A builder that edits the change's own file, then raises a decision, so its round stops."""
+    (tree / "bb.txt").write_text("bb\nhalf-made\n", encoding="utf-8")
+    return "Can't.\n\n- DECISION: [blocking] Keep bad.txt?\n\n## Evidence\n\n$ true\nexit: 0\n"
+
+
+@needs_uv
+def test_an_eject_carries_a_stopped_round_s_edits(tmp_path, capsys) -> None:
+    """634 R3, R4, R8: `--eject` of a change whose train round stopped with an edit outside its
+    folder puts it back on its pre-train commit, the edit kept uncommitted and never in a commit,
+    its ejection records amended in, so the edit is the one path left dirty."""
+    root, trees = _red_middle(tmp_path)
+    bb = trees[1]
+    _begin(root, capsys, "person")
+    readings = drive_train(
+        factory, root, capsys, builder=_stopping_halfway, until=lambda r: r["next"] == "eject"
+    )
+    assert readings[-1]["change"] == bb.name, readings[-1]
+    pre = _pre_of(root, bb.name)
+    code, out = _run(capsys, factory.train.cmd_train, root, eject=bb.name)
+    assert (code, out["state"]) == (0, "ejected"), out
+    assert _git(bb, "rev-parse", "HEAD~1") == _git(bb, "rev-parse", f"{pre}~1"), "on its old base"
+    assert _git(bb, "status", "--porcelain") == "M bb.txt", "the stopped round's edit alone"
+    assert (bb / "bb.txt").read_text(encoding="utf-8") == "bb\nhalf-made\n"
+    assert _git(bb, "show", "HEAD:bb.txt") == _git(bb, "show", f"{pre}:bb.txt")
+    assert "Patched (patch-1): " not in _git(bb, "log", "-1", "--format=%B")
+    rel = f".sdlc/work/{bb.name}"
+    held = _git(bb, "ls-tree", "-r", "--name-only", "HEAD", f"{rel}/runs/").splitlines()
+    for record in ("ejections.jsonl", "land-step.md", "land-train.md"):
+        assert f"{rel}/runs/{record}" in held, (record, held)
+    assert out["edits"]["paths"] == ["bb.txt"], out
+    assert _git(bb, "show", f"{out['edits']['tree']}:bb.txt") == "bb\nhalf-made"
+
+
+def _renaming_halfway(tree: Path, folder: Path, k: int, reading: dict) -> str:
+    """A builder that renames the change's own file with `git mv`, its round stopping."""
+    if (tree / "bb.txt").exists():
+        _git(tree, "mv", "bb.txt", "moved.txt")
+    return "Can't.\n\n- DECISION: [blocking] Keep bad.txt?\n\n## Evidence\n\n$ true\nexit: 0\n"
+
+
+@needs_uv
+def test_an_eject_never_commits_a_renamed_path_s_deletion(tmp_path, capsys) -> None:
+    """634 R4, D2: a stopped round's `git mv bb.txt moved.txt` counts both paths as left edits,
+    so `--eject` commits neither the old path's staged deletion nor the new path: both stay
+    uncommitted on the pre-train commit, the stacked commit it would undo to still holds the old
+    path, and the output's `edits` names both."""
+    root, trees = _red_middle(tmp_path)
+    bb = trees[1]
+    _begin(root, capsys, "person")
+    readings = drive_train(
+        factory, root, capsys, builder=_renaming_halfway, until=lambda r: r["next"] == "eject"
+    )
+    assert readings[-1]["change"] == bb.name, readings[-1]
+    pre = _pre_of(root, bb.name)
+    code, out = _run(capsys, factory.train.cmd_train, root, eject=bb.name)
+    assert (code, out["state"]) == (0, "ejected"), out
+    kept = out["undo"].split()[-1]
+    assert "bb.txt" in _git(bb, "ls-tree", "--name-only", kept).splitlines(), "never committed"
+    assert _git(bb, "show", "HEAD:bb.txt") == _git(bb, "show", f"{pre}:bb.txt")
+    assert not (bb / "bb.txt").exists(), "the rename's deletion kept in the worktree"
+    assert (bb / "moved.txt").read_text(encoding="utf-8") == "bb\n"
+    status = sorted(_git(bb, "status", "--porcelain", "--untracked-files=all").splitlines())
+    assert [s.strip() for s in status] == ["?? moved.txt", "D bb.txt"], status
+    assert out["edits"]["paths"] == ["bb.txt", "moved.txt"], out
+
+
+def _fixing_then_more(tree: Path, folder: Path, k: int, reading: dict) -> str:
+    """Round 1 adds a line to the change's own file and leaves what the gate refuses."""
+    (tree / "bb.txt").write_text("bb\nfixed\n", encoding="utf-8")
+    return None
+
+
+@needs_uv
+def test_a_put_back_carries_done_and_left_rounds_together(tmp_path, capsys) -> None:
+    """634 R5, R4: a change with train round 1 done and amended in, and round 2 running with an
+    edit to the same file, is put back with round 1's code amended into its pre-train commit under
+    its `Patched (patch-1):` paragraph, and round 2's edit uncommitted on top."""
+    root = _narrow(tmp_path, "test ! -f bad.txt")
+    trees = [_ready(root, "aa", {"aa.txt": "aa\n"}),
+             _ready(root, "bb", {"bb.txt": "bb\n", "bad.txt": "bad\n"})]  # fmt: skip
+    bb = trees[1]
+    _begin(root, capsys, "person")
+    drive_train(
+        factory, root, capsys, builder=_fixing_then_more,
+        until=lambda r: r["next"] == "patch-build" and r.get("round") == 2,
+    )  # fmt: skip
+    assert 1 in factory.patch_round.patch_amended(bb, _folder(bb))
+    pre = _pre_of(root, bb.name)
+    (bb / "bb.txt").write_text("bb\nfixed\nleft\n", encoding="utf-8")
+    code, out = _run(capsys, factory.train.cmd_train, root, stop=True)
+    assert code == 0 and not out["problems"], out
+    assert _git(bb, "rev-parse", "HEAD~1") == _git(bb, "rev-parse", f"{pre}~1"), "on its old base"
+    message = _git(bb, "log", "-1", "--format=%B")
+    assert "Patched (patch-1): " in message and "Patched (patch-2): " not in message, message
+    assert _git(bb, "show", "HEAD:bb.txt") == "bb\nfixed", "round 1 carried and committed"
+    assert (bb / "bb.txt").read_text(encoding="utf-8") == "bb\nfixed\nleft\n", "round 2 kept"
+    assert _git(bb, "status", "--porcelain") == "M bb.txt"
+    entry = next(e for e in out["put_back"] if e["change"] == bb.name)
+    assert entry["edits"]["paths"] == ["bb.txt"], entry
+
+
+def _clashing_halfway(tree: Path, folder: Path, k: int, reading: dict) -> str:
+    """A builder that rewrites the line change 1 changed, then raises a decision: its round
+    stops with the edit left."""
+    (tree / "README.md").write_text("bb's one\ntwo\nthree\n", encoding="utf-8")
+    return "Can't.\n\n- DECISION: [blocking] Keep bad.txt?\n\n## Evidence\n\n$ true\nexit: 0\n"
+
+
+@needs_uv
+def test_left_edits_that_cannot_apply_refuse_naming_them(tmp_path, capsys) -> None:
+    """634 R6: a stopped round's uncommitted edit that won't apply three-way to its change's
+    pre-train commit (it rewrote a line the change below it changed) moves nothing: `--eject`
+    exits 1 naming the path and the way on, `--stop` reports it as a problem, HEAD and the edit
+    as they were."""
+    root = _narrow(tmp_path, SAYS_FAIL)
+    trees = [_ready(root, "aa", {"README.md": "aa's one\ntwo\nthree\n"}),
+             _ready(root, "bb", {"bb.txt": "bb\n", "bad.txt": "bad\n"})]  # fmt: skip
+    bb = trees[1]
+    _begin(root, capsys, "person")
+    readings = drive_train(
+        factory, root, capsys, builder=_clashing_halfway, until=lambda r: r["next"] == "eject"
+    )
+    assert readings[-1]["change"] == bb.name, readings[-1]
+    head = _git(bb, "rev-parse", "HEAD")
+    code, out = _run(capsys, factory.train.cmd_train, root, eject=bb.name)
+    assert code == 1, out
+    said = out["refusals"][0]
+    assert "README.md" in said and f"train --eject {bb.name[:3]}" in said, said
+    assert str(bb) in said, said
+    assert _git(bb, "rev-parse", "HEAD") == head, "nothing reset"
+    assert (bb / "README.md").read_text(encoding="utf-8") == "bb's one\ntwo\nthree\n"
+    code, out = _run(capsys, factory.train.cmd_train, root, stop=True)
+    assert any(bb.name in p and "README.md" in p for p in out["problems"]), out
+    assert _git(bb, "rev-parse", "HEAD") == head, "nothing reset"
+    assert (bb / "README.md").read_text(encoding="utf-8") == "bb's one\ntwo\nthree\n"
+
+
+@needs_uv
+def test_a_refused_reset_gives_the_edits_back(tmp_path, capsys, monkeypatch) -> None:
+    """634 R7: the train state names the put-back's undo (`put_back_from`: the stacked commit, the
+    worktree's tree, the left paths) before the branch moves; a reset git refuses after the left
+    paths were cleared writes them back as they were, and the `why` names the tree and paths."""
+    root, trees = _red_middle(tmp_path)
+    bb = trees[1]
+    _begin(root, capsys, "person")
+    drive_train(factory, root, capsys, until=lambda r: r["next"] == "patch-check")
+    (bb / "bb.txt").write_text("bb\nmid-round\n", encoding="utf-8")
+    (bb / "new.txt").write_text("new\n", encoding="utf-8")
+    before = {p: (bb / p).read_bytes() for p in ("bb.txt", "new.txt")}
+    status = _git(bb, "status", "--porcelain", "--", "bb.txt", "new.txt")
+    head = _git(bb, "rev-parse", "HEAD")
+    seen = []
+    real = factory.landing._git_run
+
+    def refusing(tree, args, **kwargs):
+        if args[:3] == ["reset", "-q", "--keep"]:
+            state = json.loads(_state_file(root).read_text(encoding="utf-8"))
+            seen.append(state["changes"][bb.name].get("put_back_from"))
+            return subprocess.CompletedProcess(args, 1, "", "refused by the test")
+        return real(tree, args, **kwargs)
+
+    monkeypatch.setattr(factory.landing, "_git_run", refusing)
+    code, out = _run(capsys, factory.train.cmd_train, root, stop=True)
+    undo = seen[-1]
+    assert undo and undo["commit"] == head and undo["paths"] == ["bb.txt", "new.txt"], seen
+    problem = next(p for p in out["problems"] if bb.name in p)
+    assert undo["tree"] in problem and "new.txt" in problem, problem
+    after = {p: (bb / p).read_bytes() if (bb / p).exists() else None for p in before}
+    assert after == before, "given back byte for byte"
+    assert _git(bb, "status", "--porcelain", "--", "bb.txt", "new.txt") == status
+
+
+@needs_uv
+def test_amend_record_leaves_what_it_is_told_to(tmp_path, capsys) -> None:
+    """634 R9: a dirty path `leave` names is neither refused nor staged, and alone makes no amend;
+    every other path outside the change's folder is refused as before."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "lone", {"lone.txt": "lone\n"})
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
+    assert (code, out["state"]) == (0, "committed"), out
+    folder = _folder(tree)
+    amend = factory.landing._amend_record
+    head = _git(tree, "rev-parse", "HEAD")
+    (tree / "lone.txt").write_text("lone\nleft\n", encoding="utf-8")
+    assert amend(tree, folder, leave=["lone.txt"]) is None
+    assert _git(tree, "rev-parse", "HEAD") == head, "a left path alone makes no amend"
+    (tree / "stray.txt").write_text("stray\n", encoding="utf-8")
+    said = amend(tree, folder, leave=["lone.txt"])
+    assert said and "stray.txt" in said and "lone.txt" not in said, said
+    (tree / "stray.txt").unlink()
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "record.md").write_text("a record\n", encoding="utf-8")
+    _git(tree, "add", "lone.txt")
+    assert amend(tree, folder, leave=["lone.txt"]) is None
+    assert _git(tree, "rev-parse", "HEAD") != head, "the record amended in"
+    assert _git(tree, "show", "HEAD:lone.txt") == "lone", "the left path never committed"
+    assert (tree / "lone.txt").read_text(encoding="utf-8") == "lone\nleft\n"
+    assert _git(tree, "status", "--porcelain") == "M lone.txt", "left in the worktree, unstaged"
+    assert "lone.txt" in amend(tree, folder), "unnamed, it is refused as before"
 
 
 @pytest.mark.portable
@@ -9442,7 +9711,7 @@ def test_a_pair_ends_on_every_way_out(tmp_path, capsys, way) -> None:
     stop halting the train; a change ejected or put back leaves the other's round read alone, gated
     at the tip if it was the upper; `train --stop` records each running round stopped. After any of
     these no reading names a `with` step or holds back a `patch-end`. An ejection is taken before
-    the builders run: a change whose round left edits is never put back (581 R15)."""
+    the builders run, so neither round has edits to carry (634 covers a put-back that does)."""
     root, trees = _two_faults(tmp_path)
     names = [t.name for t in trees]
     _paired_at(root, capsys)
