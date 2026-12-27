@@ -2034,8 +2034,9 @@ Autopilot's own code (`autopilot`, its state, its loop, its holds and its budget
 
 Your stop of one running agent session (629) is `stop <NNN> [--role <role>]`, which no skill's
 rule grants, so the harness asks you first. Each `agent` writes a session record beside its busy
-lock in the git common dir, `sdlc-factory-session-<change>.<token>.json` (its role, task, round
-and session), for as long as its `claude` runs; `stop` writes a stop request for the one live
+lock in the git common dir, `sdlc-factory-session-<change>.<token>.json` (its role, task, round,
+session, start and, for `--task decided`, the decision it answers), for as long as its `claude`
+runs; `stop` writes a stop request for the one live
 session it names, `sdlc-factory-stop-<change>.<token>.json`, and waits up to 30 seconds for its
 lock to go free. Either file counts only while the same token's busy lock is held, and the next
 `_busy()` of the change removes one whose lock is gone. `stop` signals nothing and reads no pid:
@@ -2170,6 +2171,9 @@ notes both keep:
   read-only), for `status`'s and the board's Stalled (`stalled_of()`, `busy_held()`, 435), never
   removing one but the hand gate's own. A missing owed record at `stage: build`, a run that ended
   before its first, reads `runs/step.md` for the step it was at (`_stall_reading()`, 524).
+- **The session record of a builder acting on your answer** (`SESSION_GLOB`), a `decided` or
+  `direct` task's, counted only while its busy lock is held, for the board's track and `next` and
+  `status`'s line (`answer_running()`, 638).
 - **A run's open defaults in `decisions.md`**, which, at ship's yes alone, it ticks in the
   landing's own form (`cmd_ship()`'s `--confirmed`, 254).
 - **The train's run lock**, for the board and `status` (`train_run_held()`); the train state

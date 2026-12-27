@@ -1739,6 +1739,19 @@ def _review_prompt(root: Path, capsys, monkeypatch, role: str) -> tuple[int, dic
     return code, out, seen
 
 
+def test_a_decided_session_record_names_its_decision(tmp_path, capsys, monkeypatch) -> None:
+    """638: `agent --task decided` writes the decision it answers in its session record, where the
+    board reads a builder acting on the person's answer (`run_records.read_answer()`)."""
+    rows: list[dict] = []
+    monkeypatch.setattr(factory, "_session_files", lambda root, folder, row: rows.append(row)
+                        or (None, None))  # fmt: skip
+    _answered_round(_change(tmp_path), capsys, monkeypatch)
+    [row] = rows
+    assert (row["task"], row.get("decided")) == ("decided", "D1"), row
+    found = factory.run_records.read_answer(json.dumps(row))
+    assert found is not None and found["decided"] == "D1", found
+
+
 def test_a_narrowed_review_is_told_the_answer(tmp_path, capsys, monkeypatch) -> None:
     """257 R10: a narrowed round's reviewer is told the answer, the round before and the delta,
     in place of the rework's part; a round reviewed in full gets today's prompt."""

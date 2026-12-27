@@ -14,8 +14,11 @@ the record's problems and its way on, read by `run_records.read_stop()` as `stat
 it, but for a `mend` stop its supervisor is mending (`run_records.mending()`,
 `sdlc.mend_running()`), which stays Building, its track at the mended role's step. Its card's step
 track is the step the
-supervisor's last reading named (`runs/step.md`), timed against the median of that step in closed
-factory runs, read from history once per base-branch tip and kept in memory. A first spec draft
+supervisor's last reading named (`runs/step.md`, a pause after a mend at the mended role's step),
+timed against the median of that step in closed
+factory runs, read from history once per base-branch tip and kept in memory; while a builder acts
+on the person's answer (a `decided` or `direct` session whose busy lock is held,
+`sdlc.answer_running()`, 638), the builder's step instead, running, untimed. A first spec draft
 records no step: a card at `plan` or `design` whose spec is still a scaffold shows a `spec` step,
 running while its newest spec-writer session hasn't returned, else waiting on the person once its
 draft is in (`_spec_progress()`, 319). A change landing (at
@@ -666,6 +669,12 @@ def _entry(
             if entry["stopped"]
             else None
         )  # fmt: skip
+        # A builder acting on the person's answer now (638), off the step record's pause.
+        entry["answering"] = (
+            read("its running session", lambda: sdlc.answer_running(home, name), None)
+            if rec["stage"] == "build"
+            else None
+        )
         # A park the run left at `build` (222 R16): its track's gate, and past its deadline, cut
         # by the base branch's `[park] deadline` as `verdicts` cuts it (229), a need.
         entry["parked"] = (
@@ -1007,6 +1016,8 @@ def _progress(
         (folder / sdlc.run_records.STOPPED).is_file() and entry["stage"] == "build"
     ):
         return None
+    if answer := entry.get("answering"):
+        return _answer_progress(answer, now)
     # A landing's record is the track from its first step, before its commit, until close removes
     # the folder: at any other stage it is history, and read past.
     if entry["stage"] in ("test", "shipped") and (folder / sdlc.run_records.LAND_STEP).is_file():
@@ -1035,12 +1046,15 @@ def _progress(
         return None
     paused = step in sdlc.run_records.PAUSES
     after = renamed.get(rec.get("after") or "", rec.get("after") or "")
+    rnd = rec["round"] or (max(entry.get("built") or [0]) or None)
     at = AT.get(after) if paused else AT.get(step)
+    if paused and after == "mend":
+        # A pause a mend's reply raised (638): where the mended role sits, as a mend is placed.
+        at = TRACK.index(_role_at(rec.get("role"), rnd))
     if step in ("handback", "done"):
         at = len(TRACK)
     if at is None:
         return None
-    rnd = rec["round"] or (max(entry.get("built") or [0]) or None)
     # A run stopped early: the record's reasons, and the words the approve step says them in.
     early = (
         {"stuck": rec["stuck"], "untestable": rec["untestable"]}
@@ -1136,28 +1150,49 @@ def _spec_progress(entry: dict, folder: Path, now: float) -> dict | None:
     }  # fmt: skip
 
 
-def _mend_progress(entry: dict, mend: dict, now: float) -> dict:
-    """A stopped run's track while its supervisor mends the stop (233, `sdlc.mend_running()`):
-    the step of the role mended (`MEND_AT`; the builder's at `build` in round 1, at `rework`
-    after), labelled `mending <role>`, its time running since the mend started, with no typical
-    figure, since a mend is open-ended."""
-    role = mend["role"] or "builder"
-    name = MEND_AT.get(role, "review")
-    if role == "builder":
-        name = "build" if (mend["round"] or 1) <= 1 else "rework"
+def _role_at(role: str | None, rnd: int | None) -> str:
+    """The track's step a role sits at (233, 638): `MEND_AT`'s, a reviewer's `review`, the
+    builder's (no role is the builder's) `build` in round 1 and `rework` after."""
+    if (role or "builder") == "builder":
+        return "build" if (rnd or 1) <= 1 else "rework"
+    return MEND_AT.get(role, "review")
+
+
+def _open_ended(name: str, label: str, step: str, rnd: int | None, since: str, now: float) -> dict:
+    """A track whose one running step, `name`, is labelled `label`, its time running since
+    `since`, with no typical figure, since the step is open-ended."""
     at = TRACK.index(name)
     steps = [
         {"name": n, "state": "done" if i < at else "todo" if i > at else "current",
-         "label": f"mending {role}" if i == at else n}
+         "label": label if i == at else n}
         for i, n in enumerate(TRACK)
     ]  # fmt: skip
-    start = _since(mend["since"])
+    start = _since(since)
     return {
-        "kind": "build", "steps": steps, "round": mend["round"], "limit": None, "step": "mend",
+        "kind": "build", "steps": steps, "round": rnd, "limit": None, "step": step,
         "paused": False, "stopped": False, "problems": [], "moves": None, "early": None,
         "elapsed": max(0, round(now - start)) if start is not None else None, "typical": None,
         "fraction": None, "samples": None, "plan": None,
     }  # fmt: skip
+
+
+def _mend_progress(entry: dict, mend: dict, now: float) -> dict:
+    """A stopped run's track while its supervisor mends the stop (233, `sdlc.mend_running()`):
+    the step of the role mended (`_role_at()`), labelled `mending <role>`, timed since the mend
+    started."""
+    role = mend["role"] or "builder"
+    name = _role_at(role, mend["round"])
+    return _open_ended(name, f"mending {role}", "mend", mend["round"], mend["since"], now)
+
+
+def _answer_progress(answer: dict, now: float) -> dict:
+    """A run's track while its builder acts on the person's answer (638, `sdlc.answer_running()`):
+    the builder's step, labelled `decided D<n>` or `directed`, timed since its session started."""
+    label = f"decided {answer['decided']}" if answer["task"] == "decided" else "directed"
+    if answer["task"] == "decided" and not answer["decided"]:
+        label = "decided"
+    name = _role_at("builder", answer["round"])
+    return _open_ended(name, label, answer["task"], answer["round"], answer["since"], now)
 
 
 def _land_progress(
@@ -1520,6 +1555,8 @@ def next_action(entry: dict) -> str:
         return entry["stopped"]["next"]
     if ids and stage == "build":
         return decide
+    if (answer := entry.get("answering")) and stage == "build":
+        return sdlc.answer_words(answer)
     if step := sdlc.decide_step(entry):
         # An escalation at `test` is answered one item at a time in the factory's `decide`, a
         # look decided there too (465 R11).

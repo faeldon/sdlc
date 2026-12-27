@@ -311,6 +311,14 @@ OWED_AT_RE = re.compile(r"^AT: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\s*$")
 # removes its own file on its way out, and a dead one of its change older than `BUSY_STALE`.
 BUSY_NAME = "sdlc-factory-busy-{}.{}.lock"
 BUSY_GLOB = "sdlc-factory-busy-{}.*.lock"
+# A running `agent`'s session record beside its busy lock (629), named by `factory.py`'s
+# `SESSION_NAME`, a JSON row: `factory.py` sweeps and stops by this glob, and core reads it only
+# for a builder acting on the person's answer, a `decided` or `direct` task (`ANSWERING_TASKS`,
+# 638, `read_answer()`), and only while the same token's lock is held (`sdlc.py`'s
+# `answer_running()`).
+SESSION_GLOB = "sdlc-factory-session-{}.*.json"
+ANSWERING_TASKS = ("decided", "direct")
+STAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 # The person's stop of a build-loop session (629): `runs/stopped-by-person.md`, written by the
 # stopped `factory.py agent` alone, vouched in the records ledger, its key lines `ROLE:`, `TASK:`,
 # `ROUND:`, `SESSION:` and `AT:`; spent by `factory.py rerun`'s `RERUN: <stamp>` line, behind the
@@ -639,6 +647,26 @@ def mending(folder: Path) -> dict | None:
     return {
         "role": rec["role"], "round": rec["round"], "since": rec["since"],
         "deadline": deadline.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }  # fmt: skip
+
+
+def read_answer(text: str) -> dict | None:
+    """A running session record's row (`SESSION_GLOB`) as a builder acting on the person's answer
+    (638): `task` (`ANSWERING_TASKS`), `decided` (the `D<n>` a `decided` task answers, else None),
+    `round` and `since`, its start, as a stamp. None for any other role or task, or a row that
+    won't read. Never raises."""
+    try:
+        row = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(row, dict) or row.get("role") != "builder":
+        return None
+    task, since, rnd, decided = (row.get(k) for k in ("task", "started", "round", "decided"))
+    if task not in ANSWERING_TASKS or not isinstance(since, str) or not STAMP_RE.match(since):
+        return None
+    return {
+        "task": task, "decided": decided if isinstance(decided, str) else None,
+        "round": rnd if type(rnd) is int else None, "since": since,
     }  # fmt: skip
 
 

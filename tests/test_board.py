@@ -2536,9 +2536,10 @@ def test_status_records_only_gain_keys(repo, monkeypatch, capsys) -> None:
     _needs_folders(repo)
     before = {r["dir"]: set(r) for r in sdlc.analyze(repo)["open"]}
     _, a = _status(repo, monkeypatch, capsys)
-    # 291 R12: what each waits on to land, and its hold; 303 R9: what an approving hold approves.
+    # 291 R12: what each waits on to land, and its hold; 303 R9: what an approving hold approves;
+    # 638: a builder acting on the person's answer.
     dispatch = {"behind", "touched_ago", "quiet", "stopped", "mending", "parked", "gate",
-                "shipping", "waits_on", "held", "held_approves"}  # fmt: skip
+                "shipping", "waits_on", "held", "held_approves", "answering"}  # fmt: skip
     for rec in a["open"]:
         # 435 R11: whether it is stalled at a step its supervisor owes.
         gained = {"needs", "answered", "column", "mend_running", "stalled"}
@@ -4802,6 +4803,152 @@ def test_status_lists_a_change_being_mended_under_building(repo, monkeypatch, ca
     out, _ = _status(repo, monkeypatch, capsys)
     assert "013" in "\n".join(_sections(out)["Needs you"]), out
     assert "013" not in "\n".join(_sections(out).get("Building", []))
+
+
+# ---------------------------------------------------------------- a decide after a mend (638)
+
+
+def _decide_after(root: Path, after: str, role: str | None = None, built: int = 1) -> Path:
+    """A run paused on a blocking decision at `decide`, after `after`, its `ROUND:` empty, as
+    `verdicts --record` writes it, with the builder's round reports up to `built`."""
+    folder = _run_at(root, None)
+    for n in range(1, built + 1):
+        _write(folder / "build" / f"round-{n}.md", "Built.\n\n## Evidence\n\n$ ./check.sh\n")
+    out = {"next": "decide", "round": None, "limit": 3, "reviewers": FULL, "role": role}
+    _write(folder / factory.run_records.STEP, factory.step_text(out, _stamp(60), after))
+    return folder
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    ("role", "built", "at"),
+    [(None, 1, "build"), ("builder", 2, "rework"), ("arbiter", 1, "arbitrate"),
+     ("code", 1, "review"), ("approver", 2, "approve")],
+)  # fmt: skip
+def test_a_decide_after_a_mend_is_paused_where_the_mended_role_sits(repo, role, built, at) -> None:
+    """638: a `decide` recorded after a `mend` keeps its track, paused at the step the mended role
+    sits at, as a mend is placed (the builder's by its round), its round the builder's when
+    `ROUND:` is empty; no role recorded is the builder's."""
+    _decide_after(repo, "mend", role, built)
+    progress = _cards(repo)["016-draft-tags"]["progress"]
+    assert progress is not None, "a decide after a mend lost its track"
+    states = {s["name"]: s["state"] for s in progress["steps"]}
+    assert states[at] == "paused", states
+    assert [s for s in states.values() if s != "todo"][-1] == "paused"
+    assert progress["paused"] is True and progress["round"] == built
+    assert progress["elapsed"] is None
+
+
+@pytest.mark.portable
+def test_a_decide_after_a_build_shows_as_before(repo) -> None:
+    """638: a `decide` after any step `AT` places keeps that step's position, paused."""
+    _decide_after(repo, "build")
+    progress = _cards(repo)["016-draft-tags"]["progress"]
+    assert [s["state"] for s in progress["steps"]] == ["paused", *["todo"] * 5]
+    assert progress["round"] == 1
+
+
+@pytest.mark.portable
+def test_a_pause_after_a_mend_keeps_the_mended_role(tmp_path) -> None:
+    """638: `_record_step()` writing a pause over a mend keeps the mend's `ROLE:`, so the board
+    places it where that role sits; a pause after any other step records none."""
+    path = tmp_path / factory.run_records.STEP
+    out = {"next": "mend", "round": 1, "limit": 3, "reviewers": FULL, "role": "arbiter"}
+    _write(path, factory.step_text(out, "2026-11-22T14:02:00Z"))
+    factory._record_step(tmp_path, {"next": "decide", "round": None, "limit": 3})
+    rec = sdlc.run_records.read_step(path.read_text(encoding="utf-8"))
+    assert (rec["step"], rec["after"], rec["role"]) == ("decide", "mend", "arbiter")
+    factory._record_step(tmp_path, {"next": "decide", "round": None, "limit": 3})
+    rec = sdlc.run_records.read_step(path.read_text(encoding="utf-8"))
+    assert (rec["after"], rec["role"]) == ("mend", "arbiter"), "a pause after the pause"
+    _write(path, factory.step_text({**out, "next": "review", "role": None}, "2026-11-22T14:02:00Z"))
+    factory._record_step(tmp_path, {"next": "decide", "round": None, "limit": 3})
+    rec = sdlc.run_records.read_step(path.read_text(encoding="utf-8"))
+    assert (rec["after"], rec["role"]) == ("review", None)
+
+
+def _answer_session(root: Path, folder: Path, task: str, decided: str | None, ago: int) -> tuple:
+    """A builder session `agent --task <task>` runs on `folder`'s change, `ago` seconds in: its
+    busy lock held on a descriptor of the test's own and its session record beside it."""
+    common = Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    token = "a1b2c3d4e5f6"
+    lock = common / factory.run_records.BUSY_NAME.format(folder.name, token)
+    fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
+    assert factory._try_lock(fd)
+    row = {"role": "builder", "task": task, "round": 1, "session": "s-1",
+           "started": _stamp(ago), "decided": decided}  # fmt: skip
+    record = common / factory.SESSION_NAME.format(folder.name, token)
+    _write(record, json.dumps(row) + "\n")
+    return fd, record
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    ("task", "decided", "label"), [("decided", "D12", "decided D12"), ("direct", None, "directed")]
+)
+def test_a_builder_acting_on_an_answer_is_current_on_the_card(repo, task, decided, label) -> None:
+    """638: while a `decided` or `direct` builder runs (its session record, its busy lock held),
+    the card shows the builder's step current, labelled for what it does, with its elapsed time,
+    Building, its `next` saying the builder acts on the answer; with the lock free, the record is
+    no session and the card reads as before, paused on the person."""
+    folder = _decide_after(repo, "build")
+    fd, record = _answer_session(repo, folder, task, decided, 90)
+    try:
+        card = _cards(repo)["016-draft-tags"]
+        steps = card["progress"]["steps"]
+        assert steps[0] == {"name": "build", "state": "current", "label": label}, steps
+        assert [s["state"] for s in steps[1:]] == ["todo"] * 5
+        assert card["progress"]["paused"] is False and card["progress"]["elapsed"] >= 90
+        assert card["progress"]["round"] == 1
+        assert card["column"] == "building" and card["needs"] == []
+        said = f"your answer to {decided}" if decided else "your direction"
+        assert card["next"] == f"the factory's builder is acting on {said}: wait for it"
+    finally:
+        factory._unlock(fd)
+        os.close(fd)
+    card = _cards(repo)["016-draft-tags"]
+    assert card["progress"]["paused"] is True and card["progress"]["steps"][0]["state"] == "paused"
+    assert not card["next"].startswith("the factory's builder is acting"), card["next"]
+    record.unlink()
+
+
+@pytest.mark.portable
+def test_a_session_on_another_task_is_no_answer(repo) -> None:
+    """638: a live session on any task but `decided` or `direct` (a review, a mend) leaves the
+    card as its step record reads."""
+    folder = _decide_after(repo, "build")
+    fd, _ = _answer_session(repo, folder, "review", None, 90)
+    try:
+        progress = _cards(repo)["016-draft-tags"]["progress"]
+        assert progress["paused"] is True and progress["steps"][0]["state"] == "paused"
+    finally:
+        factory._unlock(fd)
+        os.close(fd)
+
+
+def test_status_says_a_builder_is_acting_on_an_answer(repo, monkeypatch, capsys) -> None:
+    """638: `status` reads the running answer as the board does: under Building, saying so."""
+    folder = _decide_after(repo, "build")
+    fd, _ = _answer_session(repo, folder, "decided", "D12", 90)
+    try:
+        out, _ = _status(repo, monkeypatch, capsys)
+    finally:
+        factory._unlock(fd)
+        os.close(fd)
+    building = "\n".join(_sections(out).get("Building", []))
+    assert "016" in building and "answering, " in building, out
+    assert "→ the factory's builder is acting on your answer to D12: wait for it" in building
+
+
+@pytest.mark.portable
+def test_the_session_record_names_are_the_factorys() -> None:
+    """638: the session record's glob is `run_records`' alone, the factory's busy and session
+    names built on the same `<change>.<token>`; the tasks read as answers are builder resumes."""
+    assert not hasattr(factory, "SESSION_GLOB")
+    name = factory.SESSION_NAME.format("016-draft-tags", "a1b2c3d4e5f6")
+    assert Path(name).match(sdlc.run_records.SESSION_GLOB.format("016-draft-tags"))
+    assert set(sdlc.run_records.ANSWERING_TASKS) <= set(factory.RESUMES)
+    assert set(sdlc.run_records.ANSWERING_TASKS) <= set(factory.RESUMES)
 
 
 # ---------------------------------------------------------------- a ship run by hand (245)

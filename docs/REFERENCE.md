@@ -1598,6 +1598,10 @@ its fresh session too, the only step is `/sdlc:ship NNN`. A `mend` or `reask` st
 is answering (`agent --task mend` or `--task reask` has recorded it in `runs/step.md` as a mend)
 reads `mending` instead, with no `⚠` lines and, for either, `→ the factory is mending the <role>:
 wait for it`, and stays off Needs you until the agent replies or runs past its 3-hour timeout. A
+run whose builder is acting on your answer (`agent --task decided` or `--task direct`, while its
+session runs) reads `answering`, with `→ the factory's builder is acting on your answer to D<n>:
+wait for it` (`on your direction` for a direction), and the board shows the builder's step
+running, labelled `decided D<n>` or `directed`. A
 factory run parked on a host resource (`runs/parked.md`, the factory's `[park]`, above) stays under
 Building with a `⏸ parked on
 <resource>, held by <holder>;` line and, under it, its next retry and its deadline. A gate parked

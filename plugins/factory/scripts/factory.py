@@ -4979,7 +4979,8 @@ def step_text(out: dict, since: str, after: str | None = None) -> str:
 
 def _record_step(folder: Path, out: dict) -> None:
     """Write `runs/step.md` for this reading, keeping the record's `SINCE:` while its step and
-    round hold, and on a pause (`PAUSES`) the step it paused at."""
+    round hold, and on a pause (`PAUSES`) the step it paused at, and after a `mend` the role it
+    mended (`ROLE:`), where the board places the pause (638)."""
     path = folder / run_records.STEP
     try:
         old = run_records.read_step(path.read_text(encoding="utf-8", errors="replace"))
@@ -4990,6 +4991,8 @@ def _record_step(folder: Path, out: dict) -> None:
     after = None
     if out["next"] in run_records.PAUSES and old:
         after = old["after"] if old["step"] in run_records.PAUSES else old["step"]
+        if after == "mend" and not out.get("role") and old["role"]:
+            out = {**out, "role": old["role"]}
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(step_text(out, since, after), encoding="utf-8", newline="\n")
 
@@ -6972,12 +6975,13 @@ BUSY_TAKE = 5.0
 # The busy lock this process holds (629): `change` and `token`, set by `_busy()` once it holds
 # the lock and put back as it was on the way out; empty while it holds none.
 BUSY_HELD: dict = {}
-# A running `agent`'s session record (629): its `role`, `task`, `round`, `session` and `started`,
+# A running `agent`'s session record (629): its `role`, `task`, `round`, `session`, `started` and
+# `decided` (the `--decision` a `decided` task answers, which the board and `status` read, 638),
 # beside its busy lock in the git common dir under the same `<change>.<token>`, written as its
 # `claude` starts and removed as it ends; and the person's stop request for it, which `stop`
 # writes and that `agent` polls for. Either counts only while the same token's lock is held.
+# Its glob is `run_records.SESSION_GLOB`, which `sdlc.py` reads too.
 SESSION_NAME = "sdlc-factory-session-{}.{}.json"
-SESSION_GLOB = "sdlc-factory-session-{}.*.json"
 STOP_NAME = "sdlc-factory-stop-{}.{}.json"
 STOP_GLOB = "sdlc-factory-stop-{}.*.json"
 
@@ -7003,7 +7007,7 @@ def _busy(root: Path, ident: str) -> Iterator[None]:
         with suppress(OSError):
             if time.time() - path.stat().st_mtime > BUSY_STALE and not _ticket_alive(path):
                 path.unlink()
-    for pattern in (SESSION_GLOB, STOP_GLOB):
+    for pattern in (run_records.SESSION_GLOB, STOP_GLOB):
         for path in where.glob(pattern.format(folder.name)):
             token = _token_of(path, folder.name)
             if not _ticket_alive(where / run_records.BUSY_NAME.format(folder.name, token)):
@@ -7064,7 +7068,7 @@ def _live_sessions(where: Path, change: str) -> list[dict]:
     held now (`_ticket_alive()`), as its row with `token` and `record`. A record whose lock is
     free, or that won't read, is none."""
     found = []
-    for path in sorted(where.glob(SESSION_GLOB.format(change))):
+    for path in sorted(where.glob(run_records.SESSION_GLOB.format(change))):
         token = _token_of(path, change)
         if not _ticket_alive(where / run_records.BUSY_NAME.format(change, token)):
             continue
@@ -12224,9 +12228,10 @@ def cmd_agent(
         reading = patch_round.review_build(root, folder) if judging else None
         # The session `stop` may end, while it runs alone (629): its record, and the request the
         # session's wait looks for, both gone once it ends, however it ends.
+        # The board and `status` read it too, for a builder acting on an answer (638).
         record, request = _session_files(
             root, folder, {"role": role, "task": task, "round": rnd, "session": session,
-                           "started": started},
+                           "started": started, "decided": decided},
         )  # fmt: skip
         SESSION_STOP["request"] = request
         try:

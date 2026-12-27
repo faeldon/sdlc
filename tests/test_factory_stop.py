@@ -192,7 +192,7 @@ def _globs(root: Path, change: str = NAME) -> dict[str, list[Path]]:
     common = _common(root)
     return {
         "busy": sorted(common.glob(factory.run_records.BUSY_GLOB.format(change))),
-        "session": sorted(common.glob(factory.SESSION_GLOB.format(change))),
+        "session": sorted(common.glob(factory.run_records.SESSION_GLOB.format(change))),
         "stop": sorted(common.glob(factory.STOP_GLOB.format(change))),
     }
 

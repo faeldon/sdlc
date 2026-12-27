@@ -5158,6 +5158,34 @@ def busy_held(home: Path, change: str) -> bool | None:
     return any(_ticket_alive(p) for p in common.glob(run_records.BUSY_GLOB.format(change)))
 
 
+def answer_running(home: Path, change: str) -> dict | None:
+    """The builder session acting on the person's answer on `change` now (638): a session record
+    in the git common dir (`run_records.SESSION_GLOB`) whose same-token busy lock another process
+    holds, read by `run_records.read_answer()`; None with none, or outside git. Each lock opened
+    read-only, never created; no record is removed."""
+    common = git_common_dir(home)
+    if common is None:
+        return None
+    for path in sorted(common.glob(run_records.SESSION_GLOB.format(change))):
+        token = path.name.split(f"-{change}.", 1)[1].rsplit(".", 1)[0]
+        if not _ticket_alive(common / run_records.BUSY_NAME.format(change, token)):
+            continue
+        try:
+            found = run_records.read_answer(path.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            continue
+        if found:
+            return found
+    return None
+
+
+def answer_words(answer: dict) -> str:
+    """What a builder acting on the person's answer (`answer_running()`) is doing, as `status`
+    and the board's `next` both say it."""
+    said = f"your answer to {answer['decided']}" if answer.get("decided") else "your direction"
+    return f"the factory's builder is acting on {said}: wait for it"
+
+
 def autopilot_run_held(home: Path) -> bool:
     """Whether another process holds autopilot's run lock now (`run_records.AUTOPILOT_RUN_LOCK`,
     an `autopilot --run`'s for its whole life), tried as `train_run_held()` tries the train's."""
@@ -17210,6 +17238,7 @@ def _change_lines(rec: dict, a: dict) -> list[str]:
         touched = f"touched {_ago(ago)} ago" if ago is not None else "never touched"
         mark = (
             "mending, " if rec.get("mend_running")
+            else "answering, " if rec.get("answering")
             else "stopped, " if rec.get("stopped")
             else "quiet, " if rec["quiet"]
             else ""
@@ -17233,6 +17262,8 @@ def _change_lines(rec: dict, a: dict) -> list[str]:
     if mend := rec.get("mend_running"):
         # A stop its supervisor is mending (233): what it waits on, not the stop's way on.
         lines.append(f"{indent}→ the factory is mending the {mend['role']}: wait for it")
+    elif answer := rec.get("answering"):
+        lines.append(f"{indent}→ {answer_words(answer)}")
     elif rec.get("stopped"):
         for problem in rec["stopped"]["problems"]:
             lines.append(f"{indent}⚠ {_cut(problem, STATUS_WIDTH - len(indent) - 2)}")
@@ -17696,6 +17727,12 @@ def cli_status(root: Path, home: Path, args) -> int:
         )
         # The mend its supervisor started on that stop (233), read as the board reads it.
         rec["mending"] = run_records.mending(Path(root, rec["dir"])) if rec["stopped"] else None
+        # A builder acting on the person's answer now (638), as the board reads it.
+        rec["answering"] = (
+            answer_running(home, f"{rec['id']}-{rec['slug']}")
+            if rec["stage"] == "build" and not rec["stopped"]
+            else None
+        )
         # A park the run left at `build` (222 R16), shown under its line and, past its deadline,
         # a need.
         rec["parked"] = (
