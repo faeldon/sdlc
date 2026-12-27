@@ -412,7 +412,7 @@ def _landing_commit(tree: Path, name: str) -> str | None:
 
 
 def _put_back(
-    tree: Path, folder: Path, mine: dict, began: str | None = None, save=None
+    tree: Path, folder: Path, mine: dict, caller: str, began: str | None = None, save=None
 ) -> tuple[str | None, str | None, dict | None]:
     """A change's branch back at its pre-train commit (`_back_to()`: before `train --begin` moved
     it, 422), `git reset --keep`, its records from the
@@ -427,7 +427,8 @@ def _put_back(
     running or stopped round's, or anyone's), are kept uncommitted on the pre-train commit: their
     diff checked to apply after the done rounds', the undo (`put_back_from`) written by `save`
     before anything moves, the paths cleared for the reset and the carry and applied again after,
-    and written back from their tree where git refuses a step between (`_give_back()`)."""
+    and written back from their tree where git refuses a step between (`_give_back()`). `caller`,
+    `"eject"` or `"stop"`, picks the way on a carry that won't apply names (640)."""
     if factory._rebasing(tree):
         factory._git(tree, "rebase", "--abort")
     if began and (why := factory.patch_round.stop_train_round(tree, folder, PUT_BACK_WHY)):
@@ -449,7 +450,9 @@ def _put_back(
             diff, why = _left_diff(tree, head, edits, left, Path(tmp))
             if why:
                 return None, why, None
-        patches, why = _round_diffs(tree, folder, rounds, back, Path(tmp), (diff, left))
+        patches, why = _round_diffs(
+            tree, folder, rounds, back, Path(tmp), (diff, left), caller=caller, head=head
+        )
         if why:
             return None, why, None
         if open_ := sorted(set(rounds) & set(factory.patch_round.patch_unamended(tree, folder))):
@@ -663,6 +666,9 @@ def _round_diffs(
     back: str,
     tmp: Path,
     left: tuple[Path | None, list[str]] = (None, []),
+    *,
+    caller: str,
+    head: str,
 ) -> tuple[list[tuple[int, Path]], str | None]:
     """Each done patch round of `rounds` (a train's), oldest first, as `(round, file)`:
     its diff from its ask's `BASE-TREE` to its done record's `DONE-TREE`, outside the change
@@ -671,7 +677,8 @@ def _round_diffs(
     so a change below it, or a move of the base, isn't carried with it. All checked to apply
     three-way on `back` in an index of their own, and after them the left edits' diff, `left` as
     `(file, paths)` (`_left_diff()`, 634), so a put back that can't carry them resets nothing.
-    Or why not, naming the rounds, or the left paths and the way on (R6)."""
+    Or why not, naming the rounds or the left paths, and the way on for `caller`, `"eject"` or
+    `"stop"`, from the branch at `head` (R6, 640)."""
     left_diff, paths = left
     work = factory.work_rel(tree)
     out: list[tuple[int, Path]] = []
@@ -697,21 +704,45 @@ def _round_diffs(
     if git(tree, ["read-tree", back], env=env).returncode:
         what = f"patch rounds {named}" if out else "the edits outside its folder"
         return [], f"git couldn't read {back[:12]} to carry {what} onto"
+    num = folder.name.split("-")[0]
     for k, path in out:
         done = git(tree, ["apply", "--cached", "--3way", str(path)], env=env)
         if done.returncode:
             said = (done.stderr or done.stdout).strip()[-300:]
             return [], (f"the train's patch rounds ({named}) won't apply to its pre-train commit "
-                        f"{back[:12]}: patch-{k}: {said}")  # fmt: skip
+                        f"{back[:12]}: patch-{k}: {said}: "
+                        + _rounds_way_on(caller, tree, num, back, head))  # fmt: skip
     if left_diff is not None:
         done = git(tree, ["apply", "--cached", "--3way", str(left_diff)], env=env)
         if done.returncode:
             said = (done.stderr or done.stdout).strip()[-300:]
-            num = folder.name.split("-")[0]
             return [], (f"the edits left uncommitted outside its folder ({', '.join(paths)}) "
-                        f"won't apply to its pre-train commit {back[:12]}: {said}: discard or "
-                        f"change them in {tree}, then run train --eject {num} again")  # fmt: skip
+                        f"won't apply to its pre-train commit {back[:12]}: {said}: "
+                        + _left_way_on(caller, tree, num, back))  # fmt: skip
     return out, None
+
+
+def _left_way_on(caller: str, tree: Path, num: str, back: str) -> str:
+    """What a person does next when change `num`'s left edits won't apply to `back` (634 R6,
+    640): for `train --eject`, the eject again; for `train --stop`, whose train is gone, the
+    put-back by hand."""
+    if caller == "stop":
+        return (f"set them aside or discard them in {tree}, then put the branch back with "
+                f"git -C {tree} reset --keep {back[:12]}")  # fmt: skip
+    return f"discard or change them in {tree}, then run train --eject {num} again"
+
+
+def _rounds_way_on(caller: str, tree: Path, num: str, back: str, head: str) -> str:
+    """What a person does next when change `num`'s train rounds won't apply to `back`, the
+    branch left at `head`, the stacked commit that holds their code (581 R15, 640): the put-back
+    by hand, then, for `train --eject`, the eject again and a patch round to build them anew."""
+    by_hand = (f"its branch stays at {head[:12]}, which holds their code: put it back by hand "
+               f"with git -C {tree} reset --keep {back[:12]}, carrying what you keep of them "
+               f"from {head[:12]}")  # fmt: skip
+    if caller == "stop":
+        return by_hand
+    return (f"{by_hand}, then run train --eject {num} again, and /sdlc-factory:build {num} for "
+            "a patch round to build them again")  # fmt: skip
 
 
 def cmd_train(
@@ -2591,7 +2622,7 @@ def _train_eject(main: Path, state: dict, ident: str) -> int:
     out = {"change": name, "state": "ejected", "reason": reason, "cause": cause, "undo": None,
            "edits": None, "problems": []}  # fmt: skip
     undo, why, edits = _put_back(
-        tree, folder, mine, state.get("began"), lambda: write_train(main, state)
+        tree, folder, mine, "eject", state.get("began"), lambda: write_train(main, state)
     )
     if why:
         return factory.emit(
@@ -2667,7 +2698,7 @@ def _train_stop(main: Path, state: dict) -> int:
             continue
         folder = tree / factory.work_rel(tree) / name
         undo, why, edits = _put_back(
-            tree, folder, mine, state.get("began"), lambda: write_train(main, state)
+            tree, folder, mine, "stop", state.get("began"), lambda: write_train(main, state)
         )
         if why:
             problems.append(f"couldn't put {name} back: {why}")

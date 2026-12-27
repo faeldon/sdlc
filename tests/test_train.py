@@ -7531,7 +7531,8 @@ def _clashing(tree: Path, folder: Path, k: int, reading: dict) -> str:
 def test_a_put_back_that_cannot_carry_them_refuses(tmp_path, capsys) -> None:
     """581 R15: a train round whose diff won't apply to its change's pre-train commit (it rewrote
     a line the change below it changed) leaves the branch at its stacked commit: `--eject`
-    refuses naming the rounds, and `--stop` reports it as a problem, nothing reset."""
+    refuses naming the rounds, and `--stop` reports it as a problem, nothing reset; each ends
+    with its own caller's way on (640)."""
     root = _narrow(tmp_path, SAYS_FAIL)
     trees = [_ready(root, "aa", {"README.md": "aa's one\ntwo\nthree\n"}),
              _ready(root, "bb", {"bb.txt": "bb\n", "bad.txt": "bad\n"})]  # fmt: skip
@@ -7542,13 +7543,22 @@ def test_a_put_back_that_cannot_carry_them_refuses(tmp_path, capsys) -> None:
     )
     assert (readings[-1]["change"], readings[-1]["cause"]) == (name, "patch"), readings[-1]
     head = _git(trees[1], "rev-parse", "HEAD")
+    back = _back_of(root, name)
+    by_hand = f"git -C {trees[1]} reset --keep {back[:12]}"
+    num = name[:3]
     code, out = _run(capsys, factory.train.cmd_train, root, eject=name)
     assert code == 1, out
-    assert "won't apply to its pre-train commit" in out["refusals"][0], out
-    assert "(patch-1)" in out["refusals"][0], out
+    said = out["refusals"][0]
+    assert "won't apply to its pre-train commit" in said and "(patch-1)" in said, out
+    # 640: the eject's way on, the stacked commit named as what holds the rounds' code.
+    assert by_hand in said and head[:12] in said, said
+    assert f"train --eject {num} again" in said and f"/sdlc-factory:build {num}" in said, said
     assert _git(trees[1], "rev-parse", "HEAD") == head, "nothing reset"
     code, out = _run(capsys, factory.train.cmd_train, root, stop=True)
-    assert any("won't apply" in p for p in out["problems"]), out
+    problem = next(p for p in out["problems"] if "won't apply" in p)
+    # 640: the stop's way on, never an eject a stopped train can't run.
+    assert by_hand in problem and head[:12] in problem, problem
+    assert "train --eject" not in problem, problem
     assert _git(trees[1], "rev-parse", "HEAD") == head, "nothing reset"
 
 
@@ -7557,6 +7567,12 @@ def test_a_put_back_that_cannot_carry_them_refuses(tmp_path, capsys) -> None:
 
 def _pre_of(root: Path, name: str) -> str:
     return json.loads(_state_file(root).read_text(encoding="utf-8"))["changes"][name]["pre"]
+
+
+def _back_of(root: Path, name: str) -> str:
+    """The commit a put-back of change `name` returns it to, as the train's state has it."""
+    state = json.loads(_state_file(root).read_text(encoding="utf-8"))
+    return factory.train._back_to(state["changes"][name])
 
 
 @needs_uv
@@ -7719,8 +7735,8 @@ def _clashing_halfway(tree: Path, folder: Path, k: int, reading: dict) -> str:
 def test_left_edits_that_cannot_apply_refuse_naming_them(tmp_path, capsys) -> None:
     """634 R6: a stopped round's uncommitted edit that won't apply three-way to its change's
     pre-train commit (it rewrote a line the change below it changed) moves nothing: `--eject`
-    exits 1 naming the path and the way on, `--stop` reports it as a problem, HEAD and the edit
-    as they were."""
+    exits 1 naming the path and the way on, `--stop` reports it as a problem with a stop's way on
+    (640), HEAD and the edit as they were."""
     root = _narrow(tmp_path, SAYS_FAIL)
     trees = [_ready(root, "aa", {"README.md": "aa's one\ntwo\nthree\n"}),
              _ready(root, "bb", {"bb.txt": "bb\n", "bad.txt": "bad\n"})]  # fmt: skip
@@ -7731,15 +7747,18 @@ def test_left_edits_that_cannot_apply_refuse_naming_them(tmp_path, capsys) -> No
     )
     assert readings[-1]["change"] == bb.name, readings[-1]
     head = _git(bb, "rev-parse", "HEAD")
+    by_hand = f"git -C {bb} reset --keep {_back_of(root, bb.name)[:12]}"
     code, out = _run(capsys, factory.train.cmd_train, root, eject=bb.name)
     assert code == 1, out
     said = out["refusals"][0]
-    assert "README.md" in said and f"train --eject {bb.name[:3]}" in said, said
-    assert str(bb) in said, said
+    assert "README.md" in said and f"train --eject {bb.name[:3]} again" in said, said
+    assert str(bb) in said and by_hand not in said, said
     assert _git(bb, "rev-parse", "HEAD") == head, "nothing reset"
     assert (bb / "README.md").read_text(encoding="utf-8") == "bb's one\ntwo\nthree\n"
     code, out = _run(capsys, factory.train.cmd_train, root, stop=True)
-    assert any(bb.name in p and "README.md" in p for p in out["problems"]), out
+    problem = next(p for p in out["problems"] if bb.name in p and "README.md" in p)
+    # 640: the stop's way on, the branch put back by hand, never an eject.
+    assert by_hand in problem and "train --eject" not in problem, problem
     assert _git(bb, "rev-parse", "HEAD") == head, "nothing reset"
     assert (bb / "README.md").read_text(encoding="utf-8") == "bb's one\ntwo\nthree\n"
 
@@ -9627,7 +9646,8 @@ def test_a_set_aside_round_counts_and_is_never_amended_carried_or_a_stop(
     assert 1 not in factory.patch_round.patch_unamended(tree, folder)
     rounds = factory.patch_round.train_rounds(tree, folder, state["began"])
     back = factory.train._back_to(state["changes"][name])
-    assert factory.train._round_diffs(tree, folder, rounds, back, tmp_path) == ([], None)
+    got = factory.train._round_diffs(tree, folder, rounds, back, tmp_path, caller="stop", head="")
+    assert got == ([], None)
     step = factory.train._round_step(tree, folder, state, factory.load_config(tree)[0])
     assert step is None, step  # waiting to restack, never an `eject`
     code, out = _run(capsys, factory.train.cmd_train, root, stop=True)

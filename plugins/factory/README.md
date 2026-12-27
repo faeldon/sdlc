@@ -359,12 +359,15 @@ reviewing, and deciding whether to escalate.
   (`runs/land-fix-carried`), a running patch round, whose signal says to wait for it, and one that
   stopped. A train that ejects or stops a
   change puts it back at its commit as it was before the train, its landing records back in its
-  folder and the code of each round the train patched carried onto it (where that won't apply,
-  `--eject` refuses and `--stop` says so, the branch left where it was). A running or stopped
+  folder and the code of each round the train patched carried onto it (where a round's code
+  won't apply, `--eject` refuses and `--stop` says so, the branch left where it was, and each
+  names the `git -C <worktree> reset --keep <sha>` that puts it back by hand; `--eject`'s then
+  names `--eject` again). A running or stopped
   round's edits, and anything else uncommitted outside the change's folder, come back uncommitted
   on that commit, never committed, their tree named in the train's state before the branch moves
   and in the output's `edits`; where they won't apply there, nothing moves, and the refusal names
-  each path for you to keep or discard before running `--eject` again. A done patch round on it is
+  each path for you to change or discard before running `--eject` again, or, after `--stop`, to
+  set aside or discard before that same reset by hand. A done patch round on it is
   amended into that commit (`Patched (patch-<k>): …`) when
   the next train names `commit` for it, before the train records its pre-train commit, so a later
   put-back keeps it. A train state written before this held a fix the landing no longer makes:
