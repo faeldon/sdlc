@@ -58,3 +58,35 @@ Paths: plugins/factory/skills/land/SKILL.md, plugins/factory/scripts/train.py
 Introduced by: 415-landing-follow-ups-ignore-retry-and-behind
 Theme: landing
 Origin: host
+
+## [2026-12-27-22] [bug] The idea case's grader misses the skill's other filing questions, so the case fails every run
+
+`evals/idea/graders/asks-the-question.md` matches only `Append this idea to .sdlc/work/inbox.md
+as <id> and commit`, the question for an entry with no design notes. The skill also ends at
+`…as <id>, commit it as "File <id>" and keep its notes…` when it drafts notes, and at the grill
+offer when an idea shows a sign of being unclear; a run ending at either fails the grader though
+the skill did what it says. The grader should pass each of the skill's own endings before a write.
+
+How to see it: `factory.py cases` on a change with `skills/idea/` in scope; `idea` fails on
+`asks-the-question`, as it did at two landings, the latest on 2026-12-27.
+
+Severity: med
+Paths: evals/idea/graders/asks-the-question.md
+Theme: cases
+
+## [2026-12-27-23] [bug] Autopilot's landing runs acceptance checks before train --begin, so one far-behind change stops its whole train
+
+`land_batch()` in `autopilot.py` runs `factory.py accept` for each change, then `train --begin
+--by autopilot`, which brings a far-behind change up to date (`_bring_up_behind()`), so that run
+no longer covers its tree. `train --run` stops at the change's `commit` ("needs accept run before
+its commit"), a step autopilot can't take, and `train_ran()` ends it with `train --stop`, putting
+back and holding every change not yet landed: a check is spent, and the rest of the train waits on
+the person. Autopilot should run each change's checks once, after `--begin`, on the tree that lands.
+
+How to see it: let autopilot land a batch holding a change `land-check` marks `behind`, with
+acceptance checks; its train stops at that change's commit, and every later change is held.
+
+Severity: med
+Paths: plugins/factory/scripts/autopilot.py
+Introduced by: 415-landing-follow-ups-ignore-retry-and-behind
+Theme: landing
