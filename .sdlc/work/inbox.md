@@ -41,3 +41,19 @@ Raised by: 640-stop-names-its-own-way-on
 re-runs it.
 Theme: gates
 Raised 2026-12-28.
+
+## [2026-12-28-5] [bug] Three tests fail now and then with no code change
+
+A builder's full check goes red on a test that passes when run again with nothing changed, and
+each costs a full suite re-run (about 7 m). Seen in 4 of 72 build sessions (564 to 635):
+- tests/test_machine.py::test_every_captured_run_leaves_one_stage_line[bash], exit 141 (SIGPIPE),
+  616, after 611 last changed it;
+- tests/test_machine.py::test_a_staged_command_behaves_as_it_would[set…], 607;
+- tests/test_release_pull_request.py::test_a_tracked_name_that_isn_t_utf_8_round_trips_through_a_proposal[after_bump-disk], 593;
+- one more in 619, whose failing test the record didn't keep.
+Each should pass or fail by the code alone. To see it: run the test in a loop under a loaded
+machine (`pytest -n auto` beside another check).
+
+Severity: low
+Paths: tests/test_machine.py, tests/test_release_pull_request.py
+Theme: tests
