@@ -1556,7 +1556,7 @@ def test_the_landing_question_names_only_what_the_batch_holds() -> None:
     moving = factory.landing.land_question([_entry("001-a")], "main", 5)
     assert "as often as main moves while landing, up to 5 times" in moving, "the base's land.moves"
     check = {"name": "x", "command": "true"}
-    cases = {"scope": ["ship-basic"], "cap_usd": 5}
+    cases = {"scope": ["ship-basic"], "cap_usd": 5, "noted": True}
     full = factory.landing.land_question(
         [
             _entry("001-a", checks=[check], cases=cases, recover=["a/: b"]),
@@ -1864,7 +1864,7 @@ def test_the_dialog_shows_each_disposition_and_assumed_decision() -> None:
         _entry(
             "007-page-drafts", intent=title,
             checks=[{"name": "It runs", "command": "true"}],
-            cases={"scope": ["ship-basic"], "cap_usd": 5},
+            cases={"scope": ["ship-basic"], "cap_usd": 5, "noted": True},
             undone=[
                 {"line": 3, "text": "Page the list", "seed": "Page the list"},
                 {"line": 4, "text": "pre-existing: README.md:2: two", "bug": {}, "shown": bug},
@@ -3390,12 +3390,15 @@ def test_only_a_persons_accept_is_a_stop(tmp_path, capsys, monkeypatch) -> None:
 
 
 def test_the_land_skill_runs_accept_only_for_checks_not_passed() -> None:
-    """308 R11: the land skill's Step 3 runs `accept` only for a change whose checks aren't
-    `passed`: the train runs a passed change's checks again as stacked."""
+    """308 R11, as 632 R2 and R3 run it: the land skill's Step 3 runs `accept` only for a change
+    `train --begin`'s `accept` names, its checks not passed on its tree as it stands after the
+    bring-up: a change whose checks passed there needs no run, the train running them again as
+    stacked."""
     text = LAND_SKILL.read_text(encoding="utf-8")
     step3 = " ".join(text.split("## Step 3", 1)[1].split("\n## ", 1)[0].split())
-    first = step3.split("factory.py accept <NNN>", 1)[0]
-    assert "for a change with `checks` not `passed`" in first, first[-400:]
+    first, after = step3.split("factory.py accept <NNN>", 1)
+    assert "Its `accept` names each change whose acceptance checks are still to run" in first
+    assert "A change it doesn't name needs no run here" in after, after[:200]
 
 
 @needs_uv
@@ -3784,8 +3787,9 @@ def _a_failed_run(root: Path, name: str = "cases-2026-11-18-1") -> str:
 @needs_uv
 def test_a_failed_case_is_a_signal_not_a_refusal(tmp_path, capsys, monkeypatch) -> None:
     """156 R13, R14, R15: a failed, environment or skipped case is a signal, with its graders and
-    run, so `--by auto` can't land the change; the person's yes, which saw it, does. `land` never
-    refuses a change whose cases ran with failures, or were skipped: only one where they didn't."""
+    run, so `--by auto` can't land the change; the person's yes, which saw it (the question
+    `land-check --asking` recorded, 632 R7), does. `land` never refuses a change whose cases ran
+    with failures the question showed, or were skipped: only one where they didn't."""
     root = _repo(tmp_path)
     tree = _ready(root, "failing", "failing's one")
     folder = _folder(tree)
@@ -3793,13 +3797,14 @@ def test_a_failed_case_is_a_signal_not_a_refusal(tmp_path, capsys, monkeypatch) 
     run = _a_failed_run(root)
     note = f"Skill evals: ran, 0 of 2; failed: ship-basic; environment: ship-risky; run: {run}"
     factory._note_line(folder, factory.CASES_RE, note)
+    monkeypatch.delenv(factory.AGENT_SESSION_ENV, raising=False)  # the person's question
     cfg, _ = factory.load_config(tree)
     signals, excluded = factory.landing.land_signals(folder, tree, "READY", cfg)
     assert excluded == []
     assert (f"skills' cases failed: ship-basic (asks-the-question, never-writes), trace in {run}"
             in signals), signals  # fmt: skip
     assert "skills' cases hit the environment: ship-risky" in signals
-    code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    code, batch = _run(capsys, factory.landing.cmd_land_check, root, [], asking=True)
     part = batch["batch"][0]["cases"]
     assert part == {"scope": ["ship-basic", "ship-risky"], "cap_usd": 5, "noted": True,
                     "failed": [{"case": "ship-basic",
@@ -6940,12 +6945,12 @@ def test_a_hosts_cases_show_its_cap_and_an_unread_scope_is_due(
     code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
     by = {c["change"]: c for c in batch["batch"]}
     assert by[capped.name]["cases"]["cap_usd"] == 2
-    assert "Skills' cases (at most $2): reopen-drafts" in batch["shown"]
+    assert "Skills' cases (at most $2, to run after your yes): reopen-drafts" in batch["shown"]
     assert by[unread.name]["cases"]["unread"] == "exit 1"
     assert "skills' cases' scope unread: exit 1" in by[unread.name]["signals"]
     # 313 F6: an unread scope's cap is unknown, shown so, and left out of the question's total.
     assert by[unread.name]["cases"]["cap_usd"] is None
-    assert "Skills' cases (cap unknown: scope unread): " in batch["shown"]
+    assert "Skills' cases (cap unknown: scope unread, to run after your yes): " in batch["shown"]
     assert "(at most $2, not counting an unread scope's unknown cap)" in batch["details"]
     assert factory.landing._land_readiness(unread, _folder(unread), "person")["before"] == ["cases"]
     code, out = _run(capsys, factory.landing.cmd_land, unread, "002", "auto")
@@ -6953,12 +6958,76 @@ def test_a_hosts_cases_show_its_cap_and_an_unread_scope_is_due(
 
 
 def test_the_questions_ceiling_sums_each_changes_cap() -> None:
-    """313 R16: two changes capped at $2 and $3 are at most $5 between them."""
-    asked = factory.landing.land_question(
-        [_entry("001-a", cases={"scope": ["a"], "cap_usd": 2}),
-         _entry("002-b", cases={"scope": ["b"], "cap_usd": 3})], "main",
-    )  # fmt: skip
-    assert "its skills' cases run as shown (at most $5)" in asked
+    """313 R16: two changes capped at $2 and $3 are at most $5 between them, still to run (632
+    R8) or noted."""
+    for noted, said in ((False, "run after your yes"), (True, "run as shown")):
+        asked = factory.landing.land_question(
+            [_entry("001-a", cases={"scope": ["a"], "cap_usd": 2, "noted": noted}),
+             _entry("002-b", cases={"scope": ["b"], "cap_usd": 3, "noted": noted})], "main",
+        )  # fmt: skip
+        assert f"its skills' cases {said} (at most $5)" in asked, asked
+
+
+def test_the_question_says_cases_not_yet_run_run_after_the_yes() -> None:
+    """632 R8: a change whose cases are due and not `noted` puts one clause in the full terms
+    (`CASES_AFTER_SAID`), saying they run after the yes, at most the cap of the cases still to
+    run, and that a change whose cases don't pass is left out, the rest landing; the short form's
+    `⚠` line says the same; its `Skills' cases` line says `to run after your yes`. Noted cases are
+    shown as before, and their caps leave both totals."""
+    torun = _entry("001-a", cases={"scope": ["a"], "cap_usd": 3, "noted": False}, signals=[])
+    failed = {"scope": ["b"], "cap_usd": 2, "noted": True, "failed": [{"case": "b", "graders": []}]}
+    noted = _entry("002-b", signals=[], cases=failed)
+    asked = factory.landing.land_question([torun, noted], "main")
+    clause = factory.landing.CASES_AFTER_SAID.format(ceiling="3", unknown="")
+    assert f", {clause}, " in asked, asked
+    for words in ("after your yes", "at most $3", "fail, hit the environment, are inconclusive or "
+                  "are skipped", "left out of the train", "the rest landed"):  # fmt: skip
+        assert words in clause, words
+    assert "its skills' cases run as shown" not in asked, "one clause for the cases"
+    assert "its failed or skipped skills' cases approved as shown" in asked, "the noted keep theirs"
+    _, eye = factory.landing.land_short([torun, noted], "main")
+    paid = [line for line in eye if line.startswith("A paid run")]
+    assert paid == [factory.landing.CASES_AFTER_SHORT.format(ceiling="3", unknown="")], eye
+    assert "after your yes" in paid[0] and "left out of the train" in paid[0], paid
+    shown = factory.landing.land_shown([torun, noted])
+    assert "  Skills' cases (at most $3, to run after your yes): a\n" in shown, shown
+    assert "  Skills' cases (at most $2): b\n" in shown, shown
+    unread = _entry("003-c", cases={"scope": [], "cap_usd": None, "unread": "exit 1"})
+    assert "  Skills' cases (cap unknown: scope unread, to run after your yes): " in (
+        factory.landing.land_shown([unread])
+    )
+    assert "(at most $0, not counting an unread scope's unknown cap)" in (
+        factory.landing.land_question([unread], "main")
+    )
+
+
+def test_the_question_is_todays_when_every_changes_cases_are_noted() -> None:
+    """632 R8: with every change's cases `noted`, the question, its short form and the blocks are
+    word for word what they were: run as shown, at most every change's cap."""
+    noted = [
+        _entry("001-a", cases={"scope": ["a"], "cap_usd": 2, "noted": True}, signals=[]),
+        _entry("002-b", cases={"scope": ["b"], "cap_usd": 3, "noted": True}, signals=[]),
+    ]
+    asked = factory.landing.land_question(noted, "main")
+    assert "give, its skills' cases run as shown (at most $5), committed" in asked, asked
+    assert "after your yes" not in asked
+    _, eye = factory.landing.land_short(noted, "main")
+    assert eye == ["A paid run: the skills' cases run, at most $5."], eye
+    assert "to run after your yes" not in factory.landing.land_shown(noted)
+
+
+@needs_uv
+def test_a_change_with_cases_still_to_run_is_never_clear(tmp_path, capsys, monkeypatch) -> None:
+    """632 R9: a change whose cases are due and not `noted` has the `cases` signal, so the batch
+    isn't clear and neither `--by auto` nor autopilot lands it."""
+    root = _repo(tmp_path)
+    _ready(root, "cased", "cased's one")
+    _with_cases(monkeypatch, ["ship-basic"])
+    code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    entry = batch["batch"][0]
+    assert entry["cases"]["noted"] is False and "cases" in entry["signal_kinds"], entry
+    assert batch["clear"] is False
+    assert "to run after your yes" in batch["shown"], batch["shown"]
 
 
 def test_a_hosts_run_record_without_verdicts_lists_the_notes_failures(tmp_path: Path) -> None:
@@ -7017,7 +7086,7 @@ def test_an_unread_scope_is_shown_before_the_yes() -> None:
     cases = {"scope": [], "cap_usd": 5, "unread": "exit 1", "failed": [], "environment": [],
              "skipped": None, "run": None}  # fmt: skip
     shown = factory.landing.land_shown([_entry("001-a", cases=cases)])
-    assert "Skills' cases (at most $5)" in shown
+    assert "Skills' cases (at most $5, to run after your yes)" in shown
     assert "  - scope unread: exit 1" in shown
 
 

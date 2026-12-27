@@ -127,12 +127,12 @@ included), and core never calls `gh`. `sync` mirrors an open change and never cr
 `register_github.py` is core's too; `intake()` skips `SEED_LABELS`. The interface: CONTRIBUTING.md,
 *Writing a tracker*; what a host sees: REFERENCE.md, *Trackers* and *The project doc*.
 
-**Writes before a WAIT.** Eleven, each a named exception to confirm-before-writing whose docstring
+**Writes before a WAIT.** Ten, each a named exception to confirm-before-writing whose docstring
 says why it decides nothing the yes hasn't seen: ship's `base` and `resolve`, which move only the
 change's own branch and print the undo (`cmd_base()`, `cmd_resolve()`), and the factory's `fresh`,
-those two before a run (`cmd_fresh()`); ship's `findings.md`, which decides nothing; the factory's
-`cases` (`cmd_cases()`); `/sdlc:bug`'s `UPSTREAM_INPUT` (`scripts/upstream.py`); `/sdlc:review-pr`'s
-workspace, `REVIEW_DIR` (`scripts/pull_review.py`); the factory's seed path,
+those two before a run (`cmd_fresh()`); ship's `findings.md`, which decides nothing;
+`/sdlc:bug`'s `UPSTREAM_INPUT` (`scripts/upstream.py`); `/sdlc:review-pr`'s workspace,
+`REVIEW_DIR` (`scripts/pull_review.py`); the factory's seed path,
 `/sdlc-factory:build <register id> …`, whose drafts wait in `.sdlc/reports/seeds/<lead>/` until
 `open-seed` runs after the yes (`cmd_seed()`, `cmd_open_seed()`); `start --for build`'s spent hold
 (`cmd_start()`, `spend_hold()`); autopilot's ranking, `RANKING_FILE` (`preview()`,
@@ -275,7 +275,7 @@ branch and is never in `READ_ONLY`. REFERENCE.md, *After an update*; `cmd_record
 (`CI_CACHE`, `scripts/ci_reading.py`), each proposed change's pull request as GitHub has it
 (`PR_CACHE`, `scripts/pr_reading.py`), ship's marker of the step a ship by hand is at, holding its
 review rounds (`SHIP_MARKER`, `shipping_of()`), and the issues register's reading
-(`REGISTER_CACHE`, 558) are the five writes made with no WAIT outside the eleven above, since each
+(`REGISTER_CACHE`, 558) are the five writes made with no WAIT outside the ten above, since each
 is state like the main lock, not an artifact, and dirties no checkout; on a deep diff a round also
 keeps each path's content as an unreferenced blob (`hash-object -w`), which `git gc` prunes. The
 factory makes one more, `land-check --asking`'s record of what the landing question shows

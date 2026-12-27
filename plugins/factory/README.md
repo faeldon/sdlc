@@ -280,8 +280,13 @@ reviewing, and deciding whether to escalate.
   times, but past a move that touches only the register it rebases each change as it closes, with
   no new gate or review and nothing counted against `[land] moves`. A rerun resumes a train under
   way, and the board shows each change's place in it. After
-  your yes the skill runs the acceptance checks not already passed on the build as it stands (the
-  build's `precheck`), and any cases still unnoted, behind their own prompts, then
+  your yes the skill runs any skills' cases still unnoted, then `train --begin`, which leaves out a
+  change whose cases failed, hit the sandbox, were inconclusive or were skipped after your yes
+  (its way on `/sdlc-factory:land <NNN>`, which shows the result and asks; the rest lands) and
+  brings each far-behind change up to date, then the acceptance checks `--begin` names as still to
+  run on the tree that will be committed (one not already passed on the build as it stands, the
+  build's `precheck`, or a far-behind change's, whose bring-up moved it), each behind its own
+  prompt, so each check runs once before the commit, then
   starts `factory.py train --run` in the background and ends its turn: the loop takes every
   step itself and starts the landing's agents, patches in place a change the gate found at fault
   or whose landing review kept changes, as your yes approved, runs each change's acceptance checks
@@ -393,11 +398,13 @@ reviewing, and deciding whether to escalate.
   it, is no failure: the loop stops, ejecting nothing, and its way on is `factory.py accept <NNN>`
   again, which lands the change if it passes, or leaving it out), and the
   skills' cases with their cost cap (a host's own, from its `[cases]` scope, or a scope that
-  failed to read), run before the question through `factory.py cases`, behind
-  the same prompt, so it shows each case that failed (with its failing graders and its traces),
-  hit the sandbox, or was skipped (`cases --skip` when you decline the run), a host run that was
-  inconclusive, and a scope that didn't read (its cap unknown, left out of the question's total),
-  which your yes approves as shown, as ship's `wrong` does; each undone note carried to the
+  failed to read), shown `to run after your yes` and run after it through `factory.py cases`,
+  behind the same prompt; a case that then fails, hits the sandbox, is inconclusive or is skipped
+  (`cases --skip` when you decline the run) leaves its change out of the train, the rest landing,
+  and its next landing's question shows each case that failed (with its failing graders and its
+  traces), hit the sandbox, or was skipped, a host run that was inconclusive, and a scope that
+  didn't read (its cap unknown, left out of the question's total), which that yes approves as
+  shown, as ship's `wrong` does; each undone note carried to the
   register as a seed or dropped, as its approver proposed, and a `pre-existing:` one it proposed
   as a bug filed as a `[bug]` with its severity and paths (`filed as a bug, <severity>: <title>
   (<paths>)`), and one it proposed as a nit, a small, local fix on named paths, filed as a `[nit]`

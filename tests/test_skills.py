@@ -56,18 +56,18 @@ def _splice(text: str, at: str, piece: str) -> str:
 
 def _land_as_run() -> str:
     """The land skill as a run reads it (508), its body with each side file spliced back where its
-    text stood: `cases.md`'s Step 1 before *With `clear` true* and its Step 3 after the `accept`
-    bullet; `resume.md`'s stops before *When the harness says the loop has exited*, and its
-    *Resuming* (with its after-summary paragraph, a level down) at Step 3's end; `steps.md`'s
-    steps (615) before `resume.md`'s pointer."""
+    text stood: `cases.md`'s one section, Step 3, before *An impact the person gave*, ahead of
+    `train --begin` (632 R1); `resume.md`'s stops before *When the harness says the loop has
+    exited*, and its *Resuming* (with its after-summary paragraph, a level down) at Step 3's end;
+    `steps.md`'s steps (615) before `resume.md`'s pointer."""
     skill = BY_ID["sdlc-factory:land"]
     text = frontmatter.load(skill).content
     steps = (skill.parent / "steps.md").read_text(encoding="utf-8").split("\n## The steps\n", 1)[1]
     text = _splice(text, "**When Step 0's `train` says `under_way`", steps)
     cases = (skill.parent / "cases.md").read_text(encoding="utf-8")
-    step1, step3 = cases.split("\n## Step 1\n", 1)[1].split("\n## Step 3\n", 1)
-    text = _splice(text, "**With `clear` true, the WAIT approves itself.**", step1)
-    text = _splice(text, "Each can take minutes: run it with the Bash tool's", step3)
+    sections = cases.split("\n## ")[1:]
+    assert [s.split("\n", 1)[0] for s in sections] == ["Step 3"], "one section, after the yes"
+    text = _splice(text, "**An impact the person gave**", sections[0].split("\n", 1)[1])
     resume = (skill.parent / "resume.md").read_text(encoding="utf-8")
     stops, resuming = resume.split("\n## Where the loop stops\n", 1)[1].split("\n## Resuming", 1)
     text = _splice(text, "**When the harness says the loop has exited**", stops)
@@ -2680,17 +2680,24 @@ def test_ship_cases_names_the_note_environment_and_rerun() -> None:
     assert "copied as `run-cases` printed it" in text
 
 
-def test_land_runs_the_cases_before_its_question() -> None:
-    """156 R16: the land skill runs each change's cases in Step 1, before its WAIT, so the
-    question shows what they did; a declined prompt is `--skip` with why, in the skill's words,
-    never the person's; and `land-check` again after, so the question carries the results."""
+def test_the_land_skill_runs_cases_after_the_yes() -> None:
+    """632 R1 (was 156 R16): the land skill runs no case before its question: Steps 0–2, as a run
+    reads them, hold no `factory.py cases`, and Step 1 reads `cases.md` before Step 3. Step 3
+    runs each change's cases not yet `noted`, paid and capped, a declined prompt `--skip` with
+    why, in the skill's words, never the person's; a result the yes never saw leaves the change
+    out at `--begin`."""
     land = _land_as_run()
+    before = " ".join(land.split("## Step 3")[0].split())
+    assert "factory.py cases" not in before, "nothing runs a case before the question"
     step1 = " ".join(land.split("## Step 1")[1].split("## Step 2")[0].split())
-    assert "`factory.py cases <NNN>`" in step1 or "factory.py cases <NNN>" in step1
-    assert 'factory.py cases <NNN> --skip "declined at landing"' in step1
-    assert step1.index("factory.py cases <NNN>") < step1.index("land-check")
-    assert "`noted`" in step1 and "at most $<cap_usd>" in step1
-    assert "approved as shown" in step1
+    assert "read `cases.md` before Step 3" in step1, step1
+    assert "before the question" not in step1.split("`cases.md`")[1].split(".")[0]
+    step3 = " ".join(land.split("## Step 3")[1].split("## Step 4")[0].split())
+    assert "factory.py cases <NNN>`" in step3
+    assert 'factory.py cases <NNN> --skip "declined at landing"' in step3
+    assert "`noted`" in step3 and "at most $<cap_usd>" in step3
+    assert "`train --begin` leaves that change out" in step3
+    assert "`/sdlc-factory:land <NNN>`, which shows it and asks" in step3
 
 
 def test_the_land_skill_names_the_probe_clause() -> None:
@@ -2729,11 +2736,11 @@ def test_the_land_skill_asks_for_no_code() -> None:
 
 
 def test_land_runs_the_train_unattended() -> None:
-    """147 R11, R12: after its question, the land skill runs each change's `accept` and `cases`
-    behind the harness's prompt (named, never in a rule), begins the train, and starts
-    `train --run` in the background; its rules are cut to the commands it runs itself (434: and
-    `instruct`, which only reads there), and it no longer asks for a session of its own. The
-    docs say how the loop works."""
+    """147 R11, R12: after its question, the land skill runs each change's `cases` and `accept`
+    behind the harness's prompt (named, never in a rule), the checks after `train --begin` (632 R2),
+    and starts `train --run` in the background; its rules are cut to the commands it runs itself
+    (434: and `instruct`, which only reads there), and it no longer asks for a session of its own.
+    The docs say how the loop works."""
     land = frontmatter.load(BY_ID["sdlc-factory:land"])
     prefix = 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py '
     assert sorted(_bash_rules(BY_ID["sdlc-factory:land"])) == sorted(
@@ -2746,9 +2753,18 @@ def test_land_runs_the_train_unattended() -> None:
     blocks = [b.split("```")[0] for b in step3.split("```bash")[1:]]
     assert any("factory.py train --run" in b for b in blocks), blocks
     assert "run_in_background" in flat
-    assert flat.index("factory.py accept <NNN>") < flat.index("train --begin")
-    assert flat.index("factory.py cases <NNN>") < flat.index("train --begin")
-    assert flat.index("train --begin") < flat.index("train --run")
+    # 632 R2: the cases, then `--begin`, then the checks its `accept` names, then the loop.
+    order = [
+        flat.index(c)
+        for c in (
+            "factory.py cases <NNN>",
+            "factory.py train --begin",
+            "factory.py accept <NNN>",
+            "factory.py train --run",
+        )
+    ]
+    assert order == sorted(order), order
+    assert "Its `accept` names each change" in flat
     for word in ("train --cancel", "way_on", "`cause`", "train --eject <NNN>", "train --stop"):
         assert word in flat, word
     assert "session of its own" not in land["description"]

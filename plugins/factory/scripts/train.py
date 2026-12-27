@@ -543,7 +543,11 @@ def cmd_train(
 ) -> int:
     """The landing train. `--begin <NNN…> --by auto|person` starts one over the named ready
     changes in `ready`'s order, refused while one is under way (R19), with the person's own
-    impact for any change (`--impact <NNN>=<part>`, `--by person` only, 275 R3). The plain
+    impact for any change (`--impact <NNN>=<part>`, `--by person` only, 275 R3): a change whose
+    skills' cases gave a result the question never showed left out before any branch moves
+    (`landing.cases_unseen()`, 632 R6), each far-behind one brought up (`_bring_up_behind()`), and
+    `accept` naming each live change whose checks are still to run on its tree as it then stands
+    (`landing.accept_due()`, 632 R3). The plain
     reading names the step the skill takes next and the change it is for, writing the state file
     alone: `commit` (`land <NNN> --by`, after `before`'s `accept` or `cases`), `stack` (`resolve
     <NNN> --onto <onto>`), `resolve` (the stack conflicts in `files`: `agent --task
@@ -674,18 +678,34 @@ def _train_begin(
                         "cleanup": factory.landing.base_cleanup(main)},
         "began": factory._utc_now(),
     }  # fmt: skip
+    # A change whose cases gave a result the question never showed is left out before any branch
+    # moves (632 R6): the yes approved running them, never a result nobody read.
+    shown, ways = factory.landing.read_shown(main)[0], {}
+    unseen = {}
+    for r in picked:
+        tree = Path(r["worktree"])
+        folder = tree / factory.work_rel(tree) / r["change"]
+        if why := factory.landing.cases_unseen(tree, folder, shown):
+            unseen[r["change"]] = why
+            ways[r["change"]] = factory.landing.CASES_WAY.format(id=r["change"].split("-")[0])
+    moving = [r for r in picked if r["change"] not in unseen]
     # Each far-behind change's undo is in the state before its branch moves (422).
-    brought, left, kept = _bring_up_behind(main, cfg, state, picked, base)
+    brought, refused, kept = _bring_up_behind(main, cfg, state, moving, base)
+    left = {r["change"]: unseen.get(r["change"]) or refused[r["change"]]
+            for r in picked if r["change"] in unseen or r["change"] in refused}  # fmt: skip
+    said = {n: f"{why}: {ways[n]}" if n in ways else why for n, why in left.items()}
     if len(left) == len(picked):
         # Nothing moved, and no train began: the provisional state goes, logged as no train.
         if path := train_path(main):
             path.unlink(missing_ok=True)
-        return factory.emit({"refusals": list(left.values())}, 1)
+        return factory.emit(
+            {"refusals": [f"{n}: {why}" if n in ways else why for n, why in said.items()]}, 1
+        )
     # A far-behind change whose move `fresh` refused other than on a conflict is left out from
     # the start, as ejected on a refusal: nothing was stacked or committed, so there is nothing to
     # put back (415). One whose conflict git couldn't settle stays live, its conflict met at its
     # first stack (580).
-    for name, reason in left.items():
+    for name, reason in said.items():
         state["changes"][name]["ejected"] = reason
         state["ejections"].append({"change": name, "reason": reason, "cause": "refusal",
                                    "first": False})  # fmt: skip
@@ -695,9 +715,16 @@ def _train_begin(
     out = {"state": "begun", "order": state["order"], "by": by, "base": base, "tip": tip}
     if brought or left or kept:
         out["brought_up"] = brought
-        out["left_out"] = [{"change": n, "reason": why} for n, why in left.items()]
+        out["left_out"] = [{"change": n, "reason": why} for n, why in said.items()]
         out["to_resolve"] = [{"change": n, "reason": why} for n, why in kept.items()]
-    if problems := _record_left_out(state, left):
+    # The checks still to run before each commit, read on the trees as brought up (632 R3).
+    out["accept"] = []
+    for name in train_live(state):
+        tree = Path(state["changes"][name]["worktree"])
+        folder = tree / factory.work_rel(tree) / name
+        if factory.landing.accept_due(tree, folder, state["changes"][name]["checks"]):
+            out["accept"].append(name)
+    if problems := _record_left_out(state, left, ways):
         out["problems"] = problems
     return factory.emit(out)
 
@@ -724,19 +751,24 @@ def _member_entry(r: dict, findings: list[str]) -> dict:
     }  # fmt: skip
 
 
-def _record_left_out(state: dict, left: dict[str, str]) -> list[str]:
+def _record_left_out(
+    state: dict, left: dict[str, str], ways: dict[str, str] | None = None
+) -> list[str]:
     """Each change `train --begin` left out recorded as every other ejection is (583): an `eject`
     in its `runs/land-step.md` after `begin` (`run_records.BEGIN_AFTER`), so `needs_of()` reads
-    it as a stop and puts it under Needs you, its problem the reason and the way on; and a row in
-    its `runs/ejections.jsonl`, cause `refusal`, for the retrospective. Uncommitted, since begin
-    commits nothing for a change it leaves out. The rows that couldn't be written, as problems."""
+    it as a stop and puts it under Needs you, its problem the reason and the way on, its own in
+    `ways` (632 R6), else the bring-up's; and a row in its `runs/ejections.jsonl`, cause
+    `refusal`, for the retrospective. Uncommitted, since begin commits nothing for a change it
+    leaves out. The rows that couldn't be written, as problems."""
     problems = []
     for name, reason in left.items():
         tree = Path(state["changes"][name]["worktree"])
         folder = tree / factory.work_rel(tree) / name
         num = name.split("-")[0]
-        way = (f"bring it up to date with /sdlc:ship {num} from its worktree or sdlc.py resolve; "
-               f"then /sdlc-factory:land {num}")  # fmt: skip
+        way = (ways or {}).get(name) or (
+            f"bring it up to date with /sdlc:ship {num} from its worktree or sdlc.py resolve; "
+            f"then /sdlc-factory:land {num}"
+        )
         factory._record_land(
             tree, folder, "eject", [f"left out of the train: {reason}: {way}"],
             after=factory.run_records.BEGIN_AFTER,

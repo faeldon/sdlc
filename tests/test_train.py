@@ -9488,3 +9488,266 @@ def test_a_pair_ends_on_every_way_out(tmp_path, capsys, way) -> None:
         assert after[-1]["next"] == "done", after[-1]
         assert gone not in after[-1]["landed"], after[-1]
     assert not [r for r in after if isinstance(r.get("with"), dict)], "no with after the way out"
+
+
+# ------------------------------------------------- the landing runs once on the yes (632)
+
+
+FAILED_NOTE = "Skill evals: ran, 0 of 1; failed: reopen-drafts; run: .sdlc/reports/cases-1"
+
+
+def _behind_one(root: Path) -> None:
+    """The base branch's `[land] behind` at 1, so a change one commit behind is far behind."""
+    (root / ".sdlc" / "factory.toml").write_text("[land]\nbehind = 1\n", "utf-8", newline="\n")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "land.behind = 1")
+
+
+def _cases_for(monkeypatch, *slugs: str) -> None:
+    """`sdlc.py` as it is, but for `preflight`'s cases part, which says the diff of each change
+    named by its slug reaches a skill's case: a scratch repo has none."""
+    real = factory._sdlc
+
+    def fake(args: list[str], cwd: Path, **kw):
+        code, data, out = real(args, cwd, **kw)
+        if args[0] == "preflight" and data is not None and args[1].endswith(slugs):
+            data["cases"] = {"available": True, "scope": ["reopen-drafts"]}
+        return code, data, out
+
+    monkeypatch.setattr(factory, "_sdlc", fake)
+
+
+def _asked(root: Path, capsys) -> dict:
+    """The land skill's Step 2 `land-check --asking` over every ready change, as the person's
+    session runs it."""
+    with pytest.MonkeyPatch.context() as patched:
+        patched.delenv(factory.AGENT_SESSION_ENV, raising=False)
+        code, out = _run(capsys, factory.landing.cmd_land_check, root, [], asking=True)
+    assert code == 0 and not out.get("refusals"), out
+    return out
+
+
+def _begun(root: Path, capsys, *trees: Path) -> tuple[int, dict]:
+    return _run(capsys, factory.train.cmd_train, root, begin=[t.name for t in trees], by="person")
+
+
+def _shown_record(root: Path) -> Path:
+    common = _git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    return Path(common) / factory.landing.LAND_SHOWN
+
+
+@needs_uv
+@pytest.mark.parametrize("when", ["after", "before", "passing", "skipped", "unrecorded"])
+def test_begin_leaves_out_a_change_whose_cases_result_the_question_never_showed(
+    tmp_path, capsys, monkeypatch, when
+) -> None:
+    """632 R6: a far-behind change whose skills' cases failed after `land-check --asking` (or
+    were skipped by `cases --skip`, or failed with no record of the question at all) is left out
+    by `--begin` before anything moves, its HEAD where it was, with the result and its way on,
+    `/sdlc-factory:land <NNN>`, recorded as a refusal; one whose failure the question showed, or
+    whose run passed, stays live and is brought up to date."""
+    root = _repo(tmp_path)
+    _behind_one(root)
+    cased = _ready(root, "aa", {"aa.txt": "aa\n"})
+    plain = _ready(root, "bb", {"bb.txt": "bb\n"})
+    _cases_for(monkeypatch, "-aa")
+    folder = _folder(cased)
+    if when == "before":
+        factory._note_line(folder, factory.CASES_RE, FAILED_NOTE)
+    if when != "unrecorded":
+        _asked(root, capsys)
+    _move(root, 1)
+    if when in ("after", "unrecorded"):
+        factory._note_line(folder, factory.CASES_RE, FAILED_NOTE)
+    elif when == "passing":
+        factory._note_line(folder, factory.CASES_RE, "Skill evals: ran, 1 of 1")
+    elif when == "skipped":
+        code, out = _run(capsys, factory.cmd_cases, cased, "001", "declined at landing")
+        assert code == 0, out
+    assert not _shown_record(root).exists() or when != "unrecorded"
+    head = _git(cased, "rev-parse", "HEAD")
+    code, out = _begun(root, capsys, cased, plain)
+    assert code == 0 and out["state"] == "begun", out
+    if when in ("before", "passing"):
+        assert sorted(out["brought_up"]) == sorted([cased.name, plain.name]), out
+        assert out["left_out"] == [], out
+        return
+    assert [o["change"] for o in out["left_out"]] == [cased.name], out
+    reason = out["left_out"][0]["reason"]
+    result = "skipped: declined at landing" if when == "skipped" else "failed: reopen-drafts"
+    assert result in reason and "/sdlc-factory:land 001" in reason, reason
+    assert list(out["brought_up"]) == [plain.name], "the rest is brought up and lands"
+    assert _git(cased, "rev-parse", "HEAD") == head, "never moved, though behind"
+    state = factory.read_train(root)
+    assert state["changes"][cased.name].get("moved") is None, state["changes"][cased.name]
+    assert state["changes"][cased.name]["ejected"] == reason
+    stop = factory.run_records.read_land_stop(folder)
+    said = stop["problems"][0]
+    assert said.startswith("left out of the train: its skills' cases"), said
+    assert said.endswith("/sdlc-factory:land 001 shows the result and asks"), said
+    assert "/sdlc:ship" not in said, "the bring-up's way on is not this one's"
+    rows = (folder / factory.run_records.EJECTIONS).read_text(encoding="utf-8").splitlines()
+    assert [json.loads(r)["cause"] for r in rows] == ["refusal"]
+
+
+@needs_uv
+def test_begin_refuses_a_batch_whose_every_change_has_an_unseen_cases_result(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """632 R6: when every change is left out over its cases, no train begins, nothing moves, and
+    the refusal names each change with its way on."""
+    root = _repo(tmp_path)
+    trees = [_ready(root, slug, {f"{slug}.txt": f"{slug}\n"}) for slug in ("aa", "bb")]
+    _cases_for(monkeypatch, "-aa", "-bb")
+    _asked(root, capsys)
+    for tree in trees:
+        factory._note_line(_folder(tree), factory.CASES_RE, FAILED_NOTE)
+    code, out = _begun(root, capsys, *trees)
+    assert code == 1 and factory.read_train(root) is None, out
+    for tree, said in zip(trees, out["refusals"], strict=True):
+        num = tree.name.split("-")[0]
+        assert said.startswith(f"{tree.name}: its skills' cases failed: reopen-drafts"), said
+        assert said.endswith(f"/sdlc-factory:land {num} shows the result and asks"), said
+
+
+@needs_uv
+def test_a_stale_cases_note_of_a_change_with_no_cases_due_leaves_nothing_out(
+    tmp_path, capsys
+) -> None:
+    """632 R6: only a result under the change's cases counts: a note left from a run before its
+    diff stopped reaching a case, which no question shows, never leaves it out."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "aa", {"aa.txt": "aa\n"})
+    factory._note_line(_folder(tree), factory.CASES_RE, FAILED_NOTE)
+    code, out = _begun(root, capsys, tree)
+    assert code == 0 and out["state"] == "begun" and not out.get("left_out"), out
+
+
+@needs_uv
+def test_a_cases_failure_after_begin_is_ejected_never_committed(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """632 R7: cases the skill ran only after `--begin`, failing, are a refusal at the commit
+    step: the reading ejects the change with the result and `/sdlc-factory:land <NNN>`, never
+    naming `commit`, and `land` itself refuses it."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "aa", {"aa.txt": "aa\n"})
+    _cases_for(monkeypatch, "-aa")
+    _asked(root, capsys)
+    code, out = _begun(root, capsys, tree)
+    assert code == 0 and out["state"] == "begun", out
+    factory._note_line(_folder(tree), factory.CASES_RE, FAILED_NOTE)
+    code, reading = _run(capsys, factory.train.cmd_train, root)
+    assert reading["next"] != "commit", reading
+    assert (reading["next"], reading["cause"]) == ("eject", "refusal"), reading
+    assert "failed: reopen-drafts" in reading["reason"], reading
+    assert "/sdlc-factory:land 001" in reading["reason"], reading
+    head = _git(tree, "rev-parse", "HEAD")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert code == 1 and "failed: reopen-drafts" in out["refusals"][0], out
+    assert _git(tree, "rev-parse", "HEAD") == head, "nothing committed"
+    assert "stage: test" in (_folder(tree) / "intent.md").read_text(encoding="utf-8")
+
+
+def _checked_behind(root: Path) -> Path:
+    """A ready change editing README.md's first line, with a check reading it, whose checks
+    passed (`factory.py accept`), then the base edits README.md's last line: one commit behind
+    at `[land] behind = 1`, so `--begin` brings it up and the build its `PASS` named is gone."""
+    _behind_one(root)
+    tree = _ready(root, "aa", {"README.md": "mine\ntwo\nthree\n"})
+    _checks(tree, ("It reads", "grep -q mine README.md"))
+    return tree
+
+
+def _passed(capsys, tree: Path) -> None:
+    code, out = _run(capsys, factory.cmd_accept, tree, tree.name.split("-")[0])
+    assert code == 0 and out.get("verdict", "PASS") == "PASS", out
+    assert factory.landing._accept_state(tree, _folder(tree)) == "PASS"
+
+
+def _main_edits_readme(root: Path, line: str = "three, said main") -> None:
+    (root / "README.md").write_text(f"one\ntwo\n{line}\n", encoding="utf-8", newline="\n")
+    _git(root, "commit", "-q", "-am", "main edits README")
+
+
+@needs_uv
+def test_begin_names_the_checks_still_to_run_after_the_bring_up(tmp_path, capsys) -> None:
+    """632 R3: `--begin`'s `accept` lists each live change with checks, no landing commit, and no
+    `PASS` on its tree once brought up: a far-behind one whose checks passed before is listed;
+    one not behind whose checks passed is not; one with no passing attempt is."""
+    root = _repo(tmp_path)
+    moved = _checked_behind(root)
+    _passed(capsys, moved)
+    _main_edits_readme(root)
+    still = _ready(root, "bb", {"bb.txt": "bb\n"})
+    _checks(still, ("Its file", "test -f bb.txt"))
+    _passed(capsys, still)
+    never = _ready(root, "cc", {"cc.txt": "cc\n"})
+    _checks(never, ("Its file", "test -f cc.txt"))
+    plain = _ready(root, "dd", {"dd.txt": "dd\n"})
+    code, out = _begun(root, capsys, moved, still, never, plain)
+    assert code == 0 and list(out["brought_up"]) == [moved.name], out
+    assert out["accept"] == [moved.name, never.name], out
+
+
+@needs_uv
+def test_begin_lists_no_check_for_a_change_kept_to_resolve_or_left_out(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """632 R3: a far-behind change git can't bring up keeps its earlier `PASS`, never moved, and
+    isn't listed; a change left out isn't either, whatever its checks."""
+    root = _repo(tmp_path)
+    kept = _checked_behind(root)
+    _passed(capsys, kept)
+    _main_edits_readme(root)
+    (root / "README.md").write_text("main's one\ntwo\nthree\n", encoding="utf-8", newline="\n")
+    _git(root, "commit", "-q", "-am", "main edits the line aa edits")
+    left = _ready(root, "bb", {"bb.txt": "bb\n"})
+    _checks(left, ("Its file", "test -f bb.txt"))
+    _cases_for(monkeypatch, "-bb")
+    _asked(root, capsys)
+    factory._note_line(_folder(left), factory.CASES_RE, FAILED_NOTE)
+    with monkeypatch.context() as patched:
+        patched.setattr(factory, "cmd_agent", lambda *a, **k: pytest.fail("no agent at begin"))
+        code, out = _begun(root, capsys, kept, left)
+    assert code == 0 and [o["change"] for o in out["to_resolve"]] == [kept.name], out
+    assert [o["change"] for o in out["left_out"]] == [left.name], out
+    assert out["accept"] == [], out
+
+
+@needs_uv
+def test_a_far_behind_changes_checks_run_once_after_begin_and_the_commit_needs_nothing(
+    tmp_path, capsys
+) -> None:
+    """632 R4 (bug 2026-12-27-21): the checks of a far-behind change, passed before the landing,
+    run once after `--begin` brings it up, for each change its `accept` names; the reading then
+    names `commit` with nothing `before` it, never `accept` again."""
+    root = _repo(tmp_path)
+    tree = _checked_behind(root)
+    _passed(capsys, tree)
+    _main_edits_readme(root)
+    code, out = _begun(root, capsys, tree)
+    assert code == 0 and list(out["brought_up"]) == [tree.name], out
+    assert out["accept"] == [tree.name], out
+    _passed(capsys, tree)
+    code, reading = _run(capsys, factory.train.cmd_train, root)
+    assert (reading["next"], reading["change"]) == ("commit", tree.name), reading
+    assert reading["before"] == [], reading
+
+
+@needs_uv
+@pytest.mark.parametrize("due", [True, False])
+def test_one_rule_says_whether_a_changes_checks_are_due(tmp_path, capsys, monkeypatch, due) -> None:
+    """632 R5: `landing.accept_due()` is the one rule: `--begin`'s `accept` and the commit step's
+    `before` both follow it, a change with no checks listed when it says so, and one whose checks
+    never ran not listed when it says not."""
+    root = _repo(tmp_path)
+    plain = _ready(root, "aa", {"aa.txt": "aa\n"})
+    checked = _ready(root, "bb", {"bb.txt": "bb\n"})
+    _checks(checked, ("Its file", "test -f bb.txt"))
+    monkeypatch.setattr(factory.landing, "accept_due", lambda *a, **k: due)
+    code, out = _begun(root, capsys, plain, checked)
+    assert out["accept"] == ([plain.name, checked.name] if due else []), out
+    for tree in (plain, checked):
+        before = factory.landing._land_readiness(tree, _folder(tree), "person")["before"]
+        assert ("accept" in before) is due, before

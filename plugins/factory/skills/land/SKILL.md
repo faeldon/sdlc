@@ -137,8 +137,9 @@ runs, as it sets it:`). Then the changes `excluded`, each with why and that `/sd
 worktree lands it, and any `over_limit`, which the next landing takes.
 With an empty batch, say why and stop.
 
-**When a change in the batch has `cases` with a `scope` or an `unread`,** read `cases.md` before the
-question: it says how its cases run before the question, and again before the train begins.
+**When a change in the batch has `cases` with a `scope` or an `unread`,** read `cases.md` before
+Step 3: it says how its cases run after the yes, before the train begins. Nothing runs them before
+the question: it shows each change's cases not yet `noted` as `to run after your yes`.
 
 **With `clear` true, the WAIT approves itself.** Say so, `the batch is clear: landing without
 asking`, and go to Step 3 with `--by auto`. A signal is anything the plugin's rules don't let it
@@ -181,7 +182,8 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py land-check <N
 Ask from that run's output alone (`clear` true approves itself, as Step 1 says; a refusal stops).
 Ask its `question` literally, never worded your own: the short form, a line saying what the yes
 does, a `⚠ ` line per fact needing the person's eye (Step 1's signals, `not gated` and why, the
-cases' ceiling), an `Also, typed:` line, then the ask:
+cases' ceiling, and, while any is still to run, that they run after the yes and a change whose
+cases don't pass is left out), an `Also, typed:` line, then the ask:
 
 > `Yes lands <n> changes in this order, <NNN-slug, NNN-slug>: each committed, stacked on <base>, gated once at the tip, and closed in order.`
 > `⚠ <NNN-slug>: <signal>; <signal>.`
@@ -190,7 +192,7 @@ cases' ceiling), an `Also, typed:` line, then the ask:
 `no` is typed, or a dismissed dialog. `details`, the full terms the yes approves, opened or not,
 at their fullest (each clause only when some change has what it names):
 
-> `Land <n> changes in this order, <NNN-slug, NNN-slug>, each shipped with its approver's impact as shown, or the one you give, its acceptance checks run as shown, and again as stacked (or passed as shown, and run again as stacked, when every change with checks has them passed), its person's steps run or confirmed by you as shown, its skills' cases run as shown (at most $<total>), its slow gate run once at the tip, its failed, inconclusive or skipped skills' cases approved as shown, its host probe's refusals approved as shown, its undone notes carried, filed as bugs or dropped and its assumed decisions confirmed as shown, its agents' nits filed as shown, its looks filed as shown, its approver's notes seen as shown, its agents' findings read as shown, with how to recover shown, each change's deploy (<command>) run from the main checkout after its close, in order, stopping at the first deploy that stops, each change's cleanup (<command>) run from the main checkout as its close's last step, what its changes set for a close to run taking effect as shown, committed, stacked in this order on <base>, gated once at the tip (a change alone on the base reusing its round gate where that passed on the tree that lands, running only what a round check left out; a red tip bisected, the change at fault left out with why and the rest landed; a conflict resolved by one landing agent and reviewed again), brought up to date as often as <base> moves while landing, up to <moves> times (a move that touches only the register rebased as each change closes, never gated or reviewed again), and closed in order, pushed as git.push says?`
+> `Land <n> changes in this order, <NNN-slug, NNN-slug>, each shipped with its approver's impact as shown, or the one you give, its acceptance checks run as shown, and again as stacked (or passed as shown, and run again as stacked, when every change with checks has them passed), its person's steps run or confirmed by you as shown, its skills' cases run as shown (at most $<total>) (or, while any is still to run, its skills' cases run after your yes (at most $<total>), a change whose cases fail, hit the environment, are inconclusive or are skipped left out of the train with the result shown and the rest landed), its slow gate run once at the tip, its failed, inconclusive or skipped skills' cases approved as shown, its host probe's refusals approved as shown, its undone notes carried, filed as bugs or dropped and its assumed decisions confirmed as shown, its agents' nits filed as shown, its looks filed as shown, its approver's notes seen as shown, its agents' findings read as shown, with how to recover shown, each change's deploy (<command>) run from the main checkout after its close, in order, stopping at the first deploy that stops, each change's cleanup (<command>) run from the main checkout as its close's last step, what its changes set for a close to run taking effect as shown, committed, stacked in this order on <base>, gated once at the tip (a change alone on the base reusing its round gate where that passed on the tree that lands, running only what a round check left out; a red tip bisected, the change at fault left out with why and the rest landed; a conflict resolved by one landing agent and reviewed again), brought up to date as often as <base> moves while landing, up to <moves> times (a move that touches only the register rebased as each change closes, never gated or reviewed again), and closed in order, pushed as git.push says?`
 
 `<moves>` is `config`'s `land.moves`.
 
@@ -218,21 +220,10 @@ approval, and nothing is written until Step 3. Then Step 3, with `--by person`.
 ## Step 3 — The train, unattended
 
 **First, what the yes approved running**, each command named here and never in a rule this skill
-holds, so the harness asks before each run, for each change in the batch in order:
-
-- for a change with `checks` not `passed` (`passed` ones need no run here: the train runs
-  them again as stacked), its acceptance checks, through `sdlc.py
-  accept`, the attempt recorded in `.sdlc/work/NNN-slug/build/land-accept.md`:
-  `uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py accept <NNN>`
-- for a change whose skills' cases are in scope, or a host's scope `unread`, and still not
-  `noted`, the run `cases.md` names.
-
-Each can take minutes: run it with the Bash tool's `run_in_background`, and read its JSON when it
-exits before the next. The loop runs neither before a commit. After it, as stacked, the loop runs a
-change's acceptance checks itself while its `checks.md` is the file this yes covered
-(`train --begin` records its hash and each check); a `checks.md` changed since runs unattended only
-when every added or edited command passes the script's read-only list and the approver judges it
-harmless, and otherwise stops at `accept` for you.
+holds, so the harness asks before each run, in this order: the skills' cases, the train begun,
+then the acceptance checks still to run on the trees it brought up to date, then the loop. For a
+change whose skills' cases are in scope, or a host's scope `unread`, and still not `noted`, the
+run `cases.md` names comes first.
 
 **An impact the person gave** (`yes, with a change`), for each change they named: pass
 `--impact <NNN>=<part>` to `--begin`, `<part>` the one of `breaking`, `minor`, `patch` or `none` you
@@ -247,8 +238,22 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py train --begin
 ```
 
 Its `brought_up` names each far-behind change it brought up to date, `to_resolve` each kept for
-its first stack's landing agent, and `left_out` each refused otherwise, ejected: say each in a
-line, with why.
+its first stack's landing agent, and `left_out` each refused otherwise, ejected (a change whose
+skills' cases gave a result the question never showed among them, its way on
+`/sdlc-factory:land <NNN>`): say each in a line, with why.
+
+Its `accept` names each change whose acceptance checks are still to run before its commit, read on
+its tree as it now stands, after the bring-up: for each, in order, its acceptance checks through
+`sdlc.py accept`, the attempt recorded in `.sdlc/work/NNN-slug/build/land-accept.md`:
+`uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py accept <NNN>`. A change it
+doesn't name needs no run here: its acceptance checks passed on the tree that lands.
+
+Each can take minutes: run it with the Bash tool's `run_in_background`, and read its JSON when it
+exits before the next. The loop runs neither before a commit. After it, as stacked, the loop runs a
+change's acceptance checks itself while its `checks.md` is the file this yes covered
+(`train --begin` records its hash and each check); a `checks.md` changed since runs unattended only
+when every added or edited command passes the script's read-only list and the approver judges it
+harmless, and otherwise stops at `accept` for you.
 
 And start the loop with the Bash tool's `run_in_background`:
 

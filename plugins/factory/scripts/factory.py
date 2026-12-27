@@ -13265,9 +13265,9 @@ def cmd_cases(root: Path, ident: str, skip: str | None = None) -> int:
     With `skip`, the person's decline of the paid run: `Skill evals: skipped, <skip>`, nothing run,
     refused for an empty why or a change whose cases already ran. Never `eval` in its name, and no
     skill's rule grants it: each run is paid, so the harness asks first. Before the landing's
-    commit it records the landing step `cases` (`_record_land()`), for the board. A write before
-    a WAIT, by a named exception: it writes that `Skill evals:` line before `land`'s WAIT, so the
-    yes approves a failed case it has seen."""
+    commit it records the landing step `cases` (`_record_land()`), for the board. It runs after
+    `land`'s yes, which showed the cases as to run after it (632): a result that yes never saw
+    leaves the change out of the train (`landing.cases_unseen()`), never approved unseen."""
     folder, refusal = find_change(root, ident)
     if refusal:
         return emit({"refusals": [refusal]}, 1)

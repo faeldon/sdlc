@@ -876,7 +876,8 @@ def land_blocks(batch: list[dict]) -> list[str]:
     one `Review:` line (569 R12), then each part `land_parts()` gives it, only those it
     has: its checks (one that sets its own limit saying it, 529 R16, each passed one saying so,
     and a check's `warning` on the line after its command, 511 R7), its person's steps, its cases
-    and their cap, the host's probe's signal (`Host's probe:`, 365 R9), its deploy and the base's
+    and their cap (`to run after your yes` while not `noted`, 632 R8), the host's probe's signal
+    (`Host's probe:`, 365 R9), its deploy and the base's
     cleanup (448 R12, 452 R8), each close key its own config sets (`What a close runs, as it
     sets it:`, 452 R6), each undone note with its disposition,
     each assumed decision with what the build assumed and the approver's reason
@@ -910,7 +911,8 @@ def land_blocks(batch: list[dict]) -> list[str]:
             scope = ", ".join(c["cases"]["scope"])
             cap = c["cases"]["cap_usd"]
             ceiling = f"at most ${_usd(cap)}" if cap is not None else "cap unknown: scope unread"
-            lines.append(f"  Skills' cases ({ceiling}): {scope}")
+            later = "" if c["cases"].get("noted") else CASES_TO_RUN
+            lines.append(f"  Skills' cases ({ceiling}{later}): {scope}")
             lines += _cases_shown(c["cases"])
         if c.get("probe"):
             lines.append(f"  Host's probe: {c['probe']}")
@@ -1841,7 +1843,9 @@ def land_question(
     change brought up to date before its first stack (`behind`, 415), and for `How to recover:`,
     each only when
     some change in the batch has one, and the cases' total ceiling, the sum of each change's own
-    cap (313 R16); what the train does (stacked in this order, gated once at the
+    cap (313 R16), of the cases still to run alone while any is, whose clause then says they run
+    after the yes and a change whose cases don't pass is left out (`CASES_AFTER_SAID`, 632 R8);
+    what the train does (stacked in this order, gated once at the
     tip, a change alone on the base reusing its round gate as `reusable_gate()` allows
     (`REUSE_SAID`, 484 R9), a red tip bisected and the change at fault, or one whose landing
     review keeps changes, patched in place (`PATCHED_SAID`, 581 R16), a conflict resolved by one
@@ -1865,10 +1869,7 @@ def land_question(
     n = len(batch)
     names = ", ".join(c["change"] for c in batch)
     parts = ["each shipped with its approver's impact as shown, or the one you give"]
-    caps = [c["cases"]["cap_usd"] for c in batch if c["cases"]]
-    ceiling = sum(cap for cap in caps if cap is not None)
-    # An unread scope's cap is unknown (313 F6): the total says it doesn't cover it.
-    unknown = ", not counting an unread scope's unknown cap" if None in caps else ""
+    ceiling, unknown, later = _cases_ceiling(batch)
     checked = [c for c in batch if c["checks"]]
     if checked and all(k.get("passed") for c in checked for k in c["checks"]):
         # Passed before the landing (308 R11), and run again as stacked by the loop itself.
@@ -1878,7 +1879,9 @@ def land_question(
         parts.append("its acceptance checks run as shown, and again as stacked")
     if any(c.get("person") for c in batch):
         parts.append("its person's steps run or confirmed by you as shown")
-    if any(c["cases"] for c in batch):
+    if later:
+        parts.append(CASES_AFTER_SAID.format(ceiling=_usd(ceiling), unknown=unknown))
+    elif any(c["cases"] for c in batch):
         parts.append(f"its skills' cases run as shown (at most ${_usd(ceiling)}{unknown})")
     if any(c.get("build") for c in batch):
         parts.append("its slow gate run once at the tip")
@@ -2002,7 +2005,8 @@ def land_short(
     """The batch's short form (499 R4), from the batch `land_question()` reads: the opening line
     naming each change in order, then a `⚠ ` line for each change's signals, joined by `; ` and
     led by its name, `not gated` and why without a `[commands] check`, and the skills' cases'
-    total ceiling when any change has cases. With `pr`, the opening says each is proposed, one
+    total ceiling when any change has cases (`CASES_AFTER_SHORT` while any is still to run, 632
+    R8). With `pr`, the opening says each is proposed, one
     pull request at a time, and finished once GitHub merges it (555 R3). Either way it ends
     saying a red or a kept change is patched in place (`PATCHED_SHORT`, 581 R16), and, for two
     or more, what the marshal may do (`MARSHAL_SHORT`, 596 R17), adding a change that became ready
@@ -2026,11 +2030,40 @@ def land_short(
     eye = [f"{c['change']}: {'; '.join(c['signals'])}." for c in batch if c["signals"]]
     if not gated:
         eye.append(f"Not gated, since {base} names no [commands] check.")
-    if caps := [c["cases"].get("cap_usd") for c in batch if c["cases"]]:
-        ceiling = sum(cap for cap in caps if cap is not None)
-        unknown = ", not counting an unread scope's unknown cap" if None in caps else ""
+    ceiling, unknown, later = _cases_ceiling(batch)
+    if later:
+        eye.append(CASES_AFTER_SHORT.format(ceiling=_usd(ceiling), unknown=unknown))
+    elif any(c["cases"] for c in batch):
         eye.append(f"A paid run: the skills' cases run, at most ${_usd(ceiling)}{unknown}.")
     return opening, eye
+
+
+# What the landing's yes says of skills' cases not yet run (632 R8): they run after it, and a
+# result it never showed leaves the change out (`cases_unseen()`): the full terms' clause, the
+# short form's line, and the change's `Skills' cases` line.
+CASES_AFTER_SAID = (
+    "its skills' cases run after your yes (at most ${ceiling}{unknown}), a change whose cases "
+    "fail, hit the environment, are inconclusive or are skipped left out of the train with the "
+    "result shown and the rest landed"
+)
+CASES_AFTER_SHORT = (
+    "A paid run: the skills' cases run after your yes, at most ${ceiling}{unknown}; a change whose "
+    "cases fail, hit the environment, are inconclusive or are skipped is left out of the train "
+    "with the result shown, the rest landing."
+)
+CASES_TO_RUN = ", to run after your yes"
+
+
+def _cases_ceiling(batch: list[dict]) -> tuple[float, str, bool]:
+    """The batch's skills' cases' total ceiling, as the question says it: the sum of the caps of
+    the cases still to run (due, not `noted`), or of every change's when all are noted (632 R8),
+    each change's own cap (313 R16); `, not counting an unread scope's unknown cap` where one is
+    unknown (313 F6); and whether any is still to run."""
+    cased = [c for c in batch if c["cases"]]
+    later = [c for c in cased if not c["cases"].get("noted")]
+    caps = [c["cases"].get("cap_usd") for c in later or cased]
+    unknown = ", not counting an unread scope's unknown cap" if None in caps else ""
+    return sum(cap for cap in caps if cap is not None), unknown, bool(later)
 
 
 def _behind_base(worktree: Path, base: str) -> tuple[int, list[str]]:
@@ -2868,15 +2901,71 @@ def _see_findings(root: Path, folder: Path) -> list[str]:
     return ticked
 
 
+def accept_due(root: Path, folder: Path, checks: list) -> bool:
+    """Whether change `folder`'s acceptance checks must run before its landing commit, the one
+    rule `_land_readiness()` (its `before`) and `train --begin` (its `accept`) read (632 R5): it
+    has `checks`, isn't committed yet (`stage: test`, or a change shipped whose commit failed,
+    316), and has no `PASS` from `_accept_state()` on its build as it stands."""
+    if not checks:
+        return False
+    meta = factory.run_records.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
+    uncommitted = meta.get("stage") == "test" or factory._commit_failed(root, folder)
+    return uncommitted and _accept_state(root, folder) != "PASS"
+
+
+# The lines under a change's cases (`_cases_shown()`) that only the person accepts (632 R6): a
+# host's `scope unread` is shown before the question, and is no result.
+CASES_RESULTS = ("  - failed: ", "  - hit the environment: ", "  - inconclusive: ", "  - skipped: ")
+# How a change whose cases gave a result the landing's question never showed is left out (632 R6,
+# R7), and its way on.
+CASES_UNSEEN = "its skills' cases {results}, which the landing's question never showed"
+CASES_WAY = "/sdlc-factory:land {id} shows the result and asks"
+
+
+def unseen_cases(root: Path, folder: Path, record: dict | None) -> list[str]:
+    """Each result change `folder`'s cases note gives that only the person accepts (`failed`,
+    `hit the environment`, `inconclusive`, `skipped`), worded as `land_blocks()` shows it, that
+    `record` (`read_shown()`, the landing's last question) never showed among the change's lines,
+    bare of its `  - ` (632 R6). [] with no note. A change with no entry in `record`, or no
+    record, has every result unseen: a missing or shorter record leaves more out, never less. The
+    record is the factory's own state, as trusted as the train's: a hand edit by the same user
+    could claim a result was shown."""
+    if factory.read_cases_note(folder) is None:
+        return []
+    lines = _cases_shown(_cases_part(root, folder, {}))
+    entry = ((record or {}).get("changes") or {}).get(folder.name) or {}
+    seen = set(entry.get("lines") or [])
+    return [ln[4:] for ln in lines if ln.startswith(CASES_RESULTS) and ln not in seen]
+
+
+def cases_unseen(
+    root: Path, folder: Path, record: dict | None, pre: dict | None = None
+) -> str | None:
+    """Why change `folder` can't land on the yes it has (632 R6, R7): its cases are due
+    (`_cases_due()`, from `pre`, else its own `preflight`, read only when a result is unseen; one
+    that can't be read counts as due) and gave a result `unseen_cases()` names. None otherwise:
+    a note from a run before its diff stopped reaching a case is under no cases the question
+    shows."""
+    unseen = unseen_cases(root, folder, record)
+    if not unseen:
+        return None
+    if pre is None:
+        pre = _preflight(folder, root)[0]
+    if pre is not None and not _cases_due(pre):
+        return None
+    return CASES_UNSEEN.format(results="; ".join(unseen))
+
+
 def _land_readiness(root: Path, folder: Path, by: str) -> dict:
-    """Whether `land --by` can take change `folder`, read before anything is written: `refusal`,
-    why it can't at all (not ready, `ship it by hand`, or `the gate is the person's` for `auto`
-    with a signal standing), else None; `before`, what the skill runs first at `stage: test`
-    (`accept`, `cases`); and what the landing reads on the way (`meta`, `pre`, `unreviewed`,
+    """Whether `land --by` can take change `folder`, read before anything is written: `refusal`, why
+    it can't at all (not ready, `ship it by hand`, or `the gate is the person's` for `auto` with a
+    signal standing, or cases whose result the landing's question never showed, `cases_unseen()`,
+    632 R7), else None; `before`, what the skill runs first at `stage: test` (`accept` while
+    `accept_due()`, `cases`); and what the landing reads on the way (`meta`, `pre`, `unreviewed`,
     and `impact`: the person's from the train (`persons`, 275 R4, R6), else the approver's
-    (`proposed`)). The gate's rule is the script's, never only the skill's: a change only a
-    person can ship is refused whoever passed the gate. The train's reading asks the same
-    question before it names `commit`."""
+    (`proposed`)). The gate's rule is the script's, never only the skill's: a change only a person
+    can ship is refused whoever passed the gate. The train's reading asks the same question before
+    it names `commit`."""
     out: dict = {"refusal": None, "before": [], "pre": None, "unreviewed": (), "impact": None}
     out["meta"] = meta = factory.run_records.frontmatter(
         (folder / "intent.md").read_text(encoding="utf-8")
@@ -2918,11 +3007,13 @@ def _land_readiness(root: Path, folder: Path, by: str) -> dict:
     at_test = meta.get("stage") == "test"
     if at_test and impact is None:
         return {**out, "refusal": "no impact to set: decision.md has no - IMPACT:"}
+    # Cases run after the yes, a result it never showed included, never land on it (632 R7).
+    if at_test and (why := cases_unseen(root, folder, read_shown(root)[0], pre)):
+        way = CASES_WAY.format(id=folder.name.split("-")[0])
+        return {**out, "refusal": f"{why}: {way}"}
     # A change shipped whose commit was refused is still uncommitted: its checks must have passed
     # on it as it stands before the rerun commits, as at `stage: test` (316).
-    uncommitted = at_test or factory._commit_failed(root, folder)
-    checks = (pre.get("checks") or {}).get("checks")
-    if uncommitted and checks and _accept_state(root, folder) != "PASS":
+    if accept_due(root, folder, (pre.get("checks") or {}).get("checks") or []):
         out["before"].append("accept")
     if at_test and _cases_due(pre) and not _note_says(folder, factory.CASES_RE):
         out["before"].append("cases")

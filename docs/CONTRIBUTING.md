@@ -391,7 +391,7 @@ uv run --quiet --script scripts/sdlc.py cases compare .sdlc/reports/cases-<date>
 ```
 
 `/sdlc:ship` offers the scoped run when a change touches a skill with cases, the factory's
-`/sdlc-factory:land` runs it before its question, and `/sdlc:release` offers the full one, the
+`/sdlc-factory:land` runs it after its question's yes, and `/sdlc:release` offers the full one, the
 measure of the skills, whose verdicts it sets beside the full run before. Results go under
 `.sdlc/reports/`, never committed. In a change's scope a case that fails reruns alone, once, in the
 same call and under the same cap, and fails only when the rerun fails too (`passed on rerun`
@@ -404,8 +404,10 @@ its graders. Each failed run's trace is copied into the run's `traces/`, and eac
 workspace is removed after; `run-cases --keep` keeps the workspaces too. The run prints, and
 writes into its `scope.json`, each case's verdict with its runs' failing graders and traces, and
 `note`, the `Skill evals:` line ship and the landing write as given. At a landing, a failed,
-environment or skipped case is a signal the question shows, which the person's yes approves; a
-declined prompt is `factory.py cases <NNN> --skip <why>`.
+environment or skipped case noted after the yes leaves its change out of the train, the rest
+landing, so no yes approves a result it never showed; noted before the question, it is a signal
+the question shows, which the person's yes approves. A declined prompt is `factory.py cases <NNN>
+--skip <why>`.
 
 A case is a folder in `evals/` with `prompt.md`, `case.yaml` (its `tags` name the skill it tests)
 and `graders/`; its scaffold passes `--sandbox` so `evals/scaffold.sh` readies uv in the run's
