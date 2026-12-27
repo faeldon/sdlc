@@ -2,12 +2,6 @@
 
 Seeds, not a backlog. `/sdlc:intent` promotes one into a change.
 
-## [2026-12-28-1] [idea] The evidence check informs the reviewers and never stops a build
-
-The factory stops a builder report whose `## Evidence` citations the script can't match to a green run in the session's record, and a mend rewrites it. An audit of all 62 such stops found none that caught a false claim of success: 41 were true claims cited in a form the check couldn't read, 17 were the check misreading the record, 3 are unclear, and 1 was a stale line claiming a failure. Keep the record, drop the stop and the mend: the builder no longer cites commands, and the code and test reviewers and the approver read the record beside the report, so a claim it contradicts is their finding. "Shown, not said" becomes: proof is welcome, never required.
-Theme: evidence
-Raised 2026-12-28.
-
 ## [2026-12-28-3] [bug] A failed builder session loses a finished report
 
 `agent --task build` files nothing when the builder's session exits non-zero or ends without its
