@@ -27,6 +27,7 @@ allowed-tools:
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py patch *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py patch-verdicts *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py fable *)'
+  - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py rerun *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py upgrade *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py move *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py amend *)'
@@ -71,8 +72,8 @@ context summary, and before a step on a change or seed, read the open lines with
 and act on what they say: a hold through `hold`, never through the ledger itself.
 
 **When the person gives words for a change at `stage: build` that answer no question asked, answers
-a finding, or says something about the queue (an instruction, its rank, name or check, or that it is
-done),** read `words.md`: it says how each is recorded.
+a finding, asks to stop a change's running agent, or says something about the queue (an instruction,
+its rank, name or check, or that it is done),** read `words.md`: it says how each is recorded.
 
 **Keep the person oriented.** `Read` the factory's `prompts/orienting.md`
 (`${CLAUDE_PLUGIN_ROOT}/prompts/orienting.md`) at this session's first build; after a context
@@ -84,9 +85,9 @@ change after its yes.
 
 ## Step 0 — The change and the run (mechanical, no confirmation needed)
 
-**With `--model fable` among the arguments, or once `start` gives a `restart`, `upgraded`, `reask`
-or `fable`,** read `rerun.md`: it says how that run starts, is shown and is run, from Step 0 to Step
-3.
+**With `--model fable` among the arguments, or once `start` gives a `restart`, `upgraded`, `reask`,
+`stopped` or `fable`,** read `rerun.md`: it says how that run starts, is shown and is run, from Step
+0 to Step 3.
 
 ```bash
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py config && \
@@ -295,8 +296,8 @@ run `start` again.
 **Before the run's first step**, in this order: after a yes that named Fable, record it as
 `rerun.md` says; on the hold's answer, take only the steps `hold.md` gives; for a seed, open the
 change as `seed.md` says. With a `restart`, `rerun.md` says what runs in place of `write-spec` and
-`stage`; after the yes on a rerun whose `start` gave `reask`, or a `parked` with `expired` true,
-`rerun.md` or `park.md` says what runs before step 2.
+`stage`; after the yes on a rerun whose `start` gave `reask` or `stopped`, or a `parked` with
+`expired` true, `rerun.md` or `park.md` says what runs before step 2.
 
 With a spec draft, copy it into `spec.md` and advance the change:
 

@@ -14,8 +14,9 @@ agent`, 468), read once the step is chosen, in front of it (`_agent_park()`,
 a round changed (`reworked()`) and a round only answers wrote (`answer_round()`) are
 `factory.py`'s, since it reads them too. It decides from the rounds alone, reading no state file
 but `runs/mended`, the vouched `runs/parked.md`, the vouched `runs/edited.md` (an agent's edit of
-`decisions.md` or `spec.md`, a stop), the vouched `runs/unrun` (a reviewer reply whose session
-couldn't run its commands for the machine's room, never counted, 419), the vouched
+`decisions.md` or `spec.md`, a stop), the vouched `runs/stopped-by-person.md` (a session the
+person stopped, a stop until `rerun` spends it, 629), the vouched `runs/unrun` (a reviewer reply
+whose session couldn't run its commands for the machine's room, never counted, 419), the vouched
 `build/land-accept.md` and whether `checks.md` exists (whether
 `precheck` has recorded an attempt on the build as it stands, `prechecked()`, 308), the vouched
 answered records (`build/round-<N>.answered.md`) and the vouched
@@ -187,6 +188,27 @@ def register_problems(root: Path, folder: Path) -> list[str]:
         f"the round changes {register}, which a change's branch never edits: an entry to file or "
         f"retire goes in {folder.name}'s entries.md, which close files; put {register} back as "
         f"it was where the change left {base} (git checkout {fork[:12]} -- {register}), then rerun"
+    ]
+
+
+def person_stop_problems(root: Path, folder: Path) -> list[str]:
+    """The stop an unspent `runs/stopped-by-person.md` is (629 R5): one problem naming the role,
+    task and round the person stopped, read as a `rerun`, so the step is the person's once
+    recorded; a record the ledger doesn't vouch for is a stop too. A spent one (`RERUN:`) is
+    nothing."""
+    stop = factory.read_person_stop(root, folder)
+    rel = factory.run_records.PERSON_STOP.as_posix()
+    if stop is None:
+        return []
+    if not stop["vouched"]:
+        return [f"{rel} isn't a record the script wrote: remove it, then rerun"]
+    if "RERUN" in stop:
+        return []
+    rnd = f", round {stop['ROUND']}" if stop.get("ROUND") else ""
+    return [
+        f"the {stop.get('ROLE') or 'agent'}'s {stop.get('TASK') or 'step'} session{rnd} was "
+        f"{factory.PERSON_STOPPED} at {stop.get('AT') or 'an unrecorded time'}: rerunning "
+        f"/sdlc-factory:build {folder.name.split('-', 1)[0]} runs it again, behind its yes"
     ]
 
 
@@ -369,6 +391,8 @@ def loop_state(
     rnd = last["round"] if last else 0
     # An agent's edit of the person's ledger or the spec: the person's to restore, never mended.
     problems += factory.edit_problems(root, folder)
+    # A session the person stopped (629): theirs to run again, behind the rerun's yes.
+    problems += person_stop_problems(root, folder)
     # A register edited on the branch, which the landing would refuse: stopped before a gate or a
     # reviewer reads the round (412), the person's or the resumed builder's to put back.
     problems += register_problems(root, folder)

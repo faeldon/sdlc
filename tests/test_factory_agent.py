@@ -557,14 +557,14 @@ def test_a_run_reporting_no_cost_or_failing_still_counts(tmp_path, capsys, claud
 
 
 class _Done:
-    """What `subprocess.run` returns, for `_claude()` read without a process."""
+    """What `_session()` gives back, for `_claude()` read without a process."""
 
     def __init__(self, stdout: str, returncode: int = 0, stderr: str = "") -> None:
         self.stdout, self.returncode, self.stderr = stdout, returncode, stderr
 
 
 def _stream(monkeypatch, stdout: str, returncode: int = 0) -> None:
-    monkeypatch.setattr(factory.subprocess, "run", lambda *a, **k: _Done(stdout, returncode))
+    monkeypatch.setattr(factory, "_session", lambda *a: (_Done(stdout, returncode), None))
 
 
 def _event(kind: str, text: str | None = None, **fields) -> str:
@@ -2615,6 +2615,9 @@ def test_an_agent_session_is_marked_and_tell_refuses_inside_one(tmp_path, capsys
 
     monkeypatch.delenv(factory.AGENT_SESSION_ENV, raising=False)
     monkeypatch.setattr(factory.subprocess, "run", run)
+    monkeypatch.setattr(
+        factory, "_session", lambda argv, cwd, share, told: (run(argv, env=told), None)
+    )
     factory._claude(["claude"], tmp_path)
     assert seen[-1].get(factory.AGENT_SESSION_ENV), seen[-1].keys()
     monkeypatch.setenv(factory.AGENT_SESSION_ENV, "1")

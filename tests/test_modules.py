@@ -1590,7 +1590,7 @@ OWN_ENV = {
 # and `claude` with a step's share of `[machine] slots` (one argument), the setup and the UI
 # commands with no share of the script's (none), as REFERENCE.md's *The machine's share*
 # promises. An agent's own command under `command-run` (363) takes an agent's share too.
-SHARED_CHILDREN = {"_run_check", "_claude", "cmd_command_run"}
+SHARED_CHILDREN = {"_run_check", "_session", "cmd_command_run"}
 UNSHARED_CHILDREN = {"_run_setup", "_serve", "shots"}
 HOST_CHILDREN = SHARED_CHILDREN | UNSHARED_CHILDREN
 
@@ -2128,6 +2128,8 @@ RECORD_NAMES = {
     # 435: what the supervisor owes a change, and whether anything runs on it.
     "OWED", "OWED_RE", "OWED_BY_RE", "OWED_AT_RE", "BUSY_NAME", "BUSY_GLOB", "STALL_MINUTES",
     "read_owed", "owed",
+    # 629: the person's stop of a build-loop session.
+    "PERSON_STOP", "PERSON_STOP_RE",
     # 229: the park's deadline cut as `verdicts` cuts it.
     "capped_park",
     # 233: a mend under way, on the step record.
@@ -2213,7 +2215,7 @@ RECORD_FILES = (
     "land-times.jsonl", "gate.md", "round-", ".sessions", "ejections.jsonl", "land-train.md",
     "land-accept.md", ".ask.md", "parked.md", "sdlc-factory-autopilot", "held.md",
     "autopilot.md", "ready-waits.jsonl", "sdlc-factory-trains", "sdlc-factory-supervisor",
-    "owed.md", "sdlc-factory-busy",
+    "owed.md", "sdlc-factory-busy", "stopped-by-person.md",
 )  # fmt: skip
 
 

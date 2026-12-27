@@ -64,6 +64,7 @@ RESET = (
 EXEMPT = {
     "COMMANDS": "filled at import, by each `@command`",
     "LOOP_MARKERS": "put back after each call, as the call found it",
+    "BUSY_HELD": "emptied for each call, as a child starts holding no lock, and put back after",
     # Two scripts' memos by one name (609): each call starts with none, as a process does.
     "_GIT_MEMO": "factory.py's: a step starts with none and leaves the parent's emptied; "
     "sdlc.py's: none outside `git_memo()`, which only retro.py's calls open and which sets it "
@@ -130,11 +131,12 @@ def _bound(factory, sdlc, name: str):
 def _as_a_child(factory, sdlc, argv: list[str], cwd: Path, env: dict[str, str], step: bool):
     """The process state a child would start with, for the `with` block: `sys.argv`, the working
     directory, `os.environ` (cleared and refilled from `env`), an empty stdin, stdout and stderr
-    captured into the two `io.StringIO`s it yields, `factory.LOOP_MARKERS` empty, the caches a
-    fresh process starts empty (`RESET`) emptied. Refused while `_main_lock()` is held: a child
-    would not share it. A `factory.py` step starts with no memo, so its own `main()` opens a
-    fresh one, and leaves the parent's memo, the same object, emptied, as the process boundary
-    leaves it (385 R6). All put back in a `finally`, an exception included, which propagates."""
+    captured into the two `io.StringIO`s it yields, `factory.LOOP_MARKERS` and `BUSY_HELD` empty,
+    the caches a fresh process starts empty (`RESET`) emptied. Refused while `_main_lock()` is
+    held: a child would not share it. A `factory.py` step starts with no memo, so its own
+    `main()` opens a fresh one, and leaves the parent's memo, the same object, emptied, as the
+    process boundary leaves it (385 R6). All put back in a `finally`, an exception included,
+    which propagates."""
     depth = sdlc.closing._lock_depth()
     if any(depth.values()):
         held = ", ".join(k for k, v in depth.items() if v)
@@ -146,6 +148,7 @@ def _as_a_child(factory, sdlc, argv: list[str], cwd: Path, env: dict[str, str], 
             getattr(found, name).clear()
     saved = (list(sys.argv), os.getcwd(), dict(os.environ), sys.stdin, sys.stdout, sys.stderr)
     markers = dict(factory.LOOP_MARKERS)
+    busy = dict(factory.BUSY_HELD)
     held_before = dict(depth)
     out, err = io.StringIO(), io.StringIO()
     _DEPTH[0] += 1
@@ -158,6 +161,7 @@ def _as_a_child(factory, sdlc, argv: list[str], cwd: Path, env: dict[str, str], 
         os.environ.update(env)
         sys.stdin, sys.stdout, sys.stderr = io.StringIO(""), out, err
         factory.LOOP_MARKERS.clear()
+        factory.BUSY_HELD.clear()
         yield out, err
     finally:
         _DEPTH[0] -= 1
@@ -168,6 +172,8 @@ def _as_a_child(factory, sdlc, argv: list[str], cwd: Path, env: dict[str, str], 
         sys.stdin, sys.stdout, sys.stderr = saved[3:]
         factory.LOOP_MARKERS.clear()
         factory.LOOP_MARKERS.update(markers)
+        factory.BUSY_HELD.clear()
+        factory.BUSY_HELD.update(busy)
         depth.clear()
         depth.update(held_before)
         if step:

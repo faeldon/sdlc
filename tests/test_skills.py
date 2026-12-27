@@ -1691,6 +1691,22 @@ def test_setup_commit_is_never_allowed_unasked(skill: Path) -> None:
         assert not granted, f"{_id(skill)} could commit setup's paths"
 
 
+FACTORY_SCRIPT = 'uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py'
+
+
+@pytest.mark.parametrize("skill", SKILLS, ids=_id)
+def test_no_skill_grants_the_stop(skill: Path) -> None:
+    """629 R13: `stop` ends a running agent session, so no skill's rule matches it, and the harness
+    asks the person before it runs; the build skill's rules hold `rerun`, which `rerun.md` runs
+    after the yes."""
+    rules = _bash_rules(skill)
+    for command in (f"{FACTORY_SCRIPT} stop 629", f"{FACTORY_SCRIPT} stop 629 --role code"):
+        granted = [r for r in rules if _rule_regex(r).match(command)]
+        assert not granted, f"{_id(skill)} grants {command}: {granted}"
+    if _id(skill) == "sdlc-factory:build":
+        assert f"Bash({FACTORY_SCRIPT} rerun *)" in rules
+
+
 def test_setup_alone_runs_pr_check_for_its_question() -> None:
     """603 R7, after 532 R16: `pr-check` reads the network, so setup's own rule grants it only as
     its landing question runs it, `--setup`, for that turn; the rules setup proposes for every
@@ -1873,7 +1889,8 @@ def test_ship_s_skill_stays_under_its_budget() -> None:
 
 # 508 R8: each ceiling in bytes, the size the split left rounded up to the next 500.
 # 552 R3: build's came down from 51,000 when its prose was cut to 31,466 bytes.
-FACTORY_BUDGETS = {"sdlc-factory:build": 31_500, "sdlc-factory:land": 33_000}
+# 629: build's rose by 200 for the `rerun` rule and the pointers that name a stopped step.
+FACTORY_BUDGETS = {"sdlc-factory:build": 31_700, "sdlc-factory:land": 33_000}
 
 
 def test_the_factory_build_and_land_skills_stay_under_their_budgets() -> None:
@@ -1946,7 +1963,7 @@ BUILD_GUARDS = {
         "When the person gives words for a change at `stage: build` that answer no question asked",
         "Given register ids rather than a change",
         "With `--model fable` among the arguments, or once `start` gives a `restart`, `upgraded`, "
-        "`reask` or `fable`",
+        "`reask`, `stopped` or `fable`",
         "Once `start` gives `patch`",
         "Once `start` gives a `hold`, or a `released` that isn't null",
         "Once `start` gives a `parked`, `gate` prints `verdict` `BUSY`, `agent` prints `parked`",
@@ -2048,6 +2065,7 @@ BUILD_COMMANDS = {
     "patch-verdicts <NNN> --record",
     "start <NNN> --for build --model fable",
     "fable <NNN>",
+    "rerun <NNN>",
     "restart <NNN> --words <R1>",
     "agent <NNN> --task reask --role <a role in reask>",
     "seed <id> [<id> …]",

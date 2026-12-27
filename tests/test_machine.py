@@ -31,7 +31,14 @@ from factory_helpers import (
     _touch,
     factory,
     sdlc,
+    session_through_run,
 )
+
+
+@pytest.fixture(autouse=True)
+def _sessions_through_run(monkeypatch) -> None:
+    """The pool's tests stand in `subprocess.run` for `claude`: each session runs through it."""
+    session_through_run(monkeypatch)
 
 
 def _load(name: str, path: Path):

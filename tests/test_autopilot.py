@@ -29,8 +29,16 @@ from factory_helpers import (
     factory,
     needs_uv,
     sdlc,
+    session_through_run,
 )
 from train_driver import fake_claude
+
+
+@pytest.fixture(autouse=True)
+def _sessions_through_run(monkeypatch) -> None:
+    """Autopilot's tests stand in `subprocess.run` for `claude`: each session runs through it."""
+    session_through_run(monkeypatch)
+
 
 ROOT = Path(__file__).resolve().parents[1]
 ap = factory.autopilot

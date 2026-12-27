@@ -15,7 +15,9 @@ own agents), and the script files the reply. Every step is a subprocess of `fact
 only the commands `AUTOPILOT_STEPS` names, through `run_step()`, which the tests stand in for. It
 answers an escalated default as its default and a blocking line with its raiser's first option,
 always as `→ decided by autopilot:`, never the person's (R5, R17), and never a look or the
-reconsider line, the person's choices (465 R12); it holds what it
+reconsider line, the person's choices (465 R12); it never spends the person's stop of a session
+(`factory.py rerun` refuses its children, 629), so a change it finds stopped stays theirs; it holds
+what it
 must not land (`hold_causes()`, R19); and it counts two budgets the script computes from signals it
 already detects, never a model (`review_debt()`, `change_risk()`, R24–R26). Where the base
 branch lands through pull requests (555 R20), a train stopped at `wait` is no stop: its changes are

@@ -311,6 +311,12 @@ OWED_AT_RE = re.compile(r"^AT: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\s*$")
 # removes its own file on its way out, and a dead one of its change older than `BUSY_STALE`.
 BUSY_NAME = "sdlc-factory-busy-{}.{}.lock"
 BUSY_GLOB = "sdlc-factory-busy-{}.*.lock"
+# The person's stop of a build-loop session (629): `runs/stopped-by-person.md`, written by the
+# stopped `factory.py agent` alone, vouched in the records ledger, its key lines `ROLE:`, `TASK:`,
+# `ROUND:`, `SESSION:` and `AT:`; spent by `factory.py rerun`'s `RERUN: <stamp>` line, behind the
+# rerun's yes, and kept as history.
+PERSON_STOP = Path("runs") / "stopped-by-person.md"
+PERSON_STOP_RE = re.compile(r"^(ROLE|TASK|ROUND|SESSION|AT|RERUN): ?(.*?)\s*$")
 # Minutes a step the supervisor owes may sit with nothing running before `sweep`, `status` and
 # the board call the change stalled (R5): fixed, as `sdlc.py`'s `QUIET_HOURS` is.
 STALL_MINUTES = 10

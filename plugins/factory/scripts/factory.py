@@ -2260,7 +2260,8 @@ def build_question(start: dict, check: str | None, sensitive: list[str]) -> str:
     """The build gate's question, worded here so the skill never words its own, from `start`'s
     output and the base branch's `[commands] check` and `[review] sensitive`: the restart form for
     a `restart`, the upgraded form for an `upgraded` run, the spec-draft form for a `spec`, the
-    plain form otherwise. The gate clause reads `, with no gate configured` with no check; the
+    plain form otherwise, its opening a reask's for a `reask` and the stopped step's for a
+    `stopped` (629). The gate clause reads `, with no gate configured` with no check; the
     light parenthesis appears only with a sensitive list, since every run is full without one, and
     names the docs round only where one can run (`_docs_round_can()`); the
     UI clause only when `[ui]` has `serve`, `shoot` and `paths`, since no UI review runs without
@@ -2287,6 +2288,11 @@ def build_question(start: dict, check: str | None, sensitive: list[str]) -> str:
         opening = (
             f"Run the factory on {change} again, first asking {_listed(reask_roles(reask))} "
             f"afresh for round {reask['round']}'s reply (one fresh session each, a paid run)"
+        )
+    if stopped := start.get("stopped"):
+        opening = (
+            f"Run the factory on {change} again, from {stopped_step(stopped)}, the one you "
+            f"stopped at {stopped['at']}"
         )
     revise = "revise a requirement / " if upgraded or start.get("spec") else ""
     clauses = run_clauses(start, check, sensitive)
@@ -2447,6 +2453,25 @@ def start_reask(root: Path, ident: str) -> dict | None:
     }
 
 
+def start_stopped(root: Path, folder: Path) -> dict | None:
+    """The step the person stopped, which a rerun's yes runs again (629 R6): `role`, `task`,
+    `round` (None with none recorded) and `at`, from an unspent, vouched
+    `runs/stopped-by-person.md`; None otherwise."""
+    stop = read_person_stop(root, folder)
+    if stop is None or not stop["vouched"] or "RERUN" in stop:
+        return None
+    rnd = stop.get("ROUND") or ""
+    return {"role": stop.get("ROLE"), "task": stop.get("TASK"),
+            "round": int(rnd) if rnd.isdigit() else None, "at": stop.get("AT")}  # fmt: skip
+
+
+def stopped_step(stopped: dict) -> str:
+    """The step the person stopped, as the build question names it: `the code reviewer's review
+    step in round 1`."""
+    rnd = f" in round {stopped['round']}" if stopped.get("round") is not None else ""
+    return f"{role_name(stopped['role'])}'s {stopped['task']} step{rnd}"
+
+
 def _upgraded_spec(root: Path, folder: Path) -> str:
     """The spec.md an upgraded run's `upgrade` wrote, for the build gate's preview: its
     Requirements, or, while it is still the scaffold, that the spec-writer's draft holds them."""
@@ -2526,13 +2551,19 @@ def run_eye(start: dict, check: str | None) -> list[str]:
 
 def build_short(start: dict, check: str | None) -> tuple[str, list[str]]:
     """The build gate's short form (499 R2, R4), from the `start` output `build_question()` reads:
-    the opening line in the form the run takes (a reask, a restart's archive and round, an
-    upgraded run's round, a spec draft's write, or the plain build), and the `⚠ ` lines: no gate,
+    the opening line in the form the run takes (a step the person stopped, 629, a reask, a
+    restart's archive and round, an upgraded run's round, a spec draft's write, or the plain
+    build), and the `⚠ ` lines: no gate,
     each role on Fable, a reask's roles as a paid run, and a restart's Fable offer, with
     `Recommended:` and its reasons when recommended. The hold's are `holding.held_lines()`'s."""
     change, restart, upgraded = start["change"], start.get("restart"), start.get("upgraded")
-    reask = start.get(REASK)
-    if reask:
+    reask, stopped = start.get(REASK), start.get("stopped")
+    if stopped:
+        opening = (
+            f"Yes runs {stopped_step(stopped)} on {change} again, the one you stopped at "
+            f"{stopped['at']}."
+        )
+    elif reask:
         opening = f"Yes runs the factory on {change} again, from round {reask['round']}."
     elif restart:
         opening = (
@@ -2717,6 +2748,7 @@ def _start_out(
     out["instructions"] = []
     out["fable"] = None
     out["patch"] = None
+    out["stopped"] = None
     # A `claude` newer than the one whose rule matching was rechecked, as the last per-command
     # session found it (425): said once, never a refusal.
     where = _slot_dir(root)
@@ -2801,6 +2833,8 @@ def _start_out(
     building = purpose == "build" and stage == "build" and not out["refusals"]
     if building and (reask := start_reask(root, ident)):
         out[REASK] = reask
+    # A step the person stopped (629 R6): its rerun is named by this yes, and spent after it.
+    out["stopped"] = start_stopped(root, folder) if building else None
     out["waits_on"], out["hold"], out["released"] = [], None, None
     if purpose == "build" and not out["refusals"] and out["patch"]:
         base = out["base"]
@@ -6021,6 +6055,45 @@ def edit_problems(root: Path, folder: Path) -> list[str]:
     return problems or [f"{rel} names no edit: remove it, then rerun"]
 
 
+def person_stop(
+    root: Path, folder: Path, role: str, task: str, rnd: int | None, session: str
+) -> str | None:
+    """Write `run_records.PERSON_STOP` for a session the person stopped (629 R4), vouched first:
+    only for a build-loop task (none of `LAND_TASKS` or `PATCH_TASKS`) on a change at `stage:
+    build`, so a first spec draft, at `plan`, leaves none. None once written or owed none; why
+    not, when it can't be written."""
+    intent = run_records.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
+    if intent.get("stage") != "build" or task in LAND_TASKS or task in PATCH_TASKS:
+        return None
+    path = folder / run_records.PERSON_STOP
+    lines = [f"ROLE: {role}", f"TASK: {task}", f"ROUND: {'' if rnd is None else rnd}",
+             f"SESSION: {session}", f"AT: {_utc_now()}"]  # fmt: skip
+    text = "\n".join(line.rstrip() for line in lines) + "\n"
+    try:
+        _vouch(root, folder, path, text)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+    except OSError as e:
+        return str(e)
+    return None
+
+
+def read_person_stop(root: Path, folder: Path) -> dict | None:
+    """The person's stop of change `folder` as `runs/stopped-by-person.md` holds it (629): its
+    keys (`ROLE`, `TASK`, `ROUND`, `SESSION`, `AT`, and `RERUN` once spent) and `vouched`; None
+    with no record."""
+    path = folder / run_records.PERSON_STOP
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    found: dict = {}
+    for line in text.splitlines():
+        if m := run_records.PERSON_STOP_RE.match(line):
+            found[m.group(1)] = m.group(2)
+    return {**found, "vouched": vouched(root, folder, path)}
+
+
 # The ledger's other row: what a change's intent said it closes (`closes:`, as text) when a run
 # started on it, `{"change", "closes"}`. With no `record` or `sha256` it never vouches for a
 # record. Appended by `record_closes()` before any agent runs and never rewritten, so a build
@@ -6462,6 +6535,51 @@ def cli_fable(root: Path, args) -> int:
     return cmd_fable(root, args.id)
 
 
+@memo_call
+def cmd_rerun(root: Path, ident: str) -> int:
+    """The person's word that the step they stopped runs again (629 R7): `RERUN: <stamp>`
+    appended to `runs/stopped-by-person.md`, vouched, run after the build question's yes on a
+    `start` that gave `stopped`, so `verdicts` names the step the loop would have named. Refused,
+    writing nothing, in an agent's session, as autopilot's child (a stopped change in its run
+    stays stopped for the person), with no record, one already spent, or one the script didn't
+    write. Writes nothing else."""
+    if why := _agent_refusal("rerun"):
+        return emit({"refusals": [why]}, 1)
+    if autopilot_running(root):
+        return emit({"refusals": ["rerun is the person's: autopilot never spends their stop"]}, 1)
+    folder, refusal = find_change(root, ident)
+    if refusal:
+        return emit({"refusals": [refusal]}, 1)
+    path, rel = folder / run_records.PERSON_STOP, run_records.PERSON_STOP.as_posix()
+    done = {"change": folder.name, "record": rel}
+    stop = read_person_stop(root, folder)
+    if stop is None:
+        return emit({**done, "refusals": [f"no stop the person made: {rel} isn't there"]}, 1)
+    if not stop["vouched"]:
+        why = f"{rel} isn't a record the script wrote: remove it, then rerun"
+        return emit({**done, "refusals": [why]}, 1)
+    if "RERUN" in stop:
+        why = f"the stop was already spent at {stop['RERUN']}: there is nothing to rerun"
+        return emit({**done, "refusals": [why]}, 1)
+    before = path.read_text(encoding="utf-8")
+    text = before + ("" if before.endswith("\n") else "\n") + f"RERUN: {_utc_now()}\n"
+    try:
+        _vouch(root, folder, path, text)
+    except OSError as e:
+        return emit({**done, "refusals": [f"couldn't record it in the ledger: {e}"]}, 1)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return emit({**done, "written": True, "refusals": []})
+
+
+@command(
+    "rerun",
+    "record the person's word that the step they stopped runs again",
+    arg("id"),
+)
+def cli_rerun(root: Path, args) -> int:
+    return cmd_rerun(root, args.id)
+
+
 def landed_build(root: Path) -> str:
     """The change as a landing gates it: its commit, rebased onto the base branch."""
     return (_git(root, "rev-parse", "HEAD") or "")[:16]
@@ -6851,13 +6969,31 @@ BUSY_STEPS = ("agent", "gate", "check", "precheck")
 BUSY_STALE = 60
 # How long a new holder tries its own lock, in seconds, while a reader's probe holds it a moment.
 BUSY_TAKE = 5.0
+# The busy lock this process holds (629): `change` and `token`, set by `_busy()` once it holds
+# the lock and put back as it was on the way out; empty while it holds none.
+BUSY_HELD: dict = {}
+# A running `agent`'s session record (629): its `role`, `task`, `round`, `session` and `started`,
+# beside its busy lock in the git common dir under the same `<change>.<token>`, written as its
+# `claude` starts and removed as it ends; and the person's stop request for it, which `stop`
+# writes and that `agent` polls for. Either counts only while the same token's lock is held.
+SESSION_NAME = "sdlc-factory-session-{}.{}.json"
+SESSION_GLOB = "sdlc-factory-session-{}.*.json"
+STOP_NAME = "sdlc-factory-stop-{}.{}.json"
+STOP_GLOB = "sdlc-factory-stop-{}.*.json"
+
+
+def _token_of(path: Path, change: str) -> str:
+    """The token in a busy lock's, session record's or stop request's name for `change`."""
+    return path.name.split(f"-{change}.", 1)[1].rsplit(".", 1)[0]
 
 
 @contextmanager
 def _busy(root: Path, ident: str) -> Iterator[None]:
     """Hold change `ident`'s busy lock for the `with` block (R1): none outside git or for an id
     that names no change, the block running all the same. Once held, its file holds this
-    process's pid (468 R3). Its file is removed on the way out."""
+    process's pid (468 R3), and `BUSY_HELD` names its token (629). Its file is removed on the way
+    out. A dead lock of the change older than `BUSY_STALE` is removed first, and so is every
+    session record and stop request whose token's lock no one holds (629 R14)."""
     folder, refusal = find_change(root, ident)
     where = _slot_dir(root)
     if refusal or where is None:
@@ -6867,13 +7003,20 @@ def _busy(root: Path, ident: str) -> Iterator[None]:
         with suppress(OSError):
             if time.time() - path.stat().st_mtime > BUSY_STALE and not _ticket_alive(path):
                 path.unlink()
-    lock = where / run_records.BUSY_NAME.format(folder.name, uuid.uuid4().hex[:12])
+    for pattern in (SESSION_GLOB, STOP_GLOB):
+        for path in where.glob(pattern.format(folder.name)):
+            token = _token_of(path, folder.name)
+            if not _ticket_alive(where / run_records.BUSY_NAME.format(folder.name, token)):
+                with suppress(OSError):
+                    path.unlink()
+    token = uuid.uuid4().hex[:12]
+    lock = where / run_records.BUSY_NAME.format(folder.name, token)
     try:
         fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
     except OSError:
         yield
         return
-    held = False
+    held, before = False, dict(BUSY_HELD)
     try:
         end = time.monotonic() + BUSY_TAKE
         while not (held := _try_lock(fd, forget=False)) and time.monotonic() < end:
@@ -6884,14 +7027,120 @@ def _busy(root: Path, ident: str) -> Iterator[None]:
             # leaves the lock held as it was.
             with suppress(OSError):
                 os.write(fd, str(os.getpid()).encode("ascii"))
+            BUSY_HELD.clear()
+            BUSY_HELD.update(change=folder.name, token=token)
         yield
     finally:
+        if held:
+            BUSY_HELD.clear()
+            BUSY_HELD.update(before)
         with suppress(OSError):
             if held:
                 _unlock(fd)
         os.close(fd)
         with suppress(OSError):
             lock.unlink()
+
+
+def _session_files(root: Path, folder: Path, row: dict) -> tuple[Path | None, Path | None]:
+    """Write the running session's record for change `folder` (629), only while this process
+    holds the change's busy lock (`BUSY_HELD`): (the record, the stop request `agent` polls for),
+    or (None, None) with no lock held or a record that won't write, so the session can't be
+    stopped."""
+    where = _slot_dir(root)
+    if BUSY_HELD.get("change") != folder.name or where is None:
+        return None, None
+    token = BUSY_HELD["token"]
+    record = where / SESSION_NAME.format(folder.name, token)
+    try:
+        _write_atomic(record, json.dumps(row) + "\n")
+    except OSError:
+        return None, None
+    return record, where / STOP_NAME.format(folder.name, token)
+
+
+def _live_sessions(where: Path, change: str) -> list[dict]:
+    """Each session running on `change` (629 R8): a session record whose same-token busy lock is
+    held now (`_ticket_alive()`), as its row with `token` and `record`. A record whose lock is
+    free, or that won't read, is none."""
+    found = []
+    for path in sorted(where.glob(SESSION_GLOB.format(change))):
+        token = _token_of(path, change)
+        if not _ticket_alive(where / run_records.BUSY_NAME.format(change, token)):
+            continue
+        try:
+            row = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(row, dict):
+            found.append({**row, "token": token, "record": path})
+    return found
+
+
+@memo_call
+def cmd_stop(root: Path, ident: str, role: str | None) -> int:
+    """The person's stop of one running agent session on change `ident` (629 R1): a stop request
+    written for the one live session (`_live_sessions()`) it names, which that session's own
+    `agent` polls for and ends its `claude` on; then a wait of up to `STOP_WAIT` for the session's
+    busy lock to go free, `ended` saying whether it did. It ends no process itself, and reads no
+    pid (R10). Refused, writing and ending nothing, in an agent's session, as autopilot's child,
+    for an id naming no change, with no live session, a `role` naming none, two or more with no
+    `role`, or a landing's or patch round's session (R8)."""
+    if why := _agent_refusal("stop"):
+        return emit({"refusals": [why]}, 1)
+    if autopilot_running(root):
+        return emit({"refusals": ["stop is the person's: autopilot never stops a session"]}, 1)
+    folder, refusal = find_change(root, ident)
+    if refusal:
+        return emit({"refusals": [refusal]}, 1)
+    where = _slot_dir(root)
+    live = _live_sessions(where, folder.name) if where is not None else []
+    if not live:
+        return emit({"refusals": [f"no agent session is running on {folder.name}"]}, 1)
+    roles = ", ".join(str(s.get("role")) for s in live)
+    if role is not None:
+        live = [s for s in live if s.get("role") == role]
+        if not live:
+            why = f"no {role} session is running on {folder.name}: running are {roles}"
+            return emit({"refusals": [why]}, 1)
+    if len(live) > 1:
+        why = f"{len(live)} sessions are running on {folder.name} ({roles}): name one with --role"
+        return emit({"refusals": [why]}, 1)
+    [chosen] = live
+    task, who = chosen.get("task"), chosen.get("role")
+    out = {"change": folder.name, "role": who, "task": task, "session": chosen.get("session")}
+    if task in LAND_TASKS:
+        why = (f"the {who}'s {task} session is a landing's, which stop doesn't end: stop the "
+               "landing's loop with train --cancel")  # fmt: skip
+        return emit({**out, "refusals": [why]}, 1)
+    if task in PATCH_TASKS:
+        why = f"the {who}'s {task} session is a patch round's, which stop doesn't end"
+        return emit({**out, "refusals": [why]}, 1)
+    lock = where / run_records.BUSY_NAME.format(folder.name, chosen["token"])
+    request = where / STOP_NAME.format(folder.name, chosen["token"])
+    _write_atomic(request, json.dumps({"at": _utc_now()}) + "\n")
+    end = time.monotonic() + STOP_WAIT
+    while _ticket_alive(lock) and time.monotonic() < end:
+        time.sleep(0.2)
+        _git_forget()
+    if _ticket_alive(lock):
+        note = (f"the session hasn't ended in {STOP_WAIT:g}s: the request stands, and it ends at "
+                "its next look")  # fmt: skip
+        return emit({**out, "ended": False, "note": note, "refusals": []})
+    # Written after the session's own `agent` let it go, it is no one's to read.
+    with suppress(OSError):
+        request.unlink(missing_ok=True)
+    return emit({**out, "ended": True, "refusals": []})
+
+
+@command(
+    "stop",
+    "end one running agent session on the change, on the person's word",
+    arg("id"),
+    arg("--role", help="the session's role, when more than one runs on the change"),
+)
+def cli_stop(root: Path, args) -> int:
+    return cmd_stop(root, args.id, args.role)
 
 
 # What autopilot's children are told (216 R1): the file of its run lock,
@@ -9595,6 +9844,121 @@ def _stream(stdout: str) -> tuple[list[str], list[dict]]:
     return replies, results
 
 
+def _stopped_figures(stdout: str) -> dict | None:
+    """A stopped session's figures (629 R3): `_figures()`'s from its `result` events when it has
+    any; else its token counts summed from its `assistant` events' `message.usage`, each
+    `message.id` once (a message streams one event a content block, each repeating its usage, the
+    last the fullest), and no cost, so `run_cost()` counts the session as unknown, never free.
+    None when the stream holds neither."""
+    _, results = _stream(stdout)
+    if results:
+        return _figures(results)
+    usages: dict[str, dict] = {}
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        message = event.get("message") if isinstance(event, dict) else None
+        if event.get("type") != "assistant" or not isinstance(message, dict):
+            continue
+        if isinstance(message.get("usage"), dict):
+            usages[str(message.get("id") or len(usages))] = message["usage"]
+    figures = _figures([{"usage": u} for u in usages.values()])
+    return {**figures, "cost_usd": None} if figures else None
+
+
+# How often a running session's `agent` looks for the person's stop request and at its clock
+# (629 R1), how long `claude` is given to end its own tools after `SIGINT`, and how long `stop`
+# waits for the session's busy lock to go free; seconds. A stopped session's exit and problem.
+STOP_POLL = 1.0
+STOP_GRACE = 10.0
+STOP_WAIT = 30.0
+# How long the rest of a killed or terminated child's output is read for (629 D3); seconds.
+REAP_WAIT = 5.0
+STOPPED_EXIT = 130
+PERSON_STOPPED = "stopped by the person"
+# The stop request the running session's `agent` polls for (629): `request`, set by `cmd_agent()`
+# around its `_claude()` call alone, so a stand-in for `_claude()` keeps its two arguments.
+SESSION_STOP: dict = {"request": None}
+
+
+def _end_child(proc: subprocess.Popen) -> tuple[str, str]:
+    """End the session's `claude` child on the person's stop (629 R11) and read the rest of its
+    output: `SIGINT` first on POSIX, so `claude` can end its own tools, then `kill()` past
+    `STOP_GRACE`; `terminate()` on Windows, which has no `SIGINT` to send a child."""
+    if _windows():
+        proc.terminate()
+        return _reap(proc)
+    import signal
+
+    proc.send_signal(signal.SIGINT)
+    try:
+        return proc.communicate(timeout=STOP_GRACE)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        return _reap(proc)
+
+
+def _reap(proc: subprocess.Popen) -> tuple[str, str]:
+    """Read the rest of a killed or terminated child's output, at most `REAP_WAIT` (629 D3): a
+    grandchild still holding its pipes would keep `communicate()` reading for good, and the busy
+    lock held. Past it the pipes are closed and the child waited for, keeping what was read."""
+    try:
+        return proc.communicate(timeout=REAP_WAIT)
+    except subprocess.TimeoutExpired as cut:
+        read = [
+            part.decode("utf-8", errors="replace") if isinstance(part, bytes) else part or ""
+            for part in (cut.output, cut.stderr)
+        ]
+        for pipe in (proc.stdout, proc.stderr):
+            if pipe is not None:
+                with suppress(OSError):
+                    pipe.close()
+        proc.wait()
+        return read[0], read[1]
+
+
+def _session(
+    argv: list[str], cwd: Path, share: int, told: dict[str, str]
+) -> tuple[object | None, str | None]:
+    """Run the session's `claude`, its environment `child_env()` with `share` and what `told`
+    adds, and wait for it, looking every `STOP_POLL` for the person's stop request
+    (`SESSION_STOP`) and at the clock (629 R1, R12): (what it gave, None) once it ends by itself;
+    (what it gave so far, `"stopped"`) once the agent ended it on the request; (None, `"timeout"`)
+    past `AGENT_TIMEOUT`, the child killed. `communicate()` keeps what it read across each
+    timeout. Anything else raised kills the child first, as `subprocess.run()` did."""
+    _git_forget()  # the session may commit, rebase or move a branch (385 R2)
+    proc = subprocess.Popen(
+        argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+        encoding="utf-8", errors="replace", env={**child_env(share), **told},
+    )  # fmt: skip
+    end = time.monotonic() + run_records.AGENT_TIMEOUT
+    try:
+        while True:
+            try:
+                out, err = proc.communicate(timeout=STOP_POLL)
+                return subprocess.CompletedProcess(argv, proc.returncode, out, err), None
+            except subprocess.TimeoutExpired:
+                pass
+            request = SESSION_STOP.get("request")
+            if request is not None and Path(request).exists():
+                out, err = _end_child(proc)
+                return subprocess.CompletedProcess(argv, proc.returncode, out, err), "stopped"
+            if time.monotonic() >= end:
+                proc.kill()
+                _reap(proc)
+                return None, "timeout"
+    except BaseException:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        raise
+    finally:
+        # And once it has ended, for what it moved while this process waited (385 R2).
+        _git_forget()
+
+
 def _claude(
     argv: list[str], cwd: Path
 ) -> tuple[int, list[str], str | None, dict | None, list[dict] | None]:
@@ -9602,7 +9966,9 @@ def _claude(
     what went wrong, its figures (`_figures()`), a failed session's included, and the Bash calls
     it ran (`session_calls()`, None with no stream). A session fails on a non-zero exit, no
     `result` event, an error on the last one, or no reply with any text, and then returns no
-    reply. Text mode in UTF-8 whatever the locale, no shell, nothing read from stdin.
+    reply. Text mode in UTF-8 whatever the locale, no shell, nothing read from stdin. Its wait
+    (`_session()`) looks for the person's stop request (629): a session it ends on one returns
+    `STOPPED_EXIT`, `PERSON_STOPPED` and `_stopped_figures()`; past `AGENT_TIMEOUT`, 124.
 
     With per-command holds (`AGENT_HOLD["commands"]`, 363), the session holds nothing: it is
     started with `CLAUDE_CODE_SHELL_PREFIX` naming a wrapper of its own (`command_prefix()`), so
@@ -9652,16 +10018,12 @@ def _claude(
         weight = AGENT_HOLD["weight"] or 1
         told = {MACHINE_HELD: str(weight)}
     told[AGENT_SESSION_ENV] = "1"
-    done = None
-    _git_forget()  # the session may commit, rebase or move a branch (385 R2)
+    done = ended = None
     try:
-        done = subprocess.run(
-            argv, cwd=cwd, capture_output=True, encoding="utf-8", errors="replace",
-            stdin=subprocess.DEVNULL, timeout=run_records.AGENT_TIMEOUT,
-            env={**child_env(machine_pool.machine_share(weight, slots)), **told},
-        )  # fmt: skip
-    except subprocess.TimeoutExpired:
-        return 124, [], f"the agent ran past {run_records.AGENT_TIMEOUT // 60} minutes", None, None
+        done, ended = _session(argv, cwd, machine_pool.machine_share(weight, slots), told)
+        if ended == "timeout":
+            why = f"the agent ran past {run_records.AGENT_TIMEOUT // 60} minutes"
+            return 124, [], why, None, None
     except OSError as e:
         return 127, [], f"claude couldn't be run: {e}", None, None
     finally:
@@ -9685,6 +10047,8 @@ def _claude(
     figures = _figures(results)
     calls = evidence.session_calls(done.stdout or "")
     calls = None if calls is None else evidence.staged_calls(calls, staged)
+    if ended == "stopped":
+        return STOPPED_EXIT, [], PERSON_STOPPED, _stopped_figures(done.stdout or ""), calls
     if done.returncode or not results or results[-1].get("is_error") or not replies:
         tail = (done.stderr or done.stdout or "").strip()[-500:]
         why = f"the agent session failed: {tail or 'no reply'}"
@@ -11575,9 +11939,11 @@ def cmd_agent(
     the run's figures in `runs/costs.jsonl`, and, for a reply that owes evidence
     (`EVIDENCE_ROLES`), its evidence record (`write_evidence_record()`), with the records ledger's
     line. A failed session files no reply, only its figures when it reported any, and is
-    reported, never retried. A session of a role that edits (`EDITS_ROLES`) that changed a
-    `WATCHED` file is a `problem` naming it, its reply filed, with the vouched `runs/edited.md`
-    (`session_edits()`)."""
+    reported, never retried. A session the person stopped (`stop`, 629) files no reply either:
+    its row is always recorded, marked `stopped`, and a build-loop step at `stage: build` leaves
+    the vouched `runs/stopped-by-person.md` (`person_stop()`). A session of a role that edits
+    (`EDITS_ROLES`) that changed a `WATCHED` file is a `problem` naming it, its reply filed, with
+    the vouched `runs/edited.md` (`session_edits()`)."""
     state, refusal = run_state.loop_state(root, ident, None)
     if refusal:
         return emit({"refusals": [refusal]}, 1)
@@ -11856,17 +12222,37 @@ def cmd_agent(
             task == "patch-mend" and role != "builder"
         )
         reading = patch_round.review_build(root, folder) if judging else None
-        # A stand-in for `_claude()` may give four values: no stream, so no record (R6).
-        code, replies, problem, figures, *streamed = _claude(argv, root)
+        # The session `stop` may end, while it runs alone (629): its record, and the request the
+        # session's wait looks for, both gone once it ends, however it ends.
+        record, request = _session_files(
+            root, folder, {"role": role, "task": task, "round": rnd, "session": session,
+                           "started": started},
+        )  # fmt: skip
+        SESSION_STOP["request"] = request
+        try:
+            # A stand-in for `_claude()` may give four values: no stream, so no record (R6).
+            code, replies, problem, figures, *streamed = _claude(argv, root)
+        finally:
+            SESSION_STOP["request"] = None
+            for made in (record, request):
+                with suppress(OSError):
+                    if made is not None:
+                        made.unlink(missing_ok=True)
         # What the audit of the session's commands found (363 R11): a note, never a problem.
         note = AGENT_HOLD.get("note")
     edited = (
         session_edits(root, folder, role, task, session, watched, rows_before) if watched else None
     )
     calls = streamed[0] if streamed else None
-    if figures:
-        record_cost(folder, session, role, model, figures, started, _utc_now(), tagged,
+    # The person's stop (629): its row always recorded, its cost unknown without a result.
+    stopped = code == STOPPED_EXIT and problem == PERSON_STOPPED
+    if figures or stopped:
+        row = figures or {"cost_usd": None}
+        record_cost(folder, session, role, model, row, started, _utc_now(),
+                    {**tagged, "stopped": True} if stopped else tagged,
                     effort=effort, model_from=model_from)  # fmt: skip
+    if stopped and (why := person_stop(root, folder, role, task, rnd, session)):
+        problem = f"{problem}; couldn't record the stop: {why}"
     out = {"change": folder.name, "task": task, "role": role, "model": model, "session": session}
     out["effort"] = effort if effort_args(effort) else None
     out.update(to=target.relative_to(root).as_posix() if target else None, exit=code)
@@ -15255,7 +15641,7 @@ def cli_spike(root: Path, args) -> int:
 # `.sdlc/reports/shots/`, which ignores itself, so none reaches a commit.
 
 SHOT_TIMEOUT = 120
-STOP_GRACE = 5
+SERVE_GRACE = 5
 # Starts of `[ui] serve`, each on a new port, before a port lost to another process is a problem.
 SERVE_TRIES = 3
 
@@ -15298,14 +15684,14 @@ def _stop(proc: subprocess.Popen) -> None:
             capture_output=True, encoding="utf-8", errors="replace",
         )  # fmt: skip
         with suppress(subprocess.TimeoutExpired):
-            proc.wait(timeout=STOP_GRACE)
+            proc.wait(timeout=SERVE_GRACE)
         return
     import signal
 
     with suppress(ProcessLookupError, PermissionError):
         os.killpg(proc.pid, signal.SIGTERM)
     with suppress(subprocess.TimeoutExpired):
-        proc.wait(timeout=STOP_GRACE)
+        proc.wait(timeout=SERVE_GRACE)
     with suppress(ProcessLookupError, PermissionError):
         os.killpg(proc.pid, signal.SIGKILL)
     proc.wait()

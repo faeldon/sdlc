@@ -101,6 +101,25 @@ def git_calls(monkeypatch, children: bool = False) -> list[tuple[str, ...]]:
     return calls
 
 
+def session_through_run(monkeypatch) -> None:
+    """Run `_claude()`'s session through `subprocess.run` (629), with the arguments it was given
+    before the stop's poll, so a test standing in `subprocess.run` for `claude` still meets it;
+    a `TimeoutExpired` it raises reads as the session's timeout."""
+
+    def session(argv, cwd, share, told):
+        env = {**factory.child_env(share), **told}
+        try:
+            done = factory.subprocess.run(
+                argv, cwd=cwd, capture_output=True, encoding="utf-8", errors="replace",
+                stdin=subprocess.DEVNULL, timeout=factory.run_records.AGENT_TIMEOUT, env=env,
+            )  # fmt: skip
+        except subprocess.TimeoutExpired:
+            return None, "timeout"
+        return done, None
+
+    monkeypatch.setattr(factory, "_session", session)
+
+
 def _change(
     tmp_path: Path,
     tier: int = 2,

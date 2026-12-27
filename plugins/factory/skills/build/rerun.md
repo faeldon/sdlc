@@ -1,8 +1,8 @@
-# Build — a restart, an upgraded run, a reask and Fable
+# Build — a restart, an upgraded run, a reask, a stopped step and Fable
 
-Read when the arguments hold `--model fable`, or `start` gives a `restart`, `upgraded`, `reask` or
-`fable`. Each section adds to the step of `SKILL.md` it names; its step 2 is the loop's, in
-`SKILL.md`'s Step 3.
+Read when the arguments hold `--model fable`, or `start` gives a `restart`, `upgraded`, `reask`,
+`stopped` or `fable`. Each section adds to the step of `SKILL.md` it names; its step 2 is the loop's,
+in `SKILL.md`'s Step 3.
 
 ## Step 0
 
@@ -18,7 +18,8 @@ On a refusal, show it and stop. On a `restart`, `start` offers Fable without the
 
 A `restart` is a change whose decision was ESCALATE going back to the builder; `upgraded`, a Tier 1
 run the person's answer made a Tier 2 part way; a `reask`, one paid session for each role whose reply
-still can't be read.
+still can't be read; `stopped`, the step whose session the person stopped (its `role`, `task`,
+`round` and `at`), which the yes runs again.
 
 ## Step 1
 
@@ -70,3 +71,13 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py agent <NNN> -
 
 A refusal or a `problem` is reported, and step 2 reads the run as it stands. Never run a reask
 `start` didn't show.
+
+**On a rerun whose `start` gave `stopped`,** the yes approved running the stopped step again: after
+the yes and before step 2, spend the person's stop, then go to step 2, which names that step:
+
+```bash
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py rerun <NNN>
+```
+
+On a refusal, show it and stop. Never run `rerun` without that yes, nor for a `start` that gave no
+`stopped`.

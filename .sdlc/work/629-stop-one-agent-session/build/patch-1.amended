@@ -1,0 +1,3 @@
+plugins/factory/README.md
+plugins/factory/scripts/factory.py
+tests/test_factory_stop.py

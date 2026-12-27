@@ -972,8 +972,8 @@ build against the spec, and against the plan when there is one.
 
 Every step `verdicts` can name (`STEPS` in `factory.py`), the stage the change is at, what moves it
 on, and what bounds the wait, so no state waits forever. An agent step is bounded by
-`AGENT_TIMEOUT` (3 hours a session); a state that waits on you shows in Needs you on the board and
-in `/sdlc:status`.
+`AGENT_TIMEOUT` (3 hours a session), or sooner by your `stop` (*Mechanism*); a state that waits on
+you shows in Needs you on the board and in `/sdlc:status`.
 
 | Step | Stage | What moves it on | Bound |
 | --- | --- | --- | --- |
@@ -995,7 +995,7 @@ in `/sdlc:status`.
 | `precheck` | `build` | `factory.py precheck <NNN>`, which the supervisor or autopilot runs once the decision is in, for a change with a `checks.md`: its acceptance checks run when every command is on the read-only list, else held, an attempt recorded either way on the build as it stands, one that ran out of time as timed out | each check's own run; the loop names it until an attempt is recorded |
 | `handback` | `build` | `factory.py stage <NNN> test`, which the supervisor or autopilot runs once the decision is in; like every `stage`, it makes only a move `STAGE_LIFECYCLE` declares, never one back from `shipped` or `dropped` | the next step taken: the loop names it until it runs |
 | `done` | `test` | nothing: the run has handed the change back | terminal |
-| `stop` | `build` | its way: `ship` after an agent's commit, read it and ship it by hand; `mend`, the run's own `agent --task mend`, shown as `mending` and kept off Needs you until it replies; `reask` once that mend is used, your rerun, whose yes asks that agent once more in a fresh session (a paid run); `hand` once the reask is used too, ship it by hand; `parked` past a park's deadline, free what it waits on and rerun; `rerun` otherwise, fix the cause and rerun, or ship it by hand | you; a mend or a reask, `AGENT_TIMEOUT`; one mend and one reask a role a round |
+| `stop` | `build` | its way: `ship` after an agent's commit, read it and ship it by hand; `mend`, the run's own `agent --task mend`, shown as `mending` and kept off Needs you until it replies; `reask` once that mend is used, your rerun, whose yes asks that agent once more in a fresh session (a paid run); `hand` once the reask is used too, ship it by hand; `parked` past a park's deadline, free what it waits on and rerun; `rerun` otherwise, fix the cause and rerun, or ship it by hand, a session you stopped among them, whose rerun's yes runs that step again | you; a mend or a reask, `AGENT_TIMEOUT`; one mend and one reask a role a round |
 
 A builder report written after the approver's decision is a `stop` too, at `stage: build` or
 `stage: test`: it names that `build/round-<N>.md`, which no gate or reviewer has read, and its way
@@ -1459,13 +1459,18 @@ sets a session's effort.
   runs/fable.md                 FABLE: <round>, the first round of a run you put on Fable, written
                                 by factory.py fable alone, vouched; its new builder sessions run
                                 on Fable
+  runs/stopped-by-person.md     ROLE:, TASK:, ROUND:, SESSION: and AT: of a session you stopped
+                                with factory.py stop, written by its agent alone, vouched: a stop
+                                until RERUN: <stamp>, which factory.py rerun adds after the
+                                rerun's yes, then kept as history
   runs/autopilot.md             autopilot's log of what it did in the change, each line it
                                 answered as - <stamp> decided by autopilot: D<n> (<kind>): <answer>
   runs/costs.jsonl              each agent run's reported cost, duration and tokens, with its role
                                 and model, its effort (null with no flag), model_from (person for
                                 Fable on your word, else config), its task, its round (or landing
                                 round, land), and its purpose: spec, build, rework, gate-fix,
-                                mend, rerun or land
+                                mend, rerun or land; a session you stopped is always a row,
+                                "stopped": true, its cost null when it streamed no result
   runs/ready-waits.jsonl        what the change waited on once ready, precheck's rows, and a
                                 handback row, {"mark": "handback", "at": <stamp>}, each time
                                 stage <NNN> test hands it back, for close's split of ready_wait
@@ -1901,7 +1906,9 @@ each wave's plan and what waits, what landed, what is mid-build and where, what 
 the seeds left for you as already fixed or wrong, every call it made, each budget and what spent
 it, and the risks to weigh. A call you disagree with is
 fixed forward, by a revert or a new seed; autopilot never edits a landed change, and never runs
-a session on Fable: `--begin` refuses while the base branch's `[models]` names it.
+a session on Fable: `--begin` refuses while the base branch's `[models]` names it. Autopilot never
+spends a person's stop either: `factory.py rerun` refuses as its child, so a change whose session
+you stopped stays stopped for you.
 
 ### Why these defaults
 
@@ -2006,6 +2013,24 @@ refused.
 
 Autopilot's own code (`autopilot`, its state, its loop, its holds and its budgets) lives in
 `scripts/autopilot.py`, loaded and bound the same way, so `[review] sensitive` can name it too.
+
+Your stop of one running agent session (629) is `stop <NNN> [--role <role>]`, which no skill's
+rule grants, so the harness asks you first. Each `agent` writes a session record beside its busy
+lock in the git common dir, `sdlc-factory-session-<change>.<token>.json` (its role, task, round
+and session), for as long as its `claude` runs; `stop` writes a stop request for the one live
+session it names, `sdlc-factory-stop-<change>.<token>.json`, and waits up to 30 seconds for its
+lock to go free. Either file counts only while the same token's busy lock is held, and the next
+`_busy()` of the change removes one whose lock is gone. `stop` signals nothing and reads no pid:
+the session's own `agent`, polling every second, ends its `claude` (`SIGINT`, then a kill after
+10 seconds; `terminate()` on Windows, and past a kill or `terminate()` reads the rest of its
+output for at most 5 seconds, then closes its pipes, so a child of its tools holding them open
+can't keep the busy lock held; the timeout's kill reads the same way), records the cost so far
+in `runs/costs.jsonl` marked `"stopped": true`, and, for a build-loop step at `stage: build`,
+leaves the vouched `runs/stopped-by-person.md` (`ROLE:`, `TASK:`, `ROUND:`, `SESSION:`, `AT:`),
+which `verdicts` reads as a `stop` whose way is `rerun`, yours. `start --for build` then gives
+`stopped`, the question names the step, and after its yes `rerun <NNN>` spends the record with a
+vouched `RERUN:` line, so the loop names the step again. A gate, check, precheck, landing or patch
+round's session is never stopped this way: a landing's loop has `train --cancel`.
 
 The evidence check (the session's calls read from its stream, the record `agent` writes, its
 redaction, a reply's citations, the refusals' words and `evidence_problems()`, the one judge)

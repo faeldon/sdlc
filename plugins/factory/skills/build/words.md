@@ -1,8 +1,8 @@
 # Build — the person's words
 
 Read when the person gives words for a change at `stage: build` that answer no question asked,
-answers a finding, or says something about the queue (an instruction, its rank, name or check, or
-that it is done).
+answers a finding, asks to stop a change's running agent, or says something about the queue (an
+instruction, its rank, name or check, or that it is done).
 
 ## Words for a running change
 
@@ -44,6 +44,22 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py tell <NNN> --
 ```
 
 Say back the `words` and `clarified_from` it reports, exactly.
+
+## Words to stop a change's agent
+
+When the person asks to stop a change's running agent (*stop 431's builder*, *kill that review*),
+run `factory.py stop <NNN> [--role <role>]`, the script as every command here runs it, naming the
+role when more than one of the change's sessions runs, as reviewers do. No rule of this skill grants it, so the harness
+asks the person before it runs: it ends a running session. Never run it on your own reading of a
+session, however long or costly it looks; only on the person's words, for the change they name.
+When their words don't name the change and more than one is building, ask which first.
+
+Say back what it reports: `ended`, or the line saying the request stands, and a refusal as it is.
+Once the stopped `agent` has exited, read the script once (step 2) so the stop is recorded as the
+person's: its `stop`, way `rerun`, is theirs, and this run leaves it at `stage: build` until they
+rerun `/sdlc-factory:build NNN`, whose yes runs the stopped step again. A direction they give before
+that rerun is recorded as *Words for a running change* says, and reaches the stopped role at its next
+step.
 
 ## A finding's answer
 
