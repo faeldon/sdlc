@@ -40,3 +40,21 @@ Paths: AGENTS.md, plugins/factory/README.md
 Cost: S
 Value: low
 Raised by: 627-sweep-sees-live-sessions
+
+## [2026-12-27-21] [bug] A far-behind change's acceptance checks run twice at landing, behind two prompts
+
+`/sdlc-factory:land`'s Step 3 runs `factory.py accept` before `train --begin`, and `--begin` then
+brings a far-behind change up to date (`_bring_up_behind()`), so that run no longer covers the
+tree as it stands: `train --run` stops at its first `commit` ("needs accept run before its
+commit"), and the person approves `accept` a second time. A check that is a paid build bills
+twice. The checks should run once, on the tree that lands.
+
+How to see it: land a change `land-check` marks `behind`, with acceptance checks, and follow
+Step 3 as written; the loop stops at `commit`, naming `factory.py accept`. A far-behind change
+whose checks precheck had already `passed` stops the same way once brought up.
+
+Severity: med
+Paths: plugins/factory/skills/land/SKILL.md, plugins/factory/scripts/train.py
+Introduced by: 415-landing-follow-ups-ignore-retry-and-behind
+Theme: landing
+Origin: host
