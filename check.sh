@@ -32,7 +32,10 @@ cd "$(dirname "$0")"
 # alone on the runners, and returns its exit with no other step; with none, every step a plain
 # `--remote` runs; 75 is handed back to `bisect_check`, `./check.sh --failed`. With the round
 # gates and the landing's remote, nothing runs the whole suite on macOS before a change lands
-# unless a remote can't run. Any other argument is refused before a step runs.
+# unless a remote can't run. Every form but `--rest` and `--failed` with ids runs the static tests
+# `tests/static_gate.py` names first (646), after ruff here and before any pytest run or remote;
+# under `--remote` their red is handed back as 75, the remote never started. Any other argument is
+# refused before a step runs.
 round=()
 rest=false
 failed=false
@@ -77,6 +80,28 @@ if [ "$failed" = true ] && uv run --quiet --group dev python tests/failed_gate.p
   exec uv run --quiet --group dev pytest -q -n "${SDLC_CPUS:-auto}" --dist worksteal --failed
 fi
 
+if [ "$remote" = false ]; then
+  uv run --quiet --group dev ruff check .
+  uv run --quiet --group dev ruff format --check .
+fi
+# The static tests `tests/static_gate.py` names (646), in about 2 s, before any pytest run or
+# remote gate, so a red one ends the check before the suite or the remote starts. No xdist: the
+# set is too small to spread. Under `--remote` its red is handed back as 75, with the line
+# `remote_gate.py` prints for one, so no gate record names a remote that never started: the
+# factory runs the local command, whose own static step then decides the attempt.
+if [ "$remote" = true ]; then
+  if ! uv run --quiet --group dev pytest -q -p no:cacheprovider --static; then
+    here="./check.sh"
+    if [ ${#round[@]} -gt 0 ]; then here="./check.sh --round"; fi
+    if [ "$failed" = true ]; then here="./check.sh --failed"; fi
+    echo "The remote gate couldn't run: the static tests are red here, so the remote wasn't" \
+      "started. The gate to run here: $here."
+    exit 75
+  fi
+else
+  uv run --quiet --group dev pytest -q -p no:cacheprovider --static
+fi
+
 local_tests=true
 if [ "$remote" = true ]; then
   # The round's pytest there, or, for a landing or a bisect that named no ids, the whole of it.
@@ -94,8 +119,6 @@ if [ "$remote" = true ]; then
 fi
 
 if [ "$local_tests" = true ]; then
-  uv run --quiet --group dev ruff check .
-  uv run --quiet --group dev ruff format --check .
   # No tolerance for pytest's exit 5 ("no tests collected"): discovery breaking is a red gate.
   # The tests run across the cores (pytest-xdist), which keeps pytest's exit codes: as many
   # workers as the share of the machine a gate gives in `SDLC_CPUS`, else one per core, with

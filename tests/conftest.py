@@ -90,7 +90,13 @@ def pytest_addoption(parser) -> None:
     """`--round`, which `./check.sh --round` passes, a factory build round's gate (445); and
     `--rest`, which `./check.sh --rest` passes, a landing's run of what that round left out
     (484); and `--failed`, which `./check.sh --failed` passes, a bisected landing prefix's run of
-    the tests the red tip's gate record names (564)."""
+    the tests the red tip's gate record names (564); and `--static`, which `./check.sh` passes
+    first, only the static tests `static_gate.STATIC` names (646)."""
+    parser.addoption(
+        "--static",
+        action="store_true",
+        help="the static tests check.sh runs first: only those static_gate.py names",
+    )
     parser.addoption(
         "--round",
         action="store_true",
@@ -128,8 +134,16 @@ def pytest_collection_modifyitems(config, items) -> None:
     in `SDLC_CHANGED` are deselected, and counted as pytest counts any; under `--rest`, every
     other test is, so the two split the suite (484 R8); with neither, every test runs, whatever
     `SDLC_CHANGED` holds. Under `--failed` (564 R12), every test but those the red gate record
-    names is deselected; a record that names none deselects nothing, so the whole suite runs."""
+    names is deselected; a record that names none deselects nothing, so the whole suite runs.
+    Under `--static` (646), every test but those `static_gate.STATIC` names is; an id it names
+    that isn't collected, or a test of the set that takes a fixture, is a usage error."""
     rest = config.getoption("rest")
+    if config.getoption("static"):
+        if rest or config.getoption("round") or config.getoption("failed"):
+            raise pytest.UsageError("--static picks its own tests: never with --round, --rest "
+                                    "or --failed")  # fmt: skip
+        _keep_static(config, items)
+        return
     if config.getoption("failed"):
         if rest or config.getoption("round"):
             raise pytest.UsageError("--failed bisects a landing: never with --round or --rest")
@@ -149,6 +163,34 @@ def pytest_collection_modifyitems(config, items) -> None:
     kept, dropped = round_gate.deselect(items, os.environ.get("SDLC_CHANGED"), config.rootpath)
     if rest:
         kept, dropped = dropped, kept
+    if dropped:
+        config.hook.pytest_deselected(items=dropped)
+        items[:] = kept
+
+
+def pytest_ignore_collect(collection_path, config) -> bool | None:
+    """Under `--static`, a test file the set names no test of is never collected, so the step
+    costs the set's own files alone; otherwise pytest decides."""
+    if not config.getoption("static") or not collection_path.is_file():
+        return None
+    import static_gate
+
+    rel = collection_path.relative_to(config.rootpath) if collection_path.is_relative_to(
+        config.rootpath) else None  # fmt: skip
+    return None if rel is not None and rel.as_posix() in static_gate.files() else True
+
+
+def _keep_static(config, items) -> None:
+    """`items` cut to `static_gate.STATIC`, the rest deselected; refused, as a usage error, when
+    an id the set names isn't collected or a test kept takes a fixture."""
+    import static_gate
+
+    if gone := static_gate.missing(items):
+        raise pytest.UsageError(f"--static names tests not collected: {', '.join(gone)}")
+    kept, dropped = static_gate.keep(items)
+    if bad := static_gate.offenders(kept):
+        raise pytest.UsageError(f"--static's tests stay static; each takes a fixture: "
+                                f"{', '.join(bad)}")  # fmt: skip
     if dropped:
         config.hook.pytest_deselected(items=dropped)
         items[:] = kept

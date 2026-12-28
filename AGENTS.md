@@ -27,6 +27,7 @@ repo owner's, under git's configured user, and the only trailers it carries are 
 
 ```bash
 ./check.sh                                   # the full gate: ruff check, ruff format --check,
+                                             # pytest --static (the budgets and shape tests),
                                              # pytest -n "${SDLC_CPUS:-auto}" --dist worksteal
                                              # (a gate's share), claude plugin validate --strict
 uv run --group dev pytest -q -n auto --dist worksteal   # tests only, across the cores

@@ -76,7 +76,7 @@ hand. Skill text has no handoff: `/reload-plugins` it.
 ## The gate
 
 ```bash
-./check.sh                                    # ruff, the formatter check, pytest -n "${SDLC_CPUS:-auto}" --dist worksteal, claude plugin validate --strict
+./check.sh                                    # ruff, the formatter check, pytest --static, pytest -n "${SDLC_CPUS:-auto}" --dist worksteal, claude plugin validate --strict
 ./check.sh --round                            # a factory build round's gate: the same, less the slow tests its paths don't touch
 ./check.sh --round --remote                   # this repo's round_remote: that gate on GitHub Actions, the validates here; 75 if it couldn't run
 ./check.sh --remote                           # this repo's land_remote: the whole suite on GitHub Actions, the validates here; 75 if it couldn't run
@@ -163,8 +163,17 @@ run: that runs the same ids off this machine, or, with none named, the whole sui
 `tests/test_round_gate.py` fails when a trigger path no longer exists, or when one of those files
 comes to import or load repo code that is neither its trigger nor in `UNTRIGGERED`, where each is
 named with why a change to it needn't bring the tests back. It also runs a copy of `check.sh` with
-stand-ins for `uv` and `claude` that log each step: a plain run takes all five steps in order, and
+stand-ins for `uv` and `claude` that log each step: a plain run takes all six steps in order, and
 a red one stops the rest (502).
+
+Before any pytest run or remote gate, every form of `./check.sh` but `--rest` and `--failed` with
+named ids runs `pytest --static` (646): only the tests `STATIC` in `tests/static_gate.py` names,
+the skills' budgets, AGENTS.md's shape and the term scan, which read files alone and take about
+2 s, so a change rebased past one of them is red in seconds rather than at the end of the suite.
+Under `--remote` its red starts no remote: it exits 75 with the line a remote that couldn't run
+prints, naming the local gate, so no gate record says `Remote:` for a run that never started, and
+the factory's fallback runs the local gate, whose own static step decides the attempt. A test in
+the set takes no fixture, and `tests/test_static_gate.py` holds the set's run under 5 s.
 
 The tests marked `browser` drive the board's page in Chromium through Playwright, which is in the
 `dev` group and nowhere else: no plugin script declares or imports it, so it never reaches a host.

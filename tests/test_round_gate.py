@@ -249,8 +249,8 @@ def _scratch_run(
 
 
 def _pytest_temp(steps: list[str]) -> Path:
-    """The temp folder the logged pytest step ran under."""
-    [line] = [s for s in steps if " pytest " in s]
+    """The temp folder the logged suite step ran under."""
+    [line] = [s for s in steps if " pytest " in s and "--static" not in s]
     return Path(line.rsplit("|", 1)[1]).resolve()
 
 
@@ -259,10 +259,14 @@ UV = "uv run --quiet --group dev "
 STEPS = [
     f"{UV}ruff check .",
     f"{UV}ruff format --check .",
+    f"{UV}pytest -q -p no:cacheprovider --static",
     f"{UV}pytest -q -n auto --dist worksteal",
     "claude plugin validate --strict .",
     "claude plugin validate --strict plugins/factory",
 ]
+
+
+STATIC, SUITE = STEPS[2], STEPS[3]
 
 
 def _steps(steps: list[str]) -> list[str]:
@@ -271,8 +275,9 @@ def _steps(steps: list[str]) -> list[str]:
 
 
 def test_check_runs_every_step_in_order(tmp_path: Path) -> None:
-    """502 R13: a plain `./check.sh` runs all five steps, in order, pytest across every core with
-    `worksteal` and never `--round`, and exits 0 when each passes."""
+    """502 R13: a plain `./check.sh` runs all six steps, in order, the static tests (646) after the
+    format check and before the suite, pytest across every core with `worksteal` and never
+    `--round`, and exits 0 when each passes."""
     run, steps = _scratch_run(tmp_path)
     assert run.returncode == 0, run
     assert _steps(steps) == STEPS
@@ -284,26 +289,26 @@ def test_check_gives_pytest_the_share(tmp_path: Path) -> None:
     run, steps = _scratch_run(tmp_path, SDLC_CPUS="3")
     assert run.returncode == 0, run
     shared = f"{UV}pytest -q -n 3 --dist worksteal"
-    assert _steps(steps) == [shared if " pytest " in s else s for s in STEPS]
+    assert _steps(steps) == [shared if s == SUITE else s for s in STEPS]
 
 
 def test_check_round_reaches_pytest_alone(tmp_path: Path) -> None:
-    """445: `./check.sh --round` runs the same five steps, `--round` added to pytest's alone."""
+    """445: `./check.sh --round` runs the same six steps, `--round` added to the suite's alone."""
     run, steps = _scratch_run(tmp_path, "--round")
     assert run.returncode == 0, run
-    assert _steps(steps) == [f"{s} --round" if " pytest " in s else s for s in STEPS]
+    assert _steps(steps) == [f"{s} --round" if s == SUITE else s for s in STEPS]
 
 
 HELPER = f"{UV}python tests/remote_gate.py run"
-VALIDATES = STEPS[3:]
+VALIDATES = STEPS[4:]
 
 
 def test_check_remote_passes_with_the_validates_alone(tmp_path: Path) -> None:
     """565 R2: when the remote gate passed, `./check.sh --round --remote` runs the helper and then
-    the two validates, in order, and no ruff or pytest step."""
+    the two validates, in order, and no ruff or pytest step but the static tests first (646)."""
     run, steps = _scratch_run(tmp_path, "--round", "--remote", STUB_EXIT="0")
     assert run.returncode == 0, run
-    assert _steps(steps) == [HELPER, *VALIDATES]
+    assert _steps(steps) == [STATIC, HELPER, *VALIDATES]
 
 
 @pytest.mark.parametrize("code", ["1", "3", "143"])
@@ -312,7 +317,7 @@ def test_check_remote_red_runs_nothing_else(tmp_path: Path, code: str) -> None:
     runs nothing after it."""
     run, steps = _scratch_run(tmp_path, "--round", "--remote", STUB_EXIT=code)
     assert run.returncode != 0, run
-    assert _steps(steps) == [HELPER]
+    assert _steps(steps) == [STATIC, HELPER]
 
 
 def test_check_remote_hands_75_back(tmp_path: Path) -> None:
@@ -321,7 +326,7 @@ def test_check_remote_hands_75_back(tmp_path: Path) -> None:
     `./check.sh --round`, never the suite inside the remote's one slot."""
     run, steps = _scratch_run(tmp_path, "--round", "--remote", STUB_EXIT="75", SDLC_CPUS="3")
     assert run.returncode == 75, run
-    assert _steps(steps) == [HELPER]
+    assert _steps(steps) == [STATIC, HELPER]
 
 
 FULL_HELPER = f"{HELPER} --full"
@@ -333,7 +338,7 @@ def test_check_full_remote_passes_with_the_validates_alone(tmp_path: Path) -> No
     when it passed, the two validates alone."""
     run, steps = _scratch_run(tmp_path, "--remote", STUB_EXIT="0")
     assert run.returncode == 0, run
-    assert _steps(steps) == [FULL_HELPER, *VALIDATES]
+    assert _steps(steps) == [STATIC, FULL_HELPER, *VALIDATES]
 
 
 @pytest.mark.parametrize("code", ["1", "3", "143"])
@@ -342,7 +347,7 @@ def test_check_full_remote_red_runs_nothing_else(tmp_path: Path, code: str) -> N
     after it."""
     run, steps = _scratch_run(tmp_path, "--remote", STUB_EXIT=code)
     assert run.returncode == int(code), run
-    assert _steps(steps) == [FULL_HELPER]
+    assert _steps(steps) == [STATIC, FULL_HELPER]
 
 
 def test_check_full_remote_hands_75_back(tmp_path: Path) -> None:
@@ -350,7 +355,7 @@ def test_check_full_remote_hands_75_back(tmp_path: Path) -> None:
     the helper: the factory runs `check` here on a gate's share."""
     run, steps = _scratch_run(tmp_path, "--remote", STUB_EXIT="75")
     assert run.returncode == 75, run
-    assert _steps(steps) == [FULL_HELPER]
+    assert _steps(steps) == [STATIC, FULL_HELPER]
 
 
 @pytest.mark.parametrize("code", ["0", "1", "75"])
@@ -372,7 +377,8 @@ def test_check_failed_remote_without_ids_runs_the_full_remote(tmp_path: Path, co
     handed back."""
     run, steps = _scratch_run(tmp_path, "--failed", "--remote", STUB_EXIT=code)
     assert run.returncode == int(code), run
-    assert _steps(steps) == ([FULL_HELPER, *VALIDATES] if code == "0" else [FULL_HELPER])
+    full = [STATIC, FULL_HELPER]
+    assert _steps(steps) == ([*full, *VALIDATES] if code == "0" else full)
     assert "running the whole check" in run.stderr, run.stderr
 
 
@@ -381,11 +387,12 @@ def test_check_failed_remote_without_ids_runs_the_full_remote(tmp_path: Path, co
     [
         ("*ruff check*", 0),
         ("*format --check*", 1),
-        ("*pytest*", 2),
-        ("*validate --strict .", 3),
-        ("*validate --strict plugins/factory", 4),
+        ("*--static", 2),
+        ("*worksteal", 3),
+        ("*validate --strict .", 4),
+        ("*validate --strict plugins/factory", 5),
     ],
-    ids=["ruff", "format", "pytest", "validate", "validate-factory"],
+    ids=["ruff", "format", "static", "pytest", "validate", "validate-factory"],
 )
 def test_check_stops_at_a_red_step(tmp_path: Path, fail: str, at: int) -> None:
     """502 R13: a step that fails fails the gate and runs nothing after it, whichever step it is,
@@ -424,6 +431,31 @@ def test_check_refuses_an_sdlc_scratch_that_is_no_folder(tmp_path: Path) -> None
         assert run.returncode == 2, run
         assert "SDLC_SCRATCH" in run.stderr and str(bad) in run.stderr, run.stderr
         assert steps == [], "no step ran"
+
+
+@pytest.mark.parametrize(
+    ("args", "here", "helper"),
+    [
+        (["--round", "--remote"], "./check.sh --round.", HELPER),
+        (["--remote"], "./check.sh.", FULL_HELPER),
+        (["--failed", "--remote"], "./check.sh --failed.", FULL_HELPER),
+    ],
+    ids=["round", "full", "failed"],
+)
+def test_check_remote_hands_a_red_static_step_back(
+    tmp_path: Path, args: list[str], here: str, helper: str
+) -> None:
+    """646: under `--remote`, the static tests run before the remote; a red there never starts
+    it and exits 75 with the line a remote that couldn't run prints, naming the local gate, so no
+    gate record names a remote that never ran. Its pass starts the remote."""
+    run, steps = _scratch_run(tmp_path / "red", *args, STUB_FAIL="*--static")
+    assert run.returncode == 75, run
+    assert _steps(steps) == [STATIC], steps
+    said = "The remote gate couldn't run: the static tests are red here"
+    assert said in run.stdout and f"The gate to run here: {here}" in run.stdout, run.stdout
+    run, steps = _scratch_run(tmp_path / "green", *args)
+    assert run.returncode == 0, run
+    assert _steps(steps)[:2] == [STATIC, helper], steps
 
 
 # 564: a red landing gate's record, as `factory.py gate` writes one, for `--failed` to read.
