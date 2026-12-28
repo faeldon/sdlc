@@ -2678,3 +2678,129 @@ def test_a_rework_s_skip_lines_write_no_panel_record(tmp_path, capsys, monkeypat
     assert code == 0 and out["to"].endswith("build/round-2.md"), out
     assert not (folder / "build" / "round-2.panel.md").exists()
     assert (folder / "build" / "round-1.panel.md").read_text(encoding="utf-8") == first
+
+
+# ---------------------------------------------------------------- 660: a builder's own report
+
+OWN_REPORT = (
+    "Patched the flag.\n\n- BUILT: D1: paged at 100\n- BUILT: D2: logged it\n\n"
+    "## Evidence\n\n`uv run pytest -q tests/test_drafts.py`: 3 passed.\n"
+)
+
+
+def _patch_open(tmp_path: Path, capsys) -> tuple[Path, Path]:
+    """Change 008 at `stage: test` with patch round 1 open on D1 and D2, the builder at `build`."""
+    import test_patch_round as patches
+
+    ledger = patches.LEDGER + "- [x] D2 (test round 1, default): Log it? → decided: yes\n"
+    root = patches._ready(tmp_path, ledger)
+    assert patches._patch(root, capsys)[0] == 0
+    folder = patches._folder(root)
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "builder.sessions").write_text("s-b\n", encoding="utf-8")
+    return root, folder
+
+
+def _writes(monkeypatch, target: Path, text: str | None, replies: list[str], add: bool = False):
+    """A session that writes `text` to `target` itself (added after what it held, with `add`),
+    then replies `replies`, as `_claude()` gives them."""
+
+    def session(argv, cwd):
+        if text is not None:
+            before = target.read_text(encoding="utf-8") if add and target.exists() else ""
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(before + text, encoding="utf-8", newline="\n")
+        return 0, replies, None, None
+
+    monkeypatch.setattr(factory, "_claude", session)
+
+
+def test_a_builder_s_own_report_is_never_filed_over(tmp_path, capsys, monkeypatch, as_the_person):
+    """660 R1, #658: a patch builder that writes `build/patch-1.md` itself and ends on a message
+    pointing at it, or on a bullet summary naming evidence with no `## Evidence` heading, has its
+    own report filed, both `BUILT` lines and the Evidence kept, never the closing message."""
+    for i, closing in enumerate((
+        "Report written to build/patch-1.md.",
+        "- Patched the flag\n- Built D1 and D2\n- evidence: the tests passed",
+    )):  # fmt: skip
+        root, folder = _patch_open(tmp_path / str(i), capsys)
+        target = factory.patch_path(folder, 1, "report")
+        _writes(monkeypatch, target, OWN_REPORT, ["Reading the ask.", closing])
+        code, out = _run(capsys, factory.cmd_agent, root, "008", "patch", "builder", None)
+        assert code == 0, out
+        filed = target.read_text(encoding="utf-8")
+        assert "- BUILT: D1: paged at 100" in filed and "- BUILT: D2: logged it" in filed, filed
+        assert "## Evidence" in filed and closing not in filed, filed
+        assert out["own_report"] is True, out
+
+
+def test_an_appended_report_the_builder_wrote_is_filed_once(
+    tmp_path, capsys, monkeypatch, as_the_person
+) -> None:
+    """660 R2: a `patch-fix` session that adds its own report after the text the target held as
+    it started has it filed once, after that text, never repeated, the closing message never
+    added."""
+    root, folder = _patch_open(tmp_path, capsys)
+    target = factory.patch_path(folder, 1, "report")
+    earlier = "Patched.\n- BUILT: D1: paged\n- BUILT: D2: logged\n\n## Evidence\n\nRan it.\n"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(earlier, encoding="utf-8")
+    monkeypatch.setattr(
+        factory.patch_round, "patch_verdicts",
+        lambda root, folder, cfg: {"next": "fix", "recorded": False, "round": 1, "train": False,
+                                   "missing": [], "mend": [], "problems": []},
+    )  # fmt: skip
+    added = "\nFixed the red gate.\n\n## Evidence\n\n`./check.sh`: green.\n"
+    _writes(monkeypatch, target, added, ["Done: see build/patch-1.md."], add=True)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "patch-fix", "builder", None)
+    assert code == 0, out
+    filed = target.read_text(encoding="utf-8")
+    assert filed.startswith(earlier) and filed.count("Fixed the red gate.") == 1, filed
+    assert "Done: see" not in filed and out["own_report"] is True, filed
+
+
+def test_the_session_s_write_is_kept_only_when_no_reply_holds_evidence(
+    tmp_path, capsys, monkeypatch, as_the_person
+) -> None:
+    """660 R3: a reply holding `## Evidence` beats the file; a target the session didn't change,
+    or one it wrote without `## Evidence`, files the last reply; a reviewer's target is never read
+    this way."""
+    root, folder = _patch_open(tmp_path, capsys)
+    target = factory.patch_path(folder, 1, "report")
+    said = "Patched it.\n- BUILT: D1: x\n- BUILT: D2: y\n\n## Evidence\n\nRan it.\n"
+    cases = (
+        (OWN_REPORT, [said, "Done."], said),  # a reply holding evidence wins
+        (None, ["Done."], "Done.\n"),  # the session wrote nothing
+        ("Notes, no evidence.\n", ["Done."], "Done.\n"),  # written without `## Evidence`
+    )
+    for text, replies, want in cases:
+        target.unlink(missing_ok=True)
+        _writes(monkeypatch, target, text, replies)
+        code, out = _run(capsys, factory.cmd_agent, root, "008", "patch", "builder", None)
+        assert code == 0, out
+        assert target.read_text(encoding="utf-8") == want, (text, replies)
+        assert not out.get("own_report"), out
+    # Bytes as the session found them are no write of its own, even holding `## Evidence`.
+    target.write_text(OWN_REPORT, encoding="utf-8")
+    _writes(monkeypatch, target, None, ["Done."])
+    assert factory.own_report(OWN_REPORT.encode(), target, False, "builder", "patch") is None
+    # A reviewer's target is never read this way, whatever it holds.
+    target.write_text("VERDICT: PASS\n\nIt holds.\n", encoding="utf-8")
+    assert factory.own_report(None, target, False, "code", "patch-review") is None
+    target.write_text(OWN_REPORT, encoding="utf-8")
+    assert factory.own_report(None, target, False, "builder", "patch") == OWN_REPORT
+
+
+def test_a_kept_report_is_redacted_as_a_reply_is(tmp_path, capsys, monkeypatch, as_the_person):
+    """660 R4: a kept write passes `_own_folder()`, `_placeholders()` and `_host_redacted()` as a
+    reply does, and `agent` says it was the session's own (`own_report`)."""
+    root, folder = _patch_open(tmp_path, capsys)
+    target = factory.patch_path(folder, 1, "report")
+    bare = ".sdlc/" + "work/" + NAME.split("-")[0]  # the scan refuses a bare number written out
+    machine = f"Ran it in {root}/src and read {bare} for it.\n\n"
+    _writes(monkeypatch, target, machine + OWN_REPORT, ["See the report."])
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "patch", "builder", None)
+    assert code == 0 and out["own_report"] is True, out
+    filed = target.read_text(encoding="utf-8")
+    assert str(root) not in filed and f"{factory.run_records.CLONE_MARK}/src" in filed, filed
+    assert f".sdlc/work/{NAME} for it" in filed, filed

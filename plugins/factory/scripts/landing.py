@@ -608,8 +608,10 @@ def note_items(folder: Path) -> dict[int, str]:
 
 def nit_findings(root: Path, folder: Path, cfg: dict) -> list[dict]:
     """The agents' findings of change `folder`, as `carry` writes them (`agent_findings()` of the
-    rounds at the run's depth): the one reading the landing files nits from."""
-    return factory.agent_findings(factory._rounds_at_depth(root, folder, cfg)[0])
+    rounds at the run's depth, a nit a done patch round fixed read `fixed`, 660): the one reading
+    the landing files nits from."""
+    rounds = factory._rounds_at_depth(root, folder, cfg)[0]
+    return factory.agent_findings(rounds, factory.patch_fixed_nits(root, folder))
 
 
 def decision_shown(folder: Path) -> list[str]:
@@ -711,7 +713,11 @@ def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | No
     # review out, but for the gate (651 R4).
     rounds, _, run = factory._rounds_at_depth(where, folder, cfg or factory.load_config(where)[0])
     trim = trim_round(where, folder, run, rounds)
-    found = factory.agent_findings(rounds) if root is not None and cfg is not None else []
+    found = (
+        factory.agent_findings(rounds, factory.patch_fixed_nits(where, folder))
+        if root is not None and cfg is not None
+        else []
+    )
     nits = [
         {**n, "shown": f"[nit] {n['title']} ({n['theme']}, {n['cost']}, {n['value']}; "
                        f"{', '.join(n['paths'])})"}
@@ -3633,12 +3639,15 @@ def _close_guards(root: Path, folder: Path) -> int | None:
     # recorded before the amend so the commit it was found on carries it.
     cfg, _ = factory.load_config(root)
     # The landing's review rounds join carry's record before it is amended in, every rerun
-    # included; with none reviewed, carry's file stands as it is.
+    # included, and so does a nit a done patch round fixed (660 R14); with neither, carry's file
+    # stands as it is.
     landing, _ = factory.read_rounds(folder, [], "land")
     for r in landing:
         r["complete"] = bool(r["reviews"])
-    if any(r["complete"] for r in landing):
-        factory.write_findings(folder, factory._rounds_at_depth(root, folder, cfg)[0] + landing)
+    patched = factory.patch_fixed_nits(root, folder)
+    if any(r["complete"] for r in landing) or patched:
+        rounds = factory._rounds_at_depth(root, folder, cfg)[0] + landing
+        factory.write_findings(folder, rounds, patched)
     named = factory.train.train_names(root, folder)
     if named is None:
         # Outside a train nothing rebases: a base that moved since the change was gated is the

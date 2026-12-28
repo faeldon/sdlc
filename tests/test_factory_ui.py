@@ -793,3 +793,30 @@ def test_the_build_question_says_when_the_ui_reviewers_are_left_out(tmp_path, ca
         "the ui and ux reviewers, which start serve {port}, each left out of a round whose "
         "screenshots match the base's" in out["details"]
     ), out["details"]
+
+
+def test_a_planted_png_never_stands_in_for_a_shot(tmp_path) -> None:
+    """660 R15 (nit 2026-12-28-28): each wanted PNG is removed before its shoot command runs, so a
+    command that exits 0 and writes nothing is a `problem` naming that PNG though a file of that
+    name stood there before; a PNG that can't be removed is a `problem` too, its command never
+    run."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    ran = tmp_path / "ran"
+    ui = _ui(tmp_path, shoot=f'touch "{ran}"; true "{{url}}" "{{out}}"', pages=["/"],
+             widths=[[390, 844]])  # fmt: skip
+    where = root / ".sdlc" / "reports" / "shots" / NAME / "round-1" / "ui"
+    where.mkdir(parents=True)
+    planted = where / "index-390x844.png"
+    planted.write_bytes(b"\x89PNG planted")
+    paths, record = factory.shots(root, folder, "round-1", ui, "ui")
+    assert paths == [planted] and ran.exists(), record
+    assert record["problem"] and "index-390x844.png" in record["problem"], record
+    assert not planted.exists(), "the planted file was cleared before the shot"
+
+    ran.unlink()
+    stuck = root / ".sdlc" / "reports" / "shots" / NAME / "round-2" / "ui" / "index-390x844.png"
+    (stuck / "inside").mkdir(parents=True)
+    paths, record = factory.shots(root, folder, "round-2", ui, "ui")
+    assert record["problem"].startswith("couldn't clear index-390x844.png before shooting it: ")
+    assert not ran.exists() and record["shots"] == [], "its command never ran"

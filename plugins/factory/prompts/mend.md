@@ -9,6 +9,10 @@
 
 The script can't accept your evidence: ${problems}. It reads none of your reply's lines for it: it checks only that the record it writes of your session holds a command that started and gave an exit. Run what your report rests on, then reply again, the whole reply, ending with ## Evidence saying what you ran and what it showed.
 
+## built
+
+Your report names no `- BUILT:` line for ${ids}, answers this patch round was given, so the script can't tell they were built: it reads only a line that starts with `- BUILT: D<n>`, never one inside a code fence. Reply again, the whole report, with one `- BUILT: D<n>: <what you built>` line for each answer the code now follows, ending with ## Evidence saying what you ran and what it showed.
+
 ## behaviour-evidence
 
 The script can't accept your evidence: ${problems}. It reads none of your reply's lines for it: it checks only that the record it writes of your session holds a command that started and gave an exit. Run what your verdict rests on, then reply again, the whole reply, with one VERDICT: line as the first line and nothing before it, ending with ## Evidence saying what you ran and what it showed.

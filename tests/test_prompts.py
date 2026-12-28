@@ -729,6 +729,16 @@ CASES: dict[str, Callable[[Case], str]] = {
     "patch-mend-builder": lambda c: _patch(
         c, "patch-mend", "builder", ("build/patch-1.md: `npm test` has no `exit:` line",)
     ),
+    # 660 R6: a report naming no `- BUILT:` line for an answer the round was given.
+    "patch-mend-built": lambda c: (
+        c.write("build/patch-1.md", "Patched.\n\n## Evidence\n\nRan it.\n"),
+        _patch(
+            c,
+            "patch-mend",
+            "builder",
+            ("build/patch-1.md: names no - BUILT: line for D1, answers patch round 1 was given",),
+        ),
+    )[1],
     "patch-mend-verdict": lambda c: (
         c.write("reviews/patch-1/code.md", "It looks fine to me.\n"),
         _patch(c, "patch-mend", "code", ("reviews/patch-1/code.md: no verdict reads",)),

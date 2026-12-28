@@ -72,9 +72,12 @@ def _src(root: Path) -> None:
 
 
 def _report(root: Path, k: int, *built: str) -> Path:
+    """Patch round `k`'s builder report: a `- BUILT:` line for each of `built`, else for each
+    answer its ask names, as a report must hold to go on (660 R5)."""
     path = factory.patch_path(_folder(root), k, "report")
     path.parent.mkdir(parents=True, exist_ok=True)
-    lines = "".join(f"- BUILT: {d}: built\n" for d in built)
+    ask = factory.read_patch_ask(_folder(root), k) or {"answers": []}
+    lines = "".join(f"- BUILT: {d}: built\n" for d in built or ask["answers"])
     path.write_text(f"Patched.\n{lines}\n## Evidence\n\n$ ./check.sh\n", encoding="utf-8")
     return path
 
@@ -613,7 +616,7 @@ def _patch_report(root: Path, text: str, calls: list[dict]) -> Path:
     """Patch round 1's builder report, `text`, with a vouched record of `calls`."""
     path = factory.patch_path(_folder(root), 1, "report")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8", newline="\n")
+    path.write_text("- BUILT: D1: built\n" + text, encoding="utf-8", newline="\n")
     factory.evidence.write_evidence_record(root, _folder(root), path, "s-1", "patch", calls)
     return path
 
@@ -655,12 +658,15 @@ def test_a_patch_report_whose_session_ran_nothing_is_mended(tmp_path, capsys) ->
 def test_a_done_patch_builds_only_what_it_says_it_built(
     tmp_path, capsys, no_evidence_check
 ) -> None:
-    """R15: a patch round sent D1 and D2 whose report says `BUILT` for D1 alone builds D1 once it is
-    done, and only then; D2 stays unbuilt for `ask --answered`, `status` and the board alike."""
-    ledger = LEDGER + "- [x] D2 (test round 1, default): Log it? → decided: no\n"
-    root = _ready(tmp_path, ledger)
+    """R15: a patch round sent D1 whose report says `BUILT` for D1 builds D1 once it is done, and
+    only then; D2, answered after the round opened, stays unbuilt for `ask --answered`, `status`
+    and the board alike. A round sent an answer its report doesn't build never reaches done (660
+    R5): `test_a_patch_report_without_its_built_lines_never_reaches_done`."""
+    root = _ready(tmp_path)
     folder = _folder(root)
     assert _patch(root, capsys)[0] == 0
+    answered = "- [x] D2 (test round 1, default): Log it? → decided: no\n"
+    (folder / "decisions.md").write_text(LEDGER + answered, encoding="utf-8")
     _report(root, 1, "D1")
     assert [u["id"] for u in factory.unbuilt_answers(root, folder)] == ["D1", "D2"], "running"
     _run(capsys, factory.cmd_gate, root, "008", False, False, True)
@@ -1276,3 +1282,49 @@ def test_the_patch_question_and_preview_say_who_reviews(tmp_path, capsys) -> Non
     _, out = _start(sensitive, capsys)
     said = "by code, which raised what it builds, and security on its sensitive path"
     assert said in out["details"] and said in out["preview"], out  # 651 D1
+
+
+# ---------------------------------------------------------------- 660: the BUILT lines
+
+
+def test_a_patch_report_without_its_built_lines_never_reaches_done(
+    tmp_path, capsys, no_evidence_check
+) -> None:
+    """660 R5, #658: a round sent D1 and D2 whose report holds `- BUILT:` for D1 alone (D2 only
+    inside a fence) names `mend` of the builder, its problem the report's path and D2; once the
+    builder was mended, `stop` naming D2; a report with a line for each goes on as today."""
+    ledger = LEDGER + "- [x] D2 (test round 1, default): Log it? → decided: no\n"
+    root = _ready(tmp_path, ledger)
+    folder = _folder(root)
+    assert _patch(root, capsys)[0] == 0
+    report = _report(root, 1, "D1")
+    report.write_text(
+        report.read_text(encoding="utf-8") + "\n```\n- BUILT: D2: quoted\n```\n", encoding="utf-8"
+    )
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["mend"]) == ("mend", ["builder"]), out
+    [problem] = out["problems"]
+    assert problem.startswith("build/patch-1.md: ") and "D2" in problem and "D1" not in problem
+    assert factory.mend_causes("builder", out["problems"]) == ["other"]
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / factory.run_records.MENDED).write_text("builder patch-1\n", encoding="utf-8")
+    out = _verdicts(root, capsys)
+    assert out["next"] == "stop" and "D2" in out["why"], out
+    _report(root, 1, "D1", "D2")
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["problems"]) == ("gate", []), out
+
+
+def test_the_built_mend_names_the_missing_answers(tmp_path, capsys, no_evidence_check) -> None:
+    """660 R6: the builder's mend for a missing `- BUILT:` line is sent `prompts/mend.md`'s `built`
+    part, naming each missing id and asking for the whole report again with a `- BUILT: D<n>:`
+    line for each answer and `## Evidence`, never the `evidence` part."""
+    ledger = LEDGER + "- [x] D2 (test round 1, default): Log it? → decided: no\n"
+    root = _ready(tmp_path, ledger)
+    folder = _folder(root)
+    assert _patch(root, capsys)[0] == 0
+    _report(root, 1).write_text("Patched.\n\n## Evidence\n\nRan it.\n", encoding="utf-8")
+    prompt, target, append = factory.patch_round._patch_task(root, folder, "patch-mend", "builder")
+    assert target == factory.patch_path(folder, 1, "report") and append is False
+    assert "D1, D2" in prompt and "- BUILT: D<n>: <what you built>" in prompt, prompt
+    assert "## Evidence" in prompt and "reads none of your reply's lines" not in prompt, prompt

@@ -660,8 +660,9 @@ longer read: `[machine] slots` replaces it, and `factory.py config` and setup na
 still sets it. Agents hold per command by default: an
 agent's slot is taken by each Bash call its session runs, for as long as that call runs, never by
 the session while it waits on the model, through `CLAUDE_CODE_SHELL_PREFIX`. A slot-free read, a
-call that only reads inside the checkout with the commands a landing may run unattended, `sed -n`
-by line number or `ls`, takes no slot and never waits. Bash permission
+call that only reads with the commands a landing may run unattended, `sed -n` by line number or
+`ls`, inside the checkout or a regular file outside it, takes no slot and never waits; one naming
+anything under `/dev`, a FIFO or a directory outside the checkout still takes one. Bash permission
 rules match the agent's own command, not the wrapper, as seen on Claude Code 2.1.346, so a host's
 Bash `allow` rules leave holds per command; a UI reviewer's two slots cover only its screenshots. A
 call's own timeout is raised by the wait for its slot, by a `PreToolUse` hook the session is

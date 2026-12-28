@@ -2468,9 +2468,6 @@ def test_sed_by_line_number_and_ls_are_slot_free(outcome, command) -> None:
         "sed -n '1e date' README.md",
         "sed -n 's/a/b/p' README.md",
         "sed -n '/x/p' README.md",
-        "sed -n 5p ../outside/secret",
-        "sed -n 5p /etc/passwd",
-        "sed -n 5p out-link/secret",
         "ls ..",
         "ls /",
         "ls ~",
@@ -2480,27 +2477,95 @@ def test_sed_by_line_number_and_ls_are_slot_free(outcome, command) -> None:
     ],
 )
 def test_any_other_sed_or_ls_holds_its_slot(outcome, command) -> None:
-    """560 R3: `sed` that isn't printing lines by number, any option after its script, and
-    either naming a file that reaches outside the working directory."""
+    """560 R3: `sed` that isn't printing lines by number, or any option after its script, and
+    either naming a path outside the working directory that isn't a regular file (660 R9)."""
     assert outcome(command) == "held"
 
 
 def test_paths_are_judged_from_where_the_command_runs(tmp_path, outcome) -> None:
     """560 R4: relative paths from the working directory, the checkout or a folder in it; an
-    absolute one passes only when it resolves inside that directory; `..` and a link out never."""
+    absolute one passes only when it resolves inside that directory, and a `..` inside it never.
+    A regular file outside it is read slot-free wherever it is, by an absolute path, a `..` or a
+    link out (660 R8, which moved the outside cases from held)."""
     checkout, src = tmp_path / "checkout", tmp_path / "checkout" / "src"
     for program in ("cat", "sed -n 1p", "ls", "grep -n one"):
         assert outcome(f"{program} {checkout}/src/a.py") == "free", program
         assert outcome(f"{program} {checkout}/in-link/a.py") == "free", program
         assert outcome(f"{program} src/a.py") == "free", program
-        assert outcome(f"{program} {tmp_path}/outside/secret") == "held", program
-        assert outcome(f"{program} {checkout}/out-link/secret") == "held", program
+        assert outcome(f"{program} {tmp_path}/outside/secret") == "free", program
+        assert outcome(f"{program} {checkout}/out-link/secret") == "free", program
         assert outcome(f"{program} {checkout}/src/../README.md") == "held", program
         assert outcome(f"{program} src/../README.md") == "held", program
-        assert outcome(f"{program} out-link/secret") == "held", program
+        assert outcome(f"{program} out-link/secret") == "free", program
         assert outcome(f"{program} a.py", here=src) == "free", program
         assert outcome(f"{program} {src}/a.py", here=src) == "free", program
-        assert outcome(f"{program} {checkout}/README.md", here=src) == "held", program
+        assert outcome(f"{program} {checkout}/README.md", here=src) == "free", program
+
+
+READS = ("cat", "head -n 5", "tail -5", "grep -n one", "wc -l", "sed -n 1p", "ls -l")
+
+
+def test_a_read_of_a_regular_file_outside_the_checkout_is_slot_free(tmp_path, outcome) -> None:
+    """660 R8: a slot-free read naming a regular file outside the folder it runs in takes no slot,
+    by an absolute path, a relative one with `..` or a link out, for each program the rule reads,
+    and `cat <log> | tail -5` peeking at a check's output under the test's own temp directory."""
+    log = tmp_path / "check.log"
+    log.write_text("one\ntwo\n", encoding="utf-8")
+    for program in READS:
+        for path in (f"{tmp_path}/outside/secret", "../outside/secret", "out-link/secret", log):
+            assert outcome(f"{program} {path}") == "free", (program, path)
+        assert outcome(f"{program} README.md {log}") == "free", program
+    assert outcome(f"cat {log} | tail -5") == "free"
+
+
+def test_a_read_of_anything_but_a_regular_file_holds_its_slot(tmp_path, outcome) -> None:
+    """660 R9: a path word that resolves under `/dev`, `/proc` or `/sys`, to a FIFO, a directory or
+    a socket, to nothing that exists, or that starts `~`, still holds the call; a link to
+    `/dev/zero` is judged by where it resolves."""
+    import socket
+    import tempfile
+
+    outside = tmp_path / "outside"
+    os.mkfifo(outside / "fifo")
+    (outside / "zero").symlink_to("/dev/zero")
+    # A `~` the shell expands to the home directory, never this link out of the checkout.
+    (tmp_path / "checkout" / "~").symlink_to(outside, target_is_directory=True)
+    short = Path(tempfile.mkdtemp(prefix="s", dir="/tmp"))
+    sock = socket.socket(socket.AF_UNIX)
+    sock.bind(str(short / "s"))
+    held = ["/dev/zero", "/dev/null", "/proc/self/status", "/sys/kernel/mm", f"{outside}/fifo",
+            "out-link/fifo", f"{outside}/zero", "out-link/zero", str(outside), "out-link",
+            f"{outside}/gone", "../outside/gone", "~", "~/secret", str(short / "s")]  # fmt: skip
+    if sys.platform == "darwin":
+        # A regular file stats as one through `/dev/fd/N` here, where Linux links it out of `/dev`.
+        fd = os.open(outside / "secret", os.O_RDONLY)
+        held.append(f"/dev/fd/{fd}")
+    try:
+        for program in READS:
+            for path in held:
+                assert outcome(f"{program} {path}") == "held", (program, path)
+    finally:
+        sock.close()
+        shutil.rmtree(short)
+        if sys.platform == "darwin":
+            os.close(fd)
+
+
+def test_the_acceptance_list_still_refuses_a_path_outside_the_checkout(tmp_path, outcome):
+    """660 R10: `landing.read_only_command()` still refuses an absolute path, a `..` and a link out;
+    a call holding an off-list program, a redirect, a substitution or a glob still holds its slot
+    whatever files it names; and a word set aside never changes how the list reads a program or a
+    flag."""
+    checkout, secret = tmp_path / "checkout", tmp_path / "outside" / "secret"
+    for word in (str(secret), "../outside/secret", "out-link/secret"):
+        assert factory.landing.read_only_command(f"cat {word}", checkout), word
+    for command in (f"python3 {secret}", f"cat {secret} | python3", f"cat {secret} > out.txt",
+                    f"cat $(cat {secret})", f"cat {secret} `make`", f"cat {secret} *.md",
+                    f"git {secret} log", f"git log --output {secret}", f"git log --output={secret}",
+                    f"grep -R one {secret}", f"grep --dereference-recursive one {secret}",
+                    f"sed -n 5p {secret} -i", f"sed -i 5p {secret}", f"ls -- -d {secret}x",
+                    f"FOO=1 cat {secret}", f"/bin/cat {secret}"):  # fmt: skip
+        assert outcome(command) == "held", command
 
 
 def test_a_read_from_outside_the_checkout_holds_its_slot(tmp_path, outcome) -> None:

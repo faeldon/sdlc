@@ -7,11 +7,11 @@
 
 ## main
 
-This change is at stage: test, its decision made, and the person opened patch round ${round} on it: build what follows, editing only what it needs, and run no git command. The decision, spec.md and decisions.md stay as they are. Report what you built in ${rel}/build/patch-${round}.md's reply, with one `- BUILT: D<n>: <what you built>` line for each answer below that the code now follows, and end it with ## Evidence.
+This change is at stage: test, its decision made, and the person opened patch round ${round} on it: build what follows, editing only what it needs, and run no git command. The decision, spec.md and decisions.md stay as they are. Report what you built in ${rel}/build/patch-${round}.md's reply, and end it with ## Evidence.
 
 ## answers
 
-The person answered these in decisions.md, and the build doesn't follow them yet:${answers}Build each as answered.
+The person answered these in decisions.md, and the build doesn't follow them yet:${answers}Build each as answered, and give your report one `- BUILT: D<n>: <what you built>` line for each answer the code now follows, never inside a code fence: the round ends only once each answer has one.
 
 ## kept
 

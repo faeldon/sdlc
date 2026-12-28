@@ -26,8 +26,9 @@ exact shares are in `step_weight()` and the README's *One machine budget*.
 until it exits. An agent is different: by default it holds its slot **per command**. Each Bash
 call the session runs books the slot for as long as that call runs, and lets it go when the
 call returns. A **slot-free read** books nothing and never waits: a call that only reads files in
-the checkout, with `grep`, `cat`, `sed -n`, `ls`, `git diff` and the like, uses too little of the
-machine to be worth queueing for. While the session is thinking (waiting on the
+the checkout, or a regular file outside it, with `grep`, `cat`, `sed -n`, `ls`, `git diff` and the
+like, uses too little of the machine to be worth queueing for; one naming `/dev`, a FIFO or a
+directory outside the checkout still books its slot. While the session is thinking (waiting on the
 model), it holds nothing. So a long agent session doesn't sit on a slot, and a gate waits only behind commands that are actually
 running. Where per-command holds can't be relied on, the session holds its slot for its whole
 run. The README's *Per-command slots* lists those cases, and says exactly what a slot-free read

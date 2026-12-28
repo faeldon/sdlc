@@ -624,6 +624,9 @@ REPEAT_REASON = "raised again, reworded, by round {round} of its review, which i
 LOW_REASON = "weighed low value: below the factory's filing bar"
 HIGH_REASON = "weighed high value: never a nit; carried to notes.md"
 IDEA_REASON = "weighed L cost: an idea, not a nit; carried to notes.md"
+PATCH_FIXED_REASON = "fixed by patch round {round}, whose direction names it"
+# A finding's id in a patch round's direction words (660 R12): `F2`, as findings.md numbers it.
+FINDING_ID_RE = re.compile(r"\bF(\d+)\b")
 NIT_CAP = 5
 CAP_REASON = f"past the cap of {NIT_CAP} nits a change files"
 NO_PATH_REASON = "names no path, so it can't be filed as a nit"
@@ -4542,6 +4545,11 @@ def read_patch_ask(folder: Path, k: int) -> dict | None:
     return out if out["base"] is not None else None
 
 
+# A patch report's problem naming the answers it holds no `- BUILT:` line for (660 R5), the
+# marker `patch_round._patch_task()` reads to send the builder's mend the `built` part.
+NO_BUILT = "names no - BUILT: line for"
+
+
 def patch_asks(root: Path, folder: Path) -> dict[int, dict]:
     """Every patch round's ask record the records ledger vouches for, by round."""
     found = {}
@@ -5352,6 +5360,7 @@ def cmd_carry(root: Path, ident: str) -> int:
     if refusal:
         return emit({"refusals": [refusal]}, 1)
     rounds, _, _ = _rounds_at_depth(root, folder, cfg)
+    patched = patch_fixed_nits(root, folder)
     done = [r for r in rounds if r["complete"]]
     wanted = []
     if done:
@@ -5366,7 +5375,7 @@ def cmd_carry(root: Path, ident: str) -> int:
         for review in r["reviews"].values():
             wanted += [f"pre-existing: {text}" for text in review["preexisting"]]
     # A nit weighed `high` or `L` is no nit: left undone, for the approver to propose like any.
-    wanted += [f"{i['role']}: {i['text']}" for i in agent_findings(rounds) if i["note"]]
+    wanted += [f"{i['role']}: {i['text']}" for i in agent_findings(rounds, patched) if i["note"]]
     wanted = list(dict.fromkeys(wanted))
     notes = folder / "notes.md"
     text = notes.read_text(encoding="utf-8") if notes.is_file() else ""
@@ -5378,7 +5387,7 @@ def cmd_carry(root: Path, ident: str) -> int:
             text += "\n"
         text += "\n" + "".join(f"- [ ] {item}\n" for item in added)
         notes.write_text(text, encoding="utf-8", newline="\n")
-    findings = write_findings(folder, rounds)
+    findings = write_findings(folder, rounds, patched)
     return emit({"change": folder.name, "notes": str(notes), "added": added, "findings": findings})
 
 
@@ -5391,7 +5400,42 @@ def cli_carry(root: Path, args) -> int:
     return cmd_carry(root, args.id)
 
 
-def agent_findings(rounds: list[dict]) -> list[dict]:
+def patch_fixed_nits(root: Path, folder: Path) -> dict[tuple[str, str], int]:
+    """The findings a done patch round's direction names (660 R12, R13), as `(role, text)` to the
+    round `k`: each `F<n>` the person's patch words, or a carried fix's, name
+    (`read_patch_words()`) whose `## F<n>.` section of findings.md a factory reviewer wrote (its
+    `By:` one of `REVIEWERS`), keyed by that reviewer and the finding's line as the section holds
+    it (`finding_pass()`'s text). Read from the records alone: a running, stopped or set-aside
+    round names nothing, and nor does a builder's line."""
+    path = folder / "findings.md"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return {}
+    sections: dict[int, list[str]] = {}
+    current, fenced = None, False
+    for line in text.splitlines():
+        if FENCE_RE.match(line):
+            fenced = not fenced
+        if not fenced and line.startswith("## "):
+            m = FINDING_HEAD_RE.match(line)
+            current = sections.setdefault(int(m.group(1)), []) if m else None
+        elif current is not None:
+            current.append(line)
+    asks = patch_asks(root, folder)
+    found: dict[tuple[str, str], int] = {}
+    for k in sorted(done_patches(root, folder)):
+        for d in (asks.get(k) or {}).get("directions") or []:
+            for n in FINDING_ID_RE.findall(patch_round.read_patch_words(folder, d) or ""):
+                lines = [ln.strip() for ln in sections.get(int(n)) or []]
+                by = next((ln[len("By: ") :] for ln in lines if ln.startswith("By: ")), None)
+                said = next((ln for ln in lines if ln), None)
+                if by in run_records.REVIEWERS and said:
+                    found.setdefault((by, said), k)
+    return found
+
+
+def agent_findings(rounds: list[dict], patched: dict | None = None) -> list[dict]:
     """Every distinct `(role, text)` the complete `rounds` raised, as the record's findings, in
     round order (the build's rounds, then the landing's), then `REVIEWERS` order, then each file's
     order (its changes, its pre-existing problems, its nits): a change the arbiter kept is
@@ -5412,7 +5456,10 @@ def agent_findings(rounds: list[dict]) -> list[dict]:
     rest, `low` value is `minor` (`LOW_REASON`), and every other is `recorded`, to file as a
     `[nit]` entry (`file`), but one naming no path, and any past the first `NIT_CAP`, `minor`.
     Only the build's rounds are weighed, so what the landing filed is what the record says: a nit
-    only a landing round raised, after the filing, is `minor`."""
+    only a landing round raised, after the filing, is `minor`. A weighed nit not `note`d that a
+    done patch round's direction names (`patched`, `patch_fixed_nits()`, 660) is `fixed` with
+    `PATCH_FIXED_REASON`, in place of any other disposition, and never filed."""
+    patched = patched or {}
     done = [r for r in rounds if r["complete"]]
 
     def kept_of(r: dict) -> list[tuple[str, str]]:
@@ -5476,6 +5523,8 @@ def agent_findings(rounds: list[dict]) -> list[dict]:
             item.update(rank="important", disposition="recorded", reason=HIGH_REASON, note=True)
         elif nit["cost"] == "L":
             item.update(disposition="recorded", reason=IDEA_REASON, note=True)
+        elif k := patched.get((role, finding_pass(role, text)[1])):
+            item.update(disposition="fixed", reason=PATCH_FIXED_REASON.format(round=k))
         elif later:
             if role not in nit_paths:
                 nit_paths[role] = [(r["round"], _nit_path(role, n["text"])) for r in built
@@ -5555,12 +5604,14 @@ def finding_section(n: int, item: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def write_findings(folder: Path, rounds: list[dict]) -> int:
+def write_findings(folder: Path, rounds: list[dict], patched: dict | None = None) -> int:
     """findings.md with the agents' findings (`agent_findings()`) in place of the ones a run of
     this wrote before, found by their `By:` naming a factory role: its title and note, a line
     `_note_line()` set in it included, and every other section, ship's own, kept as written, and
     the agents' numbered after the highest id kept. Started from `FINDINGS_HEAD` when missing.
-    With no complete round, an existing file is left as it is. How many agent findings it holds."""
+    With no complete round, an existing file is left as it is. `patched` is `agent_findings()`'s,
+    which moves a disposition and never a finding's place, so every `F<n>` keeps its number. How
+    many agent findings it holds."""
     path = folder / "findings.md"
     text = path.read_text(encoding="utf-8") if path.is_file() else FINDINGS_HEAD
     if not any(r["complete"] for r in rounds):
@@ -5580,7 +5631,7 @@ def write_findings(folder: Path, rounds: list[dict]) -> int:
     agents = {f"By: {r}" for r in run_records.REVIEWERS}
     kept = [sec for sec in sections if not agents & {ln.strip() for ln in sec}]
     top = max((int(m.group(1)) for sec in kept if (m := FINDING_HEAD_RE.match(sec[0]))), default=0)
-    items = agent_findings(rounds)
+    items = agent_findings(rounds, patched)
     parts = ["\n".join(head).rstrip("\n") + "\n"]
     parts += ["\n".join(sec).rstrip("\n") + "\n" for sec in kept]
     parts += [finding_section(top + i, item) for i, item in enumerate(items, 1)]
@@ -9680,8 +9731,8 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
                     "directed": "directions", "checks-base": "checks"},
         "decided": {"main": "decided answer", "version": "decided version",
                     "reviews": "round rel", "again": "decided answer"},
-        "mend": {"evidence": "problems", "behaviour-evidence": "problems", "verdict": "",
-                 "no-verdict": "", "no-change": "", "unrun": "", "decision": "",
+        "mend": {"evidence": "problems", "built": "ids", "behaviour-evidence": "problems",
+                 "verdict": "", "no-verdict": "", "no-change": "", "unrun": "", "decision": "",
                  "no-decision": "", "confirm": "problems", "reason": "", "risk": "problems",
                  "arbitrate": "problems"},
         "reask": {"builder": "rel round"},
@@ -11010,12 +11061,39 @@ def _note_staged(stages: Path, told: str, scratch: Path | None) -> None:
     _note_unstaged(stages, told, line)
 
 
+# What a path word `_outside_file()` sets aside reads as to the list (660 R8): a relative word in
+# its place, so no flag's value, nor git's subcommand word, moves; the shell still runs the call
+# as written.
+SET_ASIDE = "outside-file"
+# Where a pseudo-file stats as a regular one (Linux's `/proc` and `/sys`, macOS's `/dev/fd/<n>`).
+PSEUDO_ROOTS = ("dev", "proc", "sys")
+
+
+def _outside_file(word: str, here: Path) -> bool:
+    """Whether `word`, an argument of a slot-free read, names a regular file outside `here` (660
+    R8, R9): not an option, nor a `~` the shell expands; an existing path that, resolved from
+    `here` with its links followed, lies outside it, stats as a regular file and isn't under one
+    of `PSEUDO_ROOTS`."""
+    if word.startswith(("-", "~")) or not word:
+        return False
+    path = Path(word) if Path(word).is_absolute() else here / word
+    try:
+        real = path.resolve(strict=True)
+        regular = stat.S_ISREG(os.stat(real).st_mode)
+    except (OSError, RuntimeError):
+        return False
+    pseudo = len(real.parts) > 1 and real.parts[1] in PSEUDO_ROOTS
+    return regular and not pseudo and not real.is_relative_to(here)
+
+
 def slot_free(script: str, root: Path, cwd: Path) -> bool:
     """Whether a Bash tool's `script` is a slot-free read, which takes no slot of the pool (560):
     run from checkout `root` or a folder in it, each simple command in it on the acceptance
     checks' read-only list (`landing.read_only_command()`), or `sed -n` printing lines by number
     (`SED_LINES_RE`), or `ls`, the two added for slots alone. Paths are judged from `cwd`, an
-    absolute one that resolves inside it as the relative path it names. False for whatever can't
+    absolute one that resolves inside it as the relative path it names; a word naming a regular
+    file outside it (`_outside_file()`, 660) is read by the list as `SET_ASIDE`, so a read anywhere
+    on disk is free while `/dev`, a FIFO, a directory or a `~` still holds. False for whatever can't
     be read for certain: another script around the command (`tool_command()`), a word starting
     `#` (a comment's apostrophe can hide a later command from the split), or an error. It bounds
     the machine's load and grants nothing: the permission rules have already decided the call."""
@@ -11032,6 +11110,9 @@ def slot_free(script: str, root: Path, cwd: Path) -> bool:
             if not words or any(word.startswith("#") for word in words):
                 return False
             for i, word in enumerate(words[1:], 1):
+                if _outside_file(word, here):
+                    words[i] = SET_ASIDE
+                    continue
                 # One with a `..` is left absolute, for the list to refuse.
                 if word.startswith("/") and ".." not in word.split("/"):
                     path = Path(word).resolve()
@@ -11251,8 +11332,8 @@ def holds(role: str, reply: str, task: str | None = None) -> bool:
     approver's `DECISION:` line (its `CHECKS:` line for `land-checks`), the arbiter's `- KEPT:`
     or `- DROPPED:` line, the builder's `## Evidence`, or the spec-writer's draft (a bare `---`,
     its frontmatter's opening, as `split_draft()` finds it). It only picks which of a session's
-    replies `agent` files, never what the reply says: `verdicts` and `land-verdicts` still read
-    the file."""
+    replies, or its own write of the target (`own_report()`, 660), `agent` files, never what the
+    reply says: `verdicts`, `patch-verdicts` and `land-verdicts` still read the file."""
     lines = reply.splitlines()
     if role in run_records.REVIEWERS:
         return any(map(run_records.VERDICT_RE.match, lines)) or unrun_said(reply)
@@ -11271,6 +11352,29 @@ def holds(role: str, reply: str, task: str | None = None) -> bool:
     if role == "marshal":
         return run_records.read_ruling(reply) is not None
     return evidence.EVIDENCE in [line.strip() for line in lines]
+
+
+def own_report(start: bytes | None, target: Path, append: bool, role: str, task: str) -> str | None:
+    """The report a session of a role that edits (`EDITS_ROLES`) wrote to its step's `target`
+    itself (660 R1–R3), for `agent` to file when no reply `holds()`: the whole file for a task that
+    replaces it, or, for one that adds to it, what follows `start`, the target's bytes as the
+    session began (None when it wasn't there). None when the role doesn't edit, the bytes are
+    unchanged, an added task's file no longer begins with `start`, or what it wrote doesn't hold
+    `## Evidence`."""
+    if role not in EDITS_ROLES:
+        return None
+    try:
+        now = target.read_bytes()
+    except OSError:
+        return None
+    if now == start:
+        return None
+    if append and start is not None:
+        if not now.startswith(start):
+            return None
+        now = now[len(start) :]
+    text = now.decode("utf-8", errors="replace").lstrip("\n")
+    return text if text.strip() and holds(role, text, task) else None
 
 
 # A reviewer's first line saying what couldn't run for the machine's room (419 R15): no verdict,
@@ -12184,7 +12288,9 @@ def cmd_agent(
     that edits (`EDITS_ROLES`) that changed a `WATCHED` file is a `problem` naming it, its reply
     filed, with the vouched `runs/edited.md` (`session_edits()`). A filed `fix` that was sent the
     round's off-list checks adds their told lines to the vouched `runs/checks-told`
-    (`record_told()`, 652 R6), named in `told`."""
+    (`record_told()`, 652 R6), named in `told`. When no reply holds the role's answer, the report a
+    builder's or resolver's session wrote to the target itself is filed in the last reply's place,
+    through the same passes, and `own_report` says so (`own_report()`, 660)."""
     state, refusal = run_state.loop_state(root, ident, None)
     if refusal:
         return emit({"refusals": [refusal]}, 1)
@@ -12467,6 +12573,11 @@ def cmd_agent(
         watched = watched_texts(folder) if role in EDITS_ROLES else None
         # The person's writes so far, so words told during the session and removed by it are seen.
         rows_before = len(person_rows(root, folder)) if watched is not None else None
+        # The target as the session finds it, so a report it writes itself is told apart (660).
+        start = None
+        if role in EDITS_ROLES and target is not None:
+            with suppress(OSError):
+                start = target.read_bytes()
         started = _utc_now()
         # The session starts, so the park in front of its step is done (468 R9), but a sibling
         # reviewer's (478).
@@ -12539,7 +12650,16 @@ def cmd_agent(
     # The last reply that holds the role's answer, else the last: a background task's notice
     # answered after the verdict never replaces it (`holds()`). `replies[-1]` is safe: `_claude()`
     # returns a non-empty list whenever it returns no problem.
-    reply = next((r for r in reversed(replies) if holds(role, r, task)), replies[-1])
+    reply = next((r for r in reversed(replies) if holds(role, r, task)), None)
+    # Else the report the session wrote to the target itself, kept over a closing message (660).
+    own = (
+        None
+        if reply is not None or target is None
+        else own_report(start, target, append, role, task)
+    )
+    if own is not None:
+        out["own_report"] = True
+    reply = reply if reply is not None else own if own is not None else replies[-1]
     # The reply is committed with the change: an agent quoting a command's output never files
     # this machine's paths, only the marks (`_placeholders()`), cites its own change's folder by
     # its full name (`_own_folder()`), and holds no shape the repo's scan refuses (`_defused()`),
@@ -12551,6 +12671,9 @@ def cmd_agent(
     if judged:
         text = f"Judged: {judged}\n\n{text}"
     before = target.read_text(encoding="utf-8") if append else None
+    if own is not None and append:
+        # The session added its report after `start`: filed once, after that text (660 R2).
+        before = start.decode("utf-8", errors="replace") if start is not None else None
     if before is not None:
         text = before + ("" if before.endswith("\n") else "\n") + "\n" + text
     if task == "marshal":
@@ -16139,7 +16262,9 @@ def shots(
     this call shot the set, never read from `shots.json`, which anything in the worktree can write
     (651). Each role has its folder, fixture copy and server
     of its own, so a round's ui and ux reviewers can take theirs at once. With `fixture` set, the
-    server is given a fresh copy of it (`_fixture_copy()`), or isn't started at all."""
+    server is given a fresh copy of it (`_fixture_copy()`), or isn't started at all. Each PNG is
+    removed before its command runs, so a file already there never stands in for a shot not taken;
+    one that can't be removed is the `problem`, its command never run (660 R15)."""
     where = where or _reports(root) / "shots" / folder.name / label / role
     record_path = where / "shots.json"
     want = [
@@ -16164,6 +16289,12 @@ def shots(
                 # Relative to the checkout, where the command runs: the record names no machine.
                 out = path.relative_to(root).as_posix()
                 command = _fill(ui["shoot"], url=url, width=w, height=h, out=out)
+                # A file already at `path` never stands in for a shot not taken (660 R15).
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError as e:
+                    record["problem"] = f"couldn't clear {path.name} before shooting it: {e}"
+                    break
                 _git_forget()
                 try:
                     done = subprocess.run(

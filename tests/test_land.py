@@ -9055,3 +9055,85 @@ def test_the_landing_question_says_when_behaviour_reviews_at_landing(
     assert [c["signals"] for c in without["batch"]] == [c["signals"] for c in out["batch"]]
     assert without["clear"] == out["clear"], (without["clear"], out["clear"])
     assert "Review: behaviour at landing" not in factory.landing.land_blocks(without["batch"])[0]
+
+
+# ---------------------------------------------------------------- 660: a nit a patch round fixed
+
+IMPACT_NIT = "src/impact.py:3: carry_impact reads IMPACT_PATH twice. Read it once {code S med}"
+TERSE_NIT = "README.md:2: a terse line. Say more {docs S med}"
+
+
+def _patch_fixes_a_nit(root: Path, capsys, monkeypatch) -> tuple[Path, dict[str, int]]:
+    """657's shape: a change at `stage: test` whose security review raised two weighed nits, which
+    `carry` numbered in findings.md, and whose patch round 1, on the person's words naming the
+    first's `F<n>`, ended `done`. Returns its worktree and each nit's id, by its path."""
+    (root / ".sdlc").mkdir(exist_ok=True)
+    (root / ".sdlc" / "config.toml").write_text('[commands]\ncheck = "true"\n', encoding="utf-8")
+    _git(root, "add", ".sdlc/config.toml")
+    _git(root, "commit", "-q", "-m", "a gate")
+    tree = _ready(root, "patched", "patched's one")
+    folder, num = _folder(tree), tree.name.split("-")[0]
+    _nit(folder, "security", IMPACT_NIT, TERSE_NIT)
+    assert _run(capsys, factory.cmd_carry, tree, num)[0] == 0
+    text = (folder / "findings.md").read_text(encoding="utf-8")
+    ids = {path: int(n) for n, path in re.findall(r"^## F(\d+)\..*\n\n(\S+?):", text, re.M)}
+    assert set(ids) == {"src/impact.py", "README.md"}, text
+    words = f"- [x] R1 (person, patch): fix F{ids['src/impact.py']}, the impact read twice\n"
+    (folder / "decisions.md").write_text("# Decisions\n\n" + words, encoding="utf-8")
+    monkeypatch.delenv(factory.AGENT_SESSION_ENV, raising=False)  # the person's round (456 R10)
+    monkeypatch.setattr(factory.evidence, "evidence_problems", lambda *a, **k: [])
+    assert _run(capsys, factory.patch_round.cmd_patch, tree, num, "R1")[0] == 0
+    (tree / "patched.txt").write_text("read once\n", encoding="utf-8", newline="\n")
+    factory.patch_path(folder, 1, "report").write_text(
+        "Patched.\n\n## Evidence\n\n$ true\n", encoding="utf-8"
+    )
+    assert _run(capsys, factory.cmd_gate, tree, num, False, False, True)[0] == 0
+    out = _run(capsys, factory.patch_round.cmd_patch_verdicts, tree, num, True)[1]
+    assert out["next"] == "done" and out["recorded"], out
+    return tree, ids
+
+
+@needs_uv
+def test_a_nit_a_done_patch_round_fixed_is_not_filed(tmp_path, capsys, monkeypatch) -> None:
+    """660 R12: a weighed nit whose `F<n>` a done patch round's direction names is `fixed`, by
+    `PATCH_FIXED_REASON`, with no `file`: not under "Agents' nits to file", not counted, not in
+    `entries.md` as the landing writes it; the nit the direction doesn't name is still filed."""
+    root = _repo(tmp_path)
+    tree, ids = _patch_fixes_a_nit(root, capsys, monkeypatch)
+    folder = _folder(tree)
+    cfg = factory.load_config(tree)[0]
+    found = {i["text"].split(":")[0]: i for i in factory.landing.nit_findings(tree, folder, cfg)}
+    fixed = found["src/impact.py"]
+    assert (fixed["disposition"], fixed["file"]) == ("fixed", None), fixed
+    assert fixed["reason"] == factory.PATCH_FIXED_REASON.format(round=1), fixed
+    assert found["README.md"]["file"] is not None, "the nit the words don't name is filed"
+    code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    [entry] = batch["batch"]
+    assert [n["paths"] for n in entry["nits"]] == [["README.md"]], entry["nits"]
+    assert "nits to file: 1" in entry["signals"], entry["signals"]
+    code, out = _run(capsys, factory.landing.cmd_land, tree, tree.name.split("-")[0], "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    nits, problems = sdlc.nit_entries(_held(tree))
+    assert problems == [] and [n["paths"] for n in nits] == [["README.md"]], nits
+
+
+@needs_uv
+def test_the_landing_s_findings_say_a_patched_nit_is_fixed(tmp_path, capsys, monkeypatch) -> None:
+    """660 R14: findings.md as the landing amends it into the change gives the nit a done patch
+    round fixed `Disposition: fixed` and its reason, though no landing round was reviewed, its
+    `F<n>` ids unchanged."""
+    root = _repo(tmp_path)
+    tree, ids = _patch_fixes_a_nit(root, capsys, monkeypatch)
+    num = tree.name.split("-")[0]
+    code, out = _run(capsys, factory.landing.cmd_land, tree, num, "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert not list((_folder(tree) / "reviews").glob("land-*")), "no landing round reviewed"
+    code, out = _run(capsys, factory.landing.cmd_land_close, tree, num)
+    assert code == 0 and "merge" in out["done"], out
+    text = _git(root, "show", f"main~1:.sdlc/work/{tree.name}/findings.md")
+    sections = {int(n): body for n, body in re.findall(r"^## F(\d+)\.(.*?)(?=^## |\Z)", text,
+                                                       re.M | re.S)}  # fmt: skip
+    fixed, filed = sections[ids["src/impact.py"]], sections[ids["README.md"]]
+    assert "src/impact.py:3:" in fixed and "Disposition: fixed" in fixed, fixed
+    assert f"Reason: {factory.PATCH_FIXED_REASON.format(round=1)}" in fixed, fixed
+    assert "README.md:2:" in filed and "Disposition: recorded" in filed, filed

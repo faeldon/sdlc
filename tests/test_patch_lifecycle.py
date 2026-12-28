@@ -75,13 +75,17 @@ def test_both_readers_give_each_declared_state(tmp_path, state) -> None:
     assert _state(*_at(tmp_path, state)) == state
 
 
+# A report holding the line for the round's one answer, as one must to go on (660 R5).
+REPORT = "Patched.\n- BUILT: D1: paged at 100\n"
+
+
 def _green(root: Path, folder: Path, capsys) -> None:
-    factory.patch_path(folder, 1, "report").write_text("Patched.\n", encoding="utf-8")
+    factory.patch_path(folder, 1, "report").write_text(REPORT, encoding="utf-8")
     assert _run(capsys, factory.cmd_gate, root, "008", False, False, True)[0] == 0
 
 
 def _forged(root: Path, folder: Path, capsys) -> None:
-    factory.patch_path(folder, 1, "report").write_text("Patched.\n", encoding="utf-8")
+    factory.patch_path(folder, 1, "report").write_text(REPORT, encoding="utf-8")
     factory.patch_path(folder, 1, "gate").write_text("GATE: PASS\n", encoding="utf-8")
 
 

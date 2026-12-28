@@ -671,9 +671,12 @@ build against the spec, and against the plan when there is one.
   call whose every simple command is on the read-only list a landing keeps for acceptance checks
   (`grep`, `cat`, `head`, `tail`, `wc`, `test`, `git log`, `git show`, `git diff` and the rest of
   `read_only_command()`'s), or `sed -n` printing lines by number (`sed -n '10,40p' <file>`), or
-  `ls`, run in the session's checkout and naming no path outside the folder it runs in. One command
-  off the list, a redirect, a substitution, an unquoted glob, or a word starting `#`, and the whole
-  call holds its slot. It changes no permission: the rules have already decided the call. Anything
+  `ls`, run in the session's checkout and naming no path outside the folder it runs in but a
+  regular file (`_outside_file()`): `cat /tmp/<log> | tail -5` is free, while a path under `/dev`,
+  `/proc` or `/sys`, a FIFO, a socket, a directory, a path that doesn't exist or one starting `~`
+  outside it holds, and the acceptance checks' list itself stays as strict. One command off the
+  list, a redirect, a substitution, an unquoted glob, or a word starting `#`, and the whole call
+  holds its slot. It changes no permission: the rules have already decided the call. Anything
   else the harness runs that way
   (a host's hook, an MCP server) runs as it would, holding nothing, as the session itself holds
   nothing while it thinks. So a gate waits only behind commands that are running, never behind a
@@ -881,8 +884,11 @@ build against the spec, and against the plan when there is one.
   recorded. Each reviewer back for a later round is named the nits it raised before, to raise
   again word for word any still true, and a role's nits are filed from its last round only: one
   a later round of its review doesn't raise again is taken as fixed (or as reworded, when a later
-  nit names its path), whatever its weights. Of what is left, an `S` or `M` of `med` value is
-  filed at landing, five a change at most, and one of `low` value is only recorded.
+  nit names its path), whatever its weights. One whose `F<n>` in `findings.md` the person's
+  words for a patch round that ended done name is taken as fixed by that round
+  (`patch_fixed_nits()`), unless it was carried to `notes.md`. Of what is left, an `S` or `M` of
+  `med` value is filed at landing, five a change at most, and one of `low` value is only
+  recorded.
 - **An answer's round reads what the answer changed.** When `agent --task decided` writes a
   round's report itself, it records `build/round-<N>.answered.md` (each answer's id and the
   report's hash, vouched by the records ledger), and adds to it for each answer after. Such a
@@ -973,7 +979,9 @@ build against the spec, and against the plan when there is one.
   answers in another shape), goes back to the agent that wrote it once a round, a
   landing round included, and its new reply is written over the old; a second stops the run.
   `agent` files the last of a session's replies that holds its answer, so a background task's
-  notice answered after a verdict never replaces it. The gate
+  notice answered after a verdict never replaces it; when none holds it, a builder's or
+  resolver's report its session wrote to the target itself, with its `## Evidence`, is filed in
+  place of a closing message pointing at it (`own_report()`). The gate
   itself is the script's, so "the gate passes" is never taken on an agent's word.
 - **Depth follows risk.** With `[review] sensitive` set in the base branch's
   `.sdlc/config.toml`, a diff touching none of those paths runs the light depth (`[light]` below);
@@ -1089,9 +1097,9 @@ the train stacks it next.
 | `fix` | the builder's fix (`agent --task patch-fix`), gated again; a third red gate is a `stop` | `AGENT_TIMEOUT`, twice a round |
 | `review` | every full-depth reviewer's reply (`agent --task patch-review`), when the review is due | `AGENT_TIMEOUT`, the reviewers together |
 | `arbitrate` | a train's round alone: the arbiter's `reviews/patch-<k>/verified.md` (`agent --task patch-arbitrate`), when a reviewer asks for changes, weighed only for the build it read and as `agent` wrote it (`verified.build`) | `AGENT_TIMEOUT` |
-| `mend` | one mend of a reply whose session ran nothing, whose record can't be trusted or whose verdict won't read, or of a train round's `verified.md` that won't (`agent --task patch-mend`) | `AGENT_TIMEOUT`, once a role a round |
+| `mend` | one mend of a reply whose session ran nothing, whose record can't be trusted or whose verdict won't read, of a builder's report naming no `- BUILT:` line for an answer the round was given, or of a train round's `verified.md` that won't (`agent --task patch-mend`) | `AGENT_TIMEOUT`, once a role a round |
 | `done` | nothing: `patch-verdicts --record` wrote its done record and snapshot (a train's round, its arbiter's kept lines and `DONE-TREE:` too, and a pair's upper round `GATE: tip`, never gated but at the tip) | terminal |
-| `stop` | your next `/sdlc-factory:build NNN`: a third red gate, changes a review asked for (a person's round), a reply still unread after its mend, an agent's edit of `decisions.md` or `spec.md`, a record the script didn't write, or, a train's round, a loop or a term the landing didn't show; written as `build/patch-<k>.stop.md` | you |
+| `stop` | your next `/sdlc-factory:build NNN`: a third red gate, changes a review asked for (a person's round), a reply still unread after its mend, a report still missing a `- BUILT:` line after its mend, an agent's edit of `decisions.md` or `spec.md`, a record the script didn't write, or, a train's round, a loop or a term the landing didn't show; written as `build/patch-<k>.stop.md` | you |
 
 <!-- patch steps -->
 
@@ -1349,7 +1357,9 @@ the dev server `[ui]` names on a free port (on a new one, up to three tries, whe
 takes it first, each lost try in `shots.json`'s `retries`; only a port that already answers, or
 won't bind once the server has exited, is lost, and a server that fails on its own is started
 once), takes each page at each width with its screenshot command, stops the process group it
-started, and gives the reviewer the images and the changed paths. A shot that fails refuses that
+started, and gives the reviewer the images and the changed paths. Each image is removed before
+its command runs, so a command that exits 0 and writes nothing fails its shot, whatever stood
+there before. A shot that fails refuses that
 review, with what the commands printed, so neither judges a page it couldn't see. The images go
 under `.sdlc/reports/shots/<change>/round-<N>/<role>/` with a `shots.json` of what ran, a folder
 that ignores itself, so none is committed. Each reviewer has its own folder, fixture copy and

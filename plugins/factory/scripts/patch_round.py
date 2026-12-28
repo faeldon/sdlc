@@ -179,6 +179,22 @@ def patch_mended(folder: Path, k: int) -> set[str]:
     return {role for role, _, rnd in (ln.partition(" ") for ln in lines) if rnd == f"patch-{k}"}
 
 
+def unbuilt_in_report(folder: Path, k: int, ask: dict) -> list[str]:
+    """Each answer patch round `k`'s ask names (`ANSWER:`) that `build/patch-<k>.md` holds no
+    unfenced `- BUILT: D<n>` line for (660 R5), in the ask's order."""
+    path = factory.patch_path(folder, k, "report")
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        text = ""
+    built = {
+        m.group(1)
+        for line in factory.run_records.unfenced_lines(text)
+        if (m := factory.run_records.BUILT_RE.match(line))
+    }
+    return [d for d in ask["answers"] if d not in built]
+
+
 def patch_fixes(folder: Path, k: int) -> int:
     """How many times patch round `k`'s builder was sent its red gate (`build/patch-<k>.fixes`)."""
     path = factory.patch_path(folder, k, "fixes")
@@ -432,10 +448,11 @@ def cmd_patch(root: Path, ident: str, words: str | None) -> int:
 
 def patch_verdicts(root: Path, folder: Path, cfg: dict) -> dict:
     """A patch round's next step (R14), one of `PATCH_STEPS`, from its records alone: `build` with
-    no report; `mend` once (`patch_mended()`) for a report whose evidence fails, or a reviewer's
-    reply with no verdict or failing evidence; `gate` while no attempt judges the build as it
-    stands; `fix` after a red attempt, at most `PATCH_FIXES` times; `review` while a due review
-    (`patch_review_due()`) lacks a reviewer: the roles that raised what the round builds
+    no report; `mend` once (`patch_mended()`) for a report whose evidence fails, or that names no
+    unfenced `- BUILT:` line for an answer the round was given (`unbuilt_in_report()`, 660 R5), or
+    a reviewer's reply with no verdict or failing evidence; `gate` while no attempt judges the
+    build as it stands; `fix` after a red attempt, at most `PATCH_FIXES` times; `review` while a
+    due review (`patch_review_due()`) lacks a reviewer: the roles that raised what the round builds
     (`raised_roles()`), or the run's full panel when none did (651 R5), security added on a
     sensitive path (`with_security()`, D1), and none on a round with no code to read
     (`no_review_why()`, R7); `done` once the report reads,
@@ -474,6 +491,14 @@ def patch_verdicts(root: Path, folder: Path, cfg: dict) -> dict:
             return stop(f"the builder's report still fails its evidence after its mend: "
                         f"{problems[0]}", problems)  # fmt: skip
         return {**out, "next": "mend", "mend": ["builder"], "problems": problems}
+    if unbuilt := unbuilt_in_report(folder, k, ask):
+        ids = ", ".join(unbuilt)
+        where = report.relative_to(folder).as_posix()
+        problem = f"{where}: {factory.NO_BUILT} {ids}, answers patch round {k} was given"
+        if "builder" in mended_:
+            return stop(f"the builder's report still names no - BUILT: line for {ids} after its "
+                        "mend", [problem])  # fmt: skip
+        return {**out, "next": "mend", "mend": ["builder"], "problems": [problem]}
     gate = factory.patch_path(folder, k, "gate")
     if gate.is_file() and not factory.vouched(root, folder, gate):
         return stop(f"{gate.relative_to(folder).as_posix()} isn't a record the script wrote")
@@ -1059,6 +1084,12 @@ def _patch_task(root: Path, folder: Path, task: str, role: str) -> tuple[str, Pa
         told = factory.prompt_part("mend", "arbitrate", problems="; ".join(gone))
         return told, where / factory.run_records.VERIFIED, False
     reply = report if role == "builder" else where / f"{role}.md"
+    if (
+        role == "builder"
+        and (unbuilt := unbuilt_in_report(folder, k, ask))
+        and any(factory.NO_BUILT in p for p in v["problems"])
+    ):
+        return factory.prompt_part("mend", "built", ids=", ".join(unbuilt)), reply, False
     told = (
         factory.reviewer_told(v["problems"], folder, reply)
         if role != "builder"

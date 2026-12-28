@@ -3549,3 +3549,60 @@ def test_a_restarted_run_is_told_its_off_list_checks_again(tmp_path, capsys) -> 
     assert (out["next"], out["round"]) == ("fix", 4), out
     assert factory.record_told(root, folder, 4, [("Joined", JOINED)])
     assert _verdicts(root, capsys)["next"] != "fix"
+
+
+# ---------------------------------------------------------------- 660 R13: a patch round's words
+
+
+def _patch_record(root: Path, k: int, direction: str, end: str | None) -> None:
+    """Patch round `k`'s vouched ask record on the person's words `direction`, and its vouched
+    `end` record (`done`, `stop` or `aside`), or none while it runs."""
+    folder = root / ".sdlc" / "work" / NAME
+    ask = f"DIRECTION: {direction}\nBASE-TREE: {'a' * 40}\n"
+    records = [("ask", ask)] + ([(end, "WHY: it ended\n")] if end else [])
+    for record, text in records:
+        path = factory.patch_path(folder, k, record)
+        factory._vouch(root, folder, path, text)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def test_only_a_done_patch_round_s_words_mark_a_nit_fixed(tmp_path, capsys) -> None:
+    """660 R13: only a done round's direction marks a nit `fixed`; a running, stopped or set-aside
+    round naming it changes nothing, nor does an `F<n>` naming no section, a section a factory
+    reviewer didn't write, or a finding that isn't a nit; a nit weighed `high` value or `L` cost
+    keeps its `note`."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    _round(root, 1, code="CHANGES")
+    _verified(root, 1, kept=["code: code fix 1"])
+    _nits(root, 1, "code", "src/a.py:1: named by the done round {style S med}",
+          "src/b.py:2: named by the others alone {style S med}",
+          "src/c.py:3: users hit it {robustness S high}",
+          "src/d.py:4: rethink the module {design L med}")  # fmt: skip
+    assert _run(capsys, factory.cmd_carry, root, "008")[0] == 0
+    text = (folder / "findings.md").read_text(encoding="utf-8")
+    ids = {said.split(":")[0]: int(n) for n, said in re.findall(r"^## F(\d+)\..*\n\n(.+)$", text,
+                                                                re.M)}  # fmt: skip
+    assert {"code fix 1", "src/a.py", "src/c.py", "src/d.py"} <= set(ids), text
+    ship = "\n## F40. [nit] [correctness] ship's own\n\nsrc/b.py:2: named by the others alone\n\n"
+    (folder / "findings.md").write_text(text + ship + "By: ship-code\n", encoding="utf-8")
+    named = [ids[k] for k in ("src/a.py", "code fix 1", "src/c.py", "src/d.py")]
+    words = ["fix " + " ".join(f"F{n}" for n in named) + ", F40 and F99",
+             f"fix F{ids['src/b.py']}"]  # fmt: skip
+    (folder / "decisions.md").write_text(
+        "# Decisions\n\n" + "".join(f"- [x] R{i} (person, patch): {w}\n" for i, w in
+                                    enumerate(words + words[1:] * 2, 1)), encoding="utf-8",
+    )  # fmt: skip
+    for k, end in ((1, "done"), (2, "stop"), (3, "aside"), (4, None)):
+        _patch_record(root, k, f"R{k}", end)
+    patched = factory.patch_fixed_nits(root, folder)
+    assert set(patched.values()) == {1} and len(patched) == 4, patched
+    found = {i["text"].split(":")[0]: i for i in
+             factory.agent_findings(_carried_rounds(root), patched)}  # fmt: skip
+    assert found["src/a.py"]["disposition"] == "fixed", found["src/a.py"]
+    assert found["src/a.py"]["reason"] == factory.PATCH_FIXED_REASON.format(round=1)
+    assert found["src/b.py"]["file"] is not None, "named only by rounds that didn't end done"
+    assert found["code fix 1"]["rank"] == "important", "a kept change, never a nit"
+    assert found["src/c.py"]["note"] and found["src/c.py"]["reason"] == factory.HIGH_REASON
+    assert found["src/d.py"]["note"] and found["src/d.py"]["reason"] == factory.IDEA_REASON
