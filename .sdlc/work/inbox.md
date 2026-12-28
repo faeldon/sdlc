@@ -54,19 +54,6 @@ Severity: low
 Paths: plugins/factory/scripts/factory.py, plugins/factory/scripts/landing.py
 Theme: factory
 
-## [2026-12-28-31] [bug] The plugin's manifest says its artifacts live under work/
-
-`.claude-plugin/plugin.json`'s `description` still says "numbered intent/spec/plan artifacts under
-work/", but a change's folder has been `.sdlc/work/NNN-slug/` since the move to `.sdlc/`. The
-description is what the marketplace shows a person deciding whether to install. The factory's
-manifest has the same kind of drift: it names "code, security and test reviewers" and leaves out
-the behaviour, docs, ui and ux reviewers, the arbiter and the marshal. Read either file's
-`description` against README.md to see it.
-
-Severity: low
-Paths: .claude-plugin/plugin.json, plugins/factory/.claude-plugin/plugin.json
-Theme: docs
-
 ## [2026-12-28-32] [idea] Take Dependabot's checkout v7.0.1 and setup-uv v10.4.2 bumps in both workflows
 
 Dependabot proposes `actions/checkout` v4.4.0 → v7.0.1 (#223) and `astral-sh/setup-uv` v6.8.0 →
