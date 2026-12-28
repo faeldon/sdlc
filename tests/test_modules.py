@@ -3105,6 +3105,80 @@ def test_held_since_reads_as_the_hold_does(tmp_path, text) -> None:
     assert records.held_since(tmp_path) == (theirs["since"] if theirs else None), text
 
 
+OLD_HELD = {
+    "plain": "HELD: 288\nSINCE: 2026-12-07T05:00:00Z\n",
+    "approving": f"HELD: 288\nSINCE: 2026-12-07T05:00:00Z\nAPPROVES: build\nRUN: {RUN}\n"
+    "SEEN: 290\n",
+    "spent": f"HELD: 288\nSINCE: 2026-12-07T05:00:00Z\nAPPROVES: build\nRUN: {RUN}\n"
+    "RELEASED: 2026-12-08T05:00:00Z\n",
+}  # fmt: skip
+
+
+def test_held_kinds_reads_new_records_and_old_ones_read_as_before(tmp_path) -> None:
+    """650 R6: `held_kinds()` maps each `HELD:` id to its `KINDS:` word, `None` for one the line
+    doesn't name or a word it doesn't know, and is `None` for an old record, no record or one
+    with no `HELD:`; `held()`, `held_since()` and `held_approves()` read an old record as before
+    and a new one as the old one it extends; `held_record()` carries the kinds; and
+    `release_state()` decides on an old approving record as on the same record with kinds."""
+    from factory_helpers import factory
+
+    records = factory.run_records
+    folder = tmp_path / "008-reopen-drafts"
+    (folder / "runs").mkdir(parents=True)
+    path = folder / "runs" / "held.md"
+    assert records.held_kinds(folder) is None, "no record"
+    for text in ("SINCE: 2026-12-07T05:00:00Z\nKINDS: 288 overlap\n", "garbage\x00\n"):
+        path.write_text(text, encoding="utf-8", newline="\n")
+        assert records.held_kinds(folder) is None, text
+    want = {"plain": (None,), "approving": ("build",), "spent": (None,)}
+    for shape, text in OLD_HELD.items():
+        path.write_text(text, encoding="utf-8", newline="\n")
+        read = (records.held(folder), records.held_since(folder), records.held_approves(folder))
+        assert read == (["288"], "2026-12-07T05:00:00Z", *want[shape]), shape
+        assert records.held_kinds(folder) is None, shape
+        assert factory.holding.held_record(folder)["kinds"] is None, shape
+        new = text.split("\n", 2)
+        new = f"{new[0]}\n{new[1]}\nKINDS: 288 overlap\n{new[2]}"
+        path.write_text(new, encoding="utf-8", newline="\n")
+        assert (
+            records.held(folder), records.held_since(folder), records.held_approves(folder)
+        ) == read, shape  # fmt: skip
+        assert records.held_kinds(folder) == {"288": "overlap"}, shape
+        assert factory.holding.held_record(folder)["kinds"] == {"288": "overlap"}, shape
+    for line, kinds in (
+        ("KINDS: 288 dependency, 290 overlap", {"288": "dependency", "290": "overlap"}),
+        ("KINDS: 290 overlap", {"288": None, "290": "overlap"}),
+        ("KINDS: 288 maybe, 290 dependency, 777 overlap", {"288": None, "290": "dependency"}),
+        ("KINDS: 288, 290 overlap", {"288": None, "290": "overlap"}),
+    ):
+        path.write_text(f"HELD: 288, 290\nSINCE: 2026-12-07T05:00:00Z\n{line}\n",
+                        encoding="utf-8", newline="\n")  # fmt: skip
+        assert records.held_kinds(folder) == kinds, line
+
+    # `release_state()` on the old approving record, vouched, decides as on it with kinds.
+    (tmp_path / "host").mkdir()
+    root = _wait_repo(tmp_path / "host")
+    tree = root / ".claude" / "worktrees" / "008-reopen-drafts"
+    folder = tree / ".sdlc" / "work" / "008-reopen-drafts"
+    run = factory.run_digest(
+        factory._run_fields(tree, 1, folder), factory._base_check(tree, "main"),
+        factory._sensitive(tree, "main"), factory._base_command(tree, "main", "round_check"),
+    )  # fmt: skip
+    start = {"base": "main", "tier": 1, "stage": "plan", "waits_on": []}
+    decided = []
+    for text in (f"HELD: 290\nSINCE: 2026-12-07T05:00:00Z\nAPPROVES: build\nRUN: {run}\n"
+                 "SEEN: 288\n",
+                 f"HELD: 290\nSINCE: 2026-12-07T05:00:00Z\nKINDS: 290 dependency\n"
+                 f"APPROVES: build\nRUN: {run}\nSEEN: 288\n"):  # fmt: skip
+        path = folder / "runs" / "held.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        factory._vouch(tree, folder, path, text)
+        path.write_text(text, encoding="utf-8", newline="\n")
+        decided.append(factory.holding.release_state(tree, folder, start))
+    assert decided[0] == decided[1], decided
+    assert decided[0]["starts"] is True and decided[0]["why"] == [], decided[0]
+
+
 @pytest.mark.portable
 def test_held_step_names_an_approved_run() -> None:
     """303 R9: an approving, unreleased hold still waiting says it then builds on its approved

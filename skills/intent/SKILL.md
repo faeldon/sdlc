@@ -132,9 +132,10 @@ The sections are the intent template's (`templates["intent.md"]` in `config`). W
   nothing is added, say so in a line.
 - **Affected** — which part of the repo, and **what reads it**. Something with users is a different
   change from something with none; ask who or what is downstream, because that is what decides the
-  tier as often as the size of the diff does. Ask too whether it waits on another open change
-  (`status` lists them): each one goes on the frontmatter's `depends_on:` line by id,
-  `depends_on: [003]`, and a tracker that links issues shows it as blocked by that one. When the
+  tier as often as the size of the diff does. Ask too whether it uses another open change's new
+  code, interface or file (`status` lists them): only those go on the frontmatter's `depends_on:`
+  line by id, `depends_on: [003]`, and a tracker that links issues shows it as blocked by that
+  one. An order alone goes on no line, unless the human names one they want. When the
   problem traces to an earlier change, its code or its design, ask which: each one goes on a
   `reworks:` line by id, `reworks: [041]`, the rework `/sdlc:retro` counts. A change that only
   builds on another reworks nothing; ask only when the human's account points back at one.

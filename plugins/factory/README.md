@@ -76,10 +76,11 @@ builder has started, a `depends_on:` wait (or a path git couldn't read; the rule
 `waits_on()`'s docstring) holds it: the question's first answer is `yes, build once <numbers>
 land`.
 An overlap, the same code included, is shown with its measure, and holds nothing unless the
-hold is chosen: the landing train absorbs it. The question offers both `yes` and the hold, and
-recommends one (`hold.recommended`): the hold, first, when an overlap is in the same code, so a
-real clash (two changes giving one function different meanings) is one click to hold; `yes`,
-first, when they only share files. The hold's answer approves the run the question's details name (the
+hold is chosen: the landing train absorbs it. The question offers both, and recommends `yes`
+(`hold.recommended`), first, for any overlap, the same code included: a resolve takes minutes, a
+hold hours. It says which overlap is in the same code, so a real clash (two changes giving one
+function different meanings) is still one click to hold, and that hold waits only on the overlaps
+in the same code, or on every overlap when none is. The hold's answer approves the run the question's details name (the
 gate, each depth's reviewers and rounds, every role's model, `max_runs`, the mode), to start once
 those changes land, with no second question. It opens the change, for a seed through `open-seed`
 and for a Tier 2 through `write-spec` and `stage design`. It then runs `hold <NNN> --on <numbers>
@@ -1409,8 +1410,9 @@ sets a session's effort.
                                 record is, removed by the next attempt that isn't busy; or
                                 PARKED: agent, an agent step's under memory held outside the
                                 factory, removed as its session starts
-  runs/held.md                  HELD: the changes a hold waits on, then SINCE: when; for a hold
-                                whose yes approved the run, APPROVES: build or spec, RUN: its
+  runs/held.md                  HELD: the changes a hold waits on, then SINCE: when, and KINDS:
+                                each one's kind, dependency or overlap (none before 650); for
+                                a hold whose yes approved the run, APPROVES: build or spec, RUN: its
                                 digest and SEEN: every overlap the yes was told the train
                                 absorbs, the same code included (a new overlap stops nothing:
                                 a release reads only a new depends_on: wait), vouched, and

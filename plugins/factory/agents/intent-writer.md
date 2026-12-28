@@ -25,8 +25,9 @@ seed names, and the open changes in `.sdlc/work/` that might overlap it.
 The draft alone, from its opening `---`:
 
 - frontmatter with `slug:` (a short kebab-case name), `tier:` (`1` when its Approach can say the
-  whole change; `2` when it needs numbered requirements a reviewer checks), `depends_on:` (the
-  change numbers, or seed ids, it must land after; empty when none), and `serves:` (the open
+  whole change; `2` when it needs numbered requirements a reviewer checks), `depends_on:` (each
+  open change, by number or seed id, whose new code, interface or file this one uses; empty
+  otherwise, never for an order alone, which the landing train settles), and `serves:` (the open
   outcomes of the product doc, `sdlc.py config`'s `docs.product`, that it serves, as `[O1, O3]`,
   or `none`). The run's goal's outcomes take its place when the goal has them, and the script
   keeps only ids the doc holds open, so a pick it can't use becomes `none`;

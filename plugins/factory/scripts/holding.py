@@ -6,13 +6,15 @@ spec names, each with its overlap's measure (302): how many lines it adds and re
 edit is layout only, and which of the symbols the texts name its hunks reach (`waits_on()`, the
 overlap measure under it). A wait holds, and the question puts the hold first, only for
 `depends_on` or a path git couldn't read (460). Every overlap, the same code (a named symbol the
-open change's diff reaches, never a rewrap) included, is measured, shown, offered typed, and left
-to the landing train; the question says when it is in the same code, so the person can still
-type the hold. The full rule is `waits_on()`'s docstring, where the build skill and the factory
-README point.
+open change's diff reaches, never a rewrap) included, is measured, shown, and left to the landing
+train, and the question recommends `yes` for it (650): a resolve takes minutes, a hold hours. It
+says when an overlap is in the same code, so the person can still choose the hold, which then
+waits on the overlaps in the same code alone, or on every overlap when none is. The full rule is
+`waits_on()`'s docstring, where the build skill and the factory README point.
 
 After the person's yes, `hold` records it: the change's `depends_on:` set to what it waits on, and
-`runs/held.md`, its lines `HELD:` (the ids), `SINCE:` (a UTC stamp) and, for a hold whose answer
+`runs/held.md`, its lines `HELD:` (the ids), `SINCE:` (a UTC stamp), `KINDS:` (each id's kind,
+`dependency` or `overlap`, 650; a record from before has none) and, for a hold whose answer
 approved the run (303), `APPROVES:` (`build`, or `spec` for a Tier 2 at `stage: plan`), `RUN:` (the
 digest of the run `start` showed, `run_digest()`) and `SEEN:` (every overlap the yes saw beside
 what it holds on, which a release never reads as a new wait). The records ledger vouches for an
@@ -36,9 +38,9 @@ The line between here and `factory.py` is a rule `tests/test_modules.py` holds: 
 here when it is one of the hold's named entries or only code here calls it; anything `factory.py`
 or another of its modules also calls stays there. So `factory.py` keeps every constant, regex and
 path this code reads but the hold record's own names and readers, which are `run_records.py`'s
-(`HELD` and its regexes, `held()`, `held_approves()`), read as `factory.run_records.<name>`,
-`depends_ids()`, which the gate queue and the seed path read too, and the
-`hold` command's adapter in its registry.
+(`HELD` and its regexes, `held()`, `held_approves()`, `held_kinds()`), read as
+`factory.run_records.<name>`, `depends_ids()`, which the gate queue and the seed path read too,
+and the `hold` command's adapter in its registry.
 
 `factory.py` loads this file by path and binds `factory` here to a live view of its own names right
 after, as it does `parking.py` (the factory never imports `sdlc.py`, and neither does this file).
@@ -122,14 +124,13 @@ def wait_lines(waits: list[dict] | None) -> list[str]:
 
 
 def _recommended(ws: list[dict]) -> str:
-    """The overlap question's recommendation and its reason, in one sentence (592): the hold when
-    any of `ws` is in the same code (`same_code()`), naming each open change's symbols it
-    reaches; `yes` when they only share files."""
-    if same := [w for w in ws if same_code(w)]:
-        reach = factory._listed([f"{w['change']}'s {factory._listed(same_code(w))}" for w in same])
-        return f"Recommended: hold, since it reaches the same code as {reach}."
+    """The overlap question's recommendation and its reason, in one sentence (592): `yes` for
+    any overlap, the same code included (650 R1), naming every open change in `ws`."""
     shared = factory._listed([w["change"] for w in ws])
-    return f"Recommended: yes, since it only shares files with {shared}."
+    return (
+        f"Recommended: yes, since the landing train absorbs the overlap with {shared}: a resolve "
+        "takes minutes, a hold hours."
+    )
 
 
 def held_question(
@@ -141,7 +142,7 @@ def held_question(
     `spec_on_release`), the hold that approves the run (303 R1); `plain`, `hold until <on> land,
     then ask me`, the hold that approves nothing and asks again; `typed`, each answer the dialog
     leaves out, still taken when typed, `plain` last; `first`, whether a wait holds;
-    `recommended`, with overlaps alone, `hold` or `yes`, the answer offered first (592);
+    `recommended`, with overlaps alone, `yes`, the answer offered first (592, 650 R1);
     `approves`, `build` or `spec`; and `run`, the digest of the run it approves (`run_digest()`),
     which `hold --run` checks.
 
@@ -158,15 +159,16 @@ def held_question(
     spec now`, `edit the intent` and `change the tier`, with no plain `yes`. With none that holds
     (302 R9), `first` is false and the overlap holds nothing unless the hold is chosen (592): the
     question names each overlap, says the train absorbs it or `answer` holds instead, and gives
-    the recommendation (`_recommended()`), then asks `question` with both offered, `answer` then
-    `yes` when any overlap is in the same code (`recommended` `hold`), `yes` then `answer` when
-    they only share files (`recommended` `yes`), the rest after them, cut to four. Either way an
-    overlap that doesn't hold is named in the same code as the open change's symbols it reaches
-    (`same_code()`, 460 R4), or not in the same code (`_overlaps()`)."""
+    the recommendation (`_recommended()`), `yes` whatever the overlap (650 R1), then asks
+    `question` with `yes` then `answer`, the rest after them, cut to four. That hold waits only
+    on the overlaps in the same code (`same_code()`) when any is, on every one when none is (650
+    R3); the question names them all. Either way an overlap that doesn't hold is named in the
+    same code as the open change's symbols it reaches (`same_code()`, 460 R4), or not in the same
+    code (`_overlaps()`)."""
     body, _, answers = question.rpartition(" (")
     holding = [w for w in waits if w.get("hold", True)] or (waits if spec_on_release else [])
     first = bool(holding)
-    held_on = holding or waits
+    held_on = holding or [w for w in waits if same_code(w)] or waits
     on = [factory.DIR_RE.match(w["change"]).group(1) for w in held_on]
     approves = "spec" if spec_on_release else "build"
     verb = "draft the spec" if spec_on_release else "build"
@@ -174,7 +176,7 @@ def held_question(
     plain_hold = f"hold until {factory._listed(on)} land, then ask me"
     plain = answers.rstrip(")").split(" / ")
     rest = [a for a in plain if a != "yes"]
-    recommended = "hold" if first or any(same_code(w) for w in held_on) else "yes"
+    recommended = "hold" if first else "yes"
     if spec_on_release:
         shown = [answer, "draft the spec now", "edit the intent", "change the tier"]
     elif recommended == "hold":
@@ -208,8 +210,8 @@ def held_question(
             "approves": approves, "run": run}  # fmt: skip
     if not first:
         clause = (
-            f"{who} overlaps {_overlaps(held_on, closed=True)}: the landing train absorbs that, "
-            f"or `{answer}` holds it instead: {sets} {_recommended(held_on)}"
+            f"{who} overlaps {_overlaps(waits, closed=True)}: the landing train absorbs that, "
+            f"or `{answer}` holds it instead: {sets} {_recommended(waits)}"
         )
         hold["recommended"] = recommended
         hold["typed"] = [*shown[4:], plain_hold]
@@ -261,7 +263,8 @@ def held_record(folder: Path) -> dict | None:
     """`runs/held.md` read whole (303): `on`, the ids it waits on; `since`; `approves`, `build`,
     `spec` or None for a plain hold; `run`, the approved run's digest; `seen`, the ids of the
     overlaps the yes saw beside them (`SEEN:`, empty without one); `released`, the stamp
-    `hold --release` wrote, or None; and `text`. None without a record with a `HELD:` line."""
+    `hold --release` wrote, or None; `kinds`, each id's kind (`held_kinds()`, 650), None for a
+    record from before; and `text`. None without a record with a `HELD:` line."""
     try:
         text = (folder / factory.run_records.HELD).read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -276,6 +279,7 @@ def held_record(folder: Path) -> dict | None:
         found[key] = next((m.group(1) for m in map(regex.match, text.splitlines()) if m), None)
     seen = next((m.group(1) for m in map(factory.SEEN_RE.match, text.splitlines()) if m), "")
     found["seen"] = [i.strip() for i in seen.split(",") if i.strip()]
+    found["kinds"] = factory.run_records.held_kinds(folder)
     return found
 
 
@@ -817,7 +821,11 @@ def cmd_hold(
 ) -> int:  # fmt: skip
     """Hold change `ident` until the changes `on` names land (291 R6), after the person's yes:
     its `depends_on:` set to the union of its ids and `on`'s, ascending, by `set_depends()`, and
-    `runs/held.md` written with them and a UTC stamp, unless it already says them. No agent, no
+    `runs/held.md` written with them, a UTC stamp and each one's kind (650 R5), unless it already
+    says them. An id is an `overlap` when `waits_on()`, read before the hold, gives it a wait that
+    doesn't hold, or the record there already kinds it so; a `dependency` otherwise. A record with
+    no kinds is never rewritten for them alone (650 R7). A hold on overlaps alone is offered on the
+    ones in the same code (`held_question()`), the rest then `SEEN:`. No agent, no
     host command, no git write, no stage moved. Refused, writing nothing (R7), under a live
     autopilot run, for no such change, outside a fresh start (`HOLDS`), for no id, an id naming
     the change itself, or one `start` wouldn't wait on now (`dep_states()`).
@@ -905,23 +913,27 @@ def cmd_hold(
     ids = [merged[k] for k in sorted(merged)]
     held_text = set_depends(text, ids)
     record = folder / factory.run_records.HELD
+    shown, _ = waits_on(root, base, factory.depends_ids(text), folder.name, change_texts(folder))
     seen = []
     if approves:
         # The overlaps the yes saw beside what it holds on, which the train absorbs (302 R9): every
         # wait whose `hold` is false, the same code included since 460, so only a wait that holds
         # (`depends_on`, or an unread path), opened while the question was open, is never seen.
-        shown, _ = waits_on(
-            root, base, factory.depends_ids(text), folder.name, change_texts(folder)
-        )
         seen = [factory.DIR_RE.match(w["change"]).group(1) for w in shown if not w["hold"]
                 and not any(factory.names_change(w["change"], i) for i in ids)]  # fmt: skip
     now = held_record(folder)
+    was = (now or {}).get("kinds") or {}
+    overlaps = [w["change"] for w in shown if not w["hold"]]
+    kinds = {i: "overlap" if was.get(i) == "overlap"
+             or any(factory.names_change(n, i) for n in overlaps) else "dependency"
+             for i in ids}  # fmt: skip
     want = (ids, approves, run, seen, None)
     body = None
     if now is None or (
         now["on"], now["approves"], now["run"], now["seen"], now["released"]
-    ) != want:  # fmt: skip
+    ) != want or (now["kinds"] is not None and now["kinds"] != kinds):  # fmt: skip
         body = f"HELD: {', '.join(ids)}\nSINCE: {factory._stamp_of(factory._clock())}\n"
+        body += f"KINDS: {', '.join(f'{i} {kinds[i]}' for i in ids)}\n"
         if approves:
             body += f"APPROVES: {approves}\nRUN: {run}\n"
             body += f"SEEN: {', '.join(seen)}\n" if seen else ""

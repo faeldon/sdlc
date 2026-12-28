@@ -255,8 +255,8 @@ Fable, the words after it the direction: never read `on Fable` as direction word
 answer approves the run to start, with no second question, once they have all closed. With
 `hold.first` true (a `depends_on:` wait, or a path git couldn't read), `hold.answer` (`yes, build
 once 288 and 290 land`) is first, `yes` second. With it false, overlaps alone, both are offered as
-printed, the one `hold.recommended` names (`hold` or `yes`) labelled ` (Recommended)`, which is no
-part of the answer; the question says which overlap is in the same code.
+printed, `yes` first, labelled ` (Recommended)` (`hold.recommended`), which is no part of the
+answer; the question says which overlap is in the same code, and the hold waits on those alone.
 That answer, chosen or typed, is the hold, never a `yes, <words>` direction: run
 `hold.md`'s hold, and nothing after it but its wait. `hold.plain` (`hold until 288 land, then ask
 me`), typed, holds without approving the run: the next `/sdlc-factory:build NNN` asks again. An answer in `hold.typed` is left out of the dialog, and is still taken when

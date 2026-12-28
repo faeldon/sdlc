@@ -562,11 +562,11 @@ def _approved(tmp_path: Path, capsys, on: str = "288", stage: str = "design") ->
 def test_an_approving_hold_records_its_run_and_is_vouched(tmp_path, capsys, monkeypatch) -> None:
     """303 R3: `hold --approves --run` writes `HELD:`, `SINCE:`, `APPROVES:` and `RUN:`, vouched
     by the records ledger; a rerun with the same ids, approval and run changes no byte; without
-    `--approves` the record is 291's two lines."""
+    `--approves` the record is 291's two lines and 650's `KINDS:`."""
     root, tree, folder, hold = _approved(tmp_path, capsys)
     lines = (folder / "runs" / "held.md").read_text(encoding="utf-8").splitlines()
     assert lines[0] == "HELD: 288" and lines[1].startswith("SINCE: 20"), lines
-    assert lines[2:] == ["APPROVES: build", f"RUN: {hold['run']}"], lines
+    assert lines[2:] == ["KINDS: 288 dependency", "APPROVES: build", f"RUN: {hold['run']}"], lines
     assert factory.vouched(tree, folder, folder / "runs" / "held.md")
     assert (
         factory.run_records.held(folder) == ["288"]
@@ -584,7 +584,8 @@ def test_an_approving_hold_records_its_run_and_is_vouched(tmp_path, capsys, monk
     code, out = _run(capsys, factory.holding.cmd_hold, tree, "008", "288")
     assert code == 0, out
     lines = (folder / "runs" / "held.md").read_text(encoding="utf-8").splitlines()
-    assert len(lines) == 2 and lines[0] == "HELD: 288", lines
+    assert len(lines) == 3 and lines[0] == "HELD: 288", lines
+    assert lines[2] == "KINDS: 288 dependency", lines
     assert factory.run_records.held_approves(folder) is None
 
 
@@ -917,23 +918,29 @@ def test_each_wait_is_shown_with_its_measure(tmp_path, capsys) -> None:
     ]
 
 
-def test_a_same_code_overlap_offers_the_hold_first_and_recommends_it(tmp_path, capsys) -> None:
-    """592 (460 R4): with an overlap in the same code and no `depends_on:`, `hold` is given with
-    `first` false and `recommended` `hold`: the dialog offers the hold first and `yes` second,
-    then `show the details`; the hold is on no `typed`, its plain hold is; the question says the
-    overlap is in the same code as the open change's named function, never `not in the same
-    code`, and why the hold is recommended; the preview opens with its `Waits on:` line; a seed's
-    held question the same."""
+RECOMMEND_YES = (
+    "Recommended: yes, since the landing train absorbs the overlap with {changes}: a resolve "
+    "takes minutes, a hold hours."
+)
+
+
+def test_a_same_code_overlap_recommends_yes_and_still_names_the_same_code(tmp_path, capsys) -> None:
+    """650 R1 (592, 460 R4): with an overlap in the same code and no `depends_on:`, `hold` is
+    given with `first` false and `recommended` `yes`: the dialog offers `yes` first and the hold
+    second, then `show the details`; the hold is on no `typed`, its plain hold is; the question
+    says the overlap is in the same code as the open change's named function, never `not in the
+    same code`, and that the train absorbs it; the preview opens with its `Waits on:` line; a
+    seed's held question the same."""
     [wait] = _wait(tmp_path, capsys, SAME, EDIT_NAMED)
     tree = tmp_path / "host" / ".claude" / "worktrees" / "008-reopen-drafts"
     out = _waits(capsys, tree)
     hold = out["hold"]
     assert hold["first"] is False and hold["on"] == ["288"], hold
-    assert hold["recommended"] == "hold", hold
+    assert hold["recommended"] == "yes", hold
     assert hold["answer"] not in hold["typed"] and hold["typed"][-1] == hold["plain"], hold
     plain = factory.build_question(out, None, [])
     assert _answers(out["question"]) == [
-        "yes, build once 288 land", "yes", "show the details", "change the reviewers or rounds"
+        "yes", "yes, build once 288 land", "show the details", "change the reviewers or rounds"
     ], out["question"]  # fmt: skip
     assert out["typed"] == ["no", hold["plain"]], out["typed"]
     assert out["details"].endswith(_upto(plain)), out["details"]
@@ -943,12 +950,13 @@ def test_a_same_code_overlap_offers_the_hold_first_and_recommends_it(tmp_path, c
     assert out["details"].startswith(
         f"008-reopen-drafts overlaps 288-open-one ({measure}), not yet closed, in the same code "
         "as 288-open-one's named_fn: the landing train absorbs that, or `yes, build once 288 "
-        f"land` holds it instead: the hold sets 288 on its depends_on:; {approves} Recommended: "
-        "hold, since it reaches the same code as 288-open-one's named_fn. "
+        f"land` holds it instead: the hold sets 288 on its depends_on:; {approves} "
+        + RECOMMEND_YES.format(changes="288-open-one")
+        + " "
     ), out["details"]
     assert "not in the same code" not in out["details"], out["details"]
     assert "in the same code as 288-open-one's named_fn" in out["question"], "499 R4"
-    assert "Recommended: hold, since it reaches the same code" in out["question"], "the short form"
+    assert RECOMMEND_YES.format(changes="288-open-one") in out["question"], "the short form"
     assert out["preview"].startswith(f"Waits on: 288-open-one ({measure})\n"), out["preview"]
 
     for tier in (1, 2):
@@ -956,8 +964,9 @@ def test_a_same_code_overlap_offers_the_hold_first_and_recommends_it(tmp_path, c
         question, hold = factory.holding.held_question(
             seed_plain, [wait], "NNN-keep-drafts", seed=True
         )
-        assert _answers(question)[:2] == [hold["answer"], "yes"], question
-        assert hold["recommended"] == "hold" and hold["first"] is False, hold
+        assert _answers(question)[:2] == ["yes", hold["answer"]], question
+        assert hold["recommended"] == "yes" and hold["first"] is False, hold
+        assert RECOMMEND_YES.format(changes="288-open-one") in question, question
         assert hold["typed"][-1] == hold["plain"] and hold["answer"] not in hold["typed"], hold
         assert question.startswith(
             f"NNN-keep-drafts overlaps 288-open-one ({measure}), not yet closed, in the same code "
@@ -1021,7 +1030,7 @@ def test_a_small_overlap_offers_yes_first_and_the_hold_second(tmp_path, capsys) 
         "yes", "yes, build once 288 land", "show the details", "change the reviewers or rounds"
     ], out["question"]  # fmt: skip
     assert out["typed"] == ["no", plain_hold], out["typed"]
-    assert "Recommended: yes, since it only shares files" in out["question"], "the short form"
+    assert RECOMMEND_YES.format(changes="288-open-one") in out["question"], "the short form"
     assert out["details"].endswith(_upto(plain)), out["details"]
     measure = factory.holding.wait_text(wait)
     assert out["details"].startswith(
@@ -1029,7 +1038,9 @@ def test_a_small_overlap_offers_yes_first_and_the_hold_second(tmp_path, capsys) 
         "same code: the landing train absorbs that, or `yes, build once 288 land` holds it "
         "instead: the hold sets 288 on its depends_on:; "
         + APPROVES.format(what="this run")
-        + " Recommended: yes, since it only shares files with 288-open-one. "
+        + " "
+        + RECOMMEND_YES.format(changes="288-open-one")
+        + " "
     ), out["details"]
     assert out["preview"].startswith(f"Waits on: 288-open-one ({measure})\n"), out["preview"]
 
@@ -1043,6 +1054,122 @@ def test_a_small_overlap_offers_yes_first_and_the_hold_second(tmp_path, capsys) 
                           problem="Keep them.")  # fmt: skip
     preview = factory.seed_preview(draft, None, _seed_start(1), None, waits=[wait])
     assert preview.startswith(f"Waits on: 288-open-one ({measure})\n"), preview
+
+
+def _two_overlaps(tmp_path: Path, depends: str = "") -> tuple[Path, Path]:
+    """008 overlapping 288 in the same code (`named_fn`) and 290 sharing a file only
+    (`src/evidence.py`), with `depends` as its `depends_on:`: the host and 008's checkout."""
+    root = _code_host(tmp_path)
+    _write(_open(root, "288-open-one") / "src" / "run_state.py", EDIT_NAMED["src/run_state.py"])
+    _write(_open(root, "290-open-three") / "src" / "evidence.py",
+           EVIDENCE.replace("return 1", "return 2"))  # fmt: skip
+    tree = _open(root, "008-reopen-drafts", "design", 2, depends=depends,
+                 problem=SAME + " Heat files: `src/evidence.py`.")  # fmt: skip
+    return root, tree
+
+
+def test_an_overlap_hold_waits_only_on_the_same_code(tmp_path, capsys) -> None:
+    """650 R3: with overlaps alone, one in the same code (288) and one sharing a file only (290),
+    the hold's `on`, `answer` and `plain` name 288 alone, while the question still names both,
+    290 as not in the same code; with no overlap in the same code, the hold is on every one."""
+    _, tree = _two_overlaps(tmp_path)
+    out = _waits(capsys, tree)
+    hold = out["hold"]
+    assert hold["first"] is False and hold["recommended"] == "yes", hold
+    assert hold["on"] == ["288"], hold
+    assert hold["answer"] == "yes, build once 288 land", hold
+    assert hold["plain"] == "hold until 288 land, then ask me", hold
+    assert _answers(out["question"])[:2] == ["yes", "yes, build once 288 land"], out["question"]
+    other = factory.holding.wait_text(out["waits_on"][1])
+    assert (
+        f"and 290-open-three ({other}), not in the same code, none yet closed" in out["details"]
+    ), out["details"]
+    assert RECOMMEND_YES.format(changes="288-open-one and 290-open-three") in out["details"]
+    assert "Overlaps 290-open-three (" in out["question"], "the short form names it too"
+
+    root = _code_host(tmp_path / "files")
+    for name, rel in (("288-open-one", "src/run_state.py"), ("290-open-three", "src/evidence.py")):
+        _write(_open(root, name) / rel, "edited\n")
+    tree = _open(root, "008-reopen-drafts", "design", 2,
+                 problem="It reads `src/run_state.py` and `src/evidence.py`.")  # fmt: skip
+    hold = _waits(capsys, tree)["hold"]
+    assert hold["on"] == ["288", "290"], "none in the same code: every overlap, as before"
+    assert hold["answer"] == "yes, build once 288 and 290 land", hold
+
+
+def test_a_narrowed_hold_sees_the_rest_and_releases_without_them(tmp_path, capsys) -> None:
+    """650 R4: the approving hold R3's question offers writes `HELD: 288` and `SEEN: 290`, and
+    starts once 288 closes, 290 still open."""
+    root, tree = _two_overlaps(tmp_path)
+    folder = tree / ".sdlc" / "work" / "008-reopen-drafts"
+    hold = _waits(capsys, tree)["hold"]
+    code, out = _run(capsys, factory.holding.cmd_hold, tree, "008", "288", "build", hold["run"])
+    assert code == 0, out
+    lines = (folder / "runs" / "held.md").read_text(encoding="utf-8").splitlines()
+    assert "HELD: 288" in lines and "SEEN: 290" in lines, lines
+    _close(root, "288-open-one")
+    out = _waits(capsys, tree)
+    assert [w["change"] for w in out["waits_on"]] == ["290-open-three"], out["waits_on"]
+    assert out["released"]["starts"] is True and out["released"]["why"] == [], out["released"]
+
+
+def _kinds(folder: Path) -> str:
+    """`runs/held.md`'s `KINDS:` line, or `""` without one."""
+    text = (folder / "runs" / "held.md").read_text(encoding="utf-8")
+    return next((ln for ln in text.splitlines() if ln.startswith("KINDS:")), "")
+
+
+def test_the_hold_record_says_each_id_s_kind(tmp_path, capsys, monkeypatch) -> None:
+    """650 R5: each record `hold` writes says, after `SINCE:`, each held id's kind in `HELD:`'s
+    order: `overlap` for a wait that didn't hold before the hold, `dependency` for one already on
+    `depends_on:`; a later hold on an overlap's id keeps `overlap`; an approving record's kinds
+    are vouched. R7: a rerun over a record with no `KINDS:` line changes no byte."""
+    _, tree = _two_overlaps(tmp_path / "plain")
+    folder = tree / ".sdlc" / "work" / "008-reopen-drafts"
+    run = _waits(capsys, tree)["hold"]["run"]
+    code, out = _run(capsys, factory.holding.cmd_hold, tree, "008", "288")
+    assert code == 0, out
+    lines = (folder / "runs" / "held.md").read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "HELD: 288" and lines[1].startswith("SINCE: ") and len(lines) == 3, lines
+    assert lines[2] == "KINDS: 288 overlap", lines
+    # The approving hold after it: 288 is on `depends_on:` now, and still an overlap.
+    code, out = _run(capsys, factory.holding.cmd_hold, tree, "008", "288", "build", run)
+    assert code == 0, out
+    lines = (folder / "runs" / "held.md").read_text(encoding="utf-8").splitlines()
+    assert lines[2] == "KINDS: 288 overlap" and lines[3] == "APPROVES: build", lines
+    assert factory.vouched(tree, folder, folder / "runs" / "held.md")
+
+    _, tree = _two_overlaps(tmp_path / "approving")
+    folder = tree / ".sdlc" / "work" / "008-reopen-drafts"
+    hold = _waits(capsys, tree)["hold"]
+    code, out = _run(capsys, factory.holding.cmd_hold, tree, "008", "288", "build", hold["run"])
+    assert code == 0, out
+    lines = (folder / "runs" / "held.md").read_text(encoding="utf-8").splitlines()
+    assert lines[2:] == ["KINDS: 288 overlap", "APPROVES: build", f"RUN: {hold['run']}",
+                         "SEEN: 290"], lines  # fmt: skip
+    assert factory.vouched(tree, folder, folder / "runs" / "held.md")
+
+    _, tree = _two_overlaps(tmp_path / "depends", depends="[288]")
+    folder = tree / ".sdlc" / "work" / "008-reopen-drafts"
+    code, out = _run(capsys, factory.holding.cmd_hold, tree, "008", "288")
+    assert code == 0, out
+    assert _kinds(folder) == "KINDS: 288 dependency"
+
+    _, tree = _two_overlaps(tmp_path / "mixed", depends="[290]")
+    folder = tree / ".sdlc" / "work" / "008-reopen-drafts"
+    code, out = _run(capsys, factory.holding.cmd_hold, tree, "008", "288")
+    assert code == 0 and out["depends_on"] == ["288", "290"], out
+    assert _kinds(folder) == "KINDS: 288 overlap, 290 dependency"
+
+    # R7: a record from before, with no `KINDS:` line, is left as it is by a rerun.
+    record = folder / "runs" / "held.md"
+    record.write_text("HELD: 288, 290\nSINCE: 2026-12-07T05:00:00Z\n", encoding="utf-8",
+                      newline="\n")  # fmt: skip
+    files = _files(folder)
+    later = factory._clock() + timedelta(hours=1)
+    monkeypatch.setattr(factory, "_clock", lambda: later)
+    code, out = _run(capsys, factory.holding.cmd_hold, tree, "008", "288,290")
+    assert code == 0 and _files(folder) == files, "a rerun over an old record changes no byte"
 
 
 def test_the_hold_rule_is_stated_where_it_is_read() -> None:

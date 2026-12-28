@@ -297,7 +297,7 @@ FACTS = [
                           "in the same code as 289-open-two's read",
                           "the landing train absorbs it"]),
     ("held, overlaps only", ["Overlaps 290-open-three", "not in the same code",
-                             "`yes, build once 289 and 290 land`"]),
+                             "`yes, build once 289 land`", "Recommended: yes"]),
     ("seed, Tier 2", ["2026-12-20-36", "Tier 2", "NNN-keep-drafts",
                       "a new worktree and branch off main"]),
     ("landing", ["497-a, 498-b", "⚠ 498-b: the approver escalated."]),

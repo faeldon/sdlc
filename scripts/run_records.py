@@ -247,6 +247,11 @@ CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 # The hold's record: the ids the change waits on, and when it was held.
 HELD = Path("runs") / "held.md"
 HELD_RE = re.compile(r"^HELD: (.+?)\s*$")
+# Each held id's kind (650 R5): `<id> dependency` (on `depends_on:`, or an unread path) or `<id>
+# overlap` (a wait that didn't hold), comma-separated in `HELD:`'s order; a record from before 650
+# has no such line.
+KINDS_RE = re.compile(r"^KINDS: (.+?)\s*$")
+HELD_KINDS = ("dependency", "overlap")
 # An approving hold (303): what its yes approves, until `hold --release` spends it.
 APPROVES_RE = re.compile(r"^APPROVES: (build|spec)\s*$")
 RELEASED_RE = re.compile(r"^RELEASED: (\S+)\s*$")
@@ -506,6 +511,28 @@ def held_since(folder: Path) -> str | None:
     if held(folder) is None:
         return None
     return next((m.group(1) for m in map(SINCE_RE.match, lines) if m), None)
+
+
+def held_kinds(folder: Path) -> dict[str, str | None] | None:
+    """Each id `held()` reads, mapped to its `KINDS:` word, `dependency` or `overlap` (650 R6), or
+    None where the line names it with no such word or not at all; None without a readable record,
+    a `HELD:` line or a `KINDS:` line, as a record from before 650 reads. Never raises."""
+    ids = held(folder)
+    if ids is None:
+        return None
+    try:
+        text = (folder / HELD).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    line = next((m.group(1) for m in map(KINDS_RE.match, text.splitlines()) if m), None)
+    if line is None:
+        return None
+    said: dict[str, str] = {}
+    for item in line.split(","):
+        ident, _, kind = item.strip().partition(" ")
+        if kind.strip() in HELD_KINDS:
+            said.setdefault(ident, kind.strip())
+    return {i: said.get(i) for i in ids}
 
 
 def held_approves(folder: Path) -> str | None:
