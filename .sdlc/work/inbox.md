@@ -21,15 +21,6 @@ the one the round's gate takes, so the remote's minutes go to records that count
 Theme: factory
 Raised 2026-12-28.
 
-## [2026-12-28-16] [idea] Only the shard that runs the browser tests installs Chromium
-
-Every remote gate shard runs `playwright install --with-deps --only-shell chromium`
-(`.github/workflows/gate.yml:65`), about a minute each, though only `tests/test_board_browser.py`
-(24 tests) needs it: about $16 a month at the window's pace. Install it on the one shard that
-holds those tests, and keep the install's own timeout.
-Theme: tests
-Raised 2026-12-28.
-
 ## [2026-12-28-17] [idea] A round runs only the tests its changed files reach
 
 A round's `--round` runs about 0.70 of the suite. Selecting, within it, only the tests whose
