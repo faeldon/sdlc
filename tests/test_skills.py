@@ -1890,7 +1890,8 @@ def test_ship_s_skill_stays_under_its_budget() -> None:
 # 508 R8: each ceiling in bytes, the size the split left rounded up to the next 500.
 # 552 R3: build's came down from 51,000 when its prose was cut to 31,466 bytes.
 # 629: build's rose by 200 for the `rerun` rule and the pointers that name a stopped step.
-FACTORY_BUDGETS = {"sdlc-factory:build": 31_700, "sdlc-factory:land": 33_000}
+# 651: build's rose by 100 for the UI reviewers' left-out clause its quoted question gained (R16).
+FACTORY_BUDGETS = {"sdlc-factory:build": 31_800, "sdlc-factory:land": 33_000}
 
 
 def test_the_factory_build_and_land_skills_stay_under_their_budgets() -> None:
@@ -2420,7 +2421,8 @@ def test_the_build_verifies_before_rework_and_states_its_depths() -> None:
         "<light rounds>, less any of <skippable> its builder's first report skips with a reason, "
         "plus one docs-only round when the last keeps only doc changes, when the "
         "diff touches no sensitive path), and, on a diff touching "
-        "<ui paths>, the ui and ux reviewers, which start <serve>, an arbiter weighs each "
+        "<ui paths>, the ui and ux reviewers, which start <serve>, each left out of a round "
+        "whose screenshots match the base's, an arbiter weighs each "
         "round's findings, the approver decides, its acceptance checks run before stage: test "
         "when every command is on the read-only list, at most <max_runs> agent runs" in question
     )

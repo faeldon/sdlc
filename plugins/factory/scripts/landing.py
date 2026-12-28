@@ -645,6 +645,16 @@ def skipped_reviewers(folder: Path) -> list[dict]:
     return (factory.run_records.read_step(text) or {}).get("skipped") or []
 
 
+def left_out_reviewers(folder: Path) -> list[dict]:
+    """The UI reviewers the run's last round left out, their shots the base's (651 R14), each
+    `{"role", "why"}`, from the `LEFT-OUT:` lines of `runs/step.md`; none without one."""
+    try:
+        text = (folder / factory.run_records.STEP).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    return (factory.run_records.read_step(text) or {}).get("left_out") or []
+
+
 def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | None = None) -> dict:
     """What the batch's yes approves for change `folder`, each part empty when it has none: its
     acceptance checks, each `passed` when its accept record is a vouched, current `PASS`
@@ -661,8 +671,11 @@ def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | No
     with its reason, never among those to confirm, the `How to recover:` lines its commit will
     carry, and, read from its worktree `root` with `cfg`, the agents' nits to file as `[nit]`
     entries (`nit_findings()`'s `file`, with the line the question shows of each); the reviewers
-    its builder's panel skipped, each with its reason (`skipped_reviewers()`, 569 R12): shown,
-    never a risk signal; and for an ESCALATE, how each of its reasons was cleared
+    its builder's panel skipped, each with its reason (`skipped_reviewers()`, 569 R12), the UI
+    reviewers its last round left out (`left_out_reviewers()`, 651 R14), and the
+    round whose full-depth behaviour review lets the landing leave its own out after a clean
+    rebase and a green gate (`trim`, `trim_round()`, 651 R4, else None): shown, never a risk
+    signal; and for an ESCALATE, how each of its reasons was cleared
     (`escalation_lines()`)."""
     proposed, recover = read_proposals(folder)
     notes = note_items(folder)
@@ -693,7 +706,12 @@ def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | No
         else:
             part["seed" if kind == "seed" else "dropped"] = said[0]
         undone.append(part)
-    found = nit_findings(root, folder, cfg) if root is not None and cfg is not None else []
+    where = root or folder.parents[2]
+    # One reading of the rounds serves the nits and whether the landing would leave its behaviour
+    # review out, but for the gate (651 R4).
+    rounds, _, run = factory._rounds_at_depth(where, folder, cfg or factory.load_config(where)[0])
+    trim = trim_round(where, folder, run, rounds)
+    found = factory.agent_findings(rounds) if root is not None and cfg is not None else []
     nits = [
         {**n, "shown": f"[nit] {n['title']} ({n['theme']}, {n['cost']}, {n['value']}; "
                        f"{', '.join(n['paths'])})"}
@@ -706,7 +724,6 @@ def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | No
     # the build, or `accept`'s since, on the build and `checks.md` as they stand: one verdict for
     # the change's checks together, never each its own. A change shipped whose commit failed is
     # matched on the same digest (`factory.accept_build()`, 308 D3, R12).
-    where = root or folder.parents[2]
     passed = (
         bool(checks)
         and factory.vouched(where, folder, factory.accept_path(folder))
@@ -731,6 +748,8 @@ def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | No
         # The reviewers the build rounds left out on the builder's word (569 R12), as the run's
         # last reading recorded them: shown alone, never a signal.
         "skipped": skipped_reviewers(folder),
+        "left_out": left_out_reviewers(folder),
+        "trim": trim,
         "escalations": escalation_lines(root or folder.parents[2], folder, ledger),
         # The approver's notes to see at the landing (465 R1, R3), and each look the person asked
         # to file (R7).
@@ -874,7 +893,9 @@ def land_blocks(batch: list[dict]) -> list[str]:
     """Each change's block of what the batch's question calls `as shown`, for the dialog to show
     beside its yes: each change by its name and intent's title, its approver's impact (or none
     proposed) right under it (275 R1), the reviewers its builder skipped with their reasons on
-    one `Review:` line (569 R12), then each part `land_parts()` gives it, only those it
+    one `Review:` line (569 R12), with the UI reviewers its last round left out (651 R14), when
+    its landing behaviour review runs on a `Review:` line of
+    its own (`TRIMMED_SAID`, 651 R4), then each part `land_parts()` gives it, only those it
     has: its checks (one that sets its own limit saying it, 529 R16, each passed one saying so,
     and a check's `warning` on the line after its command, 511 R7), its person's steps, its cases
     and their cap (`to run after your yes` while not `noted`, 632 R8), the host's probe's signal
@@ -898,9 +919,17 @@ def land_blocks(batch: list[dict]) -> list[str]:
         lines.append(
             f"  Impact: {impact} (its approver's)" if impact else "  Impact: none proposed"
         )
+        said = []
         if skipped := c.get("skipped"):
-            said = ", ".join(f"{s['role']} ({s['why']})" for s in skipped)
-            lines.append(f"  Review: the builder skipped {said}")
+            said.append(
+                "the builder skipped " + ", ".join(f"{s['role']} ({s['why']})" for s in skipped)
+            )
+        if left := c.get("left_out"):
+            said.append("left out " + ", ".join(f"{s['role']} ({s['why']})" for s in left))
+        if said:
+            lines.append(f"  Review: {'; '.join(said)}")
+        if c.get("trim"):
+            lines.append(f"  {TRIMMED_SAID.format(n=c['trim'])}")
         lines += listed("Acceptance checks", [
             f"{k['name']}: {k['command']}{limit_said(k)}"
             + (" (passed on the build as it stands)" if k.get("passed") else "")
@@ -1965,13 +1994,16 @@ PR_CLOSED = (
 PATCHED_SAID = (
     "a red tip bisected and the change at fault patched in place by the builder; a change whose "
     "landing review keeps changes patched in place too; up to {n} patch rounds a change, each "
-    "gated and, beside its gate, reviewed by what it changes; the train stopping for you on a "
-    "fourth round, a loop, or a patch that changes these terms"
+    "gated and, beside its gate, reviewed by the reviewers that raised what it builds and, on a "
+    "sensitive path, security (none for one that changes no code, or answers a red alone off a "
+    "sensitive path); the train stopping for you on a fourth round, a loop, or a patch that "
+    "changes these terms"
 )
 PATCHED_KEPT_SAID = (
     "a change whose landing review keeps changes patched in place by the builder; up to {n} patch "
-    "rounds a change, each reviewed by what it changes; the train stopping for you on a fourth "
-    "round, a loop, or a patch that changes these terms"
+    "rounds a change, each reviewed by the reviewers that raised what it builds and, on a "
+    "sensitive path, security (none for one that changes no code); the train stopping for you "
+    "on a fourth round, a loop, or a patch that changes these terms"
 )
 PATCHED_SHORT = "A red or a kept change is patched in place, up to {n} rounds a change."
 
@@ -4220,7 +4252,9 @@ def cmd_land_verdicts(root: Path, ident: str, record: bool = False) -> int:
     `factory.py accept`, after the gate; a train's reading adds whether they're cleared to run
     unattended, `checks_clearance()`),
     `review` for the `missing` reviewers (behaviour alone after a clean rebase, every reviewer at
-    the run's depth after a resolved conflict or a fix the person asked for, `fixed`), `arbitrate`
+    the run's depth after a resolved conflict or a fix the person asked for, `fixed`; none, each
+    named in `left_out` with why, where a full-depth behaviour review already passed the code and
+    the gate was green on its first run, `landing_reviewers()`, 651), `arbitrate`
     when one asks for changes, `pass` when none is kept, `mend` when every problem is one the
     agent that wrote it can answer again (a behaviour check's evidence the script can't accept,
     a reply with no verdict read, its lines disagreeing or none at all (301), the arbiter's
@@ -4230,7 +4264,8 @@ def cmd_land_verdicts(root: Path, ident: str, record: bool = False) -> int:
     change, a mendable problem beside one of those, or one still there after its mend and its
     reask, which names `/sdlc:ship`.
     It writes nothing but with `record`, which the land skill passes: then a `stop` is written to
-    `runs/land-step.md` with its problems, for the board. git's answers are kept for this call
+    `runs/land-step.md` with its problems, for the board, and a pass that left a reviewer out
+    (`left_out`, 651 R3) its `review` step naming it. git's answers are kept for this call
     alone (`factory.memo_call`, 326, 388 R1)."""
     return _land_verdicts_step(root, ident, record)
 
@@ -4247,6 +4282,8 @@ def _land_verdicts_step(root: Path, ident: str, record: bool) -> int:
     out = land_verdict(root, folder, cfg, n)
     if record and out["next"] == "stop":
         factory._record_land(root, folder, "stop", out["problems"])
+    if record and out["next"] == "pass" and out["left_out"]:
+        record_left_out(root, folder, out["left_out"])
     return factory.emit(out)
 
 
@@ -4261,6 +4298,88 @@ def unskipped(run: dict) -> list[str]:
     return [r for r in factory.run_records.REVIEWERS if r in wanted]
 
 
+# Why a landing leaves its behaviour review out (651 R3), naming the round whose review passed.
+TRIMMED_WHY = (
+    "a full-depth behaviour review passed round {n}, the rebase was clean and the gate green on "
+    "its first run"
+)
+# The landing question's line for a change that meets 651 R1 but for its gate (R4).
+TRIMMED_SAID = (
+    "Review: behaviour at landing only after a resolved conflict or a red gate (a full-depth "
+    "behaviour review passed round {n})"
+)
+
+
+def trim_round(root: Path, folder: Path, run: dict, rounds: list[dict]) -> int | None:
+    """The round whose behaviour review lets the landing leave its own out (651 R1), as far as the
+    build's records say before any rebase: the run reviewed at the full depth, the newest round of
+    the run (from its restart or upgrade, `_rounds_at_depth()`'s `run`) holds a behaviour reply
+    whose verdict reads `PASS` and that `runs/unrun` doesn't list, and no patch round of the
+    change is done, a person's or a train's. None when any of them fails, or can't be read."""
+    if run.get("depth") != "full":
+        return None
+    first = max((run.get(k) or {}).get("round") or 1 for k in ("restart", "upgrade"))
+    newest = max([factory.build_round(folder), *(r["round"] for r in rounds)])
+    if newest < first:
+        return None
+    found = next((r for r in rounds if r["round"] == newest), None)
+    reply = ((found or {}).get("reviews") or {}).get("behaviour")
+    if not reply or reply.get("verdict") != "PASS":
+        return None
+    if f"reviews/round-{newest}/behaviour.md" in (run.get("unrun") or {}):
+        return None
+    if factory.done_patches(root, folder):
+        return None
+    return newest
+
+
+def red_at_landing(root: Path, folder: Path) -> bool:
+    """Whether any gate attempt on change `folder` at landing read other than `PASS` (651 R1), a
+    bisect's left out: in any landing round's `build/land-<n>.gate.md`, or among the live train's
+    gate entries for the change."""
+    for path in (folder / "build").glob("land-*.gate.md"):
+        if not path.name[5:-8].isdigit():
+            continue
+        record = factory.read_gate_file(path) or {"attempts": []}
+        if any(a["scope"] != "bisect" and a["verdict"] != "PASS" for a in record["attempts"]):
+            return True
+    named = factory.train.train_names(root, folder)
+    gates = named[0]["gates"] if named else []
+    return any(
+        g["change"] == folder.name and g.get("scope") != "bisect" and g["verdict"] != "PASS"
+        for g in gates
+    )
+
+
+def landing_reviewers(
+    root: Path, folder: Path, run: dict, rounds: list[dict], resolved: bool, gate: dict | None
+) -> tuple[list[str], list[dict]]:
+    """The reviewers landing round wants and those it leaves out, each `{"role", "why"}`: every
+    reviewer of the panel before skips after a resolved conflict (`unskipped()`); none when 651
+    R1 holds (`trim_round()`, the base branch's gate a current `PASS`, no red at landing,
+    `red_at_landing()`); else the behaviour review. Before the gate has run it isn't a `PASS`, so
+    behaviour is wanted until the reading after it."""
+    if resolved:
+        return unskipped(run), []
+    n = trim_round(root, folder, run, rounds)
+    if n is None or not gate or gate["current"] != "PASS" or red_at_landing(root, folder):
+        return ["behaviour"], []
+    return [], [{"role": "behaviour", "why": TRIMMED_WHY.format(n=n)}]
+
+
+def record_left_out(root: Path, folder: Path, left_out: list[dict]) -> None:
+    """The reviewers a passed landing round left out (651 R3), on its step record as the landing's
+    `review` step, for the board: once, a record already naming them, or a stop, left as it is."""
+    try:
+        text = (folder / factory.run_records.LAND_STEP).read_text(encoding="utf-8")
+    except OSError:
+        text = ""
+    old = factory.run_records.read_land_step(text)
+    if old and (old["left_out"] == left_out or old["step"] in ("stop", "eject")):
+        return
+    factory._record_land(root, folder, "review", left_out=left_out)
+
+
 def land_verdict(root: Path, folder: Path, cfg: dict, n: int, settled: bool = False) -> dict:
     """Landing round `n`'s verdicts and the step it takes next, as `land-verdicts` emits them for
     the round under way: the one reading of whether a landing review passed, which
@@ -4273,8 +4392,11 @@ def land_verdict(root: Path, folder: Path, cfg: dict, n: int, settled: bool = Fa
     # file is read as none, since the landing never edits code.
     resolved = (folder / "runs" / "land-resolved").is_file()
     rounds, _, run = factory._rounds_at_depth(root, folder, cfg)
+    # The rebased change is gated by the script before any reviewer reads it, as each build was.
+    gate = _land_gate_state(root, folder, n, settled)
     # The panel before the builder's skips (569 R9): its reasons never covered the resolver's code.
-    wanted = unskipped(run) if resolved else ["behaviour"]
+    # A clean landing of a change a full-depth behaviour review passed wants none (651 R1).
+    wanted, left_out = landing_reviewers(root, folder, run, rounds, resolved, gate)
     problems = []
     # Kept apart as they're added, by the role that mends each, as `loop_state()` keeps them: a
     # missing `## Evidence`, no verdict read (lines that disagree, or none at all, 301), the
@@ -4335,9 +4457,7 @@ def land_verdict(root: Path, folder: Path, cfg: dict, n: int, settled: bool = Fa
     # A note of unrun replies the script didn't write is a stop, never read as none (419 R9).
     if forged:
         problems.append(forged)
-    # The rebased change is gated by the script before any reviewer reads it, as each build was.
     # Red is a stop, never a fix: the landing has no builder round, so the person ships it.
-    gate = _land_gate_state(root, folder, n, settled)
     if gate and gate["current"] == "FAIL":
         problems.append(
             f"the gate failed on the change as rebased (exit {gate['exit']}), in "
@@ -4361,7 +4481,8 @@ def land_verdict(root: Path, folder: Path, cfg: dict, n: int, settled: bool = Fa
         )
     out = {"change": folder.name, "round": n, "reviews": reviews, "missing": missing,
            "resolved": resolved, "gate": gate, "accept": accept, "timed_out": timed_out,
-           "problems": problems, "mend": [], "reask": [], "kept": []}  # fmt: skip
+           "problems": problems, "mend": [], "reask": [], "kept": [],
+           "left_out": left_out}  # fmt: skip
     asks = any(r["verdict"] == "CHANGES" for r in reviews.values())
     replied = bool(problems) and set(problems) <= replies
     if replied and left:

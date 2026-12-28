@@ -993,6 +993,22 @@ def test_the_review_step_names_the_reviewers_the_builder_skipped(repo) -> None:
     )
 
 
+def test_the_review_step_names_the_ui_reviewers_left_out(repo) -> None:
+    """651 R14: a round whose UI reviewers were left out, their shots the base's, labels its review
+    step `left out <roles>` as it names a builder's skip, each reason in its title."""
+    folder = _run_at(repo, "review", rnd=1)
+    why = "its screenshots match the base's on every page and width"
+    skipped = [{"role": "behaviour", "why": "only README prose changed"}]
+    left = [{"role": "ui", "why": why}, {"role": "ux", "why": why}]
+    out = {"next": "review", "round": 1, "limit": 2, "reviewers": ["code"], "depth": "light",
+           "panel": {"skipped": skipped, "left_out": left}}  # fmt: skip
+    _write(folder / factory.run_records.STEP, factory.step_text(out, "2026-11-17T10:00:00Z"))
+    step = next(s for s in _cards(repo)["016-draft-tags"]["progress"]["steps"]
+                if s["name"] == "review")  # fmt: skip
+    assert step["label"] == "reviews 0/1, builder skipped behaviour, left out ui, ux", step
+    assert step["title"] == f"behaviour: only README prose changed; ui: {why}; ux: {why}", step
+
+
 @needs_node
 def test_the_review_cell_s_hover_leads_with_what_the_builder_skipped() -> None:
     """569 R11, D9: the page renders the round under way's review cell with its hover text led by
@@ -3311,6 +3327,28 @@ def test_a_landing_card_shows_its_landing_track(repo, step) -> None:
     # 141: a stopped landing (a train's ejection too) needs the person; else it waits on close.
     assert card["column"] == ("needs-you" if step in STOPS else "landing"), step
     assert progress["plan"] is None
+
+
+@pytest.mark.portable
+def test_a_landing_card_names_the_review_it_left_out(repo) -> None:
+    """651 R3: a landing round that left its behaviour review out labels the landing's review step
+    `review, left out <roles>`, the reasons its title, as a builder's skip is named; without one
+    the step reads as before."""
+    folder = _landing_at(repo, "close")
+    step = next(s for s in _cards(repo)["030-draft-land"]["progress"]["steps"]
+                if s["name"] == "review")  # fmt: skip
+    assert step["label"] == "review" and "title" not in step
+    why = "a full-depth behaviour review passed round 1, the rebase was clean and the gate green"
+    out = {"step": "close", "round": 1, "moves": 1, "limit": 3,
+           "left_out": [{"role": "behaviour", "why": why}]}  # fmt: skip
+    _write(folder / factory.run_records.LAND_STEP,
+           factory.land_step_text(out, "2000-01-01T00:00:00Z"))  # fmt: skip
+    step = next(s for s in _cards(repo)["030-draft-land"]["progress"]["steps"]
+                if s["name"] == "review")  # fmt: skip
+    assert (step["label"], step.get("title")) == (
+        "review, left out behaviour",
+        f"behaviour: {why}",
+    )
 
 
 @pytest.mark.portable

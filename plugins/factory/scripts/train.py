@@ -1393,6 +1393,9 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
             continue
         verdict = factory.landing.land_verdict(tree, folder, cfg, n)
         if verdict["next"] == "pass":
+            if verdict["left_out"]:
+                # For the board alone (651 R3): the reviewers the round left out, and why.
+                factory.landing.record_left_out(tree, folder, verdict["left_out"])
             continue
         failure = f"review {name} land-{n}"
         if verdict["next"] == "stop" and verdict["kept"]:

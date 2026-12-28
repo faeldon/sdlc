@@ -335,7 +335,10 @@ reviewing, and deciding whether to escalate.
   the train opens a patch round on a change the bisection lays a red on, or whose landing round
   stops only because its arbiter kept changes, and the change keeps its place. Its builder
   patches it on its stacked commit (`train --patch NNN`, then the round's steps), its gate and
-  its reviewers by what it changes run together, its arbiter weighs what they ask, and `land
+  the reviewers whose kept lines it builds (and the docs reviewer where it joins, and security on a
+  `[review] sensitive` path; none on a round that changes no code, or answers a red alone off a
+  sensitive path, 651) run together, its arbiter weighs what they
+  ask, and `land
   NNN --patched` amends the done round into its landing commit before anything else in the train
   moves; what is above re-stacks, and the tip is gated again with the whole check. Where the
   marshal's `FAULT` names two changes, each `EVIDENCE:` line proving one of them alone (a red of
@@ -976,12 +979,12 @@ build against the spec, and against the plan when there is one.
   `.sdlc/config.toml`, a diff touching none of those paths runs the light depth (`[light]` below);
   one touching any runs the full depth, and a run never lightens. With no list, every run is full.
   Unless you set `[light] reviewers` yourself, the light rounds add the behaviour reviewer at
-  either tier, the check every landing runs first, and a Tier 2's add the test reviewer too, which
-  reads the tests against the spec's numbered requirements, each only when the full depth runs it:
-  a Tier 1's light rounds run the code and behaviour reviewers. The tier picks the reviewers,
-  never the depth. **The builder lays out the panel.** With `[light] reviewers` unset, the run's
-  first builder report (a restart's or an upgrade's first round, for its run) may leave out the
-  reviewers added to `code`, one `- SKIP REVIEW: <reviewer>: <why>` line each, and the run's
+  either tier, the check a light change's landing runs again, only when the full depth runs it:
+  a light round runs the code and behaviour reviewers, and the light depth runs no test reviewer
+  at either tier, since it caught nothing there (651). The tier never picks the depth. **The
+  builder lays out the panel.** With `[light] reviewers` unset, the run's first builder report
+  (a restart's or an upgrade's first round, for its run) may leave out the reviewers added to
+  `code`, one `- SKIP REVIEW: <reviewer>: <why>` line each, and the run's
   light rounds then run without them. The script writes the lines into a vouched
   `build/round-<N>.panel.md` and reads that record alone, once a run, at the light depth alone:
   a later report's lines, a run at the full depth, and a skip of `code`, of any reviewer a set
@@ -1057,8 +1060,12 @@ preview name each answer with your words for it, each kept line, a carried fix a
 and review. After your yes, `patch` records what the round is sent and the tree it opens on,
 `build/patch-<k>.ask.md`,
 then the builder, resumed, builds it and says `- BUILT:` for each answer it built. The base
-branch's `round_check` gates the round's own paths, the run's full-depth reviewers read its diff
-only when it touches a `[review] sensitive` path or passes `[patch] review_lines`, and
+branch's `round_check` gates the round's own paths, and its diff is reviewed only when it touches
+a `[review] sensitive` path or passes `[patch] review_lines`, by the reviewers that raised what it
+builds (each kept line's role, and the role whose line each answer answers), with the security
+reviewer added on a sensitive path while the run's panel holds it, or the run's full panel when
+none did (your words alone, a carried fix, a builder's or an approver's question); a round that
+changes nothing outside the change folders is never reviewed (651). Then
 `patch-verdicts --record` ends it, `done` or `stop`. No arbiter runs: changes a reviewer asks for
 stop the round, and the next one offers them as kept. A kept line is offered to every round until
 one that names it is done, so the round after one that stopped may find some already built, and
@@ -1078,7 +1085,7 @@ the train stacks it next.
 | --- | --- | --- |
 | `build` | the builder's report, `build/patch-<k>.md` (`agent --task patch`) | `AGENT_TIMEOUT` |
 | `gate` | `gate --patch`'s attempt on the round's build | `GATE_TIMEOUT` plus `SLOT_WAIT` |
-| `check` | a train's round alone: `gate --patch` and each of its reviewers by kind (`agent --task patch-review`), started together, each reply counted for the build its session read and only as `agent` wrote it (`<role>.build` holds both) | the longer of `GATE_TIMEOUT` plus `SLOT_WAIT` and `AGENT_TIMEOUT` |
+| `check` | a train's round alone: `gate --patch` and each of its reviewers, the roles whose kept lines it builds and security on a sensitive path (`agent --task patch-review`), started together, each reply counted for the build its session read and only as `agent` wrote it (`<role>.build` holds both) | the longer of `GATE_TIMEOUT` plus `SLOT_WAIT` and `AGENT_TIMEOUT` |
 | `fix` | the builder's fix (`agent --task patch-fix`), gated again; a third red gate is a `stop` | `AGENT_TIMEOUT`, twice a round |
 | `review` | every full-depth reviewer's reply (`agent --task patch-review`), when the review is due | `AGENT_TIMEOUT`, the reviewers together |
 | `arbitrate` | a train's round alone: the arbiter's `reviews/patch-<k>/verified.md` (`agent --task patch-arbitrate`), when a reviewer asks for changes, weighed only for the build it read and as `agent` wrote it (`verified.build`) | `AGENT_TIMEOUT` |
@@ -1346,7 +1353,16 @@ started, and gives the reviewer the images and the changed paths. A shot that fa
 review, with what the commands printed, so neither judges a page it couldn't see. The images go
 under `.sdlc/reports/shots/<change>/round-<N>/<role>/` with a `shots.json` of what ran, a folder
 that ignores itself, so none is committed. Each reviewer has its own folder, fixture copy and
-server, so a round's two start together.
+server, so a round's two start together. **A review whose page didn't change is left out** (651):
+when a change's intent or spec names a path under `[ui] paths`, its first build session first
+shoots a base set, once, of every page at every width while its worktree still is the base, under
+`.sdlc/reports/shots/<change>/base/` (a failed shot is only its record's, never the builder's
+stop), each PNG's hash vouched in the change folder's `build/base-shots.md`; a build round's ui or
+ux review whose screenshots match the base's on every page and width, byte for byte, each shot in
+that session and hashing to the recorded hash, then starts no session, and `agent` writes the
+vouched `build/round-<N>.left-out.md` instead, which `verdicts`, the board's review step and the
+landing question name with its reason. Any byte that differs, a set reused from disk, a base
+record missing, failed or unvouched, and a landing round's review run as before.
 
 **The docs reviewer** joins on its own too, at either depth, whatever `reviewers` and `[light]
 reviewers` say, so a host whose list names `code` alone still has its docs read: in a round whose
@@ -1405,6 +1421,13 @@ sets a session's effort.
                                 skips a run's first report laid out, written beside it by agent
                                 --task build alone; read at the light depth, only while the
                                 records ledger vouches for it
+  build/round-<N>.left-out.md   LEFT-OUT: <reviewer>: <why> lines, the ui or ux review a build
+                                round left out and why, written by agent when that session's
+                                screenshots match the base set's; read for ui and ux alone, only
+                                while the records ledger vouches for it
+  build/base-shots.md           SHOT: <png> <sha256> lines, the base set's hashes, written by the
+                                first build session that shot it; read only while the records
+                                ledger vouches for it
   build/round-<N>.directed.md   DIRECTED: lines, each direction (R<k>) or answer asked again
                                 (D<k>) sent to the builder in round N; read only while the
                                 records ledger vouches for it
@@ -1672,11 +1695,11 @@ mode = "auto"                              # the permission mode agent sessions 
                                            # bypassPermissions, manual, dontAsk, plan
 
 [light]                                    # the depth a diff touching no sensitive path gets
-reviewers = ["code"]                       # unset, "behaviour" is added, and "test" for a Tier 2,
-rounds = 2                                 # each when the full depth has it, and the run's first
-                                           # builder report may skip either, with a reason; set,
-                                           # it is used as written at either tier, its whole list
-                                           # the floor, so nothing is skipped
+reviewers = ["code"]                       # unset, "behaviour" is added when the full depth
+rounds = 2                                 # has it, and the run's first builder report may skip
+                                           # it, with a reason; set, it is used as written at
+                                           # either tier, its whole list the floor, so nothing is
+                                           # skipped
 
 [machine]                                  # the machine's budget, read from the base branch
 # slots = 10                               # the pool every heavy step takes its weight from:
@@ -1985,20 +2008,24 @@ runs' landings caught that their build rounds had passed, read from each change'
 | 131 | 1 | 1 | code on haiku | nothing; its landing gate failed on a machine path in a record | none: not a review's miss |
 
 - **The behaviour reviewer joins the light depth**, since 125's miss was its own: the landing runs
-  it after every rebase, so in a build round its catch costs a rework, not a change shipped by
-  hand.
+  it after a rebase, so in a build round its catch costs a rework, not a change shipped by hand.
+- **The landing's behaviour review runs only where it can catch something** (651): after every
+  rebase, but where a full-depth behaviour review passed the run's last round, no patch round is
+  done and the gate is green on its first run, no red at landing before it. Its one catch in 81
+  landing rounds (556–644) came on a light change, which keeps it; `land-verdicts` names the
+  review left out, and why, and the landing question and the board say so.
+- **The light depth runs no test reviewer** (651), at either tier: it caught nothing there in the
+  window, and its one catch came at the full depth. 129's miss, which once kept it out of a Tier
+  1's light rounds alone, came with the landing's rebase, which no build round sees.
 - **Every scaled reviewer runs on sonnet**, haiku nowhere unless `[models]` names it: 124's ui and
   ux reviewers were already in its rounds, so only the model could see more.
-- **The test reviewer stays out of a Tier 1's light rounds**: 129's miss came with the landing's
-  rebase, which no build round sees, and a Tier 1 has no numbered requirements to read tests
-  against.
 - **`[light] rounds` stays 2 and `rounds` 3**: each miss came from rounds that passed, not rounds
   that ran out.
 - **The builder may skip the added light reviewers, never `code`** (569): reviewers were the
   window's largest cost after the builder (2026-12-24: behaviour 103 runs, test 63 at Tier 2),
   and a diff that only edits prose or a test needs fewer of them. The builder has read the diff it
-  wrote, and the landing still runs behaviour on every change, so a skipped build-round behaviour
-  review moves a catch to the landing rather than losing it. The retrospective's escape rate by
+  wrote, and the landing still runs behaviour on every light change, so a skipped build-round
+  behaviour review moves a catch to the landing rather than losing it. The retrospective's escape rate by
   panel (`chosen` against `light` and `full`) is the measure: a rise is the case for setting
   `[light] reviewers`, which makes nothing skippable.
 
@@ -2250,7 +2277,8 @@ notes both keep:
   `run_records.spike_rows()` into `Sdlc-Spike`'s seed keys (584); and `sdlc.py branch-figures`,
   which `spike --end` runs for a row's figures, so transcripts are read by `metrics.py` alone.
 - **The base branch's `[ui]` and the screenshot sets** under `.sdlc/reports/shots/<change>/`, for
-  ship's UI review (`_ui_at()`, `_current_shots()`).
+  ship's UI review (`_ui_at()`, `_current_shots()`), never the base set in its `base/` folder,
+  whose layout no `<label>/<role>/shots.json` glob matches.
 - **Its skill folders' names and `factory.py`'s `@command` names**, as text, for the
   retrospective's `surface` (`COMMAND_RE`).
 

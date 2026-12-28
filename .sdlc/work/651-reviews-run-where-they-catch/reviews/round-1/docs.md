@@ -1,0 +1,11 @@
+VERDICT: CHANGES
+
+- CHANGE: [context] plugins/factory/README.md:~1408: the records list (the block that names `round-<N>.answered.md`, `.panel.md` and `.directed.md`) has no entry for the new vouched `build/round-<N>.left-out.md`. The diff adds it, and `verdicts`, the board and the landing question read it. Add an entry after `.panel.md`. It should say what the file holds (the ui or ux review left out, and why), that `agent` writes it when the screenshots match the base set, and that it is read only while the records ledger vouches for it.
+- CHANGE: [context] plugins/factory/README.md:~1995: "The test reviewer stays out of a Tier 1's light rounds" is now false in effect. No light round runs a test reviewer at either tier, and the same file says so at ~973 and in the new 651 bullet. Fold it into the 651 bullet and drop it, or reword it to say the Tier 1 rationale (no numbered requirements) is now moot because the light depth never runs it.
+
+## Notes
+- NIT: docs/REFERENCE.md:~1873: the edited sentence "its gate and the reviewers whose kept lines it builds run together, and the done round" runs far past the wrapped column width. Re-wrap it. {docs S low}
+- NIT: plugins/factory/README.md:~2003: the rewrapped line "behaviour review moves a catch to the landing rather than losing it. The retrospective's escape rate by" overflows the wrap used around it. {docs S low}
+- NIT: plugins/factory/README.md:~879: "reviewed by the code, test and behaviour reviewers" for an answer's round. It may be wrong at the light depth now that test is dropped there. I didn't check whether the light depth overrides this, and the answer's-round code would settle it. {docs S low}
+- Done well: the patch-round, landing, light-depth, `[light]` config comment and build-SKILL preview wording all match the diff. The new "left out" paragraph in the README says its conditions precisely: byte-identical screenshots, a missing or failed base set, and landing rounds still run. The change also notes that `base/` is not matched by the shots glob.
+- Read: AGENTS.md, README.md, docs/CONTRIBUTING.md and docs/REFERENCE.md (greps for the behaviour and test-review claims; none stale in the first three). I also read the diff of `docs/REFERENCE.md`, `plugins/factory/README.md`, the build SKILL and `prompts/build.md`, plus `intent.md`. I did not read the script code.

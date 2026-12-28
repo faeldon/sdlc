@@ -15,7 +15,7 @@ The approver escalated this change after round ${before}, and the person sent it
 
 ## skip
 
-This is the run's first report, so it may lay out the light review: while the diff touches no sensitive path, any of ${skippable} whose review it doesn't need can be left out, one line each, `- SKIP REVIEW: <reviewer>: <why>`, the why saying what in the diff makes that review needless. Only this report's lines are read, only at the light depth; a line naming any other reviewer is refused, and one that won't read leaves the whole panel. When unsure, write nothing: no line runs the reviewer.
+This is the run's first report, so it may lay out the light review: while the diff touches no sensitive path, ${skippable} can be left out where the diff doesn't need its review, one line each, `- SKIP REVIEW: <reviewer>: <why>`, the why saying what in the diff makes that review needless. Only this report's lines are read, only at the light depth; a line naming any other reviewer is refused, and one that won't read leaves the whole panel. When unsure, write nothing: no line runs the reviewer.
 
 ## restart-words
 

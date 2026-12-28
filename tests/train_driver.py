@@ -370,7 +370,10 @@ if again:
 for path, text in (entry.get("write") or {}).items():
     (cwd / path).parent.mkdir(parents=True, exist_ok=True)
     (cwd / path).write_text(text, encoding="utf-8")
-if entry.get("block"):
+done = sum(c["agent"] == agent and c["change"] == cwd.name for c in calls)
+if entry.get("replies"):
+    entry = {**entry, "reply": entry["replies"][min(done, len(entry["replies"]) - 1)]}
+if entry.get("block") and done + 1 >= entry.get("block_call", 1):
     flag = Path(entry["block"])
     if not flag.exists():
         flag.write_text("blocking\\n", encoding="utf-8")
@@ -407,7 +410,9 @@ def fake_claude(tmp_path: Path, monkeypatch, plan: dict | None = None):
     `<change>:<agent>` or `<agent>` (`reviewer-behaviour`, `arbiter`, `builder`) to what it
     does: `reply`, its text (a passing one by default); `write`, files to write in its worktree;
     `sleep`, seconds; `run`, a command (an argv) to run before it replies; `block`, a flag file:
-    the first call writes it and `<flag>.started`, then waits for good; `once`, the entry used
+    the first call writes it and `<flag>.started`, then waits for good, or the `block_call`th call
+    (1-based, counting the agent's finished calls in that worktree) when set; `replies`, a reply
+    for each finished call before it, the last for every later one; `once`, the entry used
     on the agent's first call in that worktree alone, every later call replying `then_reply` (a
     passing one when unset) and doing nothing else; `exit`, a code it exits with, once logged,
     replying nothing (596 R12). Returns a reader of the calls it finished,

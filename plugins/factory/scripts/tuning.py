@@ -9,7 +9,7 @@ main checkout's file sets it, the file `/sdlc-factory:tune` edits), `guards_revi
 change to it can lighten a review or a landing check: the keys `LIGHTENS_REVIEW` matches, never a
 claim that a given edit does) and its `figures`, with a `note` while a fact its value doesn't show
 holds: `[light]` is never used while the base branch's `[review] sensitive` is empty, and an unset
-`[light] reviewers` adds the behaviour reviewer, and the test reviewer at Tier 2.
+`[light] reviewers` adds the behaviour reviewer, at either tier.
 
 **The window.** The newest `TUNE_WINDOW` changes with a `Close` commit on the base branch's
 first-parent line (`factory.closes()`), each read at its own commit, through `show` and `listing`
@@ -86,8 +86,7 @@ FULL_DEPTH_NOTE = (
     "[light] is never used"
 )
 LIGHT_UNSET_NOTE = (
-    "unset, so the light depth adds the behaviour reviewer, and the test reviewer at Tier 2, "
-    "each where the full depth runs it"
+    "unset, so the light depth adds the behaviour reviewer where the full depth runs it"
 )
 ESCAPES_FIGURE = "escapes each reviewer let through"
 ESCAPES_WHY = "no run record holds them: run /sdlc-factory:eval to replay the reviewers on them"

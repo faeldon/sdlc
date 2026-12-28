@@ -103,15 +103,21 @@ def patch_lines(root: Path, base_tree: str, now: str) -> int | None:
     return total
 
 
+def sensitive_hit(root: Path, paths: list[str]) -> list[str]:
+    """The base branch's `[review] sensitive` patterns a patch round's `paths` match (R13)."""
+    base = factory._base(root)
+    return factory.risk_paths(paths, factory._sensitive(root, base)) if base else []
+
+
 def patch_review_due(
-    root: Path, cfg: dict, paths: list[str], lines: int | None
+    root: Path, cfg: dict, paths: list[str], lines: int | None, hit: list[str] | None = None
 ) -> tuple[bool, str]:
     """Whether a patch round's diff is reviewed (R13), and why: its `paths` match the base
-    branch's `[review] sensitive`, or its `lines` (`patch_lines()`, None past any limit) exceed the
-    base branch's `[patch] review_lines`, 0 meaning always. The change's own `factory.toml` is
-    never read for it."""
-    base = factory._base(root)
-    hit = factory.risk_paths(paths, factory._sensitive(root, base)) if base else []
+    branch's `[review] sensitive` (`hit`, read when not given), or its `lines` (`patch_lines()`,
+    None past any limit) exceed the base branch's `[patch] review_lines`, 0 meaning always. The
+    change's own `factory.toml` is never read for it."""
+    if hit is None:
+        hit = sensitive_hit(root, paths)
     if hit:
         return True, f"it touches a sensitive path: {', '.join(hit)}"
     limit = cfg["patch"]["review_lines"]
@@ -125,6 +131,44 @@ def patch_review_due(
             f"it changes {lines} lines, past the base branch's [patch] review_lines {limit}",
         )
     return False, f"it changes {lines} lines and no sensitive path"
+
+
+def raised_roles(ask: dict, ledger: list[dict]) -> list[str]:
+    """The reviewer roles that raised what a patch round builds (651 R5), in `REVIEWERS` order:
+    the role of each `KEPT:` line, and the raising role of each `ANSWER:` line, read from its
+    ledger line's `source` (`<role> round <N>`). A builder's, an approver's, the person's words
+    and a carried fix name no reviewer. Pure."""
+    sources = {d["id"]: d["source"] for d in ledger}
+    roles = {c["role"] for c in ask["kept"]}
+    for ident in ask["answers"]:
+        if m := factory.RAISED_SOURCE_RE.match(sources.get(ident, "")):
+            roles.add(m.group(1))
+    return [r for r in factory.run_records.REVIEWERS if r in roles]
+
+
+def with_security(roles: list[str], panel: list[str], sensitive: bool) -> list[str]:
+    """A due patch round's `roles` with `security` added when it touches a `[review] sensitive`
+    path and the run's `panel` holds it (651 D1), in `REVIEWERS` order: code written after the
+    landing's yes is never judged by the gate alone there. Pure."""
+    if not sensitive or "security" not in panel:
+        return roles
+    return [r for r in factory.run_records.REVIEWERS if r in {*roles, "security"}]
+
+
+def red_only(ask: dict) -> bool:
+    """Whether a train opened the round for a red gate and it builds no kept line (651 R7)."""
+    return ask["cause"] == "gate" and not ask["kept"]
+
+
+def no_review_why(ask: dict, paths: list[str], sensitive: bool = False) -> str | None:
+    """Why a patch round runs no reviewer whatever is due (651 R7), or None: its diff outside the
+    change folders is empty (`NO_CODE_WHY`), or it answers a red alone (`red_only()`) and touches
+    no `[review] sensitive` path (`RED_ONLY_WHY`), which on one is read by security (D1)."""
+    if not paths:
+        return factory.NO_CODE_WHY
+    if red_only(ask) and not sensitive:
+        return factory.RED_ONLY_WHY
+    return None
 
 
 def patch_mended(folder: Path, k: int) -> set[str]:
@@ -200,7 +244,9 @@ def _unlanded_shipped(root: Path, folder: Path) -> bool:
 
 def patch_offer(root: Path, folder: Path, stage: str | None) -> tuple[dict | None, str | None]:
     """The patch round `start --for build` offers (R9), or None and why not, writing nothing:
-    `{round, answers, kept, carried, words_required, review, running}`. At `stage: test` for a READY
+    `{round, answers, kept, carried, words_required, review, running}`, `review`'s `roles` those
+    that raised what it offers (`raised_roles()`, 651 R8) and its `security` whether a sensitive
+    path adds that reviewer (`with_security()`, D1). At `stage: test` for a READY
     always; for an ESCALATE only with answers the build doesn't follow, nothing open (no pending
     or assumed line, no current look) and no `## Reconsider the approach` but one whose line the
     person answered `RECONSIDER_KEEP` (465 R9), else None (a restart);
@@ -252,12 +298,29 @@ def patch_offer(root: Path, folder: Path, stage: str | None) -> tuple[dict | Non
         and factory.risk_paths(factory._changed_paths(root, base), factory._sensitive(root, base))
     )
     rnd = state["round"] if running else max(factory.patch_rounds(folder), default=0) + 1
+    offered = {"answers": [u["id"] for u in answers],
+               "kept": [{"role": line.split(": ")[1]} for line in kept]}  # fmt: skip
+    roles = raised_roles(offered, list(ledger.values()))
+    panel = factory.load_config(root)[0]["reviewers"]
     out = {
         "round": rnd, "answers": answers, "kept": kept, "carried": carried,
         "words_required": not (answers or kept or carried), "running": running,
-        "review": {"sensitive": sensitive, "lines": factory._patch_cfg(root)[0]["review_lines"]},
+        "review": {"sensitive": sensitive, "lines": factory._patch_cfg(root)[0]["review_lines"],
+                   "roles": roles,
+                   "security": bool(roles) and with_security(roles, panel, sensitive) != roles},
     }  # fmt: skip
     return out, None
+
+
+def reviewed_by(patch: dict) -> str:
+    """Who reviews a patch round `patch_offer()` offers (651 R8): the roles that raised what it
+    builds, and security where it touches a sensitive path (D1), or the run's full panel when
+    none did."""
+    roles = patch["review"].get("roles") or []
+    if roles:
+        more = ", and security on its sensitive path" if patch["review"].get("security") else ""
+        return f"by {factory._listed(roles)}, which raised what it builds{more}"
+    return "by the run's full panel, since no reviewer raised what it builds"
 
 
 def patch_question(name: str, patch: dict, check: str | None) -> str:
@@ -267,11 +330,12 @@ def patch_question(name: str, patch: dict, check: str | None) -> str:
                 "(yes / no)")  # fmt: skip
     builds = factory.patch_builds(patch)
     gate = f"the base branch's round check ({check})" if check else "no gate"
-    review = (
-        "reviewed at full depth"
+    when = (
+        ""
         if patch["review"]["sensitive"] or patch["review"]["lines"] == 0
-        else f"reviewed only past {patch['review']['lines']} lines or on a sensitive path"
+        else f" only past {patch['review']['lines']} lines or on a sensitive path"
     )
+    review = f"reviewed {reviewed_by(patch)}{when} (none if it changes no code)"
     answers = "(yes, <words> / no)" if patch["words_required"] else "(yes / yes, <words> / no)"
     return (
         f"Patch {name} in patch round {patch['round']}: the builder, resumed, builds {builds}, "
@@ -298,8 +362,8 @@ def patch_preview(name: str, patch: dict, check: str | None) -> str:
     lines += [
         "",
         f"Gate: {check or 'none'}, on the round's own paths, up to {factory.PATCH_FIXES} fixes",
-        f"Review: full depth on a sensitive path or past {patch['review']['lines']} lines "
-        "(0: always)",
+        f"Review: {reviewed_by(patch)}, on a sensitive path or past "
+        f"{patch['review']['lines']} lines (0: always); none when it changes no code",
         "Writes: code by the builder; build/patch-<k>.ask.md, .md, .gate.md, .fixes, "
         ".done.md or .stop.md, .snapshot; reviews/patch-<k>/ when reviewed",
         "Never: decision.md, spec.md, the stage, an approver",
@@ -371,7 +435,10 @@ def patch_verdicts(root: Path, folder: Path, cfg: dict) -> dict:
     no report; `mend` once (`patch_mended()`) for a report whose evidence fails, or a reviewer's
     reply with no verdict or failing evidence; `gate` while no attempt judges the build as it
     stands; `fix` after a red attempt, at most `PATCH_FIXES` times; `review` while a due review
-    (`patch_review_due()`) lacks a reviewer at the run's full depth; `done` once the report reads,
+    (`patch_review_due()`) lacks a reviewer: the roles that raised what the round builds
+    (`raised_roles()`), or the run's full panel when none did (651 R5), security added on a
+    sensitive path (`with_security()`, D1), and none on a round with no code to read
+    (`no_review_why()`, R7); `done` once the report reads,
     the gate's newest attempt is a vouched PASS on this build and every due reviewer passed; else
     `stop`, with `why`: an agent's edit of `decisions.md` or `spec.md` (`edit_problems()`), an
     unvouched record, a reply still unread after its mend, a third red gate, or a review that asked
@@ -429,10 +496,15 @@ def patch_verdicts(root: Path, folder: Path, cfg: dict) -> dict:
     now, paths = _patch_diff(root, ask["base"])
     if paths is None:
         return stop("git couldn't read the patch round's diff")
-    due, why = patch_review_due(root, cfg, paths, patch_lines(root, ask["base"], now))
-    out["review"] = {"due": due, "why": why}
+    hit = sensitive_hit(root, paths)
+    if none := no_review_why(ask, paths, bool(hit)):
+        out["review"] = {"due": False, "why": none, "roles": []}
+        return {**out, "next": "done"}
+    due, why = patch_review_due(root, cfg, paths, patch_lines(root, ask["base"], now), hit)
+    raised = raised_roles(ask, factory.read_ledger(folder)) or list(cfg["reviewers"])
+    roles = with_security(raised, cfg["reviewers"], bool(hit)) if due else []
+    out["review"] = {"due": due, "why": why, "roles": roles}
     if due:
-        roles = list(cfg["reviewers"])
         where = factory.patch_path(folder, k, "reviews")
         missing = [r for r in roles if not (where / f"{r}.md").is_file()]
         if missing:
@@ -466,7 +538,10 @@ def _train_verdicts(
     built: str | None, mended_: set[str], stop,
 ) -> dict:  # fmt: skip
     """`patch_verdicts()` for a round a landing train opened (581 R6–R8, R12, R13), once its
-    builder's report reads: its reviewers by kind (`train_round_reviewers()`), each reply counted
+    builder's report reads: its reviewers (`train_round_reviewers()`), security added on a
+    sensitive path (`with_security()`, 651 D1), security alone on a red alone there, none on a
+    round with no code to read or on a red alone elsewhere (`no_review_why()`, R7), each reply
+    counted
     only for the build it read (`reviews/patch-<k>/<role>.build`); `fix` after a red attempt, at
     most `PATCH_FIXES` times; `check` while the gate hasn't passed on the build as it stands or a
     reviewer's reply for it is missing, both started together; one mend of a reply that won't
@@ -479,12 +554,19 @@ def _train_verdicts(
     now, paths = _patch_diff(root, ask["base"])
     if paths is None or built is None:
         return stop("git couldn't read the patch round's diff")
-    due, why = patch_review_due(root, cfg, paths, patch_lines(root, ask["base"], now))
-    base = factory._base(root)
-    docs = factory.reviewed_docs(root, base) if base else []
-    joins = factory.docs_review(docs, [], paths, root)
-    full = list(cfg["reviewers"])
-    roles = train_round_reviewers(ask["cause"], ask["kept"], paths, due, docs, joins, full)
+    hit = sensitive_hit(root, paths)
+    if none := no_review_why(ask, paths, bool(hit)):
+        due, why, roles = False, none, []
+    elif red_only(ask):
+        due, why = patch_review_due(root, cfg, paths, patch_lines(root, ask["base"], now), hit)
+        roles = with_security([], cfg["reviewers"], True)
+    else:
+        due, why = patch_review_due(root, cfg, paths, patch_lines(root, ask["base"], now), hit)
+        base = factory._base(root)
+        docs = factory.reviewed_docs(root, base) if base else []
+        joins = factory.docs_review(docs, [], paths, root)
+        raised = train_round_reviewers(raised_roles(ask, factory.read_ledger(folder)), joins)
+        roles = with_security(raised, cfg["reviewers"], bool(hit))
     where = factory.patch_path(folder, k, "reviews")
     missing = [r for r in roles if not _reply_current(root, folder, where, r, built)]
     out.update(review={"due": due, "why": why, "roles": roles}, missing=missing)
@@ -590,27 +672,13 @@ def record_review_build(root: Path, folder: Path, reply: Path, read: tuple[int, 
     return None
 
 
-def train_round_reviewers(
-    cause: str | None, kept: list[dict], paths: list[str], due: bool, docs: list[str],
-    docs_joins: bool, full: list[str],
-) -> list[str]:  # fmt: skip
-    """The reviewers of a round a landing train opened (581 R7), in `REVIEWERS` order, from its
-    `cause`, its `kept` lines (`{round, role, change}`), its `paths`, whether `patch_review_due()`
-    said `due`, the reviewed `docs` and whether the docs reviewer joins on them (`docs_joins`,
-    `docs_review()` with no rounds behind), and the run's `full` depth: each role whose kept line
-    it builds, `test` for a red; `docs` where it joins, `test` for a test path, `code` for a path
-    neither a test nor a reviewed doc; every role of `full` where due. Pure."""
-    roles = {c["role"] for c in kept}
-    if cause == "gate":
-        roles.add("test")
-    if docs_joins:
-        roles.add("docs")
-    if any(factory.TEST_PATH_RE.search(p) for p in paths):
-        roles.add("test")
-    if any(not factory.TEST_PATH_RE.search(p) and p not in docs for p in paths):
-        roles.add("code")
-    if due:
-        roles |= set(full)
+def train_round_reviewers(raised: list[str], docs_joins: bool) -> list[str]:
+    """The reviewers of a round a landing train opened (581 R7, 651 R6), in `REVIEWERS` order:
+    the roles that raised the kept lines it builds (`raised_roles()`), and `docs` where the docs
+    reviewer joins on its paths (`docs_joins`, `docs_review()` with no rounds behind). Never the
+    full panel because a review is due, nor a role for its paths or its red alone, but for
+    security on a sensitive path, which its caller adds (`with_security()`, D1). Pure."""
+    roles = {*raised, *(["docs"] if docs_joins else [])}
     return [r for r in factory.run_records.REVIEWERS if r in roles]
 
 

@@ -580,12 +580,14 @@ def test_a_rebased_change_is_gated_by_the_script_before_its_review(tmp_path, cap
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "a gate")
     tree = _ready(root, "gated", "gated's one")
+    # No behaviour reply in its last round, so the landing's own review runs (651 R1).
+    (_folder(tree) / "reviews" / "round-1" / "behaviour.md").unlink()
     # The base branch moves under it, touching nothing the change does: a clean rebase.
     (root / "elsewhere.txt").write_text("moved on\n", encoding="utf-8")
     _git(root, "add", "elsewhere.txt")
     _git(root, "commit", "-q", "-m", "main moves on")
 
-    out = _stack(root, tree, capsys)
+    out = _stack(root, tree, capsys, "person")
     assert (out["state"], out["round"]) == ("stacked", 1), out
     code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
     assert out["next"] == "gate" and out["gate"]["command"] == "test ! -f broken.txt", out
@@ -1452,8 +1454,10 @@ ONE_ASKED = (
     "alone on the base reusing its round gate where that passed on the tree that lands, running "
     "only what a round check left out; a red tip bisected and the change at fault patched in "
     "place by the builder; a change whose landing review keeps changes patched in place too; up "
-    "to 3 patch rounds a change, each gated and, beside its gate, reviewed by what it changes; "
-    "the train stopping for you on a fourth round, a loop, or a patch that changes these terms; "
+    "to 3 patch rounds a change, each gated and, beside its gate, reviewed by the reviewers that "
+    "raised what it builds and, on a sensitive path, security (none for one that changes no "
+    "code, or answers a red alone off a sensitive path); the train "
+    "stopping for you on a fourth round, a loop, or a patch that changes these terms; "
     "a conflict resolved by one landing agent and reviewed again), brought up to date as often "
     "as main moves while landing, up to 3 times (a move that touches only the register rebased "
     "as each change closes, never gated or reviewed again), and closed in order, pushed as "
@@ -1542,8 +1546,10 @@ def test_the_landing_question_names_only_what_the_batch_holds() -> None:
         "base reusing its round gate where that passed on the tree that lands, running only "
         "what a round check left out; a red tip bisected and the change at fault patched in "
         "place by the builder; a change whose landing review keeps changes patched in place "
-        "too; up to 3 patch rounds a change, each gated and, beside its gate, reviewed by what "
-        "it changes; the train stopping for you on a fourth round, a loop, or a patch that "
+        "too; up to 3 patch rounds a change, each gated and, beside its gate, reviewed by the "
+        "reviewers that raised what it builds and, on a sensitive path, security (none for one "
+        "that changes no code, or answers a red alone off a sensitive path); "
+        "the train stopping for you on a fourth round, a loop, or a patch that "
         "changes these terms; a conflict resolved by one landing agent and reviewed again), "
         "a marshal agent able to change this order (each change kept after what it depends on), "
         "put back a change that can't land on these terms, or stop the train for you, "
@@ -1579,8 +1585,10 @@ def test_the_landing_question_names_only_what_the_batch_holds() -> None:
         "base reusing its round gate where that passed on the tree that lands, running only "
         "what a round check left out; a red tip bisected and the change at fault patched in "
         "place by the builder; a change whose landing review keeps changes patched in place "
-        "too; up to 3 patch rounds a change, each gated and, beside its gate, reviewed by what "
-        "it changes; the train stopping for you on a fourth round, a loop, or a patch that "
+        "too; up to 3 patch rounds a change, each gated and, beside its gate, reviewed by the "
+        "reviewers that raised what it builds and, on a sensitive path, security (none for one "
+        "that changes no code, or answers a red alone off a sensitive path); "
+        "the train stopping for you on a fourth round, a loop, or a patch that "
         "changes these terms; a conflict resolved by one landing agent and reviewed again), "
         "a marshal agent able to change this order (each change kept after what it depends on), "
         "put back a change that can't land on these terms, or stop the train for you, "
@@ -1622,7 +1630,9 @@ def test_the_landing_question_names_only_what_the_batch_holds() -> None:
         "committed, stacked in this order on main, not gated, since main names no [commands] "
         "check (a conflict resolved by one landing agent and reviewed again; a change whose "
         "landing review keeps changes patched in place by the builder; up to 3 patch rounds a "
-        "change, each reviewed by what it changes; the train stopping for you on a fourth round, "
+        "change, each reviewed by the reviewers that raised what it builds and, on a sensitive "
+        "path, security (none for one that changes no code); "
+        "the train stopping for you on a fourth round, "
         "a loop, or a patch that changes these terms), brought up to date "
         "as often as main moves while landing, up to 3 times (a move that touches only the "
         "register rebased as each change closes, never gated or reviewed again), and closed in "
@@ -4758,6 +4768,8 @@ def test_a_rebased_change_runs_its_checks_again_before_its_review(tmp_path, caps
     _config(root, '[commands]\ncheck = "true"\n')
     tree = _ready(root, "checked", "checked's one")
     folder = _folder(tree)
+    # No behaviour reply in its last round, so the landing's own review runs (651 R1).
+    (folder / "reviews" / "round-1" / "behaviour.md").unlink()
     (folder / "checks.md").write_text(
         CHECKS.replace("```sh\ntrue", "```sh\ntest ! -f broken.txt"), encoding="utf-8"
     )
@@ -6579,7 +6591,7 @@ def test_the_landing_step_record_reads_back_what_it_writes() -> None:
     assert factory.run_records.read_land_step(text) == {
         "step": "review", "round": 2, "moves": 1, "limit": 3,
         "since": "2026-11-18T10:00:00Z", "after": None, "problems": [], "train": None,
-        "waits": None,
+        "waits": None, "left_out": [],
     }  # fmt: skip
     stop = {"step": "stop", "round": None, "moves": 0, "limit": 3}
     text = factory.land_step_text(stop, "2026-11-18T10:00:00Z", "ship", ["it broke\nbadly"])
@@ -8817,6 +8829,22 @@ def test_the_shown_text_names_the_reviewers_the_builder_skipped() -> None:
     )
 
 
+def test_the_shown_text_names_the_ui_reviewers_left_out() -> None:
+    """651 R14: the landing's `Review:` line names the UI reviewers the run's last round left out,
+    each with why, beside the builder's skips; alone when the builder skipped none."""
+    why = "its screenshots match the base's on every page and width"
+    left = [{"role": "ui", "why": why}, {"role": "ux", "why": why}]
+    skipped = [{"role": "behaviour", "why": "only README prose changed"}]
+    shown = factory.landing.land_shown(
+        [_entry("007-a", skipped=skipped, left_out=left), _entry("008-b", left_out=left[:1])]
+    )
+    assert shown.splitlines()[2] == (
+        f"  Review: the builder skipped behaviour (only README prose changed); left out ui ({why}),"
+        f" ux ({why})"
+    ), shown
+    assert f"  Review: left out ui ({why})" in shown.splitlines(), shown
+
+
 def _light_ready(root: Path, slug: str, skip: bool) -> Path:
     """A ready Tier 1 change at the light depth (the base lists `src/secret/`), its one build
     round reviewed by `code` and `docs`, and by `behaviour` too unless its builder's first
@@ -8893,3 +8921,137 @@ def test_a_filed_own_issue_is_an_issue_signal(tmp_path, closes) -> None:
         folder, tree, "READY", cfg, pre={"closes": {"closes": []}}, kinds=kinds
     )
     assert "issue" not in kinds, signals
+
+
+# ------------------------------------------------------------ 651: the landing's behaviour review
+
+CLEAN_CHECK = '[commands]\ncheck = "test ! -f broken.txt"\n'
+TRIMMED = (
+    "a full-depth behaviour review passed round 1, the rebase was clean and the gate green on its "
+    "first run"
+)
+
+
+def _vouched(tree: Path, folder: Path, rel: str, text: str) -> None:
+    """`rel` in the change folder holding `text`, vouched as the script writes its records."""
+    path = folder / rel
+    factory._vouch(tree, folder, path, text)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+@needs_uv
+def test_a_clean_full_depth_landing_runs_no_behaviour_review(tmp_path, capsys) -> None:
+    """651 R1, R3: a full-depth run whose last round's behaviour review passed, landed with a clean
+    rebase, no patch round and a gate green on its first run, wants no reviewer: `land-verdicts`
+    goes from `gate` to `pass`, naming the behaviour review it left out and why, and with
+    `--record` the landing's step record carries it."""
+    _, tree = _landing(tmp_path, capsys, CLEAN_CHECK)
+    folder = _folder(tree)
+    _, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert (out["next"], out["missing"], out["left_out"]) == ("gate", ["behaviour"], []), out
+    _, gated = _run(capsys, factory.cmd_gate, tree, "001", True)
+    assert gated["verdict"] == "PASS", gated
+    _, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001", True)
+    assert (out["next"], out["missing"]) == ("pass", []), out
+    assert out["left_out"] == [{"role": "behaviour", "why": TRIMMED}], out
+    assert not (folder / "reviews" / "land-1" / "behaviour.md").exists()
+    step = factory.run_records.read_land_step(
+        (folder / factory.run_records.LAND_STEP).read_text(encoding="utf-8")
+    )
+    assert step["left_out"] == [{"role": "behaviour", "why": TRIMMED}], step
+    factory._record_land(tree, folder, "close")
+    step = factory.run_records.read_land_step(
+        (folder / factory.run_records.LAND_STEP).read_text(encoding="utf-8")
+    )
+    assert step["left_out"] == [{"role": "behaviour", "why": TRIMMED}], "kept while the round is"
+
+
+def _break(case: str, root: Path, tree: Path, folder: Path) -> None:
+    """Break one of 651 R1's conditions in a landing stacked and not yet gated."""
+    rnd = folder / "reviews" / "round-1"
+    base = "a" * 40
+    if case == "resolved":
+        (folder / "runs").mkdir(exist_ok=True)
+        (folder / "runs" / "land-resolved").write_text("land-1\nREADME.md\n", encoding="utf-8")
+    elif case == "light":
+        _config(root, CLEAN_CHECK + '\n[review]\nsensitive = ["src/secret/"]\n')
+        for role in ("security", "test"):
+            (rnd / f"{role}.md").unlink()
+    elif case == "changes":
+        (rnd / "behaviour.md").write_text(
+            _verdict("behaviour", "CHANGES", ("README.md:1: say more",)), encoding="utf-8"
+        )
+        _recorded(rnd / "behaviour.md")
+    elif case == "no-reply":
+        (rnd / "behaviour.md").unlink()
+    elif case == "unrun":
+        factory._note_unrun(tree, folder, rnd / "behaviour.md", "the machine had no room")
+    elif case in ("patched-by-person", "patched-by-train"):
+        opened = "OPENED-BY: train 2026-12-26T01:00:00Z\nCAUSE: gate\n" * (case[11:] == "train")
+        _vouched(tree, folder, "build/patch-1.ask.md", f"{opened}ANSWER: D1\nBASE-TREE: {base}\n")
+        _vouched(tree, folder, "build/patch-1.done.md", f"{factory.PATCH_DONE}\nREVIEWED: no\n")
+    elif case == "red-earlier-round":
+        red = "## Attempt 1\n\nVerdict: FAIL\nBuild: 0123456789abcdef\nExit: 1\n"
+        _vouched(tree, folder, "build/land-1.gate.md", red)
+        (folder / "reviews" / "land-2").mkdir(parents=True)
+    elif case == "red-train-entry":
+        state = factory.read_train(root)
+        state["gates"].append({
+            "change": folder.name, "commit": base, "attempt": 1, "verdict": "FAIL", "exit": "1",
+            "prefix": 1, "file": f"{folder.name}/build/land-1.gate.md", "scope": "full",
+            "command": "test ! -f broken.txt", "reused": None, "bisects": None,
+        })  # fmt: skip
+        factory.train.write_train(root, state)
+
+
+@needs_uv
+@pytest.mark.parametrize(
+    "case",
+    ["resolved", "light", "changes", "no-reply", "unrun", "patched-by-person", "patched-by-train",
+     "no-gate", "red-earlier-round", "red-train-entry"],
+)  # fmt: skip
+def test_the_landing_behaviour_review_still_runs_when(tmp_path, capsys, case) -> None:
+    """651 R2: each case breaks one of R1's conditions, and the behaviour review still runs, every
+    reviewer of the panel after a resolved conflict; nothing is left out."""
+    root, tree = _landing(tmp_path, capsys, None if case == "no-gate" else CLEAN_CHECK)
+    folder = _folder(tree)
+    _break(case, root, tree, folder)
+    if case != "no-gate":
+        _, gated = _run(capsys, factory.cmd_gate, tree, "001", True)
+        assert gated["verdict"] == "PASS", gated
+    _, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert out["next"] == "review" and "behaviour" in out["missing"], out
+    assert out["left_out"] == [], out
+    if case == "resolved":
+        assert set(out["missing"]) == set(REVIEWED), out
+
+
+@needs_uv
+def test_the_landing_question_says_when_behaviour_reviews_at_landing(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """651 R4: `land-check`'s block for a change meeting R1's depth, round and patch conditions
+    says when the landing's behaviour review runs, naming the round; one that doesn't gets no such
+    line; and the line is never a risk signal: the change's signals, and whether the batch may
+    land `by=auto`, are the same with it or without it."""
+    root = _gated(tmp_path)
+    trimmed = _ready(root, "trimmed", "trimmed's one")
+    kept = _ready(root, "kept", "kept's one")
+    (_folder(kept) / "reviews" / "round-1" / "behaviour.md").unlink()
+    code, out = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert code == 0, out
+    blocks = factory.landing.land_blocks(out["batch"])
+    line = (
+        "  Review: behaviour at landing only after a resolved conflict or a red gate (a full-depth "
+        "behaviour review passed round 1)"
+    )
+    assert line in blocks[0].splitlines(), blocks[0]
+    assert "Review: behaviour at landing" not in blocks[1], blocks[1]
+    by = {c["change"]: c for c in out["batch"]}
+    assert by[trimmed.name]["trim"] == 1 and by[kept.name]["trim"] is None, out["batch"]
+    monkeypatch.setattr(factory.landing, "trim_round", lambda *a: None)
+    code, without = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert [c["signals"] for c in without["batch"]] == [c["signals"] for c in out["batch"]]
+    assert without["clear"] == out["clear"], (without["clear"], out["clear"])
+    assert "Review: behaviour at landing" not in factory.landing.land_blocks(without["batch"])[0]

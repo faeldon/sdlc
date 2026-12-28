@@ -814,6 +814,8 @@ PASSES_ON = {
     "change (596), deciding nothing by the train's state",
     "landing._land_commit": "reads whether the marshal added the change, for its commit's "
     "`joined=` (604), deciding nothing by its state",
+    "landing.red_at_landing": "reads the train's gate entries for the change, whether one read "
+    "red at landing (651 R1), deciding nothing by its state",
 }
 # The train's own steps, each on a train it was handed: they choose or take its next step, record
 # it, or read the gates under it. A schedule from many inputs, not a lifecycle's state.

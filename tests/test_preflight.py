@@ -653,6 +653,28 @@ def test_current_shots_are_listed_newest_first(change, capsys) -> None:
     assert out["why"] is None
 
 
+def test_a_base_set_is_never_read_as_the_change_s_shots(change, capsys) -> None:
+    """651 R15: the factory's base set, `shots/<change>/base/`, newer than a round's set, never
+    stands in for it: the round's set is listed; with the base set alone, none is."""
+    import os
+
+    root, _ = change
+    _on_main(root, {".sdlc/factory.toml": UI})
+    os.utime(_web(root), (1_000_000_000, 1_000_000_000))
+    base = root / ".sdlc" / "reports" / "shots" / "001-reopen-drafts" / "base"
+    base.mkdir(parents=True)
+    for name in ("index-1280x800.png", "drafts-1280x800.png"):
+        (base / name).write_bytes(b"\x89PNG\r\n\x1a\n")
+    (base / "shots.json").write_text(json.dumps({"problem": None, "shots": []}), "utf-8")
+    os.utime(base / "shots.json", (1_900_000_000, 1_900_000_000))
+    out = _passes_of(capsys, root)["passes"]["ui"]
+    assert out["shots"] == [], out
+    _shoot(root, "round-1", when=1_500_000_000)
+    out = _passes_of(capsys, root)["passes"]["ui"]
+    shots = ".sdlc/reports/shots/001-reopen-drafts/round-1/ui"
+    assert out["shots"] == [f"{shots}/index-1280x800.png", f"{shots}/drafts-1280x800.png"], out
+
+
 @pytest.mark.parametrize(
     "kw, why",
     [

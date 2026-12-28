@@ -208,7 +208,8 @@ and `paths`):
 > <rounds> rounds (or <light reviewers> in up to <light rounds>, less any of <skippable> its
 > builder's first report skips with a reason, plus one docs-only round when the last keeps only doc
 > changes, when the diff touches no sensitive path), and, on a diff touching <ui paths>, the ui and
-> ux reviewers, which start <serve>, an arbiter weighs each round's findings, the approver decides,
+> ux reviewers, which start <serve>, each left out of a round whose screenshots match the base's,
+> an arbiter weighs each round's findings, the approver decides,
 > its acceptance checks run before stage: test when every command is on the read-only list, at most
 > <max_runs> agent runs, agents in <mode>, all left uncommitted at stage: test?`
 

@@ -1080,7 +1080,13 @@ def _progress(
             # step's title.
             if skipped := rec.get("skipped"):
                 label += f", builder skipped {', '.join(s['role'] for s in skipped)}"
-                title = "; ".join(f"{s['role']}: {s['why']}" for s in skipped)
+            # The UI reviewers the round left out, their shots the base's (651 R14), named the same
+            # way, after the builder's skips.
+            if left := rec.get("left_out"):
+                label += f", left out {', '.join(s['role'] for s in left)}"
+            if skipped or left:
+                said = [*(skipped or []), *(left or [])]
+                title = "; ".join(f"{s['role']}: {s['why']}" for s in said)
         if name == "approve" and kinds:
             label = f"approve ({', '.join(kinds)})"
         step_row = {"name": name, "state": state, "label": label}
@@ -1222,7 +1228,13 @@ def _land_progress(
     for i, name in enumerate(LAND_TRACK):
         state = "done" if i < at else "todo" if i > at else "stopped" if stopped else "current"
         label = LAND_LABEL.get(named or "", name) if i == at else name
-        steps.append({"name": name, "state": state, "label": label})
+        row = {"name": name, "state": state, "label": label}
+        # The reviewers the landing round left out by the script's reading (651 R3), named as a
+        # builder's skip is, their reasons the step's title.
+        if name == "review" and (out := rec.get("left_out")):
+            row["label"] = f"{label}, left out {', '.join(s['role'] for s in out)}"
+            row["title"] = "; ".join(f"{s['role']}: {s['why']}" for s in out)
+        steps.append(row)
     start = _since(rec["since"])
     elapsed = max(0, round(now - start)) if not stopped and start is not None else None
     timed = step not in LAND_OPEN and not stopped

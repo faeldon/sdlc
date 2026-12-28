@@ -478,12 +478,15 @@ def loop_state(
     elif unreviewed:
         # A round only answers wrote is reviewed by the list its delta calls for (257).
         expected = (_docs_at(docs, built) or run["answered"].get(built) or run)["reviewers"]
-        out["next"], out["round"], out["missing"] = "review", built, list(expected)
+        gone = {s["role"] for s in factory.left_out_of(root, folder, built)}
+        out["next"], out["round"] = "review", built
+        out["missing"] = [r for r in expected if r not in gone]
     elif not last["complete"]:
         out["next"], out["round"] = "review", last["round"]
         reading = _docs_at(docs, last["round"]) or run["answered"].get(last["round"])
         expected = (reading or run)["reviewers"]
-        out["missing"] = [r for r in expected if r not in last["reviews"]]
+        gone = {s["role"] for s in factory.left_out_of(root, folder, last["round"])}
+        out["missing"] = [r for r in expected if r not in last["reviews"] and r not in gone]
     elif changes and last["verified"] is None:
         out["next"], out["round"] = "arbitrate", last["round"]
     elif (
@@ -500,6 +503,8 @@ def loop_state(
         _read_agent_park(out, agent_park, problems, now)
     # The round's reading as an answer's round, at a review alone (257).
     out["answered"] = run["answered"].get(out["round"]) if out["next"] == "review" else None
+    # The UI reviewers the round left out, their shots the base's (651 R14).
+    out["panel"]["left_out"] = factory.left_out_of(root, folder, out["round"])
     # The cheap nits a rework is handed, the round's own (`cheap_nits()`), and the ones the round
     # after it reviews: none when it starts a restarted or upgraded run, which starts fresh.
     # The docs round's rework, and its review, hand no nits: its builder edits the kept docs alone.

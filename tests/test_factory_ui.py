@@ -113,7 +113,8 @@ def test_the_ui_reviewers_scale_like_the_others(role) -> None:
 
 
 # A dev server and a screenshot command, as a host's `[ui]` would name them: the server writes its
-# pid, then serves; the shooter writes a PNG to its `out` unless `FAKE_SHOOT_EXIT` says to fail.
+# pid, then serves; the shooter writes a PNG of the page's path, whatever port served it, and
+# `FAKE_SHOOT_SALT`, to its `out`, unless `FAKE_SHOOT_EXIT` says to fail.
 FAKE_SERVE = """\
 import http.server, os, sys
 open(sys.argv[2], "w").write(str(os.getpid()))
@@ -121,10 +122,12 @@ http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])),
                                 http.server.SimpleHTTPRequestHandler).serve_forever()
 """
 FAKE_SHOOT = """\
-import os, sys
+import os, sys, urllib.parse
 code = int(os.environ.get("FAKE_SHOOT_EXIT", "0"))
+salt = os.environ.get("FAKE_SHOOT_SALT", "").encode()
+page = urllib.parse.urlsplit(sys.argv[1]).path.encode()
 if not code:
-    open(sys.argv[2], "wb").write(b"\\x89PNG fake " + sys.argv[1].encode())
+    open(sys.argv[2], "wb").write(b"\\x89PNG fake " + page + salt)
 print("shot " + sys.argv[1], file=sys.stderr)
 sys.exit(code)
 """
@@ -558,3 +561,235 @@ def test_a_refused_bind_is_lost_only_when_more_than_a_time_wait_holds_it(monkeyp
         monkeypatch.setattr(factory, "_binds", lambda host, port, binds=binds: binds)
         monkeypatch.setattr(factory, "_only_time_wait", lambda port, tw=time_wait: tw)
         assert factory._lost("127.0.0.1", 49152) is lost, (binds, time_wait)
+
+
+# ---------------------------------------------------------------- 651: a base set, and the UI trim
+
+NAMES_PAGE = "\nIt changes `web/page.html`.\n"
+MATCHED = "its screenshots match the base's on every page and width"
+
+
+def _ui_base(tmp_path: Path, named: bool = True) -> tuple[Path, Path]:
+    """A change whose base branch holds `web/page.html` and a complete `[ui]` over `web/`, its
+    branch at the base's tip with nothing changed, its intent naming the page when `named`."""
+    root = _change(tmp_path)
+    ui = _ui(tmp_path, pages=["/"], widths=[[390, 844], [1280, 800]])
+    toml = "[ui]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in ui.items() if v is not None)
+    _git(root, "checkout", "-q", "main")
+    _touch(root, "web/page.html")
+    (root / ".sdlc").mkdir(exist_ok=True)
+    (root / ".sdlc" / "factory.toml").write_text(toml, encoding="utf-8")
+    _git(root, "add", "web/page.html", ".sdlc/factory.toml")
+    _git(root, "commit", "-q", "-m", "a page")
+    _git(root, "checkout", "-q", NAME)
+    _git(root, "merge", "-q", "--ff-only", "main")
+    folder = root / ".sdlc" / "work" / NAME
+    if named:
+        with (folder / "intent.md").open("a", encoding="utf-8") as f:
+            f.write(NAMES_PAGE)
+    return root, folder
+
+
+def _builder(monkeypatch, seen: list) -> None:
+    """A stand-in builder session, noting whether the base set was there as it started."""
+    from factory_helpers import EVIDENCE, said_calls
+
+    def session(argv, cwd):
+        seen.append(factory.base_shots_dir(cwd, cwd / ".sdlc" / "work" / NAME).is_dir())
+        return 0, ["Built it.\n" + EVIDENCE], None, None, said_calls("Built it.\n" + EVIDENCE)
+
+    monkeypatch.setattr(factory, "_claude", session)
+
+
+def test_a_ui_change_shoots_its_base_once(tmp_path, capsys, monkeypatch) -> None:
+    """651 R12: a change whose intent names a `[ui] paths` path has its base set shot by its first
+    build session, before the builder starts, every page at every width under
+    `shots/<change>/base/`; never again; never when the diff is no longer empty or no such path
+    is named; and a failing shoot is recorded and still starts the builder."""
+    root, folder = _ui_base(tmp_path / "once")
+    seen: list = []
+    _builder(monkeypatch, seen)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 0 and seen == [True], out
+    where = factory.base_shots_dir(root, folder)
+    assert where == root / ".sdlc" / "reports" / "shots" / NAME / "base"
+    record = json.loads((where / "shots.json").read_text(encoding="utf-8"))
+    assert record["problem"] is None, record
+    assert sorted(p.name for p in where.glob("*.png")) == ["index-1280x800.png",
+                                                            "index-390x844.png"]  # fmt: skip
+    assert not list(where.parent.glob("*/*/shots.json")), "no <label>/<role>/ layout"
+    (tmp_path / "once" / "server.pid").unlink()
+    cfg = factory.load_config(root)[0]
+    assert factory.take_base_shots(root, folder, cfg) is None, "shot once"
+    assert not (tmp_path / "once" / "server.pid").exists()
+
+    again, folder = _ui_base(tmp_path / "again")
+    cfg = factory.load_config(again)[0]
+    assert factory.take_base_shots(again, folder, cfg) is not None
+    assert factory._changed_paths(again, "main") == [], "the set is ignored, out of the diff"
+    assert factory.take_base_shots(again, folder, cfg) is None, "never again, the set recorded"
+
+    changed, folder = _ui_base(tmp_path / "changed")
+    (changed / "web" / "page.html").write_text("changed\n", encoding="utf-8")
+    assert factory.take_base_shots(changed, folder, factory.load_config(changed)[0]) is None
+    assert not factory.base_shots_dir(changed, folder).exists()
+
+    unnamed, folder = _ui_base(tmp_path / "unnamed", named=False)
+    assert factory.take_base_shots(unnamed, folder, factory.load_config(unnamed)[0]) is None
+    assert not factory.base_shots_dir(unnamed, folder).exists()
+
+    failing, folder = _ui_base(tmp_path / "failing")
+    monkeypatch.setenv("FAKE_SHOOT_EXIT", "3")
+    seen.clear()
+    code, out = _run(capsys, factory.cmd_agent, failing, "008", "build", None, None)
+    assert code == 0 and seen == [True], out
+    record = json.loads((factory.base_shots_dir(failing, folder) / "shots.json").read_text())
+    assert "exited 3" in record["problem"], record
+
+
+def _shot_base_then_built(tmp_path: Path, capsys) -> tuple[Path, Path]:
+    """A UI change's base set shot, then its round 1 built: a page under `web/` changed, which
+    the fake shooter's PNGs never show."""
+    root, folder = _ui_base(tmp_path)
+    record = factory.take_base_shots(root, folder, factory.load_config(root)[0])
+    assert record is not None and record["problem"] is None, record
+    (root / "web" / "page.html").write_text("a comment the page never shows\n", encoding="utf-8")
+    _build_report(root, 1)
+    return root, folder
+
+
+def test_a_ui_review_whose_shots_match_the_base_is_left_out(
+    tmp_path, capsys, claude, monkeypatch
+) -> None:
+    """651 R13, R14: a build round's ui and ux reviews whose shots match the base's byte for byte
+    start no session: each writes a vouched left-out record and emits `left_out`, and `verdicts`
+    expects neither, naming them in `panel.left_out`, the round complete without them. One
+    changed byte, no base set, or a landing round runs the session as today."""
+    root, folder = _shot_base_then_built(tmp_path / "same", capsys)
+    for role in ("ui", "ux"):
+        code, out = _run(capsys, factory.cmd_agent, root, "008", "review", role, None)
+        assert code == 0 and out["left_out"] == {"role": role, "why": MATCHED}, out
+    assert not claude(), "no session started"
+    record = folder / "build" / "round-1.left-out.md"
+    assert (
+        record.read_text(encoding="utf-8") == f"LEFT-OUT: ui: {MATCHED}\nLEFT-OUT: ux: {MATCHED}\n"
+    )
+    assert factory.vouched(root, folder, record)
+    out = _verdicts(root, capsys)
+    assert "ui" not in out["missing"] and "ux" not in out["missing"], out["missing"]
+    assert [s["role"] for s in out["panel"]["left_out"]] == ["ui", "ux"], out["panel"]
+    assert out["panel"]["left_out"][0]["why"] == MATCHED
+    _review(root, 1, "code", "VERDICT: PASS")
+    out = _verdicts(root, capsys)
+    assert "code" not in out["missing"], out["missing"]
+    assert not {"ui", "ux"} & set(out["missing"]), "a round under way expects neither"
+    for role in out["missing"]:
+        _review(root, 1, role, "VERDICT: PASS")
+    out = _verdicts(root, capsys)
+    assert out["rounds"][0]["complete"] and out["next"] == "approve", out
+    step = factory.run_records.read_step(factory.step_text(_verdicts(root, capsys), "now"))
+    assert [s["role"] for s in step["left_out"]] == ["ui", "ux"], step
+
+    root, folder = _shot_base_then_built(tmp_path / "byte", capsys)
+    monkeypatch.setenv("FAKE_SHOOT_SALT", "!")
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "review", "ui", None)
+    assert code == 0 and "left_out" not in out and len(claude()) == 1, out
+    monkeypatch.delenv("FAKE_SHOOT_SALT")
+
+    root, folder = _ui_base(tmp_path / "no-base")
+    (root / "web" / "page.html").write_text("a comment the page never shows\n", encoding="utf-8")
+    _build_report(root, 1)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "review", "ui", None)
+    assert code == 0 and "left_out" not in out and len(claude()) == 2, out
+
+
+def test_a_landing_round_s_ui_review_is_never_left_out(tmp_path, capsys, claude) -> None:
+    """651 R13: a landing round's UI review always runs, its shots matching the base's or not."""
+    root, folder = _shot_base_then_built(tmp_path, capsys)
+    assert factory.shots_left_out(root, folder, "land-review", "ui", [], {"taken": True}) is None
+    paths, record = factory.shots(root, folder, "round-1", factory.load_config(root)[0]["ui"], "ui")
+    assert record["problem"] is None and record["taken"], record
+    assert factory.shots_left_out(root, folder, "review", "ui", paths, record) == MATCHED
+    for task in ("land-review", factory.REASK, "land-reask", "mend"):
+        assert factory.shots_left_out(root, folder, task, "ui", paths, record) is None, task
+
+
+def test_a_forged_line_for_another_role_is_never_vouched(tmp_path, capsys, claude) -> None:
+    """651 R14: a left-out record the builder wrote before a real left-out is refused, never
+    merged and vouched, so the ui review runs and every role it names stays expected; and a
+    vouched record is read for the UI reviewers alone."""
+    root, folder = _shot_base_then_built(tmp_path / "forged", capsys)
+    forged = folder / "build" / "round-1.left-out.md"
+    forged.write_text("LEFT-OUT: code: x\nLEFT-OUT: security: x\n", encoding="utf-8")
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "review", "ui", None)
+    assert code == 0 and "left_out" not in out and len(claude()) == 1, out
+    assert not factory.vouched(root, folder, forged), "the forged lines stay unvouched"
+    assert factory.left_out_of(root, folder, 1) == []
+    _review(root, 1, "ui", "VERDICT: PASS")
+    missing = _verdicts(root, capsys)["missing"]
+    assert {"code", "security", "ux"} <= set(missing), missing
+
+    root, folder = _shot_base_then_built(tmp_path / "vouched", capsys)
+    record = folder / "build" / "round-1.left-out.md"
+    text = f"LEFT-OUT: code: x\nLEFT-OUT: ui: {MATCHED}\n"
+    factory._vouch(root, folder, record, text)
+    record.write_text(text, encoding="utf-8")
+    assert factory.left_out_of(root, folder, 1) == [{"role": "ui", "why": MATCHED}]
+    _review(root, 1, "ux", "VERDICT: PASS")
+    missing = _verdicts(root, capsys)["missing"]
+    assert "code" in missing and "ui" not in missing, missing
+
+
+def test_forged_shots_never_leave_a_review_out(tmp_path, capsys, claude, monkeypatch) -> None:
+    """651 R13: the round's shots count only when `shots()` took them in this call, and only
+    against the base hashes the change folder's vouched record holds: base PNGs copied in as the
+    round's set with a `problem: null` record, base PNGs replaced by the round's, or a rewritten
+    base record, each runs the review."""
+    root, folder = _shot_base_then_built(tmp_path / "copied", capsys)
+    monkeypatch.setenv("FAKE_SHOOT_SALT", "!")
+    base = factory.base_shots_dir(root, folder)
+    round_set = base.parent / "round-1" / "ui"
+    round_set.mkdir(parents=True)
+    for png in base.glob("*.png"):
+        (round_set / png.name).write_bytes(png.read_bytes())
+    (round_set / "shots.json").write_text('{"problem": null}\n', encoding="utf-8")
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "review", "ui", None)
+    assert code == 0 and "left_out" not in out and len(claude()) == 1, out
+
+    monkeypatch.delenv("FAKE_SHOOT_SALT")
+    root, folder = _shot_base_then_built(tmp_path / "rebased", capsys)
+    monkeypatch.setenv("FAKE_SHOOT_SALT", "!")
+    paths, record = factory.shots(root, folder, "round-1", factory.load_config(root)[0]["ui"], "ui")
+    assert record["taken"] and record["problem"] is None, record
+    base = factory.base_shots_dir(root, folder)
+    for p in paths:
+        (base / p.name).write_bytes(p.read_bytes())
+    assert factory.shots_left_out(root, folder, "review", "ui", paths, record) is None
+    hashes = folder / factory.BASE_SHOTS_RECORD
+    hashes.write_text(
+        "".join(f"SHOT: {p.name} {factory._sha256(p)}\n" for p in paths), encoding="utf-8"
+    )
+    assert not factory.vouched(root, folder, hashes)
+    assert factory.shots_left_out(root, folder, "review", "ui", paths, record) is None
+
+
+def test_a_forged_left_out_record_reads_as_none(tmp_path, capsys) -> None:
+    """651 R14: a left-out record the records ledger doesn't vouch for leaves its role expected."""
+    root, folder = _shot_base_then_built(tmp_path, capsys)
+    (folder / "build" / "round-1.left-out.md").write_text(
+        f"LEFT-OUT: ui: {MATCHED}\n", encoding="utf-8"
+    )
+    out = _verdicts(root, capsys)
+    assert "ui" in out["missing"] and out["panel"]["left_out"] == [], out
+
+
+def test_the_build_question_says_when_the_ui_reviewers_are_left_out(tmp_path, capsys) -> None:
+    """651 R16: the build question's UI clause says the ui and ux reviewers are each left out of a
+    round whose screenshots match the base's."""
+    root = _change(tmp_path, 1, "plan")
+    _on_main(root, UI)
+    _, out = _run(capsys, factory.cmd_start, root, "008", "build")
+    assert (
+        "the ui and ux reviewers, which start serve {port}, each left out of a round whose "
+        "screenshots match the base's" in out["details"]
+    ), out["details"]

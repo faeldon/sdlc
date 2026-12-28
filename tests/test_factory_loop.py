@@ -2333,9 +2333,10 @@ def test_an_answer_touching_a_sensitive_path_brings_security_back(
     """257 R4: the delta matched against the base branch's `[review] sensitive`."""
     root = _change(tmp_path, config='[review]\nsensitive = ["src/secret/"]\n')
     _answered_round(root, capsys, monkeypatch, "src/secret/key.py")
-    # Round 1 ran light; the run is full now, so round 1 owes security to be settled.
+    # Round 1 ran light; the run is full now, so round 1 owes security and test to be settled.
     assert _verdicts(root, capsys)["answered"]["why"] == "round 1 isn't a settled round of this run"
     _review(root, 1, "security", "VERDICT: PASS")
+    _review(root, 1, "test", "VERDICT: PASS")
     out = _verdicts(root, capsys)
     assert out["missing"] == out["reviewers"] and "security" in out["missing"]
     assert out["answered"]["why"] == "the delta touches sensitive path(s) src/secret/key.py"

@@ -151,11 +151,11 @@ def _light_round(tmp_path: Path, tier: object, factory_toml: str | None = None) 
     return root
 
 
-def test_a_tier_2_light_round_includes_the_test_reviewer(tmp_path, capsys) -> None:
-    """R1, R2, R3, R7: a Tier 2's light rounds expect the test reviewer; a Tier 1's, or one whose
-    tier won't read, don't; `start` names the same list for the run's one question."""
+def test_a_light_round_expects_the_same_panel_at_every_tier(tmp_path, capsys) -> None:
+    """R1, R2, R3, R7, and 651 R9: a light round at Tier 2, Tier 1, or a tier that won't read
+    expects `code` and `behaviour`; `start` names the same list for the run's one question."""
     both = ["code", "behaviour"]
-    for tier, want in ((2, ["code", "test", "behaviour"]), (1, both), ("", both)):
+    for tier, want in ((2, both), (1, both), ("", both)):
         root = _light_round(tmp_path / f"tier-{tier or 'none'}", tier)
         out = _verdicts(root, capsys)
         assert (out["depth"], out["missing"], out["limit"]) == ("light", [*want, "docs"], 2), tier
@@ -166,14 +166,12 @@ def test_a_tier_2_light_round_includes_the_test_reviewer(tmp_path, capsys) -> No
     _review(root, 1, "behaviour", "VERDICT: PASS")
     _review(root, 1, "docs", "VERDICT: PASS")
     out = _verdicts(root, capsys)
-    assert (out["next"], out["missing"]) == ("review", ["test"]), "code alone is incomplete"
-    _review(root, 1, "test", "VERDICT: PASS")
-    assert _verdicts(root, capsys)["next"] == "approve"
+    assert _verdicts(root, capsys)["next"] == "approve", "no test reviewer is expected"
 
 
 def test_a_set_light_list_is_kept_at_either_tier(tmp_path, capsys) -> None:
-    """R4, R5: a host's own `[light] reviewers` is used as set, and the Tier 2 default adds
-    `test` only when the full depth runs it."""
+    """R4, R5: a host's own `[light] reviewers` is used as set, and the default adds
+    `behaviour` only when the full depth runs it."""
     root = _light_round(tmp_path / "set", 2)
     _on_base(root, '[light]\nreviewers = ["code"]\n')
     assert _verdicts(root, capsys)["missing"] == ["code", "docs"], "a list set by hand is kept"
@@ -191,7 +189,7 @@ def test_a_light_round_includes_the_behaviour_reviewer(tmp_path, capsys) -> None
     root = _light_round(tmp_path, 1)
     cfg = factory.load_config(root)[0]
     assert factory.light_reviewers(cfg, 1) == ["code", "behaviour"]
-    assert factory.light_reviewers(cfg, 2) == ["code", "test", "behaviour"], "REVIEWERS order"
+    assert factory.light_reviewers(cfg, 2) == ["code", "behaviour"], "no test at Tier 2 (651)"
     _review(root, 1, "code", "VERDICT: PASS")
     _review(root, 1, "docs", "VERDICT: PASS")
     out = _verdicts(root, capsys)
@@ -212,25 +210,15 @@ def test_the_behaviour_reviewer_never_deepens_a_light_run(tmp_path, capsys) -> N
     assert (out["depth"], out["missing"], out["limit"]) == ("light", want, 2)
 
 
-def test_the_test_reviewer_never_deepens_a_tier_2_light_run(tmp_path, capsys) -> None:
-    """R6: a Tier 2 light round holding `code`, `test` and `behaviour` keeps the run light."""
-    root = _light_round(tmp_path, 2)
-    for role in ("code", "test", "behaviour"):
-        _review(root, 1, role, "VERDICT: CHANGES", f"src/a.py:1: {role} fix")
-    _verified(root, 1, kept=[f"{r}: src/a.py:1: {r} fix" for r in ("code", "test", "behaviour")])
-    _build_report(root, 2)
-    out = _verdicts(root, capsys)
-    want = ["code", "test", "behaviour", "docs"]
-    assert (out["depth"], out["missing"], out["limit"]) == ("light", want, 2), out
-
-
 def test_readme_names_the_light_reviewers_and_models() -> None:
-    """136 R6: the README's rule for a Tier 1 light run says the reviewers `light_reviewers()`
-    gives and the model `model_for()` gives each scaled reviewer, and gives its reasons."""
+    """136 R6: the README's rule for a light run says the reviewers `light_reviewers()` gives, the
+    same at either tier (651 R9), and the model `model_for()` gives each scaled reviewer, and gives
+    its reasons."""
     text = " ".join((ROOT / "plugins" / "factory" / "README.md").read_text("utf-8").split())
     cfg = factory.load_config(Path("/nonexistent"))[0]
     light = factory._listed(factory.light_reviewers(cfg, 1))
-    assert f"a Tier 1's light rounds run the {light} reviewers" in text, light
+    assert light == factory._listed(factory.light_reviewers(cfg, 2)), "the same at either tier"
+    assert f"a light round runs the {light} reviewers" in text, light
     models = {
         factory.model_for(r, cfg, tier, level)
         for r in factory.SCALED
@@ -270,9 +258,7 @@ def test_a_host_s_own_depth_and_models_are_kept(tmp_path, capsys) -> None:
         assert _verdicts(root, capsys)["missing"] == ["code", "docs"], tier
 
 
-def test_the_landing_review_judges_a_tier_2_light_run_with_its_test_reviewer(
-    tmp_path, capsys
-) -> None:
+def test_the_landing_review_judges_a_tier_2_light_run_with_its_light_panel(tmp_path, capsys):
     """R8: after a resolved conflict, the landing review asks for the same tier's reviewers."""
     root = _light_round(tmp_path, 2)
     folder = root / ".sdlc" / "work" / NAME
@@ -280,7 +266,7 @@ def test_the_landing_review_judges_a_tier_2_light_run_with_its_test_reviewer(
     (folder / "runs").mkdir()
     (folder / "runs" / "land-resolved").write_text("", encoding="utf-8")
     _, out = _run(capsys, factory.landing.cmd_land_verdicts, root, "008")
-    assert out["missing"] == ["code", "test", "behaviour", "docs"], out
+    assert out["missing"] == ["code", "behaviour", "docs"], out
 
 
 def test_a_builder_report_without_its_record_stops_the_run(tmp_path, capsys) -> None:
@@ -452,7 +438,8 @@ def test_the_build_question_names_ui_review_only_when_it_can_run(tmp_path, capsy
     _git(root, "checkout", "-q", NAME)
     clause = (
         "review it in up to 3 rounds, and, on a diff touching web/, *.css, the ui and ux "
-        "reviewers, which start npm run dev, an arbiter"
+        "reviewers, which start npm run dev, each left out of a round whose screenshots match the "
+        "base's, an arbiter"
     )
     assert (clause in _question(root, capsys)) is (missing is None)
 
@@ -487,8 +474,8 @@ def test_the_build_question_carries_on_an_upgraded_run(tmp_path, capsys) -> None
     assert _question(root, capsys) == (
         f"Write this spec and carry on {NAME}'s factory run as Tier 2: the builder, resumed, "
         "builds round 2 to it, with no gate configured, code, security, "
-        "test and behaviour review it in up to 3 more rounds (or code, test and behaviour in up "
-        "to 2 rounds, less any of test and behaviour its builder's first report skips with a "
+        "test and behaviour review it in up to 3 more rounds (or code and behaviour in up "
+        "to 2 rounds, less any of behaviour its builder's first report skips with a "
         "reason, plus one docs-only round when the last keeps only doc changes, when the "
         "diff touches no sensitive path), an arbiter weighs each round's "
         "findings, the approver decides, its acceptance checks run before stage: test when "
@@ -974,13 +961,15 @@ def _tests_only(tmp_path: Path, tier: int = 1, stage: str = "build") -> Path:
 
 
 def test_a_first_report_s_skips_narrow_a_light_run_s_panel(tmp_path, capsys) -> None:
-    """569 R3: at Tier 2 with the default config, round 1 skipping `behaviour` and `test` expects
-    `code` alone, and the round is complete once it replied."""
+    """569 R3: at Tier 2 with the default config, round 1 skipping `behaviour` expects `code`
+    alone, and the round is complete once it replied; its skip of `test`, in no light panel since
+    651, is refused."""
     root = _tests_only(tmp_path, 2)
     _panel_round(root, 1, SKIP_BEHAVIOUR, SKIP_TEST)
     out = _verdicts(root, capsys)
     assert (out["depth"], out["missing"], out["reviewers"]) == ("light", ["code"], ["code"])
-    assert [s["role"] for s in out["panel"]["skipped"]] == ["behaviour", "test"]
+    assert [s["role"] for s in out["panel"]["skipped"]] == ["behaviour"]
+    assert out["panel"]["refused"] == [{"role": "test", "why": factory.REFUSED_ABSENT}]
     assert out["panel"]["skipped"][0]["why"] == "only a test's fixture changed"
     _review(root, 1, "code", "VERDICT: PASS")
     out = _verdicts(root, capsys)
@@ -1110,7 +1099,7 @@ def test_a_full_run_never_reads_the_panel(tmp_path, capsys) -> None:
     _panel_round(root, 1, SKIP_BEHAVIOUR)
     out = _verdicts(root, capsys)
     assert (out["depth"], out["missing"]) == ("full", [*FULL, "docs"])
-    assert out["panel"] == {"skipped": [], "refused": [], "why": None}
+    assert out["panel"] == {"skipped": [], "refused": [], "why": None, "left_out": []}
 
 
 def _kept_light(root: Path, n: int, *roles: str) -> None:
@@ -1122,14 +1111,14 @@ def _kept_light(root: Path, n: int, *roles: str) -> None:
 
 
 def test_a_later_report_s_skips_are_never_read(tmp_path, capsys) -> None:
-    """569 R7: the panel is the run's first report's; round 2's skip of `test`, even with a
-    vouched record beside it, leaves `test` expected."""
+    """569 R7: the panel is the run's first report's; round 2's skip of `behaviour`, even with a
+    vouched record beside it, leaves `behaviour` expected."""
     root = _tests_only(tmp_path, 2)
     _panel_round(root, 1)
-    _kept_light(root, 1, "test", "behaviour")
-    _panel_round(root, 2, SKIP_TEST)
+    _kept_light(root, 1, "behaviour")
+    _panel_round(root, 2, SKIP_BEHAVIOUR)
     out = _verdicts(root, capsys)
-    assert (out["round"], out["missing"]) == (2, ["code", "test", "behaviour"]), out["missing"]
+    assert (out["round"], out["missing"]) == (2, ["code", "behaviour"]), out["missing"]
 
 
 def test_a_restart_reads_its_own_first_round_s_record(tmp_path, capsys) -> None:
@@ -1181,7 +1170,7 @@ def test_an_answered_round_narrows_from_the_skipped_panel(tmp_path, capsys, monk
     _answered_round(root, capsys, monkeypatch, "src/b.py")
     out = _verdicts(root, capsys)
     assert out["depth"] == "light" and out["answered"]["narrowed"] is True, out["why"]
-    assert out["round"] == 2 and "code" in out["missing"] and "test" in out["missing"]
+    assert out["round"] == 2 and "code" in out["missing"]
     assert "behaviour" not in out["missing"], out["missing"]
 
 
@@ -1207,7 +1196,7 @@ def test_a_resolved_conflict_s_landing_runs_the_panel_before_skips(tmp_path, cap
     (folder / "runs").mkdir(exist_ok=True)
     (folder / "runs" / "land-resolved").write_text("", encoding="utf-8")
     _, out = _run(capsys, factory.landing.cmd_land_verdicts, root, "008")
-    assert out["missing"] == ["code", "test", "behaviour"], out
+    assert out["missing"] == ["code", "behaviour"], out
 
 
 def test_the_build_question_names_what_the_builder_may_skip(tmp_path, capsys) -> None:
@@ -1260,10 +1249,52 @@ def test_the_first_build_prompt_names_what_may_be_skipped(tmp_path, capsys, monk
     root = _change(tmp_path / "default", 1, "plan", config=LISTED)
     prompt = _first_prompt(root, capsys, monkeypatch)
     assert (
-        "any of behaviour whose review" in prompt and "`- SKIP REVIEW: <reviewer>: <why>`" in prompt
+        "the behaviour reviewer can be left out" in prompt
+        and "`- SKIP REVIEW: <reviewer>: <why>`" in prompt
     )
     root = _change(tmp_path / "host", 1, "plan", config=LISTED)
     _on_base(root, '[light]\nreviewers = ["code", "behaviour"]\n')
     assert "SKIP REVIEW" not in _first_prompt(root, capsys, monkeypatch)
     root = _change(tmp_path / "unlisted", 1, "plan")
     assert "SKIP REVIEW" not in _first_prompt(root, capsys, monkeypatch)
+
+
+# ------------------------------------------------------------ the light depth's test review (651)
+
+
+def test_the_light_depth_runs_no_test_review(tmp_path, capsys) -> None:
+    """651 R9: unset, the light depth gives `code` and `behaviour` at either tier, so the builder
+    may skip `behaviour` alone, and `start`'s question names no test reviewer at the light depth."""
+    config = '[commands]\ncheck = "./check.sh"\n\n[review]\nsensitive = ["src/auth/"]\n'
+    for tier in (1, 2):
+        root = _change(tmp_path / f"tier-{tier}", tier, "plan", config=config)
+        cfg = factory.load_config(root)[0]
+        assert factory.light_reviewers(cfg, tier) == ["code", "behaviour"], tier
+        assert factory.skippable_reviewers(cfg, tier) == ["behaviour"], tier
+        said = _question(root, capsys)
+        assert "(or code and behaviour in up to 2 rounds, less any of behaviour its" in said, said
+
+
+def test_a_host_s_light_list_keeps_its_test_reviewer(tmp_path, capsys) -> None:
+    """651 R10: a host's own `[light] reviewers = ["code", "test"]` is kept whole at Tier 2."""
+    root = _light_round(tmp_path, 2)
+    _on_base(root, '[light]\nreviewers = ["code", "test"]\n')
+    cfg = factory.load_config(root)[0]
+    assert factory.light_reviewers(cfg, 2) == ["code", "test"]
+    assert _verdicts(root, capsys)["missing"] == ["code", "test", "docs"]
+
+
+def test_a_light_runs_old_test_replies_never_deepen_it(tmp_path, capsys) -> None:
+    """651 R11: a Tier 2 light run under way, whose round 1 holds a test reply as the old default
+    asked, stays light into its next round, and the new panel expects no test reviewer."""
+    root = _light_round(tmp_path, 2)
+    for role in ("code", "test", "behaviour"):
+        _review(root, 1, role, "VERDICT: CHANGES", f"src/a.py:1: {role} fix")
+    _verified(root, 1, kept=[f"{r}: src/a.py:1: {r} fix" for r in ("code", "test", "behaviour")])
+    _build_report(root, 2)
+    out = _verdicts(root, capsys)
+    assert (out["depth"], out["missing"], out["limit"]) == (
+        "light",
+        ["code", "behaviour", "docs"],
+        2,
+    ), out

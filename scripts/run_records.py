@@ -226,6 +226,10 @@ ROLE_RE = re.compile(r"^ROLE: ([a-z-]+)\s*$")
 # A reviewer the run's builder left out of its light panel, and why (569 R10): one line a skip
 # that stood, as `verdicts` read the panel (`panel_reading()`), for the board's label.
 SKIPPED_RE = re.compile(r"^SKIPPED: ([a-z]+): (.+?)\s*$")
+# A reviewer a round left out by the script's own reading (651): a landing's behaviour review
+# after a clean rebase, in `runs/land-step.md`, or a UI reviewer whose screenshots matched the
+# base's, in `runs/step.md`, each with why.
+LEFT_OUT_RE = re.compile(r"^LEFT-OUT: ([a-z]+): (.+?)\s*$")
 AGENT_TIMEOUT = 3 * 3600
 # A change parked on a host resource (222): `runs/parked.md`, written only by `gate` (vouched
 # first, as a gate record is), on a build round's busy answer or a slot wait past `SLOT_WAIT`, and
@@ -2434,6 +2438,8 @@ def read_step(text: str) -> dict | None:
         "depth": field(DEPTH_RE), "role": field(ROLE_RE),
         "skipped": [{"role": m.group(1), "why": m.group(2)}
                     for m in map(SKIPPED_RE.match, lines) if m],
+        "left_out": [{"role": m.group(1), "why": m.group(2)}
+                     for m in map(LEFT_OUT_RE.match, lines) if m],
     }  # fmt: skip
 
 
@@ -2458,6 +2464,8 @@ def read_land_step(text: str) -> dict | None:
         "problems": [m.group(1) for m in map(PROBLEM_RE.match, lines) if m],
         "train": {"k": int(train.group(1)), "n": int(train.group(2))} if train else None,
         "waits": field(WAITS_RE),
+        "left_out": [{"role": m.group(1), "why": m.group(2)}
+                     for m in map(LEFT_OUT_RE.match, lines) if m],
     }  # fmt: skip
 
 

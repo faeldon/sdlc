@@ -1872,8 +1872,9 @@ started in the background by `/sdlc-factory:land`, takes each step itself and la
 train patches in place: the landing's scripts never edit code, but under the person's yes, or an
 auto batch's, a change the gate found at fault, or whose landing review kept changes, keeps its
 place, and the train opens a patch round on it (`build/patch-<k>.ask.md`, `OPENED-BY: train`): its
-builder patches it, its gate and its reviewers by what it changes run together, and the done round
-is amended into its landing commit before the train moves on; the tip is gated again. Up to 3
+builder patches it, its gate and the reviewers whose kept lines it builds (and security on a
+`[review] sensitive` path) run together, and the done round is amended into its landing commit
+before the train moves on; the tip is gated again. Up to 3
 rounds a change; a fourth, a loop (the same failure again, a finding kept again, a round undoing
 another) or a round that changes the terms the landing showed stops the train for the person, an
 ejection with `cause` `patch`. Two changes the marshal's `FAULT` proves at fault in one red are

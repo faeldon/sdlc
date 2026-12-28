@@ -1497,14 +1497,12 @@ def _depth_keys(data: dict, into: dict, prefix: str, warnings: list[str]) -> boo
 def light_reviewers(cfg: dict, tier: int | None) -> list[str]:
     """The reviewers the light depth expects of a change at `tier`: `[light] reviewers` as a host
     set them, at either tier; unset, the default with the behaviour reviewer added at either tier,
-    the landing's own first check, and the test reviewer for a Tier 2, whose spec numbers
-    requirements for it to read the tests against, each only when the full depth runs it too, in
-    `REVIEWERS` order."""
+    only when the full depth runs it too, in `REVIEWERS` order. No test reviewer at either tier
+    (651 R9): it caught nothing at the light depth."""
     light = cfg["light"]
     if light.get("chosen"):
         return list(light["reviewers"])
-    extra = {"behaviour"} | ({"test"} if tier == 2 else set())
-    wanted = {*light["reviewers"], *(extra & set(cfg["reviewers"]))}
+    wanted = {*light["reviewers"], *({"behaviour"} & set(cfg["reviewers"]))}
     return [r for r in run_records.REVIEWERS if r in wanted]
 
 
@@ -1837,8 +1835,9 @@ def depth(
     round ran beyond `[light]` (a run never lightens); `light` otherwise. A round's place against
     `[light]`'s rounds is its place in its own run, counted from the newest restart at or before
     it (`starts`, the restarts' rounds), so a restart never deepens a light run. The tier says only
-    which reviewers the light depth expects (`light_reviewers()`), never which depth runs, so a
-    Tier 2's own test reviewer never counts as beyond `[light]`. Round `excused`, a light run's
+    which reviewers the light depth expects (`light_reviewers()`), never which depth runs, and a
+    test reply never counts as beyond `[light]`, so a Tier 2 light run started while the light
+    depth still asked for one stays light (651 R11). Round `excused`, a light run's
     docs round (`docs_round()`), never counts as beyond `[light]` (271); round `strayed`, a docs
     round whose build left the docs, makes the run full before any reviewer has read it. `beyond`
     is judged against the light panel before the builder's skips (`panel_reading()`, 569 R8),
@@ -1854,7 +1853,7 @@ def depth(
     light = {"reviewers": light_reviewers(cfg, tier), "rounds": cfg["light"]["rounds"]}
     beyond = any(
         place(r["round"]) > light["rounds"]
-        or set(r["reviews"]) - set(light["reviewers"]) - set(JOINING)
+        or set(r["reviews"]) - set(light["reviewers"]) - set(JOINING) - {"test"}
         for r in rounds
         if r["round"] != excused
     )
@@ -2353,7 +2352,8 @@ def run_clauses(start: dict, check: str | None, sensitive: list[str]) -> str:
     if ui.get("serve") and ui.get("shoot") and ui.get("paths"):
         review += (
             f", and, on a diff touching {', '.join(ui['paths'])}, the ui and ux reviewers, "
-            f"which start {ui['serve']}"
+            f"which start {ui['serve']}, each left out of a round whose screenshots match the "
+            "base's"
         )
     # 454 R9: each role on Fable at the full depth, and what Fable spends.
     if on := on_fable(start):
@@ -3359,7 +3359,8 @@ def _judge_rounds(
 ) -> None:
     """Add to `run` the reviewers that join it, the UI reviewers (`ui_review()`) and the docs
     reviewer (`docs_review()`), and each answer's round's reading (`answered`), and judge each
-    round's `complete` against them, in place."""
+    round's `complete` against them, less the UI reviewers its left-out record names
+    (`left_out_of()`, 651 R14), in place."""
     run["ui"] = ui_review(cfg, rounds, run["changed"])
     if run["ui"]:
         run["reviewers"] += [r for r in UI_REVIEWERS if r not in run["reviewers"]]
@@ -3374,9 +3375,11 @@ def _judge_rounds(
         if reading:
             run["answered"][n] = reading
         expected = reading["reviewers"] if reading else run["reviewers"]
+        # A UI reviewer whose shots matched the base's is no reviewer of the round (651 R14).
+        gone = {s["role"] for s in left_out_of(root, folder, n)}
         for r in rounds:
             if r["round"] == n:
-                r["complete"] = set(expected) <= set(r["reviews"])
+                r["complete"] = set(expected) - gone <= set(r["reviews"])
 
 
 def finding_pass(role: str, text: str) -> tuple[str, str]:
@@ -4450,15 +4453,14 @@ PATCH_REVIEWED_RE = re.compile(r"^REVIEWED: (yes|no)\s*$")
 # A train round's done record (581 R12 (c)): the worktree's tree as it ended, for the next round's
 # undone-lines check; its `KEPT:` lines are `run_records.PATCH_KEPT_RE`'s.
 PATCH_DONE_TREE_RE = re.compile(r"^DONE-TREE: ([0-9a-f]{40,64})\s*$")
-# A path that reads as a test, which a train round's `test` reviewer reads (581 R7): under a
-# `test`, `tests`, `spec` or `__tests__` directory, or a file named `test_*`, `*_test.*`,
-# `*.test.*` or `*.spec.*`.
-TEST_PATH_RE = re.compile(
-    r"(?:^|/)(?:tests?|spec|__tests__)/|(?:^|/)test_[^/]*$|(?:^|/)[^/]*_test\.[^/]*$"
-    r"|(?:^|/)[^/]*\.(?:test|spec)\.[^/]*$"
-)
 # A builder's line naming a failure its round fixed (581 R12 (a)).
 FIXED_RE = re.compile(r"^\s*-\s*FIXED:\s*(.+?)\s*$")
+# A ledger line's source as a reviewer's round writes it (`_reply_sources()`): `code round 2`,
+# whose role raised what a patch round answers (651 R5).
+RAISED_SOURCE_RE = re.compile(r"^([a-z]+) round \d+$")
+# Why a patch round with no code to read, or a train round on a red alone, runs no review (651 R7).
+NO_CODE_WHY = "it changes nothing outside the change folders, so there is no code to read"
+RED_ONLY_WHY = "it answers a red gate and builds no kept line, which the gate itself judges"
 # The terms the landing showed, by kind, as `land_signals()` words each (581 R13).
 TERMS_SAID = {
     "sensitive": "touches sensitive paths: {}",
@@ -4986,8 +4988,9 @@ def step_text(out: dict, since: str, after: str | None = None) -> str:
     """`runs/step.md`'s text for one `verdicts` reading: the step, its round, the run's round
     limit and expected reviewers, since when, on a pause (`PAUSES`) the step it paused at, the
     depth it reviews at (`DEPTH:`, when the reading has one), on a `mend` the role it mends
-    (`ROLE:`), each reviewer the builder's panel skipped and why (`SKIPPED:`, 569 R10), and on a
-    run stopped early why (`early_lines()`, from the reading's `stuck` and `untestable`)."""
+    (`ROLE:`), each reviewer the builder's panel skipped and why (`SKIPPED:`, 569 R10), each UI
+    reviewer the round left out and why (`LEFT-OUT:`, 651 R14), and on a run stopped early why
+    (`early_lines()`, from the reading's `stuck` and `untestable`)."""
     rnd = "" if out.get("round") is None else str(out["round"])
     lines = [
         f"STEP: {out['next']}", f"ROUND: {rnd}", f"LIMIT: {out.get('limit') or ''}",
@@ -5002,6 +5005,10 @@ def step_text(out: dict, since: str, after: str | None = None) -> str:
     lines += [
         f"SKIPPED: {s['role']}: {' '.join(s['why'].split())}"
         for s in (out.get("panel") or {}).get("skipped") or []
+    ]
+    lines += [
+        f"LEFT-OUT: {s['role']}: {' '.join(s['why'].split())}"
+        for s in (out.get("panel") or {}).get("left_out") or []
     ]
     lines += early_lines(out.get("stuck") or [], out.get("untestable") or [])
     return "\n".join(line.rstrip() for line in lines) + "\n"
@@ -5126,7 +5133,8 @@ def land_step_text(
 ) -> str:
     """`runs/land-step.md`'s text: the step, the landing round, the moves followed and their
     bound, since when, the change's place in a train (`TRAIN: k of n`, when `out` has `train`),
-    and on a stop the step it stopped after and why, each problem one line."""
+    each reviewer the round left out (`LEFT-OUT: <role>: <why>`, 651 R3), and on a stop the step
+    it stopped after and why, each problem one line."""
     rnd = "" if out.get("round") is None else str(out["round"])
     lines = [
         f"STEP: {out['step']}", f"ROUND: {rnd}", f"MOVES: {out.get('moves') or 0}",
@@ -5138,6 +5146,9 @@ def land_step_text(
         lines.append(f"WAITS: {waits}")
     if after:
         lines.append(f"AFTER: {after}")
+    lines += [
+        f"LEFT-OUT: {s['role']}: {' '.join(s['why'].split())}" for s in out.get("left_out") or []
+    ]
     lines += [f"- PROBLEM: {' '.join(p.split())}" for p in problems]
     return "\n".join(line.rstrip() for line in lines) + "\n"
 
@@ -5149,17 +5160,19 @@ def _record_land(
     problems: list[str] = (),
     waits: str | None = None,
     after: str | None = None,
+    left_out: list[dict] | None = None,
 ) -> None:
     """Write `runs/land-step.md` for landing step `step`, keeping `SINCE:` while the step and
-    round hold (the reviewers started together share one start); a `stop` or an `eject` records
-    the step it stopped after, `after` when given (`train --begin`'s, 583), else the one the record
-    named, and `problems`; a change a train names
-    carries its place, `TRAIN: k of n`, and the train's moves; a `wait` what it waits on
-    (`WAITS:`). When the step or round changes, the one replaced (never a stop) is added to
-    `runs/land-times.jsonl` with its seconds since its `SINCE:` and that `since`, for the board's
-    typical times and `sdlc`'s close, which times the landing from the earliest. Each problem
-    is written through `_placeholders()`, as the other records the change commits, so a refusal
-    naming this machine's paths never fails the repo's scan."""
+    round hold (the reviewers started together share one start), and the reviewers the round left
+    out (`left_out`, 651 R3) while the round holds, unless given anew; a `stop` or an `eject`
+    records the step it stopped after, `after` when given (`train --begin`'s, 583), else the one
+    the record named, and `problems`; a change a train names carries its place, `TRAIN: k of n`,
+    and the train's moves; a `wait` what it waits on (`WAITS:`). When the step or round changes,
+    the one replaced (never a stop) is added to `runs/land-times.jsonl` with its seconds since its
+    `SINCE:` and that `since`, for the board's typical times and `sdlc`'s close, which times the
+    landing from the earliest. Each problem is written through `_placeholders()`, as the other
+    records the change commits, so a refusal naming this machine's paths never fails the repo's
+    scan."""
     path = folder / run_records.LAND_STEP
     try:
         old = run_records.read_land_step(path.read_text(encoding="utf-8", errors="replace"))
@@ -5177,6 +5190,9 @@ def _record_land(
         out["train"] = {"k": state["order"].index(folder.name) + 1, "n": len(state["order"])}
     if waits:
         out["waits"] = waits
+    if left_out is None and old and old["round"] == out["round"]:
+        left_out = old["left_out"]
+    out["left_out"] = left_out or []
     same = old and old["step"] == step and old["round"] == out["round"]
     now = _utc_now()
     since = old["since"] if same and old["since"] else now
@@ -9769,7 +9785,11 @@ def skip_part(root: Path, folder: Path) -> str:
     skippable = skippable_reviewers(base_config(root), change_tier(folder))
     if not skippable:
         return ""
-    return "\n\n" + prompt_part("build", "skip", skippable=_listed(skippable))
+    # One reviewer since the light depth dropped `test` (651 R9), worded for one or for several.
+    which = (
+        f"the {skippable[0]} reviewer" if len(skippable) == 1 else f"any of {_listed(skippable)}"
+    )
+    return "\n\n" + prompt_part("build", "skip", skippable=which)
 
 
 def prompt_part(name: str, key: str, /, **values: object) -> str:
@@ -12329,6 +12349,24 @@ def cmd_agent(
         out = {"change": folder.name, "task": task, "role": role}
         return emit({**out, "problem": _agent_wait_problem(e)}, 1)
     with hold:
+        if task == "build" and base_shots_due(root, folder, cfg):
+            # The base set, shot once before the change's first build (651 R12), under the shots'
+            # own hold as a UI reviewer's are; a wait past its bound skips it, never the builder.
+            slots = (
+                machine_pool.machine_slots(
+                    root,
+                    cfg["machine"],
+                    folder.name,
+                    "ui-agent",
+                    level,
+                    step="shots",
+                    record=folder,
+                )
+                if AGENT_HOLD.get("commands") is not None
+                else nullcontext()
+            )
+            with suppress(SlotWaitExpired), slots:
+                take_base_shots(root, folder, cfg)
         if shooting:
             rnd = state["round"] if task == "review" else mend_round(state, role)
             label = f"land-{land_round(folder)}" if task in LAND_TASKS else f"round-{rnd}"
@@ -12356,6 +12394,12 @@ def cmd_agent(
             if record["problem"]:
                 why = f"the screenshots failed, so the {role} review doesn't run blind: "
                 return emit({"refusals": [why + record["problem"]], "shots": record}, 1)
+            # Shots byte for byte the base's leave the review out, with no session (651 R13).
+            if (same := shots_left_out(root, folder, task, role, paths, record)) and not (
+                record_ui_left_out(root, folder, rnd, role, same)
+            ):
+                out = {"change": folder.name, "task": task, "role": role, "round": rnd}
+                return emit({**out, "left_out": {"role": role, "why": same}})
             base = _base(root)
             changed = _changed_paths(root, base) if base else []
             prompt += (
@@ -16074,14 +16118,19 @@ def _serve(
     return None, port
 
 
-def shots(root: Path, folder: Path, label: str, ui: dict, role: str) -> tuple[list[Path], dict]:
+def shots(
+    root: Path, folder: Path, label: str, ui: dict, role: str, where: Path | None = None
+) -> tuple[list[Path], dict]:
     """Each page of `[ui]` at each width, as PNGs under
-    `.sdlc/reports/shots/<change>/<label>/<role>/`, with `shots.json` saying what ran and how it
+    `.sdlc/reports/shots/<change>/<label>/<role>/`, or `where` (the base set's,
+    `base_shots_dir()`, 651), with `shots.json` saying what ran and how it
     ended: `problem` is None only when every shot was written. A label already shot for the role
-    without a problem is reused, not shot again. Each role has its folder, fixture copy and server
+    without a problem is reused, not shot again. The record returned says `taken`, true only when
+    this call shot the set, never read from `shots.json`, which anything in the worktree can write
+    (651). Each role has its folder, fixture copy and server
     of its own, so a round's ui and ux reviewers can take theirs at once. With `fixture` set, the
     server is given a fresh copy of it (`_fixture_copy()`), or isn't started at all."""
-    where = _reports(root) / "shots" / folder.name / label / role
+    where = where or _reports(root) / "shots" / folder.name / label / role
     record_path = where / "shots.json"
     want = [
         (page, w, h, where / f"{_page_name(page)}-{w}x{h}.png")
@@ -16092,7 +16141,7 @@ def shots(root: Path, folder: Path, label: str, ui: dict, role: str) -> tuple[li
     with suppress(OSError, ValueError):
         before = json.loads(record_path.read_text(encoding="utf-8"))
         if before.get("problem") is None and all(p.is_file() for p in paths):
-            return paths, before
+            return paths, {**before, "taken": False}
     where.mkdir(parents=True, exist_ok=True)
     record: dict = {"serve": None, "port": None, "shots": [], "problem": None, "retries": []}
     log = where / "serve.log"
@@ -16131,7 +16180,153 @@ def shots(root: Path, folder: Path, label: str, ui: dict, role: str) -> tuple[li
         served = log.read_text(encoding="utf-8", errors="replace").strip()[-500:]
         record["server_tail"] = served
     record_path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8", newline="\n")
-    return paths, record
+    return paths, {**record, "taken": True}
+
+
+def base_shots_dir(root: Path, folder: Path) -> Path:
+    """The change's base screenshot set (651 R12): `.sdlc/reports/shots/<change>/base/`, its PNGs
+    and `shots.json` in the folder itself, a layout no `<label>/<role>/shots.json` glob matches, so
+    neither a UI reviewer nor ship's `_current_shots()` reads it as the change's."""
+    return root / run_records.REPORTS / "shots" / folder.name / "base"
+
+
+def names_ui_path(root: Path, folder: Path, ui: dict) -> bool:
+    """Whether change `folder`'s intent or spec names a tracked path under `[ui] paths`, as
+    `touches_sensitive()` reads named paths (`holding.named_paths()`)."""
+    base = _base(root)
+    if not base:
+        return False
+    tracked = holding._tracked(root, base)
+    files, dirs = holding.named_paths(tracked, holding.change_texts(folder))
+    named = files | {p for p in tracked if any(p.startswith(d + "/") for d in dirs)}
+    return bool(risk_paths(sorted(named), ui["paths"]))
+
+
+def base_shots_due(root: Path, folder: Path, cfg: dict) -> bool:
+    """Whether the change's first build session shoots its base set first (651 R12): the base
+    branch's `[ui]` is complete, its intent or spec names a `[ui] paths` path (`names_ui_path()`),
+    no builder report is filed yet, no path outside the change folders differs from the merge base,
+    so the worktree still is the base, and no base set was ever recorded."""
+    ui = cfg["ui"]
+    if not ui_complete(ui) or build_round(folder) != 0:
+        return False
+    if (base_shots_dir(root, folder) / "shots.json").exists():
+        return False
+    base = _base(root)
+    if not base or _changed_paths(root, base) or _git(root, "merge-base", base, "HEAD") is None:
+        return False
+    return names_ui_path(root, folder, ui)
+
+
+def take_base_shots(root: Path, folder: Path, cfg: dict) -> dict | None:
+    """Shoot the change's base set once (651 R12), every page at every width of the worktree as it
+    stands, while `base_shots_due()`: the set's record, its `problem` saying why a shot failed, or
+    None when none was due. Never refuses: a failure is only the record's."""
+    if not base_shots_due(root, folder, cfg):
+        return None
+    _reports(root)
+    where = base_shots_dir(root, folder)
+    paths, record = shots(root, folder, "base", cfg["ui"], "base", where=where)
+    if record["problem"] is None and record["taken"]:
+        with suppress(OSError):
+            record_base_hashes(root, folder, paths)
+    return record
+
+
+# The base set's PNGs, each `SHOT: <name> <sha256>`, as `take_base_shots()` shot them: vouched in
+# the change folder, since the PNGs themselves sit in the worktree, where the builder writes (651).
+BASE_SHOTS_RECORD = Path("build") / "base-shots.md"
+BASE_SHOT_RE = re.compile(r"^SHOT: (\S+) ([0-9a-f]{64})\s*$")
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def record_base_hashes(root: Path, folder: Path, paths: list[Path]) -> None:
+    """Write `BASE_SHOTS_RECORD`, vouched before it is written, from the base set just shot.
+    Raises OSError when the ledger can't take it, writing nothing: no round is then left out."""
+    path = folder / BASE_SHOTS_RECORD
+    text = "".join(f"SHOT: {p.name} {_sha256(p)}\n" for p in paths)
+    _vouch(root, folder, path, text)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def base_hashes(root: Path, folder: Path) -> dict[str, str]:
+    """The base set's hash of each PNG name, from `BASE_SHOTS_RECORD` while the records ledger
+    vouches for it; empty otherwise, so no review is left out."""
+    path = folder / BASE_SHOTS_RECORD
+    if not vouched(root, folder, path):
+        return {}
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return {m.group(1): m.group(2) for m in map(BASE_SHOT_RE.match, lines) if m}
+
+
+# Why a build round's UI reviewer is left out (651 R13).
+SHOTS_MATCH = "its screenshots match the base's on every page and width"
+
+
+def shots_left_out(
+    root: Path, folder: Path, task: str, role: str, paths: list[Path], record: dict
+) -> str | None:
+    """Why a build round's `role` UI review starts no session (651 R13), or None: its task is a
+    build round's `review` (never a landing's, a mend's or a reask's), `shots()` took the round's
+    set in this call (`record`'s `taken`, never a set reused from disk, which the builder could
+    have put there) without a problem, and each of its `paths` hashes to the vouched base hash of
+    the same name (`base_hashes()`), the same pages and widths. An unvouched or missing base
+    record, an unreadable shot, or any differing byte runs the review."""
+    if task != "review" or role not in UI_REVIEWERS or not paths:
+        return None
+    if record.get("taken") is not True or record.get("problem") is not None:
+        return None
+    base = base_hashes(root, folder)
+    try:
+        same = sorted(base) == sorted(p.name for p in paths) and all(
+            _sha256(p) == base[p.name] for p in paths
+        )
+    except OSError:
+        return None
+    return SHOTS_MATCH if same else None
+
+
+def left_out_path(folder: Path, n: int) -> Path:
+    """Round `n`'s left-out record (651 R13), beside its panel record, never under
+    `reviews/round-<N>/`, whose every `.md` is read as a reply."""
+    return folder / "build" / f"round-{n}.left-out.md"
+
+
+def record_ui_left_out(root: Path, folder: Path, n: int, role: str, why: str) -> str | None:
+    """Add `role`'s `LEFT-OUT: <role>: <why>` line to round `n`'s left-out record, vouched before it
+    is written (651 R13), the role's earlier line replaced. Why it couldn't, or None: a record
+    already there that the ledger doesn't vouch for is refused (`_unvouched_refusal()`), never
+    merged, so a forged line is never vouched with this one, and the review runs."""
+    path = left_out_path(folder, n)
+    if refused := _unvouched_refusal(root, folder, path):
+        return refused
+    old = [x for x in path.read_text(encoding="utf-8").splitlines()] if path.is_file() else []
+    lines = [x for x in old if not x.startswith(f"LEFT-OUT: {role}: ")]
+    text = "".join(f"{x}\n" for x in [*lines, f"LEFT-OUT: {role}: {why}"])
+    try:
+        _vouch(root, folder, path, text)
+    except OSError as e:
+        return f"couldn't vouch for {path.relative_to(folder).as_posix()}: {e}"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return None
+
+
+def left_out_of(root: Path, folder: Path, n: int | None) -> list[dict]:
+    """The UI reviewers round `n` left out (651 R14), each `{"role", "why"}`, from its left-out
+    record the records ledger vouches for; none for a record it doesn't, so the role is expected.
+    Only `UI_REVIEWERS` are read: a line naming any other role leaves it expected."""
+    path = left_out_path(folder, n) if n else None
+    if path is None or not vouched(root, folder, path):
+        return []
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return [{"role": m.group(1), "why": m.group(2)}
+            for m in map(run_records.LEFT_OUT_RE.match, lines)
+            if m and m.group(1) in UI_REVIEWERS]  # fmt: skip
 
 
 @memo_call
