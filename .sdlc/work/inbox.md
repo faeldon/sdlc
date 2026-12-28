@@ -2,22 +2,6 @@
 
 Seeds, not a backlog. `/sdlc:intent` promotes one into a change.
 
-## [2026-12-28-33] [bug] A remote round check books ten local cores it never uses
-
-An agent's `factory.py check` with `round_remote` set is booked as a `remote` command, at the 90th
-percentile of past `remote` rows. Those rows are split: about 0 cores when the gate ran on the
-mirror, about 10 when it fell back to this machine. So every round check books about 10 of 18
-cores before it weighs where to run, even when it then runs remotely and uses none. A second
-check, and every lighter command behind it (no step overtakes one waiting for cores), waits
-"cores reserved" on an idle machine. Seen 2026-12-28: 660's remote check held 10.2 cores at
-load 3.0, and 661 and 659 waited behind it. The check's remote leg should take no slot, as a
-read takes none; whichever way it ends up running here (weighed local, or a 75 falling back)
-books the local suite's cores at that moment, waiting for them then.
-
-Severity: low
-Paths: plugins/factory/scripts/factory.py, plugins/factory/scripts/machine_pool.py
-Theme: factory
-
 ## [2026-12-28-34] [idea] A wait in the gate queue says which kind of wait it is
 
 The gate queue (status and the dashboard) shows one of four causes, "slots full", "memory
