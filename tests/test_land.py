@@ -3117,6 +3117,23 @@ def test_precheck_runs_read_only_checks_and_marks_no_landing(tmp_path, capsys) -
     assert all(r["since"] <= r["until"] for r in rows)
 
 
+@needs_uv
+def test_precheck_runs_checks_in_the_prescribed_shapes(tmp_path, capsys) -> None:
+    """652 R8: checks in the three shapes `templates/checks.md` prescribes (a token, a phrase a
+    rewrap split, an absence) pass the read-only list, so the precheck runs them unattended and
+    records a `PASS` the landing reads on the build as it stands: no `accept` before the commit."""
+    root = _repo(tmp_path)
+    shapes = (
+        _named("Token", "grep -qF 'three' README.md")
+        + _named("Phrase", "grep -qzE 'one[[:space:]]+two' README.md")
+        + _named("Absent", "grep -cF 'four' README.md | grep -qx 0")
+    )
+    tree, folder = _at_build(root, "shaped", f"# Checks\n\n> Acceptance checks.\n\n{shapes}")
+    code, out = _run(capsys, factory.landing.cmd_precheck, tree, "001")
+    assert (code, out["ran"], out["verdict"]) == (0, True, "PASS"), out
+    assert factory.landing._accept_state(tree, folder) == "PASS"
+
+
 def _unclocked(text: str) -> str:
     """An accept record with each check line's seconds (619) taken out, for a test of the rest of
     its text, which no clock moves."""
@@ -5804,14 +5821,17 @@ def test_the_behind_bound_is_the_base_branchs(tmp_path) -> None:
 
 
 def test_a_check_joining_lines_survives_a_rewrap(tmp_path, capsys) -> None:
-    """289 R15: on a prose file whose phrase a rewrap split across two lines, the check written to
-    the template's rule (its own example, joining lines first) passes through the runner `sdlc.py
-    accept` uses, and the single-line grep of the same phrase fails: the rule does what it says."""
+    """289 R15, 652 R1: on a prose file whose phrase a rewrap split across two lines, the check
+    written to the template's rule (its own phrase example, whitespace a class) passes through the
+    runner `sdlc.py accept` uses, and the single-line grep of the same phrase fails: the rule does
+    what it says."""
     template = (ROOT / "templates" / "checks.md").read_text(encoding="utf-8")
-    rule = next(ln for ln in template.splitlines() if "joins lines first" in ln)
-    example = re.search(r"\((tr .+?)\)", rule).group(1)
+    rule = next(ln for ln in template.splitlines() if "a rewrap can split" in ln)
+    example = re.search(r"`(grep -qzE .+?)`", rule).group(1)
     phrase = "a phrase that wraps"
-    joined = example.replace("<file>", "NOTES.md").replace("…", phrase)
+    joined = example.replace("<file>", "NOTES.md").replace(
+        "a[[:space:]]+b", phrase.replace(" ", "[[:space:]]+")
+    )
     root = _repo(tmp_path)
     (root / "NOTES.md").write_text("- This is a phrase that\n  wraps across two lines.\n", "utf-8")
     _git(root, "add", "NOTES.md")

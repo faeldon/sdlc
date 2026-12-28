@@ -136,7 +136,7 @@ following the spec into the suite (the process doc's *Acceptance*). Start the fi
 <Why only a revert could fail it, in a sentence.>
 
 ```sh
-<the command, asserting inside itself: grep -q, test, a script's exit code. A check pinning prose greps a short token, or joins lines first (tr -s '[:space:]' ' ' < <file> | grep -qF '…'), so a rewrap can't fail it>
+<the command, asserting inside itself: grep -q, test, a script's exit code. A check pinning prose greps a short token, `grep -qF 'token' <file>`; a phrase a rewrap can split, `grep -qzE 'a[[:space:]]+b' <file>`; or an absence, `grep -cF 'x' <file> | grep -qx 0`, which fails on a renamed file where a negated grep passes>
 ```
 ````
 
@@ -148,6 +148,12 @@ change underneath and takes in its diff too, so the check fails as stacked. For 
 `git diff --quiet "$SDLC_BASE" -- <file>`. To try a check by hand, set the value first:
 `SDLC_BASE=$(git merge-base HEAD <base>) sh -c '…'`. Keep the quotes: unset and unquoted,
 `$SDLC_BASE` vanishes, and `git diff` compares against the index instead and passes silently.
+
+The factory runs a change's acceptance checks before the landing, unattended, only when the
+read-only list passes every command in them; otherwise the person runs them, behind a prompt. So
+write each in one of the shapes above. A check the list refuses is sent back to you in the same
+round (the loop's `fix`), unless it names `"$SDLC_BASE"`, with the list's reason: rewrite it in a
+shape the list passes, or say in your report why no such shape can prove it.
 
 ## Decisions that aren't yours
 

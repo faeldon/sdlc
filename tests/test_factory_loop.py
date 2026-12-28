@@ -3384,3 +3384,167 @@ def test_a_decided_before_build_step_leaves_the_persons_steps(tmp_path, capsys, 
         path.write_text(text.replace(line, ticked), encoding="utf-8")
     want = ["R4: create the tables, the admin"] if listed else []
     assert factory.person_steps(folder) == want
+
+
+# ---------------------------------------------------------------- checks off the list (652)
+
+
+JOINED = "tr -s '[:space:]' ' ' < README.md | grep -qF 'a b'"
+ON_LIST = "grep -qF 'repo' README.md"
+ON_BASE = 'git diff --quiet "$SDLC_BASE" -- README.md'
+
+
+def _checks_md(root: Path, *checks: tuple[str, str]) -> None:
+    """Change 008's `checks.md`, one section a `(name, command)`."""
+    sections = "".join(f"## {n}\n\nOnly a revert.\n\n```sh\n{c}\n```\n\n" for n, c in checks)
+    (root / ".sdlc" / "work" / NAME / "checks.md").write_text(f"# Checks\n\n{sections}", "utf-8")
+
+
+def _off_list_lines(root: Path, n: int) -> list[dict]:
+    path = factory.off_list_path(root / ".sdlc" / "work" / NAME, n)
+    return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
+
+
+def test_snapshot_records_the_checks_the_read_only_list_refuses(tmp_path, capsys) -> None:
+    """652 R4: `snapshot` writes `build/round-<N>.off-list.md`, vouched, naming each check the
+    read-only list refuses with its command and why, leaving out an on-list check and one naming
+    `"$SDLC_BASE"`; a rewrite onto the list removes it, as does a `checks.md` that won't read."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    _checks_md(root, ("Joined", JOINED), ("Token", ON_LIST), ("Unchanged", ON_BASE))
+    _build_report(root, 1)
+    code, out = _run(capsys, factory.cmd_snapshot, root, "008", 1)
+    assert code == 0 and out["off_list"] == ["Joined"], out
+    [line] = _off_list_lines(root, 1)
+    assert (line["name"], line["command"]) == ("Joined", JOINED)
+    assert line["why"] == "`<` outside single quotes", line
+    record = factory.off_list_path(folder, 1)
+    assert factory.vouched(root, folder, record)
+    _checks_md(root, ("Joined", "grep -qzE 'a[[:space:]]+b' README.md"), ("Unchanged", ON_BASE))
+    code, out = _run(capsys, factory.cmd_snapshot, root, "008", 1)
+    assert code == 0 and out["off_list"] == [] and not record.exists(), out
+    _checks_md(root, ("Joined", JOINED))
+    _run(capsys, factory.cmd_snapshot, root, "008", 1)
+    assert record.is_file()
+    (folder / "checks.md").write_text("# Checks\n\n## No block\n\nNothing to run.\n", "utf-8")
+    code, out = _run(capsys, factory.cmd_snapshot, root, "008", 1)
+    assert code == 0 and not record.exists(), "a checks.md that won't read is never a refusal"
+
+
+def test_an_off_list_check_reads_fix_before_the_gate_and_after_it(tmp_path, capsys) -> None:
+    """652 R5: an unreviewed round whose vouched off-list record names a check reads `fix`, the
+    check in `off_list`, before its gate has run and with a green gate on record."""
+    root = _change(tmp_path)
+    _gate_config(root, "true")
+    _checks_md(root, ("Joined", JOINED))
+    _build_report(root, 1)
+    _run(capsys, factory.cmd_snapshot, root, "008", 1)
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["round"]) == ("fix", 1), out
+    [named] = out["off_list"]
+    assert (named["name"], named["command"]) == ("Joined", JOINED) and named["why"], named
+    root = _change(tmp_path / "green")
+    _gate_config(root, "true")
+    _build_report(root, 1)
+    assert _gate(root, capsys)[1]["verdict"] == "PASS"
+    _checks_md(root, ("Joined", JOINED))
+    _run(capsys, factory.cmd_snapshot, root, "008", 1)
+    out = _verdicts(root, capsys)
+    assert out["next"] == "fix" and out["gate"]["current"] == "PASS", out
+
+
+@pytest.mark.parametrize("hand", [False, True])
+def test_checks_on_the_list_or_naming_the_base_read_gate(tmp_path, capsys, hand) -> None:
+    """652 R5, R7: on-list checks and one naming `"$SDLC_BASE"` leave the loop at `gate`, and so
+    does an off-list record the script didn't write: it reads as none."""
+    root = _change(tmp_path)
+    _gate_config(root, "true")
+    _checks_md(root, ("Token", ON_LIST), ("Unchanged", ON_BASE))
+    _build_report(root, 1)
+    _run(capsys, factory.cmd_snapshot, root, "008", 1)
+    if hand:
+        line = json.dumps({"name": "Joined", "command": JOINED, "why": "by hand"})
+        path = factory.off_list_path(root / ".sdlc" / "work" / NAME, 1)
+        path.write_text(line + "\n", encoding="utf-8")
+    out = _verdicts(root, capsys)
+    assert out["next"] == "gate" and out["off_list"] == [], out
+
+
+def test_an_off_list_check_is_told_once_and_the_run_goes_on(tmp_path, capsys, claude) -> None:
+    """652 R6: `agent --task fix` sends the `checks` part naming the check and the list's why, with
+    no gate part while the gate isn't red; once the report is filed the check is told, vouched,
+    and `verdicts` reads on, though the check is still off the list. An edited command still off
+    the list is told again."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    _gate_config(root, "true")
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 0, out
+    _checks_md(root, ("Joined", JOINED))
+    _run(capsys, factory.cmd_snapshot, root, "008", 1)
+    [named] = _verdicts(root, capsys)["off_list"]
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "fix", None, None)
+    assert code == 0 and out.get("told") == ["Joined"], out
+    argv = claude()[-1]["argv"]
+    prompt = argv[argv.index("-p") + 1]
+    assert "Joined" in prompt and named["why"] in prompt, prompt
+    assert "The gate failed" not in prompt, prompt
+    told = folder / factory.CHECKS_TOLD
+    assert factory.vouched(root, folder, told)
+    _run(capsys, factory.cmd_snapshot, root, "008", 1)
+    assert factory.off_list_path(folder, 1).is_file(), "still off the list"
+    out = _verdicts(root, capsys)
+    assert out["next"] == "gate" and out["off_list"] == [], out
+    _checks_md(root, ("Joined", JOINED.replace("'a b'", "'a c'")))
+    _run(capsys, factory.cmd_snapshot, root, "008", 1)
+    assert _verdicts(root, capsys)["next"] == "fix", "a new command is told again"
+
+
+def test_a_red_gate_and_an_off_list_check_are_one_fix(tmp_path, capsys, claude) -> None:
+    """652 R5, R6: a red gate with an untold off-list check is one `fix`, its prompt both parts."""
+    root = _change(tmp_path)
+    _gate_config(root, "exit 3")
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 0, out
+    _checks_md(root, ("Joined", JOINED))
+    _run(capsys, factory.cmd_snapshot, root, "008", 1)
+    assert _verdicts(root, capsys)["next"] == "fix"
+    _gate(root, capsys)
+    out = _verdicts(root, capsys)
+    assert out["next"] == "fix" and out["gate"]["current"] == "FAIL" and out["off_list"], out
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "fix", None, None)
+    assert code == 0 and out.get("told") == ["Joined"], out
+    argv = claude()[-1]["argv"]
+    prompt = argv[argv.index("-p") + 1]
+    assert "The gate failed on round 1" in prompt and "Joined" in prompt, prompt
+
+
+def test_a_failed_fix_tells_nothing(tmp_path, capsys, claude, monkeypatch) -> None:
+    """652 R6: a fix whose session fails records no told line, so the loop names `fix` again."""
+    root = _change(tmp_path)
+    _gate_config(root, "true")
+    _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    _checks_md(root, ("Joined", JOINED))
+    _run(capsys, factory.cmd_snapshot, root, "008", 1)
+    monkeypatch.setenv("FAKE_CLAUDE_EXIT", "1")
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "fix", None, None)
+    assert code == 1, out
+    assert not (root / ".sdlc" / "work" / NAME / factory.CHECKS_TOLD).exists()
+    assert _verdicts(root, capsys)["next"] == "fix"
+
+
+def test_a_restarted_run_is_told_its_off_list_checks_again(tmp_path, capsys) -> None:
+    """652 R6: a restart starts a fresh builder session, so a check told before the restart's round
+    is told again."""
+    root = _change(tmp_path, stage="test")
+    folder = _escalated(root)
+    _checks_md(root, ("Joined", JOINED))
+    assert factory.record_told(root, folder, 3, [("Joined", JOINED)])
+    code, out = _restart(root, capsys)
+    assert code == 0, out
+    _build_report(root, 4)
+    _run(capsys, factory.cmd_snapshot, root, "008", 4)
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["round"]) == ("fix", 4), out
+    assert factory.record_told(root, folder, 4, [("Joined", JOINED)])
+    assert _verdicts(root, capsys)["next"] != "fix"

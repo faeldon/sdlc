@@ -604,6 +604,11 @@ def _spec_notes(c: Case) -> str:
     return c.task(_state(next="spec"), "spec", "spec-writer")
 
 
+# A check the read-only list refuses (652 R6), as `verdicts` gives it in `off_list`.
+OFF_LIST = [{"name": "Joined", "command": "tr -s '[:space:]' ' ' < README.md |\n  grep -qF 'a b'",
+             "why": "`<` outside single quotes"}]  # fmt: skip
+
+
 def _autopilot(c: Case, task: str, state: dict, role: str) -> str:
     """`task`'s prompt as `agent` sends it under autopilot: its own, then the autopilot part."""
     return c.task(state, task, role) + "\n\n" + factory.autopilot_part(task, ".sdlc/SDLC.md")
@@ -628,6 +633,9 @@ CASES: dict[str, Callable[[Case], str]] = {
     "build-skip": _build_skip,
     "build-report-again": _build_report_again,
     "fix": lambda c: c.task(_state(next="fix", round=2), "fix", "builder"),
+    "fix-checks": lambda c: c.task(
+        _state(next="fix", round=2, gate={"current": "FAIL"}, off_list=OFF_LIST), "fix", "builder"
+    ),
     "review": lambda c: c.task(_state(next="review", missing=["code"]), "review", "code"),
     "review-upgraded": lambda c: c.task(
         _state(next="review", round=2, missing=["code"], upgraded=UPGRADE), "review", "code"

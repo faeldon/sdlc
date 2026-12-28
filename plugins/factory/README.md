@@ -857,6 +857,11 @@ build against the spec, and against the plan when there is one.
 - **Weighed before reworked.** After each round with a `CHANGES` verdict, the `arbiter` weighs
   every `- CHANGE:` against the code and keeps or drops it, with why. The builder reworks only what
   it keeps; `/sdlc:ship` shows what it dropped.
+- **Checks written to run unattended.** After every builder report, `factory.py snapshot` also
+  records the acceptance checks the read-only list refuses, but one naming `"$SDLC_BASE"`, in
+  `build/round-<N>.off-list.md`. The loop's `fix` sends them to the builder once a check, before
+  the gate, to rewrite in a shape the list passes or say in its report why none can; a check still
+  off the list after that is held by the precheck for the person, as before.
 - **Later rounds read the rework.** After every builder report, `factory.py snapshot` hashes what
   the build left, so a reviewer back for round 2 reads the paths the rework changed and the kept
   changes, never raises a settled point again, and files a problem in code the change didn't
@@ -1001,7 +1006,7 @@ you shows in Needs you on the board and in `/sdlc:status`.
 | --- | --- | --- | --- |
 | `build` | `build` | the builder's report, `build/round-<N>.md` | `AGENT_TIMEOUT` |
 | `gate` | `build` | the gate's attempt, green, red, or a busy answer that parks it | `GATE_TIMEOUT` (30 minutes) plus `SLOT_WAIT` (an hour) |
-| `fix` | `build` | the builder's fix, gated again; a third red gate in a round is a `stop` | `AGENT_TIMEOUT`, twice a round |
+| `fix` | `build` | the builder's fix, gated again; a third red gate in a round is a `stop`; it also answers the round's checks off the read-only list, before the gate, once a check | `AGENT_TIMEOUT`, twice a round |
 | `review` | `build` | every reviewer's reply for the round | `AGENT_TIMEOUT`, the reviewers together |
 | `arbitrate` | `build` | the arbiter's `verified.md` | `AGENT_TIMEOUT` |
 | `rework` | `build` | the builder's report for the next round | `AGENT_TIMEOUT`, and the round limit |
@@ -1400,11 +1405,17 @@ sets a session's effort.
   build/round-<N>.directed.md   DIRECTED: lines, each direction (R<k>) or answer asked again
                                 (D<k>) sent to the builder in round N; read only while the
                                 records ledger vouches for it
+  build/round-<N>.off-list.md   one JSON line a check the read-only list refuses, its name,
+                                command and why, none naming "$SDLC_BASE": written by snapshot,
+                                removed when none is; read only while the ledger vouches for it
   build/round-<N>.gate.md       opens GATE: PASS or GATE: FAIL, then each attempt of the gate;
                                 read only while the records ledger vouches for it, as every
                                 landing gate, build and accept record is
   build/gate.md                 the gate run by hand (sdlc.py gate), in a round gate's shape, its
                                 line in the records ledger; read only while it vouches for it
+  runs/checks-told              TOLD: <round> <digest> lines, each off-list check a fix told
+                                the builder, by its name and command; vouched, and read from the
+                                newest restart's round on, so a fresh session is told again
   runs/parked.md                PARKED: gate, then what is held, by whom, since, the retry, the
                                 deadline and the attempts: a busy host's park, vouched as a gate
                                 record is, removed by the next attempt that isn't busy; or
@@ -2040,7 +2051,8 @@ its acceptance checks and skills' cases (`accept`, `cases` and `cases --skip`, n
 each recording its step before the commit; the loop runs `accept` itself only as stacked and
 cleared, and the approver's judgement of changed checks, `agent --task land-checks`), and the same
 checks cleared before a change leaves its build (`precheck`, run only when every command is on the
-read-only list, else held, an attempt recorded either way and never a landing step, so the
+read-only list, else held, though most such checks are told to the builder first, `fix`, and
+rewritten onto it; an attempt recorded either way and never a landing step, so the
 landing's question shows them passed, carries no risk signal for them, and runs them only again as
 stacked); for the eval and the
 review, which bugs escaped and through which diff

@@ -15,5 +15,5 @@
 <Why only a revert could fail it, in a sentence.>
 
 ```sh
-<the command, asserting inside itself: grep -q, test, a script's exit code. A check pinning prose greps a short token, or joins lines first (tr -s '[:space:]' ' ' < <file> | grep -qF '…'), so a rewrap can't fail it>
+<the command, asserting inside itself: grep -q, test, a script's exit code. A check pinning prose greps a short token, `grep -qF 'token' <file>`; a phrase a rewrap can split, `grep -qzE 'a[[:space:]]+b' <file>`; or an absence, `grep -cF 'x' <file> | grep -qx 0`, which fails on a renamed file where a negated grep passes>
 ```

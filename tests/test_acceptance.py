@@ -476,14 +476,16 @@ def test_merge_base_checks_are_warned_never_refused(repo: Path, capsys) -> None:
         ("grep -qF 'reopen a draft' scripts/sdlc.py", False),
         ("echo README.md | grep -qF 'reopen a draft'", False),
         ("grep -qF 'reopen a draft", False),
+        ("grep -qzE 'reopen[[:space:]]+a[[:space:]]+draft' README.md", False),
     ],
 )
 def test_a_phrase_grepped_line_by_line_in_a_doc_is_warned(
     repo: Path, capsys, command: str, warned: bool
 ) -> None:
     """605: a check that greps a phrase of two or more words in a `.md` file without first joining
-    the file's whitespace gets one warning, naming the fix, `tr -s '[:space:]' ' '`; a one-word
-    grep, a grep of a file that isn't `.md`, or one that reads the file joined is not warned.
+    the file's whitespace gets one warning, naming the fix, the whole-file `grep -qzE` with
+    whitespace as a class (652 R9); a one-word grep, a grep of a file that isn't `.md`, or one
+    that reads the file joined or whole is not warned.
     Like the `merge-base` warning it is never a problem: `accept` judges the check by its exit."""
     _git(repo, "checkout", "-q", "-b", NAME)
     _write(repo, _checks(_check("Phrase", command)))
@@ -494,9 +496,22 @@ def test_a_phrase_grepped_line_by_line_in_a_doc_is_warned(
         return
     [warning] = found["warnings"]
     assert warning.startswith("checks.md: ## Phrase: "), warning
-    assert "tr -s '[:space:]' ' '" in warning and "rewrap" in warning, warning
+    assert "grep -qzE 'a[[:space:]]+b' <file>" in warning and "rewrap" in warning, warning
+    assert "tr -s" not in warning, warning
     code, out = _cmd(capsys, sdlc.cmd_checks, repo)
     assert code == 0 and out["warnings"] == [warning], out
+
+
+def test_the_phrase_warnings_shape_passes_the_read_only_list() -> None:
+    """652 R9: the fix the phrase warning names is a shape the factory's precheck runs unattended,
+    so a builder taking the warning's advice writes a check no person has to run."""
+    path = ROOT / "plugins" / "factory" / "scripts" / "factory.py"
+    spec = importlib.util.spec_from_file_location("factory_phrase", path)
+    factory = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(factory)
+    shape = sdlc.PHRASE_GREP_WARNING.rsplit(", ", 1)[1].replace("<file>", "README.md")
+    assert shape.startswith("grep "), shape
+    assert factory.landing.read_only_command(shape, ROOT) is None, shape
 
 
 def test_a_check_with_both_shapes_gets_one_warning_naming_both(repo: Path) -> None:
@@ -506,7 +521,7 @@ def test_a_check_with_both_shapes_gets_one_warning_naming_both(repo: Path) -> No
     both = f"{MERGE_BASE_CHECK} && grep -qF 'reopen a draft' README.md"
     _write(repo, _checks(_check("Both", both)))
     [warning] = _read(repo)["warnings"]
-    assert "git merge-base" in warning and "tr -s '[:space:]' ' '" in warning, warning
+    assert "git merge-base" in warning and "grep -qzE 'a[[:space:]]+b'" in warning, warning
 
 
 # ---------------------------------------------------------------- 529: the limit, and running out

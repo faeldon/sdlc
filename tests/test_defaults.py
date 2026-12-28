@@ -296,6 +296,49 @@ def test_the_factory_builder_starts_checks_from_the_same_text_as_the_template() 
     assert f"````markdown\n{_text('templates/checks.md')}````" in builder
 
 
+def _check_shapes() -> list[str]:
+    """Each backticked command in `templates/checks.md`'s `sh` block prompt, `<file>` as it is."""
+    block = re.search(r"```sh\n(.*?)\n```", _text("templates/checks.md"), re.DOTALL)
+    assert block, "templates/checks.md has no sh block"
+    return re.findall(r"`([^`\n]+)`", block.group(1))
+
+
+def test_the_checks_templates_shapes_pass_the_read_only_list() -> None:
+    """652 R1: every shape the template prescribes is one the factory's precheck runs unattended,
+    so a builder following it writes a check no person has to run; none is a `tr` pipeline."""
+    path = ROOT / "plugins" / "factory" / "scripts" / "factory.py"
+    spec = importlib.util.spec_from_file_location("factory_shapes", path)
+    factory = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(factory)
+    shapes = [s.replace("<file>", "README.md") for s in _check_shapes()]
+    assert len(shapes) >= 3, shapes
+    for shape in shapes:
+        assert "tr " not in shape, shape
+        assert factory.landing.read_only_command(shape, ROOT) is None, shape
+
+
+def test_the_prescribed_check_shapes_behave(tmp_path: Path) -> None:
+    """652 R2: on the grep this platform has (BSD here, GNU on CI's Linux), the phrase shape finds a
+    phrase a rewrap split and fails without it, and the absence shape fails on a file holding the
+    token and on a missing one, where a negated grep passes."""
+    shapes = _check_shapes()
+    [phrase] = [s for s in shapes if "-qzE" in s]
+    [absent] = [s for s in shapes if s.startswith("grep -cF")]
+    (tmp_path / "split.md").write_text("one a\nb two\n", encoding="utf-8", newline="\n")
+    (tmp_path / "plain.md").write_text("one a c b\n", encoding="utf-8", newline="\n")
+    (tmp_path / "held.md").write_text("an x here\n", encoding="utf-8", newline="\n")
+    (tmp_path / "clean.md").write_text("nothing\n", encoding="utf-8", newline="\n")
+
+    def runs(command: str, file: str) -> bool:
+        argv = ["sh", "-c", command.replace("<file>", file)]
+        return subprocess.run(argv, cwd=tmp_path, capture_output=True).returncode == 0
+
+    assert runs(phrase, "split.md") and not runs(phrase, "plain.md")
+    assert runs(absent, "clean.md")
+    assert not runs(absent, "held.md") and not runs(absent, "missing.md")
+    assert runs("! grep -q 'x' missing.md", "missing.md"), "why `! grep` isn't prescribed"
+
+
 # This repo's own answers to the guides it ships. Only what is this plugin's alone lives there:
 # every block sits under a heading the guide has, so a reader can place it, and none restates the
 # guide's block word for word, which would only be a copy waiting to drift. An improvement any

@@ -4230,6 +4230,12 @@ READ_ONLY_REFUSALS = [
     ("cat README.md # see (this)", "("),
     ("cat README.md # one; two", "`two`"),
     ("cat README.md # not /etc/passwd", "/etc/passwd"),
+    # 652 R7: a check naming `"$SDLC_BASE"` stays the person's to run.
+    ('git diff --quiet "$SDLC_BASE" -- README.md', "$"),
+    # 652 R10: the shapes builders wrote before the template prescribed on-list ones stay refused.
+    ("tr -s '[:space:]' ' ' < README.md | grep -qF 'a b'", "<"),
+    ("! grep -q x README.md", "`!`"),
+    ('cat "$(git rev-parse --show-toplevel)/README.md"', "$"),
 ]
 
 

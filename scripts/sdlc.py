@@ -2108,7 +2108,7 @@ MERGE_BASE_WARNING = (
 # (605): warned, never refused.
 PHRASE_GREP_WARNING = (
     "greps a phrase in a .md file line by line, so a rewrap can fail it, or, negated, it can't "
-    "fail: join the file's whitespace first, tr -s '[:space:]' ' ' < <file> | grep -qF '…'"
+    "fail: grep the file whole, its whitespace a class, grep -qzE 'a[[:space:]]+b' <file>"
 )
 # A `grep` option taking the next word as its value, so it is never read as a pattern or a file.
 GREP_VALUE_OPTIONS = {"-e", "-f", "-m", "-A", "-B", "-C", "-d", "-D", "--regexp", "--file",

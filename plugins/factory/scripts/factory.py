@@ -5590,7 +5590,8 @@ def cmd_snapshot(root: Path, ident: str, n: int) -> int:
     land (`landing._unlanded()`, 415), a gate's output the base ignores. A file in the change's
     folder, never a commit, a stash or anything under `.git/`. The build is whole once this is
     written, so a green `check` that ran on it is then taken as the round's gate attempt, `gate`
-    in what it prints saying so, or why not (`take_check()`, 559)."""
+    in what it prints saying so, or why not (`take_check()`, 559); and the round's checks off the
+    read-only list are recorded then, named in `off_list` (`record_off_list()`, 652 R4)."""
     folder, refusal = find_change(root, ident)
     if refusal:
         return emit({"refusals": [refusal]}, 1)
@@ -5604,7 +5605,7 @@ def cmd_snapshot(root: Path, ident: str, n: int) -> int:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("".join(lines), encoding="utf-8", newline="\n")
     out = {"change": folder.name, "snapshot": path.relative_to(root).as_posix(),
-           "paths": len(lines)}  # fmt: skip
+           "paths": len(lines), "off_list": record_off_list(root, folder, n)}  # fmt: skip
     if (gate := take_check(root, folder, n, base)) is not None:
         out["gate"] = gate
     return emit(out)
@@ -5618,6 +5619,81 @@ def cmd_snapshot(root: Path, ident: str, n: int) -> int:
 )
 def cli_snapshot(root: Path, args) -> int:
     return cmd_snapshot(root, args.id, args.round)
+
+
+# A check naming the change's base stays the person's to run, never told to the builder (652 R7):
+# no shape the read-only list passes can say what it says.
+NAMES_BASE_RE = re.compile(r"\$\{?SDLC_BASE\b")
+# The off-list checks the builder was told (652 R6), one `TOLD: <round> <digest>` line each,
+# vouched: `check_digest()` of the check's name and command.
+CHECKS_TOLD = Path("runs") / "checks-told"
+TOLD_RE = re.compile(r"^TOLD: (\d+) ([0-9a-f]{16})\s*$")
+
+
+def off_list_path(folder: Path, n: int) -> Path:
+    """Round `n`'s record of the checks the read-only list refuses (652 R4), beside its gate's."""
+    return folder / "build" / f"round-{n}.off-list.md"
+
+
+def check_digest(name: str, command: str) -> str:
+    """One acceptance check's identity for its told line: its name and its command, hashed."""
+    return hashlib.sha256(f"{name}\0{command}".encode()).hexdigest()[:16]
+
+
+def off_list_checks(root: Path, folder: Path) -> list[dict] | None:
+    """Each of change `folder`'s acceptance checks `landing.read_only_command()` refuses, as the
+    precheck judges it, read through `sdlc.py checks` as `check_warnings()` reads them, with
+    `name`, `command` and the list's `why`, but one naming `"$SDLC_BASE"` (`NAMES_BASE_RE`).
+    [] with no `checks.md`; None when the call fails, which is never a refusal."""
+    if not (folder / "checks.md").is_file():
+        return []
+    code, found, _ = _sdlc(["checks", folder.name], root)
+    if code or found is None:
+        return None
+    out = []
+    for check in found.get("checks") or []:
+        command = str(check.get("command") or "")
+        if NAMES_BASE_RE.search(command):
+            continue
+        if why := landing.read_only_command(command, root):
+            out.append({"name": check.get("name"), "command": command,
+                        "why": _placeholders(" ".join(why.split()), root)})  # fmt: skip
+    return out
+
+
+def record_off_list(root: Path, folder: Path, n: int) -> list[str]:
+    """Write round `n`'s off-list record, vouched, one JSON line a check `off_list_checks()`
+    gives, and return their names; with none, or checks that can't be read, remove any record
+    of the round instead, so the loop reads none and goes on as before (652 R4)."""
+    path = off_list_path(folder, n)
+    found = off_list_checks(root, folder) or []
+    text = "".join(json.dumps(c, ensure_ascii=False) + "\n" for c in found)
+    if found:
+        try:
+            _vouch(root, folder, path, text)
+        except OSError:
+            found = []
+    if not found:
+        path.unlink(missing_ok=True)
+        return []
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return [c["name"] for c in found]
+
+
+def record_told(root: Path, folder: Path, n: int, checks: list[tuple[str, str]]) -> bool:
+    """Add a told line for round `n` to `runs/checks-told` for each `(name, command)`, vouched,
+    and say whether it was written (652 R6). A file the ledger doesn't vouch for is written anew."""
+    path = folder / CHECKS_TOLD
+    old = path.read_text(encoding="utf-8") if vouched(root, folder, path) else ""
+    text = old + "".join(f"TOLD: {n} {check_digest(name, cmd)}\n" for name, cmd in checks)
+    try:
+        _vouch(root, folder, path, text)
+    except OSError:
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return True
 
 
 def gate_path(folder: Path, n: int) -> Path:
@@ -9513,7 +9589,7 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
         "build": {"first": "", "restart": "before rel archive round", "restart-words": "words",
                   "upgraded": "decision answer round rel", "autopilot": "policy",
                   "skip": "skippable", "report-again": "round"},
-        "fix": {"main": "round rel"},
+        "fix": {"main": "round rel", "checks": "rel checks"},
         "review": {"main": "round", "upgraded": "decision", "reworked": "reworked kept settled",
                    "directed": "directions",
                    "raise-again": "", "handed": "handed", "earlier": "before nits",
@@ -11440,11 +11516,17 @@ def _task_prompt(
         return prompt, folder / "build" / "round-1.md", False
     if task == "fix":
         # Added to the round's report, as an answer before review is: the round isn't reviewed.
-        return (
-            prompt_part("fix", "main", round=rnd, rel=rel),
-            folder / "build" / f"round-{rnd}.md",
-            True,
-        )
+        # Sent the red gate's record, the checks off the read-only list (652 R6), or both.
+        off = state.get("off_list") or []
+        parts = []
+        if not off or (state.get("gate") or {}).get("current") == "FAIL":
+            parts.append(prompt_part("fix", "main", round=rnd, rel=rel))
+        if off:
+            checks = "; ".join(
+                f"{c['name']}, `{' '.join(c['command'].split())}`: {c['why']}" for c in off
+            )
+            parts.append(prompt_part("fix", "checks", rel=rel, checks=checks))
+        return "\n\n".join(parts), folder / "build" / f"round-{rnd}.md", True
     if task == "review":
         if role not in state["missing"]:
             return f"{role} isn't among round {rnd}'s missing reviewers: {state['missing']}"
@@ -12021,7 +12103,9 @@ def cmd_agent(
     reply either: its row is always recorded, marked `stopped`, and a build-loop step at `stage:
     build` leaves the vouched `runs/stopped-by-person.md` (`person_stop()`). A session of a role
     that edits (`EDITS_ROLES`) that changed a `WATCHED` file is a `problem` naming it, its reply
-    filed, with the vouched `runs/edited.md` (`session_edits()`)."""
+    filed, with the vouched `runs/edited.md` (`session_edits()`). A filed `fix` that was sent the
+    round's off-list checks adds their told lines to the vouched `runs/checks-told`
+    (`record_told()`, 652 R6), named in `told`."""
     state, refusal = run_state.loop_state(root, ident, None)
     if refusal:
         return emit({"refusals": [refusal]}, 1)
@@ -12388,6 +12472,11 @@ def cmd_agent(
     m = re.fullmatch(r"round-(\d+)\.md", target.name) if sent and _builds(task, role) else None
     if m and record_directed(root, folder, int(m.group(1)), sent):
         out["directed"] = sent
+    # The off-list checks the fix was sent, told once to this session (652 R6).
+    told = (state.get("off_list") or []) if task == "fix" else []
+    pairs = [(c["name"], c["command"]) for c in told]
+    if told and record_told(root, folder, state["round"], pairs):
+        out["told"] = [c["name"] for c in told]
     # What the session ran, from its own stream, beside the reply that owes evidence for it: a
     # record that can't be written is noted in `runs/unrecorded`, and the reply stops (280).
     if role in evidence.EVIDENCE_ROLES and evidence.evidence_record(folder, target) is not None:

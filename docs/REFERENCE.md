@@ -2057,12 +2057,14 @@ train has it stacked, the commit below its own, which the factory passes as
 variable is unset. A check that compares with where the change began names `"$SDLC_BASE"`; one
 whose command names `merge-base` is warned about (the `warnings` of `checks`, `accept` and the
 landing's question) and runs as before, as is one that greps a phrase of two or more words in a
-`.md` file line by line, which a rewrap fails or, negated, can't fail: join the file's whitespace
-first, `tr -s '[:space:]' ' ' < <file> | grep -qF '…'`. `/sdlc:ship` lists them after the gate, shows each
+`.md` file line by line, which a rewrap fails or, negated, can't fail: grep the file whole, its
+whitespace a class, `grep -qzE 'a[[:space:]]+b' <file>`. `/sdlc:ship` lists them after the gate, shows each
 command, then runs `accept`, which no skill and no setup allow rule ever pre-approves: an agent may
 have written them, so a person sees them and answers the prompt. A factory build differs: its
 `precheck` runs a change's acceptance checks under the build's yes, only when every command is on the
-read-only list, and holds them for the landing otherwise (`plugins/factory/README.md`). Checks
+read-only list, and holds them for the landing otherwise (`plugins/factory/README.md`); a check
+off the list, but one naming `"$SDLC_BASE"`, is first sent back to its builder in the round, to
+rewrite in a shape the list passes, as `templates/checks.md` prescribes. Checks
 that passed there, on the build as it stands, are no risk signal at the landing, so they alone
 never keep a batch from approving itself; the train still runs them again as stacked. A failing
 check stops ship like a failing gate. The file reaches history and the change's issue with the folder; a check that can't

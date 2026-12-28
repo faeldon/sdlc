@@ -1,0 +1,5 @@
+The gate failed on round 2: read .sdlc/work/008-reopen-drafts/build/round-2.gate.md, fix what it shows, then report.
+
+These acceptance checks in .sdlc/work/008-reopen-drafts/checks.md hold a command the read-only list refuses, so the factory can't run them before the landing and the person must: Joined, `tr -s '[:space:]' ' ' < README.md | grep -qF 'a b'`: `<` outside single quotes. Rewrite each in a shape the list passes (your guidance's shapes for checks.md), or say in your report why no such shape can prove it; then report.
+
+A full run of the suite, when you want one, is `uv run --quiet --script <factory-script> check 008`: it waits for a gate slot.

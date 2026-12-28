@@ -21,10 +21,12 @@ whose session couldn't run its commands for the machine's room, never counted, 4
 `precheck` has recorded an attempt on the build as it stands, `prechecked()`, 308), the vouched
 answered records (`build/round-<N>.answered.md`) and the vouched
 directed records (`build/round-<N>.directed.md`, each direction of the person's and each answer a
-builder asked again, as sent), and the clock only for a park, as `now`, which its caller may give
-(222 R7); and git alone for whether the checkout changes the register (`register_problems()`,
-412). It writes nothing, and runs no process but the `git` calls `factory._git` makes for it:
-never `claude`, never a host's command.
+builder asked again, as sent), the vouched off-list record of the built round
+(`build/round-<N>.off-list.md`) and the vouched told lines (`runs/checks-told`) that say which of
+its checks the builder's session was already sent (`_off_list()`, 652), and the clock only for
+a park, as `now`, which its caller may give (222 R7); and git alone for whether the checkout
+changes the register (`register_problems()`, 412). It writes nothing, and runs no process but
+the `git` calls `factory._git` makes for it: never `claude`, never a host's command.
 
 The line between here and `factory.py` is a rule `tests/test_modules.py` holds: a function lives
 here when it is `loop_state` or only code here calls it; anything `factory.py` or `landing.py`
@@ -43,6 +45,7 @@ file loads, so nothing evaluated at load may read it.
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import datetime
 from pathlib import Path
@@ -305,6 +308,8 @@ def loop_state(
     out["directions"] = [d for d in factory.read_directions(folder) if d["id"] not in sent]
     out["again"] = _reanswered(root, folder, ledger, built) if unreviewed else []
     out["directing"] = [d["id"] for d in out["directions"]] + [a["id"] for a in out["again"]]
+    # The checks the precheck would hold, untold to this session (652 R5).
+    out["off_list"] = _off_list(root, folder, built, session) if unreviewed else []
     if gate and unreviewed and gate["current"] == "FAIL" and gate["fails"] > factory.GATE_FIXES:
         problems.append(
             f"the gate failed {gate['fails']} times in round {built}: exit {gate['exit']}"
@@ -461,6 +466,9 @@ def loop_state(
         # A build no review has started on is sent the person's words first; a red gate's fix
         # carries them itself (273 R4, R6).
         out["next"], out["round"] = "direct", built
+    elif unreviewed and out["off_list"]:
+        # Rewritten before the gate and the review read them (652 R5); a red gate's fix with them.
+        out["next"], out["round"] = "fix", built
     elif waiting and park and now < factory._stamp_time(park["retry"]):
         out["next"], out["round"] = "parked", built
     elif waiting:
@@ -535,6 +543,32 @@ def _reanswered(root: Path, folder: Path, ledger: list[dict], built: int) -> lis
         if d is not None and d["id"] not in told:
             found.setdefault(d["id"], {"id": d["id"], "answer": d["answer"]})
     return list(found.values())
+
+
+def _off_list(root: Path, folder: Path, built: int, session: int) -> list[dict]:
+    """The checks round `built`'s vouched off-list record names (`factory.off_list_path()`, 652
+    R5), each `{"name", "command", "why"}`, but those a vouched told line of the builder's session,
+    from round `session` on, names by name and command: a restart's fresh session is told again.
+    [] with no record, or one the ledger doesn't vouch for; a line that won't parse is skipped."""
+    path = factory.off_list_path(folder, built)
+    if not path.is_file() or not factory.vouched(root, folder, path):
+        return []
+    told_path = folder / factory.CHECKS_TOLD
+    told = set()
+    if factory.vouched(root, folder, told_path):
+        for line in told_path.read_text(encoding="utf-8").splitlines():
+            if (m := factory.TOLD_RE.match(line)) and int(m.group(1)) >= session:
+                told.add(m.group(2))
+    found = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            check = json.loads(line)
+            name, command, why = str(check["name"]), str(check["command"]), str(check["why"])
+        except (ValueError, TypeError, KeyError):
+            continue
+        if factory.check_digest(name, command) not in told:
+            found.append({"name": name, "command": command, "why": why})
+    return found
 
 
 def _moves(folder: Path, ledger: list[dict]) -> tuple[dict | None, list[str]]:

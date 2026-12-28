@@ -362,7 +362,7 @@ the rest. Tell the person any `disagree` line and its change; take no step.
      ```
 
    - **`parked`**: the change is parked: start no agent and run no gate; `park.md` says the rest.
-   - **`fix`**: the gate is red on the round's build; the builder is sent its record.
+   - **`fix`**: a red gate or off-list checks; the builder is sent its record or the off-list checks.
 
      ```bash
      uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py agent <NNN> --task fix
