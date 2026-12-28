@@ -4,8 +4,9 @@
 # whose copy of this file must be this tree's: the run's YAML is always `main`'s, so it stays thin
 # and the steps that judge the code (`remote_gate.py shard`) are the scratch commit's own. A copy
 # that differs, or any run that doesn't reach its gate steps, falls back to the local round gate
-# (docs/CONTRIBUTING.md, *The round gate off this machine*). The lint and the format check run on
-# shard 1; the validates run on the author's machine, since no runner has the CLI.
+# (docs/CONTRIBUTING.md, *The round gate off this machine*). The lint, the format check and the
+# browser tests run on shard 1; the validates run on the author's machine, since no runner has
+# the CLI.
 name: gate
 run-name: gate ${{ inputs.id }}
 
@@ -62,7 +63,10 @@ jobs:
       - run: uv sync --group dev
       # Its own timeout, well under the job's: a stalled apt mirror fails this step, which the
       # helper reads as 75, and the run ends with the other shards, not at the job's timeout.
-      - run: uv run --group dev playwright install --with-deps --only-shell chromium
+      # Only shard 1 runs the browser tests (`remote_gate.BROWSER_FILES`), so only it installs.
+      # The guard is in the shell, not an `if:`, whose `skipped` step `verdict()` reads as 75.
+      - name: playwright install
+        run: if [ "$SHARD" = 1 ]; then uv run --group dev playwright install --with-deps --only-shell chromium; fi
         timeout-minutes: 4
       # Named as `remote_gate.GATE_STEPS` reads them: a failure here is a red build, one anywhere
       # else the remote's. They run on every shard, so each step of each job concludes `success`

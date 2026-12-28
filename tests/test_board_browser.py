@@ -6,15 +6,20 @@ register's seeds view (287 R9). Each runs against `scripts/board.html` as `board
 (read against both by 339). Playwright is a
 `dev`-group dependency of this repo alone; no plugin script declares or imports it. Without the
 library or its Chromium the test skips, saying which, so
-`./check.sh` stays green on a machine that has neither (docs/CONTRIBUTING.md, *The gate*)."""
+`./check.sh` stays green on a machine that has neither (docs/CONTRIBUTING.md, *The gate*); with
+`SDLC_BROWSER=required`, as on every remote gate shard, it fails instead (653)."""
 
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
 import subprocess
+import sys
 import threading
+import types
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 
@@ -36,6 +41,65 @@ def test_no_plugin_script_names_playwright() -> None:
     assert scripts
     named = [p for p in scripts if re.search("playwright", p.read_text("utf-8"), re.IGNORECASE)]
     assert named == []
+
+
+def _no_executable() -> types.ModuleType:
+    """A stand-in `playwright` whose `sync_api` launch fails as Playwright's does when the
+    Chromium build it needs isn't installed."""
+
+    class Error(Exception):
+        pass
+
+    class Playwright:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        @property
+        def chromium(self):
+            return self
+
+        def launch(self):
+            raise Error("BrowserType.launch: Executable doesn't exist at /nowhere/chrome")
+
+    module = types.ModuleType("playwright")
+    module.sync_api = types.SimpleNamespace(Error=Error, sync_playwright=Playwright)
+    return module
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    "playwright, reason",
+    [
+        (None, "playwright isn't installed: uv sync --group dev"),
+        (_no_executable(), f"Chromium isn't installed: {INSTALL}"),
+    ],
+    ids=["no-library", "no-chromium"],
+)
+def test_a_missing_browser_fails_where_it_is_required(monkeypatch, playwright, reason) -> None:
+    """653: the `chromium` fixture, with no Playwright or no Chromium, fails a browser test under
+    `SDLC_BROWSER=required`, as every remote gate shard sets it; unset, or anything else, it
+    skips, with the same reason."""
+    monkeypatch.setitem(sys.modules, "playwright", playwright)
+    outcomes = (pytest.fail.Exception, pytest.skip.Exception)
+    for value, want in (
+        ("required", "Failed"),
+        (None, "Skipped"),
+        ("", "Skipped"),
+        ("no", "Skipped"),
+    ):
+        if value is None:
+            monkeypatch.delenv("SDLC_BROWSER", raising=False)
+        else:
+            monkeypatch.setenv("SDLC_BROWSER", value)
+        try:
+            next(chromium.__wrapped__())
+        except outcomes as e:
+            assert (type(e).__name__, e.msg) == (want, reason), value
+        else:
+            raise AssertionError(value)
 
 
 @pytest.fixture
@@ -60,11 +124,20 @@ def board_url(tmp_path: Path):
         server.server_close()
 
 
+def _missing(reason: str) -> NoReturn:
+    """Skip the test for `reason`, or fail it where `SDLC_BROWSER` is `required`, as on every
+    remote gate shard (`remote_gate.shard_command()`, 653)."""
+    if os.environ.get("SDLC_BROWSER") == "required":
+        pytest.fail(reason)
+    pytest.skip(reason)
+
+
 @pytest.fixture
 def chromium():
-    sync_api = pytest.importorskip(
-        "playwright.sync_api", reason="playwright isn't installed: uv sync --group dev"
-    )
+    try:
+        from playwright import sync_api
+    except ImportError:
+        _missing("playwright isn't installed: uv sync --group dev")
     with sync_api.sync_playwright() as p:
         try:
             browser = p.chromium.launch()
@@ -72,7 +145,7 @@ def chromium():
             # Headless runs its own build, so only a launch says whether the one it needs is here.
             if "Executable doesn't exist" not in str(e):
                 raise
-            pytest.skip(f"Chromium isn't installed: {INSTALL}")
+            _missing(f"Chromium isn't installed: {INSTALL}")
         try:
             yield browser
         finally:

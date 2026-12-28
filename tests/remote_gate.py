@@ -61,6 +61,10 @@ into `TIMES_FILE` in the git common dir, and the next scratch commit carries tha
 `TIMES_PATH`, added to the temp index alone, which `split()` reads. With no times kept, the commit
 and the split are as before 576. Measuring never changes an exit and prints nothing.
 
+653: the files in `BROWSER_FILES` ride shard `BROWSER_SHARD` whatever their weight, the one shard
+`gate.yml` installs Chromium on, and every shard's pytest runs with `SDLC_BROWSER=required`, under
+which a browser test that can't start Chromium fails rather than skips.
+
 602: `run`, in every mode, first forecasts the mirror's Actions budget, and when it runs out within
 `WARN_DAYS` and before the month resets, or is spent, prints one of two fixed `WARN_LINE` lines
 first, before the push, its figures alone changing (`forecast()`): the factory keeps the line as a
@@ -137,6 +141,12 @@ LOCAL_GATES = {"round": LOCAL_GATE, "full": FULL_GATE, "failed": FAILED_GATE}
 # the runner reads from its checkout's `HEAD` (572 R11, R12).
 FAILED_LINE = re.compile(r"^Failed: (.+?)\s*$", re.M)
 IDS_ENV = failed_gate.IDS_ENV
+
+# 653: the files holding `pytest.mark.browser` ride the one shard `gate.yml` installs Chromium on,
+# where `BROWSER_ENV` makes a missing browser fail them rather than skip them.
+BROWSER_FILES = ("tests/test_board_browser.py",)
+BROWSER_SHARD = 1
+BROWSER_ENV = "SDLC_BROWSER"
 
 # 576: where the scratch commit carries the measured times, which the runner splits by; the file
 # in the git common dir that keeps them here; and the tag of a shard's line giving one file's.
@@ -269,7 +279,8 @@ def split(
     (the lowest-numbered on a tie), a file in `light` weighing nothing; each shard sorted. A file
     `times` measured weighs its seconds, and one it didn't its size at the measured files'
     seconds per byte (576); with no measured file among `files`, each weighs its size, as
-    before."""
+    before. A `BROWSER_FILES` file is seated on shard `BROWSER_SHARD` first, its weight counted
+    there, and the rest dealt around it (653)."""
     measured = [(path, size) for path, size in files if path in (times or {})]
     total = sum(size for _, size in measured)
     if times and measured and total:
@@ -280,6 +291,10 @@ def split(
     weight = {path: 0 if path in light else weigh[path] for path, _ in files}
     shards: list[list[str]] = [[] for _ in range(n)]
     loads = [0] * n
+    for path in BROWSER_FILES:
+        if path in weight:
+            shards[BROWSER_SHARD - 1].append(path)
+            loads[BROWSER_SHARD - 1] += weight.pop(path)
     for path in sorted(weight, key=lambda p: (-weight[p], p)):
         at = min(range(n), key=lambda i: (loads[i], i))
         shards[at].append(path)
@@ -325,11 +340,13 @@ def shard_command(
     i: int, n: int, root: Path, env: dict[str, str], ids: list[str] | None = None
 ) -> tuple[list[str], dict]:
     """Shard `i` of `n`'s test files in `root`, split by the times the scratch commit carries at
-    `TIMES_PATH` (576), and the environment its pytest runs under: `SDLC_CHANGED` from `CHANGED`
+    `TIMES_PATH` (576), and the environment its pytest runs under: `SDLC_BROWSER=required`, so a
+    browser test with no Chromium fails rather than skips (653); `SDLC_CHANGED` from `CHANGED`
     and `CHANGED_SET`, or unset; and with a bisect's `ids`, `SDLC_FAILED_IDS` holding them, one a
     line (572 R12)."""
     changed = _changed_of(env)
     run_env = {k: v for k, v in env.items() if k not in ("SDLC_CHANGED", IDS_ENV)}
+    run_env[BROWSER_ENV] = "required"
     if changed is not None:
         run_env["SDLC_CHANGED"] = changed
     if ids:

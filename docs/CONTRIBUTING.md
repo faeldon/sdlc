@@ -179,7 +179,8 @@ The tests marked `browser` drive the board's page in Chromium through Playwright
 `dev` group and nowhere else: no plugin script declares or imports it, so it never reaches a host.
 Install the browser once with `uv run --group dev playwright install --only-shell chromium`.
 Without it those tests skip, with the reason in `pytest -rs`, and `./check.sh` stays green; CI's
-Linux job installs it, so they always run there.
+Linux job installs it, so they always run there. With `SDLC_BROWSER=required` in the environment,
+as on every shard of the remote gate, a browser test that can't start Chromium fails instead.
 
 Off the machine, `.github/workflows/check.yml` runs the same gate on Linux, all but `claude plugin
 validate`, and on Windows the tests marked `portable` (`uv run --group dev pytest -q -m portable`
@@ -195,8 +196,10 @@ the tree and `git commit-tree`, so no branch, index or `HEAD` moves), pushes it 
 gate mirror under `refs/gates/<login>/` alone, never `origin`, a branch or a tag, and dispatches
 `.github/workflows/gate.yml` there. Four runners split the test files and run the round's
 `pytest --round` (`remote_gate.py shard`), and the first also runs `ruff check` and `ruff format
---check`. The split is greedy by each file's measured time, a file not yet measured weighing its
-size at the measured files' seconds per byte, and by size alone before any time is kept (576):
+--check`. The first alone installs Chromium, and the files `remote_gate.BROWSER_FILES` names,
+every one holding a `browser` test (a test pins it), ride it whatever their weight (653). The rest
+split greedily by each file's measured time, a file not yet measured weighing its size at the
+measured files' seconds per byte, and by size alone before any time is kept (576):
 each shard prints how long its files' tests took, the helper reads those lines from the run's log
 into `remote-gate-times.json` in the git common dir, each file's newest time, a file the tree's
 suite no longer has dropped (588), and the next scratch commit carries that file as

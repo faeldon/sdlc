@@ -130,7 +130,7 @@ STEP_NAMES = [
     "Run astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e",
     "Run git config --global user.name ci && git config --global user.email ci@example.com",
     "Run uv sync --group dev",
-    "Run uv run --group dev playwright install --with-deps --only-shell chromium",
+    "playwright install",
     "ruff check",
     "ruff format --check",
     "pytest",
@@ -604,6 +604,82 @@ def test_an_unmeasured_file_weighs_its_scaled_size() -> None:
     files = [("a", 10), ("b", 10), ("c", 30)]
     times = {"a": 100.0, "b": 1.0}
     assert remote_gate.split(files, 2, set(), times) == [["c"], ["a", "b"]]
+
+
+# 653: the browser tests ride shard 1, the one shard that installs Chromium
+
+BROWSER_MARK = re.compile(r"^\s*(?:@pytest\.mark\.browser\b|pytestmark\b.*\bmark\.browser\b)", re.M)
+
+
+@pytest.mark.portable
+def test_every_browser_file_is_pinned() -> None:
+    """653: every test file holding `pytest.mark.browser` is in `BROWSER_FILES`, so a browser
+    test added elsewhere fails here rather than skipping on a shard with no Chromium."""
+    marked = {
+        path
+        for path, _ in remote_gate.suite_files(ROOT)
+        if BROWSER_MARK.search((ROOT / path).read_text(encoding="utf-8"))
+    }
+    assert marked, "the suite has browser tests"
+    assert marked == set(remote_gate.BROWSER_FILES)
+
+
+@pytest.mark.portable
+def test_the_browser_file_rides_shard_one() -> None:
+    """653: a `BROWSER_FILES` file lands on shard `BROWSER_SHARD` whatever its weight, the light
+    set, the times or the order, and every file still lands once."""
+    assert remote_gate.BROWSER_SHARD == 1
+    [browser] = remote_gate.BROWSER_FILES
+    real = remote_gate.suite_files(ROOT)
+    small = [("a", 10), ("b", 9), ("c", 8), (browser, 1)]
+    cases = [
+        (small, set(), None),
+        (small, {browser}, None),
+        (small, set(), {"a": 1.0, "b": 50.0, "c": 50.0, browser: 0.1}),
+        ([("a", 10), (browser, 500)], {"a"}, None),
+        (real, set(), None),
+        (real, set(round_gate.left_out("")), remote_gate.read_times(ROOT / remote_gate.TIMES_PATH)),
+    ]
+    for files, light, times in cases:
+        for order in range(3):
+            shuffled = files[:]
+            random.Random(order).shuffle(shuffled)
+            for n in (2, 4):
+                shards = remote_gate.split(shuffled, n, light, times)
+                assert browser in shards[0], (files, light, times, n)
+                assert sorted(p for s in shards for p in s) == sorted(p for p, _ in files)
+
+
+@pytest.mark.portable
+def test_the_browser_file_still_weighs_on_its_shard() -> None:
+    """653: the pinned file counts towards shard 1's load, so the rest deal around it: here it
+    outweighs `a` and `b` together, which both land on shard 2."""
+    [browser] = remote_gate.BROWSER_FILES
+    files = [("a", 10), ("b", 9), (browser, 100)]
+    assert remote_gate.split(files, 2, set()) == [[browser], ["a", "b"]]
+
+
+def test_every_shard_requires_the_browser(tmp_path: Path) -> None:
+    """653: every shard's pytest runs with `SDLC_BROWSER=required`, so a browser test with no
+    Chromium fails on a runner rather than skipping, whatever the caller's env held."""
+    root = _suite_root(tmp_path, {"tests/test_a.py": "# a\n"})
+    for env in ({"CHANGED": "", "CHANGED_SET": "false"}, {"SDLC_BROWSER": "no"}):
+        for i in (1, 2, 3, 4):
+            assert remote_gate.shard_command(i, 4, root, env)[1]["SDLC_BROWSER"] == "required"
+
+
+def test_only_shard_one_installs_chromium_in_the_shell() -> None:
+    """653: `gate.yml`'s `playwright install` step does its work on shard 1 alone, guarded in
+    the shell as the ruff steps are, never by an `if:` key, whose `skipped` step `verdict()`
+    reads as a fallback; it keeps its own timeout."""
+    [job] = yaml.safe_load(GATE_YML.read_text(encoding="utf-8"))["jobs"].values()
+    [step] = [s for s in job["steps"] if s.get("name") == "playwright install"]
+    assert "if" not in step
+    run = step["run"].strip()
+    shard = remote_gate.BROWSER_SHARD
+    assert run.startswith(f'if [ "$SHARD" = {shard} ]; then ') and run.endswith("; fi"), run
+    assert "playwright install --with-deps --only-shell chromium" in run
+    assert step["timeout-minutes"] == 4
 
 
 def _suite_root(root: Path, files: dict[str, str]) -> Path:
