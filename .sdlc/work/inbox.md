@@ -138,3 +138,16 @@ isn't a record the script wrote", and passed on rerun. Its cause is not known ye
 Severity: low
 Paths: tests/test_autopilot.py
 Theme: tests
+
+## [2026-12-28-20] [bug] A cached Actions budget outlives a raise, so the gate warns it is spent
+
+The remote gate reads the org's Actions billing through a cache kept a day
+(`BILLING_FRESH`, tests/remote_gate.py:158; `_cached()`, `billing()`). A budget raised within
+that day isn't seen: on 2026-12-28 the cache still held the old $50 budget, so the warning
+said the budget was spent and gates would fall back until 2027-01-01, while the live budget was
+$100 and every remote gate ran. To see it: raise the budget, then run a remote gate within 24 h
+of the last billing read; the warning uses the old figure.
+
+Severity: low
+Paths: tests/remote_gate.py
+Theme: tests
