@@ -10,6 +10,12 @@ leaves nothing out, so a fault they find is found later, never missed. `./check.
 runs exactly the tests the round left out for the same `SDLC_CHANGED`, a landing's `[commands]
 land_rest`, which this repo no longer sets (565). On GitHub Actions, `tests/remote_gate.py`
 leaves out the same files.
+
+657: with a current impact map (`impact-map.json` in the git common dir, rebuilt by hand within
+two days, from a checkout whose base branch is current: `uv run --group dev --with coverage python
+tests/impact_map.py build`), `conftest.py` then leaves out every test none of whose reads
+`SDLC_CHANGED` holds (`tests/impact_gate.py`), here and on the runners. `--rest` stays the
+complement of this file's leave-out alone, so it no longer runs all a narrowed round left out.
 """
 
 from __future__ import annotations

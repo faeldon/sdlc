@@ -21,6 +21,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import impact_gate
 import pytest
 import remote_gate
 import round_gate
@@ -849,6 +850,213 @@ def test_the_scratch_commit_carries_the_times(world, capsys, fake_time) -> None:
     carried = _git(world.bare, "show", f"{created[1]}:{remote_gate.TIMES_PATH}")
     assert json.loads(carried) == {"tests/test_a.py": 2.5}
     assert not (world.repo / remote_gate.TIMES_PATH).exists()
+
+
+# 657
+
+
+def _impact_map(tests: dict[str, list[str]], files: list[str], commit: str = "a" * 40) -> dict:
+    """A usable map, built now, of `files`, whose `tests` read the paths given them."""
+    index = {f: i for i, f in enumerate(files)}
+    return {
+        "version": impact_gate.VERSION,
+        "commit": commit,
+        "built": impact_gate.now().strftime(impact_gate.STAMP),
+        "files": files,
+        "tests": {
+            t: {"reads": [index[p] for p in reads], "seconds": 1.0, "whole": False}
+            for t, reads in tests.items()
+        },
+    }
+
+
+def _round_with_map(w: SimpleNamespace) -> tuple[dict, dict[str, str]]:
+    """A map in the checkout's git common dir of its `HEAD`, and a round's variables it may
+    narrow by, the map found as `SDLC_IMPACT_MAP` unset finds it."""
+    head = _git(w.repo, "rev-parse", "HEAD").strip()
+    m = _impact_map({"tests/test_a.py::test_a": ["tests/test_a.py"]},
+                    ["tests/test_a.py", "tracked.txt"], commit=head)  # fmt: skip
+    (w.repo / ".git" / impact_gate.MAP_FILE).write_text(json.dumps(m), encoding="utf-8")
+    w.env = {k: v for k, v in w.env.items() if k != impact_gate.MAP_ENV}
+    return m, {"SDLC_CHANGED": "tracked.txt", "SDLC_FORK": head}
+
+
+def _pushed_files(w: SimpleNamespace) -> tuple[str, set[str]]:
+    """The newest scratch commit pushed, and its tree's paths."""
+    created = [p for p in _pushes(w.hook_log) if p[1] != ZERO][-1][1]
+    return created, set(_git(w.bare, "ls-tree", "-r", "--name-only", created).split())
+
+
+def test_the_scratch_commit_carries_the_impact_only_in_round_mode(world, capsys, fake_time) -> None:
+    """657 R10: a round whose map `impact_gate.ruling()` lets narrow carries it, with the full
+    changed paths, in one file at `IMPACT_PATH`, moving no status, index, `HEAD` or ref of the
+    checkout's; a round it doesn't let narrow, `--full` and `--failed` carry none."""
+    m, env = _round_with_map(world)
+    before = _snapshot(world.repo)
+    code, out = _gate(world, capsys, **env)
+    assert code == 0, out
+    assert _snapshot(world.repo) == before
+    created, files = _pushed_files(world)
+    assert remote_gate.IMPACT_PATH in files and "new.txt" in files, files
+    carried = json.loads(_git(world.bare, "show", f"{created}:{remote_gate.IMPACT_PATH}"))
+    assert carried == {"map": m, "changed": ["tracked.txt"]}
+    assert not (world.repo / remote_gate.IMPACT_PATH).exists()
+    code, out = _gate(world, capsys, **(env | {"SDLC_CHANGED": "tracked.txt\nnew.txt"}))
+    assert code == 0 and remote_gate.IMPACT_PATH not in _pushed_files(world)[1], out
+    for mode, extra in (("full", {}), ("failed", _red_record(world.tmp, IDS))):
+        code = remote_gate.run(world.repo, world.env | env | extra, mode)
+        assert code == 0, capsys.readouterr()
+        assert remote_gate.IMPACT_PATH not in _pushed_files(world)[1], mode
+
+
+@pytest.mark.parametrize("step", ["ruling", "write"])
+def test_a_failed_impact_carry_leaves_the_tree_as_added(
+    world, capsys, fake_time, monkeypatch, step
+) -> None:
+    """657 R10: a carry that fails at any step leaves the index as `git add -A` made it, less any
+    `IMPACT_PATH`: the gate runs and passes, its tree holds the worktree and no `IMPACT_PATH`."""
+    _, env = _round_with_map(world)
+
+    def broken(*args, **kwargs):
+        raise OSError("the carry broke")
+
+    target = {"ruling": (impact_gate, "ruling"), "write": (remote_gate.json, "dumps")}[step]
+    monkeypatch.setattr(*target, broken)
+    if step == "write":
+        monkeypatch.setattr(remote_gate.Gate, "carry_times", lambda self, folder, env: None)
+    code, out = _gate(world, capsys, **env)
+    assert code == 0, out
+    files = _pushed_files(world)[1]
+    assert remote_gate.IMPACT_PATH not in files and {"new.txt", "staged.txt"} <= files, files
+
+
+@pytest.mark.parametrize("how", ["no usable map", "a failed carry"])
+def test_a_planted_impact_file_never_reaches_the_runner(
+    world, capsys, fake_time, monkeypatch, how
+) -> None:
+    """657 patch R1 (F2): an untracked `IMPACT_PATH` in the worktree, which `git add -A` stages,
+    is taken out of the scratch commit when the carry carries nothing, whether no map is usable or
+    the carry fails; the gate still passes, and the worktree's file is left where it was."""
+    planted = world.repo / remote_gate.IMPACT_PATH
+    planted.parent.mkdir(parents=True, exist_ok=True)
+    planted.write_text('{"map": {}, "changed": []}\n', encoding="utf-8", newline="\n")
+    env: dict[str, str] = {}
+    if how == "a failed carry":
+        _, env = _round_with_map(world)
+
+        def broken(*args, **kwargs):
+            raise OSError("the carry broke")
+
+        monkeypatch.setattr(remote_gate.json, "dumps", broken)
+        monkeypatch.setattr(remote_gate.Gate, "carry_times", lambda self, folder, env: None)
+    code, out = _gate(world, capsys, **env)
+    assert code == 0, out
+    files = _pushed_files(world)[1]
+    assert remote_gate.IMPACT_PATH not in files and "new.txt" in files, files
+    assert planted.is_file()
+
+
+def test_the_impact_path_is_ignored() -> None:
+    """657 patch R1 (F2): `.gitignore` names `IMPACT_PATH`, so `git add -A` never stages one."""
+    lines = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert remote_gate.IMPACT_PATH in lines
+
+
+def _carry(root: Path, m: dict, changed: list[str]) -> Path:
+    path = root / remote_gate.IMPACT_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"map": m, "changed": changed}), encoding="utf-8")
+    return path
+
+
+def test_a_shard_narrows_as_the_local_round_does(tmp_path: Path) -> None:
+    """657 R11: with the carried file and `changed_set` true, a shard's pytest is told the file in
+    `SDLC_IMPACT_MAP` and the full paths in `SDLC_CHANGED`, and collects what `narrow()` keeps of
+    the same tests for the same paths; without the file, or with `changed_set` false, it is told
+    no map; `SDLC_BROWSER=required` in every case."""
+    target = "tests/test_failed_gate.py"
+    listed = subprocess.run(
+        [sys.executable, "-m", "pytest", "--co", "-q", "-p", "no:cacheprovider", target],
+        cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+    )  # fmt: skip
+    ids = [line for line in listed.stdout.splitlines() if "::" in line]
+    held = {ids[0]: [target, "docs/REFERENCE.md"], **{i: [target] for i in ids[1:]}}
+    m = _impact_map(held, ["README.md", "docs/REFERENCE.md", target])
+    root = _suite_root(tmp_path / "root", {})
+    env = {"CHANGED": "", "CHANGED_SET": "false"}
+    assert remote_gate.shard_command(1, 1, root, env)[1][impact_gate.MAP_ENV] == ""
+    path = _carry(root, m, ["docs/REFERENCE.md"])
+    run_env = remote_gate.shard_command(1, 1, root, env)[1]
+    assert run_env[impact_gate.MAP_ENV] == "" and "SDLC_CHANGED" not in run_env, "unset: no map"
+    run_env = remote_gate.shard_command(1, 1, root, env | {"CHANGED_SET": "true"})[1]
+    assert run_env[impact_gate.MAP_ENV] == str(path), run_env
+    assert run_env["SDLC_CHANGED"] == "docs/REFERENCE.md"
+    assert run_env[remote_gate.BROWSER_ENV] == "required"
+    base = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "SDLC_"))}
+    keep = (impact_gate.MAP_ENV, "SDLC_CHANGED", remote_gate.BROWSER_ENV)
+    ran = subprocess.run(
+        [sys.executable, "-m", "pytest", "--co", "-q", "-p", "no:cacheprovider", "--round",
+         target],
+        cwd=ROOT, env=base | {k: run_env[k] for k in keep}, capture_output=True, text=True,
+        encoding="utf-8",
+    )  # fmt: skip
+    collected = [line for line in ran.stdout.splitlines() if "::" in line]
+    items = [SimpleNamespace(nodeid=i) for i in ids]
+    kept = [i.nodeid for i in impact_gate.narrow(items, m, ["docs/REFERENCE.md"])[0]]
+    assert collected == kept == [ids[0]], ran.stdout[-500:] + ran.stderr[-500:]
+    path.unlink()
+    run_env = remote_gate.shard_command(1, 1, root, env | {"CHANGED_SET": "true"})[1]
+    assert run_env[impact_gate.MAP_ENV] == "" and run_env["SDLC_CHANGED"] == ""
+    assert run_env[remote_gate.BROWSER_ENV] == "required"
+
+
+def test_split_weighs_the_kept_tests_and_keeps_the_browser_pin() -> None:
+    """657 R11: a file weighs the share of its map-held tests' seconds the map keeps, nothing when
+    it cut them all, and its whole weight when the map holds none of its tests; a browser file
+    still rides `BROWSER_SHARD`."""
+    a, b, c = "tests/test_a.py", "tests/test_b.py", "tests/test_c.py"
+    browser = remote_gate.BROWSER_FILES[0]
+    m = _impact_map(
+        {f"{a}::t1": [a], f"{a}::t2": [a], f"{b}::t1": [b, "docs/x.md"], f"{b}::t2": [b]},
+        ["docs/x.md", a, b],
+    )
+    shares = impact_gate.shares(m, ["docs/x.md"])
+    assert shares == {a: 0.0, b: 0.5}
+    files = [(a, 100), (b, 100), (c, 100), (browser, 10)]
+    times = {a: 10.0, b: 10.0, c: 10.0}
+    assert remote_gate.split(files, 2, set(), times, shares) == [[a, b, browser], [c]]
+    assert remote_gate.split(files, 2, set(), times) == [[b, browser], [a, c]]
+    cut_all = remote_gate.split(files, 2, set(), times, {browser: 0.0, a: 0.0, b: 0.0})
+    assert cut_all == [[browser, c], [a, b]], "the pin holds, and cut files weigh nothing"
+
+
+def test_a_narrowed_file_reports_no_time(tmp_path: Path, capfd, monkeypatch) -> None:
+    """657 R12: a shard prints no time for a file the carried map cut any test of, and still
+    prints one for a file it cut nothing of."""
+    monkeypatch.setattr(
+        remote_gate, "PYTEST", [a if a != "auto" else "1" for a in remote_gate.PYTEST]
+    )
+    root = _suite_root(
+        tmp_path,
+        {
+            "tests/test_cut.py": "def test_cut():\n    pass\n\ndef test_in():\n    pass\n",
+            "tests/test_kept.py": "def test_kept():\n    pass\n",
+        },
+    )
+    cut, kept = "tests/test_cut.py", "tests/test_kept.py"
+    m = _impact_map(
+        {f"{cut}::test_cut": [cut], f"{cut}::test_in": [cut, "docs/x.md"],
+         f"{kept}::test_kept": [kept, "docs/x.md"]},
+        ["docs/x.md", cut, kept],
+    )  # fmt: skip
+    _carry(root, m, ["docs/x.md"])
+    env = dict(os.environ) | {"CHANGED": "", "CHANGED_SET": "true"}
+    assert remote_gate.shard(1, 1, root, env) == 0
+    out = capfd.readouterr().out
+    found = remote_gate.log_times(
+        "\n".join(_log_line("gate (1)", "pytest", line) for line in out.splitlines())
+    )
+    assert set(found) == {kept}, out
 
 
 # R10

@@ -152,6 +152,27 @@ land_rest`, so no landing stands on a round's gate: each runs the whole suite, `
 that couldn't run.
 `./check.sh --rest` (484), run by hand, is pytest alone, told `--rest`, which keeps exactly what
 `--round` left out for the same `SDLC_CHANGED` (an empty set exits 0).
+
+With a current impact map, a round leaves out more (657): after the `TRIGGERS` leave-out, every
+test none of whose reads the round's changed paths hold. The map, `impact-map.json` in the git
+common dir, names each test's reads: the repo files its own code ran (coverage's per-test
+contexts), those it opened or listed in its process or any Python child (an audit hook), what its
+module read as it was collected, its file's import closure over `tests/`, and its own file. Build
+it by hand, with the base branch current and no gate running, from any checkout:
+`uv run --group dev --with coverage python tests/impact_map.py build`. It clones the base branch's
+tip into a temp folder and runs the whole suite there once, about 1.3 times a plain run, and a red
+suite writes nothing. `tests/impact_gate.py` narrows a round only when the map reads, its commit
+is an ancestor of the round's fork (`SDLC_FORK`), it is under two days old (`MAX_AGE`),
+`SDLC_CHANGED` is set, and every changed path is one the map knows and none is in `REACHES_ALL`
+(`check.sh`, `pyproject.toml`, `uv.lock`, `gate.yml`, the gate's own modules and the builder);
+otherwise the round is exactly the one above. A test the map lacks, the static tests, the shape
+files' tests (`ALWAYS_FILES`) and a test that listed the repo's root or 20 of its directories
+always run, and a round the map cut to nothing passes. Nothing builds the map but you, so one past
+two days old narrows nothing until it is rebuilt. `--rest` stays the complement of the `TRIGGERS`
+leave-out alone, so it no longer runs all a narrowed round left out, and
+`tests/test_impact_gate.py` fails while this repo sets `land_rest`. The suite's own children see
+no map (`SDLC_IMPACT_MAP` empty); set it to a path to name another map, whose ancestry check is
+then yours.
 A bisected prefix of a landing train whose tip's gate was red runs `./check.sh --failed`, this
 repo's `[commands] bisect_check` (564): `tests/failed_gate.py` reads the red attempt the factory
 names (`SDLC_RED_GATE`, `SDLC_RED_ATTEMPT`), and when its tail holds pytest's `N failed` with no
@@ -204,10 +225,16 @@ each shard prints how long its files' tests took, the helper reads those lines f
 into `remote-gate-times.json` in the git common dir, each file's newest time, a file the tree's
 suite no longer has dropped (588), and the next scratch commit carries that file as
 `tests/remote_gate_times.json`, so the times never reach a branch and `gate.yml` needs no input for
-them. Measuring never changes a gate's exit. The helper polls the run every 30 s, prints a red
-run's failing lines and a summary ending on the run's number, cancels a run still going and deletes
-its ref; a run killed past catching leaves a ref the next gate of the same login sweeps once it is
-two hours old. Then:
+them. Measuring never changes a gate's exit. A round whose impact map narrows it here (657, *The
+gate* above: `impact-map.json`, rebuilt by `tests/impact_map.py build`) carries the map and the
+round's full changed paths the same way, in one file, `tests/remote_gate_impact.json`: each runner
+narrows its `pytest --round` by them as the local round would, weighs each file by the share of
+its tests' seconds the map keeps (a file it cut entirely weighs nothing), and prints no time for a
+file the map cut any test of. A carry that fails leaves the runners unnarrowed, `--full` and
+`--failed` never carry it, and `gate.yml` is unchanged. The helper polls the run every 30 s,
+prints a red run's failing lines and a summary ending on the run's number, cancels a run still
+going and deletes its ref; a run killed past catching leaves a ref the next gate of the same
+login sweeps once it is two hours old. Then:
 
 - **Passed:** only the two `claude plugin validate --strict` steps run here, which no runner has
   the CLI for.

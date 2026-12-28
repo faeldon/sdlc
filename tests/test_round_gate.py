@@ -14,11 +14,10 @@ from types import SimpleNamespace
 
 import pytest
 import round_gate
+from impact_map import loads
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / "tests"
-# Where a loaded script's own modules live, by the name the tests give the script.
-SCRIPT_DIRS = {"sdlc": ROOT / "scripts", "factory": ROOT / "plugins" / "factory" / "scripts"}
 
 
 def _item(path: str, *fixtures: str) -> SimpleNamespace:
@@ -588,65 +587,6 @@ def test_every_trigger_path_exists() -> None:
         assert "plugins/factory/scripts/train.py" in round_gate.TRIGGERS[path], path
 
 
-def _local(name: str, tests: Path) -> Path | None:
-    """The test helper module `name` imports, when it is one of `tests`."""
-    found = tests / f"{name}.py"
-    return found if found.is_file() else None
-
-
-def _paths_named(node: ast.AST) -> list[str]:
-    """The string parts of a `/` chain (`ROOT / "scripts" / "sdlc.py"`), joined."""
-    parts: list[str] = []
-    while isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-        if isinstance(node.right, ast.Constant) and isinstance(node.right.value, str):
-            parts.insert(0, node.right.value)
-        node = node.left
-    return ["/".join(parts)] if parts else []
-
-
-def loads(path: Path, follow: tuple[str, ...] = (), tests: Path = TESTS) -> set[str]:
-    """The repo's Python files `path` imports or loads, by its repo path: each test helper it
-    imports from `tests/`, each `.py` it names by a `/` chain from the repo root, and each module
-    of a loaded script it reaches as `sdlc.<module>` or `factory.<module>`; and the same of each
-    helper in `follow`, the file's triggers. A helper it never follows is shared code, and what
-    that helper loads is shared with it."""
-    found: set[str] = set()
-    todo, done = [path], set()
-    while todo:
-        here = todo.pop()
-        if here in done:
-            continue
-        done.add(here)
-        tree = ast.parse(here.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            names = []
-            if isinstance(node, ast.Import):
-                names = [a.name for a in node.names]
-            elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-                names = [node.module]
-            for name in names:
-                helper = _local(name, tests)
-                if helper:
-                    rel = f"tests/{helper.name}"
-                    found.add(rel)
-                    if rel in follow:
-                        todo.append(helper)
-            if isinstance(node, ast.BinOp):
-                for joined in _paths_named(node):
-                    if joined.endswith(".py") and (ROOT / joined).is_file():
-                        found.add(joined)
-            if (
-                isinstance(node, ast.Attribute)
-                and isinstance(node.value, ast.Name)
-                and node.value.id in SCRIPT_DIRS
-                and (SCRIPT_DIRS[node.value.id] / f"{node.attr}.py").is_file()
-            ):
-                found.add(
-                    (SCRIPT_DIRS[node.value.id] / f"{node.attr}.py").relative_to(ROOT).as_posix()
-                )
-    return found
-
-
 def test_every_load_of_a_left_out_file_is_named() -> None:
     """Outcome 3: whatever repo code a left-out file's tests import or load is either one of its
     triggers or named in `UNTRIGGERED` with its reason, so a new dependency is a choice made here,
@@ -666,9 +606,9 @@ def test_every_load_of_a_left_out_file_is_named() -> None:
 
 
 def test_the_load_scan_can_fail(tmp_path) -> None:
-    """The scan above finds each kind of load: a helper imported from `tests/` (and what a
-    followed one imports, never an unfollowed one's), a script named by its path, and a script's
-    module reached by attribute."""
+    """The scan (`impact_map.loads()`, which the impact map's builder runs too, 657) finds each
+    kind of load: a helper imported from `tests/` (and what a followed one imports, never an
+    unfollowed one's), a script named by its path, and a script's module reached by attribute."""
     (tmp_path / "helper_a.py").write_text("from helper_b import x\nfactory.parking\n", "utf-8")
     (tmp_path / "helper_b.py").write_text("sdlc.metrics\n", encoding="utf-8")
     sample = tmp_path / "test_sample.py"

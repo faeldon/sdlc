@@ -101,7 +101,8 @@ def pytest_addoption(parser) -> None:
         "--round",
         action="store_true",
         help="a build round's gate: leave out the slow tests round_gate.py names unless "
-        "SDLC_CHANGED holds one of their triggers",
+        "SDLC_CHANGED holds one of their triggers, and, with a current impact map, every test "
+        "none of whose reads SDLC_CHANGED holds (impact_gate.py)",
     )
     parser.addoption(
         "--rest",
@@ -131,10 +132,12 @@ def _failed_ids() -> list[str] | None:
 
 def pytest_collection_modifyitems(config, items) -> None:
     """Under `--round`, the tests `round_gate.deselect()` leaves out for the round's changed paths
-    in `SDLC_CHANGED` are deselected, and counted as pytest counts any; under `--rest`, every
-    other test is, so the two split the suite (484 R8); with neither, every test runs, whatever
-    `SDLC_CHANGED` holds. Under `--failed` (564 R12), every test but those the red gate record
-    names is deselected; a record that names none deselects nothing, so the whole suite runs.
+    in `SDLC_CHANGED` are deselected, and counted as pytest counts any, and then those the
+    impact map cuts (`_narrow()`, 657); under `--rest`, every test but `round_gate.deselect()`'s
+    leave-out is, never narrowed by the map (484 R8, 657 R4); with neither, every test runs,
+    whatever `SDLC_CHANGED` holds. Under `--failed` (564 R12), every test but those the red gate
+    record names is deselected; a record that names none deselects nothing, so the whole suite
+    runs.
     Under `--static` (646), every test but those `static_gate.STATIC` names is; an id it names
     that isn't collected, or a test of the set that takes a fixture, is a usage error."""
     rest = config.getoption("rest")
@@ -163,9 +166,42 @@ def pytest_collection_modifyitems(config, items) -> None:
     kept, dropped = round_gate.deselect(items, os.environ.get("SDLC_CHANGED"), config.rootpath)
     if rest:
         kept, dropped = dropped, kept
+    else:
+        kept, cut = _narrow(config, kept)
+        dropped = [*dropped, *cut]
     if dropped:
         config.hook.pytest_deselected(items=dropped)
         items[:] = kept
+
+
+# Set when a round's map cut at least one test and left none (657 R6), on `config.stash`, and
+# handed from an xdist worker to the controller, which collects nothing, in its `workeroutput`.
+_EMPTIED = pytest.StashKey[bool]()
+_EMPTIED_KEY = "sdlc_impact_emptied"
+
+
+def _narrow(config, items: list) -> tuple[list, list]:
+    """Under `--round`, `items` split into those the map keeps and those it cuts
+    (`impact_gate.narrow()`, 657), or all kept when `impact_gate.ruling()` gives no map."""
+    import impact_gate
+
+    m, _ = impact_gate.ruling(os.environ, config.rootpath)
+    if m is None:
+        return items, []
+    kept, cut = impact_gate.narrow(items, m, impact_gate.changed_of(os.environ) or [])
+    if cut and not kept:
+        config.stash[_EMPTIED] = True
+        if hasattr(config, "workeroutput"):
+            config.workeroutput[_EMPTIED_KEY] = True
+    return kept, cut
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node, error) -> None:
+    """An xdist worker's word that the map emptied its round, kept where the controller's
+    `pytest_sessionfinish` reads it."""
+    if getattr(node, "workeroutput", {}).get(_EMPTIED_KEY):
+        node.config.stash[_EMPTIED] = True
 
 
 def pytest_ignore_collect(collection_path, config) -> bool | None:
@@ -200,9 +236,15 @@ def pytest_sessionfinish(session, exitstatus) -> None:
     """Under `--rest`, a round that left nothing out leaves nothing to run: pytest's exit 5 (no
     tests) is then a pass, and only then (484 R8). Under `--failed`, exit 5 is a pass when the red
     record named ids, none of which exists here: the tests that failed at the tip aren't in this
-    prefix's tree, so none of them fails here (564 R12). A plain run keeps no tolerance for it."""
+    prefix's tree, so none of them fails here (564 R12). Under `--round`, exit 5 is a pass when
+    the map cut at least one test and left none, and only then (657 R6): a shard whose files it
+    cut entirely. A plain run keeps no tolerance for it."""
     if exitstatus == 5 and session.config.getoption("failed") and _failed_ids() is not None:
         session.exitstatus = 0
+        return
+    if exitstatus == 5 and session.config.getoption("round"):
+        if session.config.stash.get(_EMPTIED, False):
+            session.exitstatus = 0
         return
     if exitstatus != 5 or not session.config.getoption("rest"):
         return
@@ -270,6 +312,17 @@ def no_memory_reading_beneath():
     still removes it on its own monkeypatch."""
     with pytest.MonkeyPatch.context() as patched:
         patched.setenv("SDLC_NO_MEMORY_READING", "1")
+        yield
+
+
+@pytest.fixture(scope="session", autouse=True)
+def no_impact_map():
+    """No map for any `pytest --round` a test starts (657 R5): `SDLC_IMPACT_MAP` empty, which
+    `impact_gate.where()` reads as none, so a test's child never narrows by this machine's map
+    unless the test names one. Set once a session on a `MonkeyPatch` of its own, as
+    `no_memory_reading_beneath` sets its switch."""
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setenv("SDLC_IMPACT_MAP", "")
         yield
 
 

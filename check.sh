@@ -8,9 +8,13 @@ cd "$(dirname "$0")"
 # runs here or, with `--remote` below, on GitHub Actions: the same
 # steps, with pytest told `--round`, which leaves out the slow scratch-repo tests
 # `tests/round_gate.py` names unless the round's changed paths (`SDLC_CHANGED`) hold one of their
-# triggers. `--rest` (484) is pytest alone, told `--rest`, which runs exactly what `--round` left
-# out for the same `SDLC_CHANGED`: a landing's `[commands] land_rest`, which this repo no longer
-# sets (565), so it runs by hand. `--failed` is this repo's `[commands] bisect_check` (564): a
+# triggers; and, with a current impact map (`impact-map.json` in the git common dir, built by
+# hand within two days, from a checkout whose base branch is current, while no gate runs:
+# `uv run --group dev --with coverage python tests/impact_map.py build`), every test none of
+# whose reads the round changed (`tests/impact_gate.py`, 657), on the runners too. `--rest` (484)
+# is pytest alone, told `--rest`, which runs exactly what `--round`'s `TRIGGERS` leave-out left
+# out for the same `SDLC_CHANGED`, never what the map cut: a landing's `[commands] land_rest`,
+# which this repo no longer sets (565, 657), so it runs by hand. `--failed` is this repo's `[commands] bisect_check` (564): a
 # bisected prefix of a landing train whose tip's gate was red, told that gate's record
 # (`SDLC_RED_GATE`, attempt `SDLC_RED_ATTEMPT`). When `tests/failed_gate.py` can name the test ids
 # that failed there, pytest alone runs, told `--failed`, which keeps only those ids; when it can't

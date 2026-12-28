@@ -61,6 +61,16 @@ into `TIMES_FILE` in the git common dir, and the next scratch commit carries tha
 `TIMES_PATH`, added to the temp index alone, which `split()` reads. With no times kept, the commit
 and the split are as before 576. Measuring never changes an exit and prints nothing.
 
+657: in round mode, when `impact_gate.ruling()` lets the impact map (`impact-map.json` in the git
+common dir, rebuilt by hand: `uv run --group dev --with coverage python tests/impact_map.py
+build`) narrow the round here, the scratch commit carries the map and the round's full changed
+paths in one file at `IMPACT_PATH`, added to the temp index alone as the times are
+(`carry_impact()`). The runner names it in `SDLC_IMPACT_MAP`, with the full paths in
+`SDLC_CHANGED` (`carried()`), so its `pytest --round` narrows as the local one does; `split()`
+weighs each file by the share of its tests' seconds the map keeps, and `shard()` prints no time
+for a file the map cut any test of. A carry that fails leaves the runner unnarrowed; `--full` and
+`--failed` never carry it, and `gate.yml` needs no input for it.
+
 653: the files in `BROWSER_FILES` ride shard `BROWSER_SHARD` whatever their weight, the one shard
 `gate.yml` installs Chromium on, and every shard's pytest runs with `SDLC_BROWSER=required`, under
 which a browser test that can't start Chromium fails rather than skips.
@@ -99,6 +109,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 import failed_gate
+import impact_gate
 import round_gate
 
 PASSED, RED, USAGE, FALLBACK = 0, 1, 2, 75
@@ -155,6 +166,10 @@ TIMES_PATH = "tests/remote_gate_times.json"
 TIMES_FILE = "remote-gate-times.json"
 TIME_TAG = "remote-gate-time"
 TIME_LINE = re.compile(rf"^{TIME_TAG} (\d+(?:\.\d+)?) (\S+\.py)$")
+
+# 657: where a round's scratch commit carries the impact map and the round's full changed paths,
+# in one file so they can't travel apart, which the runner narrows by as the local round does.
+IMPACT_PATH = "tests/remote_gate_impact.json"
 
 # 602: the forecast of the gate mirror's Actions budget. A warning when it runs out within
 # `WARN_DAYS` and before the month resets; `PRICE`, the dollars a billed minute of the Linux
@@ -274,14 +289,20 @@ def suite_files(root: Path) -> list[tuple[str, int]]:
 
 
 def split(
-    files: list[tuple[str, int]], n: int, light: set[str], times: dict[str, float] | None = None
+    files: list[tuple[str, int]],
+    n: int,
+    light: set[str],
+    times: dict[str, float] | None = None,
+    shares: dict[str, float] | None = None,
 ) -> list[list[str]]:
     """`files` in `n` shards, greedy by weight, largest first, each to the lightest shard so far
     (the lowest-numbered on a tie), a file in `light` weighing nothing; each shard sorted. A file
     `times` measured weighs its seconds, and one it didn't its size at the measured files'
     seconds per byte (576); with no measured file among `files`, each weighs its size, as
-    before. A `BROWSER_FILES` file is seated on shard `BROWSER_SHARD` first, its weight counted
-    there, and the rest dealt around it (653)."""
+    before. A file in `shares` weighs that share of it, the share of its map-held tests' seconds
+    the round's map keeps (`impact_gate.shares()`, 657): nothing when it cut them all. A
+    `BROWSER_FILES` file is seated on shard `BROWSER_SHARD` first, its weight counted there, and
+    the rest dealt around it (653)."""
     measured = [(path, size) for path, size in files if path in (times or {})]
     total = sum(size for _, size in measured)
     if times and measured and total:
@@ -289,7 +310,8 @@ def split(
         weigh: dict[str, float] = {p: times[p] if p in times else s * rate for p, s in files}
     else:
         weigh = dict(files)
-    weight = {path: 0 if path in light else weigh[path] for path, _ in files}
+    share = shares or {}
+    weight = {path: 0 if path in light else weigh[path] * share.get(path, 1.0) for path, _ in files}
     shards: list[list[str]] = [[] for _ in range(n)]
     loads = [0] * n
     for path in BROWSER_FILES:
@@ -337,6 +359,25 @@ def _changed_of(env: dict[str, str]) -> str | None:
     return runner_changed(env.get("CHANGED", ""), env.get("CHANGED_SET", "false"))
 
 
+def carried(root: Path, env: dict[str, str]) -> tuple[dict, list[str]] | None:
+    """The map and full changed paths the scratch commit carries at `IMPACT_PATH`, when the
+    round gave `SDLC_CHANGED` and `impact_gate.usable()` lets the map narrow by them, the
+    ancestry check the helper's (657 R11); else None, and the runner narrows by nothing."""
+    path = root / IMPACT_PATH
+    if _changed_of(env) is None or not path.is_file():
+        return None
+    try:
+        changed = json.loads(path.read_text(encoding="utf-8"))["changed"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if not isinstance(changed, list) or not all(isinstance(p, str) for p in changed):
+        return None
+    m = impact_gate.load(path)
+    if impact_gate.usable(m, changed, None, root, impact_gate.now(), named=True):
+        return None
+    return m, changed
+
+
 def shard_command(
     i: int, n: int, root: Path, env: dict[str, str], ids: list[str] | None = None
 ) -> tuple[list[str], dict]:
@@ -344,17 +385,26 @@ def shard_command(
     `TIMES_PATH` (576), and the environment its pytest runs under: `SDLC_BROWSER=required`, so a
     browser test with no Chromium fails rather than skips (653); `SDLC_CHANGED` from `CHANGED`
     and `CHANGED_SET`, or unset; and with a bisect's `ids`, `SDLC_FAILED_IDS` holding them, one a
-    line (572 R12)."""
+    line (572 R12). When the commit carries a map the round may narrow by (`carried()`, 657),
+    `SDLC_IMPACT_MAP` names it and `SDLC_CHANGED` holds its full paths, and the split weighs each
+    file by what the map keeps of it; otherwise `SDLC_IMPACT_MAP` is empty, no map."""
     changed = _changed_of(env)
     run_env = {k: v for k, v in env.items() if k not in ("SDLC_CHANGED", IDS_ENV)}
     run_env[BROWSER_ENV] = "required"
+    run_env[impact_gate.MAP_ENV] = ""
     if changed is not None:
         run_env["SDLC_CHANGED"] = changed
     if ids:
         run_env[IDS_ENV] = "\n".join(ids)
+    shares = None
+    if not ids and (impact := carried(root, env)) is not None:
+        m, paths = impact
+        run_env[impact_gate.MAP_ENV] = str(root / IMPACT_PATH)
+        run_env["SDLC_CHANGED"] = "\n".join(paths)
+        shares = impact_gate.shares(m, paths)
     light = set(round_gate.left_out(changed))
     times = read_times(root / TIMES_PATH)
-    return split(suite_files(root), n, light, times)[i - 1], run_env
+    return split(suite_files(root), n, light, times, shares)[i - 1], run_env
 
 
 def junit_times(path: Path) -> dict[str, float]:
@@ -390,13 +440,16 @@ def shard(i: int, n: int, root: Path, env: dict[str, str]) -> int:
     the whole suite in their place. A scratch commit naming `Failed:` ids runs them alone, as
     `--failed` does here: a shard holding none of them exits 5, which `--failed` reads as a
     pass. After pytest, one `TIME_TAG` line for each file it ran with its tests' seconds, but a
-    file the round left out, whose time here is its fast tests' alone (576)."""
+    file the round left out, whose time here is its fast tests' alone (576), and a file the map
+    cut any test of (657 R12)."""
     ids = failed_ids(head_message(root))
     files, run_env = shard_command(i, n, root, env, ids)
     if not files:
         print(f"shard {i} of {n} has no test files", flush=True)
         return PASSED
     light = set(round_gate.left_out(_changed_of(env)))
+    if not ids and (impact := carried(root, env)) is not None:
+        light |= {impact_gate.file_of(t) for t in impact_gate.cut(*impact)}
     with tempfile.TemporaryDirectory(prefix="remote-gate-") as folder:
         junit = Path(folder) / "junit.xml"
         argv = [sys.executable, *pytest_args(ids), f"--junitxml={junit}",
@@ -958,6 +1011,8 @@ class Gate:
             env = {**self.env, "GIT_INDEX_FILE": str(copy)}
             added = self.git("add", "-A", env=env)
             self.carry_times(Path(folder), env)
+            if self.mode == "round":
+                self.carry_impact(Path(folder), env)
             tree = self.git("write-tree", env=env)
         if added.returncode or tree.returncode:
             raise Fallback("the worktree couldn't be written to a tree" + self.tail(tree))
@@ -996,6 +1051,36 @@ class Gate:
             raise
         except Exception:  # noqa: BLE001 - measuring never changes a gate
             return
+
+    def carry_impact(self, folder: Path, env: dict) -> None:
+        """Add the impact map and the round's full `SDLC_CHANGED` to the temp index `env` names
+        at `IMPACT_PATH`, in one file, when `impact_gate.ruling()` lets the map narrow this
+        round here (657 R10); otherwise, or with any step failing, `IMPACT_PATH` is taken out of
+        the index `git add -A` made, so a file the worktree holds there never reaches the runner,
+        and the runner narrows by nothing. A removal that fails is a `Fallback`."""
+        carried = False
+        try:
+            m, _ = impact_gate.ruling(self.env, self.root)
+            if m is not None:
+                body = folder / "impact.json"
+                changed = impact_gate.changed_of(self.env) or []
+                body.write_text(json.dumps({"map": m, "changed": changed}, separators=(",", ":"))
+                                + "\n", encoding="utf-8", newline="\n")  # fmt: skip
+                blob = self.git("hash-object", "-w", "--no-filters", str(body))
+                if not blob.returncode:
+                    added = self.git("update-index", "--add", "--cacheinfo",
+                                     f"100644,{blob.stdout.strip()},{IMPACT_PATH}",
+                                     env=env)  # fmt: skip
+                    carried = not added.returncode
+        except Interrupted:
+            raise
+        except Exception:  # noqa: BLE001 - a carry that fails narrows nothing
+            carried = False
+        if not carried:
+            gone = self.git("update-index", "--force-remove", "--", IMPACT_PATH, env=env)
+            if gone.returncode:
+                raise Fallback(f"{IMPACT_PATH} couldn't be kept out of the scratch commit"
+                               + self.tail(gone))  # fmt: skip
 
     def keep_times(self) -> None:
         """Merge the times the run's log gives into the kept file, each file's newest, keeping

@@ -5,3 +5,4 @@ __pycache__/
 .claude/worktrees/
 .sdlc/terms.local
 .sdlc/hosts.local
+tests/remote_gate_impact.json
