@@ -5529,6 +5529,54 @@ def test_the_register_is_status_s_ranking(repo, monkeypatch) -> None:
 
 
 @pytest.mark.portable
+def _holding_draft(root: Path, *ids: str) -> None:
+    """A seed draft folder led by `ids[0]`, holding `ids`, as `factory.py seed` writes one."""
+    _write(root / ".sdlc" / "reports" / "seeds" / ids[0] / "entry.md",
+           "".join(f"## [{i}] [idea] Seed {i}\n\nIts text.\n\n" for i in ids))  # fmt: skip
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("on", [True, False])
+def test_next_up_skips_a_seed_another_draft_holds(repo, monkeypatch, on) -> None:
+    """667: the box names the first row no other lead's draft holds, in `next_up()`'s order,
+    while `status` still lists the held row first; the drawer's groups are untouched."""
+    monkeypatch.setattr(sdlc, "factory_enabled", lambda home: (on, None))
+    _register(repo)
+    _holding_draft(repo, "2026-11-09-1", "2026-11-02-1")
+    reg = board.state(repo)["register"]
+    items = _status_next(repo)["items"]
+    assert items[0]["id"] == "2026-11-02-1", "status still lists the held row first"
+    assert items[0]["command"] == "held by seed 2026-11-09-1's draft", items[0]
+    assert reg["next"] == items[1] and reg["next"]["id"] != "2026-11-02-1", reg["next"]
+    assert "2026-11-02-1" in [r["id"] for g in reg["groups"] for r in g["items"]]
+
+
+@pytest.mark.portable
+def test_next_up_is_none_when_every_ready_row_is_held(repo, monkeypatch) -> None:
+    """667: a register whose only ready row another lead's draft holds names nothing next."""
+    monkeypatch.setattr(sdlc, "factory_enabled", lambda home: (True, None))
+    _write(
+        repo / ".sdlc" / "work" / "inbox.md",
+        "# Ideas\n\n## [2026-11-01-1] [idea] Reopen drafts\n\nWhy it's worth doing.\n",
+    )
+    _holding_draft(repo, "2026-11-09-1", "2026-11-01-1")
+    reg = board.state(repo)["register"]
+    assert [i["id"] for i in _status_next(repo)["items"]] == ["2026-11-01-1"]
+    assert reg["next"] is None, reg["next"]
+
+
+@pytest.mark.portable
+def test_next_up_keeps_a_drafts_own_lead(repo, monkeypatch) -> None:
+    """667: a draft's lead stays eligible: its command builds every id the draft holds."""
+    monkeypatch.setattr(sdlc, "factory_enabled", lambda home: (True, None))
+    _register(repo)
+    _holding_draft(repo, "2026-11-02-1", "2026-11-01-1")
+    nxt = board.state(repo)["register"]["next"]
+    assert nxt is not None and nxt["id"] == "2026-11-02-1", nxt
+    assert nxt["command"] == "/sdlc-factory:build 2026-11-02-1 2026-11-01-1", nxt
+
+
+@pytest.mark.portable
 def test_the_register_leaves_out_a_shipped_changes_seed(repo, monkeypatch) -> None:
     """541: a seed a shipped change names is held until its close: out of the board's count and
     its groups, as `status` leaves it out."""

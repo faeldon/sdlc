@@ -325,7 +325,9 @@ def register(root: Path, home: Path, cfg: dict) -> dict:
     (455 R2: the ready ideas and bugs and the open nits no change or seed draft holds, never a
     waiting seed), `groups` its `all`, in order, each nit row given the `ready` group, so the
     drawer still lists every open entry, each row's `taken_by` saying what holds it, so its Not
-    taken filter lists exactly the rows `count` counts (661), and `next` its first item, or None.
+    taken filter lists exactly the rows `count` counts (661), and `next` its first item whose
+    command isn't `held by seed <lead>'s draft` (667: `seed_command()` words that prefix for no
+    other row, and a draft's lead stays eligible), or None.
     A register that won't read is a `problem`, never a 500."""
     try:
         a = sdlc.analyze(root)
@@ -342,7 +344,7 @@ def register(root: Path, home: Path, cfg: dict) -> dict:
     return {
         "count": found["startable"],
         "groups": groups,
-        "next": found["items"][0] if found["items"] else None,
+        "next": next((r for r in found["items"] if not r["command"].startswith("held by ")), None),
     }
 
 
