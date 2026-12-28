@@ -2001,9 +2001,14 @@ no slot, reads no memory and is told every core. With it, the hand gate waits it
 `normal` gate, ranked by the open changes waiting on its change and by how long it has waited,
 behind any landing's gate. It prints its place after its waiting line (`NNN-slug: place 2 in line
 for 7 gate slots (normal; 0 open changes wait on it; waited 12s)`), and `/sdlc:status` lists the
-whole line under `Gate queue`, each step's kind and weight with it, and why it waits (`slots
-full`, `memory pressure`, `cores reserved`, or `cause unknown` for a step that doesn't say), while
-any step waits (`plugins/factory/README.md`, *The gate queue*). While any step holds
+whole line under `Gate queue`, each step's kind, weight and step with it (`round check`, the
+`fallback` after a remote, `hand gate` …), `urgent (marked)` or `urgent (aged)` for an urgent one,
+and which wait it is: `deciding` before its first check, then the kind of wait with who holds it
+up, such as `gates' turn held by 657's round check`, `behind 661 in line`, `memory pressure (whose
+can't be read)` or `cores booked: needs 10.2, 660's remote check holds 10.2 of 18 (load 3.0)`;
+a step from an older writer says only its cause (`slots full`, `memory pressure`, `cores
+reserved`, or `cause unknown`), while any step waits (`plugins/factory/README.md`, *The gate
+queue*; `plugins/factory/MACHINE.md`, *Which wait it is*). While any step holds
 slots, `status` also prints `Machine: <used> of <slots> slots in use (…); agents <n> of <n>; slots by
 measured fit <n>, by fixed weight <n>`, the agents' room (the slots agent holds take inside it, and
 its size), with `, small commands <n> of <n>` after it where the base branch names both
@@ -2032,14 +2037,15 @@ gate's among them, read as `8 of 10 slots used`, the split by measured fit and f
 hover; one bar exactly as wide as the meter, filled to the higher ratio and coloured by the
 resource that binds, its hover saying the meter is what the factory handed out and the bar what
 the machine carries; and a legend of the kinds holding slots (`gate 7`, `agent 1`), then the agents' room as `status` words it (`agents 1 of 4`). Gate queue is one line per waiting step, `1. 003 gate · memory pressure · waited 2m`:
-its place, change number, kind, cause and wait, its weight, level, dependents and folder on hover.
+its place, change number, kind and step, which wait it is and how long it has waited, its weight,
+level (with why it is urgent), dependents and folder on hover.
 Waiting on others, shown only while a change waits on another, is one row per such change: `018
 waits on 005`, then why in plain words (`paused · starts when they land` for a build held on an
 approving yes, `paused · asks when they land` for any other hold, `lands after` for a
 `depends_on:` alone), then how long it has waited, since its hold, else since it was opened. A
 card whose change has a step in the line says so on one line, an hourglass, `#2 · 1 slot ·`,
 the cause's icon and the wait, its hover `waiting for the machine: place 2 · agent · 3m · slots
-full`. The board and `status` only read the queue, the
+full`, which wait it is in the cause's place where the ticket says. The board and `status` only read the queue, the
 holds and the reading: they make, take or remove none.
 
 A change may keep its **acceptance checks** in `.sdlc/work/NNN-slug/checks.md`: proof that only a

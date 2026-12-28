@@ -7,6 +7,7 @@ plugin is cached on its own. The copies are pinned to `factory.py` here.
 from __future__ import annotations
 
 import ast
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -1694,3 +1695,68 @@ def test_a_cause_for_a_ticket_gone_or_unread_is_dropped(repo) -> None:
         assert path.read_text(encoding="utf-8") == text
         path.unlink()
     assert not list(common.glob(".sdlc-factory-tmp-*"))
+
+
+# ---------------------------------------------------------------- 665: which wait it is
+
+
+def test_a_new_ticket_says_deciding(repo) -> None:
+    """665 R3: the hand gate's ticket starts as `deciding`, naming its step, and `status` reads it
+    so until its first check; one with neither wait nor cause still reads `cause unknown`."""
+    common = _common(repo)
+    token, fd = sdlc._take_ticket(common, NAME, 0, 1)
+    try:
+        path = common / sdlc.run_records.TICKET_NAME.format(token)
+        written = json.loads(path.read_text(encoding="utf-8"))
+        assert (written.get("wait"), written.get("step")) == ({"kind": "deciding"}, "hand-gate")
+        [row] = sdlc.gate_queue(repo)
+        assert (row["said"], row["step"]) == ("deciding", "hand gate"), row
+        path.write_text(json.dumps({k: v for k, v in written.items() if k != "wait"}))
+        assert sdlc.gate_queue(repo)[0]["said"] == "cause unknown"
+    finally:
+        sdlc._drop_ticket(common, token, fd)
+
+
+def test_the_hand_gate_says_which_wait(repo, monkeypatch) -> None:
+    """665 R15: behind a factory gate holding the gates' turn the hand gate's ticket says
+    `turn-held`, naming that gate's change and step; once the turn is free and memory short,
+    `mem-unread`, beside its `memory` cause, never a CPU wait."""
+    monkeypatch.setattr(sdlc, "SLOT_GRACE", 0.0)
+    monkeypatch.setattr(sdlc, "SLOT_POLL", 0.05)
+    monkeypatch.setattr(sdlc, "MEMORY_POLL", 0.05)
+    short = {"now": False}
+    monkeypatch.setattr(sdlc, "memory_pressure", lambda: short["now"])
+    seen: list[tuple] = []
+    done: list[object] = []
+
+    def gate() -> None:
+        try:
+            with sdlc._hand_slot(repo, HAND_ONE, NAME, 20) as got:
+                done.append(got)
+        except Exception as e:  # noqa: BLE001 - the thread's failure is the test's
+            done.append(e)
+
+    def watch(until) -> None:
+        end = time.monotonic() + 20
+        while not until():
+            assert time.monotonic() < end, f"timed out; saw {sorted(set(seen))}"
+            for path in _common(repo).glob(sdlc.run_records.TICKET_GLOB):
+                with contextlib.suppress(OSError, ValueError):
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                    if data.get("change") == NAME:
+                        seen.append((data.get("cause"), json.dumps(data.get("wait"))))
+            time.sleep(0.02)
+
+    holder = {"change": "009-other", "step": "round-check"}
+    turn_held = ("slots", json.dumps({"kind": "turn-held", "holder": holder}))
+    unread = ("memory", json.dumps({"kind": "mem-unread"}))
+    thread = threading.Thread(target=gate)
+    with factory.machine_pool.machine_slots(repo, factory.machine_pool.machine_of(1), "009-other"):
+        thread.start()
+        watch(lambda: turn_held in seen)
+        short["now"] = True
+    watch(lambda: unread in seen)
+    short["now"] = False
+    thread.join(timeout=30)
+    assert done and not isinstance(done[0], Exception), done
+    assert {pair for pair in seen if pair[0]} == {turn_held, unread}, sorted(set(seen))

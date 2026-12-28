@@ -762,9 +762,17 @@ build against the spec, and against the plan when there is one.
   `cpu` while they are but, admitted by measured fit, its cores don't fit (`cores reserved`). A step
   admitted by fit waits in line at its fit weight; a reading that fails rewrites its ticket to its
   fixed weight. The order is never changed: a step reads the cores where it reads memory.
-  `sdlc.py status` lists the line under `Gate queue`, each step's kind, weight and cause with it,
-  and the board shows it in the Gate queue part of its Machine strip, a row a step, and on each
-  waiting change's card.
+  Beside its cause each poll writes which wait it is, with its numbers and who holds it up:
+  `deciding` before its first check; for the slots, the gates' turn held, `behind` a step ahead
+  in line (whatever memory and cores say), the room or the pool full, or too few free; for memory,
+  the factory's own, from outside, or whose can't be read; for cores, `cores booked` by other
+  holds, CPU busy or stalled, or behind a step waiting for cores. A ticket also names its step
+  (a round check, a landing gate, the `fallback` after a remote's exit 75, a review's session …),
+  and an `urgent` one says whether the person marked it or it aged.
+  `sdlc.py status` lists the line under `Gate queue`, each step's kind, weight, step and which
+  wait it is with it, and the board shows it in the Gate queue part of its Machine strip, a row a
+  step, and on each waiting change's card. A ticket from an older writer shows its cause's words.
+  `MACHINE.md`, *Which wait it is*.
   Once a step holds its slots it keeps a hold beside them (`sdlc-factory-gate-hold-<token>.json`
   and its lock, held as a ticket's is) until it ends, and each memory reading is kept in
   `sdlc-factory-machine-reading.json`, both in the git common dir, with, from a step admitted by
@@ -2241,7 +2249,8 @@ notes both keep:
 - **The three files core writes**, their names and readers `run_records.py`'s: the hand gate's
   line in the factory's records ledger in the git common dir (`_vouch()`, its line
   `run_records.ledger_line()`, the factory's own); the hand gate's ticket in the gate queue there
-  while it waits, its cause noted (`_note_cause()`); and the hand gate's hold there while it holds
+  while it waits, its cause and which wait it is noted (`_note_cause()`, 665); and the hand gate's
+  hold there while it holds
   its slots (`_take_hold()`, `_hand_slot()`, 309, 374).
 - **The gate queue's tickets and the person's urgent marks**, for the hand gate, `status` and the
   board (`gate_queue()`), and the holds of the steps holding slots and the last memory reading

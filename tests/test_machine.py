@@ -233,6 +233,7 @@ def test_a_ticket_without_a_weight_reads_as_one_gate_slot() -> None:
     assert RECORDS.read_ticket(OLD_TICKET) == {
         "change": "008-x", "level": "normal", "dependents": 0, "pid": 7, "since": 12,
         "kind": "gate", "weight": 1, "cause": None, "turn": True, "wide": False,
+        "wait": None, "step": None, "task": None,
     }  # fmt: skip
     new = OLD_TICKET[:-1] + ', "kind": "agent", "weight": 2}'
     assert (RECORDS.read_ticket(new)["kind"], RECORDS.read_ticket(new)["weight"]) == ("agent", 2)
@@ -4145,7 +4146,7 @@ def test_a_step_waits_while_its_cores_dont_fit(tmp_path, monkeypatch, capsys) ->
     read = _readings(monkeypatch, 1.0, 9.5, stalled, 9.5, 1.0)
     noted, real = [], factory.machine_pool._note_cause
     monkeypatch.setattr(factory.machine_pool, "_note_cause",
-                        lambda w, t, c: noted.append(c) or real(w, t, c))  # fmt: skip
+                        lambda w, t, c, *r: noted.append(c) or real(w, t, c, *r))  # fmt: skip
     with (
         factory.machine_pool.machine_slots(root, machine, "001-other", "agent"),
         factory.machine_pool.machine_slots(root, machine, "008-x", "gate") as (slot, waited),
@@ -4234,7 +4235,7 @@ def test_a_cpu_wait_keeps_the_queue_order(tmp_path, monkeypatch) -> None:
         stack.callback(factory.machine_pool._drop_ticket, where, *head)
         noted, real = [], factory.machine_pool._note_cause
         monkeypatch.setattr(factory.machine_pool, "_note_cause",
-                            lambda w, t, c: noted.append(c) or real(w, t, c))  # fmt: skip
+                            lambda w, t, c, *r: noted.append(c) or real(w, t, c, *r))  # fmt: skip
         # The head, a landing's gate of 7, is owed slots 0 to 3, the only ones free: this one
         # takes none of them, though its cores fit, and though they don't.
         for load, cause in ((0.0, "slots"), (9.5, "cpu")):
@@ -4500,8 +4501,8 @@ def test_a_step_waiting_for_cores_puts_them_in_its_ticket(tmp_path, monkeypatch)
     _readings(monkeypatch, 0.0, 9.5)
     seen, real = [], factory.machine_pool._note_cause
 
-    def note(where, token, cause):
-        real(where, token, cause)
+    def note(where, token, cause, wait=None):
+        real(where, token, cause, wait)
         seen.append(json.loads((where / factory.run_records.TICKET_NAME.format(token)).read_text()))
 
     monkeypatch.setattr(factory.machine_pool, "_note_cause", note)
@@ -5900,3 +5901,243 @@ def test_a_fallback_session_has_no_stage_file(tmp_path, monkeypatch) -> None:
     assert factory.SHELL_PREFIX_ENV not in calls[0]["env"]
     assert [c["stages"] for c in ran] == [None]
     assert list(_common(root).glob("sdlc-factory-command-stages-*")) == []
+
+
+# ---------------------------------------------------------------- 665: which wait it is
+
+
+def _written(monkeypatch) -> list[tuple]:
+    """Each rewrite of a ticket's cause or wait, as `(cause, wait)` read back from the ticket."""
+    out: list[tuple] = []
+    cause, note = factory.machine_pool._note_cause, factory.machine_pool._note_ticket
+
+    def read(where, token) -> dict:
+        return json.loads((where / factory.run_records.TICKET_NAME.format(token)).read_text())
+
+    def noted(where, token, c, wait=None):
+        cause(where, token, c, wait)
+        out.append((read(where, token)["cause"], read(where, token).get("wait")))
+
+    def ticket(where, token, **fields):
+        note(where, token, **fields)
+        if "wait" in fields:
+            out.append((read(where, token)["cause"], read(where, token).get("wait")))
+
+    monkeypatch.setattr(factory.machine_pool, "_note_cause", noted)
+    monkeypatch.setattr(factory.machine_pool, "_note_ticket", ticket)
+    return out
+
+
+def _locked(stack: ExitStack, root: Path, ks) -> None:
+    """Hold slots `ks` as a step outside the queue would, for the `stack`'s life."""
+    where = _common(root)
+    for k in ks:
+        fd = os.open(where / factory.SLOT_NAME.format(k), os.O_RDWR | os.O_CREAT)
+        stack.callback(os.close, fd)
+        assert factory._try_lock(fd)
+
+
+@pytest.mark.parametrize("case", ["memory", "cores"])
+def test_a_step_behind_in_line_says_so_under_pressure(tmp_path, monkeypatch, case) -> None:
+    """665 R6: a step whose slots are owed to the step ahead records `behind`, whatever memory and
+    CPU say: under memory pressure, behind a landing's gate of 7 it would fit beside; and a fit
+    gate behind one waiting for cores. Its cause is today's, `memory` and `cpu`."""
+    root, machine = _fit_pool(tmp_path, monkeypatch)
+    monkeypatch.setattr(factory, "MEMORY_POLL", 0.05)
+    where = _common(root)
+    written = _written(monkeypatch)
+    with ExitStack() as stack:
+        if case == "memory":
+            monkeypatch.setattr(factory.machine_pool, "_short_of_memory", lambda: True)
+            head = factory.machine_pool._take_ticket(where, "002-head", "land", 0, "gate", 7)
+            raised, want = factory.MemoryWaitExpired, "memory"
+        else:
+            _seed(root, "gate", "normal", 2.0)
+            _readings(monkeypatch, 0.0)
+            _locked(stack, root, range(3, 10))
+            head = factory.machine_pool._take_ticket(
+                where, "002-head", "normal", 0, "gate", 2, False
+            )
+            factory.machine_pool._note_ticket(where, head[0], cores=4.0)
+            factory.machine_pool._note_cause(where, head[0], "cpu")
+            written.clear()
+            raised, want = factory.SlotWaitExpired, "cpu"
+        stack.callback(factory.machine_pool._drop_ticket, where, *head)
+        with pytest.raises(raised), factory.machine_pool.machine_slots(root, machine, "008-x"):
+            raise AssertionError("it took the head's slots")
+    assert written and {cause for cause, _ in written} == {want}, written
+    kinds = {wait["kind"] for _, wait in written}
+    assert kinds <= {"behind", "turn-kept"}, written
+    assert all(wait["ahead"]["change"] == "002-head" for _, wait in written), written
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    ("over", "want"),
+    [
+        ({}, {"kind": "mem-outside", "name": "examplecached", "bytes": 8 * GB, "own": GB}),
+        ({"mem_critical": True},
+         {"kind": "mem-outside", "name": "examplecached", "bytes": 8 * GB, "own": GB,
+          "critical": True}),
+        ({"mem_outside": {"name": "/usr/sbin/a\x1b[31m\x85" + "b" * 90, "bytes": 8 * GB}},
+         {"kind": "mem-outside", "name": ("/usr/sbin/a[31m" + "b" * 90)[:64], "bytes": 8 * GB,
+          "own": GB}),
+        ({"mem_own": 6 * GB}, {"kind": "mem-own", "own": 6 * GB, "has": 16 * GB}),
+        ({"mem_own": 6 * GB, "mem_critical": True},
+         {"kind": "mem-own", "own": 6 * GB, "has": 16 * GB, "critical": True}),
+        ({"mem_outside": None}, {"kind": "mem-unread"}),
+        ({"mem_own": None, "mem_critical": True}, {"kind": "mem-unread", "critical": True}),
+        ({"mem_wanted": None}, {"kind": "mem-unread"}),
+        ({"mem_outside": {"name": "\x1b", "bytes": 8 * GB}}, {"kind": "mem-unread"}),
+    ],
+)  # fmt: skip
+def test_each_memory_wait_names_whose(over, want) -> None:
+    """665 R8: a memory wait's kind is `outside_pressure()`'s rule over the reading kept: from
+    outside, naming the process (cleaned and cut) and the factory's share; the factory's own
+    while every figure reads; else unread; each `critical` as the reading says."""
+    got = factory.machine_pool.memory_wait(_reading(**over))
+    assert got == want, got
+    assert factory.machine_pool.memory_wait(None) == {"kind": "mem-unread"}
+
+
+def _cpu_hold(change: str, cores: float, label: str = "remote-check") -> dict:
+    return {**_held_by(change, cores), "label": label}
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    ("args", "want"),
+    [
+        # The 2026-12-28 wait: load 3.0 of 18, one hold declaring 10.2 it never used.
+        ((10.2, 3.0, False, 10.2, 0.0, 18, [(_cpu_hold("660-x", 10.2), 10.2)], None),
+         {"kind": "cpu-booked", "need": 10.2, "reserved": 10.2, "cores": 18, "load": 3.0,
+          "owed": 0.0, "others": 0,
+          "holder": {"change": "660-x", "step": "remote-check", "cores": 10.2}}),
+        ((10.2, 3.0, False, 14.0, 0.9, 18,
+          [(_cpu_hold("657-y", 1.0, "round-check"), 1.0), (_cpu_hold("660-x", 10.2), 10.2),
+           (_cpu_hold("659-z", 2.8, "session"), 2.8)], None),
+         {"kind": "cpu-booked", "need": 10.2, "reserved": 14.0, "cores": 18, "load": 3.0,
+          "owed": 0.9, "others": 2,
+          "holder": {"change": "660-x", "step": "remote-check", "cores": 10.2}}),
+        ((10.2, 15.4, False, 4.0, 0.0, 18, [(_cpu_hold("660-x", 4.0), 4.0)], None),
+         {"kind": "cpu-busy", "need": 10.2, "load": 15.4, "cores": 18}),
+        ((2.0, 17.9, True, 4.0, 0.0, 18, [(_cpu_hold("660-x", 4.0), 4.0)], None),
+         {"kind": "cpu-stalled", "load": 17.9, "cores": 18}),
+        ((2.0, 3.0, True, 4.0, 4.0, 10, [],
+          {"change": "661-a", "step": "round-check", "cores": 4.0}),
+         {"kind": "cpu-behind", "ahead": {"change": "661-a", "step": "round-check",
+                                          "cores": 4.0}}),
+        ((2.0, 9.0, False, 4.0, 4.0, 10, [],
+          {"change": "661-a", "step": "round-check", "cores": 4.0}),
+         {"kind": "cpu-busy", "need": 2.0, "load": 9.0, "cores": 10}),
+    ],
+)  # fmt: skip
+def test_each_cpu_wait_names_itself(args, want) -> None:
+    """665 R9: a CPU wait is the first of `cpu-behind`, `cpu-stalled`, `cpu-booked` and
+    `cpu-busy` that holds, with its facts."""
+    got = factory.machine_pool.cpu_wait(*args)
+    assert got == want, got
+    assert factory.run_records.read_wait(got) == got
+
+
+def test_the_cores_booked_wait_of_2026_12_28_is_written(tmp_path, monkeypatch) -> None:
+    """665 R9: a round check measured at 10.2 cores on an idle machine of 18 (load 3.0), behind a
+    remote check's hold declaring 10.2, writes `cpu-booked` naming that hold, and `status` says
+    `cores booked`, never load."""
+    root = _repo(tmp_path)
+    monkeypatch.setattr(factory.machine_pool, "usable_cores", lambda: 18)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "CPU_POLL", 0.05)
+    _seed(root, "gate", "normal", 10.2)
+    _readings(monkeypatch, 3.0)
+    written = _written(monkeypatch)
+    with (
+        _declared(root, {"1-a": _cpu_hold("660-x", 10.2)}),
+        pytest.raises(factory.SlotWaitExpired),
+        factory.machine_pool.machine_slots(root, factory.machine_pool.machine_of(18), "661-y"),
+    ):
+        raise AssertionError("it started past the cores")
+    [(cause, wait), *_] = written
+    assert cause == "cpu" and wait["kind"] == "cpu-booked", written
+    assert factory.run_records.wait_words(wait) == (
+        "cores booked: needs 10.2, 660's remote check holds 10.2 of 18 (load 3.0)"
+    )
+
+
+def test_a_wait_is_written_when_it_changes(tmp_path, monkeypatch) -> None:
+    """665 R10: a slots wait that stays the same over many polls writes the ticket once; once the
+    hold it names changes, the next poll writes it again, and once the wait turns to memory, the
+    next poll writes that, beside its cause."""
+    root = _repo(tmp_path)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.01)
+    monkeypatch.setattr(factory, "MEMORY_POLL", 0.05)
+    short = {"now": False}
+    monkeypatch.setattr(factory.machine_pool, "_short_of_memory", lambda: short["now"])
+    polls = []
+    real = factory.machine_pool._take_place
+    monkeypatch.setattr(factory.machine_pool, "_take_place",
+                        lambda *a: polls.append(1) or real(*a))  # fmt: skip
+    written = _written(monkeypatch)
+    turn = {"kind": "turn-held"}
+    named = {"kind": "turn-held", "holder": {"change": "001-a", "step": "landing-gate"}}
+    done: list = []
+
+    def run() -> None:
+        try:
+            with factory.machine_pool.machine_slots(root, factory.machine_pool.machine_of(1), NAME):
+                done.append("ran")
+        except Exception as e:  # noqa: BLE001 - the thread's failure is the test's
+            done.append(e)
+
+    def until(what) -> None:
+        for _ in range(2000):
+            if what():
+                return
+            threading.Event().wait(0.01)
+        raise AssertionError(f"timed out: {written}")
+
+    hold = {"change": "001-a", "kind": "gate", "step": "gate", "weight": 1, "slots": [0],
+            "since": 1.0, "label": "landing-gate"}  # fmt: skip
+    thread = threading.Thread(target=run)
+    with ExitStack() as stack:
+        _locked(stack, root, [0])
+        thread.start()
+        until(lambda: len(polls) > 30)
+        assert [w for _, w in written] == [turn], written
+        stack.enter_context(_declared(root, {"1-a": hold}))
+        until(lambda: named in [w for _, w in written])
+        short["now"] = True
+    until(lambda: any(w["kind"] == "mem-unread" for _, w in written))
+    short["now"] = False
+    thread.join(timeout=30)
+    assert done == ["ran"], done
+    waits = [w for _, w in written]
+    assert waits[:2] == [turn, named] and waits.count(named) == 1, written
+    assert {(c, w["kind"]) for c, w in written[2:]} == {("memory", "mem-unread")}, written
+
+
+def test_a_fallback_says_so(tmp_path, capfd, monkeypatch) -> None:
+    """665 R11: the local run after a remote's exit 75, a round gate's and `check`'s, puts
+    `fallback` on its ticket and its hold; the remote's own says `remote-check`."""
+    from test_factory_gate import _cores, _gate, _read_holds, _remote_config, _seen_holds
+
+    root = _change(tmp_path)
+    steps: list = []
+    real = factory.machine_pool._take_ticket
+    monkeypatch.setattr(factory.machine_pool, "_take_ticket",
+                        lambda *a, **k: steps.append(a[8]) or real(*a, **k))  # fmt: skip
+    local, remote = tmp_path / "local", tmp_path / "remote"
+    _remote_config(root, _seen_holds(root, local), f"{_seen_holds(root, remote)}; exit 75",
+                   check=_seen_holds(root, local))  # fmt: skip
+    _cores(monkeypatch, 18)
+    _build_report(root, 1)
+    code, out = _gate(root, capfd)
+    assert code == 0, out
+    assert steps == ["remote-check", "fallback"], steps
+    assert [h["label"] for h in _read_holds(local)[0]] == ["fallback"]
+    assert [h["label"] for h in _read_holds(remote)[0]] == ["remote-check"]
+    steps.clear()
+    (root / "new.txt").write_text("new\n", encoding="utf-8")  # code the gate never passed
+    assert factory.cmd_check(root, "008") == 0, capfd.readouterr()
+    assert steps == ["remote-check", "fallback"], steps
+    assert [h["label"] for h in _read_holds(local)[0]] == ["fallback"]

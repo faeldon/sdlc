@@ -7848,6 +7848,8 @@ def cmd_check(root: Path, ident: str) -> int:
             step="check",
             record=folder,
             done=taught,
+            # 665 R11: here only after the remote couldn't run, so its ticket says so.
+            fallback=remote is not None,
         ):
             sys.stdout.flush()
             # What the gate reads of the tree, before and after. A file that goes away as it is
@@ -8243,7 +8245,7 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
                 # Exit 75, on time and with the tree as it found it: it couldn't run, so its local
                 # command runs here on a gate's share, admitted as any gate is (R4, R7; 572 R5).
                 if runs[0]["code"] == REMOTE_FALLBACK_EXIT and not runs[0]["changed"]:
-                    held = {**pool, "kind": "gate", "step": "gate"}
+                    held = {**pool, "kind": "gate", "step": "gate", "fallback": True}
                     reason = _placeholders(remote_reason(runs[0]["output"]), root)
                     runs.append(_held_run(held, base, command, cpus, extra, land, {"scope": scope}))
                     fallback = (
@@ -10848,7 +10850,7 @@ def command_audit(plan: dict, log: Path, done: object) -> str | None:
 @contextmanager
 def agent_hold(
     root: Path, machine: dict, change: str, kind: str = "agent", level: str = "normal",
-    record: Path | None = None, whole: bool = False,
+    record: Path | None = None, whole: bool = False, task: str | None = None,
 ) -> Iterator[tuple[int | None, float]]:  # fmt: skip
     """`machine_slots()` for an agent session (355 R4), its wait recorded in `record`, the change
     folder, when there is one (359 R10). With per-command holds (`command_slots()`, 363), the
@@ -10858,12 +10860,13 @@ def agent_hold(
     before: `agent`, or `ui-agent` for a UI reviewer whose hold covers its screenshots, its
     weight in `AGENT_HOLD` for the block. `whole` takes the fallback whatever `command_slots()`
     would say (419 R11): the session waits its turn for its weight and holds it while it runs,
-    and its commands, run with no wrapper, can't be refused for room."""
+    and its commands, run with no wrapper, can't be refused for room. Its ticket names the
+    session's `task` when given (665 R11)."""
     weight = run_records.step_weight(kind, machine["slots"])
     plan = None if whole else command_slots(root, change, level, record)
     held = weight if plan is not None else 0
     with machine_pool.machine_slots(
-        root, machine, change, kind, level, held, step="agent", record=record
+        root, machine, change, kind, level, held, step="agent", record=record, task=task
     ) as got:
         AGENT_HOLD.update(weight=0 if plan is not None else weight, commands=plan, note=None)
         try:
@@ -12465,6 +12468,7 @@ def cmd_agent(
                 level,
                 record=folder,
                 whole=starved,
+                task=task,
             )
         )
     except SlotWaitExpired as e:

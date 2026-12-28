@@ -243,7 +243,7 @@ body.autopilot { border: 3px solid var(--stop); min-height: 100vh; }
   min-width: 0; white-space: nowrap;
 }
 .rows .row .waited { margin-left: auto; color: var(--wait); font-weight: 600; font-variant-numeric: tabular-nums; }
-.rows .row .why, .rows .row .wait-kind { color: var(--muted); }
+.rows .row .why, .rows .row .wait-kind, .rows .row .wait-step { color: var(--muted); }
 .rows .row .why { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .strip .empty { padding: 2px 0; }
 .title { margin: 4px 0 6px; overflow-wrap: anywhere; }
@@ -1428,11 +1428,12 @@ const CAUSE_WORDS = { slots: "slots full", memory: "memory pressure", cpu: "core
 
 // A card's wait for the machine (359 R8, 455 R21), from `c.machine_wait` alone, on one line: an
 // hourglass, its place in the gate queue and the slots it waits to take, why, by its icon, and
-// how long; the whole wait in words, as `status` says it, its title. Built by h().
+// how long; the whole wait in words, as `status` says it, its title, which wait it is when given
+// (665 R14). Built by h().
 function machineWait(w) {
   if (!w) return null;
   const cause = w.cause in CAUSE_WORDS ? w.cause : "unknown";
-  const said = `waiting for the machine: place ${w.place} · ${w.kind} · ${dur(w.waited)} · ${CAUSE_WORDS[cause]}`;
+  const said = `waiting for the machine: place ${w.place} · ${w.kind} · ${dur(w.waited)} · ${w.said || CAUSE_WORDS[cause]}`;
   return h("div", { class: "machine-wait", title: said },
     icon("hourglass", "waiting for the machine"), `#${w.place} · ${plural(w.weight, "slot")} ·`,
     icon(`cause-${cause}`, CAUSE_WORDS[cause]), dur(w.waited));
@@ -1563,16 +1564,17 @@ function changeNumber(name) {
 
 // The Machine strip (309, 355, 450 R7, 455 R6), from `st.gate_queue` and `st.machine` alone: the
 // pool, then each step waiting for the machine's slots in the order freed slots go to it, one
-// line each, its place, change number, kind, why and wait, its weight, level, the open changes
-// waiting on it and its folder name in the row's title. Every node by h().
+// line each, its place, change number, kind and step, which wait it is and its wait, its weight,
+// level and why it is urgent, the open changes waiting on it, its folder name and the wait in full
+// in the row's title (665 R14). Every node by h().
 function gateQueue(q, m, now) {
   const waiting = q || [];
   if (!m && !waiting.length) return null;
   const rows = waiting.map((g, i) => h("li", { class: "row",
-    title: `${plural(g.weight, "slot")} · ${g.level} · ${plural(g.dependents, "change")} waiting on it · ${g.change}` },
+    title: `${plural(g.weight, "slot")} · ${g.level}${g.urgent_by ? ` (${g.urgent_by})` : ""} · ${plural(g.dependents, "change")} waiting on it · ${g.change}${g.said ? ` · ${g.said}` : ""}` },
     h("span", { class: "place" }, `${i + 1}.`), " ", h("span", { class: "num" }, changeNumber(g.change)), " ",
-    h("strong", {}, `${g.kind}`), " · ",
-    h("span", { class: "why" }, CAUSE_WORDS[g.cause] || CAUSE_WORDS.unknown), " · ",
+    h("strong", {}, `${g.kind}`), g.step ? h("span", { class: "wait-step" }, ` ${g.step}`) : null, " · ",
+    h("span", { class: "why" }, g.said || CAUSE_WORDS[g.cause] || CAUSE_WORDS.unknown), " · ",
     h("span", { class: "waited" }, `waited ${dur(g.waited)}`)));
   return h("div", { class: "strip" }, machineLine(m, now),
     h("div", { class: "m-part" },

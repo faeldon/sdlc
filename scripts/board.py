@@ -272,13 +272,15 @@ def _open_names(changes: list[dict]) -> list[str]:
 def _mark_machine_waits(changes: list[dict], queue: list[dict]) -> None:
     """Set `machine_wait` on each card whose folder name is a live ticket's `change` (359 R8):
     its first ticket's place in `queue`'s order, counted from 1, its `kind`, the slots it waits to
-    take (`weight`, 455 R21), `waited` seconds and `cause`. A card with no ticket gets none."""
+    take (`weight`, 455 R21), `waited` seconds and `cause`, and which wait it is in `status`'s
+    words, `said` (665 R14). A card with no ticket gets none."""
     for place, ticket in enumerate(queue, 1):
         for card in changes:
             if card["change"] == ticket["change"] and "machine_wait" not in card:
                 card["machine_wait"] = {
                     "place": place, "kind": ticket["kind"], "weight": ticket["weight"],
                     "waited": ticket["waited"], "cause": ticket["cause"],
+                    "said": ticket.get("said"),
                 }  # fmt: skip
 
 

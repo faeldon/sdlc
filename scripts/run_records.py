@@ -3694,13 +3694,190 @@ def read_ticket(text: str) -> dict | None:
     ):
         return None
     fields = ("change", "level", "dependents", "pid", "since", "kind", "weight")
-    cause = data.get("cause")
+    cause, step, task = data.get("cause"), data.get("step"), data.get("task")
     return {
         **{k: data[k] for k in fields},
         "cause": cause if cause in TICKET_CAUSES else None,
         "turn": data.get("turn") is not False,
         "wide": data.get("wide") is True,
+        # 665 R1: which wait it is, the step that waits and an agent session's task, each None
+        # when it won't read, never a reason to leave the queue.
+        "wait": read_wait(data.get("wait")),
+        "step": step if isinstance(step, str) and step in STEP_LABELS else None,
+        "task": task if isinstance(task, str) and TASK_WORD_RE.fullmatch(task) else None,
     }
+
+
+# Which wait a waiting ticket is (665): each kind's cause (`None` for none, `any` for every one of
+# `TICKET_CAUSES`), the facts it must carry and those it may. A kind's facts are `machine_slots()`'s
+# at the moment of the wait, which no later reader could work out, so the ticket keeps them.
+WAIT_KINDS = {
+    "deciding": (None, (), ()),
+    "turn-held": ("slots", (), ("holder",)),
+    "behind": ("any", ("ahead",), ()),
+    "turn-kept": ("any", ("ahead",), ()),
+    "room-full": ("slots", ("size", "wide"), ()),
+    "pool-full": ("slots", ("slots", "holders", "others"), ()),
+    "short": ("slots", ("need", "free"), ()),
+    "mem-own": ("memory", ("own", "has"), ("critical",)),
+    "mem-outside": ("memory", ("name", "bytes", "own"), ("critical",)),
+    "mem-unread": ("memory", (), ("critical",)),
+    "cpu-behind": ("cpu", ("ahead",), ()),
+    "cpu-stalled": ("cpu", ("load", "cores"), ()),
+    "cpu-booked": ("cpu", ("need", "reserved", "cores", "load", "owed", "others"), ("holder",)),
+    "cpu-busy": ("cpu", ("need", "load", "cores"), ()),
+}  # fmt: skip
+# Each fact's type: a whole number of 0 or more, a finite number of 0 or more, a bool, a process's
+# name, or a step that waits or holds (`who`), alone or as a list.
+WAIT_FACTS = {
+    "slots": "whole", "others": "whole", "free": "whole", "size": "whole", "own": "whole",
+    "has": "whole", "bytes": "whole", "need": "number", "reserved": "number", "cores": "number",
+    "load": "number", "owed": "number", "wide": "flag", "critical": "flag", "name": "name",
+    "holder": "who", "ahead": "who", "holders": "whos",
+}  # fmt: skip
+# The step a ticket or a hold is (665 R11), by its key, and its words.
+STEP_LABELS = {
+    "round-check": "round check", "landing-gate": "landing gate", "slow-gate": "slow gate",
+    "fallback": "fallback after a remote", "remote-check": "remote check", "check": "check",
+    "precheck": "precheck", "accept": "acceptance checks", "session": "agent session",
+    "screenshots": "screenshots", "small-command": "small command",
+    "suite-command": "suite command", "remote-command": "remote command", "command": "command",
+    "hand-gate": "hand gate",
+}  # fmt: skip
+# An agent session's task as a ticket keeps it: a lowercase word, hyphens between its parts.
+TASK_WORD_RE = re.compile(r"(?=.{1,24}\Z)[a-z]+(?:-[a-z]+)*")
+# The command sizes `command_kind()` gives, each its step's key.
+COMMAND_STEPS = {"small": "small-command", "suite": "suite-command", "remote": "remote-command"}
+
+
+def _fact(kind: str, value: object) -> tuple[bool, object]:
+    """Whether `value` is a fact of type `kind` (`WAIT_FACTS`), and the value cleaned."""
+    if kind == "whole":
+        return _whole(value) and value >= 0, value
+    if kind == "number":
+        ok = isinstance(value, int | float) and not isinstance(value, bool)
+        return ok and 0 <= value < 1e9, value
+    if kind == "flag":
+        return isinstance(value, bool), value
+    if kind == "name":
+        name = CONTROL_RE.sub("", value)[:PROCESS_NAME_CUT] if isinstance(value, str) else ""
+        return bool(name), name
+    if kind == "who":
+        who = _who(value)
+        return who is not None, who
+    if kind == "whos":
+        whos = [_who(v) for v in value] if isinstance(value, list) else [None]
+        return None not in whos, whos
+    return False, value
+
+
+def _who(value: object) -> dict | None:
+    """A step a wait names (665 R5, R9): its `change`, its `step` key (None when it isn't one),
+    and, as given, the `slots` it holds, the `cores` it declares and the `cause` it waits on, each
+    None when it won't read. None with no change."""
+    if not isinstance(value, dict) or not isinstance(value.get("change"), str):
+        return None
+    change = CONTROL_RE.sub("", value["change"])
+    if not change:
+        return None
+    step = value.get("step")
+    who = {
+        "change": change,
+        "step": step if isinstance(step, str) and step in STEP_LABELS else None,
+    }
+    for key, kind in (("slots", "whole"), ("cores", "number")):
+        if key in value:
+            ok, _ = _fact(kind, value[key])
+            who[key] = value[key] if ok else None
+    if "cause" in value:
+        who["cause"] = value["cause"] if value["cause"] in TICKET_CAUSES else None
+    return who
+
+
+def read_wait(value: object) -> dict | None:
+    """A ticket's `wait` (665 R1): `{"kind": ...}` with the facts its kind carries, each of its
+    type (`WAIT_FACTS`), names cleaned of control characters and cut as a reading's are; None for
+    a kind not in `WAIT_KINDS`, a fact it must carry missing, or any fact of the wrong type. An
+    optional fact that is absent or null is left out; any other key is dropped. Pure."""
+    if not isinstance(value, dict) or value.get("kind") not in WAIT_KINDS:
+        return None
+    kind = value["kind"]
+    _, required, optional = WAIT_KINDS[kind]
+    out: dict = {"kind": kind}
+    for name in (*required, *optional):
+        if name not in value or (name in optional and value[name] is None):
+            if name in required:
+                return None
+            continue
+        ok, clean = _fact(WAIT_FACTS[name], value[name])
+        if not ok:
+            return None
+        out[name] = clean
+    return out
+
+
+def wait_moved(written: dict | None, wait: dict | None) -> bool:
+    """Whether a waiting step rewrites its ticket's `wait` (665 R10): a slots wait only when its
+    kind or a change or step it names moves, so a wait that stays the same writes once; a memory
+    or CPU wait at each of its polls. Never for no wait. Pure."""
+    if wait is None:
+        return False
+    if written is None or WAIT_KINDS.get(wait["kind"], ("",))[0] not in ("slots", "any"):
+        return True
+    return _names_of(written) != _names_of(wait)
+
+
+def _names_of(wait: dict) -> tuple:
+    """A wait's kind and the change and step of each it names."""
+    named = [wait.get("holder"), wait.get("ahead"), *(wait.get("holders") or [])]
+    return wait["kind"], [(w["change"], w.get("step")) for w in named if isinstance(w, dict)]
+
+
+def shown_wait(ticket: dict) -> dict | None:
+    """The wait a ticket shows (665 R2): its `wait` when that belongs to its `cause`, else None,
+    so the cause's own words show. `deciding` belongs to no cause, `behind` and `turn-kept` to
+    every one, and each other kind to the cause `WAIT_KINDS` gives it. Pure."""
+    wait, cause = ticket.get("wait"), ticket.get("cause")
+    if not isinstance(wait, dict) or wait.get("kind") not in WAIT_KINDS:
+        return None
+    owner = WAIT_KINDS[wait["kind"]][0]
+    if owner is None:
+        return wait if cause is None else None
+    if owner == "any":
+        return wait if cause in TICKET_CAUSES else None
+    return wait if owner == cause else None
+
+
+def step_label(
+    kind: str, step: str | None, level: str, size: str | None = None, fallback: bool = False
+) -> str | None:
+    """The key of the step that waits (665 R11), from what `machine_slots()` is given: its `kind`,
+    its `step` (`kind` when None), its `level` and `size`, and `fallback`, the local run after a
+    remote's exit 75; None for a step it doesn't know. Pure."""
+    step = step or kind
+    if fallback:
+        return "fallback"
+    if step == "gate":
+        return "landing-gate" if level == "land" else "round-check"
+    if step == "build":
+        return "slow-gate"
+    if step == "remote-gate":
+        return "remote-check"
+    if step == "agent":
+        return "session"
+    if step == "shots":
+        return "screenshots"
+    if step == "command":
+        return COMMAND_STEPS.get(size or "", "command")
+    return step if step in ("check", "precheck", "accept", "hand-gate") else None
+
+
+def step_words(step: str | None, task: str | None = None) -> str | None:
+    """A step key's words (`STEP_LABELS`), a session's as `<task> session` when it names its task;
+    None for no step."""
+    if step not in STEP_LABELS:
+        return None
+    return f"{task} session" if step == "session" and task else STEP_LABELS[step]
 
 
 def step_weight(kind: str, slots: int) -> int:
@@ -3782,20 +3959,168 @@ def take_plan(
     no `gate` or `accept` ticket is in the queue, wherever it stands: one waiting keeps every
     ticket to the agents' room, so no new small command takes a slot it waits for (598 R5).
     Pure."""
-    left = set(free)
+    found = _plan_walk(queue, mine, free, slots, strict)
+    if found is None:
+        return None
+    ticket, _, _, avail, _ = found
+    return avail if len(avail) >= ticket["weight"] else None
+
+
+def _plan_walk(
+    queue: list[dict], mine: str, free: set[int], slots: int, strict: bool
+) -> tuple[dict, bool, bool, list[int], dict[int, tuple[dict, bool]]] | None:
+    """`take_plan()`'s walk, which `slot_wait()` shares (665 R4): ticket `mine`, the `turn` and
+    `wide` it picks with, the slots it may take of what the tickets ahead left, and each free
+    slot a ticket ahead claimed, with whether it was a kept turn (370 D1). None when `mine` isn't
+    in `queue`."""
+    left, claims = set(free), {}
     open_wide = not any(t["kind"] in ("gate", "accept") for t in queue)
     for ticket in queue:
         turn = ticket.get("turn", True)
         wide = open_wide and ticket.get("wide", False)
         avail = slot_pick(ticket["kind"], ticket["weight"], left, slots, turn=turn, wide=wide)
         if ticket["token"] == mine:
-            return avail if len(avail) >= ticket["weight"] else None
+            return ticket, turn, wide, avail, claims
         if strict and (len(avail) < ticket["weight"] or ticket.get("cause") == "cpu"):
             continue
         left -= set(avail)
+        claims.update((k, (ticket, False)) for k in avail)
         if ticket["kind"] == "gate" and not turn and ticket.get("cause") == "cpu":
-            left -= set(slot_pick("gate", 1, left, slots))
+            kept = slot_pick("gate", 1, left, slots)
+            left -= set(kept)
+            claims.update((k, (ticket, True)) for k in kept)
     return None
+
+
+# How many holds a full pool's wait names by change and step (665 R5); the rest are a count.
+HOLDERS_NAMED = 3
+
+
+def slot_wait(
+    queue: list[dict], mine: str, free: set[int], slots: int, strict: bool = False,
+    holds: list[dict] | None = None,
+) -> dict | None:  # fmt: skip
+    """Which slots wait ticket `mine` is (665 R4, R5), or None exactly when `take_plan()` gives it
+    its slots, by the walk the two share: `turn-held`, a gate on its turn with slot 0 not free,
+    naming its holder; `behind`, its whole weight free but a ticket ahead claiming what it would
+    take, named with its cause, or `turn-kept` when that claim is the turn a fit gate ahead keeps;
+    `room-full`, an agent whose room has no free slot while the pool has one; `pool-full`, no slot
+    in its range free, naming the `HOLDERS_NAMED` holds with the most slots and counting the rest;
+    else `short`, its need and the free slots it could take. `holds` are `read_hold()`'s with each
+    one's `label`, read by the caller, and only named. Pure."""
+    found = _plan_walk(queue, mine, free, slots, strict)
+    if found is None:
+        return None
+    ticket, turn, wide, avail, claims = found
+    kind, weight = ticket["kind"], ticket["weight"]
+    if len(avail) >= weight:
+        return None
+    holds = holds or []
+    if kind == "gate" and turn and not any(k in free for k in gate_turns(slots)):
+        holder = next((h for h in holds if set(h["slots"]) & set(gate_turns(slots))), None)
+        return {"kind": "turn-held", **({"holder": _held_by(holder)} if holder else {})}
+    whole = slot_pick(kind, weight, set(free), slots, turn=turn, wide=wide)
+    claim = next((claims[k] for k in whole if k in claims), None)
+    if len(whole) >= weight and claim is not None:
+        ahead, kept = claim
+        named = {**_held_by(ahead), "cause": ahead.get("cause")}
+        return {"kind": "turn-kept" if kept else "behind", "ahead": named}
+    room = slot_range(kind, slots, wide)
+    if kind == "agent" and free and not any(k in free for k in room):
+        return {"kind": "room-full", "size": len(room), "wide": wide}
+    if not any(k in free for k in room):
+        ranked = sorted(holds, key=lambda h: (-h["weight"], h["change"]))
+        named = [{**_held_by(h), "slots": h["weight"]} for h in ranked[:HOLDERS_NAMED]]
+        return {"kind": "pool-full", "slots": slots, "holders": named,
+                "others": max(0, len(holds) - HOLDERS_NAMED)}  # fmt: skip
+    usable = slot_pick(kind, slots, set(free), slots, turn=turn, wide=wide)
+    return {"kind": "short", "need": weight, "free": len(usable)}
+
+
+def _held_by(record: dict) -> dict:
+    """A ticket or a hold as a wait names it: its change and its step's key, a hold's `label`."""
+    step = record.get("label", record.get("step"))
+    return {"change": record["change"], "step": step if step in STEP_LABELS else None}
+
+
+def wait_words(wait: dict) -> str:
+    """A wait in the words `status` and the board say (665 R13): a change by its leading digits,
+    a step by its words, GB of 2³⁰ and cores to one decimal, the usable cores whole. One renderer,
+    so the two never differ. Pure."""
+    kind = wait["kind"]
+    if kind == "deciding":
+        return "deciding"
+    if kind == "turn-held":
+        holder = wait.get("holder")
+        return "gates' turn held" + (f" by {_named(holder)}" if holder else "")
+    if kind == "behind":
+        ahead = wait["ahead"]
+        why = {"memory": ", which waits for memory", "cpu": ", which waits for cores"}
+        return f"behind {_change_number(ahead['change'])} in line{why.get(ahead.get('cause'), '')}"
+    if kind == "turn-kept":
+        return f"behind {_named(wait['ahead'])}, which waits for cores"
+    if kind == "room-full":
+        who = "small commands'" if wait["wide"] else "agents'"
+        return f"{who} room full: {wait['size']} of {wait['size']} held"
+    if kind == "pool-full":
+        named = [f"{_named(h)} ({h['slots']})" for h in wait["holders"]]
+        named += [f"{wait['others']} more"] if wait["others"] else []
+        held = f" by {_and_listed(named)}" if named else ""
+        return f"slots full: {wait['slots']} of {wait['slots']} held{held}"
+    if kind == "short":
+        return f"needs {wait['need']} slots, {wait['free']} free"
+    if kind.startswith("mem-"):
+        said = "critical memory pressure" if wait.get("critical") else "memory pressure"
+        if kind == "mem-own":
+            gb = f"{_in_gb(wait['own'])} of {_in_gb(wait['has'])} GB"
+            return f"{said}: the factory's steps hold {gb}"
+        if kind == "mem-outside":
+            out = f"{wait['name']} holds {_in_gb(wait['bytes'])} GB"
+            return f"{said} from outside: {out} (factory {_in_gb(wait['own'])} GB)"
+        return f"{said} (whose can't be read)"
+    if kind == "cpu-behind":
+        ahead = wait["ahead"]
+        needs = f" (needs {ahead['cores']:.1f})" if ahead.get("cores") is not None else ""
+        return f"behind {_change_number(ahead['change'])}, which waits for cores{needs}"
+    cores = _whole_cores(wait["cores"])
+    if kind == "cpu-stalled":
+        return f"CPU stalled: load {wait['load']:.1f} of {cores}"
+    if kind == "cpu-busy":
+        return f"CPU busy: needs {wait['need']:.1f}, load {wait['load']:.1f} of {cores}"
+    holder, need = wait.get("holder"), f"needs {wait['need']:.1f}"
+    if holder and not wait["others"]:
+        booked = f"{_named(holder)} holds {wait['reserved']:.1f} of {cores}"
+    elif holder:
+        most = f"the most by {_named(holder)} ({holder.get('cores') or 0.0:.1f})"
+        booked = f"{wait['reserved']:.1f} of {cores} booked, {most}"
+    else:
+        booked = f"{wait['reserved']:.1f} of {cores} booked"
+    owed = f"; {wait['owed']:.1f} owed to steps ahead" if wait["owed"] else ""
+    return f"cores booked: {need}, {booked} (load {wait['load']:.1f}){owed}"
+
+
+def _change_number(change: str) -> str:
+    """A change as a wait names it: its leading digits, else its whole name."""
+    found = re.match(r"\d+", change)
+    return found.group(0) if found else change
+
+
+def _named(who: dict) -> str:
+    """A step a wait names: `660's remote check`, or the change alone with no step."""
+    words = step_words(who.get("step"))
+    return f"{_change_number(who['change'])}'s {words}" if words else _change_number(who["change"])
+
+
+def _and_listed(parts: list[str]) -> str:
+    return parts[0] if len(parts) == 1 else f"{', '.join(parts[:-1])} and {parts[-1]}"
+
+
+def _in_gb(size: int) -> str:
+    return f"{size / 2**30:.1f}"
+
+
+def _whole_cores(cores: float) -> str:
+    return f"{cores:.0f}" if float(cores).is_integer() else f"{cores:.1f}"
 
 
 def read_urgent(text: str) -> set[str]:
@@ -3813,16 +4138,21 @@ def queue_order(tickets: list[dict], urgent: set[str], now: float) -> list[dict]
     """The tickets in the order a freed slot goes to them, each a copy with `effective`, the level
     it ranks at: `land` as asked; else `urgent` when its change is marked or it has waited
     `URGENT_AFTER`; else `normal`. Then the more `dependents`, the earlier `since`, and the token,
-    so two readers always agree. Pure."""
+    so two readers always agree. And `urgent_by` (665 R12), why one ranks `urgent`: `marked`, the
+    person's mark, which wins over age, or `aged`; None for every ticket that doesn't. Pure."""
 
-    def effective(t: dict) -> str:
+    def urgent_by(t: dict) -> str | None:
         if t["level"] == "land":
-            return "land"
-        if t["change"] in urgent or now - t["since"] >= URGENT_AFTER:
-            return "urgent"
-        return "normal"
+            return None
+        if t["change"] in urgent:
+            return "marked"
+        return "aged" if now - t["since"] >= URGENT_AFTER else None
 
-    ranked = [{**t, "effective": effective(t)} for t in tickets]
+    ranked = []
+    for t in tickets:
+        by = urgent_by(t)
+        level = "land" if t["level"] == "land" else "urgent" if by else "normal"
+        ranked.append({**t, "effective": level, "urgent_by": by})
     return sorted(
         ranked,
         key=lambda t: (QUEUE_LEVELS.index(t["effective"]), -t["dependents"], t["since"],
@@ -3875,7 +4205,8 @@ def read_hold(text: str) -> dict | None:
     strings, `kind` one of `TICKET_KINDS`, `weight` a whole number of 1 or more, `slots` a list
     of whole numbers and `since` a number of seconds. And how it was admitted (366 R12):
     `admitted`, one of `ADMISSIONS` as written, else `weight`, and `cores`, a finite number of 0
-    or more as written, else None, which an older writer's hold is."""
+    or more as written, else None, which an older writer's hold is. And `label`, its step's key
+    in `STEP_LABELS` as its ticket named it, else None (665 R11)."""
     try:
         data = json.loads(text)
     except ValueError:
@@ -3898,11 +4229,13 @@ def read_hold(text: str) -> dict | None:
     cores = data.get("cores")
     if isinstance(cores, bool) or not isinstance(cores, int | float) or not 0 <= cores < 1e9:
         cores = None
-    admitted = data.get("admitted")
+    admitted, label = data.get("admitted"), data.get("label")
     return {
         **{k: data[k] for k in ("change", "kind", "step", "weight", "slots", "since")},
         "admitted": admitted if admitted in ADMISSIONS else "weight",
         "cores": cores,
+        # 665 R11: the step's key, as its ticket named it; None for an older writer's.
+        "label": label if isinstance(label, str) and label in STEP_LABELS else None,
     }
 
 

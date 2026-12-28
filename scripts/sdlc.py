@@ -5294,8 +5294,10 @@ def gate_queue(home: Path) -> list[dict]:
     """The gate queue as `status` and the board show it (309 R15, R16, 355 R15): each live ticket
     in order, its `change`, effective `level`, `dependents`, `waited` seconds, and the `kind` of
     step and the `weight` it waits to take, and its `cause` (359 R6): `slots`, `memory`, or
-    `unknown` for a ticket that names none. Read-only: each ticket lock is opened read-only and
-    none is created or removed. Empty outside git."""
+    `unknown` for a ticket that names none. And (665 R13) `said`, which wait it is in words
+    (`queue_said()`), `step`, the step's words or None, and `urgent_by`, why it is urgent.
+    Read-only: each ticket lock is opened read-only and none is created or removed. Empty outside
+    git."""
     common = git_common_dir(home)
     if not common:
         return []
@@ -5303,9 +5305,21 @@ def gate_queue(home: Path) -> list[dict]:
     return [
         {"change": t["change"], "level": t["effective"], "dependents": t["dependents"],
          "waited": max(0, int(now - t["since"])), "kind": t["kind"], "weight": t["weight"],
-         "cause": t["cause"] or "unknown"}
+         "cause": t["cause"] or "unknown", "said": queue_said(t),
+         "step": run_records.step_words(t.get("step"), t.get("task")),
+         "urgent_by": t.get("urgent_by")}
         for t in _queue_at(common)
     ]  # fmt: skip
+
+
+def queue_said(ticket: dict) -> str:
+    """Which wait a ticket is, in words (665 R2, R13): its wait's (`run_records.wait_words()`)
+    while it belongs to the ticket's cause (`run_records.shown_wait()`), else its cause's
+    (`CAUSE_WORDS`), so an older writer's ticket, or one this reader can't show, reads as it did."""
+    wait = run_records.shown_wait(ticket)
+    if wait is not None:
+        return run_records.wait_words(wait)
+    return CAUSE_WORDS.get(ticket.get("cause") or "unknown", CAUSE_WORDS["unknown"])
 
 
 def instructions(
@@ -5393,23 +5407,14 @@ def machine_use(home: Path, trunk: str | None = None) -> dict:
     where = git_common_dir(home)
     if not where:
         return out
-    head, tail = records.HOLD_NAME.split("{}")
-    for path in sorted(where.glob(records.HOLD_GLOB)):
-        token = path.name[len(head) : -len(tail)]
-        if not _ticket_alive(where / records.HOLD_LOCK.format(token)):
-            continue
-        try:
-            hold = records.read_hold(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError):
-            hold = None
-        if hold is not None:
-            out["used"] += hold["weight"]
-            out["by_kind"][hold["kind"]] = out["by_kind"].get(hold["kind"], 0) + hold["weight"]
-            out["by_admission"][hold["admitted"]] += hold["weight"]
-            if hold["kind"] == "agent":
-                out["agents"]["used"] += sum(k in room for k in hold["slots"])
-                if out["small"] is not None:
-                    out["small"]["used"] += sum(k in wide for k in hold["slots"])
+    for hold in _live_holds(where):
+        out["used"] += hold["weight"]
+        out["by_kind"][hold["kind"]] = out["by_kind"].get(hold["kind"], 0) + hold["weight"]
+        out["by_admission"][hold["admitted"]] += hold["weight"]
+        if hold["kind"] == "agent":
+            out["agents"]["used"] += sum(k in room for k in hold["slots"])
+            if out["small"] is not None:
+                out["small"]["used"] += sum(k in wide for k in hold["slots"])
     with suppress(OSError, UnicodeDecodeError):
         out["reading"] = records.read_reading(
             (where / records.MACHINE_READING).read_text(encoding="utf-8")
@@ -5421,6 +5426,26 @@ def machine_use(home: Path, trunk: str | None = None) -> dict:
             (where / records.REMOTE_WARNING).read_text(encoding="utf-8")
         )
     return out
+
+
+def _live_holds(common: Path) -> list[dict]:
+    """`machine_pool.py`'s `_live_holds()`: every live hold in the git common dir, read through
+    `run_records.read_hold()`, each lock opened read-only and never created; a dead one, or one
+    that won't read, is left out and left in place."""
+    records = run_records
+    head, tail = records.HOLD_NAME.split("{}")
+    found = []
+    for path in sorted(common.glob(records.HOLD_GLOB)):
+        token = path.name[len(head) : -len(tail)]
+        if not _ticket_alive(common / records.HOLD_LOCK.format(token)):
+            continue
+        try:
+            hold = records.read_hold(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            hold = None
+        if hold is not None:
+            found.append(hold)
+    return found
 
 
 def _hand_dependents(home: Path, change: str) -> int:
@@ -5455,7 +5480,8 @@ def _replace_json(common: Path, path: Path, data: dict) -> None:
 
 def _take_ticket(common: Path, change: str, dependents: int, weight: int) -> tuple[str, int]:
     """`machine_pool.py`'s `_take_ticket()` at `normal`, a gate's of `weight`: the lock taken first,
-    then the content written by temp file and `os.replace()`. Returns the token and the lock's
+    then the content written by temp file and `os.replace()`, `deciding` until its first check
+    and naming its step, the hand gate (665 R3, R11). Returns the token and the lock's
     descriptor."""
     records = run_records
     token = f"{os.getpid()}-{os.urandom(4).hex()}"
@@ -5465,7 +5491,8 @@ def _take_ticket(common: Path, change: str, dependents: int, weight: int) -> tup
         _try_lock(fd)
         ticket = {"change": change, "level": "normal", "dependents": dependents,
                   "pid": os.getpid(), "since": time.time(), "kind": "gate",
-                  "weight": weight}  # fmt: skip
+                  "weight": weight, "wait": {"kind": "deciding"},
+                  "step": records.step_label("gate", "hand-gate", "normal")}  # fmt: skip
         _replace_json(common, common / records.TICKET_NAME.format(token), ticket)
     except BaseException:
         os.close(fd)
@@ -5474,15 +5501,22 @@ def _take_ticket(common: Path, change: str, dependents: int, weight: int) -> tup
     return token, fd
 
 
-def _note_cause(common: Path, token: str, cause: str) -> None:
+def _note_cause(common: Path, token: str, cause: str, wait: dict | None = None) -> None:
     """`machine_pool.py`'s `_note_cause()`: rewrite ticket `token` with why it waits (`slots` or
-    `memory`, 374 R15), every other field as written; an `OSError` or a ticket that won't read
-    is dropped, so noting never stops the gate. Pinned by `tests/test_hand_gate.py`."""
+    `memory`, 374 R15), and which wait it is with `wait`, in the one rewrite (665 R10), every
+    other field as written; an `OSError` or a ticket that won't read is dropped, so noting never
+    stops the gate. Pinned by `tests/test_hand_gate.py`."""
+    _rewrite_ticket(common, token, {"cause": cause, **({"wait": wait} if wait is not None else {})})
+
+
+def _rewrite_ticket(common: Path, token: str, fields: dict) -> None:
+    """Rewrite ticket `token` with `fields` over it, everything else as written: `machine_pool.py`'s
+    `_note_ticket()`, which an `OSError` or a ticket that won't read leaves as it was."""
     path = common / run_records.TICKET_NAME.format(token)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(data, dict):
-            _replace_json(common, path, {**data, "cause": cause})
+            _replace_json(common, path, {**data, **fields})
     except (OSError, ValueError):
         pass
 
@@ -5532,7 +5566,10 @@ def _hand_slot(
     (`k`) and the seconds waited (0.0 for none). It waits its turn in the gate queue (309 R14): a
     `normal` gate ticket of its weight with its dependents (`_hand_dependents()`), its slots taken
     only when `run_records.take_plan()` gives them, its ticket gone once it holds them and on
-    every other way out, and a dead ticket ahead removed. Slots found free while the machine
+    every other way out, and a dead ticket ahead removed. Its ticket says which wait it is (665
+    R15): each slots wait `run_records.slot_wait()` names, and `mem-unread` for memory, since it
+    reads no process list; it has no CPU wait, admitting by its fixed weight alone. Slots found
+    free while the machine
     reports memory pressure are let go and memory read again every `MEMORY_POLL`, behind the head
     as at it (317); with none of its slots free, memory is not read. Each wait says so once on
     stderr, naming its limit, and its place again when it changes; the two share one clock: past
@@ -5549,13 +5586,25 @@ def _hand_slot(
     slots, need = machine["slots"], machine["gate_weight"]
     what = "a gate slot" if need == 1 else f"{need} gate slots"
     start, fds, taken, token, ticket_fd = time.monotonic(), [], None, None, None
-    cause = None
+    cause, written, holds, holds_at = None, None, [], None
 
-    def note(now: str) -> None:
-        nonlocal cause
+    def note(now: str, wait: dict | None) -> None:
+        nonlocal cause, written
         if now != cause:
-            cause = now
-            _note_cause(where, token, now)
+            cause, written = now, wait
+            _note_cause(where, token, now, wait)
+        elif run_records.wait_moved(written, wait):
+            written = wait
+            _rewrite_ticket(where, token, {"wait": wait})
+
+    def slots_wait(queue: list[dict], free: list[int]) -> dict | None:
+        nonlocal holds, holds_at
+        found = run_records.slot_wait(queue, token, set(free), slots)
+        if found is None or found["kind"] not in ("pool-full", "turn-held"):
+            return found
+        if holds_at is None or time.monotonic() - holds_at >= MEMORY_POLL:
+            holds, holds_at = _live_holds(where), time.monotonic()
+        return run_records.slot_wait(queue, token, set(free), slots, False, holds)
 
     try:
         for k in range(slots):
@@ -5570,6 +5619,10 @@ def _hand_slot(
             if taken is None and not said and time.monotonic() - start < SLOT_GRACE:
                 time.sleep(SLOT_GRACE_POLL)
                 continue
+            # Which slots wait it is, before memory is read: one owed its slots by a step ahead
+            # waits its turn whatever memory says (665 R6).
+            in_slots = slots_wait(queue, free) if taken is None else None
+            in_line = in_slots if in_slots and in_slots["kind"] in ("behind", "turn-kept") else None
             # Behind the head, a free slot it could take means memory is read too (317, 355 R10),
             # as `machine_slots()`.
             mine = run_records.slot_pick("gate", need, set(free), slots)
@@ -5579,7 +5632,7 @@ def _hand_slot(
                 taken = None
                 if time.monotonic() - start >= wait:
                     raise MemoryTimeout
-                note("memory")
+                note("memory", in_line or {"kind": "mem-unread"})
                 if not short_said:
                     print(f"{change}: waiting for memory (the machine reports memory pressure), "
                           f"up to {_wait_text(wait)}", file=sys.stderr, flush=True)  # fmt: skip
@@ -5589,7 +5642,7 @@ def _hand_slot(
             if taken is None:
                 if time.monotonic() - start >= wait:
                     raise SlotTimeout
-                note("slots")
+                note("slots", in_slots)
                 if not said:
                     print(f"{change}: waiting for {what} ({slots - len(free)} of {slots} in use), "
                           f"up to {_wait_text(wait)}", file=sys.stderr, flush=True)  # fmt: skip
@@ -5608,6 +5661,7 @@ def _hand_slot(
         hold_token, hold_fd = _take_hold(where, {
             "change": change, "kind": "gate", "step": "gate", "weight": need, "slots": taken,
             "since": time.time(), "admitted": "weight", "cores": machine_share(need, slots),
+            "label": run_records.step_label("gate", "hand-gate", "normal"),
         })  # fmt: skip
         try:
             yield taken[0], waited
@@ -17372,14 +17426,18 @@ def print_status(a: dict) -> None:
         if a.get("remote_note"):
             print(f"    {a['remote_note']}")
 
-    # The steps waiting for the machine's slots (309 R15, 355 R15), each with its kind and weight,
-    # in the order freed slots go to them; left out with none waiting, which is most of the time.
+    # The steps waiting for the machine's slots (309 R15, 355 R15), each with its kind, weight and
+    # step, in the order freed slots go to them, and which wait it is (665 R13); left out with
+    # none waiting, which is most of the time.
     if queue := a.get("gate_queue"):
         print(f"\n■ Gate queue: {len(queue)}")
         for i, q in enumerate(queue, 1):
-            print(f"    {i}. {q['change']}  {q['kind']} ({q['weight']})  {q['level']}  "
+            step = f" {q['step']}" if q.get("step") else ""
+            by = f" ({q['urgent_by']})" if q.get("urgent_by") else ""
+            said = q.get("said") or CAUSE_WORDS.get(q.get("cause"), CAUSE_WORDS["unknown"])
+            print(f"    {i}. {q['change']}  {q['kind']} ({q['weight']}){step}  {q['level']}{by}  "
                   f"{q['dependents']} open changes wait on it  waited {q['waited']}s  "
-                  f"{CAUSE_WORDS.get(q.get('cause'), CAUSE_WORDS['unknown'])}")  # fmt: skip
+                  f"{said}")  # fmt: skip
 
     # The slots live holds take, by kind, and how they were admitted (366 R13), and a newer
     # `claude`'s rule matching (425): left out while nothing holds any and the note is unset,

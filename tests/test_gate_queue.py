@@ -808,9 +808,11 @@ def test_status_names_each_waits_cause(tmp_path, capsys, monkeypatch) -> None:
         for n in range(3)
     ]
     try:
-        for (token, _), cause in zip(tickets, ("slots", "memory"), strict=False):
+        # An older writer's tickets, with no `wait` (665 R3): the third names no cause either.
+        for (token, _), cause in zip(tickets, ("slots", "memory", None), strict=True):
             path = where / factory.run_records.TICKET_NAME.format(token)
-            path.write_text(json.dumps({**json.loads(path.read_text()), "cause": cause}))
+            data = {k: v for k, v in json.loads(path.read_text()).items() if k != "wait"}
+            path.write_text(json.dumps({**data, **({"cause": cause} if cause else {})}))
         causes = {q["change"]: q["cause"] for q in sdlc.gate_queue(root)}
         assert causes == {"010-x": "slots", "011-x": "memory", "012-x": "unknown"}
         lines = _status(root, capsys, monkeypatch)
@@ -906,8 +908,8 @@ def test_a_wait_that_switches_cause_says_so_and_splits_its_seconds(tmp_path, mon
     monkeypatch.setattr(factory.machine_pool, "_short_of_memory", lambda: next(reads, False))
     noted, real = [], factory.machine_pool._note_cause
 
-    def note(where, token, cause):
-        real(where, token, cause)
+    def note(where, token, cause, wait=None):
+        real(where, token, cause, wait)
         path = where / factory.run_records.TICKET_NAME.format(token)
         noted.append((cause, json.loads(path.read_text(encoding="utf-8"))["cause"]))
 
@@ -1469,3 +1471,377 @@ def test_read_remote_warning_refuses_bad_shapes(note) -> None:
     good = {"text": "x" * records.WARNING_CUT, "remote": "round_remote",
             "at": "2026-12-26T10:00:00Z"}  # fmt: skip
     assert records.read_remote_warning(json.dumps(good)) == good
+
+
+# ---------------------------------------------------------------- 665: which wait it is
+
+GiB = 2**30
+
+
+def _queued(token: str, kind: str = "gate", weight: int = 6, **more) -> dict:
+    """A ticket in `take_plan()`'s queue: `change` from its token, its step a round check."""
+    return {"token": token, "change": f"{token}-x", "kind": kind, "weight": weight,
+            "turn": True, "wide": False, "cause": None, "step": "round-check", **more}  # fmt: skip
+
+
+def _hold(change: str, slots: list[int], label: str | None = "round-check") -> dict:
+    return {"change": change, "kind": "gate", "step": "gate", "weight": len(slots),
+            "slots": slots, "since": 1.0, "admitted": "weight", "cores": None,
+            "label": label}  # fmt: skip
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    ("extra", "field"),
+    [
+        ({"wait": "deciding"}, "wait"),
+        ({"wait": {"kind": "nope"}}, "wait"),
+        ({"wait": {}}, "wait"),
+        ({"wait": {"kind": "short", "need": 3}}, "wait"),
+        ({"wait": {"kind": "short", "need": -1, "free": 2}}, "wait"),
+        ({"wait": {"kind": "short", "need": True, "free": 2}}, "wait"),
+        ({"wait": {"kind": "short", "need": float("nan"), "free": 2}}, "wait"),
+        ({"wait": {"kind": "short", "need": 3, "free": 2.5}}, "wait"),
+        ({"wait": {"kind": "mem-outside", "name": "\x1b\x07", "bytes": 1, "own": 1}}, "wait"),
+        ({"wait": {"kind": "mem-outside", "name": 7, "bytes": 1, "own": 1}}, "wait"),
+        ({"wait": {"kind": "behind", "ahead": {"step": "round-check"}}}, "wait"),
+        ({"wait": {"kind": "behind", "ahead": "661"}}, "wait"),
+        ({"wait": {"kind": "mem-unread", "critical": "yes"}}, "wait"),
+        ({"wait": {"kind": "pool-full", "slots": 8, "holders": "a", "others": 0}}, "wait"),
+        ({"step": "nope"}, "step"),
+        ({"step": 3}, "step"),
+        ({"task": "Build"}, "task"),
+        ({"task": "x" * 25}, "task"),
+        ({"task": "two words"}, "task"),
+        ({"task": 3}, "task"),
+    ],
+)
+def test_a_wait_that_wont_read_leaves_the_ticket(extra, field) -> None:
+    """665 R1: a `wait`, `step` or `task` that won't read, or a kind this reader doesn't know,
+    leaves the ticket in the queue with that field None; a well-formed one reads, cleaned."""
+    found = records.read_ticket(json.dumps({**TICKET, **extra}))
+    assert found is not None, extra
+    assert found[field] is None, found
+    good = {
+        "wait": {"kind": "mem-outside", "name": "fse\x1bvents" + "d" * 80, "bytes": 3, "own": 1,
+                 "critical": True, "stray": 1},
+        "step": "round-check", "task": "land-review",
+    }  # fmt: skip
+    read = records.read_ticket(json.dumps({**TICKET, **good}))
+    assert read["step"] == "round-check" and read["task"] == "land-review", read
+    assert read["wait"] == {"kind": "mem-outside", "name": ("fsevents" + "d" * 80)[:64],
+                            "bytes": 3, "own": 1, "critical": True}  # fmt: skip
+    assert records.read_ticket(json.dumps({**TICKET, "task": "x" * 24}))["task"] == "x" * 24
+
+
+OLDER = [
+    ({}, "cause unknown"),
+    ({"cause": "slots"}, "slots full"),
+    ({"cause": "memory"}, "memory pressure"),
+    ({"cause": "cpu"}, "cores reserved"),
+    ({"cause": "slots", "wait": "pool-full"}, "slots full"),
+    ({"cause": "memory", "wait": {"kind": "mem-own"}}, "memory pressure"),
+    ({"cause": "cpu", "wait": {"kind": "cpu-booked-later"}}, "cores reserved"),
+    ({"cause": "slots", "wait": {"kind": "mem-own", "own": 1, "has": 2}}, "slots full"),
+    ({"cause": "memory", "wait": {"kind": "cpu-busy", "need": 1, "load": 2, "cores": 4}},
+     "memory pressure"),
+    ({"cause": "cpu", "wait": {"kind": "short", "need": 3, "free": 1}}, "cores reserved"),
+    ({"cause": "slots", "wait": {"kind": "deciding"}}, "slots full"),
+    ({"wait": {"kind": "short", "need": 3, "free": 1}}, "cause unknown"),
+]  # fmt: skip
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(("extra", "said"), OLDER)
+def test_an_older_ticket_reads_as_its_cause(extra, said) -> None:
+    """665 R2: a ticket with no wait, one that won't read or that this reader doesn't know, or one
+    of another cause than the ticket's, shows its cause's words; the fields `read_ticket()`
+    gave before read the same with the new ones beside them."""
+    ticket = records.read_ticket(json.dumps({**TICKET, **extra}))
+    assert sdlc.queue_said(ticket) == said, (extra, ticket)
+    old = ("change", "level", "dependents", "pid", "since", "kind", "weight", "cause", "turn",
+           "wide")  # fmt: skip
+    bare = records.read_ticket(json.dumps({**TICKET, "cause": extra.get("cause")}))
+    assert {k: ticket[k] for k in old} == {k: bare[k] for k in old}
+
+
+@pytest.mark.portable
+def test_behind_shows_under_any_cause_and_deciding_under_none() -> None:
+    """665 R2: `behind` and `turn-kept` belong to every cause; `deciding` to none."""
+    behind = {"kind": "behind", "ahead": {"change": "661-x", "step": "round-check"}}
+    for cause in records.TICKET_CAUSES:
+        ticket = records.read_ticket(json.dumps({**TICKET, "cause": cause, "wait": behind}))
+        assert sdlc.queue_said(ticket) == "behind 661 in line", cause
+    ticket = records.read_ticket(json.dumps({**TICKET, "wait": {"kind": "deciding"}}))
+    assert sdlc.queue_said(ticket) == "deciding"
+
+
+# R4's table: queues over a pool of 8 (a gate 6, the agents' room 5 to 7, the wide room 1 to 7).
+PLAN_QUEUES = [
+    [_queued("a")],
+    [_queued("a", turn=False, weight=2)],
+    [_queued("a", "accept")],
+    [_queued("a", "agent", 1)],
+    [_queued("a", "agent", 1, wide=True)],
+    [_queued("g"), _queued("a", "agent", 1, wide=True), _queued("b", "agent", 1, wide=True)],
+    [_queued("a", "agent", 1), _queued("g"), _queued("b", "agent", 1)],
+    [_queued("f", turn=False, weight=2, cause="cpu"), _queued("g"), _queued("a", "agent", 1)],
+    [_queued("g"), _queued("h"), _queued("i", "accept")],
+    [_queued("c", "agent", 2, cause="cpu"), _queued("g", weight=3), _queued("a", "agent", 1)],
+    [_queued("f", turn=False, weight=3, cause="memory"), _queued("g", turn=False, weight=4)],
+]
+FREE_SETS = [set(range(8)), set(range(1, 8)), {0, 1}, {5, 6, 7}, {7}, set(), {0, 3, 4, 7},
+             set(range(5))]  # fmt: skip
+
+
+@pytest.mark.portable
+def test_slot_wait_agrees_with_take_plan() -> None:
+    """665 R4: over every queue, free set, strictness and ticket, `slot_wait()` gives a wait
+    exactly when `take_plan()` gives that ticket no slots."""
+    tried = 0
+    for queue in PLAN_QUEUES:
+        for free in FREE_SETS:
+            for strict in (False, True):
+                for ticket in queue:
+                    plan = records.take_plan(queue, ticket["token"], free, 8, strict)
+                    wait = records.slot_wait(queue, ticket["token"], free, 8, strict, [])
+                    assert (plan is None) == (wait is not None), (queue, free, strict, ticket)
+                    tried += 1
+    assert tried > 300, tried
+
+
+HOLDS = [_hold("660-a", [1, 2, 3, 4], "remote-check"), _hold("657-b", [5, 6], "round-check"),
+         _hold("659-c", [7], "session"), _hold("658-d", [0], None)]  # fmt: skip
+SLOT_WAITS = [
+    ("turn-held", [_queued("a")], "a", set(range(1, 8)), HOLDS,
+     {"kind": "turn-held", "holder": {"change": "658-d", "step": None}}),
+    ("turn-held, no hold", [_queued("a")], "a", set(range(1, 8)), [],
+     {"kind": "turn-held"}),
+    ("behind", [_queued("g", cause="memory"), _queued("a")], "a", set(range(8)), [],
+     {"kind": "behind", "ahead": {"change": "g-x", "step": "round-check", "cause": "memory"}}),
+    ("behind an agent", [_queued("b", "agent", 1), _queued("a", "agent", 1)], "a", {7}, [],
+     {"kind": "behind", "ahead": {"change": "b-x", "step": "round-check", "cause": None}}),
+    ("turn-kept", [_queued("f", turn=False, weight=2, cause="cpu"), _queued("a")], "a",
+     set(range(8)), [],
+     {"kind": "turn-kept", "ahead": {"change": "f-x", "step": "round-check", "cause": "cpu"}}),
+    ("room-full", [_queued("a", "agent", 1)], "a", set(range(5)), [],
+     {"kind": "room-full", "size": 3, "wide": False}),
+    ("wide room-full", [_queued("a", "agent", 1, wide=True)], "a", {0}, [],
+     {"kind": "room-full", "size": 7, "wide": True}),
+    ("pool-full", [_queued("a", turn=False)], "a", set(), HOLDS,
+     {"kind": "pool-full", "slots": 8, "others": 1,
+      "holders": [{"change": "660-a", "step": "remote-check", "slots": 4},
+                  {"change": "657-b", "step": "round-check", "slots": 2},
+                  {"change": "658-d", "step": None, "slots": 1}]}),
+    ("short", [_queued("a", "accept")], "a", {0, 1, 2}, [],
+     {"kind": "short", "need": 6, "free": 3}),
+    ("short on its turn", [_queued("a")], "a", {0, 6}, [],
+     {"kind": "short", "need": 6, "free": 2}),
+]  # fmt: skip
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(("case", "queue", "mine", "free", "holds", "want"), SLOT_WAITS,
+                         ids=[c[0] for c in SLOT_WAITS])  # fmt: skip
+def test_each_slots_wait_names_itself(case, queue, mine, free, holds, want) -> None:
+    """665 R5: each slots wait is its kind, in R5's order, naming who holds it up."""
+    got = records.slot_wait(queue, mine, free, 8, False, holds)
+    assert got == want, (case, got)
+    assert records.read_wait(want) == want, "a wait slot_wait() gives reads back as it is"
+
+
+STEPS = [
+    (("gate", "gate", "normal"), {}, "round-check"),
+    (("gate", "gate", "land"), {}, "landing-gate"),
+    (("gate", "build", "land"), {}, "slow-gate"),
+    (("gate", "gate", "land"), {"fallback": True}, "fallback"),
+    (("gate", "check", "normal"), {"fallback": True}, "fallback"),
+    (("agent", "remote-gate", "normal"), {}, "remote-check"),
+    (("gate", "check", "normal"), {}, "check"),
+    (("accept", "precheck", "normal"), {}, "precheck"),
+    (("accept", "accept", "land"), {}, "accept"),
+    (("accept", None, "land"), {}, "accept"),
+    (("agent", "agent", "normal"), {}, "session"),
+    (("ui-agent", "agent", "land"), {}, "session"),
+    (("ui-agent", "shots", "normal"), {}, "screenshots"),
+    (("agent", "command", "normal"), {"size": "small"}, "small-command"),
+    (("agent", "command", "normal"), {"size": "suite"}, "suite-command"),
+    (("agent", "command", "normal"), {"size": "remote"}, "remote-command"),
+    (("agent", "command", "normal"), {}, "command"),
+    (("gate", "hand-gate", "normal"), {}, "hand-gate"),
+    (("gate", None, "normal"), {}, "round-check"),
+    (("gate", "something-new", "normal"), {}, None),
+]  # fmt: skip
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(("args", "more", "key"), STEPS)
+def test_each_step_names_itself(args, more, key) -> None:
+    """665 R11: `step_label()` gives each step its key from what `machine_slots()` gets, and each
+    key has its words."""
+    assert records.step_label(*args, **more) == key
+    if key is not None:
+        assert records.STEP_LABELS[key]
+    assert records.step_words("session", "land-review") == "land-review session"
+    assert records.step_words("session", None) == "agent session"
+    assert records.step_words("fallback", None) == "fallback after a remote"
+    assert records.step_words(None, None) is None
+
+
+@pytest.mark.portable
+def test_urgent_says_marked_or_aged() -> None:
+    """665 R12: `queue_order()` says why a ticket is urgent: `marked` (the mark wins over age),
+    `aged` past `URGENT_AFTER`, else None, and orders as before."""
+    late = records.URGENT_AFTER + 1
+    table = [
+        _ticket("m", "001-m", ago=5), _ticket("a", "002-a", ago=late),
+        _ticket("b", "003-b", ago=late), _ticket("n", "004-n", ago=5),
+        _ticket("l", "005-l", level="land", ago=late),
+    ]  # fmt: skip
+    got = records.queue_order(table, {"001-m", "003-b", "005-l"}, NOW)
+    assert {t["token"]: t["urgent_by"] for t in got} == {
+        "m": "marked", "a": "aged", "b": "marked", "n": None, "l": None,
+    }  # fmt: skip
+    assert [t["token"] for t in got] == ["l", "a", "b", "m", "n"]
+    assert [t["token"] for t in records.queue_order(TABLE, URGENT, NOW)] == ORDER
+
+
+WORDS = [
+    ({"kind": "deciding"}, "deciding"),
+    ({"kind": "pool-full", "slots": 18, "others": 2,
+      "holders": [{"change": "660-x", "step": "remote-check", "slots": 10},
+                  {"change": "657-y", "step": "round-check", "slots": 6}]},
+     "slots full: 18 of 18 held by 660's remote check (10), 657's round check (6) and 2 more"),
+    ({"kind": "pool-full", "slots": 4, "others": 0,
+      "holders": [{"change": "hand", "step": None, "slots": 4}]},
+     "slots full: 4 of 4 held by hand (4)"),
+    ({"kind": "pool-full", "slots": 4, "others": 0, "holders": []}, "slots full: 4 of 4 held"),
+    ({"kind": "short", "need": 13, "free": 5}, "needs 13 slots, 5 free"),
+    ({"kind": "room-full", "size": 5, "wide": False}, "agents' room full: 5 of 5 held"),
+    ({"kind": "room-full", "size": 17, "wide": True},
+     "small commands' room full: 17 of 17 held"),
+    ({"kind": "turn-held", "holder": {"change": "657-y", "step": "round-check"}},
+     "gates' turn held by 657's round check"),
+    ({"kind": "turn-held"}, "gates' turn held"),
+    ({"kind": "behind", "ahead": {"change": "661-z", "step": "round-check", "cause": "slots"}},
+     "behind 661 in line"),
+    ({"kind": "behind", "ahead": {"change": "661-z", "step": None, "cause": "memory"}},
+     "behind 661 in line, which waits for memory"),
+    ({"kind": "behind", "ahead": {"change": "661-z", "step": None, "cause": "cpu"}},
+     "behind 661 in line, which waits for cores"),
+    ({"kind": "turn-kept", "ahead": {"change": "661-z", "step": "round-check", "cause": "cpu"}},
+     "behind 661's round check, which waits for cores"),
+    ({"kind": "mem-own", "own": int(22.1 * GiB), "has": 36 * GiB},
+     "memory pressure: the factory's steps hold 22.1 of 36.0 GB"),
+    ({"kind": "mem-outside", "name": "fseventsd", "bytes": int(16.7 * GiB), "own": 6 * GiB},
+     "memory pressure from outside: fseventsd holds 16.7 GB (factory 6.0 GB)"),
+    ({"kind": "mem-unread"}, "memory pressure (whose can't be read)"),
+    ({"kind": "mem-unread", "critical": True}, "critical memory pressure (whose can't be read)"),
+    ({"kind": "mem-own", "own": 1 * GiB, "has": 2 * GiB, "critical": True},
+     "critical memory pressure: the factory's steps hold 1.0 of 2.0 GB"),
+    ({"kind": "cpu-booked", "need": 10.2, "reserved": 10.2, "cores": 18, "load": 3.0,
+      "owed": 0.0, "others": 0, "holder": {"change": "660-x", "step": "remote-check",
+                                           "cores": 10.2}},
+     "cores booked: needs 10.2, 660's remote check holds 10.2 of 18 (load 3.0)"),
+    ({"kind": "cpu-booked", "need": 10.2, "reserved": 14.0, "cores": 18, "load": 3.0,
+      "owed": 0.9, "others": 2, "holder": {"change": "660-x", "step": "remote-check",
+                                           "cores": 10.2}},
+     "cores booked: needs 10.2, 14.0 of 18 booked, the most by 660's remote check (10.2) "
+     "(load 3.0); 0.9 owed to steps ahead"),
+    ({"kind": "cpu-booked", "need": 2.0, "reserved": 0.0, "cores": 8, "load": 0.0,
+      "owed": 4.0, "others": 0},
+     "cores booked: needs 2.0, 0.0 of 8 booked (load 0.0); 4.0 owed to steps ahead"),
+    ({"kind": "cpu-busy", "need": 10.2, "load": 15.4, "cores": 18},
+     "CPU busy: needs 10.2, load 15.4 of 18"),
+    ({"kind": "cpu-stalled", "load": 17.9, "cores": 18}, "CPU stalled: load 17.9 of 18"),
+    ({"kind": "cpu-behind", "ahead": {"change": "661-z", "step": "round-check", "cores": 0.9}},
+     "behind 661, which waits for cores (needs 0.9)"),
+]  # fmt: skip
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(("wait", "said"), WORDS, ids=[f"{w['kind']}-{i}" for i, (w, _) in
+                                                       enumerate(WORDS)])  # fmt: skip
+def test_each_wait_has_its_words(wait, said) -> None:
+    """665 R13: `wait_words()` says each kind as the spec's table has it; every kind is said."""
+    assert records.read_wait(wait) is not None, wait
+    assert records.wait_words(wait) == said
+    assert {w["kind"] for w, _ in WORDS} == set(records.WAIT_KINDS)
+
+
+def test_a_new_ticket_says_deciding(tmp_path, monkeypatch) -> None:
+    """665 R3: a step's ticket says `deciding` from its first write until its first check, in
+    `status`'s words too; a ticket with neither wait nor cause still says `cause unknown`."""
+    root = _change(tmp_path)
+    where = _common(root)
+    token, fd = factory.machine_pool._take_ticket(where, "010-x", "normal", 0, "gate", 1)
+    try:
+        path = where / factory.run_records.TICKET_NAME.format(token)
+        assert json.loads(path.read_text()).get("wait") == {"kind": "deciding"}
+        assert [q["said"] for q in sdlc.gate_queue(root)] == ["deciding"]
+        path.write_text(json.dumps({k: v for k, v in json.loads(path.read_text()).items()
+                                    if k != "wait"}))  # fmt: skip
+        assert [q["said"] for q in sdlc.gate_queue(root)] == ["cause unknown"]
+    finally:
+        factory.machine_pool._drop_ticket(where, token, fd)
+    # A step in its grace window, its slot held, reads `deciding` until the grace ends.
+    monkeypatch.setattr(factory, "SLOT_GRACE", 60.0)
+    taken = os.open(where / factory.SLOT_NAME.format(0), os.O_RDWR | os.O_CREAT, 0o644)
+    done: list = []
+
+    def run() -> None:
+        with factory.machine_pool.machine_slots(root, factory.machine_pool.machine_of(1), NAME):
+            done.append("ran")
+
+    thread = threading.Thread(target=run)
+    try:
+        assert factory._try_lock(taken)
+        thread.start()
+        _until(lambda: [q["said"] for q in sdlc.gate_queue(root)] == ["deciding"])
+    finally:
+        factory._unlock(taken)
+        os.close(taken)
+        thread.join(timeout=30)
+    assert done == ["ran"]
+
+
+def test_status_says_which_wait(tmp_path, capsys, monkeypatch) -> None:
+    """665 R13: `status` prints each waiting step's line as place and change, kind, weight and
+    step, level with why it is urgent, its dependents and wait, then which wait it is."""
+    root = _change(tmp_path)
+    where = _common(root)
+    take = factory.machine_pool._take_ticket
+    tickets = [
+        take(where, "010-x", "normal", 0, "gate", 7, True, False, "round-check"),
+        take(where, "011-x", "normal", 1, "agent", 1, True, False, "session", "review"),
+        take(where, "012-x", "normal", 0, "accept", 7, True, False, "accept"),
+    ]
+    (where / records.URGENT_FILE).write_text(json.dumps({"changes": {"010-x": "x"}}))
+    try:
+        ahead = {"change": "010-x", "step": "round-check", "cause": "memory"}
+        notes = [("slots", {"kind": "turn-held", "holder": {"change": "657-y",
+                                                           "step": "landing-gate"}}),
+                 ("memory", {"kind": "behind", "ahead": ahead}),
+                 ("cpu", {"kind": "cpu-busy", "need": 3.0, "load": 9.5, "cores": 10})]  # fmt: skip
+        for (token, _), (cause, wait) in zip(tickets, notes, strict=True):
+            factory.machine_pool._note_cause(where, token, cause, wait)
+        old = time.time() - records.URGENT_AFTER - 5
+        factory.machine_pool._note_ticket(where, tickets[1][0], since=old)
+        rows = sdlc.gate_queue(root)
+        assert [(q["step"], q["urgent_by"]) for q in rows] == [
+            ("review session", "aged"), ("round check", "marked"), ("acceptance checks", None)
+        ], rows  # fmt: skip
+        lines = _status(root, capsys, monkeypatch)
+    finally:
+        for token, fd in tickets:
+            factory.machine_pool._drop_ticket(where, token, fd)
+    at = lines.index("■ Gate queue: 3")
+    said = [re.sub(r"waited \d+s", "waited Ns", ln) for ln in lines[at + 1 : at + 4]]
+    assert said == [
+        "    1. 011-x  agent (1) review session  urgent (aged)  1 open changes wait on it  "
+        "waited Ns  behind 010 in line, which waits for memory",
+        "    2. 010-x  gate (7) round check  urgent (marked)  0 open changes wait on it  "
+        "waited Ns  gates' turn held by 657's landing gate",
+        "    3. 012-x  accept (7) acceptance checks  normal  0 open changes wait on it  "
+        "waited Ns  CPU busy: needs 3.0, load 9.5 of 10",
+    ], said

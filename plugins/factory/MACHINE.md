@@ -158,11 +158,12 @@ is load the factory didn't book. A legend then names each kind holding slots in 
 `, small commands 1 of 9` where the wide room is open).
 
 The second part, `Gate queue · N`, has one line per waiting step, in the order freed slots go to
-them: its place, its change's number, its kind, why it waits and how long it has waited, like
-`1. 003 gate · memory pressure · waited 2m`. Its weight, level, the open changes waiting on it
-and the change's folder name are on the row's hover. With nothing waiting it says so. A waiting
-change's card shows the same on one line, an hourglass, `#1 · 3 slots ·`, the cause's icon and the
-wait, with `waiting for the machine: place … · … · … · <cause>` on its hover.
+them: its place, its change's number, its kind and step, which wait it is (*Which wait it is*,
+below) and how long it has waited, like `1. 003 gate · memory pressure · waited 2m`. Its weight,
+level (with why it is urgent), the open changes waiting on it, the change's folder name and the
+wait in full are on the row's hover. With nothing waiting it says so. A waiting change's card shows
+the same on one line, an hourglass, `#1 · 3 slots ·`, the cause's icon and the wait, with `waiting
+for the machine: place … · … · … · <which wait>` on its hover.
 
 The third part, `Waiting on others · N`, is there only while a change waits on another: one row
 per such change, `018 waits on 005`, then why in plain words: `paused · starts when they land`
@@ -195,6 +196,33 @@ each only when read, `, stalled` after the CPU's when Linux says so and `, press
   holds it.
 - `cause unknown`: a ticket from a writer that didn't say.
 
+**Which wait it is.** Each cause hides several waits, so a waiting step also writes which one it
+is beside its cause, with the numbers and who holds it up, and `status` and the board show that
+in the cause's place. A ticket from an older writer, or one whose wait doesn't belong to its cause,
+still shows the cause's words.
+
+- `deciding`: the step's first quarter-second, before its first check.
+- The slots: `gates' turn held by 657's round check`; `behind 661 in line` (with `, which waits
+  for memory` or `for cores` when the step ahead does) when the free slots are owed to a step
+  ahead; `behind 661's round check, which waits for cores` when they are the turn a fit gate ahead
+  keeps; `agents' room full: 5 of 5 held` (`small commands' room` for the wide one); `slots full:
+  18 of 18 held by 660's remote check (10), 657's round check (6) and 2 more`; `needs 13 slots, 5
+  free`. A step behind in line reads `behind …`, never memory or cores, whatever they say.
+- Memory: `memory pressure: the factory's steps hold 22.1 of 36.0 GB`; `memory pressure from
+  outside: fseventsd holds 16.7 GB (factory 6.0 GB)`, which waiting won't clear; `memory pressure
+  (whose can't be read)`, as the hand gate always says. Each starts `critical memory pressure`
+  where the kernel names that level.
+- Cores: `cores booked: needs 10.2, 660's remote check holds 10.2 of 18 (load 3.0)`, cores another
+  hold declares rather than uses; `CPU busy: needs 10.2, load 15.4 of 18`; `CPU stalled: load 17.9
+  of 18`; `behind 661, which waits for cores (needs 0.9)`.
+
+Each row also names its step after its kind: `round check`, `landing gate`, `slow gate`,
+`fallback after a remote` (the local run after a remote's exit 75), `remote check`, `check`,
+`precheck`, `acceptance checks`, an agent's session (`review session`, or `agent session`),
+`screenshots`, `small command`, `suite command`, `remote command`, `command` or `hand gate`. An
+`urgent` row says why: `urgent (marked)` when the person marked its change, `urgent (aged)` when it
+has waited 30 minutes.
+
 **The `waiting for …` messages** a step prints, once each, on stderr:
 
 - `NNN-slug: waiting for 7 gate slots (9 of 10 in use)`: slots.
@@ -220,7 +248,7 @@ machine's slots stayed short for 301.4s, so the command didn't run`.
 ## Worked cases
 
 **Free slots, and nothing starts.** The strip's meter shows one slot booked, and six agent commands
-wait with `cores reserved`. This is correct. The commands were admitted by measured fit, so each needs
+wait on cores, each `CPU busy: needs 1.0, load 13.0 of 10`. This is correct. The commands were admitted by measured fit, so each needs
 its cores to fit under the 10 usable cores beside the load average. The 1-minute load average
 was 12 to 15, for two reasons:
 

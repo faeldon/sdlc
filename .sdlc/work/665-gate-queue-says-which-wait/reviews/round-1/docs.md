@@ -1,0 +1,9 @@
+VERDICT: CHANGES
+
+- CHANGE: [context] docs/REFERENCE.md:2033: The Machine-strip description says a Gate queue row shows "its place, change number, kind, cause and wait". The diff changed the row to kind and step, then which wait it is, with the cause's words only as a fallback. The same diff rewrote the `status` description at line ~1997 and MACHINE.md's matching paragraph. Edit it to "its place, change number, kind and step, which wait it is and how long it has waited, its weight, level (with why it is urgent), dependents and folder on hover". Also change the example `1. 003 gate · memory pressure · waited 2m` to include the step, as MACHINE.md's own example does, or leave it as is if you keep that shorthand.
+
+## Notes
+- NIT: plugins/factory/MACHINE.md:269: the memory-veto case says the ticket "says `memory pressure`". For the hand gate it now reads `memory pressure (whose can't be read)`. {docs S low}
+- NIT: plugins/factory/MACHINE.md:177: "an agent's `slots full` wait can be checked against it" still holds, but the wait now reads `agents' room full: n of n held` or `slots full: …`. {docs S low}
+- Done well: MACHINE.md's new *Which wait it is* section lists every wait kind with a worked wording. It also states that an older writer's ticket falls back to the cause words, and the README and REFERENCE point to it instead of repeating it. The "cores reserved" worked case was updated to the new wording.
+- Read: `intent.md`, the diff of `docs/REFERENCE.md`, `plugins/factory/README.md` and `plugins/factory/MACHINE.md`, and a grep of AGENTS.md, README.md, CONTRIBUTING.md and the other docs for the old cause words. I did not read the code diff in detail. I took the documented wordings from `intent.md` and the docs themselves, so I cannot confirm the exact strings match `CAUSE_WORDS` in the code.

@@ -1,0 +1,2 @@
+SHOT: index-1280x800.png 03cfcdeb6ddf899cb2be10617706719f29f73fa020fc3c634d96ac0c730dc6d4
+SHOT: index-390x844.png bf2a4143c5a8f2c99ab91e393a846c8faa2b7310fdd3f31f6af4fbca579c620f

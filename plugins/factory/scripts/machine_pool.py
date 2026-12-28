@@ -42,7 +42,8 @@ each platform's reader imported or run inside it alone) are let go and memory re
 `MEMORY_POLL`; a step admitted by fit also waits while the CPU is stalled or its cores don't fit
 (`cpu_reading()`). Every wait shares one clock, past which the step raises `SlotWaitExpired` or
 `MemoryWaitExpired`, holding nothing. `outside_pressure()` alone decides from whose memory the
-pressure is, read as an agent's session starts and as `command-run` gives up, never by admission.
+pressure is, read as an agent's session starts, as `command-run` gives up and for a memory wait's
+words (`memory_wait()`, 665), never by admission.
 
 The line between here and `factory.py` is a rule `tests/test_modules.py` holds: a function lives
 here when it is one of the pool's named entries or only code here calls it, and none here is one
@@ -140,12 +141,13 @@ def gate_dependents(root: Path, change: str) -> int:
 
 def _take_ticket(
     where: Path, change: str, level: str, dependents: int, kind: str = "gate", weight: int = 1,
-    turn: bool = True, wide: bool = False,
+    turn: bool = True, wide: bool = False, step: str | None = None, task: str | None = None,
 ) -> tuple[str, int]:  # fmt: skip
     """Put a ticket in line: its lock taken first, then its content written, so a ticket is never
     readable without a live holder. `turn` False for a gate that needs no turn (370 R1); `wide`
-    for an agent's `small` command that may take the wide room (598 R2). Returns its token and
-    the lock's descriptor."""
+    for an agent's `small` command that may take the wide room (598 R2). Its first wait is
+    `deciding`, until its first check (665 R3), and it names its `step` key and an agent
+    session's `task` when given (R11). Returns its token and the lock's descriptor."""
     token = f"{os.getpid()}-{os.urandom(4).hex()}"
     fd = os.open(
         where / factory.run_records.TICKET_LOCK.format(token), os.O_RDWR | os.O_CREAT, 0o644
@@ -154,7 +156,9 @@ def _take_ticket(
         factory._try_lock(fd)
         ticket = {"change": change, "level": level, "dependents": dependents,
                   "pid": os.getpid(), "since": time.time(), "kind": kind,
-                  "weight": weight, "turn": turn, "wide": wide}  # fmt: skip
+                  "weight": weight, "turn": turn, "wide": wide,
+                  "wait": {"kind": "deciding"}, **({"step": step} if step else {}),
+                  **({"task": task} if task else {})}  # fmt: skip
         factory._write_atomic(
             where / factory.run_records.TICKET_NAME.format(token), json.dumps(ticket)
         )
@@ -191,13 +195,16 @@ def _drop_pair(content: Path, lock: Path, fd: int | None) -> None:
             pass  # another reader cleared it first, or Windows holds it open a moment longer
 
 
-def _note_cause(where: Path, token: str, cause: str) -> None:
-    """Rewrite ticket `token` with why it waits (359 R2), everything else as written."""
+def _note_cause(where: Path, token: str, cause: str, wait: dict | None = None) -> None:
+    """Rewrite ticket `token` with why it waits (359 R2), and which wait it is with `wait`, in the
+    one rewrite, so no reader sees a wait without its cause (665 R10); everything else as
+    written."""
     path = where / factory.run_records.TICKET_NAME.format(token)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(data, dict):
-            factory._record_write(path, json.dumps({**data, "cause": cause}))
+            said = {"cause": cause, **({"wait": wait} if wait is not None else {})}
+            factory._record_write(path, json.dumps({**data, **said}))
     except (OSError, ValueError):
         pass
 
@@ -507,7 +514,7 @@ def machine_slots(
     root: Path, machine: dict, change: str, kind: str = "gate", level: str = "normal",
     held: int = 0, *, step: str | None = None, record: Path | None = None,
     wait: float | None = None, size: str | None = None, done: dict | None = None,
-    wide: bool = False,
+    wide: bool = False, fallback: bool = False, task: str | None = None,
 ) -> Iterator[tuple[int | None, float]]:  # fmt: skip
     """Hold a step's weight in the machine's pool for the `with` block (355 R4), waiting its turn
     in the queue (309) and until the machine reports no memory pressure, and yield the first slot
@@ -558,7 +565,16 @@ def machine_slots(
     With `wide`, an agent's `small` command on a remote-first base branch (`command_hold()`), its
     ticket says so and it may take the wide room while no gate or accept waits (598 R2, R5); no
     other caller passes it, so every hold that may wait on a check inside its session keeps the
-    agents' room."""
+    agents' room.
+
+    Which wait it is (665): its ticket and its hold name its step's key (`step_label()`, with
+    `fallback` for the local run after a remote's exit 75, and an agent session's `task` on the
+    ticket), and each poll that leaves it waiting writes its `wait` beside its `cause`: the slots
+    wait `slot_wait()` names, and when that says a step ahead is owed its slots (`behind`,
+    `turn-kept`), that one whatever memory and CPU go on to say (R6); else the memory branch's
+    `memory_wait()` and the CPU branch's `cpu_wait()`. A slots wait is written only when its kind or
+    whom it names moves, a memory or CPU wait at each of its polls (`wait_moved()`, R10), and the
+    holds a slots wait names are read at most once a `MEMORY_POLL`."""
     where = factory._slot_dir(root)
     limit = factory.SLOT_WAIT if wait is None else wait
     slots = machine["slots"]
@@ -591,6 +607,7 @@ def machine_slots(
         finally:
             _use_end(record, measured, used, where, size, ended and _ran(done), done)
         return
+    label = factory.run_records.step_label(kind, used["step"], level, size, fallback)
     kind = "agent" if kind == "ui-agent" else kind
     what = _slots_text(kind, need)
     # A gate whose start the cores check governs takes no turn (370 R1, R2): its cores bound it.
@@ -599,16 +616,31 @@ def machine_slots(
     hold_token, hold_fd, since = None, None, factory._utc_now()
     # The seconds waited under each cause, each poll's time charged to the cause it decided.
     spent, cause, mark = {"slots": 0.0, "memory": 0.0, "cpu": 0.0}, None, start
+    # The wait last written on the ticket, and the holds a slots wait names, with when read.
+    written, holds, holds_at = None, [], None
 
-    def charge(now_cause: str | None) -> None:
-        nonlocal cause, mark
+    def charge(now_cause: str | None, now_wait: dict | None = None) -> None:
+        nonlocal cause, mark, written
         now = time.monotonic()
         if now_cause or cause:
             spent[now_cause or cause] += now - mark
         mark = now
         if now_cause and now_cause != cause:
-            cause = now_cause
-            _note_cause(where, token, now_cause)
+            cause, written = now_cause, now_wait
+            _note_cause(where, token, now_cause, now_wait)
+        elif now_cause and factory.run_records.wait_moved(written, now_wait):
+            written = now_wait
+            _note_ticket(where, token, wait=now_wait)
+
+    def slots_wait(queue: list[dict], free: list[int]) -> dict | None:
+        nonlocal holds, holds_at
+        records = factory.run_records
+        found = records.slot_wait(queue, token, set(free), slots, held > 0)
+        if found is None or found["kind"] not in ("pool-full", "turn-held"):
+            return found
+        if holds_at is None or time.monotonic() - holds_at >= factory.MEMORY_POLL:
+            holds, holds_at = _live_holds(where), time.monotonic()
+        return records.slot_wait(queue, token, set(free), slots, held > 0, holds)
 
     def row(took: bool) -> None:
         if record is not None:
@@ -622,7 +654,9 @@ def machine_slots(
         for k in range(slots):
             fds.append(os.open(where / factory.SLOT_NAME.format(k), os.O_RDWR | os.O_CREAT, 0o644))
         dependents = gate_dependents(root, change)
-        token, ticket_fd = _take_ticket(where, change, level, dependents, kind, need, turn, wide)
+        token, ticket_fd = _take_ticket(
+            where, change, level, dependents, kind, need, turn, wide, label, task
+        )
         said = short_said = cpu_said = False
         told = None
         while taken is None:
@@ -633,6 +667,10 @@ def machine_slots(
                 time.sleep(factory.SLOT_GRACE_POLL)
                 factory._git_forget()
                 continue
+            # Which slots wait it is, decided before memory and CPU are read (665 R6): one owed
+            # its slots by a step ahead waits its turn, whatever they go on to say.
+            in_slots = slots_wait(queue, free) if taken is None else None
+            in_line = in_slots if in_slots and in_slots["kind"] in ("behind", "turn-kept") else None
             # A step behind the head reads memory too while it could take a free slot (317, 355
             # R10): under pressure the head lets its slots go, and the true reason to wait is
             # memory. A gate with no turn free could take none, so it waits on the slot.
@@ -641,7 +679,7 @@ def machine_slots(
                 for k in taken or []:
                     factory._unlock(fds[k])
                 taken = None
-                charge("memory")
+                charge("memory", in_line or memory_wait(factory._LAST_READING.get("reading")))
                 if not short_said:
                     print(f"{change}: waiting for memory (the machine reports memory pressure)",
                           file=sys.stderr, flush=True)  # fmt: skip
@@ -672,7 +710,8 @@ def machine_slots(
                     print(f"{change}: no CPU reading now, so this step waits on its fixed "
                           f"weight: {what}", file=sys.stderr, flush=True)  # fmt: skip
                     continue
-                reserved = _reserved_cores(where, slots)
+                live = _live_holds(where)
+                reserved = _reserved_cores(where, slots, live)
                 # A step waiting for cores ahead in line is owed them first: its declared cores
                 # count as in use, so a lighter step behind never overtakes it on CPU (R9).
                 owed = _waiting_cores(where, queue[:place])
@@ -690,7 +729,11 @@ def machine_slots(
                     taken = None
                     if cause != "cpu":
                         _note_ticket(where, token, cores=cores)
-                    charge("cpu")
+                    charge("cpu", in_line or cpu_wait(
+                        cores, reading["load"], stalled, reserved, owed, usable_cores(),
+                        [(h, _hold_cores(h, slots)) for h in live],
+                        _first_waiting(where, queue[:place]) if owed else None,
+                    ))  # fmt: skip
                     if not cpu_said:
                         stall = "; CPU is stalled" if stalled else ""
                         booked = (reserved or 0.0) + owed
@@ -707,7 +750,7 @@ def machine_slots(
                     factory._git_forget()
                     continue
             if taken is None:
-                charge("slots")
+                charge("slots", in_slots)
                 if not said:
                     use = _use_text(kind, free, slots, wide)
                     print(f"{change}: waiting for {what} ({use})", file=sys.stderr, flush=True)
@@ -734,7 +777,7 @@ def machine_slots(
         hold_token, hold_fd = _take_hold(where, {
             "change": change, "kind": kind, "step": step or kind, "weight": need,
             "slots": taken, "since": time.time(), "admitted": used["admitted"],
-            "cores": cores if cores is not None else used["share"],
+            "cores": cores if cores is not None else used["share"], "label": label,
         })  # fmt: skip
         measured, ended = _use_start(), False
         try:
@@ -772,18 +815,31 @@ def _read_cpu() -> dict | None:
     return {"load": float(load), "stalled": stalled}
 
 
-def _reserved_cores(where: Path, slots: int) -> float | None:
+def _reserved_cores(where: Path, slots: int, holds: list[dict] | None = None) -> float | None:
     """The cores every other live hold declares, for a step admitted by fit (366 R6, R7):
-    `read_hold()`'s, an older writer's estimated from its weight (R12). The cores in use are the
-    larger of these and the load; the wait's line names the two apart (566). None while no other
-    live hold exists: a lone step waits on CPU only behind a step ahead in line waiting for cores
-    (`_waiting_cores()`)."""
+    `read_hold()`'s, an older writer's estimated from its weight (R12), of `holds`, else of
+    `_live_holds()`. The cores in use are the larger of these and the load; the wait's line names
+    the two apart (566). None while no other live hold exists: a lone step waits on CPU only
+    behind a step ahead in line waiting for cores (`_waiting_cores()`)."""
+    holds = _live_holds(where) if holds is None else holds
+    return sum(_hold_cores(h, slots) for h in holds) if holds else None
+
+
+def _hold_cores(hold: dict, slots: int) -> float:
+    """The cores a hold declares, an older writer's estimated from its weight (366 R12)."""
+    cores = hold["cores"]
+    return cores if cores is not None else usable_cores() * hold["weight"] / max(1, slots)
+
+
+def _live_holds(where: Path) -> list[dict]:
+    """Every live hold beside the slots, as `read_hold()` reads it: a dead one, or one that won't
+    read, is left out, never removed."""
     head, tail = factory.run_records.HOLD_NAME.split("{}")
-    total, found = 0.0, False
     try:
         paths = sorted(where.glob(factory.run_records.HOLD_GLOB))
     except OSError:
         paths = []
+    found = []
     for path in paths:
         token = path.name[len(head) : -len(tail)]
         if not factory._ticket_alive(where / factory.run_records.HOLD_LOCK.format(token)):
@@ -792,19 +848,29 @@ def _reserved_cores(where: Path, slots: int) -> float | None:
             hold = factory.run_records.read_hold(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError):
             hold = None
-        if hold is None:
-            continue
-        found = True
-        cores = hold["cores"]
-        total += cores if cores is not None else usable_cores() * hold["weight"] / max(1, slots)
-    return total if found else None
+        if hold is not None:
+            found.append(hold)
+    return found
 
 
 def _waiting_cores(where: Path, ahead: list[dict]) -> float:
     """The cores the tickets `ahead` (the queue before a step, `gate_queue_at()`'s) wait for on
     CPU: each whose `cause` is `cpu`, by the `cores` its writer put in it as it began to wait.
     A ticket that won't read, or has no such number, counts none."""
-    total = 0.0
+    return sum((cores for _, cores in _cores_waited(where, ahead)), 0.0)
+
+
+def _first_waiting(where: Path, ahead: list[dict]) -> dict | None:
+    """The first of the tickets `ahead` waiting for cores, as a wait names it (665 R9): its change,
+    its step's key and the cores it waits for; None with none."""
+    for ticket, cores in _cores_waited(where, ahead):
+        return {"change": ticket["change"], "step": ticket.get("step"), "cores": cores}
+    return None
+
+
+def _cores_waited(where: Path, ahead: list[dict]) -> Iterator[tuple[dict, float]]:
+    """Each of the tickets `ahead` whose `cause` is `cpu`, with the `cores` its writer put in it as
+    it began to wait; one that won't read, or has no such number, is left out."""
     for ticket in ahead:
         if ticket.get("cause") != "cpu":
             continue
@@ -816,8 +882,55 @@ def _waiting_cores(where: Path, ahead: list[dict]) -> float:
             continue
         value = data.get("cores") if isinstance(data, dict) else None
         if isinstance(value, int | float) and not isinstance(value, bool) and 0 <= value < 1e9:
-            total += value
-    return total
+            yield ticket, value
+
+
+def memory_wait(reading: dict | None) -> dict:
+    """Which memory wait a reading is (665 R8), from the reading `_read_memory()` kept:
+    `mem-outside` when `outside_pressure()` says so, naming the process and its bytes beside the
+    factory's own; else `mem-own` when memory wanted, has, the factory's own and the largest
+    process outside it all read, the factory's bytes of the machine's; else `mem-unread`. Each
+    with `critical` where the reading's `mem_critical` is true. Pure."""
+    reading = reading if isinstance(reading, dict) else {}
+    critical = {"critical": True} if reading.get("mem_critical") is True else {}
+    records = factory.run_records
+    if outside_pressure(reading):
+        out = reading["mem_outside"]
+        wait = {"kind": "mem-outside", "name": out.get("name"), "bytes": out["bytes"],
+                "own": reading["mem_own"], **critical}  # fmt: skip
+    elif all(records._whole(reading.get(k)) for k in ("mem_wanted", "mem_has", "mem_own")) and (
+        isinstance(reading.get("mem_outside"), dict)
+    ):
+        wait = {"kind": "mem-own", "own": reading["mem_own"], "has": reading["mem_has"], **critical}
+    else:
+        wait = {"kind": "mem-unread", **critical}
+    return records.read_wait(wait) or {"kind": "mem-unread", **critical}
+
+
+def cpu_wait(
+    need: float, load: float, stalled: bool, reserved: float | None, owed: float, cores: int,
+    holds: list[tuple[dict, float]], ahead: dict | None,
+) -> dict:  # fmt: skip
+    """Which CPU wait a step admitted by fit is (665 R9), needing `need` cores of the usable
+    `cores` at `load`: `cpu-behind` when cores are `owed` to a step ahead (`ahead`, the first) and
+    without them it would fit; `cpu-stalled` when PSI says so; `cpu-booked` when the `reserved`
+    cores are at least the load, naming the hold (of `holds`, each with the cores it declares)
+    that declares the most and counting the others; else `cpu-busy`. Pure."""
+    booked = reserved or 0.0
+    if owed > 0 and ahead is not None and max(load, booked) + need <= cores:
+        return {"kind": "cpu-behind", "ahead": ahead}
+    if stalled:
+        return {"kind": "cpu-stalled", "load": load, "cores": cores}
+    if booked >= load:
+        ranked = sorted(holds, key=lambda pair: (-pair[1], pair[0]["change"]))
+        most = (
+            {"holder": {"change": ranked[0][0]["change"], "step": ranked[0][0].get("label"),
+                        "cores": ranked[0][1]}}
+            if ranked else {}
+        )  # fmt: skip
+        return {"kind": "cpu-booked", "need": need, "reserved": booked, "cores": cores,
+                "load": load, "owed": owed, "others": max(0, len(ranked) - 1), **most}  # fmt: skip
+    return {"kind": "cpu-busy", "need": need, "load": load, "cores": cores}
 
 
 def usable_cores() -> int:
@@ -1108,8 +1221,9 @@ def memory_split(processes: list[dict], roots: set[int]) -> dict:
 
 def outside_pressure(reading: dict | None) -> bool:
     """Whether a reading's memory pressure is outside the factory's own (468 R5): the one rule by
-    which the reading decides anything, read only as `agent` starts a session and as
-    `command-run` gives up; `machine_slots()`' admission never reads it. True only under
+    which the reading decides anything, read only as `agent` starts a session, as `command-run`
+    gives up and for the words of a memory wait (`memory_wait()`, 665 R8); `machine_slots()`'
+    admission never reads it. True only under
     `pressure`, with `mem_wanted`, `mem_has`, `mem_own` and `mem_outside` all read, freeing all
     the factory holds still leaving more wanted than the machine has, and one process outside
     holding more than the whole factory. Any figure missing is False, today's behaviour. Pure."""

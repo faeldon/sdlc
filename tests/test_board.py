@@ -7657,6 +7657,43 @@ def test_a_machine_wait_is_one_line() -> None:
     assert _labels(got[0]) == ["waiting for the machine", "memory pressure"]
     assert _labels(got[1]) == ["waiting for the machine", "cause unknown"]
     assert _text(got[1]) == "#2 · 1 slot ·30s"
+    # 665 R14: which wait it is, where the card is given it, in place of the cause's words; the
+    # icon still the cause's.
+    [said] = _run_cards("[machineWait(input)]", {
+        "place": 1, "kind": "gate", "weight": 3, "waited": 125, "cause": "memory",
+        "said": "behind 661 in line",
+    })  # fmt: skip
+    assert (
+        said["attrs"]["title"]
+        == "waiting for the machine: place 1 · gate · 2m · behind 661 in line"
+    )
+    assert _labels(said) == ["waiting for the machine", "memory pressure"]
+
+
+@needs_node
+def test_a_queue_row_says_which_wait() -> None:
+    """665 R14: a Machine strip row shows which wait it is and its step's words after its kind,
+    and its hover why it is urgent and the wait in full; a card's wait carries the row's words.
+    A row with none of them reads as before."""
+    rows = [{**QUEUED[0], "level": "urgent", "urgent_by": "aged", "step": "round check",
+             "said": "gates' turn held by 657's landing gate"},
+            {**QUEUED[0], "change": "004-x", "level": "normal", "urgent_by": None, "step": None,
+             "said": "deciding"}]  # fmt: skip
+    strip = _run_cards("gateQueue(input.q, input.m, input.now)",
+                       {"q": rows, "m": MACHINE, "now": READ_AT})  # fmt: skip
+    got = [n for n in _nodes(strip, "li") if n["attrs"].get("class") == "row"]
+    assert [_text(r) for r in got] == [
+        "1. 003 gate round check · gates' turn held by 657's landing gate · waited 2m",
+        "2. 004 gate · deciding · waited 2m",
+    ], [_text(r) for r in got]
+    assert got[0]["attrs"]["title"] == (
+        "3 slots · urgent (aged) · 1 change waiting on it · 003-draft-export · "
+        "gates' turn held by 657's landing gate"
+    )
+    assert got[1]["attrs"]["title"].startswith("3 slots · normal · "), got[1]["attrs"]
+    cards = [{"change": "003-draft-export"}]
+    board._mark_machine_waits(cards, [{**rows[0], "kind": "gate", "cause": "slots"}])
+    assert cards[0]["machine_wait"]["said"] == "gates' turn held by 657's landing gate"
 
 
 @needs_node
