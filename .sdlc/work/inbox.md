@@ -22,3 +22,15 @@ map is rebuilt from the base branch at most daily; the landing tip keeps the ful
 Theme: tests
 Priority: low
 Raised 2026-12-28.
+
+## [2026-12-28-22] [bug] A read of a file outside the checkout waits for a machine slot
+
+A read-only command an agent runs takes no machine slot (560), but only when every path it
+names is inside the change's checkout: `slot_free()` judges paths by the acceptance checks'
+read-only list, which refuses any outside it. So a builder's `cat /tmp/<log> | tail -5`,
+peeking at its own check's output, takes a slot and waits behind CPU load ("cores reserved")
+for minutes. A read should never wait for a slot, wherever the file is. Seen on 651's round 2.
+
+Severity: low
+Paths: plugins/factory/scripts/factory.py
+Theme: factory
