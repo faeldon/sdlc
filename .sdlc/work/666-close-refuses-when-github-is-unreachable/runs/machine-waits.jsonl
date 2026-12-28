@@ -1,4 +1,0 @@
-{"step": "shots", "kind": "agent", "since": "2026-12-28T11:17:13Z", "until": "2026-12-28T11:25:00Z", "pool": 466.9, "memory": 0.0, "took": true}
-{"step": "command", "kind": "agent", "since": "2026-12-28T11:25:25Z", "until": "2026-12-28T11:26:30Z", "pool": 65.5, "memory": 0.0, "took": true}
-{"step": "command", "kind": "agent", "since": "2026-12-28T11:27:29Z", "until": "2026-12-28T11:28:04Z", "pool": 35.2, "memory": 0.0, "took": true}
-{"step": "command", "kind": "agent", "since": "2026-12-28T11:29:34Z", "until": "2026-12-28T11:34:30Z", "pool": 296.4, "memory": 0.0, "took": true}
