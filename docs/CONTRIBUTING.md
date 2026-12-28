@@ -155,7 +155,8 @@ that couldn't run.
 A bisected prefix of a landing train whose tip's gate was red runs `./check.sh --failed`, this
 repo's `[commands] bisect_check` (564): `tests/failed_gate.py` reads the red attempt the factory
 names (`SDLC_RED_GATE`, `SDLC_RED_ATTEMPT`), and when its tail holds pytest's `N failed` with no
-error and exactly `N` distinct `FAILED` ids, pytest alone runs, told `--failed`, which keeps only
+error and exactly `N` distinct `FAILED` ids, or, from a remote gate, the remote's own
+failures block, whole, with `FAILED` lines alone (645), pytest alone runs, told `--failed`, which keeps only
 those ids (none here exits 0); otherwise every step runs, as a plain run. The factory runs it
 only when `./check.sh --failed --remote`, this repo's `[commands] bisect_remote` (572), couldn't
 run: that runs the same ids off this machine, or, with none named, the whole suite there.

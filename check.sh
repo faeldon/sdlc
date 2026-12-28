@@ -14,7 +14,8 @@ cd "$(dirname "$0")"
 # bisected prefix of a landing train whose tip's gate was red, told that gate's record
 # (`SDLC_RED_GATE`, attempt `SDLC_RED_ATTEMPT`). When `tests/failed_gate.py` can name the test ids
 # that failed there, pytest alone runs, told `--failed`, which keeps only those ids; when it can't
-# (a failure outside pytest, an error, fewer ids than pytest's count, no record), every step runs,
+# (a failure outside pytest, an error, fewer ids than pytest's count, a remote gate's failures
+# block cut short, no record), every step runs,
 # as a plain run. Its pass settles only the bisect: the train's tip is always gated by `check`
 # (or `land_remote`). Run plainly, as CI and ship run it, and as every landing runs it when its
 # remote can't run, nothing is left out.

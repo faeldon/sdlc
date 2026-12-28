@@ -508,7 +508,7 @@ def summary(lines: list[str]) -> list[str]:
     found = list(dict.fromkeys(line for line in lines if SUMMARY_LINE.match(line)))
     if len(found) > SUMMARY_MAX - 1:
         found = [*found[: SUMMARY_MAX - 2], f"... and {len(found) - (SUMMARY_MAX - 2)} more"]
-    return ["The remote gate's failures:", *found]
+    return [failed_gate.REMOTE_FAILURES, *found]
 
 
 def gate_id() -> str:
@@ -1135,7 +1135,7 @@ class Gate:
             self.say(line)
         for line in summary(lines):
             self.say(line)
-        self.say(f"Remote gate red ({why}): run {self.run_id}")
+        self.say(f"{failed_gate.REMOTE_RED}{why}): run {self.run_id}")
 
     def cleanup(self) -> None:
         """Cancel a run still going and delete the pushed ref, once; a failed delete is left to

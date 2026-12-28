@@ -122,3 +122,65 @@ def test_run_as_a_script_it_says_which_and_exits_by_it(tmp_path, monkeypatch, ca
     assert failed_gate.main() == 1
     err = capsys.readouterr().err
     assert err.count("\n") == 1 and "the whole check" in err and "SDLC_RED_GATE" in err, err
+
+
+def _remote_ids(n: int) -> list[str]:
+    """`n` failed test ids, as a remote gate's shards name them."""
+    return [f"tests/test_r.py::test_{k}" for k in range(n)]
+
+
+def _remote_tail(block: list[str]) -> list[str]:
+    """645: a remote attempt's tail shaped as 599's land-1: one shard's own lines and its summary,
+    then the remote gate's failures block and the run's number, last."""
+    return [
+        "=========================== short test summary info ============================",
+        "FAILED tests/test_r.py::test_19 - TypeError: once() takes 3 positional arguments",
+        "1 failed, 2556 passed in 331.05s (0:05:31)",
+        "remote-gate-time 92.232 tests/test_r.py",
+        "##[error]Process completed with exit code 1.",
+        "The remote gate's failures:",
+        *block,
+        "Remote gate red (red at gate (1): pytest, gate (2): pytest): run 51903520479",
+    ]
+
+
+def test_a_remote_failures_block_names_its_ids_whatever_the_shard_summary_says(tmp_path) -> None:
+    """645: the remote gate's own block, every shard's `FAILED` lines once, names the ids, in
+    order and once each, though the tail's one shard summary counts 1 failed."""
+    ids = _remote_ids(20)
+    block = [f"FAILED {i} - AssertionError: no" for i in ids] + [f"FAILED {ids[3]}"]
+    got, why = failed_gate.named(str(_record(tmp_path, _remote_tail(block))), "1")
+    assert got == ids, why
+    assert "20 test ids" in why and "remote" in why, why
+
+
+@pytest.mark.parametrize(
+    ("extra", "said"),
+    [
+        (["... and 3 more"], "cut"),
+        (["ERROR tests/test_r.py::test_x - fixture 'y' not found"], "error"),
+        (["ERROR: not found: tests/test_r.py::test_x"], "error"),
+        (["scripts/sdlc.py:12:5: F401 `os` imported but unused"], "lint"),
+        (["Would reformat: scripts/sdlc.py"], "lint"),
+    ],
+    ids=["cut", "an-error", "an-error-colon", "ruff", "format"],
+)
+def test_a_remote_block_it_cannot_trust_names_none(tmp_path, extra, said) -> None:
+    """645: a block cut by `SUMMARY_MAX`, or naming an error, a ruff finding or a file to
+    reformat, names none, so the whole check runs."""
+    block = [*(f"FAILED {i}" for i in _remote_ids(2)), *extra]
+    ids, why = failed_gate.named(str(_record(tmp_path, _remote_tail(block))), "1")
+    assert ids is None and said in why, why
+
+
+def test_a_remote_block_with_no_failed_line_names_none(tmp_path) -> None:
+    """645: a block with no `FAILED` line names none, whatever the shard's summary says."""
+    ids, why = failed_gate.named(str(_record(tmp_path, _remote_tail([]))), "1")
+    assert ids is None and "no FAILED" in why, why
+
+
+def test_the_remote_block_s_lines_are_the_ones_remote_gate_prints() -> None:
+    """645: `remote_gate.summary()` opens its block with the header `named()` looks for."""
+    import remote_gate
+
+    assert remote_gate.summary(["FAILED tests/t.py::a"])[0] == failed_gate.REMOTE_FAILURES
