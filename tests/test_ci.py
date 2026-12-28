@@ -44,6 +44,29 @@ def unpinned(text: str) -> list[str]:
     return found
 
 
+def split_pins(texts: dict[str, str]) -> dict[str, set[str]]:
+    """Each action the workflows in `texts` (name to text) pin to more than one commit, with every
+    pin as `<sha> (<workflow>)`. `gate.yml` pins each action to the commit `check.yml` does, so a
+    bump that reaches one file and not the other shows here. A local action is never one."""
+    pins: dict[str, set[str]] = {}
+    for name, text in texts.items():
+        for line in text.splitlines():
+            match = USES.match(line)
+            if not match:
+                continue
+            quoted = QUOTED.match(match.group(1))
+            value = quoted.group(2) if quoted else match.group(1)
+            if value.startswith("./") or "@" not in value:
+                continue
+            action, sha = value.rsplit("@", 1)
+            pins.setdefault(action, set()).add(f"{sha} ({name})")
+    return {
+        action: found
+        for action, found in pins.items()
+        if len({pin.split(" ", 1)[0] for pin in found}) > 1
+    }
+
+
 def test_the_check_refuses_a_tag_or_branch_pin() -> None:
     sha = "11d5960a326750d5838078e36cf38b85af677262"
     text = (
@@ -82,3 +105,20 @@ def test_every_action_is_pinned_to_a_commit() -> None:
     assert workflows
     found = {p.name: unpinned(p.read_text(encoding="utf-8")) for p in workflows}
     assert all(not lines for lines in found.values()), found
+
+
+def test_two_pins_of_one_action_are_refused() -> None:
+    old, new = "1" * 40, "2" * 40
+    texts = {
+        "check.yml": f"  - uses: actions/checkout@{new} # v7.0.1\n"
+        f"  - uses: astral-sh/setup-uv@{old} # v10.4.2\n",
+        "gate.yml": f"  - uses: actions/checkout@{old} # v4.4.0\n"
+        f"  - uses: astral-sh/setup-uv@{old} # v10.4.2\n"
+        "  - uses: ./.github/actions/local\n",
+    }
+    assert split_pins(texts) == {"actions/checkout": {f"{new} (check.yml)", f"{old} (gate.yml)"}}
+
+
+def test_each_action_is_pinned_to_one_commit_across_the_workflows() -> None:
+    texts = {p.name: p.read_text(encoding="utf-8") for p in workflow_files(WORKFLOWS)}
+    assert split_pins(texts) == {}

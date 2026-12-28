@@ -127,15 +127,15 @@ def _log_line(job: str, step: str, text: str) -> str:
 
 STEP_NAMES = [
     "Set up job",
-    "Run actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
-    "Run astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e",
+    "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "Run astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951",
     "Run git config --global user.name ci && git config --global user.email ci@example.com",
     "Run uv sync --group dev",
     "playwright install",
     "ruff check",
     "ruff format --check",
     "pytest",
-    "Post Run actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+    "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
     "Complete job",
 ]
 
