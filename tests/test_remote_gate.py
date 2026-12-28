@@ -294,13 +294,15 @@ KEY = remote_gate.KEY
 
 
 def _billing_cache(w: SimpleNamespace, billing: dict | None, at=None, owner: str = "gate-owner",
-                   month: str | None = None) -> Path:  # fmt: skip
+                   month: str | None = None, rechecked: bool = False) -> Path:  # fmt: skip
     """`BILLING_FILE` in the checkout's git common dir, as a read at `at` (now) of `owner`'s
-    billing in `month` (the month now) left it: `billing`'s figures, or None for a failed read."""
+    billing in `month` (the month now) left it: `billing`'s figures, or None for a failed read;
+    `rechecked` as a recheck of a warning left it (655)."""
     at = at or remote_gate.now()
     path = w.repo / ".git" / remote_gate.BILLING_FILE
     month = month or remote_gate.now().strftime("%Y-%m")
-    body = {"owner": owner, "month": month, "at": at.isoformat(), "billing": billing}
+    body = {"owner": owner, "month": month, "at": at.isoformat(), "billing": billing,
+            "rechecked": rechecked}  # fmt: skip
     path.write_text(json.dumps(body), encoding="utf-8")
     return path
 
@@ -1684,10 +1686,10 @@ def _billing_world(w: SimpleNamespace, budget: float = 30, net: float = 29.5) ->
 )
 def test_a_fresh_billing_cache_makes_no_call(world, cache) -> None:
     """602 R5: a cache under a day old, for the mirror's owner and the month now, makes no `gh`
-    call, whether it holds figures or a failure; a stale one, one of another month or another
-    owner reads both endpoints, each `--hostname github.com`, the usage for the UTC year and
-    month, and rewrites the cache."""
-    _billing_world(world)
+    call, whether it holds figures that warn of nothing or a failure; a stale one, one of another
+    month or another owner reads both endpoints, each `--hostname github.com`, the usage for the
+    UTC year and month, and rewrites the cache, rechecked once while it warns (655)."""
+    _billing_world(world, net=33)
     at = remote_gate.now()
     if cache == "fresh figures":
         _billing_cache(world, READ, at - remote_gate.dt.timedelta(hours=23))
@@ -1715,7 +1717,46 @@ def test_a_fresh_billing_cache_makes_no_call(world, cache) -> None:
     assert (kept["owner"], kept["month"]) == (OWNER, at.strftime("%Y-%m")), kept
     assert kept["billing"]["budget"] == 30, kept
     remote_gate.budget_warning(world.repo, world.env)
-    assert len(_billing_calls(world)) == 2, "the rewritten cache is fresh"
+    assert len(_billing_calls(world)) == 4, "the rewritten cache warns, so it is rechecked (655)"
+    remote_gate.budget_warning(world.repo, world.env)
+    assert len(_billing_calls(world)) == 4, "the rechecked cache is fresh"
+
+
+SPENT = {"budget": 30, "net": 31, "through": None, "day_gross": 4}
+
+
+@pytest.mark.parametrize("live", ["raised", "still spent", "failed"])
+def test_a_fresh_cache_that_warns_reads_again(world, monkeypatch, live) -> None:
+    """655: a fresh cache whose figures warn is read again once, and the warning, or none, is
+    the new read's alone, which the cache then holds: a raised budget warns of nothing, a budget
+    still spent warns from the new figures, and a failed read warns of nothing and is kept as a
+    failure. Either way the next gate within the day makes no call."""
+    at = remote_gate.dt.datetime(2026, 12, 28, 12, tzinfo=remote_gate.dt.UTC)
+    monkeypatch.setattr(remote_gate, "now", lambda: at)
+    _billing_world(world, budget=100 if live == "raised" else 30, net=33)
+    if live == "failed":
+        _plan(world, budgets=[{"code": 1, "err": "HTTP 403"}])
+    _billing_cache(world, SPENT, at - remote_gate.dt.timedelta(hours=1))
+    assert remote_gate.forecast(SPENT, [], at), "the cache warns"
+    warning = remote_gate.budget_warning(world.repo, world.env)
+    kept = json.loads((world.repo / ".git" / remote_gate.BILLING_FILE).read_text("utf-8"))
+    assert kept["at"] == at.isoformat(), "the cache is rewritten"
+    if live == "raised":
+        assert warning is None
+        assert kept["billing"]["budget"] == 100, kept
+    elif live == "still spent":
+        assert warning == remote_gate.forecast(kept["billing"], [], at), warning
+        assert warning != remote_gate.forecast(SPENT, [], at), "from the new figures"
+    else:
+        assert warning is None and kept["billing"] is None, kept
+    calls = len(_billing_calls(world))
+    assert calls == (1 if live == "failed" else 2), calls
+    later = at + remote_gate.dt.timedelta(hours=remote_gate.BILLING_FRESH / 3600 - 1)
+    monkeypatch.setattr(remote_gate, "now", lambda: later)
+    assert remote_gate.budget_warning(world.repo, world.env) == (
+        warning and remote_gate.forecast(kept["billing"], [], later)
+    )
+    assert len(_billing_calls(world)) == calls, "no second read within the day"
 
 
 WRITES = ("--method", "-X", "-f", "-F", "--field", "--raw-field", "--input")
@@ -1777,9 +1818,10 @@ def test_a_failed_billing_read_changes_nothing(world, capsys, fake_time, monkeyp
 
 @pytest.mark.parametrize("outcome", ["pass", "red", "fallback"])
 def test_run_prints_the_warning_first_on_every_exit(world, capsys, fake_time, outcome) -> None:
-    """602 R9: with a cache that warns, `run` prints the warning once, as its first line, before
-    the push, on a 0, a 1 and a 75 alike; a red run's last line is still its run number."""
-    _billing_cache(world, {"budget": 30, "net": 31, "through": None, "day_gross": 4})
+    """602 R9: with a cache that warns, already rechecked (655), `run` prints the warning once, as
+    its first line, before the push, on a 0, a 1 and a 75 alike; a red run's last line is still
+    its run number."""
+    _billing_cache(world, SPENT, rechecked=True)
     view = {"pass": PASSED_RUN, "red": RED_RUN,
             "fallback": _run([_job(1, "Run uv sync --group dev")])}[outcome]  # fmt: skip
     _plan(world, view=[{"out": view}])
@@ -1811,9 +1853,10 @@ def test_budget_prints_the_figures_and_fresh_rereads(world, capsys, monkeypatch)
     assert OWNER not in out and "gate-mirror" not in out, out
     assert len(_billing_calls(world)) == 2
     _billing_world(world, budget=1000)
-    _billing_cache(world, {"budget": 30, "net": 29.5, "through": None, "day_gross": 4})
+    _billing_cache(world, {"budget": 30, "net": 29.5, "through": None, "day_gross": 4},
+                   rechecked=True)  # fmt: skip
     assert remote_gate.main(["budget"]) == 0
-    assert "warn: yes" in capsys.readouterr().out, "through the cache"
+    assert "warn: yes" in capsys.readouterr().out, "through a rechecked cache"
     assert len(_billing_calls(world)) == 2
     assert remote_gate.main(["budget", "--fresh"]) == 0
     assert "warn: no" in capsys.readouterr().out

@@ -69,9 +69,10 @@ which a browser test that can't start Chromium fails rather than skips.
 `WARN_DAYS` and before the month resets, or is spent, prints one of two fixed `WARN_LINE` lines
 first, before the push, its figures alone changing (`forecast()`): the factory keeps the line as a
 note `status` shows. The figures come from the mirror owner's budgets and month's usage, two `gh
-api` GETs made at most once a day and cached in `BILLING_FILE` in the git common dir, a failed
-read cached as one (`billing()`), and from each finished run's billed job minutes, which `poll()`
-logs in `BILLED_FILE` beside it, whatever its verdict. A read that fails, a token without
+api` GETs made at most once a day, and once more while that reading warns, so a warning is the
+newer read's (655), cached in `BILLING_FILE` in the git common dir, a failed read cached as one
+(`billing()`), and from each finished run's billed job minutes, which `poll()` logs in
+`BILLED_FILE` beside it, whatever its verdict. A read that fails, a token without
 `admin:org`, or a forecast that raises prints nothing and changes nothing. `budget [--fresh]`
 prints the figures for the person, `--fresh` reading again. Nothing here ever changes a budget.
 
@@ -741,9 +742,10 @@ def read_billing(owner: str, env: dict[str, str], at: dt.datetime) -> dict | Non
     return parse_billing(*replies)
 
 
-def _cached(path: Path, owner: str, at: dt.datetime) -> tuple[bool, dict | None]:
+def _cached(path: Path, owner: str, at: dt.datetime) -> tuple[bool, dict | None, bool]:
     """Whether the cache at `path` holds a read of `owner`'s billing in `at`'s month under
-    `BILLING_FRESH` seconds old, and what it holds: figures, or None for a failed read."""
+    `BILLING_FRESH` seconds old, what it holds (figures, or None for a failed read), and whether
+    that read was a recheck of a warning (655)."""
     try:
         kept = json.loads(path.read_text(encoding="utf-8"))
         taken = dt.datetime.fromisoformat(kept["at"])
@@ -756,31 +758,34 @@ def _cached(path: Path, owner: str, at: dt.datetime) -> tuple[bool, dict | None]
             if billing["through"] is not None:
                 dt.date.fromisoformat(billing["through"])
     except (OSError, ValueError, KeyError, TypeError):
-        return False, None
+        return False, None, False
     fresh = kept.get("owner") == owner and kept.get("month") == at.strftime("%Y-%m")
-    return fresh and 0 <= age < BILLING_FRESH, billing
+    return fresh and 0 <= age < BILLING_FRESH, billing, kept.get("rechecked") is True
 
 
 def billing(common: Path, env: dict[str, str], owner: str, at: dt.datetime,
-            fresh: bool = False) -> dict | None:  # fmt: skip
-    """`owner`'s billing at `at` (602 R5): from `BILLING_FILE` in the git common dir `common` while
-    it is fresh for `owner` and the month, figures or a failure alike, making no call; else, or
-    with `fresh`, read again (`read_billing()`) and kept there, a failed read kept as one. A cache
-    that can't be written is dropped."""
+            fresh: bool = False, recheck: bool = False) -> tuple[dict | None, bool]:  # fmt: skip
+    """`owner`'s billing at `at` (602 R5), and whether a warning from it may be rechecked (655):
+    from `BILLING_FILE` in the git common dir `common` while it is fresh for `owner` and the
+    month, figures or a failure alike, making no call, rechecked only when that read wasn't
+    itself a recheck; else, or with `fresh` or `recheck`, read again (`read_billing()`) and kept
+    there, a failed read kept as one, `recheck` marked in it. A cache that can't be written is
+    dropped."""
     path = common / BILLING_FILE
-    if not fresh:
-        kept, held = _cached(path, owner, at)
+    if not (fresh or recheck):
+        kept, held, rechecked = _cached(path, owner, at)
         if kept:
-            return held
+            return held, not rechecked
     got = read_billing(owner, env, at)
-    body = {"owner": owner, "month": at.strftime("%Y-%m"), "at": at.isoformat(), "billing": got}
+    body = {"owner": owner, "month": at.strftime("%Y-%m"), "at": at.isoformat(), "billing": got,
+            "rechecked": recheck}  # fmt: skip
     temp = path.with_name(f"{BILLING_FILE}.{os.getpid()}.tmp")
     try:
         temp.write_text(json.dumps(body) + "\n", encoding="utf-8", newline="\n")
         os.replace(temp, path)
     except OSError:
         temp.unlink(missing_ok=True)
-    return got
+    return got, False
 
 
 def _billing_place(root: Path, env: dict[str, str]) -> tuple[str | None, Path | None]:
@@ -803,15 +808,19 @@ def budget_figures(
     root: Path, env: dict[str, str], fresh: bool = False
 ) -> tuple[dict | None, str | None]:
     """The forecast's figures and its warning for the clone at `root` now, through the cache
-    (`billing()`); (None, None) with no mirror, no common dir or no billing."""
+    (`billing()`); (None, None) with no mirror, no common dir or no billing. Cached figures that
+    would warn are read again and kept, once a day at most, and the new read alone decides (655),
+    so a budget raised since the cache was taken clears the warning at the next gate."""
     owner, common = _billing_place(root, env)
     if owner is None or common is None:
         return None, None
     at = now()
-    got = billing(common, env, owner, at, fresh)
+    got, recheck = billing(common, env, owner, at, fresh)
+    rows = billed_rows(common / BILLED_FILE)
+    if recheck and forecast(got, rows, at) is not None:
+        got, _ = billing(common, env, owner, at, recheck=True)
     if got is None:
         return None, None
-    rows = billed_rows(common / BILLED_FILE)
     return figures(got, rows, at), forecast(got, rows, at)
 
 
