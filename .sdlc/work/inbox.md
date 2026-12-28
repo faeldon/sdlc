@@ -51,3 +51,21 @@ machine (`pytest -n auto` beside another check).
 Severity: low
 Paths: tests/test_machine.py, tests/test_release_pull_request.py
 Theme: tests
+
+## [2026-12-28-6] [idea] A red tip gate's bisect names its failing tests from a remote run
+
+A bisect takes 10–113 s when it can name the failing tests, but 305–1,482 s when it can't,
+because tests/failed_gate.py's named() can't read them from a remote run split over several
+shards, so it reruns the whole suite remotely. Name them from every shard's tail, and run a
+--failed whose ids are all static locally (about 5 s). It pays on every red tip.
+Theme: gates
+Raised 2026-12-28.
+
+## [2026-12-28-7] [idea] check.sh runs its static budget and shape tests first
+
+The skill budgets, AGENTS.md's 100 columns and map, and shard coverage read only files, yet a
+change rebased past one of them pays a full gate (about 10 m) and a bisect to learn it. Run them
+as one --static step, about 1.5 s, before the remote or local suite, under a guard test that keeps
+the set static and small, with its own exit so a gate record never says the remote ran it.
+Theme: gates
+Raised 2026-12-28.
