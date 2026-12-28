@@ -2,17 +2,6 @@
 
 Seeds, not a backlog. `/sdlc:intent` promotes one into a change.
 
-## [2026-12-28-35] [nit] Carry the light listing in train tests that overwrite config.toml whole
-
-Left undone by 659-tidy-after-trimmed-reviews, filed as a nit when it landed: Tests that overwrite `.sdlc/config.toml` whole after `_repo()` (`_commit(root, {".sdlc/config.toml": ...})` and friends) drop the light listing and run at the full depth, as before this change; each could carry the listing too, if the suite is to read light throughout.
-See .sdlc/work/659-tidy-after-trimmed-reviews/notes.md in its commit.
-
-Theme: tests
-Paths: tests/test_train.py
-Cost: M
-Value: low
-Raised by: 659-tidy-after-trimmed-reviews
-
 ## [2026-12-28-36] [idea] Next up box skips seeds a draft holds
 
 Left undone by 661-register-shows-what-is-free, carried forward when it landed: The drawer's Next up box (`register()`'s `next`, `next_up()`'s `items[0]`) can still name a ready idea or bug a seed draft holds: `items` leaves out only taken nits (the `nits` rule), not a draft's ideas. Out of this change's scope; a later one could skip taken ids in `items` too.
