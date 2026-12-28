@@ -12,17 +12,6 @@ After: 2026-12-28-9
 Theme: factory
 Raised 2026-12-28.
 
-## [2026-12-28-17] [idea] A round runs only the tests its changed files reach
-
-A round's `--round` runs about 0.70 of the suite. Selecting, within it, only the tests whose
-recorded files meet the change's paths, plus the shape tests and any test the map can't place,
-on as many shards as the selected seconds need, takes it to about 0.60: about 1.6 min of wall a
-round run (7.3 to 5.7) and $10-11 a window, with no measured escape beyond today's `--round`. The
-map is rebuilt from the base branch at most daily; the landing tip keeps the full suite.
-Theme: tests
-Priority: low
-Raised 2026-12-28.
-
 ## [2026-12-28-22] [bug] A read of a file outside the checkout waits for a machine slot
 
 A read-only command an agent runs takes no machine slot (560), but only when every path it
@@ -50,3 +39,13 @@ Paths: plugins/factory/scripts/factory.py
 Issue: #658
 Theme: factory
 Origin: host
+
+## [2026-12-28-24] [nit] `carry_impact()` doesn't clear `IMPACT_PATH` from the temp index on its no-map or failure paths, so a tree file there reaches the runner
+
+Raised by the security review of 657-rounds-run-reached-tests, round 1: tests/remote_gate.py:1046: `carry_impact()` doesn't clear `IMPACT_PATH` from the temp index on its no-map or failure paths, so a tree file there reaches the runner
+
+Theme: robustness
+Paths: tests/remote_gate.py
+Cost: S
+Value: med
+Raised by: 657-rounds-run-reached-tests (contract)

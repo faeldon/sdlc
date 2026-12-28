@@ -1,3 +1,0 @@
-.gitignore
-tests/remote_gate.py
-tests/test_remote_gate.py
