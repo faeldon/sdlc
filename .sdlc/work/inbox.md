@@ -80,3 +80,16 @@ its count equal to the button's. Entries a change or a draft holds (a nit taken 
 draft's group) show under All, marked with what holds them and with no command to start them.
 Theme: board
 Raised 2026-12-28.
+
+## [2026-12-28-31] [bug] The plugin's manifest says its artifacts live under work/
+
+`.claude-plugin/plugin.json`'s `description` still says "numbered intent/spec/plan artifacts under
+work/", but a change's folder has been `.sdlc/work/NNN-slug/` since the move to `.sdlc/`. The
+description is what the marketplace shows a person deciding whether to install. The factory's
+manifest has the same kind of drift: it names "code, security and test reviewers" and leaves out
+the behaviour, docs, ui and ux reviewers, the arbiter and the marshal. Read either file's
+`description` against README.md to see it.
+
+Severity: low
+Paths: .claude-plugin/plugin.json, plugins/factory/.claude-plugin/plugin.json
+Theme: docs
