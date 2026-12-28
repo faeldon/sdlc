@@ -1445,7 +1445,8 @@ def unbuilt(folder: Path, ledger: Path | None = None) -> list[dict]:
     that its directed and answered records, and a patch round's ask and done records, count only
     while `ledger` vouches for them, and none with no ledger. A current look answered `fix:` is a
     changed answer (465 R8); the reconsider line never is (R9), nor a before-build step answered
-    with one of its options (483, `factory.py`'s `slow_gate_settled()`). Each `{id, source,
+    with one of its options (483, `factory.py`'s `slow_gate_settled()`), nor a kept default naming
+    a builder default the build follows (649, `_echoes_followed_builder()`). Each `{id, source,
     question, why}`."""
     try:
         text = _text_or_empty(folder / LEDGER_FILE)
@@ -1508,6 +1509,8 @@ def unbuilt(folder: Path, ledger: Path | None = None) -> list[dict]:
         if look or words not in (KEPT_ANSWER, CONFIRMED):
             why = "changed"
         elif m.group(4) == "default" and not source.startswith("builder"):
+            if _echoes_followed_builder(m.group(2), rest, text):
+                continue
             why = "kept"
         else:
             continue
@@ -1524,6 +1527,36 @@ def unbuilt(folder: Path, ledger: Path | None = None) -> list[dict]:
                 continue
         found.append({"id": m.group(2), "source": source, "question": rest.strip(), "why": why})
     return sorted(found, key=lambda d: int(d["id"][1:]))
+
+
+def _echoes_followed_builder(did: str, question: str, text: str) -> bool:
+    """Whether ledger line `did`, its `question` read from ledger `text`, names a builder default
+    the build follows, and only such builder lines: a copy of `factory.py`'s
+    `echoes_followed_builder()` (649), pinned."""
+    lines = {}
+    for line in text.splitlines():
+        if m := LEDGER_RE.match(line):
+            rest, _, settled = m.group(5).partition(SETTLED)
+            rest, robot, answer = rest.partition(DECIDED_AUTOPILOT)
+            if not robot:
+                rest, _, answer = rest.partition(DECIDED)
+            by = rest.partition(SUPERSEDED)[2].strip()
+            words = answer.strip()
+            if v := VERSION_RE.match(words):
+                words = v.group(1)
+            followed = bool(settled.strip()) or (
+                m.group(1) == "x" and not by and bool(answer) and words in (KEPT_ANSWER, CONFIRMED)
+            )
+            lines[m.group(2)] = (m.group(3), m.group(4), by, followed)
+    named = []
+    for n in re.findall(r"\bD(\d+)\b", question):
+        seen, ident = set(), f"D{n}"
+        while ident in lines and lines[ident][2] and ident not in seen:
+            seen.add(ident)
+            ident = lines[ident][2]
+        if ident in lines and ident != did and lines[ident][0].startswith("builder"):
+            named.append(lines[ident])
+    return bool(named) and all(kind == "default" and followed for _, kind, _, followed in named)
 
 
 def _built_after_raise(folder: Path, did: str, source: str, kind: str, question: str) -> bool:

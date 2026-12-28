@@ -4632,15 +4632,43 @@ def slow_gate_settled(kind: str, text: str, words: str) -> bool:
     )
 
 
+def echoes_followed_builder(d: dict, ledger: dict[str, dict]) -> bool:
+    """Whether ledger line `d` names, by a `D<m>` in its text, a default the builder raised, and
+    every builder line it names is one the build follows (649): a `default` from a `builder round
+    <N>`, settled by the approver, or decided kept or confirmed (any ` @ <version>` dropped); a
+    superseded line is followed to the line that superseded it. A line naming none, or naming one
+    the person answered otherwise or left open, doesn't."""
+    named = []
+    for m in re.findall(r"\bD(\d+)\b", d["text"]):
+        seen, line = set(), ledger.get(f"D{m}")
+        while line and line["superseded_by"] and line["id"] not in seen:
+            seen.add(line["id"])
+            line = ledger.get(line["superseded_by"])
+        if line and line["id"] != d["id"] and line["source"].startswith("builder"):
+            named.append(line)
+    return bool(named) and all(
+        line["kind"] == "default"
+        and (
+            line["settled"]
+            or line["decided"]
+            and answer_version(line["answer"] or "")[0]
+            in (run_records.KEPT_ANSWER, run_records.CONFIRMED)
+        )
+        for line in named
+    )
+
+
 def unbuilt_answers(root: Path, folder: Path) -> list[dict]:
     """The decided lines whose answer the build doesn't follow (456 R1), read from disk alone: a
     blocking or default line the person or autopilot decided that is a *changed answer* (its words,
     any ` @ <version>` dropped, neither `KEPT_ANSWER` nor `CONFIRMED`) or a *kept default* a role
-    other than the builder raised (218). Built when a builder report of a round past the one its
-    `source` names, or a `done` patch round's report (`done_patches()`, R15), holds an unfenced
-    `- BUILT: D<n>` line for it, or, for a line the builder raised, its own round's report after
-    the line that raised it (`built_after_raise()`, R28); a changed answer also when a vouched
-    directed record names it (`record_directed()`), or a vouched answered record
+    other than the builder raised (218), unless it names a builder default the build follows
+    (`echoes_followed_builder()`, 649): it is built whenever that line is. Built when a builder
+    report of a round past the one its `source` names, or a `done` patch round's report
+    (`done_patches()`, R15), holds an unfenced `- BUILT: D<n>` line for it, or, for a line the
+    builder raised, its own round's report after the line that raised it (`built_after_raise()`,
+    R28); a changed answer also when a vouched directed record names it (`record_directed()`), or
+    a vouched answered record
     (`record_answer()`, which a first `agent --task decided` writes in its place, 456 R2): the
     answer a builder was sent in the loop, which is how a run from before the `BUILT` rule reads
     its loop answers built (R2). Settled, superseded and finding lines never are, nor the
@@ -4652,7 +4680,8 @@ def unbuilt_answers(root: Path, folder: Path) -> list[dict]:
     directed: set[str] | None = None
     found = []
     looked = {r["text"] for r in escalation_reasons(folder) if r["kind"] == "look"}
-    for d in sorted(read_ledger(folder), key=lambda d: int(d["id"][1:])):
+    ledger = {d["id"]: d for d in read_ledger(folder)}
+    for d in sorted(ledger.values(), key=lambda d: int(d["id"][1:])):
         if not d["decided"] or is_reconsider(d["source"], d["kind"], d["text"]):
             continue
         fix = (
@@ -4667,6 +4696,8 @@ def unbuilt_answers(root: Path, folder: Path) -> list[dict]:
         if fix or words not in (run_records.KEPT_ANSWER, run_records.CONFIRMED):
             why = "changed"
         elif d["kind"] == "default" and not d["source"].startswith("builder"):
+            if echoes_followed_builder(d, ledger):
+                continue
             why = "kept"
         else:
             continue

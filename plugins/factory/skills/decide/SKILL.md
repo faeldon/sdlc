@@ -169,7 +169,8 @@ Say its `next` in the person's words, naming the change:
 - `rebuild`: an answer isn't the default the build assumed, so the build doesn't follow it yet;
   or a default kept was a reviewer's or the approver's, which no builder round after it says it
   built (`unbuilt`, each by its id, source and question): confirming it chose something the code
-  doesn't do yet. Name each `unbuilt` line, and say so.
+  doesn't do yet. One that names a builder default the build follows (`D<n>`, kept, confirmed or
+  settled) is built with it, and never `unbuilt`. Name each `unbuilt` line, and say so.
   Run `then`, `/sdlc-factory:build NNN`, for a READY and an ESCALATE alike: its patch round builds
   the answers on the change's branch, its decision standing (an escalation with more than answers
   open is sent back for another build instead), and the change lands after.

@@ -1382,6 +1382,113 @@ def test_ask_names_the_build_for_a_ready_too(tmp_path, capsys) -> None:
     assert [(u["id"], u["why"]) for u in out["unbuilt"]] == [("D2", "changed")], out
 
 
+CONFIRMED = factory.run_records.CONFIRMED
+# 594's ledger, from its `Close` commit's parent: a code reviewer's default restating the
+# builder's D1, each confirmed as is.
+ECHO_594 = (
+    "# Decisions\n\n"
+    "- [x] D1 (builder round 1, default): Outside the change folders, should the landing scan look"
+    " only for the main checkout's `.sdlc/terms.local` terms, not the leak patterns (the `DEFUSE`"
+    " shapes)? The Outcome asks for both, and the open question recommends the change-number"
+    " pattern everywhere. Going ahead with terms only unless told otherwise."
+    f" → decided: {CONFIRMED}\n"
+    "  - OPTION: terms only — this closes the bug's gap\n"
+    "  - OPTION: patterns and terms, as the Outcome says — every landing would fail\n"
+    "  - WHY: the bug is the terms file missing on the runner\n"
+    "  - REASON: spec\n"
+    "- [x] D2 (code round 1, default): (builder's D1, still open) Outside the change folders, scan"
+    " only for the main checkout's `.sdlc/terms.local` terms, not the `DEFUSE` shapes. I'd keep"
+    f" it. → decided: {CONFIRMED}\n"
+    "  - OPTION: terms only — this closes the bug\n"
+    "  - OPTION: terms and shapes, as the intent's Outcome says — needs a skip list\n"
+    "  - WHY: the person should confirm this narrowing\n"
+    "- [x] D3 (behaviour round 1, finding): The build scans only the terms. The builder filed this"
+    " as `decisions.md` D1 (default: spec), and I haven't raised it again. → decided: seen\n"
+    "- [x] D4 (approver round 2, look): `plugins/factory/scripts/train.py: pushed_leaks()` — the"
+    " build departs from the intent's Outcome. → decided: accepted as built\n"
+)
+# 588's ledger, from its `Close` commit's parent: the builder's D1 settled by the approver, and a
+# code reviewer's D3 agreeing with it, confirmed.
+ECHO_588 = (
+    "# Decisions\n\n"
+    "- [x] D1 (builder round 1, default): Stop a resumed `stale` through `_pr_propose()`'s own"
+    " `stop()` (a refusal with `way_on`, nothing written), not `_close_stopped()` as the Approach"
+    " says. Going ahead with `stop()` unless told otherwise. → settled by the approver:"
+    " `_pr_first()`'s docstring and R16 say a stop is never written on a change that is"
+    " `proposing`.\n"
+    "  - OPTION: `stop()` — keeps R16's rule\n"
+    "  - OPTION: `_close_stopped()` — the record says why\n"
+    "  - WHY: R16 already says so\n"
+    "- [x] D2 (builder round 1, finding): This round's remote gate didn't run. → decided: seen\n"
+    "- [x] D3 (code round 1, default): D1 is already open in `decisions.md`. The builder stops a"
+    " resumed `stale` with `stop()` rather than `_close_stopped()`, which the intent's Approach"
+    " names. I agree. I'm not raising it as a new decision."
+    f" → decided: {CONFIRMED}\n"
+    "  - OPTION: `stop()` — writes nothing in the worktree\n"
+    "  - OPTION: `_close_stopped()` — leaves a record\n"
+    "  - WHY: a stop that writes into a change already handed to close breaks the invariant\n"
+)
+
+
+def _echo_fixture(tmp_path: Path, ledger: str) -> tuple[Path, Path]:
+    root = _change(tmp_path, stage="test")
+    folder = root / ".sdlc" / "work" / NAME
+    _build_report(root, 1)
+    (folder / "decisions.md").write_text(ledger, encoding="utf-8", newline="\n")
+    return root, folder
+
+
+@pytest.mark.parametrize("ledger", [ECHO_594, ECHO_588], ids=["594", "588"])
+def test_a_reviewer_default_echoing_a_followed_builder_line_is_built(
+    tmp_path, capsys, ledger
+) -> None:
+    """649: a kept or confirmed default another role raised, naming a builder default the build
+    follows (confirmed, or settled by the approver), is built whenever that line is: `ask
+    --answered` says `ship`, where it said `rebuild` and opened a patch round that changed no code
+    (594's and 588's)."""
+    root, folder = _echo_fixture(tmp_path, ledger)
+    assert factory.unbuilt_answers(root, folder) == []
+    code, out = _run(capsys, factory.cmd_ask, root, "008", "D1" if ledger is ECHO_594 else "D3")
+    assert code == 0 and (out["next"], out["unbuilt"]) == ("ship", []), out
+
+
+ECHO_CASES = (
+    "# Decisions\n\n"
+    f"- [x] D1 (builder round 1, default): Page at 50? → decided: {KEPT}\n"
+    "- [x] D2 (builder round 1, default): Sort by date? → decided: by name\n"
+    f"- [x] D3 (code round 1, default): Wrap the list? → decided: {KEPT}\n"
+    f"- [x] D4 (code round 1, default): Trim the title? → decided: {CONFIRMED}\n"
+    f"- [x] D5 (code round 1, default): (builder's D2) Sort by date. → decided: {KEPT}\n"
+    f"- [x] D6 (behaviour round 1, default): As D3 says, wrap it. → decided: {CONFIRMED}\n"
+    "- [x] D7 (code round 1, default): (builder's D1) Page at 50. → decided: 100\n"
+    "- [x] D8 (builder round 1, default): Cache it? → superseded by D9\n"
+    f"- [x] D9 (builder round 1, default): Cache for a day? → decided: {KEPT}\n"
+    f"- [x] D10 (code round 1, default): D8 still stands: cache. → decided: {CONFIRMED}\n"
+    "- [ ] D11 (builder round 1, default): Log the id?\n"
+    f"- [x] D12 (code round 1, default): Agree with D11. → decided: {KEPT}\n"
+    f"- [x] D13 (code round 1, default): D1 and D2 both stand. → decided: {KEPT}\n"
+)
+
+
+def test_only_an_echo_of_a_followed_builder_default_reads_built(tmp_path) -> None:
+    """649: a reviewer's default naming no line, naming a builder line answered with an
+    alternative, naming another reviewer's line, or naming a builder line still open still reads
+    `kept`; one whose own answer changed reads `changed`; a superseded builder line is followed to
+    the line that superseded it; a line naming two builder lines is built only when both are."""
+    root, folder = _echo_fixture(tmp_path, ECHO_CASES)
+    got = [(u["id"], u["why"]) for u in factory.unbuilt_answers(root, folder)]
+    assert got == [
+        ("D2", "changed"),  # the builder's own line, answered with an alternative
+        ("D3", "kept"),  # names no line
+        ("D4", "kept"),  # names no line
+        ("D5", "kept"),  # names a builder line whose answer changed
+        ("D6", "kept"),  # names another reviewer's line
+        ("D7", "changed"),  # its own answer changed
+        ("D12", "kept"),  # names a builder line still open
+        ("D13", "kept"),  # names D2 too, whose answer changed
+    ], got
+
+
 # ---------------------------------------------------------------- an escalated change sent back
 
 

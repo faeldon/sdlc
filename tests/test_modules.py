@@ -3358,6 +3358,25 @@ def test_core_reads_a_slow_gate_step_as_the_factory_does(tmp_path, capsys) -> No
     )
 
 
+def test_core_reads_an_echoed_builder_default_as_the_factory_does(tmp_path) -> None:
+    """649: core's `unbuilt()` reads a reviewer's default naming a builder default the build
+    follows as built, and every other echo case as `factory.py`'s `unbuilt_answers()` does, with
+    the records ledger and without."""
+    import test_factory_decisions as decisions
+    from factory_helpers import factory
+
+    records = _load("run_records_echo_pin", RECORDS_PY)
+    for name, text in (("594", decisions.ECHO_594), ("588", decisions.ECHO_588),
+                       ("cases", decisions.ECHO_CASES)):  # fmt: skip
+        root, folder = decisions._echo_fixture(tmp_path / name, text)
+        ledger = Path(factory._slot_dir(root)) / factory.run_records.RECORDS_LEDGER
+        assert records.unbuilt(folder, ledger) == factory.unbuilt_answers(root, folder), name
+        assert records.unbuilt(folder) == factory.unbuilt_answers(root, folder), name
+    assert [u["id"] for u in records.unbuilt(folder)] == [
+        "D2", "D3", "D4", "D5", "D6", "D7", "D12", "D13"
+    ]  # fmt: skip
+
+
 BASE_TREE = "BASE-TREE: " + "a" * 40 + "\n"
 # 516 R12: ask records as `cmd_patch()` writes them, and ones that won't read.
 ASKS = [

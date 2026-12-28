@@ -179,9 +179,9 @@ reviewing, and deciding whether to escalate.
   in the spec or an answer; it names it for ship instead. After one approval it writes your
   answers into `decisions.md` (`→ decided:`), as the supervisor does, and says what's next: decide
   again, rebuild (an answer the build doesn't follow, or a reviewer's default you confirmed that
-  no later builder round says it built, its `- BUILT: D<n>` line), the hand gate (a `gate` reason
-  not yet green on the change as it stands), or ship. It reads
-  through `factory.py ask`, which writes nothing, and starts no agent.
+  no later builder round says it built, its `- BUILT: D<n>` line, unless it names a builder
+  default the build follows), the hand gate (a `gate` reason not yet green on the change as it
+  stands), or ship. It reads through `factory.py ask`, which writes nothing, and starts no agent.
 - **`/sdlc-factory:instruct [words]`**: records what you want of the queue (*land 430 alone first*)
   as one line the supervisor picks by, behind one question that shows it as it will be recorded;
   renames, re-ranks or closes one the same way; with no words, lists the open lines (*Your
