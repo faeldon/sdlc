@@ -30,16 +30,6 @@ Issue: #658
 Theme: factory
 Origin: host
 
-## [2026-12-28-24] [nit] `carry_impact()` doesn't clear `IMPACT_PATH` from the temp index on its no-map or failure paths, so a tree file there reaches the runner
-
-Raised by the security review of 657-rounds-run-reached-tests, round 1: tests/remote_gate.py:1046: `carry_impact()` doesn't clear `IMPACT_PATH` from the temp index on its no-map or failure paths, so a tree file there reaches the runner
-
-Theme: robustness
-Paths: tests/remote_gate.py
-Cost: S
-Value: med
-Raised by: 657-rounds-run-reached-tests (contract)
-
 ## [2026-12-28-25] [idea] Keep left-out review names on the board's closed landing card
 
 Left undone by 651-reviews-run-where-they-catch, carried forward when it landed: The board's landing card names the review it left out only while the step record carries `LEFT-OUT:`; once `land --close` writes its own step, the past row shows plain `review`. A later change could keep the left-out names on the closed card too.
