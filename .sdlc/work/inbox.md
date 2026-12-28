@@ -99,3 +99,42 @@ nothing and cost a builder session and a gate each. Let the confirmation stand w
 the build already follows it, and open one only when it doesn't.
 Theme: factory
 Raised 2026-12-28.
+
+## [2026-12-28-15] [idea] A builder's own check runs where it costs nothing
+
+In 556-644 about 114 of builders' remote `factory.py check` runs never became a gate record (red,
+or followed by an edit), about 57,000 runner-seconds, about $17.6 a window: more than test impact
+selection would save. Run a builder's mid-round checks locally, or remotely only when the check is
+the one the round's gate takes, so the remote's minutes go to records that count.
+Theme: factory
+Raised 2026-12-28.
+
+## [2026-12-28-16] [idea] Only the shard that runs the browser tests installs Chromium
+
+Every remote gate shard runs `playwright install --with-deps --only-shell chromium`
+(`.github/workflows/gate.yml:65`), about a minute each, though only `tests/test_board_browser.py`
+(24 tests) needs it: about $16 a month at the window's pace. Install it on the one shard that
+holds those tests, and keep the install's own timeout.
+Theme: tests
+Raised 2026-12-28.
+
+## [2026-12-28-17] [idea] A round runs only the tests its changed files reach
+
+A round's `--round` runs about 0.70 of the suite. Selecting, within it, only the tests whose
+recorded files meet the change's paths, plus the shape tests and any test the map can't place,
+on as many shards as the selected seconds need, takes it to about 0.60: about 1.6 min of wall a
+round run (7.3 to 5.7) and $10-11 a window, with no measured escape beyond today's `--round`. The
+map is rebuilt from the base branch at most daily; the landing tip keeps the full suite.
+Theme: tests
+Priority: low
+Raised 2026-12-28.
+
+## [2026-12-28-18] [bug] An autopilot test that lands a seed through subprocesses fails intermittently
+
+`tests/test_autopilot.py::test_autopilot_run_lands_a_seed_through_real_subprocesses` went red on
+the remote gate in 619's run (gate-mirror run 52042763539), held for "`runs/session-start.jsonl`
+isn't a record the script wrote", and passed on rerun. Its cause is not known yet.
+
+Severity: low
+Paths: tests/test_autopilot.py
+Theme: tests
