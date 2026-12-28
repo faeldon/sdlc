@@ -113,8 +113,9 @@ mirror, about 10 when it fell back to this machine. So every round check books a
 cores before it weighs where to run, even when it then runs remotely and uses none. A second
 check, and every lighter command behind it (no step overtakes one waiting for cores), waits
 "cores reserved" on an idle machine. Seen 2026-12-28: 660's remote check held 10.2 cores at
-load 3.0, and 661 and 659 waited behind it. The check should book the remote figure, and take
-the local suite's cores only when it decides to run here.
+load 3.0, and 661 and 659 waited behind it. The check's remote leg should take no slot, as a
+read takes none; whichever way it ends up running here (weighed local, or a 75 falling back)
+books the local suite's cores at that moment, waiting for them then.
 
 Severity: low
 Paths: plugins/factory/scripts/factory.py, plugins/factory/scripts/machine_pool.py
