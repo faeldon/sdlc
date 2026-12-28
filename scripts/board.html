@@ -1301,7 +1301,7 @@ function copyable(command) {
 
 // One seed in the register's view: what `status --all` prints of it and the lines it carries.
 // The one `status` recommends next is marked, in its text and for assistive tech. A waiting row
-// has no command, so nothing to copy.
+// has no command, so nothing to copy, nor has a taken one, which says what holds it (661).
 function seedRow(r, next) {
   const marked = Boolean(next && r.id && r.id === next.id);
   const facts = [
@@ -1315,13 +1315,16 @@ function seedRow(r, next) {
     marked ? h("strong", {}, "next: ") : null,
     kindPill(r), " ", h("span", { class: "seed-id" }, r.id), " ", r.title,
     facts.length ? h("div", { class: "meta" }, facts.map((f) => h("span", {}, f))) : null,
-    r.command ? copyable(r.command) : null);
+    r.taken_by ? h("div", { class: "meta held" }, `held by ${r.taken_by}`)
+      : r.command ? copyable(r.command) : null);
 }
 
-// The register's filters (450 R10), by `status`'s two groups: a row's `group`, a nit's `ready`.
-const SEED_FILTERS = [["all", "All"], ["ready", "Ready to build"], ["decide", "Needs a decision"]];
+// The register's filters (450 R10), by `status`'s two groups: a row's `group`, a nit's `ready`;
+// first, what the Seeds button counts, a row nothing holds (661).
+const SEED_FILTERS = [["free", "Not taken"], ["all", "All"], ["ready", "Ready to build"],
+  ["decide", "Needs a decision"]];
 // The filter the person chose, held across polls.
-let seedFilter = "all";
+let seedFilter = "free";
 
 // The register as `status` ranks it, from `st.register` alone: the filters, what it recommends
 // next with a button that copies its command, then each theme's seeds under the filter and the
@@ -1329,7 +1332,7 @@ let seedFilter = "all";
 function seedsView(reg) {
   if (reg.problem) return [h("p", { class: "reg-problem" }, reg.problem)];
   const next = reg.next;
-  const shows = (r, key) => key === "all" || r.group === key;
+  const shows = (r, key) => key === "all" || (key === "free" ? !r.taken_by : r.group === key);
   const out = [h("div", { class: "pills", role: "group", "aria-label": "Show seeds" },
     SEED_FILTERS.map(([key, label]) => h("button", { type: "button", class: "pill-btn", "data-filter": key,
       "aria-pressed": String(seedFilter === key) },
@@ -1341,7 +1344,11 @@ function seedsView(reg) {
     : h("p", {}, "Nothing ready to start next."));
   const groups = reg.groups.map((g) => ({ ...g, shown: g.items.filter((r) => shows(r, seedFilter)) }))
     .filter((g) => g.shown.length);
-  if (!groups.length) out.push(h("p", { class: "empty" }, "no open seeds"));
+  const anyOpen = reg.groups.some((g) => g.items.length || g.waiting.length);
+  if (!groups.length) {
+    out.push(h("p", { class: "empty" }, seedFilter === "free" && anyOpen
+      ? "nothing free to start: All shows what holds each open seed" : "no open seeds"));
+  }
   for (const g of groups) {
     // Its heading counts what the filter in force shows of it (455 R28).
     out.push(h("section", { class: "seed-group" },

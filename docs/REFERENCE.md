@@ -1905,13 +1905,17 @@ loop died says it was interrupted. A card autopilot opened carries an `autopilot
 header's Seeds button counts the seeds you could start now (each ready idea and bug, and each
 open nit, that no change holds, whether open or shipped and not yet closed: `status --json`'s
 `next_up.startable`, while the themes `/sdlc:status` prints still list every open seed), and a click on it opens the register in a
-drawer from the left as `status --all` ranks and groups it, never ranked again. Its filters, `All`,
-`Ready to build` and `Needs a decision`, each with its count, show the seeds of that group, a nit
-counted ready; the one `status` recommends next is named at the top, its command with a copy
-button. Under them come each theme's seeds, the theme's heading counting those the filter shows,
-each seed led by its kind (`bug · high`, `idea`, `nit`, each in its own tint), then its id, cost,
-priority, age, `Issue:` and `After:` lines and the command that starts it with a copy button, the
-one recommended marked, and the command that takes a theme as one change; under `All`, a
+drawer from the left as `status --all` ranks and groups it, never ranked again. Its filters, each
+with its count, are `Not taken`, where it opens, the seeds the button counts, the count the same (when a change
+or a draft holds every open seed, it says nothing is free to start and points to `All`);
+`All`; and `Ready to build` and `Needs a decision`, the seeds of that group, a nit counted ready.
+The filter you pick holds until the page reloads. The one `status` recommends next is named at
+the top, its command with a copy button. Under them come each theme's seeds, the theme's heading
+counting those the filter shows, each seed led by its kind (`bug · high`, `idea`, `nit`, each in
+its own tint), then its id, cost, priority, age, `Issue:` and `After:` lines and the command that
+starts it with a copy button, or, for a seed a change or a seed draft holds, `held by` what holds
+it and nothing to copy, the one recommended marked, and the command that takes a theme as one
+change; under `All`, a
 `Waiting` section lists the seeds still waiting on another, with no copy button. A seed group `/sdlc-factory:build <register id>` is drafting before
 any change exists (its folder under `.sdlc/reports/seeds/`) is a card of its own in Designing, by
 its ids and title, saying whether it is drafting its intent, its spec-writer is running (and for

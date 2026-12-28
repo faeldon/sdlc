@@ -3666,7 +3666,7 @@ def test_next_up_rows_carry_their_entry_lines(tmp_path: Path, monkeypatch) -> No
     assert bug["severity"] == "high" and bug["priority"] == "high"
     assert bug["issues"] == [12] and bug["after"] == ["Reopen drafts"]
     rows = [r for g in found["all"] for r in g["items"]]
-    assert next(r for r in rows if r["id"] == "2026-10-02-1") == bug
+    assert next(r for r in rows if r["id"] == "2026-10-02-1") == {**bug, "taken_by": None}
     nit = next(r for r in rows if r["id"] == "2026-10-03-1")
     assert nit["cost"] == "S" and nit["issues"] == [] and nit["after"] == []
 

@@ -5776,7 +5776,8 @@ def test_the_seeds_view_and_a_seed_card_are_built_from_their_fields() -> None:
              "title": "Drafts lose their title", "state": "specifying", "elapsed": 75,
              "problems": []}  # fmt: skip
     view, problem, seed = _run_cards(
-        "[seedsView(input.reg), seedsView({ problem: 'the register won\\'t read' }), "
+        "[(seedFilter = 'all', seedsView(input.reg)), "
+        "seedsView({ problem: 'the register won\\'t read' }), "
         "seedCard(input.draft)]",
         {"reg": reg, "draft": draft},
     )
@@ -7718,7 +7719,7 @@ def test_every_ready_row_has_one_copy_button() -> None:
     copy button, labelled `Copy command`, an icon its only content; a waiting row has none."""
     reg = {"groups": [{"theme": "drafts", "items": SEED_ROWS, "command": None,
                        "waiting": [WAITING_ROW]}], "next": SEED_ROWS[0]}  # fmt: skip
-    got = _run_cards("seedsView(input)", reg)
+    got = _run_cards("(seedFilter = 'all', seedsView(input))", reg)
     buttons = [n for n in _nodes(got, "button") if n["attrs"].get("class") == "copy"]
     assert len(buttons) == len(SEED_ROWS) + 1, len(buttons)
     for b in buttons:
@@ -7744,6 +7745,77 @@ def test_a_theme_heading_counts_what_the_filter_shows() -> None:
     heads = [[(_text(h4), _part(h4, "n")) for h4 in _nodes(view, "h4")] for view in got]
     assert [[t for t, _ in hs] for hs in heads] == [["drafts 4"], ["drafts 3"], ["drafts 1"]]
     assert heads[1][0][1]["attrs"]["title"] == "3 shown"
+
+
+@needs_node
+def test_the_drawer_opens_on_what_nothing_has_taken(repo, monkeypatch) -> None:
+    """661: the drawer opens on Not taken, the first pill, its count the Seeds button's: a nit an
+    open change takes in and a seed a draft holds are under neither. Under All each is listed,
+    saying what holds it, with no command to copy; a free row keeps its own."""
+    monkeypatch.setattr(sdlc, "factory_enabled", lambda home: (False, None))
+    _register(repo)
+    _write(
+        repo / ".sdlc" / "work" / "009-tidy" / "intent.md",
+        "---\nid: 009\nslug: tidy\ntier: 1\nstage: build\ncreated: 2026-11-06\n"
+        "updated: 2026-11-06\n---\n\n# 009 — tidy\n\n## Approach\n\n"
+        "Nits taken in: 2026-11-04-1.\n",
+    )
+    _seed_folder(repo, "2026-11-01-1")
+    reg = board.state(repo)["register"]
+    assert reg["count"] == 2, reg["count"]
+    opened, every = _run_cards("[seedsView(input), (seedFilter = 'all', seedsView(input))]", reg)
+    pills = [n for n in _nodes(opened, "button") if "data-filter" in n["attrs"]]
+    assert [p["attrs"]["data-filter"] for p in pills][0] == "free"
+    assert _text(pills[0]) == f"Not taken {reg['count']}", _text(pills[0])
+    assert pills[0]["attrs"]["aria-pressed"] == "true"
+
+    def rows(view) -> dict[str, dict]:
+        lis = [n for n in _nodes(view, "li") if "seed-row" in n["attrs"].get("class", "")]
+        return {_text(_part(li, "seed-id")): li for li in lis}
+
+    assert sorted(rows(opened)) == ["2026-11-02-1", "2026-11-05-1"], sorted(rows(opened))
+    shown = rows(every)
+    assert {"2026-11-01-1", "2026-11-04-1"} <= set(shown), sorted(shown)
+    for seed, holder in (("2026-11-01-1", "seed 2026-11-01-1's draft"),
+                         ("2026-11-04-1", "009-tidy")):  # fmt: skip
+        assert f"held by {holder}" in _text(shown[seed]), _text(shown[seed])
+        assert not _nodes(shown[seed], "button"), "a taken row has nothing to copy"
+    assert _nodes(shown["2026-11-02-1"], "button"), "a free row keeps its copy button"
+
+
+@needs_node
+def test_not_taken_says_nothing_is_free_when_every_seed_is_held() -> None:
+    """661: under Not taken, a register whose every open seed is held says nothing is free to
+    start and points to All; an empty register still says it has no open seeds."""
+    held = {**SEED_ROWS[0], "taken_by": "009-tidy"}
+    reg = {"groups": [{"theme": "drafts", "items": [held], "command": None, "waiting": []}],
+           "next": None}  # fmt: skip
+    empty = {"groups": [], "next": None}
+    got = _run_cards("[seedsView(input.reg), seedsView(input.empty)]", {"reg": reg, "empty": empty})
+    said = [[_text(n) for n in _classed(view, "empty")] for view in got]
+    assert said == [["nothing free to start: All shows what holds each open seed"],
+                    ["no open seeds"]], said  # fmt: skip
+
+
+@needs_node
+def test_the_filter_picked_holds_across_polls_and_reopens() -> None:
+    """661: the drawer opens on Not taken; the filter the person picks holds when a poll repaints
+    the drawer and when it is closed and opened again."""
+    st = _state(_card("008", "designing"), register=_reg())
+    polled = _state(_card("008", "designing"), register={**_reg(), "count": 2})
+    drive = """
+      const pressed = () => $("d-doc").querySelector('[aria-pressed="true"]').dataset.filter;
+      render(input.st);
+      $("seeds").click();
+      const first = pressed();
+      $("d-doc").querySelector('[data-filter="ready"]').click();
+      render(input.polled);
+      const poll = pressed();
+      $("d-close").click();
+      $("seeds").click();
+      return [first, poll, pressed()];
+    """
+    assert _run_page(drive, {"st": st, "polled": polled}) == ["free", "ready", "ready"]
 
 
 def _luminance(colour: str) -> float:

@@ -368,6 +368,9 @@ def test_the_register_count_opens_the_seeds_view(board_url, chromium) -> None:
     # 455 R25: the row leads with its kind, a bug's severity beside it.
     assert "2026-11-02-1" in marked.inner_text() and "bug · high" in marked.inner_text()
     assert "Drafts lose their title on save" in page.locator("#d-doc p").first.inner_text()
+    # 661: it opens on Not taken, counted as the button is; a waiting seed shows under All.
+    assert page.locator('#d-doc [aria-pressed="true"]').inner_text() == "Not taken 3"
+    page.locator('#d-doc [data-filter="all"]').click()
     assert 'After: "Reopen saved drafts"' in page.locator("#d-doc").inner_text()
 
     for _ in range(page.evaluate(FOCUSABLE) + 1):

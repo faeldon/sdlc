@@ -12855,11 +12855,14 @@ def next_up(home: Path, cfg: dict, holding: list[dict], today: date) -> dict:
 
     factory, ignored, drafts = seed_context(home)
     # The ids no theme's group may take: a draft's and a nit an open change takes in (306).
-    claimed = _nit_claims(home, [n["id"] for n in nits]) if nits else {}
-    taken_ids = {i for ids in drafts.values() for i in ids} | set(claimed)
-    taken_ids |= {
-        n["id"] for n in nits if any(c in live and ref_matches(ref, n) for ref, c in named)
-    }
+    # Each to what holds it (661): the change that takes a nit in, else the draft that holds it.
+    by_change = _nit_claims(home, [n["id"] for n in nits]) if nits else {}
+    for n in nits:
+        c = next((c for ref, c in named if c in live and ref_matches(ref, n)), None)
+        if c:
+            by_change.setdefault(n["id"], c)
+    holds = {i: f"seed {lead}'s draft" for lead, ids in drafts.items() for i in ids} | by_change
+    taken_ids = set(holds)
     # What can start now (455 R1): the ready ideas and bugs and the open nits, of any cost, less
     # every taken id; a waiting seed never counts. The board's Seeds button reads it.
     startable = sum(1 for e in [*every, *nits] if e["id"] not in taken_ids)
@@ -12938,7 +12941,7 @@ def next_up(home: Path, cfg: dict, holding: list[dict], today: date) -> dict:
     # Waiting seeds are open too: a theme counts them, though none is a candidate yet.
     pending = [e for e in ideas if states[e["title"]] == "waiting"]
     themes, grouped = _next_themes(
-        items, every + pending, nits, today, command, nits_command, pending, taken_ids
+        items, every + pending, nits, today, command, nits_command, pending, holds
     )
 
     done = []
@@ -13012,7 +13015,7 @@ def _next_themes(
     command: Callable[[list[dict]], str],
     nits_command: Callable[[str], str],
     waiting: list[dict],
-    taken: set[str] = frozenset(),
+    taken: dict[str, str] | None = None,
 ) -> tuple[list[dict], list[dict]]:
     """Every theme the open ideas and bugs (ready or waiting) and the open nits (of any cost)
     carry, each with its entries counted by kind, its oldest's age and its best-ranked line in
@@ -13022,7 +13025,9 @@ def _next_themes(
     with the command that takes the theme as one change, `command`'s for its ranked ideas and bugs
     then its nits, less the `taken` ids (a draft's, or a nit an open change takes in), offered
     while two or more are left, one an idea or a bug to lead it (284, 306), and its `waiting`
-    seeds, in register order, with no command: none can start yet (287)."""
+    seeds, in register order, with no command: none can start yet (287). Each row is a copy
+    carrying `taken_by`, what `taken` says holds it, else None (661)."""
+    taken = taken or {}
     rank = {i["id"]: n for n, i in enumerate(items) if i["id"]}
     rank_of_nits = {i["theme"]: n for n, i in enumerate(items) if i["rule"] == "nits"}
     by: dict[str, dict] = {}
@@ -13055,13 +13060,15 @@ def _next_themes(
     grouped = []
     for t in themes:
         name = None if t["theme"] == NO_THEME else t["theme"]
-        rows = [i for i in items if i["id"] and i["theme"] == name]
+        rows = [{**i} for i in items if i["id"] and i["theme"] == name]
         rows += [{"rule": "nit", "label": f"nit {n['cost'] or '?'}", "title": n["title"],
                   "id": n["id"], "kind": "nit", "theme": name,
                   "age_days": _age_days({"created": n["raised"]}, today),
                   "cost": n["cost"], "issues": [], "after": [],
                   "command": nits_command(n["theme"])}
                  for n in nits if (n["theme"] or None) == name]  # fmt: skip
+        for r in rows:
+            r["taken_by"] = taken.get(r["id"])
         # A theme taken as one change: its ideas and bugs, ranked, then its nits, as
         # `/sdlc-factory:build` takes a group. Entries with no theme share nothing, so they are
         # never offered together.

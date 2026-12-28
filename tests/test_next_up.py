@@ -1221,6 +1221,42 @@ def test_startable_leaves_out_taken_and_waiting_seeds(tmp_path: Path) -> None:
 
 
 @pytest.mark.portable
+def test_a_taken_row_says_what_holds_it(tmp_path: Path) -> None:
+    """661: each row of `all` carries `taken_by`, read from `taken_ids`: the change a nit is taken
+    in by, on its `Nits taken in:` line or its `fixes:` line, `seed <lead>'s draft` for a seed a
+    draft holds, None for a free row; the free rows are exactly the ones `startable` counts."""
+    root = _repo(tmp_path)
+    _ideas(
+        root,
+        _entry("2026-10-01", "Share drafts", "idea", "Theme: drafts"),
+        _entry("2026-10-03", "Sync drafts", "idea", "Theme: drafts"),
+        _entry("2026-10-04", "Keep drafts", "idea", "Theme: drafts"),
+        _nit("005-1", "drafts", "2026-10-05"),
+        _nit("007-1", "drafts", "2026-10-07"),
+        _nit("008-1", "drafts", "2026-10-08"),
+    )
+    _draft(root, "2026-10-03-1", "2026-10-04-1")
+    _write(
+        root,
+        ".sdlc/work/009-tidy/intent.md",
+        "---\nid: 009\nslug: tidy\ntier: 1\nstage: build\ncreated: 2026-10-20\n"
+        "updated: 2026-10-20\n---\n\n# 009 — tidy\n\n## Approach\n\n"
+        "Nits taken in: 2026-10-07-1.\n",
+    )
+    found = _next(root, [{"id": "010", "slug": "keep", "fixes": ["2026-10-08-1"]}])
+    held = {r["id"]: r["taken_by"] for g in found["all"] for r in g["items"]}
+    assert held == {
+        "2026-10-01-1": None,
+        "2026-10-03-1": "seed 2026-10-03-1's draft",
+        "2026-10-04-1": "seed 2026-10-03-1's draft",
+        "2026-10-05-1": None,
+        "2026-10-07-1": "009-tidy",
+        "2026-10-08-1": "010-keep",
+    }, held
+    assert found["startable"] == sum(1 for v in held.values() if v is None) == 2
+
+
+@pytest.mark.portable
 def test_a_waiting_bug_carries_its_severity(tmp_path: Path) -> None:
     """455 R26: a waiting row carries `severity`, a bug's `Severity:` line, else None, as a ready
     row does."""
