@@ -837,15 +837,22 @@ def _repo(tmp_path: Path, check: str | None = None, light: bool = True) -> Path:
     (root / ".gitignore").write_text(".claude/worktrees/\n", encoding="utf-8", newline="\n")
     (root / ".sdlc" / "work").mkdir(parents=True)
     (root / INBOX).write_text(REGISTER, encoding="utf-8", newline="\n")
-    # The listing first, so a test appending a `[commands]` key after it still lands there.
-    config = LIGHT_LISTED.lstrip("\n") + "\n" if light else ""
-    config += f"[commands]\ncheck = {json.dumps(check)}\n" if check is not None else ""
+    body = f"[commands]\ncheck = {json.dumps(check)}\n" if check is not None else ""
+    config = _config(body, light)
     if config:
         (root / ".sdlc" / "config.toml").write_text(config, encoding="utf-8", newline="\n")
     _git(root, "init", "-q", "-b", "main")
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "init")
     return root
+
+
+def _config(body: str, light: bool = True) -> str:
+    """A base branch's `.sdlc/config.toml` holding `body`, as a test writes it whole after
+    `_repo()`; with `light`, the light listing first (`LIGHT_LISTED`), so a key appended after
+    `body` still lands under its last table. A body with a `[review]` table of its own passes
+    `light=False`."""
+    return LIGHT_LISTED.lstrip("\n") + "\n" + body if light else body
 
 
 def _ready(
@@ -914,6 +921,20 @@ def _reviewed(folder: Path, light: bool = False) -> None:
             verdict(factory, role), "utf-8", newline="\n"
         )
         _recorded(folder / "reviews" / "round-1" / f"{role}.md")
+
+
+def test_a_config_written_whole_keeps_the_light_listing(tmp_path) -> None:
+    """668: a test that writes the base branch's config whole through `_config()` keeps the light
+    listing ahead of its own `[commands]`, so the base still reviews at the light depth, and a key
+    appended after it still lands under `[commands]`; with `light=False` it is the body alone."""
+    body = '[commands]\ncheck = "true"\n'
+    root = _repo(tmp_path)
+    _commit(root, {".sdlc/config.toml": _config(body) + 'build = "true"\n'}, "the gates")
+    read, warnings, parsed = sdlc.load_config(root)
+    assert parsed and not warnings, warnings
+    assert read["review"]["sensitive"] == [LIGHT_PATH], read["review"]
+    assert read["commands"]["check"] == "true" and read["commands"]["build"] == "true", read
+    assert _config(body, light=False) == body
 
 
 def _folder(tree: Path) -> Path:
@@ -3078,7 +3099,7 @@ def test_train_run_stops_on_a_hand_written_record(tmp_path, capsys, monkeypatch,
     root = _repo(tmp_path, check="true")
     if build:
         (root / ".sdlc" / "config.toml").write_text(
-            '[commands]\ncheck = "true"' + build, encoding="utf-8"
+            _config('[commands]\ncheck = "true"' + build), encoding="utf-8"
         )
         _git(root, "commit", "-qam", "build")
     trees = [_ready(root, slug, {f"{slug}.txt": f"{slug}\n"}) for slug in ("aa", "bb")[:n]]
@@ -3678,7 +3699,9 @@ def test_train_run_stops_at_a_refused_push(tmp_path, capsys, monkeypatch) -> Non
     """147 R4: a close whose push is refused has landed the change, and stops the loop with
     close's own words."""
     root = _repo(tmp_path)
-    (root / ".sdlc" / "config.toml").write_text('[git]\npush = ["close"]\n', encoding="utf-8")
+    (root / ".sdlc" / "config.toml").write_text(
+        _config('[git]\npush = ["close"]\n'), encoding="utf-8"
+    )
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "push on close")
     _git(root, "remote", "add", "origin", str(tmp_path / "no-such-remote"))
@@ -4684,7 +4707,10 @@ def _build_repo(
         lines.append(f"build_when = {json.dumps(when)}\n")
     if sensitive is not None:
         lines.append(f"\n[review]\nsensitive = {json.dumps(sensitive)}\n")
-    (root / ".sdlc" / "config.toml").write_text("".join(lines), encoding="utf-8")
+    # A `sensitive` list given is the base's own `[review]` table, in the listing's place.
+    (root / ".sdlc" / "config.toml").write_text(
+        _config("".join(lines), light=sensitive is None), encoding="utf-8"
+    )
     _git(root, "commit", "-q", "--allow-empty", "-am", "the base's commands")
     return root
 
@@ -5276,8 +5302,8 @@ def test_reusable_gate_refuses(tmp_path, capsys, case) -> None:
     (217 R2)."""
     root = _repo(tmp_path, check="true")
     if case == "build-due":
-        _commit(root, {".sdlc/config.toml": '[commands]\ncheck = "true"\nbuild = "true"\n'},
-                "a slow gate")  # fmt: skip
+        slow = '[commands]\ncheck = "true"\nbuild = "true"\n'
+        _commit(root, {".sdlc/config.toml": _config(slow)}, "a slow gate")
     tree = _gated(root, capsys, tracked=case != "untracked")
     if case == "code-move":
         _move(root, 1)
@@ -5409,7 +5435,7 @@ def _round_scoped(tmp_path: Path, rest: str | None) -> Path:
     root = _repo(tmp_path)
     extra = "" if rest is None else f"land_rest = {json.dumps(rest)}\n"
     config = f'[commands]\ncheck = "echo full-ran"\nround_check = "echo round-ran"\n{extra}'
-    _commit(root, {".sdlc/config.toml": config}, "the gates")
+    _commit(root, {".sdlc/config.toml": _config(config)}, "the gates")
     return root
 
 
@@ -5465,7 +5491,7 @@ def test_a_remote_round_pass_is_reusable(tmp_path, capsys) -> None:
         '[commands]\ncheck = "echo full-ran"\nround_check = "echo round-ran"\n'
         f'round_remote = "echo remote-ran"\nland_rest = {json.dumps(rest)}\n'
     )
-    _commit(root, {".sdlc/config.toml": config}, "the gates")
+    _commit(root, {".sdlc/config.toml": _config(config)}, "the gates")
     tree = _gated(root, capsys)
     text = factory.gate_path(_folder(tree), 1).read_text(encoding="utf-8")
     assert "Command: echo remote-ran\nScope: round\n" in text, text
@@ -5493,7 +5519,7 @@ def test_a_remote_round_gate_taken_before_the_report_runs_land_rest(tmp_path, ca
         '[commands]\ncheck = "echo full-ran"\nround_check = "echo round-ran"\n'
         f"round_remote = {json.dumps(remote)}\nland_rest = {json.dumps(rest)}\n"
     )
-    _commit(root, {".sdlc/config.toml": config, "aa.txt": "before\n"}, "the gates")
+    _commit(root, {".sdlc/config.toml": _config(config), "aa.txt": "before\n"}, "the gates")
     tree = _ready(root, "aa", {"aa.txt": "aa\n"}, reported=False)
     folder, ident = _folder(tree), tree.name.split("-")[0]
     assert not (folder / "build" / "round-1.md").exists()
@@ -5632,7 +5658,7 @@ def test_a_term_in_a_pushed_file_is_a_red_landing_gate(tmp_path, capsys, held) -
     root = _repo(tmp_path)
     config = '[commands]\ncheck = "true"\nland_remote = "echo remote-said"\n'
     ignore = ".claude/worktrees/\n.sdlc/terms.local\n"
-    _commit(root, {".sdlc/config.toml": config, ".gitignore": ignore}, "the gates")
+    _commit(root, {".sdlc/config.toml": _config(config), ".gitignore": ignore}, "the gates")
     (root / ".sdlc" / "terms.local").write_text(f"{TERM}\n", encoding="utf-8", newline="\n")
     line = f"Seen at {TERM} first.\n" if held == "term" else "Seen first.\n"
     tree = _ready(root, "aa", {"docs/guide.md": f"# Guide\n{line}"})
@@ -5726,7 +5752,7 @@ def test_a_red_tip_is_bisected_by_bisect_check(tmp_path, capsys) -> None:
     the new tip is gated by `check` again, and the two land."""
     root = _repo(tmp_path)
     config = f'[commands]\ncheck = "test ! -f bb.txt"\nbisect_check = {json.dumps(NARROW)}\n'
-    _commit(root, {".sdlc/config.toml": config}, "the gates")
+    _commit(root, {".sdlc/config.toml": _config(config)}, "the gates")
     aa, bb, cc = (_ready(root, s, {f"{s}.txt": f"{s}\n"}) for s in ("aa", "bb", "cc"))
     _begin(root, capsys)
     readings = drive_train(factory, root, capsys)
@@ -5762,7 +5788,7 @@ def test_bisect_check_is_read_from_the_base_branch_alone(tmp_path, capsys) -> No
     prefix runs the base branch's `check`, and no attempt says `Scope: bisect`."""
     root = _repo(tmp_path, check="test ! -f bb.txt")
     own = f'[commands]\ncheck = "test ! -f bb.txt"\nbisect_check = {json.dumps(NARROW)}\n'
-    aa = _ready(root, "aa", {"aa.txt": "aa\n", ".sdlc/config.toml": own})
+    aa = _ready(root, "aa", {"aa.txt": "aa\n", ".sdlc/config.toml": _config(own)})
     bb, cc = (_ready(root, s, {f"{s}.txt": f"{s}\n"}) for s in ("bb", "cc"))
     _begin(root, capsys)
     readings = drive_train(factory, root, capsys)
@@ -5797,7 +5823,7 @@ def test_a_remote_tip_gate_covers_the_train_and_lands_gate_full(tmp_path, capsys
     `gate=full` and the change under it `gate=train`."""
     root = _repo(tmp_path)
     config = '[commands]\ncheck = "true"\nland_remote = "echo remote-said"\n'
-    _commit(root, {".sdlc/config.toml": config}, "the gates")
+    _commit(root, {".sdlc/config.toml": _config(config)}, "the gates")
     aa, bb = (_ready(root, s, {f"{s}.txt": f"{s}\n"}) for s in ("aa", "bb"))
     _begin(root, capsys)
     readings = drive_train(factory, root, capsys)
@@ -5822,7 +5848,7 @@ def test_a_red_remote_tip_is_bisected_remotely(tmp_path, capsys) -> None:
         '[commands]\ncheck = "true"\nland_remote = "test ! -f bb.txt"\n'
         f'bisect_check = "exit 1"\nbisect_remote = {json.dumps(NARROW_REMOTE)}\n'
     )
-    _commit(root, {".sdlc/config.toml": config}, "the gates")
+    _commit(root, {".sdlc/config.toml": _config(config)}, "the gates")
     aa, bb, cc = (_ready(root, s, {f"{s}.txt": f"{s}\n"}) for s in ("aa", "bb", "cc"))
     _begin(root, capsys)
     readings = drive_train(factory, root, capsys)
@@ -5855,9 +5881,9 @@ def test_bisect_remote_is_read_from_the_base_branch_alone(tmp_path, capsys) -> N
     prefix runs the base branch's `bisect_check` here, and no attempt says `Remote:`."""
     root = _repo(tmp_path)
     config = f'[commands]\ncheck = "test ! -f bb.txt"\nbisect_check = {json.dumps(NARROW)}\n'
-    _commit(root, {".sdlc/config.toml": config}, "the gates")
+    _commit(root, {".sdlc/config.toml": _config(config)}, "the gates")
     own = config + f"bisect_remote = {json.dumps(NARROW_REMOTE)}\n"
-    aa = _ready(root, "aa", {"aa.txt": "aa\n", ".sdlc/config.toml": own})
+    aa = _ready(root, "aa", {"aa.txt": "aa\n", ".sdlc/config.toml": _config(own)})
     bb, cc = (_ready(root, s, {f"{s}.txt": f"{s}\n"}) for s in ("bb", "cc"))
     _begin(root, capsys)
     readings = drive_train(factory, root, capsys)
@@ -6966,7 +6992,7 @@ def test_no_train_begins_in_pr_mode_with_a_prerequisite_unmet(tmp_path, capsys) 
     unmet, naming it with its way on."""
     root, _ = _three(tmp_path, n=1)
     (root / ".sdlc").mkdir(exist_ok=True)
-    (root / ".sdlc" / "config.toml").write_text('[git]\nland = "pr"\n', encoding="utf-8")
+    (root / ".sdlc" / "config.toml").write_text(_config('[git]\nland = "pr"\n'), encoding="utf-8")
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "land through a pull request")
     code, out = _run(capsys, factory.train.cmd_train, root, begin=["001"], by="auto")
@@ -8264,10 +8290,10 @@ def test_the_marshal_prompt_carries_the_trains_records(tmp_path, capsys, monkeyp
     order with each change's place; each live change's title, size, paths, overlaps, dependencies
     and sensitive paths; every earlier call with its ruling and outcome; every failure with who
     broke whom; and the open instruction lines."""
-    root = _repo(tmp_path, "true")
-    (root / ".sdlc" / "config.toml").write_text(
-        '[commands]\ncheck = "true"\n\n[review]\nsensitive = ["bb.txt"]\n', encoding="utf-8"
-    )
+    root = _repo(tmp_path, "true", light=False)
+    # Its own `[review]` table, naming the sensitive path the prompt must carry, is the listing's.
+    body = '[commands]\ncheck = "true"\n\n[review]\nsensitive = ["bb.txt"]\n'
+    (root / ".sdlc" / "config.toml").write_text(_config(body, light=False), encoding="utf-8")
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "bb is sensitive")
     trees = [
