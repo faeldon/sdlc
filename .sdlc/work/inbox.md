@@ -123,11 +123,15 @@ Theme: factory
 
 ## [2026-12-28-34] [idea] A wait in the gate queue says which kind of wait it is
 
-Every CPU wait shows "cores reserved" and every memory wait "memory pressure", whatever caused it,
-so a step waiting on an idle machine looks the same as one waiting on a full one. Record the
-specific cause and its numbers on the ticket as the wait starts, and show it in status and on the
-board: for CPU, booked (holds declare the cores, load is low), busy (the load), stalled, or behind
-(a step ahead waits for cores; name it); for memory, the factory's own steps, a process outside
-them (name it), or critical. Each line names who holds things up.
+The gate queue (status and the dashboard) shows one of four causes, "slots full", "memory
+pressure", "cores reserved" or "cause unknown", each hiding several waits. Record the specific
+kind, its numbers and who holds things up on the ticket, in a field older readers ignore, and show
+it. Slots: pool full (name the holders), a gate's share not free, the agents' room full, the gates'
+turn held, behind a step in line, the turn kept for a gate waiting for cores. Memory: the
+factory's steps, a process outside them (named), critical, unattributed. CPU: booked, busy,
+stalled, behind a step owed cores. "Deciding" before the first check. Decide "behind in line"
+before memory and CPU, so neither is blamed for a step that waits its turn. Each row also names
+its step (round check, landing gate, fallback, review, small command) and why it is urgent (marked
+or aged). Only the gate queue: holds, parks and locks shown elsewhere are out of scope.
 Theme: board
 Raised 2026-12-28.
