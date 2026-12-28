@@ -2,21 +2,6 @@
 
 Seeds, not a backlog. `/sdlc:intent` promotes one into a change.
 
-## [2026-12-28-34] [idea] A wait in the gate queue says which kind of wait it is
-
-The gate queue (status and the dashboard) shows one of four causes, "slots full", "memory
-pressure", "cores reserved" or "cause unknown", each hiding several waits. Record the specific
-kind, its numbers and who holds things up on the ticket, in a field older readers ignore, and show
-it. Slots: pool full (name the holders), a gate's share not free, the agents' room full, the gates'
-turn held, behind a step in line, the turn kept for a gate waiting for cores. Memory: the
-factory's steps, a process outside them (named), critical, unattributed. CPU: booked, busy,
-stalled, behind a step owed cores. "Deciding" before the first check. Decide "behind in line"
-before memory and CPU, so neither is blamed for a step that waits its turn. Each row also names
-its step (round check, landing gate, fallback, review, small command) and why it is urgent (marked
-or aged). Only the gate queue: holds, parks and locks shown elsewhere are out of scope.
-Theme: board
-Raised 2026-12-28.
-
 ## [2026-12-28-35] [nit] Carry the light listing in train tests that overwrite config.toml whole
 
 Left undone by 659-tidy-after-trimmed-reviews, filed as a nit when it landed: Tests that overwrite `.sdlc/config.toml` whole after `_repo()` (`_commit(root, {".sdlc/config.toml": ...})` and friends) drop the light listing and run at the full depth, as before this change; each could carry the listing too, if the suite is to read light throughout.
