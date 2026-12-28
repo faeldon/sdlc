@@ -54,15 +54,6 @@ Severity: low
 Paths: plugins/factory/scripts/factory.py, plugins/factory/scripts/landing.py
 Theme: factory
 
-## [2026-12-28-30] [idea] The register drawer shows by default only the seeds nothing has taken
-
-When the board's Seeds button counts N open seeds, opening the register should show exactly those
-N: a default filter, "Not taken", listing only the entries no open change or seed draft holds,
-its count equal to the button's. Entries a change or a draft holds (a nit taken in, a seed in a
-draft's group) show under All, marked with what holds them and with no command to start them.
-Theme: board
-Raised 2026-12-28.
-
 ## [2026-12-28-31] [bug] The plugin's manifest says its artifacts live under work/
 
 `.claude-plugin/plugin.json`'s `description` still says "numbered intent/spec/plan artifacts under
@@ -128,3 +119,9 @@ Paths: tests/test_train.py
 Cost: M
 Value: low
 Raised by: 659-tidy-after-trimmed-reviews
+
+## [2026-12-28-36] [idea] Next up box skips seeds a draft holds
+
+Left undone by 661-register-shows-what-is-free, carried forward when it landed: The drawer's Next up box (`register()`'s `next`, `next_up()`'s `items[0]`) can still name a ready idea or bug a seed draft holds: `items` leaves out only taken nits (the `nits` rule), not a draft's ideas. Out of this change's scope; a later one could skip taken ids in `items` too.
+See .sdlc/work/661-register-shows-what-is-free/notes.md in its commit.
+Raised 2026-12-28.
