@@ -64,9 +64,10 @@ run `sdlc.py status` instead and ask which of the changes whose `→` line under
 that line was read, and only close finishes it.
 
 The JSON names the change, its worktree and branch, the main checkout, every refusal, and where the
-change will be mirrored: `archive.target`, and `archive.kept_because` when there is nowhere to
-mirror to here (`archive.target` is `none`, or GitHub can't be reached), which is a fine
-answer: the folder still leaves `main`, and history keeps it.
+change will be mirrored: `archive.target`, and `archive.kept_because` only where `archive.target`
+is `none`, which is a fine answer: the folder still leaves `main`, and history keeps it. With
+`github`, a GitHub close can't reach (no `gh`, or no remote on github.com) is a refusal, never a
+landing without its issue.
 
 **With `land` `pr` in the JSON, read `pull-request.md` now**, whatever `config` says: the script
 reads the base branch and the change's own record, and a change proposed before the key went back
@@ -112,7 +113,9 @@ change's own, then anything else `main` holds that the remote doesn't (inbox com
 change's close). It is all of it: git pushes the branch, not one change. With
 `push.unpushed` null, say there's no tracking ref to list them from, and the push still goes. **If there are refusals, stop here** and say what each needs: `/sdlc:ship` first, commit
 or remove the stray files, put the main checkout on `main` and commit what's in it, rebase the
-branch onto `main` and ship again, or fix `archive` in `.sdlc/config.toml`.
+branch onto `main` and ship again, fix `archive` in `.sdlc/config.toml`, or, for an `archive:`
+refusal with `archive.target` `github`, put `gh` on the PATH of the process that runs close, or add
+a remote on github.com, and close again.
 
 ## Step 2 — WAIT for explicit approval
 

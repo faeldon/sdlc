@@ -2117,6 +2117,32 @@ def test_land_close_reads_a_modified_first_path_in_the_folder_as_the_folders(
 
 
 @needs_uv
+def test_a_close_refused_for_an_unreachable_github_stops_the_landing(tmp_path, capsys, gh) -> None:
+    """666 R6: with target `github` on the base branch and no remote on github.com, the landing's
+    close refuses before its merge and is recorded as a stop, close's refusal its words."""
+    root = _repo(tmp_path)
+    (root / ".sdlc").mkdir()
+    (root / ".sdlc" / "config.toml").write_text(
+        '[archive]\ntarget = "github"\n[git]\npush = []\n', encoding="utf-8"
+    )
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "archived to GitHub")
+    _git(root, "remote", "add", "origin", "https://github.com/o/r.git")
+    tree = _ready(root, "unarchived", "unarchived's one")
+    folder = _folder(tree)
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    _git(root, "remote", "set-url", "origin", "https://gitlab.com/o/r.git")
+    main = _git(root, "rev-parse", "main")
+    code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
+    (said,) = [r for r in out["refusals"] if r.startswith("archive:")]
+    assert code == 1 and "no remote on github.com" in said and out["done"] == [], out
+    stop = _land_step(folder)
+    assert stop["step"] == "stop" and said in stop["problems"], stop
+    assert _git(root, "rev-parse", "main") == main and folder.is_dir() and tree.is_dir()
+
+
+@needs_uv
 def test_a_hand_shipped_change_is_not_committed_again(tmp_path, capsys) -> None:
     """109 R9: a change whose commit a person made, `stage: shipped` in it, with no
     `Sdlc-Landed:` line: its uncommitted folder is refused, never amended into a commit that isn't

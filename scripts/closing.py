@@ -1277,7 +1277,7 @@ class _Close:
     ) -> None:
         self.main, self.report, self.check_only, self.cfg = main, report, check_only, cfg
         self.own_repo = own_repo  # the plugin's own repo, where close hands off
-        self.unavailable = unavailable  # why there is no archive, or None
+        self.unavailable = unavailable  # why there is no archive: past `_close_target()`, `none`'s
         self.tree: Path | None = None
         self.branch = ""  # empty while no one change is found
         self.folder: Path | None = None
@@ -1436,9 +1436,16 @@ def _close_target(
         "skipped": [],
     }
     c = _Close(main, report, check_only, cfg, own_repo, unavailable)
-    # Nowhere to mirror to is an answer; a target set up wrong is a refusal.
-    if unavailable and cfg["archive"]["target"] in ("none", "github"):
+    # No archive is an answer only where the target is `none`; any other that can't run here is a
+    # refusal, `github`'s included, whose issue would otherwise be left open for good (666).
+    if unavailable and cfg["archive"]["target"] == "none":
         report["archive"]["kept_because"] = unavailable
+    elif unavailable and cfg["archive"]["target"] == "github":
+        report["refusals"].append(
+            f"archive: {unavailable}. archive.target is github, so the change can't land without "
+            "its issue archived and closed. Nothing was written: close again once gh is on this "
+            "process's PATH and a remote points at GitHub, and it lands archived"
+        )
     elif unavailable:
         report["refusals"].append(f"archive: {unavailable}")
 
@@ -2258,8 +2265,6 @@ def _tracker_refusals(c: _Close) -> list[str]:
         return [f'[git] land = "pr" needs a tracker that opens pull requests, and '
                 f"archive.target {target!r} doesn't: set that to github, or land to local"
                 ]  # fmt: skip
-    if c.unavailable:
-        return [f"no pull request can be opened from here: {c.unavailable}"]
     if sdlc.ids_mode(c.main, c.cfg) != "github":
         return ['[git] land = "pr" needs changes numbered by GitHub\'s issues, which its pull '
                 f"request closes, and archive.target {target!r} doesn't number them"]  # fmt: skip

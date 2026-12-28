@@ -9,6 +9,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from datetime import date
@@ -797,6 +798,21 @@ def test_no_remote_is_refused(tmp_path, fake, capsys, monkeypatch) -> None:
     root = _repo(tmp_path, PR + '[release]\nremote = "upstream"\n')
     _shipped(root)
     _refused(root, capsys, monkeypatch, fake, "no remote 'upstream'")
+
+
+def test_a_pr_close_with_github_unreachable_refuses_with_the_archive_refusal(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """666 R5: no `gh` found on this process's PATH refuses as a local close does, before anything
+    is pushed, proposed or recorded."""
+    root = _repo(tmp_path)
+    _shipped(root)
+    which = shutil.which
+    monkeypatch.setattr(
+        shutil, "which", lambda cmd, *a, **k: None if cmd == "gh" else which(cmd, *a, **k)
+    )
+    out = _refused(root, capsys, monkeypatch, fake, "archive: gh isn't installed", "close again")
+    assert "kept_because" not in out["archive"], out
 
 
 def test_a_repo_without_rebase_merge_is_refused(

@@ -2244,7 +2244,9 @@ The change's own commit is the copy that counts; a tracker is where people read 
 optional. `archive.target` chooses one, loaded only then: with `none`, no tracker code runs and
 nothing needs `gh`. Only Tier 1 and 2 changes reach one: Tier 0 has no folder and no issue.
 
-- **`github`**: it needs `gh` and a remote on github.com. A remote whose host is an SSH alias from
+- **`github`**: it needs `gh` and a remote on github.com. Without either, close refuses before
+  it writes anything, rather than land the change with its issue left open; a rerun once both
+  are there lands it archived. A remote whose host is an SSH alias from
   your `~/.ssh/config` (`git@github-work:o/r.git`) counts when `ssh -G` gives its `hostname` as
   `github.com` or `ssh.github.com`, GitHub's port-443 host; that reads your configuration and
   connects to nothing. The board links each change's issue by the same rule. One issue per change,

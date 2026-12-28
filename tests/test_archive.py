@@ -313,6 +313,93 @@ def test_a_failed_mirror_stops_close_and_a_rerun_finishes_without_repeating(
     assert closes == [f"Close {name}"], "one Close commit, so one set of trailers"
 
 
+# ---------------------------------------------------------------- GitHub unreachable (666)
+
+UNREACHABLE = {"gh": "gh isn't installed", "remote": "no remote on github.com"}
+
+
+def _no_gh(monkeypatch) -> None:
+    """No `gh` found on PATH, the fake's or any other, while every other command still is: on a
+    machine where `gh` shares a directory with `git`, a PATH without it would lose `git` too."""
+    which = shutil.which
+    monkeypatch.setattr(
+        shutil, "which", lambda cmd, *a, **k: None if cmd == "gh" else which(cmd, *a, **k)
+    )
+
+
+def _unreachable(root: Path, monkeypatch, how: str) -> None:
+    """GitHub out of this process's reach, as the tracker reads it: no `gh` found, or `origin` on
+    a host that isn't github.com."""
+    if how == "gh":
+        _no_gh(monkeypatch)
+    else:
+        _git(root, "remote", "set-url", "origin", "https://gitlab.com/o/r.git")
+
+
+def _untouched(root: Path, name: str, main: str, tip: str) -> None:
+    """Nothing written: the base branch, the start ref, the worktree and the branch as they were."""
+    assert _git(root, "rev-parse", "main") == main
+    assert _git(root, "for-each-ref", f"{sdlc.BASE_REF}{name}") == ""
+    assert (root / ".claude" / "worktrees" / name).is_dir()
+    assert _git(root, "rev-parse", f"refs/heads/{name}") == tip
+
+
+def _archive_refusal(out: dict, how: str) -> None:
+    (said,) = [r for r in out["refusals"] if r.startswith("archive:")]
+    assert UNREACHABLE[how] in said and "close again" in said, said
+    assert "kept_because" not in out["archive"], out
+
+
+@pytest.mark.parametrize("check", [False, True])
+@pytest.mark.parametrize("how", sorted(UNREACHABLE))
+def test_close_with_github_unreachable_refuses_before_its_merge(
+    tmp_path, gh, capsys, monkeypatch, how, check
+) -> None:
+    """R1: with target `github`, an unreachable GitHub is a refusal, never a landing unarchived."""
+    root = _repo(tmp_path)
+    name = _shipped(root)
+    main, tip = _git(root, "rev-parse", "main"), _git(root, "rev-parse", name)
+    _unreachable(root, monkeypatch, how)
+    code, out = _close(root, capsys, "001", check=check)
+    assert code == 1, out
+    _archive_refusal(out, how)
+    _untouched(root, name, main, tip)
+
+
+def test_a_drop_with_github_unreachable_refuses_before_its_record(
+    tmp_path, gh, capsys, monkeypatch
+) -> None:
+    """R2: a dropped change's close refuses the same way, and no `Drop` commit is made."""
+    root = _repo(tmp_path)
+    name = _dropped(root)
+    main, tip = _git(root, "rev-parse", "main"), _git(root, "rev-parse", name)
+    _unreachable(root, monkeypatch, "gh")
+    code, out = _close(root, capsys, "001")
+    assert code == 1 and "record" not in out["done"], out
+    _archive_refusal(out, "gh")
+    _untouched(root, name, main, tip)
+
+
+def test_a_rerun_past_its_merge_with_github_unreachable_refuses_then_lands_archived(
+    tmp_path, gh, capsys, monkeypatch
+) -> None:
+    """R3: merged already, it still refuses while GitHub is out of reach, so the issue is never
+    left open for good; once GitHub is back, a rerun finishes it archived."""
+    root = _repo(tmp_path)
+    name = _shipped(root)
+    _git(root, "merge", "-q", "--ff-only", name)
+    merged = _git(root, "rev-parse", "main")
+    with monkeypatch.context() as m:
+        _unreachable(root, m, "gh")
+        code, out = _close(root, capsys, "001")
+    assert code == 1 and out["done"] == [], out
+    _archive_refusal(out, "gh")
+    assert _git(root, "rev-parse", "main") == merged and _on_main(root, name)
+    code, out = _close(root, capsys, "001")
+    assert code == 0 and "archive" in out["done"] and out["archive"]["location"], out
+    assert not _on_main(root, name)
+
+
 # ---------------------------------------------------------------- which code runs the close
 
 
