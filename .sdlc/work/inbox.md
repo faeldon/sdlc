@@ -120,3 +120,14 @@ books the local suite's cores at that moment, waiting for them then.
 Severity: low
 Paths: plugins/factory/scripts/factory.py, plugins/factory/scripts/machine_pool.py
 Theme: factory
+
+## [2026-12-28-34] [idea] A wait in the gate queue says which kind of wait it is
+
+Every CPU wait shows "cores reserved" and every memory wait "memory pressure", whatever caused it,
+so a step waiting on an idle machine looks the same as one waiting on a full one. Record the
+specific cause and its numbers on the ticket as the wait starts, and show it in status and on the
+board: for CPU, booked (holds declare the cores, load is low), busy (the load), stalled, or behind
+(a step ahead waits for cores; name it); for memory, the factory's own steps, a process outside
+them (name it), or critical. Each line names who holds things up.
+Theme: board
+Raised 2026-12-28.
