@@ -243,6 +243,30 @@ def test_accept_passes_and_fails_by_exit_code(repo: Path, capsys) -> None:
     assert "nope" in by["Broke"]["output"]
 
 
+def test_accept_fails_a_check_any_of_whose_commands_fails(repo: Path, capsys) -> None:
+    """648: a check runs under errexit, so a failing line fails it though its last passes."""
+    _write(repo, _checks(_check("Hollow", "false\ntrue")))
+    code, out = _cmd(capsys, sdlc.cmd_accept, repo)
+    assert code == 1 and out["checks"][0]["exit"] != 0, out
+    assert out["checks"][0]["command"] == "false\ntrue"
+
+
+def test_accept_keeps_the_forms_errexit_leaves_alone(repo: Path, capsys) -> None:
+    """648: a failure in an `if` test, before `||`, after `!` or early in a pipeline still
+    passes under errexit."""
+    (repo / "kept.txt").write_text("x\n", encoding="utf-8", newline="\n")
+    forms = [
+        "if ! grep -q x kept.txt; then exit 1; fi",
+        "grep -q x kept.txt || exit 1",
+        "! grep -q y kept.txt",
+        "false | true",
+        'for f in kept.txt; do\n  test -f "$f"\ndone',
+    ]
+    _write(repo, _checks(*(_check(f"Form {n}", f) for n, f in enumerate(forms))))
+    code, out = _cmd(capsys, sdlc.cmd_accept, repo)
+    assert code == 0 and out["passed"], out
+
+
 def test_accept_times_out(repo: Path, capsys) -> None:
     _limit(repo, 1)
     _write(repo, _checks(_check("Hangs", "sleep 5")))

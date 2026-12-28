@@ -72,6 +72,26 @@ def test_a_real_builder_report_reads_as_its_builder_meant(
 
 
 @pytest.mark.portable
+@pytest.mark.parametrize(
+    "line",
+    [
+        # 627's `build/round-1.md`, copied as its builder wrote it to keep behaviour review.
+        "- SKIP REVIEW: behaviour: none (left out on purpose: the diff changes what sweep"
+        " outputs, so behaviour review stays)",
+        "- SKIP REVIEW: behaviour: None.",
+        "- SKIP REVIEW: ui: n/a, no page changed",
+        "- SKIP REVIEW: none (the diff touches a sensitive path)",
+    ],
+    ids=["627-kept-review", "none-stop", "n/a-comma", "bare-none-with-words"],
+)
+def test_a_skip_whose_reason_is_none_keeps_the_reviewer(line: str) -> None:
+    """648: a reason that is, or starts with, `none` or `n/a` is no skip, whatever follows it,
+    while a real skip beside it still reads."""
+    text = f"Built it.\n\n{line}\n- SKIP REVIEW: ux: no page changed\n"
+    assert run_records.skipped_reviews(text) == ([("ux", "no page changed")], None)
+
+
+@pytest.mark.portable
 def test_a_fenced_skip_line_is_an_example_never_read() -> None:
     """R1: a line inside a code fence is the report quoting the shape, never a skip."""
     text = "Built it.\n\n```\n- SKIP REVIEW: behaviour: an example\n```\n"

@@ -1341,19 +1341,26 @@ SKIP_WHO_RE = re.compile(r"`?([A-Za-z]+)`?")
 SKIP_SEP_RE = re.compile(r"\s*(?::|—|–|-(?=\s|$))\s*")
 
 
+def _says_none(text: str) -> bool:
+    """Whether `text`'s first word, lower-cased and bare of brackets and stops, is `none`,
+    `n/a` or `na`, whatever words follow it (648)."""
+    words = text.split()
+    return bool(words) and words[0].lower().strip("().,;:") in ("none", "n/a", "na")
+
+
 def skipped_reviews(text: str) -> tuple[list[tuple[str, str]], str | None]:
     """A builder report's skip lines outside a code fence (569 R1), as `(reviewer, why)` pairs in
     the report's order, and None; or no pairs and the problem with the first bad line: one with
-    no reason, naming no reviewer `REVIEWERS` holds, or naming one twice. A `none` or `n/a` line
-    is no skip, as `- UNTESTABLE: none` is no requirement. Which skips stand is the factory's
-    (`panel_reading()`), never this reader's."""
+    no reason, naming no reviewer `REVIEWERS` holds, or naming one twice. A line, or a reason,
+    that starts with `none` or `n/a` is no skip, as `- UNTESTABLE: none` is no requirement.
+    Which skips stand is the factory's (`panel_reading()`), never this reader's."""
     pairs: list[tuple[str, str]] = []
     for line in unfenced_lines(text):
         m = SKIP_REVIEW_RE.match(line)
         if not m:
             continue
         body = m.group(1)
-        if body.lower().rstrip(".") in ("none", "n/a", "na"):
+        if _says_none(body):
             continue
         said = f"`{line.strip()}`"
         who = SKIP_WHO_RE.match(body)
@@ -1361,6 +1368,8 @@ def skipped_reviews(text: str) -> tuple[list[tuple[str, str]], str | None]:
         rest = body[who.end() :] if who else ""
         sep = SKIP_SEP_RE.match(rest)
         why = rest[sep.end() :].strip() if sep else rest.strip()
+        if sep and _says_none(why):
+            continue
         if name not in REVIEWERS:
             return [], f"{said}: {name!r} is no reviewer, one of {', '.join(REVIEWERS)}"
         if rest.strip() and not sep:

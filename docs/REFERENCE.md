@@ -2036,7 +2036,10 @@ A change may keep its **acceptance checks** in `.sdlc/work/NNN-slug/checks.md`: 
 deliberate revert could break, which the suite shouldn't carry forever. Each `## ` section is one
 check holding one `sh` block, which passes when it exits 0 within its time limit and leaves the
 working tree as it found it. `sdlc.py checks NNN` lists them and runs nothing; `sdlc.py accept NNN`
-runs each from the change's checkout root. The limit is `[checks] timeout`, whole seconds from 1 to
+runs each from the change's checkout root, under errexit (`set -e`): a check fails when any command
+in it fails, not only its last, while a command in an `if` or `while` test, before `||` or `&&`,
+after `!`, or in a pipeline's earlier stages fails nothing, as POSIX `sh` has it. Only checks run
+this way; a host's other commands run as written. The limit is `[checks] timeout`, whole seconds from 1 to
 1800, 300 when unset, read from the base branch's committed config, so a change can't raise the
 default it is judged under. A check sets its own, longer or shorter, with one line of its section
 outside any fence, `Timeout: 600`, in the same range; any other value, or a second such line, is a

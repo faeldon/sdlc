@@ -977,7 +977,8 @@ build against the spec, and against the plan when there is one.
   `build/round-<N>.panel.md` and reads that record alone, once a run, at the light depth alone:
   a later report's lines, a run at the full depth, and a skip of `code`, of any reviewer a set
   `[light] reviewers` lists, or of `docs`, `ui` and `ux`, which join by their own rules, change
-  nothing, and a list that won't read leaves the whole panel. The build question names what can be
+  nothing, a line whose reason starts with `none` or `n/a` skips nothing, and a list that won't
+  read leaves the whole panel. The build question names what can be
   skipped, the board's review step and the landing's question name each skip with its reason,
   and a resolved conflict's landing round runs the panel before skips. A light run whose last
   light round keeps changes only to docs (files the docs

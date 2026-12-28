@@ -114,7 +114,7 @@ docstring, tells its history or narrates it, or justifies a shortcut: a shortcut
 A requirement only a deliberate revert could break (a file moved, a key renamed, a line added) is
 proved by an acceptance check, not a test in the suite. Write it as a `## ` section of
 `.sdlc/work/NNN-slug/checks.md`, one `sh` block that exits 0 while the outcome holds and leaves the
-tree unchanged; the landing reruns it. When an approved spec names a suite test for such a
+tree unchanged; the landing reruns it, under `set -e`, so every command in it must pass. When an approved spec names a suite test for such a
 requirement, write the `checks.md` section instead, and say so in your report, rather than
 following the spec into the suite (the process doc's *Acceptance*). Start the file from this text, replacing its prompts:
 
@@ -125,8 +125,9 @@ following the spec into the suite (the process doc's *Acceptance*). Start the fi
 > fail, so it stays out of the suite. `/sdlc:ship` reruns every one from the checkout root before
 > it commits. A factory landing runs the ones its build's `precheck` already passed only as
 > stacked in its train, and the rest through `factory.py accept` before the commit and again as
-> stacked. A check passes when its one `sh` block exits 0 within its time limit and leaves the
-> working tree as it found it. The limit is the repo's `[checks] timeout`, 300 seconds unless set;
+> stacked. A check passes when its one `sh` block, run under `set -e`, exits 0 within its time
+> limit and leaves the working tree as it found it, so any command failing outside an `if` or
+> `while` test, a `||` or `&&` list or a `!` fails it. The limit is the repo's `[checks] timeout`, 300 seconds unless set;
 > a line of its own beside the block, `Timeout: 600`, sets that check's, from 1 to 1800. `sdlc.py`
 > reads each section's name, that line and that block, nothing else.
 
@@ -336,7 +337,7 @@ script reads these lines from the run's first report alone, and only at the ligh
 round's lines are never read, a diff that touches a sensitive path runs every reviewer, and a skip
 of a floor reviewer (`code`, or any the host's `[light] reviewers` lists) or of one that joins by
 its own rule (`docs`, `ui`, `ux`) is refused. A line with no reason, or naming no reviewer, leaves
-the whole panel. Leaving a reviewer in costs a review; leaving one out wrongly costs an escape, so
+the whole panel; a line whose reason starts with `none` or `n/a` skips nothing. Leaving a reviewer in costs a review; leaving one out wrongly costs an escape, so
 when unsure write no line. Each skip is shown to the person, with its reason.
 
 **End it with `## Evidence`:** what you ran and what it showed, in prose: each command your claims

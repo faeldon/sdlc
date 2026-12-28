@@ -4609,15 +4609,21 @@ def _accept_base(root: Path, checkout: Path, given: str | None) -> tuple[str | N
     return (_git(checkout, "merge-base", trunk, "HEAD") or None) if trunk else None, None
 
 
+# An acceptance check runs under errexit (648), on its own line's front so the shell's line
+# numbers stay the check's; `_sh()` stays as it is, for a host's other commands.
+ERREXIT = "set -e; "
+
+
 def cmd_accept(root: Path, ident: str, base: str | None = None) -> int:
-    """Run a change's acceptance checks from its checkout root, each through `sh -c`, and say
-    which pass. A check passes when it exits 0 within its limit (`_limited()`) and leaves the
-    working tree as it found it: ship commits that tree. One stopped at its limit is `timed_out`,
-    and so is a run that only timeouts kept from passing (529). Each is told `SDLC_BASE`
-    (`_accept_base()`, over any value inherited), or has it taken out when no base is found; a
-    `base` that names no ancestor of `HEAD` is refused before any check runs. Never in ALLOW_RULES
-    or a skill's allowed-tools, since an agent may have written the commands: a person sees them
-    listed and answers a prompt first."""
+    """Run a change's acceptance checks from its checkout root, each through `sh -c` under
+    errexit (`ERREXIT`), so any command failing outside a test, a `||` or `&&` list or a `!`
+    fails the check, and say which pass. A check passes when it exits 0 within its limit
+    (`_limited()`) and leaves the working tree as it found it: ship commits that tree. One stopped
+    at its limit is `timed_out`, and so is a run that only timeouts kept from passing (529). Each
+    is told `SDLC_BASE` (`_accept_base()`, over any value inherited), or has it taken out when no
+    base is found; a `base` that names no ancestor of `HEAD` is refused before any check runs.
+    Never in ALLOW_RULES or a skill's allowed-tools, since an agent may have written the
+    commands: a person sees them listed and answers a prompt first."""
     path = _one_change(root, ident)
     if path is None:
         return 1
@@ -4648,7 +4654,7 @@ def cmd_accept(root: Path, ident: str, base: str | None = None) -> int:
         try:
             # In a process group of its own, so a timeout ends all it started (458).
             proc = subprocess.Popen(
-                _sh(check["command"]),
+                _sh(ERREXIT + check["command"]),
                 cwd=checkout,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
