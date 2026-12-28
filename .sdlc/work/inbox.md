@@ -51,16 +51,6 @@ Theme: tests
 Priority: low
 Raised 2026-12-28.
 
-## [2026-12-28-18] [bug] An autopilot test that lands a seed through subprocesses fails intermittently
-
-`tests/test_autopilot.py::test_autopilot_run_lands_a_seed_through_real_subprocesses` went red on
-the remote gate in 619's run (gate-mirror run 52042763539), held for "`runs/session-start.jsonl`
-isn't a record the script wrote", and passed on rerun. Its cause is not known yet.
-
-Severity: low
-Paths: tests/test_autopilot.py
-Theme: tests
-
 ## [2026-12-28-20] [bug] A cached Actions budget outlives a raise, so the gate warns it is spent
 
 The remote gate reads the org's Actions billing through a cache kept a day
@@ -73,3 +63,14 @@ of the last billing read; the warning uses the old figure.
 Severity: low
 Paths: tests/remote_gate.py
 Theme: tests
+
+## [2026-12-28-21] [nit] `cmd_open_seed` should vouch before its move, as `record_session_start()` now does
+
+Left undone by 654-session-starts-written-whole, filed as a nit when it landed: `cmd_open_seed` vouches after its move (factory.py, the intent's second open question): not this race, left as a later nit.
+See .sdlc/work/654-session-starts-written-whole/notes.md in its commit.
+
+Theme: correctness
+Paths: plugins/factory/scripts/factory.py
+Cost: S
+Value: med
+Raised by: 654-session-starts-written-whole
