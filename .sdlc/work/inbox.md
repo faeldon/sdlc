@@ -29,25 +29,6 @@ Severity: low
 Paths: tests/test_machine.py, tests/test_release_pull_request.py
 Theme: tests
 
-## [2026-12-28-10] [idea] An overlap question recommends building now, and a hold waits only on the same code
-
-A seed's or change's `start` recommends holding when an overlap is in the same code, and a chosen
-hold waits on every overlapping change. In 556-644, 89 of 171 held hours were overlap holds the
-landing train would have absorbed. Recommend building now for overlaps, let a chosen hold wait only
-on the changes in the same code, and record in `held.md` whether a hold is a dependency or an
-overlap, so the retrospective counts them apart.
-Theme: factory
-Raised 2026-12-28.
-
-## [2026-12-28-11] [idea] depends_on names only a change whose code this one uses
-
-About 48 held hours in 556-644 were declared `depends_on` waits on changes whose code the held
-change never used (555, 577, 595, 603). A `depends_on` hold goes first, so no overlap rule reaches
-it. Have the intent-writer and `/sdlc:intent` propose `depends_on` only for a change whose new code,
-interface or file this one uses, and leave an ordering preference to the landing train.
-Theme: factory
-Raised 2026-12-28.
-
 ## [2026-12-28-12] [idea] Acceptance checks the builder writes pass the read-only list
 
 40 of 42 prechecks in 556-644 were held, mostly because the plugin's own templates prescribe a
