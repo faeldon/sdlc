@@ -46,3 +46,74 @@ as one --static step, about 1.5 s, before the remote or local suite, under a gua
 the set static and small, with its own exit so a gate record never says the remote ran it.
 Theme: gates
 Raised 2026-12-28.
+
+## [2026-12-28-8] [bug] An acceptance check passes on its last line's exit alone
+
+`sdlc.py accept` runs each check through `sh -c` with no errexit, so a check of several lines passes
+whenever its last command exits 0, whatever failed before it. 642's landing behaviour review found
+its checks hollow this way, and its patch found two more. To see it: a check whose command is
+`false` then `true` on the next line passes. It should fail when any of its commands fails.
+
+Severity: med
+Paths: scripts/sdlc.py
+Theme: robustness
+
+## [2026-12-28-9] [bug] A builder's kept review is read as a skip
+
+`skipped_reviews()` reads `- SKIP REVIEW: behaviour: none (... so behaviour review stays)` as a
+skip of behaviour, its reason "none (...)": only a line whose whole body is `none` counts as no
+skip. 627's builder wrote that line to keep its behaviour review, and its round ran without one.
+It should never skip on a reason that says none, and refuse a line it can't read rather than skip.
+
+Severity: low
+Paths: scripts/run_records.py
+Introduced by: 569-builder-lays-out-light-review
+Theme: factory
+
+## [2026-12-28-10] [idea] An overlap question recommends building now, and a hold waits only on the same code
+
+A seed's or change's `start` recommends holding when an overlap is in the same code, and a chosen
+hold waits on every overlapping change. In 556-644, 89 of 171 held hours were overlap holds the
+landing train would have absorbed. Recommend building now for overlaps, let a chosen hold wait only
+on the changes in the same code, and record in `held.md` whether a hold is a dependency or an
+overlap, so the retrospective counts them apart.
+Theme: factory
+Raised 2026-12-28.
+
+## [2026-12-28-11] [idea] depends_on names only a change whose code this one uses
+
+About 48 held hours in 556-644 were declared `depends_on` waits on changes whose code the held
+change never used (555, 577, 595, 603). A `depends_on` hold goes first, so no overlap rule reaches
+it. Have the intent-writer and `/sdlc:intent` propose `depends_on` only for a change whose new code,
+interface or file this one uses, and leave an ordering preference to the landing train.
+Theme: factory
+Raised 2026-12-28.
+
+## [2026-12-28-12] [idea] Acceptance checks the builder writes pass the read-only list
+
+40 of 42 prechecks in 556-644 were held, mostly because the plugin's own templates prescribe a
+shape the read-only list refuses (`tr ... < file | grep`, `templates/checks.md:17`,
+`builder.md:138`). Write the templates in shapes the list passes, refuse an off-list check at the
+builder's handback so the precheck runs it, then drop the person's pre-commit accept, leaving the
+train's stacked recheck as the one run.
+Theme: factory
+Raised 2026-12-28.
+
+## [2026-12-28-13] [idea] Reviews run where they can catch something
+
+In 556-644 the landing behaviour review fired once in 81 runs, ui and ux 0 in 38, patch reviews 0
+in 41 and light-depth test 0 in 9. Run landing behaviour only where no full-depth behaviour review
+ran or the rebase wasn't clean, no test review at light depth, a patch round's review only for the
+roles its answers touch, and ui and ux as one reviewer run only when the screenshots show the change.
+After: 2026-12-28-9
+Theme: factory
+Raised 2026-12-28.
+
+## [2026-12-28-14] [idea] A confirmed default that is already built opens no patch round
+
+When the person confirms a reviewer's or approver's default that no builder round says it built,
+the change goes back for a patch round, even when the code already does it: 588 p1 and 594 p1 built
+nothing and cost a builder session and a gate each. Let the confirmation stand without a round when
+the build already follows it, and open one only when it doesn't.
+Theme: factory
+Raised 2026-12-28.
