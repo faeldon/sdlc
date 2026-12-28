@@ -194,6 +194,7 @@ RETIRED_PHRASINGS = (
     (r"\baccepted as shown\b", "approved"),
     (r"\byes accepts\b", "approved"),
     (r"\b(the|its|a change's|the change's|own) checks\b", "acceptance checks, or acceptance"),
+    (r"\bartifacts under work/", "artifacts under .sdlc/work/"),
 )
 # A name the code no longer answers to, matched in code and prose alike.
 RETIRED_NAMES = (
@@ -325,6 +326,7 @@ def test_no_doc_uses_a_retired_phrasing(tmp_path: Path) -> None:
         "A change's checks.",
         "The change's checks.",
         "Its own checks.",
+        "Numbered artifacts under work/.",
     ]
     code = "Not prose: `the verifier`, `Sdlc-AfterGate`.\n\n```sh\nits checks\n```\n"
     (tmp_path / "docs").mkdir()

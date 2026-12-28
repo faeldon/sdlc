@@ -3,7 +3,7 @@
   "name": "sdlc-factory",
   "displayName": "SDLC Factory",
   "version": "2.3.0",
-  "description": "An optional software factory over the sdlc change loop: a spec-writer, a builder, code, security and test reviewers, and an approver run a change's spec, plan, build and review, behind the same approvals by a person. Install it only where you want agents to do that; sdlc works the same without it.",
+  "description": "An optional software factory over the sdlc change loop: a spec-writer, a builder, reviewers (code, security, test, behaviour, docs, ui and ux), an arbiter and an approver run a change's spec, plan, build and review, a marshal and a resolver help land a batch, and autopilot's planner and intent-writer draft bounded runs, all behind the same approvals by a person. Install it only where you want agents to do that; sdlc works the same without it.",
   "author": {
     "name": "James Faeldon",
     "email": "111378+altcoder@users.noreply.github.com"
