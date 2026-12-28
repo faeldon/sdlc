@@ -587,7 +587,7 @@ build against the spec, and against the plan when there is one.
   is no longer read: `[machine] slots` replaces it, and `config` names a line that still sets it); a
   `precheck` or `accept` the same; an agent one slot
   (a UI reviewer two). Agents hold per command by default: an agent's slot is taken by each Bash
-  call its session runs, but for a slot-free read, for as long as it runs, not by the session while
+  call its session runs, but for a slot-free read or a remote check, for as long as it runs, not by the session while
   it thinks (*Per-command slots*, below); only where that can't be relied on does the session hold its slot whole. The weights are the plugin's; no key sets one. A gate on its fixed weight holds
   slot 0, the one gate turn, and takes the rest of its weight from any slot, so a second such gate
   waits, and an agent left anywhere in the pool never holds a gate back from the rest of it. Agents
@@ -597,8 +597,8 @@ build against the spec, and against the plan when there is one.
   turn (17 of 18): where the base branch names both `[commands] round_check` and `round_remote`,
   so round gates run remotely first and the slots below the agents' room mostly sit idle, an
   agent's `small` command may take it. A `small` command never runs a check inside it, so it never
-  waits on one while holding its slot; every other agent hold (a whole session, a `suite` or
-  `remote` command, a remote gate, a UI reviewer's screenshots) keeps the agents' room, and the
+  waits on one while holding its slot; every other agent hold (a whole session, a `suite`
+  command, a remote gate, a UI reviewer's screenshots) keeps the agents' room, and the
   guarantee holds for each hold that may wait. While a gate or an accept waits in the queue, no
   `small` command takes a slot below the agents' room, so a local gate (a fallback, an accept, a
   hand gate) waits only for the commands already running there. `status` and the board's
@@ -626,8 +626,7 @@ build against the spec, and against the plan when there is one.
   can be. Every measured block appends the cores it used (its CPU seconds over its wall seconds) to
   `sdlc-factory-machine-history.jsonl` in the git common dir, by step and level (a round's gate
   and a landing's apart, and an agent's commands by size, a `suite` that runs the whole suite apart
-  from a `small` one and from a `remote` one that runs the round gate off this machine,
-  `command_kind()`), whether or not the change has a `runs/` (a gate's or
+  from a `small` one, `command_kind()`), whether or not the change has a `runs/` (a gate's or
   `check`'s row also keeps its command's own `seconds` and its `scope`, and a remote's its `remote`
   key and `overhead`, which fit never reads: 575, above); a block that held under 2
   seconds (a command that never started, an instant failure) adds none, so it can't pull its
@@ -682,10 +681,12 @@ build against the spec, and against the plan when there is one.
   nothing while it thinks. So a gate waits only behind commands that are running, never behind a
   session thinking. Admitted by measured fit, a command reserves what commands of its own size have
   used (`command_kind()`): a `suite` (`check.sh`, `factory.py check`, or `pytest` given no test path
-  or `-n` above 1) what full runs used, a `remote` (a `check.sh` given `--remote`, or `factory.py
-  check` where the base branch names `round_check` and `round_remote`) what remote runs used, and
-  never the suite's, any other command what small ones used, about a core. A `remote` check that
-  falls back runs here under a gate's hold of its own, which declares the cores it uses. Where
+  or `-n` above 1) what full runs used, any other command what small ones used, about a core. A
+  **remote check** (a `check.sh` given `--remote`, or `factory.py check` where the base branch
+  names `round_check` and `round_remote`) runs as a slot-free read does, holding nothing and told
+  of no weight (664): `factory.py check` holds its own slot for the remote leg, as a gate's remote
+  does, and runs here only under a gate's hold of its own, which declares the cores it uses, and
+  `check.sh --remote` runs nothing heavy here, a fallback being the agent's next call. Where
   the base branch's round gates run remotely first, a `small` command, and no other, may take the
   wide room (*One machine budget*, above). Bash permission rules match the agent's own command, not the wrapper, as seen on
   Claude Code 2.1.346: a recorded capture (`tests/fixtures/shell-prefix/permissions.json`) shows
@@ -796,7 +797,7 @@ build against the spec, and against the plan when there is one.
   and the weight its caller held. A landing's build is its own step, `build`. The CPU is a lower
   bound (a process orphaned by a timeout, or left in the background, isn't counted), the peak is
   the largest single process's, never a sum across workers, and an agent session's row covers the
-  commands it ran. Per command, each Bash call but a slot-free read adds a `command` row
+  commands it ran. Per command, each Bash call but a slot-free read or a remote check adds a `command` row
   and a UI review's screenshots a
   `shots` row, a remote gate (`round_remote`, `land_remote`, `bisect_remote`) a `remote-gate`
   row (never a `gate` one, so it never
@@ -2167,7 +2168,7 @@ setup, the UI server, the screenshot command, the landing's probe, and `claude`)
 `child_env()`: this one without the loops' markers or an agent's `SDLC_MACHINE_HELD`, and with
 `SDLC_CPUS` for the check, the build and `claude` alone, and for each Bash call `command-run`
 holds a slot for, which is also told the weight it holds in `SDLC_MACHINE_HELD` (a slot-free read
-keeps the session's `SDLC_CPUS` and is told of no weight); a session's own
+or a remote check keeps the session's `SDLC_CPUS` and is told of no weight); a session's own
 `CLAUDE_CODE_SHELL_PREFIX` is left out of it too, a host's own kept, as is the person's
 `CLAUDE_CODE_EFFORT_LEVEL`, and it sets `CLAUDE_CODE_DISABLE_WORKFLOWS=1`. It starts from `host_env()`, which leaves out the plugin's own virtual
 environment (its `VIRTUAL_ENV` and its `PATH` entries), so a bare `python` in a host's command is

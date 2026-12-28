@@ -548,14 +548,13 @@ def test_only_a_small_command_takes_the_wide_room(tmp_path, monkeypatch) -> None
     """598 R2: on a remote-first base branch, with six agent holds filling the agents' room of
     18 slots, eleven `small` commands taken through `command_hold()` all start with no wait (the
     2026-12-26 load), each below the room; while the room is full and the slots below it free, a
-    `suite` or `remote` command, a remote gate and a UI reviewer's screenshots each give up."""
+    `suite` command, a remote gate and a UI reviewer's screenshots each give up."""
     root, machine = _pool_of_18(tmp_path, monkeypatch, REMOTE_FIRST)
     assert machine["wide"] is True
     pool = factory.machine_pool
     with ExitStack() as stack:
         _room_full(stack, root, machine)
-        for size in ("suite", "remote"):
-            _gives_up(factory.command_hold(root, machine, "030-cmd", wait=0.3, size=size))
+        _gives_up(factory.command_hold(root, machine, "030-cmd", wait=0.3, size="suite"))
         _gives_up(pool.machine_slots(root, machine, "031-gate", "agent", step="remote-gate"))
         _gives_up(pool.machine_slots(root, machine, "032-ui", "ui-agent", step="shots"))
         _gives_up(pool.machine_slots(root, machine, "033-agent", "agent"))
@@ -5371,29 +5370,24 @@ def test_command_kind_reads_a_remote_check(command, remote, kind) -> None:
 
 @pytest.mark.portable
 def test_measured_cores_keeps_remote_apart() -> None:
-    """577: a `suite` reads no `remote` row, a `remote` reads only its own, and with fewer than
-    `HISTORY_MIN` of them measures nothing, so it books by its fixed weight."""
+    """577: a `suite` reads no `remote` row, the ones held remote checks wrote before they ran
+    unheld (664), so they never pull the local suite's measure down."""
     pool = factory.machine_pool
     rows = _sized("normal", "suite", [6.0] * 6) + _sized("normal", "remote", [0.1] * 20)
     assert pool.measured_cores(rows, "command", "normal", "suite") == 6.0
-    assert pool.measured_cores(rows, "command", "normal", "remote") == 0.1
-    few = _sized("normal", "suite", [6.0] * 6) + _sized("normal", None, [6.0] * 6)
-    few += _sized("normal", "remote", [0.1] * (factory.HISTORY_MIN - 1))
-    assert pool.measured_cores(few, "command", "normal", "remote") is None
 
 
-@pytest.mark.parametrize(("command", "remote", "kind", "admitted"), [
-    ("./check.sh --round --remote", False, "remote", "weight"),
-    ("./factory.py check 008", True, "remote", "weight"),
-    ("./factory.py check 008", False, "suite", "fit"),
+@pytest.mark.parametrize(("command", "remote", "held"), [
+    ("./check.sh --round --remote", False, False),
+    ("./factory.py check 008", True, False),
+    ("./factory.py check 008", False, True),
 ])  # fmt: skip
-def test_a_remote_command_books_by_its_own_rows(
-    tmp_path, monkeypatch, command, remote, kind, admitted
-) -> None:
-    """577: under the prefix, a remote check finds the suite's rows at hand but none of its own,
-    so it is booked by its fixed weight and writes its row as `remote`; `factory.py check` is one
-    only where the base branch names `round_check` and `round_remote`, and is a `suite` admitted
-    by the suite's measure where it doesn't."""
+def test_a_remote_command_runs_unheld(tmp_path, monkeypatch, command, remote, held) -> None:
+    """664: under the prefix, a remote check (577) runs as a slot-free read does: no hold, no
+    ticket, no history or use row, no `MACHINE_HELD`, so a `factory.py check` books its own gate
+    slot only when it runs the gate here. `factory.py check` is one only where the base branch
+    names `round_check` and `round_remote`; where it doesn't it is a `suite`, held and admitted by
+    the suite's measure."""
     root = _pool(tmp_path, monkeypatch, 18)
     if remote:
         _gate_config(root, "true", extra='round_check = "true"\nround_remote = "true"\n')
@@ -5401,11 +5395,15 @@ def test_a_remote_command_books_by_its_own_rows(
         _gate_config(root, "true", extra='round_check = "true"\n')
     bin_dir, out = tmp_path / "bin", tmp_path / "holds"
     bin_dir.mkdir()
-    holds = shlex.quote(str(factory._slot_dir(root))) + "/" + factory.run_records.HOLD_GLOB
+    where = shlex.quote(str(factory._slot_dir(root)))
+    holds = where + "/" + factory.run_records.HOLD_GLOB
+    tickets = where + "/" + factory.run_records.TICKET_GLOB
     for name in ("check.sh", "factory.py"):
         script = bin_dir / name
-        script.write_text(f'#!/bin/sh\nfor f in {holds}; do cat "$f"; echo; done > '
-                          f"{shlex.quote(str(out))}\n", encoding="utf-8")  # fmt: skip
+        script.write_text(f'#!/bin/sh\nfor f in {holds} {tickets}; do test -f "$f" && cat "$f"; '
+                          f'echo; done > {shlex.quote(str(out))}\n'
+                          f'printf %s "${factory.MACHINE_HELD}" > {shlex.quote(str(out))}.held\n',
+                          encoding="utf-8")  # fmt: skip
         script.chmod(0o755)
     monkeypatch.chdir(bin_dir)
     monkeypatch.setattr(factory.machine_pool, "usable_cores", lambda: 18)
@@ -5415,9 +5413,18 @@ def test_a_remote_command_books_by_its_own_rows(
     path.write_text("".join(json.dumps(r) + "\n" for r in _sized("normal", "suite", [10.1] * 6)),
                     encoding="utf-8")  # fmt: skip
     assert _command_run(root, command) == 0
-    [hold] = [json.loads(ln) for ln in out.read_text(encoding="utf-8").splitlines() if ln.strip()]
-    assert (hold["step"], hold["admitted"]) == ("command", admitted), hold
-    assert _history(root)[-1]["size"] == kind
+    seen = [json.loads(ln) for ln in out.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    told = Path(f"{out}.held").read_text(encoding="utf-8")
+    use = root / ".sdlc" / "work" / NAME / factory.run_records.MACHINE_USE
+    if held:
+        [hold] = seen
+        assert (hold["step"], hold["admitted"]) == ("command", "fit"), hold
+        assert _history(root)[-1]["size"] == "suite"
+        assert told == "1" and use.exists()
+    else:
+        assert seen == [], "a remote command held or queued for the pool"
+        assert len(_history(root)) == 6, "a remote command wrote a history row"
+        assert told == "" and not use.exists()
 
 
 # ---------------------------------------------------------------- a remote runs when it pays (575)

@@ -1,10 +1,10 @@
 """machine_pool — the machine's slots and admission, apart from `factory.py` (491).
 
 Every heavy step the factory starts (a gate, `check`, `precheck`, `accept`, an agent's session or
-each command it runs but a slot-free read, `slot_free()`) holds a share of one pool, the base
-branch's `[machine] slots` (else the usable cores), each slot a lock on a file of its own in the
-git common dir (never the core's `sdlc.lock`), held on an open descriptor the OS frees however
-the step ends (`_machine()`, `machine_slots()`).
+each command it runs but a slot-free read, `slot_free()`, or a remote check, 664) holds a share
+of one pool, the base branch's `[machine] slots` (else the usable cores), each slot a lock on a
+file of its own in the git common dir (never the core's `sdlc.lock`), held on an open descriptor
+the OS frees however the step ends (`_machine()`, `machine_slots()`).
 
 **Weights.** A step's fixed weight is the plugin's alone, a pure function of the pool
 (`step_weight()`): a gate and an accept `GATE_SHARE` of it, an agent 1, a UI reviewer 2, each
@@ -867,8 +867,8 @@ def measured_cores(rows: list, step: str, level: str, size: str | None = None) -
     percentile by nearest rank; None with fewer than `HISTORY_MIN`. Pure. An agent's command of a
     `size` (566) reads only rows of that size, but a `suite` also reads the rows with none, the
     ones written before commands had sizes, so it keeps their conservative measure. No other
-    size's rows enter a `suite`'s: a `remote` one's (577), a check run off this machine, never
-    pull the local suite's measure down."""
+    size's rows enter a `suite`'s: the `remote` rows held commands wrote before they ran unheld
+    (577, 664), checks run off this machine, never pull the local suite's measure down."""
     sizes = {size, None} if size in (None, "suite") else {size}
     found = []
     for row in rows:

@@ -2601,19 +2601,24 @@ def test_a_check_whose_remote_says_75_runs_the_check_here(tmp_path, capfd) -> No
     assert (attempt["scope"], attempt["command"], attempt["changed"]) == ("full", command, None)
 
 
-def test_a_checks_fallback_holds_the_gates_cores(tmp_path, capfd, monkeypatch) -> None:
+@pytest.mark.parametrize(("held", "weight"), [("1", 3), (None, 4)])
+def test_a_checks_fallback_holds_the_gates_cores(tmp_path, capfd, monkeypatch, held, weight):
     """577: a builder's `check` whose remote says a clean 75 runs here under a gate's hold of its
-    own, less the session's held agent slot, and the hold declares its cores, the gate's share,
-    so `_reserved_cores()` books what the local run uses while it runs."""
+    own, less any agent slot the session holds (none for a `remote` command, which `command-run`
+    runs unheld, 664), and the hold declares its cores, the gate's share, so `_reserved_cores()`
+    books what the local run uses while it runs."""
     root = _change(tmp_path)
     seen = tmp_path / "fallback"
     _remote_config(root, "true", "exit 75", check=_seen_holds(root, seen))
     _cores(monkeypatch, 18)
-    monkeypatch.setenv(factory.MACHINE_HELD, "1")
+    if held is None:
+        monkeypatch.delenv(factory.MACHINE_HELD, raising=False)
+    else:
+        monkeypatch.setenv(factory.MACHINE_HELD, held)
     assert factory.cmd_check(root, "008") == 0, capfd.readouterr()
     holds, cpus = _read_holds(seen)
     assert [(h["kind"], h["step"], h["weight"], h["cores"]) for h in holds] == [
-        ("gate", "check", 3, 12)
+        ("gate", "check", weight, 12)
     ], holds
     assert cpus == "12", "a gate's share"
 

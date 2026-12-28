@@ -662,7 +662,9 @@ agent's slot is taken by each Bash call its session runs, for as long as that ca
 the session while it waits on the model, through `CLAUDE_CODE_SHELL_PREFIX`. A slot-free read, a
 call that only reads with the commands a landing may run unattended, `sed -n` by line number or
 `ls`, inside the checkout or a regular file outside it, takes no slot and never waits; one naming
-anything under `/dev`, a FIFO or a directory outside the checkout still takes one. Bash permission
+anything under `/dev`, a FIFO or a directory outside the checkout still takes one. Nor does a
+remote check (`check.sh --remote`, or `factory.py check` where the base branch names
+`round_remote`) take one, whose run here holds a gate's slot of its own. Bash permission
 rules match the agent's own command, not the wrapper, as seen on Claude Code 2.1.346, so a host's
 Bash `allow` rules leave holds per command; a UI reviewer's two slots cover only its screenshots. A
 call's own timeout is raised by the wait for its slot, by a `PreToolUse` hook the session is
@@ -3644,7 +3646,7 @@ cpu=<s> share=<core-s> slots=<slot-s> peak_mb=<n>`, one line a step (`gate`, `bu
 `precheck`, `accept`, `agent`, then any other), read from the branch's `runs/machine-use.jsonl`.
 Each heavy step with a change folder (a round's or a landing's gate, a landing's build, `check`,
 `precheck`, `accept`, an agent session, and per command each Bash call an agent runs but
-a slot-free read and a UI review's screenshots) adds one row there as it lets its slots go, failed or
+a slot-free read or a remote check, and a UI review's screenshots) adds one row there as it lets its slots go, failed or
 timed out included: its step, kind and level, when it ran, its `wall` seconds, the `cpu` seconds
 (user plus system) of the children that ended during it, from the operating system's own
 accounting (`getrusage(RUSAGE_CHILDREN)`), their `peak_kb` (the largest single process's peak,
@@ -3653,7 +3655,7 @@ its caller already held (`nested`, a check inside an agent's session), the pool,
 admitted (`admitted`, `fit` or `weight`). `cpu` is a
 lower bound: a process orphaned or left in the background isn't counted. An agent session's row
 covers the session and the commands it ran. Per command, each Bash call but a
-slot-free read adds a `command` row (`Sdlc-Use: command`) and a UI review's screenshots a `shots` row, a round gate's
+slot-free read or a remote check adds a `command` row (`Sdlc-Use: command`) and a UI review's screenshots a `shots` row, a round gate's
 `[commands] round_remote`, a landing's `land_remote` and a bisect's `bisect_remote` a
 `remote-gate` row, never a `gate` one, so no gate's fit reads its
 long wait, and the session's own `agent`

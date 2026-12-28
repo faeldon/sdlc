@@ -11137,8 +11137,9 @@ def slot_free(script: str, root: Path, cwd: Path) -> bool:
     return True
 
 
-# An agent's command sized by its kind (566): what a `suite`, a `small` one and a `remote` one (577)
-# have used are measured apart, so a quick command never reserves what a full run used. The words
+# An agent's command sized by its kind (566): what a `suite` and a `small` one have used are
+# measured apart, so a quick command never reserves what a full run used, and a `remote` one (577)
+# runs unheld (664). The words
 # that end one command in a script, and `pytest`'s short options that take the next word as their
 # value.
 COMMAND_ENDS = frozenset({"&&", "||", ";", "|", "&", "(", ")", ";;", "|&"})
@@ -11197,7 +11198,8 @@ def command_kind(script: str, remote: bool = False) -> str:
     suite, a `check.sh`, `factory.py check`, or `pytest` (`python -m pytest` too) given no test
     path or more than one worker by `-n` (`auto` included); else `remote` when one runs the round
     gate off this machine (577), a `check.sh` given `--remote`, or `factory.py check` where
-    `remote`, the base branch naming `round_remote`, is set; else `small`. Pure."""
+    `remote`, the base branch naming `round_remote`, is set, which `command-run` runs unheld
+    (664); else `small`. Pure."""
     words = _script_words(script)
     found = "small"
     for i, word in enumerate(words):
@@ -11224,7 +11226,8 @@ def _run_unheld(command: str) -> int:
     """A script run as it would run without the prefix, but for a piped call's capture
     (`staged_script()`, 607), holding nothing, as the session holds
     nothing either (R2): one the harness runs through the prefix that is no Bash call (a host's
-    hook, an MCP server), or a Bash call that is a slot-free read (`slot_free()`, 560)."""
+    hook, an MCP server), or a Bash call that is a slot-free read (`slot_free()`, 560) or a
+    `remote` command (`command_kind()`, 664)."""
     sys.stdout.flush()
     _git_forget()
     done = subprocess.run(_agent_shell(command), env={**child_env(), **session_marker()})
@@ -11238,9 +11241,10 @@ def cmd_command_run(
 ) -> int:  # fmt: skip
     """Run a script a per-command session's prefix hands over (R5). The Bash tool's script
     (`BASH_TOOL_RE`) is noted in the session's `log`. A slot-free read (`slot_free()`, 560) then
-    runs at once, outside the pool; any other runs holding an agent's weight of the
-    machine's pool, measured by its kind (`command_kind()`, 566): in this process's working
-    directory, with its stdin, stdout and stderr,
+    runs at once, outside the pool, as does a `remote` command (`command_kind()`, 664), whose
+    `factory.py check` holds its own slots for the gate it runs, here or remote; any other runs
+    holding an agent's weight of the machine's pool, measured by its kind (566): in this
+    process's working directory, with its stdin, stdout and stderr,
     through `_agent_shell()`, its environment `child_env()` with `SDLC_CPUS` its share and
     `MACHINE_HELD` its weight, and exits with its exit (`128 + n` for a signal). Nothing of the
     wait is printed (R6). Past `COMMAND_WAIT` the command never runs: one line on stderr, and
@@ -11261,7 +11265,12 @@ def cmd_command_run(
     if bash and stages is not None and stages.is_file():
         run, told, scratch = _capture_for(command, stages)
     try:
-        if not bash or slot_free(command, root, Path()):
+        size = None
+        if bash and not slot_free(command, root, Path()):
+            size = command_kind(command)
+            if size == "suite":
+                size = command_kind(command, remote=_round_remote(root))
+        if size in (None, "remote"):
             try:
                 return _run_unheld(run)
             except OSError as e:
@@ -11269,9 +11278,6 @@ def cmd_command_run(
                 return 127
         machine = load_config(root)[0]["machine"]
         weight = run_records.step_weight("agent", machine["slots"])
-        size = command_kind(command)
-        if size == "suite":
-            size = command_kind(command, remote=_round_remote(root))
         try:
             with ExitStack() as stack:
                 with redirect_stderr(open(os.devnull, "w", encoding="utf-8", newline="\n")) as sink:
