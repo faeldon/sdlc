@@ -2,19 +2,6 @@
 
 Seeds, not a backlog. `/sdlc:intent` promotes one into a change.
 
-## [2026-12-28-3] [bug] A failed builder session loses a finished report
-
-`agent --task build` files nothing when the builder's session exits non-zero or ends without its
-final result line, even when its last reply is a complete round report: `_claude()` drops the
-replies. `verdicts` then names `build` again, and `--task build` starts a fresh session instead of
-resuming the failed one, so the round is paid for twice. Seen on 642: 45 minutes, $12.45, the
-full round 1 report in its transcript, exit 1, no `build/round-1.md`. It should resume the failed
-session once and ask it for its report again, as `mend` does for a reviewer's reply.
-
-Severity: med
-Paths: plugins/factory/scripts/factory.py
-Theme: agents
-
 ## [2026-12-28-2] [nit] quote the worktree path in the printed `undo` and way-on commands
 
 Left undone by 640-stop-names-its-own-way-on, filed as a nit when it landed: pre-existing: plugins/factory/scripts/train.py:1030: the `undo` text `git -C {tree} reset --keep {head}` doesn't quote the worktree path either, so a pasted command breaks when the path contains spaces. Quote it the same way as the nit above.
