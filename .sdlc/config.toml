@@ -46,6 +46,8 @@ target = "github"
 [git]
 # Nothing public names the agent (AGENTS.md): .claude/settings.json hides the harness's lines.
 attribution = false
+# Asked at setup on 2026-12-28 (local), so it is asked once: close fast-forwards main here.
+land = "local"
 
 [review]
 # Changes here get the deep review. The manifests decide what installs. The shared settings hold
