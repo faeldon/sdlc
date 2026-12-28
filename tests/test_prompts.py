@@ -163,6 +163,15 @@ def _build_skip(c: Case) -> str:
     return c.task(_state(), "build", "builder")
 
 
+def _build_report_again(c: Case) -> str:
+    """643: a build after the round's build session failed with no report: the session resumed,
+    told to give its report again."""
+    (c.folder / "runs").mkdir()
+    (c.folder / "runs" / "builder.sessions").write_text("s-b\n", encoding="utf-8")
+    c.mp.setattr(factory, "failed_build", lambda root, folder, session, rnd: session == "s-b")
+    return c.task(_state(), "build", "builder")
+
+
 def _state(**over) -> dict:
     state = {
         "next": "build", "round": 1, "missing": [], "rounds": [], "reworked": None,
@@ -617,6 +626,7 @@ CASES: dict[str, Callable[[Case], str]] = {
     "build-restart-reconsider-words": lambda c: _restart(c, reconsider=True, words=True),
     "build-upgraded": lambda c: c.task(_state(round=2, upgraded=UPGRADE), "build", "builder"),
     "build-skip": _build_skip,
+    "build-report-again": _build_report_again,
     "fix": lambda c: c.task(_state(next="fix", round=2), "fix", "builder"),
     "review": lambda c: c.task(_state(next="review", missing=["code"]), "review", "code"),
     "review-upgraded": lambda c: c.task(

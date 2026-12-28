@@ -1165,6 +1165,45 @@ def test_an_agent_out_of_turn_or_failing_files_nothing(tmp_path, capsys, claude,
     assert not (folder / "build" / "round-1.md").exists()
 
 
+def test_a_failed_build_resumes_its_session_once_for_the_report(
+    tmp_path, capsys, claude, monkeypatch
+) -> None:
+    """643: a build session that failed and filed no report is resumed by the next `--task
+    build`, told to give its report again, its clean reply filed; once a round, so a resume that
+    fails too leaves the next build a fresh session."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    monkeypatch.setenv("FAKE_CLAUDE_EXIT", "1")
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 1 and "--session-id" in claude()[-1]["argv"]
+    failed = out["session"]
+
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    argv = claude()[-1]["argv"]
+    assert code == 1 and argv[-2:] == ["--resume", failed], "the failed session is resumed"
+    assert "ended before its report was filed" in argv[argv.index("-p") + 1]
+
+    monkeypatch.delenv("FAKE_CLAUDE_EXIT")
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    argv = claude()[-1]["argv"]
+    assert code == 0 and argv[-2] == "--session-id" and argv[-1] != failed, "resumed once a round"
+    assert (folder / "build" / "round-1.md").is_file()
+
+
+def test_a_failed_build_s_resume_files_its_clean_reply(tmp_path, capsys, claude, monkeypatch):
+    """643: the resumed session's reply is filed as the round's report, as any build's is."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    monkeypatch.setenv("FAKE_CLAUDE_EXIT", "1")
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 1
+    failed = out["session"]
+    monkeypatch.delenv("FAKE_CLAUDE_EXIT")
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
+    assert code == 0 and out["session"] == failed and claude()[-1]["argv"][-2] == "--resume"
+    assert "the report" in (folder / "build" / "round-1.md").read_text(encoding="utf-8")
+
+
 # A spec-writer's reply as it comes: a sentence before the draft, the draft's frontmatter, a body
 # holding a fenced block with its own `---` line and a longer fence nesting a shorter one, then the
 # separator and the questions.

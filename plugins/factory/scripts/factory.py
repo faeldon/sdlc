@@ -9421,6 +9421,10 @@ TASK_STEP = {"build": "build", "fix": "fix", "review": "review", "arbitrate": "a
 # What the builder resumes on when a task carries on its own session. Never `train-resolve`: the
 # resolver is a session of its own, with every change in the train, not one change's builder.
 RESUMES = ("fix", "rework", "decided", "direct", "mend", "resolve", "patch", "patch-fix")
+# A build session that failed and filed no report (643): `<session> <round>`, and `<session>
+# <round> resumed` once the next build resumed it to give its report again, once a round. Vouched
+# as the whole file (`mark_failed_build()`), so a line no script wrote resumes nothing.
+FAILED_BUILDS = Path("runs") / "failed-builds"
 # A reask's word on its line in `run_records.MENDED` (264): `<role> <round> reask` (`<role>
 # land-<n> reask` at landing), once a round, which the mends' readers skip.
 REASK = "reask"
@@ -9442,7 +9446,7 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
                  "nits": "nits", "notes": "path"},
         "build": {"first": "", "restart": "before rel archive round", "restart-words": "words",
                   "upgraded": "decision answer round rel", "autopilot": "policy",
-                  "skip": "skippable"},
+                  "skip": "skippable", "report-again": "round"},
         "fix": {"main": "round rel"},
         "review": {"main": "round", "upgraded": "decision", "reworked": "reworked kept settled",
                    "directed": "directions",
@@ -9750,6 +9754,46 @@ def _outside_rerun_due(root: Path, folder: Path, target: Path, role: str, rnd: i
     rel = target.relative_to(folder).as_posix()
     why = unrun_replies(root, folder)[0].get(rel)
     return outside_unrun(why) and (role, rnd) not in outside_reruns(folder)
+
+
+def failed_build(root: Path, folder: Path, session: str, rnd: int | None) -> bool:
+    """Whether builder `session` failed in round `rnd` with no report filed and wasn't resumed
+    for it yet, by the vouched `FAILED_BUILDS` (643): the next build resumes it, once a round."""
+    path = folder / FAILED_BUILDS
+    if rnd is None or not vouched(root, folder, path):
+        return False
+    lines = [line.split() for line in path.read_text(encoding="utf-8").splitlines()]
+    if any(parts[1:] == [str(rnd), "resumed"] for parts in lines):
+        return False
+    return [session, str(rnd)] in lines
+
+
+def report_again(root: Path, folder: Path, state: dict) -> bool:
+    """Whether this round's build resumes the last builder session to give its report again
+    (643): it failed in this round, no `build/round-<N>.md` is filed, and it wasn't resumed for
+    it yet (`failed_build()`)."""
+    rnd = state["round"]
+    path = folder / "runs" / "builder.sessions"
+    ids = path.read_text(encoding="utf-8").split() if path.is_file() else []
+    return (
+        bool(ids)
+        and not (folder / "build" / f"round-{rnd}.md").exists()
+        and failed_build(root, folder, ids[-1], rnd)
+    )
+
+
+def mark_failed_build(root: Path, folder: Path, line: str) -> None:
+    """Append `line` to `FAILED_BUILDS`, vouched as the whole file it makes. Raises OSError,
+    writing nothing, when the ledger can't take it or the file there isn't one the script wrote,
+    so a forged line is never vouched by the next."""
+    path = folder / FAILED_BUILDS
+    if why := _unvouched_refusal(root, folder, path):
+        raise OSError(why)
+    before = path.read_text(encoding="utf-8") if path.is_file() else ""
+    text = before + line + "\n"
+    _vouch(root, folder, path, text)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
 
 
 def _append_line(path: Path, line: str) -> None:
@@ -11298,6 +11342,12 @@ def _task_prompt(
         named = TAKEN_ID_RE.findall(taken_lines(intent) + "\n" + _section(intent, "## Problem"))
         prompt += offer_part(main_checkout(root), _base(root), [intent], named) + notes
         return prompt, folder / run_records.SPEC_DRAFT, False
+    if task == "build" and report_again(root, folder, state):
+        return (
+            prompt_part("build", "report-again", round=rnd),
+            folder / "build" / f"round-{rnd}.md",
+            False,
+        )
     restart = state.get("restart")
     if task == "build" and restart and rnd == restart["round"]:
         # A fresh builder, told why the approver escalated: never resumed on the old approach.
@@ -11900,11 +11950,12 @@ def cmd_agent(
     the run's figures in `runs/costs.jsonl`, and, for a reply that owes evidence
     (`EVIDENCE_ROLES`), its evidence record (`write_evidence_record()`), with the records ledger's
     line. A failed session files no reply, only its figures when it reported any, and is
-    reported, never retried. A session the person stopped (`stop`, 629) files no reply either:
-    its row is always recorded, marked `stopped`, and a build-loop step at `stage: build` leaves
-    the vouched `runs/stopped-by-person.md` (`person_stop()`). A session of a role that edits
-    (`EDITS_ROLES`) that changed a `WATCHED` file is a `problem` naming it, its reply filed, with
-    the vouched `runs/edited.md` (`session_edits()`)."""
+    reported, never retried; a failed build's, once a round, is resumed by the next build to give
+    its report again (`FAILED_BUILDS`, 643). A session the person stopped (`stop`, 629) files no
+    reply either: its row is always recorded, marked `stopped`, and a build-loop step at `stage:
+    build` leaves the vouched `runs/stopped-by-person.md` (`person_stop()`). A session of a role
+    that edits (`EDITS_ROLES`) that changed a `WATCHED` file is a `problem` naming it, its reply
+    filed, with the vouched `runs/edited.md` (`session_edits()`)."""
     state, refusal = run_state.loop_state(root, ident, None)
     if refusal:
         return emit({"refusals": [refusal]}, 1)
@@ -11972,6 +12023,8 @@ def cmd_agent(
     if isinstance(planned, str):
         return emit({"refusals": [planned]}, 1)
     prompt, target, append = planned
+    # A build whose last session failed and filed no report resumes it, once a round (643).
+    again = task == "build" and report_again(root, folder, state)
     # A mend's causes are the stop it answers, read before its session changes the reply (290).
     mending = task in ("mend", "land-mend", REASK, "land-reask", "patch-mend")
     # The patch round a patch task works on (456).
@@ -12011,7 +12064,7 @@ def cmd_agent(
         task == "land-mend" and (role == "arbiter" or starved or verdict_unread(target))
     )
     # A patch round's mend resumes the session that wrote the reply (456 R11).
-    resumed = resumed or task == "patch-mend"
+    resumed = resumed or task == "patch-mend" or again
     if resumed:
         # A run in flight across the rename holds its arbiter's session under the old name.
         old = [k for k, v in run_records.RENAMED.items() if v == agent_name(role)]
@@ -12120,6 +12173,12 @@ def cmd_agent(
             return emit(
                 {"refusals": [f"couldn't record the intent's closes: in the ledger: {e}"]}, 1
             )
+        # The resume recorded before it runs, so a second failure leaves a fresh session (643).
+        if again:
+            try:
+                mark_failed_build(root, folder, f"{session} {rnd} resumed")
+            except OSError as e:
+                return emit({"refusals": [f"couldn't record the build's resume: {e}"]}, 1)
         # What a new session starts with, before it runs (454 R5): the last check that can refuse.
         if not resumed:
             row = {"session": session, "role": role, "model": model, "effort": effort,
@@ -12217,6 +12276,11 @@ def cmd_agent(
         if rerun:
             # The rerun didn't happen, so it is still owed (468 R13).
             _drop_line(folder / run_records.MENDED, f"{role} {rnd} {OUTSIDE}")
+        # A build that failed is resumed by the next for its report (643); one unrecorded is
+        # built afresh, as before.
+        if task == "build" and not stopped and not again:
+            with suppress(OSError):
+                mark_failed_build(root, folder, f"{session} {rnd}")
         return emit({**out, "problem": "; ".join(p for p in (problem, edited) if p)}, 1)
     target.parent.mkdir(parents=True, exist_ok=True)
     # The last reply that holds the role's answer, else the last: a background task's notice

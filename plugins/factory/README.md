@@ -1283,6 +1283,15 @@ Only the builder and the resolver edit, the resolver only the files a conflict n
 `factory.py resolve --continue` refuses a resolution that changed any other file. The others
 return text, and the skill writes it to the change's folder.
 
+A session that fails (it exits non-zero, ends without its result line, or gives no reply) files
+no reply, since a reply cut off mid-way could read as finished, and is reported, never retried.
+A failed build is the one way on that keeps its work (643): the next `agent <NNN> --task build`
+for the same round, while no `build/round-<N>.md` is filed, resumes that session, on the model and
+effort it started on, told that its session ended before its report was filed and to give the
+round report again from the worktree as it stands; that clean reply is filed as any build's is.
+It resumes once a round, recorded in `runs/failed-builds`: if the resumed session fails too, the
+next build starts a fresh session.
+
 **Why each agent is a `claude -p` of the factory's own** (624). Claude Code's background sessions
 (`claude --bg`, `claude agents`, `stop`, and a session's `SendMessage`, `ListAgents`, `TaskStop`
 and `Monitor`) were weighed against `factory.py agent`, and the factory keeps its own call. A
@@ -1470,6 +1479,9 @@ sets a session's effort.
                                 before it runs, vouched by the records ledger: what a resume of
                                 it passes, whatever the config says now; an edited file is read
                                 as none, and no new row is added to it until you remove it
+  runs/failed-builds            <session> <round> for a build session that failed with no report,
+                                and <session> <round> resumed once the next build resumed it,
+                                vouched: a resume once a round, never from an edited file
   runs/fable.md                 FABLE: <round>, the first round of a run you put on Fable, written
                                 by factory.py fable alone, vouched; its new builder sessions run
                                 on Fable
