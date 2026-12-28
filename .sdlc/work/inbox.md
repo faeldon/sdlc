@@ -68,15 +68,6 @@ After: 2026-12-28-9
 Theme: factory
 Raised 2026-12-28.
 
-## [2026-12-28-14] [idea] A confirmed default that is already built opens no patch round
-
-When the person confirms a reviewer's or approver's default that no builder round says it built,
-the change goes back for a patch round, even when the code already does it: 588 p1 and 594 p1 built
-nothing and cost a builder session and a gate each. Let the confirmation stand without a round when
-the build already follows it, and open one only when it doesn't.
-Theme: factory
-Raised 2026-12-28.
-
 ## [2026-12-28-15] [idea] A builder's own check runs where it costs nothing
 
 In 556-644 about 114 of builders' remote `factory.py check` runs never became a gate record (red,
