@@ -34,3 +34,19 @@ for minutes. A read should never wait for a slot, wherever the file is. Seen on 
 Severity: low
 Paths: plugins/factory/scripts/factory.py
 Theme: factory
+
+## [2026-12-28-23] [bug] A builder's own report is filed over by its closing message
+
+When a builder writes its reply to the round's report path itself (`build/patch-<k>.md`) and ends
+its session with a short message pointing at that file, `factory.py agent` files the closing
+message over the report (`cmd_agent()` takes the last reply holding `## Evidence`, else the last
+reply). The `- BUILT:` lines and the Evidence section are lost, `patch-verdicts` still reaches
+`done`, and `status` then lists the change as `needs you: build answers <ids>`, so a second patch
+round is spent only to rewrite the report. Either keep a report the agent wrote itself, or refuse
+the step when the filed report lacks a `- BUILT:` line for an answer the round was given.
+
+Severity: high
+Paths: plugins/factory/scripts/factory.py
+Issue: #658
+Theme: factory
+Origin: host
