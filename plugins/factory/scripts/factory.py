@@ -5755,9 +5755,11 @@ def _vouch(root: Path, folder: Path, path: Path, text: str) -> None:
     _append_ledger(root, _ledger_line(folder.name, path.relative_to(folder).as_posix(), text))
 
 
-def _append_ledger(root: Path, line: str) -> None:
-    """Append `line` to the records ledger under an exclusive lock on `RECORDS_LOCK`, waited for
-    up to `RECORDS_LOCK_WAIT` seconds. Raises OSError when it can't."""
+@contextmanager
+def _records_locked(root: Path) -> Iterator[Path]:
+    """Hold the exclusive lock on `RECORDS_LOCK`, waited for up to `RECORDS_LOCK_WAIT` seconds,
+    yielding the git common dir the ledger is in. Raises OSError when it can't. Not reentrant:
+    a second take in the same holder waits out the wait and raises."""
     where = _slot_dir(root)
     if where is None:
         raise OSError("no git common dir to keep the records ledger in")
@@ -5772,12 +5774,24 @@ def _append_ledger(root: Path, line: str) -> None:
             time.sleep(0.05)
             _git_forget()
         try:
-            with open(where / run_records.RECORDS_LEDGER, "a", encoding="utf-8", newline="\n") as f:
-                f.write(line)
+            yield where
         finally:
             _unlock(fd)
     finally:
         os.close(fd)
+
+
+def _ledger_append_held(where: Path, line: str) -> None:
+    """Append `line` to the records ledger in `where`, by a caller holding `_records_locked()`."""
+    with open(where / run_records.RECORDS_LEDGER, "a", encoding="utf-8", newline="\n") as f:
+        f.write(line)
+
+
+def _append_ledger(root: Path, line: str) -> None:
+    """Append `line` to the records ledger under `_records_locked()`. Raises OSError when it
+    can't."""
+    with _records_locked(root) as where:
+        _ledger_append_held(where, line)
 
 
 def panel_path(folder: Path, n: int) -> Path:
@@ -6397,15 +6411,23 @@ FABLE_LINE_RE = re.compile(r"^FABLE: (\d+)\s*$")
 
 def record_session_start(root: Path, folder: Path, row: dict) -> None:
     """Append `row` to `folder`'s `SESSION_STARTS`, vouched as the whole file it makes. Raises
-    OSError when the ledger can't take it, writing nothing, which the callers let pass: that
-    session then resumes as one with no row. The caller refuses an unvouched file first
-    (`_unvouched_refusal()`), so an edited row is never vouched by the next."""
+    OSError when the ledger can't take it or the file isn't `vouched()`, writing nothing, which
+    the callers let pass: that session then resumes as one with no row. The caller refuses an
+    unvouched file first (`_unvouched_refusal()`), and the check is made again here, so an edited
+    row is never vouched by the next. Appends are serialised under `_records_locked()`, so
+    sessions started at once lose no row, and the file is replaced whole after its ledger line,
+    so a reader without the lock only meets a vouched version (654)."""
     path = folder / run_records.SESSION_STARTS
-    before = path.read_text(encoding="utf-8") if path.is_file() else ""
-    text = before + ("\n" if before and not before.endswith("\n") else "") + json.dumps(row) + "\n"
-    _vouch(root, folder, path, text)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8", newline="\n")
+    rel = path.relative_to(folder).as_posix()
+    with _records_locked(root) as where:
+        before = path.read_text(encoding="utf-8") if path.is_file() else ""
+        if path.is_file() and not vouched_text(root, folder, rel, before):
+            raise OSError(f"{rel} isn't a record the script wrote")
+        sep = "\n" if before and not before.endswith("\n") else ""
+        text = before + sep + json.dumps(row) + "\n"
+        _ledger_append_held(where, _ledger_line(folder.name, rel, text))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _write_atomic(path, text)
 
 
 def session_start(root: Path, folder: Path, session: str) -> dict | None:

@@ -3116,6 +3116,12 @@ def test_autopilot_run_lands_a_seed_through_real_subprocesses(tmp_path, monkeypa
     assert factory.run_records.DECIDED not in ledger, ledger
     agents = {c["agent"] for c in calls()}
     assert {"autopilot-planner", "intent-writer", "builder", "approver"} <= agents, agents
+    # 654: the reviewers start together, and each new session's row survives the others'.
+    starts = _git(root, "show", f"{last}^:.sdlc/work/{name}/runs/session-start.jsonl")
+    rows = [json.loads(x) for x in starts.splitlines()]
+    roles = {c["agent"].removeprefix("reviewer-") for c in calls() if c["change"] == name}
+    assert sorted(r["role"] for r in rows) == sorted(roles), (rows, roles)
+    assert len({r["session"] for r in rows}) == len(rows), rows
 
     envs = sorted(seen.iterdir())
     assert len(envs) >= 2, "the loop's gate and the train's tip gate each ran the check"

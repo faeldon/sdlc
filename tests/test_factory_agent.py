@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -337,6 +338,63 @@ def test_a_resumed_session_keeps_its_model_and_effort(tmp_path, capsys, claude) 
     assert _gate(root, capsys)[0] == 0 and _verdicts(root, capsys)["next"] == "review"
     code, out = _run(capsys, factory.cmd_agent, root, "008", "review", "code", None)
     assert code == 1 and "session-start.jsonl isn't a record the script wrote" in out["refusals"][0]
+
+
+def _starting(root: Path, folder: Path, writers: int, each: int) -> list[threading.Thread]:
+    """`writers` threads each recording `each` session starts in `folder`, started."""
+
+    def write(w: int) -> None:
+        for i in range(each):
+            factory.record_session_start(root, folder, {"session": f"s{w}-{i}", "role": "test"})
+
+    threads = [threading.Thread(target=write, args=(w,)) for w in range(writers)]
+    for t in threads:
+        t.start()
+    return threads
+
+
+def test_session_starts_recorded_at_once_lose_no_row(tmp_path) -> None:
+    """654: session starts recorded at once each keep their row, and the file they leave is the
+    one the ledger vouches for."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    for t in _starting(root, folder, 8, 20):
+        t.join(timeout=120)
+    rows = _start_rows(folder)
+    assert len(rows) == 160 and len({r["session"] for r in rows}) == 160
+    assert factory.vouched(root, folder, folder / factory.run_records.SESSION_STARTS)
+
+
+def test_a_reader_never_refuses_session_starts_being_written(tmp_path) -> None:
+    """654: a session's refusal check, read while others record their starts, never finds the
+    file torn or unvouched."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    path = folder / factory.run_records.SESSION_STARTS
+    factory.record_session_start(root, folder, {"session": "first", "role": "test"})
+    threads = _starting(root, folder, 4, 25)
+    refusals = []
+    while any(t.is_alive() for t in threads):
+        if why := factory._unvouched_refusal(root, folder, path):
+            refusals.append(why)
+    for t in threads:
+        t.join(timeout=120)
+    assert refusals == []
+    assert len(_start_rows(folder)) == 101
+
+
+def test_a_session_start_is_never_added_to_an_edited_file(tmp_path) -> None:
+    """654: under the lock the writer checks the file again, so a row edited between the caller's
+    check and the write is never vouched by the next, and nothing is written."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    path = folder / factory.run_records.SESSION_STARTS
+    factory.record_session_start(root, folder, {"session": "a", "role": "test"})
+    forged = path.read_text(encoding="utf-8").replace('"a"', '"z"')
+    path.write_text(forged, encoding="utf-8", newline="\n")
+    with pytest.raises(OSError):
+        factory.record_session_start(root, folder, {"session": "b", "role": "test"})
+    assert path.read_text(encoding="utf-8") == forged
 
 
 def test_each_cost_row_names_its_effort_and_whose_model(
