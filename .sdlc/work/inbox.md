@@ -2,16 +2,6 @@
 
 Seeds, not a backlog. `/sdlc:intent` promotes one into a change.
 
-## [2026-12-28-12] [idea] Acceptance checks the builder writes pass the read-only list
-
-40 of 42 prechecks in 556-644 were held, mostly because the plugin's own templates prescribe a
-shape the read-only list refuses (`tr ... < file | grep`, `templates/checks.md:17`,
-`builder.md:138`). Write the templates in shapes the list passes, refuse an off-list check at the
-builder's handback so the precheck runs it, then drop the person's pre-commit accept, leaving the
-train's stacked recheck as the one run.
-Theme: factory
-Raised 2026-12-28.
-
 ## [2026-12-28-13] [idea] Reviews run where they can catch something
 
 In 556-644 the landing behaviour review fired once in 81 runs, ui and ux 0 in 38, patch reviews 0
