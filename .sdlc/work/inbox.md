@@ -54,17 +54,6 @@ Severity: low
 Paths: plugins/factory/scripts/factory.py, plugins/factory/scripts/landing.py
 Theme: factory
 
-## [2026-12-28-32] [idea] Take Dependabot's checkout v7.0.1 and setup-uv v10.4.2 bumps in both workflows
-
-Dependabot proposes `actions/checkout` v4.4.0 → v7.0.1 (#223) and `astral-sh/setup-uv` v6.8.0 →
-v10.4.2 (#346). Both were checked against how check.yml and gate.yml use them: no breaking change
-reaches us, and each pinned SHA is the upstream tag's commit. #223 predates gate.yml and leaves its
-checkout on v4.4.0, so take both as one change: bump each pin in both files, and add
-`prune-cache: true` to each setup-uv step to keep the cache as small as before v9. Dependabot closes
-both pull requests once main has the versions; the gate mirror then needs the new gate.yml.
-Theme: ci
-Raised 2026-12-28.
-
 ## [2026-12-28-33] [bug] A remote round check books ten local cores it never uses
 
 An agent's `factory.py check` with `round_remote` set is booked as a `remote` command, at the 90th
