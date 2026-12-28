@@ -2,58 +2,6 @@
 
 Seeds, not a backlog. `/sdlc:intent` promotes one into a change.
 
-## [2026-12-28-22] [bug] A read of a file outside the checkout waits for a machine slot
-
-A read-only command an agent runs takes no machine slot (560), but only when every path it
-names is inside the change's checkout: `slot_free()` judges paths by the acceptance checks'
-read-only list, which refuses any outside it. So a builder's `cat /tmp/<log> | tail -5`,
-peeking at its own check's output, takes a slot and waits behind CPU load ("cores reserved")
-for minutes. A read should never wait for a slot, wherever the file is. Seen on 651's round 2.
-
-Severity: low
-Paths: plugins/factory/scripts/factory.py
-Theme: factory
-
-## [2026-12-28-23] [bug] A builder's own report is filed over by its closing message
-
-When a builder writes its reply to the round's report path itself (`build/patch-<k>.md`) and ends
-its session with a short message pointing at that file, `factory.py agent` files the closing
-message over the report (`cmd_agent()` takes the last reply holding `## Evidence`, else the last
-reply). The `- BUILT:` lines and the Evidence section are lost, `patch-verdicts` still reaches
-`done`, and `status` then lists the change as `needs you: build answers <ids>`, so a second patch
-round is spent only to rewrite the report. Either keep a report the agent wrote itself, or refuse
-the step when the filed report lacks a `- BUILT:` line for an answer the round was given.
-
-Severity: high
-Paths: plugins/factory/scripts/factory.py
-Issue: #658
-Theme: factory
-Origin: host
-
-## [2026-12-28-28] [nit] unlink each wanted PNG before shooting, so a planted file can't stand in for a shot whose command wrote nothing
-
-Raised by the security review of 651-reviews-run-where-they-catch, round 2: plugins/factory/scripts/factory.py:16004: unlink each wanted PNG before shooting, so a planted file can't stand in for a shot whose command wrote nothing
-
-Theme: robustness
-Paths: plugins/factory/scripts/factory.py
-Cost: S
-Value: med
-Raised by: 651-reviews-run-where-they-catch (contract)
-
-## [2026-12-28-29] [bug] A landing files a nit its own patch round already fixed
-
-When a patch round builds a fix for a nit that `carry` recorded (a reviewer's `- NIT:` line, or a
-finding carried to the landing), the landing still lists it under "Agents' nits to file", keeps the
-approver's `- SHOWN:` note about it, and close files it in the register. The nit is stale the
-moment it lands and has to be retired by hand. Seen on 657: its patch round 1 fixed security F2
-(`carry_impact()` and `IMPACT_PATH`), and the landing filed it as 2026-12-28-24, retired since as
-stale. A patch round that builds a carried nit should drop it from what the landing files, or the
-landing should leave out a nit whose finding a done patch round names.
-
-Severity: low
-Paths: plugins/factory/scripts/factory.py, plugins/factory/scripts/landing.py
-Theme: factory
-
 ## [2026-12-28-33] [bug] A remote round check books ten local cores it never uses
 
 An agent's `factory.py check` with `round_remote` set is booked as a `remote` command, at the 90th
