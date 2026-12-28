@@ -10197,3 +10197,29 @@ def test_one_rule_says_whether_a_changes_checks_are_due(tmp_path, capsys, monkey
     for tree in (plain, checked):
         before = factory.landing._land_readiness(tree, _folder(tree), "person")["before"]
         assert ("accept" in before) is due, before
+
+
+def test_a_printed_reset_quotes_a_tree_holding_a_space(tmp_path, monkeypatch) -> None:
+    """647: each printed command that names a change's worktree, the way-on's `reset --keep` for
+    `--stop` and `--eject` and a brought-up change's recorded undo, quotes the path, so a person
+    pasting one into a shell runs it on that tree when the path holds a space."""
+    L, tree, back = factory.train, tmp_path / "my trees" / "001-aa", "a" * 40
+    reset = shlex.join(["git", "-C", str(tree), "reset", "--keep", back[:12]])
+    for said in (L._left_way_on("stop", tree, "001", back),
+                 L._rounds_way_on("stop", tree, "001", back, "b" * 40),
+                 L._rounds_way_on("eject", tree, "001", back, "b" * 40)):  # fmt: skip
+        assert reset in said, said
+    monkeypatch.setattr(factory.landing, "_behind_base", lambda worktree, base: (99, []))
+    monkeypatch.setattr(factory, "_git", lambda *args: back)
+    monkeypatch.setattr(L, "write_train", lambda main, state: None)
+
+    def killed(*args):
+        raise KeyboardInterrupt("killed before the move")
+
+    monkeypatch.setattr(factory, "fresh_branch", killed)
+    state = {"changes": {tree.name: {}}}
+    picked = [{"change": tree.name, "worktree": str(tree)}]
+    with pytest.raises(KeyboardInterrupt):
+        L._bring_up_behind(tmp_path, {"land": {"behind": 1}}, state, picked, "main")
+    undo = state["changes"][tree.name]["moved"]["undo"]
+    assert shlex.split(undo) == ["git", "-C", str(tree), "reset", "--keep", back], undo

@@ -728,7 +728,7 @@ def _left_way_on(caller: str, tree: Path, num: str, back: str) -> str:
     put-back by hand."""
     if caller == "stop":
         return (f"set them aside or discard them in {tree}, then put the branch back with "
-                f"git -C {tree} reset --keep {back[:12]}")  # fmt: skip
+                f"git -C {shlex.quote(str(tree))} reset --keep {back[:12]}")  # fmt: skip
     return f"discard or change them in {tree}, then run train --eject {num} again"
 
 
@@ -737,8 +737,8 @@ def _rounds_way_on(caller: str, tree: Path, num: str, back: str, head: str) -> s
     branch left at `head`, the stacked commit that holds their code (581 R15, 640): the put-back
     by hand, then, for `train --eject`, the eject again and a patch round to build them anew."""
     by_hand = (f"its branch stays at {head[:12]}, which holds their code: put it back by hand "
-               f"with git -C {tree} reset --keep {back[:12]}, carrying what you keep of them "
-               f"from {head[:12]}")  # fmt: skip
+               f"with git -C {shlex.quote(str(tree))} reset --keep {back[:12]}, carrying what "
+               f"you keep of them from {head[:12]}")  # fmt: skip
     if caller == "stop":
         return by_hand
     return (f"{by_hand}, then run train --eject {num} again, and /sdlc-factory:build {num} for "
@@ -1027,7 +1027,8 @@ def _bring_up_behind(
         tree = Path(r["worktree"])
         head = factory._git(tree, "rev-parse", "HEAD") or ""
         state["changes"][r["change"]]["moved"] = {
-            "from": head, "undo": f"git -C {tree} reset --keep {head}", "state": None,
+            "from": head, "undo": f"git -C {shlex.quote(str(tree))} reset --keep {head}",
+            "state": None,
         }  # fmt: skip
     if due:
         write_train(main, state)
