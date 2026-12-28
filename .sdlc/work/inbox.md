@@ -57,3 +57,17 @@ Paths: plugins/factory/scripts/factory.py
 Cost: S
 Value: med
 Raised by: 651-reviews-run-where-they-catch (contract)
+
+## [2026-12-28-29] [bug] A landing files a nit its own patch round already fixed
+
+When a patch round builds a fix for a nit that `carry` recorded (a reviewer's `- NIT:` line, or a
+finding carried to the landing), the landing still lists it under "Agents' nits to file", keeps the
+approver's `- SHOWN:` note about it, and close files it in the register. The nit is stale the
+moment it lands and has to be retired by hand. Seen on 657: its patch round 1 fixed security F2
+(`carry_impact()` and `IMPACT_PATH`), and the landing filed it as 2026-12-28-24, retired since as
+stale. A patch round that builds a carried nit should drop it from what the landing files, or the
+landing should leave out a nit whose finding a done patch round names.
+
+Severity: low
+Paths: plugins/factory/scripts/factory.py, plugins/factory/scripts/landing.py
+Theme: factory
