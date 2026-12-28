@@ -2164,13 +2164,16 @@ def test_a_check_records_what_it_ran_in_the_ledger(tmp_path, capfd) -> None:
     (root / "new.txt").write_text("new\n", encoding="utf-8")
     _checked(root, capfd)
     tree = factory.worktree_tree(root)
+    built = factory.build_hash(root)
     red.touch()
+    (root / "new.txt").write_text("newer\n", encoding="utf-8")
     _checked(root, capfd, 1)
     rows = _check_rows(root)
     assert len(rows) == 2, rows
     green, failed = rows
     keys = {"change", "check", "exit", "command", "scope", "tree", "untracked", "seconds",
-            "python", "at"}  # fmt: skip
+            "python", "at", "build"}  # fmt: skip
+    assert (green["build"], failed["build"]) == (built, factory.build_hash(root)), "656: its code"
     for row, verdict, code in ((green, "PASS", "0"), (failed, "FAIL", "1")):
         assert set(row) == keys and row["scope"] == "full", row
         assert (row["change"], row["check"], row["exit"]) == (NAME, verdict, code), row
@@ -2286,13 +2289,10 @@ def _edit(root: Path, path: str) -> None:
 OWN = f".sdlc/work/{NAME}"
 
 
-@pytest.mark.parametrize(
-    "path",
-    ["README.md", "-README.md", "new.txt", f"{OWN}/plan.md", f"{OWN}/notes.md", f"{OWN}/checks.md"],
-)
+@pytest.mark.parametrize("path", ["README.md", "-README.md", "new.txt"])
 def test_an_edit_after_the_check_voids_it(tmp_path, capfd, path) -> None:
-    """559 R7, R13: a tracked file edited or deleted, a new untracked file, or an edit to the
-    change's own notes after the check, and the gate runs: the snapshot names what differs."""
+    """559 R7, R13: a tracked file edited or deleted, or a new untracked file after the check, and
+    the gate runs: the snapshot names what differs."""
     root = _change(tmp_path)
     _gate_config(root, "true")
     _checked(root, capfd)
@@ -2309,12 +2309,14 @@ def test_an_edit_after_the_check_voids_it(tmp_path, capfd, path) -> None:
 
 
 def test_what_the_script_writes_since_leaves_it_good(tmp_path, capfd) -> None:
-    """559 R7: the change's `build/` and `runs/` and its `decisions.md`, which the script and the
-    person write between the check and the snapshot, leave the check good."""
+    """559 R7, 656: the change's `build/` and `runs/` and its `decisions.md`, which the script and
+    the person write between the check and the snapshot, and the builder's own `plan.md`,
+    `notes.md` and `checks.md`, none of them code the gate reads, leave the check good."""
     root = _change(tmp_path)
     _gate_config(root, "true")
     _checked(root, capfd)
-    for path in ("build/extra.md", "runs/costs.jsonl", "decisions.md"):
+    for path in ("build/extra.md", "runs/costs.jsonl", "decisions.md", "plan.md", "notes.md",
+                 "checks.md"):  # fmt: skip
         _edit(root, f"{OWN}/{path}")
     _build_report(root, 1)
     assert _snapped(root, capfd)["gate"]["taken"] is True
@@ -2346,7 +2348,12 @@ def test_only_the_newest_run_counts(tmp_path, capfd, since) -> None:
     if since.startswith("red"):
         red.touch()
     if since == "red check":
+        # 656: a check on code already passed runs nothing, so the red one runs on an edit,
+        # undone before the snapshot.
+        readme = (root / "README.md").read_text(encoding="utf-8")
+        _edit(root, "README.md")
         _checked(root, capfd, 1)
+        (root / "README.md").write_text(readme, encoding="utf-8")
     else:
         assert _gate(root, capfd)[0] == (1 if since == "red gate" else 0)
     ran = [a["verdict"] for a in _attempts(root)]
@@ -2369,6 +2376,93 @@ def test_a_check_is_taken_once(tmp_path, capfd) -> None:
     assert len(_attempts(root)) == 1 and _verdicts(root, capfd)["next"] == "review"
     (root / "README.md").write_text("edited after\n", encoding="utf-8")
     assert _verdicts(root, capfd)["next"] == "gate"
+
+
+def _ran_nothing(root: Path, capfd) -> str:
+    """`check` on code already passed: exit 0, nothing run, and why on stderr."""
+    assert factory.cmd_check(root, "008") == 0
+    said = capfd.readouterr()
+    assert said.out == "", said
+    assert said.err.startswith(f"{NAME}: this code already passed") and "nothing ran" in said.err
+    return said.err
+
+
+def test_a_check_on_code_whose_round_gate_passed_runs_nothing(tmp_path, capfd) -> None:
+    """656: the round's gate passed on this code, and a rewritten report leaves it current, so a
+    `check` runs nothing, says so on stderr and writes no ledger row."""
+    root = _change(tmp_path)
+    command, ran = _counted(tmp_path)
+    _gate_config(root, command)
+    (root / "README.md").write_text("built\n", encoding="utf-8")
+    _build_report(root, 1)
+    assert _gate(root, capfd)[0] == 0 and _times(ran) == 1
+    _fixed(root)
+    assert "round 1's gate" in _ran_nothing(root, capfd)
+    assert _times(ran) == 1 and _check_rows(root) == []
+    (root / "README.md").write_text("edited after\n", encoding="utf-8")
+    _checked(root, capfd)
+    assert _times(ran) == 2, "an edit to the code runs it"
+
+
+def test_a_check_on_code_a_green_check_passed_runs_nothing(tmp_path, capfd) -> None:
+    """656: a green check not yet taken, on the same code by the same command: a second `check`,
+    after a note edited, runs nothing, and the first is still taken at the snapshot, once."""
+    root = _change(tmp_path)
+    command, ran = _counted(tmp_path)
+    _gate_config(root, command)
+    (root / "README.md").write_text("built\n", encoding="utf-8")
+    _checked(root, capfd)
+    _edit(root, f"{OWN}/notes.md")
+    assert "an earlier check" in _ran_nothing(root, capfd)
+    assert _times(ran) == 1 and len(_check_rows(root)) == 1
+    _build_report(root, 1)
+    assert _snapped(root, capfd)["gate"]["taken"] is True
+    assert [a["source"] for a in _attempts(root)] == ["check"]
+    assert _verdicts(root, capfd)["next"] == "review"
+
+
+@pytest.mark.parametrize("since", ["red", "edit", "command", "staged"])
+def test_a_check_runs_again_on_what_never_passed(tmp_path, capfd, since) -> None:
+    """656: a red check never counts as passed, so a second one with no edit runs the command; an
+    edit to the code, another command or a file staged since runs it too."""
+    root = _change(tmp_path)
+    red = tmp_path / "red"
+    if since == "red":
+        red.touch()
+    command, ran = _counted(tmp_path, f'test ! -e "{red.as_posix()}"')
+    _gate_config(root, command)
+    (root / "new.txt").write_text("new\n", encoding="utf-8")
+    _checked(root, capfd, 1 if since == "red" else 0)
+    if since == "edit":
+        _edit(root, "README.md")
+    elif since == "command":
+        command += " && true"
+        _gate_config(root, command)
+    elif since == "staged":
+        _git(root, "add", "new.txt")
+    _checked(root, capfd, 1 if since == "red" else 0)
+    assert _times(ran) == 2 and len(_check_rows(root)) == 2
+
+
+def test_a_check_row_without_its_code_is_read_as_before(tmp_path, capfd) -> None:
+    """656: a row written before checks recorded their code (a change in flight) never stands in
+    for a run, and a note edited since it still voids it."""
+    root = _change(tmp_path)
+    command, ran = _counted(tmp_path)
+    _gate_config(root, command)
+    _checked(root, capfd)
+    ledger = _ledger(root)
+    rows = [json.loads(x) for x in ledger.read_text(encoding="utf-8").splitlines()]
+    for row in rows:
+        row.pop("build", None)
+    ledger.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    _checked(root, capfd)
+    assert _times(ran) == 2
+    ledger.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    _edit(root, f"{OWN}/notes.md")
+    _build_report(root, 1)
+    gate = _snapped(root, capfd)["gate"]
+    assert gate["taken"] is False and "notes.md" in gate["why"], gate
 
 
 def test_a_check_after_a_red_gate_is_the_next_attempt(tmp_path, capfd) -> None:
@@ -2477,6 +2571,7 @@ def test_a_check_runs_round_remote_first_and_is_taken_as_a_round_gate(
     [row] = _check_rows(root)
     assert (row["check"], row["scope"], row["command"]) == ("PASS", "round", remote), row
     assert row["changed"] == factory.changed_digest(told.read_text(encoding="utf-8")), row
+    assert row["build"] == factory.build_hash(root), "656: the code it ran on"
     _build_report(root, 1)
     assert _snapped(root, capfd)["gate"]["taken"] is True
     [attempt] = _attempts(root)
@@ -3172,6 +3267,7 @@ def test_check_runs_here_by_the_rule(tmp_path, capfd) -> None:
     assert "check 30.0s here, round_remote 60.0s overhead, so here" in err, err
     # At twice the overhead or more, the remote runs first, as today.
     _figures(root, "check", 900.0, "round_remote", 60.0, n=20)
+    _edit(root, "README.md")
     assert factory.cmd_check(root, "008") == 0
     assert ran.exists() and "so remote" in capfd.readouterr().err
 
@@ -3313,6 +3409,7 @@ def test_gate_and_check_say_the_remote_warning(tmp_path, capfd) -> None:
     _build_report(root, 1)
     code, out = _gate(root, capfd)
     assert code == 0 and out["remote_warning"] == "the budget runs low", out
+    _edit(root, "README.md")
     assert factory.cmd_check(root, "008") == 0
     err = capfd.readouterr().err.splitlines()
     assert err.count(f"{NAME}: the remote gate warns: the budget runs low") == 1, err
@@ -3321,5 +3418,6 @@ def test_gate_and_check_say_the_remote_warning(tmp_path, capfd) -> None:
     _build_report(other, 1)
     code, out = _gate(other, capfd)
     assert code == 0 and "remote_warning" not in out, out
+    _edit(other, "README.md")
     assert factory.cmd_check(other, "008") == 0
     assert "warns" not in capfd.readouterr().err

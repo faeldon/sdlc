@@ -6317,10 +6317,11 @@ def record_filed_issue(root: Path, folder: Path) -> None:
 
 # The ledger's fourth row (559): what `check` ran, once its command ended (`_record_check()`), as
 # `{"change", "check": "PASS"|"FAIL", "exit", "command", "scope": "full"|"round", "tree",
-# "untracked", "seconds", "python", "at"}`, a `round` row, `round_remote`'s (571), with the
-# `changed` digest of the paths it was told. With no `record` or `sha256` it vouches for nothing,
-# and is no verdict of its own: `take_check()` alone reads it, for the round's gate attempt. The
-# factory's alone.
+# "untracked", "seconds", "python", "at", "build"}`, a `round` row, `round_remote`'s (571), with
+# the `changed` digest of the paths it was told, and `build` the code it ran on (`build_hash()`,
+# 656), absent from a row written before. With no `record` or `sha256` it vouches for nothing,
+# and is no verdict of its own: `take_check()` reads it, for the round's gate attempt, and
+# `cmd_check()`, so a pass isn't run again (`_passed_already()`). The factory's alone.
 
 
 def newest_check(root: Path, folder: Path) -> tuple[dict | None, bool]:
@@ -6366,9 +6367,11 @@ def _check_stale(root: Path, folder: Path, n: int, base: str, row: dict, gated: 
     """Why the check `row` can't stand for round `n`'s gate, or None when it can (559): the round
     is the newest build round, unreviewed; the check passed, by the base branch's `[commands]
     check` as it is now (its `round_remote`, for a row of scope `round`, 571), with no round gate
-    recorded since; and the worktree is as it was, but for
+    recorded since; and the code is as it ran on, by the round gate's own rule (`build_hash()`,
+    644, 656), so nothing in the change's folder voids it, nothing untracked then being staged
+    now. A row with no `build`, written before 656, is read by the worktree as it was, but for
     what the script and the person write between a check and the snapshot (the change's own
-    `build/` and `runs/`, and its `decisions.md`), nothing untracked then being staged now."""
+    `build/` and `runs/`, and its `decisions.md`)."""
     if n != build_round(folder):
         return f"round {n} isn't the newest build round"
     if any((folder / "reviews" / f"round-{n}").glob("*.md")):
@@ -6384,18 +6387,22 @@ def _check_stale(root: Path, folder: Path, n: int, base: str, row: dict, gated: 
     path = gate_path(folder, n)
     if _unvouched_refusal(root, folder, path):
         return f"{path.relative_to(folder).as_posix()} isn't a record the script wrote"
-    then, now = row.get("tree"), worktree_tree(root)
-    moved = None
-    if then and now:
-        moved = _git_z(root, "diff-tree", "-r", "--name-only", "-z", "--no-renames", then, now)
-    if moved is None:
-        return "git can't compare the worktree with the tree the check ran on"
-    own = f"{work_rel(root)}/{folder.name}/"
-    written = (f"{own}build/", f"{own}runs/")
-    moved = [p for p in moved if not p.startswith(written) and p != f"{own}decisions.md"]
-    if moved:
-        more = f" and {len(moved) - 5} more" if len(moved) > 5 else ""
-        return f"changed since the check: {', '.join(moved[:5])}{more}"
+    built = row.get("build")
+    if built is None or built != build_hash(root):
+        then, now = row.get("tree"), worktree_tree(root)
+        moved = None
+        if then and now:
+            moved = _git_z(root, "diff-tree", "-r", "--name-only", "-z", "--no-renames", then, now)
+        if moved is None:
+            return "git can't compare the worktree with the tree the check ran on"
+        own = f"{work_rel(root)}/{folder.name}/"
+        written = (own,) if built else (f"{own}build/", f"{own}runs/")
+        moved = [p for p in moved if not p.startswith(written) and p != f"{own}decisions.md"]
+        if moved:
+            more = f" and {len(moved) - 5} more" if len(moved) > 5 else ""
+            return f"changed since the check: {', '.join(moved[:5])}{more}"
+        if built:
+            return "the code changed since the check"
     unseen = _untracked_count(root)
     if unseen is None or unseen != row.get("untracked"):
         return "what is untracked isn't what was as the check ran"
@@ -7617,7 +7624,13 @@ def _record_check(root: Path, folder: Path, ran: dict) -> None:
 
 
 def _remote_check(
-    root: Path, folder: Path, base: str, remote: str, extra: dict | None, cfg: dict
+    root: Path,
+    folder: Path,
+    base: str,
+    remote: str,
+    extra: dict | None,
+    cfg: dict,
+    build: str | None,
 ) -> int | None:
     """`check`'s first try where the base branch names `round_remote` beside `round_check` (571):
     the remote run, told the round's `ROUND_ENV` and an agent's share, holding one agent slot
@@ -7657,8 +7670,33 @@ def _remote_check(
         "check": "PASS" if passed else "FAIL", "exit": ran["exit_text"], "command": remote,
         "scope": "round", "changed": changed_digest(extra["SDLC_CHANGED"]),
         "tree": ran["ran_on"], "untracked": ran["unseen"], "seconds": ran["seconds"],
+        "build": build,
     })  # fmt: skip
     return 1 if code is None else code
+
+
+def _passed_already(root: Path, folder: Path, base: str, build: str | None) -> str | None:
+    """What already passed the code `build` as it stands, so `check` runs nothing (656), or None:
+    the newest build round's gate, its last attempt a PASS on this code (`_gate_state()`); else
+    the newest check, a PASS not yet spent on a round's gate, on this code by the command it would
+    be taken for, nothing untracked then staged since (`_check_stale()`'s rules). A row with no
+    `build` never stands, nor does a red run."""
+    built = build_round(folder)
+    if built:
+        gate, _ = run_state._gate_state(root, folder, built)
+        if gate and gate["current"] == "PASS":
+            return f"round {built}'s gate"
+    row, gated = newest_check(root, folder)
+    if row is None or gated or row.get("check") != "PASS" or build is None:
+        return None
+    if row.get("build") != build:
+        return None
+    key = "round_remote" if row.get("scope") == "round" else "check"
+    if row.get("command") != _base_command(root, base, key):
+        return None
+    if _untracked_count(root) != row.get("untracked"):
+        return None
+    return f"an earlier check ({row.get('at')}), which the round's snapshot takes as its gate"
 
 
 @memo_call
@@ -7676,7 +7714,9 @@ def cmd_check(root: Path, ident: str) -> int:
     `busy:` line on stderr (222 R14). A wait for a slot past `SLOT_WAIT` exits 1 (R12). Where a
     round gate would run `round_check` and the base branch names `round_remote`, that runs first
     (`_remote_check()`, 571), and runs alone but on its clean `REMOTE_FALLBACK_EXIT`; only when it
-    pays, by `check`'s own figure (`remote_pays()`, 575 R9), said on stderr once weighed."""
+    pays, by `check`'s own figure (`remote_pays()`, 575 R9), said on stderr once weighed. On code
+    the round's gate or an unspent green check already passed (`_passed_already()`, 656) it runs
+    nothing and writes no row, exiting 0 with why on stderr."""
     folder, refusal = find_change(root, ident)
     if refusal:
         return emit({"refusals": [refusal]}, 1)
@@ -7687,6 +7727,15 @@ def cmd_check(root: Path, ident: str) -> int:
     if command is None:
         why = "the base branch's .sdlc/config.toml has no [commands] check"
         return emit({"refusals": [why]}, 1)
+    _git_forget()
+    build = None
+    with suppress(OSError):
+        build = build_hash(root)
+    already = _passed_already(root, folder, base, build)
+    if already:
+        print(f"{folder.name}: this code already passed {already}; nothing ran", file=sys.stderr,
+              flush=True)  # fmt: skip
+        return 0
     cfg = load_config(root)[0]
     catch = cfg["park"]["exit"] is not None
     machine = cfg["machine"]
@@ -7707,7 +7756,7 @@ def cmd_check(root: Path, ident: str) -> int:
         if here:
             remote = None
     if remote is not None:
-        decided = _remote_check(root, folder, base, remote, extra, cfg)
+        decided = _remote_check(root, folder, base, remote, extra, cfg, build)
         if decided is not None:
             return decided
     taught: dict = {}
@@ -7761,7 +7810,7 @@ def cmd_check(root: Path, ident: str) -> int:
     _record_check(root, folder, {
         "check": "PASS" if passed else "FAIL",
         "exit": "timeout" if done is None else str(done.returncode), "command": command,
-        "scope": "full", "tree": tree, "untracked": unseen, "seconds": seconds,
+        "scope": "full", "tree": tree, "untracked": unseen, "seconds": seconds, "build": build,
     })  # fmt: skip
     return 1 if done is None else done.returncode
 
@@ -15160,16 +15209,22 @@ def cmd_open_seed(root: Path, seed: str) -> int:
         target.write_text(moved, encoding="utf-8", newline="\n")
         draft.unlink()
     # The sessions' start rows, vouched under the seed's folder, are vouched again under the
-    # change's, so its first new session can add to them (454 R5).
+    # change's, so its first new session can add to them (454 R5), before they move (656, as
+    # 654's `record_session_start()`): rows that couldn't be vouched stay behind, so the change
+    # starts with none rather than with rows its first session refuses.
     starts = folder / run_records.SESSION_STARTS
-    trusted = starts.read_text(encoding="utf-8") if vouched(main, folder, starts) else None
+    carried = False
+    if vouched(main, folder, starts):
+        with suppress(OSError):
+            trusted = starts.read_text(encoding="utf-8")
+            _vouch(main, change, change / run_records.SESSION_STARTS, trusted)
+            carried = True
     for rel in SEED_MOVES:
+        if rel == run_records.SESSION_STARTS and not carried:
+            continue
         if (folder / rel).is_file():
             (change / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.move(folder / rel, change / rel)
-    if trusted is not None:
-        with suppress(OSError):
-            _vouch(main, change, change / run_records.SESSION_STARTS, trusted)
     # The design notes go to the worktree's ignored `.sdlc/reports/`, where the change's later
     # spec runs read them, never into its folder, which is committed (486 R10). A rerun finds
     # them moved. The ones filed with the group's entries are in them, and go once they are there

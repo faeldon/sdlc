@@ -821,8 +821,10 @@ contract that `round_remote` checks what `round_check` does, and never exits 75 
 build. They are read from the base branch alone, and ship and the hand gate still run `check`.
 `factory.py check`, a builder's full run, tries `round_remote` first wherever a round gate would,
 when it pays by `check`'s own time, holding no more than its session's agent slot, and on its exit 75 runs `check` here. A green
-`factory.py check` with nothing edited since stands for the round's gate, whichever of the two it
-would run, its attempt marked `From: check`, and `Scope: round` when `round_remote` passed it. A factory landing's gate runs
+`factory.py check` with no code edited since (an edit in the change's own folder doesn't count)
+stands for the round's gate, whichever of the two it would run, its attempt marked `From: check`,
+and `Scope: round` when `round_remote` passed it; and a `check` on code that such a check or the
+round's gate already passed runs nothing. A factory landing's gate runs
 `check` too, but for a change alone on the base whose
 round gate passed on the tree that lands, but for the register and its own folder (the base moved
 by the register alone, no conflict resolved while stacking, no `[commands] build` due, and no path

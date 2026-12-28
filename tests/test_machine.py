@@ -1080,7 +1080,9 @@ def test_a_check_inside_an_agent_starts_past_a_gate_that_cannot(tmp_path, capfd,
         monkeypatch.setenv(factory.MACHINE_HELD, "1")
         assert factory.cmd_check(root, "008") == 0
         assert "checked" in capfd.readouterr().out
-        # The same check, its plan made as one outside an agent's makes it, waits behind the gate.
+        # The same check, its plan made as one outside an agent's makes it, waits behind the gate,
+        # on code edited since (656: code already passed runs nothing).
+        (root / "README.md").write_text("edited\n", encoding="utf-8")
         monkeypatch.setattr(
             factory.machine_pool, "_take_place", _not_strict(factory.machine_pool._take_place)
         )
@@ -1645,6 +1647,7 @@ def test_a_second_wait_adds_a_row_and_keeps_the_first(tmp_path, monkeypatch) -> 
     with _busy_for(root, 6, 0.6):
         STEPS["check"](root)
     first = (folder / factory.run_records.MACHINE_WAITS).read_text(encoding="utf-8")
+    (root / "README.md").write_text("edited\n", encoding="utf-8")  # 656: or nothing runs
     with _busy_for(root, 6, 0.6):
         STEPS["check"](root)
     text = (folder / factory.run_records.MACHINE_WAITS).read_text(encoding="utf-8")

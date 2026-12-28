@@ -494,9 +494,10 @@ build against the spec, and against the plan when there is one.
   since: `factory.py snapshot`, run after every builder report, takes it as the attempt, vouched as
   any is, with a `From: check, <seconds>s, ended <UTC time>` line where a gate's `Seconds:` and
   `Waited:` stand, so its time, already the builder's, is counted once. It satisfies a
-  `round_check` round too, as a full attempt. Any path that differs since voids it, but for the
-  change's own `build/`, `runs/` and `decisions.md`, which the script and you write in between; so
-  does a file staged since, a later red `check`, a gate run since, or a new `[commands] check` on
+  `round_check` round too, as a full attempt. Any change since to the code the round's gate judges
+  (`build_hash()`, 644) voids it, but nothing in the change's own folder (its `plan.md`, `notes.md`
+  and `checks.md` included, 656; a check recorded before 656, by its tree, voids for any path but
+  the folder's `build/`, `runs/` and `decisions.md`); so does a file staged since, a later red `check`, a gate run since, or a new `[commands] check` on
   the base branch, and the gate then runs as it would have. What `snapshot` prints says which
   (`gate`). No landing or patch round's gate is ever taken from one. The check ran in the session
   that called it, so a variable that session set reached the host's command; the `From:` line says
@@ -846,8 +847,10 @@ build against the spec, and against the plan when there is one.
   pays, holding
   an agent's weight less the same, and runs `check` here only on the remote's clean exit 75.
   Once it ends, the script adds one row to the records ledger: its verdict by the gate's own
-  rule, the tree it ran on and its scope. A green one with nothing edited since is taken as the
-  round's gate (`From: check`, above), so a run made last costs no second one.
+  rule, the tree it ran on, the code it ran on (`build_hash()`) and its scope. A green one with
+  no code edited since is taken as the round's gate (`From: check`, above), so a run made once the
+  code is done costs no second one; and a `check` on code that such a check, or the round's own
+  gate, already passed runs nothing, exits 0 and says why on stderr, writing no row (656).
 - **Proved before it is handed back.** Before each report the builder breaks the code each new
   requirement's test covers, sees that test fail on its assertion, puts the code back and runs it
   green again, citing only the green run; and it `git grep`s the docs for every count or list its

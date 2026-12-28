@@ -76,11 +76,13 @@ machine, holding no more than your session's share, and runs the check here only
 couldn't run. Run it in the foreground with your shell tool's longest timeout; never a bare
 `[commands] check` or the test runner with no test named.
 
-A green `check` with no edit after it is taken as the round's gate: once you have reported, the
-script records it in `build/round-N.gate.md` (`From: check`) and the gate doesn't run again. Any
-edit after it voids it, `plan.md`, `notes.md` and `checks.md` included, as does staging a file, and
-the gate then runs as it would have; a red `check` counts for nothing. So when you want a full run,
-run it last, once everything but your report is written.
+A green `check` with no code edited after it is taken as the round's gate: once you have reported,
+the script records it in `build/round-N.gate.md` (`From: check`) and the gate doesn't run again.
+An edit to the code after it voids it, as does staging a file, and the gate then runs as it would
+have; an edit in the change's folder (`plan.md`, `notes.md`, `checks.md`, your report) leaves it
+good. A red `check` counts for nothing. A `check` on code that a green check or the round's gate
+already passed runs nothing and says so. So when you want a full run, run it once the code is
+done.
 
 Other builds share this machine. Keep what you run within your share of it, the number of cores
 your session is told in `SDLC_CPUS`: a test runner's workers, or a build's jobs, no more than
@@ -265,7 +267,7 @@ Before any reviewer reads your build, `factory.py` runs the repo's gate on it it
 branch's `[commands] check` (or its `[commands] round_check` when set, the attempt marked
 `Scope: round`), and records each attempt in
 `.sdlc/work/NNN-slug/build/round-N.gate.md`. That file is the gate's record. A green run of the
-`check` command, with nothing edited since, is recorded there in the gate's place (`From: check`);
+`check` command, with no code edited since, is recorded there in the gate's place (`From: check`);
 any other run of yours is a check along the way. When it is red, the supervisor resumes you naming that file: fix what its
 output shows, in the change's code (never the gate's own config), and report as you would any round.
 Your report is added to the round's, and the gate runs again. Two fixes a round; a third red gate

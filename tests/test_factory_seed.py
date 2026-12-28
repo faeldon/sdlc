@@ -966,12 +966,38 @@ def test_seed_spend_is_counted_in_the_change(tmp_path, capsys, monkeypatch) -> N
     assert code == 0, out
     tree, change = _change_of(root, out["change"])
     assert {rel: (change / rel).read_bytes() for rel in moved} == moved
+    starts = change / factory.run_records.SESSION_STARTS
+    assert factory.vouched(tree, change, starts), "656: carried as a record the script wrote"
     _run(capsys, factory.cmd_write_spec, tree, out["change"][:3])
     for stage in ("design", "build"):
         _run(capsys, factory.cmd_stage, tree, out["change"][:3], stage)
     code, staged = _run(capsys, factory.cmd_stage, tree, out["change"][:3], "test")
     assert code == 0 and staged["cost"]["runs"] == 2, staged
     assert staged["cost"]["by_role"] == {"spec-writer": 0.5}
+
+
+@needs_uv
+def test_open_seed_carries_no_session_rows_it_couldnt_vouch(tmp_path, capsys, monkeypatch) -> None:
+    """656: the sessions' start rows are vouched under the change before they move; a vouch that
+    fails leaves them behind, so the change starts with none, never with rows it refuses."""
+    root, folder = _seeded(tmp_path, capsys)
+    monkeypatch.setattr(factory, "_claude", Session())
+    _run(capsys, factory.cmd_seed_spec, root, IDEA, None, False)
+    _run(capsys, factory.cmd_seed_start, root, IDEA, "build")
+    assert (folder / factory.run_records.SESSION_STARTS).is_file()
+    vouch = factory._vouch
+
+    def refused(main, owner, path, text):
+        if path.name == factory.run_records.SESSION_STARTS.name:
+            raise OSError("ledger full")
+        return vouch(main, owner, path, text)
+
+    monkeypatch.setattr(factory, "_vouch", refused)
+    code, out = _run(capsys, factory.cmd_open_seed, root, IDEA)
+    assert code == 0, out
+    _, change = _change_of(root, out["change"])
+    assert not (change / factory.run_records.SESSION_STARTS).exists()
+    assert (change / "runs" / "spec-writer.sessions").is_file(), "the rest still moves"
 
 
 @needs_uv
