@@ -1369,6 +1369,69 @@ def test_a_third_red_gate_in_a_round_is_a_stop(tmp_path, capsys) -> None:
     assert any("the gate failed 3 times in round 1: exit 3" in p for p in out["problems"])
 
 
+def test_a_passed_gate_stays_current_while_only_the_change_folder_moves(tmp_path, capsys) -> None:
+    """644: rewriting the round's report, or any file in the change's own folder, leaves a passed
+    gate current, so the round goes to review, not to the gate again."""
+    root = _change(tmp_path)
+    _gate_config(root, "true")
+    folder = root / ".sdlc" / "work" / NAME
+    (root / "README.md").write_text("built\n", encoding="utf-8")
+    _build_report(root, 1)
+    code, out = _gate(root, capsys)
+    assert (code, out["verdict"]) == (0, "PASS"), out
+    assert _verdicts(root, capsys)["next"] == "review"
+    report = folder / "build" / "round-1.md"
+    report.write_text(report.read_text(encoding="utf-8") + "\nMended.\n", encoding="utf-8")
+    (folder / "notes.md").write_text("- [ ] later\n", encoding="utf-8")
+    out = _verdicts(root, capsys)
+    assert out["next"] == "review" and out["gate"]["current"] == "PASS", out
+
+
+@pytest.mark.parametrize("edit", ["edited", "added", "removed"])
+def test_a_code_edit_after_a_passed_gate_gates_again_unsnapshotted(tmp_path, capsys, edit):
+    """644: any edit to a path that can land, with no snapshot after it, makes the gate due."""
+    root = _change(tmp_path)
+    _gate_config(root, "true")
+    (root / "README.md").write_text("built\n", encoding="utf-8")
+    (root / "kept.txt").write_text("kept\n", encoding="utf-8")
+    _build_report(root, 1)
+    code, out = _gate(root, capsys)
+    assert (code, out["verdict"]) == (0, "PASS"), out
+    if edit == "edited":
+        (root / "README.md").write_text("built again\n", encoding="utf-8")
+    elif edit == "added":
+        (root / "other.txt").write_text("new\n", encoding="utf-8")
+    else:
+        (root / "kept.txt").unlink()
+    out = _verdicts(root, capsys)
+    assert out["next"] == "gate" and out["gate"]["current"] is None, out
+
+
+def test_a_red_gate_is_gated_again_after_a_fix_that_edits_no_code(tmp_path, capsys) -> None:
+    """644: a red gate stays current only while its report stands too, so a fix that only reports
+    (a flaky check, say) is gated again rather than sent back to fix forever."""
+    root = _change(tmp_path)
+    _gate_config(root, "exit 3")
+    _build_report(root, 1)
+    _gate(root, capsys)
+    assert _verdicts(root, capsys)["next"] == "fix"
+    _fixed(root)
+    out = _verdicts(root, capsys)
+    assert out["next"] == "gate" and out["gate"]["current"] is None, out
+
+
+def test_a_gate_that_edits_the_tree_is_a_fix_not_a_rerun(tmp_path, capsys) -> None:
+    """644: a red attempt's build is the tree as the gate left it, so a gate that wrote into a
+    landable path sends the builder to fix it, never straight back to the gate on that edit."""
+    root = _change(tmp_path)
+    _gate_config(root, "printf more >> README.md")
+    _build_report(root, 1)
+    code, out = _gate(root, capsys)
+    assert code == 1 and out["tree"] == "changed: README.md", out
+    out = _verdicts(root, capsys)
+    assert out["next"] == "fix" and out["gate"]["current"] == "FAIL", out
+
+
 def test_a_gate_that_changes_the_tree_or_runs_too_long_fails(tmp_path, capsys, monkeypatch):
     """R2: PASS only on exit 0, within the timeout, with the tree as the gate found it."""
     root = _change(tmp_path)
@@ -2189,7 +2252,7 @@ def test_a_green_check_is_taken_as_the_rounds_gate(tmp_path, capfd) -> None:
     [row] = _check_rows(root)
     [attempt] = _attempts(root)
     assert (attempt["verdict"], attempt["exit"], attempt["command"]) == ("PASS", "0", command)
-    assert attempt["build"] == factory.build_hash(folder, 1)
+    assert attempt["build"] == factory.build_hash(root)
     assert (attempt["scope"], attempt["worktree"]) == ("full", row["tree"])
     assert (attempt["untracked"], attempt["source"]) == (1, "check")
     text = record.read_text(encoding="utf-8")
@@ -2294,7 +2357,8 @@ def test_only_the_newest_run_counts(tmp_path, capfd, since) -> None:
 
 
 def test_a_check_is_taken_once(tmp_path, capfd) -> None:
-    """559 R9: a check already taken is spent: a report added to since, a new build, is gated."""
+    """559 R9, 644: a check already taken is spent, never taken twice; a report added to since
+    leaves its pass current, and a code edit since is gated."""
     root = _change(tmp_path)
     _gate_config(root, "true")
     _checked(root, capfd)
@@ -2302,7 +2366,9 @@ def test_a_check_is_taken_once(tmp_path, capfd) -> None:
     assert _snapped(root, capfd)["gate"]["taken"] is True
     _fixed(root)
     assert _snapped(root, capfd)["gate"]["taken"] is False
-    assert len(_attempts(root)) == 1 and _verdicts(root, capfd)["next"] == "gate"
+    assert len(_attempts(root)) == 1 and _verdicts(root, capfd)["next"] == "review"
+    (root / "README.md").write_text("edited after\n", encoding="utf-8")
+    assert _verdicts(root, capfd)["next"] == "gate"
 
 
 def test_a_check_after_a_red_gate_is_the_next_attempt(tmp_path, capfd) -> None:

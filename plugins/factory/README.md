@@ -469,8 +469,14 @@ build against the spec, and against the plan when there is one.
   rebases and gates it again.
 - **Gated by the script, before any reviewer.** After each builder report, `factory.py gate` runs
   the base branch's `[commands] check` in the change's worktree, never the change's own config, and
-  records each attempt in `build/round-<N>.gate.md`. With `[commands] round_check` set beside
-  `check` on the base branch, a build round runs that instead, a narrower check told the round's
+  records each attempt in `build/round-<N>.gate.md`. An attempt's `Build:` is a digest of every
+  path the change can land, as it stands, never its own folder: a passed gate stays current while
+  that holds, so a mend, an answer or a direction that rewrites the builder's report but edits no
+  code is not gated again, and any edit to a landable path is, snapshotted or not. A red
+  attempt's `Build:` is the tree as the gate left it, with the builder's report taken in as well,
+  so a fix is always gated again, and an edit the gate made is the builder's to fix (644).
+  With `[commands] round_check` set beside `check` on the base branch, a build round runs that
+  instead, a narrower check told the round's
   changed paths (`SDLC_CHANGED`) and merge base (`SDLC_FORK`), its attempt marked `Scope: round`;
   a path holding a newline, a list past 16 KB or no merge base runs `check`. With `[commands]
   round_remote` beside `round_check`, that round check run elsewhere runs first when it pays (below),
@@ -1005,7 +1011,7 @@ you shows in Needs you on the board and in `/sdlc:status`.
 | `upgrade` | `build` | `factory.py upgrade`, run on your `upgrade to Tier 2` answer | you |
 | `spec` | `plan` or `design` | your yes to the upgraded change's spec | you |
 | `parked` | `build` | its retry, when the gate runs again; its deadline, a `stop` | `[park] deadline` (60 minutes, at most a day) |
-| `direct` | `build` | the builder's report on your direction, or on an answer it asked again, filed where a `decided` one goes and gated again | `AGENT_TIMEOUT` |
+| `direct` | `build` | the builder's report on your direction, or on an answer it asked again, filed where a `decided` one goes and gated again when it edits a landable path | `AGENT_TIMEOUT` |
 | `precheck` | `build` | `factory.py precheck <NNN>`, which the supervisor or autopilot runs once the decision is in, for a change with a `checks.md`: its acceptance checks run when every command is on the read-only list, else held, an attempt recorded either way on the build as it stands, one that ran out of time as timed out | each check's own run; the loop names it until an attempt is recorded |
 | `handback` | `build` | `factory.py stage <NNN> test`, which the supervisor or autopilot runs once the decision is in; like every `stage`, it makes only a move `STAGE_LIFECYCLE` declares, never one back from `shipped` or `dropped` | the next step taken: the loop names it until it runs |
 | `done` | `test` | nothing: the run has handed the change back | terminal |

@@ -751,14 +751,20 @@ def read_gate(folder: Path, n: int) -> dict | None:
 def _gate_state(root: Path, folder: Path, built: int) -> tuple[dict | None, str | None]:
     """The gate as it stands for round `built`'s build, or None and why there is no gate: the
     command, its fails so far this round, and the last attempt's verdict when it ran on this
-    build exactly (`current`), else None, which calls for a fresh attempt."""
+    build exactly (`current`), else None, which calls for a fresh attempt: the code as it stands
+    (`factory.build_hash()`, 644), and for a red one the round's report too, so a fix is always
+    gated again."""
     base = factory._base(root)
     command = factory._base_check(root, base) if base else None
     if command is None:
         return None, "the base branch's .sdlc/config.toml has no [commands] check"
     record = read_gate(folder, built) or {"attempts": [], "fails": 0}
     last = record["attempts"][-1] if record["attempts"] else None
-    now = factory.build_hash(folder, built)
-    current = last["verdict"] if last and last["build"] == now else None
+    current = None
+    if last:
+        red = last["verdict"] != "PASS"
+        report = factory.round_report(folder, built) if red else None
+        if last["build"] == factory.build_hash(root, report):
+            current = last["verdict"]
     out = {"command": command, "round": built, "fails": record["fails"], "current": current}
     return out | {"exit": last["exit"] if last else None}, None

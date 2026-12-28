@@ -339,8 +339,8 @@ def _gate(root, capsys) -> tuple[int, dict]:
 
 
 def _fixed(root: Path, n: int = 1) -> None:
-    """What a fix does to the round's report: added to, so `build_hash()`, over the report and the
-    snapshot together, reads the build as a new one."""
+    """What a fix does to the round's report: added to, so a red attempt's `build_hash()`, which
+    takes the report in, no longer matches and the fix is gated again with no code edit (644)."""
     report = root / ".sdlc" / "work" / NAME / "build" / f"round-{n}.md"
     report.write_text(report.read_text(encoding="utf-8") + "\nFixed it.\n", encoding="utf-8")
 

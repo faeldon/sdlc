@@ -5593,14 +5593,23 @@ def gate_path(folder: Path, n: int) -> Path:
     return folder / "build" / f"round-{n}.gate.md"
 
 
-def build_hash(folder: Path, n: int) -> str:
-    """Round `n`'s build as the gate judges it: its report and its snapshot together. A fix adds
-    to the report and is snapshotted again, so it is always a new build, gated again."""
+def build_hash(root: Path, report: Path | None = None) -> str:
+    """The build a round's gate judges (644): every path the change can land, as it stands now
+    (`_landing_hashes()`, the snapshot's rule), never its folder, so a rewritten report or note
+    leaves a passed gate current while an edit no snapshot followed still makes it due. A red
+    attempt's build takes in the round's `report` too, so a fix that edits no code (a flaky
+    check) is gated again, never sent to fix without end."""
+    base = _base(root)
     digest = hashlib.sha256()
-    for path in (folder / "build" / f"round-{n}.md", snapshot_path(folder, n)):
-        digest.update(path.read_bytes() if path.is_file() else b"")
-        digest.update(b"\0")
+    for p, h in sorted((_landing_hashes(root, base) if base else {}).items()):
+        digest.update(f"{h}  {p}\n".encode())
+    if report is not None:
+        digest.update(b"\0" + (report.read_bytes() if report.is_file() else b""))
     return digest.hexdigest()[:16]
+
+
+def round_report(folder: Path, n: int) -> Path:
+    return folder / "build" / f"round-{n}.md"
 
 
 def land_gate_path(folder: Path, n: int) -> Path:
@@ -6296,7 +6305,7 @@ def take_check(root: Path, folder: Path, n: int, base: str) -> dict | None:
         unseen += f"Changed: {row['changed']}\n"
     lines = (
         f"Command: {row['command']}\n{scope}Worktree: {row['tree']}\n{unseen}"
-        f"Build: {build_hash(folder, n)}\nExit: {row['exit']}\nPython: {row['python']}\n"
+        f"Build: {build_hash(root)}\nExit: {row['exit']}\nPython: {row['python']}\n"
         f"From: check, {row['seconds']}s, ended {row['at']}\nTree: unchanged\n"
     )
     tail = "    its output went to the session that ran the check\n"
@@ -7863,7 +7872,7 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
         why = f"the base branch's .sdlc/config.toml has no [commands] {key}"
         return emit({"refusals": [why]}, 1)
     scope, fallback, extra, rest, ran_on, unseen, leaks = "full", None, None, None, None, 0, []
-    bisects = None
+    bisects, report = None, None
     if patch:
         # A patch round's gate (456 R12): `round_check`, told the paths that differ from the
         # round's `BASE-TREE`, else `check`; its build the round's own diff.
@@ -7920,7 +7929,8 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
         n = build_round(folder)
         if n == 0:
             return emit({"refusals": ["no builder report yet: build/round-1.md comes first"]}, 1)
-        path, built = gate_path(folder, n), build_hash(folder, n)
+        path, built = gate_path(folder, n), build_hash(root)
+        report = round_report(folder, n)
         if why := _unvouched_refusal(root, folder, path):
             return emit({"change": folder.name, "refusals": [why]}, 1)
     cfg = load_config(root)[0]
@@ -8022,6 +8032,9 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
     if busy and not changed:
         return parking._gate_busy(root, folder, n, busy, cfg, land)
     verdict = "PASS" if code == 0 and not changed else "FAIL"
+    if verdict == "FAIL" and report is not None:
+        # 644: as the gate left the tree, so an edit it made is the builder's to fix.
+        built = build_hash(root, report)
     # Checked again after the slot wait and the run, before the earlier record is read: one
     # rewritten by hand meanwhile would be vouched along with this attempt.
     if why := _unvouched_refusal(root, folder, path):

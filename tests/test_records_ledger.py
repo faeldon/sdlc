@@ -159,7 +159,7 @@ def test_no_writer_appends_to_an_unvouched_record(tmp_path, capsys) -> None:
     folder = root / ".sdlc" / "work" / NAME
     record = folder / "build" / "round-1.gate.md"
     record.parent.mkdir(exist_ok=True)
-    forged = FORGED.format(build=factory.build_hash(folder, 1))
+    forged = FORGED.format(build=factory.build_hash(root))
     record.write_text(forged, encoding="utf-8", newline="\n")
     code, out = _gate(root, capsys)
     assert (

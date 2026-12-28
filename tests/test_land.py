@@ -3686,7 +3686,7 @@ def test_land_refuses_a_hand_written_record(tmp_path, capsys, record) -> None:
         assert factory.landing._accept_state(tree, folder) == "PASS", "it reads as green"
     else:
         rel = "build/round-1.gate.md"
-        _forge(folder / rel, "GATE", factory.build_hash(folder, 1))
+        _forge(folder / rel, "GATE", factory.build_hash(tree))
     head = _git(tree, "rev-parse", "HEAD")
     code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
     assert (code, out["state"]) == (1, "refused"), out
