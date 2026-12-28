@@ -29,15 +29,6 @@ Severity: low
 Paths: tests/test_machine.py, tests/test_release_pull_request.py
 Theme: tests
 
-## [2026-12-28-7] [idea] check.sh runs its static budget and shape tests first
-
-The skill budgets, AGENTS.md's 100 columns and map, and shard coverage read only files, yet a
-change rebased past one of them pays a full gate (about 10 m) and a bisect to learn it. Run them
-as one --static step, about 1.5 s, before the remote or local suite, under a guard test that keeps
-the set static and small, with its own exit so a gate record never says the remote ran it.
-Theme: gates
-Raised 2026-12-28.
-
 ## [2026-12-28-8] [bug] An acceptance check passes on its last line's exit alone
 
 `sdlc.py accept` runs each check through `sh -c` with no errexit, so a check of several lines passes
