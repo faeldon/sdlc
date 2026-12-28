@@ -71,3 +71,12 @@ landing should leave out a nit whose finding a done patch round names.
 Severity: low
 Paths: plugins/factory/scripts/factory.py, plugins/factory/scripts/landing.py
 Theme: factory
+
+## [2026-12-28-30] [idea] The register drawer shows by default only the seeds nothing has taken
+
+When the board's Seeds button counts N open seeds, opening the register should show exactly those
+N: a default filter, "Not taken", listing only the entries no open change or seed draft holds,
+its count equal to the button's. Entries a change or a draft holds (a nit taken in, a seed in a
+draft's group) show under All, marked with what holds them and with no command to start them.
+Theme: board
+Raised 2026-12-28.
