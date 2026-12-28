@@ -3352,6 +3352,28 @@ def test_a_landing_card_names_the_review_it_left_out(repo) -> None:
 
 
 @pytest.mark.portable
+def test_a_closed_landing_card_keeps_the_review_it_left_out(repo) -> None:
+    """659: the left-out names `land-verdicts --record` writes outlast `land --close`'s own step,
+    written by the factory's own writers, so the card's `review` row still names them, the reason
+    its title, after the close; a landing that left nothing out shows plain `review`."""
+    why = "a full-depth behaviour review passed round 1, the rebase was clean and the gate green"
+    for name, left_out in (("030-draft-land", [{"role": "behaviour", "why": why}]),
+                           ("031-other-land", [])):  # fmt: skip
+        folder = _landing_at(repo, "gate", name=name)
+        (folder / "reviews" / "land-1").mkdir(parents=True)
+        if left_out:
+            factory.landing.record_left_out(repo, folder, left_out)
+        factory._record_land(repo, folder, "close")
+    steps = {n: next(s for s in _cards(repo)[n]["progress"]["steps"] if s["name"] == "review")
+             for n in ("030-draft-land", "031-other-land")}  # fmt: skip
+    assert (steps["030-draft-land"]["label"], steps["030-draft-land"].get("title")) == (
+        "review, left out behaviour",
+        f"behaviour: {why}",
+    )
+    assert steps["031-other-land"]["label"] == "review" and "title" not in steps["031-other-land"]
+
+
+@pytest.mark.portable
 def test_a_landing_before_its_commit_is_tracked_in_landing(repo) -> None:
     """133, 145 R15: a landing at its first step, before its commit, shows in Landing."""
     _landing_at(repo, "ship", stage="test", rnd=None, moves=0)

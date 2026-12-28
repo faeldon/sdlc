@@ -1,0 +1,13 @@
+{"step": "command", "kind": "agent", "since": "2026-12-28T09:42:33Z", "until": "2026-12-28T09:42:38Z", "pool": 5.0, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-28T09:43:24Z", "until": "2026-12-28T09:48:04Z", "pool": 280.8, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-28T09:48:10Z", "until": "2026-12-28T09:51:15Z", "pool": 185.5, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-28T09:51:33Z", "until": "2026-12-28T09:56:18Z", "pool": 285.8, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-28T09:58:18Z", "until": "2026-12-28T10:03:14Z", "pool": 295.9, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-28T10:03:59Z", "until": "2026-12-28T10:09:01Z", "pool": 301.4, "memory": 0.0, "took": false}
+{"step": "command", "kind": "agent", "since": "2026-12-28T10:09:03Z", "until": "2026-12-28T10:12:39Z", "pool": 215.9, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-28T10:12:46Z", "until": "2026-12-28T10:13:26Z", "pool": 40.1, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-28T10:13:31Z", "until": "2026-12-28T10:13:36Z", "pool": 5.0, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-28T10:15:45Z", "until": "2026-12-28T10:20:46Z", "pool": 300.9, "memory": 0.0, "took": false}
+{"step": "command", "kind": "agent", "since": "2026-12-28T10:20:51Z", "until": "2026-12-28T10:22:47Z", "pool": 115.3, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-28T10:20:49Z", "until": "2026-12-28T10:22:50Z", "pool": 120.4, "memory": 0.0, "took": true}
+{"step": "precheck", "kind": "accept", "since": "2026-12-28T10:35:46Z", "until": "2026-12-28T10:36:07Z", "pool": 20.1, "memory": 0.0, "took": true}

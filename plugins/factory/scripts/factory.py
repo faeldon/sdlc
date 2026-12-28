@@ -2312,11 +2312,15 @@ def build_question(start: dict, check: str | None, sensitive: list[str]) -> str:
 
 def skips_clause(light: dict) -> str:
     """What the build question's light parenthesis adds after its rounds where the run's builder
-    may skip any of the light panel (569 R13): which, and on what word; nothing with none."""
+    may skip any of the light panel (569 R13): which, and on what word, one reviewer named singly
+    as `skip_part()` names it (659); nothing with none."""
     skippable = light.get("skippable") or []
     if not skippable:
         return ""
-    return f", less any of {_listed(skippable)} its builder's first report skips with a reason"
+    said = "its builder's first report skips"
+    if len(skippable) == 1:
+        return f", less the {skippable[0]} reviewer, if {said} it with a reason"
+    return f", less any of {_listed(skippable)} {said} with a reason"
 
 
 def run_clauses(start: dict, check: str | None, sensitive: list[str]) -> str:
@@ -2387,7 +2391,13 @@ def build_preview(
     )
     light = start["light"]
     skippable = (light.get("skippable") or []) if sensitive else []
-    less = f", less any of {_listed(skippable)} its builder skips" if skippable else ""
+    less = (
+        f", less the {skippable[0]} reviewer, if its builder skips it"
+        if len(skippable) == 1
+        else f", less any of {_listed(skippable)} its builder skips"
+        if skippable
+        else ""
+    )
     rounds = (
         f"Rounds: full, up to {start['rounds']} ({_listed(start['reviewers'])}); light, up to "
         f"{light['rounds']} ({_listed(light['reviewers'])}{less})"

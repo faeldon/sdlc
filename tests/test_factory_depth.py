@@ -415,9 +415,9 @@ def test_the_build_question_names_the_base_branch_s_gate_and_light_depth(tmp_pat
         f"Run the factory on {NAME}: the builder plans and builds it, the base branch's gate "
         "./check.sh runs on each build before any reviewer (up to 2 fixes a round), code, "
         "security, test and behaviour review it in up to 3 rounds (or code and behaviour in up "
-        "to 2 rounds, less any of behaviour its builder's first report skips with a reason, plus "
-        "one docs-only round when the last keeps only doc changes, when the diff touches no "
-        "sensitive path), " + TAIL
+        "to 2 rounds, less the behaviour reviewer, if its builder's first report skips it with a "
+        "reason, plus one docs-only round when the last keeps only doc changes, when the diff "
+        "touches no sensitive path), " + TAIL
     )
     (root / ".sdlc" / "config.toml").write_text('[commands]\ncheck = "true"\n', encoding="utf-8")
     assert "gate ./check.sh runs" in _question(root, capsys), "the change's own copy never counts"
@@ -475,8 +475,8 @@ def test_the_build_question_carries_on_an_upgraded_run(tmp_path, capsys) -> None
         f"Write this spec and carry on {NAME}'s factory run as Tier 2: the builder, resumed, "
         "builds round 2 to it, with no gate configured, code, security, "
         "test and behaviour review it in up to 3 more rounds (or code and behaviour in up "
-        "to 2 rounds, less any of behaviour its builder's first report skips with a "
-        "reason, plus one docs-only round when the last keeps only doc changes, when the "
+        "to 2 rounds, less the behaviour reviewer, if its builder's first report skips it "
+        "with a reason, plus one docs-only round when the last keeps only doc changes, when the "
         "diff touches no sensitive path), an arbiter weighs each round's "
         "findings, the approver decides, its acceptance checks run before stage: test when "
         "every command is on the read-only list, at most 29 more agent runs, agents in auto, all "
@@ -520,8 +520,8 @@ def test_start_build_previews_the_run(tmp_path, capsys) -> None:
     assert lines[0] == "Gate: ./check.sh, on each build before any reviewer (up to 2 fixes a round)"
     assert lines[1] == (
         "Rounds: full, up to 3 (code, security, test and behaviour); light, up to 2 "
-        "(code and behaviour, less any of behaviour its builder skips), plus one docs-only "
-        "round; at most 29 agent runs"
+        "(code and behaviour, less the behaviour reviewer, if its builder skips it), plus one "
+        "docs-only round; at most 29 agent runs"
     )
     for at, level in ((2, "full"), (3, "light")):
         assert lines[at] == _models_line(level, out)
@@ -917,8 +917,8 @@ def test_the_build_question_omits_the_docs_round_when_light_rounds_equal_full(tm
     _on_base(root, "rounds = 2\n")
     out = _preview(root, capsys)
     assert (
-        "(or code and behaviour in up to 2 rounds, less any of behaviour its builder's first "
-        "report skips with a reason, when the diff touches no" in out["details"]
+        "(or code and behaviour in up to 2 rounds, less the behaviour reviewer, if its builder's "
+        "first report skips it with a reason, when the diff touches no" in out["details"]
     )
     assert "docs-only" not in out["details"] and "docs-only" not in out["preview"]
     # With no sensitive list, at the defaults' `[light] rounds` below `rounds`: only that rule
@@ -1206,14 +1206,38 @@ def test_the_build_question_names_what_the_builder_may_skip(tmp_path, capsys) ->
     config = '[commands]\ncheck = "./check.sh"\n\n[review]\nsensitive = ["src/auth/"]\n'
     root = _change(tmp_path / "default", 1, "plan", config=config)
     assert (
-        "(or code and behaviour in up to 2 rounds, less any of behaviour its builder's first "
-        "report skips with a reason, plus one docs-only round" in _question(root, capsys)
+        "(or code and behaviour in up to 2 rounds, less the behaviour reviewer, if its builder's "
+        "first report skips it with a reason, plus one docs-only round" in _question(root, capsys)
     )
     root = _change(tmp_path / "host", 1, "plan", config=config)
     _on_base(root, '[light]\nreviewers = ["code", "behaviour"]\n')
     said = _question(root, capsys)
     assert "(or code and behaviour in up to 2 rounds, plus one docs-only round" in said, said
-    assert "less any of" not in said and "less any of" not in _preview(root, capsys)["preview"]
+    assert ", less " not in said and ", less " not in _preview(root, capsys)["preview"]
+
+
+def test_the_build_question_names_one_skippable_reviewer_singly(tmp_path, capsys) -> None:
+    """659: one skippable reviewer is named singly in the question and its preview, as the
+    builder's prompt names it; several read `less any of …` as before."""
+    config = '[commands]\ncheck = "./check.sh"\n\n[review]\nsensitive = ["src/auth/"]\n'
+    out = _preview(_change(tmp_path, 1, "plan", config=config), capsys)
+    assert (
+        "(or code and behaviour in up to 2 rounds, less the behaviour reviewer, if its builder's "
+        "first report skips it with a reason, plus one docs-only round" in out["details"]
+    ), out["details"]
+    assert (
+        "(code and behaviour, less the behaviour reviewer, if its builder skips it)"
+        in (out["preview"])
+    ), out["preview"]
+    assert "less any of" not in out["details"] and "less any of" not in out["preview"]
+    several = {"skippable": ["test", "behaviour"]}
+    assert factory.skips_clause(several) == (
+        ", less any of test and behaviour its builder's first report skips with a reason"
+    )
+    assert factory.skips_clause({"skippable": ["behaviour"]}) == (
+        ", less the behaviour reviewer, if its builder's first report skips it with a reason"
+    )
+    assert factory.skips_clause({"skippable": []}) == ""
 
 
 def test_the_run_digest_holds_what_the_builder_may_skip(tmp_path) -> None:
@@ -1272,7 +1296,7 @@ def test_the_light_depth_runs_no_test_review(tmp_path, capsys) -> None:
         assert factory.light_reviewers(cfg, tier) == ["code", "behaviour"], tier
         assert factory.skippable_reviewers(cfg, tier) == ["behaviour"], tier
         said = _question(root, capsys)
-        assert "(or code and behaviour in up to 2 rounds, less any of behaviour its" in said, said
+        assert "(or code and behaviour in up to 2 rounds, less the behaviour reviewer" in said, said
 
 
 def test_a_host_s_light_list_keeps_its_test_reviewer(tmp_path, capsys) -> None:

@@ -826,18 +826,20 @@ def test_a_parent_that_fails_while_waiting_stops_the_child(tmp_path, monkeypatch
 needs_uv = pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv, as the skills do")
 
 
-def _repo(tmp_path: Path, check: str | None = None, light: bool = False) -> Path:
+def _repo(tmp_path: Path, check: str | None = None, light: bool = True) -> Path:
     """A scratch host on `main`; with `check`, its base branch names that `[commands] check`; with
-    `light`, it lists a sensitive path no change here touches, so a run reviews at the light depth
-    (`LIGHT_LISTED`)."""
+    `light`, as most real runs are, it lists a sensitive path no change here touches, so a run
+    reviews at the light depth (`LIGHT_LISTED`); a test that needs the full depth passes
+    `light=False`."""
     root = tmp_path / "host"
     root.mkdir()
     (root / "README.md").write_text("one\ntwo\nthree\n", encoding="utf-8", newline="\n")
     (root / ".gitignore").write_text(".claude/worktrees/\n", encoding="utf-8", newline="\n")
     (root / ".sdlc" / "work").mkdir(parents=True)
     (root / INBOX).write_text(REGISTER, encoding="utf-8", newline="\n")
-    config = f"[commands]\ncheck = {json.dumps(check)}\n" if check is not None else ""
-    config += LIGHT_LISTED if light else ""
+    # The listing first, so a test appending a `[commands]` key after it still lands there.
+    config = LIGHT_LISTED.lstrip("\n") + "\n" if light else ""
+    config += f"[commands]\ncheck = {json.dumps(check)}\n" if check is not None else ""
     if config:
         (root / ".sdlc" / "config.toml").write_text(config, encoding="utf-8", newline="\n")
     _git(root, "init", "-q", "-b", "main")
@@ -1032,10 +1034,10 @@ def ejecting(monkeypatch) -> None:
 
 
 def _three(
-    tmp_path: Path, check: str | None = None, n: int = 3, light: bool = False
+    tmp_path: Path, check: str | None = None, n: int = 3, light: bool = True
 ) -> tuple[Path, list[Path]]:
     """A host with three ready changes (or the first `n`), each editing a file of its own; with
-    `light`, each reviewed at the light depth (`_repo()`)."""
+    `light`, the default, each reviewed at the light depth (`_repo()`)."""
     root = _repo(tmp_path, check, light)
     slugs = ("aa", "bb", "cc")[:n]
     trees = [_ready(root, slug, {f"{slug}.txt": f"{slug}\n"}) for slug in slugs]
@@ -1356,7 +1358,7 @@ def test_a_green_train_of_three_gates_once(tmp_path, capsys, monkeypatch) -> Non
     `READING_GIT_BOUND`, under half what they started before the memo. 326 R6: the git calls
     `land`, `gate --land` and `land --close` start in process over it stay within
     `STEP_GIT_BOUND`. One drive serves all four (416)."""
-    root, trees = _three(tmp_path, check="true", light=True)
+    root, trees = _three(tmp_path, check="true")
     _begin(root, capsys)
     calls = git_calls(monkeypatch)
     spans = _counted_readings(monkeypatch, calls)
@@ -1475,7 +1477,7 @@ def test_a_red_tip_ejects_the_change_at_fault(tmp_path, capsys) -> None:
 @pytest.mark.usefixtures("ejecting")
 def test_a_kept_landing_change_ejects_only_its_change(tmp_path, capsys) -> None:
     """R8: a landing review that keeps a change in change 2 ejects change 2 alone; 1 and 3 land."""
-    root, trees = _three(tmp_path, check="true", light=True)
+    root, trees = _three(tmp_path, check="true")
     base = _git(root, "rev-parse", "main")
     _begin(root, capsys)
 
@@ -1498,7 +1500,7 @@ def test_a_change_landed_again_by_hand_on_the_base_is_reviewed_afresh(tmp_path, 
     then landed again: already in place, its stack moves nothing, and the new landing opens a
     round of its own, never judged by the ejected round's kept change. Two changes, the second
     ejected, are enough (416)."""
-    root, trees = _three(tmp_path, check="true", n=2, light=True)
+    root, trees = _three(tmp_path, check="true", n=2)
     _begin(root, capsys)
 
     review, arbitrate = _keeping(trees[1].name)
@@ -1689,7 +1691,7 @@ def test_a_reply_still_unreadable_after_its_mend_ejects_only_that_change(tmp_pat
     and asked afresh once (264, the person's step), again, which is a stop for the round and so
     2's ejection alone; 1 lands. (A change after the ejected one re-stacks and lands:
     `test_a_kept_landing_change_ejects_only_its_change`, 416.)"""
-    root, trees = _three(tmp_path, check="true", n=2, light=True)
+    root, trees = _three(tmp_path, check="true", n=2)
     _begin(root, capsys)
     unreadable = "I ran it first.\n\nVERDICT: CHANGES\n- CHANGE: x\n" + verdict(
         factory, "behaviour"
@@ -1731,7 +1733,7 @@ def test_a_landing_reask_with_no_mend_writes_a_vouched_reply(tmp_path, capsys):
     """264: the driver's own reask, with no `mend` or `reask` stand-in. Change 2's behaviour check
     has no evidence record, with its landing mend already spent, so the round asks it afresh; the
     driver's reply is vouched (`_recorded()`) as every other reply it writes, so 2 lands too."""
-    root, trees = _three(tmp_path, check="true", n=2, light=True)
+    root, trees = _three(tmp_path, check="true", n=2)
     _begin(root, capsys)
 
     def review(folder: Path, n: int, role: str) -> None:
@@ -1752,11 +1754,15 @@ def test_a_landing_reask_with_no_mend_writes_a_vouched_reply(tmp_path, capsys):
 
 
 def _conflicting(
-    tmp_path: Path, check: str | None = "true", tier2: bool = False, extra: dict | None = None
+    tmp_path: Path,
+    check: str | None = "true",
+    tier2: bool = False,
+    extra: dict | None = None,
+    light: bool = True,
 ) -> tuple[Path, list[Path]]:
     """Two ready changes that edit README's first line: stacking the second conflicts. `extra` is
-    more the second writes, which merges without a conflict."""
-    root = _repo(tmp_path, check)
+    more the second writes, which merges without a conflict; `light` as `_repo()` takes it."""
+    root = _repo(tmp_path, check, light)
     first = _ready(root, "first", {"README.md": "first's one\ntwo\nthree\n"})
     second = _ready(
         root,
@@ -1776,7 +1782,7 @@ def _resolving(tree: Path, files: list[str]) -> None:
 def test_a_train_resolution_is_reviewed_before_it_closes(tmp_path, capsys) -> None:
     """R4: a stack conflict resolved in change 2 is reviewed by every reviewer at its depth after
     the tip's gate passes; `land --close` refuses it while that review is missing."""
-    root, trees = _conflicting(tmp_path)
+    root, trees = _conflicting(tmp_path, light=False)
     _begin(root, capsys)
     readings = drive_train(
         factory, root, capsys, resolve=_resolving, until=lambda o: o.get("next") == "review"
@@ -1894,7 +1900,7 @@ def test_a_gate_ejected_resolution_is_replayed_on_the_next_stack(tmp_path, capsy
     status clean (folded in by 416)."""
     flag = tmp_path / "red"
     flag.write_text("red\n", encoding="utf-8")
-    root, trees = _conflicting(tmp_path, check=_red_while(flag))
+    root, trees = _conflicting(tmp_path, check=_red_while(flag), light=False)
     _begin(root, capsys)
     last = drive_train(factory, root, capsys, resolve=_resolving)[-1]
     assert [(e["change"], e["cause"]) for e in last["ejected"]] == [(trees[1].name, "gate")], last
@@ -2753,7 +2759,7 @@ def test_a_move_mid_train_re_stacks_the_rest_and_counts_once(tmp_path, capsys) -
     `[land] moves = 1` on the base branch, that first move is followed and a second, before C
     closes, stops the train, C back at its pre-train commit. The register beside a code path is
     never a register-only move."""
-    root = _repo(tmp_path, check="true", light=True)
+    root = _repo(tmp_path, check="true")
     (root / ".sdlc" / "factory.toml").write_text("[land]\nmoves = 1\n", encoding="utf-8")
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "land.moves = 1")
@@ -2849,7 +2855,7 @@ def test_a_register_only_move_lands_with_no_new_gate(tmp_path, capsys) -> None:
     close's own rebase past: nothing re-stacks, the tip is gated once, B is reviewed once, and
     under `[land] moves = 1` the train still lands both, the two moves counted apart. Two changes
     take a move before each close, with B still to close after the first (339)."""
-    root = _repo(tmp_path, check="true", light=True)
+    root = _repo(tmp_path, check="true")
     (root / ".sdlc" / "factory.toml").write_text("[land]\nmoves = 1\n", encoding="utf-8")
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "land.moves = 1")
@@ -3107,7 +3113,7 @@ def test_train_run_records_each_step(tmp_path, capsys, monkeypatch) -> None:
     """147 R2: each step the loop takes is recorded by its command in the change's
     `runs/land-step.md`, which each landed commit holds as `close` with its place in the train;
     the loop says each step on stderr, one line a step."""
-    root = _repo(tmp_path, check="true", light=True)
+    root = _repo(tmp_path, check="true")
     trees = [_ready(root, slug, {f"{slug}.txt": f"{slug}\n"}) for slug in ("aa", "bb")]
     calls = fake_claude(tmp_path, monkeypatch)
     _begin(root, capsys)
@@ -3386,7 +3392,7 @@ def test_train_run_stops_at_a_kept_change_and_resumes(tmp_path, capsys, monkeypa
     loop exits naming `eject`, cause `review`, change one, its reason and the way on, recorded as
     a `stop` in one's `runs/land-step.md`; one is still at its stacked commit, and nothing is
     closed. Then it resumes, re-stacking two past one and landing it (two changes, 310)."""
-    root, trees = _three(tmp_path, check="true", n=2, light=True)
+    root, trees = _three(tmp_path, check="true", n=2)
     _move(root, 1)  # so change one moves, and its landing round is reviewed
     one = trees[0].name
     fake_claude(
@@ -3609,7 +3615,7 @@ def test_a_gate_or_review_fault_is_never_retried(tmp_path, capsys, cause) -> Non
         _begin(root, capsys)
         review = arbitrate = None
     else:
-        root, trees = _three(tmp_path, check="true", light=True)
+        root, trees = _three(tmp_path, check="true")
         _begin(root, capsys)
         review, arbitrate = _keeping(trees[1].name)
     readings = drive_train(factory, root, capsys, review=review, arbitrate=arbitrate,
@@ -3836,7 +3842,7 @@ def test_train_run_cancels_between_steps(tmp_path, capsys, monkeypatch) -> None:
     runs lets that step finish, then the loop exits `cancel`, removes the file and leaves the
     train under way; a rerun lands the batch. Two changes are enough for a step in flight and a
     rerun (339)."""
-    root, trees = _three(tmp_path, check="true", n=2, light=True)
+    root, trees = _three(tmp_path, check="true", n=2)
     code, out = _run(capsys, factory.train.cmd_train, root, cancel=True)
     assert code == 1 and "no train --run is under way" in out["refusals"][0], out
     cancel = [sys.executable, str(SCRIPT), "train", "--cancel"]
@@ -3866,7 +3872,7 @@ def test_train_run_starts_a_rounds_reviewers_together(tmp_path, capsys, monkeypa
     """147 R10: a resolved conflict's landing round needs every reviewer at the run's depth; the
     loop starts their sessions together, so each starts before any ends. Its pool fits them all
     (355: a pool of 24 keeps 7 slots for agents), whatever this machine's cores."""
-    root = _repo(tmp_path, "true")
+    root = _repo(tmp_path, "true", light=False)
     (root / ".sdlc" / "factory.toml").write_text("[machine]\nslots = 24\n", encoding="utf-8")
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "machine.slots = 24")
@@ -3901,7 +3907,7 @@ def test_a_killed_train_run_resumes(tmp_path, capsys, monkeypatch) -> None:
     resumes from: every change closed once, and no branch carries another change's commit.
     147 R1: that `train --run`, its agents stood in for by a fake `claude`, ends `done` with three
     `Close` commits on the base branch's first-parent line, in order, gated once."""
-    root, trees = _three(tmp_path, check="true", light=True)
+    root, trees = _three(tmp_path, check="true")
     flag = tmp_path / "blocked"
     calls = fake_claude(
         tmp_path,
@@ -7033,7 +7039,7 @@ def test_kept_lines_alone_patch_and_other_stops_eject(tmp_path, capsys) -> None:
     for that change, the kept lines its direction (`land-<n>: <role>: <change>`), and the change
     lands once its round is done; a landing round that stops for anything else, here acceptance
     checks that fail as stacked, still ejects with `cause` `review`."""
-    root, trees = _three(tmp_path, check="true", light=True)
+    root, trees = _three(tmp_path, check="true")
     names = [t.name for t in trees]
     _begin(root, capsys, "auto")
     review, arbitrate = _keeping(names[1])
@@ -7050,7 +7056,7 @@ def test_kept_lines_alone_patch_and_other_stops_eject(tmp_path, capsys) -> None:
 
     other = tmp_path / "other"
     other.mkdir()
-    root, trees = _three(other, check="true", n=2, light=True)
+    root, trees = _three(other, check="true", n=2)
     (_folder(trees[1]) / "checks.md").write_text(
         "# Checks\n\n> Acceptance checks.\n\n## No aa.txt\n\n```sh\ntest ! -f aa.txt\n```\n",
         encoding="utf-8",
@@ -7083,7 +7089,7 @@ def test_autopilot_s_train_never_opens_a_round(tmp_path, capsys, monkeypatch) ->
 
     other = tmp_path / "other"
     other.mkdir()
-    root, trees = _three(other, check="true", light=True)
+    root, trees = _three(other, check="true")
     _begin(root, capsys, "autopilot")
     review, arbitrate = _keeping(trees[1].name)
     readings = drive_train(factory, root, capsys, review=review, arbitrate=arbitrate, until=_named)
@@ -7094,8 +7100,8 @@ def test_autopilot_s_train_never_opens_a_round(tmp_path, capsys, monkeypatch) ->
 
 def _sensitive_bad(tmp_path: Path) -> tuple[Path, list[Path]]:
     """`_red_middle()`, its base branch naming `bad.txt` a sensitive path, so the terms the
-    landing shows hold one."""
-    root = _repo(tmp_path, "test ! -f bad.txt")
+    landing shows hold one: its own `[review]` list, in place of the light listing."""
+    root = _repo(tmp_path, "test ! -f bad.txt", light=False)
     config = root / ".sdlc" / "config.toml"
     config.write_text(
         config.read_text(encoding="utf-8") + '\n[review]\nsensitive = ["bad.txt"]\n',
@@ -7376,7 +7382,7 @@ def test_each_loop_stops_the_train(tmp_path, capsys) -> None:
 
     b = tmp_path / "b"
     b.mkdir()
-    root, trees = _three(b, check="true", n=2, light=True)
+    root, trees = _three(b, check="true", n=2)
     _begin(root, capsys, "person")
     review, arbitrate = _keeping(trees[1].name)
     rows.append(drive_train(
@@ -7386,7 +7392,7 @@ def test_each_loop_stops_the_train(tmp_path, capsys) -> None:
 
     b2 = tmp_path / "b2"
     b2.mkdir()
-    root, trees = _three(b2, check="true", n=2, light=True)
+    root, trees = _three(b2, check="true", n=2)
     _begin(root, capsys, "person")
     review, arbitrate = _keeping(trees[1].name)
     readings = drive_train(
@@ -7446,7 +7452,7 @@ def test_a_killed_round_resumes_from_its_records(tmp_path, capsys, monkeypatch) 
     the batch lands whole. The round builds the line change 2's landing review kept, so its
     behaviour reviewer reads it (651 R6); reviewed at the light depth, so the landing runs its own
     behaviour review (651 R1)."""
-    root = _repo(tmp_path, "true", light=True)
+    root = _repo(tmp_path, "true")
     trees = [_ready(root, "aa", {"aa.txt": "aa\n"}), _ready(root, "bb", {"bb.txt": "bb\n"})]
     name = trees[1].name
     # The build's builder session, which a patch round resumes, as a factory run leaves it.
@@ -8350,7 +8356,7 @@ def _adding_more(tree: Path, folder: Path, k: int, reading: dict) -> str:
 def _round_called(tmp_path: Path, capsys, marshal, n: int = 3, **more) -> tuple[Path, list, list]:
     """A person's train of `n` whose change 2's landing round keeps a line, and whose patch round
     for it keeps a new one: the reading asks the marshal (`round`) before a second round."""
-    root, trees = _three(tmp_path, check="true", n=n, light=True)
+    root, trees = _three(tmp_path, check="true", n=n)
     _begin(root, capsys, "person")
     review, arbitrate = _keeping_once(trees[1].name)
     readings = drive_train(
@@ -8558,7 +8564,7 @@ def test_a_repeated_patcher_and_broken_pair_calls_the_marshal(tmp_path, capsys) 
     }.items():
         where = tmp_path / side
         where.mkdir()
-        root, trees = _three(where, check="true", n=2, light=True)
+        root, trees = _three(where, check="true", n=2)
         _begin(root, capsys, "person")
         drive_train(factory, root, capsys, until=lambda r: r["next"] == "commit")
         a, b = (t.name for t in trees)
@@ -8919,7 +8925,7 @@ def test_autopilots_train_meets_the_marshals_checks(tmp_path, capsys, monkeypatc
 
     other = tmp_path / "other"
     other.mkdir()
-    root, trees = _three(other, check="true", light=True)
+    root, trees = _three(other, check="true")
     _begin(root, capsys, "autopilot")
     review, arbitrate = _keeping(trees[1].name)
     marshal = _ruling()
@@ -8940,10 +8946,13 @@ def _ruling_adding(*idents: str, ruling: str = "RULING: CONTINUE\nWHY: as planne
     return ruling + "".join(f"ADD: {i}\n" for i in idents)
 
 
-def _of_two(tmp_path: Path, capsys, by: str = "person", config: str | None = None) -> tuple:
+def _of_two(
+    tmp_path: Path, capsys, by: str = "person", config: str | None = None, light: bool = True
+) -> tuple:
     """A train of two begun `by`, with the base branch's `config` appended to its own first,
-    then a third change, 003, become ready since: the root, the three worktrees, their names."""
-    root, trees = _three(tmp_path, check="true", n=2)
+    then a third change, 003, become ready since: the root, the three worktrees, their names; a
+    `config` with a `[review]` table of its own passes `light=False`."""
+    root, trees = _three(tmp_path, check="true", n=2, light=light)
     if config:
         path = root / ".sdlc" / "config.toml"
         path.write_text(path.read_text(encoding="utf-8") + config, encoding="utf-8")
@@ -9061,7 +9070,9 @@ def test_an_addition_with_a_signal_is_proposed_for_the_next_landing(
     proposed for the next landing with its signal, in the call's checked record, the loop's
     progress line and its exit JSON's `next`, and nothing is written in its folder; the train
     lands its batch."""
-    root, trees, names = _of_two(tmp_path, capsys, config='\n[review]\nsensitive = ["cc.txt"]\n')
+    root, trees, names = _of_two(
+        tmp_path, capsys, config='\n[review]\nsensitive = ["cc.txt"]\n', light=False
+    )
     fake_claude(tmp_path, monkeypatch, {"marshal": {"reply": _ruling_adding("003")}})
     code, out, err = _loop(root, capsys)
     assert (code, out.get("done")) == (0, True), out
@@ -9205,7 +9216,9 @@ def test_a_joined_change_refused_at_its_commit_leaves_the_train(tmp_path, capsys
     refused by its `land --by auto` readiness check: the reading takes it out of the train, with
     nothing of it committed, records it as proposed for the next landing with the refusal as the
     reason, and the train lands its batch, never ejecting it."""
-    root, trees, names = _of_two(tmp_path, capsys, config='\n[review]\nsensitive = ["dd.txt"]\n')
+    root, trees, names = _of_two(
+        tmp_path, capsys, config='\n[review]\nsensitive = ["dd.txt"]\n', light=False
+    )
     head = _git(trees[2], "rev-parse", "HEAD")
     readings = drive_train(factory, root, capsys, marshal=_ruling(plan=_ruling_adding("003")),
                            until=lambda r: bool(r["marshal"]))  # fmt: skip
