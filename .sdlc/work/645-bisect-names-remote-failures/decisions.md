@@ -1,3 +1,0 @@
-# Decisions
-
-- [x] D1 (builder round 1, finding): The remote list only shows what the remote gate itself catches. If a shard's pytest step fails without printing any `FAILED` line (killed by a timeout, a crash at exit, a coverage failure), the list misses that shard's failures. `named()` would then name too few ids, and a bisect step could pass when it shouldn't. Today's single-shard count check had the same blind spot for other shards. Catching it would mean comparing the red shards named in the `Remote gate red (…)` line against the ids, which the list can't map back to shards. → decided: seen at landing
