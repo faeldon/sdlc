@@ -29,29 +29,6 @@ Severity: low
 Paths: tests/test_machine.py, tests/test_release_pull_request.py
 Theme: tests
 
-## [2026-12-28-8] [bug] An acceptance check passes on its last line's exit alone
-
-`sdlc.py accept` runs each check through `sh -c` with no errexit, so a check of several lines passes
-whenever its last command exits 0, whatever failed before it. 642's landing behaviour review found
-its checks hollow this way, and its patch found two more. To see it: a check whose command is
-`false` then `true` on the next line passes. It should fail when any of its commands fails.
-
-Severity: med
-Paths: scripts/sdlc.py
-Theme: robustness
-
-## [2026-12-28-9] [bug] A builder's kept review is read as a skip
-
-`skipped_reviews()` reads `- SKIP REVIEW: behaviour: none (... so behaviour review stays)` as a
-skip of behaviour, its reason "none (...)": only a line whose whole body is `none` counts as no
-skip. 627's builder wrote that line to keep its behaviour review, and its round ran without one.
-It should never skip on a reason that says none, and refuse a line it can't read rather than skip.
-
-Severity: low
-Paths: scripts/run_records.py
-Introduced by: 569-builder-lays-out-light-review
-Theme: factory
-
 ## [2026-12-28-10] [idea] An overlap question recommends building now, and a hold waits only on the same code
 
 A seed's or change's `start` recommends holding when an overlap is in the same code, and a chosen
