@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import json
 import os
 import subprocess
 import threading
@@ -736,8 +737,8 @@ def _on(calls: list[tuple[str, ...]], tree: Path, *words: str) -> list[tuple[str
 
 def _diff_trio(calls: list[tuple[str, ...]], tree: Path) -> list[int]:
     """How many `merge-base`, `diff --name-status` and `ls-files --others` ran in `tree`, the
-    last as `changed_paths()` asks it: the docs pass's listing of every file (`--cached`) is
-    another question."""
+    last as `changed_paths()` asks it: the docs pass's listing of the tracked files
+    (`--cached`) is another question."""
     others = [c for c in _on(calls, tree, "ls-files", "--others") if "--cached" not in c]
     return [
         len(_on(calls, tree, "merge-base")),
@@ -774,6 +775,69 @@ def test_preflight_reads_the_diff_once(tmp_path, capsys, monkeypatch, own) -> No
     out = capsys.readouterr().out
     assert '"risk"' in out and ('"cases": [' in out or '"scope": [' in out) == own
     assert _diff_trio(calls, tree) == [1, 1, 1], calls
+
+
+def _listings(calls: list[tuple[str, ...]], tree: Path) -> tuple[int, int]:
+    """How many `ls-files` in `tree` asked for the untracked files, and how many for the tracked."""
+    listed = _on(calls, tree, "ls-files")
+    return (
+        len([c for c in listed if "--others" in c]),
+        len([c for c in listed if "--cached" in c]),
+    )
+
+
+def _docs_pass(out: str) -> dict:
+    return json.loads(out)["passes"]["docs"]
+
+
+def _tests_only(root: Path, doc: str | None) -> Path:
+    """Change 001-aa, whose diff adds `tests/test_a.py` alone, over a main that holds
+    `.claude/CLAUDE.md` saying `doc`, when given."""
+    if doc is not None:
+        (root / ".claude").mkdir()
+        (root / ".claude" / "CLAUDE.md").write_text(doc, encoding="utf-8", newline="\n")
+        _git(root, "add", "-A")
+        _git(root, "commit", "-q", "-m", "a doc")
+    tree = _change(root, "001-aa")
+    (tree / "tests").mkdir()
+    (tree / "tests" / "test_a.py").write_text("x = 1\n", encoding="utf-8", newline="\n")
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-q", "-m", "a test")
+    return tree
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("doc", [None, "Run the suite.\n", "Run test_a.py.\n"])
+def test_preflight_lists_the_untracked_files_once(tmp_path, capsys, monkeypatch, doc) -> None:
+    """677: on a tests-only diff, `preflight` lists the checkout's untracked files once, in the
+    diff's reading, and its tracked files once, for the docs pass, which applies as before: only
+    when a doc names the changed test. A diff outside `tests/` settles the pass with no listing
+    at all."""
+    root = _repo(tmp_path)
+    tree = _tests_only(root, doc)
+    calls = git_calls(monkeypatch)
+    sdlc.cmd_preflight(root, "001")
+    assert _docs_pass(capsys.readouterr().out)["applies"] == bool(doc and "test_a" in doc)
+    assert _listings(calls, tree) == (1, 1), calls
+    (tree / "b.txt").write_text("b\n", encoding="utf-8", newline="\n")
+    del calls[:]
+    sdlc.cmd_preflight(root, "001")
+    assert _docs_pass(capsys.readouterr().out)["applies"], "a path outside tests/"
+    assert _listings(calls, tree) == (1, 0), calls
+
+
+@pytest.mark.portable
+def test_the_docs_pass_reads_untracked_docs_from_the_diff(tmp_path) -> None:
+    """677: `_docs_applies()` asks git for the tracked files alone, and reads an untracked doc
+    from the paths the caller's diff already listed (`diffed`)."""
+    root = _repo(tmp_path)
+    tree = _tests_only(root, None)
+    (tree / ".claude").mkdir()
+    (tree / ".claude" / "CLAUDE.md").write_text("Run test_a.py.\n", "utf-8", newline="\n")
+    listed = sdlc._docs_list_at(root, "main")
+    changed = ["tests/test_a.py"]
+    assert sdlc._docs_applies(tree, listed, changed, diffed=[".claude/CLAUDE.md"]) is None
+    assert sdlc._docs_applies(tree, listed, changed) is not None, "git lists the tracked alone"
 
 
 def _statuses(monkeypatch, intent: Path) -> list[bool]:

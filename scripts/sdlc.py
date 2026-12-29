@@ -14870,31 +14870,37 @@ def _docs_list_at(home: Path, trunk: str | None) -> list[str]:
 
 
 def _docs_applies(
-    checkout: Path, listed: list[str], changed: list[str], files: list[str] | None = None
+    checkout: Path,
+    listed: list[str],
+    changed: list[str],
+    files: list[str] | None = None,
+    diffed: list[str] | None = None,
 ) -> str | None:
     """Why the docs review doesn't apply to a diff touching `changed` (the change folder left
     out), or None when it does: (a) a changed path is a listed doc, (b) a listed doc names a
     changed path or its file name, (c) a `CLAUDE.md` or `AGENTS.md` sits above one, or (e) one
     lies outside `tests/`. `factory.py`'s `docs_review()` is the same rule, with (d), an earlier
-    round's, which ship has none of. `files` are the paths `checkout` holds, for a tree git can't
-    list (`pull_review.py`'s)."""
+    round's, which ship has none of. Only (b) needs the files `checkout` holds, so it is tried
+    last: `files`, for a tree git can't list (`pull_review.py`'s), else git's tracked files and
+    `diffed`, every path of the caller's `changed_paths()` reading, its untracked ones among
+    them, so they are never listed twice (677)."""
     if risk_paths(changed, listed):
         return None
+    if any(not c.startswith("tests/") for c in changed):
+        return None
+    for c in changed:
+        for parent in PurePosixPath(c).parents:
+            if any((checkout / parent / n).is_file() for n in ("CLAUDE.md", "AGENTS.md")):
+                return None
     if files is None:
-        said = _git(checkout, "ls-files", "--cached", "--others", "--exclude-standard") or ""
-        files = said.splitlines()
+        said = _git(checkout, "ls-files", "--cached") or ""
+        files = list(dict.fromkeys([*said.splitlines(), *(diffed or [])]))
     docs = [p for p in risk_paths(files, listed) if (checkout / p).is_file()]
     names = {p for c in changed for p in (c, PurePosixPath(c).name)}
     for doc in docs:
         text = (checkout / doc).read_text(encoding="utf-8", errors="replace")
         if any(n in text for n in names):
             return None
-    for c in changed:
-        for parent in PurePosixPath(c).parents:
-            if any((checkout / parent / n).is_file() for n in ("CLAUDE.md", "AGENTS.md")):
-                return None
-    if any(not c.startswith("tests/") for c in changed):
-        return None
     return "the diff touches only tests/, and no doc names a path it changed"
 
 
@@ -14949,7 +14955,7 @@ def _passes_report(root: Path, path: Path, risk: dict | None, found=_UNREAD) -> 
         out["docs"] = no(f"no merge base with {trunk!r}")
     else:
         own = [p for p in changed if not p.startswith(work_rel(home) + "/")]
-        why = _docs_applies(checkout_of(path), _docs_list_at(home, trunk), own)
+        why = _docs_applies(checkout_of(path), _docs_list_at(home, trunk), own, diffed=changed)
         out["docs"] = no(why) if why else dict(yes)
     return out
 
