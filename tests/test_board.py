@@ -741,8 +741,8 @@ def test_the_board_writes_nothing(served) -> None:
         _get(url + path)
     st = json.loads(_get(url + "/state.json")[1])
     assert {c["change"]: c for c in st["changes"]}["016-draft-tags"]["progress"]["step"] == "review"
-    # 455 R2: the count is what can start now, the waiting seed left out.
-    assert st["register"]["count"] == 4 and len(st["seed_drafts"]) == 2
+    # 675 R6: the count is every open entry nothing holds, the waiting seed included.
+    assert st["register"]["count"] == 5 and len(st["seed_drafts"]) == 2
     _get(url + "/state.json", "POST")
     assert _git(root, "status", "--porcelain", "--ignored") == before
     assert held() == kept, "the seed folders are as they were"
@@ -2228,8 +2228,8 @@ def test_the_board_fixture_shows_every_card_state(tmp_path: Path, monkeypatch) -
     cards = {c["change"]: c for c in st["changes"]}
     assert set(cards) == {p.name for p in (FIXTURE / "changes").iterdir() if p.is_dir()}
     # 287: a register for the header's count and view, and a seed whose spec-writer runs.
-    # 455 R2: what can start now: the waiting idea is left out of the count.
-    assert st["register"]["count"] == 3 and st["register"]["next"]["id"] == "2026-11-02-1"
+    # 675 R6: every open entry nothing holds: the waiting idea is counted.
+    assert st["register"]["count"] == 4 and st["register"]["next"]["id"] == "2026-11-02-1"
     assert any(g["waiting"] for g in st["register"]["groups"]), "a waiting seed"
     assert [(d["seed"], d["state"]) for d in st["seed_drafts"]] == [("2026-11-20-1", "specifying")]
     columns = {c["column"] for c in cards.values()}
@@ -5499,15 +5499,16 @@ def _status_next(root: Path) -> dict:
 
 @pytest.mark.portable
 def test_the_register_is_status_s_ranking(repo, monkeypatch) -> None:
-    """287 R1, R3, 455 R2: the board's register is `next_up()`'s, as `status` calls it: its count
-    `startable`, fewer than the themes' counts summed, its groups `all` in order, its next the
-    first item; a waiting seed shows only under its theme's `waiting`, with what it waits on."""
+    """287 R1, R3, 675 R6: the board's register is `next_up()`'s, as `status` calls it: its count
+    `not_started`, every open entry nothing holds, a waiting one included, its groups `all` in
+    order, its next the first item; a waiting seed shows only under its theme's `waiting`, with
+    what it waits on."""
     monkeypatch.setattr(sdlc, "factory_enabled", lambda home: (False, None))
     _register(repo)
     reg = board.state(repo)["register"]
     found = _status_next(repo)
     total = sum(sum(t["counts"].values()) for t in found["themes"])
-    assert reg["count"] == found["startable"] == 4 and total == 5, (reg["count"], total)
+    assert reg["count"] == found["not_started"] == 5 and total == 5, (reg["count"], total)
     # 450 R3: the same groups, but for each nit row's `group`, which `status` counts as ready.
     nits_ready = [
         {**g, "items": [{**r, "group": "ready"} if r["kind"] == "nit" else r for r in g["items"]]}
@@ -5592,7 +5593,36 @@ def test_the_register_leaves_out_a_shipped_changes_seed(repo, monkeypatch) -> No
     reg = board.state(repo)["register"]
     assert reg["count"] == before["count"] - 1, (reg["count"], before["count"])
     assert "2026-11-02-1" not in [r["id"] for g in reg["groups"] for r in g["items"]]
-    assert reg["count"] == _status_next(repo)["startable"]
+    assert reg["count"] == _status_next(repo)["not_started"]
+
+
+@pytest.mark.portable
+def test_a_waiting_seed_counts_while_the_rest_are_held(repo, monkeypatch) -> None:
+    """675 R6: the register as it stood on 2026-12-29: B waits on A, a draft holds A, and an open
+    change or a draft holds every other entry, so the count is 1, B the one row nothing holds."""
+    monkeypatch.setattr(sdlc, "factory_enabled", lambda home: (True, None))
+    _write(repo / ".sdlc" / "work" / "inbox.md", "# Ideas\n\n"
+           "## [2026-12-29-1] [idea] Reopen drafts\n\nWhy.\nTheme: drafts\n\n"
+           "## [2026-12-29-2] [idea] Share drafts\n\nWhy.\nTheme: drafts\n"
+           'After: "Reopen drafts"\n\n'
+           "## [2026-12-29-3] [idea] Sync drafts\n\nWhy.\nTheme: drafts\n\n"
+           "## [2026-12-29-4] [bug] Saving twice\n\nWhy.\nSeverity: high\n\n"
+           "## [2026-12-29-5] [nit] A small thing in drafts\n\nTheme: drafts\n"
+           "Paths: `scripts/drafts.py`\nCost: S\nValue: low\n"
+           "Raised by: 001-reopen-drafts (correctness)\n")  # fmt: skip
+    _holding_draft(repo, "2026-12-29-1")
+    _holding_draft(repo, "2026-12-29-4")
+    _write(
+        repo / ".sdlc" / "work" / "009-sync" / "intent.md",
+        "---\nid: 009\nslug: sync\ntier: 1\nstage: build\ncreated: 2026-12-29\n"
+        "updated: 2026-12-29\nidea: 2026-12-29-3\n---\n\n# 009 — sync\n\n## Approach\n\n"
+        "Nits taken in: 2026-12-29-5.\n",
+    )
+    reg = board.state(repo)["register"]
+    assert reg["count"] == 1, reg["count"]
+    rows = [r for g in reg["groups"] for r in [*g["items"], *g["waiting"], *g["held"]]]
+    assert [r["id"] for r in rows if r["taken_by"] is None] == ["2026-12-29-2"], rows
+    assert len(rows) == 5, rows
 
 
 def test_the_board_reads_the_register_cache(tmp_path, monkeypatch) -> None:
@@ -5801,7 +5831,7 @@ def test_the_count_opens_the_seeds_view_and_drafts_lead_designing() -> None:
     [seed, change] = _classed(designing, "cards")[0]["kids"]
     assert seed["attrs"]["data-seed"] == "2026-11-02-1" and "1m so far" in _text(seed), seed
     assert _shown_cards(change) == ["008-change"]
-    assert _text(button) == "Seeds1" and button["attrs"]["aria-label"] == "1 open seed"
+    assert _text(button) == "Seeds1" and button["attrs"]["aria-label"] == "1 seed not started"
     assert "hidden" not in button["attrs"]
     view = opened.pop("view")
     assert opened == {"shown": True, "left": True, "files": True, "raw": True,
@@ -5837,7 +5867,7 @@ def test_the_seeds_view_and_a_seed_card_are_built_from_their_fields() -> None:
     assert facts == ["priority 2", "5d old", "Issue: #12", 'After: "Name the draft helper"']
     said = _text(view)
     assert "as one change: /sdlc:intent pay down the [drafts] nits" in said, said
-    assert "Waiting" in said and "Document it" in said, "the group's waiting seeds"
+    assert "Document it" in said, "the group's waiting seeds, in the group (675 R8)"
     assert "Next up, as status ranks it: 2026-11-02-1 Drafts lose their title" in said
     assert [(n["attrs"]["class"], _text(n)) for n in problem] == [
         ("reg-problem", "the register won't read")
@@ -7825,20 +7855,29 @@ def test_every_ready_row_has_one_copy_button() -> None:
 def test_a_theme_heading_counts_what_the_filter_shows() -> None:
     """455 R28: each theme's heading shows, muted, how many of its seeds the filter in force
     shows, and the count follows the filter."""
-    reg = {"groups": [{"theme": "drafts", "items": SEED_ROWS, "command": None, "waiting": []}],
+    reg = {"groups": [{"theme": "drafts", "items": [*SEED_ROWS, {**SEED_ROWS[2], "id": "x",
+                                                                "taken_by": "009-tidy"}],
+                       "command": None, "waiting": [WAITING_FREE], "held": [HELD_ROW]}],
            "next": None}  # fmt: skip
-    got = _run_cards("[seedsView(input), (seedFilter = 'ready', seedsView(input)), "
-                     "(seedFilter = 'decide', seedsView(input))]", reg)  # fmt: skip
+    got = _run_cards("[seedsView(input), (seedFilter = 'in-progress', seedsView(input)), "
+                     "(seedFilter = 'all', seedsView(input))]", reg)  # fmt: skip
     heads = [[(_text(h4), _part(h4, "n")) for h4 in _nodes(view, "h4")] for view in got]
-    assert [[t for t, _ in hs] for hs in heads] == [["drafts 4"], ["drafts 3"], ["drafts 1"]]
-    assert heads[1][0][1]["attrs"]["title"] == "3 shown"
+    assert [[t for t, _ in hs] for hs in heads] == [["drafts 5"], ["drafts 2"], ["drafts 7"]]
+    assert heads[1][0][1]["attrs"]["title"] == "2 shown"
+
+
+def _seed_rows(view) -> dict[str, dict]:
+    """Each seed row a view draws, by its id."""
+    lis = [n for n in _nodes(view, "li") if "seed-row" in n["attrs"].get("class", "")]
+    return {_text(_part(li, "seed-id")): li for li in lis}
 
 
 @needs_node
-def test_the_drawer_opens_on_what_nothing_has_taken(repo, monkeypatch) -> None:
-    """661: the drawer opens on Not taken, the first pill, its count the Seeds button's: a nit an
-    open change takes in and a seed a draft holds are under neither. Under All each is listed,
-    saying what holds it, with no command to copy; a free row keeps its own."""
+def test_the_drawer_opens_on_what_has_not_started(repo, monkeypatch) -> None:
+    """675 R7: three filters, Not started, In progress and All, the drawer opening on the first,
+    each pill counted, Not started's the Seeds button's and the first two adding up to All's; a
+    waiting seed is Not started, a nit an open change takes in and a seed a draft holds In
+    progress, each saying what holds it with no command to copy; a free row keeps its own."""
     monkeypatch.setattr(sdlc, "factory_enabled", lambda home: (False, None))
     _register(repo)
     _write(
@@ -7849,45 +7888,110 @@ def test_the_drawer_opens_on_what_nothing_has_taken(repo, monkeypatch) -> None:
     )
     _seed_folder(repo, "2026-11-01-1")
     reg = board.state(repo)["register"]
-    assert reg["count"] == 2, reg["count"]
-    opened, every = _run_cards("[seedsView(input), (seedFilter = 'all', seedsView(input))]", reg)
+    assert reg["count"] == 3, reg["count"]
+    opened, going = _run_cards(
+        "[seedsView(input), (seedFilter = 'in-progress', seedsView(input))]", reg
+    )
     pills = [n for n in _nodes(opened, "button") if "data-filter" in n["attrs"]]
-    assert [p["attrs"]["data-filter"] for p in pills][0] == "free"
-    assert _text(pills[0]) == f"Not taken {reg['count']}", _text(pills[0])
-    assert pills[0]["attrs"]["aria-pressed"] == "true"
-
-    def rows(view) -> dict[str, dict]:
-        lis = [n for n in _nodes(view, "li") if "seed-row" in n["attrs"].get("class", "")]
-        return {_text(_part(li, "seed-id")): li for li in lis}
-
-    assert sorted(rows(opened)) == ["2026-11-02-1", "2026-11-05-1"], sorted(rows(opened))
-    shown = rows(every)
-    assert {"2026-11-01-1", "2026-11-04-1"} <= set(shown), sorted(shown)
+    assert [p["attrs"]["data-filter"] for p in pills] == ["not-started", "in-progress", "all"]
+    assert [_text(p) for p in pills] == ["Not started 3", "In progress 2", "All 5"], pills
+    assert [p["attrs"]["aria-pressed"] for p in pills] == ["true", "false", "false"]
+    assert sorted(_seed_rows(opened)) == ["2026-11-02-1", "2026-11-03-1", "2026-11-05-1"]
+    shown = _seed_rows(going)
+    assert sorted(shown) == ["2026-11-01-1", "2026-11-04-1"], sorted(shown)
     for seed, holder in (("2026-11-01-1", "seed 2026-11-01-1's draft"),
                          ("2026-11-04-1", "009-tidy")):  # fmt: skip
         assert f"held by {holder}" in _text(shown[seed]), _text(shown[seed])
         assert not _nodes(shown[seed], "button"), "a taken row has nothing to copy"
-    assert _nodes(shown["2026-11-02-1"], "button"), "a free row keeps its copy button"
+    assert _nodes(_seed_rows(opened)["2026-11-02-1"], "button"), "a free row keeps its copy"
+
+
+HELD_ROW = {"id": "2026-11-06-1", "kind": "idea", "title": "Sync drafts", "age_days": 2,
+            "issues": [], "after": [], "severity": None, "taken_by": "009-sync",
+            "waits_on": []}  # fmt: skip
+WAITING_FREE = {**WAITING_ROW, "taken_by": None, "waits_on": ["2026-11-01-1"]}
 
 
 @needs_node
-def test_not_taken_says_nothing_is_free_when_every_seed_is_held() -> None:
-    """661: under Not taken, a register whose every open seed is held says nothing is free to
-    start and points to All; an empty register still says it has no open seeds."""
+def test_a_waiting_row_sits_in_its_theme_and_says_what_it_waits_on() -> None:
+    """675 R8: a waiting row sits in its theme's group under Not started and All, says `waits on
+    <ids>` in place of a command and has no copy button; there is no Waiting section."""
+    reg = {"groups": [{"theme": "drafts", "items": [SEED_ROWS[0]], "command": None,
+                       "waiting": [WAITING_FREE], "held": []}], "next": SEED_ROWS[0]}  # fmt: skip
+    for view in _run_cards("[seedsView(input), (seedFilter = 'all', seedsView(input))]", reg):
+        [group] = _classed(view, "seed-group")
+        row = _seed_rows(group)["2026-11-03-1"]
+        assert "waits on 2026-11-01-1" in _text(row), _text(row)
+        assert not _nodes(row, "button"), "a waiting row has nothing to copy"
+        assert not _classed(view, "seed-waiting"), "no Waiting section"
+
+
+@needs_node
+def test_a_held_row_says_what_holds_it_under_in_progress_and_all() -> None:
+    """675 R9: under In progress and All each held row, a change's, a draft's on a waiting seed
+    or a nit taken in, says `held by <what>`, never `waits on`, with no copy button; under In
+    progress no theme offers its `as one change` command."""
+    nit = {**SEED_ROWS[3], "taken_by": "011-tidy"}
+    drafted = {**WAITING_FREE, "taken_by": "seed 2026-11-03-1's draft"}
+    tagged = {**HELD_ROW, "id": "2026-11-07-1", "taken_by": "tagged [building]"}
+    reg = {"groups": [{"theme": "drafts", "items": [SEED_ROWS[0], SEED_ROWS[2], nit],
+                       "command": "/sdlc:intent 2026-11-02-1 2026-11-01-1",
+                       "waiting": [drafted], "held": [HELD_ROW, tagged]}],
+           "next": SEED_ROWS[0]}  # fmt: skip
+    going, every = _run_cards("[(seedFilter = 'in-progress', seedsView(input)), "
+                              "(seedFilter = 'all', seedsView(input))]", reg)  # fmt: skip
+    want = {"2026-11-04-1": "011-tidy", "2026-11-03-1": "seed 2026-11-03-1's draft",
+            "2026-11-06-1": "009-sync", "2026-11-07-1": "tagged [building]"}  # fmt: skip
+    assert sorted(_seed_rows(going)) == sorted(want), sorted(_seed_rows(going))
+    for view in (going, every):
+        rows = _seed_rows(view)
+        for seed, holder in want.items():
+            said = _text(rows[seed])
+            assert f"held by {holder}" in said and "waits on" not in said, said
+            assert not _nodes(rows[seed], "button"), "a held row has nothing to copy"
+    assert "as one change" not in _text(going), "nothing to take as one change"
+    assert "as one change" in _text(every)
+
+
+@needs_node
+def test_an_unranked_row_says_so() -> None:
+    """675 R10: a Not started row in the `decide` group with no `Priority:` line carries an
+    `unranked` tag; a ranked row, a `priority low` one, a nit and a held one carry none."""
+    low = {**SEED_ROWS[1], "id": "2026-11-08-1", "priority": "low"}
+    held = {**SEED_ROWS[1], "id": "2026-11-09-1", "taken_by": "009-sync"}
+    rows = [SEED_ROWS[1], SEED_ROWS[0], low, SEED_ROWS[3], held, WAITING_FREE]
+    got = _run_cards("[...input.map((r) => seedRow(r, null))]", rows)
+    tags = [[_text(n) for n in _classed(row, "unranked")] for row in got]
+    assert tags == [["unranked"], [], [], [], [], []], tags
+
+
+@needs_node
+def test_the_empty_filters_say_why() -> None:
+    """675 R13: Not started, with every open seed held, says nothing is left to start and points
+    to In progress; In progress, with nothing held, says nothing is in progress; an empty
+    register says it has no open seeds under every filter."""
     held = {**SEED_ROWS[0], "taken_by": "009-tidy"}
-    reg = {"groups": [{"theme": "drafts", "items": [held], "command": None, "waiting": []}],
-           "next": None}  # fmt: skip
+    every_held = {"groups": [{"theme": "drafts", "items": [held], "command": None,
+                              "waiting": [], "held": [HELD_ROW]}], "next": None}  # fmt: skip
+    none_held = {"groups": [{"theme": "drafts", "items": [SEED_ROWS[0]], "command": None,
+                             "waiting": [WAITING_FREE], "held": []}], "next": None}  # fmt: skip
     empty = {"groups": [], "next": None}
-    got = _run_cards("[seedsView(input.reg), seedsView(input.empty)]", {"reg": reg, "empty": empty})
+    got = _run_cards(
+        "[seedsView(input.a), (seedFilter = 'in-progress', seedsView(input.b)),"
+        " ...['not-started', 'in-progress', 'all'].map((k) => (seedFilter = k,"
+        " seedsView(input.empty)))]",
+        {"a": every_held, "b": none_held, "empty": empty},
+    )
     said = [[_text(n) for n in _classed(view, "empty")] for view in got]
-    assert said == [["nothing free to start: All shows what holds each open seed"],
+    assert said == [["nothing left to start: In progress shows what holds each open seed"],
+                    ["nothing in progress"], ["no open seeds"], ["no open seeds"],
                     ["no open seeds"]], said  # fmt: skip
 
 
 @needs_node
 def test_the_filter_picked_holds_across_polls_and_reopens() -> None:
-    """661: the drawer opens on Not taken; the filter the person picks holds when a poll repaints
-    the drawer and when it is closed and opened again."""
+    """661, 675 R12: the drawer opens on Not started; the filter the person picks holds when a
+    poll repaints the drawer and when it is closed and opened again, and focus stays on it."""
     st = _state(_card("008", "designing"), register=_reg())
     polled = _state(_card("008", "designing"), register={**_reg(), "count": 2})
     drive = """
@@ -7895,14 +7999,16 @@ def test_the_filter_picked_holds_across_polls_and_reopens() -> None:
       render(input.st);
       $("seeds").click();
       const first = pressed();
-      $("d-doc").querySelector('[data-filter="ready"]').click();
+      $("d-doc").querySelector('[data-filter="in-progress"]').click();
       render(input.polled);
       const poll = pressed();
+      const focused = document.activeElement.dataset.filter;
       $("d-close").click();
       $("seeds").click();
-      return [first, poll, pressed()];
+      return [first, poll, focused, pressed()];
     """
-    assert _run_page(drive, {"st": st, "polled": polled}) == ["free", "ready", "ready"]
+    got = _run_page(drive, {"st": st, "polled": polled})
+    assert got == ["not-started", "in-progress", "in-progress", "in-progress"], got
 
 
 def _luminance(colour: str) -> float:

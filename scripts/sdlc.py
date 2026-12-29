@@ -13171,9 +13171,22 @@ def next_up(home: Path, cfg: dict, holding: list[dict], today: date, reading=_UN
 
     # Waiting seeds are open too: a theme counts them, though none is a candidate yet.
     pending = [e for e in ideas if states[e["title"]] == "waiting"]
+    # Each still-open `After:` seed, by its id, or its title quoted with none (675 R3).
+    ids = {e["title"]: e["id"] for e in ideas}
+    waits = {
+        e["title"]: [ids[t] or f'"{t}"' for t in e["after"] if t in open_titles] for e in ideas
+    }
+    held = [
+        (e, holder[e["title"]] or "tagged [building]")
+        for e in ideas
+        if states[e["title"]] == "building"
+    ]
     themes, grouped = _next_themes(
-        items, every + pending, nits, today, command, nits_command, pending, holds
+        items, every + pending, nits, today, command, nits_command, pending, holds, held, waits
     )
+    # Where each open entry has got to (675 R1, R2), over the rows the board's drawer filters.
+    entries = [r for g in grouped for r in [*g["items"], *g["waiting"], *g["held"]]]
+    not_started = sum(1 for r in entries if r["taken_by"] is None)
 
     done = []
     if milestones:
@@ -13207,7 +13220,8 @@ def next_up(home: Path, cfg: dict, holding: list[dict], today: date, reading=_UN
     return {"items": items, "done_milestones": done, "warnings": warnings, "themes": themes,
             "waiting": len(waiting), "building": being_built,
             "all": grouped, "seeds": _standings(ideas, states, holder, taker),
-            "startable": startable}  # fmt: skip
+            "startable": startable, "not_started": not_started,
+            "in_progress": len(entries) - not_started}  # fmt: skip
 
 
 def _standings(
@@ -13247,6 +13261,8 @@ def _next_themes(
     nits_command: Callable[[str], str],
     waiting: list[dict],
     taken: dict[str, str] | None = None,
+    held: list[tuple[dict, str]] | None = None,
+    waits: dict[str, list[str]] | None = None,
 ) -> tuple[list[dict], list[dict]]:
     """Every theme the open ideas and bugs (ready or waiting) and the open nits (of any cost)
     carry, each with its entries counted by kind, its oldest's age and its best-ranked line in
@@ -13257,8 +13273,13 @@ def _next_themes(
     then its nits, less the `taken` ids (a draft's, or a nit an open change takes in), offered
     while two or more are left, one an idea or a bug to lead it (284, 306), and its `waiting`
     seeds, in register order, with no command: none can start yet (287). Each row is a copy
-    carrying `taken_by`, what `taken` says holds it, else None (661)."""
+    carrying `taken_by`, what `taken` says holds it, else None (661). Its `held` rows are the
+    ideas and bugs a change holds, each `(entry, what holds it)` in `held`, `taken_by` that; a
+    waiting or held row also carries `waits_on`, its `waits` (675 R3). A theme only held rows
+    carry gets a group after the ordered ones, `themes` left as it is."""
     taken = taken or {}
+    held = held or []
+    waits = waits or {}
     rank = {i["id"]: n for n, i in enumerate(items) if i["id"]}
     rank_of_nits = {i["theme"]: n for n, i in enumerate(items) if i["rule"] == "nits"}
     by: dict[str, dict] = {}
@@ -13288,10 +13309,21 @@ def _next_themes(
             t["oldest"] or "9999",
         ),  # fmt: skip
     )
+
+    def kept(e: dict, taken_by: str | None) -> dict:
+        return {"id": e["id"], "title": e["title"], "kind": entry_kind(e),
+                "age_days": _age_days({"created": e["date"]}, today),
+                "issues": entry_issues(e), "after": list(e["after"]),
+                "severity": e["fields"].get("Severity") if is_bug(e) else None,
+                "taken_by": taken_by, "waits_on": waits.get(e["title"], [])}  # fmt: skip
+
+    named = {t["theme"] for t in themes}
+    met = [entry_theme(e) or NO_THEME for e, _ in held]
+    only_held = sorted(set(met) - named, key=lambda t: (t == NO_THEME, met.index(t)))
     grouped = []
-    for t in themes:
+    for t in [*themes, *({"theme": t} for t in only_held)]:
         name = None if t["theme"] == NO_THEME else t["theme"]
-        rows = [{**i} for i in items if i["id"] and i["theme"] == name]
+        rows = [{**i} for i in items if i["rule"] != "nits" and i["theme"] == name]
         rows += [{"rule": "nit", "label": f"nit {n['cost'] or '?'}", "title": n["title"],
                   "id": n["id"], "kind": "nit", "theme": name,
                   "age_days": _age_days({"created": n["raised"]}, today),
@@ -13306,12 +13338,11 @@ def _next_themes(
         entries = [r for r in rows if r["id"] and r["id"] not in taken]
         seeds = [r for r in entries if r["kind"] != "nit"]
         group = command(entries) if name and seeds and len(entries) > 1 else None
-        held = [{"id": e["id"], "title": e["title"], "kind": entry_kind(e),
-                 "age_days": _age_days({"created": e["date"]}, today),
-                 "issues": entry_issues(e), "after": list(e["after"]),
-                 "severity": e["fields"].get("Severity") if is_bug(e) else None}
-                for e in waiting if entry_theme(e) == name]  # fmt: skip
-        grouped.append({"theme": t["theme"], "items": rows, "command": group, "waiting": held})
+        grouped.append({
+            "theme": t["theme"], "items": rows, "command": group,
+            "waiting": [kept(e, taken.get(e["id"])) for e in waiting if entry_theme(e) == name],
+            "held": [kept(e, by) for e, by in held if entry_theme(e) == name],
+        })  # fmt: skip
     return themes, grouped
 
 
@@ -17733,6 +17764,8 @@ def print_status(a: dict) -> None:
     nxt = a.get("next_up")
     if nxt and (nxt["items"] or nxt["themes"] or nxt["done_milestones"] or nxt["warnings"]):
         print(f"\n■ Next up: {len(nxt['items'])}")
+        # Where the open entries have got to, as the board's Seeds button counts them (675 R14).
+        print(f"    Not started: {nxt['not_started']} · In progress: {nxt['in_progress']}")
 
         def line(item: dict, indent: str) -> str:
             age = f"{item['age_days']}d" if item["age_days"] is not None else "?"
@@ -17742,6 +17775,9 @@ def print_status(a: dict) -> None:
 
         if a.get("all"):
             for group in nxt["all"]:
+                # A theme only waiting or held seeds carry has no line here (675 R15).
+                if not group["items"]:
+                    continue
                 print(f"    {group['theme']}")
                 for item in group["items"]:
                     print(line({**item, "theme": None}, "      "))
@@ -17774,6 +17810,10 @@ def print_status(a: dict) -> None:
                 print(f"      {t['theme']}  {total} ({kinds}){age}")
         if nxt["waiting"]:
             print(f"    {nxt['waiting']} waiting on earlier seeds")
+        if a.get("all"):
+            for w in [w for g in nxt["all"] for w in g["waiting"]]:
+                name = f"{w['id']} {w['title']}" if w["id"] else w["title"]
+                print(f"      {name} — waits on {', '.join(w['waits_on'])}")
         if nxt["building"]:
             print(f"    {len(nxt['building'])} being built")
         if a.get("all"):
@@ -17942,7 +17982,9 @@ def cli_status(root: Path, home: Path, args) -> int:
         # And each open change with its `stalled` (435 R11), `stalled_of()`'s, or null, and the
         # train under way as the text shows it, or null (524).
         print(json.dumps({"next_up": {"items": found["items"], "warnings": found["warnings"],
-                                      "seeds": found["seeds"], "startable": found["startable"]},
+                                      "seeds": found["seeds"], "startable": found["startable"],
+                                      "not_started": found["not_started"],
+                                      "in_progress": found["in_progress"]},
                           "direction": direction_open(home, cfg),
                           "outcomes": outcomes, "instructions": lines,
                           "changes": _stalled_changes(root, home, a, cfg["git"]["base"]),

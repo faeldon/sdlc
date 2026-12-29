@@ -501,6 +501,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .seeds-view ul { list-style: none; margin: 0; padding: 0; }
 .seed-row { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; margin: 0 0 6px; }
 .seed-row.next-up { border-left: 3px solid var(--accent); background: var(--ready-bg); }
+.seed-row .unranked { padding: 0 6px; border: 1px solid var(--line); border-radius: 99px; }
 [hidden] { display: none !important; }
 </style>
 </head>
@@ -1300,66 +1301,71 @@ function copyable(command) {
 }
 
 // One seed in the register's view: what `status --all` prints of it and the lines it carries.
-// The one `status` recommends next is marked, in its text and for assistive tech. A waiting row
-// has no command, so nothing to copy, nor has a taken one, which says what holds it (661).
+// The one `status` recommends next is marked, in its text and for assistive tech. It ends where
+// the seed has got to (675): a held row says what holds it, a waiting one what it waits on, and
+// only a free row's command can be copied. A free row nobody has ranked says so (`unranked`, as
+// `_groom_unranked()` reads it: the `decide` group with no `Priority:` line).
 function seedRow(r, next) {
   const marked = Boolean(next && r.id && r.id === next.id);
+  const unranked = !r.taken_by && r.group === "decide" && !r.priority;
   const facts = [
     r.cost ? `cost ${r.cost}` : null,
     r.priority ? `priority ${r.priority}` : null,
     r.age_days !== null && r.age_days !== undefined ? `${r.age_days}d old` : null,
     ...(r.issues || []).map((n) => `Issue: #${n}`),
     ...(r.after || []).map((t) => `After: "${t}"`),
-  ].filter(Boolean);
+  ].filter(Boolean).map((f) => h("span", {}, f));
+  if (unranked) facts.unshift(h("span", { class: "unranked" }, "unranked"));
+  const waits = r.waits_on && r.waits_on.length ? r.waits_on : null;
   return h("li", { class: marked ? "seed-row next-up" : "seed-row", "aria-current": marked ? "true" : null },
     marked ? h("strong", {}, "next: ") : null,
     kindPill(r), " ", h("span", { class: "seed-id" }, r.id), " ", r.title,
-    facts.length ? h("div", { class: "meta" }, facts.map((f) => h("span", {}, f))) : null,
+    facts.length ? h("div", { class: "meta" }, facts) : null,
     r.taken_by ? h("div", { class: "meta held" }, `held by ${r.taken_by}`)
+      : waits ? h("div", { class: "meta waits" }, `waits on ${waits.join(", ")}`)
       : r.command ? copyable(r.command) : null);
 }
 
-// The register's filters (450 R10), by `status`'s two groups: a row's `group`, a nit's `ready`;
-// first, what the Seeds button counts, a row nothing holds (661).
-const SEED_FILTERS = [["free", "Not taken"], ["all", "All"], ["ready", "Ready to build"],
-  ["decide", "Needs a decision"]];
+// The register's filters (675 R7), on one question, where each seed has got to: first, what the
+// Seeds button counts, a row nothing holds, a waiting one included; then the rows a draft or a
+// change holds; then every open entry.
+const SEED_FILTERS = [["not-started", "Not started"], ["in-progress", "In progress"], ["all", "All"]];
 // The filter the person chose, held across polls.
-let seedFilter = "free";
+let seedFilter = "not-started";
 
 // The register as `status` ranks it, from `st.register` alone: the filters, what it recommends
-// next with a button that copies its command, then each theme's seeds under the filter and the
-// command that takes the theme as one change, then, under All, the seeds still waiting.
+// next with a button that copies its command, then each theme's seeds under the filter, its
+// ranked rows, its waiting ones and its held ones, and the command that takes the theme as one
+// change, but under In progress, where nothing shown can be taken.
 function seedsView(reg) {
   if (reg.problem) return [h("p", { class: "reg-problem" }, reg.problem)];
   const next = reg.next;
-  const shows = (r, key) => key === "all" || (key === "free" ? !r.taken_by : r.group === key);
+  const shows = (r, key) => key === "all" || (key === "not-started" ? !r.taken_by : Boolean(r.taken_by));
+  const rowsOf = (g) => [...g.items, ...(g.waiting || []), ...(g.held || [])];
   const out = [h("div", { class: "pills", role: "group", "aria-label": "Show seeds" },
     SEED_FILTERS.map(([key, label]) => h("button", { type: "button", class: "pill-btn", "data-filter": key,
       "aria-pressed": String(seedFilter === key) },
-      `${label} ${reg.groups.reduce((n, g) => n + g.items.filter((r) => shows(r, key)).length, 0)}`)))];
+      `${label} ${reg.groups.reduce((n, g) => n + rowsOf(g).filter((r) => shows(r, key)).length, 0)}`)))];
   out.push(next
     ? h("div", { class: "next-box" },
       h("p", {}, "Next up, as status ranks it: ", h("strong", {}, next.id ? `${next.id} ${next.title}` : next.title)),
       copyable(next.command))
     : h("p", {}, "Nothing ready to start next."));
-  const groups = reg.groups.map((g) => ({ ...g, shown: g.items.filter((r) => shows(r, seedFilter)) }))
+  const groups = reg.groups.map((g) => ({ ...g, shown: rowsOf(g).filter((r) => shows(r, seedFilter)) }))
     .filter((g) => g.shown.length);
-  const anyOpen = reg.groups.some((g) => g.items.length || g.waiting.length);
+  const anyOpen = reg.groups.some((g) => rowsOf(g).length);
   if (!groups.length) {
-    out.push(h("p", { class: "empty" }, seedFilter === "free" && anyOpen
-      ? "nothing free to start: All shows what holds each open seed" : "no open seeds"));
+    out.push(h("p", { class: "empty" }, !anyOpen ? "no open seeds"
+      : seedFilter === "in-progress" ? "nothing in progress"
+      : "nothing left to start: In progress shows what holds each open seed"));
   }
   for (const g of groups) {
     // Its heading counts what the filter in force shows of it (455 R28).
     out.push(h("section", { class: "seed-group" },
       h("h4", {}, g.theme, " ", h("span", { class: "n", title: `${g.shown.length} shown` }, g.shown.length)),
       h("ul", {}, g.shown.map((r) => seedRow(r, next))),
-      g.command ? h("div", { class: "next" }, "as one change: ", h("code", {}, g.command)) : null));
-  }
-  const waiting = reg.groups.flatMap((g) => g.waiting);
-  if (seedFilter === "all" && waiting.length) {
-    out.push(h("section", { class: "seed-waiting" }, h("h4", {}, "Waiting"),
-      h("ul", {}, waiting.map((r) => seedRow(r, null)))));
+      g.command && seedFilter !== "in-progress"
+        ? h("div", { class: "next" }, "as one change: ", h("code", {}, g.command)) : null));
   }
   return out;
 }
@@ -1697,9 +1703,9 @@ function render(st) {
     $("remote").hidden = !drawn.length;
   }
   // The register's count, and its view while it is open, follow every poll: the button says
-  // `Seeds` and the count, and is named by the count in words (450 R5).
+  // `Seeds` and the count of seeds not started, and is named by it in words (450 R5, 675 R11).
   const reg = st.register;
-  const count = !reg ? "" : reg.problem ? "register: can't read" : plural(reg.count, "open seed");
+  const count = !reg ? "" : reg.problem ? "register: can't read" : `${plural(reg.count, "seed")} not started`;
   if ($("seeds").getAttribute("aria-label") !== count) {
     $("seeds").setAttribute("aria-label", count);
     $("seeds").replaceChildren("Seeds", h("span", { class: "n", "aria-hidden": "true" },
@@ -1998,8 +2004,12 @@ function openSeeds() {
   $("d-close").focus();
 }
 
+// A poll's repaint gives the filter pill that had focus its focus back (675 R12).
 function paintSeeds() {
+  const had = $("d-doc").contains(document.activeElement) ? document.activeElement.dataset.filter : null;
   $("d-doc").replaceChildren(h("div", { class: "seeds-view" }, seedsView(shown.register)));
+  const back = had ? $("d-doc").querySelector(`[data-filter="${CSS.escape(had)}"]`) : null;
+  if (back) back.focus();
 }
 
 // A landed change's open deploy, in the drawer (463 R13): no file list and no Raw toggle, only

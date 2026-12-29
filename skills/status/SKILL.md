@@ -90,7 +90,9 @@ or `nothing`. It is the answer to "what needs me?": quote it, never re-derive it
 above. An escalated change it leaves out has had every question answered and is ready to land.
 
 **`■ Next up` is what comes after the open changes**, so you never need `.sdlc/work/inbox.md`, the nits
-register or the direction doc to answer "what's next". The script collects candidates from them
+register or the direction doc to answer "what's next". Its first line says where the register's
+entries have got to, `Not started: <n> · In progress: <m>`: the board's Seeds count, a waiting
+seed included, then those a seed draft or a change holds. The script collects candidates from them
 and orders them by a fixed rule: entries marked `Priority: high` first (`priority high · …`), then
 `bug` entries, then each open milestone's next grouped seed (`M1 (…)`), then the next seed in a
 series (`next in series after "…"`), then cost-`S` nits by theme (`nits`), then every other idea
@@ -109,7 +111,8 @@ entries, one an idea or a bug, the command that takes them as one change (less w
 open change already takes). Recommend the command `status` names, as printed, never one you
 choose. A seed already being built, or waiting on
 an earlier seed in its series, is left out; the counts of those waiting and of those being built
-come after the list, and `status --all` lists each one being built with the change that builds it.
+come after the list, and `status --all` lists each one being built with the change that builds it
+and each one waiting with what it waits on (`<id> <title> — waits on <ids>`).
 `Themes:` counts the open entries of each theme by kind, best-ranked theme first and `(no theme)`
 last: a theme is work that can be taken on together. `/sdlc:idea --groom` proposes a theme for
 every idea and bug with none, so `(no theme)` waits for the next groom. The lines below say which milestone has

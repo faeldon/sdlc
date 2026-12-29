@@ -1535,9 +1535,11 @@ names is taken by an open change, it can be opened, by `/sdlc-factory:build <id>
 hold it until they land. `status --json` gives each idea's and bug's standing as `next_up.seeds`,
 by id: its `state` (`ready`, `waiting` or `building`), the `change` taking it, each `After:` seed
 with its `id`, `title`, whether it is still `open` and the `change` taking it, and `depends_on`,
-those changes' numbers. An idea or a bug may also carry a `Theme:` line, as every nit
-does, a `Priority: high|med|low` line (`vet` reports any other word, and a `Priority:` on a
-nit, whose `Cost:` and `Value:` rank it), and an `Origin: host` line when it was found using the
+those changes' numbers; beside it, `next_up.not_started` counts the open entries no seed draft
+and no change holds, a waiting one included, and `next_up.in_progress` the rest, the numbers the
+board's Seeds button and `status`'s `Not started` line show. An idea or a bug may also carry a
+`Theme:` line, as every nit does, a `Priority: high|med|low` line (`vet` reports any other word,
+and a `Priority:` on a nit, whose `Cost:` and `Value:` rank it), and an `Origin: host` line when it was found using the
 plugin in another repo, never naming which; `/sdlc:intent` proposes it as the change's `origin:`.
 Each line's command is the one that starts it: `/sdlc-factory:build <id>` when the factory is
 enabled (`factory_enabled()`, the settings files alone), which opens and builds it behind one
@@ -1565,6 +1567,9 @@ Candidates come in this order, each once, under the first rule it meets:
 6. every other ready idea, oldest first (`idea`);
 7. ideas and bugs marked `Priority: low`, oldest first (`priority low`).
 
+Status's first line under `■ Next up` says where the open entries have got to, `Not started: 3 ·
+In progress: 2`: every idea, bug and nit no seed draft and no open change holds, a waiting one
+included, then the rest, the same count as the board's Seeds button.
 An entry with no `Priority:` line, or `med`, ranks as it would with none. The first five rules are
 **Ready to build**, what a person or a review already weighed, and the last two **Needs a
 decision**, the seeds no one has ranked, with its `Priority: low` ones counted; status prints them
@@ -1587,7 +1592,8 @@ gave the change it waits on. The session stays where it started, and the same co
 after a stop makes only what it didn't.
 Below
 them, `Themes:` counts each theme's open entries by kind (nits of every cost included), the theme
-with the best-ranked line first and `(no theme)` last, then how many seeds wait on an `After:`.
+with the best-ranked line first and `(no theme)` last, then how many seeds wait on an `After:`,
+which `status --all` names, each `<id> <title> — waits on <ids>`.
 An open milestone whose grouped changes and seeds are all closed says so, for `/sdlc:retro` to
 settle, and an `After:` line that can never be met (it names nothing, or seeds that wait on each
 other) is a `⚠`, never a `vet` problem.
@@ -1767,7 +1773,7 @@ Stalled 1`, holding the deploys waiting on the person, then Needs you cards, the
 quiet, while both are 0. An empty column of the flow shows an empty-card icon, no sentence. A
 card's column is said by its left stripe alone (red under Needs you, the stall colour under
 Stalled, the accent in Ready, the gate's in Landing). The header holds, in order, a Seeds button
-counting the seeds you could start (below), the repo with its open changes (`12 open`) and the
+counting the seeds not started (below), the repo with its open changes (`12 open`) and the
 live status line, a link per state, each with its count, that jumps to its column (both Needs you
 and Stalled to the band), and two switches. The collapse switch folds every card to its top row,
 its title, its action row and one line: a pill (its live step, else its first badge), then its
@@ -1905,21 +1911,24 @@ linked to the run's `escalations.md`. It is read from autopilot's state and run 
 common dir, opened read-only and never created, the lock tried only when the state exists. Once
 the run ends, the band says when and why, with a link to its `summary.md`, for a day; a run whose
 loop died says it was interrupted. A card autopilot opened carries an `autopilot` mark. The
-header's Seeds button counts the seeds you could start now (each ready idea and bug, and each
-open nit, that no change holds, whether open or shipped and not yet closed: `status --json`'s
-`next_up.startable`, while the themes `/sdlc:status` prints still list every open seed), and a click on it opens the register in a
-drawer from the left as `status --all` ranks and groups it, never ranked again. Its filters, each
-with its count, are `Not taken`, where it opens, the seeds the button counts, the count the same (when a change
-or a draft holds every open seed, it says nothing is free to start and points to `All`);
-`All`; and `Ready to build` and `Needs a decision`, the seeds of that group, a nit counted ready.
+header's Seeds button counts the seeds not started (each idea, bug and nit in the register that
+no seed draft and no change holds, whether open or shipped and not yet closed, a seed waiting on
+another included: `status --json`'s `next_up.not_started`, the number `/sdlc:status` prints on
+its `Not started` line), and a click on it opens the register in a
+drawer from the left as `status --all` ranks and groups it, never ranked again. Its three filters
+ask one question, where each seed has got to, each with its count: `Not started`, where it opens,
+the seeds the button counts (when a change or a draft holds every open seed, it says nothing is
+left to start and points to `In progress`); `In progress`, each seed a seed draft or a change
+holds (`nothing in progress` when none is); and `All`, the two together.
 The filter you pick holds until the page reloads. The one `status` recommends next is named at
 the top, its command with a copy button. Under them come each theme's seeds, the theme's heading
 counting those the filter shows, each seed led by its kind (`bug · high`, `idea`, `nit`, each in
-its own tint), then its id, cost, priority, age, `Issue:` and `After:` lines and the command that
-starts it with a copy button, or, for a seed a change or a seed draft holds, `held by` what holds
-it and nothing to copy, the one recommended marked, and the command that takes a theme as one
-change; under `All`, a
-`Waiting` section lists the seeds still waiting on another, with no copy button. A seed group `/sdlc-factory:build <register id>` is drafting before
+its own tint), then its id, an `unranked` tag on a seed no one has ranked (one `status` puts under
+*Needs a decision* with no `Priority:` line), its cost, priority, age, `Issue:` and `After:` lines
+and the command that starts it with a copy button; a seed waiting on another sits in its theme
+with `waits on` the seeds it waits on, and a seed a change or a seed draft holds says `held by`
+what holds it, both with nothing to copy. The one recommended is marked, and the command that
+takes a theme as one change follows its seeds, but under `In progress`. A seed group `/sdlc-factory:build <register id>` is drafting before
 any change exists (its folder under `.sdlc/reports/seeds/`) is a card of its own in Designing, by
 its ids and title, saying whether it is drafting its intent, its spec-writer is running (and for
 how long, until the agent's 3-hour timeout), its draft waits for your yes, or a Tier 2 has no

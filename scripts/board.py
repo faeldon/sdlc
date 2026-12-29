@@ -329,11 +329,12 @@ def _waited_since(card: dict) -> tuple[float | None, str | None]:
 
 def register(root: Path, home: Path, cfg: dict, listed: list | None = None) -> dict:
     """The register as `status` ranks it (287): one `next_up()` call on the changes `status`
-    passes it (`analyze()`'s `holding`), reshaped and never re-ranked. `count` is its `startable`
-    (455 R2: the ready ideas and bugs and the open nits no change or seed draft holds, never a
-    waiting seed), `groups` its `all`, in order, each nit row given the `ready` group, so the
-    drawer still lists every open entry, each row's `taken_by` saying what holds it, so its Not
-    taken filter lists exactly the rows `count` counts (661), and `next` its first item whose
+    passes it (`analyze()`'s `holding`), reshaped and never re-ranked. `count` is its
+    `not_started` (675 R6: every open entry no seed draft and no open change holds, a waiting seed
+    included), `groups` its `all`, in order, each nit row given the `ready` group, so the drawer
+    lists every open entry, its ready and waiting rows and the `held` ones a change holds, each
+    row's `taken_by` saying what holds it, so its Not started filter lists exactly the rows
+    `count` counts (661, 675), and `next` its first item whose
     command isn't `held by seed <lead>'s draft` (667: `seed_command()` words that prefix for no
     other row, and a draft's lead stays eligible), or None. `listed` is `sdlc._checkouts()`'s,
     when the reading holds it.
@@ -354,7 +355,7 @@ def register(root: Path, home: Path, cfg: dict, listed: list | None = None) -> d
         for g in found["all"]
     ]  # fmt: skip
     return {
-        "count": found["startable"],
+        "count": found["not_started"],
         "groups": groups,
         "next": next((r for r in found["items"] if not r["command"].startswith("held by ")), None),
     }

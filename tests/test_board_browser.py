@@ -351,10 +351,10 @@ def test_the_register_count_opens_the_seeds_view(board_url, chromium) -> None:
     count = page.locator("#seeds")
     # 450 R5: the button says `Seeds` and the count, and is named by the count in words.
     page.wait_for_function(
-        "() => /open seed/.test(document.getElementById('seeds').getAttribute('aria-label'))"
+        "() => /not started/.test(document.getElementById('seeds').getAttribute('aria-label'))"
     )
-    # 455 R2: what can start now, the waiting idea left out.
-    assert count.get_attribute("aria-label") == "3 open seeds"
+    # 675 R11: every open entry nothing holds, the waiting idea counted.
+    assert count.get_attribute("aria-label") == "4 seeds not started"
 
     seed = page.locator('section.designing .card.seed[data-seed="2026-11-20-1"]')
     assert seed.locator(".state").inner_text().startswith("the spec-writer is running")
@@ -368,8 +368,9 @@ def test_the_register_count_opens_the_seeds_view(board_url, chromium) -> None:
     # 455 R25: the row leads with its kind, a bug's severity beside it.
     assert "2026-11-02-1" in marked.inner_text() and "bug · high" in marked.inner_text()
     assert "Drafts lose their title on save" in page.locator("#d-doc p").first.inner_text()
-    # 661: it opens on Not taken, counted as the button is; a waiting seed shows under All.
-    assert page.locator('#d-doc [aria-pressed="true"]').inner_text() == "Not taken 3"
+    # 675 R7, R8: it opens on Not started, counted as the button is, a waiting seed among them.
+    assert page.locator('#d-doc [aria-pressed="true"]').inner_text() == "Not started 4"
+    assert 'After: "Reopen saved drafts"' in page.locator("#d-doc").inner_text()
     page.locator('#d-doc [data-filter="all"]').click()
     assert 'After: "Reopen saved drafts"' in page.locator("#d-doc").inner_text()
 
@@ -467,8 +468,8 @@ def test_the_header_reads_in_order(board_url, chromium) -> None:
         "() => [...document.querySelector('header').children].map((n) => n.id || n.className)"
     )
     assert kids == ["seeds", "where", "states", "collapse-all", "theme"], kids
-    assert page.get_by_role("button", name="3 open seeds").count() == 1
-    assert page.locator("#seeds").inner_text().split() == ["Seeds", "3"]
+    assert page.get_by_role("button", name="4 seeds not started").count() == 1
+    assert page.locator("#seeds").inner_text().split() == ["Seeds", "4"]
     open_count = sum(c["stage"] not in ("shipped", "dropped") for c in st["changes"])
     # 455 R3: the open count alone, never the base branch.
     assert page.locator("#totals").inner_text() == f"{open_count} open"
@@ -649,9 +650,9 @@ def test_the_theme_switch_is_remembered(board_url, chromium) -> None:
 
 @pytest.mark.browser
 def test_the_seeds_drawer_filters_from_the_left(board_url, chromium) -> None:
-    """450 R10: the register opens from the left; its pills show every seed, those ready to build
-    or those needing a decision, by `status`'s groups, the waiting seeds under All alone, and the
-    pill chosen holds across a poll; Next up is boxed with a copy button."""
+    """450 R10, 675 R7, R12: the register opens from the left; its pills show the seeds not
+    started, those in progress and every seed, a waiting seed in its theme's group, and the pill
+    chosen holds across a poll; Next up is boxed with a copy button."""
     root, url = board_url
     page = chromium.new_page(viewport={"width": 1280, "height": 900})
     st = _loaded(page, url)
@@ -659,24 +660,26 @@ def test_the_seeds_drawer_filters_from_the_left(board_url, chromium) -> None:
     drawer = page.locator("#drawer")
     assert "left" in drawer.get_attribute("class").split()
     assert drawer.bounding_box()["x"] == 0
-    rows = [r for g in st["register"]["groups"] for r in g["items"]]
-    for key in ("ready", "decide", "all"):
+    rows = [r for g in st["register"]["groups"] for r in [*g["items"], *g["waiting"], *g["held"]]]
+    for key in ("not-started", "in-progress", "all"):
         page.locator(f'[data-filter="{key}"]').click()
         assert page.locator(f'[data-filter="{key}"]').get_attribute("aria-pressed") == "true"
-        want = [r["id"] for r in rows if key == "all" or r["group"] == key]
-        assert want, key
+        want = [r["id"] for r in rows
+                if key == "all" or (key == "in-progress") == bool(r.get("taken_by"))]  # fmt: skip
         got = page.locator("#d-doc .seed-group .seed-row .seed-id").all_inner_texts()
         assert got == want, (key, got)
-        assert page.locator("#d-doc .seed-waiting").count() == (key == "all"), key
-    assert 'After: "Reopen saved drafts"' in page.locator("#d-doc .seed-waiting").inner_text()
+        assert page.locator("#d-doc .seed-waiting").count() == 0, key
+    assert page.locator("#d-doc .empty").count() == 0
+    page.locator('[data-filter="in-progress"]').click()
+    assert page.locator("#d-doc .empty").inner_text() == "nothing in progress"
 
-    page.locator('[data-filter="decide"]').click()
-    old = page.locator('[data-filter="decide"]').element_handle()
+    old = page.locator('[data-filter="in-progress"]').element_handle()
     name = "006-draft-purge"
     folder = next(root.glob(f".claude/worktrees/{name}/.sdlc/work/{name}"))
     (folder / "notes.md").write_text("# Notes\n", encoding="utf-8", newline="\n")
     page.wait_for_function("(el) => !el.isConnected", arg=old)
-    assert page.locator('[data-filter="decide"]').get_attribute("aria-pressed") == "true"
+    assert page.locator('[data-filter="in-progress"]').get_attribute("aria-pressed") == "true"
+    assert page.evaluate("() => document.activeElement.dataset.filter") == "in-progress"
 
     box = page.locator("#d-doc .next-box")
     assert st["register"]["next"]["command"] in box.inner_text()

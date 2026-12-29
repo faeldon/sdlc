@@ -136,7 +136,8 @@ def test_next_up_is_empty_without_registers(tmp_path: Path, capsys, monkeypatch)
     root = _repo(tmp_path)
     assert _next(root) == {
         "items": [], "done_milestones": [], "warnings": [], "themes": [], "waiting": 0,
-        "building": [], "all": [], "seeds": {}, "startable": 0,
+        "building": [], "all": [], "seeds": {}, "startable": 0, "not_started": 0,
+        "in_progress": 0,
     }  # fmt: skip
     assert "Next up" not in _status(root, capsys, monkeypatch)
 
@@ -349,7 +350,8 @@ def test_status_prints_ten_then_counts_the_rest(tmp_path: Path, capsys, monkeypa
     root = _repo(tmp_path)
     _ideas(root, *(_seed(f"2026-10-{n:02}", f"Seed number {n}") for n in range(1, 13)))
     out = _status(root, capsys, monkeypatch)
-    section = out.split("■ Next up: 12\n", 1)[1].split("\n\n", 1)[0].splitlines()
+    head = "■ Next up: 12\n    Not started: 12 · In progress: 0\n"
+    section = out.split(head, 1)[1].split("\n\n", 1)[0].splitlines()
     assert section[:2] == ["    Ready to build: 0", "    Needs a decision: 12"]
     assert section[2].startswith("      idea  Seed number 1  (")
     assert section[2].endswith("→ /sdlc:intent 2026-10-01-1")
@@ -523,7 +525,8 @@ def test_status_splits_next_up_into_ready_then_decide(tmp_path: Path, capsys, mo
     root = _repo(tmp_path)
     _mixed(root)
     out = _status(root, capsys, monkeypatch)
-    section = out.split("■ Next up: 7\n", 1)[1].split("    Themes:", 1)[0].splitlines()
+    head = "■ Next up: 7\n    Not started: 7 · In progress: 0\n"
+    section = out.split(head, 1)[1].split("    Themes:", 1)[0].splitlines()
     heads = [s for s in section if not s.startswith("      ")]
     assert heads == ["    Ready to build: 5", "    Needs a decision: 2 (1 low)"]
     assert section.index("    Needs a decision: 2 (1 low)") == 6, "five ready lines come first"
@@ -1170,7 +1173,7 @@ def test_status_json_carries_each_seeds_standing(tmp_path: Path, capsys, monkeyp
     monkeypatch.setattr("sys.argv", ["sdlc.py", "status", "--json"])
     sdlc.main()
     data = json.loads(capsys.readouterr().out)["next_up"]
-    assert set(data) == {"items", "warnings", "seeds", "startable"}
+    assert set(data) == {"items", "warnings", "seeds", "startable", "not_started", "in_progress"}
     # 455 R2: what can start now, beside them: Share and Sync drafts, Reopen being built (Share's
     # `After:` seed is being built, so it is ready, as `next_up()` reads it).
     assert data["startable"] == 2, data["startable"]
@@ -1271,3 +1274,175 @@ def test_a_waiting_bug_carries_its_severity(tmp_path: Path) -> None:
     [group] = _next(root)["all"]
     severity = {w["title"]: w["severity"] for w in group["waiting"]}
     assert severity == {"Saving twice": "high", "Merge drafts": None}, severity
+
+
+# ---------------------------------------------------------------- 675: where each seed has got to
+
+
+def _free_and_held(found: dict) -> dict:
+    """Each row of `all`, by its id (or its title, with none), to its `taken_by` and `waits_on`."""
+    rows = [r for g in found["all"] for r in [*g["items"], *g["waiting"], *g.get("held", [])]]
+    by = {r["id"] or r["title"]: (r["taken_by"], r.get("waits_on")) for r in rows}
+    assert len(by) == len(rows), "an entry listed twice"
+    return by
+
+
+@pytest.mark.portable
+def test_not_started_counts_waiting_seeds_and_leaves_out_held_ones(tmp_path: Path) -> None:
+    """675 R1: `not_started` counts every open entry no seed draft and no holding change holds, a
+    waiting seed included: 455's register, 8 before the draft and the two changes, 5 after."""
+    root = _repo(tmp_path)
+    _ideas(
+        root,
+        _entry("2026-10-01", "Share drafts", "idea", "Theme: drafts"),
+        _entry("2026-10-02", "Saving twice", "bug", "Theme: drafts", "Severity: high"),
+        _entry("2026-10-03", "Sync drafts", "idea", "Theme: drafts"),
+        _after("2026-10-04", "Merge drafts", "Share drafts"),
+        _nit("005-1", "drafts", "2026-10-05"),
+        _nit("006-1", "drafts", "2026-10-06", cost="M"),
+        _nit("007-1", "drafts", "2026-10-07"),
+        _nit("008-1", "drafts", "2026-10-08"),
+    )
+    assert _next(root)["not_started"] == 8, _next(root)["not_started"]
+    _draft(root, "2026-10-03-1")
+    _write(
+        root,
+        ".sdlc/work/009-tidy/intent.md",
+        "---\nid: 009\nslug: tidy\ntier: 1\nstage: build\ncreated: 2026-10-20\n"
+        "updated: 2026-10-20\n---\n\n# 009 — tidy\n\n## Approach\n\n"
+        "Nits taken in: 2026-10-07-1.\n",
+    )
+    after = _next(root, [{"id": "010", "slug": "keep", "fixes": ["2026-10-08-1"]}])
+    assert after["not_started"] == 5, after["not_started"]
+    free = sorted(k for k, (by, _) in _free_and_held(after).items() if by is None)
+    assert free == ["2026-10-01-1", "2026-10-02-1", "2026-10-04-1", "2026-10-05-1",
+                    "2026-10-06-1"], free  # fmt: skip
+
+
+@pytest.mark.portable
+def test_every_open_entry_is_not_started_or_in_progress(tmp_path: Path, monkeypatch) -> None:
+    """675 R2, R3: every open entry is one row of `all`, free (`taken_by` None) or held (what
+    holds it), and `not_started + in_progress` is the number of rows; a waiting row says what it
+    waits on, an idea a change holds is a `held` row naming the change, and a theme only held
+    entries carry gets a group after the ones `themes` orders."""
+    root = _repo(tmp_path)
+    _ideas(
+        root,
+        _entry("2026-10-01", "Share drafts", "idea", "Theme: drafts"),
+        _entry("2026-10-02", "Merge drafts", "idea", "Theme: drafts",
+               'After: "Share drafts", "Loose idea"'),
+        _entry("2026-10-03", "Split drafts", "idea", "Theme: drafts", 'After: "Share drafts"'),
+        _entry("2026-10-04", "Sync drafts", "idea", "Theme: drafts"),
+        _entry("2026-10-05", "Keep drafts", "idea", "Theme: drafts"),
+        _entry("2026-10-06", "Rename logs", "building", "Theme: logs"),
+        _nit("007-1", "drafts", "2026-10-07"),
+        _nit("008-1", "drafts", "2026-10-08"),
+    )  # fmt: skip
+    _draft(root, "2026-10-03-1")
+    _write(
+        root,
+        ".sdlc/work/011-tidy/intent.md",
+        "---\nid: 011\nslug: tidy\ntier: 1\nstage: build\ncreated: 2026-10-20\n"
+        "updated: 2026-10-20\n---\n\n# 011 — tidy\n\n## Approach\n\n"
+        "Nits taken in: 2026-10-07-1.\n",
+    )
+    # An entry with no id, which no heading the parser reads can give today.
+    real = sdlc.inbox_entries
+    loose = {"id": None, "date": "2026-10-09", "status": "idea", "title": "Loose idea",
+             "after": [], "fields": {}, "text": []}  # fmt: skip
+    monkeypatch.setattr(sdlc, "inbox_entries", lambda home: [*real(home), loose])
+    changes = [
+        {"id": "009", "slug": "sync", "ideas": ["2026-10-04-1"]},
+        {"id": "010", "slug": "keep", "stage": "shipped", "ideas": ["2026-10-05-1"]},
+        {"id": "012", "slug": "fix", "fixes": ["2026-10-08-1"]},
+    ]
+    found = _next(root, changes)
+    assert _free_and_held(found) == {
+        "2026-10-01-1": (None, None),
+        "2026-10-02-1": (None, ["2026-10-01-1", '"Loose idea"']),
+        "2026-10-03-1": ("seed 2026-10-03-1's draft", ["2026-10-01-1"]),
+        "2026-10-04-1": ("009-sync", []),
+        "2026-10-05-1": ("010-keep", []),
+        "2026-10-06-1": ("tagged [building]", []),
+        "2026-10-07-1": ("011-tidy", None),
+        "2026-10-08-1": ("012-fix", None),
+        "Loose idea": (None, None),
+    }, _free_and_held(found)
+    assert (found["not_started"], found["in_progress"]) == (3, 6)
+    assert [t["theme"] for t in found["themes"]] == ["drafts", sdlc.NO_THEME]
+    assert [g["theme"] for g in found["all"]] == ["drafts", sdlc.NO_THEME, "logs"]
+    logs = found["all"][-1]
+    assert (logs["items"], logs["waiting"], logs["command"]) == ([], [], None), logs
+
+
+@pytest.mark.portable
+def test_status_json_carries_where_each_seed_has_got_to(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """675 R5: `status --json`'s `next_up` gives `not_started` and `in_progress`, as
+    `next_up()` counts them."""
+    root = _repo(tmp_path)
+    _ideas(
+        root,
+        _entry("2026-10-01", "Reopen drafts"),
+        _after("2026-10-02", "Share drafts", "Sync drafts"),
+        _entry("2026-10-03", "Sync drafts"),
+    )
+    _write(
+        root,
+        ".sdlc/work/009-reopen/intent.md",
+        "---\nid: 009\nslug: reopen\ntier: 1\nstage: build\ncreated: 2026-10-20\n"
+        "updated: 2026-10-20\nidea: 2026-10-01-1\n---\n\n# 009 — reopen\n",
+    )
+    monkeypatch.chdir(root)
+    monkeypatch.setattr("sys.argv", ["sdlc.py", "status", "--json"])
+    sdlc.main()
+    data = json.loads(capsys.readouterr().out)["next_up"]
+    a = sdlc.analyze(root)
+    cfg = sdlc.load_config(root)[0]
+    want = sdlc.next_up(root, cfg, a["holding"], date.fromisoformat(a["today"]))
+    assert (data.get("not_started"), data.get("in_progress")) == (2, 1), data
+    assert (want["not_started"], want["in_progress"]) == (2, 1), want
+
+
+def test_status_says_how_many_seeds_are_not_started(tmp_path: Path, capsys, monkeypatch) -> None:
+    """675 R14: `status` prints `Not started: <n> · In progress: <m>` first under `■ Next up`, from
+    `next_up()`, with or without `--all`; its ready and decide lines stay."""
+    root = _repo(tmp_path)
+    _ideas(
+        root,
+        _entry("2026-10-01", "Reopen drafts"),
+        _after("2026-10-02", "Share drafts", "Sync drafts"),
+        _entry("2026-10-03", "Sync drafts"),
+    )
+    _draft(root, "2026-10-03-1")
+    out = _status(root, capsys, monkeypatch)
+    head = "\n■ Next up: 2\n    Not started: 2 · In progress: 1\n    Ready to build: "
+    assert head in out, out
+    monkeypatch.setattr("sys.argv", ["sdlc.py", "status", "--all"])
+    sdlc.main()
+    out = capsys.readouterr().out
+    assert "\n■ Next up: 2\n    Not started: 2 · In progress: 1\n" in out, out
+
+
+def test_status_all_names_each_waiting_seed(tmp_path: Path, capsys, monkeypatch) -> None:
+    """675 R15: `status --all` lists each waiting seed under the waiting count with what it waits
+    on, and prints a theme's heading only with a line under it."""
+    root = _repo(tmp_path)
+    _ideas(
+        root,
+        _entry("2026-10-01", "Share drafts", "idea", "Theme: drafts"),
+        _entry("2026-10-02", "Sync drafts", "idea", "Theme: drafts"),
+        _entry("2026-10-03", "Document syncing", "idea", "Theme: docs", 'After: "Sync drafts"'),
+        _entry("2026-10-04", "Merge drafts", "idea", "Theme: drafts", 'After: "Share drafts"'),
+    )
+    _draft(root, "2026-10-02-1")
+    monkeypatch.chdir(root)
+    monkeypatch.setattr("sys.argv", ["sdlc.py", "status", "--all"])
+    sdlc.main()
+    out = capsys.readouterr().out
+    assert "    2 waiting on earlier seeds\n" in out, out
+    assert "      2026-10-03-1 Document syncing — waits on 2026-10-02-1\n" in out, out
+    assert "      2026-10-04-1 Merge drafts — waits on 2026-10-01-1\n" in out, out
+    assert "    docs\n" not in out, "a theme only a waiting seed carries has no heading"
+    assert "    drafts\n" in out, out
