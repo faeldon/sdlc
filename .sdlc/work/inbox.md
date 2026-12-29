@@ -26,19 +26,20 @@ After: 2026-12-29-5
 Theme: retro
 Raised 2026-12-29.
 
-## [2026-12-29-11] [idea] The board's seed filters say where each seed has got to
-
-The Seeds drawer's four filters mix two questions, whether work has started and whether someone
-ranked the seed, so they overlap: a seed whose spec is being drafted still shows under "Needs a
-decision", and a seed waiting on another is counted nowhere. Replace them with Not started, In
-progress and All, and make the number on the Seeds button the Not started count: every seed in
-the register that no draft and no open change has taken, a waiting one included.
-`status` words its groups and count the same way, so the two never disagree.
-Theme: board
-Raised 2026-12-29.
-
 ## [2026-12-29-10] [idea] Fold the docs pass's file listing into the shared diff reading
 
 Left undone by 671-sdlc-commands-read-git-once, carried forward when it landed: `_docs_applies()` lists every file in the change's checkout (`ls-files --cached --others`) once in each `preflight` and `ship`, beside the diff those commands now read once. It answers another question than the diff's, so 671 left it; a reading that holds both could fold it in.
 See .sdlc/work/671-sdlc-commands-read-git-once/notes.md in its commit.
 Raised 2026-12-29.
+
+## [2026-12-30-1] [idea] Print status's Next up section whenever seeds are in progress
+
+Left undone by 675-seed-filters-say-where-each-seed-is, carried forward when it landed: `status` prints its `■ Next up` section only when there are ranked items, themes, finished milestones or warnings. If every open idea and bug is being built and no nit is open, it prints nothing, so the `Not started: 0 · In progress: N` line never shows, though the board's drawer still lists the held rows under In progress. A small follow-up could print the section whenever `in_progress` is non-zero.
+See .sdlc/work/675-seed-filters-say-where-each-seed-is/notes.md in its commit.
+Raised 2026-12-30.
+
+## [2026-12-30-2] [idea] Drop the id-less entry fallbacks in seed_command and _next_themes
+
+Left undone by 675-seed-filters-say-where-each-seed-is, carried forward when it landed: No register heading the parser reads (`ENTRY_RE`) can give an entry with no id. R2's test injects one through `inbox_entries` to pin the `rule != "nits"` filter in `_next_themes()`. If id-less entries are gone for good, the `r["id"] or r["title"]` fallbacks in `seed_command()` and `_next_themes()` could go too.
+See .sdlc/work/675-seed-filters-say-where-each-seed-is/notes.md in its commit.
+Raised 2026-12-30.
