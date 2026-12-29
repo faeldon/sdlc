@@ -10,6 +10,7 @@ import re
 import uuid
 from pathlib import Path
 
+import in_process
 import pytest
 import test_evidence_record as evidence_tests
 import test_train as trains
@@ -1082,11 +1083,12 @@ def test_fixed_lines_read_in_several_shapes(line, want) -> None:
 
 
 @trains.needs_uv
-def test_a_second_train_round_asks_the_marshal_first(tmp_path, capsys) -> None:
+def test_a_second_train_round_asks_the_marshal_first(tmp_path, capsys, monkeypatch) -> None:
     """596 R8 (a): a change whose train round kept a line asks the marshal (`round`) before each
     further round the train opens on it, never before its first, and only once 581's halts find
     nothing: the fourth round halts the train for the person (`eject`, `cause` `patch`) with no
     call asked for it."""
+    in_process.in_process(monkeypatch, trains.factory, trains.sdlc)
     marshal = trains._ruling(round="RULING: CONTINUE\nWHY: another round\n")
     root, trees, readings = trains._round_called(
         tmp_path, capsys, marshal, n=2, until=lambda r: r["next"] == "eject"

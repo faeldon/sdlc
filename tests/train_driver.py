@@ -380,12 +380,22 @@ if entry.get("block") and done + 1 >= entry.get("block_call", 1):
         Path(entry["block"] + ".started").write_text("started\\n", encoding="utf-8")
         while True:
             time.sleep(0.2)
+met = None
+if entry.get("meet"):
+    folder, count = Path(entry["meet"]["dir"]), entry["meet"]["count"]
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{cwd.name}-{agent}-{os.getpid()}").write_text("here\\n", encoding="utf-8")
+    until = time.monotonic() + entry["meet"]["within"]
+    while len(list(folder.iterdir())) < count and time.monotonic() < until:
+        time.sleep(0.05)
+    met = len(list(folder.iterdir())) >= count
 time.sleep(entry.get("sleep", 0))
 if entry.get("run"):
     subprocess.run(entry["run"], cwd=cwd, capture_output=True)
 with open(os.environ["TRAIN_AGENTS_LOG"], "a", encoding="utf-8") as f:
     f.write(json.dumps({"agent": agent, "change": cwd.name, "start": start, "end": time.time(),
-                        "prompt": argv[argv.index("-p") + 1], "markers": markers}) + "\\n")
+                        "prompt": argv[argv.index("-p") + 1], "markers": markers,
+                        "met": met}) + "\\n")
 if entry.get("exit"):
     print("the session failed", file=sys.stderr)
     sys.exit(entry["exit"])
@@ -405,6 +415,19 @@ print(json.dumps({"type": "result", "is_error": False, "result": reply}))
 """
 
 
+# How long a session given `meet` waits for the others, in seconds: a bound on a fault, never a
+# pause, since sessions started together are all there at once; well short of a killed-loop
+# test's `STARTED_WITHIN` (670 R14).
+MEET_WITHIN = 30
+
+
+def meet(folder: Path, count: int) -> dict:
+    """A `fake_claude()` plan's `meet` entry: each session given it writes its own marker in
+    `folder` as it starts, then waits until `count` markers are there, up to `MEET_WITHIN`, and
+    logs whether they were (`met`)."""
+    return {"dir": str(folder), "count": count, "within": MEET_WITHIN}
+
+
 def fake_claude(tmp_path: Path, monkeypatch, plan: dict | None = None):
     """A stand-in `claude` on PATH for the agents `train --run` starts. `plan` maps
     `<change>:<agent>` or `<agent>` (`reviewer-behaviour`, `arbiter`, `builder`) to what it
@@ -415,9 +438,10 @@ def fake_claude(tmp_path: Path, monkeypatch, plan: dict | None = None):
     for each finished call before it, the last for every later one; `once`, the entry used
     on the agent's first call in that worktree alone, every later call replying `then_reply` (a
     passing one when unset) and doing nothing else; `exit`, a code it exits with, once logged,
-    replying nothing (596 R12). Returns a reader of the calls it finished,
-    each with `agent`, `change`, `start`, `end`, `prompt` and `markers`, the loops' markers
-    (`AUTOPILOT_RUN_ENV`, `TRAIN_RUN_ENV`) its env held, by name (228 R2)."""
+    replying nothing (596 R12); `meet`, a rendezvous `meet()` gives, met before any `sleep`.
+    Returns a reader of the calls it finished, each with `agent`, `change`, `start`, `end`,
+    `prompt`, `markers`, the loops' markers (`AUTOPILOT_RUN_ENV`, `TRAIN_RUN_ENV`) its env held,
+    by name (228 R2), and `met`, whether its `meet` was met (`None` with none)."""
     bin_dir = tmp_path / "claude-bin"
     bin_dir.mkdir(exist_ok=True)
     (bin_dir / "claude").write_text(FAKE_CLAUDE, encoding="utf-8")

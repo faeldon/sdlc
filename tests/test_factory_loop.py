@@ -15,6 +15,7 @@ import subprocess
 import tomllib
 from pathlib import Path
 
+import in_process
 import pytest
 from factory_helpers import (
     ANSWER_LEDGER,
@@ -3406,10 +3407,13 @@ def _off_list_lines(root: Path, n: int) -> list[dict]:
     return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
 
 
-def test_snapshot_records_the_checks_the_read_only_list_refuses(tmp_path, capsys) -> None:
+def test_snapshot_records_the_checks_the_read_only_list_refuses(
+    tmp_path, capsys, monkeypatch
+) -> None:
     """652 R4: `snapshot` writes `build/round-<N>.off-list.md`, vouched, naming each check the
     read-only list refuses with its command and why, leaving out an on-list check and one naming
     `"$SDLC_BASE"`; a rewrite onto the list removes it, as does a `checks.md` that won't read."""
+    in_process.in_process(monkeypatch, factory, sdlc)
     root = _change(tmp_path)
     folder = root / ".sdlc" / "work" / NAME
     _checks_md(root, ("Joined", JOINED), ("Token", ON_LIST), ("Unchanged", ON_BASE))
@@ -3432,9 +3436,12 @@ def test_snapshot_records_the_checks_the_read_only_list_refuses(tmp_path, capsys
     assert code == 0 and not record.exists(), "a checks.md that won't read is never a refusal"
 
 
-def test_an_off_list_check_reads_fix_before_the_gate_and_after_it(tmp_path, capsys) -> None:
+def test_an_off_list_check_reads_fix_before_the_gate_and_after_it(
+    tmp_path, capsys, monkeypatch
+) -> None:
     """652 R5: an unreviewed round whose vouched off-list record names a check reads `fix`, the
     check in `off_list`, before its gate has run and with a green gate on record."""
+    in_process.in_process(monkeypatch, factory, sdlc)
     root = _change(tmp_path)
     _gate_config(root, "true")
     _checks_md(root, ("Joined", JOINED))
@@ -3455,9 +3462,12 @@ def test_an_off_list_check_reads_fix_before_the_gate_and_after_it(tmp_path, caps
 
 
 @pytest.mark.parametrize("hand", [False, True])
-def test_checks_on_the_list_or_naming_the_base_read_gate(tmp_path, capsys, hand) -> None:
+def test_checks_on_the_list_or_naming_the_base_read_gate(
+    tmp_path, capsys, hand, monkeypatch
+) -> None:
     """652 R5, R7: on-list checks and one naming `"$SDLC_BASE"` leave the loop at `gate`, and so
     does an off-list record the script didn't write: it reads as none."""
+    in_process.in_process(monkeypatch, factory, sdlc)
     root = _change(tmp_path)
     _gate_config(root, "true")
     _checks_md(root, ("Token", ON_LIST), ("Unchanged", ON_BASE))
@@ -3471,11 +3481,14 @@ def test_checks_on_the_list_or_naming_the_base_read_gate(tmp_path, capsys, hand)
     assert out["next"] == "gate" and out["off_list"] == [], out
 
 
-def test_an_off_list_check_is_told_once_and_the_run_goes_on(tmp_path, capsys, claude) -> None:
+def test_an_off_list_check_is_told_once_and_the_run_goes_on(
+    tmp_path, capsys, claude, monkeypatch
+) -> None:
     """652 R6: `agent --task fix` sends the `checks` part naming the check and the list's why, with
     no gate part while the gate isn't red; once the report is filed the check is told, vouched,
     and `verdicts` reads on, though the check is still off the list. An edited command still off
     the list is told again."""
+    in_process.in_process(monkeypatch, factory, sdlc)
     root = _change(tmp_path)
     folder = root / ".sdlc" / "work" / NAME
     _gate_config(root, "true")
@@ -3501,8 +3514,11 @@ def test_an_off_list_check_is_told_once_and_the_run_goes_on(tmp_path, capsys, cl
     assert _verdicts(root, capsys)["next"] == "fix", "a new command is told again"
 
 
-def test_a_red_gate_and_an_off_list_check_are_one_fix(tmp_path, capsys, claude) -> None:
+def test_a_red_gate_and_an_off_list_check_are_one_fix(
+    tmp_path, capsys, claude, monkeypatch
+) -> None:
     """652 R5, R6: a red gate with an untold off-list check is one `fix`, its prompt both parts."""
+    in_process.in_process(monkeypatch, factory, sdlc)
     root = _change(tmp_path)
     _gate_config(root, "exit 3")
     code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
@@ -3522,6 +3538,7 @@ def test_a_red_gate_and_an_off_list_check_are_one_fix(tmp_path, capsys, claude) 
 
 def test_a_failed_fix_tells_nothing(tmp_path, capsys, claude, monkeypatch) -> None:
     """652 R6: a fix whose session fails records no told line, so the loop names `fix` again."""
+    in_process.in_process(monkeypatch, factory, sdlc)
     root = _change(tmp_path)
     _gate_config(root, "true")
     _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
@@ -3534,9 +3551,10 @@ def test_a_failed_fix_tells_nothing(tmp_path, capsys, claude, monkeypatch) -> No
     assert _verdicts(root, capsys)["next"] == "fix"
 
 
-def test_a_restarted_run_is_told_its_off_list_checks_again(tmp_path, capsys) -> None:
+def test_a_restarted_run_is_told_its_off_list_checks_again(tmp_path, capsys, monkeypatch) -> None:
     """652 R6: a restart starts a fresh builder session, so a check told before the restart's round
     is told again."""
+    in_process.in_process(monkeypatch, factory, sdlc)
     root = _change(tmp_path, stage="test")
     folder = _escalated(root)
     _checks_md(root, ("Joined", JOINED))

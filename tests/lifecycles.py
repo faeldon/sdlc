@@ -16,6 +16,7 @@ script: a caller passes in what it loaded.
 from __future__ import annotations
 
 import ast
+import functools
 import re
 import shutil
 from collections.abc import Callable, Iterable
@@ -163,10 +164,28 @@ def keys_read(fn: ast.AST) -> set[str]:
     return found
 
 
-def functions(module: str, source: str) -> dict[str, ast.AST]:
-    """Each top-level function of script `module`, as `<module>.<name>`, its nested ones in it."""
+def functions(module: str, source: str | ast.Module) -> dict[str, ast.AST]:
+    """Each top-level function of script `module`, as `<module>.<name>`, its nested ones in it:
+    from its source, or its parsed tree."""
     kinds = (ast.FunctionDef, ast.AsyncFunctionDef)
-    return {f"{module}.{fn.name}": fn for fn in ast.parse(source).body if isinstance(fn, kinds)}
+    tree = ast.parse(source) if isinstance(source, str) else source
+    return {f"{module}.{fn.name}": fn for fn in tree.body if isinstance(fn, kinds)}
+
+
+@functools.cache
+def _script_tree(path: Path) -> ast.Module:
+    return ast.parse(path.read_text(encoding="utf-8"))
+
+
+def script_tree(path: Path) -> ast.Module:
+    """The tree of the script at `path`, parsed once per process (670 R13): read-only."""
+    return _script_tree(Path(path).resolve())
+
+
+def script_paths() -> list[Path]:
+    """Every script of both plugins, trackers included."""
+    folders = (ROOT / "scripts", ROOT / "plugins" / "factory" / "scripts")
+    return [path for folder in folders for path in sorted(folder.rglob("*.py"))]
 
 
 def found_in(module: str, source: str, reads: Callable[[str, ast.AST], bool]) -> set[str]:
@@ -174,11 +193,16 @@ def found_in(module: str, source: str, reads: Callable[[str, ast.AST], bool]) ->
 
 
 def all_functions() -> dict[str, ast.AST]:
-    """Every top-level function of both plugins' scripts."""
+    """Every top-level function of both plugins' scripts: a fresh dict of the same nodes on each
+    call, each script parsed once per process (670 R13)."""
+    return dict(_all_functions())
+
+
+@functools.cache
+def _all_functions() -> dict[str, ast.AST]:
     found: dict[str, ast.AST] = {}
-    for folder in (ROOT / "scripts", ROOT / "plugins" / "factory" / "scripts"):
-        for path in sorted(folder.rglob("*.py")):
-            found |= functions(path.stem, path.read_text(encoding="utf-8"))
+    for path in script_paths():
+        found |= functions(path.stem, script_tree(path))
     return found
 
 

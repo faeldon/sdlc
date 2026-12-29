@@ -391,17 +391,27 @@ def test_a_gate_slot_wait_ends(tmp_path, monkeypatch) -> None:
     """R12: with every slot held, `gate_slot()` gives up at `SLOT_WAIT`, holding nothing."""
     root = _change(tmp_path)
     monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
-    start = time.monotonic()
+    polls, real = [0], factory.machine_pool._take_place
+
+    def counted(*args, **kwargs):
+        polls[0] += 1
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(factory.machine_pool, "_take_place", counted)
     with factory.machine_pool.machine_slots(
         root, factory.machine_pool.machine_of(1), "009-other"
     ) as (slot, _):
         assert slot == 0
+        polls[0] = 0
         with (
             pytest.raises(factory.SlotWaitExpired) as e,
             factory.machine_pool.machine_slots(root, factory.machine_pool.machine_of(1), NAME),
         ):
             raise AssertionError("no slot was free")
-    assert e.value.waited >= 0.3 and time.monotonic() - start < 5
+    # It gave up at `SLOT_WAIT`, told by its polls, which a wait past it would add to, never by a
+    # clock a busy machine stretches (670 R15).
+    tries = factory.SLOT_GRACE / factory.SLOT_GRACE_POLL + factory.SLOT_WAIT / factory.SLOT_POLL
+    assert e.value.waited >= 0.3 and 0 < polls[0] <= tries + 2, (e.value.waited, polls)
     with factory.machine_pool.machine_slots(root, factory.machine_pool.machine_of(1), NAME) as (
         slot,
         _,

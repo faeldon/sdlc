@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from contextlib import ExitStack, contextmanager, suppress
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -468,7 +469,8 @@ def test_one_turn_bounds_the_gates_at_once(tmp_path, monkeypatch, slots) -> None
     """R2, 481: one gate on its fixed weight runs on the one turn, and one more waits, though the
     pool has slots to spare."""
     root = _repo(tmp_path)
-    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.26)
     machine = factory.machine_pool.machine_of(slots)
     with ExitStack() as stack:
         slot, waited = stack.enter_context(
@@ -489,7 +491,8 @@ def test_agents_never_fill_the_room_a_check_needs(tmp_path, monkeypatch, slots) 
     """R6, R7: agent sessions together hold at most `slots - gate_weight + 1` slots; with them
     all held and no gate, a check inside one of them starts at once."""
     root = _repo(tmp_path)
-    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.26)
     machine = factory.machine_pool.machine_of(slots)
     room = slots - machine["gate_weight"] + 1
     with ExitStack() as stack:
@@ -516,7 +519,8 @@ def _pool_of_18(tmp_path: Path, monkeypatch, base: str | None, checkout: str | N
     the change's root and the machine `load_config()` reads."""
     root = _change(tmp_path)
     monkeypatch.setattr(factory.machine_pool, "usable_cores", lambda: 18)
-    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.26)
     if base is not None:
         _gate_config(root, "echo ok", base)
     if checkout is not None:
@@ -661,7 +665,8 @@ def test_memory_pressure_holds_every_kind(tmp_path, monkeypatch, capsys, kind) -
     memory, past the wait `MemoryWaitExpired`, holding nothing; with nothing free, memory is
     never read, and the wait is a slot wait."""
     root = _repo(tmp_path)
-    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.26)
     monkeypatch.setattr(factory, "MEMORY_POLL", 0.05)
     reads = []
     monkeypatch.setattr(factory.machine_pool, "_short_of_memory", lambda: reads.append(1) or True)
@@ -739,7 +744,8 @@ def test_the_memory_ratio_never_admits_or_holds(tmp_path, monkeypatch, ratio, pr
     """464 R3: the kernel's pressure alone decides a memory wait: figures at 5× with no pressure
     admit a step at once, and at 0.5× under pressure it waits for memory."""
     root = _repo(tmp_path)
-    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.26)
     monkeypatch.setattr(factory, "MEMORY_POLL", 0.05)
     monkeypatch.setattr(factory.machine_pool, "memory_figures", lambda: _figures(ratio))
     monkeypatch.setattr(factory.machine_pool, "memory_pressure", lambda: pressure)
@@ -760,7 +766,8 @@ def test_a_gate_with_no_turn_free_never_reads_memory(tmp_path, monkeypatch, caps
     """R10: a second gate, while the first holds the only turn, finds slots free that it can't
     take; it waits on the slot and gives up on it (`SlotWaitExpired`), never reading memory."""
     root = _repo(tmp_path)
-    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.26)
     monkeypatch.setattr(factory, "MEMORY_POLL", 0.05)
     machine = factory.machine_pool.machine_of(10)
     with factory.machine_pool.machine_slots(root, machine, "001-gate", "gate"):
@@ -867,7 +874,8 @@ def test_an_agent_past_the_wait_leaves_the_folder_as_it_was(tmp_path, capsys, mo
     root = _agent_change(tmp_path, monkeypatch)
     folder = root / ".sdlc" / "work" / NAME
     task, role = _agent_task(root, monkeypatch, task)
-    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.26)
     ran, records = [], []
     monkeypatch.setattr(
         factory, "_claude", lambda argv, cwd: ran.append(argv) or (0, [BUILT], None, None)
@@ -892,7 +900,8 @@ def test_an_agent_past_a_memory_wait_names_the_memory(tmp_path, capsys, monkeypa
     memory, and runs no session."""
     root = _agent_change(tmp_path, monkeypatch)
     folder = root / ".sdlc" / "work" / NAME
-    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.26)
     monkeypatch.setattr(factory, "MEMORY_POLL", 0.05)
     monkeypatch.setattr(factory.machine_pool, "_short_of_memory", lambda: True)
     ran = []
@@ -947,7 +956,8 @@ def test_sessions_outside_a_change_wait_for_their_weight(tmp_path, capsys, monke
     pool full, no session starts and nothing is written, the problem naming the machine's slots;
     once the pool is free the session runs."""
     root, told, folder = _entry(tmp_path, monkeypatch, which)
-    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.26)
     before = _files(folder)
     with ExitStack() as stack:
         _hold_all(stack, root, 6)
@@ -981,7 +991,8 @@ def test_a_ui_review_holds_two_slots_before_its_screenshots(tmp_path, capsys, mo
     monkeypatch.setattr(factory, "policy_doc", lambda root: ".sdlc/SDLC.md")
     _touch(root, "web/page.html")
     _build_report(root, 1)
-    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.26)
     shot = []
 
     def shots(root, folder, label, ui, role):
@@ -1043,7 +1054,8 @@ def test_a_check_inside_an_agent_counts_the_agents_hold(tmp_path, capfd, monkeyp
     its agent holds; without it, the whole gate's weight."""
     root = _agent_change(tmp_path, monkeypatch)
     _gate_config(root, "echo checked")
-    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.26)
     machine = factory.machine_pool.machine_of(4)
     # A pool of 4: the gate weighs 3 on slots 0 to 2, the agents' room is 2 and 3, both held.
     with ExitStack() as stack:
@@ -1065,7 +1077,8 @@ def test_a_check_inside_an_agent_starts_past_a_gate_that_cannot(tmp_path, capfd,
     a plan made as for a check outside an agent's session, the same check waits behind it."""
     root = _agent_change(tmp_path, monkeypatch)
     _gate_config(root, "echo checked")
-    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.26)
     machine = factory.machine_pool.machine_of(4)
     where = _common(root)
     # A pool of 4: the gate weighs 3, the agents' room is slots 2 and 3, both held; a landing's
@@ -1250,7 +1263,8 @@ def test_each_kind_of_step_waits_for_its_weight(tmp_path, capfd, monkeypatch, ki
     """R4, R8: with the pool full, no step starts its command, session or checks; past the wait
     it runs nothing and fails or refuses, as its kind does; once the pool is free it runs."""
     root, told, seen = _step_change(tmp_path, monkeypatch, kind)
-    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.26)
     monkeypatch.setattr(factory, "landed_build", lambda root: "abc")
     with ExitStack() as stack:
         _hold_all(stack, root, 6)
@@ -1305,7 +1319,8 @@ def test_an_accept_past_the_wait_records_nothing(tmp_path, capfd, monkeypatch) -
     for kind in ("accept", "precheck"):
         root, told, seen = _step_change(tmp_path / kind, monkeypatch, kind)
         folder = root / ".sdlc" / "work" / NAME
-        monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+        monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+        monkeypatch.setattr(factory, "SLOT_WAIT", 0.26)
         before = _files(folder)
         with ExitStack() as stack:
             _hold_all(stack, root, 6)
@@ -1517,19 +1532,44 @@ def _rows(folder: Path) -> list[dict]:
     return [json.loads(ln) for ln in path.read_text(encoding="utf-8").splitlines()]
 
 
-@contextmanager
-def _busy_for(root: Path, slots: int, seconds: float):
-    """Hold every slot of the pool from this process, letting them go after `seconds`."""
-    import threading
+# How long `_busy_for()` holds the pool when no step says it waits, in seconds: a bound on a
+# fault, never a pause, since a step that waits says so once past the grace.
+BUSY_WITHIN = 30
 
-    stack = ExitStack()
+
+def _waits_said(root: Path) -> bool:
+    """Whether a ticket in the pool says why its step waits, which it does once past the grace."""
+    for path in _common(root).glob(factory.run_records.TICKET_GLOB):
+        try:
+            if "cause" in json.loads(path.read_text(encoding="utf-8")):
+                return True
+        except (OSError, ValueError):
+            continue
+    return False
+
+
+@contextmanager
+def _busy_for(root: Path, slots: int):
+    """Hold every slot of the pool from this process until a step waiting on it says why, past
+    the grace, never on a clock started before the step asks (670 R15); past `BUSY_WITHIN`
+    anyway."""
+    stack, stop = ExitStack(), threading.Event()
     _hold_all(stack, root, slots)
-    timer = threading.Timer(seconds, stack.close)
-    timer.start()
+
+    def watch() -> None:
+        until = time.monotonic() + BUSY_WITHIN
+        while not stop.wait(0.02) and time.monotonic() < until:
+            if _waits_said(root):
+                break
+        stack.close()
+
+    watcher = threading.Thread(target=watch, daemon=True)
+    watcher.start()
     try:
         yield
     finally:
-        timer.cancel()
+        stop.set()
+        watcher.join()
         stack.close()
 
 
@@ -1545,29 +1585,15 @@ def test_each_heavy_step_records_its_wait(tmp_path, monkeypatch, kind) -> None:
     root, _, _ = _step_change(tmp_path, monkeypatch, kind)
     folder = root / ".sdlc" / "work" / NAME
     monkeypatch.setattr(factory, "landed_build", lambda root: "abc")
-    # The pool is let go 0.6 s after the step first asks for its slots, past the grace, never on a
-    # clock started before it: a step slow to reach its slots on a busy machine still waits.
-    real, timers, stack = factory.machine_pool.machine_slots, [], ExitStack()
-
-    def asking(*args, **kwargs):
-        if not timers:
-            timers.append(threading.Timer(0.6, stack.close))
-            timers[0].start()
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(factory.machine_pool, "machine_slots", asking)
-    _hold_all(stack, root, 6)
-    try:
+    # The pool is let go once the step says why it waits, past the grace, never on a clock: a
+    # step slow to reach its slots on a busy machine still waits (670 R15).
+    with _busy_for(root, 6):
         STEPS[kind](root)
-    finally:
-        for timer in timers:
-            timer.cancel()
-        stack.close()
     [row] = _rows(folder)
     assert row["step"] == WAIT_STEPS[kind] and row["took"] is True, row
     kinds = {"agent": "agent", "accept": "accept", "precheck": "accept"}
     assert row["kind"] == kinds.get(kind, "gate"), row
-    assert row["pool"] >= 0.5 and row["memory"] == 0, row
+    assert row["pool"] >= 0.2 and row["memory"] == 0, row
     since = datetime.strptime(row["since"], "%Y-%m-%dT%H:%M:%SZ")
     assert since <= datetime.strptime(row["until"], "%Y-%m-%dT%H:%M:%SZ")
 
@@ -1580,7 +1606,7 @@ def test_a_step_that_never_waited_records_nothing(tmp_path, monkeypatch) -> None
     STEPS["check"](root)
     assert not (folder / factory.run_records.MACHINE_WAITS).exists()
     machine = factory.machine_pool.machine_of(6)
-    with _busy_for(root, 6, 0.6), factory.machine_pool.machine_slots(
+    with _busy_for(root, 6), factory.machine_pool.machine_slots(
         root, machine, "seed-1", "agent", step="agent"
     ) as (_, waited):  # fmt: skip
         assert waited > 0
@@ -1592,12 +1618,13 @@ def test_an_expired_wait_is_recorded(tmp_path, monkeypatch) -> None:
     before."""
     root, _, _ = _step_change(tmp_path, monkeypatch, "check")
     folder = root / ".sdlc" / "work" / NAME
-    monkeypatch.setattr(factory, "SLOT_WAIT", 0.4)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.26)
     with ExitStack() as stack:
         _hold_all(stack, root, 6)
         assert STEPS["check"](root) == 1
     [row] = _rows(folder)
-    assert row["took"] is False and row["step"] == "check" and row["pool"] >= 0.3, row
+    assert row["took"] is False and row["step"] == "check" and row["pool"] >= 0.2, row
 
 
 def test_machine_wait_rows_read_old_and_odd_shapes() -> None:
@@ -1644,11 +1671,11 @@ def test_a_second_wait_adds_a_row_and_keeps_the_first(tmp_path, monkeypatch) -> 
     earlier one."""
     root, _, _ = _step_change(tmp_path, monkeypatch, "check")
     folder = root / ".sdlc" / "work" / NAME
-    with _busy_for(root, 6, 0.6):
+    with _busy_for(root, 6):
         STEPS["check"](root)
     first = (folder / factory.run_records.MACHINE_WAITS).read_text(encoding="utf-8")
     (root / "README.md").write_text("edited\n", encoding="utf-8")  # 656: or nothing runs
-    with _busy_for(root, 6, 0.6):
+    with _busy_for(root, 6):
         STEPS["check"](root)
     text = (folder / factory.run_records.MACHINE_WAITS).read_text(encoding="utf-8")
     assert text.startswith(first) and len(_rows(folder)) == 2, text
@@ -1779,22 +1806,34 @@ def test_a_failed_or_timed_out_step_is_measured(tmp_path, capfd, monkeypatch) ->
     _gate_config(root, f"{BURN}; exit 1")
     assert STEPS["check"](root) == 1
     STEPS["gate"](root)
-    monkeypatch.setattr(factory, "GATE_TIMEOUT", 1.5)
-    _gate_config(root, f"{BURN}; sleep 5")
+    # The step's limit runs out as soon as its command has burnt its CPU, through the real kill
+    # path, never after a fixed ceiling (670 R19).
+    burnt, real = tmp_path / "burnt", factory._communicate_whole
+
+    def once_burnt(proc, timeout):
+        until = time.monotonic() + 30
+        while not burnt.exists() and proc.poll() is None and time.monotonic() < until:
+            time.sleep(0.02)
+        return real(proc, 0.01)
+
+    monkeypatch.setattr(factory, "_communicate_whole", once_burnt)
+    _gate_config(root, f'{BURN}; touch "{burnt.as_posix()}"; sleep 5')
     assert STEPS["check"](root) == 1
+    burnt.unlink()
     STEPS["gate"](root)
     capfd.readouterr()
     rows = _use_rows(folder)
     assert [r["step"] for r in rows] == ["check", "gate", "check", "gate"], rows
     assert all(r["cpu"] > 0 for r in rows), rows
-    assert all(r["wall"] >= 1.5 for r in rows[2:]), rows
+    assert all(r["wall"] > 0 for r in rows[2:]), rows
 
 
 def test_a_wait_that_runs_out_writes_no_use_row(tmp_path, monkeypatch) -> None:
     """360 R4: a step that never held its slots keeps its wait row and writes no use row."""
     root = _burning_change(tmp_path, monkeypatch, "check")
     folder = root / ".sdlc" / "work" / NAME
-    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.26)
     with ExitStack() as stack:
         _hold_all(stack, root, 6)
         assert STEPS["check"](root) == 1
@@ -1905,7 +1944,7 @@ def test_a_landing_build_is_its_own_step(tmp_path, capfd, monkeypatch) -> None:
     retrospective names `build` right after `gate`."""
     root = _burning_change(tmp_path, monkeypatch, "land-build")
     folder = root / ".sdlc" / "work" / NAME
-    with _busy_for(root, 6, 0.6):
+    with _busy_for(root, 6):
         STEPS["land-build"](root)
     capfd.readouterr()
     assert [r["step"] for r in _rows(folder)] == ["build"]
@@ -2699,7 +2738,8 @@ def test_a_check_inside_a_held_command_counts_its_hold(tmp_path, capfd, monkeypa
     another agent's), it starts at once."""
     root = _pool(tmp_path, monkeypatch)
     _gate_config(root, "echo checked")
-    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.26)
     real = factory.subprocess.run
     ran = []
 
@@ -3164,7 +3204,8 @@ def test_a_session_with_command_slots_waits_for_nothing(
     """R2: with per-command holds on and every slot held, the session starts at once, holding
     nothing: no hold file while it runs, and no wait or problem."""
     root = _pool(tmp_path, monkeypatch)
-    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.26)
     seen = _seen_in_session(root, monkeypatch)
     with ExitStack() as stack:
         _hold_slots(stack, root, range(4))
@@ -3452,7 +3493,8 @@ def test_a_gate_never_waits_behind_a_thinking_session(
     another agent. A gate started while a per-command session thinks takes its slots at once,
     where under the whole-session hold it would wait behind the session's slot 2."""
     root = _pool(tmp_path, monkeypatch)
-    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.26)
     machine = factory.machine_pool.machine_of(4)
     gates = []
 
@@ -3519,7 +3561,8 @@ def test_a_ui_reviews_screenshots_wait_for_their_two_slots(
     """R10: with one slot of the agents' room held, the screenshots' 2 slots never come free:
     past the wait, the review reports the machine's slots and shoots nothing."""
     root = _ui_change(tmp_path, monkeypatch)
-    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.26)
     shot = []
     monkeypatch.setattr(factory, "shots", lambda *a: shot.append(1) or ([], {"problem": None}))
     monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, ["VERDICT: PASS\n"], None, None))
@@ -4085,7 +4128,8 @@ def _fit_pool(tmp_path: Path, monkeypatch) -> tuple[Path, dict]:
     """A pool of 10 slots on 10 cores, its waits short, and nothing measured yet."""
     root = _repo(tmp_path)
     monkeypatch.setattr(factory.machine_pool, "usable_cores", lambda: 10)
-    monkeypatch.setattr(factory, "SLOT_WAIT", 0.5)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.26)
     monkeypatch.setattr(factory, "CPU_POLL", 0.05)
     return root, factory.machine_pool.machine_of(10)
 
@@ -4268,7 +4312,7 @@ def test_a_cpu_wait_past_its_limit_is_a_slot_wait(tmp_path, monkeypatch) -> None
     assert not isinstance(e.value, factory.MemoryWaitExpired)
     assert "gate slots came free" in str(e.value)
     [row] = _rows(record)
-    assert row["took"] is False and row["pool"] >= 0.4 and row["memory"] == 0, row
+    assert row["took"] is False and row["pool"] >= 0.2 and row["memory"] == 0, row
 
 
 @pytest.mark.parametrize("kind", ["gate", "agent"])
@@ -4376,7 +4420,8 @@ def test_declared_cores_count_above_the_load(tmp_path, monkeypatch, capsys, seco
     reserved, load 0.0` (566); with 5 and 3 it fits exactly and starts; a dead hold declaring
     100 counts nothing."""
     root, machine = _fit_pool(tmp_path, monkeypatch)
-    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.26)
     _seed(root, "gate", "normal", 2.0)
     _readings(monkeypatch, 0.0)
     holds = {"1-a": _held_by("001-a", 5.0), "1-b": _held_by("002-b", second),
@@ -4426,7 +4471,8 @@ def test_a_later_step_never_overtakes_a_head_waiting_for_cores(tmp_path, monkeyp
     behind it, so a light agent that would fit beside the live holds alone waits rather than
     starting ahead of a landing's gate waiting for its cores; with no such head it starts."""
     root, machine = _fit_pool(tmp_path, monkeypatch)
-    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.26)
     _seed(root, "agent", "normal", 2.0)
     _readings(monkeypatch, 0.0)
     where = _common(root)
@@ -4440,7 +4486,8 @@ def test_a_lone_step_never_overtakes_a_head_waiting_for_cores(tmp_path, monkeypa
     """366 R7, R9: with no live hold in the pool, a step starts whatever the reading says only
     while no step ahead of it in line waits for cores: the head, about to start, goes first."""
     root, machine = _fit_pool(tmp_path, monkeypatch)
-    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.26)
     _seed(root, "agent", "normal", 2.0)
     _readings(monkeypatch, 0.0)
     _behind_a_head_waiting_for_cores(root, machine, _common(root))
@@ -4472,7 +4519,8 @@ def test_a_step_never_counts_the_cores_a_step_behind_it_waits_for(
     """366 R6, R7, R9: only the steps ahead of a step in line count against it: a landing's
     agent with a `cpu`-waiting ticket behind it starts at once, with a live hold or none."""
     root, machine = _fit_pool(tmp_path, monkeypatch)
-    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.26)
     _seed(root, "agent", "land", 2.0)
     _readings(monkeypatch, 0.0)
     where = _common(root)
@@ -4540,7 +4588,8 @@ def test_a_gate_on_its_fixed_weight_still_waits_for_a_turn(tmp_path, monkeypatch
     both start, the fixed gate on the turn and the fit gate on none; with the turn held and nine
     slots free, a second gate on its fixed weight (no history at its level) waits for it."""
     root, _ = _fit_pool(tmp_path, monkeypatch)
-    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.26)
     machine = factory.machine_pool.machine_of(10)
     _seed(root, "gate", "normal", 0.5)
     _readings(monkeypatch, 0.0)
@@ -4569,7 +4618,8 @@ def test_a_fit_gate_that_falls_back_needs_a_turn_again(tmp_path, monkeypatch, ca
     """370 R5: a fit gate whose reading fails while it waits rewrites its ticket's `turn` to
     true with its fixed weight, and from then on waits on the turn, held elsewhere."""
     root, machine = _fit_pool(tmp_path, monkeypatch)
-    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.26)
     _seed(root, "gate", "normal", 2.0)
     _readings(monkeypatch, 1.0, None)
     turns, real = [], factory.machine_pool.gate_queue_at
@@ -4624,7 +4674,8 @@ def test_a_fit_gate_with_no_room_gives_up_at_the_slot_wait(tmp_path, monkeypatch
     """370 R8: with the pool full, a fit gate waits on the same `SLOT_WAIT` clock and past it
     raises `SlotWaitExpired`, holding nothing."""
     root, machine = _fit_pool(tmp_path, monkeypatch)
-    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.26)
     _seed(root, "gate", "normal", 2.0)
     _readings(monkeypatch, 0.0)
     with ExitStack() as stack:
@@ -4678,7 +4729,8 @@ def test_a_fit_gate_with_the_turn_held_still_reads_memory(tmp_path, monkeypatch)
     ticket ahead, could take them, so it reads memory as a step behind the head does; it waits on
     the slots and takes nothing."""
     root, machine = _fit_pool(tmp_path, monkeypatch)
-    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.26)
     _seed(root, "gate", "normal", 2.0)
     _readings(monkeypatch, 0.0)
     reads = []
@@ -4820,7 +4872,8 @@ def test_a_fixed_gate_never_starts_ahead_of_a_fit_gate_waiting_on_cores(
     """370 D1: behind a landing's fit gate whose ticket says `cpu`, a gate with no history waits
     rather than start on the free turn; it holds nothing."""
     root, machine = _fit_pool(tmp_path, monkeypatch)
-    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.26)
     where = _common(root)
     token, fd = factory.machine_pool._take_ticket(where, "002-head", "land", 0, "gate", 2, False)
     try:
@@ -4900,7 +4953,8 @@ def test_an_unrun_mend_past_its_wait_spends_nothing(
     no mend and no cause, so the next run of the same step waits again."""
     root = _pool(tmp_path, monkeypatch)
     folder = _unrun_round(root)
-    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.26)
     calls = _real_session(monkeypatch, _mended_stream())
     with ExitStack() as stack:
         _hold_slots(stack, root, range(4))
@@ -6046,7 +6100,8 @@ def test_the_cores_booked_wait_of_2026_12_28_is_written(tmp_path, monkeypatch) -
     `cores booked`, never load."""
     root = _repo(tmp_path)
     monkeypatch.setattr(factory.machine_pool, "usable_cores", lambda: 18)
-    monkeypatch.setattr(factory, "SLOT_WAIT", 0.3)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+    monkeypatch.setattr(factory, "SLOT_WAIT", 0.26)
     monkeypatch.setattr(factory, "CPU_POLL", 0.05)
     _seed(root, "gate", "normal", 10.2)
     _readings(monkeypatch, 3.0)

@@ -930,6 +930,7 @@ def test_a_killed_hand_gate_frees_its_slot(repo) -> None:
     """R7: the slot is a lock on an open descriptor, freed however its gate ends."""
     import time
 
+    born = time.monotonic()
     child = _hold(HOLD_HAND, str(SDLC_PY), str(repo))
     lock = _common(repo) / "sdlc-factory-gate-0.lock"
     try:
@@ -941,13 +942,14 @@ def test_a_killed_hand_gate_frees_its_slot(repo) -> None:
     finally:
         child.kill()
         child.wait()
-    start = time.monotonic()
+    lived = time.monotonic() - born
     with factory.machine_pool.machine_slots(repo, factory.machine_pool.machine_of(1), NAME) as (
         slot,
-        _,
+        waited,
     ):
         assert slot == 0
-    assert time.monotonic() - start < 2, "the slot outlived its gate"
+    # A killed holder's lock may go a moment late, never later than the holder lived (670 R15).
+    assert waited <= lived, ("the slot outlived its gate", waited, lived)
     assert lock.is_file()
 
 
@@ -978,7 +980,10 @@ def test_new_claims_a_number_while_a_hand_gate_waits(repo, tmp_path) -> None:
                 took.set()
 
         threading.Thread(target=claim, daemon=True).start()
-        assert took.wait(2), "a waiting hand gate blocked `new`"
+        # A bound on a hang, well inside the holder's 60 s: the claim is told by the gate still
+        # waiting when it is taken, never by how soon (670 R15).
+        assert took.wait(30), "a waiting hand gate blocked `new`"
+        assert gate.poll() is None, "taken while the hand gate still waits"
     finally:
         child.kill()
         child.wait()
@@ -1291,7 +1296,7 @@ def _source_of(name: str, module) -> str:
     stands a lambda in for the loaded `memory_pressure()`."""
     text = Path(module.__file__).read_text(encoding="utf-8")
     node = next(n for n in ast.parse(text).body if getattr(n, "name", None) == name)
-    return ast.get_source_segment(text, node)
+    return "".join(text.splitlines(keepends=True)[node.lineno - 1 : node.end_lineno])
 
 
 @pytest.mark.real_memory

@@ -247,6 +247,7 @@ def _calls(paths: list[Path]) -> tuple[dict[str, set[str]], dict[str, str]]:
     source: dict[str, str] = {}
     for path in paths:
         text = path.read_text(encoding="utf-8")
+        lines = text.splitlines(keepends=True)
         for node in ast.walk(ast.parse(text)):
             if isinstance(node, ast.FunctionDef):
                 called = set()
@@ -271,7 +272,8 @@ def _calls(paths: list[Path]) -> tuple[dict[str, set[str]], dict[str, str]]:
                     elif isinstance(sub, ast.Name) and isinstance(sub.ctx, ast.Load):
                         called.add(sub.id)
                 graph.setdefault(node.name, set()).update((called - local) | attrs)
-                source[node.name] = source.get(node.name, "") + ast.get_source_segment(text, node)
+                body = "".join(lines[node.lineno - 1 : node.end_lineno])
+                source[node.name] = source.get(node.name, "") + body
     return graph, source
 
 

@@ -3,8 +3,9 @@ session the person starts, asks one question at its end, appends what it showed 
 filed notes under a heading of its own, records its cost, and removes the checkout and its branch.
 
 Each test builds a scratch host on `main` with a register, and runs the real `sdlc.py` through
-`factory._sdlc()`, as the skill does. The person's session is never started here: its work is a
-file written in the spike's checkout, and its findings a file the test writes.
+its own `main()` in the test's process (`tests/in_process.py`), but the boundary set
+(`REAL_PROCESS_TESTS`). The person's session is never started here: its work is a file written
+in the spike's checkout, and its findings a file the test writes.
 """
 
 from __future__ import annotations
@@ -18,8 +19,17 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import frontmatter
+import in_process
 import pytest
 from factory_helpers import FACTORY_PY, ROOT, _git, _run, factory, needs_uv, sdlc
+
+
+@pytest.fixture(autouse=True)
+def _in_process(request, monkeypatch) -> None:
+    """670 R1: every `sdlc.py` call runs in this process, but in the boundary set."""
+    if not request.node.get_closest_marker("real_processes"):
+        in_process.in_process(monkeypatch, factory, sdlc)
+
 
 # A spike is the person's: a builder running this suite sets the agent marker, which it refuses.
 pytestmark = pytest.mark.usefixtures("as_the_person")
@@ -288,6 +298,7 @@ def test_a_standing_spike_is_never_a_change(tmp_path, capsys) -> None:
 
 
 @needs_uv
+@pytest.mark.real_processes
 def test_spike_check_holds_the_pool_and_writes_no_record(tmp_path, capsys, monkeypatch) -> None:
     """R7: the base branch's check runs in the spike's checkout through `_run_check()`, inside a
     gate's hold on the pool named `spike-<id>`, given no change folder; it writes no records-ledger
@@ -654,6 +665,7 @@ def test_the_spike_starts_no_session() -> None:
 
 
 @needs_uv
+@pytest.mark.real_processes
 def test_spike_runs_only_git_and_sdlc(tmp_path, capsys, monkeypatch) -> None:
     """R2: `factory.py spike` starts no process but `git` and `sdlc.py`, and under `--check` alone
     the base branch's `[commands] check`."""
@@ -687,6 +699,7 @@ def test_spike_runs_only_git_and_sdlc(tmp_path, capsys, monkeypatch) -> None:
     assert any(step == "check" and argv == factory._sh("true") for step, argv in started)
 
 
+@pytest.mark.real_processes
 def test_spike_runs_through_the_cli(tmp_path) -> None:
     """The command as the skill runs it: `--discard` goes with `--end` alone."""
     done = subprocess.run(

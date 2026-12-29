@@ -121,18 +121,21 @@ deletes again (`tests/test_git_template.py`). A test that writes a hook still fi
 `pyproject.toml` only gives the tests an
 environment; the script declares its own dependencies inline, and the two lists are kept in step.
 
-`tests/test_train.py` and `tests/test_land.py` run the landing in-process (`tests/in_process.py`):
-each `sdlc.py` call `factory._sdlc()` makes, and each step the train loop takes (`_run_one()`,
-`_run_group()`), goes through the script's own `main()` in the test's process, under the argv,
-working directory and environment the child would get, with the caches a fresh process starts
-empty emptied and everything put back after. A test there that starts `sdlc.py` or `factory.py`
-as a process fails as it starts. Git, a host's check and the stand-in `claude` stay real
-processes. A test that needs a real child, to prove a process boundary (the loop's steps as
-subprocesses, the run lock passed by `TRAIN_RUN_ENV`, `_sdlc()` through `uv run --script`, a
-kill or a cancel from another process), carries `@pytest.mark.real_processes` and joins
-`REAL_PROCESS_TESTS`; `uv run --group dev pytest -q -m real_processes` runs that set alone. A new
-module-level cache in a script is emptied there too (`RESET`), or the test that reads the scripts
-fails.
+`tests/test_train.py`, `tests/test_land.py`, `tests/test_factory_seed.py` and
+`tests/test_factory_spike.py` run in-process (`tests/in_process.py`), and a few named tests
+elsewhere turn the mode on for themselves alone: each `sdlc.py` call `factory._sdlc()` makes, and
+each step the train loop takes (`_run_one()`, `_run_group()`), goes through the script's own
+`main()` in the test's process, under the argv, working directory and environment the child would
+get, with the caches a fresh process starts empty emptied and everything put back after. A test
+there that starts `sdlc.py` or `factory.py` as a process fails as it starts; a test with no
+`_sdlc()` call to stand in for runs a script's `main()` through `in_process.run_main()`. Git, a
+host's check and the stand-in `claude` stay real processes. A test that needs a real child, to
+prove a process boundary (the loop's steps as subprocesses, the run lock passed by
+`TRAIN_RUN_ENV`, `_sdlc()` through `uv run --script`, a kill or a cancel from another process),
+carries `@pytest.mark.real_processes` and joins `REAL_PROCESS_TESTS`, the one list of them,
+whichever file holds the test; `uv run --group dev pytest -q -m real_processes` runs that set
+alone. A new module-level cache in a script is emptied there too (`RESET`), or the test that
+reads the scripts fails.
 
 A factory build round in this repo gates on `./check.sh --round --remote`, its `[commands]
 round_remote`, which runs `./check.sh --round` off this machine (565, *The round gate off this

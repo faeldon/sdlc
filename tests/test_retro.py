@@ -6125,16 +6125,17 @@ def test_none_reason_strips_close_s_words_as_before() -> None:
 @pytest.mark.portable
 def test_none_reason_returns_quickly_on_many_equals_tokens() -> None:
     """175 R13 (nit 2026-11-19-21): a hand-written coverage of many `a=b=c=d` tokens and a last
-    token without `=` returns within a second. It runs in a child process with a timeout, so a
-    regression fails rather than hangs: `re` holds the GIL, so no thread's join could stop it."""
+    token without `=` returns within a second of the child's own CPU, which a busy machine doesn't
+    stretch (670 R16). It runs in a child process with a timeout, so a regression fails rather
+    than hangs: `re` holds the GIL, so no thread's join could stop it."""
     child = (
         "import importlib.util, sys, time\n"
         "spec = importlib.util.spec_from_file_location('sdlc_nit', sys.argv[1])\n"
         "mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)\n"
         "said = 'none: by hand' + ' a=b=c=d' * 40 + ' plain'\n"
-        "start = time.monotonic(); got = mod.retro._none_reason(said)\n"
+        "start = time.process_time(); got = mod.retro._none_reason(said)\n"
         "assert got == said.removeprefix('none:').strip(), got\n"
-        "print(time.monotonic() - start)\n"
+        "print(time.process_time() - start)\n"
     )
     try:
         done = subprocess.run(

@@ -10,12 +10,11 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
-import sys
 import threading
 from datetime import datetime
 from pathlib import Path
 
+import in_process
 import pytest
 from factory_helpers import (
     EVIDENCE,
@@ -1663,12 +1662,11 @@ def test_a_run_with_no_figures_leaves_the_next_try_its_own_purpose(
 )  # fmt: skip
 def test_the_verifier_role_and_task_are_gone(tmp_path, argv) -> None:
     """187 R12: the verifier is the arbiter, with no alias: argparse refuses the old names."""
-    run = subprocess.run(
-        [sys.executable, str(FACTORY_PY), "agent", "008", *argv],
-        cwd=tmp_path, capture_output=True, encoding="utf-8",
-    )  # fmt: skip
-    assert run.returncode == 2, run.stdout + run.stderr
-    assert "invalid choice" in run.stderr
+    script = [str(factory.FACTORY_SCRIPT), "agent", "008", *argv]
+    env = dict(os.environ)
+    code, out, err = in_process.run_main(factory, sdlc, factory.main, script, tmp_path, env)
+    assert code == 2, out + err
+    assert "invalid choice" in err
     assert "arbiter" in factory.ROLES and "verifier" not in factory.ROLES
     assert {"arbitrate", "land-arbitrate"} <= set(factory.TASKS)
     assert not {"verify", "land-verify"} & set(factory.TASKS)

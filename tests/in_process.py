@@ -5,9 +5,12 @@ the child would get, and everything put back after.
 
 It takes the test file's loaded `factory` and `sdlc` modules as arguments, as `train_driver.py`
 does, and loads no script itself: `factory.py` never imports `sdlc.py`, and only a test bridges
-the two. `tests/test_train.py` and `tests/test_land.py` turn it on for every test but the
-boundary set (`REAL_PROCESS_TESTS`, marked `real_processes`), which keeps real child processes
-and proves the boundary the rest stand in for. Not a test module: imported by name.
+the two. `tests/test_train.py`, `tests/test_land.py`, `tests/test_factory_seed.py` and
+`tests/test_factory_spike.py` turn it on for every test but the boundary set
+(`REAL_PROCESS_TESTS`, marked `real_processes`), which keeps real child processes and proves the
+boundary the rest stand in for; a few tests elsewhere turn it on for themselves alone, and
+`run_main()` runs a script's `main()` for a test with no `_sdlc()` call to stand in for (670).
+Not a test module: imported by name.
 """
 
 from __future__ import annotations
@@ -21,8 +24,9 @@ from contextlib import contextmanager
 from pathlib import Path
 
 # The tests that keep real child processes, each proving a process boundary the in-process mode
-# stands in for: each carries `@pytest.mark.real_processes`, and `test_the_boundary_set_is_named`
-# holds the markers and this list to each other.
+# stands in for, in whichever test file: the one list of them. Each carries
+# `@pytest.mark.real_processes`, and `test_the_boundary_set_is_named` holds the markers in every
+# test file naming the marker and this list to each other.
 REAL_PROCESS_TESTS = frozenset(
     {
         "test_train.py::test_train_run_records_each_step",
@@ -43,6 +47,11 @@ REAL_PROCESS_TESTS = frozenset(
         "test_land.py::test_a_change_whose_ship_wants_a_new_flag_lands_through_the_factory",
         "test_land.py::test_resolve_needs_onto_or_continue",
         "test_land.py::test_in_process_sdlc_answers_as_the_script_does",
+        "test_factory_seed.py::test_seed_runs_through_the_cli_for_one_id_or_several",
+        "test_factory_seed.py::test_open_seed_writes_the_approved_intent",
+        "test_factory_spike.py::test_spike_check_holds_the_pool_and_writes_no_record",
+        "test_factory_spike.py::test_spike_runs_only_git_and_sdlc",
+        "test_factory_spike.py::test_spike_runs_through_the_cli",
     }
 )
 
@@ -195,6 +204,15 @@ def _exit(main) -> int:
         return code
     print(code, file=sys.stderr)
     return 1
+
+
+def run_main(factory, sdlc, main, argv: list[str], cwd: Path, env: dict[str, str]):
+    """`main` (`sdlc.main` or `factory.main`) run as a child started with `argv`, in `cwd`, under
+    `env` would run, for a caller with no `_sdlc()` call to stand in for: `(exit, stdout,
+    stderr)`, as `subprocess.run` gives them (670 R6)."""
+    with _as_a_child(factory, sdlc, list(argv), cwd, env, step=False) as (out, err):
+        code = _exit(main)
+    return code, out.getvalue(), err.getvalue()
 
 
 def _json(text: str) -> dict | None:

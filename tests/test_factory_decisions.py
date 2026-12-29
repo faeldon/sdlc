@@ -12,6 +12,7 @@ import json
 import re
 from pathlib import Path
 
+import in_process
 import pytest
 from factory_helpers import (
     EVIDENCE,
@@ -1847,8 +1848,9 @@ def test_a_tier_2_answer_never_upgrades(tmp_path, capsys) -> None:
 
 
 @needs_uv
-def test_upgrade_writes_the_record_then_the_tier(tmp_path, capsys) -> None:
+def test_upgrade_writes_the_record_then_the_tier(tmp_path, capsys, monkeypatch) -> None:
     """R4: refused unless verdicts names it; then the record, then sdlc.py's tier and scaffolds."""
+    in_process.in_process(monkeypatch, factory, sdlc)
     root, folder = _tier1_run(tmp_path, ledger=None)
     code, out = _upgrade(root, capsys)
     assert code == 1 and "not 'upgrade'" in out["refusals"][0], out
@@ -1864,8 +1866,9 @@ def test_upgrade_writes_the_record_then_the_tier(tmp_path, capsys) -> None:
 
 
 @needs_uv
-def test_upgrade_moves_no_head(tmp_path, capsys) -> None:
+def test_upgrade_moves_no_head(tmp_path, capsys, monkeypatch) -> None:
     """R4: it commits nothing, and writes only the change's folder."""
+    in_process.in_process(monkeypatch, factory, sdlc)
     root, _ = _tier1_run(tmp_path)
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "the run so far")
@@ -1877,9 +1880,10 @@ def test_upgrade_moves_no_head(tmp_path, capsys) -> None:
 
 
 @needs_uv
-def test_an_upgrade_cut_short_finishes_on_rerun(tmp_path, capsys) -> None:
+def test_an_upgrade_cut_short_finishes_on_rerun(tmp_path, capsys, monkeypatch) -> None:
     """R4: the record written, the tier still 1: verdicts names upgrade again, and the rerun sets
     the tier without a second record."""
+    in_process.in_process(monkeypatch, factory, sdlc)
     root, folder = _tier1_run(tmp_path)
     (folder / "build" / "round-2.upgraded.md").write_text("UPGRADED: D1\n", encoding="utf-8")
     out = _verdicts(root, capsys)
@@ -1891,8 +1895,9 @@ def test_an_upgrade_cut_short_finishes_on_rerun(tmp_path, capsys) -> None:
 
 
 @needs_uv
-def test_no_second_upgrade(tmp_path, capsys) -> None:
+def test_no_second_upgrade(tmp_path, capsys, monkeypatch) -> None:
     """R5: once upgraded, a later upgrade answer is no upgrade, and the command refuses."""
+    in_process.in_process(monkeypatch, factory, sdlc)
     root, folder = _tier1_run(tmp_path)
     assert _upgrade(root, capsys)[0] == 0
     ledger = folder / "decisions.md"
@@ -2923,6 +2928,7 @@ def test_the_spec_prompt_offers_the_nits_on_the_intents_paths(
 ) -> None:
     """371 R10: a first spec draft is told the open nits on the intent's paths, leaving out those
     the intent names; a recheck is not. Its slug holding the ids changes nothing (443)."""
+    in_process.in_process(monkeypatch, factory, sdlc)
     root = _offering(tmp_path)
     slug_holding(monkeypatch, NAMED_NIT, ELSEWHERE_NIT)
     code, out = _run(capsys, factory.cmd_agent, root, "008", "spec", None, None)
@@ -2941,6 +2947,7 @@ def test_the_spec_prompt_offers_the_nits_on_the_intents_paths(
 def test_an_autopilot_spec_prompt_offers_no_nits(tmp_path, capsys, claude, monkeypatch) -> None:
     """371 R10: under autopilot the spec-writer is offered no nit: autopilot takes none unasked.
     Its slug holding the id changes nothing (443)."""
+    in_process.in_process(monkeypatch, factory, sdlc)
     root = _offering(tmp_path)
     slug_holding(monkeypatch, OFFERED_NIT)
     monkeypatch.setattr(factory, "autopilot_running", lambda r: True)

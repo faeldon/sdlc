@@ -6,7 +6,7 @@ rebase past it, learnt only after the whole suite or the remote's shards. So `ch
 form but `--rest` and `--failed` with named ids, runs them after ruff and before any pytest run or
 remote gate, and a red there ends the check. They stay static and small: `offenders()` refuses a
 test in the set that takes a fixture (`tmp_path`, a scratch repo's, anything that runs a process),
-and `tests/test_static_gate.py` holds the set's run under `BUDGET_S`.
+and `tests/test_static_gate.py` holds the CPU time of the set's run under `BUDGET_S`.
 """
 
 from __future__ import annotations
@@ -23,7 +23,8 @@ STATIC: tuple[str, ...] = (
     "tests/test_feature_map.py::test_agents_md_architecture_stays_a_map",
     "tests/test_nothing_local.py::test_nothing_in_the_repo_is_forbidden",
 )
-# The set's run as pytest times it, collection included, in seconds.
+# The CPU seconds the set's run spends, user and system, its interpreter's start and collection
+# included.
 BUDGET_S = 5.0
 
 

@@ -19,6 +19,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+import in_process
 import orphans
 import pytest
 from factory_helpers import (
@@ -1633,9 +1634,10 @@ def _no_stash_or_merge(root: Path) -> None:
 
 
 @needs_uv
-def test_fresh_fast_forwards_a_change_behind_the_base(tmp_path, capsys) -> None:
+def test_fresh_fast_forwards_a_change_behind_the_base(tmp_path, capsys, monkeypatch) -> None:
     """101 R2: a change with no commits of its own, two behind, moves onto `main`'s tip through
     `sdlc.py base`, its uncommitted folder carried across byte for byte, with the undo."""
+    in_process.in_process(monkeypatch, factory, sdlc)
     root, tree = _behind(tmp_path)
     folder = tree / ".sdlc" / "work" / tree.name
     _commit_on_main(root, "one.txt", "1\n")
@@ -1684,10 +1686,13 @@ def test_fresh_refuses_a_stage_no_fresh_run_starts_from(tmp_path, capsys, monkey
 
 
 @needs_uv
-def test_fresh_resolves_what_git_can_and_stops_on_a_real_conflict(tmp_path, capsys) -> None:
+def test_fresh_resolves_what_git_can_and_stops_on_a_real_conflict(
+    tmp_path, capsys, monkeypatch
+) -> None:
     """101 R4: (a) uncommitted work `main` then changes differently: `resolve` meets a real
     conflict, `fresh` aborts it and refuses, the worktree as it found it; (b) a commit of its own
     and uncommitted work, `main` changing another file: resolved, the work still uncommitted."""
+    in_process.in_process(monkeypatch, factory, sdlc)
     root, tree = _behind(tmp_path / "a")
     folder = tree / ".sdlc" / "work" / tree.name
     (tree / "README.md").write_text("the change's one\ntwo\nthree\n", encoding="utf-8")
@@ -1722,6 +1727,7 @@ def test_fresh_refuses_a_real_conflict_for_the_person(tmp_path, capsys, monkeypa
     """580 R5: `fresh_branch()` tells a real conflict it aborted cleanly (`conflict`, its bare
     words) from every other refusal, while `fresh`'s own output stays as it was: `state: refused`,
     the files named, left for the person; an abort that fails is still `refused`, its undo said."""
+    in_process.in_process(monkeypatch, factory, sdlc)
     root, tree = _behind(tmp_path)
     (tree / "README.md").write_text("the change's one\ntwo\nthree\n", encoding="utf-8")
     _commit_on_main(root, "README.md", "main's one\ntwo\nthree\n")
@@ -1815,7 +1821,10 @@ def test_two_gates_with_a_limit_of_one_run_one_after_the_other(tmp_path) -> None
     assert not overlap, times
     assert len(waiting) == 1 and "(1 of 1 in use)" in waiting[0], done
     waited = max(outs, key=lambda o: o["waited"])
-    assert waited["waited"] >= 0.5 and waited["seconds"] < 1.8, outs
+    # Its time is its own command's run and what starts it, never its wait (670 R15).
+    own = times[(other if waited is outs[1] else root).name]
+    assert waited["waited"] >= 0.5, outs
+    assert waited["seconds"] < own["end"] - own["start"] + waited["waited"], (outs, times)
     assert min(o["waited"] for o in outs) == 0.0
 
 
@@ -1836,9 +1845,12 @@ with factory.machine_pool.machine_slots(Path(sys.argv[2]), one, "008-reopen-draf
 def test_a_killed_gate_frees_its_slot(tmp_path) -> None:
     """101 R10: a slot is a lock on an open descriptor, so the OS frees it however its gate ends,
     and the next gate takes it at once."""
+    import time
+
     root = tmp_path / "repo"
     root.mkdir()
     _git(root, "init", "-q", "-b", "main")
+    born = time.monotonic()
     child = subprocess.Popen(
         [sys.executable, "-c", HOLD, str(FACTORY_PY), str(root)],
         stdout=subprocess.PIPE, encoding="utf-8",
@@ -1855,15 +1867,14 @@ def test_a_killed_gate_frees_its_slot(tmp_path) -> None:
     finally:
         child.kill()
         child.wait()
-    import time
-
-    start = time.monotonic()
+    lived = time.monotonic() - born
     with factory.machine_pool.machine_slots(root, factory.machine_pool.machine_of(1), NAME) as (
         slot,
         waited,
     ):
         assert slot == 0
-    assert time.monotonic() - start < 2, "the slot outlived its gate"
+    # A killed holder's lock may go a moment late, never later than the holder lived (670 R15).
+    assert waited <= lived, ("the slot outlived its gate", waited, lived)
     assert lock.is_file(), "the file stays; only the lock goes"
 
 
@@ -2012,6 +2023,7 @@ def test_a_killed_check_frees_its_slot(tmp_path) -> None:
     root = _change(tmp_path)
     started = tmp_path / "started"
     _gate_config(root, f'touch "{started.as_posix()}"; sleep 30')
+    born = time.monotonic()
     check = subprocess.Popen(
         [sys.executable, str(FACTORY_PY), "check", "008"], cwd=root, start_new_session=True,
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -2023,13 +2035,14 @@ def test_a_killed_check_frees_its_slot(tmp_path) -> None:
             time.sleep(0.05)
         check.kill()
         check.wait()
-        start = time.monotonic()
+        lived = time.monotonic() - born
         with factory.machine_pool.machine_slots(root, factory.machine_pool.machine_of(1), NAME) as (
             slot,
-            _,
+            waited,
         ):
             assert slot == 0
-        assert time.monotonic() - start < 2, "the slot outlived its check"
+        # Never later than the killed `check` lived (670 R15).
+        assert waited <= lived, ("the slot outlived its check", waited, lived)
     finally:
         import contextlib
         import signal

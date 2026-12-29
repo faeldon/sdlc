@@ -609,13 +609,30 @@ PLACE_RE = re.compile(
 )
 
 
-def test_a_waiting_gate_says_its_place(tmp_path, capsys) -> None:
+def test_a_waiting_gate_says_its_place(tmp_path, capsys, monkeypatch) -> None:
     """R13: the place line once when the wait starts, after the unchanged waiting line, and again
     only when the place or the level changes: never repeated with nothing changed."""
     root = _repo(tmp_path)
     where = _common(root)
     holder = _holder(root, tmp_path)
-    taken = []
+    taken, err, polls = [], [], [0]
+    real = factory.machine_pool._take_place
+
+    def counted(*args, **kwargs):
+        polls[0] += 1
+        return real(*args, **kwargs)
+
+    # Each step waits on what the gate said or how often it polled, never a sleep (670 R15).
+    monkeypatch.setattr(factory.machine_pool, "_take_place", counted)
+    monkeypatch.setattr(factory, "SLOT_POLL", 0.02)
+
+    def placed(n: int) -> bool:
+        err.extend(capsys.readouterr().err.splitlines())
+        return sum(bool(PLACE_RE.match(line)) for line in err) >= n
+
+    def polled(more: int):
+        at = polls[0]
+        return lambda: polls[0] >= at + more
 
     def wait() -> None:
         with factory.machine_pool.machine_slots(
@@ -626,23 +643,25 @@ def test_a_waiting_gate_says_its_place(tmp_path, capsys) -> None:
     thread = threading.Thread(target=wait)
     try:
         thread.start()
-        _until(lambda: _jsons(root) == 1)
-        time.sleep(0.8)
+        _until(lambda: _jsons(root) == 1 and placed(1))
+        _until(polled(3))
         token, fd = factory.machine_pool._take_ticket(where, "009-land", "land", 0)
-        time.sleep(0.8)
+        _until(lambda: placed(2))
+        _until(polled(3))
         # Marked urgent at the same place: its level alone changes.
         factory._write_atomic(
             where / factory.run_records.URGENT_FILE, json.dumps({"changes": {NAME: "x"}})
         )
-        time.sleep(0.8)
+        _until(lambda: placed(3))
+        _until(polled(3))
     finally:
         _kill(holder)
-    time.sleep(0.8)
+    _until(polled(3))
     assert not taken, "it went ahead of a landing"
     factory.machine_pool._drop_ticket(where, token, fd)
     thread.join(timeout=30)
     assert taken and taken[0][0] == 0
-    err = capsys.readouterr().err.splitlines()
+    err.extend(capsys.readouterr().err.splitlines())
     assert err[0] == f"{NAME}: waiting for a gate slot (1 of 1 in use)", err
     places = [PLACE_RE.match(line) for line in err[1:]]
     assert all(places), err
@@ -835,6 +854,19 @@ def _ticket_causes(root: Path) -> list:
     return out
 
 
+class _Clock:
+    """`time` as `machine_pool` reads it, its `monotonic()` `ahead[0]` seconds ahead."""
+
+    def __init__(self, ahead: list[float]) -> None:
+        self.ahead = ahead
+
+    def monotonic(self) -> float:
+        return time.monotonic() + self.ahead[0]
+
+    def __getattr__(self, name: str):
+        return getattr(time, name)
+
+
 @pytest.mark.parametrize("cause", ["slots", "memory"])
 def test_a_waiting_ticket_names_its_cause(tmp_path, monkeypatch, cause) -> None:
     """359 R2: a step that waits rewrites its own ticket with why: `slots` while the slots it
@@ -845,6 +877,10 @@ def test_a_waiting_ticket_names_its_cause(tmp_path, monkeypatch, cause) -> None:
     monkeypatch.setattr(factory.machine_pool, "_short_of_memory", lambda: cause == "memory")
     holder = _holder(root, tmp_path) if cause == "slots" else None
     raised = []
+    # The pool's clock, moved past `SLOT_WAIT` once the cause is seen, so the wait runs out at its
+    # next poll rather than in full (670 R19).
+    ahead = [0.0]
+    monkeypatch.setattr(factory.machine_pool, "time", _Clock(ahead))
 
     def wait() -> None:
         try:
@@ -858,10 +894,12 @@ def test_a_waiting_ticket_names_its_cause(tmp_path, monkeypatch, cause) -> None:
     try:
         _until(lambda: cause in _ticket_causes(root))
     finally:
+        ahead[0] = factory.SLOT_WAIT
         thread.join(timeout=30)
         if holder:
             _kill(holder)
     assert raised, "it ran while it should have waited"
+    assert raised[0].waited > 0, raised
 
 
 def test_a_wait_that_cant_be_recorded_still_runs_its_step(tmp_path, monkeypatch) -> None:

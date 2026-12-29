@@ -7,6 +7,7 @@ across the plugins (both have a `spec`), so each is known by its full name, `<pl
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import json
 import re
@@ -865,8 +866,20 @@ def test_release_deletes_a_leftover_only_on_the_yes_that_named_it() -> None:
     assert "`branch_left`" in report and "`delete branch` in `done`" in report
 
 
+@functools.cache
+def _bodies(source: str) -> dict[str, str]:
+    """Each column-0 `def`'s text after its `name(`, up to the next column-0 `def`, by name, the
+    first definition of a name kept: one split of `source`, kept per text (670 R9)."""
+    found: dict[str, str] = {}
+    for part in source.split("\ndef ")[1:]:
+        name, paren, body = part.partition("(")
+        if paren and name.isidentifier():
+            found.setdefault(name, body)
+    return found
+
+
 def _function(source: str, name: str) -> str:
-    return source.split(f"\ndef {name}(")[1].split("\ndef ")[0]
+    return _bodies(source)[name]
 
 
 CORE_SOURCES = ("sdlc.py", "retro.py", "closing.py")
@@ -921,8 +934,8 @@ def _callers_of(sources: list[str], callee: str) -> set[str]:
     return {
         name
         for text in sources
-        for name in re.findall(r"\ndef (\w+)\(", text)
-        if name != callee and call.search(_function(text, name).replace(f"def {callee}(", ""))
+        for name, body in _bodies(text).items()
+        if name != callee and call.search(body.replace(f"def {callee}(", ""))
     }
 
 
@@ -993,6 +1006,11 @@ def test_only_the_named_steps_push() -> None:
     for name in ("_close_preview", "_release_plan", "_push_tags", "_leave_proposal"):
         text = _defining(sources, name)
         assert "_push_plan(" in _function(text, name), f"{name} pushes without git.push"
+    # 670 R9: the one-split table cuts each body as a split at its own `def` would.
+    closing = (ROOT / "scripts" / "closing.py").read_text(encoding="utf-8")
+    for name in re.findall(r"\ndef (\w+)\(", closing):
+        split = closing.split(f"\ndef {name}(")[1].split("\ndef ")[0]
+        assert _bodies(closing)[name] == split, name
 
 
 @pytest.mark.parametrize("name", ["sdlc:release", "sdlc:retro"])

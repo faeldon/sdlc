@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import intents
@@ -276,11 +277,14 @@ def test_accept_times_out(repo: Path, capsys) -> None:
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Git for Windows' sh gives no $! to signal")
-def test_accept_timing_out_ends_its_whole_tree(repo: Path, capsys) -> None:
+def test_accept_timing_out_ends_its_whole_tree(repo: Path, capsys, monkeypatch) -> None:
     """458: a check past its limit has its whole process group ended, the grandchild its
     `sh` started included, and its output so far kept."""
     _limit(repo, 1)
     command, pid = orphans.grandchild(repo.parent)
+    ready = repo.parent / "ready"
+    command = command.replace("echo started;", f'echo started; touch "{ready.as_posix()}";')
+    _after_start(monkeypatch, ready)
     _write(repo, _checks(_check("Hangs", command)))
     code, out = _cmd(capsys, sdlc.cmd_accept, repo)
     assert code == 1 and out["checks"][0]["exit"] is None, out
@@ -337,9 +341,13 @@ def test_accept_judges_each_check_on_its_own_changes(repo: Path, capsys) -> None
     assert by["Holds"]["passed"] and by["Holds"]["left"] == []
 
 
-def test_a_timed_out_checks_output_is_text(repo: Path, capsys) -> None:
+def test_a_timed_out_checks_output_is_text(repo: Path, capsys, monkeypatch) -> None:
     _limit(repo, 1)
-    _write(repo, _checks(_check("Hangs", "echo partial; exec sleep 5")))
+    ready = repo.parent / "ready"
+    _after_start(monkeypatch, ready)
+    _write(
+        repo, _checks(_check("Hangs", f'echo partial; touch "{ready.as_posix()}"; exec sleep 5'))
+    )
     code, out = _cmd(capsys, sdlc.cmd_accept, repo)
     output = out["checks"][0]["output"]
     assert code == 1 and "partial" in output and "b'" not in output
@@ -540,19 +548,56 @@ def _limits(monkeypatch) -> list[float]:
     return seen
 
 
+# A check that hangs: the one whose limit `_hanging()` cuts short.
+HANG = "sleep 30"
+
+
+def _hanging(monkeypatch) -> list[float]:
+    """`_limits()`, but a check running `HANG` is held to a fifth of a second, through the real
+    `_communicate_whole()` and its kill: only the check that must run out waits less (670 R20)."""
+    seen: list[float] = []
+    real = sdlc._communicate_whole
+
+    def recorded(proc, timeout):
+        seen.append(timeout)
+        return real(proc, 0.2 if HANG in proc.args[-1] else timeout)
+
+    monkeypatch.setattr(sdlc, "_communicate_whole", recorded)
+    return seen
+
+
+def _after_start(monkeypatch, ready: Path) -> None:
+    """The check's real limit counted from once its command has written `ready`, so what a test
+    reads of a timed-out check never rests on its getting going inside the limit (670 R20)."""
+    real = sdlc._communicate_whole
+
+    def started(proc, timeout):
+        until = time.monotonic() + 30
+        while not ready.exists() and proc.poll() is None and time.monotonic() < until:
+            time.sleep(0.02)
+        return real(proc, timeout)
+
+    monkeypatch.setattr(sdlc, "_communicate_whole", started)
+
+
 @pytest.mark.parametrize(
-    ("base", "own", "sleep", "passes"), [(1, 5, 3, False), (5, 1, 2, True)], ids=["low", "high"]
+    ("base", "own", "sleep", "passes"),
+    [(1, 5, HANG, False), (5, 1, "true", True)],
+    ids=["low", "high"],
 )
 def test_the_default_limit_is_the_base_branchs(
-    repo: Path, capsys, base: int, own: int, sleep: int, passes: bool
+    repo: Path, capsys, monkeypatch, base: int, own: int, sleep: str, passes: bool
 ) -> None:
     """529 R2: the limit is read from the base branch's committed config, so a change that sets
-    another on its own branch runs under the base's, whichever is higher."""
+    another on its own branch runs under the base's, whichever is higher: the limit the check is
+    run under is the base's."""
     _limit(repo, base)
     _git(repo, "checkout", "-q", "-b", NAME)
     _limit(repo, own)
-    _write(repo, _checks(_check("Sleeps", f"sleep {sleep}")))
+    _write(repo, _checks(_check("Sleeps", sleep)))
+    seen = _hanging(monkeypatch)
     code, out = _cmd(capsys, sdlc.cmd_accept, repo)
+    assert seen == [base], seen
     assert out["passed"] is passes and code == (0 if passes else 1), out
     assert out["checks"][0]["timed_out"] is not passes and out["checks"][0]["timeout"] == base
 
@@ -584,7 +629,7 @@ def test_a_check_sets_its_own_limit_in_either_direction(repo: Path, capsys, monk
     _limit(repo, 900)
     fenced = "What it printed:\n\n```text\nTimeout: 3\n```\n"
     _write(repo, _checks(_check("Plain", "true"), _check("Longer", "true", "Timeout: 1200"),
-                         _check("Shorter", "sleep 3", "Slow.\n\nTimeout: 1"),
+                         _check("Shorter", HANG, "Slow.\n\nTimeout: 1"),
                          _check("Fenced", "true", fenced)))  # fmt: skip
     want = [("Plain", 900, False), ("Longer", 1200, True), ("Shorter", 1, True),
             ("Fenced", 900, False)]  # fmt: skip
@@ -596,17 +641,20 @@ def test_a_check_sets_its_own_limit_in_either_direction(repo: Path, capsys, monk
     assert code == 0 and said(out["checks"]) == want, out
     sdlc.cmd_preflight(repo, "001")
     assert said(json.loads(capsys.readouterr().out)["checks"]["checks"]) == want
-    seen = _limits(monkeypatch)
+    seen = _hanging(monkeypatch)
     code, out = _cmd(capsys, sdlc.cmd_accept, repo)
     assert said(out["checks"]) == want and seen == [900, 1200, 1, 900], (seen, out)
     assert [c["passed"] for c in out["checks"]] == [True, True, False, True], out
 
 
-def test_a_raised_limit_lets_a_slower_check_finish(repo: Path, capsys) -> None:
-    """529 R4: a check past the repo's limit passes within the longer one its own line sets."""
+def test_a_raised_limit_lets_a_slower_check_finish(repo: Path, capsys, monkeypatch) -> None:
+    """529 R4: a check past the repo's limit passes within the longer one its own line sets: it
+    is run under that one."""
     _limit(repo, 1)
-    _write(repo, _checks(_check("Slow", "sleep 2", "Timeout: 5")))
+    _write(repo, _checks(_check("Slow", "true", "Timeout: 5")))
+    seen = _limits(monkeypatch)
     code, out = _cmd(capsys, sdlc.cmd_accept, repo)
+    assert seen == [5], seen
     assert code == 0 and out["passed"] and out["timed_out"] is False, out
 
 
@@ -622,7 +670,7 @@ def test_a_bad_limit_stops_checks_accept_and_vet(repo: Path, capsys) -> None:
     assert len(found) == 1 and LIMIT_RULE in found[0]["detail"], found
 
 
-HANGS = _check("Hangs", "sleep 5", "Timeout: 1")
+HANGS = _check("Hangs", HANG, "Timeout: 1")
 BROKE = _check("Broke", "exit 3")
 IMITATES = _check("Imitates", "echo timed out after 300s; exit 1")
 
@@ -639,11 +687,12 @@ IMITATES = _check("Imitates", "echo timed out after 300s; exit 1")
     ids=["alone", "beside-a-failure", "a-failure", "imitated", "beside-a-problem"],
 )
 def test_a_timeout_is_told_from_a_failure(
-    repo: Path, capsys, sections: list[str], each: list[bool], whole: bool
+    repo: Path, capsys, monkeypatch, sections: list[str], each: list[bool], whole: bool
 ) -> None:
     """529 R7: a check stopped at its limit is `timed_out`, never by what it printed; the run is
     only when nothing but timeouts kept it from passing."""
     _write(repo, _checks(*sections))
+    _hanging(monkeypatch)
     code, out = _cmd(capsys, sdlc.cmd_accept, repo)
     assert code == 1 and out["passed"] is False
     assert [c["timed_out"] for c in out["checks"]] == each and out["timed_out"] is whole, out

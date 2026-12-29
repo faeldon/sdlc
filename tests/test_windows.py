@@ -7,12 +7,14 @@ from __future__ import annotations
 
 import ast
 import errno
+import functools
 import importlib.util
 import os
 import shutil
 import subprocess
 import sys
 import threading
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -105,6 +107,8 @@ class _FakeMsvcrt:
         self.guard = threading.Lock()
         self.held: dict[tuple[int, int], int] = {}
         self.waited = 0
+        # Set at the first try that found the byte held (670 R16).
+        self.refused = threading.Event()
 
     def locking(self, fd: int, mode: int, nbytes: int) -> None:
         st = os.fstat(fd)
@@ -114,6 +118,7 @@ class _FakeMsvcrt:
                 self.held.pop(key, None)
             elif key in self.held:
                 self.waited += 1
+                self.refused.set()
                 raise OSError(errno.EACCES, "locked")
             else:
                 self.held[key] = fd
@@ -133,7 +138,8 @@ def test_the_script_loads_and_claims_without_fcntl(tmp_path: Path, monkeypatch) 
 
     def slow(home: Path) -> str:
         nid = real(home)
-        threading.Event().wait(0.1)  # hold the lock long enough for the other claim to wait
+        # Hold the lock until the other claim has found it held, never for a fixed while.
+        assert fake.refused.wait(10), "the other claim never tried the lock"
         return nid
 
     monkeypatch.setattr(mod, "next_id", slow)
@@ -256,13 +262,28 @@ def test_the_github_tracker_sends_a_body_byte_for_byte(tmp_path: Path, monkeypat
     assert out.args[2:] == ["issue", "edit", "1", "--body-file", "-"]
 
 
+@functools.cache
+def _parsed_file(path: Path) -> ast.Module:
+    return ast.parse(path.read_text(encoding="utf-8"))
+
+
+@functools.cache
+def _parsed_text(source: str) -> ast.Module:
+    return ast.parse(source)
+
+
+def _parsed(source: Path | str) -> ast.Module:
+    """The tree of the file at `source`, by its resolved path, or of the source text: parsed once
+    per process (670 R11), and read-only, so a test that edits a node edits a copy."""
+    if isinstance(source, Path):
+        return _parsed_file(source.resolve())
+    return _parsed_text(source)
+
+
 def _calls(path: Path | str | ast.AST, name: str) -> list[ast.Call]:
     """Every call in `path` (or in source text, or under a parsed node) to a function or method
     named `name`."""
-    if isinstance(path, ast.AST):
-        tree = path
-    else:
-        tree = ast.parse(path.read_text(encoding="utf-8") if isinstance(path, Path) else path)
+    tree = path if isinstance(path, ast.AST) else _parsed(path)
     return [
         node
         for node in ast.walk(tree)
@@ -391,11 +412,11 @@ def _is_os_open(call: ast.Call) -> bool:
     )
 
 
-def _unencoded(source: str) -> list[int]:
+def _unencoded(source: Path | str) -> list[int]:
     """The lines where a portable test reads or writes text with no encoding named: a `read_text`
     (its encoding the first argument), a `write_text` (its second) or an `open` in a text mode,
     never `os.open`. Only a test's own body: the helpers it calls are `_helper_findings()`'s."""
-    return sorted(line for fn in _portable_tests(ast.parse(source)) for line in _unencoded_in(fn))
+    return sorted(line for fn in _portable_tests(_parsed(source)) for line in _unencoded_in(fn))
 
 
 def _unencoded_in(node: ast.AST) -> list[int]:
@@ -439,7 +460,7 @@ def _fixture_of(fn: ast.FunctionDef) -> str:
     return found[0] if found else ""
 
 
-def _helper_findings(source: str, shared: str = "") -> list[str]:
+def _helper_findings(source: Path | str, shared: Path | str = "") -> list[str]:
     """Each place, as `<helper>:<line>` (`conftest.py:<helper>:<line>` for one in `shared`, the
     tests' `conftest.py`), where a module-level helper a portable test in `source` reaches, by
     name and through the helpers it calls in turn, reads or writes text with no encoding
@@ -448,8 +469,8 @@ def _helper_findings(source: str, shared: str = "") -> list[str]:
     parameter of a portable test or of a fixture reached, or by `autouse=True` once the file has a
     portable test. A helper in `source` shadows one of the same name in `shared`, as Python's
     lookup does."""
-    tree = ast.parse(source)
-    shared_fns = _module_functions(ast.parse(shared)) if shared else {}
+    tree = _parsed(source)
+    shared_fns = _module_functions(_parsed(shared)) if shared else {}
     helpers = {
         **{name: ("conftest.py:", fn) for name, fn in shared_fns.items()},
         **{name: ("", fn) for name, fn in _module_functions(tree).items()},
@@ -486,7 +507,7 @@ TESTS = sorted((REPO / "tests").glob("*.py"))
 def test_every_portable_test_names_its_encoding(test_file: Path) -> None:
     """214: a portable test runs on Windows, where text with no `encoding=` is cp1252: a template's
     `—` copied that way is the byte 0x97, which the script's UTF-8 read then refuses."""
-    bad = _unencoded(test_file.read_text(encoding="utf-8"))
+    bad = _unencoded(test_file)
     assert bad == [], f"{test_file.name}: text read or written with no encoding at {bad}"
 
 
@@ -520,9 +541,7 @@ def test_every_portable_test_s_helpers_name_their_encoding(test_file: Path) -> N
     """315: a helper a portable test calls runs on Windows too, so `_unencoded()`'s check, a
     text-mode subprocess's `encoding=` and a write's `newline=` hold in its body as well: an
     unencoded `_git()` is how a portable test's `—` came back from git as cp1252."""
-    bad = _helper_findings(
-        test_file.read_text(encoding="utf-8"), CONFTEST.read_text(encoding="utf-8")
-    )
+    bad = _helper_findings(test_file, CONFTEST)
     assert bad == [], f"{test_file.name}: a portable test's helper names no encoding at {bad}"
 
 
@@ -614,7 +633,7 @@ def test_every_factory_script_is_checked_for_windows() -> None:
 def test_no_script_imports_a_one_platform_module_at_the_top() -> None:
     """R1: `fcntl` and `msvcrt` exist on one platform each, so only a branch may import them."""
     for script in SCRIPTS:
-        tree = ast.parse(script.read_text(encoding="utf-8"))
+        tree = _parsed(script)
         top = [
             alias.name
             for node in tree.body
@@ -647,8 +666,9 @@ def test_evidence_with_no_sh_is_a_row_saying_so(tmp_path: Path, monkeypatch) -> 
 def _function(path: Path, name: str) -> str:
     """Top-level function `name` in `path`, without its docstring, so each copy of a function can
     say which one it is."""
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+    tree = _parsed(path)
     (fn,) = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name]
+    fn = deepcopy(fn)
     if ast.get_docstring(fn) is not None:
         fn.body = fn.body[1:]
     return ast.unparse(fn)
@@ -665,6 +685,8 @@ def test_the_factory_s_shell_is_sdlc_s() -> None:
     `sdlc.py`, so it keeps a copy of `_sh`, pinned here."""
     factory = REPO / "plugins" / "factory" / "scripts" / "factory.py"
     assert _function(factory, "_sh") == _function(SDLC_PY, "_sh")
+    (sh,) = [n for n in _parsed(SDLC_PY).body if isinstance(n, ast.FunctionDef) and n.name == "_sh"]
+    assert ast.get_docstring(sh), "670 R11: _function() cuts a copy's docstring, never the memo's"
 
 
 def test_the_factory_s_streams_are_sdlc_s() -> None:
@@ -685,7 +707,7 @@ def test_the_landing_probe_s_copies_are_sdlc_s() -> None:
         assert _function(landing, name).replace("factory.", "") == _function(SDLC_PY, name), name
     values = {}
     for path in (landing, SDLC_PY):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        tree = _parsed(path)
         (node,) = [
             n
             for n in tree.body
@@ -708,7 +730,7 @@ def test_the_factory_s_group_kill_is_sdlc_s() -> None:
         assert _function(factory, name) == _function(SDLC_PY, name), name
     values = {}
     for path in (factory, SDLC_PY):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        tree = _parsed(path)
         (node,) = [
             n
             for n in tree.body

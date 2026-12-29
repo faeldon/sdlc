@@ -171,8 +171,8 @@ def test_the_stages_and_their_order_are_the_tables() -> None:
     assert list(STAGES["states"]) == declared == sdlc.STAGES
     assert factory.STAGES == ("plan", "design", "build", "test")
     for script in (sdlc, factory):
-        source = Path(script.__file__).read_text(encoding="utf-8")
-        given = next(n.value for n in ast.parse(source).body if isinstance(n, ast.Assign)
+        given = next(n.value for n in lifecycles.script_tree(Path(script.__file__)).body
+                     if isinstance(n, ast.Assign)
                      and getattr(n.targets[0], "id", "") == "STAGES")  # fmt: skip
         named = {n.value for n in ast.walk(given) if isinstance(n, ast.Constant)}
         assert "STAGE_LIFECYCLE" in ast.unparse(given) and not named & set(declared), script
@@ -481,7 +481,7 @@ def test_no_guard_holds_a_stage_list_of_its_own() -> None:
             assert given is table[guard], name
         else:
             assert given == script.run_records.starts_from(table, guard), name
-        source = ast.parse(Path(script.__file__).read_text(encoding="utf-8"))
+        source = lifecycles.script_tree(Path(script.__file__))
         value = next(n.value for n in source.body if isinstance(n, ast.Assign)
                      and getattr(n.targets[0], "id", "") == name)  # fmt: skip
         assert "STAGE_LIFECYCLE" in ast.unparse(value), name
@@ -500,6 +500,10 @@ def test_no_guard_holds_a_stage_list_of_its_own() -> None:
     sample = "def f(stage, tier):\n    return stage in ('test', 'shipped') or stage == 'test'\n"
     assert lists(ast.parse(sample)) == ["stage in ('test', 'shipped')"]
     functions = lifecycles.all_functions()
+    again = lifecycles.all_functions()
+    assert again is not functions, "670 R13: a fresh dict each call"
+    assert again.keys() == functions.keys()
+    assert all(again[n] is functions[n] for n in functions), "670 R13: each script parsed once"
     guarded = {step.split()[0] for step in GUARDED} | {
         "factory._start_out", "patch_round.patch_offer", "sdlc.analyze", "factory.cmd_stage",
     }  # fmt: skip
@@ -917,12 +921,10 @@ def _named(module: str, fn: ast.AST, shared: dict[str, ast.AST]) -> tuple[str, .
 
 def _scripts() -> dict[str, dict[str, ast.AST]]:
     """What each script's top-level names are given, by its module."""
-    folders = (ROOT / "scripts", ROOT / "plugins" / "factory" / "scripts")
     return {
         path.stem: _assigned(ast.Module(
-            [n for n in ast.parse(path.read_text(encoding="utf-8")).body
-             if isinstance(n, ast.Assign)], []))
-        for folder in folders for path in folder.rglob("*.py")
+            [n for n in lifecycles.script_tree(path).body if isinstance(n, ast.Assign)], []))
+        for path in lifecycles.script_paths()
     }  # fmt: skip
 
 

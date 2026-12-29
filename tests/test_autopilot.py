@@ -17,6 +17,7 @@ import shlex
 import subprocess
 from pathlib import Path
 
+import in_process
 import pytest
 from factory_helpers import (
     NAME,
@@ -2843,9 +2844,11 @@ def test_a_real_step_passes_by_autopilot_and_an_agents_env_never_does(
 
 
 @needs_uv
-def test_candidates_come_from_the_real_status_json(tmp_path) -> None:
-    """R10 through the real `sdlc.py` (no stand-in for `_sdlc`): `status --json` gives `next_up`'s
-    items, and the candidates are its ready group: a high bug is one, a plain idea isn't."""
+def test_candidates_come_from_the_real_status_json(tmp_path, monkeypatch) -> None:
+    """R10 through the real `sdlc.py`, its own `main()` run in this process: `status --json` gives
+    `next_up`'s items, and the candidates are its ready group: a high bug is one, a plain idea
+    isn't."""
+    in_process.in_process(monkeypatch, factory, sdlc)
     root = _repo(tmp_path)
     (root / ".sdlc" / "work" / "inbox.md").write_text(
         "# Inbox\n\n> The register.\n\n"
@@ -3165,11 +3168,12 @@ Serves: G3
 
 
 @needs_uv
-def test_goals_come_from_the_real_status_json(tmp_path) -> None:
+def test_goals_come_from_the_real_status_json(tmp_path, monkeypatch) -> None:
     """R1 through the real `sdlc.py`: `status --json` gives `direction`, its open goals and
     milestones, a milestone's grouped seeds resolved to the register's open ids (a quoted title
     to its id, a seed no longer in the register left out), never a struck item; with no doc,
     every list is empty."""
+    in_process.in_process(monkeypatch, factory, sdlc)
     root = _repo(tmp_path)
     code, data, said = factory._sdlc(["status", "--json"], root)
     assert code == 0, said
@@ -3207,10 +3211,11 @@ PRODUCT = """# Product
 
 
 @needs_uv
-def test_status_json_gives_the_open_outcomes(tmp_path) -> None:
+def test_status_json_gives_the_open_outcomes(tmp_path, monkeypatch) -> None:
     """253: `status --json` gives `outcomes`, the product doc's open outcome ids in its order,
     never a struck one, so autopilot stamps only a `serves:` that `vet` accepts; `null` with no
     product doc, where `vet` refuses any `serves:` line."""
+    in_process.in_process(monkeypatch, factory, sdlc)
     root = _repo(tmp_path)
     code, data, said = factory._sdlc(["status", "--json"], root)
     assert code == 0, said

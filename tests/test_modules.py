@@ -7,6 +7,7 @@ falls, and that neither module does anything while it loads."""
 from __future__ import annotations
 
 import ast
+import functools
 import importlib.util
 import json
 import re
@@ -547,8 +548,32 @@ PAIRS = [
 
 
 def _tree(path: Path) -> ast.Module:
-    """The parsed source of the file at `path`."""
+    """The parsed source of the file at `path`, parsed once per process and the same object on
+    every call (670 R10): read-only, so a test that would edit a node edits a copy."""
+    return _parsed(Path(path).resolve())
+
+
+@functools.cache
+def _parsed(path: Path) -> ast.Module:
     return ast.parse(path.read_text(encoding="utf-8"))
+
+
+@functools.cache
+def _lines(path: Path) -> list[str]:
+    """The file at `path`, split into its lines once."""
+    return Path(path).read_text(encoding="utf-8").splitlines(keepends=True)
+
+
+@functools.cache
+def _reach(path: Path, via: str) -> frozenset[str]:
+    """`_reached()` of the file at `path`, once per `(path, via)`."""
+    return frozenset(_reached(_tree(path), via))
+
+
+@functools.cache
+def _top_named(path: Path) -> tuple[tuple[ast.AST, frozenset[str]], ...]:
+    """Each top-level statement of the file at `path` with the bare names it holds."""
+    return tuple((node, frozenset(_named(node))) for node in _tree(path).body)
 
 
 def _defined(tree: ast.Module) -> set[str]:
@@ -639,6 +664,7 @@ def test_nearly_ready_is_one_rule_in_factory() -> None:
     assert "nearly_ready" in _defined(_tree(FACTORY_PY))
     assert not {"near", "nearly_ready"} & _defined(_tree(AUTOPILOT_PY))
     assert "factory.nearly_ready(" in AUTOPILOT_PY.read_text(encoding="utf-8")
+    assert _tree(FACTORY_PY) is _tree(FACTORY_PY), "670 R10: each script parsed once"
 
 
 def test_close_push_and_the_lock_live_in_closing() -> None:
@@ -781,11 +807,11 @@ NAMES_THE_REGISTER = {
 }
 
 
-def _names_the_register(source: str) -> set[str]:
-    """Each top-level function, class or assignment in `source` whose code, docstrings aside,
+def _names_the_register(tree: ast.Module) -> set[str]:
+    """Each top-level function, class or assignment in `tree` whose code, docstrings aside,
     holds `INBOX`, `register_path` or a string with `inbox.md` in it."""
     found = set()
-    for top in ast.parse(source).body:
+    for top in tree.body:
         prose = {
             id(node.body[0].value)
             for node in ast.walk(top)
@@ -808,14 +834,14 @@ def test_only_the_backend_opens_the_register_s_file() -> None:
         (path.name, name)
         for path in sorted((ROOT / "scripts").rglob("*.py"))
         if path != REGISTER_FILE_PY
-        for name in _names_the_register(path.read_text(encoding="utf-8"))
+        for name in _names_the_register(_tree(path))
     }
     assert not found - set(NAMES_THE_REGISTER), (
         f"read and write the register through `register_of()`: {found - set(NAMES_THE_REGISTER)}"
     )
     assert not set(NAMES_THE_REGISTER) - found, "listed and no longer naming it"
     planted = 'def peek(root):\n    return (root / ".sdlc/work/inbox.md").read_text()\n'
-    assert _names_the_register(planted) == {"peek"}, "the control"
+    assert _names_the_register(ast.parse(planted)) == {"peek"}, "the control"
 
 
 def test_the_docs_point_to_the_new_modules() -> None:
@@ -939,12 +965,13 @@ def test_the_line_between_landing_and_its_modules_holds(
     as `factory.<module>.<name>` but isn't one of the module's named entries should have
     stayed."""
     landing, module_tree = _tree(LANDING_PY), _tree(module)
-    by_factory = _reached(_tree(FACTORY_PY), "landing")
+    by_factory = _reach(FACTORY_PY, "landing")
+    by_module = _reached_in(module_tree, "landing")
     should_move = []
     for name, node in _functions(landing).items():
-        if name not in _reached_in(module_tree, "landing") or name in by_factory:
+        if name not in by_module or name in by_factory:
             continue
-        if not any(name in _named(n) for n in landing.body if n is not node):
+        if not any(name in named for n, named in _top_named(LANDING_PY) if n is not node):
             should_move.append(name)
     assert not should_move, f"only {module.name} calls these; they should move: {should_move}"
     stayed = sorted((_reached_in(landing, modvar) & set(_functions(module_tree))) - names)
@@ -1364,16 +1391,15 @@ def test_the_line_between_script_and_module_holds(
     module calls should have moved."""
     script_tree, module_tree = _tree(script), _tree(module)
     module_functions = set(_functions(module_tree))
-    stayed = sorted((_reached(script_tree, modvar) & module_functions) - names)
+    stayed = sorted((_reach(script, modvar) & module_functions) - names)
     assert not stayed, f"{script.name} calls these in {module.name}; they should stay: {stayed}"
-    called_by_module = _reached(module_tree, binding)
-    called_beside = set().union(*(_reached(_tree(p), binding) for p in siblings))
+    called_by_module = _reach(module, binding)
+    called_beside = set().union(*(_reach(p, binding) for p in siblings))
     should_move = []
     for name, node in _functions(script_tree).items():
         if name not in called_by_module or name in called_beside:
             continue
-        rest = [n for n in script_tree.body if n is not node]
-        if not any(name in _named(n) for n in rest):
+        if not any(name in named for n, named in _top_named(script) if n is not node):
             should_move.append(name)
     assert not should_move, f"only {module.name} calls these; they should move: {should_move}"
 
@@ -1384,8 +1410,18 @@ def test_the_modules_are_loaded_by_path(
 ) -> None:
     """R4: the script loads the module by its path, never by an import or a `sys.path` edit,
     which `uv run --script` and the tests would each resolve differently."""
-    source = script.read_text(encoding="utf-8")
-    tree = ast.parse(source)
+    imported, path_reads, loaded = _loading(Path(script).resolve())
+    assert modvar not in imported, f"{script.name} imports {modvar}"
+    assert not path_reads, f"{script.name} touches sys.path at {path_reads}"
+    loads = [names for names in loaded if module.name in names]
+    assert len(loads) == 1, f"{script.name} loads {module.name} by path once"
+
+
+@functools.cache
+def _loading(path: Path) -> tuple[frozenset[str], list[int], list[frozenset]]:
+    """What the script at `path` imports, the lines where it reads `sys.path`, and the constants
+    in each `spec_from_file_location` call's arguments: read once per script."""
+    tree = _tree(path)
     imported = {
         alias.name.split(".")[0]
         for node in ast.walk(tree)
@@ -1396,7 +1432,6 @@ def test_the_modules_are_loaded_by_path(
         for node in ast.walk(tree)
         if isinstance(node, ast.ImportFrom)
     }
-    assert modvar not in imported, f"{script.name} imports {modvar}"
     path_reads = [
         node.lineno
         for node in ast.walk(tree)
@@ -1405,20 +1440,16 @@ def test_the_modules_are_loaded_by_path(
         and isinstance(node.value, ast.Name)
         and node.value.id == "sys"
     ]
-    assert not path_reads, f"{script.name} touches sys.path at {path_reads}"
-    loads = [
-        node
+    loaded = [
+        frozenset(
+            c.value for arg in node.args for c in ast.walk(arg) if isinstance(c, ast.Constant)
+        )
         for node in ast.walk(tree)
         if isinstance(node, ast.Call)
         and isinstance(node.func, ast.Attribute)
         and node.func.attr == "spec_from_file_location"
-        and any(
-            isinstance(c, ast.Constant) and c.value == module.name
-            for arg in node.args
-            for c in ast.walk(arg)
-        )
     ]
-    assert len(loads) == 1, f"{script.name} loads {module.name} by path once"
+    return frozenset(imported), path_reads, loaded
 
 
 def test_the_modules_are_bound_live() -> None:
@@ -1489,7 +1520,7 @@ def test_the_modules_read_nothing_while_loading(module: Path, binding: str) -> N
     no `__file__`, no script block, no `__main__`, and nothing evaluated at load reads the
     script's names."""
     source = module.read_text(encoding="utf-8")
-    tree = ast.parse(source)
+    tree = _tree(module)
     assert "# /// script" not in source
     assert "__file__" not in _named(tree)
     assert "__name__" not in _named(tree)
@@ -2248,12 +2279,13 @@ def _strings(tree: ast.AST) -> list[ast.Constant]:
     ]
 
 
-def _names_a_record(source: str) -> list[str]:
-    """R5's checker: each string literal in `source` that names a factory record and holds no
-    whitespace (prose does), as `line N: 'text'`."""
+def _names_a_record(source: str | ast.Module) -> list[str]:
+    """R5's checker: each string literal in `source`, a planted text or a file's tree, that names
+    a factory record and holds no whitespace (prose does), as `line N: 'text'`."""
+    tree = ast.parse(source) if isinstance(source, str) else source
     return [
         f"line {node.lineno}: {node.value!r}"
-        for node in _strings(ast.parse(source))
+        for node in _strings(tree)
         if not any(ch.isspace() for ch in node.value)
         and any(name in node.value for name in RECORD_FILES)
     ]
@@ -2420,14 +2452,14 @@ def _bare(nodes: list[ast.AST]) -> list[str]:
     return [ast.dump(_Bare().visit(ast.parse(ast.unparse(n)).body[0])) for n in nodes]
 
 
-def _defined_twice(records: str, scripts: dict[str, str]) -> set[tuple[str, str]]:
-    """Each `(script, name)` that a script in `scripts` (its name to its source) defines and the
-    module's source `records` defines too."""
-    ours = set(_definitions(ast.parse(records)))
+def _defined_twice(records: ast.Module, scripts: dict[str, ast.Module]) -> set[tuple[str, str]]:
+    """Each `(script, name)` that a script in `scripts` (its name to its tree) defines and the
+    module's tree `records` defines too."""
+    ours = set(_definitions(records))
     return {
         (script, name)
-        for script, source in scripts.items()
-        for name in set(_definitions(ast.parse(source))) & ours
+        for script, tree in scripts.items()
+        for name in set(_definitions(tree)) & ours
     }
 
 
@@ -2435,30 +2467,31 @@ def test_no_record_reader_is_defined_twice() -> None:
     """495 R5: no factory script defines a name the module defines, but the pairs `KEPT_APART`
     lists, each still defined on both sides and still differing once both are read bare; the
     checker is shown to catch a sample first, and an import to be no definition."""
-    records = RECORDS_PY.read_text(encoding="utf-8")
-    sample = {"sample.py": 'LEDGER_RE = re.compile("x")\nfrom x import VERDICT_RE\n'}
+    records = _tree(RECORDS_PY)
+    sample = {"sample.py": ast.parse('LEDGER_RE = re.compile("x")\nfrom x import VERDICT_RE\n')}
     assert _defined_twice(records, sample) == {("sample.py", "LEDGER_RE")}
-    scripts = {p.name: p.read_text(encoding="utf-8") for p in FACTORY_SIDE}
+    scripts = {p.name: _tree(p) for p in FACTORY_SIDE}
     twice = _defined_twice(records, scripts)
     unlisted = sorted(twice - set(KEPT_APART))
     assert not unlisted, f"defined in run_records.py and again in a factory script: {unlisted}"
     gone = sorted(set(KEPT_APART) - twice)
     assert not gone, f"KEPT_APART lists a pair one side no longer defines: {gone}"
-    ours = _definitions(ast.parse(records))
+    ours = _definitions(records)
     same = sorted(
         (script, name)
         for script, name in KEPT_APART
-        if _bare(ours[name]) == _bare(_definitions(ast.parse(scripts[script]))[name])
+        if _bare(ours[name]) == _bare(_definitions(scripts[script])[name])
     )
     assert not same, f"these kept pairs are one definition now: move them: {same}"
 
 
-def _reads_through(source: str) -> dict[str, set[str]]:
-    """The names `source` reads through a binding: `run_records`' (as `run_records.<name>`,
-    `sdlc.run_records.<name>` or `factory.run_records.<name>`) and `factory`'s
-    (`factory.<name>`)."""
+def _reads_through(source: str | ast.Module) -> dict[str, set[str]]:
+    """The names `source`, a planted text or a file's tree, reads through a binding:
+    `run_records`' (as `run_records.<name>`, `sdlc.run_records.<name>` or
+    `factory.run_records.<name>`) and `factory`'s (`factory.<name>`)."""
     found: dict[str, set[str]] = {"run_records": set(), "factory": set()}
-    for node in ast.walk(ast.parse(source)):
+    tree = ast.parse(source) if isinstance(source, str) else source
+    for node in ast.walk(tree):
         if not isinstance(node, ast.Attribute) or node.attr.startswith("__"):
             continue
         via = ast.unparse(node.value)
@@ -2501,7 +2534,7 @@ def test_every_bound_record_name_exists() -> None:
     ]
     missing = {}
     for path in scripts:
-        reads = _reads_through(path.read_text(encoding="utf-8"))
+        reads = _reads_through(_tree(path))
         gone = reads["run_records"] - ours
         if path in bound:
             gone |= {f"factory.{name}" for name in reads["factory"] - factory_names}
@@ -2551,7 +2584,7 @@ def test_no_factory_record_is_named_outside_its_reader() -> None:
     found = {
         p.name: hits
         for p in sorted(scripts)
-        if p != RECORDS_PY and (hits := _names_a_record(p.read_text(encoding="utf-8")))
+        if p != RECORDS_PY and (hits := _names_a_record(_tree(p)))
     }
     assert not found, f"a factory record named outside run_records.py: {found}"
 
@@ -2563,10 +2596,11 @@ SEED_NAMES = ("seeds/", "entry.md")
 SEED_PARTS = ("seeds", "entry.md", "opened")
 
 
-def _names_a_seed_file(source: str) -> list[str]:
-    """R7's checker: each string literal in `source`, outside a docstring and holding no
-    whitespace, that names SEED_NAMES, and each path joined with one of SEED_PARTS."""
-    tree = ast.parse(source)
+def _names_a_seed_file(source: str | ast.Module) -> list[str]:
+    """R7's checker: each string literal in `source`, a planted text or a file's tree, outside a
+    docstring and holding no whitespace, that names SEED_NAMES, and each path joined with one of
+    SEED_PARTS."""
+    tree = ast.parse(source) if isinstance(source, str) else source
     hits = [
         f"line {node.lineno}: {node.value!r}"
         for node in _strings(tree)
@@ -2597,7 +2631,7 @@ def test_no_seed_folder_is_named_outside_its_reader() -> None:
     found = {
         p.name: hits
         for p in sorted(scripts)
-        if p != RECORDS_PY and (hits := _names_a_seed_file(p.read_text(encoding="utf-8")))
+        if p != RECORDS_PY and (hits := _names_a_seed_file(_tree(p)))
     }
     assert not found, f"a seed folder's name outside run_records.py: {found}"
 
@@ -2928,12 +2962,11 @@ def test_look_readers_are_the_factorys(tmp_path, text) -> None:
 
 def _source_of(path: Path, name: str) -> str:
     """The source of the top-level function or assignment `name` in the script at `path`."""
-    text = path.read_text(encoding="utf-8")
-    for node in ast.parse(text).body:
+    for node in _tree(path).body:
         if getattr(node, "name", None) == name or any(
             getattr(t, "id", None) == name for t in getattr(node, "targets", [])
         ):
-            return ast.get_source_segment(text, node)
+            return "".join(_lines(Path(path).resolve())[node.lineno - 1 : node.end_lineno])
     raise AssertionError(f"{path.name} has no {name}")
 
 

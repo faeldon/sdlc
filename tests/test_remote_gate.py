@@ -738,7 +738,10 @@ def test_a_shard_prints_each_files_time(tmp_path: Path, capfd, monkeypatch) -> N
         "\n".join(_log_line("gate (1)", "pytest", line) for line in out.splitlines())
     )
     assert set(found) == {"tests/test_slow.py", "tests/test_red.py"}, out
-    assert found["tests/test_slow.py"] >= 0.3 > found["tests/test_red.py"], found
+    # Each file's own seconds: the slow one's sleep, and the red one's less than that, never a
+    # fixed ceiling a busy machine can pass (670 R15).
+    assert found["tests/test_slow.py"] >= 0.3, found
+    assert found["tests/test_red.py"] < found["tests/test_slow.py"], found
 
 
 def _times_here(w: SimpleNamespace) -> Path:

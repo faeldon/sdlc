@@ -151,6 +151,12 @@ def test_in_process_sdlc_answers_as_the_script_does(tmp_path) -> None:
         in_code, in_data, in_said = mine(args, root, pinned=True)
         assert (in_code, in_data) == (code, data), (args, said, in_said)
     assert factory._sdlc(["ship", "999"], root)[0] != 0, "a refused ship"
+    # 670 R6: `run_main()` answers a read-only command as the child does.
+    code, data, said = factory._sdlc(["config"], root)
+    env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
+    argv = [str(ROOT / "scripts" / "sdlc.py"), "config"]
+    in_code, out, err = in_process.run_main(factory, sdlc, sdlc.main, argv, root, env)
+    assert (in_code, json.loads(out)) == (code, data), (said, err)
 
 
 @pytest.mark.portable
@@ -232,9 +238,10 @@ def test_every_module_cache_is_reset_or_named() -> None:
     emptied."""
     reset = {name for _, name in in_process.RESET}
     named = reset | set(in_process.EXEMPT)
-    unnamed = [(f, n) for f, n in _module_empties() if n not in named]
+    empties = _module_empties()
+    unnamed = [(f, n) for f, n in empties if n not in named]
     assert unnamed == [], "reset it in in_process.RESET, or name why not in EXEMPT"
-    assert reset <= {n for _, n in _module_empties()}, "a reset name no script binds any more"
+    assert reset <= {n for _, n in empties}, "a reset name no script binds any more"
     # 605: a module `sdlc` doesn't bind is passed over by every call, so its reset does nothing.
     unbound = sorted(
         {m for m, _ in in_process.RESET if in_process._bound(factory, sdlc, m) is None}
@@ -385,11 +392,18 @@ def _marked(path: Path) -> set[str]:
 
 
 def test_the_boundary_set_is_named() -> None:
-    """349 R6: the tests marked `real_processes` in the two files are exactly
-    `REAL_PROCESS_TESTS`, and each one named exists."""
+    """349 R6, 670 R3: the tests marked `real_processes` in every test file naming the marker are
+    exactly `REAL_PROCESS_TESTS`, and each one named exists."""
     here = Path(__file__).parent
-    marked = _marked(here / "test_train.py") | _marked(here / "test_land.py")
+    files = [
+        p
+        for p in sorted(here.glob("test_*.py"))
+        if "real_processes" in p.read_text(encoding="utf-8")
+    ]
+    marked = set().union(*(_marked(p) for p in files))
     assert marked == REAL_PROCESS_TESTS, marked ^ REAL_PROCESS_TESTS
+    for name in ("test_factory_seed.py", "test_factory_spike.py"):
+        assert any(m.startswith(f"{name}::") for m in marked), f"no marked test read in {name}"
 
 
 # ---------------------------------------------------------------- the message
@@ -3184,12 +3198,20 @@ def _named(name: str, command: str, why: str = "") -> str:
 
 @needs_uv
 @pytest.mark.parametrize("cmd", ["accept", "precheck"])
-def test_a_check_out_of_time_is_recorded_as_timed_out(tmp_path, capsys, cmd) -> None:
+def test_a_check_out_of_time_is_recorded_as_timed_out(tmp_path, capsys, monkeypatch, cmd) -> None:
     """529 R8: a run only a timeout kept from passing is a `FAIL` whose header names each check
     that ran out and its limit, and whose check line says so; `accept` and `precheck` both say it
     in their JSON, and `precheck` still exits 0. One real failure and the header line is gone,
     the timed-out check's own line as it was. The next attempt that passes says neither."""
     root = _repo(tmp_path)
+    # Each hanging check held to a fifth of a second through the real kill, its own limit still
+    # the one recorded (670 R20).
+    real = sdlc._communicate_whole
+
+    def hung(proc, timeout):
+        return real(proc, 0.2 if "tail -f" in proc.args[-1] else timeout)
+
+    monkeypatch.setattr(sdlc, "_communicate_whole", hung)
     slow = [_named("It hangs", "tail -f README.md", "Timeout: 1"),
             _named("So does it", "tail -f README.md", "Timeout: 2")]  # fmt: skip
     tree, folder = _at_build(root, "slow", "# Checks\n\n> x.\n\n" + "\n".join(slow))
@@ -7700,7 +7722,8 @@ def test_the_probe_leaves_no_tree_and_writes_no_checkout(tmp_path, monkeypatch, 
     temp = tmp_path / "temp"
     temp.mkdir()
     monkeypatch.setattr(factory.landing.tempfile, "tempdir", str(temp))
-    monkeypatch.setattr(factory.landing, "PROBE_TIMEOUT", 1)
+    # Only the probe that must run out has its limit cut (670 R20).
+    monkeypatch.setattr(factory.landing, "PROBE_TIMEOUT", 0.2 if answer == "timeout" else 1)
     command = {
         "pass": 'echo "SDLC-PROBE: pass" # {checkout}',
         "refuse": "sh probe.sh {checkout}",
@@ -7746,11 +7769,9 @@ def test_a_timed_out_probe_takes_its_children_with_it(tmp_path, monkeypatch) -> 
     root, tree = _probed(tmp_path)
     pid_file = tmp_path / "grandchild.pid"
     monkeypatch.setattr(factory.landing, "PROBE_TIMEOUT", 2)
-    started = time.monotonic()
     got = factory.landing.run_probe(
         tree, f"sleep 30 & echo $! > {pid_file.as_posix()}; wait # {{checkout}}"
     )
-    assert time.monotonic() - started < 10
     assert got == ("unread", "timed out after 2s"), got
     pid = int(pid_file.read_text(encoding="utf-8"))
 

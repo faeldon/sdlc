@@ -40,6 +40,17 @@ SLEEPER = textwrap.dedent(
 )
 
 
+STREAMED = 'print(json.dumps({"type": "assistant", "message": message}), flush=True)\n'
+
+
+def _stops(script: str) -> str:
+    """`script` writing the stop request itself, at its last argument, once it has streamed its
+    first line: the first poll that sees the request comes after that line (670 R17)."""
+    assert script.count(STREAMED) == 1
+    write = 'open(sys.argv[-1], "w", encoding="utf-8").write("{}")\n'
+    return script.replace(STREAMED, STREAMED + write)
+
+
 def _wait_for(cond, seconds: float = 30.0) -> bool:
     end = time.monotonic() + seconds
     while time.monotonic() < end:
@@ -57,11 +68,11 @@ def test_a_stop_request_ends_the_session_and_keeps_what_it_streamed(tmp_path, mo
     """629 R11: with a stop request in place, `_claude()` ends its child itself and returns
     `STOPPED_EXIT`, `PERSON_STOPPED`, and the figures of the line the child streamed first."""
     request = tmp_path / "stop.json"
-    request.write_text("{}", encoding="utf-8")
     monkeypatch.setitem(factory.SESSION_STOP, "request", request)
-    began = time.monotonic()
-    code, replies, problem, figures, _ = factory._claude([sys.executable, "-c", SLEEPER], tmp_path)
-    assert time.monotonic() - began < factory.STOP_POLL + factory.STOP_GRACE + 5
+    monkeypatch.setattr(factory, "STOP_POLL", 0.05)
+    # Its child sleeps 30 s once it has asked: ended `STOPPED_EXIT`, the stop ended it.
+    argv = [sys.executable, "-c", _stops(SLEEPER), str(request)]
+    code, replies, problem, figures, _ = factory._claude(argv, tmp_path)
     assert (code, replies, problem) == (factory.STOPPED_EXIT, [], factory.PERSON_STOPPED)
     assert figures and (figures["in"], figures["out"]) == (3, 5), figures
     assert figures["cost_usd"] is None
@@ -110,11 +121,11 @@ def test_a_stopped_child_whose_pipes_stay_open_ends_and_keeps_what_it_read(
     monkeypatch.setattr(factory, "STOP_GRACE", 1.0)
     monkeypatch.setattr(factory, "REAP_WAIT", 1.0)
     request = tmp_path / "stop.json"
-    request.write_text("{}", encoding="utf-8")
     monkeypatch.setitem(factory.SESSION_STOP, "request", request)
-    began = time.monotonic()
-    code, _, problem, figures, _ = factory._claude(holder, tmp_path)
-    assert time.monotonic() - began < 30
+    monkeypatch.setattr(factory, "STOP_POLL", 0.05)
+    # Its child sleeps 30 s once it has asked: ended `STOPPED_EXIT`, the stop ended it.
+    argv = [holder[0], holder[1], _stops(holder[2]), *holder[3:], str(request)]
+    code, _, problem, figures, _ = factory._claude(argv, tmp_path)
     assert (code, problem) == (factory.STOPPED_EXIT, factory.PERSON_STOPPED)
     assert figures and (figures["in"], figures["out"]) == (3, 5), figures
 

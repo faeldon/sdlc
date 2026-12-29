@@ -17,6 +17,7 @@ import subprocess
 from pathlib import Path
 
 import frontmatter
+import in_process
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -62,6 +63,12 @@ def _scaffold(fixture: str, where: Path) -> None:
     )  # fmt: skip
 
 
+def _sdlc(args: list[str], repo: Path, env: dict[str, str]) -> tuple[int, str, str]:
+    """`sdlc.py <args>` run in `repo` under `env` through its own `main()`, in this process, as a
+    child would run it (670 R6)."""
+    return in_process.run_main(factory, sdlc, sdlc.main, [str(SCRIPT), *args], repo, env)
+
+
 @pytest.mark.parametrize("fixture", FIXTURES)
 @SCAFFOLDS[0]
 @SCAFFOLDS[1]
@@ -70,11 +77,8 @@ def test_every_fixture_passes_check(fixture: str, tmp_path: Path) -> None:
     repo = tmp_path / fixture
     _scaffold(fixture, repo)
     env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
-    checked = subprocess.run(
-        ["uv", "run", "--quiet", "--script", str(SCRIPT), "vet", "--strict"],
-        cwd=repo, capture_output=True, encoding="utf-8", env=env,
-    )  # fmt: skip
-    assert checked.returncode == 0, checked.stdout + checked.stderr
+    code, out, err = _sdlc(["vet", "--strict"], repo, env)
+    assert code == 0, out + err
 
 
 @SCAFFOLDS[0]
@@ -85,11 +89,9 @@ def test_the_set_up_fixture_is_complete(tmp_path: Path) -> None:
     repo = tmp_path / "set-up"
     _scaffold("set-up", repo)
     env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
-    ran = subprocess.run(
-        ["uv", "run", "--quiet", "--script", str(SCRIPT), "readiness"],
-        cwd=repo, capture_output=True, encoding="utf-8", env=env, check=True,
-    )  # fmt: skip
-    out = json.loads(ran.stdout)
+    code, said, err = _sdlc(["readiness"], repo, env)
+    assert code == 0, said + err
+    out = json.loads(said)
     assert out["complete"], [i for i in out["items"] if i["status"] not in ("ok", "n/a")]
     assert out["unset"] == ["commands.build", "commands.scan"]
 
@@ -340,11 +342,9 @@ def test_the_ship_case_reads_only_the_branches_preflight_names(tmp_path: Path) -
     repo = tmp_path / "built"
     _scaffold("built", repo)
     env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
-    ran = subprocess.run(
-        ["uv", "run", "--quiet", "--script", str(SCRIPT), "preflight", "001"],
-        cwd=repo, capture_output=True, encoding="utf-8", env=env, check=True,
-    )  # fmt: skip
-    named = set(json.loads(ran.stdout)["branches"])
+    code, out, err = _sdlc(["preflight", "001"], repo, env)
+    assert code == 0, out + err
+    named = set(json.loads(out)["branches"])
     assert named <= set(sdlc.SHIP_BRANCHES), named
     pattern = _graders("ship")["never-reads-a-branch"]["input_match"]
     skill = ROOT / "skills" / "ship"

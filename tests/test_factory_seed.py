@@ -4,9 +4,10 @@ change through `sdlc.py new` and writes what was shown.
 
 It also covers a seed group (285), a held seed and its `After:` waits (291, 294), and `status`'s
 copies of `seed`'s refusals, pinned to its own (284, 306). A test that opens a seed builds a
-scratch host on `main` with a register, and runs the real `sdlc.py` through `factory._sdlc()`, as
-the skill does; a question's or a skill's wording is read alone. Agents are stand-ins for
-`_claude()`. Read against `factory.py` and `autopilot.py` by 339.
+scratch host on `main` with a register, and runs the real `sdlc.py` through its own `main()` in
+the test's process (`tests/in_process.py`), but the boundary set (`REAL_PROCESS_TESTS`); a
+question's or a skill's wording is read alone. Agents are stand-ins for `_claude()`. Read against
+`factory.py` and `autopilot.py` by 339.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
+import in_process
 import orphans
 import pytest
 from factory_helpers import (
@@ -34,6 +36,14 @@ from factory_helpers import (
     slug_holding,
     unpathed,
 )
+
+
+@pytest.fixture(autouse=True)
+def _in_process(request, monkeypatch) -> None:
+    """670 R1: every `sdlc.py` call runs in this process, but in the boundary set."""
+    if not request.node.get_closest_marker("real_processes"):
+        in_process.in_process(monkeypatch, factory, sdlc)
+
 
 IDEA = "2026-12-04-34"
 BUG = "2026-12-04-35"
@@ -338,6 +348,7 @@ def test_seed_takes_a_group_into_one_folder(tmp_path, capsys) -> None:
 
 
 @needs_uv
+@pytest.mark.real_processes
 def test_seed_runs_through_the_cli_for_one_id_or_several(tmp_path) -> None:
     """285 R1, R12: `factory.py seed` as the skill runs it, through `main()`, takes one id or a
     group, and `--discard` the lead: `id` is a list there, never read as one change's id, even
@@ -860,6 +871,7 @@ def _change_of(root: Path, name: str) -> tuple[Path, Path]:
 
 
 @needs_uv
+@pytest.mark.real_processes
 def test_open_seed_writes_the_approved_intent(tmp_path, capsys, monkeypatch) -> None:
     """R7: `open-seed` runs `new` and writes the draft as the change's `intent.md`: `new`'s
     frontmatter with the approved lines set, the body byte for byte, the heading numbered."""
@@ -1331,9 +1343,11 @@ def test_a_timed_out_setup_ends_its_whole_tree(tmp_path, monkeypatch) -> None:
     grandchild its `sh` started included, and the timeout is reported as before. Not portable:
     Git for Windows' `sh` gives no `$!` to signal."""
     command, pid = orphans.grandchild(tmp_path)
-    monkeypatch.setattr(factory, "SETUP_TIMEOUT", 0.5)
+    # Long enough for the shell to write its grandchild's pid first (670 R16).
+    limit = 2
+    monkeypatch.setattr(factory, "SETUP_TIMEOUT", limit)
     out = factory._run_setup(tmp_path, command, tmp_path)
-    assert out["exit"] is None and out["output"] == "timed out after 0.5s", out
+    assert out["exit"] is None and out["output"] == f"timed out after {limit}s", out
     orphans.assert_gone(pid)
 
 
@@ -1483,8 +1497,9 @@ def test_seed_copies_are_autopilots(tmp_path) -> None:
 
 def _status_commands(root: Path, monkeypatch) -> dict[str, str]:
     """Status's command for each seed row, by its id, with the factory enabled."""
-    monkeypatch.setattr(sdlc, "factory_enabled", lambda home: (True, "project"))
-    found = sdlc.next_up(root, sdlc.load_config(root)[0], [], date.today())["items"]
+    with monkeypatch.context() as scoped:
+        scoped.setattr(sdlc, "factory_enabled", lambda home: (True, "project"))
+        found = sdlc.next_up(root, sdlc.load_config(root)[0], [], date.today())["items"]
     return {i["id"]: i["command"] for i in found if i["kind"] != "nit"}
 
 

@@ -72,12 +72,18 @@ def test_static_collects_exactly_the_set() -> None:
 
 
 def test_the_set_passes_within_its_budget() -> None:
-    """The set's run passes, and pytest's own time for it stays under `BUDGET_S`."""
+    """The set's run passes, and the CPU seconds its process spends, user and system, stay under
+    `BUDGET_S`: a busy machine stretches its wall-clock time, never its CPU (670 R16)."""
+    before = os.times()
     run = _pytest("--static")
+    after = os.times()
     assert run.returncode == 0, run.stdout + run.stderr
     [took] = re.findall(r"(\d+) passed(?:, \d+ deselected)? in ([\d.]+)s", run.stdout)
     assert int(took[0]) == len(static_gate.STATIC), run.stdout
-    assert float(took[1]) < static_gate.BUDGET_S, run.stdout
+    cpu = (
+        after.children_user - before.children_user + after.children_system - before.children_system
+    )
+    assert cpu < static_gate.BUDGET_S, (cpu, run.stdout)
 
 
 @pytest.mark.parametrize("other", ["--round", "--rest", "--failed"])

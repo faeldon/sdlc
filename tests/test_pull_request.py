@@ -500,8 +500,9 @@ def test_the_plugin_never_names_a_merge_or_a_review() -> None:
     `reviewed()` alone, written to by `review()` alone, and `review()` is called by `--post`'s
     function alone, so nothing else in the plugin reviews a pull request."""
     calls: dict[str, list[list[str]]] = {}
-    for path in [*(ROOT / "scripts").rglob("*.py"), *(ROOT / "plugins").rglob("scripts/*.py")]:
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+    trees = _script_trees()
+    for path, tree in trees:
+        for node in ast.walk(tree):
             words = getattr(node, "elts", None) or getattr(node, "args", None)
             if isinstance(words, list) and words:
                 said = [w.value for w in words[:2] if isinstance(w, ast.Constant)]
@@ -511,7 +512,7 @@ def test_the_plugin_never_names_a_merge_or_a_review() -> None:
         if name != "github.py":
             assert not [s for s in said if s[:1] == ["gh"]], f"{name} calls gh"
     named, written, called = set(), set(), set()
-    for name, function, body in _script_functions():
+    for name, function, body in _script_functions(trees):
         texts = [n.value for n in ast.walk(body) if isinstance(n, ast.Constant)]
         texts = [t for t in texts if isinstance(t, str) and t != ast.get_docstring(body, False)]
         if any("/reviews" in t or "PullRequestReview" in t for t in texts):
@@ -525,10 +526,16 @@ def test_the_plugin_never_names_a_merge_or_a_review() -> None:
     assert called == {("pull_review.py", "review_post")}, called
 
 
-def _script_functions():
+def _script_trees() -> list[tuple[Path, ast.Module]]:
+    """Every script, with its tree, each parsed once (670 R13)."""
+    paths = [*(ROOT / "scripts").rglob("*.py"), *(ROOT / "plugins").rglob("scripts/*.py")]
+    return [(path, ast.parse(path.read_text(encoding="utf-8"))) for path in paths]
+
+
+def _script_functions(trees: list[tuple[Path, ast.Module]]):
     """Every function and method of every script, as (file, name, its tree)."""
-    for path in [*(ROOT / "scripts").rglob("*.py"), *(ROOT / "plugins").rglob("scripts/*.py")]:
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+    for path, tree in trees:
+        for node in ast.walk(tree):
             if isinstance(node, ast.FunctionDef):
                 yield path.name, node.name, node
 

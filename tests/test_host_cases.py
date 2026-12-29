@@ -567,9 +567,7 @@ def test_a_timed_out_scope_takes_its_children_with_it(tmp_path, monkeypatch) -> 
     monkeypatch.setenv("FAKE_GRANDCHILD", str(pid_file))
     monkeypatch.setenv("FAKE_SCOPE_SLEEP", "30")
     monkeypatch.setattr(sdlc, "CASE_SCOPE_TIMEOUT", 3)
-    started = time.monotonic()
     report = _report(h)
-    assert time.monotonic() - started < 10
     assert "timed out" in report["unread"], report
     pid = int(pid_file.read_text(encoding="utf-8"))
 

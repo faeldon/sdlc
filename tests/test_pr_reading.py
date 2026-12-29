@@ -62,12 +62,13 @@ def test_a_proposal_that_times_out_or_won_t_start_is_unknown(tmp_path, fake, mon
     n = tracker.propose(pr.CHANGE)["number"]
     held = tmp_path / "held"
     held.write_text("", encoding="utf-8")
+    limit = 0.5  # 670 R20
     with monkeypatch.context() as m:
         m.setenv("FAKE_GH_HOLD_PR", str(held))
-        out = tracker.proposal(n, timeout=1)
-        assert out["state"] == "unknown" and "timed out after 1s" in out["why"], out
-        listed = tracker.open_proposals("main", 5, 1)
-        assert listed["open"] == [] and "timed out after 1s" in listed["why"], listed
+        out = tracker.proposal(n, timeout=limit)
+        assert out["state"] == "unknown" and f"timed out after {limit:.0f}s" in out["why"], out
+        listed = tracker.open_proposals("main", 5, limit)
+        assert listed["open"] == [] and f"timed out after {limit:.0f}s" in listed["why"], listed
     monkeypatch.setenv("PATH", str(tmp_path / "nowhere"))
     out = tracker.proposal(n)
     assert out["state"] == "unknown" and out["why"], out
@@ -451,13 +452,13 @@ def test_every_read_of_a_run_shares_one_limit(tmp_path, fake, remote, capsys, mo
     for slug in ("thing", "second", "third"):
         pr._proposed(root, capsys, monkeypatch, slug)
     held = _held(tmp_path, monkeypatch)
-    limit, margin, was = 2, 15, _views(fake)
+    # The one limit, spent by the first read: told by the one view asked, never a clock (670 R20).
+    limit, was = 0.5, _views(fake)
     monkeypatch.setattr(sdlc.pr_reading, "PR_TIMEOUT", limit)
-    began = time.monotonic()
     shown = _status(root, capsys, monkeypatch)
-    assert time.monotonic() - began < limit + margin
     assert _views(fake) == was + 1
-    assert shown.count("(GitHub couldn't be read: gh pr view timed out after 2s)") == 1
+    said = f"(GitHub couldn't be read: gh pr view timed out after {limit:.0f}s)"
+    assert shown.count(said) == 1, shown
     assert shown.count("once it has merged (not read yet)") == 2, shown
     assert "■ On the remote: 0\n    GitHub's open pull requests aren't read yet\n" in shown, shown
     assert _lists(fake) == 0

@@ -14,8 +14,9 @@ import re
 from pathlib import Path
 
 import frontmatter
+import in_process
 import pytest
-from factory_helpers import ROOT, factory
+from factory_helpers import ROOT, factory, sdlc
 from test_retro import _close, _config, _factory, _git, _repo
 
 tuning = factory.tuning
@@ -25,10 +26,12 @@ REAL_SDLC = factory._sdlc
 
 @pytest.fixture(autouse=True)
 def _no_core_run(monkeypatch) -> None:
-    """Every test but those of the core part runs no `sdlc.py tune`: each run of it is a process."""
+    """Every test but those of the core part runs no `sdlc.py tune`, and every other `sdlc.py`
+    call runs through its own `main()` in this process (670 R5)."""
+    stand_in = in_process.sdlc_stand_in(factory, sdlc)
 
     def no_tune(args, cwd, **kw):
-        return (1, None, "not run here") if args[:1] == ["tune"] else REAL_SDLC(args, cwd, **kw)
+        return (1, None, "not run here") if args[:1] == ["tune"] else stand_in(args, cwd, **kw)
 
     monkeypatch.setattr(factory, "_sdlc", no_tune)
 

@@ -31,7 +31,7 @@ import in_process
 import intents
 import pytest
 from factory_helpers import _recorded, git_calls, said_calls
-from train_driver import asked, drive_train, fake_claude, file_ruling, verdict, verified
+from train_driver import asked, drive_train, fake_claude, file_ruling, meet, verdict, verified
 from uv_run import uv_script
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -3905,14 +3905,14 @@ def test_train_run_starts_a_rounds_reviewers_together(tmp_path, capsys, monkeypa
     resolved = {"README.md": "first's one, and second's\ntwo\nthree\n"}
     plan = {f"{second}:resolver": {"write": resolved}}
     for role in REVIEWED:
-        plan[f"{second}:reviewer-{role}"] = {"sleep": 1}
+        plan[f"{second}:reviewer-{role}"] = {"meet": meet(tmp_path / "met", len(REVIEWED))}
     calls = fake_claude(tmp_path, monkeypatch, plan)
     _begin(root, capsys)
     code, out, _ = _loop(root, capsys)
     assert (code, out.get("done")) == (0, True), out
     reviews = [c for c in calls() if c["change"] == second and c["agent"].startswith("reviewer-")]
     assert len(reviews) == len(REVIEWED), reviews
-    assert max(c["start"] for c in reviews) < min(c["end"] for c in reviews), "together"
+    assert all(c["met"] for c in reviews), ("together", reviews)
     assert (root / "README.md").read_text(encoding="utf-8").startswith("first's one, and second's")
 
 
@@ -9521,10 +9521,11 @@ def test_the_loop_runs_a_pairs_steps_in_one_group(tmp_path, capsys, monkeypatch)
         (_folder(tree) / "runs").mkdir(exist_ok=True)
         (_folder(tree) / "runs" / "builder.sessions").write_text("s-b\n", encoding="utf-8")
     reply = "Removed it.\n\n## Evidence\n\n$ true\nexit: 0\n"
+    both = meet(tmp_path / "met", 2)
     calls = fake_claude(tmp_path, monkeypatch, {
         "marshal": {"reply": FAULT_PAIR},
-        f"{names[0]}:builder": {"run": ["rm", "-f", "bad-a.txt"], "reply": reply, "sleep": 1},
-        f"{names[2]}:builder": {"run": ["rm", "-f", "bad-b.txt"], "reply": reply, "sleep": 1},
+        f"{names[0]}:builder": {"run": ["rm", "-f", "bad-a.txt"], "reply": reply, "meet": both},
+        f"{names[2]}:builder": {"run": ["rm", "-f", "bad-b.txt"], "reply": reply, "meet": both},
     })  # fmt: skip
     _begin(root, capsys, "person")
     code, out, err = _loop(root, capsys)
@@ -9533,7 +9534,7 @@ def test_the_loop_runs_a_pairs_steps_in_one_group(tmp_path, capsys, monkeypatch)
     assert f"train: patch-build {names[0]}\n" in err, err
     builders = [c for c in calls() if c["agent"] == "builder"]
     assert sorted(c["change"] for c in builders) == [names[0], names[2]], builders
-    assert max(c["start"] for c in builders) < min(c["end"] for c in builders), "together"
+    assert all(c["met"] for c in builders), ("together", builders)
 
 
 @needs_uv
