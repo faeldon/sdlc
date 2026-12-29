@@ -13003,11 +13003,11 @@ def seed_command(
         holder = next((d for d, ids in drafts.items() if d != lead and r["id"] in ids), None)
         if holder:
             return f"held by seed {holder}'s draft"
-    bad = [r["id"] or r["title"] for r in rows if r.get("issues") is None]
+    bad = [r["id"] for r in rows if r.get("issues") is None]
     if bad:
         return f"fix {', '.join(bad)}'s Issue: line (#N) first"
-    refs = " ".join(r["id"] or r["title"] for r in rows)
-    if factory and all(r["id"] and ENTRY_ID_RE.match(r["id"]) for r in rows):
+    refs = " ".join(r["id"] for r in rows)
+    if factory and all(ENTRY_ID_RE.match(r["id"]) for r in rows):
         if len(rows) == 1 and lead in drafts:
             refs = " ".join(drafts[lead])
         return f"/sdlc-factory:build {refs}"
@@ -13335,7 +13335,7 @@ def _next_themes(
         # A theme taken as one change: its ideas and bugs, ranked, then its nits, as
         # `/sdlc-factory:build` takes a group. Entries with no theme share nothing, so they are
         # never offered together.
-        entries = [r for r in rows if r["id"] and r["id"] not in taken]
+        entries = [r for r in rows if r["id"] not in taken]
         seeds = [r for r in entries if r["kind"] != "nit"]
         group = command(entries) if name and seeds and len(entries) > 1 else None
         grouped.append({
@@ -17760,9 +17760,16 @@ def print_status(a: dict) -> None:
         oldest = f", oldest {bugs['oldest_days']}d" if bugs["oldest_days"] is not None else ""
         print(f"\n■ Bugs: {bugs['open']} open ({counts}){oldest}  → /sdlc:bug")
 
-    # Left out when the registers hold nothing to put forward, as Unreleased is.
+    # Left out when the registers hold nothing to put forward and no seed is in progress, as
+    # Unreleased is (678).
     nxt = a.get("next_up")
-    if nxt and (nxt["items"] or nxt["themes"] or nxt["done_milestones"] or nxt["warnings"]):
+    if nxt and (
+        nxt["items"]
+        or nxt["themes"]
+        or nxt["done_milestones"]
+        or nxt["warnings"]
+        or nxt["in_progress"]
+    ):
         print(f"\n■ Next up: {len(nxt['items'])}")
         # Where the open entries have got to, as the board's Seeds button counts them (675 R14).
         print(f"    Not started: {nxt['not_started']} · In progress: {nxt['in_progress']}")

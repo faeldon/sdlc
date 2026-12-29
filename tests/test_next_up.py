@@ -1320,7 +1320,7 @@ def test_not_started_counts_waiting_seeds_and_leaves_out_held_ones(tmp_path: Pat
 
 
 @pytest.mark.portable
-def test_every_open_entry_is_not_started_or_in_progress(tmp_path: Path, monkeypatch) -> None:
+def test_every_open_entry_is_not_started_or_in_progress(tmp_path: Path) -> None:
     """675 R2, R3: every open entry is one row of `all`, free (`taken_by` None) or held (what
     holds it), and `not_started + in_progress` is the number of rows; a waiting row says what it
     waits on, an idea a change holds is a `held` row naming the change, and a theme only held
@@ -1329,14 +1329,14 @@ def test_every_open_entry_is_not_started_or_in_progress(tmp_path: Path, monkeypa
     _ideas(
         root,
         _entry("2026-10-01", "Share drafts", "idea", "Theme: drafts"),
-        _entry("2026-10-02", "Merge drafts", "idea", "Theme: drafts",
-               'After: "Share drafts", "Loose idea"'),
+        _entry("2026-10-02", "Merge drafts", "idea", "Theme: drafts", 'After: "Share drafts"'),
         _entry("2026-10-03", "Split drafts", "idea", "Theme: drafts", 'After: "Share drafts"'),
         _entry("2026-10-04", "Sync drafts", "idea", "Theme: drafts"),
         _entry("2026-10-05", "Keep drafts", "idea", "Theme: drafts"),
         _entry("2026-10-06", "Rename logs", "building", "Theme: logs"),
         _nit("007-1", "drafts", "2026-10-07"),
         _nit("008-1", "drafts", "2026-10-08"),
+        _nit("013-1", "drafts", "2026-10-13"),
     )  # fmt: skip
     _draft(root, "2026-10-03-1")
     _write(
@@ -1346,11 +1346,6 @@ def test_every_open_entry_is_not_started_or_in_progress(tmp_path: Path, monkeypa
         "updated: 2026-10-20\n---\n\n# 011 — tidy\n\n## Approach\n\n"
         "Nits taken in: 2026-10-07-1.\n",
     )
-    # An entry with no id, which no heading the parser reads can give today.
-    real = sdlc.inbox_entries
-    loose = {"id": None, "date": "2026-10-09", "status": "idea", "title": "Loose idea",
-             "after": [], "fields": {}, "text": []}  # fmt: skip
-    monkeypatch.setattr(sdlc, "inbox_entries", lambda home: [*real(home), loose])
     changes = [
         {"id": "009", "slug": "sync", "ideas": ["2026-10-04-1"]},
         {"id": "010", "slug": "keep", "stage": "shipped", "ideas": ["2026-10-05-1"]},
@@ -1359,18 +1354,20 @@ def test_every_open_entry_is_not_started_or_in_progress(tmp_path: Path, monkeypa
     found = _next(root, changes)
     assert _free_and_held(found) == {
         "2026-10-01-1": (None, None),
-        "2026-10-02-1": (None, ["2026-10-01-1", '"Loose idea"']),
+        "2026-10-02-1": (None, ["2026-10-01-1"]),
         "2026-10-03-1": ("seed 2026-10-03-1's draft", ["2026-10-01-1"]),
         "2026-10-04-1": ("009-sync", []),
         "2026-10-05-1": ("010-keep", []),
         "2026-10-06-1": ("tagged [building]", []),
         "2026-10-07-1": ("011-tidy", None),
         "2026-10-08-1": ("012-fix", None),
-        "Loose idea": (None, None),
+        "2026-10-13-1": (None, None),
     }, _free_and_held(found)
     assert (found["not_started"], found["in_progress"]) == (3, 6)
-    assert [t["theme"] for t in found["themes"]] == ["drafts", sdlc.NO_THEME]
-    assert [g["theme"] for g in found["all"]] == ["drafts", sdlc.NO_THEME, "logs"]
+    # The free cost-S nit makes a ranked `nits` line, which no theme's group lists as a row.
+    assert [i["rule"] for i in found["items"]].count("nits") == 1, found["items"]
+    assert [t["theme"] for t in found["themes"]] == ["drafts"]
+    assert [g["theme"] for g in found["all"]] == ["drafts", "logs"]
     logs = found["all"][-1]
     assert (logs["items"], logs["waiting"], logs["command"]) == ([], [], None), logs
 
@@ -1423,6 +1420,25 @@ def test_status_says_how_many_seeds_are_not_started(tmp_path: Path, capsys, monk
     sdlc.main()
     out = capsys.readouterr().out
     assert "\n■ Next up: 2\n    Not started: 2 · In progress: 1\n" in out, out
+
+
+def test_status_counts_a_seed_in_progress_with_nothing_else_to_put_forward(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """678: with the one open seed held by an open change, `status` still prints `■ Next up` and
+    its count line; with no open entry, no section."""
+    root = _repo(tmp_path)
+    _ideas(root)
+    assert "Next up" not in _status(root, capsys, monkeypatch)
+    _ideas(root, _entry("2026-10-01", "Reopen drafts"))
+    _write(
+        root,
+        ".sdlc/work/009-reopen/intent.md",
+        "---\nid: 009\nslug: reopen\ntier: 1\nstage: build\ncreated: 2026-10-20\n"
+        "updated: 2026-10-20\nidea: 2026-10-01-1\n---\n\n# 009 — reopen\n",
+    )
+    out = _status(root, capsys, monkeypatch)
+    assert "\n■ Next up: 0\n    Not started: 0 · In progress: 1\n" in out, out
 
 
 def test_status_all_names_each_waiting_seed(tmp_path: Path, capsys, monkeypatch) -> None:
