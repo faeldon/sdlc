@@ -2,18 +2,6 @@
 
 Seeds, not a backlog. `/sdlc:intent` promotes one into a change.
 
-## [2026-12-29-3] [idea] One sdlc.py command asks git each question once
-
-One `sdlc.py` command asks git the same read-only question several times: preflight and ship read a
-change's diff and status once per report part, status and the board list the worktrees and check the
-ignore rules repeatedly, and `main()` asks for the repo root twice. Read each fact once per command
-and hand it down, with no longer-lived cache, so a write or a later command still asks git afresh.
-An estimated 32,000 to 43,000 fewer git processes in a test run, and a few fewer on every command a
-person runs. Scope, evidence and what was turned down are in its design notes, from the test-speed
-review of 2026-12-29.
-Theme: git-reads
-Raised 2026-12-29.
-
 ## [2026-12-29-4] [idea] Close and the retrospective read committed text once
 
 Close and the retrospective ask git for the same committed text many times in one command: the
@@ -81,4 +69,10 @@ progress and All, and make the number on the Seeds button the Not started count:
 the register that no draft and no open change has taken, a waiting one included.
 `status` words its groups and count the same way, so the two never disagree.
 Theme: board
+Raised 2026-12-29.
+
+## [2026-12-29-10] [idea] Fold the docs pass's file listing into the shared diff reading
+
+Left undone by 671-sdlc-commands-read-git-once, carried forward when it landed: `_docs_applies()` lists every file in the change's checkout (`ls-files --cached --others`) once in each `preflight` and `ship`, beside the diff those commands now read once. It answers another question than the diff's, so 671 left it; a reading that holds both could fold it in.
+See .sdlc/work/671-sdlc-commands-read-git-once/notes.md in its commit.
 Raised 2026-12-29.
