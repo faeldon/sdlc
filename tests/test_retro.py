@@ -2514,16 +2514,26 @@ def test_reference_names_test_times_and_its_format() -> None:
     assert "`retro.test_times`" in runs
     retros = " ".join(text.split("## Retrospectives")[1].split("\n## ")[0].split())
     for needed in ("`retro.test_times`", "JUnit XML", "`<testcase>`", "600", "5,000,000",
-                   "`tests`", "`drifted`", "`slow`", "`due`", "pruning pass"):  # fmt: skip
+                   "`tests`", "`drifted`", "`slow`", "`due`", "`/sdlc:survey`",
+                   "`sdlc.py survey`"):  # fmt: skip
         assert needed in retros, needed
+    assert "pruning pass" not in text
+    heading = "### A survey of tests and structure: `/sdlc:survey`"
+    assert heading in retros, "Retrospectives has no survey subsection"
+    survey = retros.split(heading)[-1]
+    for needed in ("`survey-report`", "`question`", "`preview`", "`cost`", "`unread`",
+                   "`paid_by`", "runs no host command"):  # fmt: skip
+        assert needed in survey, needed
 
 
 def test_nothing_but_retro_runs_test_times(tmp_path: Path, capsys, monkeypatch) -> None:
-    """R2: `vet`, `status`, `config`, `readiness` and `retro --report` never run it."""
+    """R2: `vet`, `status`, `config`, `readiness`, `retro --report` and `survey` (676 R6) never
+    run it."""
     root = _repo(tmp_path)
     _config(root, '[retro]\ntest_times = ["touch ran-times"]\n')
     monkeypatch.chdir(root)
-    for argv in (["vet"], ["status"], ["config"], ["readiness"], ["retro", "--report"]):
+    for argv in (["vet"], ["status"], ["config"], ["readiness"], ["retro", "--report"],
+                 ["survey"]):  # fmt: skip
         monkeypatch.setattr("sys.argv", ["sdlc.py", *argv])
         sdlc.main()
         assert not (root / "ran-times").exists(), f"{argv} ran test_times"
@@ -9922,3 +9932,261 @@ def test_a_groom_commit_is_the_plugins() -> None:
     assert commands(f"Retire 2026-10-02-1; Update 2026-10-01-1; {sdlc.GROOM_SUBJECT}")
     assert not commands("Groom register by hand")
     assert not commands(f"Fix a typo; {sdlc.GROOM_SUBJECT}")
+
+
+# ---------------------------------------------------------------- the survey's reading list (676)
+
+
+def _survey_report(
+    root: Path,
+    day: str,
+    rows: tuple[tuple[str, str, float], ...] = (),
+    files: tuple[tuple[str, float, float], ...] = (),
+) -> None:
+    """A retrospective's report committed as `retro-commit` leaves one: indicator `rows` (name,
+    unit, value) and a Tests table holding `files` (file, seconds, share)."""
+    lines = [f"# Retrospective {day}", ""]
+    if rows:
+        lines += [sdlc.retro.indicators.HEADER, "|---|---|---|---|---|"]
+        lines += [f"| {name} | {unit} | {value} | — | — |" for name, unit, value in rows]
+        lines.append("")
+    if files:
+        lines += ["| " + " | ".join(sdlc.retro.TESTS_HEAD) + " |", "|---|---|---|---|"]
+        lines += ["| Cases | 100 | — | — |", "| Seconds | 200 | — | — |"]
+        for name, seconds, share in files:
+            lines.append(f"| Seconds: {name} | {seconds} | — | — |")
+            lines.append(f"| Share: {name} | {share} | — | — |")
+        lines.append("")
+    path = root / ".sdlc" / "retros" / f"{day}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines), encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", f"Retrospective {day}")
+
+
+def _survey(root: Path, **kwargs) -> dict:
+    cfg = sdlc.load_config(root)[0]
+    return sdlc.retro.survey(root, cfg, today=date(2026, 10, 24), **kwargs)
+
+
+def _code(root: Path) -> None:
+    """Four code files and their tests on the base branch: `src/b.py` and `src/c.py` changed
+    together three times, and `tests/test_b.py` loads `src/b.py`."""
+    _close(root, "001-reopen-drafts", files=("src/a.py", "src/d.py", "lib/x.py"),
+           texts={"tests/test_b.py": "# checks src/b.py\n", "tests/test_a.py": "# a\n",
+                  "tests/test_c.py": "# c\n", "tests/sub/test_d.py": "# d\n"})  # fmt: skip
+    for n, slug in enumerate(("draft-titles", "draft-sync", "keep-one-draft"), 2):
+        _close(root, f"00{n}-{slug}", files=("src/b.py", "src/c.py"))
+
+
+def test_survey_reads_the_last_committed_report_and_its_age(tmp_path: Path) -> None:
+    """R1: the rows are the newest retrospective's report as committed, never an older one's or
+    the working tree's, with its date and its age in days; null with no report."""
+    root = _repo(tmp_path)
+    _code(root)
+    assert _survey(root, unit="lines")["report"] is None
+    _survey_report(root, "2026-10-10", rows=(("src/a.py::older", "lines", 99),))
+    _survey_report(root, "2026-10-20", rows=(("src/b.py::save", "lines", 10),))
+    out = _survey(root, unit="lines")
+    assert out["report"] == {"date": "2026-10-20", "age": 4, "path": ".sdlc/retros/2026-10-20.md"}
+    assert [u["name"] for u in out["code"]] == ["src/b.py::save"]
+    path = root / ".sdlc" / "retros" / "2026-10-20.md"
+    edited = "| src/a.py::edited | lines | 500 | — | — |\n"
+    path.write_text(path.read_text(encoding="utf-8") + edited, encoding="utf-8")
+    assert _survey(root, unit="lines") == out
+
+
+def test_survey_ranks_test_files_by_the_reports_seconds(tmp_path: Path) -> None:
+    """R2: the Tests table's files by `Seconds:`, at most `--tests`, each with its seconds, share
+    and the code it loads; a classname stays, with `path` false."""
+    root = _repo(tmp_path)
+    _code(root)
+    files = (("tests/test_a.py", 10, 0.05), ("tests/test_b.py", 50, 0.25),
+             ("Drafts.Saving", 40, 0.2), ("tests/test_c.py", 30, 0.15))  # fmt: skip
+    _survey_report(root, "2026-10-20", files=files)
+    out = _survey(root)
+    assert out["tests"] == [
+        {"file": "tests/test_b.py", "seconds": 50, "share": 0.25, "path": True,
+         "loads": ["src/b.py"]},
+        {"file": "Drafts.Saving", "seconds": 40, "share": 0.2, "path": False, "loads": []},
+        {"file": "tests/test_c.py", "seconds": 30, "share": 0.15, "path": True, "loads": []},
+    ]  # fmt: skip
+    assert out["cost"]["tests"] == "rows"
+    assert [t["file"] for t in _survey(root, tests=4)["tests"]][-1] == "tests/test_a.py"
+
+
+def test_survey_falls_back_to_drifted_tests_with_cost_unmeasured(tmp_path: Path) -> None:
+    """R2: with no Tests table the clusters are the drifted tests, and the cost of tests is said
+    to be unmeasured, naming `retro.test_times`."""
+    root = _repo(tmp_path)
+    _drifting(root)
+    out = _survey(root)
+    assert [(t["file"], t["path"], t["loads"]) for t in out["tests"]] == [
+        ("tests/test_drafts.py", True, ["src/drafts.py"])
+    ]
+    assert out["tests"][0]["later"] == 3
+    drifted = {k: v for k, v in out["tests"][0].items() if k not in ("path", "loads")}
+    assert out["drifted"] == [drifted]
+    assert out["cost"]["tests"] != "rows" and "retro.test_times" in out["cost"]["tests"]
+    assert "unmeasured" in out["cost"]["tests"]
+
+
+def test_survey_ranks_code_units_only_by_a_named_unit(tmp_path: Path) -> None:
+    """R3: units rank by the value under the unit `--unit` names, at most `--code`, each joined by
+    path with its changes, lines, co-changed files and the clusters that load it; with no unit
+    named, or one with no rows, `code` is empty and `units` counts each unit's rows."""
+    root = _repo(tmp_path)
+    _code(root)
+    rows = (("src/a.py::f", "lines", 100), ("src/b.py::g", "lines", 300),
+            ("src/c.py::h", "lines", 200), ("src/d.py::i", "lines", 50),
+            ("src/a.py::f", "commits", 9))  # fmt: skip
+    _survey_report(root, "2026-10-20", rows=rows, files=(("tests/test_b.py", 50, 0.25),))
+    out = _survey(root)
+    assert (out["code"], out["ranked_by"]) == ([], None)
+    assert out["units"] == [{"unit": "commits", "rows": 1}, {"unit": "lines", "rows": 4}]
+    assert out["cost"]["code"] != "rows" and "retro.indicators" in out["cost"]["code"]
+    out = _survey(root, unit="lines")
+    assert out["ranked_by"] == "lines" and out["cost"]["code"] == "rows"
+    assert [u["name"] for u in out["code"]] == ["src/b.py::g", "src/c.py::h", "src/a.py::f"]
+    b = out["code"][0]
+    assert {k: b[k] for k in ("path", "symbol", "unit", "value", "changes", "lines_changed",
+                              "lines", "co_change", "paid_by")} == {  # fmt: skip
+        "path": "src/b.py", "symbol": "g", "unit": "lines", "value": 300, "changes": 3,
+        "lines_changed": 3, "lines": 3, "co_change": ["src/c.py"], "paid_by": ["tests/test_b.py"],
+    }  # fmt: skip
+    assert out["code"][2]["paid_by"] == [] and out["code"][2]["changes"] == 1
+    assert len(_survey(root, unit="lines", code=4)["code"]) == 4
+    out = _survey(root, unit="seconds")
+    assert out["code"] == [] and out["ranked_by"] is None and "seconds" in out["cost"]["code"]
+    assert "retro.indicators" in out["cost"]["code"]
+
+
+def test_survey_keeps_rows_naming_no_unit_apart(tmp_path: Path) -> None:
+    """R3: a directory, a label, a whole file, or a symbol in a test or a doc is never a unit."""
+    root = _repo(tmp_path)
+    _code(root)
+    rows = (("src/", "lines", 5), ("total", "lines", 9), ("src/a.py", "lines", 50),
+            ("tests/test_a.py::t", "lines", 7), ("README.md::top", "lines", 3),
+            ("src/a.py::f", "lines", 1))  # fmt: skip
+    _survey_report(root, "2026-10-20", rows=rows)
+    out = _survey(root, unit="lines")
+    assert [u["name"] for u in out["code"]] == ["src/a.py::f"]
+    assert sorted(o["name"] for o in out["other"]) == sorted(n for n, _, _ in rows[:-1])
+    assert out["units"] == [{"unit": "lines", "rows": 1}]
+
+
+def test_survey_lists_a_gone_unit_as_unread(tmp_path: Path) -> None:
+    """R3: a unit whose path the base branch no longer holds is unread, with why, never read."""
+    root = _repo(tmp_path)
+    _code(root)
+    _survey_report(root, "2026-10-20", rows=(("src/gone.py::f", "lines", 500),
+                                             ("src/a.py::f", "lines", 1)))  # fmt: skip
+    out = _survey(root, unit="lines")
+    assert [u["name"] for u in out["code"]] == ["src/a.py::f"]
+    [gone] = out["unread"]
+    assert (gone["name"], gone["unit"]) == ("src/gone.py::f", "lines")
+    assert "src/gone.py" in gone["why"] and "base branch" in gone["why"]
+
+
+def test_survey_narrows_by_paths_and_counts_its_runs(tmp_path: Path) -> None:
+    """R4: `--paths` keeps the clusters and units under them, before the count is cut; `runs` is
+    a reader and a checker for each cluster, each unit and the harness, read when a cluster is."""
+    root = _repo(tmp_path)
+    _code(root)
+    files = (("tests/test_a.py", 50, 0.25), ("tests/test_b.py", 40, 0.2),
+             ("tests/test_c.py", 30, 0.15), ("tests/sub/test_d.py", 10, 0.05))  # fmt: skip
+    rows = (("src/a.py::f", "lines", 100), ("src/b.py::g", "lines", 90),
+            ("src/c.py::h", "lines", 80), ("lib/x.py::y", "lines", 10))  # fmt: skip
+    _survey_report(root, "2026-10-20", rows=rows, files=files)
+    out = _survey(root, unit="lines")
+    assert (len(out["tests"]), len(out["code"]), out["harness"], out["runs"]) == (3, 3, True, 14)
+    out = _survey(root, unit="lines", paths=["tests/sub/", "lib/"])
+    assert [t["file"] for t in out["tests"]] == ["tests/sub/test_d.py"]
+    assert [u["name"] for u in out["code"]] == ["lib/x.py::y"]
+    assert (out["harness"], out["runs"]) == (True, 6)
+    out = _survey(root, unit="lines", paths=["lib/*"])
+    assert (out["tests"], out["harness"], out["runs"]) == ([], False, 2)
+
+
+def test_survey_words_its_question_and_preview(tmp_path: Path) -> None:
+    """R5: the script words the question (each cluster, the harness, each unit and its unit, the
+    runs) and the preview (every cluster and unit, unread, cost and the report's age), which stays
+    under 40 lines however many it reads."""
+    root = _repo(tmp_path)
+    _code(root)
+    files = tuple((f"tests/test_{n}.py", 50 - n, 0.01) for n in range(30))
+    rows = tuple((f"src/a.py::f{n}", "lines", 100 - n) for n in range(30))
+    _survey_report(root, "2026-10-20", rows=(*rows, ("src/gone.py::f", "lines", 1)), files=files)
+    out = _survey(root, unit="lines")
+    question = out["question"]
+    for word in ("tests/test_0.py", "tests/test_2.py", "the test harness", "src/a.py::f0",
+                 "src/a.py::f2", "by lines", "at most 14 agent runs"):  # fmt: skip
+        assert word in question, word
+    assert question.endswith("? (yes / change the scope / no)"), question
+    assert out["why"] is None
+    preview = out["preview"]
+    for word in ("tests/test_0.py", "49", "src/a.py::f0", "100 lines", "src/gone.py::f",
+                 "2026-10-20", "4 days", out["cost"]["tests"]):  # fmt: skip
+        assert word in preview, word
+    big = _survey(root, unit="lines", tests=30, code=30)
+    assert len(big["preview"].splitlines()) <= 40, big["preview"]
+    assert "tests/test_29.py" in big["preview"] and "src/a.py::f29" in big["preview"]
+
+
+def test_survey_with_nothing_to_read_asks_nothing(tmp_path: Path) -> None:
+    """R5: no cluster and no unit, or no base branch, is no question, and `why` says why."""
+    root = _repo(tmp_path)
+    out = _survey(root)
+    assert out["question"] is None and "nothing to read" in out["why"]
+    cfg = sdlc.load_config(root)[0]
+    cfg["git"]["base"] = None
+    out = sdlc.retro.survey(root, cfg, today=date(2026, 10, 24))
+    assert out["question"] is None
+    assert out["why"] == sdlc.trunk_refusal(root, None, cfg["git"]["base_source"])
+
+
+def test_survey_refuses_a_config_that_wont_parse(tmp_path: Path, capsys) -> None:
+    """R7: with a config that won't parse nothing it says could be trusted: why, and exit 1."""
+    root = _repo(tmp_path)
+    _config(root, "[retro\n")
+    assert sdlc.retro.cmd_survey(root) == 1
+    out = json.loads(capsys.readouterr().out)
+    assert list(out) == ["refusals"] and "config.toml won't parse" in out["refusals"][0], out
+
+
+def _tree(path: Path) -> dict[str, bytes]:
+    return {p.relative_to(path).as_posix(): p.read_bytes() for p in path.rglob("*") if p.is_file()}
+
+
+def test_survey_writes_nothing(tmp_path: Path, capsys, monkeypatch) -> None:
+    """R6: no host command runs, nothing reaches `_evidence()` or the passes that run one, and the
+    checkout and the git common dir are as they were."""
+    root = _repo(tmp_path)
+    _code(root)
+    _config(root, '[retro]\nevidence = ["touch ran-evidence"]\nindicators = ["touch ran-rows"]\n'
+                  'test_times = ["touch ran-times"]\n')  # fmt: skip
+    _survey_report(root, "2026-10-20", rows=(("src/a.py::f", "lines", 1),),
+                   files=(("tests/test_b.py", 50, 0.25),))  # fmt: skip
+    for name in ("_evidence", "_times", "_tests", "_architecture"):
+        monkeypatch.setattr(sdlc.retro, name, lambda *a, _n=name, **k: pytest.fail(f"{_n} ran"))
+    before = (_tree(root), _state(root))
+    assert sdlc.retro.cmd_survey(root, unit="lines") == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["question"] and out["code"]
+    assert (_tree(root), _state(root)) == before
+    assert not any((root / f).exists() for f in ("ran-evidence", "ran-rows", "ran-times"))
+
+
+def test_survey_report_gives_a_fresh_ignored_path(tmp_path: Path, capsys) -> None:
+    """R8: a path under `.sdlc/reports/`, made ignoring itself, with a number no file there has,
+    and no report written."""
+    root = _repo(tmp_path)
+    assert sdlc.retro.cmd_survey_report(root) == 0
+    first = json.loads(capsys.readouterr().out)["report"]
+    assert first == f".sdlc/reports/survey-{date.today().isoformat()}-1.md"
+    assert not (root / first).exists()
+    assert (root / ".sdlc" / "reports" / ".gitignore").read_text(encoding="utf-8") == "*\n"
+    (root / first).write_text("# Survey\n", encoding="utf-8")
+    assert _git(root, "status", "--porcelain") == ""
+    assert sdlc.retro.cmd_survey_report(root) == 0
+    assert json.loads(capsys.readouterr().out)["report"] == first.replace("-1.md", "-2.md")

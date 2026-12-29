@@ -105,6 +105,7 @@ GATED = {
             "idea",
             "update",
             "review-pr",
+            "survey",
         )  # fmt: skip
     ),
     "sdlc-factory:build",
@@ -193,6 +194,7 @@ READS_CONFIG = {
         "commands.check",
     ],
     "sdlc:review-pr": ["docs.review", "docs.policy"],
+    "sdlc:survey": ["retro.test_times", "retro.indicators"],
     "sdlc:retro": [
         "docs.process",
         "docs.policy",
@@ -245,7 +247,7 @@ def test_skills_were_found() -> None:
     """A glob that matches nothing makes every test below vacuously pass."""
     names = {"intent", "spec", "ship", "close", "status", "health", "setup", "release"}
     more = {"publish", "retro", "drop", "uninstall", "bug", "triage", "idea", "dashboard", "update",
-            "review-pr"}  # fmt: skip
+            "review-pr", "survey"}  # fmt: skip
     assert {f"sdlc:{n}" for n in names | more} | {
         "sdlc-factory:build", "sdlc-factory:eval", "sdlc-factory:review", "sdlc-factory:land",
         "sdlc-factory:decide", "sdlc-factory:autopilot", "sdlc-factory:instruct",
@@ -342,6 +344,7 @@ PREVIEW_NAMES = {
     ],
     "sdlc:triage": ["entries", "`Issue:`", "`closes:`", "needs-info question"],
     "sdlc:review-pr": ["`review-pr --render`'s `preview`"],
+    "sdlc:survey": ["`survey`'s `preview`"],
     "sdlc:intent": ["frontmatter", "`## Problem`", "`## Outcome`"],
     "sdlc:spec": ["`## Requirements`"],
     "sdlc:close": ["the commit", "`deletes`", "`push.unpushed.ahead`", "`cleanup`"],
@@ -1465,6 +1468,36 @@ def test_idea_grants_explore_alone() -> None:
         'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py inbox-commit *)',
         'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py groom *)',
     ]
+
+
+def test_survey_grants_explore_alone() -> None:
+    """676 R10: the survey's readers and checkers are Claude Code's read-only Explore agent,
+    granted alone; no plain `Agent`, no `Edit`, no `model:`, and a rule for each command it runs."""
+    post = frontmatter.load(BY_ID["sdlc:survey"])
+    script = 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py'
+    assert post["allowed-tools"] == [
+        "AskUserQuestion", "Read", "Write", "Agent(Explore)",
+        f"{script} config *)", f"{script} survey *)", f"{script} survey-report *)",
+    ]  # fmt: skip
+    assert "model" not in post.metadata
+
+
+def test_survey_writes_nothing_before_its_wait() -> None:
+    """676 R11: above the WAIT heading no text tells the skill to `Write`, nor runs
+    `survey-report`, so nothing is written before the yes."""
+    text = frontmatter.load(BY_ID["sdlc:survey"]).content
+    before, _ = re.split(r"(?m)^#+ .*WAIT.*$", text, maxsplit=1)
+    assert not re.search(r"\bWrite\b", before), "a `Write` before the yes"
+    assert "survey-report" not in before
+
+
+SURVEY_BUDGET = 6_500
+
+
+def test_survey_s_skill_stays_under_its_budget() -> None:
+    """676 R12 (O7): the survey's prose is held to its budget."""
+    size = len(BY_ID["sdlc:survey"].read_bytes())
+    assert size <= SURVEY_BUDGET, f"survey's SKILL.md is {size} bytes"
 
 
 def test_idea_takes_groom() -> None:
@@ -3149,22 +3182,28 @@ def test_the_retro_skill_names_the_coverage_fields() -> None:
         assert word in step0, word
 
 
-def test_the_retro_proposes_pruning_as_one_seed_and_edits_no_test() -> None:
-    """130 R11: the pruning pass is one finding whose disposition is one seed naming every
-    candidate and why, read from `tests` alone; the retrospective never edits or deletes a test."""
+def test_the_retro_points_at_the_survey_when_tests_are_due() -> None:
+    """676 R14: the pruning seed and the weighed-for-a-split clause are gone; Step 7 points at
+    `/sdlc:survey` when `tests.due`, and says what test times would give it; Step 0 still reads
+    `tests`; the retrospective never edits or deletes a test."""
     text = BY_ID["sdlc:retro"].read_text(encoding="utf-8")
     step0 = " ".join(text.split("## Step 0")[1].split("## Step 1")[0].split())
     for word in ("`tests`", "`times`", "`drifted`", "`due`", "`slow`", "`retro.test_times`"):
         assert word in step0, word
     passes = " ".join(text.split("## Step 2")[1].split("## Step 3")[0].split())
-    for phrase in ("pruning pass", "`tests.due`", "one seed", "never a seed per test",
-                   "multiple of the median", "`later`", "reads no test file"):  # fmt: skip
-        assert phrase in passes, phrase
+    for gone in ("pruning pass", "never a seed per test", "multiple of the median",
+                 "is weighed for a split"):  # fmt: skip
+        assert gone not in passes, gone
+    assert "A `mixed` pair, a code file and its own test" in passes
     step7 = " ".join(text.split("## Step 7")[1].split("## Out of scope")[0].split())
-    assert (
-        "No test times, so the pruning pass rests on history alone: set retro.test_times to run "
-        "it on run times too." in step7
-    )
+    assert "the pruning pass" not in step7
+    for line in (
+        "When `tests.due`, end with: `Tests are due a look: run /sdlc:survey to read the costliest "
+        "tests and the code they pay for.`",
+        "`No test times, so /sdlc:survey ranks no test by cost: set retro.test_times to time "
+        "them.`",
+    ):
+        assert line in step7, line
     out = " ".join(text.split("## Out of scope")[1].split())
     assert "editing or deleting a test" in out.lower()
 

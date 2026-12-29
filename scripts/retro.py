@@ -5,7 +5,8 @@ its own names right after: every helper this code shares with the rest of the pr
 `load_config`, `closed_changes`, `inbox_entries` …) is read as `sdlc.<name>` when it runs, so a
 test's stand-in on the loaded `sdlc` module reaches it. Unlike `metrics.py` and `indicators.py` it
 is not pure, and it is never run on its own: `sdlc.py retro`, `retro-commit`, `tune` (each config
-key beside its figures, for `/sdlc:setup tune`), `hosts` and `harness` are its commands. The tests
+key beside its figures, for `/sdlc:setup tune`), `survey` and `survey-report` (the reading list and
+the report's path, for `/sdlc:survey`), `hosts` and `harness` are its commands. The tests
 call this file's own names as `sdlc.retro.<name>`.
 
 The register's history is read from where the register was (590): the window is cut into spans
@@ -410,10 +411,10 @@ def _reader(home: Path, ref: str):
 
 
 def _tests(home: Path, cfg: dict, lookback: tuple | None) -> dict:
-    """What the pruning pass reads: the suite's run times (`_times()`); the tests whose code moved
-    without them over `lookback` (`_lookback()`), each test read as the base branch holds it,
-    None without one, as with no base branch; and whether a pass is `due`, when any test is slow
-    or drifted."""
+    """What the retrospective's `tests` holds: the suite's run times (`_times()`); the tests whose
+    code moved without them over `lookback` (`_lookback()`), each test read as the base branch
+    holds it, None without one, as with no base branch; and whether a survey is `due`, when any
+    test is slow or drifted, which the retro skill's end line reads (676 R14)."""
     times = _times(home, cfg["retro"]["test_times"])
     drifted = None
     if lookback is not None:
@@ -4850,6 +4851,7 @@ SKILL_RUNS = {
     "sdlc:review-pr": "outside",
     "sdlc:setup": "outside",
     "sdlc:status": "outside",
+    "sdlc:survey": "outside",
     "sdlc:triage": "outside",
     "sdlc:uninstall": "outside",
     "sdlc:update": "outside",
@@ -6235,7 +6237,8 @@ def _line_counts(home: Path, ref: str) -> dict[str, int]:
 
 
 def _skip(home: Path):
-    """The paths the architecture and pruning passes leave out: change folders and the register."""
+    """The paths the architecture pass, the drifted tests and `survey()` leave out: change folders
+    and the register."""
     register = f"{sdlc.work_rel(home)}/{sdlc.INBOX}"
     return lambda path: path.startswith(sdlc.CHANGE_FOLDERS) or path == register
 
@@ -6244,9 +6247,9 @@ def _lookback(
     home: Path, trunk: str, sized: dict[str, list] | None = None
 ) -> tuple[list[dict], list[tuple[str, list]], set | None]:
     """The last `ARCH_LOOKBACK` closed changes, past the boundary, oldest first; each one's name
-    and numstat rows; and every path on the base branch, None when the listing fails. Read once,
-    for the architecture pass and the pruning pass both. A change in `sized`, the window's own
-    rows by name, takes them from there; only the rest are read (438)."""
+    and numstat rows; and every path on the base branch, None when the listing fails. Read once
+    for the architecture pass and the drifted tests both, and again by `survey()`. A change in
+    `sized`, the window's own rows by name, takes them from there; only the rest are read (438)."""
     sized = sized or {}
     recent = sdlc.closed_changes(home, None, trunk, read=False)[-ARCH_LOOKBACK:]
     rows = [
@@ -8373,6 +8376,270 @@ def cmd_tune(root: Path) -> int:
         said = "[\n" + ",\n".join(rows) + "\n]" if rows else json.dumps(part, ensure_ascii=False)
         parts.append(f'"{name}": {said}')
     print("{" + ",\n".join(parts) + "}")
+    return 0
+
+
+# ---------------------------------------------------------------- the survey's reading list (676)
+
+# The test files and code units `survey` lists unless told, and how many of each its preview shows
+# with their figures before it names the rest on one line, so it stays under a WAIT's 40 lines.
+SURVEY_TESTS = 3
+SURVEY_CODE = 3
+SURVEY_SHOWN = 3
+SURVEY_ANSWERS = "(yes / change the scope / no)"
+SURVEY_REPORT = "survey"
+SURVEY_ROWS = "rows"
+SURVEY_TESTS_NONE = (
+    "unmeasured: {where}, so the test files are the drifted ones; set retro.test_times to time them"
+)
+SURVEY_CODE_NONE = (
+    "unmeasured: the last report holds no <path>::<symbol> row; set retro.indicators to print them"
+)
+SURVEY_CODE_UNNAMED = (
+    "unmeasured: no unit named; rank by one of `units` with --unit, as retro.indicators gives them"
+)
+SURVEY_CODE_EMPTY = (
+    "unmeasured: no <path>::<symbol> row in the unit {unit!r}; rank by one of `units` with --unit, "
+    "as retro.indicators gives them"
+)
+
+
+def _test_files(last: dict) -> list[dict]:
+    """The Tests table's files as `_tests_text()` wrote them, `Seconds: <file>` and `Share:
+    <file>` read back into `{file, seconds, share}`, the most seconds first."""
+    rows = []
+    for (figure,), seconds in last.items():
+        name = figure.removeprefix("Seconds: ")
+        if name != figure and seconds is not None:
+            rows.append({"file": name, "seconds": seconds, "share": last.get((f"Share: {name}",))})
+    return sorted(rows, key=lambda r: (-r["seconds"], r["file"]))
+
+
+def _survey_report(home: Path, trunk: str, today: date) -> tuple[dict | None, dict | None]:
+    """The last retrospective, when its commit holds its report, and that report's date, age in
+    days and path; both None when none does."""
+    since = sdlc.last_retrospective(home, trunk)
+    rel = since and report_rel(date.fromisoformat(since["date"]))
+    if not since or sdlc._git(home, "cat-file", "-e", f"{since['sha']}:{rel}") is None:
+        return None, None
+    age = (today - date.fromisoformat(since["date"])).days
+    return since, {"date": since["date"], "age": age, "path": rel}
+
+
+def _code_rows(rows: dict, kind, present: set[str], unit: str | None, within) -> dict:
+    """The indicator `rows` as code units (676 R3): `other`, each naming no `<path>::<symbol>`
+    whose path is code; `unread`, each whose path the base branch lacks; the `units` with their
+    rows; and `ranked`, those under `unit` and `within` the paths, the highest value first."""
+    out: dict = {"other": [], "unread": [], "ranked": []}
+    counts: Counter = Counter()
+    for (name, row_unit), value in rows.items():
+        row = {"name": name, "unit": row_unit, "value": value}
+        split = indicators.code_unit(name)
+        if split is None or kind(split[0]) != "code":
+            out["other"].append(row)
+        elif split[0] not in present:
+            out["unread"].append(row | {"why": f"{split[0]} is not on the base branch"})
+        else:
+            counts[row_unit] += 1
+            if row_unit == unit and value is not None and within(split[0]):
+                out["ranked"].append(row | {"path": split[0], "symbol": split[1]})
+    out["ranked"].sort(key=lambda r: (-r["value"], r["name"]))
+    out["units"] = [{"unit": u, "rows": n} for u, n in sorted(counts.items())]
+    return out
+
+
+def _joined(units: list[dict], lists: list, now: dict, kind, skip, clusters: list[dict]) -> None:
+    """Each unit joined by path (676 R3): the lookback changes that touched it and the lines they
+    changed there, its file's lines, the files `co_change()` pairs it with, and the clusters that
+    load it."""
+    every = len(now) + sum(len(rows) for rows in lists)
+    hot = indicators.hotspots(lists, now, kind, skip, top=every)
+    touched = {r["file"]: r for rows in hot.values() for r in rows}
+    pairs = [r["files"] for rows in indicators.co_change(lists, kind, skip, top=every).values()
+             for r in rows]  # fmt: skip
+    for u in units:
+        p = u["path"]
+        u["changes"] = touched[p]["changes"] if p in touched else 0
+        u["lines_changed"] = touched[p]["lines_changed"] if p in touched else 0
+        u["lines"] = now.get(p)
+        u["co_change"] = sorted({f for pair in pairs if p in pair for f in pair if f != p})
+        u["paid_by"] = [c["file"] for c in clusters if p in c["loads"]]
+
+
+def _names_line(items: list[str], what: str) -> list[str]:
+    rest = items[SURVEY_SHOWN:]
+    return [f"- … {len(rest)} more {what}: {', '.join(rest)}"] if rest else []
+
+
+def _survey_preview(out: dict) -> str:
+    """What the survey's question approves, under 40 lines (676 R5): the report and its age,
+    every cluster and unit (the first `SURVEY_SHOWN` of each with their figures, the rest named),
+    the unread rows, the cost and the runs."""
+    report = out["report"]
+    lines = [
+        f"Report: {report['path']}, {report['date']}, {report['age']} days old"
+        if report else "Report: none committed, so neither cost is measured"
+    ]  # fmt: skip
+    if out["tests"]:
+        timed = out["cost"]["tests"] == SURVEY_ROWS
+        lines.append("Test files, by seconds:" if timed else "Test files, drifted:")
+        for c in out["tests"][:SURVEY_SHOWN]:
+            if timed:
+                share = "" if c["share"] is None else f", {c['share']:.1%} of the suite"
+                said = f"{indicators.number(c['seconds'])} s{share}"
+            else:
+                said = f"drifted since {c['last_change']}, in {c['later']} later changes"
+            loads = f"; loads {', '.join(c['loads'])}" if c["loads"] else ""
+            named = "" if c["path"] else " (no such path: a name the runner gave)"
+            lines.append(f"- {c['file']}{named}: {said}{loads}")
+        lines += _names_line([c["file"] for c in out["tests"]], "test files")
+        lines.append("The test harness: the shared setup these files use, one reader")
+    if out["code"]:
+        lines.append(f"Code units, by {out['ranked_by']}:")
+        for u in out["code"][:SURVEY_SHOWN]:
+            lines.append(
+                f"- {u['name']}: {indicators.number(u['value'])} {u['unit']}; "
+                f"{u['changes']} changes, {u['lines_changed']} lines changed; "
+                f"{u['lines'] if u['lines'] is not None else 'no'} lines in its file; "
+                f"changes with: {', '.join(u['co_change']) or 'none'}; "
+                f"paid by: {', '.join(u['paid_by']) or 'none'}"
+            )
+        lines += _names_line([u["name"] for u in out["code"]], "code units")
+    if out["unread"]:
+        lines.append("Unread:")
+        lines += [f"- {r['name']} ({r['unit']}): {r['why']}" for r in out["unread"][:SURVEY_SHOWN]]
+        lines += _names_line([r["name"] for r in out["unread"]], "unread rows")
+    for part in ("tests", "code"):
+        said = "the report's rows" if out["cost"][part] == SURVEY_ROWS else out["cost"][part]
+        lines.append(f"Cost of the {part}: {said}")
+    lines.append(
+        f"At most {out['runs']} agent runs: a reader and a checker for each test file, the "
+        "harness and each code unit"
+    )
+    return "\n".join(lines)
+
+
+def _survey_question(out: dict) -> str:
+    """The survey's one question (676 R5), worded here so the skill asks it as printed."""
+    parts = []
+    if out["tests"]:
+        files = out["tests"]
+        parts.append(f"{len(files)} test file{'s' if len(files) != 1 else ''} "
+                     f"({', '.join(c['file'] for c in files)}) and the test harness")  # fmt: skip
+    if out["code"]:
+        units = out["code"]
+        parts.append(f"{len(units)} code unit{'s' if len(units) != 1 else ''} by "
+                     f"{out['ranked_by']} ({', '.join(u['name'] for u in units)})")  # fmt: skip
+    return f"Survey {', '.join(parts)}, at most {out['runs']} agent runs? {SURVEY_ANSWERS}"
+
+
+def survey(
+    home: Path,
+    cfg: dict,
+    *,
+    tests: int = SURVEY_TESTS,
+    code: int = SURVEY_CODE,
+    unit: str | None = None,
+    paths: list[str] | None = None,
+    today: date | None = None,
+) -> dict:
+    """The survey's reading list (676 R1 to R5): the costliest test files and the code units the
+    last committed retrospective report ranks under `unit`, each joined by path with what git
+    holds, read at the base branch. It reads that report as committed and git alone, never calls
+    `_evidence()`, `_times()`, `_tests()` or `_architecture()`, and writes nothing (R6)."""
+    today = today or date.today()
+    trunk = cfg["git"]["base"]
+    out: dict = {
+        "report": None, "tests": [], "harness": False, "code": [], "units": [], "ranked_by": None,
+        "other": [], "drifted": None, "unread": [], "cost": {"tests": None, "code": None},
+        "runs": 0, "question": None, "preview": None, "why": None,
+    }  # fmt: skip
+    if why := sdlc.trunk_refusal(home, trunk, cfg["git"]["base_source"]):
+        return out | {"why": why}
+    since, out["report"] = _survey_report(home, trunk, today)
+    last = _last_rows(home, since)
+    kind, skip = _kind(cfg), _skip(home)
+    _, named, present = _lookback(home, trunk)
+    present = present or set()
+    within = (lambda p: bool(sdlc.risk_paths([p], paths))) if paths else (lambda p: True)
+    texts: dict[str, str | None] = {}
+    show = _reader(home, trunk)
+
+    def read(path: str) -> str | None:
+        if path not in texts:
+            texts[path] = show(path)
+        return texts[path]
+
+    drifted = indicators.drifted_tests(named, kind, skip, present, read, top=len(present))
+    out["drifted"] = drifted[: indicators.TOP]
+    timed = _test_files(last["tests"])
+    if timed:
+        found = [r | {"path": r["file"] in present} for r in timed]
+        out["cost"]["tests"] = SURVEY_ROWS
+    else:
+        found = [r | {"path": True} for r in drifted]
+        where = "the last report holds no Tests table" if since else "no retrospective report yet"
+        out["cost"]["tests"] = SURVEY_TESTS_NONE.format(where=where)
+    candidates = {p for p in present if not skip(p) and kind(p) in ("code", "tests")}
+    out["tests"] = [c for c in found if within(c["file"])][:tests]
+    for c in out["tests"]:
+        loaded = indicators.loads(c["file"], read, candidates, kind) if c["path"] else set()
+        c["loads"] = sorted(loaded)
+    rows = _code_rows(last["indicators"], kind, present, unit, within)
+    out.update(other=rows["other"], unread=rows["unread"], units=rows["units"])
+    counted = {u["unit"] for u in rows["units"]}
+    if not counted:
+        out["cost"]["code"] = SURVEY_CODE_NONE
+    elif unit is None:
+        out["cost"]["code"] = SURVEY_CODE_UNNAMED
+    elif unit not in counted:
+        out["cost"]["code"] = SURVEY_CODE_EMPTY.format(unit=unit)
+    else:
+        out["cost"]["code"], out["ranked_by"] = SURVEY_ROWS, unit
+        out["code"] = rows["ranked"][:code]
+        lists = [r for _, r in named]
+        _joined(out["code"], lists, _line_counts(home, trunk), kind, skip, out["tests"])
+    out["harness"] = bool(out["tests"])
+    out["runs"] = 2 * (len(out["tests"]) + len(out["code"]) + out["harness"])
+    if not out["tests"] and not out["code"]:
+        out["why"] = (
+            "nothing to read: no test file is timed or drifted, and no code unit is ranked; "
+            f"code: {out['cost']['code']}"
+        )
+        return out
+    out["question"], out["preview"] = _survey_question(out), _survey_preview(out)
+    return out
+
+
+def cmd_survey(
+    root: Path,
+    tests: int = SURVEY_TESTS,
+    code: int = SURVEY_CODE,
+    unit: str | None = None,
+    paths: list[str] | None = None,
+) -> int:
+    """`survey()` of the main checkout as JSON. Writes nothing and runs no host command. Exit 1,
+    saying why, when the config won't parse, as `cmd_tune()` does (676 R7)."""
+    home = sdlc.main_root(root)
+    cfg, warnings, parsed = sdlc.load_config(home)
+    if not parsed:
+        return sdlc._refused(warnings[0])
+    out = survey(home, cfg, tests=tests, code=code, unit=unit, paths=paths)
+    print(json.dumps(out, indent=2, ensure_ascii=False))
+    return 0
+
+
+def cmd_survey_report(root: Path) -> int:
+    """A fresh path for a survey's report under `.sdlc/reports/`, which `_reports_dir()` makes
+    ignoring itself, numbered past every report there today (676 R8). It writes no report: the
+    skill writes it after the yes."""
+    home = sdlc.main_root(root)
+    reports = sdlc._reports_dir(home)
+    stamp = f"{SURVEY_REPORT}-{date.today().isoformat()}"
+    n = 1
+    while (reports / f"{stamp}-{n}.md").exists():
+        n += 1
+    print(json.dumps({"report": f"{sdlc.REPORTS}/{stamp}-{n}.md"}))
     return 0
 
 

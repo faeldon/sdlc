@@ -88,7 +88,7 @@ tag = "{name}/v{version}"                   # optional: else [release]'s; change
 after_releases = 2                          # the default: releases before status says Retro due; 0 = only a major one
 evidence = ["./scripts/usage-summary.sh"]   # optional: what users did, printed for the product pass; only with a product doc
 indicators = ["./scripts/complexity.sh"]    # optional: measures only a language can tell, as JSON rows; a table in the report
-test_times = ["cat build/junit.xml"]        # optional: each prints a JUnit XML report on stdout, read for the pruning pass
+test_times = ["cat build/junit.xml"]        # optional: each prints a JUnit XML report on stdout, for the report's Tests table
 test_paths = ["checks/"]                    # optional: the paths that are tests, replacing the conventions; `dir/` prefixes or globs
 doc_paths = ["handbook/"]                   # optional: the paths that are docs, replacing the conventions
 
@@ -2862,11 +2862,11 @@ passes through as before, `output`, `exit`, `error` and `truncated` kept, with `
 cut at the limit, a non-zero exit (`failed: exited N`) or a timeout (`timed out`). Plain text
 never breaks: it just stays out of the report.
 
-Its `tests` is what the pruning pass reads. `times` comes from `retro.test_times`: commands each
-printing a JUnit XML report of the suite on stdout, the format nearly every runner can write
-(pytest's `--junitxml`, jest-junit, go-junit-report, Surefire, Gradle, cargo-nextest), so the
-plugin never learns which runner a host uses. A command may run the suite, `cat` a report the
-gate left, or fetch CI's. Each runs as `retro.evidence` does, but stopped after 600 seconds rather
+Its `tests` is what the report's Tests table and `/sdlc:retro`'s survey line read. `times` comes
+from `retro.test_times`: commands each printing a JUnit XML report of the suite on stdout, the
+format nearly every runner can write (pytest's `--junitxml`, jest-junit, go-junit-report,
+Surefire, Gradle, cargo-nextest), so the plugin never learns which runner a host uses. A command
+may run the suite, `cat` a report the gate left, or fetch CI's. Each runs as `retro.evidence` does, but stopped after 600 seconds rather
 than 60 and kept up to 5,000,000 characters rather than 20,000; a report cut at that limit is a
 failure, never read in part. Every `<testcase>` is read at any depth, its id `classname::name` (or
 `file::name`), its `time` in seconds (a missing, unreadable or zero `time` is `untimed`), and a
@@ -2884,11 +2884,12 @@ loads the files its text on the base branch names (`sdlc.py`), and those whose s
 line names (an `import`, `from … import`, `require(…)`, `use` or `#include`), and through each
 test helper it loads, that helper's. A data file under the tests (a golden, a fixture, a prompt:
 `.json`, `.txt`, `.md`, `.yaml` and the like) loads nothing and never drifts, since an exact test
-against it fails when its code's output moves. `due` is true when
-any test is `slow` or `drifted`, and `/sdlc:retro` then proposes a pruning pass: one seed naming
-every candidate and why. The retrospective never edits or deletes a test; pruning is a later
-change, reviewed at ship. A test a newer one repeats, or one that passes for the wrong reason, is
-in `unmeasured`: it needs per-test coverage or mutation results no host records here.
+against it fails when its code's output moves. `due` is true when any test is `slow` or
+`drifted`, and `/sdlc:retro` then ends with a line pointing at `/sdlc:survey`, which reads the
+tests and the code they pay for (*A survey of tests and structure*, below). The retrospective
+never edits or deletes a test; pruning is a later change, reviewed at ship. A test a newer one
+repeats, or one that passes for the wrong reason, is in `unmeasured`: it needs per-test coverage
+or mutation results no host records here.
 
 `sdlc.py retro`'s JSON run also keeps that reading in the git common dir
 (`sdlc-retro-tests.json`, state like the CI cache, never in a tree): its day, `state`, `tests`,
@@ -3337,6 +3338,43 @@ milestone has a `Serves:` line beside `Groups:` naming its goal, its outcomes or
 (`Serves: G1, O4`). With a product doc, `retro`'s `product.uncited` reports each open goal or
 milestone that reaches no open outcome, and `product.none_themes` groups the changes serving
 `none` by their seeds' themes; an uncited item is reported, never refused.
+
+### A survey of tests and structure: `/sdlc:survey`
+
+`/sdlc:survey` reads the costliest test files and the code units they pay for, then has a second
+reader try to refute each finding. It runs when the retrospective's end line says tests are due a
+look, or when you choose. Its reading list is `sdlc.py survey`, which reads the last committed
+retrospective report and git, at the base branch, and runs no host command: never
+`retro.evidence`, `retro.indicators` or `retro.test_times`, and never the suite. It writes
+nothing. Its JSON:
+
+- `report`: that report's `date`, its `age` in days and its `path`; null when no retrospective
+  has committed one.
+- `tests`: the test files, at most `--tests` (3). With a Tests table in the report, its files by
+  `Seconds:`, each with its `seconds` and `share`, `path` (false for a name the runner gave that
+  is no path on the base branch) and the code files it `loads`. Without one, the drifted tests.
+- `harness`: whether a reader reads the test harness, the shared setup the files use: true when
+  there is a test file to read.
+- `code`: the code units, at most `--code` (3), ranked by value under the unit `--unit` names. A
+  unit is an indicator row named `<path>::<symbol>`, `<path>` a code file on the base branch;
+  never a whole file. Each is joined by path with the lookback's `changes` and `lines_changed`
+  there, its file's `lines`, the files `co_change` pairs it with, and the test files that load
+  it (`paid_by`). `ranked_by` is the unit; `units` lists each unit with its rows.
+- `other`: the rows naming no unit (a directory, a label, a file); `unread`: those whose path the
+  base branch no longer holds, each with `why`; `drifted`: the drifted tests.
+- `cost`: for `tests` and for `code`, `rows`, or a sentence saying why it is unmeasured, naming
+  `retro.test_times` or `retro.indicators`. With no unit named, or none with such rows, `code` is
+  empty.
+- `runs`: a reader and a checker for each test file, unit and the harness; `question` and
+  `preview`, the skill's one question and what it shows, worded by the script; `why`, when
+  `question` is null: nothing to read, or no base branch.
+
+`--paths <path>…` keeps the test files and units under those paths, matched as `[review]` lists
+are. `survey-report` makes `.sdlc/reports/`, ignoring itself, and prints a fresh
+`.sdlc/reports/survey-<date>-<n>.md` for the report, writing none. The skill runs it after its
+yes, then writes its report there: a `## Tests` and a `## Code` list, each finding with its
+verdict and corrected figure, and the themes, each printed as an `/sdlc:idea` line for you to
+type. It files and commits nothing, and neither command is in the allow list a setup proposes.
 
 ## Metrics
 

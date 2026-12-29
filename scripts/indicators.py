@@ -24,6 +24,7 @@ runs git and hands the text here.
     drifted_tests(lookback, kind, skip, present, read) -> [row]
     host_rows(output)                         -> (rows, None) | (None, reason)  `retro.indicators`
     report_rows(text, head, keys, value)      -> {key: value | None}   a report's tables
+    code_unit(name)                           -> (path, symbol) | None   a `<path>::<symbol>` row
     cell(text), number(value), signed(change) -> str                            a table's cells
     repeat_runs(touched, least, days, skip)   -> [{path, changes, days}]   a path patched again
     rework_chains(links, least)               -> [[change]]                declared rework runs
@@ -663,6 +664,14 @@ def host_rows(output: str) -> tuple[list[dict] | None, str | None]:
         extra = {k: v for k, v in obj.items() if k not in ("name", "value", "unit")}
         rows.append({"name": name, "unit": key[1], "value": value, "extra": extra})
     return rows, None
+
+
+def code_unit(name: str) -> tuple[str, str] | None:
+    """A row name `<path>::<symbol>` split at its first `::` (676 R3), or None when either side is
+    empty: a directory, a label or a whole file names no unit."""
+    path, sep, symbol = name.partition("::")
+    path, symbol = path.strip(), symbol.strip()
+    return (path, symbol) if sep and path and symbol else None
 
 
 def cell(text: str) -> str:

@@ -95,6 +95,9 @@ flowchart TD
   retro --> insights["retro --insights<br/>one sdlc:insight agent per synthesis question, all at once"]
   insights --> wretro["WAIT: /sdlc:retro"]
   wretro --> written["writes: the direction doc, the product doc's outcomes, seeds, the insights draft and the experience draft, the report with its Insights and Experience; one Retrospective commit, never the drafts"]
+  retro --> survey["/sdlc:survey<br/>calls: config, survey, survey-report<br/>when tests are due: Explore agents read the costliest tests and the code they pay for, a second one tries to refute each finding"]
+  survey --> wsurvey["WAIT: /sdlc:survey"]
+  wsurvey --> idea
   health["/sdlc:health<br/>calls: config, vet<br/>tiers each finding"] --> idea
   idea["/sdlc:idea<br/>calls: config, entries, next-entry, inbox-commit, groom<br/>offers a grilling: Explore agents look facts up"] --> widea["WAIT: /sdlc:idea"]
   groomdue["status: ■ Groom due, from history alone"] --> groom["/sdlc:idea --groom<br/>calls: groom, then Explore agents on the seeds whose code moved<br/>keep, reword, retire or retag each; a theme for every idea and bug with none; the unranked listed for the person to rank; build groups as commands"]

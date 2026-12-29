@@ -103,8 +103,9 @@ indicators = [
   "uv run --quiet --script .sdlc/comment-health.py",
   "uv run --quiet --script .sdlc/suite-cost.py processes",
 ]
-# Per-test run times for the pruning pass: the JUnit report the last full run of the suite left,
-# printed alone, never a run of its own, which overran the 600-second limit. Build the record by
+# Per-test run times for the retrospective's Tests table, which /sdlc:survey ranks test files by:
+# the JUnit report the last full run of the suite left, printed alone, never a run of its own,
+# which overran the 600-second limit. Build the record by
 # hand within two days of a retrospective (`uv run --group dev python tests/suite_tally.py build`,
 # docs/CONTRIBUTING.md); a missing or older one fails, never old figures.
 test_times = ["uv run --quiet --script .sdlc/suite-cost.py times"]

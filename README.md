@@ -26,6 +26,7 @@ plan.
 | `/sdlc:release` | when `/sdlc:status` says Release due: the version they add up to, committed and tagged |
 | `/sdlc:publish` | after release, or when status says Unpushed: push `main` (and the tag), then run your publish command |
 | `/sdlc:retro` | after a few releases: look back across them and set the direction |
+| `/sdlc:survey` | when the retrospective says tests are due a look: read the costliest tests and the code they pay for, check each finding, and get one `/sdlc:idea` line per theme to type |
 | `/sdlc:uninstall` | when a repo stops using the plugin: remove what setup wrote, once nothing is open |
 | `/sdlc:update` | when a session says a release is out: this repo's update steps, run behind one yes |
 

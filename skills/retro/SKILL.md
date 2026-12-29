@@ -189,7 +189,7 @@ What `retro` gives:
   and how many `times`; `tools` lists the names `most_called` and with `most_errors`, each with
   its `error_share` and `changes`. `recorded` changes carry tool calls and words; `unrecorded`
   ones (`why` says why) are in no call or word figure, never zero.
-- `tests`: what the pruning pass reads. `times` comes from the host's `retro.test_times`
+- `tests`: what Step 7's survey line reads. `times` comes from the host's `retro.test_times`
   commands, each printing a JUnit XML report: its `state` is `unset` (no command), `failed`
   (no command gave a test case; each row in `commands` says why) or `ok`, with the counts
   (`tests`, `skipped`, `untimed`), the total `seconds`, the `median`, the ten `slowest` (each with
@@ -284,11 +284,11 @@ Each finding is one line: what it is, the evidence from Step 0 or 1, and its dis
    doing several jobs, a boundary missing (something wired in where it should be behind an
    interface), the same logic in two places. Name the files and say what shape would fix it.
    Each finding cites the `architecture` number behind it: a hotspot, a `co_change` pair, a
-   file's `growth`, a kind's `totals` against `then`, a `host` row. A hotspot or growing code file
-   that a coupled pair backs is weighed for a split; a `mixed` pair, a code file and its own test
-   or doc, is expected, not coupling. A finding with no number behind it says it rests on reading
-   alone. A lock or generated file in `largest` is named and passed over. A file at the top of
-   `hotspots.code` is one most changes had to touch: say whether that is a boundary missing.
+   file's `growth`, a kind's `totals` against `then`, a `host` row. A `mixed` pair, a code file
+   and its own test or doc, is expected, not coupling. A finding with no number behind it says it
+   rests on reading alone. A lock or generated file in `largest` is named and passed over. A file
+   at the top of `hotspots.code` is one most changes had to touch: say whether that is a boundary
+   missing.
 3. **Process.** The process doc's signals, computed: change age, `rework` (each link with what it
    fixed), the tier mix (tier drift: is everything becoming Tier 2?),
    impacts per release. Ask about each of `rework_questions` that holds more than a line or two:
@@ -340,15 +340,6 @@ Each finding is one line: what it is, the evidence from Step 0 or 1, and its dis
    doc's section on nits sets. A theme past it is a finding whose disposition is one seed to pay
    that theme down in a single change, never a seed per nit. The `[nit]` entries themselves are
    ship's to edit, never this skill's.
-
-   Then the test suite. When `tests.due`, a pruning pass is one finding, and its disposition is
-   one seed, never a seed per test, naming each candidate and why it is one: a `slow` test with
-   its seconds, its share and its multiple of the median; a `drifted` test with its last change,
-   the code that moved since and `later`. The seed proposes looking again at each one (merge,
-   rewrite, move or delete it) in a later change, whose review decides. This skill reads no test
-   file for it: `tests` is the evidence. With `times.state` `failed`, say which command failed
-   and why. A test `unmeasured` names (one a newer one repeats, one that passes for the wrong
-   reason) is never guessed at.
 
    Then `bugs`: what got through. Weigh each escape against the introducing change's tier: a
    Tier 1 that let a high-severity bug through says the tier rule let something risky skip its
@@ -604,9 +595,10 @@ Give the commit, the direction doc's path, the report's path, the status changes
 theme lines set, whether a rating was recorded (and the rating, or that none was given), and the
 proposed intent titles, each with its id and `run /sdlc:intent I<n> to open it`. Name each
 retire candidate with `/sdlc:idea <id>`, for the person to retire, or not, one at a time. With no product doc, end with: `No product doc,
-so no product pass: run /sdlc:setup product to add one.` When `tests.times.state` isn't `ok`, end
-with: `No test times, so the pruning pass rests on history alone: set retro.test_times to run it
-on run times too.` When `hosts.read.unlisted` is above 0, end with: `<n> installed repo(s) not
+so no product pass: run /sdlc:setup product to add one.` When `tests.due`, end with: `Tests are
+due a look: run /sdlc:survey to read the costliest tests and the code they pay for.` When
+`tests.times.state` isn't `ok`, end with: `No test times, so /sdlc:survey ranks no test by cost:
+set retro.test_times to time them.` When `hosts.read.unlisted` is above 0, end with: `<n> installed repo(s) not
 in your host list: run sdlc.py hosts in a terminal to see them and add or exclude each.` When
 `hosts.read.at.local` is above 0, end with: `<n> host repo(s) read at their local base: run sdlc.py hosts --fetch in a terminal before the next retrospective to read them at their remote's.` When
 `harness.state` is `unmeasured`, end with: `No Claude Code snapshot: run sdlc.py harness in a
@@ -626,6 +618,6 @@ Then stop.
   are written in this skill's own words, and a line of evidence goes in only when the human
   approves that line at the WAIT. Evidence can hold what a host's users did. The same holds for
   `hosts`: its figures are cited in this skill's words, never a host named.
-- Editing or deleting a test: the pruning pass is a seed, and pruning is a later change.
+- Editing or deleting a test: `/sdlc:survey` reads the tests, and pruning is a later change.
 - Opening intents, cutting releases, and pushing: the script alone pushes, and only a proposed
   retrospective's own branch.

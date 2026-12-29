@@ -143,7 +143,7 @@ HELP_ORDER = (
     "resolve", "close", "deployed", "pr-check", "sync", "lookup", "config", "readiness", "drift",
     "record", "setup-commit", "reset", "update",
     "uninstall", "context", "unreleased", "release", "publish", "retro", "retro-commit", "tune",
-    "board",
+    "survey", "survey-report", "board",
 )  # fmt: skip
 
 
@@ -390,7 +390,8 @@ CONFIG_KEYS: dict[str, dict[str, object]] = {
         "indicators": [],
         # Host commands each printing a JUnit XML report of the test suite on stdout (run it, `cat`
         # a report the gate left, fetch CI's), run by `retro` from the repo root: the run times
-        # the pruning pass reads. The format, never the runner, is the plugin's.
+        # its Tests table keeps, which `survey` ranks test files by. The format, never the runner,
+        # is the plugin's.
         "test_times": [],
         # The paths that are tests, and docs, when the conventions (`scripts/indicators.py`)
         # misread the host's layout: `dir/` prefixes or globs. Unset, the conventions.
@@ -12429,6 +12430,28 @@ def cli_retro(root: Path, home: Path, args) -> int:
 )
 def cli_tune(root: Path, home: Path, args) -> int:
     return retro.cmd_tune(root)
+
+
+@command(
+    "survey",
+    "the costliest test files and code units the last retrospective report ranks, joined by path "
+    "from git, with /sdlc:survey's question, as JSON; writes nothing and runs no host command",
+    arg("--tests", type=int, default=retro.SURVEY_TESTS, metavar="N", help="at most N test files"),
+    arg("--code", type=int, default=retro.SURVEY_CODE, metavar="N", help="at most N code units"),
+    arg("--unit", help="rank code units by the indicator rows in this unit"),
+    arg("--paths", nargs="+", metavar="PATH", help="only what is under these, as [review] lists"),
+)
+def cli_survey(root: Path, home: Path, args) -> int:
+    return retro.cmd_survey(root, args.tests, args.code, args.unit, args.paths)
+
+
+@command(
+    "survey-report",
+    "a fresh path for /sdlc:survey's report under .sdlc/reports/, which ignores itself; writes "
+    "no report",
+)
+def cli_survey_report(root: Path, home: Path, args) -> int:
+    return retro.cmd_survey_report(root)
 
 
 def cmd_branch_figures(root: Path, branch: str, since: str) -> int:

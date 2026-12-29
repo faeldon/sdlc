@@ -766,3 +766,13 @@ def test_prompt_keys_names_each_prompt_by_its_block() -> None:
     assert indicators.prompt_keys(units, prompt) == [
         "Process > Tests", "Process > Tests", "Process > Ship",
     ]  # fmt: skip
+
+
+@pytest.mark.portable
+def test_code_unit_splits_a_name_at_its_first_double_colon() -> None:
+    """676 R3: `<path>::<symbol>` is a code unit, its symbol whatever follows the first `::`; a
+    name with no path or no symbol on either side is none."""
+    assert indicators.code_unit("src/drafts.py::save") == ("src/drafts.py", "save")
+    assert indicators.code_unit("src/drafts.py::Drafts::save") == ("src/drafts.py", "Drafts::save")
+    for name in ("total", "src/", "src/drafts.py", "::save", "src/drafts.py::", " :: "):
+        assert indicators.code_unit(name) is None, name
