@@ -311,6 +311,145 @@ def test_without_reading_it_lists_by_name_only(tmp_path: Path) -> None:
     assert (rec["id"], rec["impact"], rec["problems"]) == ("002", "", [])
 
 
+def _read_per_change(home: Path, since: str | None, trunk: str) -> list[dict]:
+    """`closed_changes(read=True)` as it read before 672: three git processes a change. The
+    reference the walk's own reading is compared with (R13)."""
+    span = f"{since}..{trunk}" if since else trunk
+    fmt = "--format=%h%x00%p%x00%cs%x00%cI%x00%aI%x00%s"
+    log = sdlc._git(home, "log", "--first-parent", "--reverse", fmt, span) or ""
+    found = []
+    for line in log.splitlines():
+        close_sha, parent, close_date, close_at, measured_at, subject = (
+            line.split("\x00") + [""] * 5
+        )[:6]
+        prefix = sdlc.CLOSE_PREFIX
+        name = subject[len(prefix) :].strip() if subject.startswith(prefix) else ""
+        if sdlc.DIR_RE.match(name) and parent:
+            text = sdlc._git(home, "show", f"{close_sha}^:{sdlc.work_rel(home)}/{name}/intent.md")
+            rec = sdlc._change_record(name, text, parent, closed=True, read=True)
+            rec["metrics"] = sdlc.metrics.parse_trailers(
+                sdlc._git(home, "show", "-s", "--format=%B", close_sha)
+            )
+            own = sdlc.metrics.parse_trailers(sdlc._git(home, "show", "-s", "--format=%B", parent))
+            rec["findings"], rec["landed"] = (own or {}).get("findings"), None
+            if landed := (own or {}).get("landed"):
+                was = {k: landed[k] for k in ("impact", "proposed") if k in landed}
+                now = {k: sdlc.run_records.impact_now(v) for k, v in was.items()}
+                rec["landed"] = {**landed, **now}
+            found.append({**rec, "close_sha": close_sha, "close_date": close_date,
+                          "close_at": close_at, "measured_at": measured_at})  # fmt: skip
+    return found
+
+
+def _every_shape(root: Path) -> str:
+    """A history holding each shape the walk handles; the change's own commit a `since` cuts."""
+    base = _git(root, "rev-parse", "HEAD")
+    _ship(root, "001-local")
+    _git(root, "rm", "-r", "-q", ".sdlc/work/001-local")
+    _git(root, "commit", "-q", "-m", "Close 001-local", "-m", f"Sdlc-Base: {base}\nSdlc-Mode: x")
+    _ship(root, "002-proposed")
+    _git(root, "commit", "-q", "--amend", "-m", "ship 002-proposed",
+         "-m", "Sdlc-Landed: by=auto impact=major\nSdlc-Findings: total=2 fixed=2")  # fmt: skip
+    _git(root, "rm", "-r", "-q", ".sdlc/work/002-proposed")
+    _git(root, "commit", "-q", "-m", "Close 002-proposed",
+         "-m", "Sdlc-LandedVia: way=pr commits=1\nSdlc-Base: 0000000")  # fmt: skip
+    _git(root, "checkout", "-q", "-b", "003-dropped")
+    (root / "dropped.txt").write_text("never landed\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "work")
+    _git(root, "checkout", "-q", "main")
+    _git(root, "merge", "-q", "-s", "ours", "--no-ff", "-m", "Drop 003-dropped", "003-dropped")
+    _close(root, "004-no-base")
+    (root / "work" / "005-old-layout").mkdir(parents=True)
+    (root / "work" / "005-old-layout" / "intent.md").write_text(
+        INTENT.format(id="005", slug="old-layout", impact="impact: patch\n", title="old"), "utf-8"
+    )
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "ship 005-old-layout")
+    _git(root, "rm", "-r", "-q", "work")
+    _git(root, "commit", "-q", "-m", "Close 005-old-layout")
+    _ship(root, "006-left-the-folder")
+    _git(root, "commit", "-q", "--allow-empty", "-m", "Close 006-left-the-folder")
+    _ship(root, "007-odd-body")
+    _git(root, "commit", "-q", "--amend", "-m", "ship 007-odd-body", "-m",
+         "Sdlc-Findings: total=1 fixed=1")  # fmt: skip
+    cut = _git(root, "rev-parse", "HEAD")
+    _git(root, "rm", "-r", "-q", ".sdlc/work/007-odd-body")
+    odd = "a \x1e mark\n0123abc\x1e0123abc\x1e2026-10-02\x1eClose 099-fake\n\nSdlc-Mode: odd"
+    _git(root, "commit", "-q", "-m", "Close 007-odd-body", "-m", odd)
+    return cut
+
+
+def test_the_walk_reads_each_change_as_it_did_one_by_one(tmp_path: Path) -> None:
+    """672 R13: the bodies from the walk's own log and the intents in one batch give, record for
+    record, what three reads a change gave, over every shape the walk handles: a local close, one
+    through a pull request, a drop, no `Sdlc-Base`, the old layout, a close that left the folder,
+    a body holding a separator and a log-shaped line, and a `since` that cuts a change's commit."""
+    root = _repo(tmp_path)
+    cut = _every_shape(root)
+    for since in (None, "v0.4.2", cut):
+        got = sdlc.closed_changes(root, since, "main")
+        assert got == _read_per_change(root, since, "main"), since
+    names = [r["name"] for r in sdlc.closed_changes(root, None, "main")]
+    assert names == ["001-local", "002-proposed", "004-no-base", "005-old-layout",
+                     "006-left-the-folder", "007-odd-body"]  # fmt: skip
+    [odd] = sdlc.closed_changes(root, cut, "main")
+    assert odd["metrics"]["mode"] == "odd" and odd["impact"] == "patch"
+    assert odd["findings"] == {"total": 1, "fixed": 1}, "the cut commit's body is read"
+
+
+def _git_argvs(monkeypatch) -> list[tuple[str, ...]]:
+    ran: list[tuple[str, ...]] = []
+    real = subprocess.run
+
+    def run(argv, *a, **k):
+        if argv and argv[0] == "git":
+            ran.append(tuple(argv[3:]))
+        return real(argv, *a, **k)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    return ran
+
+
+def test_the_walk_starts_the_same_processes_however_many_changes(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """672 R14: `read=True` starts at most two git processes, three when `since` cuts a change's
+    own commit, whatever the number of changes; `read=False` one `log`, as it was."""
+    counts = []
+    for n in (2, 5):
+        (tmp_path / str(n)).mkdir()
+        root = _repo(tmp_path / str(n))
+        for i in range(1, n + 1):
+            _close(root, f"{i:03d}-change-{i}")
+        cut = _git(root, "rev-parse", "HEAD~3")
+        with monkeypatch.context() as m:
+            ran = _git_argvs(m)
+            assert len(sdlc.closed_changes(root, None, "main")) == n
+            whole = len(ran)
+            sdlc.closed_changes(root, cut, "main")
+            counts.append((whole, len(ran) - whole))
+            del ran[:]
+            sdlc.closed_changes(root, None, "main", read=False)
+            assert ran == [("log", "--first-parent", "--reverse",
+                            "--format=%h%x00%p%x00%cs%x00%cI%x00%aI%x00%s", "main")]  # fmt: skip
+    assert counts[0] == counts[1] and counts[0][0] <= 2 and counts[0][1] <= 3, counts
+
+
+def test_a_read_record_s_paths_read_no_body(tmp_path: Path, monkeypatch) -> None:
+    """672 R15: `change_paths()` on a record `closed_changes()` read takes the `Close` commit's
+    trailers from its `metrics`, and runs no `show -s`; one with none reads the body as before."""
+    root = _repo(tmp_path)
+    _every_shape(root)
+    recs = sdlc.closed_changes(root, None, "main")
+    ran = _git_argvs(monkeypatch)
+    paths = {r["name"]: sdlc.change_paths(root, r) for r in recs}
+    bodies = [a for a in ran if a[:2] == ("show", "-s")]
+    assert len(bodies) == sum(r["metrics"] is None for r in recs) > 0, bodies
+    assert paths["001-local"] == [".sdlc/work/001-local/intent.md", "local.txt"]
+    assert paths["002-proposed"] == [".sdlc/work/002-proposed/intent.md", "proposed.txt"]
+
+
 def test_with_nothing_configured_it_still_lists_and_says_what_to_set(tmp_path: Path) -> None:
     root = _repo(tmp_path, config="")
     _close(root, "002-reopen-drafts", "patch")

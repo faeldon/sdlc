@@ -345,10 +345,10 @@ def _another_session_writes(monkeypatch, text) -> None:
     `/sdlc:idea` writes the main checkout's register there, before its `inbox-commit`."""
     real = sdlc.closing.measure_change
 
-    def measure(main, branch, cfg):
+    def measure(main, branch, cfg, *kept):
         reg = main / INBOX
         reg.write_bytes(text(reg.read_bytes()))
-        return real(main, branch, cfg)
+        return real(main, branch, cfg, *kept)
 
     monkeypatch.setattr(sdlc.closing, "measure_change", measure)
 
@@ -393,8 +393,8 @@ def test_close_leaves_a_register_it_cannot_merge_into_and_says_why(
         _another_session_writes(monkeypatch, lambda b: b + b"\n" + LATE.encode("utf-8"))
         real = sdlc.closing._branch_register_plan
 
-        def racing(main, branch, at=None):
-            plan = real(main, branch, at)
+        def racing(main, branch, at=None, kept=None):
+            plan = real(main, branch, at, kept)
             if at is None:  # close's plan on the working copy: a third edit lands after its read
                 reg = main / INBOX
                 reg.write_bytes(reg.read_bytes() + b"\nThe other session, still typing.\n")
@@ -485,6 +485,83 @@ def test_close_removes_the_notes_of_what_it_retires(tmp_path, capsys, monkeypatc
     else:
         assert left == ["2026-10-01-1"] and out.get("notes_removed", []) == ids
         assert not {"notes_removed", "notes_failed"} & set(out) or case == "landed"
+
+
+# ---------------------------------------------------------------- 672 R1–R3: read once
+
+
+def _reads(monkeypatch) -> list[str | None]:
+    """Each `register_file.read()` from here on, by the commit it was asked for."""
+    seen: list[str | None] = []
+    real = sdlc.register_file.read
+
+    def read(root, at=None):
+        seen.append(at)
+        return real(root, at)
+
+    monkeypatch.setattr(sdlc.register_file, "read", read)
+    return seen
+
+
+@pytest.mark.parametrize("at", ["main", None])
+def test_register_plan_reads_the_register_once(tmp_path, monkeypatch, at) -> None:
+    """672 R1: with the file backend, one `register_plan()` reads the register once, at a commit
+    and in the working copy, and plans what `plan()` planned on the same register."""
+    root = _repo(tmp_path)
+    intent = "---\nid: 001\nidea: 2026-10-01-2\nfixes: [2026-10-01-4]\n---\n"
+    held = sdlc.held_entries(f"# t\n\n{_entry('2026-10-02-1', 'Page the drafts')}")
+    edits = sdlc.register_edits(
+        retire=dict.fromkeys(["2026-10-01-2", "2026-10-01-4"]), file=held["ids"],
+        chunks=held["chunks"],
+    )  # fmt: skip
+    expected = sdlc.register_file.plan(root, edits, at, landing=True)
+    seen = _reads(monkeypatch)
+    plan = sdlc.closing.register_plan(root, intent, held, at)
+    assert seen == [at], seen
+    for key in ("file", "gone", "skipped", "clash", "before", "after", "path", "was", "text"):
+        assert plan[key] == expected[key], key
+    assert plan["retired_ids"] == expected["retire"] == ["2026-10-01-2", "2026-10-01-4"]
+
+
+def test_another_backend_is_still_read_then_planned(tmp_path, monkeypatch) -> None:
+    """672 R2: a backend other than the file's is reached as before, `read` then `plan`."""
+    root = _repo(tmp_path)
+    kept = _Kept()
+    monkeypatch.setattr(sdlc, "register_of", lambda where: kept)
+    sdlc.closing.register_plan(root, "", sdlc.held_entries(""), "main")
+    assert kept.calls == ["read", "plan"]
+
+
+@pytest.mark.parametrize("clash", [False, True])
+def test_pr_register_plans_once_with_no_clash(tmp_path, monkeypatch, clash) -> None:
+    """672 R3: `_pr_register()` plans once when no held entry is renamed, and again only after
+    renaming one, returning what it returned before either way."""
+    root = _repo(tmp_path)
+    tree, folder = _open(root, "reopen", "2026-10-01-2")
+    held_id = "2026-10-01-1" if clash else "2026-10-02-1"
+    _held(folder, _entry(held_id, "Page the drafts"))
+    _ship(root, tree, folder)
+    at = _git(root, "rev-parse", "main")
+    c = SimpleNamespace(main=root, branch=folder.name)
+    calls: list[dict] = []
+    real = sdlc.closing.register_plan
+
+    def spy(main, intent, held, when=None):
+        calls.append(held)
+        return real(main, intent, held, when)
+
+    monkeypatch.setattr(sdlc.closing, "register_plan", spy)
+    plan, renamed = sdlc.closing._pr_register(c, at)
+    assert len(calls) == (2 if clash else 1), calls
+    assert bool(renamed) == clash, renamed
+    monkeypatch.setattr(sdlc.closing, "register_plan", real)
+    assert plan == real(root, _git(tree, "show", "HEAD:" + _rel(folder, "intent.md")), calls[-1],
+                        at)  # fmt: skip
+    assert plan["clash"] == [] and plan["refusals"] == []
+
+
+def _rel(folder: Path, name: str) -> str:
+    return f".sdlc/work/{folder.name}/{name}"
 
 
 # ---------------------------------------------------------------- 553 R13: another backend

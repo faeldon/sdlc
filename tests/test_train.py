@@ -161,10 +161,10 @@ def test_close_holds_the_lock_from_its_merge_to_its_close(tmp_path, capsys, monk
     paused, go = threading.Event(), threading.Event()
     real = sdlc.closing.measure_change
 
-    def pausing(main, branch, cfg):
+    def pausing(main, branch, cfg, *kept):
         paused.set()  # just after the merge, before the Close commit
         assert go.wait(10)
-        return real(main, branch, cfg)
+        return real(main, branch, cfg, *kept)
 
     monkeypatch.setattr(sdlc.closing, "measure_change", pausing)
     results: dict = {}

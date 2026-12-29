@@ -2541,6 +2541,41 @@ def test_a_check_writes_no_ref(tmp_path, gh, capsys) -> None:
     assert code == 0 and _base_refs(root) == []
 
 
+def test_delete_branch_lists_its_refs_in_one_reading(tmp_path, monkeypatch) -> None:
+    """672 R4: the change's start ref and its resolve refs are listed by one `for-each-ref`, and
+    each listed one goes; a sibling branch whose name extends this one's keeps its own."""
+    from types import SimpleNamespace
+
+    root = _repo(tmp_path, github=False)
+    tip = _git(root, "rev-parse", "main")
+    branch, sibling = "001-reopen", "001-reopen-more"
+    _git(root, "branch", branch)
+    _git(root, "branch", sibling)
+    mine = [f"refs/sdlc/base/{branch}", f"refs/sdlc/start/{branch}", f"refs/sdlc/end/{branch}"]
+    theirs = [f"refs/sdlc/base/{sibling}", f"refs/sdlc/start/{sibling}"]
+    for ref in (*mine, *theirs):
+        _git(root, "update-ref", ref, tip)
+    c = SimpleNamespace(main=root, branch=branch, start=sdlc.BASE_REF + branch, report={},
+                        tidy=False, apart=False, entry=None, trunk="main")  # fmt: skip
+    ran: list[tuple[str, ...]] = []
+    real = subprocess.run
+
+    def run(argv, *a, **k):
+        if argv and argv[0] == "git":
+            ran.append(tuple(argv[3:]))
+        return real(argv, *a, **k)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert sdlc.closing._step_delete_branch(c) is None
+    monkeypatch.setattr(subprocess, "run", real)
+    left = _git(root, "for-each-ref", "--format=%(refname)", "refs/sdlc/").splitlines()
+    assert sorted(left) == sorted(theirs), left
+    assert _git(root, "branch", "--list", branch) == "" and sibling in _git(root, "branch")
+    assert [a[0] for a in ran].count("for-each-ref") == 1, ran
+    assert not [a for a in ran if a[0] == "rev-parse"], ran
+    assert c.report == {}
+
+
 def test_a_first_commit_without_the_folder_reaches_and_counts(
     tmp_path, gh, capsys, handoffs, monkeypatch
 ) -> None:
@@ -3800,3 +3835,111 @@ def test_a_drop_s_reason_is_read_from_a_member_s_comment_alone(tmp_path, gh) -> 
     assert sdlc.issue_drop(issue)["reason"] == "The drafts it reopens are gone."
     untrusted = {**issue, "comments": issue["comments"][:1]}
     assert sdlc.issue_drop(untrusted)["reason"] == ""
+
+
+# ---------------------------------------------------------------- the folder read once (672)
+
+HELD = "# held\n\n## [2026-10-02-1] [idea] Page the drafts\n\nCarried forward.\n"
+
+
+def _named_runs(monkeypatch, name: str) -> list[tuple[str, ...]]:
+    """Each git process from here on whose argv names a file of change `name`'s folder."""
+    ran: list[tuple[str, ...]] = []
+    real = subprocess.run
+
+    def run(argv, *a, **k):
+        if argv and argv[0] == "git" and any(f"/{name}/" in str(x) for x in argv):
+            ran.append(tuple(str(x) for x in argv[3:]))
+        return real(argv, *a, **k)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    return ran
+
+
+def test_close_reads_its_intent_and_entries_once_after_the_merge(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """672 R17: over one local close, the change's `intent.md` and `entries.md` are each read at
+    most twice: by the branch's name before the lock (the refusals), and once at the commit
+    `_step_verify()` read; every later reader takes that text."""
+    root = _repo(tmp_path, github=False)
+    name = _shipped(root, extra={"entries.md": HELD})
+    tip = _git(root, "rev-parse", f"refs/heads/{name}")
+    ran = _named_runs(monkeypatch, name)
+    code, out = _close(root, capsys, "001")
+    assert code == 0, out
+    for file in ("intent.md", sdlc.ENTRIES):
+        reads = [a for a in ran if a[0] == "show" and a[-1].endswith(f"/{name}/{file}")]
+        assert len(reads) <= 2, (file, reads)
+        assert any(a[-1].startswith(f"{tip}:") for a in reads), (file, reads)
+    assert "2026-10-02-1" in (root / ".sdlc" / "work" / "inbox.md").read_text(encoding="utf-8")
+
+
+def test_close_s_own_moments_stay_their_own_reads(tmp_path, capsys, monkeypatch) -> None:
+    """672 R18: the base branch's tip read as `before`, the read that feeds the start ref, and the
+    register at `HEAD` under the lock each run once in one close, none taken from a read before."""
+    import traceback
+
+    root = _repo(tmp_path, github=False)
+    name = _shipped(root, extra={"entries.md": HELD})
+    ran: list[tuple[frozenset, tuple[str, ...]]] = []
+    real = subprocess.run
+    closing_py = str(ROOT / "scripts" / "closing.py")
+
+    def run(argv, *a, **k):
+        if argv and argv[0] == "git":
+            under = frozenset(f.name for f in traceback.extract_stack() if f.filename == closing_py)
+            ran.append((under, tuple(str(x) for x in argv[3:])))
+        return real(argv, *a, **k)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    code, out = _close(root, capsys, "001")
+    assert code == 0, out
+
+    def count(step: str, argv: tuple[str, ...]) -> int:
+        return sum(step in under and args == argv for under, args in ran)
+
+    assert count("_run_close_steps", ("rev-parse", "main")) == 1, "before"
+    assert count("_close_preview", ("rev-parse", "--verify", "-q", "main")) == 1, "the start's tip"
+    assert count("_close_commit", ("show", "HEAD:.sdlc/work/inbox.md")) == 1, "under the lock"
+    assert name in _git(root, "log", "-1", "--format=%s")
+
+
+def _same_shipped(where: Path, monkeypatch) -> Path:
+    """A repo with one change shipped, its every commit dated alike, so two built this way hold
+    the same commits."""
+    where.mkdir()
+    with monkeypatch.context() as m:
+        for key in ("GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"):
+            m.setenv(key, "2026-10-02T12:00:00+00:00")
+        root = _repo(where, github=False)
+        _config(root, "[metrics]\ntranscripts = false\n")
+        _git(root, "add", "-A")
+        _git(root, "commit", "-q", "-m", "config")
+        _shipped(root, extra={"entries.md": HELD})
+    return root
+
+
+def test_the_kept_reads_change_no_byte_of_the_close_commit(tmp_path, capsys, monkeypatch) -> None:
+    """672 R19: the same change closed in two like repos, once with the kept reads and once with
+    each read by the branch's name, as before, gives the same `Close` message and tree."""
+
+    class Fixed(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 10, 3, 9, 0, tzinfo=UTC)
+
+    monkeypatch.setattr(sdlc.closing, "datetime", Fixed)
+    made = []
+    for kept in (True, False):
+        root = _same_shipped(tmp_path / str(kept), monkeypatch)
+        with monkeypatch.context() as m:
+            m.chdir(root)
+            if not kept:
+                m.setattr(sdlc.closing, "_kept", sdlc.closing._read_by_name)
+            code, out = _close(root, capsys, "001")
+        assert code == 0, out
+        made.append((_git(root, "log", "-1", "--format=%B", "main"),
+                     _git(root, "rev-parse", "main^{tree}")))  # fmt: skip
+    assert made[0][0].startswith("Close ") and "Sdlc-" in made[0][0]
+    assert made[0] == made[1]

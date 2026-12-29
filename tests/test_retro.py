@@ -2168,6 +2168,86 @@ def test_a_change_carries_the_first_release_that_holds_it(tmp_path: Path) -> Non
     assert [c["release"] for c in _retro(root)["changes"]] == ["v1.0.0", "v1.1.0"]
 
 
+def _release_of_by_contains(home: Path, cfg: dict, sha: str, rec: dict | None = None):
+    """`retro._release_of()` as it read before 672, by `tag --contains`: the reference (R16)."""
+    patterns = sdlc.release_tag_patterns(cfg)
+    globs = list(dict.fromkeys(p["glob"] for p in patterns))
+    tags = sdlc._git(home, "tag", "--contains", sha, "--list", *globs, "--sort=creatordate")
+    mine = None
+    units = sdlc.named_units(cfg)
+    if units and rec is not None:
+        paths = sdlc.change_paths(home, rec)
+        mine = {u["name"] for u in units if sdlc.risk_paths(paths, u["paths"])}
+    for tag in (tags or "").splitlines():
+        unit = sdlc._tag_unit(patterns, tag)
+        if unit is not False and (mine is None or unit in mine):
+            return tag
+    return None
+
+
+UNIT_CONFIG = """\
+[release]
+tag = "{name}/v{version}"
+
+[[release.unit]]
+name = "reader"
+paths = ["reader/"]
+
+[[release.unit]]
+name = "writer"
+paths = ["writer/"]
+"""
+
+
+def _tagged_releases(root: Path, shape: str) -> None:
+    """Two releases on the base branch's line and a change after the last tag; with `off-line`,
+    a release tag on a branch the base never merged; with `units`, a tag per unit."""
+    units = shape == "units"
+    if units:
+        (root / ".sdlc").mkdir(exist_ok=True)
+        (root / ".sdlc" / "config.toml").write_text(UNIT_CONFIG, encoding="utf-8")
+        _git(root, "add", "-A")
+        _git(root, "commit", "-q", "-m", "units")
+    tag = (lambda u, v: f"{u}/v{v}") if units else (lambda u, v: f"v{v}")
+    _close(root, "001-a", files=("reader/a.txt",), closed="2026-10-02")
+    _git(root, "tag", "-a", tag("reader", "1.0.0"), "-m", "one", when="2026-10-03T12:00:00")
+    _close(root, "002-b", files=("writer/b.txt",), closed="2026-10-04")
+    _close(root, "003-c", files=("reader/c.txt",), closed="2026-10-05")
+    if shape == "off-line":
+        _git(root, "checkout", "-q", "-b", "side", "HEAD~2")
+        (root / "side.txt").write_text("side\n", encoding="utf-8")
+        _git(root, "add", "-A")
+        _git(root, "commit", "-q", "-m", "side", when="2026-10-05T13:00:00")
+        _git(root, "tag", "v1.0.5")
+        _git(root, "checkout", "-q", "main")
+    _git(root, "tag", tag("writer", "1.1.0"), when="2026-10-06T12:00:00")
+    if units:
+        _git(root, "tag", "-a", tag("reader", "1.1.0"), "-m", "two", when="2026-10-06T13:00:00")
+    _close(root, "004-d", files=("reader/d.txt",), closed="2026-10-07")
+
+
+@pytest.mark.parametrize("shape", ["line", "off-line", "units"])
+def test_a_release_is_placed_by_its_position_on_the_line(
+    tmp_path: Path, monkeypatch, shape: str
+) -> None:
+    """672 R16: `_release_of()` gives, change by change, what `tag --contains` gave, and asks
+    `tag --contains` only when a release tag is off the base branch's first-parent line."""
+    root = _repo(tmp_path)
+    _tagged_releases(root, shape)
+    cfg = sdlc.load_config(root)[0]
+    recs = sdlc.closed_changes(root, None, "main")
+    expected = [(_release_of_by_contains(root, cfg, r["sha"], r),
+                 _release_of_by_contains(root, cfg, r["sha"])) for r in recs]  # fmt: skip
+    ran = _git_runs(monkeypatch)
+    got = [(sdlc.retro._release_of(root, cfg, r["sha"], r),
+            sdlc.retro._release_of(root, cfg, r["sha"])) for r in recs]  # fmt: skip
+    assert got == expected
+    assert expected[-1] == (None, None), "a change after the last tag"
+    assert len({e for e in expected if e[0]}) >= 2, expected
+    contains = [a for a in ran if "--contains" in a]
+    assert bool(contains) == (shape == "off-line"), contains
+
+
 # ---------------------------------------------------------------- evidence
 
 
@@ -8406,13 +8486,18 @@ def _memo_window(root: Path, n: int) -> None:
 
 
 def _git_runs(monkeypatch) -> list[tuple[str, ...]]:
-    """Every git process started from here on, its argv, as `subprocess.run` is asked for it."""
+    """Every git process started from here on, its argv, as `subprocess.run` is asked for it, and
+    after it, for a run given stdin, one more item, `<stdin>` and that input (672 R11), so a
+    stdin-fed read repeats only when its argv and its input both do."""
     ran: list[tuple[str, ...]] = []
     real = subprocess.run
 
     def run(argv, *args, **kwargs):
         if argv and argv[0] == "git":
-            ran.append(tuple(argv))
+            given = kwargs.get("input")
+            if isinstance(given, bytes):
+                given = given.decode("utf-8", "replace")
+            ran.append((*argv, *(() if given is None else (f"<stdin>{given}",))))
         return real(argv, *args, **kwargs)
 
     monkeypatch.setattr(subprocess, "run", run)
@@ -8440,6 +8525,86 @@ def test_a_read_outside_retro_is_never_kept(tmp_path: Path, monkeypatch) -> None
     assert sdlc._GIT_MEMO is None
     sdlc._git(root, "rev-parse", "HEAD")
     assert len(ran) == 6
+
+
+BLOBS = {
+    "crlf.md": b"one\r\ntwo\r\n",
+    "cr.md": b"one\rtwo\r",
+    "empty.md": b"",
+    "blank.md": b"  \n\t\r\n",
+    "big.md": b"x" * 70_000 + b"\r\nend\n",
+    "header.md": b"0123456789012345678901234567890123456789 blob 5\nhello\n missing\n",
+    "dir/inner.md": b"inside\n",
+}
+
+
+def _blob_git(root: Path, *args: str) -> str:
+    """git in `root`, its output read as UTF-8 on every platform."""
+    out = subprocess.run(
+        ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t",
+         "-c", "core.autocrlf=false", *args],
+        capture_output=True, encoding="utf-8", check=True,
+    )  # fmt: skip
+    return out.stdout.strip()
+
+
+def _blob_repo(tmp_path: Path) -> tuple[Path, str]:
+    """A repo whose one commit holds each of `BLOBS`, byte for byte; it and its sha."""
+    root = tmp_path / "blobs"
+    root.mkdir()
+    _blob_git(root, "init", "-q")
+    for rel, data in BLOBS.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_bytes(data)
+    _blob_git(root, "add", "-A")
+    _blob_git(root, "commit", "-q", "-m", "blobs")
+    return root, _blob_git(root, "rev-parse", "HEAD")
+
+
+@pytest.mark.portable
+def test_the_batch_reader_reads_as_show_does(tmp_path: Path) -> None:
+    """672 R5: `_blobs()` gives each spec the text `_git(root, "show", spec)` gives: line endings
+    read as text mode reads them, stripped, a tree listed, None for what isn't there; and raises
+    on a blob that isn't UTF-8, as `_git()` does."""
+    root, sha = _blob_repo(tmp_path)
+    specs = [f"{sha}:{rel}" for rel in BLOBS]
+    specs += [f"{sha}:dir", f"{sha}:no-such.md", f"{'0' * 40}:crlf.md", "HEAD:crlf.md"]
+    got = sdlc._blobs(root, specs)
+    assert list(got) == specs
+    for spec in specs:
+        assert got[spec] == sdlc._git(root, "show", spec), spec
+    assert got[f"{sha}:crlf.md"] == "one\ntwo" and got[f"{sha}:no-such.md"] is None
+    assert got[f"{sha}:empty.md"] == "" and got[f"{sha}:dir"].endswith("inner.md")
+    assert sdlc._blobs(root, []) == {}
+    (root / "latin.md").write_bytes("caf\xe9\n".encode("latin-1"))
+    _blob_git(root, "add", "-A")
+    _blob_git(root, "commit", "-q", "-m", "latin")
+    with pytest.raises(UnicodeDecodeError):
+        sdlc._git(root, "show", "HEAD:latin.md")
+    with pytest.raises(UnicodeDecodeError):
+        sdlc._blobs(root, ["HEAD:latin.md"])
+
+
+def test_the_batch_reader_keeps_its_answers_in_the_memo(tmp_path: Path, monkeypatch) -> None:
+    """672 R6: inside a memo a spec is asked of git once, and only the specs not kept yet are
+    asked; outside one every call runs; a write empties what it kept."""
+    root, sha = _blob_repo(tmp_path)
+    specs = [f"{sha}:crlf.md", f"{sha}:cr.md"]
+    ran = _git_runs(monkeypatch)
+    sdlc._blobs(root, specs)
+    sdlc._blobs(root, specs)
+    assert len(ran) == 2 and sdlc._GIT_MEMO is None
+    with sdlc.git_memo():
+        sdlc._blobs(root, specs)
+        sdlc._blobs(root, specs)
+        assert len(ran) == 3, ran
+        sdlc._blobs(root, [*specs, f"{sha}:empty.md"])
+        assert len(ran) == 4 and ran[-1][-1] == f"<stdin>{sha}:empty.md\n", "only the new one"
+        sdlc._git(root, "tag", "kept-nothing")
+        sdlc._blobs(root, specs)
+        assert len(ran) == 6, "a write empties the memo"
+    assert [a[3:5] for a in ran if "cat-file" in a] == [("cat-file", "--batch")] * 5
+    assert sdlc._git_class(("cat-file", "--batch")) == "keep"
 
 
 @pytest.mark.parametrize("entry", ["retro", "retro_report", "retro_insights"])
@@ -8568,9 +8733,126 @@ def test_the_memo_changes_no_figure(tmp_path: Path, monkeypatch) -> None:
     assert with_memo[1] == without[1]
 
 
-# The git processes each further factory change may add to one `retro()`: the after-profile's
-# per-change count in the change's notes (429 R10, R14), below the before-profile's 53.
-GIT_PER_CHANGE = 42
+def _window_with(root: Path, shape: str) -> None:
+    """`_memo_window` with one more shape on it: a dropped change, a Tier 2 spec written by hand,
+    or a previous retrospective's window before it."""
+    if shape == "previous":
+        _close(root, "001-before", closed="2026-09-20")
+        _record(root, "2026-09-25")
+    _memo_window(root, 2)
+    if shape == "dropped":
+        _drop(
+            root, "010-not-needed", texts={".sdlc/work/010-not-needed/findings.md": MEMO_FINDINGS}
+        )
+    if shape == "hand-spec":
+        text = INTENT.format(id="011", slug="hand-spec", tier=2, impact="patch",
+                             created="2026-10-01", title="hand spec")  # fmt: skip
+        _close(root, "011-hand-spec", tier=2, intent=text,
+               texts={".sdlc/work/011-hand-spec/spec.md": SPEC_DRAFT})  # fmt: skip
+
+
+@pytest.mark.parametrize("shape", ["memo", "dropped", "hand-spec", "previous"])
+def test_the_batch_reader_changes_no_figure(tmp_path: Path, monkeypatch, shape: str) -> None:
+    """672 R10: the same window read with the batch reader and with each spec read alone by
+    `_git(root, "show", spec)` gives an equal dict and the same report, byte for byte."""
+    root = _repo(tmp_path)
+    _window_with(root, shape)
+    cfg = sdlc.load_config(root)[0]
+    batched = (_retro(root), sdlc.retro.retro_report(root, cfg, date(2026, 10, 24)))
+    alone = lambda home, specs: {s: sdlc._git(home, "show", s) for s in specs}  # noqa: E731
+    monkeypatch.setattr(sdlc, "_blobs", alone)
+    shown = (_retro(root), sdlc.retro.retro_report(root, cfg, date(2026, 10, 24)))
+    assert batched[0] == shown[0]
+    assert batched[1] == shown[1]
+    assert batched[0]["bugs"]["escapes"][0]["named"] == 1, "the fixture reaches the escapes"
+
+
+def _batches(ran: list[tuple[str, ...]]) -> list[list[str]]:
+    """The specs each `cat-file --batch` in `ran` was given."""
+    return [a[-1].removeprefix("<stdin>").splitlines() for a in ran if a[3:5] == ("cat-file",
+            "--batch")]  # fmt: skip
+
+
+def test_a_change_s_records_are_read_in_one_batch(tmp_path: Path, monkeypatch) -> None:
+    """672 R7: over `_memo_window`, no fixed record path is read by its own `git show`; each
+    change's fixed records at its commit are asked in at most one `cat-file --batch`, and no
+    record is asked twice. A path no fixed name gives (a round's report, a listing found) is
+    asked alone."""
+    root = _repo(tmp_path)
+    _memo_window(root, 3)
+    ran = _git_runs(monkeypatch)
+    _retro(root)
+    fixed = sdlc.retro._record_paths()
+    folder = re.compile(r"^([0-9a-f]{7,64}):\.sdlc/work/([^/]+)/(.+)$")
+    shown = [m for a in ran if a[3:4] == ("show",) and (m := folder.match(a[-1]))]
+    assert not [m.group(0) for m in shown if m.group(3) in fixed]
+    per: Counter = Counter()
+    asked: Counter = Counter()
+    for specs in _batches(ran):
+        found = [m for s in specs if (m := folder.match(s))]
+        asked.update(m.group(0) for m in found)
+        per.update({m.groups()[:2] for m in found if m.group(3) in fixed})
+    assert per and max(per.values()) == 1, per
+    assert {name for _, name in per} >= {"001-draft-part0", "002-draft-part1", "003-draft-part2"}
+    assert max(asked.values()) == 1, [s for s, n in asked.items() if n > 1]
+
+
+def test_every_path_a_record_reader_shows_is_in_the_batch() -> None:
+    """672 R8: each path constant `run_records.py` passes to `show()` is one `_records_at()`
+    reads in its batch, so none goes back to a process of its own; but the never-ran record,
+    which no code outside `run_records.py` may name (490 R4) and nothing writes since 642."""
+    import ast
+
+    tree = ast.parse((ROOT / "scripts" / "run_records.py").read_text(encoding="utf-8"))
+    named = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "show" and node.args:
+            arg = node.args[0]
+            if isinstance(arg, ast.Call) and isinstance(arg.func, ast.Attribute):
+                arg = arg.func.value  # `NAME.as_posix()`
+            if isinstance(arg, ast.Name) and arg.id.isupper():
+                named.add(arg.id)
+    assert len(named) >= 10, named
+    assert named - set(sdlc.retro.RECORD_NAMES) == {"NEVER_RAN"}
+    paths = sdlc.retro._record_paths()
+    assert sdlc.FINDINGS in paths and len(paths) == len(set(paths))
+
+
+def test_the_rules_are_read_in_one_batch(tmp_path: Path, monkeypatch) -> None:
+    """672 R9: `_rules()` reads every kind's paths at the base branch and at the start in one
+    `cat-file --batch`, and runs no `git show`."""
+    root = _repo(tmp_path)
+    (root / ".sdlc").mkdir(exist_ok=True)
+    (root / ".sdlc" / "REVIEW.md").write_text("# Review\n\n## Checks\n\n- **One.** a.\n", "utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "review")
+    start = _git(root, "rev-parse", "HEAD")
+    cfg = sdlc.load_config(root)[0]
+    ran = _git_runs(monkeypatch)
+    rows = sdlc.retro._rules(root, cfg, start)
+    assert [a for a in ran if a[3:4] == ("show",)] == []
+    assert len(_batches(ran)) == 1, ran
+    assert rows[0]["kind"] == "review_bullets" and rows[0]["at_end"] == rows[0]["at_start"] == 1
+
+
+def test_the_recorder_sees_a_repeated_batch_with_the_memo_off(tmp_path: Path, monkeypatch) -> None:
+    """672 R11: the control for `test_a_retrospective_repeats_no_kept_read`: with no memo, the
+    recorder counts a retrospective's identical batches as repeats, argv and input both, and two
+    batches of other specs as two reads."""
+    root = _repo(tmp_path)
+    _memo_window(root, 3)
+    monkeypatch.setattr(sdlc, "git_memo", contextlib.nullcontext)
+    ran = _git_runs(monkeypatch)
+    _retro(root)
+    batches = Counter(argv[2:] for argv in ran if argv[3:5] == ("cat-file", "--batch"))
+    assert max(batches.values()) > 1, "a batch the memo would keep ran again"
+    assert len(batches) > 1, "batches of other specs are told apart"
+
+
+# The git processes each further factory change may add to one `retro()`: 16, as 672 measured it
+# on these windows once a change's records are one batch and the walk reads no body alone (R12),
+# down from 429's 42 (R10, R14). Never raised.
+GIT_PER_CHANGE = 16
 
 
 def test_git_reads_grow_by_at_most_the_bound_per_change(tmp_path: Path, monkeypatch) -> None:

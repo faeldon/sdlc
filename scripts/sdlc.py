@@ -1130,8 +1130,9 @@ def repo_root() -> Path:
         return Path.cwd()
 
 
-# What git has been asked while `git_memo()` holds it open, keyed by root and argv (429 R11), else
-# None. Opened only by `retro.py`'s `retro()`, `retro_report()`, `retro_insights()` and `tune()`.
+# What git has been asked while `git_memo()` holds it open, keyed by root and argv (429 R11), and
+# `_blobs()`'s answers by root and spec (672 R6), else None. Opened only by `retro.py`'s
+# `retro()`, `retro_report()`, `retro_insights()` and `tune()`.
 _GIT_MEMO: dict | None = None
 # The git verbs whose answer depends on refs and objects alone, which the memo keeps; and those
 # that read the working tree or the index, which it never keeps. Copies of `factory.py`'s.
@@ -1289,6 +1290,67 @@ def _git(root: Path, *args: str) -> str | None:
     if cls == "keep" and memo is not None:
         memo[key] = answer
     return answer
+
+
+def _blobs(root: Path, specs: list[str]) -> dict[str, str | None]:
+    """Each `<rev>:<path>` spec's text, as `_git(root, "show", spec)` gives it, read in one `git
+    cat-file --batch` (672 R5): bytes framed by the size each header gives, decoded strictly, so a
+    blob that isn't UTF-8 raises as `_git()` does, then `\\r\\n` and a lone `\\r` read as `\\n`,
+    as text mode reads them, and stripped. None for a path or revision that isn't there, or a name
+    git finds ambiguous. A spec naming anything but a blob (a tree, which `show` lists), holding a
+    newline, or naming the index (`:<path>`) is read through `_git()` itself. While `git_memo()`
+    is open each answer is kept under a key of its own per spec, one no `_git()` call makes, so a
+    write empties it with the rest, and only the specs not kept yet are asked."""
+    memo = _GIT_MEMO if _main_thread() else None
+    answers: dict[str, str | None] = {}
+    asked: list[str] = []
+    for spec in dict.fromkeys(specs):
+        if memo is not None and (str(root), ("cat-file", "--batch", spec)) in memo:
+            answers[spec] = memo[(str(root), ("cat-file", "--batch", spec))]
+        elif "\n" in spec or spec.startswith(":"):
+            answers[spec] = _git(root, "show", spec)
+        else:
+            asked.append(spec)
+    if asked:
+        for spec, answer in _batch(root, asked).items():
+            answers[spec] = _git(root, "show", spec) if answer is _NOT_A_BLOB else answer
+            if memo is not None:
+                memo[(str(root), ("cat-file", "--batch", spec))] = answers[spec]
+    return {spec: answers[spec] for spec in specs}
+
+
+# `_batch()`'s answer for an object `_blobs()` reads through `show` instead.
+_NOT_A_BLOB = object()
+
+
+def _batch(root: Path, specs: list[str]) -> dict[str, object]:
+    """`_blobs()`'s one `cat-file --batch` over `specs`: each one's decoded text, None for none
+    there, `_NOT_A_BLOB` for another object; None for every spec when git fails."""
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(root), "cat-file", "--batch"],
+            input="".join(f"{s}\n" for s in specs).encode("utf-8"), capture_output=True,
+            env=git_env(),
+        )  # fmt: skip
+    except FileNotFoundError:
+        return dict.fromkeys(specs)
+    if out.returncode:
+        return dict.fromkeys(specs)
+    data, at, found = out.stdout, 0, {}
+    for spec in specs:
+        end = data.find(b"\n", at)
+        header = data[at : end if end >= 0 else len(data)].decode("utf-8", "replace")
+        at = len(data) if end < 0 else end + 1
+        oid, kind, size = (header.rsplit(" ", 2) + ["", "", ""])[:3]
+        if not size.isdigit() or not re.fullmatch(r"[0-9a-f]{40,64}", oid):
+            found[spec] = None  # `<spec> missing` or `<spec> ambiguous`: no body follows
+            continue
+        body, at = data[at : at + int(size)], at + int(size) + 1
+        if kind != "blob":
+            found[spec] = _NOT_A_BLOB
+            continue
+        found[spec] = body.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n").strip()
+    return found
 
 
 def _git_paths(root: Path, *args: str) -> list[str] | None:
@@ -9526,7 +9588,11 @@ def rebasing_branches(
 
 
 def _change_base(
-    main: Path, branch: str, rev: str | None = None, close: str | None = None
+    main: Path,
+    branch: str,
+    rev: str | None = None,
+    close: str | None = None,
+    said: dict | None = None,
 ) -> str | None:
     """Where a change starts: where the base branch was when close merged it, as the `Close`
     commit `close` names says on its `Sdlc-Base:` line, or as close keeps it in `BASE_REF` between
@@ -9534,10 +9600,14 @@ def _change_base(
     misses any commit the change made before its folder; `rev` is the change's own commit once
     its branch is gone, as retro reads it. One landed through a pull request (527) is counted back
     from its `Close` by its own `commits=`: GitHub may have put it on a newer base than the one its
-    `Sdlc-Base:` line names, whose changes aren't its own. None when nothing says."""
-    said: dict = {}
-    if close:
-        said = metrics.parse_trailers(_git(main, "show", "-s", "--format=%B", close)) or {}
+    `Sdlc-Base:` line names, whose changes aren't its own. None when nothing says. `said` is the
+    `Close` commit's trailers as `closed_changes()` parsed them, which spares reading its body
+    (672 R15); with None the body is read."""
+    if not close:
+        said = None
+    elif said is None:
+        said = metrics.parse_trailers(_git(main, "show", "-s", "--format=%B", close))
+    said = said or {}
     via = said.get("landedvia") or {}
     count = via.get("commits") if via.get("way") == "pr" else None
     past = f"{close}~{count + 1}" if isinstance(count, int) else None
@@ -10360,45 +10430,85 @@ def closed_changes(
     close counted the numbers on it: the same moment as a local landing, and the proposal's, not
     GitHub's merge, for one through a pull request; `sha` is the change's own commit. The release
     loop reads it from the last tag, the retrospective from its own boundary. No base branch, no
-    changes."""
+    changes. With `read`, the walk's own log carries each commit's body (`_walk()`), and every
+    intent is read in one batch (672 R13)."""
     if not trunk:
         return []
     span = f"{since}..{trunk}" if since else trunk
-    fmt = "--format=%h%x00%p%x00%cs%x00%cI%x00%aI%x00%s"
-    log = _git(home, "log", "--first-parent", "--reverse", fmt, span) or ""
-    found = []
-    for line in log.splitlines():
-        close_sha, parent, close_date, close_at, measured_at, subject = (
-            line.split("\x00") + [""] * 5
-        )[:6]
+    commits, bodies = _walk(home, span, read)
+    closes = []
+    for close_sha, parent, close_date, close_at, measured_at, subject, full, parents in commits:
         name = subject[len(CLOSE_PREFIX) :].strip() if subject.startswith(CLOSE_PREFIX) else ""
         if DIR_RE.match(name) and parent:
-            at = f"{close_sha}^:{work_rel(home)}/{name}/intent.md"
-            text = _git(home, "show", at) if read else None
-            rec = _change_record(name, text, parent, closed=True, read=read)
-            # What close measured, on its own commit, and what ship's review found and who
-            # landed it (a factory landing's `Sdlc-Landed`), on the change's: all trailers.
-            rec["metrics"] = rec["findings"] = rec["landed"] = None
-            if read:
-                rec["metrics"] = metrics.parse_trailers(
-                    _git(home, "show", "-s", "--format=%B", close_sha)
-                )
-                own = metrics.parse_trailers(_git(home, "show", "-s", "--format=%B", parent))
-                rec["findings"] = (own or {}).get("findings")
-                if landed := (own or {}).get("landed"):
-                    was = {k: landed[k] for k in ("impact", "proposed") if k in landed}
-                    now = {k: run_records.impact_now(v) for k, v in was.items()}
-                    rec["landed"] = {**landed, **now}
-            found.append(
-                {
-                    **rec,
-                    "close_sha": close_sha,
-                    "close_date": close_date,
-                    "close_at": close_at,
-                    "measured_at": measured_at,
-                }
-            )
+            closes.append((name, close_sha, parent, close_date, close_at, measured_at, full,
+                           parents))  # fmt: skip
+    texts: dict[str, str | None] = {}
+    if read:
+        texts = _blobs(home, [f"{c[1]}^:{work_rel(home)}/{c[0]}/intent.md" for c in closes])
+        # A first parent `since` cut is the only one the walk didn't hold.
+        cut = [p[0] for *_, p in closes if len(p) == 1 and p[0] not in bodies]
+        bodies.update(_bodies(home, cut))
+    found = []
+    for name, close_sha, parent, close_date, close_at, measured_at, full, parents in closes:
+        text = texts.get(f"{close_sha}^:{work_rel(home)}/{name}/intent.md")
+        rec = _change_record(name, text, parent, closed=True, read=read)
+        # What close measured, on its own commit, and what ship's review found and who
+        # landed it (a factory landing's `Sdlc-Landed`), on the change's: all trailers.
+        rec["metrics"] = rec["findings"] = rec["landed"] = None
+        if read:
+            rec["metrics"] = metrics.parse_trailers(bodies.get(full))
+            # A `%p` naming two parents is no revision `show` reads: no body, as before.
+            own = metrics.parse_trailers(bodies.get(parents[0]) if len(parents) == 1 else None)
+            rec["findings"] = (own or {}).get("findings")
+            if landed := (own or {}).get("landed"):
+                was = {k: landed[k] for k in ("impact", "proposed") if k in landed}
+                now = {k: run_records.impact_now(v) for k, v in was.items()}
+                rec["landed"] = {**landed, **now}
+        found.append(
+            {
+                **rec,
+                "close_sha": close_sha,
+                "close_date": close_date,
+                "close_at": close_at,
+                "measured_at": measured_at,
+            }
+        )
     return found
+
+
+# The fields `closed_changes()` reads of each commit on the walk; with `read`, `_walk()` adds the
+# full id, the full parents and the body after them.
+WALK_FORMAT = "%h%x00%p%x00%cs%x00%cI%x00%aI%x00%s"
+
+
+def _walk(home: Path, span: str, read: bool) -> tuple[list[tuple], dict[str, str]]:
+    """The base branch's first-parent line over `span`, oldest first: each commit's `%h`, `%p`,
+    `%cs`, `%cI`, `%aI` and `%s`, its full id and its full parents as a list; and with `read`,
+    every commit's body by its full id, stripped as `_git()` strips one. Without `read`, the one
+    `log` the walk always ran, by line; with it, one `log -z`, each field and each commit ended
+    by NUL, which no body can hold."""
+    if not read:
+        log = _git(home, "log", "--first-parent", "--reverse", f"--format={WALK_FORMAT}", span)
+        rows = [(line.split("\x00") + [""] * 5)[:6] for line in (log or "").splitlines()]
+        return [(*r, "", []) for r in rows], {}
+    fmt = f"--format={WALK_FORMAT}%x00%H%x00%P%x00%B"
+    log = _git(home, "log", "--first-parent", "--reverse", "-z", fmt, span) or ""
+    fields = log.split("\x00")
+    commits, bodies = [], {}
+    for at in range(0, len(fields) - 8, 9):
+        *shown, full, parents, body = fields[at : at + 9]
+        commits.append((*shown, full, parents.split()))
+        bodies[full] = body.strip()
+    return commits, bodies
+
+
+def _bodies(home: Path, shas: list[str]) -> dict[str, str]:
+    """Each commit's body by its full id, read in one `show -s` for all of `shas`."""
+    if not shas:
+        return {}
+    shown = _git(home, "show", "-s", "-z", "--format=%H%x00%B", *dict.fromkeys(shas)) or ""
+    fields = shown.split("\x00")
+    return {fields[i]: fields[i + 1].strip() for i in range(0, len(fields) - 1, 2)}
 
 
 def dropped_changes(home: Path, since: str | None, trunk: str | None) -> list[dict]:
@@ -10457,7 +10567,7 @@ def change_paths(home: Path, rec: dict) -> list[str]:
     """The paths a landed change's diff touches, which say the release units it belongs to (R4):
     from where it started (`_change_base()`) to its own commit, or, with no start, its own commit
     alone, as retro reads its rows. From git alone, never its frontmatter."""
-    base = _change_base(home, rec["name"], rec["sha"], rec.get("close_sha"))
+    base = _change_base(home, rec["name"], rec["sha"], rec.get("close_sha"), rec.get("metrics"))
     if base:
         out = _git(home, "diff", "--name-only", "--no-renames", "-z", base, rec["sha"])
     else:

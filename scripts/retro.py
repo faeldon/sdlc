@@ -263,17 +263,47 @@ def _release_of(home: Path, cfg: dict, sha: str, rec: dict | None = None) -> str
     a repo without units reads no diff."""
     patterns = sdlc.release_tag_patterns(cfg)
     globs = list(dict.fromkeys(p["glob"] for p in patterns))
-    tags = sdlc._git(home, "tag", "--contains", sha, "--list", *globs, "--sort=creatordate")
+    tags = _tags_holding(home, cfg["git"]["base"], sha, globs)
+    if tags is None:
+        listed = sdlc._git(home, "tag", "--contains", sha, "--list", *globs, "--sort=creatordate")
+        tags = (listed or "").splitlines()
     mine = None
     units = sdlc.named_units(cfg)
     if units and rec is not None:
         paths = sdlc.change_paths(home, rec)
         mine = {u["name"] for u in units if sdlc.risk_paths(paths, u["paths"])}
-    for tag in (tags or "").splitlines():
+    for tag in tags:
         unit = sdlc._tag_unit(patterns, tag)
         if unit is not False and (mine is None or unit in mine):
             return tag
     return None
+
+
+def _tags_holding(home: Path, trunk: str | None, sha: str, globs: list[str]) -> list[str] | None:
+    """The release tags `globs` names that hold commit `sha`, oldest created first, as `tag
+    --contains` lists them, placed by position on the base branch's first-parent line (672 R16): a
+    tag there holds every commit at or before it. From one tag listing and one `rev-list`, both
+    kept by the memo; None when a tag's commit or `sha` isn't on the line, or can't be read, where
+    only `tag --contains` can say."""
+    fmt = "--format=%(refname:strip=2)%00%(*objectname)%00%(objectname)"
+    listed = sdlc._git(home, "tag", "--list", *globs, "--sort=creatordate", fmt)
+    line = sdlc._git(home, "rev-list", "--first-parent", trunk) if trunk else None
+    if listed is None or not line:
+        return None
+    newest_first = line.splitlines()
+    place = {c: i for i, c in enumerate(newest_first)}
+    mine = [i for i, c in enumerate(newest_first) if c.startswith(sha)] if sha else []
+    if len(mine) != 1:
+        return None
+    held = []
+    for row in listed.splitlines():
+        tag, peeled, target = (row.split("\x00") + ["", ""])[:3]
+        at = place.get(peeled or target)
+        if at is None:
+            return None
+        if at <= mine[0]:
+            held.append(tag)
+    return held
 
 
 def _evidence(
@@ -1400,15 +1430,44 @@ def _extra_report(captured: list[dict]) -> dict:
     }  # fmt: skip
 
 
+# The records `_records_at()` reads in one batch a change (672 R8): every path constant of
+# `run_records` its readers pass to `show()`, by name, with the spec writer's two its
+# `spec_counts()` reads as `read()`, and the hand gate's record, which `tune()` reads; ship's
+# findings join them (`_record_paths()`). But the one record nothing writes since 642, which
+# `run_records.py` alone may name (490 R4): it is read alone.
+RECORD_NAMES = (
+    "DECISION_FILE", "LEDGER_FILE", "CONFLICTS", "COSTS", "EJECTIONS", "MEND_CAUSES", "MENDED",
+    "AUTOPILOT_NOTES", "LAND_STEP", "LAND_TRAIN", "STEP", "LAND_ACCEPT",
+    "LAND_TIMES", "MACHINE_WAITS", "MACHINE_USE", "SPEC_DRAFT", "SPEC_SESSIONS", "HAND_GATE",
+)  # fmt: skip
+
+
+def _record_paths() -> list[str]:
+    """`RECORD_NAMES`' paths relative to a change's folder, with `findings.md`."""
+    named = [getattr(sdlc.run_records, n) for n in RECORD_NAMES]
+    return [*(p if isinstance(p, str) else p.as_posix() for p in named), sdlc.FINDINGS]
+
+
 def _records_at(home: Path, rec: dict):
     """`show` and `listing` over a closed change's folder at its own commit, as
     `run_records` takes them: `show(rel)` the file `<folder>/<rel>`, or None; `listing(rel)`
-    every path under `<folder>/<rel>`, one a line, relative to the folder."""
+    every path under `<folder>/<rel>`, one a line, relative to the folder. The first `show` of a
+    path in `_record_paths()` reads all of them in one `sdlc._blobs()` call, which the memo keeps
+    for every later reading of the same change; any other path is read alone."""
     sha, folder = rec["sha"], f"{sdlc.work_rel(home)}/{rec['name']}"
+    fixed: dict[str, str | None] = {}
 
     def show(rel: str) -> str | None:
         # A change dropped through a pull request has no commit here (590 R15): nothing to read.
-        return sdlc._git(home, "show", f"{sha}:{folder}/{rel}") if sha else None
+        if not sha:
+            return None
+        if not fixed and rel in (paths := _record_paths()):
+            read = sdlc._blobs(home, [f"{sha}:{folder}/{p}" for p in paths])
+            fixed.update({p: read[f"{sha}:{folder}/{p}"] for p in paths})
+        if rel in fixed:
+            return fixed[rel]
+        spec = f"{sha}:{folder}/{rel}"
+        return sdlc._blobs(home, [spec])[spec]
 
     def listing(rel: str) -> str:
         if not sha:
@@ -5664,13 +5723,16 @@ def _rule_paths(home: Path, cfg: dict) -> dict[str, list[str]]:
     return {kind: list(dict.fromkeys(p for p in where if p)) for kind, where in paths.items()}
 
 
-def _rule_items(home: Path, ref: str, kind: str, paths: list[str]) -> tuple[list[str], list[str]]:
-    """Each rule of `kind` in `paths` at `ref`, by `git show` alone, and the paths not there: a
-    bullet by its lead, a prompt by its file and the block it sits in."""
+def _rule_items(
+    texts: dict[str, str | None], ref: str, kind: str, paths: list[str]
+) -> tuple[list[str], list[str]]:
+    """Each rule of `kind` in `paths` at `ref`, from `texts`, each `<ref>:<path>`'s text as
+    `_rules()` read it, and the paths not there: a bullet by its lead, a prompt by its file and the
+    block it sits in."""
     items: list[str] = []
     missing: list[str] = []
     for path in paths:
-        text = sdlc._git(home, "show", f"{ref}:{path}")
+        text = texts[f"{ref}:{path}"]
         if text is None:
             missing.append(path)
             continue
@@ -5688,8 +5750,11 @@ def _rules(home: Path, cfg: dict, start: str | None) -> list[dict]:
     0 there and is named in `missing_at`; with no `start`, `at_start` is null with its reason."""
     trunk = cfg["git"]["base"]
     rows = []
-    for kind, paths in _rule_paths(home, cfg).items():
-        end, gone = _rule_items(home, trunk, kind, paths) if trunk else ([], paths)
+    kinds = _rule_paths(home, cfg)
+    refs = [r for r in (trunk, start if trunk else None) if r]
+    texts = sdlc._blobs(home, [f"{r}:{p}" for r in refs for ps in kinds.values() for p in ps])
+    for kind, paths in kinds.items():
+        end, gone = _rule_items(texts, trunk, kind, paths) if trunk else ([], paths)
         row = {
             "kind": kind, "at_start": None, "at_end": len(end) if trunk else None, "added": [],
             "removed": [], "missing_at": {"start": [], "end": gone}, "missing_because": {},
@@ -5699,7 +5764,7 @@ def _rules(home: Path, cfg: dict, start: str | None) -> list[dict]:
         elif not start:
             row["missing_because"] = dict(NO_START)
         else:
-            then, row["missing_at"]["start"] = _rule_items(home, start, kind, paths)
+            then, row["missing_at"]["start"] = _rule_items(texts, start, kind, paths)
             row["at_start"] = len(then)
             row["added"] = list((Counter(end) - Counter(then)).elements())
             row["removed"] = list((Counter(then) - Counter(end)).elements())
@@ -5887,7 +5952,7 @@ def _origins(changes: list[dict]) -> dict:
 def _change_rows(home: Path, rec: dict) -> tuple[str | None, list]:
     """A closed change's numstat rows: its whole branch from where it started, or, with no start,
     its last commit alone. The start comes first, None when it couldn't be found."""
-    base = sdlc._change_base(home, rec["name"], rec["sha"], rec["close_sha"])
+    base = sdlc._change_base(home, rec["name"], rec["sha"], rec["close_sha"], rec.get("metrics"))
     if base:
         numstat = sdlc._git(home, "diff", "--numstat", "--no-renames", base, rec["sha"]) or ""
     else:
@@ -6622,7 +6687,7 @@ def _bug_texts_at(home: Path, sha: str) -> dict[str, str]:
 def _review_at(home: Path, name: str, sha: str, counts: dict | None) -> dict:
     """What a closed change's ship review left, from its own commit: its findings.md (`file`), only
     the `Sdlc-Findings` counts (`trailer`), or neither (`unknown`, never a clean review)."""
-    text = sdlc._git(home, "show", f"{sha}:{sdlc.work_rel(home)}/{name}/{sdlc.FINDINGS}")
+    text = _records_at(home, {"sha": sha, "name": name})[0](sdlc.FINDINGS)
     entries, problems = sdlc._findings_from_text(text) if text else ([], [])
     keys = ("id", "rank", "pass", "title", "class", "disposition", "by", "evidence", "reason")
     return {

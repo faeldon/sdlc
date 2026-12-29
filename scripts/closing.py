@@ -252,7 +252,9 @@ def register_plan(main: Path, intent: str, held: dict, at: str | None = None) ->
     `retire` and `gone` name each as the change does, and `refusals` adds a held file that can't be
     read and a title naming two entries."""
     refusals = [f"{sdlc.ENTRIES}: {p}" for p in held["problems"]]
-    entries = sdlc.parse_entries(sdlc.register_of(main).read(main, at) or "")
+    register = sdlc.register_of(main)
+    was = register.read(main, at)
+    entries = sdlc.parse_entries(was or "")
     named: list[tuple[str, str | None]] = []
     for idea in sdlc.intent_ideas(intent):
         found = [e["id"] for e in entries if sdlc.ref_matches(idea, e)]
@@ -269,7 +271,11 @@ def register_plan(main: Path, intent: str, held: dict, at: str | None = None) ->
     edits = sdlc.register_edits(
         retire=dict.fromkeys(i for _, i in named if i), file=held["ids"], chunks=held["chunks"]
     )
-    plan = sdlc.register_of(main).plan(main, edits, at, landing=True)
+    if register is sdlc.register_file:
+        # The text just read, so the file is read once (672 R1); the issues one reads GitHub.
+        plan = register.plan_text(main, was, edits, landing=True)
+    else:
+        plan = register.plan(main, edits, at, landing=True)
     gone = [ref for ref, i in named if i is None or i in plan["gone"]]
     # By id, for a backend whose `write()` reads them, as the issues one does (558).
     taken = {i: int(sdlc.frontmatter_list(intent, "id")[0]) for i in plan["retire"]
@@ -594,12 +600,14 @@ def _spec_trailer(
         return None
 
 
-def _use_lines(main: Path, branch: str, folder: str, way: str, summary: dict) -> list[str]:
+def _use_lines(
+    main: Path, branch: str, folder: str, way: str, summary: dict, intent: str
+) -> list[str]:
     """A factory change's `Sdlc-Use` lines (360 R12), from its branch's `MACHINE_USE` summed by
     step (`run_records.use_by_step()`, `metrics.use_trailers()`): none with no rows, for a
-    change built by hand (`way` not `factory`) or for a dropped one. A failure drops only these
-    lines, and `Sdlc-Coverage` gains ` use=failed`."""
-    intent = sdlc._git(main, "show", f"{branch}:{folder}/intent.md") or ""
+    change built by hand (`way` not `factory`) or for a dropped one (its `intent`, as
+    `measure_change()` read it). A failure drops only these lines, and `Sdlc-Coverage` gains
+    ` use=failed`."""
     if way != "factory" or sdlc.frontmatter_list(intent, "stage") == ["dropped"]:
         return []
     records = sdlc.run_records
@@ -660,15 +668,15 @@ def machine_facts() -> dict:
     return out
 
 
-def _machine_line(main: Path, branch: str, folder: str, summary: dict) -> list[str]:
-    """The `Sdlc-Machine` line of a change that isn't dropped (372 R6), built by the factory or by
-    hand: the machine close runs on (`machine_facts()`), which stands for the change's,
+def _machine_line(summary: dict, intent: str) -> list[str]:
+    """The `Sdlc-Machine` line of a change that isn't dropped (372 R6), by its `intent` as
+    `measure_change()` read it, built by the factory or by hand: the machine close runs on
+    (`machine_facts()`), which stands for the change's,
     since every timed record close reads counts only while this clone's ledger vouches for it
     (372 D1). Reading it never fails close or changes another line (R7): a partial reading
     writes what it has and `Sdlc-Coverage` gains ` machine=partial`, none read writes no line
     and ` machine=none`, and an exception no line and ` machine=failed`."""
     try:
-        intent = sdlc._git(main, "show", f"{branch}:{folder}/intent.md") or ""
         if sdlc.frontmatter_list(intent, "stage") == ["dropped"]:
             return []
         facts = machine_facts()
@@ -684,12 +692,13 @@ def _machine_line(main: Path, branch: str, folder: str, summary: dict) -> list[s
     return [line]
 
 
-def _last_lines(main: Path, branch: str, folder: str, way: str, summary: dict) -> list[str]:
+def _last_lines(
+    main: Path, branch: str, folder: str, way: str, summary: dict, intent: str
+) -> list[str]:
     """The lines measuring writes last: `Sdlc-Use` (`_use_lines()`), then `Sdlc-Machine`
     (`_machine_line()`), the last of all, so no line before it moves (372 R6)."""
-    return _use_lines(main, branch, folder, way, summary) + _machine_line(
-        main, branch, folder, summary
-    )
+    used = _use_lines(main, branch, folder, way, summary, intent)
+    return used + _machine_line(summary, intent)
 
 
 def _spike_keys(main: Path, at: str, events: list[dict], summary: dict) -> dict | None:
@@ -701,15 +710,32 @@ def _spike_keys(main: Path, at: str, events: list[dict], summary: dict) -> dict 
     return sdlc.metrics.spike(events, summary, seeded=seeded)
 
 
-def measure_change(main: Path, branch: str, cfg: dict) -> tuple[dict, list[str]]:
+def _landed_by(main: Path, branch: str) -> tuple[dict, str | None]:
+    """The branch's tip's trailers, and who passed the gate of a change `/sdlc-factory:land`
+    landed: `person`, `auto` when the batch had no risk signal, or `autopilot` (216), written on
+    the change's own commit, the branch's tip; None for any other word or none."""
+    tip = (
+        sdlc.metrics.parse_trailers(sdlc._git(main, "show", "-s", "--format=%B", branch) or "")
+        or {}
+    )
+    landed = (tip.get("landed") or {}).get("by") if isinstance(tip.get("landed"), dict) else None
+    return tip, landed if landed in ("auto", "person", "autopilot") else None
+
+
+def measure_change(
+    main: Path, branch: str, cfg: dict, intent: str | None = None
+) -> tuple[dict, list[str]]:
     """What a change cost, as a summary and its `Sdlc-*` trailer lines: from this repo's
     transcripts when `metrics.transcripts` allows and they hold the change, else what history gives
     (elapsed since `created`, the way of running), saying why. Never raises: measuring must never
     stop a change landing. The summary's `errors` hold raw exception text for the person running
-    close (`_lead_line()`), shown in its report and never turned into a trailer line."""
+    close (`_lead_line()`), shown in its report and never turned into a trailer line. `intent` is
+    close's kept text (672 R17); without it the intent is read on the branch."""
     settings = cfg["metrics"]
     folder = f"{sdlc.work_rel(main)}/{branch}"
-    text = sdlc._git(main, "show", f"{branch}:{folder}/intent.md") or ""
+    if intent is None:
+        intent = sdlc._git(main, "show", f"{branch}:{folder}/intent.md")
+    text = intent or ""
     decision = sdlc.run_records.DECISION_FILE
     decided = sdlc._git(main, "cat-file", "-e", f"{branch}:{folder}/{decision}")
     way = "factory" if decided is not None else "manual"
@@ -719,15 +745,7 @@ def measure_change(main: Path, branch: str, cfg: dict) -> tuple[dict, list[str]]
         created = date.fromisoformat(str(post.get("created")))
     except Exception:
         tier, created = 2, None
-    # Who passed the gate of a change `/sdlc-factory:land` landed: `person`, `auto` when the
-    # batch had no risk signal, or `autopilot` (216), written on the change's own commit, the
-    # branch's tip.
-    tip = (
-        sdlc.metrics.parse_trailers(sdlc._git(main, "show", "-s", "--format=%B", branch) or "")
-        or {}
-    )
-    landed = (tip.get("landed") or {}).get("by") if isinstance(tip.get("landed"), dict) else None
-    landed = landed if landed in ("auto", "person", "autopilot") else None
+    tip, landed = _landed_by(main, branch)
 
     def finish(summary: dict, events: list[dict]) -> tuple[dict, list[str]]:
         # Rework within the change, on lines of its own. A failure here drops only those lines.
@@ -765,7 +783,8 @@ def measure_change(main: Path, branch: str, cfg: dict) -> tuple[dict, list[str]]
             summary["coverage"] += " runtime=failed"
             ran = None
         spec = _spec_trailer(main, branch, folder, text, tier, summary)
-        tail = [x for x in (lead, ran, spec) if x] + _last_lines(main, branch, folder, way, summary)
+        last = _last_lines(main, branch, folder, way, summary, text)
+        tail = [x for x in (lead, ran, spec) if x] + last
         return summary, sdlc.metrics.trailers(summary) + extra + tail
 
     def from_history(reason: str) -> tuple[dict, list[str]]:
@@ -803,14 +822,17 @@ def measure_change(main: Path, branch: str, cfg: dict) -> tuple[dict, list[str]]
         return from_history(f"capture failed: {type(e).__name__}")
 
 
-def fix_trailers(main: Path, branch: str) -> list[str]:
+def fix_trailers(main: Path, branch: str, intent: str | None = None) -> list[str]:
     """An `Sdlc-Fixes:` line for each bug the change's intent names on `fixes:`, with its
     severity, reported date and introducing change as the register held them in the newest commit
     on the branch that still had the entry; `unknown` where none did. Never raises on a git or
-    read failure: a fix that can't be described is still recorded. A coding error raises."""
+    read failure: a fix that can't be described is still recorded. A coding error raises. The
+    intent is `intent`, close's kept text, or read on the branch."""
     try:
         rel = sdlc.work_rel(main)
-        intent = sdlc._git(main, "show", f"{branch}:{rel}/{branch}/intent.md") or ""
+        if intent is None:
+            intent = sdlc._git(main, "show", f"{branch}:{rel}/{branch}/intent.md")
+        intent = intent or ""
         fixes = sdlc.frontmatter_list(intent, "fixes") or []
         found: dict[str, dict] = {}
         paths = [f"{rel}/{sdlc.INBOX}", f"{rel}/{sdlc.OLD_INBOX}"]
@@ -844,13 +866,16 @@ def fix_trailers(main: Path, branch: str) -> list[str]:
         return []
 
 
-def origin_trailer(main: Path, branch: str) -> list[str]:
+def origin_trailer(main: Path, branch: str, intent: str | None = None) -> list[str]:
     """An `Sdlc-Origin:` line for where the change's finding came from, its intent's `origin:`
-    on the branch; none for no line or a word outside `ORIGINS`, never one guessed. Never raises
-    on a git or read failure: an origin that can't be read is unknown. A coding error raises."""
+    on the branch (or `intent`, close's kept text); none for no line or a word outside `ORIGINS`,
+    never one guessed. Never raises on a git or read failure: an origin that can't be read is
+    unknown. A coding error raises."""
     try:
-        rel = sdlc.work_rel(main)
-        intent = sdlc._git(main, "show", f"{branch}:{rel}/{branch}/intent.md") or ""
+        if intent is None:
+            rel = sdlc.work_rel(main)
+            intent = sdlc._git(main, "show", f"{branch}:{rel}/{branch}/intent.md")
+        intent = intent or ""
         origin = sdlc.frontmatter_list(intent, "origin") or []
         if len(origin) == 1 and origin[0] in sdlc.ORIGINS:
             return [f"Sdlc-Origin: {origin[0]}"]
@@ -908,14 +933,21 @@ def _drop_record(
     return None
 
 
-def _branch_register_plan(main: Path, branch: str, at: str | None = None) -> dict:
+def _branch_register_plan(
+    main: Path, branch: str, at: str | None = None, kept: tuple | None = None
+) -> dict:
     """`register_plan()` for the shipped change on `branch`, on the register as it is now or at the
     commit `at`: its intent and its `entries.md` as the change's own commit holds them, so what
-    lands is what was shipped, never a worktree's later edit."""
-    rel = f"{sdlc.work_rel(main)}/{branch}"
-    intent = sdlc._git(main, "show", f"{branch}:{rel}/intent.md") or ""
-    held = sdlc._git(main, "show", f"{branch}:{rel}/{sdlc.ENTRIES}")
-    return register_plan(main, intent, sdlc.held_entries(held or ""), at)
+    lands is what was shipped, never a worktree's later edit. `kept` is the two texts as close
+    kept them (`_kept()`); without it they are read on the branch."""
+    if kept is None:
+        rel = f"{sdlc.work_rel(main)}/{branch}"
+        kept = (
+            sdlc._git(main, "show", f"{branch}:{rel}/intent.md"),
+            sdlc._git(main, "show", f"{branch}:{rel}/{sdlc.ENTRIES}"),
+        )
+    intent, held = kept
+    return register_plan(main, intent or "", sdlc.held_entries(held or ""), at)
 
 
 def _close_message(
@@ -939,20 +971,22 @@ def _close_commit(
     trailers: list[str] | None = None,
     closes: str | None = None,
     left: dict | None = None,
+    kept: tuple | None = None,
 ) -> str | None:
     """Remove the change's folder from `main` in a commit of its own, with the change's register
-    edits (`_branch_register_plan()`): why not, or None. Under `_main_lock()`, which
-    `inbox-commit` takes, the register committed is the plan run on `HEAD`'s committed copy, its
-    `files()` staged as blobs, never `git add` of one, so an edit another session made to the
-    working copy and hasn't committed yet never rides in a `Close` commit (243). The working copy
-    gets close's edits beside that one, the plan run on it, for the other session's `inbox-commit`
-    to file alone; when the plan refuses on it, or it changed while close read it, it is left as it
-    was, and `left` (the report) says why under `register_left`. A folder `main` no longer tracks
-    was removed by an earlier run, register and all, which is done, so a rerun writes no second set
-    of trailers or entries. `trailers` end the message, where git reads them as trailers; `closes`,
-    the tracker's line for closing its issue on the push, ends the paragraph before. With the
-    register on GitHub issues (558), its writes are made there first, after the merge and before
-    this commit; through a pull request, by `_step_register()` once GitHub merged."""
+    edits (`_branch_register_plan()`, from the texts close `kept`): why not, or None. Under
+    `_main_lock()`, which `inbox-commit` takes, the register committed is the plan run on `HEAD`'s
+    committed copy, its `files()` staged as blobs, never `git add` of one, so an edit another
+    session made to the working copy and hasn't committed yet never rides in a `Close` commit
+    (243). The working copy gets close's edits beside that one, the plan run on it, for the other
+    session's `inbox-commit` to file alone; when the plan refuses on it, or it changed while close
+    read it, it is left as it was, and `left` (the report) says why under `register_left`. A
+    folder `main` no longer tracks was removed by an earlier run, register and all, which is done,
+    so a rerun writes no second set of trailers or entries. `trailers` end the message, where git
+    reads them as trailers; `closes`, the tracker's line for closing its issue on the push, ends
+    the paragraph before. With the register on GitHub issues (558), its writes are made there
+    first, after the merge and before this commit; through a pull request, by `_step_register()`
+    once GitHub merged."""
     folder = f"{sdlc.work_rel(main)}/{branch}"
     if not sdlc._git(main, "ls-files", folder):
         return None
@@ -966,7 +1000,7 @@ def _close_commit(
 
     with _main_lock(main):
         try:
-            plan = _branch_register_plan(main, branch, "HEAD")
+            plan = _branch_register_plan(main, branch, "HEAD", kept)
         except OSError as e:
             return f"the register can't be read: {e}. Close again once it can"
         if plan["refusals"]:
@@ -982,7 +1016,7 @@ def _close_commit(
                 left["register_issues"] = plan.get("issues") or []
             staged, put_back = {}, None
         else:
-            staged, put_back, why = _register_beside(main, branch, register, plan)
+            staged, put_back, why = _register_beside(main, branch, register, plan, kept)
         if why and left is not None:
             left["register_left"] = (
                 f"the register has uncommitted edits close left as they were ({why}); its `Close` "
@@ -1019,13 +1053,13 @@ def _close_commit(
     return None
 
 
-def _register_beside(main: Path, branch: str, register, plan: dict):
+def _register_beside(main: Path, branch: str, register, plan: dict, kept: tuple | None = None):
     """The file register's half of `_close_commit()`: what the commit stages (`files()`, even
     unchanged, so the index holds close's text and nothing another session may have staged
     meanwhile), and close's edits made on the working copy beside another session's: `(staged,
     put_back, why the working copy was left as it was)`."""
     staged = register.files(plan)
-    beside = _branch_register_plan(main, branch)
+    beside = _branch_register_plan(main, branch, None, kept)
     put_back, why = None, "; ".join(beside["refusals"])
     if not why:
         put_back, why = register.write(main, beside)
@@ -1309,6 +1343,9 @@ class _Close:
         # The branch's tip `--unrecorded`, or a drop recorded on its issue alone, read at `verify`.
         self.verified: str | None = None
         self.apart = False  # a drop with no commit on the base branch (554), `_drops_apart()`'s
+        # The branch's tip `_step_verify()` read, and the folder's files read there (`_kept()`).
+        self.read_at: str | None = None
+        self.texts: dict[str, str | None] = {}
 
 
 def cmd_close(
@@ -1699,10 +1736,32 @@ def _step_merge(c: _Close) -> str | None:
     return sdlc._git_err(c.main, "merge", "--ff-only", "-q", c.branch)
 
 
+def _kept(c: _Close, name: str) -> str | None:
+    """The change's file `name` (`intent.md` or `entries.md`) as its own commit holds it: read once
+    at the tip `_step_verify()` read and kept on `c` for every later reader of the run (672 R17),
+    or by the branch's name where no verify has run."""
+    at = getattr(c, "read_at", None)
+    if not at:
+        return _read_by_name(c, name)
+    if name not in c.texts:
+        c.texts[name] = sdlc._git(c.main, "show", f"{at}:{sdlc.work_rel(c.main)}/{c.branch}/{name}")
+    return c.texts[name]
+
+
+def _read_by_name(c: _Close, name: str) -> str | None:
+    """The change's file `name` on its branch, read by the branch's name."""
+    return sdlc._git(c.main, "show", f"{c.branch}:{sdlc.work_rel(c.main)}/{c.branch}/{name}")
+
+
 def _step_verify(c: _Close) -> str | None:
-    # The copy that counts: the change's own commit, in main's history once it lands.
+    # The copy that counts: the change's own commit, in main's history once it lands. Read at the
+    # branch's tip as it is now, after the last move this run makes, and kept for the rest.
     intent = f"{sdlc.work_rel(c.main)}/{c.branch}/intent.md"
-    text = sdlc._git(c.main, "show", f"{c.branch}:{intent}")
+    c.read_at = sdlc._git(
+        c.main, "rev-parse", "--verify", "-q", f"refs/heads/{c.branch}^{{commit}}"
+    )
+    c.texts = {}
+    text = _kept(c, "intent.md")
     try:
         ok = text is not None and frontmatter.loads(text).get("stage") == c.kind
     except Exception:
@@ -1720,7 +1779,7 @@ def _step_verify(c: _Close) -> str | None:
 def _step_measure(c: _Close) -> str | None:
     # Never a refusal: a change that can't be measured still lands, and says why.
     try:
-        summary, lines = measure_change(c.main, c.branch, c.cfg)
+        summary, lines = measure_change(c.main, c.branch, c.cfg, _kept(c, "intent.md"))
     except Exception as e:
         summary, lines = {"coverage": f"none: capture failed: {type(e).__name__}"}, []
         lines = [f"Sdlc-Coverage: {summary['coverage']}"]
@@ -1752,15 +1811,17 @@ def _step_archive(c: _Close) -> str | None:
 
 def _step_remove_folder(c: _Close) -> str | None:
     where, closes = c.report["archive"]["location"], c.report["archive"].get("closes")
-    fixes = fix_trailers(c.main, c.branch)
+    intent = _kept(c, "intent.md")
+    fixes = fix_trailers(c.main, c.branch, intent)
     if fixes:
         c.report["fixes"] = fixes
     at = sdlc._git(c.main, "rev-parse", "--verify", "-q", c.start)
     based = [f"{sdlc.BASE_KEY}: {at}"] if at else []
-    trailers = c.captured + based + fixes + origin_trailer(c.main, c.branch)
+    trailers = c.captured + based + fixes + origin_trailer(c.main, c.branch, intent)
     folder = f"{sdlc.work_rel(c.main)}/{c.branch}"
     tracked = bool(sdlc._git(c.main, "ls-files", folder))
-    err = _close_commit(c.main, c.branch, c.sha, where, trailers, closes, c.report)
+    kept = (intent, _kept(c, sdlc.ENTRIES))
+    err = _close_commit(c.main, c.branch, c.sha, where, trailers, closes, c.report, kept)
     if err is None and tracked and c.deploy:
         _note_deploying(c)
     return err
@@ -1841,10 +1902,7 @@ def _step_remove_notes(c: _Close) -> None:
     folder, worktree and branch. Only once the committed register has let the entry go, and never
     when that can't be read: no history has a copy. A drop never comes here. A file that won't go is
     a report key, never a refusal: the change has landed."""
-    rel = sdlc.work_rel(c.main)
-    named = sdlc.seeds_named(
-        sdlc._git(c.main, "show", f"{c.branch}:{rel}/{c.branch}/intent.md") or ""
-    )
+    named = sdlc.seeds_named(_kept(c, "intent.md") or "")
     register = sdlc.register_of(c.main).read(c.main, "HEAD") if named else None
     if register is not None:
         held = {e["id"] for e in sdlc.parse_entries(register)}
@@ -1880,22 +1938,23 @@ def _step_delete_branch(c: _Close) -> str | None:
         sdlc._git(main, "update-ref", f"refs/heads/{branch}", tip, c.verified)
         sdlc._git(main, "branch", "--unset-upstream", branch)
     err = sdlc._git_err(main, "branch", "-d", branch)
+    if err is not None:
+        return err
+    # A resolution's refs (`cmd_resolve()`) go with the branch, the work they kept landed. A full
+    # refname as the pattern lists that ref, or one under it, never a sibling branch's.
+    resolve = [sdlc._resolve_ref(which, branch) for which in sdlc.RESOLVE_REFS]
+    named = (start, *resolve)
+    listing = sdlc._git(main, "for-each-ref", "--format=%(refname)", *named) or ""
+    there = set(listing.splitlines()) & set(named)
     # Its start is on the `Close` commit now; a ref left behind is said, never refused.
-    if err is None and sdlc._git(main, "rev-parse", "--verify", "-q", start):
-        gone = sdlc._git_err(main, "update-ref", "-d", start)
-        if gone:
-            report["base_ref"] = f"{start} kept: {gone}"
-    if err is None and c.entry is not None:
+    if start in there and (gone := sdlc._git_err(main, "update-ref", "-d", start)):
+        report["base_ref"] = f"{start} kept: {gone}"
+    if c.entry is not None:
         _forget_proposal(c)
-    # A resolution's refs (`cmd_resolve()`) go with the branch, the work they kept landed.
-    for which in sdlc.RESOLVE_REFS if err is None else ():
-        ref = sdlc._resolve_ref(which, branch)
-        left = sdlc._git(main, "rev-parse", "--verify", "-q", ref) and sdlc._git_err(
-            main, "update-ref", "-d", ref
-        )
-        if left:
+    for ref in resolve:
+        if ref in there and (left := sdlc._git_err(main, "update-ref", "-d", ref)):
             report.setdefault("resolve_refs", []).append(f"{ref} kept: {left}")
-    return err
+    return None
 
 
 def _step_push(c: _Close) -> None:
@@ -2655,21 +2714,22 @@ def _pr_register(c: _Close, at: str) -> tuple[dict, dict[str, str]]:
     filed under another id, `{old: new}`: two proposals can each hold an id the other lands first,
     so one the register gives to another entry takes its day's next free one instead of a refusal,
     and what the change's own held entries say of it follows."""
-    main, rel = c.main, sdlc.work_rel(c.main)
-    intent = sdlc._git(main, "show", f"{c.branch}:{rel}/{c.branch}/intent.md") or ""
-    text = sdlc._git(main, "show", f"{c.branch}:{rel}/{c.branch}/{sdlc.ENTRIES}") or ""
-    held = sdlc.held_entries(text)
+    main = c.main
+    intent = _kept(c, "intent.md") or ""
+    held = sdlc.held_entries(_kept(c, sdlc.ENTRIES) or "")
     renamed: dict[str, str] = {}
-    for i in register_plan(main, intent, held, at)["clash"]:
+    first = register_plan(main, intent, held, at)
+    for i in first["clash"]:
         day = i.rsplit("-", 1)[0]
         taken = sum(old.rsplit("-", 1)[0] == day for old in renamed)
         renamed[i] = sdlc.next_entry_ids(main, day, taken + 1)[-1]
-    if renamed:
-        # One pass, so an id just given is never taken for one to replace.
-        olds = re.compile(rf"(?<![\w-])(?:{'|'.join(map(re.escape, renamed))})(?![\w-])")
-        chunks = {renamed.get(i, i): olds.sub(lambda m: renamed[m.group()], chunk)
-                  for i, chunk in held["chunks"].items()}  # fmt: skip
-        held = {**held, "ids": [renamed.get(i, i) for i in held["ids"]], "chunks": chunks}
+    if not renamed:
+        return first, renamed
+    # One pass, so an id just given is never taken for one to replace.
+    olds = re.compile(rf"(?<![\w-])(?:{'|'.join(map(re.escape, renamed))})(?![\w-])")
+    chunks = {renamed.get(i, i): olds.sub(lambda m: renamed[m.group()], chunk)
+              for i, chunk in held["chunks"].items()}  # fmt: skip
+    held = {**held, "ids": [renamed.get(i, i) for i in held["ids"]], "chunks": chunks}
     return register_plan(main, intent, held, at), renamed
 
 
@@ -2731,10 +2791,12 @@ def _pr_commit(c: _Close, commit: str, again: bool) -> tuple[dict, str | None]:
         c.captured[:] = _kept_trailers(main, entry["close"])
     else:
         _step_measure(c)
-    fixes = fix_trailers(main, branch)
+    intent = _kept(c, "intent.md")
+    fixes = fix_trailers(main, branch, intent)
     if fixes:
         c.report["fixes"] = fixes
-    trailers = [*c.captured, f"{sdlc.BASE_KEY}: {c.tip}", *fixes, *origin_trailer(main, branch),
+    trailers = [*c.captured, f"{sdlc.BASE_KEY}: {c.tip}", *fixes,
+                *origin_trailer(main, branch, intent),
                 f"{LANDED_VIA}: way=pr commits={count}"]  # fmt: skip
     # Never a sha: GitHub gives every commit it rebases a new one.
     said = "Its artifacts are in the commit before it."

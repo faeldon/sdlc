@@ -313,7 +313,8 @@ def test_host_reads_are_log_and_show_only(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(subprocess, "run", record)
     got = sdlc.retro.read_host(host)
     assert isinstance(got, dict) and len(got["closed"]) == 2
-    allowed = {"log", "show", "rev-parse", "symbolic-ref", "for-each-ref", "rev-list"}
+    # `cat-file`: the batch reader's one read of many blobs (672 R5), a read as `show` is.
+    allowed = {"log", "show", "cat-file", "rev-parse", "symbolic-ref", "for-each-ref", "rev-list"}
     assert "fetch" not in allowed
     assert ran
     for argv in ran:
