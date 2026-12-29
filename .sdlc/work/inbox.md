@@ -46,3 +46,27 @@ every close. Scope, evidence and what was turned down are in its design notes, f
 review of 2026-12-29.
 Theme: git-reads
 Raised 2026-12-29.
+
+## [2026-12-29-5] [idea] The retrospective's figures name code and keep test time
+
+The retrospective's hotspot and pair lists are crowded by docs and tests (3 of the top 10 hotspots
+and 1 of the top 10 pairs are code), and its report keeps no test times, so it names neither the
+code that costs most nor a slow test. For any host: cut the lists per kind, let the lookback cover
+the window, and keep a Tests section with its trend in the committed report. In this repo alone:
+read test times from a kept report, since the timed pass runs out its 600 seconds, and add an
+indicator printing test processes per code unit.
+Scope, evidence and what was turned down are in its design notes, from the research of 2026-12-29.
+Theme: retro
+Raised 2026-12-29.
+
+## [2026-12-29-6] [idea] A survey of tests and structure the retrospective points at
+
+The retrospective's pruning pass names at most ten slow cases and reads no test or code. Add one
+read-only skill that reads the costliest test files, the test harness and the functions the tests
+pay for, has a second reader try to refute each finding, and writes one report with a Tests list
+and a Code list, printing the seeds for the person to file. One question prices its agent runs
+first, and the retrospective names the command when a deeper look is due.
+Scope, evidence and what was turned down are in its design notes, from the research of 2026-12-29.
+After: 2026-12-29-5
+Theme: retro
+Raised 2026-12-29.
