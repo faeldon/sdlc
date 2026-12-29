@@ -2,17 +2,6 @@
 
 Seeds, not a backlog. `/sdlc:intent` promotes one into a change.
 
-## [2026-12-29-1] [idea] The tests' fake gh runs in the test's own process
-
-Tests that touch GitHub start a Python interpreter for every `gh` call: 16,484 starts and about
-704 of 8,171 test-seconds in a measured run. Run the fake `gh` in the test's own process, behind the
-tracker's one `gh` function, and keep a small named set of tests on a real process. Tests only,
-apart from routing the tracker's one stray `gh` call through that function.
-Scope, evidence and what was turned down are in its design notes, from the test-speed review of
-2026-12-29.
-Theme: tests
-Raised 2026-12-29.
-
 ## [2026-12-29-3] [idea] One sdlc.py command asks git each question once
 
 One `sdlc.py` command asks git the same read-only question several times: preflight and ship read a
