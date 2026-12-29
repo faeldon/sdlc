@@ -785,13 +785,12 @@ def _apply_config(cfg: dict, data: dict) -> list[str]:
 def _config_at(home: Path, ref: str) -> dict | None:
     """The settings `.sdlc/config.toml` held at `ref`, over the defaults, its paths left as
     written: what close reads its cleanup from, so a change can't turn on its own. A ref with no
-    config is the defaults; None when the ref is missing or its config won't parse."""
-    if _git(home, "rev-parse", "--verify", "-q", ref) is None:
-        return None
+    config is the defaults; None when the ref is missing or its config won't parse. A show that
+    succeeds proves the ref, so the ref is probed only when the show fails (671 R1)."""
     cfg = {section: dict(keys) for section, keys in CONFIG_KEYS.items()}
     text = _git(home, "show", f"{ref}:{HOST_DIR}/config.toml")
     if text is None:
-        return cfg
+        return cfg if _git(home, "rev-parse", "--verify", "-q", ref) is not None else None
     try:
         _apply_config(cfg, tomllib.loads(text))
     except tomllib.TOMLDecodeError:
@@ -1046,10 +1045,9 @@ def cmd_config(root: Path) -> int:
         path, source = template_path(root, name)
         templates[name] = {"path": str(path), "source": source}
     home = main_root(root)
-    ignored = work_ignored(root)
+    ignored, ignores = ignore_reading(root)
     if ignored:
         warnings.append(ignored_message(root))
-    ignores = folder_ignores(root)
     if ignores:
         warnings.append(ignores_message(ignores))
     if not cfg["git"]["base"]:
@@ -1262,6 +1260,11 @@ def _grep_names_a_revision(rest: list[str]) -> bool:
     return len(plain) > (0 if given else 1)
 
 
+# A value a caller didn't hand down (671): the function reads it itself. Told apart from None,
+# which is an answer ("no merge base", "git can't say"). A marker, never a cache.
+_UNREAD = object()
+
+
 def _git(root: Path, *args: str) -> str | None:
     """stdout of a git command run in `root`, or None if git is absent or the command fails, its
     error never read, so one naming a path that isn't UTF-8 can't raise (617). While
@@ -1432,19 +1435,55 @@ def ignored_message(home: Path) -> str:
     )
 
 
-def work_ignored(home: Path) -> bool | None:
-    """Whether git ignores the change folder here; None outside git. With the slash, because
-    `check-ignore` only matches a directory pattern against a path it is told is a directory, and
-    the folder needn't exist yet."""
+def ignore_reading(
+    home: Path, errors: list[str] | None = None
+) -> tuple[bool | None, list[dict] | None]:
+    """Whether git ignores the change folder in `home`'s checkout, and each of a new change
+    folder's paths it would ignore (`folder_ignores()`'s answer with no folder), from one
+    `check-ignore` (671 R6); each None when git can't say. The folder is asked with its slash,
+    because `check-ignore` only matches a directory pattern against a path it is told is a
+    directory, and the folder needn't exist yet."""
+    folder = f"{work_rel(home)}/"
+    rows = _check_ignore(home, [folder, *_probe_paths(f"{work_rel(home)}/000-probe", [])], errors)
+    if rows is None:
+        return None, None
+    whole = any(r["path"] == folder and not r["pattern"].startswith("!") for r in rows)
+    hits = [r for r in rows if r["path"] != folder and not r["pattern"].startswith("!")]
+    return whole, hits
+
+
+def _probe_paths(base: str, found: list[str]) -> list[str]:
+    """The paths `folder_ignores()` asks about under folder `base`: `found`, then `PROBE_PATHS`."""
+    return list(dict.fromkeys(f"{base}/{rel}" for rel in (*found, *PROBE_PATHS)))
+
+
+def _check_ignore(home: Path, paths: list[str], errors: list[str] | None) -> list[dict] | None:
+    """`git check-ignore -v -z --stdin` in `home` for `paths`, each row it reports as
+    `{path, source, line, pattern}`, a negation's included; None when git can't say, its words
+    appended to `errors` when given."""
     try:
-        code = subprocess.run(
-            ["git", "-C", str(home), "check-ignore", "-q", f"{work_rel(home)}/"],
+        done = subprocess.run(
+            ["git", "-C", str(home), "check-ignore", "-v", "-z", "--stdin"],
+            input="\0".join(paths) + "\0",
             capture_output=True,
+            encoding="utf-8",
+            errors="replace",
             env=git_env(),
-        ).returncode
-    except FileNotFoundError:
+        )
+    except FileNotFoundError as e:
+        if errors is not None:
+            errors.append(str(e))
         return None
-    return {0: True, 1: False}.get(code)
+    if done.returncode not in (0, 1):
+        if errors is not None:
+            errors.append(done.stderr.strip() or f"git check-ignore exited {done.returncode}")
+        return None
+    fields = done.stdout.split("\0")
+    rows = [fields[i : i + 4] for i in range(0, len(fields) - 3, 4)]
+    return [
+        {"path": path, "source": source, "line": line, "pattern": pattern}
+        for source, line, pattern, path in rows
+    ]
 
 
 def _ours(rel: str) -> bool:
@@ -1472,36 +1511,11 @@ def folder_ignores(
     path, which `git add` stages whatever the rules say (R2). `[]` when nothing is ignored; None
     when git can't say, its words appended to `errors` when given. One git call, no write."""
     if folder is None:
-        base, found = f"{work_rel(home)}/000-probe", []
-    else:
-        base = folder.resolve().relative_to(home.resolve()).as_posix()
-        files = (p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file())
-        found = [rel for rel in files if _ours(rel)]
-    paths = list(dict.fromkeys(f"{base}/{rel}" for rel in (*found, *PROBE_PATHS)))
-    try:
-        done = subprocess.run(
-            ["git", "-C", str(home), "check-ignore", "-v", "-z", "--stdin"],
-            input="\0".join(paths) + "\0",
-            capture_output=True,
-            encoding="utf-8",
-            errors="replace",
-            env=git_env(),
-        )
-    except FileNotFoundError as e:
-        if errors is not None:
-            errors.append(str(e))
-        return None
-    if done.returncode not in (0, 1):
-        if errors is not None:
-            errors.append(done.stderr.strip() or f"git check-ignore exited {done.returncode}")
-        return None
-    fields = done.stdout.split("\0")
-    rows = [fields[i : i + 4] for i in range(0, len(fields) - 3, 4)]
-    return [
-        {"path": path, "source": source, "line": line, "pattern": pattern}
-        for source, line, pattern, path in rows
-        if not pattern.startswith("!")
-    ]
+        return ignore_reading(home, errors)[1]
+    base = folder.resolve().relative_to(home.resolve()).as_posix()
+    files = (p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file())
+    rows = _check_ignore(home, _probe_paths(base, [rel for rel in files if _ours(rel)]), errors)
+    return None if rows is None else [r for r in rows if not r["pattern"].startswith("!")]
 
 
 def ignores_message(hits: list[dict], every: bool = False) -> str:
@@ -1522,10 +1536,10 @@ def ignores_message(hits: list[dict], every: bool = False) -> str:
     )
 
 
-def _used(root: Path) -> list[tuple[str, str]]:
+def _used(root: Path, listed=_UNREAD) -> list[tuple[str, str]]:
     """(id, slug) of every change any checkout holds (`change_dirs`): what `new` checks a slug
     against, and one of what `next_id` counts."""
-    return [m.groups() for p in change_dirs(root) if (m := DIR_RE.match(p.name))]
+    return [m.groups() for p in change_dirs(root, listed) if (m := DIR_RE.match(p.name))]
 
 
 def slugify(text: str) -> str:
@@ -1590,17 +1604,18 @@ def last_id_path(home: Path) -> Path:
     return state_path(home, LAST_ID)
 
 
-def change_dirs(root: Path) -> list[Path]:
+def change_dirs(root: Path, listed=_UNREAD) -> list[Path]:
     """Every change folder this checkout can see: its own `.sdlc/work/`, the main checkout's, and
     each change worktree's own folder, `.sdlc/work/<branch>/`, one stopped mid-rebase included
     (`_change_trees()`). Only that one from a worktree: it also holds whatever `main` had when it
     was made, and those copies would read as the same change twice. A name found twice counts
-    once, the copy on its own branch winning. Skips non-conforming names."""
+    once, the copy on its own branch winning. Skips non-conforming names. `listed` is
+    `_checkouts()`'s, when the caller holds it."""
     found: dict[str, Path] = {}
     for base in (work_dir(main_root(root)), work_dir(root)):
         if base.is_dir():
             found |= {p.name: p for p in base.iterdir() if p.is_dir() and DIR_RE.match(p.name)}
-    for tree, branch in _change_trees(root):
+    for tree, branch in _change_trees(root, listed):
         own = work_dir(tree) / branch
         if own.is_dir():
             found[branch] = own
@@ -2924,7 +2939,9 @@ def introducer(home: Path, trunk: str | None, path: str) -> str | None:
     return None
 
 
-def analyze(root: Path, today: date | None = None) -> dict:
+def analyze(root: Path, today: date | None = None, listed=_UNREAD) -> dict:
+    """The change folders `root` can see (`change_dirs()`, `listed` `_checkouts()`'s when the
+    caller holds it), each read against its tier and stage, and the problems `vet` reports."""
     today = today or date.today()
     cfg = load_config(root)[0]
     project = project_doc(root, cfg)[0]
@@ -2932,7 +2949,7 @@ def analyze(root: Path, today: date | None = None) -> dict:
     # has its `serves:` line checked only once it rebases onto a main that has it.
     products: dict[Path, dict | None] = {}
     changes = []
-    for p in change_dirs(root):
+    for p in change_dirs(root, listed):
         checkout = checkout_of(p)
         if checkout not in products:
             products[checkout] = product_doc(checkout, load_config(checkout)[0])
@@ -3109,9 +3126,10 @@ def analyze(root: Path, today: date | None = None) -> dict:
                 problems.append({"dir": register, "kind": "bugs",
                                  "detail": f"{b['id'] or b['title']}: Introduced by "
                                  f"{b['introduced_by']!r} names no change"})  # fmt: skip
-    if work_ignored(root):
+    ignored, hits = reading = ignore_reading(root)
+    if ignored:
         problems.append({"dir": f"{rel}/", "kind": "ignored", "detail": ignored_message(root)})
-    elif hits := folder_ignores(root):
+    elif hits:
         problems.append({"dir": f"{rel}/", "kind": "ignored", "detail": ignores_message(hits)})
     # A counter behind the folders is normal: main's committed one only moves when a change
     # merges, and allocation counts the open folders and worktrees itself. Only an unreadable one
@@ -3140,11 +3158,20 @@ def analyze(root: Path, today: date | None = None) -> dict:
         "holding": [r for r in changes if r["stage"] != "dropped"],
         "building_ideas": ideas,
         "problems": problems,
+        # `ignore_reading()`'s for `root`, for `next_up()` (`analyzed_ignores()`).
+        "ignore_reading": reading,
     }
 
 
-def _highest(home: Path) -> int:
-    return max((int(nid) for nid, _ in _used(home)), default=0)
+def analyzed_ignores(a: dict, root: Path, home: Path):
+    """`analyze(root)`'s ignore reading (`a`), for a reader of checkout `home`: the same answer
+    only when the two are one checkout, since a worktree's `.gitignore` may differ from the main
+    checkout's; else `_UNREAD`, and the reader asks git itself (671 R7)."""
+    return a["ignore_reading"] if root.resolve() == home.resolve() else _UNREAD
+
+
+def _highest(home: Path, listed=_UNREAD) -> int:
+    return max((int(nid) for nid, _ in _used(home, listed)), default=0)
 
 
 def _read_number(path: Path) -> int | None:
@@ -3160,13 +3187,14 @@ def read_last_id(home: Path) -> int | None:
     return _read_number(last_id_path(home))
 
 
-def _worktree_highest(home: Path) -> int:
+def _worktree_highest(home: Path, listed=_UNREAD) -> int:
     """The highest id among the branches checked out in a worktree and the directories under
     `.claude/worktrees/`: what an open change holds before its counter reaches main. A branch with
     no worktree counts for nothing, so one that merely looks like a change (`2024-cleanup`) can't
     move the numbering. A path that failed to become a worktree still holds its number, or the
-    next `new` would land on it again. 0 outside git."""
-    names = [b for _, b in worktrees(home)]
+    next `new` would land on it again. 0 outside git. `listed` is `_checkouts()`'s, when the
+    caller holds it."""
+    names = [b for _, b in worktrees(home, listed)]
     trees = main_root(home) / ".claude" / "worktrees"
     if trees.is_dir():
         names += [p.name for p in trees.iterdir()]
@@ -3180,9 +3208,11 @@ def next_id(home: Path) -> str:
     change abandoned before it merged (worktree, branch and folder all removed) leaves nothing
     behind, and its number is handed out again: it never reached main, so nothing refers to it.
     Only when the counter is missing does history count, to seed it: with `.sdlc/work/` empty,
-    numbering from 001 would collide with every change already closed."""
+    numbering from 001 would collide with every change already closed. One `worktree list` serves
+    both counts, read here, under `claim()`'s lock (671 R8)."""
     last = read_last_id(home)
-    seeds = [last or 0, _highest(home), _worktree_highest(home)]
+    listed = _checkouts(home)
+    seeds = [last or 0, _highest(home, listed), _worktree_highest(home, listed)]
     if last is None:
         seeds.append(_history_highest(home))
     return f"{max(seeds) + 1:03d}"
@@ -3356,11 +3386,12 @@ def cmd_new(
         return 1
     # Refused rather than warned: `git add` skips an ignored folder, so the change's artifacts
     # would never reach its commit.
-    if work_ignored(home):
+    ignored, hits = ignore_reading(home)
+    if ignored:
         print(f"⚠  {ignored_message(home)}", file=sys.stderr)
         return 1
     # Nor while a rule ignores part of one: the change would land with that part missing (335).
-    if hits := folder_ignores(home):
+    if hits:
         print(f"⚠  {ignores_message(hits)}", file=sys.stderr)
         return 1
     # Before any number is claimed: a GitHub issue opened for a worktree git then can't branch
@@ -3616,15 +3647,16 @@ def _ended_on_base(home: Path, cfg: dict) -> set[str]:
     return ended
 
 
-def remote_changes(home: Path, cfg: dict) -> list[str]:
+def remote_changes(home: Path, cfg: dict, listed=_UNREAD) -> list[str]:
     """Each change on the remote alone, by branch, for `status`: a remote-tracking ref names it, no
     checkout here has it, and the base branch holds no `Close` or `Drop` of it. Read from local
-    refs, so as fresh as the last fetch; [] with no base branch, which can't say what is closed."""
+    refs, so as fresh as the last fetch; [] with no base branch, which can't say what is closed.
+    `listed` is `_checkouts()`'s, when the caller holds it."""
     if not cfg["git"]["base"]:
         return []
     prefix = f"refs/remotes/{cfg['release']['remote']}/"
     refs = (_git(home, "for-each-ref", "--format=%(refname)", prefix) or "").splitlines()
-    here = {branch for _, branch in _change_trees(home)}
+    here = {branch for _, branch in _change_trees(home, listed)}
     names = [n for r in refs if DIR_RE.match(n := r.removeprefix(prefix)) and n not in here]
     ended = _ended_on_base(home, cfg) if names else set()
     return sorted((n for n in names if n not in ended), key=lambda n: (_number(n), n))
@@ -4110,10 +4142,11 @@ def _stamp(text: str, wanted: dict[str, str], new_key: str | None = None) -> tup
     return "\n".join(lines) + "\n", unplaced
 
 
-def _one_change(root: Path, ident: str) -> Path | None:
+def _one_change(root: Path, ident: str, listed=_UNREAD) -> Path | None:
     """The change folder `ident` names, in whichever checkout holds it; None, with the reason
-    printed, when it names none or several."""
-    matches = [p for p in change_dirs(root) if names_change(p.name, ident)]
+    printed, when it names none or several. `listed` is `_checkouts()`'s, when the caller holds
+    it."""
+    matches = [p for p in change_dirs(root, listed) if names_change(p.name, ident)]
     if not matches:
         print(f"⚠  no change matching {ident!r}", file=sys.stderr)
         return None
@@ -4270,21 +4303,29 @@ def risk_paths(paths: list[str], patterns: list[str]) -> list[str]:
     return [p for p in paths if named(p)]
 
 
-def _diff_rows(root: Path, path: Path) -> list[tuple[str, str, str | None]] | None:
+def _diff_rows(root: Path, path: Path, found=_UNREAD) -> list[tuple[str, str, str | None]] | None:
     """What change `path`'s checkout changes against its merge base with the base branch, as
-    `changed_paths()` gives it, for ship's question and its preview alike. None with no base
-    branch or no merge base."""
-    trunk = load_config(main_root(root))[0]["git"]["base"]
-    found = changed_paths(checkout_of(path), trunk) if trunk else None
+    `changed_paths()` gives it, for ship's question and its preview alike: `found`, when the
+    caller has read it (`_change_diff()`). None with no base branch or no merge base."""
+    found = _change_diff(root, path) if found is _UNREAD else found
     return None if found is None else found[1]
 
 
-def _risk_report(root: Path, path: Path) -> dict | None:
-    """What a change's diff against the base branch touches of `review.sensitive` and
-    `review.irreversible`, for `preflight` and ship's question: a rename counts by both its paths.
-    `deep` when a sensitive path is touched. None when the checkout has no merge base."""
+def _change_diff(root: Path, path: Path) -> tuple[str, list[tuple[str, str, str | None]]] | None:
+    """`changed_paths()` for change `path`'s checkout against the base branch, read from the main
+    checkout's config; None with no base branch or no merge base. Read once by a command that
+    hands it to each part (`preflight`, `ship`, 671 R3, R5)."""
+    trunk = load_config(main_root(root))[0]["git"]["base"]
+    return changed_paths(checkout_of(path), trunk) if trunk else None
+
+
+def _risk_report(root: Path, path: Path, found=_UNREAD) -> dict | None:
+    """What a change's diff against the base branch (`found`, `_change_diff()`'s, read here when
+    not given) touches of `review.sensitive` and `review.irreversible`, for `preflight` and ship's
+    question: a rename counts by both its paths. `deep` when a sensitive path is touched. None
+    when the checkout has no merge base."""
     cfg = load_config(main_root(root))[0]
-    rows = _diff_rows(root, path)
+    rows = _diff_rows(root, path, found)
     if rows is None:
         return None
     paths = list(dict.fromkeys(p for _, p_, to in rows for p in (p_, to) if p))
@@ -4293,25 +4334,29 @@ def _risk_report(root: Path, path: Path) -> dict | None:
     return {"sensitive": sensitive, "irreversible": irreversible, "deep": bool(sensitive)}
 
 
-def _nits_report(root: Path, path: Path | None, touching: list[str] | None) -> dict | None:
+def _nits_report(
+    root: Path, path: Path | None, touching: list[str] | None, found=_UNREAD, listed=_UNREAD
+) -> dict | None:
     """The open nits with their age, for `nits` and `preflight`: those change `path`'s diff
-    against the base branch touches, or the `touching` paths do, or all. Each names the open
-    change that builds it (`building`, its `idea:` or `fixes:` line) and the one that takes it on
-    a `Nits taken in:` or held `Retire` line (`taken_by`, `_nit_claims()`), else null. None when
-    the change's checkout has no merge base with the base branch."""
+    against the base branch touches (`found`, `_change_diff()`'s, read here when not given), or
+    the `touching` paths do, or all. Each names the open change that builds it (`building`, its
+    `idea:` or `fixes:` line) and the one that takes it on a `Nits taken in:` or held `Retire`
+    line (`taken_by`, `_nit_claims()`), else null; `listed` is `_checkouts()`'s, when the caller
+    holds it. None when the change's checkout has no merge base with the base branch."""
     nits, problems = nit_entries(root)
     paths = list(touching or [])
     if path is not None:
-        trunk = load_config(main_root(root))[0]["git"]["base"]
-        found = changed_paths(checkout_of(path), trunk) if trunk else None
+        found = _change_diff(root, path) if found is _UNREAD else found
         if found is None:
             return None
         paths += [p for _, path_, to in found[1] for p in (path_, to) if p]
     if path is not None or touching is not None:
         nits = [n for n in nits if nit_touches(n, paths)]
     today = date.today()
-    claims = _open_claims(main_root(root))
-    taken = _nit_claims(main_root(root), [n["id"] for n in nits]) if nits else {}
+    if nits and listed is _UNREAD:
+        listed = _checkouts(root)
+    claims = _open_claims(main_root(root), listed)
+    taken = _nit_claims(main_root(root), [n["id"] for n in nits], listed) if nits else {}
     for n in nits:
         n["age_days"] = _age_days({"created": n["raised"] or ""}, today)
         n["building"] = _claimed_by(n, claims)
@@ -4933,7 +4978,13 @@ class MemoryTimeout(SlotTimeout):
     """A slot was free but the machine still short of memory at the end of the hand gate's wait."""
 
 
-def _machine_at(home: Path, trunk: str) -> dict:
+def _base_factory_text(home: Path, trunk: str | None) -> str:
+    """The base branch's `.sdlc/factory.toml` as text, "" when it has none: what `_machine_at()`
+    and `_park_deadline_at()` read, shown once by a reading that needs both (671 R9)."""
+    return _git(home, "show", f"refs/heads/{trunk}:{FACTORY_CONFIG.as_posix()}") or ""
+
+
+def _machine_at(home: Path, trunk: str, text=_UNREAD) -> dict:
     """The machine's budget as the base branch's `factory.toml` holds it, never the checkout's, as
     `machine_pool.py`'s `_machine()` reads it (355 R14): `slots`, `[machine] slots` else the usable
     cores, and `gate_weight`; the gates' turns are one, which no config sets (475, 481). And
@@ -4941,8 +4992,9 @@ def _machine_at(home: Path, trunk: str) -> dict:
     `.sdlc/config.toml` naming both `[commands] round_check` and `round_remote`, as the factory's
     `_round_remote()` reads them. A change can't give its own gate, nor its agents, more room.
     Anything the factory would refuse, a missing file or one that won't parse is the default;
-    `factory.py config` is what warns of a bad value."""
-    text = _git(home, "show", f"refs/heads/{trunk}:{FACTORY_CONFIG.as_posix()}") or ""
+    `factory.py config` is what warns of a bad value. `text` is `_base_factory_text()`'s, when
+    the caller has it."""
+    text = _base_factory_text(home, trunk) if text is _UNREAD else text
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError:
@@ -4967,11 +5019,12 @@ PARK_DEADLINE_DEFAULT = 60
 PARK_MINUTES = (1, 1440)
 
 
-def _park_deadline_at(home: Path, trunk: str) -> int:
+def _park_deadline_at(home: Path, trunk: str, text=_UNREAD) -> int:
     """`[park] deadline` as the base branch's `factory.toml` holds it, never the checkout's, so
     `status` and the board cut a park's deadline where `verdicts` does (229). Anything the
-    factory would refuse, a missing file or one that won't parse is `PARK_DEADLINE_DEFAULT`."""
-    text = _git(home, "show", f"refs/heads/{trunk}:{FACTORY_CONFIG.as_posix()}") or ""
+    factory would refuse, a missing file or one that won't parse is `PARK_DEADLINE_DEFAULT`.
+    `text` is `_base_factory_text()`'s, when the caller has it."""
+    text = _base_factory_text(home, trunk) if text is _UNREAD else text
     try:
         table = tomllib.loads(text).get("park", {})
     except tomllib.TOMLDecodeError:
@@ -5375,7 +5428,7 @@ def instruction_line(line: dict) -> str:
     return "\n".join(out)
 
 
-def machine_use(home: Path, trunk: str | None = None) -> dict:
+def machine_use(home: Path, trunk: str | None = None, text=_UNREAD) -> dict:
     """The machine's pool as the board's band shows it (359 R7): `slots`, the pool's size from the
     base branch's `[machine]` (`_machine_at()`); `used`, the slots the live holds take, and
     `by_kind`, those slots by kind of step, and `by_admission`, by how each was admitted (`fit`
@@ -5392,11 +5445,12 @@ def machine_use(home: Path, trunk: str | None = None) -> dict:
     agent's `small` command may take where the base branch's round gates run remotely first
     (`_machine_at()`'s `wide`), else None. Read-only: each hold's lock is opened read-only
     and never created, as `gate_queue()` tries a ticket's; no slot lock is opened, and no file is
-    removed or written. A dead hold is left for the factory to clear, and not counted."""
+    removed or written. A dead hold is left for the factory to clear, and not counted. `text` is
+    `_base_factory_text()`'s, when the caller has it."""
     records = run_records
     if trunk is None:
         trunk = load_config(home)[0]["git"]["base"]
-    machine = _machine_at(home, trunk)
+    machine = _machine_at(home, trunk, text)
     room = records.slot_range("agent", machine["slots"])
     wide = records.slot_range("agent", machine["slots"], wide=True)
     out = {"slots": machine["slots"], "used": 0, "by_kind": {},
@@ -7017,12 +7071,13 @@ def _host_scope(tree: Path, checkout: Path, merge_base: str, command: str) -> di
     }  # fmt: skip
 
 
-def _cases_report(root: Path, path: Path | None) -> dict:
+def _cases_report(root: Path, path: Path | None, found=_UNREAD) -> dict:
     """What `cases` prints and `preflight` carries: whether this repo has the suite, its cases,
     for change `path` the ones its diff calls for and the cap, and the last runs. Two sources, in
     order (313): this plugin's own `evals/`, then a host's `[cases]` from the base branch, whose
     `scope` runs only for a change (`_host_scope()`); with neither, `available` false and nothing
-    else is read."""
+    else is read. The plugin's own scope reads the change's diff, `found` when the caller has read
+    it (`_change_diff()`)."""
     home = main_root(root)
     evals = root / CASES_DIR
     if not (_own_repo(home) and evals.is_dir()):
@@ -7048,8 +7103,7 @@ def _cases_report(root: Path, path: Path | None) -> dict:
     tags = case_tags(evals)
     out: dict = {"available": True, "cases": tags}
     if path is not None:
-        trunk = load_config(home)[0]["git"]["base"]
-        found = changed_paths(checkout_of(path), trunk) if trunk else None
+        found = _change_diff(root, path) if found is _UNREAD else found
         paths = [p for _, p_, to in (found[1] if found else []) for p in (p_, to) if p]
         out["scope"] = cases_scope(paths, tags)
         out["cap_usd"] = int(CASE_CAP["change"][1])
@@ -7503,8 +7557,9 @@ def cmd_ship(
         )
         return 1
     # A deep diff never lands with its fresh review silently missing: the note says it ran, or
-    # why it didn't.
-    risk = _risk_report(root, path)
+    # why it didn't. The diff is read once, for this and the passes and cases below (671 R5).
+    diff = _change_diff(root, path)
+    risk = _risk_report(root, path, diff)
     if risk and risk["deep"] and found["fresh"] is None:
         print(
             f"⚠  {path.name} touches a sensitive path, and its {FINDINGS} doesn't say whether the "
@@ -7516,7 +7571,7 @@ def cmd_ship(
     # Nor does any of ship's passes that applies: run again, since the diff may have moved since
     # preflight. The docs pass applies to nearly every diff, so its line is asked only of a
     # findings.md ship wrote, never of a change with none, which predates the file.
-    passes = _passes_report(root, path, risk)
+    passes = _passes_report(root, path, risk, diff)
     unsaid = [PASS_SAID[line] for name, line in PASS_OF if passes[name]["applies"]
               and found["passes"][line] is None
               and (line != "docs" or found["exists"])]  # fmt: skip
@@ -7532,7 +7587,7 @@ def cmd_ship(
     # Nor does a diff reaching a skill with cases land with them silently unrun, in this plugin's
     # repo or in a host with `[cases]`, whose scope that failed to read counts as one (313 R10).
     # The note is read first: a host's `scope` runs only when it could refuse (313 F7).
-    cases = _cases_report(root, path) if found["cases"] is None else {}
+    cases = _cases_report(root, path, diff) if found["cases"] is None else {}
     if cases.get("scope") or cases.get("unread"):
         what = (f"its [cases] scope didn't read ({cases['unread']})" if cases.get("unread")
                 else "touches a skill with cases")  # fmt: skip
@@ -7609,7 +7664,9 @@ def cmd_ship(
     top = _git(path, "rev-parse", "--show-toplevel")
     tree = Path(top or checkout_of(path))
     staged = (_git(tree, "diff", "--cached", "--name-only", "-z") or "").split("\0")
-    dirty = _dirty_paths(tree)
+    # One status read for every check before the stamp; `_stage_change()` reads its own after it.
+    status = _status_entries(tree)
+    dirty = _dirty_paths(tree, status)
     unmatched = [p for p in leave if p not in dirty]
     if unmatched:
         print(
@@ -7640,7 +7697,7 @@ def cmd_ship(
         return 1
     # An untracked file outside the change's own is committed only when named: a stray a tool
     # wrote never rides along unseen (246).
-    unclaimed = _own_untracked(tree, path)[1]
+    unclaimed = _own_untracked(tree, path, status)[1]
     wrong = [p for p in add if p not in unclaimed or p in leave]
     if wrong:
         print(
@@ -7970,10 +8027,12 @@ def _stage_change(
     """Stage what change `path` owns in its checkout `tree`, but `leave`: every tracked path with
     uncommitted edits, its own untracked files (`_own_untracked()`) and the untracked paths `add`
     names; never by `-A`: the paths are named after `--`. Nothing outside git. A path already
-    staged as it is in the tree is listed but not added: git refuses a staged deletion's path."""
-    own = set(_own_untracked(tree, path)[0]) | set(add)
+    staged as it is in the tree is listed but not added: git refuses a staged deletion's path.
+    Status is read here, once, after whatever the caller wrote."""
+    status = _status_entries(tree)
+    own = set(_own_untracked(tree, path, status)[0]) | set(add)
     entries = [
-        (xy, p) for xy, p in _status_entries(tree)
+        (xy, p) for xy, p in status
         if p not in leave and (xy != "??" or p in own)
     ]  # fmt: skip
     staging = [p for xy, p in entries if xy[1] != " "]
@@ -7981,14 +8040,15 @@ def _stage_change(
     return paths, (_git_err(tree, "add", "--", *staging) if staging else None)
 
 
-def _own_untracked(tree: Path, path: Path) -> tuple[list[str], list[str]]:
+def _own_untracked(tree: Path, path: Path, entries=_UNREAD) -> tuple[list[str], list[str]]:
     """The untracked paths in checkout `tree`, as `git status --porcelain -z` names them and in its
-    order, split in two: the change's own, under its folder `path` or a `STATE_FILES` path its
-    `new` wrote, and the rest, unclaimed, which nothing in the change says it wrote (246)."""
+    order (`entries`, `_status_entries()`'s, read here when not given), split in two: the change's
+    own, under its folder `path` or a `STATE_FILES` path its `new` wrote, and the rest,
+    unclaimed, which nothing in the change says it wrote (246)."""
     folder = path.resolve().relative_to(tree.resolve()).as_posix() + "/"
     state = {f"{HOST_DIR}/{name}" for name in STATE_FILES}
     own, unclaimed = [], []
-    for xy, p in _status_entries(tree):
+    for xy, p in _status_entries(tree) if entries is _UNREAD else entries:
         if xy == "??":
             (own if p.startswith(folder) or p in state else unclaimed).append(p)
     return own, unclaimed
@@ -8008,9 +8068,10 @@ def dropped_reason(text: str) -> str:
     return "" if PROMPT_RE.search(reason) else reason
 
 
-def _dirty_paths(tree: Path) -> list[str]:
-    """Every path `git status` lists in `tree`, untracked files one by one."""
-    return [p for _, p in _status_entries(tree)]
+def _dirty_paths(tree: Path, entries=_UNREAD) -> list[str]:
+    """Every path `git status` lists in `tree`, untracked files one by one: `entries`,
+    `_status_entries()`'s, when the caller has read them."""
+    return [p for _, p in (_status_entries(tree) if entries is _UNREAD else entries)]
 
 
 def _status_entries(tree: Path) -> list[tuple[str, str]]:
@@ -8197,17 +8258,10 @@ def cli_drop(root: Path, home: Path, args) -> int:
     return cmd_drop(root, args.id, args.check)
 
 
-def worktrees(root: Path) -> list[tuple[Path, str]]:
-    """(path, branch) for every checkout of this repo with a branch out, the main one included."""
-    out = _git(root, "worktree", "list", "--porcelain") or ""
-    found: list[tuple[Path, str]] = []
-    path: Path | None = None
-    for line in out.splitlines():
-        if line.startswith("worktree "):
-            path = Path(line[len("worktree ") :])
-        elif line.startswith("branch refs/heads/") and path is not None:
-            found.append((path, line[len("branch refs/heads/") :]))
-    return found
+def worktrees(root: Path, listed=_UNREAD) -> list[tuple[Path, str]]:
+    """(path, branch) for every checkout of this repo with a branch out, the main one included:
+    `_checkouts()`'s, or `listed`, the list it gave a caller that holds it (671 R8)."""
+    return [(t, b) for t, b in (_checkouts(root) if listed is _UNREAD else listed) if b]
 
 
 def _stage(folder: Path) -> str | None:
@@ -8225,15 +8279,15 @@ def _shipped(folder: Path) -> bool:
     return _stage(folder) == "shipped"
 
 
-def ready_to_close(root: Path) -> list[dict]:
+def ready_to_close(root: Path, listed=_UNREAD) -> list[dict]:
     """Worktrees whose change is shipped or dropped but still standing: what /sdlc:close is for.
-    Read-only.
+    Read-only. `listed` is `_checkouts()`'s, when the caller holds it.
 
     The worktree is the signal, not whether `main` has the branch yet: close removes the one, and
     a change whose commit landed some other way still has a worktree to tidy."""
     main = main_root(root)
     out = []
-    for tree, branch in worktrees(root):
+    for tree, branch in worktrees(root, listed):
         m = DIR_RE.match(branch)
         if not m or tree.resolve() == main.resolve():
             continue
@@ -8246,12 +8300,14 @@ def ready_to_close(root: Path) -> list[dict]:
     return out
 
 
-def held_by_rebase(root: Path) -> list[dict]:
+def held_by_rebase(root: Path, listed=_UNREAD) -> list[dict]:
     """Shipped or dropped changes a stopped rebase holds (a landing's, on a conflict its builder
     resolves), shaped as `ready_to_close()`'s: their worktree's HEAD is detached, so it can't see
-    them, and the board keeps their cards (`rebasing_branches()`). Read-only."""
-    trees = _change_trees(root)
-    held = rebasing_branches(root, trees)
+    them, and the board keeps their cards (`rebasing_branches()`). Read-only. `listed` is
+    `_checkouts()`'s, when the caller holds it."""
+    listed = _checkouts(root) if listed is _UNREAD else listed
+    trees = _change_trees(root, listed)
+    held = rebasing_branches(root, trees, listed)
     out = []
     for tree, branch in trees:
         m = DIR_RE.match(branch)
@@ -8304,11 +8360,14 @@ def behind_trunk(main: Path, branch: str, trunk: str | None) -> int | None:
 QUIET_HOURS = 24
 
 
-def last_touched(root: Path, rec: dict, trunk: str | None) -> float | None:
+def last_touched(
+    root: Path, rec: dict, trunk: str | None, statuses: dict | None = None
+) -> float | None:
     """When an open change was last worked on, as a POSIX timestamp: the newest of its branch's
     own last commit and the times the files `git status` lists in its checkout were modified (in
     the main checkout, only those under its folder). None when neither says anything.
-    Read-only: one log and one status per change."""
+    Read-only: one log a change, and one status a checkout when the reading hands `statuses`,
+    each checkout's `_status_entries()` by its resolved path, filled here (671 R10)."""
     checkout = checkout_of(Path(root, rec["dir"]))
     branch = f"refs/heads/{rec['id']}-{rec['slug']}"
     span = f"refs/heads/{trunk}..{branch}" if trunk else branch
@@ -8316,7 +8375,12 @@ def last_touched(root: Path, rec: dict, trunk: str | None) -> float | None:
     out = _git(checkout, "log", "-1", "--format=%ct", span)
     if out and out.isdigit():
         times.append(float(out))
-    dirty = _dirty_paths(checkout)
+    if statuses is None:
+        dirty = _dirty_paths(checkout)
+    else:
+        if checkout.resolve() not in statuses:
+            statuses[checkout.resolve()] = _status_entries(checkout)
+        dirty = _dirty_paths(checkout, statuses[checkout.resolve()])
     if checkout.resolve() == main_root(root).resolve():
         # The main checkout's other edits are nobody's change: only the folder's own count.
         folder = f"{Path(root, rec['dir']).resolve().relative_to(checkout.resolve()).as_posix()}/"
@@ -8505,7 +8569,9 @@ def _rebase_branch(tree: Path) -> str | None:
 
 def _checkouts(root: Path) -> list[tuple[Path, str | None]]:
     """(path, branch) for every checkout of this repo, from one `worktree list`: the branch it has
-    out, or None for one with no `branch` line (a detached HEAD, a rebase under way)."""
+    out, or None for one with no `branch` line (a detached HEAD, a rebase under way). The one
+    parser of the listing; a command reads it once and hands it down as `listed` (671 R8). Its
+    paths are absolute, the same from any checkout of the repo."""
     found: list[tuple[Path, str | None]] = []
     for line in (_git(root, "worktree", "list", "--porcelain") or "").splitlines():
         if line.startswith("worktree "):
@@ -8515,11 +8581,12 @@ def _checkouts(root: Path) -> list[tuple[Path, str | None]]:
     return found
 
 
-def _change_trees(root: Path) -> list[tuple[Path, str]]:
+def _change_trees(root: Path, listed=_UNREAD) -> list[tuple[Path, str]]:
     """(worktree, branch) for each change's checkout, one stopped mid-rebase included: read from
-    one `worktree list` (385 R8), a rebase probed for only where no branch is out, since a
-    checkout with one is never mid-rebase. Those on a branch first, as git lists them."""
-    listed = _checkouts(root)
+    one `worktree list` (385 R8), `listed` when the caller holds it, a rebase probed for only
+    where no branch is out, since a checkout with one is never mid-rebase. Those on a branch
+    first, as git lists them."""
+    listed = _checkouts(root) if listed is _UNREAD else listed
     found = [(t, b) for t, b in listed if b and DIR_RE.match(b)]
     for tree, branch in listed:
         rebasing = _rebase_branch(tree) if branch is None else None
@@ -9453,12 +9520,15 @@ def touched_paths(entry: dict, folder: Path, home: Path, trunk: str | None) -> l
     return [p for p in paths if p]
 
 
-def rebasing_branches(root: Path, trees: list[tuple[Path, str]] | None = None) -> set[str]:
+def rebasing_branches(
+    root: Path, trees: list[tuple[Path, str]] | None = None, listed=_UNREAD
+) -> set[str]:
     """The branches a rebase is stopped on: it detaches the worktree's HEAD, so `worktrees()` no
     longer names them, and `_change_trees()` reads each from the rebase's own record. `trees` is
-    that list when the caller already has it."""
-    trees = _change_trees(root) if trees is None else trees
-    return {b for _, b in trees} - {b for _, b in worktrees(root)}
+    that list when the caller already has it, and `listed` `_checkouts()`'s."""
+    listed = _checkouts(root) if listed is _UNREAD else listed
+    trees = _change_trees(root, listed) if trees is None else trees
+    return {b for _, b in trees} - {b for _, b in worktrees(root, listed)}
 
 
 def _change_base(
@@ -12840,23 +12910,26 @@ def seed_command(
     return f"/sdlc:intent {refs}"
 
 
-def seed_context(home: Path) -> tuple[bool, bool, dict[str, list[str]]]:
+def seed_context(home: Path, reading=_UNREAD) -> tuple[bool, bool, dict[str, list[str]]]:
     """What `seed_command()` reads besides the rows, read once a call: whether build may be named
     (284), whether nothing can open at all, an ignored part of a change's folder included, since
     `new` refuses on either (335), and each seed draft's lead to the ids it holds (306). Writes
-    nothing; `next_up()` and `groom --group` word a group's command by it alike."""
+    nothing; `next_up()` and `groom --group` word a group's command by it alike. `reading` is
+    `ignore_reading()`'s for `home`, when the caller has it (`analyzed_ignores()`)."""
     factory = factory_enabled(home)[0]
-    ignored = work_ignored(home) or bool(folder_ignores(home))
+    whole, hits = ignore_reading(home) if reading is _UNREAD else reading
+    ignored = whole or bool(hits)
     drafts = {d["seed"]: d["ids"] for d in run_records.seed_drafts(home, time.time())}
     return factory, ignored, drafts
 
 
-def next_up(home: Path, cfg: dict, holding: list[dict], today: date) -> dict:
+def next_up(home: Path, cfg: dict, holding: list[dict], today: date, reading=_UNREAD) -> dict:
     """What to work on once the open changes are done, from the main checkout's ideas, nits and
     direction doc, ordered by NEXT_RULES. Read-only, and a missing file adds nothing. Also the
     open milestones with nothing left in their groups, and `After:` lines that can never be met.
     `holding` is `analyze()`'s: the changes that hold a seed, the open ones and those shipped, which
-    hold theirs until close takes the seed out of the register (541)."""
+    hold theirs until close takes the seed out of the register (541). `reading` is
+    `ignore_reading()`'s for `home`, when the caller has it (`analyzed_ignores()`)."""
     ideas = [e for e in inbox_entries(home) if not is_nit(e)]
     nits = nit_entries(home)[0]
     doc = direction_items(_direction_text(home, cfg))
@@ -12907,7 +12980,7 @@ def next_up(home: Path, cfg: dict, holding: list[dict], today: date) -> dict:
         shipped = [i for c in history() for i in ideas_of(c)]
         unmet = {t for t in dangling if not any(same_ref(s, t) for s in shipped)}
 
-    factory, ignored, drafts = seed_context(home)
+    factory, ignored, drafts = seed_context(home, reading)
     # The ids no theme's group may take: a draft's and a nit an open change takes in (306).
     # Each to what holds it (661): the change that takes a nit in, else the draft that holds it.
     by_change = _nit_claims(home, [n["id"] for n in nits]) if nits else {}
@@ -13496,7 +13569,8 @@ def _groom_unranked(home: Path, cfg: dict, entries: list[dict], today: date) -> 
     `milestones`, the open milestones whose groups name it; and `open_milestones`, each open
     milestone's `id` and `name` (626 R3). Read from the one `next_up()` status and the board
     make, so the groom and status never disagree on what needs a decision. Writes nothing."""
-    found = next_up(home, cfg, analyze(home, today)["holding"], today)
+    a = analyze(home, today)
+    found = next_up(home, cfg, a["holding"], today, a["ignore_reading"])
     doc = direction_items(_direction_text(home, cfg))
     milestones = [i for i in doc["items"] if i["kind"] == "milestone" and i["status"] == "open"]
     by_id = {e["id"]: e for e in entries if e["id"]}
@@ -14023,14 +14097,14 @@ def cli_entries(root: Path, home: Path, args) -> int:
     return cmd_entries(root, args.ids, args.notes)
 
 
-def _open_claims(home: Path) -> list[tuple[str, str]]:
+def _open_claims(home: Path, listed=_UNREAD) -> list[tuple[str, str]]:
     """(reference, change) for each entry an open change builds or fixes, from its `idea:` and
     `fixes:` lines, which are all that mark an entry taken: nothing edits the register for it, so
     the base branch's register shows such an entry as it was filed. A shipped change claims its
     entries until close retires them; a dropped change claims nothing, so its seed is open again
-    with no edit."""
+    with no edit. `listed` is `_checkouts()`'s, when the caller holds it."""
     claims = []
-    for p in change_dirs(home):
+    for p in change_dirs(home, listed):
         rec = load_change(p, home)
         if rec["stage"] == "dropped":
             continue
@@ -14086,12 +14160,13 @@ def nits_taken_in(folder: Path, ids: list[str]) -> list[str]:
     return [i for i in ids if re.search(rf"(?<![\w-]){re.escape(i)}(?![\w-])", named)]
 
 
-def _nit_claims(home: Path, ids: list[str]) -> dict[str, str]:
+def _nit_claims(home: Path, ids: list[str], listed=_UNREAD) -> dict[str, str]:
     """Each of the nits `ids` an open change takes in, to the first such change's folder name: by
     id on a `Nits taken in:` line (`nits_taken_in()`), or on a `Retire <id>:` line of its
-    `entries.md` (`held_entries()`). A dropped change claims nothing."""
+    `entries.md` (`held_entries()`). A dropped change claims nothing. `listed` is
+    `_checkouts()`'s, when the caller holds it."""
     claims: dict[str, str] = {}
-    for p in change_dirs(home):
+    for p in change_dirs(home, listed):
         if load_change(p, home)["stage"] == "dropped":
             continue
         held = p / ENTRIES
@@ -14688,13 +14763,14 @@ def _docs_applies(
     return "the diff touches only tests/, and no doc names a path it changed"
 
 
-def _passes_report(root: Path, path: Path, risk: dict | None) -> dict:
+def _passes_report(root: Path, path: Path, risk: dict | None, found=_UNREAD) -> dict:
     """Which of ship's passes apply to change `path`, each `{"applies", "why"}`, `ui` with the
     `shots` it can read (`_current_shots()`): `security` on a deep diff (`risk`), `behaviour` on a
     Tier 2 with a filled spec, `ui` when the base branch's `[ui]` is complete and the diff touches
     its paths. `why` says why one doesn't apply, or why `ui` has no shots, with none taken the
     command that takes them when `sdlc-factory` is enabled. None applies on a factory run, whose
-    own reviewers ran. Writes nothing."""
+    own reviewers ran. The diff is `found`, `_change_diff()`'s, read here when not given. Writes
+    nothing."""
     home = main_root(root)
     trunk = load_config(home)[0]["git"]["base"]
 
@@ -14717,7 +14793,7 @@ def _passes_report(root: Path, path: Path, risk: dict | None) -> dict:
     else:
         out["behaviour"] = dict(yes)
     ui = _ui_at(home, trunk)
-    found = changed_paths(checkout_of(path), trunk) if trunk else None
+    found = _change_diff(root, path) if found is _UNREAD else found
     changed = list(
         dict.fromkeys(p for _, p_, to in (found or (None, []))[1] for p in (p_, to) if p)
     )
@@ -14823,7 +14899,8 @@ def cmd_preflight(root: Path, ident: str) -> int:
     call); neither of the last two ever adds a problem. Writes no artifact, only the CI cache in
     the git common dir, so it is allowed without a prompt. Exits 1 when a part reports problems,
     after printing every part."""
-    path = _one_change(root, ident)
+    listed = _checkouts(root)
+    path = _one_change(root, ident, listed)
     if path is None:
         return 1
     home = main_root(root)
@@ -14831,18 +14908,20 @@ def cmd_preflight(root: Path, ident: str) -> int:
     checkout = checkout_of(path)
     cfg = load_config(home)[0]
     trunk = cfg["git"]["base"]
+    # The change's diff, read once and handed to each part that reads it (671 R3).
+    found = changed_paths(checkout, trunk) if trunk else None
     parts = {
         "undone": _undone_report(root, path),
-        "nits": _nits_report(root, path, None),
+        "nits": _nits_report(root, path, None, found, listed),
         "closes": _closes_report(root, path),
         "checks": _checks_report(root, path),
         "findings": _findings_report(path),
-        "risk": _risk_report(root, path),
-        "context": _context_report(checkout, trunk),
-        "cases": _cases_report(root, path),
+        "risk": _risk_report(root, path, found),
+        "context": _context_report(checkout, trunk, found),
+        "cases": _cases_report(root, path, found),
         "decisions": run_records.open_ledger(path),
     }
-    parts["passes"] = _passes_report(root, path, parts["risk"])
+    parts["passes"] = _passes_report(root, path, parts["risk"], found)
     parts["branches"] = ship_branches(parts, path)
     problems = [f"{name}: no merge base with {trunk!r}" for name, p in parts.items() if p is None]
     # After the problems: an untracked file is a question for Step 0, never a refusal here.
@@ -15734,12 +15813,12 @@ def cmd_readiness(root: Path) -> int:
     def item(name: str, status: str, detail: str, required: bool = False) -> None:
         items.append({"name": name, "status": status, "detail": detail, "required": required})
 
-    ignored = work_ignored(home)
+    ignored, hits = ignore_reading(home)
     if ignored is None:
         item("work", "n/a", "not a git repo")
     elif ignored:
         item("work", "missing", ignored_message(home), required=True)
-    elif hits := folder_ignores(home):
+    elif hits:
         item("work", "missing", ignores_message(hits), required=True)
     else:
         item("work", "ok", f"{work_rel(home)}/ is committed", required=True)
@@ -17165,11 +17244,12 @@ def cli_context(root: Path, home: Path, args) -> int:
     return cmd_context(root, args.base)
 
 
-def _context_report(root: Path, base: str | None) -> dict | None:
-    """`context`'s report for checkout `root` against `base`, for `context` and `preflight`.
-    None when there is no merge base."""
+def _context_report(root: Path, base: str | None, found=_UNREAD) -> dict | None:
+    """`context`'s report for checkout `root` against `base`, for `context` and `preflight`, its
+    diff `found` when the caller has read it. None when there is no merge base."""
     cfg, _, _ = load_config(root)
-    found = changed_paths(root, base) if base else None
+    if found is _UNREAD:
+        found = changed_paths(root, base) if base else None
     if found is None:
         return None
     mb, rows = found
@@ -17704,6 +17784,7 @@ def _stalled_changes(root: Path, home: Path, a: dict, trunk: str | None) -> list
     stall = _stall_reading(home)
     clock = datetime.now(UTC)
     now = clock.strftime("%Y-%m-%dT%H:%M:%SZ")
+    statuses: dict = {}
     out = []
     for rec in a["open"]:
         folder = Path(root, rec["dir"])
@@ -17714,7 +17795,7 @@ def _stalled_changes(root: Path, home: Path, a: dict, trunk: str | None) -> list
         }
         reading |= stall(folder, reading)
         if reading["owed"] is None and reading["live"] is False:
-            touched = last_touched(root, rec, trunk)
+            touched = last_touched(root, rec, trunk, statuses)
             reading["touched_ago"] = None if touched is None else clock.timestamp() - touched
         out.append({"change": reading["change"], "stage": rec["stage"],
                     "stalled": stalled_of(reading)})  # fmt: skip
@@ -17732,7 +17813,9 @@ def _stalled_changes(root: Path, home: Path, a: dict, trunk: str | None) -> list
     ),
 )
 def cli_status(root: Path, home: Path, args) -> int:
-    a = analyze(root)
+    # One `worktree list`, the same from any checkout, for every reader below (671 R8).
+    listed = _checkouts(root)
+    a = analyze(root, listed=listed)
     if getattr(args, "json", False):
         # The factory's autopilot reads its candidates here (216 R10): `next_up()`'s items, in
         # rank order, each with its `id`, `group`, `rule`, `label`, `kind` and `theme`. Read-only.
@@ -17740,7 +17823,9 @@ def cli_status(root: Path, home: Path, args) -> int:
         # the product doc's open outcome ids, null with no doc: the `serves:` an intent autopilot
         # opens may name (253).
         cfg = load_config(home)[0]
-        found = next_up(home, cfg, a["holding"], date.fromisoformat(a["today"]))
+        found = next_up(
+            home, cfg, a["holding"], date.fromisoformat(a["today"]), analyzed_ignores(a, root, home)
+        )
         product = product_doc(home, cfg)
         outcomes = None if product is None else [
             i["id"] for i in product["items"] if i["status"] == "open"
@@ -17748,7 +17833,7 @@ def cli_status(root: Path, home: Path, args) -> int:
         # And each seed's standing (294): its state, its `After:` seeds and the changes taking
         # them, which build's seed path and `/sdlc:intent <id>` read.
         # And the person's open instructions about the queue (434 R8).
-        alive = _alive(a, ready_to_close(root) + held_by_rebase(home))
+        alive = _alive(a, ready_to_close(root, listed) + held_by_rebase(home, listed))
         lines, _ = instructions(home, cfg["git"]["base"], alive)
         # And each open change with its `stalled` (435 R11), `stalled_of()`'s, or null, and the
         # train under way as the text shows it, or null (524).
@@ -17759,11 +17844,11 @@ def cli_status(root: Path, home: Path, args) -> int:
                           "changes": _stalled_changes(root, home, a, cfg["git"]["base"]),
                           "train": train_of(home), "deploys": deploys_of(home)}))  # fmt: skip
         return 0
-    a["ready"] = ready_to_close(root) + held_by_rebase(home)
+    a["ready"] = ready_to_close(root, listed) + held_by_rebase(home, listed)
     a["deploys"] = deploys_of(home)
     a["factory"] = factory_enabled(home)[0]
     a["train"] = train_of(home)
-    a["on_remote"] = remote_changes(home, load_config(home)[0])
+    a["on_remote"] = remote_changes(home, load_config(home)[0], listed)
     # Unconfigured, status shows only a count, so the intents behind it aren't read.
     cfg = load_config(home)[0]
     a["trunk"] = cfg["git"]["base"]
@@ -17784,12 +17869,15 @@ def cli_status(root: Path, home: Path, args) -> int:
     now = datetime.now(UTC).timestamp()
     # The clock every reading below takes as its `now`, and the Stalled lines say a stall from.
     a["now"] = datetime.fromtimestamp(now, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    # Read once, not per change: each read is a `git show` of the base branch.
-    deadline = _park_deadline_at(home, a["trunk"])
+    # Read once, not per change: each read is a `git show` of the base branch, its text shared
+    # with the machine's budget below (671 R9).
+    factory_text = _base_factory_text(home, a["trunk"])
+    deadline = _park_deadline_at(home, a["trunk"], factory_text)
     loop_idle = _loop_reading(home)
     stall = _stall_reading(home)
+    statuses: dict = {}
     for rec in a["open"]:
-        touched = last_touched(root, rec, a["trunk"])
+        touched = last_touched(root, rec, a["trunk"], statuses)
         rec["touched_ago"] = None if touched is None else now - touched
         rec["quiet"] = touched is None or now - touched > QUIET_HOURS * 3600
         # A factory run its supervisor recorded as stopped waits on the person, never quiet.
@@ -17906,7 +17994,9 @@ def cli_status(root: Path, home: Path, args) -> int:
     a["unpushed"] = _nudge(home, cfg)
     a["cases_nudge"] = cases_nudge(_cases_report(home, None))
     # Here, not in `analyze()`: `vet` never reads the registers for what comes next.
-    a["next_up"] = next_up(home, cfg, a["holding"], date.fromisoformat(a["today"]))
+    a["next_up"] = next_up(
+        home, cfg, a["holding"], date.fromisoformat(a["today"]), analyzed_ignores(a, root, home)
+    )
     words = severities(home, cfg)
     # As Next up holds its seed: a fix that has shipped is being built until close retires it.
     fixing = {f for r in a["holding"] for f in r.get("fixes") or []}
@@ -17915,7 +18005,7 @@ def cli_status(root: Path, home: Path, args) -> int:
     a["setup"] = setup_nudge(root)
     a["update"] = updates.update_nudge(root)
     a["gate_queue"] = gate_queue(home)
-    a["machine"] = machine_use(home, cfg["git"]["base"])
+    a["machine"] = machine_use(home, cfg["git"]["base"], factory_text)
     a["instructions"], a["instruction_problems"] = instructions(home, a["trunk"], alive)
     # How old the copy of the register on GitHub issues is, when GitHub couldn't be read (558).
     a["register_said"] = (
@@ -17946,12 +18036,13 @@ def main() -> int:
         "Track the change artifacts under .sdlc/work/ (see the repo's process doc).", False
     )
     # Before parsing: the change's own script may take a flag this copy doesn't know.
-    if len(sys.argv) > 1 and sys.argv[1] in OWN_SCRIPT_CMDS and (own := _own_script(repo_root())):
+    root = repo_root() if len(sys.argv) > 1 and sys.argv[1] in OWN_SCRIPT_CMDS else None
+    if root is not None and (own := _own_script(root)):
         code = _run_own(own, sys.argv[1:])
         if code is not None:
             return code
     args = ap.parse_args()
-    root = repo_root()
+    root = root or repo_root()
     # State, the lock and the worktree list belong to the main checkout; change folders are found
     # from here in every checkout (`change_dirs`). `config` reads this checkout's .sdlc/, which a
     # change's branch may be editing.

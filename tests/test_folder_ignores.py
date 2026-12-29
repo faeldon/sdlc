@@ -278,7 +278,8 @@ def test_ship_refuses_when_git_cant_read_ignores(tmp_path: Path, capsys, monkeyp
     err = capsys.readouterr().err
     assert "fatal: bad excludes file" in err and "Not stamping." in err, err
     assert "stage: plan" in (folder / "intent.md").read_text(encoding="utf-8")
-    # The reports say nothing on None, as they do for `work_ignored()`.
+    # The reports say nothing on None, the whole folder's answer included.
+    monkeypatch.setattr(sdlc, "ignore_reading", lambda home, errors=None: (None, None))
     assert not [p for p in sdlc.analyze(root)["problems"] if p["kind"] == "ignored"]
 
 

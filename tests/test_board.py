@@ -6995,7 +6995,9 @@ def test_quiet_follows_status_s_hours(repo, monkeypatch) -> None:
     now = time.time()
     monkeypatch.setattr(sdlc, "QUIET_HOURS", 2)
     touched = {"001": now - 2 * 3600 - 600, "002": now - 3600, "003": None}
-    monkeypatch.setattr(sdlc, "last_touched", lambda root, rec, trunk: touched.get(rec["id"]))
+    monkeypatch.setattr(
+        sdlc, "last_touched", lambda root, rec, trunk, statuses=None: touched.get(rec["id"])
+    )
     cards = _cards(repo)
     assert abs(cards["001-reopen-drafts"]["quiet_ago"] - (2 * 3600 + 600)) < 60
     assert cards["002-draft-history"]["quiet_ago"] is None

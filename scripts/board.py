@@ -200,14 +200,22 @@ def state(root: Path) -> dict:
     issues = _issue_base(home, cfg)
     now = datetime.now(UTC).timestamp()
     history = typical_times(home, trunk)
-    rebasing = sdlc.rebasing_branches(home)
+    # One `worktree list` for the reading, the same from any checkout (671 R8).
+    listed = sdlc._checkouts(home)
+    rebasing = sdlc.rebasing_branches(home, listed=listed)
     # Autopilot's run lock tried once a state read, at the first change it opened (435 R10).
     stall = sdlc._stall_reading(home)
-    folders = _on_board(root, rebasing)
+    folders = _on_board(root, rebasing, listed)
     pulls = pull_readings(home, cfg, [f.name for f in folders if sdlc._stage(f) == "shipped"])
+    # The base branch's `factory.toml`, shown once for the machine's budget and the park
+    # deadline, which is read the first time a card asks for it (671 R9); and each checkout's
+    # `git status`, read once however many cards it holds (R10). Both this reading's alone.
+    factory_text = sdlc._base_factory_text(home, trunk)
+    deadline = functools.cache(lambda: sdlc._park_deadline_at(home, trunk, factory_text))
+    statuses: dict = {}
     changes = [
         _entry(root, home, f, trunk, issues, now, history, rebasing=f.name in rebasing,
-               stall=stall, pull=pulls.get(f.name))
+               stall=stall, pull=pulls.get(f.name), deadline=deadline, statuses=statuses)
         for f in folders
     ]  # fmt: skip
     _mark_proposed(home, changes)
@@ -221,9 +229,9 @@ def state(root: Path) -> dict:
     return {
         "board": MARKER, "repo": home.name, "repo_id": _repo_id(home), "trunk": trunk, "at": now,
         "changes": changes, "autopilot": autopilot_band(home, now),
-        "register": register(root, home, cfg),
+        "register": register(root, home, cfg, listed),
         "seed_drafts": sdlc.run_records.seed_drafts(home, now),
-        "gate_queue": queue, "machine": sdlc.machine_use(home, trunk),
+        "gate_queue": queue, "machine": sdlc.machine_use(home, trunk, factory_text),
         # The person's open instructions about the queue (434 R9), as `status` reads them.
         "instructions": sdlc.instructions(home, trunk, _open_names(changes))[0],
         # Each landed change's open deploy (448 R11), as `status` lists them: a card under Needs
@@ -319,7 +327,7 @@ def _waited_since(card: dict) -> tuple[float | None, str | None]:
         return datetime(day.year, day.month, day.day, tzinfo=UTC).timestamp(), "created"
 
 
-def register(root: Path, home: Path, cfg: dict) -> dict:
+def register(root: Path, home: Path, cfg: dict, listed: list | None = None) -> dict:
     """The register as `status` ranks it (287): one `next_up()` call on the changes `status`
     passes it (`analyze()`'s `holding`), reshaped and never re-ranked. `count` is its `startable`
     (455 R2: the ready ideas and bugs and the open nits no change or seed draft holds, never a
@@ -327,11 +335,15 @@ def register(root: Path, home: Path, cfg: dict) -> dict:
     drawer still lists every open entry, each row's `taken_by` saying what holds it, so its Not
     taken filter lists exactly the rows `count` counts (661), and `next` its first item whose
     command isn't `held by seed <lead>'s draft` (667: `seed_command()` words that prefix for no
-    other row, and a draft's lead stays eligible), or None.
+    other row, and a draft's lead stays eligible), or None. `listed` is `sdlc._checkouts()`'s,
+    when the reading holds it.
     A register that won't read is a `problem`, never a 500."""
     try:
-        a = sdlc.analyze(root)
-        found = sdlc.next_up(home, cfg, a["holding"], date.fromisoformat(a["today"]))
+        a = sdlc.analyze(root, listed=sdlc._UNREAD if listed is None else listed)
+        found = sdlc.next_up(
+            home, cfg, a["holding"], date.fromisoformat(a["today"]),
+            sdlc.analyzed_ignores(a, root, home),
+        )  # fmt: skip
     except Exception as e:
         return {"problem": f"the register couldn't be read: {e}"}
     # Every nit row is ready, as `status` counts nits under `READY_RULES` (450 R3): copied, so
@@ -535,14 +547,18 @@ def _repo_id(home: Path) -> str:
     return hashlib.sha256(home.resolve().as_posix().encode("utf-8")).hexdigest()[:16]
 
 
-def _on_board(root: Path, rebasing: set[str] | None = None) -> list[Path]:
+def _on_board(
+    root: Path, rebasing: set[str] | None = None, listed: list | None = None
+) -> list[Path]:
     """The folders the board shows: every open change's, and a shipped or dropped one's while its
     worktree stands, which is what `status` lists under Landing, or while a rebase is stopped
     in it (a landing's, on a conflict its agent resolves), when `ready_to_close()` can't see
-    its branch."""
-    closing = {r["branch"] for r in sdlc.ready_to_close(root)}
-    closing |= sdlc.rebasing_branches(root) if rebasing is None else rebasing
-    return [f for f in sdlc.change_dirs(root) if sdlc._stage(f) not in CLOSED or f.name in closing]
+    its branch. `listed` is `sdlc._checkouts()`'s, read here when not given."""
+    listed = sdlc._checkouts(root) if listed is None else listed
+    closing = {r["branch"] for r in sdlc.ready_to_close(root, listed)}
+    closing |= sdlc.rebasing_branches(root, listed=listed) if rebasing is None else rebasing
+    folders = sdlc.change_dirs(root, listed)
+    return [f for f in folders if sdlc._stage(f) not in CLOSED or f.name in closing]
 
 
 def _issue_base(home: Path, cfg: dict) -> str | None:
@@ -573,10 +589,14 @@ def _entry(
     rebasing: bool = False,
     stall=None,
     pull: dict | None = None,
+    deadline=None,
+    statuses: dict | None = None,
 ) -> dict:
     """One change's card. A file that can't be read is a `problems` line, never a crash. `stall`
     is the state read's `sdlc._stall_reading()`, one of its own when none is given; `pull` what
-    GitHub says of its pull request, `pull_readings()`'s."""
+    GitHub says of its pull request, `pull_readings()`'s; `deadline` the reading's park deadline,
+    asked only of a card that needs it, and `statuses` its checkouts' `git status`
+    (`sdlc.last_touched()`), each read here when not given."""
     problems: list[str] = []
 
     def read(what: str, fn, default):
@@ -598,7 +618,7 @@ def _entry(
     counts: dict[str, int] = {}
     for f in findings.get("entries", []):
         counts[f["disposition"]] = counts.get(f["disposition"], 0) + 1
-    touched = read("its history", lambda: sdlc.last_touched(root, rec, trunk), None)
+    touched = read("its history", lambda: sdlc.last_touched(root, rec, trunk, statuses), None)
     # A factory build's plan left the template is no file of its card (597).
     shown = read("its artifacts", lambda: sdlc.shown_artifacts(folder, rec["artifacts"]),
                  (rec["artifacts"], []))  # fmt: skip
@@ -684,7 +704,9 @@ def _entry(
         # by the base branch's `[park] deadline` as `verdicts` cuts it (229), a need.
         entry["parked"] = (
             read(sdlc.run_records.PARKED.as_posix(),
-                 lambda: sdlc.run_records.park(folder, sdlc._park_deadline_at(home, trunk)),
+                 lambda: sdlc.run_records.park(
+                     folder, deadline() if deadline else sdlc._park_deadline_at(home, trunk)
+                 ),
                  None)
             if rec["stage"] == "build"
             else None

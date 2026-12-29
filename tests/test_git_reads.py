@@ -664,3 +664,315 @@ def test_git_call_returns_the_failure_when_git_s_error_isn_t_utf_8(tmp_path) -> 
     )
     assert exit_ != 0 and out == ""
     assert factory._git(root, "rev-parse", "--abbrev-ref", "HEAD") == "main"
+
+
+# ---------------------------------------------------------------- one sdlc.py command (671)
+
+
+def _config(root: Path, text: str) -> None:
+    (root / ".sdlc" / "config.toml").write_text(text, encoding="utf-8", newline="\n")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "config.toml")
+
+
+@pytest.mark.portable
+def test_config_at_shows_first_and_probes_only_on_failure(tmp_path, monkeypatch) -> None:
+    """671 R1: `_config_at()` runs the `show` first and asks `rev-parse` only when it fails: one
+    process for a ref whose config is there, parsed or not, two for a ref with none and for a
+    missing ref, each answering as before; `_host_cases()` starts two on a base whose commit holds
+    a config; and a read after a commit that changes the config is the new one."""
+    root = _repo(tmp_path)
+    calls = git_calls(monkeypatch)
+    bare = sdlc._config_at(root, "refs/heads/main")
+    assert bare == {s: dict(k) for s, k in sdlc.CONFIG_KEYS.items()}, "no config: the defaults"
+    assert len(calls) == 2, calls
+    del calls[:]
+    assert sdlc._config_at(root, "refs/heads/nowhere") is None
+    assert len(calls) == 2, calls
+    _config(root, '[cases]\nscope = "true"\nrun = "true"\n')
+    del calls[:]
+    held = sdlc._config_at(root, "refs/heads/main")
+    assert held["cases"] == {**sdlc.CONFIG_KEYS["cases"], "scope": "true", "run": "true"}
+    assert len(calls) == 1, calls
+    tip = _git(root, "rev-parse", "main")
+    del calls[:]
+    cases = sdlc._host_cases(root, "main")
+    assert len(calls) == 2, calls
+    assert cases == {"scope": "true", "run": "true", "commit": tip}
+    _config(root, '[cases]\nscope = "false"\nrun = "true"\n')
+    assert sdlc._config_at(root, "refs/heads/main")["cases"]["scope"] == "false", "a fresh read"
+    _config(root, "[cases\n")
+    del calls[:]
+    assert sdlc._config_at(root, "refs/heads/main") is None, "a config that won't parse"
+    assert len(calls) == 1, calls
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("argv", [["preflight", "001"], ["status"]])
+def test_main_asks_for_the_root_once(tmp_path, capsys, monkeypatch, argv) -> None:
+    """671 R2: `main()`, run in process, asks `rev-parse --show-toplevel` (the form with no `-C`)
+    once a command, for one in `OWN_SCRIPT_CMDS` and one outside it alike."""
+    assert ("preflight" in sdlc.OWN_SCRIPT_CMDS) and ("status" not in sdlc.OWN_SCRIPT_CMDS)
+    root = _repo(tmp_path)
+    _change(root, "001-aa")
+    monkeypatch.chdir(root)
+    monkeypatch.setattr("sys.argv", ["sdlc.py", *argv])
+    calls = git_calls(monkeypatch)
+    sdlc.main()
+    capsys.readouterr()
+    assert len([c for c in calls if c[:2] == ("rev-parse", "--show-toplevel")]) == 1, calls
+
+
+def _on(calls: list[tuple[str, ...]], tree: Path, *words: str) -> list[tuple[str, ...]]:
+    """The calls run in checkout `tree` (`-C <tree>`) whose argv holds every one of `words`."""
+    return [
+        c
+        for c in calls
+        if "-C" in c
+        and Path(c[c.index("-C") + 1]).resolve() == tree.resolve()
+        and all(w in c for w in words)
+    ]
+
+
+def _diff_trio(calls: list[tuple[str, ...]], tree: Path) -> list[int]:
+    """How many `merge-base`, `diff --name-status` and `ls-files --others` ran in `tree`, the
+    last as `changed_paths()` asks it: the docs pass's listing of every file (`--cached`) is
+    another question."""
+    others = [c for c in _on(calls, tree, "ls-files", "--others") if "--cached" not in c]
+    return [
+        len(_on(calls, tree, "merge-base")),
+        len(_on(calls, tree, "diff", "--name-status")),
+        len(others),
+    ]
+
+
+def _own_layout(root: Path) -> None:
+    """The files `_own_repo()` reads this plugin's repo by, and a case in `evals/`."""
+    (root / ".claude-plugin").mkdir()
+    manifest = root / ".claude-plugin" / "plugin.json"
+    manifest.write_text('{"name": "sdlc"}', encoding="utf-8", newline="\n")
+    (root / "scripts").mkdir()
+    (root / "scripts" / "sdlc.py").write_text("x = 1\n", encoding="utf-8", newline="\n")
+    (root / "evals" / "a-case").mkdir(parents=True)
+    (root / "evals" / "a-case" / "prompt.md").write_text("Do it.\n", "utf-8", newline="\n")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "the plugin's layout")
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("own", [False, True], ids=["host", "plugin"])
+def test_preflight_reads_the_diff_once(tmp_path, capsys, monkeypatch, own) -> None:
+    """671 R3: `preflight` runs one `merge-base`, one `diff --name-status` and one `ls-files
+    --others` in the change's checkout, its one diff feeding `nits`, `risk`, `context`, `passes`
+    and, in the plugin's own repo, `cases`."""
+    root = _repo(tmp_path)
+    if own:
+        _own_layout(root)
+    tree = _change(root, "001-aa", {"a.txt": "changed\n"})
+    calls = git_calls(monkeypatch)
+    sdlc.cmd_preflight(root, "001")
+    out = capsys.readouterr().out
+    assert '"risk"' in out and ('"cases": [' in out or '"scope": [' in out) == own
+    assert _diff_trio(calls, tree) == [1, 1, 1], calls
+
+
+def _statuses(monkeypatch, intent: Path) -> list[bool]:
+    """For each `git status --porcelain` started from now on, whether `intent` then read
+    `stage: shipped`."""
+    seen: list[bool] = []
+    real = subprocess.run
+
+    def run(argv, *args, **kwargs):
+        listed = isinstance(argv, (list, tuple)) and argv[:1] == ["git"]
+        if listed and "status" in argv and "--porcelain" in argv:
+            seen.append("stage: shipped" in intent.read_text(encoding="utf-8"))
+        return real(argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    return seen
+
+
+@pytest.mark.portable
+def test_ship_reads_the_diff_once_and_status_twice(tmp_path, capsys, monkeypatch) -> None:
+    """671 R5: a `ship` that stages runs the diff's `merge-base`, `diff --name-status` and
+    `ls-files --others` once each in the change's checkout, and `git status --porcelain` twice:
+    once before the stamp, and once after `intent.md` reads `stage: shipped`, the one it stages
+    from."""
+    import intents
+
+    root = _repo(tmp_path)
+    head = "---\nid: 001\nslug: aa\ntier: 1\nimpact: patch\nstage: build\nupdated: 2026-10-01\n"
+    text = intents.written(head + "---\n\n# 001 — AA\n")
+    tree = _change(root, "001-aa", {".sdlc/work/001-aa/intent.md": text})
+    (tree / "a.txt").write_text("changed\n", encoding="utf-8", newline="\n")
+    intent = tree / ".sdlc" / "work" / "001-aa" / "intent.md"
+    statuses = _statuses(monkeypatch, intent)
+    calls = git_calls(monkeypatch)
+    assert sdlc.cmd_ship(root, "001") == 0, capsys.readouterr()
+    assert "staged a.txt" in capsys.readouterr().out
+    assert _diff_trio(calls, tree) == [1, 1, 1], calls
+    assert statuses == [False, True], statuses
+
+
+def _ignores(calls: list[tuple[str, ...]]) -> list[tuple[str, ...]]:
+    return [c for c in calls if "check-ignore" in c]
+
+
+@pytest.mark.portable
+def test_one_check_ignore_reads_the_folder_and_its_parts(tmp_path, monkeypatch) -> None:
+    """671 R6: one `check-ignore --stdin` says both whether `.sdlc/work/` itself is ignored and
+    which of a change folder's parts are: a folder that isn't on disk yet is still reported, by
+    its slash; `!.sdlc/work/` after that rule ignores nothing; outside git both are None."""
+    root = _repo(tmp_path)
+    (root / ".sdlc" / "work").rmdir()
+    assert not (root / ".sdlc" / "work").exists()
+    (root / ".gitignore").write_text(".sdlc/work/\n", encoding="utf-8", newline="\n")
+    calls = git_calls(monkeypatch)
+    whole, hits = sdlc.ignore_reading(root)
+    assert whole is True and hits, hits
+    assert all(h["path"] != ".sdlc/work/" for h in hits), hits
+    assert len(_ignores(calls)) == 1 and "--stdin" in _ignores(calls)[0], calls
+    (root / ".gitignore").write_text(".sdlc/work/\n!.sdlc/work/\n", encoding="utf-8", newline="\n")
+    assert sdlc.ignore_reading(root) == (False, [])
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    assert sdlc.ignore_reading(outside) == (None, None)
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("command", ["config", "vet", "analyze", "new", "readiness", "seeds"])
+def test_each_command_asks_check_ignore_once(tmp_path, capsys, monkeypatch, command) -> None:
+    """671 R6: `config`, `vet`, `status`'s `analyze()`, `new`, `readiness` and `seed_context()`
+    each start one `check-ignore`, the whole folder's rule and its parts' read together."""
+    root = _repo(tmp_path)
+    monkeypatch.chdir(root)
+    run = {
+        "config": lambda: sdlc.cmd_config(root),
+        "vet": lambda: sdlc.cli_vet(root, root, types.SimpleNamespace(strict=False)),
+        "analyze": lambda: sdlc.analyze(root),
+        "new": lambda: sdlc.cmd_new(root, "reopen-drafts", 1, None),
+        "readiness": lambda: sdlc.cmd_readiness(root),
+        "seeds": lambda: sdlc.seed_context(root),
+    }[command]
+    calls = git_calls(monkeypatch)
+    run()
+    capsys.readouterr()
+    assert len(_ignores(calls)) == 1, _ignores(calls)
+
+
+@pytest.mark.portable
+def test_status_asks_check_ignore_once_from_the_main_checkout(tmp_path, capsys, monkeypatch):
+    """671 R7: an in-process `status` from the main checkout asks `check-ignore` once, `next_up()`
+    taking `analyze()`'s answer; from a change's worktree, whose `.gitignore` may differ, twice."""
+    root = _repo(tmp_path)
+    tree = _change(root, "001-aa")
+    for where, want in ((root, 1), (tree, 2)):
+        monkeypatch.chdir(where)
+        monkeypatch.setattr("sys.argv", ["sdlc.py", "status"])
+        calls = git_calls(monkeypatch)
+        sdlc.main()
+        capsys.readouterr()
+        assert len(_ignores(calls)) == want, (where, _ignores(calls))
+
+
+def _three_changes(root: Path) -> list[Path]:
+    """Two change worktrees, and a third stopped mid-rebase (its HEAD detached)."""
+    trees = [_change(root, name) for name in ("001-aa", "002-bb")]
+    stopped = _change(root, "003-cc", {"a.txt": "cc\n"})
+    (root / "a.txt").write_text("main\n", encoding="utf-8", newline="\n")
+    _git(root, "commit", "-q", "-am", "main edits a")
+    rebase = subprocess.run(
+        ["git", "-C", str(stopped), "rebase", "-q", "main"], capture_output=True, encoding="utf-8"
+    )
+    assert rebase.returncode != 0 and _git(stopped, "branch", "--show-current") == "", rebase
+    return [*trees, stopped]
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("command", ["preflight", "status", "status --json", "board", "next_id"])
+def test_each_command_lists_the_worktrees_once(tmp_path, capsys, monkeypatch, command) -> None:
+    """671 R8: `preflight`, `status` in text and with `--json`, one board `state()` and
+    `next_id()` (inside `claim()`'s lock) each start one `git worktree list --porcelain`, in a
+    layout with two change worktrees and a third stopped mid-rebase."""
+    root = _repo(tmp_path)
+    _three_changes(root)
+    monkeypatch.chdir(root)
+    board = sdlc._load_board()
+    run = {
+        "preflight": lambda: sdlc.cmd_preflight(root, "001"),
+        "status": lambda: sdlc.cli_status(root, root, types.SimpleNamespace(all=False, json=False)),
+        "status --json": lambda: sdlc.cli_status(
+            root, root, types.SimpleNamespace(all=False, json=True)
+        ),
+        "board": lambda: board.state(root),
+        "next_id": lambda: sdlc.next_id(root),
+    }[command]
+    calls = git_calls(monkeypatch)
+    run()
+    capsys.readouterr()
+    listings = _counted(calls, "worktree", "list", "--porcelain")
+    assert len(listings) == 1, len(listings)
+
+
+def _reading(command: str, root: Path):
+    """One in-process `status`, or one board `state()`, of the checkout `root`."""
+    if command == "board":
+        board = sdlc._load_board()
+        return lambda: board.state(root)
+    return lambda: sdlc.cli_status(root, root, types.SimpleNamespace(all=False, json=False))
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("command", ["status", "board"])
+def test_the_base_factory_toml_is_shown_once_a_reading(tmp_path, capsys, monkeypatch, command):
+    """671 R9: one `status` run, and one board `state()` with two factory cards at `build`, each
+    show the base branch's `.sdlc/factory.toml` once, its text read by the park deadline and the
+    machine's budget alike."""
+    root = _repo(tmp_path)
+    _toml(root, "[park]\ndeadline = 30\n")
+    for name in ("001-aa", "002-bb"):
+        tree = _change(root, name)
+        intent = INTENT.replace("id: 001", f"id: {name[:3]}").replace(
+            "slug: aa", f"slug: {name[4:]}"
+        )
+        (tree / ".sdlc" / "work" / name / "intent.md").write_text(intent, "utf-8", newline="\n")
+        (tree / ".sdlc" / "work" / name / "runs").mkdir()
+        _git(tree, "commit", "-q", "-am", "intent")
+    monkeypatch.chdir(root)
+    run = _reading(command, root)
+    calls = git_calls(monkeypatch)
+    run()
+    capsys.readouterr()
+    shown = _counted(calls, "show", "refs/heads/main:.sdlc/factory.toml")
+    assert len(shown) == 1, shown
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("command", ["status", "board"])
+def test_a_checkout_s_status_is_read_once_a_reading(tmp_path, capsys, monkeypatch, command):
+    """671 R10: two open changes whose folders are in the main checkout cost one `git status` of
+    it, in one `status` run and in one board `state()`, each keeping the `touched_ago` and `quiet`
+    it had."""
+    root = _repo(tmp_path)
+    for n, name in enumerate(("001-aa", "002-bb"), start=1):
+        folder = root / ".sdlc" / "work" / name
+        folder.mkdir()
+        intent = INTENT.replace("id: 001", f"id: 00{n}").replace("slug: aa", f"slug: {name[4:]}")
+        (folder / "intent.md").write_text(intent, encoding="utf-8", newline="\n")
+    monkeypatch.chdir(root)
+    run = _reading(command, root)
+    calls = git_calls(monkeypatch)
+    run()
+    out = capsys.readouterr().out
+    statuses = [c for c in calls if "status" in c and "--porcelain" in c and "-z" in c
+                and Path(c[c.index("-C") + 1]).resolve() == root.resolve()]  # fmt: skip
+    assert len(statuses) == 1, statuses
+    if command == "status":
+        assert "001-aa" in out and "002-bb" in out
+    # Each change's time is what its own read gives, the main checkout's other edits left out.
+    (root / "a.txt").write_text("edited\n", encoding="utf-8", newline="\n")
+    open_ = sdlc.analyze(root)["open"]
+    shared: dict = {}
+    alone = [sdlc.last_touched(root, rec, "main") for rec in open_]
+    assert [sdlc.last_touched(root, rec, "main", shared) for rec in open_] == alone
+    assert len(open_) == 2 and None not in alone and len(shared) == 1

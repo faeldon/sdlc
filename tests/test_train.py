@@ -6704,8 +6704,9 @@ COMPARED = ("next", "change", "state", "verdict", "refusals")
 # reading is kept a commit a process (`_base_file()`) and shown with the argv the base's other
 # readers give, the bound that exactly. 546 with the marshal's plan and its call on the red tip
 # (596), each reply read and its checked record vouched, the bound that exactly. 547 with the
-# put-back's one `git status` for the edits left outside the ejected change's folder (634).
-TRAIN_GIT_BOUND = 547
+# put-back's one `git status` for the edits left outside the ejected change's folder (634). 494
+# once each `sdlc.py` command asks git each question once (671), the bound that exactly.
+TRAIN_GIT_BOUND = 494
 
 
 @needs_uv

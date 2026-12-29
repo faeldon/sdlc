@@ -868,7 +868,7 @@ def test_a_seed_neither_path_opens_names_its_fix(tmp_path: Path, monkeypatch) ->
         commands = {i["title"]: i["command"] for i in _next(root)["items"]}
         assert commands["Keep drafts"] == "fix 2026-10-01-1's Issue: line (#N) first"
         assert commands["Share drafts"].endswith(" 2026-10-02-1")
-    monkeypatch.setattr(sdlc, "work_ignored", lambda home: True)
+    monkeypatch.setattr(sdlc, "ignore_reading", lambda home, errors=None: (True, []))
     items = _next(root)["items"]
     assert {i["command"] for i in items} == {"/sdlc:setup"}, items
 
@@ -937,7 +937,7 @@ def test_a_seed_another_draft_holds_names_its_draft(tmp_path: Path, monkeypatch)
         assert commands["2026-10-01-1"] == f"{way} {lead}", commands
         assert commands["2026-10-03-1"] == f"{way} 2026-10-03-1", commands
         assert commands["2026-10-04-1"] == f"{way} 2026-10-04-1", commands
-    monkeypatch.setattr(sdlc, "work_ignored", lambda home: True)
+    monkeypatch.setattr(sdlc, "ignore_reading", lambda home, errors=None: (True, []))
     assert {i["command"] for i in _next(root)["items"]} == {"/sdlc:setup"}
 
 

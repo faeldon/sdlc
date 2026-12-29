@@ -395,7 +395,9 @@ def test_ship_refuses_a_diff_with_cases_whose_note_says_nothing_of_them(
     neither it is `available: false` and this never fires. A host's own suite, through its real
     `[cases]`, is `test_host_cases.py`'s."""
     root, folder = change
-    monkeypatch.setattr(sdlc, "_cases_report", lambda r, p: {"available": True, "scope": ["ship"]})
+    monkeypatch.setattr(
+        sdlc, "_cases_report", lambda r, p, found=None: {"available": True, "scope": ["ship"]}
+    )
     _write(folder, FINDINGS)
     assert sdlc.cmd_ship(root, "001") == 1
     assert "Skill evals" in capsys.readouterr().err
@@ -677,7 +679,7 @@ def _applying(monkeypatch, *names: str) -> None:
     """`_passes_report` saying `names` apply, as preflight finds them."""
     report = {n: {"applies": n in names, "why": None} for n in sdlc.PASS_NAMES}
     report["ui"]["shots"] = []
-    monkeypatch.setattr(sdlc, "_passes_report", lambda root, path, risk: report)
+    monkeypatch.setattr(sdlc, "_passes_report", lambda root, path, risk, found=None: report)
 
 
 def _ships_only_with(change, capsys, monkeypatch, applies: str, note: str, unsaid: str) -> None:

@@ -482,7 +482,7 @@ def test_new_scaffolds_from_the_host_template(tmp_path: Path, capsys, monkeypatc
         "updated: YYYY-MM-DD\n---\n\n# NNN — TITLE\n\nHOST PROMPT\n",
         encoding="utf-8",
     )
-    monkeypatch.setattr(sdlc, "_used", lambda root: [])
+    monkeypatch.setattr(sdlc, "_used", lambda root, listed=None: [])
     assert sdlc.cmd_new(tmp_path, "thing", 1, None) == 0
     written = (tmp_path / ".sdlc" / "work" / "001-thing" / "intent.md").read_text(encoding="utf-8")
     assert "HOST PROMPT" in written and "# 001 — thing" in written
@@ -490,7 +490,7 @@ def test_new_scaffolds_from_the_host_template(tmp_path: Path, capsys, monkeypatc
 
 
 def test_new_falls_back_to_the_plugin_template(tmp_path: Path, capsys, monkeypatch):
-    monkeypatch.setattr(sdlc, "_used", lambda root: [])
+    monkeypatch.setattr(sdlc, "_used", lambda root, listed=None: [])
     assert sdlc.cmd_new(tmp_path, "thing", 2, None) == 0
     for name in ("intent.md", "spec.md", "plan.md"):
         assert (tmp_path / ".sdlc" / "work" / "001-thing" / name).is_file()

@@ -3511,12 +3511,12 @@ def test_held_by_rebase_walks_the_change_trees_once(tmp_path: Path, monkeypatch)
     `rebasing_branches()` rather than having it walk them again."""
     calls = []
 
-    def trees(root: Path) -> list:
+    def trees(root: Path, listed=None) -> list:
         calls.append(root)
         return [(tmp_path / "wt", "030-draft-land")]
 
     monkeypatch.setattr(sdlc, "_change_trees", trees)
-    monkeypatch.setattr(sdlc, "worktrees", lambda root: [])
+    monkeypatch.setattr(sdlc, "worktrees", lambda root, listed=None: [])
     monkeypatch.setattr(sdlc, "_stage", lambda folder: "shipped")
     held = sdlc.held_by_rebase(tmp_path)
     assert [h["branch"] for h in held] == ["030-draft-land"]

@@ -1067,3 +1067,29 @@ def test_a_change_without_a_ledger_ships_as_before(change, capsys) -> None:
     )
     code, out, _ = _preview(root, capsys, "--preview")
     assert code == 0 and out.splitlines()[:2] == ["Findings: none", "Paths:"]
+
+
+def test_preflight_with_no_merge_base_keeps_each_part_none(tmp_path, capsys) -> None:
+    """671 R4: on a change whose checkout has no merge base with the base branch, `nits`, `risk`
+    and `context` are null, each named in `problems`, and `passes` says "no merge base" for
+    `security` and `docs`, as each part's own read said before the diff was read once."""
+    root = tmp_path / "repo"
+    (root / ".sdlc" / "work").mkdir(parents=True)
+    (root / "README.md").write_text("a repo\n", encoding="utf-8")
+    (root / ".sdlc" / "work" / "inbox.md").write_text(NITS, encoding="utf-8")
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "init")
+    _git(root, "checkout", "-q", "--orphan", "001-reopen-drafts")
+    folder = root / ".sdlc" / "work" / "001-reopen-drafts"
+    folder.mkdir()
+    (folder / "intent.md").write_text(INTENT, encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "work")
+    code, out = _json(capsys, lambda: sdlc.cmd_preflight(root, "001"))
+    assert code == 1
+    for part in ("nits", "risk", "context"):
+        assert out[part] is None, part
+        assert f"{part}: no merge base with 'main'" in out["problems"], out["problems"]
+    for name in ("security", "docs"):
+        assert out["passes"][name] == {"applies": False, "why": "no merge base with 'main'"}

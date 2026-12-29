@@ -293,8 +293,9 @@ def test_a_run_that_writes_no_result_is_skipped(tmp_path: Path, monkeypatch, cap
     monkeypatch.setattr(sdlc, "_one_change", lambda root, ident: tmp_path / "053-x")
     monkeypatch.setattr(sdlc, "main_root", lambda root: tmp_path)
     monkeypatch.setattr(
-        sdlc, "_cases_report", lambda r, p: {"available": True, "cases": {"ship": ["ship"]},
-                                             "scope": ["ship"]}
+        sdlc, "_cases_report", lambda r, p, found=None: {"available": True,
+                                                         "cases": {"ship": ["ship"]},
+                                                         "scope": ["ship"]}
     )  # fmt: skip
 
     def eval_run(argv, **kw):
@@ -544,8 +545,10 @@ def _run_cases(tmp_path: Path, monkeypatch, replies: list) -> list[list[str]]:
     monkeypatch.setattr(sdlc, "_one_change", lambda root, ident: tmp_path / "053-x")
     monkeypatch.setattr(sdlc, "main_root", lambda root: tmp_path)
     monkeypatch.setattr(
-        sdlc, "_cases_report", lambda r, p: {"available": True, "scope": ["close", "ship"],
-                                             "cases": {"ship": ["ship"], "close": ["close"]}}
+        sdlc, "_cases_report", lambda r, p, found=None: {
+            "available": True, "scope": ["close", "ship"],
+            "cases": {"ship": ["ship"], "close": ["close"]},
+        }
     )  # fmt: skip
     calls = []
 
