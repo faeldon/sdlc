@@ -2,18 +2,6 @@
 
 Seeds, not a backlog. `/sdlc:intent` promotes one into a change.
 
-## [2026-12-29-6] [idea] A survey of tests and structure the retrospective points at
-
-The retrospective's pruning pass names at most ten slow cases and reads no test or code. Add one
-read-only skill that reads the costliest test files, the test harness and the functions the tests
-pay for, has a second reader try to refute each finding, and writes one report with a Tests list
-and a Code list, printing the seeds for the person to file. One question prices its agent runs
-first, and the retrospective names the command when a deeper look is due.
-Scope, evidence and what was turned down are in its design notes, from the research of 2026-12-29.
-After: 2026-12-29-5
-Theme: retro
-Raised 2026-12-29.
-
 ## [2026-12-30-3] [bug] A base config that won't parse lets a pull-request repo land locally
 
 Close reads `[git] land` from the base branch's committed config and falls back to `local` when
