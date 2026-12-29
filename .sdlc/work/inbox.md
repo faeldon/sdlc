@@ -90,3 +90,16 @@ autopilot always propose.
 After: 2026-12-30-6, 2026-12-30-7
 Theme: landing
 Raised 2026-12-30.
+
+## [2026-12-30-10] [bug] The static set's CPU-budget test fails under load
+
+`test_the_set_passes_within_its_budget` asserts the static set's run spends under 5.0 CPU seconds
+(`BUDGET_S`), on the premise that load stretches wall-clock time but never CPU. On a loaded machine
+the same eight passing tests spent about 44 CPU seconds, nearly all system time, so the test fails
+for reasons unrelated to the code and can turn a gate red. To see it: run `pytest --static` under
+`/usr/bin/time -p` while the machine is under memory or disk pressure.
+
+Severity: med
+Paths: tests/test_static_gate.py, tests/static_gate.py
+Introduced by: 670-tests-fewer-launches-one-parse-no-clock-waits
+Theme: tests
