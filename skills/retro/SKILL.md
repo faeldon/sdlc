@@ -173,9 +173,10 @@ What `retro` gives:
 - `architecture`: where the code is going, from git. Each change in `changes` carries `added`,
   `deleted` and `by_kind` (`code`, `tests`, `docs`, told apart as `kinds` says: the conventions,
   or the host's `retro.test_paths` and `retro.doc_paths`), and `size` gives each tier's medians
-  over the window. `hotspots` (the files the most changes touched; `lines` null with `gone` false
-  is a binary or empty file, with `gone` true a deleted one) and `co_change` (pairs three or
-  more changes touched together) read the last 30 closed changes, past `since` (`lookback`).
+  over the window. `hotspots` (the files the most changes touched, ranked apart under `code`,
+  `tests` and `docs`; `lines` null with `gone` false is a binary or empty file, with `gone` true
+  a deleted one) and `co_change` (pairs three or more changes touched together, under the kind
+  both files share or `mixed`) read the last 30 closed changes, past `since` (`lookback`).
   `largest` gives the biggest files and `totals` each kind's files and lines, both now and at the
   last retrospective (`then`, `growth`; null on a first one). `host` is a row per
   `retro.indicators` command, as `evidence` is: what it means is the host's. Output printed as
@@ -192,7 +193,8 @@ What `retro` gives:
   commands, each printing a JUnit XML report: its `state` is `unset` (no command), `failed`
   (no command gave a test case; each row in `commands` says why) or `ok`, with the counts
   (`tests`, `skipped`, `untimed`), the total `seconds`, the `median`, the ten `slowest` (each with
-  its `share` of the total) and `slow`, those at least ten times the median and a second.
+  its `share` of the total), `slow`, those at least ten times the median and a second, and
+  `files`, the ten files by seconds, each with its `cases`, `seconds` and `share`.
   `drifted` names each test whose code moved without it over the same 30 changes as
   `architecture`: the change that last touched it (`last_change`), the `code` files beside it
   there that it loads and that changed since, and in how many `later` changes; a golden or
@@ -283,10 +285,10 @@ Each finding is one line: what it is, the evidence from Step 0 or 1, and its dis
    interface), the same logic in two places. Name the files and say what shape would fix it.
    Each finding cites the `architecture` number behind it: a hotspot, a `co_change` pair, a
    file's `growth`, a kind's `totals` against `then`, a `host` row. A hotspot or growing code file
-   that a coupled pair backs is weighed for a split; a pair of a code file and its own test or doc
-   is expected, not coupling. A finding with no number behind it says it rests on reading alone.
-   A lock or generated file in `largest` is named and passed over. A code file at the top of
-   `hotspots` is one most changes had to touch: say whether that is a boundary missing.
+   that a coupled pair backs is weighed for a split; a `mixed` pair, a code file and its own test
+   or doc, is expected, not coupling. A finding with no number behind it says it rests on reading
+   alone. A lock or generated file in `largest` is named and passed over. A file at the top of
+   `hotspots.code` is one most changes had to touch: say whether that is a boundary missing.
 3. **Process.** The process doc's signals, computed: change age, `rework` (each link with what it
    fixed), the tier mix (tier drift: is everything becoming Tier 2?),
    impacts per release. Ask about each of `rework_questions` that holds more than a line or two:

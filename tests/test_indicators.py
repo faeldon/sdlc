@@ -105,7 +105,10 @@ def test_hotspots_rank_by_changes_then_churn_and_skip_the_change_folders() -> No
         [("a.py", 1, 0), ("b.py", 1, 0), ("gone.py", 0, 7)],
         [("a.py", 1, 0), (".sdlc/work/001-x/intent.md", 9, 0)],
     ]
-    rows = indicators.hotspots(lookback, {"a.py": 5, "b.py": 80}, lambda p: p.startswith(".sdlc/"))
+    skip = lambda p: p.startswith(".sdlc/")  # noqa: E731
+    rows = indicators.hotspots(lookback, {"a.py": 5, "b.py": 80}, indicators.classify, skip)
+    assert rows["tests"] == rows["docs"] == []
+    rows = rows["code"]
     assert [r["file"] for r in rows] == ["a.py", "b.py", "gone.py"]
     assert rows[0] == {"file": "a.py", "changes": 3, "lines_changed": 3, "lines": 5, "gone": None}
     assert rows[2]["lines"] is None
@@ -115,21 +118,60 @@ def test_a_hotspot_with_no_lines_says_whether_it_is_gone() -> None:
     """R10 (nit 2026-11-12-1): `git grep -I -c` counts no binary or empty file, so `lines: None`
     alone can't tell one from a deleted file; the base branch's paths can."""
     lookback = [[("logo.png", 0, 0), ("empty.py", 0, 0), ("gone.py", 0, 7)]]
-    rows = indicators.hotspots(lookback, {}, _none, present={"logo.png", "empty.py", "keep.py"})
+    present = {"logo.png", "empty.py", "keep.py"}
+    rows = indicators.hotspots(lookback, {}, indicators.classify, _none, present=present)["code"]
     by = {r["file"]: (r["lines"], r["gone"]) for r in rows}
     assert by == {"logo.png": (None, False), "empty.py": (None, False), "gone.py": (None, True)}
 
 
+def test_hotspots_rank_each_kind_apart_so_docs_and_tests_never_crowd_out_code() -> None:
+    """674 R1: ten doc files and ten test files that each outrank three code files leave the code
+    list holding those three alone; each kind is its own ranking of at most `top` rows."""
+    docs = [f"docs/d{n}.md" for n in range(indicators.TOP)]
+    tests = [f"tests/test_t{n}.py" for n in range(indicators.TOP)]
+    code = ["src/a.py", "src/b.py", "src/c.py"]
+    lookback = [[(p, 1, 0) for p in docs + tests]] * 3 + [[(p, 1, 0) for p in code]]
+    rows = indicators.hotspots(lookback, {}, indicators.classify, _none)
+    assert set(rows) == {"code", "tests", "docs"}
+    assert [r["file"] for r in rows["code"]] == code
+    assert {r["file"] for r in rows["tests"]} == set(tests)
+    assert {r["file"] for r in rows["docs"]} == set(docs)
+    many = [[(f"src/m{n}.py", 1, 0) for n in range(indicators.TOP + 5)]]
+    assert all(len(v) <= indicators.TOP for v in rows.values())
+    assert len(indicators.hotspots(many, {}, indicators.classify, _none)["code"]) == indicators.TOP
+
+
 def test_co_change_lists_a_pair_only_from_three_changes_together() -> None:
     pair = [("a.py", 1, 0), ("b.py", 1, 0)]
-    assert indicators.co_change([pair, pair], _none) == []
-    rows = indicators.co_change([pair, pair, pair, [("a.py", 1, 0)]], _none)
-    assert rows == [{"files": ["a.py", "b.py"], "together": 3, "changes": [4, 3]}]
+    empty = {"code": [], "tests": [], "docs": [], "mixed": []}
+    assert indicators.co_change([pair, pair], indicators.classify, _none) == empty
+    rows = indicators.co_change([pair, pair, pair, [("a.py", 1, 0)]], indicators.classify, _none)
+    assert rows == {
+        **empty,
+        "code": [{"files": ["a.py", "b.py"], "together": 3, "changes": [4, 3]}],
+    }
 
 
 def test_co_change_leaves_a_huge_change_out_of_the_pairs() -> None:
     huge = [(f"f{n}.py", 1, 0) for n in range(indicators.PAIR_FILES_MAX + 1)]
-    assert indicators.co_change([huge, huge, huge], _none) == []
+    rows = indicators.co_change([huge, huge, huge], indicators.classify, _none)
+    assert not any(rows.values())
+
+
+def test_a_code_with_code_pair_is_never_pushed_out_by_code_and_test_pairs() -> None:
+    """674 R2: eleven code-and-test pairs that outrank one code-with-code pair go under `mixed`, and
+    the code pair stays under `code`; a pair goes under the kind its two files share."""
+    mixed = [[(f"src/m{n}.py", 1, 0), (f"tests/test_m{n}.py", 1, 0)] for n in range(11)]
+    lookback = mixed * 4 + [[("src/a.py", 1, 0), ("src/b.py", 1, 0)]] * 3
+    lookback += [[("docs/x.md", 1, 0), ("docs/y.md", 1, 0)]] * 3
+    rows = indicators.co_change(lookback, indicators.classify, _none)
+    assert set(rows) == {"code", "tests", "docs", "mixed"}
+    assert [r["files"] for r in rows["code"]] == [["src/a.py", "src/b.py"]]
+    assert [r["files"] for r in rows["docs"]] == [["docs/x.md", "docs/y.md"]]
+    assert len(rows["mixed"]) == indicators.TOP
+    assert all({indicators.classify(f) for f in r["files"]} == {"code", "tests"}
+               for r in rows["mixed"])  # fmt: skip
+    assert all(len(v) <= indicators.TOP for v in rows.values())
 
 
 def test_largest_says_growth_only_against_a_then() -> None:
@@ -341,11 +383,13 @@ def test_junit_times_reads_every_testcase() -> None:
     assert out["error"] is None
     assert out["cases"] == [
         {"test": "tests.test_drafts::test_reopen", "file": "tests/test_drafts.py",
-         "seconds": 1.25, "skipped": False},
-        {"test": "tests.test_drafts::test_save", "file": None, "seconds": None, "skipped": False},
+         "classname": "tests.test_drafts", "seconds": 1.25, "skipped": False},
+        {"test": "tests.test_drafts::test_save", "file": None, "classname": "tests.test_drafts",
+         "seconds": None, "skipped": False},
         {"test": "tests/test_titles.py::test_titles", "file": "tests/test_titles.py",
-         "seconds": 0.5, "skipped": False},
-        {"test": "tests.test_sync::test_sync", "file": None, "seconds": 0.1, "skipped": True},
+         "classname": None, "seconds": 0.5, "skipped": False},
+        {"test": "tests.test_sync::test_sync", "file": None, "classname": "tests.test_sync",
+         "seconds": 0.1, "skipped": True},
     ]  # fmt: skip
     bare = (
         '<testsuite><testcase classname="a" name="b"/>'
@@ -353,6 +397,36 @@ def test_junit_times_reads_every_testcase() -> None:
     )
     cases = indicators.junit_times(bare)["cases"]
     assert [(c["test"], c["seconds"]) for c in cases] == [("a::b", None), ("a::c", None)]
+
+
+def test_junit_files_sums_each_file_and_never_turns_a_classname_into_a_path() -> None:
+    """674 R4: cases sum per `file`, else per `classname` verbatim; a case with neither is in no
+    row; `cases` counts the skipped, `seconds` the timed alone, `share` of every timed second, to
+    three places; ranked by seconds, then file, at most `top`."""
+    cases = [
+        {"file": "tests/test_a.py", "classname": "tests.test_a", "seconds": 3.0, "skipped": False},
+        {"file": "tests/test_a.py", "classname": "tests.test_a", "seconds": 1.0, "skipped": False},
+        {"file": "tests/test_a.py", "classname": "tests.test_a", "seconds": None, "skipped": True},
+        {"file": None, "classname": "tests.test_sync", "seconds": 2.0, "skipped": False},
+        {"file": "tests/test_b.py", "classname": None, "seconds": 2.0, "skipped": False},
+        {"file": None, "classname": None, "seconds": 1.0, "skipped": False},
+        {"file": "tests/test_c.py", "classname": None, "seconds": None, "skipped": False},
+    ]
+    rows = indicators.junit_files(cases)
+    assert rows == [
+        {"file": "tests/test_a.py", "cases": 3, "seconds": 4.0, "share": 0.444},
+        {"file": "tests.test_sync", "cases": 1, "seconds": 2.0, "share": 0.222},
+        {"file": "tests/test_b.py", "cases": 1, "seconds": 2.0, "share": 0.222},
+        {"file": "tests/test_c.py", "cases": 1, "seconds": 0, "share": 0.0},
+    ]
+    assert [r["file"] for r in indicators.junit_files(cases, top=2)] == [
+        "tests/test_a.py", "tests.test_sync",
+    ]  # fmt: skip
+    read = indicators.junit_times(SUITES)["cases"]
+    assert {r["file"] for r in indicators.junit_files(read)} == {
+        "tests/test_drafts.py", "tests.test_drafts", "tests/test_titles.py", "tests.test_sync",
+    }  # fmt: skip
+    assert indicators.junit_files([]) == []
 
 
 @pytest.mark.parametrize("text", ["", "not xml", "<testsuite>", "<testsuites/>", "<a><b/></a>"])

@@ -178,6 +178,17 @@ leave-out alone, so it no longer runs all a narrowed round left out, and
 `tests/test_impact_gate.py` fails while this repo sets `land_rest`. The suite's own children see
 no map (`SDLC_IMPACT_MAP` empty); set it to a path to name another map, whose ancestry check is
 then yours.
+The retrospective reads the suite's times and what each code unit costs it from the suite record
+(674), not from a run of its own, which ran past its 600 seconds. Build the record by hand within
+two days before a retrospective, with the base branch current and no gate running, from any
+checkout: `uv run --group dev python tests/suite_tally.py build`. Like the map's build, it clones
+the base branch's tip into a temp folder and runs the whole suite there once, outside any gate,
+with `tests/suite_tally.py` as a plugin and a JUnit report, then writes `suite-junit.xml` and
+`suite-record.json` into the git common dir; a red suite writes nothing. The record counts each
+process a test's own process starts, by the code unit that started it, and each start of the fake
+`gh` and `claude`; it counts nothing a script run as a real child starts. `.sdlc/suite-cost.py`
+reads both for `retro.test_times` and `retro.indicators`, and fails while the record is missing or
+more than two days old (`MAX_AGE`). No gate loads the plugin.
 A bisected prefix of a landing train whose tip's gate was red runs `./check.sh --failed`, this
 repo's `[commands] bisect_check` (564): `tests/failed_gate.py` reads the red attempt the factory
 names (`SDLC_RED_GATE`, `SDLC_RED_ATTEMPT`), and when its tail holds pytest's `N failed` with no

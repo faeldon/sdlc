@@ -2356,6 +2356,11 @@ def test_times_unset_failed_and_ok(tmp_path: Path) -> None:
     }  # fmt: skip
     assert [r["test"] for r in ok["slowest"]] == ["tests.test_drafts::test_0",
                                                   "tests.test_drafts::test_1"]  # fmt: skip
+    # 674 R5: every command's cases summed per file, the skipped ones by their classname.
+    assert ok["files"] == [
+        {"file": "tests/test_drafts.py", "cases": 3, "seconds": 3.0, "share": 1.0},
+        {"file": "tests.test_sync", "cases": 2, "seconds": 0, "share": 0.0},
+    ]
 
 
 def test_a_truncated_report_is_a_failure_not_a_partial_read(tmp_path, monkeypatch) -> None:
@@ -2565,8 +2570,24 @@ def test_a_non_ascii_hotspot_on_the_base_branch_is_not_gone(tmp_path) -> None:
     root = _repo(tmp_path)
     _close(root, "001-reopen-drafts", files=("src/café.py",))
     _close(root, "002-draft-titles", files=("src/café.py",))
-    hot = _retro(root)["architecture"]["hotspots"]
+    hot = _retro(root)["architecture"]["hotspots"]["code"]
     assert hot[0]["changes"] == 2 and hot[0]["gone"] is False, hot[0]
+
+
+def test_a_hosts_test_paths_decide_which_hotspot_list_a_path_is_in(tmp_path) -> None:
+    """674 R3: the lists are keyed through `_kind(cfg)`, so a path under `retro.test_paths` that
+    the conventions read as code is a test's hotspot, and in no other list."""
+    root = _repo(tmp_path)
+    _config(root, '[retro]\ntest_paths = ["checks/"]\n')
+    for name in ("001-reopen-drafts", "002-draft-titles", "003-sync-drafts"):
+        _close(root, name, files=("checks/a.sh", "src/a.py"))
+    arch = _retro(root)["architecture"]
+    where = [
+        k for k, rows in arch["hotspots"].items() if any(r["file"] == "checks/a.sh" for r in rows)
+    ]
+    assert where == ["tests"], arch["hotspots"]
+    assert [r["files"] for r in arch["co_change"]["mixed"]] == [["checks/a.sh", "src/a.py"]]
+    assert set(arch["co_change"]) == {"code", "tests", "docs", "mixed"}
 
 
 def test_hotspots_look_back_past_the_retrospective_while_size_stays_in_it(tmp_path) -> None:
@@ -2580,10 +2601,11 @@ def test_hotspots_look_back_past_the_retrospective_while_size_stays_in_it(tmp_pa
         "first": "001-reopen-drafts",
         "last": "002-draft-titles",
     }
-    assert arch["hotspots"][0] == {
+    assert arch["hotspots"]["code"][0] == {
         "file": "src/a.py", "changes": 2, "lines_changed": 2, "lines": 2, "gone": False,
     }  # fmt: skip
-    assert not any(h["file"].startswith(".sdlc/work/") for h in arch["hotspots"])
+    every = [h for rows in arch["hotspots"].values() for h in rows]
+    assert not any(h["file"].startswith(".sdlc/work/") for h in every)
     assert arch["size"]["1"]["changes"] == 1
 
 
@@ -7204,6 +7226,7 @@ SECTIONS = [
     "Speed",
     "Quality",
     "Indicators",
+    "Tests",
     "Autonomy",
     "Cost",
     "Spend",
@@ -7388,6 +7411,7 @@ def test_render_report_takes_the_figures_whole() -> None:
         ("template", "POSITIONAL_OR_KEYWORD"), ("figures", "POSITIONAL_OR_KEYWORD"),
         ("indicators", "KEYWORD_ONLY"), ("insights", "KEYWORD_ONLY"),
         ("experience", "KEYWORD_ONLY"),  # 190
+        ("tests", "KEYWORD_ONLY"),  # 674
     ]  # fmt: skip
 
 
@@ -7952,6 +7976,177 @@ def test_reference_and_step_0_name_the_aim_keys() -> None:
     for key in ("`work_mix`", "`time_to_users`", "`follow_through`"):
         assert key in retros, key
         assert key in step0, key
+
+
+# ---------------------------------------------------------------- the Tests section (674)
+
+TESTS_HEADER = "| Test figure | Value | Last retrospective | Change |"
+
+
+def _reading_path(root: Path) -> Path:
+    return root / ".git" / sdlc.retro.TESTS_READING
+
+
+def _kept(root: Path) -> dict:
+    return json.loads(_reading_path(root).read_text(encoding="utf-8"))
+
+
+def _ok_reading(day: str, tests: int, seconds: float, files: list[tuple]) -> dict:
+    return {
+        "version": 1, "day": day, "state": "ok", "tests": tests, "seconds": seconds,
+        "files": [{"file": f, "cases": n, "seconds": sec, "share": share}
+                  for f, n, sec, share in files],
+        "failed": [],
+    }  # fmt: skip
+
+
+def test_retro_keeps_a_reading_of_the_test_times_and_no_output(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """674 R6: the JSON run keeps the day, state, counts, files and each failure's kind in the git
+    common dir; never a command's output, its stderr or a test's id. Unset keeps nothing, and a
+    write that fails changes nothing `retro` prints or returns."""
+    root = _repo(tmp_path)
+    assert sdlc.retro.cmd_retro(root) == 0
+    capsys.readouterr()
+    assert not _reading_path(root).exists(), "unset keeps nothing"
+    _junit(tmp_path / "junit.xml", [2.0, 1.0])
+    leak = "echo leaked-out; echo leaked-err >&2; exit 3"
+    _config(
+        root, f'[retro]\ntest_times = ["cat {(tmp_path / "junit.xml").as_posix()}", "{leak}"]\n'
+    )
+    assert sdlc.retro.cmd_retro(root) == 0
+    printed = json.loads(capsys.readouterr().out)
+    kept = _kept(root)
+    assert set(kept) == {"version", "day", "state", "tests", "seconds", "files", "failed"}
+    assert (kept["day"], kept["state"]) == (date.today().isoformat(), "ok")
+    assert (kept["tests"], kept["seconds"], kept["failed"]) == (2, 3.0, ["exited 3"])
+    assert kept["files"] == printed["tests"]["times"]["files"]
+    raw = _reading_path(root).read_text(encoding="utf-8")
+    assert "leaked" not in raw and "::" not in raw, raw
+    monkeypatch.setattr(sdlc.retro, "TIMES_TIMEOUT", 0.5)
+    monkeypatch.setattr(sdlc.retro, "TIMES_LIMIT", 50)
+    junit = (tmp_path / "junit.xml").as_posix()
+    _config(root, f'[retro]\ntest_times = ["{leak}", "echo not xml", "sleep 5", "cat {junit}"]\n')
+    assert sdlc.retro.cmd_retro(root) == 0
+    capsys.readouterr()
+    kept = _kept(root)
+    assert kept["state"] == "failed" and kept["failed"] == [
+        "exited 3", "not JUnit XML", "timed out", "truncated",
+    ], kept  # fmt: skip
+    assert "leaked" not in _reading_path(root).read_text(encoding="utf-8")
+    _reading_path(root).unlink()
+    _reading_path(root).mkdir()
+    assert sdlc.retro.cmd_retro(root) == 0
+    assert json.loads(capsys.readouterr().out)["tests"]["times"]["state"] == "failed"
+
+
+def test_the_tests_table_reads_back_into_the_next_report(tmp_path: Path) -> None:
+    """674 R7: `## Tests` shows cases, seconds and each file's seconds and share under its header,
+    which `_last_rows()` reads back; the next report shows each against it, `value − last`, and
+    `—` for a file new to the list."""
+    template = (ROOT / "templates" / "retro.md").read_text(encoding="utf-8")
+    first = _ok_reading(
+        "2026-10-24", 120, 30.5,
+        [("tests/test_a|b.py", 100, 20.0, 0.656), ("tests.test_sync", 20, 10.5, 0.344)],
+    )  # fmt: skip
+    text = sdlc.retro.render_report(template, {"process": _views([])}, tests=first)
+    assert TESTS_HEADER in _part(text, "Tests")
+    root = _repo(tmp_path)
+    rel = sdlc.retro.report_rel(DAY)
+    (root / rel).parent.mkdir(parents=True, exist_ok=True)
+    (root / rel).write_text(text, encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "Retrospective 2026-10-24")
+    last = sdlc.retro._last_rows(root, {"sha": "HEAD", "date": "2026-10-24"})["tests"]
+    assert last == {
+        ("Cases",): 120, ("Seconds",): 30.5,
+        ("Seconds: tests/test_a|b.py",): 20, ("Share: tests/test_a|b.py",): 0.656,
+        ("Seconds: tests.test_sync",): 10.5, ("Share: tests.test_sync",): 0.344,
+    }  # fmt: skip
+    second = _ok_reading(
+        "2026-10-31", 130, 28.0,
+        [("tests/test_a|b.py", 105, 21.0, 0.75), ("tests/test_new.py", 25, 7.0, 0.25)],
+    )  # fmt: skip
+    text = sdlc.retro.render_report(
+        template, {"process": _views([]), "tests_last": last}, tests=second
+    )
+    part = _part(text, "Tests")
+    for row in ("| Cases | 130 | 120 | +10 |", "| Seconds | 28 | 30.5 | −2.5 |",
+                "| Seconds: tests/test_a\\|b.py | 21 | 20 | +1 |",
+                "| Share: tests/test_a\\|b.py | 0.75 | 0.656 | +0.094 |",
+                "| Seconds: tests/test_new.py | 7 | — | — |"):  # fmt: skip
+        assert row in part, (row, part)
+    assert "test_sync" not in part
+
+
+def test_tests_without_figures_is_one_sentence(tmp_path: Path, capsys) -> None:
+    """674 R8: unset, no reading for the report's day (missing, another day's, unreadable), or a
+    failed one: one sentence, no table and no old figure; a failure's sentence names each kind of
+    failure alone, nothing a command printed."""
+    template = "## Tests\n\n{{tests}}\n"
+    unset = sdlc.retro.render_report(template, {"process": _views([])})
+    assert "|" not in unset and "retro.test_times" in unset
+    root = _repo(tmp_path)
+    _config(root, '[retro]\ntest_times = ["echo leaked-out; echo leaked-err >&2; exit 3"]\n')
+    cfg = sdlc.load_config(root)[0]
+    day = date.today()
+    seen = set()
+    for kept in (None, "garbage", _ok_reading("2026-10-23", 9, 9.0, [("tests/old.py", 9, 9.0, 1)])):
+        if kept is not None:
+            _reading_path(root).write_text(
+                kept if isinstance(kept, str) else json.dumps(kept), encoding="utf-8"
+            )
+        view = sdlc.retro._kept_tests(root, cfg, day)
+        text = sdlc.retro.render_report(template, {"process": _views([])}, tests=view)
+        assert "|" not in text and "old.py" not in text and text.count(".") >= 1, text
+        seen.add(text)
+    assert len(seen) == 1, "a missing, unreadable or old reading reads the same"
+    assert sdlc.retro.cmd_retro(root) == 0
+    capsys.readouterr()
+    text = sdlc.retro.retro_report(root, cfg, day)
+    part = _part(text, "Tests")
+    assert "exited 3" in part and "leaked" not in part and TESTS_HEADER not in part, part
+    assert "\n" not in part.strip(), "one sentence"
+
+
+def test_retro_commit_renders_the_kept_reading_and_never_reruns_test_times(
+    tmp_path: Path, capsys
+) -> None:
+    """674 R9: `retro-commit` after `retro` reads the kept reading under its lock, runs no
+    `retro.test_times`, and commits the reading's figures in its Tests table."""
+    root = _repo(tmp_path)
+    _junit(tmp_path / "junit.xml", [2.0, 1.0])
+    ran = (tmp_path / "ran-times").as_posix()
+    report = (tmp_path / "junit.xml").as_posix()
+    _config(root, f'[retro]\ntest_times = ["touch {ran} && cat {report}"]\n')
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "config")
+    assert sdlc.retro.cmd_retro(root) == 0
+    capsys.readouterr()
+    assert Path(ran).exists()
+    Path(ran).unlink()
+    _direction(root)
+    assert sdlc.retro.cmd_retro_commit(root) == 0, capsys.readouterr().out
+    assert not Path(ran).exists(), "retro-commit ran retro.test_times"
+    committed = _git(root, "show", f"HEAD:{sdlc.retro.report_rel(date.today())}")
+    part = _part(committed, "Tests")
+    assert TESTS_HEADER in part and "| Cases | 2 |" in part and "| Seconds | 3 |" in part, part
+    assert "| Seconds: tests/test_drafts.py | 3 |" in part, part
+
+
+def test_tests_is_not_a_template_read_and_an_override_without_it_renders() -> None:
+    """674 R10: `{{tests}}` is optional, as `{{experience}}` is: an override without it renders,
+    raising nothing and leaving no placeholder."""
+    reads = sdlc.TEMPLATE_READS["retro.md"]
+    assert "{{tests}}" not in reads.get("placeholders", ())
+    assert "Tests" not in reads.get("headings", ())
+    template = (ROOT / "templates" / "retro.md").read_text(encoding="utf-8")
+    old = template.replace("## Tests\n\n{{tests}}\n\n", "")
+    assert old != template and "{{tests}}" not in old
+    reading = _ok_reading("2026-10-24", 2, 3.0, [("tests/test_a.py", 2, 3.0, 1.0)])
+    text = sdlc.retro.render_report(old, {"process": _views([])}, tests=reading)
+    assert "{{" not in text and TESTS_HEADER not in text
 
 
 # ---------------------------------------------------------------- origins

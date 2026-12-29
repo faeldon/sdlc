@@ -2833,10 +2833,13 @@ A path is tests when a directory in it is `test`, `tests`, `spec` or `__tests__`
 matches `test_*`, `*_test.*`, `*.test.*` or `*.spec.*`; docs when it ends `.md`, `.rst`, `.adoc` or
 `.txt` or sits under `docs/`; code otherwise. `retro.test_paths` and `retro.doc_paths` replace
 either rule, and `kinds` says which held. `size` is each tier's medians over the window.
-`hotspots` (the ten files the most changes touched, with the lines changed and the file's size)
-and `co_change` (pairs of files three or more changes touched together, leaving out a change of
-more than 50 files) read the last 30 closed changes, past the retrospective (`lookback`), since
-one window is too few to show structure. `largest` is the ten largest text files and `totals` each
+`hotspots` (the files the most changes touched, with the lines changed and the file's size) and
+`co_change` (pairs of files three or more changes touched together, leaving out a change of more
+than 50 files) read the last 30 closed changes, past the retrospective (`lookback`), since one
+window is too few to show structure. Each is ranked apart per kind, ten to a list, so docs and
+tests never crowd code out: `hotspots` under `code`, `tests` and `docs`, and `co_change` under the
+kind both files of a pair share, or `mixed` for a pair across kinds, such as a code file and its
+test. `largest` is the ten largest text files and `totals` each
 kind's files and lines, each now and at the last retrospective, with the growth between. Nothing
 times the gate: a host that wants it, or complexity or dependency cycles, names a command in
 `retro.indicators`, run as `retro.evidence` is (with or without a product doc, stopped after 60
@@ -2871,8 +2874,10 @@ failure, never read in part. Every `<testcase>` is read at any depth, its id `cl
 `unset` with no command, `failed` when no command gave a test case (each row in `commands` says
 why: its exit, a timeout, a cut report, or XML that doesn't parse), and `ok` otherwise, with the
 counts, the total `seconds`, the `median`, the ten `slowest` with each one's share of the total,
-and `slow`: those at least ten times the median and at least a second. No command's output is
-kept. `drifted` reads the same 30 changes as `architecture`: a test file still on the base branch
+`slow`: those at least ten times the median and at least a second, and `files`: the ten files by
+seconds, each case summed under its `file` attribute, else its `classname` as the report gives it,
+never turned into a path, with the file's `cases` (skipped ones counted), `seconds` and `share` of
+the total. No command's output is kept. `drifted` reads the same 30 changes as `architecture`: a test file still on the base branch
 whose last change also touched code files it loads, which three or more later changes moved
 without it, with that change, the code and how many `later` (null with no base branch). A test
 loads the files its text on the base branch names (`sdlc.py`), and those whose stem an import
@@ -2884,6 +2889,26 @@ any test is `slow` or `drifted`, and `/sdlc:retro` then proposes a pruning pass:
 every candidate and why. The retrospective never edits or deletes a test; pruning is a later
 change, reviewed at ship. A test a newer one repeats, or one that passes for the wrong reason, is
 in `unmeasured`: it needs per-test coverage or mutation results no host records here.
+
+`sdlc.py retro`'s JSON run also keeps that reading in the git common dir
+(`sdlc-retro-tests.json`, state like the CI cache, never in a tree): its day, `state`, `tests`,
+`seconds`, `files` and, for each command that failed, only its kind of failure (`exited N`,
+`timed out`, `could not start`, `truncated` or `not JUnit XML`), never its output, its stderr or
+a test's id. With `retro.test_times` unset it keeps nothing. The report's `## Tests` section
+renders that reading when it is the report's own day, as a table headed
+`| Test figure | Value | Last retrospective | Change |`: `Cases`, `Seconds`, then `Seconds: <file>`
+and `Share: <file>` for each of `files`, each against the last retrospective's report, which the
+next one reads back.
+With `retro.test_times` unset, no reading kept that day, or a failed one, the section is one
+sentence, a failure's naming each command's kind of failure alone, and never an old figure: run
+`sdlc.py retro` on the day of the report.
+
+A suite that runs near the 600-second limit is better read from a report it already left: name a
+command that prints a kept report (a by-hand run's, the gate's or CI's) rather than one that runs
+the suite. That command should exit non-zero when the report is missing or stale, so the reading
+is `failed` and never old figures. A trend across reports means something only between reports
+from the same kind of run: a full local run, a gate's run under coverage and a CI run on other
+hardware each time the suite differently.
 
 Its `spend` sets what each closed change in the window spent beside its size. Each change's row
 (printed only with `--metrics`) holds its tier, its added code lines, how many of them are line
@@ -3276,13 +3301,14 @@ Override the template in `.sdlc/templates/`: an override without its `## Scoreca
 `## Indicators` section and their `{{scorecard}}`, `{{spend}}` and `{{indicators}}` is reported as
 breaking after an update, since the next retrospective reads the scorecard and indicator tables
 back. The pillar sections (`{{speed}}`, `{{quality}}`, `{{autonomy}}`, `{{cost}}`,
-`{{simplicity}}`), `{{insights}}` and `{{experience}}` are optional: an override without one just
-doesn't show it. An override without `{{scorecard}}` renders as before, its `{{window}}` holding the
+`{{simplicity}}`), `{{insights}}`, `{{experience}}` and `{{tests}}` are optional: an override
+without one just doesn't show it. An override without `{{scorecard}}` renders as before, its `{{window}}` holding the
 Value band, the coverage lines and the *By way of building* table, and every older placeholder
 (`{{cycle}}`, `{{throughput}}`, `{{time}}`, `{{capacity}}`, `{{rework}}`, `{{escapes}}`) still
 filled. Its figures are `sdlc.py retro`'s, which counts changes close couldn't measure but never
 reads them as zero. The report runs one host command, `retro.indicators`, as `retro` does, and never
-`retro.evidence` or `retro.test_times`: `## Indicators` names each command in a code span, then its
+`retro.evidence` or `retro.test_times`, whose figures `## Tests` takes from the reading `retro`
+kept: `## Indicators` names each command in a code span, then its
 rows as a table headed `| Indicator | Unit | Value | Last retrospective | Change |` (a `|` in a cell
 escaped as `\|`, a missing figure `—`, a change signed `+3` or `−2`), or one sentence saying it
 failed, timed out, or printed output that isn't rows, which is in `retro`'s output only; a command's

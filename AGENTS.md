@@ -201,7 +201,9 @@ commit the remote's base branch holds, merged as it was proposed. A run on anoth
 is `"pr"`), holding the direction doc, the register, the product doc and the report, nothing else.
 The report is from history but for the day's insights, each from an `sdlc:insight` agent, and the
 person's rating, drafts never committed. It runs the host's `retro.evidence`, `retro.indicators`
-and `retro.test_times` (`_evidence()`, the only place they run), so `retro` is not in `READ_ONLY`.
+and `retro.test_times` (`_evidence()`, the only place they run), so `retro` is not in `READ_ONLY`;
+its JSON run also keeps the test times' reading (`TESTS_READING`), which the report renders and
+never runs again.
 Rework across changes is only what a change declares (`_rework()`). The register's history is
 read span by span from where it was, git for a file and GitHub's marks for issues, in one reading
 a command (`_register_history()`), and drops through a pull request back from their issues; an
@@ -275,14 +277,14 @@ branch and is never in `READ_ONLY`. REFERENCE.md, *After an update*; `cmd_record
 (`scripts/updates.py`'s docstring). Its cache (`UPDATE_CACHE`), the base branch's CI reading
 (`CI_CACHE`, `scripts/ci_reading.py`), each proposed change's pull request as GitHub has it
 (`PR_CACHE`, `scripts/pr_reading.py`), ship's marker of the step a ship by hand is at, holding its
-review rounds (`SHIP_MARKER`, `shipping_of()`), and the issues register's reading
-(`REGISTER_CACHE`, 558) are the five writes made with no WAIT outside the ten above, since each
-is state like the main lock, not an artifact, and dirties no checkout; on a deep diff a round also
-keeps each path's content as an unreferenced blob (`hash-object -w`), which `git gc` prunes. The
-factory makes one more, `land-check --asking`'s record of what the landing question shows
-(`LAND_SHOWN`, `landing.write_shown()`). `update` writes and reaches the network, so it is not in
-`READ_ONLY`. `/sdlc:setup tune` reads `sdlc.py tune` (`retro.tune()`). REFERENCE.md, *After an
-update*.
+review rounds (`SHIP_MARKER`, `shipping_of()`), the issues register's reading (`REGISTER_CACHE`,
+558) and the retrospective's test times reading (`TESTS_READING`, 674) are the six writes made
+with no WAIT outside the ten above, since each is state like the main lock, not an artifact, and
+dirties no checkout; on a deep diff a round also keeps each path's content as an unreferenced
+blob (`hash-object -w`), which `git gc` prunes. The factory makes one more, `land-check
+--asking`'s record of what the landing question shows (`LAND_SHOWN`, `landing.write_shown()`).
+`update` writes and reaches the network, so it is not in `READ_ONLY`. `/sdlc:setup tune` reads
+`sdlc.py tune` (`retro.tune()`). REFERENCE.md, *After an update*.
 
 **Output checks: `artifact_gaps()`.** A plain request is the person's consent to the step it
 names, so no hook stands between a model and a skill's step; the script checks what a step

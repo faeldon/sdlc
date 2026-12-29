@@ -350,7 +350,9 @@ def _times(home: Path, commands: list[str]) -> dict:
     `_evidence()` at `TIMES_TIMEOUT` and `TIMES_LIMIT`, read by `indicators.junit_times()`, every
     command's cases pooled. `unset` with no command, `failed` when none gave a case, else `ok`
     with the counts, the median and the `TOP` slowest, `slow` those at least `SLOW_OVER` times
-    the median and `SLOW_LEAST` seconds. Each command's row says what it gave, never its output."""
+    the median and `SLOW_LEAST` seconds, and `files`, the `TOP` files by seconds
+    (`indicators.junit_files()`, 674 R5). Each command's row says what it gave, never its
+    output."""
     if not commands:
         return {"state": "unset", "commands": []}
     rows, cases = [], []
@@ -389,6 +391,7 @@ def _times(home: Path, commands: list[str]) -> dict:
         "median": None if mid is None else round(mid, 3),
         "slowest": slowest,
         "slow": slow,
+        "files": indicators.junit_files(cases),
     }
 
 
@@ -3576,6 +3579,133 @@ def _indicators_text(host: list[dict] | None) -> str:
     return "\n\n".join(parts)
 
 
+# ---------------------------------------------------------------- the Tests section (674)
+
+# The test times `sdlc.py retro`'s JSON run keeps for the report to render (674 R6): aggregates
+# alone, in the git common dir, state like the CI cache, never in a tree. Its `day` is what keeps
+# an old one out of a later report, so it is never removed.
+TESTS_READING = "sdlc-retro-tests.json"
+TESTS_VERSION = 1
+# The Tests table's header line, which the next retrospective reads back (`_last_rows()`).
+TESTS_HEAD = ("Test figure", "Value", "Last retrospective", "Change")
+TESTS_UNSET = (
+    "No test times: name a command in retro.test_times (.sdlc/config.toml) to see them here."
+)
+TESTS_NONE = (
+    "No test times: no reading of retro.test_times was kept on {day}, which `sdlc.py retro` keeps "
+    "when it runs that day."
+)
+TESTS_FAILED = "No test times: retro.test_times gave no test case ({kinds})."
+
+
+def _failure_kind(row: dict) -> str | None:
+    """A `_times()` command row's kind of failure, None for one that gave cases: from its exit,
+    its error's start and its `truncated` flag, never the error's text, which holds stderr."""
+    if not row["error"]:
+        return None
+    if row["exit"] is None:
+        return "timed out" if row["error"].startswith("timed out") else "could not start"
+    if row["exit"] != 0:
+        return f"exited {row['exit']}"
+    return "truncated" if row["truncated"] else "not JUnit XML"
+
+
+def _tests_reading_path(home: Path) -> Path | None:
+    where = sdlc._ledger_dir(home)
+    return where / TESTS_READING if where else None
+
+
+def _keep_tests(home: Path, times: dict, day: date) -> None:
+    """Keep `_times()`'s reading as `TESTS_READING` for `day` (674 R6): its state, counts, files
+    and each failing command's kind, never a command's output, stderr or a test's id. Nothing for
+    `unset`; a write that fails leaves the old one and raises nothing."""
+    path = _tests_reading_path(home)
+    if path is None or times["state"] == "unset":
+        return
+    reading = {
+        "version": TESTS_VERSION, "day": day.isoformat(), "state": times["state"],
+        "tests": times.get("tests"), "seconds": times.get("seconds"),
+        "files": times.get("files") or [],
+        "failed": [k for row in times["commands"] if (k := _failure_kind(row))],
+    }  # fmt: skip
+    tmp = path.with_name(f"{TESTS_READING}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(json.dumps(reading, indent=2) + "\n", encoding="utf-8", newline="\n")
+        os.replace(tmp, path)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+
+
+def _number(value: object) -> bool:
+    return isinstance(value, int | float) and type(value) is not bool and math.isfinite(value)
+
+
+def _readable(data: object) -> bool:
+    """A kept reading this version wrote whole: an unreadable one renders as none, never raises."""
+    if not isinstance(data, dict) or data.get("version") != TESTS_VERSION:
+        return False
+    failed = data.get("failed")
+    if not isinstance(failed, list) or not all(isinstance(k, str) for k in failed):
+        return False
+    if data.get("state") == "failed":
+        return True
+    files = data.get("files")
+    return (
+        data.get("state") == "ok" and _number(data.get("tests")) and _number(data.get("seconds"))
+        and isinstance(files, list)
+        and all(isinstance(f, dict) and isinstance(f.get("file"), str) and _number(f.get("seconds"))
+                and _number(f.get("share")) for f in files)
+    )  # fmt: skip
+
+
+def _kept_tests(home: Path, cfg: dict, day: date) -> dict:
+    """What `{{tests}}` renders for a report on `day` (674 R8): `{"state": "unset"}` without
+    `retro.test_times`; the kept reading when it is `day`'s and reads whole; else `{"state":
+    "none", "day"}`. It reads one file and runs nothing (R9)."""
+    if not cfg["retro"]["test_times"]:
+        return {"state": "unset"}
+    path = _tests_reading_path(home)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path else None
+    except (OSError, ValueError):
+        data = None
+    if _readable(data) and data.get("day") == day.isoformat():
+        return data
+    return {"state": "none", "day": day.isoformat()}
+
+
+def _tests_text(kept: dict | None, last: dict | None) -> str:
+    """`## Tests` (674 R7, R8): an `ok` reading as a table under `TESTS_HEAD`, its cases, seconds
+    and each file's seconds and share, each against `last` (`_last_rows()`'s `tests`), with the
+    change `indicators.signed()` gives and `—` where there is no last value; else one sentence,
+    a failure's naming each command's kind of failure alone. None reads as unset."""
+    kept = kept or {"state": "unset"}
+    if kept["state"] == "unset":
+        return TESTS_UNSET
+    if kept["state"] == "none":
+        return TESTS_NONE.format(day=kept["day"])
+    if kept["state"] == "failed":
+        return TESTS_FAILED.format(kinds=", ".join(kept["failed"]) or "no kind kept")
+    last = last or {}
+    figures = [("Cases", kept["tests"]), ("Seconds", kept["seconds"])]
+    for row in kept["files"]:
+        name = " ".join(row["file"].split())
+        figures += [(f"Seconds: {name}", row["seconds"]), (f"Share: {name}", row["share"])]
+    rows = []
+    for name, value in figures:
+        before = last.get((name,))
+        change = None if before is None else round(value - before, 3)
+        rows.append(
+            [
+                indicators.cell(name),
+                indicators.number(value),
+                _num(before),
+                indicators.signed(change),
+            ]
+        )
+    return _table(list(TESTS_HEAD), rows)
+
+
 # ---------------------------------------------------------------- the scorecard's sections (184)
 
 NOT_GIVEN = "Not given."
@@ -4207,6 +4337,7 @@ def render_report(
     indicators: list[dict] | None = None,
     insights: list[dict] | None = None,
     experience: str | None = None,
+    tests: dict | None = None,
 ) -> str:
     """The report: `template` with each `{{key}}` replaced by its view as a table, or by
     "not measured" where close measured none of the window's changes. `figures` is
@@ -4221,7 +4352,8 @@ def render_report(
     `experience` is the person's rating answer (`_draft_experience()`'s), rendered into
     `{{experience}}` against `figures["experience_last"]` (`_experience_text()`); with none it
     says no rating was given. `hosts` is `hosts_figures()`'s, rendered into `{{hosts}}`
-    (`_hosts_text()`), one line outside the plugin's own repo.
+    (`_hosts_text()`), one line outside the plugin's own repo. `tests` is `_kept_tests()`'s,
+    rendered into `{{tests}}` against `figures["tests_last"]` (`_tests_text()`, 674 R7).
 
     A template with `{{scorecard}}` (184) gets the scorecard there instead (`_scorecard_text()`,
     `scorecard` being `scorecard()`'s), `{{window}}` is the window's sentence alone, and each
@@ -4277,6 +4409,7 @@ def render_report(
         "insights": _insights_text(insights),
         "experience": _experience_text(experience, figures.get("experience_last")),
         "hosts": _hosts_text(figures.get("hosts")),
+        "tests": _tests_text(tests, figures.get("tests_last")),
     }  # fmt: skip
     scored = "{{scorecard}}" in template
     if not scored:
@@ -4599,7 +4732,8 @@ def report_figures(home: Path, cfg: dict, today: date, *, surface: bool) -> dict
     `by_way()`), the figures by way, autonomy, the pipeline, the workarounds and the spend; with
     `surface`, the plugin's surface (a host's report leaves it out); and the `scorecard()`, its
     surface row only in the plugin's own repo; and the last retrospective's rating
-    (`experience_last`, 190 R9), from the same read of its report. Each closed change keeps
+    (`experience_last`, 190 R9) and test figures (`tests_last`, 674 R7), from the same read of its
+    report. Each closed change keeps
     its `problems`, which `retro()` pops; `problems` here are what the passes found. Read-only."""
     trunk = cfg["git"]["base"]
     since = sdlc.last_retrospective(home, trunk)
@@ -4659,7 +4793,7 @@ def report_figures(home: Path, cfg: dict, today: date, *, surface: bool) -> dict
         "pull_requests": pull_requests(changes),
         "pipeline": pipeline, "workarounds": workarounds, "subtraction": subtraction,
         "spend": _spend(home, cfg, changes, diffs), "surface": shown, "scorecard": card,
-        "experience_last": last["experience"],
+        "experience_last": last["experience"], "tests_last": last["tests"],
         "hosts": hosts_figures(home, since),
         "harness": harness,
         "register": register_view(home, cfg, since, today),
@@ -4676,11 +4810,16 @@ def retro_report(
     product pass, the rest of the architecture or the prose, and the plugin's surface only in its
     own repo; and the host's `retro.indicators`, run through `_evidence()` as the architecture pass
     runs them, the only host command it runs. `insights` are the answers `{{insights}}` renders
-    (`insight_answers()`'s), and `experience` the rating answer `{{experience}}` renders."""
+    (`insight_answers()`'s), and `experience` the rating answer `{{experience}}` renders. The test
+    times are the reading `retro` kept for `today` (`_kept_tests()`), never `retro.test_times`
+    run again (674 R9)."""
     f = report_figures(home, cfg, today, surface=sdlc._own_repo(home))
     template = sdlc.template_path(home, "retro.md")[0].read_text(encoding="utf-8")
     host = _indicator_rows(home, f["since"], _evidence(home, cfg["retro"]["indicators"]))
-    return render_report(template, f, indicators=host, insights=insights, experience=experience)
+    return render_report(
+        template, f, indicators=host, insights=insights, experience=experience,
+        tests=_kept_tests(home, cfg, today),
+    )  # fmt: skip
 
 
 # ---------------------------------------------------------------- the surface: what is used
@@ -6123,8 +6262,9 @@ def _architecture(
     home: Path, cfg: dict, since: dict | None, changes: list[dict], kind, lookback=None
 ) -> dict | None:
     """What the architecture pass reads: size per tier over the window; hotspots and co-change
-    over `lookback` (`_lookback()`, read here when not given); the largest files and each
-    kind's totals now and at the last retrospective; and the host's `retro.indicators` output,
+    over `lookback` (`_lookback()`, read here when not given), each keyed by `kind` (674 R3),
+    co-change with `mixed` for a pair across kinds; the largest files and each kind's totals now
+    and at the last retrospective; and the host's `retro.indicators` output,
     through `_evidence()`. None without a base branch."""
     trunk = cfg["git"]["base"]
     if not trunk:
@@ -6145,8 +6285,8 @@ def _architecture(
         },
         "kinds": {"tests": tests or "conventions", "docs": docs or "conventions"},
         "size": indicators.size_by_tier(changes),
-        "hotspots": indicators.hotspots(lookback, now, skip, present=present),
-        "co_change": indicators.co_change(lookback, skip),
+        "hotspots": indicators.hotspots(lookback, now, kind, skip, present=present),
+        "co_change": indicators.co_change(lookback, kind, skip),
         "largest": indicators.largest(now, then, skip),
         "totals": {
             "now": indicators.totals(now, kind, skip),
@@ -6159,7 +6299,8 @@ def _architecture(
 def _last_rows(home: Path, since: dict | None) -> dict[str, dict]:
     """The rows the last retrospective's report shows, read from its own commit by the one table
     reader: `indicators`, each indicator row's value by `(name, unit)`; and `scorecard`, each
-    pillar row's `(value, n)` by `(pillar, figure)`. Each empty with no retrospective, none
+    pillar row's `(value, n)` by `(pillar, figure)`; `tests`, each Tests row's value by its figure
+    (674 R7). Each empty with no retrospective, none
     committed at that commit, or a report without that table. And `experience`, its rating and
     line (`_last_experience()`), None for any of those (190 R9)."""
     text = ""
@@ -6171,6 +6312,7 @@ def _last_rows(home: Path, since: dict | None) -> dict[str, dict]:
     ns = read(text, SCORECARD_HEAD, SCORECARD_KEYS, SCORECARD_N)
     return {
         "indicators": read(text),
+        "tests": read(text, TESTS_HEAD, (0,), 1),
         "scorecard": {k: (v, ns.get(k)) for k, v in values.items()},
         "experience": _last_experience(text, since["date"]) if since else None,
     }
@@ -7908,8 +8050,9 @@ def cmd_retro(
     """The retrospective's counts as JSON, each change's measured numbers only with `metrics`
     (their medians are always there), or with `report` the report `retro-commit` would write, as
     Markdown, or with `insights` each synthesis question and its figures (`retro_insights()`).
-    Writes nothing. It reads nothing outside the repo but, in the plugin's own repo with a host
-    list, the listed host repos' history, by git reads alone (`hosts_figures()`)."""
+    Writes nothing but, in the JSON run, the test times' reading the report renders
+    (`_keep_tests()`, 674 R6). It reads nothing outside the repo but, in the plugin's own repo
+    with a host list, the listed host repos' history, by git reads alone (`hosts_figures()`)."""
     home = sdlc.main_root(root)
     cfg, _, parsed = sdlc.load_config(home)
     if report:
@@ -7921,7 +8064,9 @@ def cmd_retro(
     if insights:
         print(json.dumps(retro_insights(home, cfg), indent=2, ensure_ascii=False))
         return 0 if parsed else 1
-    out = _lean_out(retro(home, cfg), metrics)
+    counted = retro(home, cfg)
+    _keep_tests(home, counted["tests"]["times"], date.today())
+    out = _lean_out(counted, metrics)
     print(json.dumps(out, indent=2, ensure_ascii=False, default=str))
     return 0 if parsed else 1
 

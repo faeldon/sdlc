@@ -3066,9 +3066,15 @@ def test_agents_md_names_every_state_write() -> None:
         assert name in agents, name
     updates = agents[agents.index("**Updates:") :]
     updates = " ".join(updates[: updates.index("\n\n")].split())
-    assert "SHIP_MARKER" in updates and "five writes made with no WAIT" in updates
+    assert "SHIP_MARKER" in updates and "six writes made with no WAIT" in updates
+    assert "five writes made with no WAIT" not in updates
     # 558 R22: the register on GitHub issues' reading is the fifth.
     assert "PR_CACHE" in updates and "REGISTER_CACHE" in updates
+    # 674 R12: the retrospective's test times reading is the sixth, and *Retrospectives* says so.
+    assert "TESTS_READING" in updates
+    retros = agents[agents.index("**Retrospectives:") :]
+    retros = " ".join(retros[: retros.index("\n\n")].split())
+    assert "TESTS_READING" in retros
     # 251 R17: the marker also holds ship's review rounds, and a deep diff's blobs are said.
     assert "review rounds" in updates and "hash-object -w" in updates
 

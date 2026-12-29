@@ -10,8 +10,8 @@ runs git and hands the text here.
     change_size(rows, kind)                   -> {added, deleted, by_kind}
     size_by_tier(changes)                     -> {tier: medians}
     grep_counts(text, ref)                    -> {path: lines}              `git grep -I -c ''`
-    hotspots(lookback, now, skip)             -> [row]
-    co_change(lookback, skip)                 -> [row]
+    hotspots(lookback, now, kind, skip)       -> {kind: [row]}
+    co_change(lookback, kind, skip)           -> {kind | "mixed": [row]}
     largest(now, then, skip)                  -> [row]
     totals(counts, kind, skip)                -> {kind: {files, lines}}
     removed_ranges(text)                      -> {path: [(start, count)]}   `git diff -U0`
@@ -19,6 +19,7 @@ runs git and hands the text here.
     comment_lines(text, include)              -> {added, comment_lines, unknown_lines}  `-U0`
     spend(rows)                               -> {tiers, outliers, tools, recorded, unrecorded}
     junit_times(text)                         -> {cases, error}             a JUnit XML report
+    junit_files(cases, top)                   -> [{file, cases, seconds, share}]   per file
     loads(path, read, paths, kind)            -> {path}                    the code a test loads
     drifted_tests(lookback, kind, skip, present, read) -> [row]
     host_rows(output)                         -> (rows, None) | (None, reason)  `retro.indicators`
@@ -248,14 +249,15 @@ def _files(rows: list[Row], skip: Callable[[str], bool]) -> set[str]:
 def hotspots(
     lookback: list[list[Row]],
     now: dict[str, int],
+    kind: Callable[[str], str],
     skip: Callable[[str], bool],
     top: int = TOP,
     present: set[str] | None = None,
-) -> list[dict]:
-    """The files the most changes touched, ties to the more lines changed. `lines` is the file's
-    size on the base branch now, None when it has none to count: a binary or empty file, or one
-    that is gone. `gone` says which, from `present` (every path on the base branch), and is None
-    without it."""
+) -> dict[str, list[dict]]:
+    """The files the most changes touched, ties to the more lines changed, ranked apart for each
+    kind (674 R1), so docs and tests never crowd code out. `lines` is the file's size on the base
+    branch now, None when it has none to count: a binary or empty file, or one that is gone.
+    `gone` says which, from `present` (every path on the base branch), and is None without it."""
     changes: Counter = Counter()
     churn: Counter = Counter()
     for rows in lookback:
@@ -264,27 +266,34 @@ def hotspots(
         for path, added, deleted in rows:
             if not skip(path):
                 churn[path] += (added or 0) + (deleted or 0)
-    ranked = sorted(changes, key=lambda p: (-changes[p], -churn[p], p))[:top]
-    return [
-        {
-            "file": p,
-            "changes": changes[p],
-            "lines_changed": churn[p],
-            "lines": now.get(p),
-            "gone": None if present is None else p not in present,
-        }
-        for p in ranked
-    ]
+    ranked = sorted(changes, key=lambda p: (-changes[p], -churn[p], p))
+    out: dict[str, list[dict]] = {k: [] for k in KINDS}
+    for p in ranked:
+        rows = out[kind(p)]
+        if len(rows) < top:
+            rows.append(
+                {
+                    "file": p,
+                    "changes": changes[p],
+                    "lines_changed": churn[p],
+                    "lines": now.get(p),
+                    "gone": None if present is None else p not in present,
+                }
+            )
+    return out
 
 
 def co_change(
     lookback: list[list[Row]],
+    kind: Callable[[str], str],
     skip: Callable[[str], bool],
     least: int = PAIR_LEAST,
     top: int = TOP,
-) -> list[dict]:
+) -> dict[str, list[dict]]:
     """Pairs of files `least` or more changes touched together, the most first, then the pair whose
-    rarer file nearly always brings the other. Empty when no pair reaches `least`."""
+    rarer file nearly always brings the other: under the kind both files share, or `mixed` when
+    they differ (674 R2), each list its own ranking. Every list is empty when no pair reaches
+    `least`."""
     alone: Counter = Counter()
     together: Counter = Counter()
     for rows in lookback:
@@ -294,10 +303,15 @@ def co_change(
             together.update(itertools.combinations(sorted(files), 2))
     pairs = [p for p, n in together.items() if n >= least]
     pairs.sort(key=lambda p: (-together[p], -together[p] / min(alone[p[0]], alone[p[1]]), p))
-    return [
-        {"files": list(p), "together": together[p], "changes": [alone[p[0]], alone[p[1]]]}
-        for p in pairs[:top]
-    ]
+    out: dict[str, list[dict]] = {k: [] for k in (*KINDS, "mixed")}
+    for p in pairs:
+        first, second = kind(p[0]), kind(p[1])
+        rows = out[first if first == second else "mixed"]
+        if len(rows) < top:
+            rows.append(
+                {"files": list(p), "together": together[p], "changes": [alone[p[0]], alone[p[1]]]}
+            )
+    return out
 
 
 def largest(
@@ -440,8 +454,9 @@ def _seconds(value: str | None) -> float | None:
 
 def junit_times(text: str) -> dict:
     """Every `<testcase>` of a JUnit XML report, at any depth, with its id (`classname::name`, or
-    `file::name` without a classname), `file`, `seconds` and whether it was `skipped`. Text that
-    isn't XML, or holds no test case, is an `error`, never a raise."""
+    `file::name` without a classname), `file`, `classname` as the report gives it, `seconds` and
+    whether it was `skipped`. Text that isn't XML, or holds no test case, is an `error`, never a
+    raise."""
     try:
         root = ET.fromstring(text)
     except ET.ParseError as e:
@@ -454,6 +469,7 @@ def junit_times(text: str) -> dict:
             {
                 "test": f"{owner}::{name}" if owner else name,
                 "file": case.get("file"),
+                "classname": case.get("classname"),
                 "seconds": _seconds(case.get("time")),
                 "skipped": case.find("skipped") is not None,
             }
@@ -461,6 +477,30 @@ def junit_times(text: str) -> dict:
     if not cases:
         return {"cases": [], "error": "no <testcase> in the report"}
     return {"cases": cases, "error": None}
+
+
+def junit_files(cases: list[dict], top: int = TOP) -> list[dict]:
+    """`junit_times()`'s cases summed per file (674 R4): keyed by the case's `file`, else its
+    `classname` verbatim, never turned into a path; a case with neither is in no row. Each row's
+    `cases` counts the skipped too, `seconds` the timed alone, and `share` is of every timed
+    second, to three places. The most seconds first, then by file, at most `top`."""
+    counts: Counter = Counter()
+    seconds: Counter = Counter()
+    total = 0.0
+    for case in cases:
+        timed = None if case["skipped"] else case["seconds"]
+        total += timed or 0
+        key = case.get("file") or case.get("classname")
+        if not key:
+            continue
+        counts[key] += 1
+        seconds[key] += timed or 0
+    ranked = sorted(counts, key=lambda k: (-seconds[k], k))[:top]
+    return [
+        {"file": k, "cases": counts[k], "seconds": round(seconds[k], 3),
+         "share": round(seconds[k] / total, 3) if total else 0.0}
+        for k in ranked
+    ]  # fmt: skip
 
 
 def _is_data(path: str) -> bool:

@@ -95,16 +95,19 @@ evidence = ["uv run --quiet --script .sdlc/evidence.py"]
 # some of it and its size, read from the base branch. Then comment health for the Quality pillar,
 # Cost its guardrail: each script's comment density and the files outside 0.10-0.40, docstring
 # coverage of long and hot functions, the share of comments that narrate their line, and
-# comments' share of the scripts' bytes.
+# comments' share of the scripts' bytes. Then the processes each code unit started in the last
+# full run of the suite, from the suite record (`suite-cost.py processes`), which fails while the
+# record is missing or more than two days old.
 indicators = [
   "uv run --quiet --script .sdlc/function-heat.py",
   "uv run --quiet --script .sdlc/comment-health.py",
+  "uv run --quiet --script .sdlc/suite-cost.py processes",
 ]
-# Per-test run times for the pruning pass: the suite run once, scheduled as the gate runs it, its
-# JUnit report printed alone on stdout. The report goes to a temp file, so the tree stays clean for
-# `retro-commit`; pytest's own output goes to /dev/null, and `;` lets a red suite still print its
-# times.
-test_times = ['f=$(mktemp); uv run --group dev pytest -q -n auto --dist worksteal --junitxml="$f" >/dev/null 2>&1; cat "$f"; rm -f "$f"']
+# Per-test run times for the pruning pass: the JUnit report the last full run of the suite left,
+# printed alone, never a run of its own, which overran the 600-second limit. Build the record by
+# hand within two days of a retrospective (`uv run --group dev python tests/suite_tally.py build`,
+# docs/CONTRIBUTING.md); a missing or older one fails, never old figures.
+test_times = ["uv run --quiet --script .sdlc/suite-cost.py times"]
 # The suite is `tests/` alone. The conventions also count a `spec` directory, which here is the
 # spec skill's (`skills/spec/`, `evals/spec/`), not a test.
 test_paths = ["tests/"]
