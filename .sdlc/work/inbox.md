@@ -2,17 +2,6 @@
 
 Seeds, not a backlog. `/sdlc:intent` promotes one into a change.
 
-## [2026-12-29-4] [idea] Close and the retrospective read committed text once
-
-Close and the retrospective ask git for the same committed text many times in one command: the
-register twice in a row, a change's intent up to ten times in a close, one process per record file,
-and three per closed change in the history walk. Read each once, each behind a test that pins
-today's answers. Fewer git processes in the suite, and a faster retrospective, whose reads grow with
-every close. Scope, evidence and what was turned down are in its design notes, from the test-speed
-review of 2026-12-29.
-Theme: git-reads
-Raised 2026-12-29.
-
 ## [2026-12-29-5] [idea] The retrospective's figures name code and keep test time
 
 The retrospective's hotspot and pair lists are crowded by docs and tests (3 of the top 10 hotspots
