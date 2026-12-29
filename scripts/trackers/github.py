@@ -713,7 +713,7 @@ class Tracker:
         return None, None
 
     def readiness(self) -> list[tuple[str, str, str]]:
-        authed = subprocess.run(["gh", "auth", "token"], capture_output=True).returncode == 0
+        authed = self._gh("auth", "token").returncode == 0
         return [
             (
                 "gh auth",

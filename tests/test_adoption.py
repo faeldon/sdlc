@@ -88,6 +88,7 @@ def _land(root: Path, number: str, slug: str, rel: str) -> None:
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the fake gh is a shebang script, as test_archive's")
+@pytest.mark.real_gh
 def test_a_change_closing_an_issue_lands_with_its_closes_line(tmp_path: Path, gh) -> None:
     """Nit 2026-10-26-3: a change whose intent closes an issue someone filed, run from `new` to
     `close` through `uv run --script` against GitHub (the fake `gh` on PATH), lands with that
@@ -820,6 +821,7 @@ def _closed_by(stale: Path, root: Path, *flags: str) -> tuple[dict, list[list]]:
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the fake gh is a shebang script, as test_archive's")
+@pytest.mark.real_gh
 def test_the_plugins_own_pull_request_is_proposed_through_both_handoffs(
     tmp_path: Path, fake, remote
 ) -> None:
@@ -843,6 +845,7 @@ def test_the_plugins_own_pull_request_is_proposed_through_both_handoffs(
 
 @pytest.mark.skipif(os.name == "nt", reason="the fake gh is a shebang script, as test_archive's")
 @pytest.mark.parametrize("how", ["rebase", "squash"])
+@pytest.mark.real_gh
 def test_the_plugins_own_merged_pull_request_finishes_through_both_handoffs(
     tmp_path: Path, fake, remote, how
 ) -> None:

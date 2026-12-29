@@ -46,6 +46,7 @@ REACHES_ALL: tuple[str, ...] = (
     "uv.lock",
     ".github/workflows/gate.yml",
     "tests/conftest.py",
+    "tests/fake_gh.py",
     "tests/round_gate.py",
     "tests/static_gate.py",
     "tests/failed_gate.py",

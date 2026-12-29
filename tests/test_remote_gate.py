@@ -14,13 +14,16 @@ import json
 import os
 import random
 import re
+import shutil
 import signal
 import subprocess
 import sys
 import time
+import traceback
 from pathlib import Path
 from types import SimpleNamespace
 
+import fake_gh
 import impact_gate
 import pytest
 import remote_gate
@@ -45,55 +48,99 @@ def _load(name: str, path: Path):
 
 # The stand-in `gh`: logs its arguments, one JSON list a line, then answers from the plan file
 # `GH_PLAN` by the kind of call, the nth answer for its nth call and the last one after, with
-# `{id}` replaced by the gate id the dispatch was given.
+# `{id}` replaced by the gate id the dispatch was given. One function, `stub()`, run as a script
+# by the shim on `PATH` and called in this process by `_gate_gh()` (669).
 GH_STUB = r"""
-import json, os, sys, time
+import os, sys, time
+# Bound once, at load: a test may stand in for `json.dumps` in its own process, where the
+# stub runs too (`test_a_failed_impact_carry_leaves_the_tree_as_added`).
+from json import dumps, loads
 from pathlib import Path
 
-args = sys.argv[1:]
-log = Path(os.environ["GH_LOG"])
-with log.open("a", encoding="utf-8", newline="\n") as f:
-    f.write(json.dumps(args) + "\n")
-with Path(os.environ["GH_LOG"] + ".host").open("a", encoding="utf-8", newline="\n") as f:
-    f.write(os.environ.get("GH_HOST", "") + "\n")
-if args[:2] == ["api", "user"]:
-    key = "login"
-elif args[:1] == ["api"] and "/settings/billing/budgets" in args[1]:
-    key = "budgets"
-elif args[:1] == ["api"] and "/settings/billing/usage" in args[1]:
-    key = "usage"
-elif args[:1] == ["api"] and "/contents/" not in args[1]:
-    key = "private"
-elif args[:1] == ["api"]:
-    key = "contents"
-elif args[:2] == ["workflow", "run"]:
-    key = "dispatch"
-elif args[:2] == ["run", "list"]:
-    key = "list"
-elif args[:2] == ["run", "view"]:
-    key = "logs" if "--log-failed" in args else "times" if "--log" in args else "view"
-elif args[:2] == ["run", "cancel"]:
-    key = "cancel"
-else:
-    key = "other"
-plan = json.loads(Path(os.environ["GH_PLAN"]).read_text(encoding="utf-8"))
-answers = plan.get(key) or [{}]
-count = Path(os.environ["GH_PLAN"] + "." + key)
-n = int(count.read_text(encoding="utf-8")) if count.exists() else 0
-count.write_text(str(n + 1), encoding="utf-8", newline="\n")
-answer = answers[min(n, len(answers) - 1)]
-ident = ""
-for line in log.read_text(encoding="utf-8").splitlines():
-    for arg in json.loads(line):
-        if arg.startswith("id="):
-            ident = arg[3:]
-out = answer.get("out", "")
-out = out if isinstance(out, str) else json.dumps(out)
-sys.stdout.write(out.replace("{id}", ident))
-sys.stderr.write(answer.get("err", "").replace("{id}", ident))
-time.sleep(answer.get("sleep", 0))
-sys.exit(answer.get("code", 0))
+
+def stub(args, env, hang):
+    log = Path(env["GH_LOG"])
+    with log.open("a", encoding="utf-8", newline="\n") as f:
+        f.write(dumps(args) + "\n")
+    with Path(env["GH_LOG"] + ".host").open("a", encoding="utf-8", newline="\n") as f:
+        f.write(env.get("GH_HOST", "") + "\n")
+    if args[:2] == ["api", "user"]:
+        key = "login"
+    elif args[:1] == ["api"] and "/settings/billing/budgets" in args[1]:
+        key = "budgets"
+    elif args[:1] == ["api"] and "/settings/billing/usage" in args[1]:
+        key = "usage"
+    elif args[:1] == ["api"] and "/contents/" not in args[1]:
+        key = "private"
+    elif args[:1] == ["api"]:
+        key = "contents"
+    elif args[:2] == ["workflow", "run"]:
+        key = "dispatch"
+    elif args[:2] == ["run", "list"]:
+        key = "list"
+    elif args[:2] == ["run", "view"]:
+        key = "logs" if "--log-failed" in args else "times" if "--log" in args else "view"
+    elif args[:2] == ["run", "cancel"]:
+        key = "cancel"
+    else:
+        key = "other"
+    plan = loads(Path(env["GH_PLAN"]).read_text(encoding="utf-8"))
+    answers = plan.get(key) or [{}]
+    count = Path(env["GH_PLAN"] + "." + key)
+    n = int(count.read_text(encoding="utf-8")) if count.exists() else 0
+    count.write_text(str(n + 1), encoding="utf-8", newline="\n")
+    answer = answers[min(n, len(answers) - 1)]
+    ident = ""
+    for line in log.read_text(encoding="utf-8").splitlines():
+        for arg in loads(line):
+            if arg.startswith("id="):
+                ident = arg[3:]
+    out = answer.get("out", "")
+    out = out if isinstance(out, str) else dumps(out)
+    if answer.get("sleep", 0) > 0:
+        hang(answer["sleep"])
+    err = answer.get("err", "")
+    return answer.get("code", 0), out.replace("{id}", ident), err.replace("{id}", ident)
+
+
+if __name__ == "__main__":
+    code, out, err = stub(sys.argv[1:], os.environ, time.sleep)
+    sys.stdout.write(out)
+    sys.stderr.write(err)
+    sys.exit(code)
 """
+# `stub()`, for the in-process side.
+_STUB: dict = {"__name__": "gh_stub"}
+exec(compile(GH_STUB, "gh_stub.py", "exec"), _STUB)
+
+
+def _gate_gh(w: SimpleNamespace, real):
+    """A `Gate.gh` that runs `stub()` in this process, under the call's own environment, where
+    `PATH` there finds the world's shim, and calls `real` wherever else it would reach. A plan
+    answer that sleeps is refused, as `fake_gh` refuses a wait, and fails the test."""
+    shim = os.path.normcase(os.path.abspath(w.tmp / "bin" / "gh"))
+
+    def refuse(seconds: float) -> None:
+        fake_gh.refuse("sleep", seconds)
+
+    def gh(self, *args: str) -> subprocess.CompletedProcess:
+        found = shutil.which("gh", path=self.env.get("PATH"))
+        if not found or os.path.normcase(os.path.abspath(found)) != shim:
+            return real(self, *args)
+        try:
+            code, out, err = _STUB["stub"](list(args), self.env, refuse)
+        except fake_gh.Refused as e:
+            code, out, err = 1, "", f"{e}\n"
+        except Exception:
+            # As the shim's process would crash: exit 1, its traceback on stderr.
+            code, out, err = 1, "", traceback.format_exc()
+        # As `_call`'s text mode reads a process's streams.
+        text = [s.replace("\r\n", "\n").replace("\r", "\n") for s in (out, err)]
+        return subprocess.CompletedProcess(["gh", *args], code, *text)
+
+    return gh
+
+
 GH_SHIM = '#!/bin/sh\nexec "$STUB_PYTHON" "$GH_STUB" "$@"\n'
 # The mirror's hook: logs `<old> <new> <ref>` for each ref pushed, and refuses a push that
 # creates or moves a ref while the count in `refuse` is above 0, counting it down. It always
@@ -211,11 +258,12 @@ def fake_time(monkeypatch) -> SimpleNamespace:
 
 
 @pytest.fixture
-def world(tmp_path: Path) -> SimpleNamespace:
+def world(tmp_path: Path, request, monkeypatch) -> SimpleNamespace:
     """A checkout with a commit, a staged edit, an unstaged one, an untracked file and an ignored
     one, `gate.mirror` set; a bare mirror with `main`, reached through `insteadOf`, its hook
     logging; an `origin` with a hook of its own; and the stand-in `gh` on `PATH`, answering as a
-    passing run would."""
+    passing run would, and answering `Gate.gh` in this process unless the test is marked
+    `real_gh` (669)."""
     repo, bare, origin = (
         tmp_path / "repo",
         tmp_path / "gate-owner" / "gate-mirror.git",
@@ -288,6 +336,10 @@ def world(tmp_path: Path) -> SimpleNamespace:
     # 602: a fresh cache of a failed billing read, so a gate here reads no billing and warns of
     # nothing, as on a clone whose `gh` can't read it; the billing tests replace it.
     _billing_cache(w, None)
+    if not request.node.get_closest_marker("real_gh"):
+        fake_gh.REFUSALS.clear()
+        monkeypatch.setattr(remote_gate.Gate, "gh", _gate_gh(w, remote_gate.Gate.gh))
+        request.addfinalizer(lambda: fake_gh.check_refusals(request.node.nodeid))
     return w
 
 
@@ -1297,6 +1349,7 @@ def test_the_install_step_times_out_before_the_job() -> None:
         assert 0 < step.get("timeout-minutes", 0) < job["timeout-minutes"], name
 
 
+@pytest.mark.real_gh
 def test_every_gh_call_names_github_com(world, capsys, fake_time) -> None:
     """567 R14 (nit 2026-12-25-14): with the caller's `GH_HOST` another host, every `gh api` call
     ends `--hostname github.com`, and every call, the `--repo` ones included, is given
@@ -1311,6 +1364,66 @@ def test_every_gh_call_names_github_com(world, capsys, fake_time) -> None:
     assert len(hosts) == len(calls) and set(hosts) == {"github.com"}, hosts
 
 
+# 669: the stand-in `gh` answered in this process
+
+
+GATE_CALLS = [
+    ["api", "user", "--jq", ".login", "--hostname", "github.com"],
+    ["api", f"repos/{MIRROR}", "--jq", ".private", "--hostname", "github.com"],
+    ["api", f"repos/{MIRROR}/contents/.github/workflows/gate.yml", "--hostname", "github.com"],
+    ["workflow", "run", "gate.yml", "--repo", MIRROR, "-f", "id=g-669"],
+    ["run", "list", "--repo", MIRROR, "--json", "databaseId,displayTitle"],
+    ["run", "view", str(RUN), "--repo", MIRROR, "--json", "status,conclusion,jobs"],
+    ["run", "view", str(RUN), "--repo", MIRROR, "--json", "status,conclusion,jobs"],
+    ["run", "view", str(RUN), "--repo", MIRROR, "--log-failed"],
+    ["run", "view", str(RUN), "--repo", MIRROR, "--log"],
+    ["run", "cancel", str(RUN), "--repo", MIRROR],
+    ["frobnicate"],
+]
+
+
+@pytest.mark.real_gh
+def test_the_gate_stub_answers_alike_both_ways(world) -> None:
+    """669 R12: one plan and one list of `Gate.gh` calls, through the shim as a process and in
+    this process, give the same answers, log lines and per-kind counters."""
+    plan = world.answers | {
+        "view": [{"out": GOING_RUN}, {"out": PASSED_RUN}],
+        "logs": [{"out": "one\r\ntwo\rthree"}],
+        "cancel": [{"code": 1, "err": "gone {id}\r\n"}],
+    }
+    real = remote_gate.Gate.gh
+    sides = {}
+    for side, call in (("process", real), ("in-process", _gate_gh(world, real))):
+        log, plan_file = world.tmp / f"{side}.log", world.tmp / f"{side}.plan.json"
+        plan_file.write_text(json.dumps(plan), newline="\n")
+        gate = remote_gate.Gate(
+            world.repo, world.env | {"GH_LOG": str(log), "GH_PLAN": str(plan_file)}
+        )
+        answers = [call(gate, *argv) for argv in GATE_CALLS]
+        sides[side] = (
+            [(a.args, a.returncode, a.stdout, a.stderr) for a in answers],
+            log.read_text(encoding="utf-8"),
+            Path(f"{log}.host").read_text(encoding="utf-8"),
+            {p.name.rsplit(".", 1)[1]: p.read_text(encoding="utf-8")
+             for p in world.tmp.glob(f"{side}.plan.json.*")},
+        )  # fmt: skip
+    assert sides["process"] == sides["in-process"]
+    answered = sides["process"][0]
+    assert answered[-2][1:] == (1, "", "gone g-669\n"), answered[-2]
+    assert answered[-4][2] == "one\ntwo\nthree", "read as text mode reads it"
+
+
+def test_a_gate_run_starts_no_gh_process(world, capsys, fake_time, no_gh_process) -> None:
+    """669 R12: with no `real_gh` mark, a passing gate run's `gh` calls are answered in this
+    process, and logged as the shim logs them."""
+    code, out = _gate(world, capsys)
+    assert code == 0, out
+    assert no_gh_process == []
+    calls = _gh_calls(world)
+    assert [c[:2] for c in calls if c[:1] == ["run"]][:2] == [["run", "list"], ["run", "view"]]
+    assert ["api", "user"] in [c[:2] for c in calls]
+
+
 # R15
 
 
@@ -1319,6 +1432,7 @@ def _pushed_refs(bare: Path) -> set[str]:
 
 
 @pytest.mark.parametrize("sig", ["SIGTERM", "SIGINT", "SIGHUP"])
+@pytest.mark.real_gh
 def test_a_signal_cancels_and_removes_the_ref(world, sig) -> None:
     """R15: a real `run` sent a signal while it polls cancels the run, deletes its ref and
     exits."""

@@ -56,6 +56,7 @@ def test_proposal_says_whether_it_is_approved_refused_or_behind(
     assert len(fake.ran("pr")) == before + 1
 
 
+@pytest.mark.real_gh
 def test_a_proposal_that_times_out_or_won_t_start_is_unknown(tmp_path, fake, monkeypatch) -> None:
     """R5: given a limit, a hanging `gh` is `unknown` with why, as one that can't be run is."""
     tracker = pr._tracker(tmp_path)
@@ -406,6 +407,7 @@ FAILURES = {
 
 
 @pytest.mark.parametrize("how", FAILURES)
+@pytest.mark.real_gh
 def test_a_failed_reading_is_said_and_kept(
     proposed, tmp_path, fake, capsys, monkeypatch, how
 ) -> None:
@@ -445,6 +447,7 @@ def test_a_cache_that_won_t_parse_is_read_again(proposed, fake, capsys, monkeypa
     assert _views(fake) == was + 1
 
 
+@pytest.mark.real_gh
 def test_every_read_of_a_run_shares_one_limit(tmp_path, fake, remote, capsys, monkeypatch) -> None:
     """R6: three proposed changes and a hanging `gh`: the first spends the limit, the others are
     marked, and are read first next time."""
@@ -696,6 +699,7 @@ def test_a_tracker_s_listing_that_breaks_is_said(tmp_path, fake, capsys, monkeyp
 # ---------------------------------------------------------------- the board
 
 
+@pytest.mark.real_gh
 def test_a_poll_never_waits_for_github(proposed, tmp_path, fake, monkeypatch) -> None:
     """R8: with a hanging `gh` each poll answers with close's words, and a later one shows the
     reading once it is in."""

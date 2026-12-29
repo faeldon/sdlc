@@ -86,7 +86,9 @@ uv run --group dev pytest tests/test_sdlc.py::test_name -q   # one test
 uv run --group dev ruff format .              # fix formatting
 ```
 
-It's offline: GitHub is driven through a fake `gh` on `PATH` (`tests/conftest.py`), and
+It's offline: GitHub is driven through a fake `gh` (`tests/fake_gh.py`) that answers in the test's
+own process, behind `Tracker._gh`, and is still a script on `PATH` for child processes; the tests
+marked `real_gh`, named in `REAL_GH_TESTS`, keep a real `gh` process: only one can be timed out.
 `tests/test_adoption.py` runs a change from `new` to `close` in a bare scratch repo through
 `uv run --script`, which is the test that the plugin works in a repo that isn't the one it came
 from. A run that collects no tests is a failure. The tests run in parallel (`pytest-xdist`), so

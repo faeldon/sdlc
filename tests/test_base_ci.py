@@ -140,6 +140,7 @@ def test_bad_json_is_unknown(tmp_path, gh) -> None:
     assert got["state"] == "unknown" and got["why"]
 
 
+@pytest.mark.real_gh
 def test_a_hanging_gh_is_unknown(tmp_path, gh, monkeypatch) -> None:
     root = _repo(tmp_path)
     _runs(_run(_tip(root), conclusion="failure"))
