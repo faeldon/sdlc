@@ -877,8 +877,20 @@ def test_open_seed_writes_the_approved_intent(tmp_path, capsys, monkeypatch) -> 
     frontmatter with the approved lines set, the body byte for byte, the heading numbered."""
     root, folder = _opened(tmp_path, capsys, monkeypatch, 1, FILED)
     draft = (folder / "intent.md").read_text(encoding="utf-8")
+    launched: list[list[str]] = []
+    real_run = subprocess.run
+
+    def run(args, *a, **kw):
+        names = [Path(str(x)).name for x in args] if isinstance(args, list) else []
+        if "sdlc.py" in names and "new" in args:
+            launched.append(args)
+        return real_run(args, *a, **kw)
+
+    monkeypatch.setattr(factory.subprocess, "run", run)
     code, out = _run(capsys, factory.cmd_open_seed, root, FILED)
+    monkeypatch.setattr(factory.subprocess, "run", real_run)
     assert code == 0 and out["refusals"] == [], out
+    assert len(launched) == 1, "open-seed's `new` ran in this process, not as sdlc.py's child"
     name = out["change"]
     number = name.split("-")[0]
     assert name.endswith("-keep-drafts")

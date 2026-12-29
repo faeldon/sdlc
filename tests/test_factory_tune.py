@@ -574,10 +574,11 @@ def test_tune_copies_the_core_keys_figures_from_sdlc_tune(
     keys = [{"key": "git.base", "figures": [MEASURED]}]
     keys += [{"key": k, "value": "x", "figures": f} for k, f in given.items()]
     calls = []
+    stand_in = in_process.sdlc_stand_in(factory, sdlc)
 
     def fake(args, cwd, *, pinned=False, **kw):
         if args[0] != "tune":
-            return REAL_SDLC(args, cwd, pinned=pinned, **kw)
+            return stand_in(args, cwd, pinned=pinned, **kw)
         calls.append((args, Path(cwd).resolve(), pinned))
         return 0, _core_out(keys), "{}"
 
@@ -621,9 +622,10 @@ def test_tune_s_core_part_is_null_with_why_when_sdlc_tune_can_t_be_read(
     root = _repo(tmp_path)
     _factory(root, "001-reopen-drafts", _run_files())
     plain = _tune(root, capsys)
+    stand_in = in_process.sdlc_stand_in(factory, sdlc)
     monkeypatch.setattr(
         factory, "_sdlc",
-        lambda args, cwd, **kw: said if args[:1] == ["tune"] else REAL_SDLC(args, cwd, **kw),
+        lambda args, cwd, **kw: said if args[:1] == ["tune"] else stand_in(args, cwd, **kw),
     )  # fmt: skip
     out = _tune(root, capsys)
     assert out["core"] is None

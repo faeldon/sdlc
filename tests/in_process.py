@@ -18,6 +18,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 from contextlib import contextmanager
@@ -95,6 +96,8 @@ EXEMPT = {
 _DEPTH = [0]
 _REAL_POPEN = subprocess.Popen
 SCRIPTS = frozenset({"sdlc.py", "factory.py"})
+# Either script's file name as a word of a shell command: alone, or ending a path.
+_NAMES_SCRIPT = re.compile(r"""(?:^|[\s"'/\\])(?:sdlc|factory)\.py(?=$|[\s"';&|)])""")
 
 
 class InProcessRefused(AssertionError):
@@ -107,14 +110,17 @@ def inside() -> bool:
 
 
 def _script_argv(args) -> bool:
-    """Whether `args` starts `sdlc.py` or `factory.py`, or runs `uv` with `--script`. Git's own
-    argv may name either file as a path it reads, so git is never one."""
+    """Whether `args` starts `sdlc.py` or `factory.py`, runs `uv` with `--script`, or is an
+    `sh -c` whose command names either script (673). Git's own argv may name either file as a
+    path it reads, so git is never one."""
     argv = [args] if isinstance(args, (str, bytes, os.PathLike)) else list(args)
     names = [Path(os.fsdecode(a)).name for a in argv]
     if not names or Path(names[0]).stem == "git":
         return False
-    uv = Path(names[0]).stem == "uv" and "--script" in [os.fsdecode(a) for a in argv]
-    return uv or any(n in SCRIPTS for n in names)
+    texts = [os.fsdecode(a) for a in argv]
+    uv = Path(names[0]).stem == "uv" and "--script" in texts
+    sh = Path(names[0]).stem == "sh" and texts[1:2] == ["-c"] and len(texts) > 2
+    return uv or any(n in SCRIPTS for n in names) or (sh and bool(_NAMES_SCRIPT.search(texts[2])))
 
 
 class _Guarded(_REAL_POPEN):

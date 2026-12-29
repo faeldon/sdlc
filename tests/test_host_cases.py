@@ -566,9 +566,22 @@ def test_a_timed_out_scope_takes_its_children_with_it(tmp_path, monkeypatch) -> 
     pid_file = tmp_path / "grandchild.pid"
     monkeypatch.setenv("FAKE_GRANDCHILD", str(pid_file))
     monkeypatch.setenv("FAKE_SCOPE_SLEEP", "30")
-    monkeypatch.setattr(sdlc, "CASE_SCOPE_TIMEOUT", 3)
+    limits: list[float] = []
+    real = sdlc._communicate_whole
+
+    def started(proc, timeout):
+        # The scope's limit, counted from once it has written its grandchild's pid, and cut to
+        # a fifth of a second: only the scope that must run out waits less (673).
+        limits.append(timeout)
+        until = time.monotonic() + 30
+        while not pid_file.exists() and proc.poll() is None and time.monotonic() < until:
+            time.sleep(0.02)
+        return real(proc, 0.2)
+
+    monkeypatch.setattr(sdlc, "_communicate_whole", started)
     report = _report(h)
-    assert "timed out" in report["unread"], report
+    assert limits == [sdlc.CASE_SCOPE_TIMEOUT], limits
+    assert report["unread"] == f"timed out after {sdlc.CASE_SCOPE_TIMEOUT}s", report
     pid = int(pid_file.read_text(encoding="utf-8"))
 
     def alive() -> bool:

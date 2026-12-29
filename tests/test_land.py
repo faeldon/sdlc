@@ -364,8 +364,14 @@ def test_a_script_process_outside_the_boundary_set_fails() -> None:
         subprocess.run(["uv", "run", "--quiet", "--script", "x.py"])
     with pytest.raises(InProcessRefused, match="factory.py"):
         subprocess.run([sys.executable, str(factory.FACTORY_SCRIPT), "train"])
+    # 673: a host's command that runs either script through `sh -c` is refused as well.
+    for command in (f'"{sys.executable}" "{script.as_posix()}" config 2>&1', "factory.py"):
+        with pytest.raises(InProcessRefused, match=r"\.py"):
+            subprocess.run(factory._sh(command))
     done = subprocess.run(["git", "--version"], capture_output=True, encoding="utf-8")
     assert done.returncode == 0, done.stderr
+    ran = subprocess.run(factory._sh("echo sdlc-py"), capture_output=True, encoding="utf-8")
+    assert ran.stdout == "sdlc-py\n", ran.stderr
 
 
 def test_git_calls_leaves_out_an_in_process_call(tmp_path) -> None:
@@ -404,6 +410,40 @@ def test_the_boundary_set_is_named() -> None:
     assert marked == REAL_PROCESS_TESTS, marked ^ REAL_PROCESS_TESTS
     for name in ("test_factory_seed.py", "test_factory_spike.py"):
         assert any(m.startswith(f"{name}::") for m in marked), f"no marked test read in {name}"
+
+
+# A pytest plugin taking the `real_processes` mark off every test it collects.
+UNMARK = """def pytest_collection_modifyitems(items):
+    for item in items:
+        item.own_markers[:] = [m for m in item.own_markers if m.name != "real_processes"]
+"""
+
+
+@needs_uv
+def test_the_seed_and_spike_boundary_tests_fail_unmarked(tmp_path) -> None:
+    """673: each of the two boundary tests whose real child the guard couldn't see before fails
+    under the in-process mode with its `real_processes` mark taken off, so its mark is held by
+    more than `REAL_PROCESS_TESTS`: the spike's check, whose `sh -c` child runs `sdlc.py`, by the
+    guard; open-seed's, by its own count of the `new` it starts as `sdlc.py`'s child."""
+    (tmp_path / "unmark673.py").write_text(UNMARK, encoding="utf-8", newline="\n")
+    failing = {
+        "test_factory_spike.py::test_spike_check_holds_the_pool_and_writes_no_record": (
+            "InProcessRefused: a script process outside the boundary set"
+        ),
+        "test_factory_seed.py::test_open_seed_writes_the_approved_intent": (
+            "ran in this process, not as sdlc.py's child"
+        ),
+    }
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_")}
+    env["PYTHONPATH"] = str(tmp_path)
+    done = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "unmark673", "-p", "no:cacheprovider",
+         *(f"tests/{name}" for name in failing)],
+        cwd=ROOT, env=env, capture_output=True, encoding="utf-8", errors="replace",
+    )  # fmt: skip
+    assert done.returncode == 1 and "2 failed" in done.stdout, done.stdout[-3000:]
+    for name, why in failing.items():
+        assert f"FAILED tests/{name}" in done.stdout and why in done.stdout, (name, why)
 
 
 # ---------------------------------------------------------------- the message

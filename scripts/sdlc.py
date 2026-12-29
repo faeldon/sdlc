@@ -7011,10 +7011,10 @@ def _communicate_whole(proc: subprocess.Popen, timeout: float) -> tuple:
 def _host_scope(tree: Path, checkout: Path, merge_base: str, command: str) -> dict:
     """Run a host's `scope` once, from the base branch's `tree` (`_base_tree()`, 325 R1),
     `{base}` the merge base and `{checkout}` the change's checkout, in a process group of its own
-    that a timeout kills whole (`_kill_group()`) after `CASE_SCOPE_TIMEOUT`, and read what it
-    printed (313 R6): its `skills`, the cases in order as `scope`, each one's `suite` and
-    `allowance`, and `cap_usd`. A run that fails, or prints anything but that shape, is `unread`
-    with why and an empty `scope`, never an empty scope alone (R8)."""
+    that a timeout after `CASE_SCOPE_TIMEOUT`, or a Ctrl-C, ends whole (`_communicate_whole()`),
+    and read what it printed (313 R6): its `skills`, the cases in order as `scope`, each one's
+    `suite` and `allowance`, and `cap_usd`. A run that fails, or prints anything but that shape,
+    is `unread` with why and an empty `scope`, never an empty scope alone (R8)."""
 
     def unread(why: str) -> dict:
         return {"scope": [], "unread": why}
@@ -7029,15 +7029,9 @@ def _host_scope(tree: Path, checkout: Path, merge_base: str, command: str) -> di
     except OSError as e:
         return unread(f"didn't run: {e}")
     try:
-        stdout, stderr = proc.communicate(timeout=CASE_SCOPE_TIMEOUT)
+        stdout, stderr = _communicate_whole(proc, CASE_SCOPE_TIMEOUT)
     except subprocess.TimeoutExpired:
-        _kill_group(proc)
         return unread(f"timed out after {CASE_SCOPE_TIMEOUT}s")
-    except BaseException:
-        # In a session of its own, a Ctrl-C never reaches the scope: end it here, as
-        # `subprocess.run` would, before `_base_tree()` removes its working directory.
-        _kill_group(proc)
-        raise
     if proc.returncode != 0:
         said = ((stderr or "").strip() or (stdout or "").strip()).splitlines()
         return unread(
