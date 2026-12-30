@@ -6,9 +6,12 @@ and 3; everything else there holds as it says.
 ## Before the question
 
 `land-check` runs `sdlc.py pr-check` first, and answers only `refusals` while any prerequisite
-isn't `met`: each names the prerequisite and pr-check's way on (rebase merging turned on, the local
-base branch brought to the remote's with `git pull --ff-only`, `gh` signed in). Say each, and stop.
-`train --begin` refuses the same way.
+isn't `met`: each names the prerequisite and pr-check's way on (rebase merging turned on, `gh`
+signed in). Say each, and stop. A local base branch only behind the remote's is no refusal: the
+question goes on, its preview saying `train --begin` pulls the base first. `train --begin` runs
+`sdlc.py pull-base`, then pr-check, and refuses the same way on what is still unmet; a base the
+pull left as it is (ahead, diverged, a dirty main checkout) is refused with the pull's line beside
+it.
 
 ## The question
 

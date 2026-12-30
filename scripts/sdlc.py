@@ -140,8 +140,8 @@ HELP_ORDER = (
     "status", "new", "checkout", "vet", "ship", "next", "undone", "bugs", "entries", "inbox-commit",
     "intake", "closes", "preflight", "mark-triaged", "needs-info", "next-entry", "nits", "groups",
     "checks", "findings", "accept", "gate", "cases", "run-cases", "drop", "upgrade", "base",
-    "resolve", "close", "deployed", "pr-check", "sync", "lookup", "config", "readiness", "drift",
-    "record", "setup-commit", "reset", "update",
+    "pull-base", "resolve", "close", "deployed", "pr-check", "sync", "lookup", "config",
+    "readiness", "drift", "record", "setup-commit", "reset", "update",
     "uninstall", "context", "unreleased", "release", "publish", "retro", "retro-commit", "tune",
     "survey", "survey-report", "board",
 )  # fmt: skip
@@ -8653,6 +8653,30 @@ def cli_base(root: Path, home: Path, args) -> int:
     return cmd_base(root, args.id)
 
 
+def cmd_pull_base(root: Path) -> int:
+    """Pull the main checkout's base branch from the remote's (683), from whatever checkout it
+    runs in, and print `{pull, line}`: `closing.pull_base()`'s report (null where `[release]
+    remote` isn't a remote here) and its `pull_line()`. The pull's rule is `pull_base()`'s alone,
+    and its outcomes are never a refusal: exit 0 for every state, and 1, with `why`, only when
+    `trunk_refusal()` refuses. `factory.py train --begin` runs it under `land = "pr"`."""
+    main = main_root(root)
+    cfg = load_config(main)[0]
+    if why := trunk_refusal(main, cfg["git"]["base"], cfg["git"]["base_source"]):
+        print(json.dumps({"pull": None, "line": None, "why": why}, indent=2, ensure_ascii=False))
+        return 1
+    pull = closing.pull_base(main, cfg)
+    print(json.dumps({"pull": pull, "line": pull_line(pull)}, indent=2, ensure_ascii=False))
+    return 0
+
+
+@command(
+    "pull-base",
+    "pull the local base branch forward to the remote's, only when it is only behind, as JSON",
+)
+def cli_pull_base(root: Path, home: Path, args) -> int:
+    return cmd_pull_base(root)
+
+
 # What a resolution keeps, each under the change's branch name, in refs every worktree shares:
 # `start`, the branch before; `aside`, the uncommitted work as a commit, when there was any; `end`,
 # the branch once resolved (or, after an abort, the resolved work); `pending`, a blob listing the
@@ -12513,9 +12537,11 @@ def cli_tune(root: Path, home: Path, args) -> int:
     arg("--code", type=int, default=retro.SURVEY_CODE, metavar="N", help="at most N code units"),
     arg("--unit", help="rank code units by the indicator rows in this unit"),
     arg("--paths", nargs="+", metavar="PATH", help="only what is under these, as [review] lists"),
+    arg("path", nargs="*", help="as --paths, joined to any it names"),
 )
 def cli_survey(root: Path, home: Path, args) -> int:
-    return retro.cmd_survey(root, args.tests, args.code, args.unit, args.paths)
+    paths = [*(args.paths or []), *args.path] or None
+    return retro.cmd_survey(root, args.tests, args.code, args.unit, paths)
 
 
 @command(

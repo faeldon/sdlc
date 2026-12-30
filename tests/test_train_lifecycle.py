@@ -266,7 +266,7 @@ def _through_pr(root: Path, patched, way: str) -> None:
     proposes, `waits` finds the pull request open, `merged` finds it merged and finishes it, the
     base's line then holding its `Close` commit."""
     patched.setattr(factory.landing, "through_pr", lambda root: True)
-    patched.setattr(factory.landing, "pr_refusals", lambda root: [])
+    patched.setattr(factory.landing, "pr_refusals", lambda root, **_: [])
     stand = {"pr": None, "waits": "proposed", "merged": "merged"}[way]
     pr = {k: v for k, v in ENTRY["proposed"]["proposed"].items() if k != "commits"}
 

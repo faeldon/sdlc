@@ -259,7 +259,10 @@ reviewing, and deciding whether to escalate.
   base branch's history reads as a one-at-a-time landing. Where the base branch's
   `.sdlc/config.toml` says `[git] land = "pr"` (REFERENCE.md, *Landing through a pull request*),
   `land-check` and `train --begin` first run `sdlc.py pr-check` and refuse while a prerequisite
-  isn't `met`, naming it and its way on. The question says the batch is proposed, not landed. Once
+  isn't `met`, naming it and its way on, but for a local base only behind the remote's:
+  `land-check` lets it through and says so, and `train --begin` pulls it first through
+  `sdlc.py pull-base` (683), then runs pr-check, whose refusal of a base the pull left carries the
+  pull's line. The question says the batch is proposed, not landed. Once
   the tip's gate, acceptance and review have passed, the train proposes the changes one at a
   time, in order, each through `sdlc.py close`'s own pull request into the base branch. Each one
   after the first is proposed only once GitHub has merged the one before and close has finished
@@ -2074,8 +2077,8 @@ branch's `[land] probe` for each change from a fresh base tree, read-only and wi
 `[machine] slots` (`machine_slots()`), OS locks on `sdlc-factory-gate-<k>.lock` in the git common
 dir that the OS frees however the step ends, and that `sdlc.py gate`, the gate run by hand, takes
 too, through pinned copies; the change brought up to the base before a run (`fresh`, through `sdlc`'s own `base` and
-`resolve`, which first pull the local base from the remote's, 681: the factory makes no network
-call of its own); a seed's private draft folder before its yes (`seed`, and `seed --discard`), and the
+`resolve`, which first pull the local base from the remote's, 681, as `sdlc`'s `pull-base` does
+alone at a train's begin under `land = "pr"`, 683: the factory makes no network call of its own); a seed's private draft folder before its yes (`seed`, and `seed --discard`), and the
 change opened from it after (`open-seed`, through `sdlc`'s own `new` and `sync`); each agent
 session, its prompt, model and reply's file, and the session ids under `runs/` that measuring reads
 (`agent`: a session runs only through `_claude()`, reached from `agent`, which calls

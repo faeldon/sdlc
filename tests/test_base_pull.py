@@ -365,3 +365,92 @@ def test_a_github_remote_in_a_test_is_refused_at_once() -> None:
         timeout=30,
     )  # fmt: skip
     assert made.returncode != 0 and re.search("not allowed", made.stderr), made.stderr
+
+
+# ---------------------------------------------------------------- 683: `sdlc.py pull-base`
+
+
+def _pull_base(root: Path, capsys) -> tuple[int, dict]:
+    capsys.readouterr()
+    args = sdlc._parser("", True).parse_args(["pull-base"])
+    code = sdlc.COMMANDS["pull-base"].run(root, sdlc.main_root(root), args)
+    return code, json.loads(capsys.readouterr().out)
+
+
+def _behind(root: Path, tmp_path: Path) -> None:
+    _remote_moves(tmp_path)
+
+
+def _current(root: Path, tmp_path: Path) -> None:
+    pass
+
+
+PULL_BASE_CASES = {
+    "behind": (_behind, "pulled"),
+    "current": (_current, "current"),
+    "ahead": (_ahead, "ahead"),
+    "diverged": (_diverged, "left"),
+    "dirty main": (_dirty, "left"),
+}
+
+
+@pytest.mark.parametrize("case", PULL_BASE_CASES)
+def test_pull_base_reports_the_pull_and_exits_0(tmp_path: Path, capsys, case: str) -> None:
+    """683 R1: `pull-base` prints `{pull, line}`, the report and its `pull_line()`, and exits 0
+    whatever the pull's state; only a base that is only behind moves, to the remote's tip."""
+    root = _repo(tmp_path)
+    make, state = PULL_BASE_CASES[case]
+    make(root, tmp_path)
+    before = _git(root, "rev-parse", "main")
+    remote_tip = _git(tmp_path / "origin.git", "rev-parse", "main")
+    code, out = _pull_base(root, capsys)
+    assert code == 0 and set(out) == {"pull", "line"}, out
+    assert out["pull"]["state"] == state and set(out["pull"]) == PULL_KEYS, out
+    assert out["line"] == sdlc.pull_line(out["pull"]), out
+    after = _git(root, "rev-parse", "main")
+    assert after == (remote_tip if state == "pulled" else before), out
+
+
+def test_pull_base_with_no_remote_prints_null(tmp_path: Path, capsys, monkeypatch) -> None:
+    """683 R1: where `[release] remote` isn't a remote here, `pull` and `line` are null, and
+    nothing is fetched."""
+    root = _repo(tmp_path, remote=False)
+    seen = _fetches(monkeypatch)
+    code, out = _pull_base(root, capsys)
+    assert (code, out, seen) == (0, {"pull": None, "line": None}, []), out
+
+
+def test_pull_base_from_a_worktree_pulls_the_main_checkout(tmp_path: Path, capsys) -> None:
+    """683 R1: run from a change's worktree, it pulls the main checkout's base, and the change's
+    branch stays where it was."""
+    root = _repo(tmp_path)
+    tree = _opened(root, capsys)
+    head = _git(tree, "rev-parse", "HEAD")
+    tip = _remote_moves(tmp_path)
+    code, out = _pull_base(tree, capsys)
+    assert code == 0 and out["pull"]["state"] == "pulled", out
+    assert _git(root, "rev-parse", "main") == tip and _git(tree, "rev-parse", "HEAD") == head
+
+
+def test_pull_base_refuses_only_a_missing_base(tmp_path: Path, capsys) -> None:
+    """683 R1: a trunk refusal exits 1 with `why`, and nothing is pulled."""
+    root = _repo(tmp_path, extra={".sdlc/config.toml": '[git]\nbase = "trunk"\n'})
+    code, out = _pull_base(root, capsys)
+    assert code == 1 and "trunk" in out["why"] and out["pull"] is None, out
+
+
+def test_pull_base_is_pull_base_s_report_and_writes(tmp_path: Path, capsys, monkeypatch) -> None:
+    """683 R2: the command's `pull` is `closing.pull_base()`'s report unchanged, and it is a
+    registered command in none of `READ_ONLY`, `ALLOW_RULES` or `OWN_SCRIPT_CMDS`."""
+    root = _repo(tmp_path)
+    said = {"remote": "origin", "branch": "main", "state": "ahead", "from": "a" * 40,
+            "to": "a" * 40, "commits": 3, "why": "stand-in", "command": "x"}  # fmt: skip
+    calls = []
+    monkeypatch.setattr(closing, "pull_base", lambda main, cfg: calls.append(main) or dict(said))
+    code, out = _pull_base(root, capsys)
+    assert code == 0 and out["pull"] == said, out
+    assert [p.resolve() for p in calls] == [root.resolve()], calls
+    assert out["line"] == sdlc.pull_line(said)
+    assert "pull-base" in sdlc.COMMANDS
+    assert "pull-base" not in sdlc.READ_ONLY and "pull-base" not in sdlc.OWN_SCRIPT_CMDS
+    assert not any(" pull-base " in rule for rule in sdlc.ALLOW_RULES)

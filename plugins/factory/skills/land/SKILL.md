@@ -240,9 +240,11 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py train --begin
 Its `brought_up` names each far-behind change it brought up to date, `to_resolve` each kept for
 its first stack's landing agent, and `left_out` each refused otherwise, ejected (a change whose
 skills' cases gave a result the question never showed among them, its way on
-`/sdlc-factory:land <NNN>`): say each in a line, with why. Its `pull` lists each bring-up's
-pull of the base from the remote's that moved it or couldn't: say each in a line, its `why` with it;
-the train begins on the base as pulled.
+`/sdlc-factory:land <NNN>`): say each in a line, with why. Its `pull` lists each pull of the base
+from the remote's that moved it or couldn't, begin's own first (`change` null, its `sdlc.py
+pull-base`, where the base lands through pull requests), then each bring-up's: say each `line` as it is given, its `why` with it;
+the train begins on the base as pulled. A refusal carries `pull` too: say its lines after the
+refusals.
 
 Its `accept` names each change whose acceptance checks are still to run before its commit, read on
 its tree as it now stands, after the bring-up: for each, in order, its acceptance checks through

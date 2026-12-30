@@ -10108,6 +10108,23 @@ def test_survey_narrows_by_paths_and_counts_its_runs(tmp_path: Path) -> None:
     assert (out["tests"], out["harness"], out["runs"]) == ([], False, 2)
 
 
+def test_survey_takes_bare_paths_as_paths(tmp_path: Path, monkeypatch) -> None:
+    """683 R13 (nit 2026-12-30-12): `survey <path>…` gives what `survey --paths <path>…` does,
+    and bare paths beside `--paths` are joined to them."""
+    seen: list = []
+    monkeypatch.setattr(sdlc.retro, "cmd_survey", lambda root, *a: seen.append(a) or 0)
+
+    def ran(*argv: str) -> tuple:
+        args = sdlc._parser("", True).parse_args(["survey", *argv])
+        assert sdlc.COMMANDS["survey"].run(tmp_path, tmp_path, args) == 0
+        return seen.pop()
+
+    bare, flagged = ran("tests/test_train.py"), ran("--paths", "tests/test_train.py")
+    assert bare == flagged and bare[-1] == ["tests/test_train.py"], (bare, flagged)
+    assert ran("lib/", "--paths", "tests/")[-1] == ["tests/", "lib/"]
+    assert ran()[-1] is None
+
+
 def test_survey_words_its_question_and_preview(tmp_path: Path) -> None:
     """R5: the script words the question (each cluster, the harness, each unit and its unit, the
     runs) and the preview (every cluster and unit, unread, cost and the report's age), which stays

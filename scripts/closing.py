@@ -5656,7 +5656,9 @@ def _part_closed(main: Path, trunk: str) -> list[str]:
 
 def _base_line(main: Path, trunk: str, remote: str) -> dict:
     """Whether the local base branch is where the remote's is, by `ls-remote`: nothing is
-    fetched. A remote with no such branch yet says to push it there first (603 R6)."""
+    fetched. A remote with no such branch yet says to push it there first (603 R6). A local base
+    only behind is the one line marked `behind` (683 R9), which `land-check` lets through and
+    `train --begin` pulls first."""
     name = "base branch"
     made = _ask_remote(main, "ls-remote", remote, f"refs/heads/{trunk}")
     if made.returncode != 0:
@@ -5672,7 +5674,9 @@ def _base_line(main: Path, trunk: str, remote: str) -> dict:
     if ahead:
         return _found(name, False, f"{trunk} has commits {remote} lacks ({'; '.join(ahead)}): "
                       "push them with /sdlc:publish, or set them aside on a branch")  # fmt: skip
-    return _found(name, False, f"{trunk} is behind {remote}'s: run `git pull --ff-only` on it")
+    behind = _found(name, False, f"{trunk} is behind {remote}'s: run `sdlc.py pull-base`, or "
+                    f"`git pull --ff-only` on {trunk}")  # fmt: skip
+    return {**behind, "behind": True}
 
 
 # The landing question's evidence (603): how far back `pr-check --setup` counts the people with

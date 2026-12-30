@@ -1,7 +1,7 @@
 ---
 name: survey
 description: Survey the costliest tests and the code they pay for — from the last committed retrospective report and git, Explore agents read the test files, the test harness and the code units you rank by, a second one tries to refute each finding, and after one approval a report under .sdlc/reports/ lists the Tests and Code findings with corrected figures, then prints one /sdlc:idea line per theme for you to type. Use when the retrospective says tests are due a look, or when you choose. Not for bug hunting (/sdlc-factory:review), not for filing a seed (/sdlc:idea), and never for editing a test or the code.
-argument-hint: "[--unit <unit>] [--tests N] [--code N] [--paths <path>…]"
+argument-hint: "[--unit <unit>] [--tests N] [--code N] [--paths <path>…] [<path>…]"
 allowed-tools:
   - AskUserQuestion
   - Read

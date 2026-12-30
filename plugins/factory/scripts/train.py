@@ -759,7 +759,8 @@ def cmd_train(
 ) -> int:
     """The landing train. `--begin <NNN…> --by auto|person` starts one over the named ready
     changes in `ready`'s order, refused while one is under way (R19), with the person's own
-    impact for any change (`--impact <NNN>=<part>`, `--by person` only, 275 R3): a change whose
+    impact for any change (`--impact <NNN>=<part>`, `--by person` only, 275 R3), the base pulled
+    first where it lands through pull requests (`_begin_pull()`, 683): a change whose
     skills' cases gave a result the question never showed left out before any branch moves
     (`landing.cases_unseen()`, 632 R6), each far-behind one brought up (`_bring_up_behind()`), and
     `accept` naming each live change whose checks are still to run on its tree as it then stands
@@ -848,9 +849,6 @@ def _train_begin(
 ) -> int:
     if why := factory.by_refusal(main, by):
         return factory.emit({"refusals": [why]}, 1)
-    # Where the base branch lands through pull requests, what it needs first (555 R2).
-    if refused := factory.landing.pr_refusals(main):
-        return factory.emit({"refusals": refused}, 1)
     state, records = factory.read_train(main), factory.run_records
     at = records.train_state(state, train_running(main))
     if at not in records.TRAIN_LIFECYCLE["begins"]:
@@ -860,6 +858,12 @@ def _train_begin(
         return factory.emit({"refusals": [why]}, 1)
     if by not in factory.BY_VALUES:
         return factory.emit({"refusals": ["train --begin needs --by auto|person|autopilot"]}, 1)
+    # Where the base branch lands through pull requests, the base pulled (683), then what it
+    # needs first (555 R2); the tip below is read after the pull, so it is never a move.
+    pull = _begin_pull(main) if factory.landing.through_pr(main) else None
+    pulls = [pull] if pull and (pull.get("state") == "pulled" or pull.get("why")) else []
+    if refused := factory.landing.pr_refusals(main, pull=pull):
+        return factory.emit({"refusals": refused, "pull": pulls}, 1)
     base = factory._base(main)
     if base is None:
         return factory.emit(
@@ -911,7 +915,8 @@ def _train_begin(
             ways[r["change"]] = factory.landing.CASES_WAY.format(id=r["change"].split("-")[0])
     moving = [r for r in picked if r["change"] not in unseen]
     # Each far-behind change's undo is in the state before its branch moves (422).
-    brought, refused, kept, pulls = _bring_up_behind(main, cfg, state, moving, base)
+    brought, refused, kept, theirs = _bring_up_behind(main, cfg, state, moving, base)
+    pulls += theirs
     # A bring-up's `base` may have pulled the base forward (681): the train begins on that tip.
     tip = factory._git(main, "rev-parse", f"refs/heads/{base}") or tip
     state["base_tip"] = state["expected"] = tip
@@ -923,7 +928,7 @@ def _train_begin(
         if path := train_path(main):
             path.unlink(missing_ok=True)
         refusals = [f"{n}: {why}: {ways.get(n) or _bring_up_way(n)}" for n, why in left.items()]
-        return factory.emit({"refusals": refusals}, 1)
+        return factory.emit({"refusals": refusals, **({"pull": pulls} if pulls else {})}, 1)
     # A far-behind change whose move `fresh` refused other than on a conflict is left out from
     # the start, as ejected on a refusal: nothing was stacked or committed, so there is nothing to
     # put back (415). One whose conflict git couldn't settle stays live, its conflict met at its
@@ -952,6 +957,19 @@ def _train_begin(
     if problems := _record_left_out(state, left, ways):
         out["problems"] = problems
     return factory.emit(out)
+
+
+def _begin_pull(main: Path) -> dict:
+    """Begin's own pull of the base (683): `sdlc.py pull-base`'s report as its `pull` entry,
+    `change` null and its `line`. One that can't run or prints no report is a `left` entry
+    saying so, never a refusal of its own: pr-check decides next (R8). `{"state": "current"}`
+    where `[release] remote` isn't a remote here, as `pull-base` then pulls nothing."""
+    _, out, said = factory._sdlc(["pull-base"], main)
+    if isinstance(out, dict) and "pull" in out and not out.get("why"):
+        return {"change": None, **(out["pull"] or {"state": "current"}), "line": out.get("line")}
+    why = (out or {}).get("why") or f"sdlc.py pull-base couldn't be read: {said.strip()[-300:]}"
+    why = " ".join(str(why).split())
+    return {"change": None, "state": "left", "why": why, "line": f"  left     the base: {why}"}
 
 
 def _member_entry(r: dict, findings: list[str]) -> dict:

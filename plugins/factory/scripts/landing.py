@@ -49,12 +49,13 @@ deploy stopped, in any state but done, the change landed (`train.py`'s `_deploy_
 with each close's deploy in the exit JSON's `deploys`.
 
 Where the base branch's committed `[git] land` is `"pr"` (`through_pr()`, 555), `land-check` and
-`train --begin` refuse first by `sdlc.py pr-check` (`pr_refusals()`), and `land --close` proposes
-the train's next change through `sdlc.py close`, read with its `--check` first and run with
-`--approved` only for the deploy and cleanup the yes named (`_pr_propose()`, `_approved()`), then
-reads it once a step and finishes it with the same close once GitHub has merged it
-(`_pr_waiting()`, `finished()`). Once proposed, nothing here writes in its worktree or moves its
-branch; it pushes nothing, and never merges, approves or reviews a pull request.
+`train --begin` refuse first by `sdlc.py pr-check` (`pr_refusals()`), but for a base only behind,
+which land-check lets through and begin pulls first by `sdlc.py pull-base` (683), and `land
+--close` proposes the train's next change through `sdlc.py close`, read with its `--check` first
+and run with `--approved` only for the deploy and cleanup the yes named (`_pr_propose()`,
+`_approved()`), then reads it once a step and finishes it with the same close once GitHub has
+merged it (`_pr_waiting()`, `finished()`). Once proposed, nothing here writes in its worktree or
+moves its branch; it pushes nothing, and never merges, approves or reviews a pull request.
 """
 
 from __future__ import annotations
@@ -1353,26 +1354,52 @@ def through_pr(root: Path) -> bool:
 PR_UNMET = "pr-check: {name} is {state}: {do}"
 
 
-def pr_refusals(root: Path) -> list[str]:
+def pr_refusals(root: Path, *, behind_ok: bool = False, pull: dict | None = None) -> list[str]:
     """Where the base branch lands through pull requests (`through_pr()`), each prerequisite
     `sdlc.py pr-check` of the factory's own version finds `unmet` or `unknown`, named with its way
     on (555 R2, R8); [] where it lands locally, with nothing run. pr-check reads the remote and
     GitHub and changes neither, nor anything here; one that can't be read is a refusal too, and
-    so is a base config that won't parse (679), whose way can't be told."""
+    so is a base config that won't parse (679), whose way can't be told. `behind_ok` and `pull`:
+    `_pr_reading()`'s."""
+    return _pr_reading(root, behind_ok=behind_ok, pull=pull)[0]
+
+
+def _pr_reading(
+    root: Path, *, behind_ok: bool = False, pull: dict | None = None
+) -> tuple[list[str], dict | None]:
+    """`pr_refusals()`'s refusals, and the `base branch` line it let through, or None. With
+    `behind_ok`, land-check's alone (683 R10), a base line pr-check marks `behind` refuses
+    nothing: `train --begin` pulls it first. `pull`, begin's own pull's entry (683 R7): where it
+    left the base as it was or found it ahead, the `base branch` refusal is followed by its
+    `line`, which carries its why and any hand command."""
     land, unread = _base_land(root)
     if unread:
-        return [unread]
+        return [unread], None
     if land != "pr":
-        return []
+        return [], None
     main = factory.worktrees(root)[0][0] if factory.worktrees(root) else root
     _, out, said = factory._sdlc(["pr-check"], main)
     if not isinstance((out or {}).get("prerequisites"), list):
-        return [f"sdlc.py pr-check couldn't be read: {said.strip()[-300:]}"]
-    return [
-        PR_UNMET.format(name=p.get("name"), state=p.get("state"), do=p.get("do") or "")
-        for p in out["prerequisites"]
-        if p.get("state") != "met"
-    ]
+        return [f"sdlc.py pr-check couldn't be read: {said.strip()[-300:]}"], None
+    refusals, passed = [], None
+    for p in out["prerequisites"]:
+        if p.get("state") == "met":
+            continue
+        if behind_ok and p.get("name") == BASE_LINE and p.get("behind") is True:
+            passed = p
+            continue
+        text = PR_UNMET.format(name=p.get("name"), state=p.get("state"), do=p.get("do") or "")
+        left = (pull or {}).get("state") in ("left", "ahead") and (pull or {}).get("line")
+        if p.get("name") == BASE_LINE and left:
+            text += f"; pull-base: {' '.join(str(pull['line']).split())}"
+        refusals.append(text)
+    return refusals, passed
+
+
+# pr-check's line on the local base branch against the remote's: the one marked `behind` (683).
+BASE_LINE = "base branch"
+# What land-check's `shown` adds for a base only behind (683 R10), after pr-check's own words.
+BEHIND_SHOWN = "{do}. train --begin pulls it first, before any change moves."
 
 
 CLOSE_UNSET = "unset"
@@ -2203,7 +2230,8 @@ def cmd_land_check(root: Path, idents: list[str], asking: bool = False) -> int:
     `asking`, the land skill's Step 2 run, whose question is the one asked: then it writes its two
     files in the git common dir, `LAND_SHOWN` and `LAND_SHOWN_TEXT` (`write_shown()`), for a
     batch it asks about, and its preview names the second; refused in an agent's session and
-    under autopilot (`asking_refusal()`, R7)."""
+    under autopilot (`asking_refusal()`, R7). A base only behind the remote's refuses nothing
+    here: `shown` opens with `BEHIND_SHOWN`, since `train --begin` pulls it first (683 R10)."""
     if asking and (why := asking_refusal(root)):
         return factory.emit({"refusals": [why]}, 1)
     cfg, warnings = factory.load_config(root)
@@ -2212,7 +2240,8 @@ def cmd_land_check(root: Path, idents: list[str], asking: bool = False) -> int:
         for r in factory.parking.ready(root)
         if not idents or any(factory.names_change(r["change"], i) for i in idents)
     ]
-    if refused := pr_refusals(root):
+    refused, behind = _pr_reading(root, behind_ok=True)
+    if refused:
         return factory.emit({"refusals": refused}, 1)
     batch, left_out, over = [], [], []
     for r in picked:
@@ -2239,7 +2268,8 @@ def cmd_land_check(root: Path, idents: list[str], asking: bool = False) -> int:
     # the record always, written only as the question is asked, and only one that asks (R2).
     warnings = list(warnings)
     names, blocks = [c["change"] for c in batch], land_blocks(batch)
-    shown = "\n\n".join(blocks) if batch else None
+    pulls = [BEHIND_SHOWN.format(do=str(behind.get("do") or "").rstrip("."))] if behind else []
+    shown = "\n\n".join([*pulls, *blocks]) if batch else None
     record, said = read_shown(root)
     changed = shown_changes(names, blocks, record) if batch else None
     text = shown if changed is None else f"{changed}\n\n{shown}"

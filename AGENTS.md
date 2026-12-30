@@ -132,8 +132,9 @@ included), and core never calls `gh`. `sync` mirrors an open change and never cr
 says why it decides nothing the yes hasn't seen: ship's `base` and `resolve`, which move only the
 change's own branch and print the undo (`cmd_base()`, `cmd_resolve()`), and the factory's `fresh`,
 those two before a run (`cmd_fresh()`); the pull of the local base branch that `new --worktree`,
-`base` and `resolve`'s start make first, only forward, only to what the remote already holds,
-only from a clean main checkout that has it out, by `merge --ff-only` under the main lock
+`base` and `resolve`'s start make first, and `pull-base` alone, which a factory train's begin runs
+after the landing's yes under `land = "pr"` (683), only forward, only to what the remote already
+holds, only from a clean main checkout that has it out, by `merge --ff-only` under the main lock
 (`closing.pull_base()`); ship's `findings.md`, which decides nothing;
 `/sdlc:bug`'s `UPSTREAM_INPUT` (`scripts/upstream.py`); `/sdlc:review-pr`'s workspace,
 `REVIEW_DIR` (`scripts/pull_review.py`); the factory's seed path,

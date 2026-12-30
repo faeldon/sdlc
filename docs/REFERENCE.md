@@ -349,8 +349,11 @@ report it as `pull` in their JSON (`state`: `current`, `pulled`, `ahead` or `lef
 no remote by that name nothing is fetched and nothing is said. A pull is not a landing: it runs
 no deploy and no host command, and makes no push. The commits it brings in are the remote's, so
 later steps read the pulled base's config (`[review] sensitive`, close's deploy and cleanup) as a
-teammate's landing left it. The factory gets the pull through these commands (`fresh`,
-`open-seed` and a train's bring-up report it), and makes no network call of its own.
+teammate's landing left it. `sdlc.py pull-base` makes the same pull alone, from any checkout,
+and prints `{pull, line}`, the report and `new`'s line for it; it exits 0 whatever the pull did,
+and 1 only when there is no base branch. The factory gets the pull through these commands
+(`fresh`, `open-seed` and a train's bring-up report it, and a train's begin runs `pull-base` where
+the base lands through pull requests), and makes no network call of its own.
 
 **`git.attribution`** is the host's answer to whether a session's commits and pull requests name
 the agent (the harness's `Co-Authored-By:` line and "Generated with" footer; the commits
@@ -492,7 +495,11 @@ request*.
 **A factory landing.** With the factory installed, `/sdlc-factory:land` and autopilot land through
 pull requests too, behind their one question, which says the batch is proposed rather than landed.
 `land-check` and `train --begin` run `sdlc.py pr-check` first and refuse while a prerequisite isn't
-`met`. The train commits, stacks, gates, bisects and reviews the batch as it does locally. Then it
+`met`, but for a local base branch only behind the remote's: `land-check` lets that through, its
+question saying `train --begin` pulls it first, and `train --begin` runs `sdlc.py pull-base`
+before pr-check, so the train begins on the pulled tip and the pull is never a counted move. A
+base the pull leaves as it is (ahead, diverged, a dirty main checkout) is refused by pr-check, the
+pull's why beside it. The train commits, stacks, gates, bisects and reviews the batch as it does locally. Then it
 proposes the changes one at a time, in order, each through close's own path above. Each one after
 the first is proposed only once GitHub has merged the one before and close has finished it:
 
@@ -3393,7 +3400,7 @@ nothing. Its JSON:
   `question` is null: nothing to read, or no base branch.
 
 `--paths <path>…` keeps the test files and units under those paths, matched as `[review]` lists
-are. `survey-report` makes `.sdlc/reports/`, ignoring itself, and prints a fresh
+are; a bare path is taken the same way, joined to any `--paths` names. `survey-report` makes `.sdlc/reports/`, ignoring itself, and prints a fresh
 `.sdlc/reports/survey-<date>-<n>.md` for the report, writing none. The skill runs it after its
 yes, then writes its report there: a `## Tests` and a `## Code` list, each finding with its
 verdict and corrected figure, and the themes, each printed as an `/sdlc:idea` line for you to

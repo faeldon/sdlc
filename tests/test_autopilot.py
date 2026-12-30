@@ -4578,3 +4578,44 @@ def test_running_code_covers_what_autopilot_watches() -> None:
     home = Path(factory.FACTORY_ROOT).resolve().relative_to(ROOT.resolve()).as_posix()
     assert f"{home}/" in running, (home, running)
     assert ap.FACTORY_OWN and not any(own.startswith(("/", "..")) for own in ap.FACTORY_OWN)
+
+
+# ---------------------------------------------------------------- 683 R11: a base only behind
+
+
+def test_an_autopilot_landing_pulls_a_base_only_behind(
+    tmp_path, gh, monkeypatch, capsys, as_the_person
+) -> None:
+    """683 R11: under `land = "pr"`, with the local base only behind the remote's, `land_batch()`
+    runs its real `land-check` and `train --begin --by autopilot`, which pulls the base and begins
+    rather than holding the batch; the loop after begin is stood in for."""
+    import test_land_pr as lp
+
+    fac = lp.factory
+    monkeypatch.setenv("FAKE_GH_REMOTE", str(lp._bare(tmp_path)))
+    in_process.in_process(monkeypatch, fac, lp.sdlc)
+    root = lp._repo(tmp_path)
+    tree = lp._ready(root, "aa")
+    lp._behind_theirs(root, None)
+    theirs = lp._git(lp._bare(tmp_path), "rev-parse", "main")
+    monkeypatch.setattr(fac, "by_refusal", lambda root, by: None)
+    ran: list[list[str]] = []
+
+    def step(main, argv, cwd):
+        ran.append(list(argv))
+        if argv[0] == "land-check":
+            code, out = lp._run(capsys, fac.landing.cmd_land_check, cwd, argv[1:])
+        elif argv[:2] == ["train", "--begin"]:
+            ids = argv[2 : argv.index("--by")]
+            code, out = lp._run(capsys, fac.train.cmd_train, cwd, begin=ids, by="autopilot")
+        else:
+            code, out = 0, {"landed": [tree.name]}
+        return {"argv": list(argv), "code": code, "out": out, "said": ""}
+
+    monkeypatch.setattr(fac.autopilot, "run_step", step)
+    state = {"changes": {tree.name: {"worktree": str(tree)}}}
+    got = fac.autopilot.land_batch(root, state, [tree.name])
+    assert not got["held"], (got["held"], ran)
+    assert ["train", "--begin", "001", "--by", "autopilot"] in ran, ran
+    assert lp._git(root, "rev-parse", "main") == theirs
+    assert fac.read_train(root)["base_tip"] == theirs

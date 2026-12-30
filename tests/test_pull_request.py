@@ -3024,6 +3024,42 @@ def test_pr_check_names_each_prerequisite_unmet(
     assert not [p for p in out["prerequisites"] if p["state"] != "met" and not p["do"]]
 
 
+def _no_base_on_the_remote(root: Path) -> None:
+    _git(_bare(root.parent), "update-ref", "-d", "refs/heads/main")
+
+
+def _unreadable_remote(root: Path) -> None:
+    _git(root, "remote", "set-url", "origin", str(root.parent / "github.com" / "o" / "gone.git"))
+
+
+@pytest.mark.parametrize(
+    "broken, behind",
+    [
+        (_behind_theirs, True),
+        (lambda r: _git(r, "commit", "-q", "--allow-empty", "-m", "mine"), False),
+        (_no_base_on_the_remote, False),
+        (_unreadable_remote, False),
+        (lambda r: None, False),
+    ],
+    ids=["behind", "ahead", "no branch there", "unreadable", "met"],
+)
+def test_only_a_base_that_is_behind_is_marked_behind(
+    tmp_path, fake, remote, capsys, broken, behind
+) -> None:
+    """683 R9: a local base only behind the remote's carries `"behind": true`, its `do` naming
+    `sdlc.py pull-base` first and `git pull --ff-only` as the plain-git way; no other base line
+    carries the key."""
+    root = _repo(tmp_path, READY)
+    broken(root)
+    line = _pr_check(root, capsys)[2]["base branch"]
+    assert ("behind" in line) is behind, line
+    if behind:
+        assert line["behind"] is True and line["state"] == "unmet", line
+        do = line["do"]
+        assert "sdlc.py pull-base" in do and "git pull --ff-only" in do, line
+        assert do.index("sdlc.py pull-base") < do.index("git pull --ff-only"), line
+
+
 def _set_config(root: Path, text: str) -> None:
     (root / ".sdlc" / "config.toml").write_text(text, encoding="utf-8")
 

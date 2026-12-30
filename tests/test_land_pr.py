@@ -238,7 +238,6 @@ def _unparsable(root: Path, fake) -> None:
     "broken, name",
     [
         (_rebase_off, "rebase merging"),
-        (_behind_theirs, "base branch"),
         (_file_register, "register"),
         (_unparsable, "on main won't parse"),
     ],
@@ -263,6 +262,156 @@ def test_an_unmet_prerequisite_refuses_before_the_question(
     code, out = _begin(root, capsys)
     assert code == 1 and any(name in r for r in out["refusals"]), out
     assert factory.read_train(root) is None
+
+
+# ---------------------------------------------------------------- 683: begin pulls the base
+
+
+def _tip(root: Path) -> str:
+    return _git(root, "rev-parse", "main")
+
+
+def _remote_tip(root: Path) -> str:
+    return _git(_bare(root.parent), "rev-parse", "main")
+
+
+def test_a_base_only_behind_is_pulled_and_the_train_begins(tmp_path, fake, remote, capsys) -> None:
+    """683 R3, R6: under `land = "pr"`, begin runs `pull-base` before pr-check, so a base only
+    behind begins with no refusal, on the remote's tip, no move counted; its JSON's `pull` starts
+    with begin's own entry, `change` null, and the pull's line."""
+    root = _repo(tmp_path)
+    _ready(root, "aa")
+    _behind_theirs(root, fake)
+    old = _tip(root)
+    code, out = _begin(root, capsys)
+    assert code == 0 and out["state"] == "begun", out
+    assert _tip(root) == _remote_tip(root) != old
+    state = factory.read_train(root)
+    assert state["base_tip"] == state["expected"] == _remote_tip(root), state
+    assert state["moves"] == 0, state
+    first = out["pull"][0]
+    assert first["change"] is None and first["state"] == "pulled", out
+    assert first["line"].split()[0] == "pulled" and first["to"] == _remote_tip(root), first
+
+
+def test_a_current_base_adds_no_pull_entry(tmp_path, fake, remote, capsys) -> None:
+    """683 R6: a `current` pull adds nothing to begin's `pull`."""
+    root = _repo(tmp_path)
+    _ready(root, "aa")
+    code, out = _begin(root, capsys)
+    assert code == 0 and not [p for p in out.get("pull") or [] if p["change"] is None], out
+
+
+def _a_live_train(root: Path, capsys) -> None:
+    _ready(root, "aa")
+    assert _begin(root, capsys)[0] == 0
+    _ready(root, "bb")
+
+
+@pytest.mark.parametrize("by", ["person", None])
+def test_begin_pulls_nothing_while_a_train_is_live_or_by_is_refused(
+    tmp_path, fake, remote, capsys, by
+) -> None:
+    """683 R4: the under-way check and `--by`'s come before the pull: a refused begin leaves the
+    local base where it was, the remote moved."""
+    root = _repo(tmp_path)
+    if by:
+        _a_live_train(root, capsys)
+    else:
+        _ready(root, "aa")
+    _behind_theirs(root, fake)
+    old = _tip(root)
+    names = [r["change"] for r in factory.parking.ready(root)]
+    code, out = _run(capsys, factory.train.cmd_train, root, begin=names, by=by)
+    assert code == 1 and out["refusals"], out
+    assert _tip(root) == old != _remote_tip(root)
+
+
+def test_a_local_begin_runs_no_pull(tmp_path, capsys, monkeypatch) -> None:
+    """683 R5: where the base lands locally, begin runs no `pull-base`."""
+    root = _repo(tmp_path, config="")
+    _ready(root, "aa")
+    calls = _spy(monkeypatch)
+    assert _begin(root, capsys)[0] == 0
+    assert not [c for c in calls if c[0] == "pull-base"], calls
+
+
+def _diverged_main(root: Path, fake) -> None:
+    _behind_theirs(root, fake)
+    _git(root, "commit", "-q", "--allow-empty", "-m", "mine, unpushed")
+
+
+def _dirty_main(root: Path, fake) -> None:
+    _behind_theirs(root, fake)
+    (root / "README.md").write_text("edited, uncommitted\n", encoding="utf-8", newline="\n")
+
+
+@pytest.mark.parametrize(
+    "broken, why",
+    [(_diverged_main, "have diverged"), (_dirty_main, "uncommitted changes")],
+    ids=["diverged", "dirty main"],
+)
+def test_a_base_the_pull_leaves_is_refused_with_its_why(
+    tmp_path, fake, remote, capsys, broken, why
+) -> None:
+    """683 R7: pr-check's `base branch` line refuses as before, followed by the pull's line and
+    its why; the base unmoved and no train state written."""
+    root = _repo(tmp_path)
+    _ready(root, "aa")
+    broken(root, fake)
+    old = _tip(root)
+    code, out = _begin(root, capsys)
+    assert code == 1, out
+    (said,) = [r for r in out["refusals"] if "base branch" in r]
+    assert why in said and "left" in said, out
+    assert out["pull"] and out["pull"][0]["state"] == "left", out
+    assert _tip(root) == old and factory.read_train(root) is None
+
+
+def _pull_base_fails(monkeypatch) -> None:
+    real = factory._sdlc
+
+    def broken(args, cwd, **more):
+        if list(args)[:1] == ["pull-base"]:
+            return 1, None, "boom: couldn't run"
+        return real(args, cwd, **more)
+
+    monkeypatch.setattr(factory, "_sdlc", broken)
+
+
+@pytest.mark.parametrize("behind", [False, True], ids=["current", "behind"])
+def test_a_pull_that_cant_run_refuses_nothing_alone(
+    tmp_path, fake, remote, capsys, monkeypatch, behind
+) -> None:
+    """683 R8: `pull-base` failing is a `left` entry with why, and pr-check decides: a current
+    base begins, a base still behind refuses."""
+    root = _repo(tmp_path)
+    _ready(root, "aa")
+    if behind:
+        _behind_theirs(root, fake)
+    _pull_base_fails(monkeypatch)
+    code, out = _begin(root, capsys)
+    first = out["pull"][0]
+    assert first["change"] is None and first["state"] == "left" and "boom" in first["why"], out
+    assert code == (1 if behind else 0), out
+    assert (factory.read_train(root) is None) is behind
+
+
+def test_land_check_lets_a_base_only_behind_through(tmp_path, fake, remote, capsys) -> None:
+    """683 R10: land-check gives its batch and question on a base only behind, its `shown` saying
+    so and that `train --begin` pulls it first, and changes nothing; the begin that follows
+    pulls and begins."""
+    root = _repo(tmp_path)
+    _ready(root, "aa")
+    _behind_theirs(root, fake)
+    before = _git(root, "status", "--porcelain"), _git(root, "for-each-ref")
+    code, out = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert code == 0 and out["batch"] and out["question"], out
+    said = [ln for ln in out["shown"].splitlines() if "train --begin pulls it first" in ln]
+    assert len(said) == 1 and "main is behind origin's" in said[0], out["shown"]
+    assert (_git(root, "status", "--porcelain"), _git(root, "for-each-ref")) == before
+    code, out = _begin(root, capsys)
+    assert code == 0 and _tip(root) == _remote_tip(root), out
 
 
 # ---------------------------------------------------------------- R3, R4: the question
