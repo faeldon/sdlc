@@ -2,16 +2,6 @@
 
 Seeds, not a backlog. `/sdlc:intent` promotes one into a change.
 
-## [2026-12-30-5] [idea] A local landing reads the remote before its merge
-
-Under `land = "local"` close never fetches, pushes last, and a push refused because the remote
-moved leaves a diverged base that no command repairs. Close and release call the shared sync first:
-a base that is behind is brought up and the change refused as behind, a diverged base is refused,
-an unreadable remote is a note.
-After: 2026-12-30-4
-Theme: landing
-Raised 2026-12-30.
-
 ## [2026-12-30-8] [idea] A factory train may land directly under land = "pr"
 
 The owner of a mixed repo lands through factory trains, so a direct landing that only works by hand
@@ -21,3 +11,14 @@ autopilot always propose.
 After: 2026-12-30-6, 2026-12-30-7
 Theme: landing
 Raised 2026-12-30.
+
+## [2026-12-30-13] [nit] `_remote_tip()` should take the `ls-remote` line whose refname is exactly `refs/heads/<branch>`
+
+Left undone by 685-local-landing-reads-the-remote-first, filed as a nit when it landed: pre-existing: scripts/closing.py:2421: `_remote_tip()` takes the first line of a tail-matched `ls-remote` rather than the line whose refname is exactly `refs/heads/<branch>`
+See .sdlc/work/685-local-landing-reads-the-remote-first/notes.md in its commit.
+
+Theme: correctness
+Paths: scripts/closing.py
+Cost: S
+Value: med
+Raised by: 685-local-landing-reads-the-remote-first
