@@ -2,17 +2,6 @@
 
 Seeds, not a backlog. `/sdlc:intent` promotes one into a change.
 
-## [2026-12-30-3] [bug] A base config that won't parse lets a pull-request repo land locally
-
-Close reads `[git] land` from the base branch's committed config and falls back to `local` when
-that config won't parse. On a repo set to `land = "pr"`, a broken config lets anyone land with a
-plain local close. Release, publish, the retrospective's commit, setup's commit and the register
-move share the fallback. To see it: commit a config with a TOML error on a `pr` repo, then close.
-
-Severity: high
-Paths: scripts/closing.py, scripts/sdlc.py
-Theme: landing
-
 ## [2026-12-30-4] [idea] Opening a change and ship's base start from the remote's base
 
 `new`, `base` and `resolve` read only the local base branch, so a clone that hasn't fetched builds
@@ -66,3 +55,13 @@ Raised 2026-12-30.
 Left undone by 678-status-count-line-always-shows, carried forward when it landed: Other guards for an id-less register entry, outside `seed_command()` and `_next_themes()`, are as dead as the two this change removed, since `parse_entries()` makes an entry only from an `ENTRY_RE` heading: `_standings()`'s `if not e["id"]: continue`, `next_up()`'s `waits` (`ids[t] or f'"{t}"'`, 675 R3's quoted title), `cmd_status`'s `w['id'] if w["id"] else w['title']` for a waiting row under `--all`, and `tests/test_next_up.py`'s `_free_and_held()` keying by title. `rank`'s `if i["id"]` in `_next_themes()` is not one of them: a ranked `nits` line has no id.
 See .sdlc/work/678-status-count-line-always-shows/notes.md in its commit.
 Raised 2026-12-30.
+
+## [2026-12-30-11] [nit] `_config_at(main, trunk)` reads the bare branch name while the new check beside it reads `refs/heads/{trunk}`, so a tag with the base branch's name splits the two; read `refs/heads/{trunk}` in both
+
+Raised by the security review of 679-broken-base-config-refuses-a-landing, round 1: scripts/closing.py:2239: `_config_at(main, trunk)` reads the bare branch name while the new check beside it reads `refs/heads/{trunk}`, so a tag with the base branch's name splits the two; read `refs/heads/{trunk}` in both
+
+Theme: robustness
+Paths: scripts/closing.py
+Cost: S
+Value: med
+Raised by: 679-broken-base-config-refuses-a-landing (contract)
