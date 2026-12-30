@@ -1368,6 +1368,19 @@ directory it was started in, with no worktree of its own; `claude rm` deletes a 
 when it has one. The guards around the call (the records ledger, the `HEAD` stop, the machine's
 slots, the busy lock) have no counterpart either way.
 
+**Why the loop is a script of the factory's own** (698). Claude Code's `Workflow` tool, a script
+that starts agents in parallel or in stages, was weighed against the loop and kept out of it. It
+could start a review round's agents at once and hold each reply to a shape, but its script reads
+and writes no file, has no call that asks you anything, resumes only in the session that started
+it, and bounds only its own agents. The loop's work is there: each step decided by `verdicts` from
+the change's files, so any session goes on where the last stopped; each reply filed and vouched by
+the script; your questions asked mid-run; every agent in the change's one worktree and in the
+machine's pool. A spike's session may use workflows, at your choice, to try a seed's question
+several ways at once; the spike adds what the tool doesn't, around the session: the throwaway
+checkout, the check in the pool, the one question before its notes are appended, and the cleanup.
+Its recorded cost misses a workflow's agents for now: `sdlc.py branch-figures` reads no
+transcript under a session's `subagents/workflows/`.
+
 **What each agent is told** for each step is text in `plugins/factory/prompts/`, one file per task
 (`build.md`, `review.md`, `land-review.md` …) and `common.md` for what several share. Each file's
 `## <part>` sections are the pieces the script picks and joins, one line each, and what varies is a

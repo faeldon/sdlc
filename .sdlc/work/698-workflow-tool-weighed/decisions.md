@@ -1,0 +1,3 @@
+# Decisions
+
+- [x] D1 (builder round 1, finding): A spike's recorded cost leaves out every agent a workflow started. The cost reader only looks under a session's `subagents/agent-*.jsonl`, matched by the id of the tool call that started each one. Workflow agents are written under `subagents/workflows/wf_<id>/` and carry no such id. I checked three sessions on this machine: 36 workflow calls and 251 sub-agent records, and none of the records names a workflow call. So a spike run with ultracode under-reports what it spent. It's proposed as a seed in `notes.md`, and the README paragraph mentions it. → decided: seen at landing
