@@ -361,6 +361,95 @@ def test_another_slash_command_is_not_a_stop(tmp_path: Path) -> None:
     assert s["coverage"] == plain["coverage"], "only the plugins' skills open stages"
 
 
+def _out(t: float, text: str = "Reloaded 2 plugins") -> dict:
+    """What Claude Code records beside a typed command that starts no turn: its output."""
+    return user(t, f"<local-command-stdout>{text}</local-command-stdout>")
+
+
+def _counted(s: dict) -> tuple:
+    """A summary's stops, gates, kinds and waits, all a command before a reply could change."""
+    design = s["stages"]["design"]
+    return (s["totals"]["stops"], design["gate"], design["extra"], design["kinds"],
+            s["totals"]["response"], s["totals"]["away"])  # fmt: skip
+
+
+def test_an_approval_typed_after_a_command_is_the_gate(tmp_path: Path) -> None:
+    """742: `/reload-plugins` and its output, typed between the turn's end and the `yes`, leave the
+    same stops and the same gate as the `yes` alone."""
+    plain = _summary(_events(tmp_path / "a", [cmd(0, "sdlc:spec"), turn(1, 1), user(2, "yes")]))
+    s = _summary(_events(tmp_path / "b", [
+        cmd(0, "sdlc:spec"), turn(1, 1), cmd(1.5, "reload-plugins"), _out(1.5), user(2, "yes"),
+    ]))  # fmt: skip
+    assert plain["stages"]["design"]["gate"] == 1
+    assert _counted(s) == _counted(plain)
+    assert s["totals"]["command"] == 1
+
+
+def test_a_wait_split_by_a_command_adds_up(tmp_path: Path) -> None:
+    """742: a reply 60 minutes after the turn ended, a command typed two minutes in: a two-minute
+    response and 58 minutes away, where no command gives 60 away."""
+    plain = _summary(_events(tmp_path / "a", [cmd(0, "sdlc:spec"), turn(3, 1), user(63, "yes")]))
+    s = _summary(_events(tmp_path / "b", [
+        cmd(0, "sdlc:spec"), turn(3, 1), cmd(5, "effort", "high"), _out(5), user(63, "yes"),
+    ]))  # fmt: skip
+    design, before = s["stages"]["design"], plain["stages"]["design"]
+    assert before["away"] == 60 * 60
+    assert design["away"] == 58 * 60 and 120.0 in design["response"]
+    assert sum(design["response"]) + design["away"] == sum(before["response"]) + before["away"]
+    assert s["totals"]["stops"] == plain["totals"]["stops"]
+    assert design["kinds"] == before["kinds"]
+
+
+def test_two_commands_in_a_row_are_both_counted(tmp_path: Path) -> None:
+    """742: the second command of two is in `command=`, and the reply after them still counts."""
+    plain = _summary(_events(tmp_path / "a", _spec_session(turn(3, 1), user(4, "and drafts?"))))
+    s = _summary(_events(tmp_path / "b", _spec_session(
+        turn(3, 1), cmd(3.2, "reload-plugins"), _out(3.2), cmd(3.5, "effort", "high"), _out(3.5),
+        user(4, "and drafts?"),
+    )))  # fmt: skip
+    assert s["totals"]["command"] == 2
+    assert _counted(s) == _counted(plain)
+
+
+def test_a_commands_output_is_never_the_person(tmp_path: Path) -> None:
+    """742: `<local-command-stdout>` and `<local-command-stderr>` make no event: no stop, no wait,
+    no words, no `harness=`."""
+    plain = _summary(_events(tmp_path / "a", _spec_session(turn(3, 1), cmd(4, "login"))))
+    events = _events(tmp_path / "b", _spec_session(
+        turn(3, 1), cmd(4, "login"), _out(4, "Login successful for some account"),
+        user(4.5, "<local-command-stderr>Error: no such model</local-command-stderr>"),
+    ))  # fmt: skip
+    s = _summary(events)
+    assert not [e for e in events if T0 + timedelta(minutes=4) < e["ts"] < T0 + timedelta(minutes=8)
+                and e["kind"] in ("human", "harness")]  # fmt: skip
+    assert _counted(s) == _counted(plain)
+    assert (s["totals"]["words"], s["totals"]["harness"]) == (
+        plain["totals"]["words"], plain["totals"]["harness"],
+    )  # fmt: skip
+
+
+def test_a_command_before_any_turn_is_counted(tmp_path: Path) -> None:
+    """742: a command typed before any turn has ended is in `command=`, in the stage open then."""
+    s = _summary(_events(tmp_path, [cmd(0, "sdlc:spec"), cmd(0.5, "effort", "high"),
+                                    turn(1, 1), user(2, "yes")]))  # fmt: skip
+    assert (s["stages"]["design"]["command"], s["totals"]["command"]) == (1, 1)
+    first = _summary(_events(tmp_path / "c", [cmd(0, "model", "opus"), cmd(0.5, "sdlc:spec")]))
+    assert (first["stages"]["intent"]["command"], first["totals"]["command"]) == (1, 1)
+
+
+def test_a_command_that_starts_a_turn_leaves_no_wait(tmp_path: Path) -> None:
+    """742: an interrupt during the turn a custom command started is no stop, as before: the agent's
+    output after the command ends what the command left open."""
+    plain = _summary(_events(tmp_path / "a", _spec_session()))
+    s = _summary(_events(tmp_path / "b", _spec_session(
+        turn(3, 1), cmd(4, "tidy-notes"), asst(4.5, "m9"),
+        user(5, "[Request interrupted by user]"),
+    )))  # fmt: skip
+    assert s["totals"]["stops"] == plain["totals"]["stops"]
+    assert s["stages"]["design"]["kinds"]["interrupt"] == 0
+    assert s["totals"]["command"] == 1
+
+
 def test_a_slash_command_written_message_first_is_a_command(tmp_path: Path) -> None:
     """410 R9: Claude Code can record a typed command with its `<command-message>` first, the shape
     `test_a_step_typed_message_first_names_the_skill` reads too: still a command, its words never

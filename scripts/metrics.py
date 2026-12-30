@@ -56,7 +56,7 @@ settled, never the person's word; absent from a change closed before it was coun
 
 An event is a dict with `ts` (an aware datetime) and `kind`:
 
-    skill{name}  turn{ms}  human{reply, command, plugin, asked, interrupt, words}  harness
+    skill{name}  turn{ms}  human{reply, command, plugin, asked, interrupt, words, started?}  harness
     tokens{in, cache_create, cache_read, out}
     edit{artifact, added, removed, role?}  stage{to}  plan{action}  question  answer{reply, waited}
     check{ok}  permission{name, rejected}  mode{modes}  tool{name, error, role?}
@@ -133,9 +133,12 @@ review's own findings to be fixed (`FIX_RE`), never counted as a revise.
 An entry the harness sent, a background task's notice (`origin.kind: task-notification`) or a
 compaction summary (`isCompactSummary`), is a `harness` event, never the person: no stop, no wait.
 A slash command is a `command`, never a stop; `plugin` when it is one of the plugins' skills, which
-alone open stages. Each other typed entry is an `extra` stop, given a kind when its span closes
-(`EXTRA_KINDS`): `after_gate` once the gated skill's WAIT is answered, `revise` before it, `fix`
-for asking the review's findings fixed before it, `asked` when the agent's last text ended with a
+alone open stages. One that isn't a plugin's skill and that no agent output follows (`started`
+when one does) leaves the person's wait open, so the reply after it is read as if it weren't there
+(742); its output, a `<local-command-stdout>` or `<local-command-stderr>` entry, makes no event.
+Each other typed entry is an `extra` stop, given a kind when its span closes (`EXTRA_KINDS`):
+`after_gate` once the gated skill's WAIT is answered, `revise` before it, `fix` for asking the
+review's findings fixed before it, `asked` when the agent's last text ended with a
 question, its offered answers after it or not (`_ends_with_question()`), `interrupt` for an
 interrupted turn, and `unprompted` for the rest; a line from before `fix` reads it as 0. They are
 written as `Sdlc-Extra` lines, with `harness=` and `command=` on `Sdlc-Totals`: a `Close` commit
@@ -369,6 +372,8 @@ BY_HAND_OPENERS = {
     "close": ("sdlc:close", "sdlc:drop", "sdlc-factory:land"),
 }
 INTERRUPT_RE = re.compile(r"^\s*\[Request interrupted by user")
+# What Claude Code records beside a typed command that starts no turn: the command's output (742).
+COMMAND_OUTPUT_RE = re.compile(r"^\s*<local-command-(?:stdout|stderr)>")
 
 STAGES = ("intent", "spike", "design", "build", "test", "ship", "close")
 # What opens a stage: a skill, or the `stage:` an intent is edited to.
@@ -1173,6 +1178,8 @@ def read_events(
             pending: dict[str, tuple[str, datetime]] = {}
             # The skill the person last started (`_started_skill()`), for each `step`'s `skill`.
             active: str | None = None
+            # The person's last message, while it is a command no agent output has followed yet.
+            typed: dict | None = None
 
             for entry, mine in zip(entries, keep, strict=True):
                 ts = _ts(entry)
@@ -1220,6 +1227,8 @@ def read_events(
                         events.append({"ts": ts, "kind": "harness"})
                         continue
                     text = _entry_text(content)
+                    if COMMAND_OUTPUT_RE.match(text):
+                        continue
                     active = _started_skill(text, active)
                     m = SKILL_RE.search(text)
                     if m:
@@ -1234,9 +1243,13 @@ def read_events(
                             "words": 0 if interrupt else _words(text, command),
                         }  # fmt: skip
                         events.append(human)
+                        typed = human if command else None
                         last_human = (human, text, m.group(1) if m else None)
                         skill_since = bool(m)
                 elif kind == "assistant":
+                    if typed is not None:
+                        typed["started"] = True
+                        typed = None
                     mid = msg.get("id")
                     if isinstance(msg.get("usage"), dict) and mid not in seen:
                         if isinstance(mid, str):
@@ -1465,11 +1478,12 @@ def summarize(
             here["harness"] += 1
         elif kind == "human":
             here["words"] += event.get("words") or 0
+            other = event["command"] and not event.get("plugin", True)
+            if other:
+                stages[turn_stage if turn_end is not None else current or "intent"]["command"] += 1
             if turn_end is not None:
                 wait(turn_stage, turn_end, event["ts"])
-                if event["command"] and not event.get("plugin", True):
-                    stages[turn_stage]["command"] += 1
-                elif not event["command"]:
+                if not event["command"]:
                     why = (
                         "interrupt" if event.get("interrupt")
                         else "asked" if event.get("asked")
@@ -1482,7 +1496,9 @@ def summarize(
                         span["stops"].append(stop)
                     else:
                         stops.append(stop)
-            turn_end = None
+            # A command that starts no turn leaves the person there: the next reply ends the wait.
+            keep = other and turn_end is not None and not event.get("started")
+            turn_end = event["ts"] if keep else None
         elif kind == "plan" and event["action"] == "exit":
             stops.append({"stage": current or "build", "kind": "gate", "reply": "approve"})
         elif kind == "question":

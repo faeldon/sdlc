@@ -3715,11 +3715,13 @@ person adds: D<n>`).
 
 A stop is the person: an entry the harness sent (a background task's notice, a compaction summary)
 is counted as `harness=`, and a slash command other than the plugins' skills (`/reload-plugins`)
-as `command=`, both on `Sdlc-Totals`, and neither is a stop. Each stop beyond the gates and
-questions gets a kind, read from its shape, never its words: `after_gate` (typed once a skill's
-WAIT was answered), `revise` (a revision before it), `asked` (an answer to a question the agent
-put in prose), `interrupt`, `fix` (asking for the review's own findings to be fixed, before it,
-as ship's question offers: never a revise), or `unprompted`, one `Sdlc-Extra: <stage>
+as `command=`, both on `Sdlc-Totals`, and neither is a stop. A reply typed after such a command
+counts as it would with no command before it, and the command's own output
+(`<local-command-stdout>`, `<local-command-stderr>`) is never the person. Each stop beyond the
+gates and questions gets a kind, read from its shape, never its words: `after_gate` (typed once a
+skill's WAIT was answered), `revise` (a revision before it), `asked` (an answer to a question the
+agent put in prose), `interrupt`, `fix` (asking for the review's own findings to be fixed, before
+it, as ship's question offers: never a revise), or `unprompted`, one `Sdlc-Extra: <stage>
 after_gate=<n> revise=<n> asked=<n> unprompted=<n> interrupt=<n> fix=<n> harness=<n> command=<n>`
 line for each stage with any; a line from before `fix` reads it as 0. A `Close` commit without
 `harness=` counted both as stops, and `/sdlc:retro` reads its kinds as unrecorded. Each gated
