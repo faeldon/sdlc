@@ -112,3 +112,6 @@ test_times = ["uv run --quiet --script .sdlc/suite-cost.py times"]
 # The suite is `tests/` alone. The conventions also count a `spec` directory, which here is the
 # spec skill's (`skills/spec/`, `evals/spec/`), not a test.
 test_paths = ["tests/"]
+
+[register]
+backend = "issues"
