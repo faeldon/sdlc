@@ -3,7 +3,9 @@
 # Windows runs the tests marked `portable`, the ones that must pass there too. Nothing here pushes:
 # it runs on the branch pushes close, release and /sdlc:publish make (not on the tag pushed after,
 # which names a commit already checked), or by hand on a branch someone pushed
-# (`gh workflow run check.yml --ref <branch>`).
+# (`gh workflow run check.yml --ref <branch>`). On a push to the base branch alone, `scope` asks
+# tests/ci_skip.py whether GitHub's merge of a pull request made it with the tree its head passed
+# `linux` and `windows` on (714); only its positive `true` skips them, and only on that push.
 name: check
 
 on:
@@ -14,11 +16,37 @@ on:
 # The token reads and nothing more: every step checks out, installs or runs tests, and none
 # pushes, uploads or comments. Each action is pinned to the commit its release tag named, never to
 # the tag, which can be moved to other code (`tests/test_ci.py`); Dependabot proposes the bumps.
+# `scope` alone also reads pull requests and check runs, in its own `permissions`.
 permissions:
   contents: read
 
 jobs:
+  scope:
+    if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    # A lookup that fails leaves `skip` unset, which runs the suite, and never turns the run red.
+    continue-on-error: true
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+    outputs:
+      skip: ${{ steps.decide.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: decide
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tests/ci_skip.py
+
+  # A skipped required check counts as passed, so each test job repeats the push-to-base test
+  # itself: nothing `scope` says can skip one on a pull request's branch.
   linux:
+    needs: scope
+    if: ${{ !cancelled() && !(github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.scope.outputs.skip == 'true') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,6 +60,8 @@ jobs:
       - run: uv run --group dev pytest -q -n auto --dist worksteal
 
   windows:
+    needs: scope
+    if: ${{ !cancelled() && !(github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.scope.outputs.skip == 'true') }}
     runs-on: windows-latest
     defaults:
       run:

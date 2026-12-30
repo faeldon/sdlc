@@ -80,7 +80,7 @@ hand. Skill text has no handoff: `/reload-plugins` it.
 ./check.sh                                    # ruff, the formatter check, pytest --static, pytest -n "${SDLC_CPUS:-auto}" --dist worksteal, claude plugin validate --strict
 ./check.sh --round                            # a factory build round's gate: the same, less the slow tests its paths don't touch
 ./check.sh --round --remote                   # this repo's round_remote: that gate on GitHub Actions, the validates here; 75 if it couldn't run
-./check.sh --remote                           # this repo's land_remote: the whole suite on GitHub Actions, the validates here; 75 if it couldn't run
+./check.sh --remote                           # this repo's land_remote, a direct landing's gate: the whole suite on GitHub Actions, the validates here; 75 if it couldn't run
 ./check.sh --failed --remote                  # this repo's bisect_remote: a red tip's failed tests alone, on GitHub Actions; 75 if it couldn't run
 uv run --group dev pytest -q -n auto --dist worksteal   # tests only, across the machine's cores
 uv run --group dev pytest tests/test_sdlc.py::test_name -q   # one test
@@ -153,9 +153,11 @@ gate, for code most rounds never touch. A file's tests come back when the round'
 `./check.sh` run plainly (CI, ship, the hand gate, `factory.py check`, which first tries the remote
 round gate, and the landing's gate when its remote couldn't run) leaves nothing out, so a fault
 only those tests find is found at the landing, never missed. This repo sets no `[commands]
-land_rest`, so no landing stands on a round's gate: each runs the whole suite, `./check.sh
---remote`, its `[commands] land_remote` (572), off this machine, and `./check.sh` here only when
-that couldn't run.
+land_rest`, so no landing stands on a round's gate. A direct landing runs the whole suite,
+`./check.sh --remote`, its `[commands] land_remote` (572), off this machine, and `./check.sh` here
+only when that couldn't run. A landing through a pull request runs the whole suite once, as CI's
+`linux` and `windows` on its pull request, its `[git] pr_checks`, and at the tip only the two
+validates no runner can run, its `[commands] pr_rest` (714).
 `./check.sh --rest` (484), run by hand, is pytest alone, told `--rest`, which keeps exactly what
 `--round` left out for the same `SDLC_CHANGED` (an empty set exits 0).
 
@@ -225,7 +227,12 @@ Off the machine, `.github/workflows/check.yml` runs the same gate on Linux, all 
 validate`, and on Windows the tests marked `portable` (`uv run --group dev pytest -q -m portable`
 here). It runs on every branch push, which close, release and `/sdlc:publish` make, not on the tag
 pushed after, or by hand on a branch you pushed:
-`gh workflow run check.yml --ref <branch>`.
+`gh workflow run check.yml --ref <branch>`. It skips its suite on a push to `main` that GitHub's
+merge of a tested pull request made with the same tree (714): its `scope` job asks
+`tests/ci_skip.py`, which says `skip=true` only when the pull request merged as that commit, its
+head is another commit with that tree, and every `[git] pr_checks` check passed there. Every other
+push runs it, a direct landing's, a publish's and one the lookup couldn't settle among them, and
+the push of a pull request's branch is never skipped.
 
 ### The round gate off this machine
 

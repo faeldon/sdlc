@@ -90,6 +90,8 @@ def _tip(root: Path) -> str:
         ([{"status": "completed", "conclusion": "success"}], "green"),
         ([{"status": "completed", "conclusion": "cancelled"}], "green"),
         ([{"status": "completed", "conclusion": "neutral"}], "green"),
+        # 714 R9: a run whose suite `check.yml` skipped on a tested merge is green.
+        ([{"status": "completed", "conclusion": "skipped"}], "green"),
         ([{"status": "in_progress", "conclusion": ""}], "pending"),
         ([{"status": "completed", "conclusion": "success"},
           {"status": "queued", "conclusion": None}], "pending"),

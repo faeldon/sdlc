@@ -66,22 +66,25 @@ Here the gate is `./check.sh`: ruff, the formatter check, pytest, and `claude pl
 --strict`. pytest includes `tests/test_adoption.py`, which runs a change from `new` to `close` in a
 bare scratch repo through `uv run --script`, and `tests/test_archive.py`, which drives GitHub
 through a fake `gh`, so it stays offline. There is no slow gate: nothing here needs a real
-service. Ship's gate and CI's are `./check.sh` in full. A factory build round's gate is
+service. Ship's gate and CI's are `./check.sh` in full, CI's but on a push to `main` with the tree a
+pull request's checks passed (docs/CONTRIBUTING.md, *The gate*). A factory build round's gate is
 `./check.sh --round --remote`, the `round_remote`: `./check.sh --round`, which leaves out the slow
 scratch-repo tests of the landing and the retrospective unless the round touches their code
-(`tests/round_gate.py`), and, with a current impact map, every test none of whose reads the
-round changed (`tests/impact_gate.py`, rebuilt by hand: docs/CONTRIBUTING.md, *The gate*), with
-its lint, format check and pytest run on GitHub Actions on the private mirror the clone's `git
-config gate.mirror` names, and the validates here, holding one agent slot while it waits. It
-needs the network but is never skipped: with no mirror set, or a remote that can't reach its gate
-steps, it exits 75 and the factory runs `./check.sh --round`,
-the `round_check`, here on a gate's share (docs/CONTRIBUTING.md, *The round gate off this
-machine*). Every landing's gate is the whole suite (no `land_rest`): `./check.sh --remote`, the
-`land_remote`, its pytest across the same runners and the validates here, and `./check.sh` here,
-the `check`, only when that exits 75. A red tip's bisected prefixes run `./check.sh --failed
---remote`, the `bisect_remote`, falling back the same way to `./check.sh --failed`, the
-`bisect_check`: only the tests the tip's red record names as failed, or the whole check when it
-can't name them. Its pass only says which change is at fault; the tip is gated by the whole suite.
+(`tests/round_gate.py`), and, with a current impact map, every test none of whose reads the round
+changed (`tests/impact_gate.py`, rebuilt by hand: docs/CONTRIBUTING.md, *The gate*), with its lint,
+format check and pytest run on GitHub Actions on the private mirror the clone's `git config
+gate.mirror` names, and the validates here, holding one agent slot while it waits. It needs the
+network but is never skipped: with no mirror set, or a remote that can't reach its gate steps, it
+exits 75 and the factory runs `./check.sh --round`, the `round_check`, here on a gate's share
+(docs/CONTRIBUTING.md, *The round gate off this machine*). A landing through a pull request is gated
+by CI's `linux` and `windows` on its pull request, the `[git] pr_checks` that `main`'s ruleset
+requires, and by the two validates at the tip, the `pr_rest`, with no run on the mirror (714). A
+direct landing's gate is the whole suite (no `land_rest`): `./check.sh --remote`, the `land_remote`,
+its pytest across the same runners and the validates here, and `./check.sh` here, the `check`, only
+when that exits 75. A red tip's bisected prefixes run `./check.sh --failed --remote`, the
+`bisect_remote`, falling back the same way to `./check.sh --failed`, the `bisect_check`: only the
+tests the tip's red record names as failed, or the whole check when it can't name them. Its pass
+only says which change is at fault; the tip is gated by the whole suite.
 A gate record's `Remote:` line names the remote that decided an attempt. So nothing runs the
 whole suite on macOS before a change lands unless a remote can't run. Each remote runs first only
 when it pays (575): a step whose own past runs here in under twice its remote's measured overhead
