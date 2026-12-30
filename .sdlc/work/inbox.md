@@ -65,3 +65,15 @@ Paths: scripts/closing.py
 Cost: S
 Value: med
 Raised by: 679-broken-base-config-refuses-a-landing (contract)
+
+## [2026-12-30-12] [nit] /sdlc:survey refuses a bare path
+
+`/sdlc:survey tests/test_train.py` fails with "unrecognized arguments": `sdlc.py survey` takes
+a path only as `--paths <path>…`. The skill's hint says so, but the bare form is the natural
+thing to type. Take bare paths as `--paths`.
+
+Theme: skills
+Paths: scripts/sdlc.py, skills/survey/SKILL.md
+Cost: S
+Value: low
+Raised by: 676-survey-of-tests-and-structure (a session using the skill, 2026-12-30)
