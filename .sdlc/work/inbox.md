@@ -2,15 +2,6 @@
 
 Seeds, not a backlog. `/sdlc:intent` promotes one into a change.
 
-## [2026-12-30-4] [idea] Opening a change and ship's base start from the remote's base
-
-`new`, `base` and `resolve` read only the local base branch, so a clone that hasn't fetched builds
-and gates on a stale base and learns of it at landing. One shared step fetches the remote base and
-fast-forwards the local one when it is only behind, never forced. It also covers the factory's
-`fresh`, `open-seed` and a train's bring-up, which call those commands.
-Theme: landing
-Raised 2026-12-30.
-
 ## [2026-12-30-5] [idea] A local landing reads the remote before its merge
 
 Under `land = "local"` close never fetches, pushes last, and a push refused because the remote
