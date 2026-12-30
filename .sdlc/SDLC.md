@@ -106,8 +106,9 @@ A shipped commit reaches users in a release: `/sdlc:release` bumps the version a
 `/sdlc:publish` pushes `main` and the tag to `faeldon/sdlc`, then `claude plugin
 marketplace update sdlc` and `claude plugin update sdlc@sdlc` on their side. Their
 install is a cached copy pinned to that version, so a push without a bump changes nothing for them. A clone registered as a marketplace from its own path is
-read in place instead, so for its owner a change is live in the next session as soon as
-`/sdlc:close` fast-forwards `main`. `claude plugin list` shows `Read from:` when that holds, and
+read in place instead, so for its owner a change is live in the next session as soon as the
+change is on `main` in the clone (close's direct landing, or its pull after the pull request
+merges). `claude plugin list` shows `Read from:` when that holds, and
 without it the owner is running a cached copy too. Ship stops before the push.
 
 ### Stage 6 — Maintain → `/sdlc:health`

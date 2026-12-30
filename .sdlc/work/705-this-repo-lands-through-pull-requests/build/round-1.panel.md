@@ -1,0 +1,1 @@
+SKIP: behaviour: the diff changes no code; it is two config lines and a comment in `.sdlc/config.toml`, plus the change's own `checks.md`, so there is no behaviour to exercise beyond the acceptance check.

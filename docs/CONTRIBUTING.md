@@ -39,8 +39,9 @@ claude --plugin-dir .claude/worktrees/NNN-slug
 
 ### When a change lands
 
-Sessions read the plugin from the clone's main checkout, so a change reaches them when
-`/sdlc:close` fast-forwards `main`, never while it is still in its worktree. What each session
+Sessions read the plugin from the clone's main checkout, so a change reaches them when `main` in
+the clone holds it: `/sdlc:close` fast-forwards it for a direct landing, or pulls it once the pull
+request has merged (`land = "pr"`), never while it is still in its worktree. What each session
 or host does then depends on what the change touched:
 
 | The change touched | Open sessions see it | What to do |
