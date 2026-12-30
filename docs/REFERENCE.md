@@ -3547,7 +3547,9 @@ checkout carrying several changes: a change counts of it only the `/sdlc-factory
 and the dialogs whose question names its `NNN-slug`. Each agent the factory ran as a session of its
 own (`runs/<agent>.sessions` in the change's folder; its permission mode is `.sdlc/factory.toml`'s
 `mode`, read from the base branch, see the factory's README) counts as a run of that role, its own
-read-only sub-agents as runs of theirs, never as the person's stages. A change `/sdlc-factory:land`
+read-only sub-agents as runs of theirs, never as the person's stages. The agents a workflow started
+(Claude Code's `Workflow` tool) count as runs of their own types, `workflow-subagent` unless the
+workflow named another, when the call that launched it is one of the change's entries. A change `/sdlc-factory:land`
 landed owes `land` in place of `ship` and `close`: one approval per batch, which approves itself on
 a batch with no risk signal (`[land] auto` in `.sdlc/factory.toml`, read from the base branch,
 default on; `[land] batch`, default 5; `[land] behind`, default 20, the commits a change's branch
@@ -3779,8 +3781,9 @@ away goes under `stage: spike`, which owes no artifact; its cost is reported apa
 `Sdlc-Spike`, never as rework. A spike run on a seed before any change took it
 (`/sdlc-factory:spike`) is costed at its end by `sdlc.py branch-figures <branch> --since <time>`,
 read-only, which reads this repo's transcripts for the entries on the spike's branch from its start,
-with the sub-agents they started (null, with `why`, when `metrics.transcripts` is off or none is on
-the branch). The factory carries each row into the change's `runs/spike.jsonl`, and close adds to
+with the sub-agents they started, a workflow's agents included (null, with `why`, when
+`metrics.transcripts` is off or none is on the branch). `seed_agent=` sums each agent's own span,
+so agents that ran side by side add up to more than the clock time. The factory carries each row into the change's `runs/spike.jsonl`, and close adds to
 `Sdlc-Spike`, after the change's own keys, `seed=<rows> seed_kept=<rows kept>` and, summed over the
 rows with figures, `seed_elapsed=` and `seed_agent=` (minutes) and `seed_in=`,
 `seed_cache_create=`, `seed_cache_read=` and `seed_out=`, each left out when no row has figures.

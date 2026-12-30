@@ -1334,6 +1334,103 @@ def test_branch_figures_leave_out_an_earlier_spike_on_the_same_branch(tmp_path) 
     assert metrics.branch_figures(dirs, "sdlc-spike/2026-12-26-11", _at(0)) is None
 
 
+def _launch(t: float, call: str, run: object, branch: str = BRANCH) -> list[dict]:
+    """A `Workflow` call and its result as Claude Code writes them: the run's id on the result's
+    `toolUseResult`, the folder it names holding the run's agents."""
+    launched = {"status": "async_launched", "taskType": "local_workflow", "runId": run}
+    call_entry = asst(t, f"w{call}", [tool("Workflow", call)], branch)
+    del call_entry["message"]["usage"]
+    return [call_entry, result(t, call, branch=branch, toolUseResult=launched)]
+
+
+def _with(path: Path, *added: dict) -> None:
+    """A transcript with `added` among its entries, in time order."""
+    entries = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    _write(path.parent, path.stem, sorted([*entries, *added], key=lambda e: e["timestamp"]))
+
+
+def _workflow(folder: Path, session: str, run: str, agents: dict[str, tuple]) -> None:
+    """A run's folder, `<session>/subagents/workflows/<run>/`: its journal, and each agent's
+    transcript with the `.meta.json` beside it, which names no `toolUseId`."""
+    runs = folder / session / "subagents" / "workflows" / run
+    _write(runs, "journal", [{"type": "started"}])
+    for name, (role, start, end, out, branch) in agents.items():
+        ran = [user(start, "check it", branch), asst(end, f"z{name}", branch=branch, tokens=out)]
+        _write(runs, f"agent-{name}", ran)
+        (runs / f"agent-{name}.meta.json").write_text(
+            json.dumps({"agentType": role, "inWorkflowRun": True}), encoding="utf-8"
+        )
+
+
+def _spike_with_workflows(tmp_path: Path) -> list[Path]:
+    """The spike's session, launching one workflow on its branch in its window (two agents, 3 and
+    4 minutes, 5 and 6 out), one before the window and one on the base branch."""
+    dirs = _spike_dirs(tmp_path)
+    _with(dirs[0] / "s1.jsonl", *_launch(23, "w0", "wf_main-1", "main"),
+          *_launch(25, "w1", "wf_early-1", SPIKE_BRANCH),
+          *_launch(46, "w2", "wf_spike-1", SPIKE_BRANCH))  # fmt: skip
+    _workflow(dirs[0], "s1", "wf_spike-1", {
+        "b1": ("workflow-subagent", 46, 49, 5, SPIKE_BRANCH),
+        "b2": ("workflow-subagent", 46, 50, 6, SPIKE_BRANCH),
+    })  # fmt: skip
+    for run in ("wf_main-1", "wf_early-1"):
+        _workflow(dirs[0], "s1", run, {"c1": ("workflow-subagent", 23, 33, 40, "main")})
+    return dirs
+
+
+def test_branch_figures_count_the_agents_of_a_workflow_launched_on_the_branch(tmp_path) -> None:
+    """718: a workflow's agents, filed under the run's id with no `toolUseId`, are counted in
+    tokens and minutes when its launch is on the branch and in the window, and only then."""
+    figures = metrics.branch_figures(_spike_with_workflows(tmp_path), SPIKE_BRANCH, _at(30))
+    assert (figures["agent"], figures["out"]) == (8 + 3 + 4, 35 + 5 + 6)
+    assert figures["sessions"] == 1
+
+
+def test_a_workflow_launched_twice_under_one_id_is_counted_once(tmp_path) -> None:
+    """718: a run resumed under the same id is launched again into the same folder: read once."""
+    dirs = _spike_with_workflows(tmp_path)
+    _with(dirs[0] / "s1.jsonl", *_launch(51, "w3", "wf_spike-1", SPIKE_BRANCH))
+    figures = metrics.branch_figures(dirs, SPIKE_BRANCH, _at(30))
+    assert figures["out"] == 35 + 5 + 6
+
+
+@pytest.mark.parametrize(
+    "run", [None, 7, "wf_", "../wf_spike-1", "wf_spike-1/../../wf_spike-1", "wf_gone-1"]
+)
+def test_a_launch_that_names_no_readable_run_leaves_the_figures_as_they_were(tmp_path, run):
+    """718: measuring never refuses: a launch with no `runId`, one not shaped `wf_<letters, digits,
+    hyphens>` (a path in a transcript is never followed) or one whose folder is gone counts nothing
+    and leaves the rest."""
+    dirs = _spike_dirs(tmp_path)
+    _with(dirs[0] / "s1.jsonl", *_launch(46, "w2", run, SPIKE_BRANCH))
+    # What a path-shaped id would reach, were it followed.
+    _workflow(dirs[0], "s1", "../wf_spike-1", {"b1": ("workflow-subagent", 46, 49, 5, "x")})
+    assert metrics.branch_figures(dirs, SPIKE_BRANCH, _at(30)) == SPIKE_FIGURES
+
+
+def test_a_change_s_events_hold_its_workflow_agents_under_their_own_types(tmp_path) -> None:
+    """718: the change's workflow agents are `subagent` runs, each of its own type; one launched
+    from entries that aren't the change's is left out, in the person's session and in one the
+    factory ran as an agent."""
+    folder = tmp_path / "projects" / "-made-up-repo"
+    for session, roles in (("s0", None), ("s1", {"s1": "builder"})):
+        _write(folder, session, [
+            cmd(0, "sdlc-factory:build", "12"),
+            *_launch(1, "w1", "wf_mine-1"),
+            *_launch(2, "w2", "wf_other-1", OTHER),
+        ])  # fmt: skip
+        _workflow(folder, session, "wf_mine-1", {
+            "b1": ("workflow-subagent", 1, 4, 5, BRANCH),
+            "b2": ("sdlc:reviewer", 1, 3, 6, BRANCH),
+        })  # fmt: skip
+        _workflow(folder, session, "wf_other-1", {"c1": ("workflow-subagent", 2, 9, 40, OTHER)})
+        events = metrics.read_events([folder], BRANCH, "012", None, roles)
+        runs = sorted((e["role"], e["ms"], e["out"]) for e in events if e["kind"] == "subagent"
+                      and e["role"] != "builder")  # fmt: skip
+        assert runs == [("sdlc:reviewer", 2 * 60_000, 6), ("workflow-subagent", 3 * 60_000, 5)]
+        (folder / f"{session}.jsonl").unlink()
+
+
 SEED_ROWS = [
     {"seed": "2026-12-26-10", "started": "2026-12-26T01:00:00Z", "ended": "2026-12-26T02:00:00Z",
      "kept": True, "base": "1a2b3c4", "figures": SPIKE_FIGURES},

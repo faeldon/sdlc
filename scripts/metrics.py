@@ -117,7 +117,10 @@ approvals, and is never read as prompts.
 `edit.role` is set on an edit a sub-agent made, and absent on the session's own. `artifact()` is
 the classifier, public so a reader of the change's diff names its files the same way. A session
 the factory ran as one of its agents (`roles`) is a `subagent` run like a sub-agent's, and its own
-sub-agents (the builder's read-only explorers) are runs of their own types.
+sub-agents (the builder's read-only explorers) are runs of their own types. A sub-agent belongs to
+the counted entries by the call that started it, and a workflow's agents by the `Workflow` call
+whose result names their run (`_agent_transcripts()`), each a run of its own type,
+`workflow-subagent` unless the workflow named another.
 
 The factory's supervisor carries several changes from one session in the main checkout: a change
 keeps of it only the `/sdlc-factory:build` naming it and the dialogs whose question names its
@@ -679,17 +682,60 @@ def _usage(msg: dict) -> dict:
     }
 
 
+# A workflow run's id, as its launch records it: the name of its agents' folder, so nothing else.
+WORKFLOW_RUN_RE = re.compile(r"wf_[A-Za-z0-9-]+")
+
+
+def _agent_transcripts(session: Path, entries: list[dict], started: set[str]) -> list[Path]:
+    """The transcripts of the agents `entries` started, each once, for the session whose folder is
+    `session`: each `subagents/agent-*.jsonl` whose `.meta.json` names a call in `started`, and
+    each `subagents/workflows/<runId>/agent-*.jsonl` of a run launched in `entries`, by the
+    `runId` on the result (`toolUseResult`) of a `Workflow` call in them (718). A run resumed
+    under its id is launched twice into one folder, read once. An id shaped other than
+    `WORKFLOW_RUN_RE`, a missing folder or an unreadable `.meta.json` gives nothing."""
+    found = []
+    for sub in sorted((session / "subagents").glob("agent-*.jsonl")):
+        try:
+            meta = json.loads(sub.with_suffix(".meta.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        parent = meta.get("toolUseId") if isinstance(meta, dict) else None
+        if isinstance(parent, str) and parent in started:
+            found.append(sub)
+    workflows: set[str] = set()
+    runs: set[str] = set()
+    for e in entries:
+        msg = e.get("message") if isinstance(e.get("message"), dict) else {}
+        content = msg.get("content")
+        blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+        if e.get("type") == "assistant":
+            workflows.update(str(b.get("id")) for b in blocks if b.get("name") == "Workflow")
+            continue
+        launched = e.get("toolUseResult")
+        run = launched.get("runId") if isinstance(launched, dict) else None
+        if not isinstance(run, str) or not WORKFLOW_RUN_RE.fullmatch(run):
+            continue
+        answered = {str(b.get("tool_use_id")) for b in blocks if b.get("type") == "tool_result"}
+        if answered & workflows:
+            runs.add(run)
+    for run in sorted(runs):
+        found.extend(sorted((session / "subagents" / "workflows" / run).glob("agent-*.jsonl")))
+    return found
+
+
 def _subagent(path: Path, branch: str, check: str | None = None) -> dict | None:
     """One sub-agent's run, from its transcript and the `.meta.json` beside it: role, time and
-    tokens, the parent tool call that started it, its edits, as `edit` events tagged with its
-    role (the factory's builder writes the code), and the tool prompts the person answered for
-    it, as `permission` events: they stop the person as the session's own do."""
+    tokens, its edits, as `edit` events tagged with its role (the factory's builder writes the
+    code), and the tool prompts the person answered for it, as `permission` events: they stop the
+    person as the session's own do."""
     try:
         meta = json.loads(path.with_suffix(".meta.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+    if not isinstance(meta, dict):
+        return None
     found = _run(_lines(path) or [], str(meta.get("agentType") or "agent"), branch, check)
-    return {"parent": meta.get("toolUseId"), "events": found["events"]} if found else None
+    return found["events"] if found else None
 
 
 # How an agent worked, each a count on its `Sdlc-Role` line (`_behaviour()`).
@@ -1101,15 +1147,14 @@ def read_events(
             if not any(keep):
                 continue
             if roles and path.stem in roles:
-                found = _run([e for e, k in zip(entries, keep, strict=True) if k],
-                             roles[path.stem], branch, check or None,
+                kept = [e for e, k in zip(entries, keep, strict=True) if k]
+                found = _run(kept, roles[path.stem], branch, check or None,
                              (models or {}).get(path.stem))  # fmt: skip
                 if found:
                     events.extend(found["events"])
-                    for sub in sorted((folder / path.stem / "subagents").glob("agent-*.jsonl")):
-                        inner = _subagent(sub, branch, check or None)
-                        if inner and inner["parent"] in found["agents"]:
-                            events.extend(inner["events"])
+                    mine = [e for e in kept if _ts(e)]
+                    for sub in _agent_transcripts(folder / path.stem, mine, found["agents"]):
+                        events.extend(_subagent(sub, branch, check or None) or [])
                 continue
             checks: dict[str, datetime] = {}
             dialogs: dict[str, datetime] = {}  # AskUserQuestion calls awaiting their answer
@@ -1249,11 +1294,11 @@ def read_events(
                             agents.add(str(block.get("id")))
             if last is not None:
                 events.append({"ts": last, "kind": "mode", "modes": sorted(modes)})
-            events.extend(_runtime([e for e, k in zip(entries, keep, strict=True) if k]))
-            for sub in sorted((folder / path.stem / "subagents").glob("agent-*.jsonl")):
-                found = _subagent(sub, branch, check or None)
-                if found and found["parent"] in agents:
-                    events.extend(found["events"])
+            kept = [e for e, k in zip(entries, keep, strict=True) if k]
+            events.extend(_runtime(kept))
+            mine = [e for e in kept if _ts(e)]
+            for sub in _agent_transcripts(folder / path.stem, mine, agents):
+                events.extend(_subagent(sub, branch, check or None) or [])
     events.sort(key=lambda e: e["ts"])
     return events
 
@@ -1840,11 +1885,12 @@ def _seed_keys(rows: list[dict]) -> dict:
 
 def branch_figures(dirs: list[Path], branch: str, since: str) -> dict | None:
     """One spike's figures (584 R13), from every session in `dirs`: the entries on `branch` at or
-    after `since` (an ISO time), whatever branch the session started on, and the sub-agents a
-    counted entry's tool call started (`<session>/subagents/agent-*.jsonl`, its `.meta.json`'s
-    `toolUseId`), all of theirs. `sessions` counted, `elapsed` (each session's first counted entry
-    to its last) and `agent` (its turns, and each sub-agent's span) in minutes, and the tokens,
-    each message once. None when no entry is on the branch since then. A lower bound: what the
+    after `since` (an ISO time), whatever branch the session started on, and the agents the counted
+    entries started (`_agent_transcripts()`: a sub-agent by its `.meta.json`'s `toolUseId`, a
+    workflow's by its launch's `runId`), all of theirs. `sessions` counted, `elapsed` (each
+    session's first counted entry to its last) and `agent` (its turns, and each agent's span, so
+    agents side by side add up to more than the clock) in minutes, and the tokens, each message
+    once. None when no entry is on the branch since then. A lower bound: what the
     session did before it moved onto the branch, or after it left, is the base branch's."""
     start = datetime.fromisoformat(since.replace("Z", "+00:00"))
     sessions, elapsed, agent = 0, 0.0, 0.0
@@ -1881,13 +1927,7 @@ def branch_figures(dirs: list[Path], branch: str, since: str) -> dict | None:
                 for block in content if isinstance(content, list) else []:
                     if isinstance(block, dict) and block.get("type") == "tool_use":
                         started.add(str(block.get("id")))
-            for sub in sorted((folder / path.stem / "subagents").glob("agent-*.jsonl")):
-                try:
-                    meta = json.loads(sub.with_suffix(".meta.json").read_text(encoding="utf-8"))
-                except (OSError, ValueError):
-                    continue
-                if not isinstance(meta, dict) or str(meta.get("toolUseId")) not in started:
-                    continue
+            for sub in _agent_transcripts(folder / path.stem, counted, started):
                 entries = _lines(sub) or []
                 times = [t for t in (_ts(e) for e in entries) if t]
                 if times:

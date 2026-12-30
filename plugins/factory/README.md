@@ -1382,8 +1382,8 @@ the script; your questions asked mid-run; every agent in the change's one worktr
 machine's pool. A spike's session may use workflows, at your choice, to try a seed's question
 several ways at once; the spike adds what the tool doesn't, around the session: the throwaway
 checkout, the check in the pool, the one question before its notes are appended, and the cleanup.
-Its recorded cost misses a workflow's agents for now: `sdlc.py branch-figures` reads no
-transcript under a session's `subagents/workflows/`.
+Its recorded cost counts a workflow's agents: `sdlc.py branch-figures` reads each run's
+transcripts under a session's `subagents/workflows/`, when its launch is on the spike's branch.
 
 **What each agent is told** for each step is text in `plugins/factory/prompts/`, one file per task
 (`build.md`, `review.md`, `land-review.md` …) and `common.md` for what several share. Each file's
