@@ -1320,7 +1320,8 @@ def test_stopped_notes_are_posted_over_older_ones(tmp_path, gh) -> None:
     rg = sdlc.register_github
     mark = "<!-- sdlc:notes:2026-12-01-1 -->\n"
     holders = _holders()
-    holders[0]["comments"].append(_comment(1, 7, mark + "Old notes.\n"))
+    old = {**_comment(1, 7, mark + "Old notes.\n"), "createdAt": "2026-10-26T00:0007"}
+    holders[0]["comments"].append(old)  # before the fake's clock, as an older one is (752)
     _seeded(tmp_path, holders)
     text = "New notes.\n"
     _stopped(root, f"notes:2026-12-01-1:{rg._digest(text)}")
@@ -1329,6 +1330,22 @@ def test_stopped_notes_are_posted_over_older_ones(tmp_path, gh) -> None:
         assert why is None and url, (url, why)
     bodies = [c["body"] for c in _issues(gh())[1]["comments"] if c["body"].startswith(mark)]
     assert bodies == [mark + "Old notes.\n", mark + text], bodies
+
+
+def test_newest_and_view_order_comments_alike() -> None:
+    """752 (2026-12-31-1): `_newest()` and `view()` order an issue's comments by one function,
+    `_comment_order()`: by creation time, then id, a comment with no id yet last among its time.
+    Where ids and dates disagree, the later dated is the newer for both."""
+    rg = sdlc.register_github
+    mark = "<!-- sdlc:notes:2026-12-01-1 -->"
+    comments = [
+        {"id": 9, "created": "2026-12-01T00:01", "association": "OWNER", "body": f"{mark}\nOld.\n"},
+        {"id": 8, "created": "2026-12-01T00:02", "association": "OWNER", "body": f"{mark}\nNew.\n"},
+        {"id": None, "created": "2026-12-01T00:01", "association": "OWNER", "body": "x"},
+    ]
+    ordered = sorted(comments, key=rg._comment_order)
+    assert [c["id"] for c in ordered] == [9, None, 8]
+    assert rg._newest({"comments": comments}, mark) == "New.\n"
 
 
 def test_an_entrys_newest_notes_are_read(tmp_path, gh) -> None:

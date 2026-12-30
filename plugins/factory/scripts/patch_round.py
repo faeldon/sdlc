@@ -937,11 +937,13 @@ def stop_train_round(root: Path, folder: Path, why: str) -> str | None:
 
 
 def _record_patch_end(root: Path, folder: Path, out: dict) -> str | None:
-    """`patch-verdicts --record`'s writes (R14), each vouched before it is written: on `done`, the
-    round's snapshot (`build/patch-<k>.snapshot`, `_landing_hashes()`, a build round's shape) and
-    `build/patch-<k>.done.md` saying whether it was reviewed, and for a paired upper round that its
-    gate is the tip's (`GATE: tip`, 614 R6); on `stop`,
-    `build/patch-<k>.stop.md` with its `WHY:`. Why not, or None."""
+    """`patch-verdicts --record`'s writes (R14), and a train's stop's (`stop_train_round()`), each
+    vouched before it is written: on `done`, the round's snapshot (`build/patch-<k>.snapshot`,
+    `_landing_hashes()`, a build round's shape) and `build/patch-<k>.done.md` saying whether it was
+    reviewed, and for a paired upper round that its gate is the tip's (`GATE: tip`, 614 R6); on
+    `stop`, the same snapshot, for the landing to read what the round wrote (`_patch_wrote()`,
+    752), and `build/patch-<k>.stop.md` with its `WHY:`, alone when there is no base branch or git
+    can't read the tree, since a stop is always recorded. Why not, or None."""
     k = out["round"]
     base = factory._base(root)
     if out["next"] == "done":
@@ -963,6 +965,9 @@ def _record_patch_end(root: Path, folder: Path, out: dict) -> str | None:
     else:
         why = " ".join((out["why"] or "stopped").split())
         writes = [(factory.patch_path(folder, k, "stop"), f"{factory.PATCH_STOP}\nWHY: {why}\n")]
+        if base is not None and (hashes := _stop_hashes(root, base)) is not None:
+            snap = "".join(f"{d}  {p}\n" for p, d in hashes.items())
+            writes.insert(0, (factory.patch_path(folder, k, "snapshot"), snap))
     for path, text in writes:
         try:
             factory._vouch(root, folder, path, text)
@@ -971,6 +976,16 @@ def _record_patch_end(root: Path, folder: Path, out: dict) -> str | None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8", newline="\n")
     return None
+
+
+def _stop_hashes(root: Path, base: str) -> dict[str, str] | None:
+    """A stopped round's snapshot (`_landing_hashes()`), or None when a file can't be read, so the
+    stop is recorded alone and the landing refuses rather than guesses (752). A git call that
+    fails names fewer paths, which the landing refuses as unwritten too."""
+    try:
+        return factory._landing_hashes(root, base)
+    except OSError:
+        return None
 
 
 def cmd_patch_verdicts(root: Path, ident: str, record: bool) -> int:

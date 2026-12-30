@@ -337,7 +337,7 @@ def view(holders: list[dict], adopted: Collection[int] = ()) -> dict:
         held = None  # the first entry a member wrote on it, which decides its seed (585 R4)
         if (theme := _theme_of(h)) is not None and KIND_LABELS["nit"] in h["labels"]:
             out["nits"].setdefault(theme, []).append(h["number"])
-        ordered = sorted(h["comments"], key=lambda c: (c.get("created") or "", c.get("id") or 0))
+        ordered = sorted(h["comments"], key=_comment_order)
         for c in ordered:
             first = (c.get("body") or "").replace("\r\n", "\n").partition("\n")[0]
             if (m := MARK_RE.match(first)) and m.group(1) in ("retired", "moved"):
@@ -687,8 +687,7 @@ def _posted(ident: str, text: str):
     teammate's entry under the same id never stands for it."""
 
     def shows(issue: dict) -> dict | None:
-        order = lambda c: (c.get("created") or "", c.get("id") or 0)  # noqa: E731
-        for c in sorted(issue["comments"], key=order):
+        for c in sorted(issue["comments"], key=_comment_order):
             found = _entry_of(issue, c)
             if isinstance(found, tuple) and found[0] == ident and found[1] == text:
                 return {"number": issue["number"], "comment": c.get("id"), "url": c.get("url")}
@@ -1495,13 +1494,18 @@ def verdict_comment(verdict: str, ref: str, why: str) -> str:
     return f"{VERDICT_MARK}\nTriaged: verdict={verdict} ref={ref}\n" + (f"\n{why}\n" if why else "")
 
 
+def _comment_order(comment: dict) -> tuple:
+    """The one order of an issue's comments, oldest first: by creation time, then by id, which
+    GitHub hands out in the order comments are made, a comment with no id yet last among its
+    time. `view()`, `_posted()` and `_newest()` all read by it (752)."""
+    return (comment.get("created") or "", comment.get("id") is None, comment.get("id") or 0)
+
+
 def _newest(issue: dict, mark: str) -> str | None:
     """The text below the mark line of issue `issue`'s newest member comment whose first line is
-    `mark`, CRLF read as LF; None with none. Newest by comment id, which GitHub hands out in the
-    order comments are made, then by creation time."""
+    `mark`, CRLF read as LF; None with none. Newest by `_comment_order()`."""
     found = None
-    order = lambda c: (c.get("id") is None, c.get("id") or 0, c.get("created") or "")  # noqa: E731
-    for c in sorted(issue["comments"], key=order):
+    for c in sorted(issue["comments"], key=_comment_order):
         first, _, rest = _plain(c.get("body")).partition("\n")
         if first.strip() == mark and c.get("association") in TRUSTED:
             found = rest

@@ -3544,26 +3544,40 @@ def _ship_args(root: Path, folder: Path) -> tuple[list[str], str | None, str | N
 
 def _patch_strays(root: Path, folder: Path, built: dict[str, str]) -> set[str]:
     """The paths a patch round's ask record lists as untracked as it opened (`UNTRACKED:`) that the
-    newest build round's snapshot `built` doesn't name and no earlier round wrote (733): a round
-    wrote one when its own ask record doesn't list it and, for a done round, its vouched snapshot
-    names it; a round that stopped or was set aside leaves no snapshot, so its ask alone says."""
-    asks, done = factory.patch_asks(root, folder), factory.done_patches(root, folder)
+    newest build round's snapshot `built` doesn't name and no earlier round wrote (733,
+    `_patch_wrote()`)."""
+    asks = factory.patch_asks(root, folder)
     strays: set[str] = set()
     for k in sorted(asks):
         for p in set(asks[k]["untracked"]) - set(built):
-            if not any(_patch_wrote(root, folder, j, asks[j], p, j in done) for j in asks if j < k):
+            if not any(_patch_wrote(root, folder, j, asks[j], p) for j in asks if j < k):
                 strays.add(p)
     return strays
 
 
-def _patch_wrote(root: Path, folder: Path, k: int, ask: dict, path: str, done: bool) -> bool:
-    """Whether patch round `k`, its ask record `ask`, wrote `path` (`_patch_strays()`)."""
+def _patch_wrote(root: Path, folder: Path, k: int, ask: dict, path: str) -> bool:
+    """Whether patch round `k`, its ask record `ask`, wrote `path` (`_patch_strays()`), from the
+    round's own record alone (752): its ask doesn't list `path` and either its vouched snapshot
+    names it, which a done or stopped round writes, or the tree its vouched aside record names
+    (`ASIDE-TREE:`) holds it. With neither, or one git can't read, it didn't. The snapshot of a
+    round that stopped is read here alone: every other reader starts from `done_patches()`."""
     if path in ask["untracked"]:
         return False
-    if not done:
-        return True
     snap = factory.patch_path(folder, k, "snapshot")
-    return factory.vouched(root, folder, snap) and path in (factory.read_snapshot_file(snap) or {})
+    if factory.vouched(root, folder, snap) and path in (factory.read_snapshot_file(snap) or {}):
+        return True
+    aside = factory.patch_path(folder, k, "aside")
+    if not factory.vouched(root, folder, aside):
+        return False
+    lines = aside.read_text(encoding="utf-8", errors="replace").splitlines()
+    said = factory.run_records.PATCH_ASIDE_TREE_RE
+    tree = next((m.group(1) for x in lines if (m := said.match(x))), None)
+    if tree is None:
+        return False
+    held = factory._git_z(
+        root, "--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", tree, "--", path
+    )
+    return path in (held or [])
 
 
 def _stage(root: Path, *paths: str) -> str | None:

@@ -2593,17 +2593,17 @@ def read_land_times(text: str) -> list[dict]:
     return rows
 
 
-def cost(folder: Path) -> dict | None:
-    """What the run's agents cost, from `runs/costs.jsonl`, as `factory.py`'s `run_cost()` sums
-    it (each session's last reported total; a test pins the two), plus their time: None without
-    the file. Read as bytes, each line parsed by `json.loads()`, so a line holding a byte that
-    won't decode is a `ValueError`, counted unknown like a line that won't parse (401)."""
-    path = folder / COSTS
-    if not path.is_file():
-        return None
+def parse_costs(data: bytes) -> dict:
+    """`runs/costs.jsonl` held as `data`, parsed: its `rows` (each a dict naming its `session`, in
+    order), the `usd` of each session's last reported total, split `by_role` and `by_model`, the
+    `runs` and the `unknown` lines, one that won't parse or decode or a session with no total.
+    The one parser of its totals: `cost()` and `factory.py`'s `costs_of()` each build on it (752).
+    Each line is parsed by `json.loads()` from bytes, so a byte that won't decode is a
+    `ValueError`, counted unknown like a line that won't parse (401)."""
+    rows: list[dict] = []
     last: dict[str, dict] = {}
-    duration = runs = unknown = 0
-    for line in path.read_bytes().splitlines():
+    unknown = 0
+    for line in data.splitlines():
         try:
             row = json.loads(line)
         except ValueError:
@@ -2611,8 +2611,7 @@ def cost(folder: Path) -> dict | None:
         if not isinstance(row, dict) or not isinstance(row.get("session"), str):
             unknown += 1 if line.strip() else 0
             continue
-        runs += 1
-        duration += row["duration_ms"] if isinstance(row.get("duration_ms"), int) else 0
+        rows.append(row)
         if isinstance(row.get("cost_usd"), int | float) or row["session"] not in last:
             last[row["session"]] = row
     usd, by_role, by_model = 0.0, {}, {}
@@ -2626,9 +2625,23 @@ def cost(folder: Path) -> dict | None:
             name = str(row.get(key) or "unknown")
             split[name] = round(split.get(name, 0.0) + value, 4)
     return {
-        "usd": round(usd, 4), "by_role": by_role, "by_model": by_model, "runs": runs,
-        "unknown": unknown, "duration_ms": duration,
+        "rows": rows, "usd": round(usd, 4), "by_role": by_role, "by_model": by_model,
+        "runs": len(rows), "unknown": unknown,
     }  # fmt: skip
+
+
+def cost(folder: Path) -> dict | None:
+    """What the run's agents cost, from `runs/costs.jsonl` (`parse_costs()`), plus their time: None
+    without the file."""
+    path = folder / COSTS
+    if not path.is_file():
+        return None
+    out = parse_costs(path.read_bytes())
+    rows = out.pop("rows")
+    out["duration_ms"] = sum(
+        r["duration_ms"] for r in rows if isinstance(r.get("duration_ms"), int)
+    )
+    return out
 
 
 # ---------------------------------------------------------------- a run's files in history

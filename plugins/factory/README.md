@@ -1136,7 +1136,7 @@ read, so an edit after it asks for that review again.
 | `arbitrate` | a train's round alone: the arbiter's `reviews/patch-<k>/verified.md` (`agent --task patch-arbitrate`), when a reviewer asks for changes, weighed only for the build it read and as `agent` wrote it (`verified.build`) | `AGENT_TIMEOUT` |
 | `mend` | one mend of a reply whose session ran nothing, whose record can't be trusted or whose verdict won't read, of a builder's report naming no `- BUILT:` line for an answer the round was given, or of a train round's `verified.md` that won't (`agent --task patch-mend`) | `AGENT_TIMEOUT`, once a role a round |
 | `done` | nothing: `patch-verdicts --record` wrote its done record and snapshot (a train's round, its arbiter's kept lines and `DONE-TREE:` too, and a pair's upper round `GATE: tip`, never gated but at the tip) | terminal |
-| `stop` | your next `/sdlc-factory:build NNN`: a third red gate, changes a review asked for (a person's round), a reply still unread after its mend, a report still missing a `- BUILT:` line after its mend, an agent's edit of `decisions.md` or `spec.md`, a record the script didn't write, or, a train's round, a loop or a term the landing didn't show; written as `build/patch-<k>.stop.md` | you |
+| `stop` | your next `/sdlc-factory:build NNN`: a third red gate, changes a review asked for (a person's round), a reply still unread after its mend, a report still missing a `- BUILT:` line after its mend, an agent's edit of `decisions.md` or `spec.md`, a record the script didn't write, or, a train's round, a loop or a term the landing didn't show; written as `build/patch-<k>.stop.md`, with the round's snapshot when it can be taken, for the landing to tell what the round wrote from a file added after it | you |
 
 <!-- patch steps -->
 
@@ -1684,7 +1684,9 @@ sets a session's effort.
                                 for each time its red gate went back to the builder
   build/patch-<k>.done.md       DONE and REVIEWED: yes or no, with build/patch-<k>.snapshot, the
                                 round's hashes, and GATE: tip for a pair's upper round; or
-                                build/patch-<k>.stop.md, STOP and WHY:
+                                build/patch-<k>.stop.md, STOP and WHY:, with the same snapshot
+                                when it could be taken, which only the landing reads, for what
+                                the stopped round wrote
   build/patch-<k>.aside.md      a pair's upper round set aside, vouched: ASIDE, WHY:, SHARED:
                                 <path> a line each and ASIDE-TREE: <its tree as set aside>
   build/patch-<k>.amended       the paths a landing took into the change's commit: its first

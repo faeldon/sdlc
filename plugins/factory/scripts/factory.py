@@ -11908,37 +11908,13 @@ def run_cost(folder: Path) -> dict:
 
 def costs_of(data: bytes) -> dict:
     """`run_cost()` of a `runs/costs.jsonl` held as `data`, wherever it was read from: a folder,
-    or a commit's copy of one (729)."""
-    last: dict[str, dict] = {}
-    tokens = dict.fromkeys(USAGE_FIELDS, 0)
-    runs = unknown = 0
-    for line in data.splitlines():
-        try:
-            row = json.loads(line)
-        except ValueError:
-            row = None
-        if not isinstance(row, dict) or not isinstance(row.get("session"), str):
-            unknown += 1 if line.strip() else 0
-            continue
-        runs += 1
-        for key in tokens:
-            tokens[key] += row.get(key) if isinstance(row.get(key), int) else 0
-        if isinstance(row.get("cost_usd"), int | float) or row["session"] not in last:
-            last[row["session"]] = row
-    usd, by_role, by_model = 0.0, {}, {}
-    for row in last.values():
-        cost = row.get("cost_usd")
-        if not isinstance(cost, int | float):
-            unknown += 1
-            continue
-        usd += cost
-        for split, key in ((by_role, "role"), (by_model, "model")):
-            name = str(row.get(key) or "unknown")
-            split[name] = round(split.get(name, 0.0) + cost, 4)
-    return {
-        "usd": round(usd, 4), "by_role": by_role, "by_model": by_model,
-        "runs": runs, "unknown": unknown, "tokens": tokens,
-    }  # fmt: skip
+    or a commit's copy of one (729), as `run_records.parse_costs()` parses it, plus its tokens."""
+    out = run_records.parse_costs(data)
+    rows = out.pop("rows")
+    out["tokens"] = {
+        key: sum(r[key] for r in rows if isinstance(r.get(key), int)) for key in USAGE_FIELDS
+    }
+    return out
 
 
 def check_line(folder: Path) -> str:

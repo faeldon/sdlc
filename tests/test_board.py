@@ -380,6 +380,39 @@ def test_the_cost_is_summed_as_the_factory_sums_it(repo) -> None:
 
 
 @pytest.mark.portable
+def test_the_costs_file_is_parsed_in_one_place(repo, monkeypatch) -> None:
+    """752 (2026-12-31-6): `runs/costs.jsonl`'s totals are parsed by `run_records.parse_costs()`,
+    and the board's `cost()` and the factory's `costs_of()` each build on it, adding only the
+    time and the tokens."""
+    data = (
+        b"".join(
+            json.dumps(r).encode() + b"\n"
+            for r in [
+                {"session": "s-1", "role": "builder", "cost_usd": 0.5, "duration_ms": 10, "in": 3},
+                {"session": "s-1", "role": "builder", "cost_usd": 0.75, "duration_ms": 20, "in": 4},
+                {"session": "s-2", "role": "code", "model": "haiku"},
+            ]
+        )
+        + b"{bad\n"
+    )
+    parsed = sdlc.run_records.parse_costs(data)
+    assert {k: parsed[k] for k in ("usd", "by_role", "by_model", "runs", "unknown")} == {
+        "usd": 0.75, "by_role": {"builder": 0.75}, "by_model": {"unknown": 0.75},
+        "runs": 3, "unknown": 2,
+    }  # fmt: skip
+    assert [r["session"] for r in parsed["rows"]] == ["s-1", "s-1", "s-2"]
+    folder = repo / ".sdlc" / "work" / "003-draft-export"
+    _write(folder / "runs" / "costs.jsonl", data.decode())
+    said = {"usd": 9.0, "by_role": {}, "by_model": {}, "runs": 1, "unknown": 0,
+            "rows": [{"session": "s", "duration_ms": 7, "in": 5}]}  # fmt: skip
+    for records in (sdlc.run_records, factory.run_records):
+        monkeypatch.setattr(records, "parse_costs", lambda data: dict(said))
+    mine, theirs = sdlc.run_records.cost(folder), factory.costs_of(data)
+    assert (mine["usd"], mine["duration_ms"]) == (9.0, 7), mine
+    assert (theirs["usd"], theirs["tokens"]["in"]) == (9.0, 5), theirs
+
+
+@pytest.mark.portable
 def test_a_cost_file_with_a_byte_that_wont_decode_reads(repo) -> None:
     """401 (2026-12-08-32): a line holding a byte that won't decode is an unknown line, in the
     board's copy and the factory's alike, and the card still reads."""

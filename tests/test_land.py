@@ -1973,18 +1973,32 @@ def test_a_filed_own_issue_is_an_issue_signal(tmp_path, closes) -> None:
 def _round(tree: Path, k: int, writes: dict[str, str], end: str = "done") -> None:
     """Patch round `k` on change `tree` at `stage: test`: its ask record as `cmd_patch` writes it,
     every untracked path outside the folder listed, then `writes` written and the round ended
-    `end`, its records as `_record_patch_end()` leaves them (733)."""
+    `end`, its records as `_record_patch_end()` leaves them (733): a person's `done` or `stop`, a
+    train's `train-stop` (`stop_train_round()`), or a paired upper round set `aside`
+    (`train._set_aside()`, 752)."""
     folder = _folder(tree)
     work = factory.work_rel(tree) + "/"
     there = factory._git_z(tree, "ls-files", "-z", "--others", "--exclude-standard") or []
     text = f"DIRECTION: R1\nBASE-TREE: {factory.worktree_tree(tree)}\n"
     text += "".join(f"UNTRACKED: {p}\n" for p in sorted(there) if not p.startswith(work))
+    if end in ("train-stop", "aside"):
+        text += "OPENED-BY: train 2026-12-31T00:00Z\n"
+    if end == "aside":
+        text += "PAIRED-BELOW: 009-low\n"
     ask = factory.patch_path(folder, k, "ask")
     ask.parent.mkdir(parents=True, exist_ok=True)
     factory._vouch(tree, folder, ask, text)
     ask.write_text(text, encoding="utf-8", newline="\n")
     for name, said in writes.items():
         (tree / name).write_text(said, encoding="utf-8", newline="\n")
+    if end == "train-stop":
+        assert factory.patch_round.stop_train_round(tree, folder, "put back") is None
+        assert factory.patch_state(tree, folder)["state"] == "stopped"
+        return
+    if end == "aside":
+        out, why = factory.train._set_aside(tree, folder, ["a.txt"])
+        assert out is not None, why
+        return
     ended = {"round": k, "next": end, "why": "red", "review": {"due": False}}
     assert factory.patch_round._record_patch_end(tree, folder, ended) is None
 
@@ -2012,18 +2026,84 @@ def test_a_stray_there_as_a_patch_round_opened_is_refused(tmp_path, capsys, when
 
 
 @needs_uv
-@pytest.mark.parametrize("first", ["done", "stop"])
+@pytest.mark.parametrize("first", ["done", "stop", "train-stop", "aside"])
 def test_a_file_an_earlier_patch_round_wrote_lands(tmp_path, capsys, first) -> None:
-    """733: a file an earlier patch round wrote, done or stopped, is still the rounds' own though
-    it is untracked as the next round opens: the landing commits it."""
+    """733: a file an earlier patch round wrote, done or stopped, a person's round or a train's
+    (752), is still the rounds' own though it is untracked as the next round opens: the landing
+    commits it. A round set aside wrote it when the tree its aside record names holds it, though
+    the set-aside removed it and it was put back by hand."""
     root = _repo(tmp_path)
     tree = _ready(root, "rounds", "rounds' one")
     _round(tree, 1, {"made.txt": "made\n"}, end=first)
+    if first == "aside":
+        assert not (tree / "made.txt").exists()
+        (tree / "made.txt").write_text("made\n", encoding="utf-8")
     _round(tree, 2, {"made.txt": "made again\n"})
     code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
     assert (code, out["state"]) == (0, "committed"), out
     assert _git(tree, "show", "HEAD:made.txt") == "made again"
     assert _git(tree, "status", "--porcelain") == ""
+
+
+@needs_uv
+@pytest.mark.parametrize("first", ["stop", "train-stop", "aside"])
+def test_a_file_added_after_a_round_ended_unfinished_is_refused(tmp_path, capsys, first) -> None:
+    """752: a file added to the worktree after a patch round stopped, a person's or a train's, or
+    was set aside, and before the next round opened, is refused by name at the landing once that
+    next round is done, in the words used for any other stray; what the stopped round wrote is
+    not."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "later", "later's one")
+    _round(tree, 1, {"made.txt": "made\n"}, end=first)
+    (tree / "scratch.txt").write_text("mine\n", encoding="utf-8")
+    _round(tree, 2, {"patched.txt": "said more\n"})
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (1, "refused"), out
+    said = "untracked outside the change's folder, not in the build's snapshot: scratch.txt"
+    assert out["refusals"][0] == said, out
+
+
+@needs_uv
+def test_a_stopped_round_with_no_snapshot_wrote_nothing(tmp_path, capsys) -> None:
+    """752: a round that stopped with no snapshot of its own, as one before this change did,
+    counts as having written nothing the landing can prove: its file is refused by name."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "unsnapped", "unsnapped's one")
+    _round(tree, 1, {"made.txt": "made\n"}, end="stop")
+    factory.patch_path(_folder(tree), 1, "snapshot").unlink()
+    _round(tree, 2, {"patched.txt": "said more\n"})
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (1, "refused"), out
+    said = "untracked outside the change's folder, not in the build's snapshot: made.txt"
+    assert out["refusals"][0] == said, out
+
+
+@pytest.mark.parametrize("first", ["stop", "train-stop"])
+def test_a_stopped_rounds_snapshot_makes_it_no_done_round(tmp_path, first) -> None:
+    """752: a stopped round's snapshot is written and vouched, yet the round reads as stopped,
+    in neither `done_patches()` nor `patch_snapshot()`."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "stopped", "stopped's one")
+    folder = _folder(tree)
+    _round(tree, 1, {"made.txt": "made\n"}, end=first)
+    snap = factory.patch_path(folder, 1, "snapshot")
+    assert factory.vouched(tree, folder, snap), snap
+    assert "made.txt" in (factory.read_snapshot_file(snap) or {})
+    assert factory.patch_state(tree, folder)["state"] == "stopped"
+    assert factory.done_patches(tree, folder) == set()
+    assert factory.landing.patch_snapshot(tree, folder) is None
+
+
+def test_a_stop_with_no_base_branch_is_recorded_alone(tmp_path, monkeypatch) -> None:
+    """752: with no base branch to snapshot against, a stop is still recorded, with no snapshot,
+    so the landing refuses what the round wrote rather than guesses."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "baseless", "baseless' one")
+    folder = _folder(tree)
+    monkeypatch.setattr(factory, "_base", lambda root: None)
+    _round(tree, 1, {"made.txt": "made\n"}, end="stop")
+    assert factory.patch_state(tree, folder)["state"] == "stopped"
+    assert not factory.patch_path(folder, 1, "snapshot").exists()
 
 
 @needs_uv
