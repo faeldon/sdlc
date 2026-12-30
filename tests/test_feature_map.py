@@ -39,6 +39,7 @@ TRAILER_WRITERS = (
     "scripts/metrics.py",
     "scripts/sdlc.py",
     "scripts/closing.py",
+    "scripts/land_change.py",
     "scripts/land_record.py",
 )
 COLUMN_RE = re.compile(r'\{ key: "[a-z-]+", label: "([^"]+)"')

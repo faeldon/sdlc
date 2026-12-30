@@ -13,6 +13,7 @@ import pytest
 import test_pull_request as pr
 
 sdlc, closing = pr.sdlc, pr.sdlc.closing
+land_change = pr.sdlc.land_change
 fake, remote = pr.fake, pr.remote  # the fixtures, whose fake `gh` reads the bare remote
 _git = pr._git
 LOCAL = ""  # no tracker: changes numbered by the counter, and landed here
@@ -558,7 +559,7 @@ def test_a_pull_request_a_teammate_pushed_to_is_still_the_change_s(
     assert _kept(second) == before
 
 
-@pytest.mark.skipif(not hasattr(closing, "_sort_fixups"), reason="needs 533, which folds them")
+@pytest.mark.skipif(not hasattr(land_change, "_sort_fixups"), reason="needs 533, which folds them")
 @pytest.mark.parametrize("linked", [True, False])
 def test_a_teammate_s_commit_is_folded_from_here_too(
     tmp_path, fake, remote, capsys, monkeypatch, linked

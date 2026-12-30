@@ -22,6 +22,7 @@ pytestmark = pytest.mark.usefixtures("as_the_person")
 
 fake, remote = pr.fake, pr.remote  # the fake `gh`, and the bare remote
 sdlc, closing = pr.sdlc, pr.sdlc.closing
+land_change = pr.sdlc.land_change
 DIRECT_ROLE = 'direct = "write"\n'
 factory, landing = lp.factory, lp.factory.landing
 AUTO_OFF = "[land]\nauto = false\n"
@@ -34,7 +35,7 @@ def _in_process(monkeypatch, as_the_person) -> None:
 
 def _pr_check(root, capsys) -> dict:
     capsys.readouterr()
-    closing.cmd_pr_check(root)
+    land_change.cmd_pr_check(root)
     return json.loads(capsys.readouterr().out)
 
 
@@ -81,14 +82,14 @@ def test_pr_check_reads_no_role_with_the_key_unset(tmp_path, fake, remote, capsy
     prerequisites and exit are as they were."""
     root = pr._repo(tmp_path)
     capsys.readouterr()
-    code = closing.cmd_pr_check(root)
+    code = land_change.cmd_pr_check(root)
     out = json.loads(capsys.readouterr().out)
     assert out["direct"] is None and not _permission_reads(fake), out
     (root / ".sdlc" / "config.toml").write_text(pr.PR + DIRECT_ROLE, encoding="utf-8")
     pr._git(root, "commit", "-q", "-am", "owners land directly")
     pr._git(root, "push", "-q", "origin", "main")
     capsys.readouterr()
-    again = closing.cmd_pr_check(root)
+    again = land_change.cmd_pr_check(root)
     said = json.loads(capsys.readouterr().out)
     assert again == code and said["prerequisites"] == out["prerequisites"], said
     assert said["direct"]["offered"] is True and len(_permission_reads(fake)) == 1, said
@@ -534,7 +535,7 @@ def _stopped_after_the_push(root, capsys, monkeypatch) -> None:
     and before the train hears."""
     reading = _at_close(root, capsys)
     with monkeypatch.context() as m:
-        m.setattr(lp.sdlc.closing, "_finish_direct", lambda c: (_ for _ in ()).throw(Stopped()))
+        m.setattr(lp.sdlc.land_change, "_finish_direct", lambda c: (_ for _ in ()).throw(Stopped()))
         with pytest.raises(Stopped):
             lp._close(reading, capsys)
     assert lp._git(remote_of(root), "log", "-1", "--format=%s", "main") == "Close 001-aa"

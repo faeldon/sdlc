@@ -551,7 +551,7 @@ def test_pr_register_plans_once_with_no_clash(tmp_path, monkeypatch, clash) -> N
         return real(main, intent, held, when)
 
     monkeypatch.setattr(sdlc.closing, "register_plan", spy)
-    plan, renamed = sdlc.closing._pr_register(c, at)
+    plan, renamed = sdlc.land_change._pr_register(c, at)
     assert len(calls) == (2 if clash else 1), calls
     assert bool(renamed) == clash, renamed
     monkeypatch.setattr(sdlc.closing, "register_plan", real)

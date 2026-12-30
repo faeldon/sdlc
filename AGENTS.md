@@ -73,17 +73,18 @@ block by block (`doc_units()`). REFERENCE.md, *The docs* and *Templates*.
 
 **Modules loaded by path.** The trackers and every other module in `scripts/` are loaded by path,
 never imported: `uv run --script` and the tests put different directories on `sys.path`. `retro.py`,
-`board.py` (loaded only when `board` runs), `closing.py`, `land_release.py`, `land_record.py`,
-`updates.py`, `ci_reading.py`, `pr_reading.py`, `upstream.py`, `pull_review.py`, `register_file.py`
-and `register_github.py` are bound to a live view of `sdlc.py`'s globals and call what they share
-as `sdlc.<name>`, so a test's stand-in reaches them; the factory's modules are bound the same way
-to `factory.py`'s, as `factory.<name>`. `metrics.py`, `indicators.py` and `run_records.py` are
-pure: no subprocess and no import of `sdlc.py`. `run_records.py` is the one reader of a factory
-run's records, loaded by both scripts (*The factory*, below). `closing.py`, `land_release.py`,
-`land_record.py` (a release's and a record's landing through a pull request, reading close's as
-`sdlc.closing.<name>`, 690), `landing.py` and `train.py` are apart so `[review] sensitive` can name
-them: a function lives there when it is that job's named entry, or only code there calls it
-(`tests/test_modules.py`). Each module's docstring is its contract.
+`board.py` (loaded only when `board` runs), `closing.py`, `land_change.py`, `land_release.py`,
+`land_record.py`, `updates.py`, `ci_reading.py`, `pr_reading.py`, `upstream.py`, `pull_review.py`,
+`register_file.py` and `register_github.py` are bound to a live view of `sdlc.py`'s globals and
+call what they share as `sdlc.<name>`, so a test's stand-in reaches them; the factory's modules are
+bound the same way to `factory.py`'s, as `factory.<name>`. `metrics.py`, `indicators.py` and
+`run_records.py` are pure: no subprocess and no import of `sdlc.py`. `run_records.py` is the one
+reader of a factory run's records, loaded by both scripts (*The factory*, below). `closing.py`,
+`land_change.py`, `land_release.py`, `land_record.py` (a change's, a release's and a record's
+landing through a pull request, reading close's as `sdlc.closing.<name>`, 690, 726), `landing.py`
+and `train.py` are apart so `[review] sensitive` can name them: a function lives there when it is
+that job's named entry, or only code there calls it (`tests/test_modules.py`). Each module's
+docstring is its contract.
 
 **The base branch: `git.base`.** `main` in this file means the base branch a host names in
 `[git] base`, or that `_resolve_trunk()` detects (`main`, else `origin/HEAD`'s branch). The code
@@ -166,25 +167,25 @@ deploy is the one host command close runs for a landed change (`_step_deploy()`,
 commands from a change's worktree to the change's own (`_own_script()`): CONTRIBUTING.md, *When a
 change lands*.
 
-**Landing through a pull request: `_close_pr()`,** where the base branch's `[git] land` is `"pr"`
-(`_through_pr()`, read as the deploy is). Close pushes the change's own branch and opens a pull
-request through the tracker's `propose()`; a later run, by `run_records.proposal_state()`, waits,
-brings the branch up to date, or finishes it once GitHub merged it by rebase, committing and pushing
-nothing. The plugin never merges one, and close never approves or reviews one: only
-`/sdlc:review-pr` posts a review, on a teammate's (`pull_review.py`). A teammate's plain commits are
-folded in only behind a yes naming each (`_folded()`), and anything else on the branch is refused.
-While it waits, the `Close` commit is only on the remote branch and under `PROPOSED_REF`, never on
-the local branch, whose folder every reader needs; `PROPOSALS` says how far close got, and close
-decides from it and its own reading alone, while `status` and the board also say what GitHub says
-now (`proposal_said()`, `scripts/pr_reading.py`). `sdlc.py checkout` rebuilds that record on
-another machine (`cmd_checkout()`). One yes covers the later runs unless what it named changed
-(`_covered()`, `_question()`). A factory train proposes this way, one change at a time
-(`landing._pr_propose()`). Where the base branch's `[git] direct` names a role the account holds,
-close also offers `yes, land it directly` (682, `_land_direct()`): its `Close` recorded as `direct`
-in `PROPOSALS`, pushed unforced to the base branch, then finished as a merged one is. A train begun
-on the landing's `yes, land directly` closes each change it didn't add through that way instead
-(686, `landing._direct_close()`), handing close the key its `--check` printed.
-REFERENCE.md, *Landing through a pull request*; `closing.py`'s docstring.
+**Landing through a pull request: `_close_pr()`,** in `scripts/land_change.py` (726), where the base
+branch's `[git] land` is `"pr"` (`_through_pr()`, read as the deploy is). Close pushes the change's
+own branch and opens a pull request through the tracker's `propose()`; a later run, by
+`run_records.proposal_state()`, waits, brings the branch up to date, or finishes it once GitHub
+merged it by rebase, committing and pushing nothing. The plugin never merges one, and close never
+approves or reviews one: only `/sdlc:review-pr` posts a review, on a teammate's (`pull_review.py`).
+A teammate's plain commits are folded in only behind a yes naming each (`_folded()`), and anything
+else on the branch is refused. While it waits, the `Close` commit is only on the remote branch and
+under `PROPOSED_REF`, never on the local branch, whose folder every reader needs; `PROPOSALS` says
+how far close got, and close decides from it and its own reading alone, while `status` and the board
+also say what GitHub says now (`proposal_said()`, `scripts/pr_reading.py`). `sdlc.py checkout`
+rebuilds that record on another machine (`cmd_checkout()`). One yes covers the later runs unless
+what it named changed (`_covered()`, `_question()`). A factory train proposes this way, one change
+at a time (`landing._pr_propose()`). Where the base branch's `[git] direct` names a role the account
+holds, close also offers `yes, land it directly` (682, `_land_direct()`): its `Close` recorded as
+`direct` in `PROPOSALS`, pushed unforced to the base branch, then finished as a merged one is. A
+train begun on the landing's `yes, land directly` closes each change it didn't add through that way
+instead (686, `landing._direct_close()`), handing close the key its `--check` printed. REFERENCE.md,
+*Landing through a pull request*; `land_change.py`'s docstring.
 
 **A train patches in place** (581), bar autopilot's, halting on a fourth round, a loop or new terms;
 a marshal's `FAULT` proving two changes patches both as paired rounds, gated once at the tip (614).
@@ -406,12 +407,12 @@ Changing a skill or the script usually means satisfying these, so know them befo
   must run its script's `config` and name the config keys listed in `READS_CONFIG`.
 - **Only the named steps push** (`tests/test_skills.py::test_only_the_named_steps_push`): no skill
   has a `push` rule or runs `git push`; the core's two git pushes are in `closing.py`, and
-  `land_release.py` and `land_record.py` reach them as `sdlc.closing.<name>`. `_push()`,
-  never forced, is called only by `cmd_publish`, and through `_push_plan()` by `cmd_close`,
-  `cmd_release` and, for the tags of a release its pull request landed, release's `_push_tags()`, so
-  each pushes only when `git.push` names it, behind the question it already asks; and by
-  `_push_direct()`, called only by `_land_direct()`, which pushes a direct landing's `Close` to
-  `refs/heads/<base>` alone whatever `git.push` says, behind close's own answer `yes, land it
+  `land_change.py`, `land_release.py` and `land_record.py` reach them as `sdlc.closing.<name>`.
+  `_push()`, never forced, is called only by `cmd_publish`, and through `_push_plan()` by
+  `cmd_close`, `cmd_release` and, for the tags of a release its pull request landed, release's
+  `_push_tags()`, so each pushes only when `git.push` names it, behind the question it already asks;
+  and by `_push_direct()`, called only by `_land_direct()`, which pushes a direct landing's `Close`
+  to `refs/heads/<base>` alone whatever `git.push` says, behind close's own answer `yes, land it
   directly` (682), or a factory train's `yes, land directly`, which approves one such push for each
   change in its batch (686). `_push_change()`, the one forced push, is called only for what lands,
   or was proposed, through a pull request: by close's `_propose()`, for the change's own branch

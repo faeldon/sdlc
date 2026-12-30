@@ -6404,7 +6404,7 @@ def cli_deployed(root: Path, home: Path, args) -> int:
     ),
 )
 def cli_pr_check(root: Path, home: Path, args) -> int:
-    return closing.cmd_pr_check(root, setup=args.setup)
+    return land_change.cmd_pr_check(root, setup=args.setup)
 
 
 def _vouch(root: Path, folder: Path, path: Path, text: str) -> None:
@@ -12003,6 +12003,22 @@ def _load_closing():
 
 
 closing = _load_closing()
+
+
+def _load_land_change():
+    """`scripts/land_change.py`, a change's landing through a pull request (527) and its direct
+    landing (682), bound like closing: apart so `[review] sensitive` can name it without naming
+    close."""
+    spec = importlib.util.spec_from_file_location(
+        "sdlc_land_change", PLUGIN_DIR / "scripts" / "land_change.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.sdlc = _Names(globals())
+    return mod
+
+
+land_change = _load_land_change()
 
 
 def _load_land_release():

@@ -17,6 +17,7 @@ import pytest
 import test_pull_request as pr
 
 sdlc, closing = pr.sdlc, pr.sdlc.closing
+land_change = pr.sdlc.land_change
 LIFECYCLE = sdlc.run_records.PROPOSAL_LIFECYCLE
 STATES = lifecycles.states(LIFECYCLE)
 NAME = "001-thing"
@@ -42,7 +43,7 @@ def host(tmp_path, fake, capsys, monkeypatch) -> Callable[[str | None, str | Non
             # 682: the `Close` pushed to the base, and the finish stopped before its first step.
             pr._shipped(root)
             with monkeypatch.context() as m:
-                m.setattr(closing, "_finish_direct", _stopped)
+                m.setattr(land_change, "_finish_direct", _stopped)
                 with suppress(Stepped):
                     _direct(root, capsys, monkeypatch)
             return root
@@ -101,7 +102,7 @@ def _state(root: Path) -> str | None:
     tip = pr._git(root, "ls-remote", "origin", "refs/heads/main").split()[0]
     there = pr._git(root, "ls-remote", "origin", f"refs/heads/{NAME}").split()
     ours = (entry["close"], entry.get("folded") or entry.get("pushed"))
-    moved = (tip, at) != (entry["base"], entry["commit"]) or closing._unfinished(entry)
+    moved = (tip, at) != (entry["base"], entry["commit"]) or land_change._unfinished(entry)
     moved = moved or bool(there) and there[0] not in ours
     return sdlc.run_records.proposal_state(entry, said.get("state"), moved)
 
@@ -200,7 +201,7 @@ def _step(root: Path, state, capsys, monkeypatch) -> str | None:
 
     with monkeypatch.context() as m, suppress(Stepped):
         for name in ("_propose", "_wait", "_finish", "_say_closed", "_resume_direct"):
-            m.setattr(closing, name, stop(name))
+            m.setattr(pr._owner(name), name, stop(name))
         pr._close(root, "001", capsys, monkeypatch)
     return went[0] if went else None
 
@@ -254,7 +255,7 @@ def _covers(root: Path, state, capsys, monkeypatch) -> tuple[bool, bool]:
     c = closing._close_target(root, root, "001", True, False)
     c.entry, c.state = sdlc.proposals(root).get(NAME), state
     c.shown = {"deploy": None, "cleanup": None}
-    return closing._covered(c, True), closing._covered(c, False)
+    return land_change._covered(c, True), land_change._covered(c, False)
 
 
 def _withdrawn(root: Path, state, capsys, monkeypatch) -> tuple[bool, bool]:
@@ -269,7 +270,7 @@ def _withdrawn(root: Path, state, capsys, monkeypatch) -> tuple[bool, bool]:
         m.setattr(sdlc, "tracker", lambda *_: found)
         m.setattr(closing, "_checkout_refusals", lambda c: False)
         m.setattr(closing, "_close_here", lambda c: went.append(c) or 0)
-        closing._close_dropped(c)
+        land_change._close_dropped(c)
     return bool(went), any("withdraw" in ask for ask in asked)
 
 
@@ -277,7 +278,7 @@ def _moving(root: Path, state, capsys, monkeypatch) -> bool:
     """Whether the preview says that the run moves the base branch, the remote's being ahead."""
     c = closing._close_target(root, root, "001", True, False)
     c.state, c.tip, c.remote = state, "0" * 40, "origin"
-    return any("moves to origin's" in line for line in closing._base_moves(c))
+    return any("moves to origin's" in line for line in land_change._base_moves(c))
 
 
 def _told_landed(root: Path, state, capsys, monkeypatch) -> bool:
@@ -335,25 +336,25 @@ READERS = {
         None: False, "proposed": True, "stale": True, "merged": True, "closed": True,
         "direct": True,
     }),
-    "closing._close_pr": (_step, {
+    "land_change._close_pr": (_step, {
         None: "_propose", "proposed": "_wait", "stale": "_propose", "merged": "_finish",
         "closed": "_say_closed", "direct": "_resume_direct",
     }),
-    "closing._check_pr": (_checked, {
+    "land_change._check_pr": (_checked, {
         None: (True, PROPOSING), "proposed": (False, []), "stale": (False, PROPOSING),
         "merged": (False, FINISHING), "closed": (False, []), "direct": (False, FINISHING),
     }),
-    "closing._covered": (_covers, {
+    "land_change._covered": (_covers, {
         None: (False, False), "proposed": (True, True), "stale": (True, False),
         "merged": (True, True), "closed": (True, True), "direct": (False, False),
     }),
     # Whether the drop goes on, and withdraws first: one with no record may still have one open.
     # One landing directly is no drop (682).
-    "closing._close_dropped": (_withdrawn, {
+    "land_change._close_dropped": (_withdrawn, {
         None: (True, True), "proposed": (True, True), "stale": (True, True),
         "merged": (False, False), "closed": (True, False), "direct": (False, False),
     }),
-    "closing._base_moves": (_moving, {
+    "land_change._base_moves": (_moving, {
         None: True, "proposed": False, "stale": True, "merged": True, "closed": True,
         "direct": True,
     }),
@@ -383,7 +384,7 @@ ASKED = {"proposals", "proposal_state", "proposal_said", "_undroppable", "_throu
 def _reads(module: str, fn: ast.AST) -> bool:
     """Whether a function reads a proposal's state: it calls one of the readers `ASKED` names,
     takes a `proposal` key, or, in close, reads the state it works on (`c.state`)."""
-    states = module == "closing" and any(
+    states = module in ("closing", "land_change") and any(
         isinstance(n, ast.Attribute) and n.attr == "state" and isinstance(n.ctx, ast.Load)
         for n in ast.walk(fn)
     )
@@ -413,7 +414,7 @@ def test_every_reader_says_what_its_cell_does(host, capsys, monkeypatch, state, 
     root = host(state, way)
     before, readers = _kept(root), dict(READERS)
     if way == "fixup":
-        readers["closing._check_pr"] = (_checked, {"stale": (True, ["fold", *PROPOSING])})
+        readers["land_change._check_pr"] = (_checked, {"stale": (True, ["fold", *PROPOSING])})
     wrong = lifecycles.wrong_cells(
         readers, state, lambda ask: ask(root, state, capsys, monkeypatch)
     )

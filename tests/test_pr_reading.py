@@ -494,8 +494,9 @@ def test_the_record_stays_close_s(proposed, fake, capsys, monkeypatch) -> None:
     before = record.read_bytes()
     _line(proposed, capsys, monkeypatch)
     assert record.read_bytes() == before
-    closing = (pr.ROOT / "scripts" / "closing.py").read_text(encoding="utf-8")
-    assert not [w for w in ("pr_reading", "PR_CACHE", CACHE) if w in closing]
+    for name in ("closing.py", "land_change.py"):
+        closing = (pr.ROOT / "scripts" / name).read_text(encoding="utf-8")
+        assert not [w for w in ("pr_reading", "PR_CACHE", CACHE) if w in closing], name
     was = _views(fake)
     _aged(proposed, 60)
     _entry_seen(proposed, at=datetime.now(UTC).isoformat(timespec="seconds"))

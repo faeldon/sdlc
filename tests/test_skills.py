@@ -793,7 +793,7 @@ def test_a_pull_request_s_question_is_the_script_s() -> None:
     assert "its `preview` as the `preview`" in wait
     assert "Only when its `asks` is `false` is there nothing to ask" in wait
     # Worded once, by the script: every kind it asks, none of them in the skill.
-    body = _function((ROOT / "scripts" / "closing.py").read_text(encoding="utf-8"), "_question")
+    body = _function((ROOT / "scripts" / "land_change.py").read_text(encoding="utf-8"), "_question")
     for start in ("Propose {b}:", "Propose {b} again:", "Keep {b} waiting", "Finish {b}, merged"):
         assert start in body
         assert start.replace("{b}", "NNN-slug") not in text + side
@@ -927,7 +927,9 @@ def _function(source: str, name: str) -> str:
     return _bodies(source)[name]
 
 
-CORE_SOURCES = ("sdlc.py", "retro.py", "closing.py", "land_release.py", "land_record.py")
+CORE_SOURCES = (
+    "sdlc.py", "retro.py", "closing.py", "land_change.py", "land_release.py", "land_record.py",
+)  # fmt: skip
 # A git call naming push: `_git(home, "push", …)`, `_git_err(…)`, or a `["git", …]` list.
 GIT_PUSH = re.compile(r'_git\w*\(\s*\w+,\s*"push"|\["git",[^\]]*"push"')
 
@@ -987,15 +989,15 @@ def _callers_of(sources: list[str], callee: str) -> set[str]:
 @pytest.mark.parametrize(
     "said, planted",
     [
-        ("pushes in the core", ("\ndef _say_next(", '\ndef _other(home):\n    '
-                                '_git(home, "push", "origin", "x")\n\n\ndef _say_next(')),
+        ("pushes in the core", ("\ndef _push_plan(", '\ndef _other(home):\n    '
+                                '_git(home, "push", "origin", "x")\n\n\ndef _push_plan(')),
         ("without its lease", (LEASE, '"--force"')),
         ("without its lease", (LEASE, 'f"--force-with-lease={ref}"')),
         ("without its lease", (LEASE, '"--force-with-lease"')),
         ("without its lease", (LEASE, LEASE + ', "-f"')),
         ("_push() forces", ('"push", "-q", remote, ref]', '"push", "-q", "--force", remote, ref]')),
-        ("is called by", ("\ndef _wait(c: _Close) -> int:\n",
-                          "\ndef _wait(c: _Close) -> int:\n    _push_change()\n")),
+        ("is called by", ("\ndef _step_cleanup(c: _Close) -> None:\n",
+                          "\ndef _step_cleanup(c: _Close) -> None:\n    _push_change()\n")),
     ],
 )  # fmt: skip
 def test_the_push_guard_reaches_closing_py(said, planted) -> None:
@@ -1026,11 +1028,17 @@ THIRD_PUSH = '\ndef _other(h):\n    sdlc._git(h, "push", "o", "x")\n\n'
         ("land_record.py", "is called by",
          ("\ndef _wait_record(r: _RecordPr) -> int:\n",
           "\ndef _wait_record(r: _RecordPr) -> int:\n    sdlc.closing._push_change()\n")),
+        ("land_change.py", "pushes in the core",
+         ("\ndef _say_next(", THIRD_PUSH + "\ndef _say_next(")),
+        ("land_change.py", "is called by",
+         ("\ndef _wait(c: sdlc.closing._Close) -> int:\n",
+          "\ndef _wait(c: sdlc.closing._Close) -> int:\n    sdlc.closing._push_change()\n")),
     ],
 )  # fmt: skip
 def test_the_push_guard_reaches_the_landing_modules(name, said, planted) -> None:
-    """690: the push guard reads `land_release.py` and `land_record.py` too, and fails on a third
-    push planted in either, or on another caller there of the forced one."""
+    """690: the push guard reads `land_release.py` and `land_record.py` too, and (726)
+    `land_change.py`, and fails on a third push planted in any, or on another caller there of the
+    forced one."""
     assert name in CORE_SOURCES and _push_faults(_core_sources()) == []
     sources = _core_sources()
     at = CORE_SOURCES.index(name)

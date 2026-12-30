@@ -13,6 +13,7 @@ import pytest
 import test_pull_request as pr
 
 sdlc, closing = pr.sdlc, pr.sdlc.closing
+land_change = pr.sdlc.land_change
 fake, remote = pr.fake, pr.remote  # its fixtures: the fake `gh`, and the bare remote
 NAME = "001-thing"
 DIRECT = pr.PR + 'direct = "write"\n'
@@ -293,7 +294,7 @@ def test_a_commit_added_while_the_run_reads_is_refused_under_the_lock(
     root = pr._repo(tmp_path, DIRECT)
     tree, branch = pr._shipped(root)
     _, shown = _check(root, capsys, monkeypatch)
-    reads = closing._landing_refusals
+    reads = land_change._landing_refusals
 
     def late(c):
         (tree / "late.txt").write_text("late\n", encoding="utf-8")
@@ -301,7 +302,7 @@ def test_a_commit_added_while_the_run_reads_is_refused_under_the_lock(
         pr._git(tree, "commit", "-q", "-m", "Unreviewed")
         return reads(c)
 
-    monkeypatch.setattr(closing, "_landing_refusals", late)
+    monkeypatch.setattr(land_change, "_landing_refusals", late)
     there = pr._refs(remote)
     code, out = pr._close(
         root, "001", capsys, monkeypatch, way="direct", approved=shown["direct"]["approves"]
@@ -472,7 +473,7 @@ def test_a_stop_between_the_push_and_the_finish_resumes_as_direct(
     root = pr._repo(tmp_path, DIRECT)
     tree, branch = pr._shipped(root)
     with monkeypatch.context() as m:
-        m.setattr(closing, "_finish_direct", lambda c: (_ for _ in ()).throw(Stopped()))
+        m.setattr(land_change, "_finish_direct", lambda c: (_ for _ in ()).throw(Stopped()))
         with pytest.raises(Stopped):
             _direct(root, capsys, monkeypatch)
     assert pr._line(remote, "main")[0] == f"Close {branch}" and tree.exists()

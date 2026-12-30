@@ -4,9 +4,10 @@ open into the base branch, for `status` and the board.
 Read through the tracker's optional `proposal()` and `open_proposals()`, never by core calling a
 service, and only where `[git] land` is `"pr"` (`reader()`). A proposed change is a shipped one here
 whose entry in close's record, `sdlc.PROPOSALS`, names its pull request. That record stays close's:
-nothing here writes it, and `closing.py` never reads a reading made here, only its own. The listing
-is one more reading, under the key `LISTING`, of the newest `PR_LIMIT` open into the base; which of
-them are a teammate's change, and what is said of each, is `sdlc.remote_proposals()`'s.
+nothing here writes it, and `closing.py`, like `land_change.py`, never reads a reading made here,
+only its own. The listing is one more reading, under the key `LISTING`, of the newest `PR_LIMIT`
+open into the base; which of them are a teammate's change, and what is said of each, is
+`sdlc.remote_proposals()`'s.
 
 Each reading is kept in `sdlc-pull-requests.json` in the git common dir (`PR_CACHE`), state like the
 CI cache, never in a tree: per change, the pull request's `number`, the `pushed` head the record

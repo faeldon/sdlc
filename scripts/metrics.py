@@ -237,7 +237,7 @@ the base's first-parent line, so a reader counts back past them rather than trus
 rewrote. That commit's author date is when the change was proposed, where its spans end, and its
 committer date when it landed. A change landed directly where its base branch takes pull requests
 (682) says `Sdlc-LandedVia: way=direct`, with nothing to count: its `Close` sits right on its
-`Sdlc-Base:`. A line without it, every local close, landed here. Written by `closing.py`, not a
+`Sdlc-Base:`. A line without it, every local close, landed here. Written by `land_change.py`, not a
 function here, and read back as the dict `landedvia`.
 
 `Sdlc-Landed: by=<who>` has three values, each kept apart from the others: `person`, whose yes

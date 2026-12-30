@@ -806,7 +806,7 @@ RUN_IN_EVERY_STAGE = {
 # it says there what it makes of it.
 NAMES = {
     ("dropped", "plan spike design build test ship shipped"): (
-        "closing._close_pr closing._close_steps closing._landed_drop closing._machine_line "
+        "land_change._close_pr closing._close_steps land_change._landed_drop closing._machine_line "
         "closing._spec_trailer closing._use_lines closing._step_verify closing.measure_change "
         "factory._open_names holding.dep_states holding.waits_on landing.released_by "
         "machine_pool.gate_dependents retro._intent_follow sdlc._change_record "
@@ -873,9 +873,9 @@ def _is_stage(module: str, node: ast.AST) -> bool:
         name = getattr(n, "id", getattr(n, "attr", None))
         if isinstance(n, ast.Constant) and n.value == "stage" or name == "stage":
             return True
-        if name == "_stage" and module in ("sdlc", "board", "closing", "retro"):
+        if name == "_stage" and module in ("sdlc", "board", "closing", "land_change", "retro"):
             return True
-        if name == "kind" and module == "closing":
+        if name == "kind" and module in ("closing", "land_change"):
             return True
     return False
 
@@ -894,8 +894,8 @@ def _reads(module: str, fn: ast.AST) -> bool:
         or isinstance(n, ast.Call) and any(
             isinstance(a, ast.Constant) and a.value == "stage" for a in n.args)
         for n in loads if not isinstance(n, ast.Attribute)
-    ) or any(isinstance(n, ast.Attribute) and n.attr == "kind" and module == "closing"
-             for n in loads)  # fmt: skip
+    ) or any(isinstance(n, ast.Attribute) and n.attr == "kind"
+             and module in ("closing", "land_change") for n in loads)  # fmt: skip
     return module != "metrics" and (taken or asked)
 
 

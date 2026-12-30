@@ -1123,7 +1123,7 @@ def test_a_drop_stopped_anywhere_keeps_its_commits(
     tree, branch = _dropped(root, capsys)
     _overflowing(root, tree, branch, monkeypatch)
     tip = _tip(root, branch)
-    whole = getattr(closing, stop)
+    whole = getattr(pr._owner(stop), stop)
 
     def killed(c):
         if not before:
@@ -1131,7 +1131,7 @@ def test_a_drop_stopped_anywhere_keeps_its_commits(
         raise Stopped
 
     with monkeypatch.context() as m, pytest.raises(Stopped):
-        m.setattr(closing, stop, killed)
+        m.setattr(pr._owner(stop), stop, killed)
         pr._close(root, "001", capsys, monkeypatch)
     kept = sdlc._git(root, "rev-parse", "-q", "--verify", f"refs/sdlc/dropped/{branch}")
     assert tip in (_tip(root, branch), kept)

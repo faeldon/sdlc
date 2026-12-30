@@ -4121,7 +4121,7 @@ def test_a_named_check_passes_only_when_read_passing_on_the_pushed_head(answer, 
     """708 R6: each named check's state on the commit close pushed, and `passed` only when every
     one is `passing`: `missing`, `unknown`, an unread pull request, a head that moved or a
     tracker giving no `check_runs` never makes it."""
-    assert sdlc.closing.pr_gate(["check", "lint"], answer, PUSHED) == (states, gate)
+    assert sdlc.land_change.pr_gate(["check", "lint"], answer, PUSHED) == (states, gate)
 
 
 @pytest.mark.portable
@@ -4142,7 +4142,7 @@ def test_a_named_check_passes_only_when_read_passing_on_the_pushed_head(answer, 
 def test_a_named_check_s_link_is_reported_only_on_the_pushed_head(answer, links) -> None:
     """688: close's `pr_check_links` are the tracker's `check_links` for the named checks alone,
     each a text, and none unless the pull request was read on the commit close pushed."""
-    assert sdlc.closing.pr_check_links(["check", "lint"], answer, PUSHED) == links
+    assert sdlc.land_change.pr_check_links(["check", "lint"], answer, PUSHED) == links
 
 
 @pytest.mark.portable

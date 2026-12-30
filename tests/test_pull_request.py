@@ -31,6 +31,13 @@ def _load():
 sdlc = _load()
 board = sdlc._load_board()
 
+
+def _owner(name: str):
+    """The module that defines `name`: close's, or (726) a change's landing's, for a stand-in
+    whose name a test is given."""
+    return sdlc.land_change if hasattr(sdlc.land_change, name) else sdlc.closing
+
+
 GITHUB = '[archive]\ntarget = "github"\n'
 PR = GITHUB + '[git]\nland = "pr"\n'
 
@@ -112,7 +119,7 @@ def test_a_remote_tip_is_read_from_its_exact_ref(tmp_path) -> None:
     close = sdlc.closing._Close.__new__(sdlc.closing._Close)
     close.main, close.remote = root, "origin"
     assert sdlc.closing._remote_tip(close, "main") == (ours, None)
-    line, tip = sdlc.closing._base_line(root, "main", "origin")
+    line, tip = sdlc.land_change._base_line(root, "main", "origin")
     assert (line["state"], tip) == ("met", ours), line
 
 
@@ -1172,9 +1179,9 @@ CREDIT = [
 def test_each_author_is_credited_once(message, authors, said) -> None:
     """533 R7: a line each, in the message's own trailer block or a new one, and never for the
     change's own author or one the message credits already, when it stays as it is."""
-    out = sdlc.closing._credited(message, "me@x.org", authors)
+    out = sdlc.land_change._credited(message, "me@x.org", authors)
     assert out == (message if said is None else said)
-    assert sdlc.closing._credited(out, "me@x.org", authors) == out, "twice is once"
+    assert sdlc.land_change._credited(out, "me@x.org", authors) == out, "twice is once"
 
 
 @pytest.mark.portable
@@ -1191,7 +1198,7 @@ def test_each_author_is_credited_once(message, authors, said) -> None:
 def test_no_credit_names_an_agent(name, email) -> None:
     """533 R8: each kind of agent gets no line, a person beside it does, and so does a person who
     shares its name."""
-    credited = sdlc.closing._credited
+    credited = sdlc.land_change._credited
     assert credited("Fix it\n", "me@x.org", [(name, email)]) == "Fix it\n"
     people = [(name, email), ("Claude", "claude@x.org")]
     assert credited("Fix it\n", "me@x.org", people) == (
@@ -1213,7 +1220,7 @@ def test_a_rerun_resumes_from_any_stop(
     made is the one that goes, never made and pushed a second time."""
     root = _repo(tmp_path)
     _, branch = _shipped(root, held=ENTRY.format(id="2026-12-01-1", title="Held"))
-    whole = getattr(sdlc.closing, stop)
+    whole = getattr(_owner(stop), stop)
 
     def killed(*args, **more):
         if not before:
@@ -1221,7 +1228,7 @@ def test_a_rerun_resumes_from_any_stop(
         raise Stopped
 
     with monkeypatch.context() as m:
-        m.setattr(sdlc.closing, stop, killed)
+        m.setattr(_owner(stop), stop, killed)
         m.setenv("GIT_COMMITTER_DATE", "2026-12-01T10:00:00+00:00")  # the rerun's clock is later
         with pytest.raises(Stopped):
             _close(root, "001", capsys, monkeypatch)
@@ -1715,7 +1722,7 @@ def test_a_finish_stopped_at_any_step_runs_the_deploy_once(
     root = _repo(tmp_path, DEPLOY)
     _, branch = _proposed(root, capsys, monkeypatch)
     _merge(tmp_path, remote, fake, branch)
-    whole = getattr(sdlc.closing, stop)
+    whole = getattr(_owner(stop), stop)
 
     def killed(*args):
         if not before:
@@ -1723,7 +1730,7 @@ def test_a_finish_stopped_at_any_step_runs_the_deploy_once(
         raise Stopped
 
     with monkeypatch.context() as m:
-        m.setattr(sdlc.closing, stop, killed)
+        m.setattr(_owner(stop), stop, killed)
         with pytest.raises(Stopped):
             _close(root, "001", capsys, monkeypatch)
     code, out = _close(root, "001", capsys, monkeypatch)
@@ -1806,14 +1813,14 @@ def test_a_commit_made_while_it_finishes_is_never_lost(
     root = _repo(tmp_path)
     tree, branch = _proposed(root, capsys, monkeypatch)
     _merge(tmp_path, remote, fake, branch)
-    whole, made = sdlc.closing._step_take_base, []
+    whole, made = sdlc.land_change._step_take_base, []
 
     def late(c):
         made.append(_more(tree))
         return whole(c)
 
     with monkeypatch.context() as m:
-        m.setattr(sdlc.closing, "_step_take_base", late)
+        m.setattr(sdlc.land_change, "_step_take_base", late)
         code, out = _close(root, "001", capsys, monkeypatch)
     assert code == 1 and "the fix" in " ".join(out["refusals"]) and out["done"] == ["merge"], out
     assert _git(root, "rev-parse", branch) == made[0] and tree.exists()
@@ -1833,7 +1840,7 @@ def test_a_refresh_stopped_before_its_push_still_finishes_what_merged(
         raise Stopped
 
     with monkeypatch.context() as m:
-        m.setattr(sdlc.closing, stop, killed)
+        m.setattr(_owner(stop), stop, killed)
         with pytest.raises(Stopped):
             _close(root, "001", capsys, monkeypatch)
     _merge(tmp_path, remote, fake, branch)
@@ -1880,7 +1887,7 @@ def test_unrecorded_finishes_after_a_refresh_that_stopped(
         raise Stopped
 
     with monkeypatch.context() as m:
-        m.setattr(sdlc.closing, stop, killed)
+        m.setattr(_owner(stop), stop, killed)
         with pytest.raises(Stopped):
             _close(root, "001", capsys, monkeypatch)
     assert _git(root, "rev-parse", branch) != _record(root)[branch]["commit"]
@@ -1900,8 +1907,8 @@ def test_a_commit_after_unrecorded_verified_is_never_lost(
     root = _repo(tmp_path)
     tree, branch = _proposed(root, capsys, monkeypatch)
     _merge(tmp_path, remote, fake, branch, "squash")
-    whole, made = getattr(sdlc.closing, after), []
-    verify = sdlc.closing._step_unrecorded
+    whole, made = getattr(_owner(after), after), []
+    verify = sdlc.land_change._step_unrecorded
 
     def late(c):
         err = whole(c)
@@ -1911,14 +1918,14 @@ def test_a_commit_after_unrecorded_verified_is_never_lost(
     def during(c):
         # Only this step's `_unmerged()`: the ones before it run before `verify` reads the branch.
         with monkeypatch.context() as inner:
-            inner.setattr(sdlc.closing, after, late)
+            inner.setattr(_owner(after), after, late)
             return verify(c)
 
     with monkeypatch.context() as m:
         if after == "_unmerged":
-            m.setattr(sdlc.closing, "_step_unrecorded", during)
+            m.setattr(sdlc.land_change, "_step_unrecorded", during)
         else:
-            m.setattr(sdlc.closing, after, late)
+            m.setattr(_owner(after), after, late)
         code, out = _yes(root, "001", capsys, monkeypatch, unrecorded=True)
     assert code == 1 and "delete branch failed" in " ".join(out["refusals"]), out
     assert _git(root, "rev-parse", branch) == made[0]
@@ -2166,7 +2173,7 @@ def test_a_change_pushed_and_never_recorded_as_proposed_can_be_dropped(
         raise Stopped
 
     with monkeypatch.context() as m:
-        m.setattr(sdlc.closing, "_tell_github", killed)
+        m.setattr(sdlc.land_change, "_tell_github", killed)
         with pytest.raises(Stopped):
             _close(root, "001", capsys, monkeypatch)
     entry = _record(root)[branch]
@@ -2663,7 +2670,7 @@ def test_a_fold_resumes_from_any_stop(
         root, capsys, monkeypatch, held=ENTRY.format(id="2026-12-01-1", title="Held")
     )
     _fixup(_teammate(tmp_path, remote), branch, {"thing.txt": "the change\nfixed\n"}, "Fix it")
-    whole = getattr(sdlc.closing, stop)
+    whole = getattr(_owner(stop), stop)
 
     def killed(*args, **more):
         if not before:
@@ -2671,7 +2678,7 @@ def test_a_fold_resumes_from_any_stop(
         raise Stopped
 
     with monkeypatch.context() as m:
-        m.setattr(sdlc.closing, stop, killed)
+        m.setattr(_owner(stop), stop, killed)
         with pytest.raises(Stopped):
             _yes(root, "001", capsys, monkeypatch)
     entry = _record(root)[branch]
@@ -3076,7 +3083,7 @@ ADVICE = ["auto-merge", "squash merging off", "merge commits off", "merged branc
 def _pr_check(root: Path, capsys) -> tuple[int, dict, dict]:
     """`pr-check`'s exit, its report, and each line of it by name."""
     capsys.readouterr()
-    code = sdlc.closing.cmd_pr_check(root)
+    code = sdlc.land_change.cmd_pr_check(root)
     out = json.loads(capsys.readouterr().out)
     return code, out, {p["name"]: p for p in out["prerequisites"] + out["advice"]}
 
@@ -3171,7 +3178,8 @@ def _behind_theirs(root: Path) -> None:
         ("remote", lambda r, f, m: _git(r, "remote", "rename", "origin", "up"), "release.remote"),
         ("gh signed in", lambda r, f, m: m.setenv("FAKE_GH_SIGNED_OUT", "1"), "gh auth login"),
         ("rebase merging", lambda r, f, m: f.set(allows={"rebaseMergeAllowed": False}), "GitHub"),
-        ("git", lambda r, f, m: m.setattr(sdlc.closing, "GIT_NEEDED", (99, 0)), "99.0 or later"),
+        ("git", lambda r, f, m: m.setattr(sdlc.land_change, "GIT_NEEDED", (99, 0)),
+         "99.0 or later"),
         ("base branch", lambda r, f, m: _git(r, "commit", "-q", "--allow-empty", "-m", "mine"),
          "/sdlc:publish"),
         ("base branch", lambda r, f, m: _behind_theirs(r), "git pull --ff-only"),
@@ -3398,7 +3406,7 @@ def test_land_facts_reads_one_author_to_the_window_s_end(tmp_path, fake) -> None
     facts = _facts(tmp_path)
     assert facts["authors"] == 1 and facts["capped"] is False, facts
     assert _pages(fake) == ["1", "2"]
-    assert sdlc.closing.land_advice(facts)[0] == "local"
+    assert sdlc.land_change.land_advice(facts)[0] == "local"
 
 
 def test_land_facts_says_a_count_stopped_at_the_cap_is_capped(tmp_path, fake) -> None:
@@ -3420,8 +3428,8 @@ def test_core_asks_the_tracker_for_a_team_s_worth() -> None:
             asked["enough"] = enough
             return {}
 
-    sdlc.closing._land_facts(Found(), "main", None, "github")
-    assert asked["enough"] == sdlc.closing.LAND_TEAM
+    sdlc.land_change._land_facts(Found(), "main", None, "github")
+    assert asked["enough"] == sdlc.land_change.LAND_TEAM
 
 
 @pytest.mark.parametrize("land", [{"branch": "missing"}, {"commits": "empty"}])
@@ -3495,7 +3503,7 @@ def test_land_advice_truth_table(requires_pr, organisation, authors, said) -> No
     why either way; a capped count is a lower bound, so it can only make the result true."""
     facts = {"requires_pr": requires_pr, "organisation": organisation, "authors": authors,
              "capped": False, "protected": None, "why": {}}  # fmt: skip
-    recommend, why = sdlc.closing.land_advice(facts)
+    recommend, why = sdlc.land_change.land_advice(facts)
     assert recommend == said and why, (recommend, why)
 
 
@@ -3510,7 +3518,7 @@ def test_a_capped_count_only_makes_it_true(requires_pr, organisation, authors, s
     `local`, and at the team it counts as one."""
     facts = {"requires_pr": requires_pr, "organisation": organisation, "authors": authors,
              "capped": True, "protected": None, "why": {}}  # fmt: skip
-    assert sdlc.closing.land_advice(facts)[0] == said
+    assert sdlc.land_change.land_advice(facts)[0] == said
 
 
 # ---------------------------------------------------------------- 603: pr-check for setup
@@ -3518,7 +3526,7 @@ def test_a_capped_count_only_makes_it_true(requires_pr, organisation, authors, s
 
 def _for_setup(root: Path, capsys) -> tuple[int, dict, dict]:
     capsys.readouterr()
-    code = sdlc.closing.cmd_pr_check(root, setup=True)
+    code = sdlc.land_change.cmd_pr_check(root, setup=True)
     out = json.loads(capsys.readouterr().out)
     return code, out, {p["name"]: p for p in out["prerequisites"]}
 
@@ -3548,7 +3556,7 @@ def test_pr_check_for_setup_reads_the_facts_and_recommends(tmp_path, fake, remot
     _, out, _ = _for_setup(root, capsys)
     assert out["recommend"] is None and out["recommend_why"], out
     capsys.readouterr()
-    sdlc.closing.cmd_pr_check(root)
+    sdlc.land_change.cmd_pr_check(root)
     assert not {"facts", "recommend", "assumed"} & set(json.loads(capsys.readouterr().out))
 
 
