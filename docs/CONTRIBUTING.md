@@ -210,7 +210,8 @@ the skills' budgets, AGENTS.md's shape and the term scan, which read files alone
 Under `--remote` its red starts no remote: it exits 75 with the line a remote that couldn't run
 prints, naming the local gate, so no gate record says `Remote:` for a run that never started, and
 the factory's fallback runs the local gate, whose own static step decides the attempt. A test in
-the set takes no fixture, and `tests/test_static_gate.py` holds the set's run under 5 s.
+the set takes no fixture (`static_gate.offenders()` refuses one), which is what keeps the set
+small, and `tests/test_static_gate.py` checks that its run passes exactly the tests `STATIC` names.
 
 The tests marked `browser` drive the board's page in Chromium through Playwright, which is in the
 `dev` group and nowhere else: no plugin script declares or imports it, so it never reaches a host.

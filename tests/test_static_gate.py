@@ -1,6 +1,6 @@
 """646: `pytest --static` keeps exactly `static_gate.STATIC`, the static tests `./check.sh` runs
-first; the set stays static (no test in it takes a fixture) and small (its run within
-`static_gate.BUDGET_S`). `tests/test_round_gate.py` checks where `check.sh` runs it."""
+first, and its run passes them all; the set stays static and small because no test in it takes a
+fixture (`static_gate.offenders()`). `tests/test_round_gate.py` checks where `check.sh` runs it."""
 
 from __future__ import annotations
 
@@ -71,19 +71,13 @@ def test_static_collects_exactly_the_set() -> None:
     assert sorted(collected) == sorted(static_gate.STATIC), run.stdout
 
 
-def test_the_set_passes_within_its_budget() -> None:
-    """The set's run passes, and the CPU seconds its process spends, user and system, stay under
-    `BUDGET_S`: a busy machine stretches its wall-clock time, never its CPU (670 R16)."""
-    before = os.times()
+def test_the_set_s_run_passes_and_holds_exactly_the_set() -> None:
+    """`pytest --static`, in a process of its own, passes every test in `STATIC` and runs no
+    other."""
     run = _pytest("--static")
-    after = os.times()
     assert run.returncode == 0, run.stdout + run.stderr
-    [took] = re.findall(r"(\d+) passed(?:, \d+ deselected)? in ([\d.]+)s", run.stdout)
-    assert int(took[0]) == len(static_gate.STATIC), run.stdout
-    cpu = (
-        after.children_user - before.children_user + after.children_system - before.children_system
-    )
-    assert cpu < static_gate.BUDGET_S, (cpu, run.stdout)
+    [passed] = re.findall(r"(\d+) passed(?:, \d+ deselected)? in [\d.]+s", run.stdout)
+    assert int(passed) == len(static_gate.STATIC), run.stdout
 
 
 @pytest.mark.parametrize("other", ["--round", "--rest", "--failed"])
