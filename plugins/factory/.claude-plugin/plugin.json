@@ -2,7 +2,7 @@
   "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
   "name": "sdlc-factory",
   "displayName": "SDLC Factory",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "An optional software factory over the sdlc change loop: a spec-writer, a builder, reviewers (code, security, test, behaviour, docs, ui and ux), an arbiter and an approver run a change's spec, plan, build and review, a marshal and a resolver help land a batch, and autopilot's planner and intent-writer draft bounded runs, all behind the same approvals by a person. Install it only where you want agents to do that; sdlc works the same without it.",
   "author": {
     "name": "James Faeldon",
