@@ -1511,6 +1511,32 @@ def test_a_hand_gate_with_no_turn_free_never_reads_memory(repo, capsys, monkeypa
     assert _ticket_count(repo) == 0
 
 
+def test_a_hand_gate_past_its_limit_at_the_first_look_says_what_it_waited_for(
+    repo, capsys, monkeypatch
+) -> None:
+    """720: with a limit of 0, past at the first look on any machine, a hand gate that gives up
+    on a held slot, or on memory with its slot free, has said first what it waited for, as
+    `machine_slots()` does, and leaves no ticket."""
+    where = _common(repo)
+    taken = os.open(where / sdlc.SLOT_NAME.format(0), os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        assert sdlc._try_lock(taken)
+        with pytest.raises(sdlc.SlotTimeout) as raised, sdlc._hand_slot(repo, HAND_ONE, NAME, 0):
+            pass
+    finally:
+        os.close(taken)
+    assert not isinstance(raised.value, sdlc.MemoryTimeout)
+    err = capsys.readouterr().err.splitlines()
+    assert err[:1] == [f"{NAME}: waiting for a gate slot (1 of 1 in use), up to 0 seconds"], err
+    assert _ticket_count(repo) == 0
+    monkeypatch.setattr(sdlc, "memory_pressure", lambda: True)
+    with pytest.raises(sdlc.MemoryTimeout), sdlc._hand_slot(repo, HAND_ONE, NAME, 0):
+        pass
+    err = capsys.readouterr().err.splitlines()
+    assert err == [HAND_MEMORY_LINE + "0 seconds"], err
+    assert _ticket_count(repo) == 0
+
+
 def test_a_hand_gate_behind_the_head_waits_on_memory(repo, capsys, monkeypatch) -> None:
     """317: `_hand_slot()` as `machine_slots()`: under pressure, behind the head with a slot free,
     it says, and gives up on, memory (`MemoryTimeout`), never a busy slot; with every slot held it

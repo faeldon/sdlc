@@ -5836,18 +5836,16 @@ def _hand_slot(
                 for k in taken or []:
                     _slot_unlock(fds[k])
                 taken = None
-                if time.monotonic() - start >= wait:
-                    raise MemoryTimeout
                 note("memory", in_line or {"kind": "mem-unread"})
                 if not short_said:
                     print(f"{change}: waiting for memory (the machine reports memory pressure), "
                           f"up to {_wait_text(wait)}", file=sys.stderr, flush=True)  # fmt: skip
                     short_said = True
+                if time.monotonic() - start >= wait:
+                    raise MemoryTimeout
                 time.sleep(MEMORY_POLL)
                 continue
             if taken is None:
-                if time.monotonic() - start >= wait:
-                    raise SlotTimeout
                 note("slots", in_slots)
                 if not said:
                     print(f"{change}: waiting for {what} ({slots - len(free)} of {slots} in use), "
@@ -5860,6 +5858,8 @@ def _hand_slot(
                           f"({ticket['effective']}; {ticket['dependents']} open changes wait on "
                           f"it; waited {int(time.monotonic() - start)}s)", file=sys.stderr,
                           flush=True)  # fmt: skip
+                if time.monotonic() - start >= wait:
+                    raise SlotTimeout
                 time.sleep(SLOT_POLL)
         _drop_ticket(where, token, ticket_fd)
         token = None
