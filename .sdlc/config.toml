@@ -18,11 +18,16 @@ check = "./check.sh"
 # command here, on a gate's share: `round_remote` falls back to `round_check`.
 round_check = "./check.sh --round"
 round_remote = "./check.sh --round --remote"
-# A landing's gate, tried first on the mirror (572): the whole of pytest there, nothing left out;
-# on its 75, `check` here. No `land_rest`: a round attempt may have run most of the suite on Linux
-# alone. With the landing's gate remote too, nothing runs the whole suite on macOS before a change
-# lands, unless a remote can't run.
+# A direct landing's gate, tried first on the mirror (572): the whole of pytest there, nothing
+# left out; on its 75, `check` here. A landing through a pull request runs neither: CI's `linux`
+# and `windows` on its pull request (`[git] pr_checks`) and `pr_rest` at the tip gate it (714).
+# No `land_rest`: a round attempt may have run most of the suite on Linux alone. With the landing's
+# gate remote too, nothing runs the whole suite on macOS before a change lands, unless a remote
+# can't run.
 land_remote = "./check.sh --remote"
+# What a pull request's checks leave out, run at a pull-request landing's tip: the two validates,
+# whose CLI no runner has (714).
+pr_rest = "claude plugin validate --strict . && claude plugin validate --strict plugins/factory"
 # A bisected prefix of a landing train whose tip's gate was red: the tests that failed there,
 # when the red record names them, else the whole check (tests/failed_gate.py). Its pass only
 # settles the bisect: the tip, and whatever lands, is still gated by `check` or `land_remote`.
@@ -51,14 +56,17 @@ attribution = false
 # the admin account `yes, land it directly` too.
 land = "pr"
 direct = "admin"
+# The checks a pull request's landing waits for, which `main`'s ruleset also requires: check.yml's
+# suite jobs (714). They gate the landing with `pr_rest`, in place of `land_remote`.
+pr_checks = ["linux", "windows"]
 
 [review]
 # Changes here get the deep review. The manifests decide what installs. The shared settings hold
-# the permissions and attribution. The trackers touch a host's GitHub. check.sh, the workflows and
-# the remote round gate's helper are the gates themselves, local, remote and CI; the helper also
-# pushes a scratch commit to the gate mirror with no question before it. Close, the push, the main
-# lock, the register's own code (which close files through) and the factory's landing are where a
-# mistake costs a host's work or history.
+# the permissions and attribution. The trackers touch a host's GitHub. check.sh, the workflows, the
+# remote round gate's helper and CI's skip decision (tests/ci_skip.py) are the gates themselves,
+# local, remote and CI; the round gate's helper also pushes a scratch commit to the gate mirror
+# with no question before it. Close, the push, the main lock, the register's own code (which close
+# files through) and the factory's landing are where a mistake costs a host's work or history.
 sensitive = [
   ".claude-plugin/",
   ".claude/settings.json",
@@ -66,6 +74,7 @@ sensitive = [
   "check.sh",
   ".github/workflows/",
   "tests/remote_gate.py",
+  "tests/ci_skip.py",
   "scripts/closing.py",
   "scripts/register_file.py",
   "scripts/register_github.py",
