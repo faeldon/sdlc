@@ -125,11 +125,14 @@ With `auto_merge` `false`, give `why`, and that a person merges it on GitHub wit
 merge*, never squash or a merge commit. With `folded`, name each commit folded in and its author,
 and that a `Co-authored-by` line credits each one whose `credited` is `true`; the teammate takes the
 branch again before pushing more to it. With `renumbered`, name each register entry filed under
-another id, the old and the new. Say that the worktree and branch stay until it has merged.
+another id, the old and the new, with `renumbered_note`. Say that the worktree and branch stay
+until it has merged.
 
 For one that is finished, report as `SKILL.md` says, and that nothing was pushed: GitHub moved the
-base branch. With `unrecorded`, repeat what won't be counted, and that `artifacts_kept` names the
-ref that still holds its folder. With `proposal_left`, say its record is still there and why.
+base branch. With `renumbered`, name each register entry the finish filed under another id, the
+old and the new, which is now the id it has on GitHub. With `unrecorded`, repeat what won't be
+counted, and that `artifacts_kept` names the ref that still holds its folder.
+With `proposal_left`, say its record is still there and why.
 
 For a drop, say that its issue is the record (`archive.location`), that no commit was made and nothing
 pushed, and that `kept` names the ref holding its commits, which only this clone has. With

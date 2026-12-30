@@ -939,20 +939,115 @@ def _drop_record(
 
 
 def _branch_register_plan(
-    main: Path, branch: str, at: str | None = None, kept: tuple | None = None
+    main: Path,
+    branch: str,
+    at: str | None = None,
+    kept: tuple | None = None,
+    given: dict[str, str] | None = None,
 ) -> dict:
     """`register_plan()` for the shipped change on `branch`, on the register as it is now or at the
     commit `at`: its intent and its `entries.md` as the change's own commit holds them, so what
     lands is what was shipped, never a worktree's later edit. `kept` is the two texts as close
-    kept them (`_kept()`); without it they are read on the branch."""
+    kept them (`_kept()`); without it they are read on the branch.
+
+    A held id the register gives to another entry is filed under its day's next free id however
+    the change lands (739), and what the change's other held entries say of it follows. With the
+    register on issues, each id an earlier run of this close gave is applied first, read from the
+    backend's record (`register_github.given()`), so a rerun after any stop plans the same id and
+    files nothing twice; one the register now holds with other text is refused, never given a
+    third. Where no record is there (another clone), an open entry holding the held text under
+    another id is the one an earlier run filed, and its id is taken. `given` passed in is a fixed
+    renaming instead, with no new id given (`_register_beside()`). The plan says each rename as
+    `renumbered`, `{old: new}`, and `fresh`, the ones no record held, which only the step that
+    writes the register records (`register_github.give()`). A plan with no clash is made once."""
     if kept is None:
         rel = f"{sdlc.work_rel(main)}/{branch}"
         kept = (
             sdlc._git(main, "show", f"{branch}:{rel}/intent.md"),
             sdlc._git(main, "show", f"{branch}:{rel}/{sdlc.ENTRIES}"),
         )
-    intent, held = kept
-    return register_plan(main, intent or "", sdlc.held_entries(held or ""), at)
+    intent, text = kept
+    held = sdlc.held_entries(text or "")
+    on_issues = sdlc.register_of(main) is sdlc.register_github
+    fixed = given is not None
+    if given is None:
+        given = sdlc.register_github.given(main, branch) if on_issues else {}
+    given = {old: new for old, new in given.items() if old in held["ids"]}
+    plan = register_plan(main, intent or "", _renamed(held, given), at)
+    plan.update(renumbered=dict(given), fresh={})
+    if fixed or not plan["clash"]:
+        return plan
+    back = {new: old for old, new in given.items()}
+    if refused := [i for i in plan["clash"] if i in back]:
+        holders = (plan.get("view") or {}).get("entries") or {}
+        said = [
+            f"{sdlc.ENTRIES} holds {back[i]}, which an earlier close of {branch} gave {i}, and the "
+            f"register now holds {i} with other text (#{(holders.get(i) or {}).get('issue')}): "
+            f"give the held entry a new id from `next-entry`, ship again, then close again"
+            for i in refused
+        ]
+        token = re.compile(rf"(?<![\w-])(?:{'|'.join(map(re.escape, refused))})(?![\w-])")
+        return {**plan, "refusals": [r for r in plan["refusals"] if not token.search(r)] + said}
+    fresh: dict[str, str] = {}
+    filed = _entry_texts(plan.get("was") or "") if on_issues else {}
+    for i in plan["clash"]:
+        taken = {*given.values(), *fresh.values()}
+        mine = {*held["ids"], *given.values(), *fresh.values()}
+        found = next((j for j, chunk in filed.items() if j not in mine
+                      and chunk == _renamed(held, {**given, i: j})["chunks"][j]), None)  # fmt: skip
+        if found is None:
+            day = i.rsplit("-", 1)[0]
+            skip = {t for t in taken if t.rsplit("-", 1)[0] == day}
+            found = next(n for n in sdlc.next_entry_ids(main, day, len(skip) + 1) if n not in skip)
+        fresh[i] = found
+    plan = register_plan(main, intent or "", _renamed(held, {**given, **fresh}), at)
+    plan.update(renumbered={**given, **fresh}, fresh=fresh)
+    return plan
+
+
+def _renamed(held: dict, ids: dict[str, str]) -> dict:
+    """`held` (`held_entries()`) with each id `ids` names, `{old: new}`, made the new one, in its
+    heading and wherever any held entry names it, in one pass, so an id just given is never taken
+    for one to replace."""
+    if not ids:
+        return held
+    olds = re.compile(rf"(?<![\w-])(?:{'|'.join(map(re.escape, ids))})(?![\w-])")
+    chunks = {ids.get(i, i): olds.sub(lambda m: ids[m.group()], chunk)
+              for i, chunk in held["chunks"].items()}  # fmt: skip
+    return {**held, "ids": [ids.get(i, i) for i in held["ids"]], "chunks": chunks}
+
+
+def _entry_texts(text: str) -> dict[str, str]:
+    """Each entry's text in a register's `text`, by id, as a held entry's chunk gives it."""
+    lines = text.replace("\r\n", "\n").splitlines(keepends=True)
+    return {i: "".join(lines[s:e]).rstrip("\n") + "\n" for i, s, e in sdlc._entry_spans(lines)}
+
+
+RENUMBERED_NOTE = (
+    "Each new id is given when the change lands, and can still change if someone files another "
+    "entry under it first."
+)
+
+
+def _say_renumbered(report: dict, renumbered: dict[str, str], final: bool) -> None:
+    """Put the held entries filed under another id in `report` as `renumbered`, and, before the
+    run that writes them, `renumbered_note` saying the ids can still change (739 R10)."""
+    report.pop("renumbered_note", None)
+    if not renumbered:
+        report.pop("renumbered", None)
+        return
+    report["renumbered"] = renumbered
+    if not final:
+        report["renumbered_note"] = RENUMBERED_NOTE
+
+
+def _composed(renumbered: dict[str, str], renamed: dict[str, str]) -> dict[str, str]:
+    """Close's renames, `{held: planned}`, followed by the backend's same-moment ones, `{planned:
+    final}` (`plan["renamed"]`): each held entry filed under another id, `{held: final}`."""
+    out = {old: renamed.get(new, new) for old, new in renumbered.items()}
+    planned = set(renumbered.values())
+    out.update({i: new for i, new in renamed.items() if i not in planned})
+    return out
 
 
 def _close_message(
@@ -990,8 +1085,10 @@ def _close_commit(
     so a rerun writes no second set of trailers or entries. `trailers` end the message, where git
     reads them as trailers; `closes`, the tracker's line for closing its issue on the push, ends
     the paragraph before. With the register on GitHub issues (558), its writes are made there
-    first, after the merge and before this commit; through a pull request, by `_step_register()`
-    once GitHub merged."""
+    first, after the merge and before this commit, each id the plan gives a held entry recorded
+    before the first (739); through a pull request, by `_step_register()` once GitHub merged. The
+    commit, made once those ids are final, says each one (`Filed <old> as <new>`), and `left`
+    names them under `renumbered`."""
     folder = f"{sdlc.work_rel(main)}/{branch}"
     if not sdlc._git(main, "ls-files", folder):
         return None
@@ -1010,11 +1107,16 @@ def _close_commit(
             return f"the register can't be read: {e}. Close again once it can"
         if plan["refusals"]:
             return "; ".join(plan["refusals"])
+        renumbered = plan["renumbered"]
         if register is sdlc.register_github:
             # On GitHub issues (558): the writes, made after the merge and before the commit,
             # which then holds no register; a stop here leaves the commit to a rerun, whose
-            # landing plan reads what was written as written.
+            # landing plan reads what was written as written, under the ids recorded first.
+            register.give(main, branch, plan["fresh"])
             _, why = register.write(main, plan)
+            renumbered = _composed(renumbered, plan.get("renamed") or {})
+            if left is not None:
+                _say_renumbered(left, renumbered, True)
             if why:
                 return f"the register on GitHub issues wasn't all written ({why}): close again"
             if left is not None:
@@ -1022,6 +1124,10 @@ def _close_commit(
             staged, put_back = {}, None
         else:
             staged, put_back, why = _register_beside(main, branch, register, plan, kept)
+            if left is not None:
+                _say_renumbered(left, renumbered, True)
+        for old, new in renumbered.items():
+            said += f"\nFiled {old} as {new}: the register had given {old} to another entry."
         if why and left is not None:
             left["register_left"] = (
                 f"the register has uncommitted edits close left as they were ({why}); its `Close` "
@@ -1064,7 +1170,7 @@ def _register_beside(main: Path, branch: str, register, plan: dict, kept: tuple 
     meanwhile), and close's edits made on the working copy beside another session's: `(staged,
     put_back, why the working copy was left as it was)`."""
     staged = register.files(plan)
-    beside = _branch_register_plan(main, branch, None, kept)
+    beside = _branch_register_plan(main, branch, None, kept, plan.get("renumbered") or {})
     put_back, why = None, "; ".join(beside["refusals"])
     if not why:
         put_back, why = register.write(main, beside)
@@ -1558,6 +1664,7 @@ def _close_refusals(c: _Close) -> bool:
         except OSError as e:
             planned = {"file": [], "retire": [], "gone": [], "refusals": [f"can't be read: {e}"]}
         report["register"] = {k: planned[k] for k in ("file", "retire", "gone")}
+        _say_renumbered(report, planned.get("renumbered") or {}, False)
         if sdlc.register_of(main) is sdlc.register_github:
             # Close's question names these as GitHub writes, not part of its commit (558 R11).
             report["register"]["on"] = "issues"

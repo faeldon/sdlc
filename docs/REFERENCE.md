@@ -726,7 +726,9 @@ the next close proposes; an ordinary change that sets it does the same.
 - **The `Close` commit isn't signed,** nor is the change's own once close folds commits into it, so a
   base branch that requires signed commits won't take them.
 - **A change is numbered before it is proposed,** so two proposed at once can hold the same register
-  id. The second is given the next free one, and close says which.
+  id. The one that lands second files its entry under the day's next free id, however the change
+  lands, and a rerun after any stop keeps that id; close says which. The id it shows before the
+  landing can still change if someone files another entry under it first.
 
 ### Reviewing a teammate's pull request: `/sdlc:review-pr`
 
@@ -1394,10 +1396,14 @@ takes. It makes those edits to the register the base branch has committed, so an
 session has written in the main checkout and not yet committed never lands in a `Close` commit: it
 stays uncommitted, close's edits beside it, for that session's `inbox-commit` (or, where close's
 edits can't be made beside it, left as it was, which close's report says under `register_left`).
-Close checks the file before it merges, and refuses one it can't read or a held id the register
-holds with other text; a rerun files nothing twice. `ship` refuses while the register has
-uncommitted edits, and `/sdlc:drop` while `entries.md` holds an entry, which a drop would never
-file. Every entry there is a seed, and its tag is its kind: `[idea]`, `[bug]` or `[nit]` (the
+Close checks the file before it merges, and refuses one it can't read. A held entry whose id the
+register has given to another entry meanwhile is filed under the day's next free id however the
+change lands, what the change's other held entries say of it following. Close's report names both
+ids, and so does the `Close` commit wherever it is made once the id is final: a local close's, and
+any with the register in a file. A rerun keeps that id, and files nothing twice. `ship` refuses
+while the register has uncommitted edits, and `/sdlc:drop` while `entries.md` holds an entry,
+which a drop would never file.
+Every entry there is a seed, and its tag is its kind: `[idea]`, `[bug]` or `[nit]` (the
 process doc's "Seeds, and the changes they become" says what each is, and the change types they grow
 into). Any other tag reads as an idea, and `[seed]`, what ideas were tagged before they had their
 own, does so for good. It was `.sdlc/work/ideas.md` before 1.2.0; since 1.4.0 that file, and a host
@@ -1564,7 +1570,10 @@ be read, the write fails, saying which and why, and a rerun finishes it. A run w
 dispute reads no issue more. A value an edit replaced is no longer recorded as sent, so setting an
 entry back to it writes it again. A move posts the entry on its new issue before it marks the old
 comment moved, so a move stopped between the two and run again ends on one issue; an entry an
-earlier stop left held twice with the same text is cleared by one retire. A reading is cached in `sdlc-register.json` there too: `status`, `entries` and the other
+earlier stop left held twice with the same text is cleared by one retire. Each id close gives a held entry in place of its own is recorded there too, before its
+first write, so a rerun files under that id and `next-entry` never gives it again; a rerun on a
+clone without the record finds the entry by its text.
+A reading is cached in `sdlc-register.json` there too: `status`, `entries` and the other
 readers that only show read GitHub again at most every five minutes, and the board never asks,
 showing the copy as `status` last read it. Offline, `status` says how old the copy it shows is and
 why GitHub couldn't be reached, a write refuses, writing nothing, and `next-entry` gives no id. The

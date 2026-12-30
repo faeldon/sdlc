@@ -52,19 +52,21 @@ sdlc = None  # sdlc.py's own names, bound by sdlc.py right after it loads this f
 def _step_register(c: sdlc.closing._Close) -> str | None:
     """Through a pull request, with the register on GitHub issues (558): once GitHub has merged,
     file and retire what the change holds, as a local close does before its commit, under the
-    lock and R8's record, so a rerun after any stop writes nothing twice."""
+    lock and R8's record, so a rerun after any stop writes nothing twice: each id given a held
+    entry is recorded before the first write (739), and the report names it as the entry has it."""
     register = sdlc.register_of(c.main)
     try:
-        plan, renamed = _pr_register(c, c.trunk)
+        plan = _pr_register(c, c.trunk)
     except OSError as e:
         return f"the register can't be read: {e}. Close again once it can"
     if plan["refusals"]:
         return "; ".join(plan["refusals"])
+    sdlc.register_github.give(c.main, c.branch, plan["fresh"])
     _, why = register.write(c.main, plan)
     c.report["register"] = {k: plan[k] for k in ("file", "retire", "gone")}
     c.report["register_issues"] = plan.get("issues") or []
-    if renamed:
-        c.report["renumbered"] = renamed
+    renumbered = sdlc.closing._composed(plan["renumbered"], plan.get("renamed") or {})
+    sdlc.closing._say_renumbered(c.report, renumbered, True)
     return f"the register on GitHub issues wasn't all written ({why}): close again" if why else None
 
 
@@ -476,38 +478,22 @@ def _landing_refusals(c: sdlc.closing._Close) -> list[str]:
         found.append(f"{c.branch} carries another change's commits ({', '.join(others)}): put it "
                      "back on its own before proposing it")  # fmt: skip
     found += sdlc.closing._output_refusals(c)
-    plan, renamed = _pr_register(c, c.tip if sdlc.closing._held_here(c.main, c.tip) else c.trunk)
+    plan = _pr_register(c, c.tip if sdlc.closing._held_here(c.main, c.tip) else c.trunk)
     c.report["register"] = {k: plan[k] for k in ("file", "retire", "gone")}
-    if renamed:
-        c.report["renumbered"] = renamed
+    sdlc.closing._say_renumbered(c.report, plan["renumbered"], False)
     return found + [f"register: {r}" for r in plan["refusals"]]
 
 
 # ------------------------------------------------ the `Close` commit
 
 
-def _pr_register(c: sdlc.closing._Close, at: str) -> tuple[dict, dict[str, str]]:
-    """`register_plan()` for the change on the register commit `at` holds, and the held entries it
-    filed under another id, `{old: new}`: two proposals can each hold an id the other lands first,
-    so one the register gives to another entry takes its day's next free one instead of a refusal,
-    and what the change's own held entries say of it follows."""
-    main = c.main
-    intent = sdlc.closing._kept(c, "intent.md") or ""
-    held = sdlc.held_entries(sdlc.closing._kept(c, sdlc.ENTRIES) or "")
-    renamed: dict[str, str] = {}
-    first = sdlc.closing.register_plan(main, intent, held, at)
-    for i in first["clash"]:
-        day = i.rsplit("-", 1)[0]
-        taken = sum(old.rsplit("-", 1)[0] == day for old in renamed)
-        renamed[i] = sdlc.next_entry_ids(main, day, taken + 1)[-1]
-    if not renamed:
-        return first, renamed
-    # One pass, so an id just given is never taken for one to replace.
-    olds = re.compile(rf"(?<![\w-])(?:{'|'.join(map(re.escape, renamed))})(?![\w-])")
-    chunks = {renamed.get(i, i): olds.sub(lambda m: renamed[m.group()], chunk)
-              for i, chunk in held["chunks"].items()}  # fmt: skip
-    held = {**held, "ids": [renamed.get(i, i) for i in held["ids"]], "chunks": chunks}
-    return sdlc.closing.register_plan(main, intent, held, at), renamed
+def _pr_register(c: sdlc.closing._Close, at: str) -> dict:
+    """`register_plan()` for the change on the register commit `at` holds, from the texts close
+    kept, through close's own (`_branch_register_plan()`): two proposals can each hold an id the
+    other lands first, so one the register gives to another entry takes its day's next free one
+    instead of a refusal (`renumbered`), as a local close does."""
+    kept = (sdlc.closing._kept(c, "intent.md"), sdlc.closing._kept(c, sdlc.ENTRIES))
+    return sdlc.closing._branch_register_plan(c.main, c.branch, at, kept)
 
 
 def _pr_tree(main: Path, commit: str, folder: str, files: dict[str, str]) -> tuple[str, str | None]:
@@ -570,13 +556,13 @@ def _pr_commit(
     ):
         return {**made, "close": entry["close"]}, None
     folder = f"{sdlc.work_rel(main)}/{branch}"
-    plan, renamed = _pr_register(c, commit)
+    plan = _pr_register(c, commit)
     if plan["refusals"]:
         return {}, "; ".join(plan["refusals"])
     c.report["register"] = {k: plan[k] for k in ("file", "retire", "gone")}
-    if renamed:
-        c.report["renumbered"] = renamed
-    tree, why = _pr_tree(main, commit, folder, sdlc.register_of(main).files(plan))
+    sdlc.closing._say_renumbered(c.report, plan["renumbered"], False)
+    files = sdlc.register_of(main).files(plan)
+    tree, why = _pr_tree(main, commit, folder, files)
     if why:
         return {}, why
     if again:
@@ -593,7 +579,8 @@ def _pr_commit(
                 f"{sdlc.closing.LANDED_VIA}: {via}"]  # fmt: skip
     # Never a sha: GitHub gives every commit it rebases a new one.
     said = "Its artifacts are in the commit before it."
-    for old, new in renamed.items():
+    # Only where the commit holds the register: on issues the finish gives the id (739 R11).
+    for old, new in plan["renumbered"].items() if files else ():
         said += f"\nFiled {old} as {new}: the register had given {old} to another entry."
     closes = _closing_lines(c, intent or "") if way == "direct" else None
     message = sdlc.closing._close_message(branch, said, closes, trailers)
@@ -1502,10 +1489,22 @@ def _finish_direct(c: sdlc.closing._Close) -> int:
     c.start = sdlc.BASE_REF + c.branch
     sdlc._git(c.main, "update-ref", c.start, entry["base"])
     c.sha = sdlc._git(c.main, "rev-parse", "--short", c.branch) or "?"
+    if sdlc.register_of(c.main) is not sdlc.register_github:
+        # The `Close` the remote now holds was the file register's write: its ids are final.
+        sdlc.closing._say_renumbered(c.report, c.report.get("renumbered") or {}, True)
+    try:
+        return sdlc.closing._run_close_steps(c, _direct_steps(c))
+    finally:
+        sdlc.closing._let_deploy_go(c)
+
+
+def _direct_steps(c: sdlc.closing._Close) -> list[tuple[str, object]]:
+    # The steps of a direct landing's finish, which its `--check` lists too (739 R12): the
+    # register on GitHub issues is written once the remote holds the `Close` (558 R11).
     register = (
         [("register", _step_register)] if sdlc.register_of(c.main) is sdlc.register_github else []
     )
-    steps = [
+    return [
         ("merge", _step_take_direct),
         ("verify", _step_direct_shape),
         *register,
@@ -1514,10 +1513,6 @@ def _finish_direct(c: sdlc.closing._Close) -> int:
         ("remove worktree", sdlc.closing._step_remove_worktree),
         ("delete branch", sdlc.closing._step_delete_branch),
     ]
-    try:
-        return sdlc.closing._run_close_steps(c, steps)
-    finally:
-        sdlc.closing._let_deploy_go(c)
 
 
 def _step_take_direct(c: sdlc.closing._Close) -> str | None:
@@ -1560,8 +1555,8 @@ def _check_direct(c: sdlc.closing._Close) -> int:
     if lacks:
         names = ["forget"]
     else:
-        names = ["merge", "verify", "archive", "record landing", "remove worktree",
-                 "delete branch", *(name for name, command in ran.items() if command)]  # fmt: skip
+        names = [name for name, _ in _direct_steps(c)]
+        names += [name for name, command in ran.items() if command]
         report.update({k: v for k, v in _plans_at(c, entry["base"]).items() if v})
         if ran != (entry.get("approved") or {"deploy": None, "cleanup": None}):
             report["refusals"].append(f"{c.trunk} came with another deploy or cleanup than the "

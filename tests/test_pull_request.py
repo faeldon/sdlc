@@ -1042,8 +1042,8 @@ def test_a_held_id_the_base_gives_away_is_filed_under_the_next(
     tmp_path, fake, remote, capsys, monkeypatch
 ) -> None:
     """R11: a teammate landed `-1` and `-3` first, so this change's own `-1` takes the day's next
-    free id, its other entry's mention of it follows, and the report and the commit say both ids. A
-    local close still refuses the clash."""
+    free id, its other entry's mention of it follows, and the report and the commit say both ids.
+    `register_plan()` alone, the backend's plan the rename sits above, still refuses the clash."""
     root = _repo(tmp_path)
     first = ENTRY.format(id="2026-12-01-1", title="Mine")
     second = ENTRY.format(id="2026-12-01-2", title="After it").replace(

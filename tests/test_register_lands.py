@@ -7,6 +7,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -156,19 +157,51 @@ def test_close_files_and_retires_in_the_close_commit(tmp_path, capsys, monkeypat
     assert "Sdlc-Fixes: 2026-10-01-5 severity=low" in _git(root, "log", "-1", "--format=%B")
 
 
-def test_close_refuses_a_held_id_the_base_holds_otherwise_before_merging(
-    tmp_path, capsys, monkeypatch
-) -> None:
-    """R6: refused with the other preconditions, so the merge never runs."""
+MINE = _entry("2026-10-01-1", "Someone else's")
+NAMES_IT = _entry("2026-10-02-1", "Page the drafts").replace(
+    "Carried forward.", "Follows 2026-10-01-1."
+)
+
+
+def _closed_on_a_taken_id(tmp_path, capsys, monkeypatch) -> tuple[Path, Path, dict]:
+    """A change holding an id the base's register gives another entry, closed locally while
+    another session's entry waits uncommitted in the main checkout: the repo, the change's
+    folder and close's report."""
     root = _repo(tmp_path)
     tree, folder = _open(root, "reopen")
-    _held(folder, _entry("2026-10-01-1", "Someone else's"))
+    _held(folder, MINE, NAMES_IT)
     _ship(root, tree, folder)
-    before = _git(root, "rev-parse", "main")
+    _another_session_writes(monkeypatch, lambda b: b + b"\n" + LATE.encode("utf-8"))
     monkeypatch.chdir(root)
+    code, out = _close(root, "001", capsys, check=True)
+    assert code == 0 and out["renumbered"] == {"2026-10-01-1": "2026-10-01-5"}, out
+    assert out["renumbered_note"] == sdlc.closing.RENUMBERED_NOTE
     code, out = _close(root, "001", capsys)
-    assert code == 1 and "2026-10-01-1" in " ".join(out["refusals"]), out
-    assert out["done"] == [] and _git(root, "rev-parse", "main") == before
+    assert code == 0 and "register_left" not in out, out
+    return root, folder, out
+
+
+def test_a_local_close_on_the_file_register_renames_a_taken_id(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """739 R2: the `Close` commit's register files the held entry under the day's next free id,
+    its other entry's mention following, the working copy beside it gets the same id, and the
+    report names both."""
+    root, folder, out = _closed_on_a_taken_id(tmp_path, capsys, monkeypatch)
+    assert out["renumbered"] == {"2026-10-01-1": "2026-10-01-5"} and "renumbered_note" not in out
+    for text in (_git(root, "show", f"HEAD:{INBOX}"), _register(root)):
+        assert "## [2026-10-01-1] [idea] Keep drafts" in text
+        assert text.count("## [2026-10-01-5] [idea] Someone else's") == 1, text
+        assert "Follows 2026-10-01-5." in text and "Follows 2026-10-01-1." not in text
+    assert "[2026-10-03-1] [idea] Late" in _register(root), "the other session's entry kept"
+
+
+def test_a_close_commit_names_a_new_id_only_when_it_is_final(tmp_path, capsys, monkeypatch) -> None:
+    """739 R11: a local close's `Close` commit, made once the id is final, names it."""
+    root, folder, _ = _closed_on_a_taken_id(tmp_path, capsys, monkeypatch)
+    message = _git(root, "log", "-1", "--format=%B")
+    assert message.startswith(f"Close {folder.name}"), message
+    assert "Filed 2026-10-01-1 as 2026-10-01-5: the register had given 2026-10-01-1" in message
 
 
 def test_close_refuses_a_held_file_it_cant_read(tmp_path, capsys, monkeypatch) -> None:
@@ -393,8 +426,8 @@ def test_close_leaves_a_register_it_cannot_merge_into_and_says_why(
         _another_session_writes(monkeypatch, lambda b: b + b"\n" + LATE.encode("utf-8"))
         real = sdlc.closing._branch_register_plan
 
-        def racing(main, branch, at=None, kept=None):
-            plan = real(main, branch, at, kept)
+        def racing(main, branch, at=None, kept=None, given=None):
+            plan = real(main, branch, at, kept, given)
             if at is None:  # close's plan on the working copy: a third edit lands after its read
                 reg = main / INBOX
                 reg.write_bytes(reg.read_bytes() + b"\nThe other session, still typing.\n")
@@ -533,9 +566,10 @@ def test_another_backend_is_still_read_then_planned(tmp_path, monkeypatch) -> No
 
 
 @pytest.mark.parametrize("clash", [False, True])
-def test_pr_register_plans_once_with_no_clash(tmp_path, monkeypatch, clash) -> None:
-    """672 R3: `_pr_register()` plans once when no held entry is renamed, and again only after
-    renaming one, returning what it returned before either way."""
+def test_pr_register_plans_once_with_no_clash(tmp_path, capsys, monkeypatch, clash) -> None:
+    """672 R3, 739 R8: each of close's four callers plans once when no held entry is renamed,
+    with no id asked for, and `_pr_register()` plans again only after renaming one, returning what
+    the plan on the renamed entries returns."""
     root = _repo(tmp_path)
     tree, folder = _open(root, "reopen", "2026-10-01-2")
     held_id = "2026-10-01-1" if clash else "2026-10-02-1"
@@ -543,21 +577,38 @@ def test_pr_register_plans_once_with_no_clash(tmp_path, monkeypatch, clash) -> N
     _ship(root, tree, folder)
     at = _git(root, "rev-parse", "main")
     c = SimpleNamespace(main=root, branch=folder.name)
-    calls: list[dict] = []
+    calls: list[tuple[str, dict]] = []
     real = sdlc.closing.register_plan
 
     def spy(main, intent, held, when=None):
-        calls.append(held)
+        # Who asked `_branch_register_plan()` (two frames up) for this plan.
+        calls.append((sys._getframe(2).f_code.co_name, held))
         return real(main, intent, held, when)
 
+    def refused(*a, **k):
+        raise AssertionError("an id was asked for with no clash")
+
     monkeypatch.setattr(sdlc.closing, "register_plan", spy)
-    plan, renamed = sdlc.land_change._pr_register(c, at)
+    if not clash:
+        monkeypatch.setattr(sdlc, "next_entry_ids", refused)
+    plan = sdlc.land_change._pr_register(c, at)
     assert len(calls) == (2 if clash else 1), calls
-    assert bool(renamed) == clash, renamed
+    assert bool(plan["renumbered"]) == clash, plan["renumbered"]
+    intent = _git(tree, "show", "HEAD:" + _rel(folder, "intent.md"))
     monkeypatch.setattr(sdlc.closing, "register_plan", real)
-    assert plan == real(root, _git(tree, "show", "HEAD:" + _rel(folder, "intent.md")), calls[-1],
-                        at)  # fmt: skip
+    expected = real(root, intent, calls[-1][1], at)
+    assert {k: v for k, v in plan.items() if k not in ("renumbered", "fresh")} == expected
     assert plan["clash"] == [] and plan["refusals"] == []
+    if clash:
+        return
+    calls.clear()
+    monkeypatch.setattr(sdlc.closing, "register_plan", spy)
+    monkeypatch.chdir(root)
+    assert _close(root, "001", capsys, check=True)[0] == 0
+    assert _close(root, "001", capsys)[0] == 0
+    assert [who for who, _ in calls] == [
+        "_close_refusals", "_close_refusals", "_close_commit", "_register_beside"
+    ], calls  # fmt: skip
 
 
 def _rel(folder: Path, name: str) -> str:

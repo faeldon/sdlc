@@ -60,6 +60,11 @@ The calls:
   naming both comments. `undo` does nothing: a filed issue isn't unfiled.
 - `files(plan)`: always `{}`: no commit holds a register.
 
+Close asks two more, outside that contract (739): `give(home, change, ids)` records, before its
+register step's first write, each held id it files under another, `given:<change>:<old>` holding
+`{to: <new>}` in `REGISTER_SENDS`, and `given(home, change)` reads them back, so a rerun after any
+stop files under the same id. `ids_used()` counts each `to`, and nothing forgets one.
+
 A register moved here from its file (589) asks two more: `move_plan(home, text, retiring)`, what
 filing the file's `text` would do, read fresh, each entry `file`, `filed` (there word for word),
 `update` or `retire`, and its refusals; and `moving(home, ids)`, which records each id as the
@@ -433,7 +438,8 @@ def notes_of(root: Path, ident: str) -> str:
 
 def ids_used(home: Path, day: str) -> list[int]:
     """Every `n` an entry marker dated `day` holds on GitHub, on open and closed holders, and on
-    retired and moved comments alike; raises `OSError` when GitHub can't answer."""
+    retired and moved comments alike, and each id a close recorded as given (`give()`, 739), so
+    none is given twice; raises `OSError` when GitHub can't answer."""
     labels = (*KIND_LABELS.values(), RETIRED_LABEL)
     found, why = _tracker(sdlc.main_root(home)).holders(labels, every=True)
     if found is None:
@@ -444,6 +450,10 @@ def ids_used(home: Path, day: str) -> list[int]:
             for ident in [*ANY_MARK_RE.findall(text), *SEED_RE.findall(text)]:
                 if ident.rpartition("-")[0] == day:
                     used.append(int(ident.rpartition("-")[2]))
+    for key, held in sends(home).items():
+        on, _, n = str(held.get("to") or "").rpartition("-")
+        if key.startswith("given:") and on == day and n.isdigit():
+            used.append(int(n))
     return used
 
 
@@ -469,6 +479,21 @@ def adopting(home: Path) -> set[int]:
         if kind == "adopt" and number.isdigit():
             found.add(int(number))
     return found
+
+
+def given(home: Path, change: str) -> dict[str, str]:
+    """Each id a held entry of `change` was filed under in place of its own, `{old: new}`, as a
+    close's register step recorded it (739): `given:<change>:<old>` in `REGISTER_SENDS`."""
+    head = f"given:{change}:"
+    return {key[len(head) :]: held["to"] for key, held in sends(home).items()
+            if key.startswith(head) and held.get("to")}  # fmt: skip
+
+
+def give(home: Path, change: str, ids: dict[str, str]) -> None:
+    """Record each id in `ids`, `{old: new}`, as given to `change`'s held entry, before the first
+    write files it: only the step that writes the register calls this, behind close's yes."""
+    for old, new in ids.items():
+        _record(home, f"given:{change}:{old}", state="done", to=new)
 
 
 def _record(home: Path, key: str, **fields: object) -> None:

@@ -678,9 +678,24 @@ class _State:
         self.set(prs=[{**p, **(more if p["number"] == number else {})} for p in self()["prs"]])
 
 
-def _a_close(tmp_path, capsys, monkeypatch, land: str, stop: int | None) -> tuple[dict, list]:
-    """A change fixing the bug and retiring a nit, filing one, landed `land`, with GitHub losing
-    its answer to the `stop`th write of the close and the close run again: what GitHub holds."""
+THEIRS = """## [2026-12-02-1] [idea] Pin a draft
+Theme: drafts
+
+A teammate's, filed first under the id the change holds.
+"""
+
+
+def _theirs(ident: str = "2026-12-02-1") -> dict:
+    """A teammate's idea, filed on another clone under `ident`, the id `HELD`'s nit holds (739)."""
+    entry = sdlc.register_github.entry_comment(ident, THEIRS.replace("2026-12-02-1", ident))
+    return _issue(4, "Pin a draft", ["sdlc:idea", "theme:drafts"],
+                  f"<!-- sdlc:seed:{ident} -->\nsummary\n", [_comment(4, 6, entry)])  # fmt: skip
+
+
+def _ready(tmp_path, monkeypatch, land: str, holders: list[dict], held: str = HELD):
+    """A repo whose register is on GitHub issues, holding `holders`, landing `land` (`direct` is
+    `pr` with the direct answer offered), and a change shipped there fixing the bug and holding
+    `held`: `(root, branch, state, bare)`."""
     import test_pull_request as tpr
 
     tmp_path.mkdir(parents=True, exist_ok=True)
@@ -688,29 +703,86 @@ def _a_close(tmp_path, capsys, monkeypatch, land: str, stop: int | None) -> tupl
     monkeypatch.setenv("FAKE_GH_STATE", str(state))
     bare = tpr._bare(tmp_path)
     monkeypatch.setenv("FAKE_GH_REMOTE", str(bare))
-    config = f'[archive]\ntarget = "github"\n[git]\npush = []\nland = "{land}"\n'
+    way = "pr" if land == "direct" else land
+    config = f'[archive]\ntarget = "github"\n[git]\npush = []\nland = "{way}"\n'
+    config += 'direct = "write"\n' if land == "direct" else ""
     root = tpr._repo(tmp_path, config + '[register]\nbackend = "issues"\n')
-    _seeded(tmp_path, _holders())
-    _, branch = tpr._shipped(root, held=HELD, fixes="2026-12-01-2")
+    _seeded(tmp_path, holders)
+    _, branch = tpr._shipped(root, held=held, fixes="2026-12-01-2")
+    return root, branch, state, bare
+
+
+def _merged(tmp_path, capsys, monkeypatch, root, branch, state, bare) -> dict:
+    """The change proposed, as close's first yes does, and merged on GitHub: the proposal's
+    report."""
+    import test_pull_request as tpr
+
+    code, out = tpr._yes(root, branch[:3], capsys, monkeypatch)
+    assert code == 0 and out["state"] == "proposed", out
+    tpr._merge(tmp_path, bare, _State(state), branch)
+    return out
+
+
+def _given(root: Path) -> dict:
+    """The ids close recorded as given (739), in `REGISTER_SENDS`."""
+    return {k: v for k, v in sdlc.register_github.sends(root).items() if k.startswith("given:")}
+
+
+def _writes_made(state: Path) -> int:
+    return json.loads(state.read_text()).get("writes", 0)
+
+
+def _landing(root: Path, ident: str, capsys, monkeypatch, land: str) -> tuple[int, dict]:
+    """A close as the skill runs it, its `yes, land it directly` when `land` is `direct` and the
+    question offers it; a rerun on a direct record finishes it."""
+    import test_pull_request as tpr
+
+    if land == "direct":
+        _, shown = tpr._close(root, ident, capsys, monkeypatch, check_only=True)
+        if key := (shown.get("direct") or {}).get("approves"):
+            return tpr._close(root, ident, capsys, monkeypatch, way="direct", approved=key)
+    return tpr._yes(root, ident, capsys, monkeypatch)
+
+
+def _a_close(
+    tmp_path,
+    capsys,
+    monkeypatch,
+    land: str,
+    stop: int | None,
+    taken: bool = False,
+    said: list | None = None,
+    held: str = HELD,
+) -> tuple[dict, list]:
+    """A change fixing the bug and retiring a nit, filing one, landed `land`, with GitHub losing
+    its answer to the `stop`th write of the close and the close run again: what GitHub holds, and
+    the change's number. With `taken`, a teammate filed first under the id the nit is held as
+    (739); `said` gets the last run's report and how many writes the close made."""
+    import test_pull_request as tpr
+
+    holders = [*_holders(), *([_theirs()] if taken else [])]
+    root, branch, state, bare = _ready(tmp_path, monkeypatch, land, holders, held)
     number = int(branch[:3])
     if land == "pr":
         code, out = tpr._yes(root, branch[:3], capsys, monkeypatch)
         assert code == 0 and out["state"] == "proposed", out
         assert _register_state(json.loads(state.read_text()), number) == _register_state(
-            {"issues": _holders()}, number), "the first run writes no register"  # fmt: skip
+            {"issues": holders}, number), "the first run writes no register"  # fmt: skip
         tpr._merge(tmp_path, bare, _State(state), branch)
+    before = _writes_made(state)
     if stop is not None:
-        before = json.loads(state.read_text()).get("writes", 0)
         monkeypatch.setenv("FAKE_GH_FAIL_AFTER", str(before + stop))
-        code, out = tpr._yes(root, branch[:3], capsys, monkeypatch)
+        code, out = _landing(root, branch[:3], capsys, monkeypatch, land)
         monkeypatch.delenv("FAKE_GH_FAIL_AFTER")
     if stop is None or code != 0:
         # A write whose loss stops nothing (the archive's, say) leaves a finished close.
-        code, out = tpr._yes(root, branch[:3], capsys, monkeypatch)
+        code, out = _landing(root, branch[:3], capsys, monkeypatch, land)
     assert code == 0, (stop, out)
     assert not (root / ".sdlc" / "work" / "inbox.md").read_text().count("## ["), "no file write"
     landed = tpr._git(root, "show", "--stat", "--format=", "main")
     assert "inbox.md" not in landed, "the Close commit holds no register"
+    if said is not None:
+        said += [out, json.loads(state.read_text()).get("writes", 0) - before]
     return json.loads(state.read_text()), [number]
 
 
@@ -734,6 +806,247 @@ def test_close_files_on_issues_once(tmp_path, gh, capsys, monkeypatch, land) -> 
         got, _ = _a_close(tmp_path / f"stop{stop}", capsys, monkeypatch, land, stop)
         assert _register_state(got, number) == _register_state(want, number), stop
         assert _register_writes(got, number) == clean, stop
+
+
+# ---------------------------------------------------------------- 739
+
+TAKEN, GIVEN = "2026-12-02-1", "2026-12-02-2"
+FOLLOWS = """
+## [2026-12-03-1] [nit] Say when a reopened draft moves
+Theme: docs
+Paths: `docs/drafts.md`
+Cost: S
+Value: low
+Raised by: 004-thing (docs)
+
+Follows 2026-12-02-1.
+"""
+
+
+def _marks(state: dict, ident: str) -> list[str]:
+    """Every comment on GitHub whose first line is `ident`'s entry marker."""
+    mark = f"<!-- sdlc:entry:{ident} -->"
+    return [c["body"] for i in state["issues"] for c in i["comments"]
+            if c["body"].splitlines()[:1] == [mark]]  # fmt: skip
+
+
+def _held_as(state: dict) -> list[str]:
+    """Each id an entry comment holds the change's nit under, by its title."""
+    return [c["body"].splitlines()[0] for i in state["issues"] for c in i["comments"]
+            if "Say where a reopened draft goes" in c["body"]]  # fmt: skip
+
+
+def test_a_local_close_files_a_taken_id_under_the_next(tmp_path, gh, capsys, monkeypatch) -> None:
+    """739 R1: a teammate filed the id the change holds first, so the local close files it under
+    the day's next free one, and what the change's other entry says of it follows."""
+    said: list = []
+    got, _ = _a_close(tmp_path, capsys, monkeypatch, "local", None, taken=True, said=said,
+                      held=HELD + FOLLOWS)  # fmt: skip
+    assert said[0]["renumbered"] == {TAKEN: GIVEN}, said[0]
+    assert _held_as(got) == [f"<!-- sdlc:entry:{GIVEN} -->"]
+    assert [b for b in _marks(got, TAKEN)] == [sdlc.register_github.entry_comment(TAKEN, THEIRS)]
+    (follows,) = _marks(got, "2026-12-03-1")
+    assert f"Follows {GIVEN}." in follows
+
+
+@pytest.mark.parametrize("land", ["local", "pr", "direct"])
+def test_a_renamed_entry_is_filed_once_after_any_stop(tmp_path, gh, capsys, monkeypatch, land):
+    """739 R3: stopped after any one GitHub write and run again, each way of landing leaves the
+    renamed entry on GitHub once, under the id the clean run gave, and the finish names it."""
+    said: list = []
+    want, (number,) = _a_close(tmp_path / "clean", capsys, monkeypatch, land, None, True, said)
+    assert said[0]["renumbered"] == {TAKEN: GIVEN}, said[0]
+    assert _held_as(want) == [f"<!-- sdlc:entry:{GIVEN} -->"]
+    for stop in range(1, said[1] + 1):
+        again: list = []
+        got, _ = _a_close(tmp_path / f"stop{stop}", capsys, monkeypatch, land, stop, True, again)
+        assert _held_as(got) == [f"<!-- sdlc:entry:{GIVEN} -->"], stop
+        assert _register_state(got, number) == _register_state(want, number), stop
+        assert _register_writes(got, number) == _register_writes(want, number), stop
+        assert again[0].get("renumbered") == {TAKEN: GIVEN}, (stop, again[0])
+        assert "renumbered_note" not in again[0], (stop, again[0])
+
+
+def _stopped_until(root, branch, state, capsys, monkeypatch, done) -> dict:
+    """Close run again and again, GitHub losing its answer to each run's first write, until
+    `done(report)`: the report of that run."""
+    import test_pull_request as tpr
+
+    for _ in range(12):
+        monkeypatch.setenv("FAKE_GH_FAIL_AFTER", str(_writes_made(state) + 1))
+        code, out = tpr._yes(root, branch[:3], capsys, monkeypatch)
+        monkeypatch.delenv("FAKE_GH_FAIL_AFTER")
+        assert code != 0, out
+        if done(out):
+            return out
+    raise AssertionError("never got there")
+
+
+def test_only_the_writing_step_records_a_given_id(tmp_path, gh, capsys, monkeypatch) -> None:
+    """739 R4: `--check`, a proposal and a run whose reads fail record no id; the local close's
+    register step records it before its first write, which may then fail."""
+    import test_pull_request as tpr
+
+    holders = [*_holders(), _theirs()]
+    said: list = []
+    clean, (number,) = _a_close(tmp_path / "clean", capsys, monkeypatch, "local", None, True, said)
+    own = (str(number), f"https://github.com/o/r/issues/{number}")
+    made = _writes(clean)[-said[1] :]
+    first = next(k for k, c in enumerate(made, 1) if c[2:3] and c[2] not in own)
+
+    root, branch, state, _ = _ready(tmp_path / "local", monkeypatch, "local", holders)
+    code, out = tpr._close(root, branch[:3], capsys, monkeypatch, check_only=True)
+    assert code == 0 and out["renumbered"] == {TAKEN: GIVEN}, out
+    assert _given(root) == {}
+    monkeypatch.setenv("FAKE_GH_FAIL", "list")
+    code, out = tpr._yes(root, branch[:3], capsys, monkeypatch)
+    monkeypatch.delenv("FAKE_GH_FAIL")
+    assert code == 1 and _given(root) == {}, out
+    monkeypatch.setenv("FAKE_GH_FAIL_AFTER", str(_writes_made(state) + first))
+    code, out = tpr._yes(root, branch[:3], capsys, monkeypatch)
+    monkeypatch.delenv("FAKE_GH_FAIL_AFTER")
+    assert code == 1 and "wasn't all written" in str(out["refusals"]), out
+    assert _given(root) == {f"given:{branch}:{TAKEN}": {"state": "done", "to": GIVEN}}, out
+
+    root, branch, state, bare = _ready(tmp_path / "pr", monkeypatch, "pr", holders)
+    out = _merged(tmp_path / "pr", capsys, monkeypatch, root, branch, state, bare)
+    assert out["renumbered"] == {TAKEN: GIVEN}, out
+    assert _given(root) == {}
+
+
+def test_another_clone_finishes_a_renamed_entry_once(tmp_path, gh, capsys, monkeypatch) -> None:
+    """739 R5: a finish stopped after the post, run again on a clone with no record, finds the
+    entry by its text under the id it was given, and files nothing again."""
+    import test_pull_request as tpr
+
+    root, branch, state, bare = _ready(tmp_path, monkeypatch, "pr", [*_holders(), _theirs()])
+    _merged(tmp_path, capsys, monkeypatch, root, branch, state, bare)
+    _stopped_until(root, branch, state, capsys, monkeypatch,
+                   lambda _: _held_as(json.loads(state.read_text())))  # fmt: skip
+    (sdlc.git_common_dir(root) / sdlc.register_github.REGISTER_SENDS).write_text("{}")
+    code, out = tpr._yes(root, branch[:3], capsys, monkeypatch)
+    assert code == 0 and out["renumbered"] == {TAKEN: GIVEN}, out
+    assert _held_as(json.loads(state.read_text())) == [f"<!-- sdlc:entry:{GIVEN} -->"]
+
+
+def test_a_rerun_keeps_the_given_id_once_the_old_one_is_freed(
+    tmp_path, gh, capsys, monkeypatch
+) -> None:
+    """739 R5: a finish stopped after the post, run again once the teammate's entry holding the
+    old id has gone, still plans the held entry under the id it recorded, never the old one."""
+    import test_pull_request as tpr
+
+    root, branch, state, bare = _ready(tmp_path, monkeypatch, "pr", [*_holders(), _theirs()])
+    _merged(tmp_path, capsys, monkeypatch, root, branch, state, bare)
+    _stopped_until(root, branch, state, capsys, monkeypatch,
+                   lambda _: _held_as(json.loads(state.read_text())))  # fmt: skip
+    seen = json.loads(state.read_text())
+    next(i for i in seen["issues"] if i["number"] == 4)["state"] = "CLOSED"
+    state.write_text(json.dumps(seen))
+    code, out = tpr._yes(root, branch[:3], capsys, monkeypatch)
+    assert code == 0 and out.get("renumbered") == {TAKEN: GIVEN}, out
+    assert _held_as(json.loads(state.read_text())) == [f"<!-- sdlc:entry:{GIVEN} -->"]
+
+
+def test_a_given_id_taken_since_is_refused(tmp_path, gh, capsys, monkeypatch) -> None:
+    """739 R6: an id the record says was given, which the register now holds with other text,
+    is refused, naming both ids and its issue, and nothing is written or given."""
+    import test_pull_request as tpr
+
+    root, branch, state, _ = _ready(tmp_path, monkeypatch, "local", [*_holders(), _theirs(GIVEN)])
+    sdlc.register_github.give(root, branch, {TAKEN: GIVEN})
+    writes = _writes(json.loads(state.read_text()))
+    code, out = tpr._yes(root, branch[:3], capsys, monkeypatch)
+    assert code == 1, out
+    (said,) = [r for r in out["refusals"] if GIVEN in r]
+    assert TAKEN in said and "#4" in said, said
+    assert _writes(json.loads(state.read_text())) == writes
+    assert _given(root) == {f"given:{branch}:{TAKEN}": {"state": "done", "to": GIVEN}}
+
+
+def test_an_id_a_close_gave_is_never_given_again(tmp_path, gh) -> None:
+    """739 R7: `next-entry` counts each id a close recorded as given."""
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _holders())
+    assert sdlc.next_entry_ids(root, "2026-12-02") == ["2026-12-02-1"]
+    sdlc.register_github.give(root, "004-thing", {"2026-12-02-1": "2026-12-02-5"})
+    assert sdlc.next_entry_ids(root, "2026-12-02") == ["2026-12-02-6"]
+    assert sdlc.next_entry_ids(root, "2026-12-03") == ["2026-12-03-1"]
+
+
+NIT_THEIRS = """## [{id}] [nit] Name the reopen button in the docs
+Theme: docs
+Paths: `docs/drafts.md`
+Cost: S
+Value: low
+Raised by: 003-other (docs)
+
+A teammate's, filed at the same moment.
+"""
+
+
+@pytest.mark.parametrize("land", ["local", "pr", "direct"])
+@pytest.mark.parametrize("clash", [False, True])
+def test_close_reports_a_same_moment_rename(tmp_path, gh, capsys, monkeypatch, land, clash):
+    """739 R9: a teammate files the id close posts under at the same moment, so the backend
+    renames it; close's report names the held entry's final id, after its own rename or none."""
+    import test_pull_request as tpr
+
+    planned = GIVEN if clash else TAKEN
+    # The copy of the script the close runs, `test_pull_request.py`'s.
+    real = tpr.sdlc.register_github.write
+
+    def at_the_same_moment(home, plan):
+        if planned in plan["file"]:
+            path = tmp_path / "gh.json"
+            seen = json.loads(path.read_text())
+            entry = sdlc.register_github.entry_comment(planned, NIT_THEIRS.format(id=planned))
+            # Older than anything the fake's clock dates now, on the nits' own holder.
+            older = {**_comment(3, 7, entry), "createdAt": "2026-01-01T00:0007"}
+            next(i for i in seen["issues"] if i["number"] == 3)["comments"].insert(0, older)
+            path.write_text(json.dumps(seen))
+        return real(home, plan)
+
+    monkeypatch.setattr(tpr.sdlc.register_github, "write", at_the_same_moment)
+    said: list = []
+    got, _ = _a_close(tmp_path, capsys, monkeypatch, land, None, clash, said)
+    final = "2026-12-02-3" if clash else GIVEN
+    assert said[0].get("renumbered") == {TAKEN: final}, said[0]
+    assert _held_as(got) == [f"<!-- sdlc:entry:{final} -->"]
+
+
+@pytest.mark.parametrize("land", ["local", "pr", "direct"])
+def test_a_check_shows_a_new_id_as_one_that_can_change(tmp_path, gh, capsys, monkeypatch, land):
+    """739 R10: a report naming a new id before the run that files it says the id can still
+    change, and `--check` writes nothing on GitHub and records nothing."""
+    import test_pull_request as tpr
+
+    root, branch, state, _ = _ready(tmp_path, monkeypatch, land, [*_holders(), _theirs()])
+    sends = sdlc.git_common_dir(root) / sdlc.register_github.REGISTER_SENDS
+    was = sends.read_text() if sends.exists() else None
+    writes = _writes(json.loads(state.read_text()))
+    code, out = tpr._close(root, branch[:3], capsys, monkeypatch, check_only=True)
+    assert code == 0 and out["renumbered"] == {TAKEN: GIVEN}, out
+    assert out.get("renumbered_note") == sdlc.closing.RENUMBERED_NOTE, out
+    assert _writes(json.loads(state.read_text())) == writes
+    assert (sends.read_text() if sends.exists() else None) == was
+    if land == "pr":
+        _, out = tpr._yes(root, branch[:3], capsys, monkeypatch)
+        assert out["state"] == "proposed" and out.get("renumbered_note"), out
+
+
+@pytest.mark.parametrize("land", ["local", "pr", "direct"])
+def test_a_close_commit_names_a_new_id_only_when_it_is_final(
+    tmp_path, gh, capsys, monkeypatch, land
+) -> None:
+    """739 R11: with the register on issues, a local close's `Close` commit names the id it filed
+    under; a pull request's or a direct landing's, made before its finish gives the id, never
+    does."""
+    import test_pull_request as tpr
+
+    _a_close(tmp_path, capsys, monkeypatch, land, None, True)
+    message = tpr._git(tmp_path / "repo", "log", "--format=%B", "-1", "--grep=^Close ", "main")
+    assert (f"Filed {TAKEN} as {GIVEN}" in message) is (land == "local"), message
 
 
 # ---------------------------------------------------------------- R12, R13

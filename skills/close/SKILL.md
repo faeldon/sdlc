@@ -123,6 +123,10 @@ a remote on github.com, and close again.
 
 ## Step 2 — WAIT for explicit approval
 
+When the JSON has `renumbered`, first name each register entry the change holds under an id the
+register has since given to another entry, the old id and the new one it is filed under, then say
+`renumbered_note` as printed: the new id is given when the change lands.
+
 Ask literally:
 
 > `Close NNN-slug: fast-forward <git.base> to it, archive it to <where>, commit the removal of .sdlc/work/NNN-slug/ as "Close NNN-slug", then remove its worktree and delete its branch? (yes / no)`
@@ -211,7 +215,9 @@ changes and the issues a push closes, and `/sdlc:publish`. With
 recorded on the `Close` commit, from its `coverage`: which stages this machine's transcripts saw,
 or `none:` and why (transcripts off in `metrics.transcripts`, none for this change, or the reader
 failed), which never stops a close. With `fixes`, name each bug the `Close` commit records as
-fixed, from its `Sdlc-Fixes:` line. When the report has `ran`, say which code ran the close:
+fixed, from its `Sdlc-Fixes:` line. With `renumbered`, name each register entry the run filed
+under another id, the old and the new: the new one is the id it has.
+When the report has `ran`, say which code ran the close:
 `main's code` (the session's own copy of the plugin wasn't the main checkout's) or `merged code`
 (the change brought the plugin's scripts, so its own code ran the steps after the merge). With
 `deploy` in `done` (`deploy.state` `done`), say the deploy ran and exited 0. With `deploy.state`

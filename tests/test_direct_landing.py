@@ -486,6 +486,30 @@ def test_a_stop_between_the_push_and_the_finish_resumes_as_direct(
     assert not pr._record(root)
 
 
+@pytest.mark.parametrize("backend", ["file", "issues"])
+def test_a_direct_check_lists_the_steps_its_finish_runs(
+    tmp_path, fake, remote, capsys, monkeypatch, backend
+) -> None:
+    """739 R12: `--check` on a direct record names the steps its finish runs, from one list:
+    `register` among them only with the register on GitHub issues."""
+    root = pr._repo(tmp_path, DIRECT + f'[register]\nbackend = "{backend}"\n')
+    pr._shipped(root)
+    ran: list[list[str]] = []
+
+    def stopped(c, steps):
+        ran.append([name for name, _ in steps])
+        return closing._emit(c.report, 1)
+
+    with monkeypatch.context() as m:
+        m.setattr(closing, "_run_close_steps", stopped)
+        code, out = _direct(root, capsys, monkeypatch)
+    assert code == 1 and len(ran) == 1, (ran, out)
+    code, shown = _check(root, capsys, monkeypatch)
+    assert code == 0 and shown["state"] == "direct", shown
+    assert [s.removesuffix(" (--check)") for s in shown["skipped"]] == ran[0]
+    assert ("register" in ran[0]) is (backend == "issues"), ran
+
+
 def test_the_finish_moves_nothing_it_can_t_take_back(
     tmp_path, fake, remote, capsys, monkeypatch
 ) -> None:
