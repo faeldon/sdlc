@@ -1,1 +1,0 @@
-SKIP: behaviour: the diff is prose only (the evaluation, notes, checks, one README paragraph) plus two marker states in `docs/FEATURES.md`; no code path changes and there is no end-to-end behaviour to run.
