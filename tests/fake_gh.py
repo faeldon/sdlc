@@ -381,6 +381,10 @@ def _answer(args, read_stdin, env, hang, stdout, stderr) -> None:
         done(out=json.dumps({"html_url": url}))
     if args[0] == "api" and "--method" in args and "/issues/comments/" in " ".join(args):
         # A comment edited by its database id (558), its edit time the clock's next tick (590).
+        # FAKE_GH_FAIL=comment-edit refuses it, nothing changed (737).
+        if fail == "comment-edit":
+            warn("boom: the comment wasn't edited")
+            done(1)
         wanted = next(a for a in args if "/issues/comments/" in a).rsplit("/", 1)[1]
         for i in st["issues"]:
             for c in i.get("comments") or []:

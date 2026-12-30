@@ -40,19 +40,24 @@ The calls:
   already sent is read as a rerun (`resumed`).
 - `write(home, plan)`: the GitHub writes that make `before` into `after`, each keyed in
   `REGISTER_SENDS`, `sdlc-register-sends.json` in the git common dir, written only behind a yes
-  (`sending` before the call, `done` after), so a rerun writes nothing twice: one `done` is
-  skipped, even while GitHub's listing lags it, and one left `sending` is sent again unless
-  `plan()`'s fresh read shows it landed, which each step reads before it writes (587). A write
-  that sets a value forgets, once `done`, the records of the values it replaced (`SETS`), and a
-  holder closed forgets the records that would hand it back, so an entry set back to an earlier
-  value is sent again (715). An update leaving an idea or a bug under another title or kind
-  rewrites its own issue's title and body (`_Run.retitle()`), never a filer's or a change's. A
+  (`sending` before the call, `done` after), so a rerun writes nothing twice. A write recorded as
+  sent, either state, is skipped only when its issue shows it (`_Run.once()`, 737): the listing
+  `plan()` read fresh first, then, when that disagrees, the issue read directly, which shows a
+  write GitHub's listing lags (587). So another clone's edit, or one made by hand, is written
+  over; a write whose issue can't be read fails, and a rerun finishes it. A write that sets a
+  value forgets, once `done`, the records of the values it replaced (`SETS`), and a holder closed
+  forgets the records that would hand it back, so an entry set back to an earlier value is sent
+  with no read (715). A move records where it came from before its post, so a rerun finishes one
+  stopped between post and mark (`_finish_move()`); a retire marks every copy holding the
+  entry's text. An update leaving an idea or a bug under another title or kind rewrites its own
+  issue's title and body (`_Run.retitle()`), never a filer's or a change's. A
   caller may name, by id, why each retired entry went: `plan["reasons"]` (a `RETIRE_REASONS` word,
   closed as not planned) or `plan["taken"]` (the change's issue number, closed as completed). It
   sets `plan["issues"]`, what it wrote with each URL, `plan["unlinked"]`, each "blocked by" link
-  it couldn't set, and `plan["renamed"]`, R9's; with `plan["keep_ids"]`, a register move's (589),
-  it renames nothing and stops at such an id, naming both comments. `undo` does nothing: a filed
-  issue isn't unfiled.
+  it couldn't set, and `plan["renamed"]`, R9's, whose own issue carries the new id after
+  (`_renames()`), and a stopped one's rerun finishes under the id it recorded (`_renaming()`);
+  with `plan["keep_ids"]`, a register move's (589), it renames nothing and stops at such an id,
+  naming both comments. `undo` does nothing: a filed issue isn't unfiled.
 - `files(plan)`: always `{}`: no commit holds a register.
 
 A register moved here from its file (589) asks two more: `move_plan(home, text, retiring)`, what
@@ -302,11 +307,13 @@ def view(holders: list[dict], adopted: Collection[int] = ()) -> dict:
     """What the open holders hold: `entries` by id (`text`, `issue`, `comment`, `created`),
     `problems`, each naming its issue, `seeds` (an idea's or a bug's holder by its body's id),
     `nits` (each theme's open holders, lowest first), `retired` (the comments a member marked
-    retired or moved, by id), `notes` by id (each entry's newest a member wrote), and `issues` by
-    number. `adopted` is the issues an `adopt:<id>:<N>` key names (`adopting()`): someone filed
-    each, so its body never names its seed, even before its entry is posted."""
+    retired or moved, by id), `notes` by id (each entry's newest a member wrote), `issues` by
+    number, and `copies`: by id, every member's entry comment holding it, in reading order, each
+    `{issue, comment, text}`, the ones `entries` passes over as held again included (737).
+    `adopted` is the issues an `adopt:<id>:<N>` key names (`adopting()`): someone filed each, so
+    its body never names its seed, even before its entry is posted."""
     out: dict = {"entries": {}, "problems": [], "seeds": {}, "nits": {}, "retired": {},
-                 "notes": {}, "issues": {}}  # fmt: skip
+                 "notes": {}, "issues": {}, "copies": {}}  # fmt: skip
     for h in sorted(holders, key=lambda h: h["number"]):
         seed = bool(set(h["labels"]) & set(KIND_LABELS.values()))
         if h.get("state") not in (None, "OPEN") or not (seed or RETIRED_LABEL in h["labels"]):
@@ -344,6 +351,8 @@ def view(holders: list[dict], adopted: Collection[int] = ()) -> dict:
                 ident, text = found[0], found[1]
                 if len(found) > 2:
                     out["problems"].append(found[2])
+                out["copies"].setdefault(ident, []).append(
+                    {"issue": h["number"], "comment": c.get("id"), "text": text})  # fmt: skip
                 if ident in out["entries"]:
                     out["problems"].append(f"#{h['number']} holds {ident} again: only the "
                                            "first filed is read")  # fmt: skip
@@ -526,8 +535,33 @@ def plan(home: Path, edits: dict, at: str | None = None, landing: bool = False) 
     held = sends(home)
     keys = _edit_keys(edits)
     resumed = frozenset(i for i, k in keys.items() if k in held)
+    renaming = _renaming(seen, held, edits, keys)
+    if renaming:
+        edits = {**edits, "file": [i for i in edits["file"] if i not in renaming]}
     out = sdlc.register_file.plan_text(home, render(seen), edits, landing, resumed)
-    out.update(view=seen, keys=keys, path=None, was=out["was"])
+    # A rename's rerun is this edit's to finish, as a filing a stop cut short is (`skipped`).
+    out["skipped"] += list(renaming)
+    out.update(view=seen, keys=keys, path=None, was=out["was"], renaming=renaming)
+    return out
+
+
+def _renaming(seen: dict, held: dict, edits: dict, keys: dict) -> dict[str, str]:
+    """The ids `edits` files whose rename (`_renames()`) a stopped run began, by id, to the text
+    filed: the edit sent before, its id held by an entry that isn't this one, and either a
+    `rename:` record naming the id it takes, or a copy of this very text the register doesn't
+    read, the post landed and the rename not begun (737 R9)."""
+    out = {}
+    for i in edits["file"]:
+        chunk = _chunks(edits["chunks"].get(i, "")).get(i)
+        first = seen["entries"].get(i)
+        if chunk is None or first is None or keys.get(i) not in held:
+            continue
+        comment = (held.get(f"post:{i}:{_digest(chunk)}") or {}).get("comment")
+        named = (held.get(f"rename:{i}:{comment}") or {}).get("to")
+        landed = any(c["text"] == chunk and c["comment"] != first["comment"]
+                     for c in seen["copies"].get(i, []))  # fmt: skip
+        if named or landed:
+            out[i] = chunk
     return out
 
 
@@ -600,6 +634,89 @@ def retired_comment(ident: str, text: str, why: str, kind: str = "retired") -> s
     return f"{_mark(kind, ident)}\n{why}\n\n{text}"
 
 
+# ------------------------------------------------------------ what an issue shows (737)
+#
+# One check per kind of write, each taking an issue as `_holder()` gives it: the fields to record
+# when the issue shows the write landed, or None when it doesn't. Only a member's comment counts.
+
+
+def _plain(text: str | None) -> str:
+    return (text or "").replace("\r\n", "\n")
+
+
+def _comment_holds(comment: int | None, body: str):
+    """A comment edit: the member's comment `comment` holds `body`."""
+
+    def shows(issue: dict) -> dict | None:
+        found = next((c for c in issue["comments"] if c.get("id") == comment), None)
+        held = found is not None and found.get("association") in TRUSTED
+        return {} if held and _plain(found.get("body")) == _plain(body) else None
+
+    return shows
+
+
+def _posted(ident: str, text: str):
+    """A post: a member's comment on the issue holding entry `ident` with this very text, so a
+    teammate's entry under the same id never stands for it."""
+
+    def shows(issue: dict) -> dict | None:
+        order = lambda c: (c.get("created") or "", c.get("id") or 0)  # noqa: E731
+        for c in sorted(issue["comments"], key=order):
+            found = _entry_of(issue, c)
+            if isinstance(found, tuple) and found[0] == ident and found[1] == text:
+                return {"number": issue["number"], "comment": c.get("id"), "url": c.get("url")}
+        return None
+
+    return shows
+
+
+def _labelled(wanted: set[str]):
+    """A label edit: the labels the holder mirrors are `wanted`."""
+
+    def shows(issue: dict) -> dict | None:
+        mine = {lb for lb in issue["labels"]
+                if lb in KIND_LABELS.values() or lb.startswith(MIRRORED)}  # fmt: skip
+        return {} if mine == wanted else None
+
+    return shows
+
+
+def _unlabelled(issue: dict) -> dict | None:
+    """A retired seed's issue: `RETIRED_LABEL` on, and no seed label left."""
+    held = set(issue["labels"])
+    return {} if RETIRED_LABEL in held and not held & set(KIND_LABELS.values()) else None
+
+
+def _worded(title: str | None, body: str):
+    """A title and body edit (`title` None for a body alone)."""
+    same = lambda a, b: _plain(a).strip() == _plain(b).strip()  # noqa: E731
+
+    def shows(issue: dict) -> dict | None:
+        titled = title is None or same(issue.get("title"), title)
+        return {} if titled and same(issue.get("body"), body) else None
+
+    return shows
+
+
+def _closed(issue: dict) -> dict | None:
+    return {} if issue.get("state") not in (None, "OPEN") else None
+
+
+def _holds_seed(label: str, marker: re.Pattern | None, value: str):
+    """An issue opened, or adopted (`marker` None), to hold an entry: open, labelled `label`, and,
+    for one this module opened, its body marked `value`."""
+
+    def shows(issue: dict) -> dict | None:
+        if _closed(issue) is not None or label not in issue["labels"]:
+            return None
+        said = marker.search(issue.get("body") or "") if marker else None
+        if marker and (not said or said.group(1).strip() != value):
+            return None
+        return {"number": issue["number"], "url": issue.get("url")}
+
+    return shows
+
+
 # ------------------------------------------------------------ writing
 
 
@@ -613,21 +730,51 @@ class _Run:
         self.view = plan["view"]
         self.done: list[dict] = []
         self.unlinked: list[str] = []
+        # Each issue read directly this run, until the run writes to it.
+        self.read: dict[int, dict] = {}
 
-    def once(self, key: str, call) -> tuple[dict, str | None]:
-        """Run `call` unless the record says it is `done`: (what the record holds of it, why it
-        failed). One left `sending` runs again: a step that could find it landed has looked in
-        the fresh read already, before it got here (587)."""
+    def once(self, key: str, call, number: int | None = None,
+             shows=None) -> tuple[dict, str | None]:  # fmt: skip
+        """Run `call` unless the record says it was sent and issue `number` shows it landed:
+        (what the record holds of it, why it failed). A write recorded `done` or `sending` is
+        checked by `shows` (one of the checks above) against the listing first, then against the
+        issue read directly, once between this run's writes to it; it is skipped only when the
+        issue shows it, so another clone's edit, or one made by hand, is written over (737), and
+        a write whose issue can't be read fails, its record as it was. With no `shows` (a "blocked
+        by" link, which the tracker checks itself) or no number recorded, `done` is skipped."""
         held = sends(self.home).get(key) or {}
-        if held.get("state") == "done":
+        if held.get("state") in ("done", "sending") and shows is not None and number is not None:
+            found, why = self._shown(number, shows)
+            if why:
+                return held, why
+            if found is not None:
+                _record(self.home, key, state="done", **found)
+                _supersede(self.home, key)
+                return sends(self.home)[key], None
+        elif held.get("state") == "done":
             return held, None
         _record(self.home, key, state="sending")
         found, why = call()
+        for n in (number, (found or {}).get("number")):
+            self.read.pop(n, None)
         if why:
             return held, why
         _record(self.home, key, state="done", **(found or {}))
         _supersede(self.home, key)
         return sends(self.home)[key], None
+
+    def _shown(self, number: int, shows) -> tuple[dict | None, str | None]:
+        """What `shows` finds on issue `number`, in the listing or else read directly: (fields,
+        None), (None, None) when it doesn't show, or (None, why) when it can't be read."""
+        if (listed := self.view["issues"].get(number)) and (found := shows(listed)) is not None:
+            return found, None
+        if number not in self.read:
+            issue, why = self.tracker.issue(number)
+            if issue is None:
+                return None, (f"#{number} couldn't be read to see whether a write recorded as "
+                              f"sent there landed: {why}")  # fmt: skip
+            self.read[number] = issue
+        return shows(self.read[number]), None
 
     def holder(self, ident: str, entry: dict) -> tuple[int | None, str | None]:
         """The open issue entry `ident` goes on: its own for an idea or a bug, its theme's for a
@@ -645,7 +792,9 @@ class _Run:
                 )  # fmt: skip
                 return {"number": n, "url": url}, why
 
-            held, why = self.once(key, call)
+            shows = _holds_seed(KIND_LABELS["nit"], NITS_RE, theme)
+            was = (sends(self.home).get(key) or {}).get("number")
+            held, why = self.once(key, call, was, shows)
             if why:
                 return None, why
             self.view["nits"].setdefault(theme, []).append(held["number"])
@@ -663,7 +812,9 @@ class _Run:
             )
             return {"number": n, "url": url}, why
 
-        held, why = self.once(f"open:{ident}", call)
+        shows = _holds_seed(KIND_LABELS[sdlc.entry_kind(entry)], SEED_RE, ident)
+        was = (sends(self.home).get(f"open:{ident}") or {}).get("number")
+        held, why = self.once(f"open:{ident}", call, was, shows)
         if why:
             return None, why
         self.view["seeds"][ident] = held["number"]
@@ -701,7 +852,8 @@ class _Run:
         def call():
             return {"number": first}, self.tracker.edit_holder(first, add=labels)
 
-        _, why = self.once(key, call)
+        kind = KIND_LABELS[sdlc.entry_kind(entry)]
+        _, why = self.once(key, call, first, _holds_seed(kind, None, ""))
         if why:
             return None, why
         found = found or self.view["issues"].get(first)
@@ -735,7 +887,7 @@ class _Run:
             comment, url, why = self.tracker.post(number, body)
             return {"number": number, "comment": comment, "url": url}, why
 
-        held, why = self.once(key, call)
+        held, why = self.once(key, call, number, _posted(ident, text))
         if why:
             return why
         self.view["entries"][ident] = {
@@ -760,7 +912,8 @@ class _Run:
         if not add and not remove:
             return None
         key = f"labels:{number}:{_digest(sorted(wanted))}"
-        held, why = self.once(key, lambda: (None, self.tracker.edit_holder(number, add, remove)))
+        held, why = self.once(key, lambda: (None, self.tracker.edit_holder(number, add, remove)),
+                              number, _labelled(wanted))  # fmt: skip
         if not why and number in self.view["issues"]:
             self.view["issues"][number]["labels"] = sorted((have - remove) | add)
         return why
@@ -771,8 +924,8 @@ class _Run:
         if comment is None:
             return f"{ident}'s comment has no id to edit it by"
         key = f"{verb}:{ident}:{_digest(body)}"
-        _, why = self.once(key,
-                           lambda: (None, self.tracker.edit_comment(comment, body)))  # fmt: skip
+        _, why = self.once(key, lambda: (None, self.tracker.edit_comment(comment, body)),
+                           found.get("issue"), _comment_holds(comment, body))  # fmt: skip
         return why
 
     def block(self, ident: str, entry: dict, after: dict[str, dict]) -> None:
@@ -791,18 +944,20 @@ class _Run:
             if why:
                 self.unlinked.append(f"#{number} blocked by #{by}: {why}")
 
-    def retitle(self, number: int, ident: str, entry: dict, was: dict | None) -> str | None:
+    def retitle(self, number: int, ident: str, entry: dict, was: dict | None,
+                renamed_from: str | None = None) -> str | None:  # fmt: skip
         """An idea's or a bug's own issue: its title and body brought in line with its entry's
         title and kind, when either differs from the issue as read fresh. Never one whose words
         aren't the register's: a change's (`CHANGE_LABEL`), or one someone filed, by an `adopt:`
         record or its entry as it was or becomes (`filed_from_itself()`). Nor one whose body lacks
-        this seed's marker: once an edit drops its `Issue:` line, that is all another machine has
-        to tell a filed issue by, and the body only ever stops a write."""
+        this seed's marker, or the one it was `renamed_from` (`_renames()`): once an edit drops its
+        `Issue:` line, that is all another machine has to tell a filed issue by, and the body only
+        ever stops a write."""
         have = self.view["issues"].get(number) or {}
         said = SEED_RE.search(have.get("body") or "")
         if (CHANGE_LABEL in (have.get("labels") or []) or number in adopting(self.home)
                 or any(e and filed_from_itself(e, number) for e in (was, entry))
-                or not said or said.group(1) != ident):  # fmt: skip
+                or not said or said.group(1) not in (ident, renamed_from)):  # fmt: skip
             return None
         title, body = entry["title"].strip(), seed_body(ident, entry)
         same = lambda a, b: a.replace("\r\n", "\n").strip() == b.strip()  # noqa: E731
@@ -811,14 +966,16 @@ class _Run:
         _, why = self.once(
             f"title:{number}:{_digest(title, body)}",
             lambda: (None, self.tracker.edit_holder(number, body=body, title=title)),
-        )
+            number, _worded(title, body),
+        )  # fmt: skip
         if not why and have:
             have.update(title=title, body=body)
         return why
 
     def close(self, number: int, reason: str) -> str | None:
         _, why = self.once(f"close:{number}",
-                           lambda: (None, self.tracker.close_holder(number, reason)))  # fmt: skip
+                           lambda: (None, self.tracker.close_holder(number, reason)),
+                           number, _closed)  # fmt: skip
         if not why:
             _forget_holder(self.home, number)
         return why
@@ -848,15 +1005,18 @@ def write(home: Path, plan: dict):
         why = why or _update(run, i, after[i], before.get(i), texts[i], touched)
     for i in plan["file"]:
         why = why or run.post(i, texts[i], after[i])
-    for i in [*plan["file"], *plan["skipped"]]:
+    # A rename's rerun files nothing: the id `after` holds is the teammate's entry.
+    renaming = plan.get("renaming") or {}
+    filed = [i for i in [*plan["file"], *plan["skipped"]] if i not in renaming]
+    for i in filed:
         if not why and sdlc.entry_kind(after[i]) == "nit" and i in run.view["entries"]:
             touched.add(run.view["entries"][i]["issue"])
     if not why:
-        for i in [*plan["file"], *plan["skipped"], *plan["update"]]:
+        for i in [*filed, *plan["update"]]:
             if sdlc.entry_kind(after[i]) != "nit":
                 run.block(i, after[i], after)
         why = _settle(run, touched)
-    if not why and plan["file"]:
+    if not why and (plan["file"] or renaming):
         why = _renames(run, plan)
     plan.update(issues=run.done, unlinked=run.unlinked)
     if not why:
@@ -884,20 +1044,20 @@ def _update(run: _Run, ident: str, entry: dict, was: dict | None, text: str,
     if crossed or (
         kind == "nit" and (sdlc.entry_theme(entry) or NO_THEME) != (old_theme or NO_THEME)
     ):
-        old = found["issue"]
+        new, why = run.holder(ident, entry)
+        if why:
+            return why
+        # Where it comes from, before the post: a rerun that finds the entry on `new` already, a
+        # holder numbered below the old one, finishes the move from it (`_finish_move()`).
+        source = {"issue": found["issue"], "comment": found.get("comment"), "kind": was_kind}
+        _record(run.home, f"move:{ident}:{new}", **{"from": source})
         run.view["entries"].pop(ident)
         if why := run.post(ident, text, entry):
             return why
-        new = run.view["entries"][ident]["issue"]
-        body = retired_comment(ident, found["text"], f"→ moved to #{new}", "moved")
-        comment = found.get("comment")
-        _, why = run.once(f"move:{ident}:{new}",
-                          lambda: (None, run.tracker.edit_comment(comment, body)))  # fmt: skip
-        # Only a theme's holder is settled; a seed's own issue keeps its body.
-        touched.update(n for n, k in ((old, was_kind), (new, kind)) if k == "nit")
+        why = _mark_moved(run, ident, new, source, found["text"], kind, touched)
         run.done[-1]["action"] = "Update"
-        if not why and was_kind != "nit":
-            why = run.close(old, "not planned")
+        return why
+    if why := _finish_move(run, ident, found, kind, touched):
         return why
     if found["text"] != text and (why := run.edit(ident, entry_comment(ident, text), "edit")):
         return why
@@ -909,25 +1069,79 @@ def _update(run: _Run, ident: str, entry: dict, was: dict | None, text: str,
     return run.labels(found["issue"], entry) or run.retitle(found["issue"], ident, entry, was)
 
 
+def _mark_moved(run: _Run, ident: str, new: int, source: dict, text: str, kind: str,
+                touched: set[int]) -> str | None:  # fmt: skip
+    """The comment a move left, `source`'s, marked moved to `new` with its own `text`; then a
+    theme's holder it left is settled, and a seed's own issue closed."""
+    body = retired_comment(ident, text, f"→ moved to #{new}", "moved")
+    comment, old = source["comment"], source["issue"]
+    _, why = run.once(f"move:{ident}:{new}",
+                      lambda: (None, run.tracker.edit_comment(comment, body)),
+                      old, _comment_holds(comment, body))  # fmt: skip
+    # Only a theme's holder is settled; a seed's own issue keeps its body.
+    touched.update(n for n, k in ((old, source["kind"]), (new, kind)) if k == "nit")
+    if not why and source["kind"] != "nit":
+        why = run.close(old, "not planned")
+    return why
+
+
+def _finish_move(run: _Run, ident: str, found: dict, kind: str, touched: set[int]) -> str | None:
+    """A move a stopped run left half made: the entry already on the holder `move:<id>:<holder>`
+    names as its new one, and the comment that record says it came from still one of the id's
+    copies. That comment is marked moved, by its comment id and its own text, never the id alone."""
+    source = (sends(run.home).get(f"move:{ident}:{found['issue']}") or {}).get("from")
+    if not source:
+        return None
+    copy = next((c for c in run.view["copies"].get(ident, [])
+                 if c["comment"] == source["comment"] != found.get("comment")), None)  # fmt: skip
+    if copy is None:
+        return None
+    return _mark_moved(run, ident, found["issue"], source, copy["text"], kind, touched)
+
+
 def _retire(run: _Run, ident: str, was: dict | None, plan: dict, touched: set[int]) -> str | None:
-    """Mark an entry's comment retired with why, then for an idea or a bug take its seed label
-    off and close its issue, but where a change took the issue as its own (R12); a nit's theme
-    holder is settled after (`_settle()`)."""
+    """Mark an entry's comment retired with why, and every other copy of it holding the same
+    text (737: a teammate's under the same id has its own), then for an idea or a bug take its
+    seed label off and close its issue, but where a change took the issue as its own (R12); a
+    nit's theme holder is settled after (`_settle()`)."""
     found = run.view["entries"].get(ident)
     marked = run.view["retired"].get(ident)
     taken, reason = (plan.get("taken") or {}).get(ident), (plan.get("reasons") or {}).get(ident)
+    holders = []
     if found is not None:
         why_line = f"→ taken in #{taken}" if taken else f"→ retired: {reason or 'retired'}"
         if why := run.edit(ident, retired_comment(ident, found["text"], why_line), "retire"):
             return why
         number = found["issue"]
+        for c in run.view["copies"].get(ident, []):
+            if c["comment"] == found.get("comment") or c["text"] != found["text"]:
+                continue
+            body = retired_comment(ident, c["text"], why_line)
+            _, why = run.once(f"retire:{ident}:{_digest(body)}:{c['comment']}",
+                              lambda c=c, body=body: (None, run.tracker.edit_comment(
+                                  c["comment"], body)),
+                              c["issue"], _comment_holds(c["comment"], body))  # fmt: skip
+            if why:
+                return why
+            holders.append(c["issue"])
     elif marked is not None:
         number = marked["issue"]  # a rerun's: the comment is marked already
     else:
         return None  # its holder is closed already
     run.done.append({"id": ident, "action": "Retire", "issue": number, "url": run._url(number)})
+    for n in dict.fromkeys([number, *holders]):
+        nit = n == number and was is not None and sdlc.entry_kind(was) == "nit"
+        if why := _shut(run, n, ident, taken, nit, touched):
+            return why
+    return None
+
+
+def _shut(run: _Run, number: int, ident: str, taken: int | None, nit: bool,
+          touched: set[int]) -> str | None:  # fmt: skip
+    """Issue `number`, which held retired entry `ident`: a theme's holder (or one `nit` says was) is
+    settled after; a seed's own loses its seed label and is closed, unless a change took it."""
     have = set((run.view["issues"].get(number) or {}).get("labels") or [])
-    if KIND_LABELS["nit"] in have or (was is not None and sdlc.entry_kind(was) == "nit"):
+    if KIND_LABELS["nit"] in have or nit:
         touched.add(number)
         return None
     gone = {lb for lb in have if lb in KIND_LABELS.values()}
@@ -935,7 +1149,8 @@ def _retire(run: _Run, ident: str, was: dict | None, plan: dict, touched: set[in
         _, why = run.once(
             f"unlabel:{number}:{ident}",
             lambda: (None, run.tracker.edit_holder(number, {RETIRED_LABEL}, gone)),
-        )
+            number, _unlabelled,
+        )  # fmt: skip
         if why:
             return why
     if "sdlc" in have or number not in run.view["issues"]:
@@ -963,7 +1178,8 @@ def _settle(run: _Run, touched: set[int]) -> str | None:
         _, why = run.once(
             f"body:{number}:{_digest(body)}",
             lambda n=number, body=body: (None, run.tracker.edit_holder(n, body=body)),
-        )
+            number, _worded(None, body),
+        )  # fmt: skip
         if why:
             return why
     return None
@@ -971,16 +1187,30 @@ def _settle(run: _Run, touched: set[int]) -> str | None:
 
 def _renames(run: _Run, plan: dict) -> str | None:
     """R9: each entry this write filed whose id an older comment holds too, a teammate's filed at
-    the same moment, takes its day's next free id, its comment and its holder's marker edited."""
+    the same moment, takes its day's next free id: recorded (`to`) before its comment is edited,
+    and taken from the record by every rerun, so a stop never spends a second one; then an idea's
+    or a bug's own issue is given the new id's body (`_Run.retitle()`), so its title follows its
+    entry from then on (737 R8). A rename's rerun (`_renaming()`) finishes the same way."""
+    texts = _chunks(plan["text"])
+    files = {**{i: texts[i] for i in plan["file"]}, **(plan.get("renaming") or {})}
     try:
         seen = view(fresh(run.home), adopting(run.home))
     except OSError:
         return None
     renamed = {}
-    for i in plan["file"]:
-        mine = sends(run.home).get(f"post:{i}:{_digest(_chunks(plan['text'])[i])}") or {}
-        comment = mine.get("comment")
+    for i, chunk in files.items():
+        key = f"post:{i}:{_digest(chunk)}"
+        mine = sends(run.home).get(key) or {}
         first = seen["entries"].get(i)
+        if mine.get("comment") is None and first is not None:
+            # The post landed and its answer was lost: its copy is the one with its own text.
+            copy = next((c for c in seen["copies"].get(i, [])
+                         if c["text"] == chunk and c["comment"] != first["comment"]),
+                        None)  # fmt: skip
+            if copy is not None:
+                _record(run.home, key, state="done", number=copy["issue"], comment=copy["comment"])
+                mine = sends(run.home)[key]
+        comment = mine.get("comment")
         if comment is None or first is None or first.get("comment") == comment:
             continue
         if plan.get("keep_ids"):
@@ -990,16 +1220,26 @@ def _renames(run: _Run, plan: dict) -> str | None:
                 "filed. It is never renamed: retire the one that isn't the register's on GitHub, "
                 "then run it again"
             )
-        day = i.rpartition("-")[0]
-        new = sdlc.next_entry_ids(run.home, day)[0]
-        text = _chunks(plan["text"])[i].replace(f"[{i}]", f"[{new}]", 1)
+        rename = f"rename:{i}:{comment}"
+        new = (sends(run.home).get(rename) or {}).get("to")
+        if not new:
+            new = sdlc.next_entry_ids(run.home, i.rpartition("-")[0])[0]
+            _record(run.home, rename, to=new)
+        text = chunk.replace(f"[{i}]", f"[{new}]", 1)
         body = entry_comment(new, text)
+        number = mine.get("number")
         _, why = run.once(
-            f"rename:{i}:{comment}",
+            rename,
             lambda c=comment, body=body: (None, run.tracker.edit_comment(c, body)),
-        )
+            number, _comment_holds(comment, body),
+        )  # fmt: skip
         if why:
             return why
+        entry = sdlc.parse_entries(text)[0]
+        if number is not None and sdlc.entry_kind(entry) != "nit":
+            run.view["issues"].update(seen["issues"])
+            if why := run.retitle(number, new, entry, None, renamed_from=i):
+                return why
         renamed[i] = new
     plan["renamed"] = renamed
     return None
@@ -1228,15 +1468,40 @@ def verdict_comment(verdict: str, ref: str, why: str) -> str:
     return f"{VERDICT_MARK}\nTriaged: verdict={verdict} ref={ref}\n" + (f"\n{why}\n" if why else "")
 
 
+def _newest(issue: dict, mark: str) -> str | None:
+    """The text below the mark line of issue `issue`'s newest member comment whose first line is
+    `mark`, CRLF read as LF; None with none. Newest by comment id, which GitHub hands out in the
+    order comments are made, then by creation time."""
+    found = None
+    order = lambda c: (c.get("id") is None, c.get("id") or 0, c.get("created") or "")  # noqa: E731
+    for c in sorted(issue["comments"], key=order):
+        first, _, rest = _plain(c.get("body")).partition("\n")
+        if first.strip() == mark and c.get("association") in TRUSTED:
+            found = rest
+    return found
+
+
 def _post_once(
-    home: Path, key: str, number: int, body: str, there
+    home: Path, key: str, number: int, body: str, listed, newest
 ) -> tuple[str | None, str | None]:
-    """Post `body` on issue `number` once under `key` in the send record; `there()` says whether
-    a stopped run's post landed. (its URL or None, why not)."""
+    """Post `body` on issue `number` once under `key` in the send record: (its URL or None, why
+    not). One recorded before, `sending` or `done`, is skipped only when the issue's newest
+    member comment under its mark is this one: `listed()` says so from the listing its caller
+    read, or else `newest(issue)` from the issue read directly. So text set back to an earlier
+    value is posted again (737), a stopped post that landed is found (610), and an older one is
+    never taken for it (621); an issue that can't be read fails it."""
     held = sends(home).get(key) or {}
-    if held.get("state") == "done" or (held.get("state") == "sending" and there()):
-        _record(home, key, state="done")
-        return held.get("url"), None
+    if held.get("state") in ("done", "sending"):
+        shown = listed()
+        if not shown:
+            issue, why = _tracker(home).issue(number)
+            if issue is None:
+                return None, (f"#{number} couldn't be read to see whether a post recorded as "
+                              f"sent there landed: {why}")  # fmt: skip
+            shown = newest(issue)
+        if shown:
+            _record(home, key, state="done")
+            return held.get("url"), None
     _record(home, key, state="sending")
     comment, url, why = _tracker(home).post(number, body)
     if why:
@@ -1253,13 +1518,11 @@ def post_verdict(home: Path, number: int, verdict: str, ref: str, why: str):
     # by words, as `verdicts()` keeps spaces inside a line.
     words = lambda said: " ".join(said.split())  # noqa: E731
     this = (verdict, ref, words(why))
-
-    def there() -> bool:
-        newest = verdicts(home).get(number)
-        return bool(newest) and (newest["verdict"], newest["ref"], words(newest["why"])) == this
-
+    same = lambda v: bool(v) and (v["verdict"], v["ref"], words(v["why"])) == this  # noqa: E731
     try:
-        return _post_once(home, f"verdict:{number}:{_digest(body)}", number, body, there)
+        return _post_once(home, f"verdict:{number}:{_digest(body)}", number, body,
+                          lambda: same(verdicts(home).get(number)),
+                          lambda issue: same(_verdict_of(issue)))  # fmt: skip
     except OSError as e:
         return None, str(e)
 
@@ -1272,17 +1535,21 @@ def verdicts(home: Path) -> dict[int, dict]:
         found, _ = _tracker(sdlc.main_root(home)).verdict_comments()
     except OSError:
         return {}
-    out: dict[int, dict] = {}
-    for h in found or []:
-        ordered = sorted(h["comments"], key=lambda c: (c.get("created") or "", c.get("id") or 0))
-        for c in ordered:
-            lines = (c.get("body") or "").replace("\r\n", "\n").split("\n")
-            if lines[0].strip() != VERDICT_MARK or c.get("association") not in TRUSTED:
-                continue
-            m = VERDICT_RE.match(lines[1] if len(lines) > 1 else "")
-            if m:
-                why = " ".join(line.strip() for line in lines[2:] if line.strip())
-                out[h["number"]] = {"verdict": m.group(1), "ref": m.group(2), "why": why}
+    return {h["number"]: v for h in found or [] if (v := _verdict_of(h))}
+
+
+def _verdict_of(issue: dict) -> dict | None:
+    """Issue `issue`'s newest verdict comment by a member, as `verdicts()` gives it; None."""
+    out = None
+    ordered = sorted(issue["comments"], key=lambda c: (c.get("created") or "", c.get("id") or 0))
+    for c in ordered:
+        lines = (c.get("body") or "").replace("\r\n", "\n").split("\n")
+        if lines[0].strip() != VERDICT_MARK or c.get("association") not in TRUSTED:
+            continue
+        m = VERDICT_RE.match(lines[1] if len(lines) > 1 else "")
+        if m:
+            why = " ".join(line.strip() for line in lines[2:] if line.strip())
+            out = {"verdict": m.group(1), "ref": m.group(2), "why": why}
     return out
 
 
@@ -1388,35 +1655,22 @@ def retired_ever(home: Path) -> list[dict]:
     ]
 
 
-def _notes_posted(holders: list[dict], ident: str) -> set[str]:
-    """The text of every notes comment a member wrote for seed `ident`, stripped: `view()` keeps
-    only the newest, which a rerun's own post may not be (621)."""
-    mark = _mark("notes", ident)
-    return {
-        c["body"].replace("\r\n", "\n").partition("\n")[2].strip()
-        for h in holders
-        for c in h["comments"]
-        if (c.get("body") or "").replace("\r\n", "\n").partition("\n")[0].strip() == mark
-        and c.get("association") in TRUSTED
-    }
-
-
 def post_notes(home: Path, ident: str, text: str) -> tuple[str | None, str | None]:
     """Post seed `ident`'s design notes as a comment on its holder, once (R8's record): (its URL
     or None, why not)."""
     home = sdlc.main_root(home)
     try:
-        holders = fresh(home)
-        seen = view(holders, adopting(home))
+        seen = view(fresh(home), adopting(home))
         number = (seen["entries"].get(ident) or {}).get("issue")
         if number is None:
             return None, f"{ident} isn't on GitHub, so its notes have nowhere to go"
-        return _post_once(
-            home,
-            f"notes:{ident}:{_digest(text)}",
-            number,
-            f"{_mark('notes', ident)}\n{text}",
-            lambda: text.strip() in _notes_posted(holders, ident),
-        )
+        mark = _mark("notes", ident)
+
+        def shows(issue: dict) -> bool:
+            said = _newest(issue, mark)
+            return said is not None and said.strip() == text.strip()
+
+        return _post_once(home, f"notes:{ident}:{_digest(text)}", number, f"{mark}\n{text}",
+                          lambda: shows(seen["issues"][number]), shows)  # fmt: skip
     except OSError as e:
         return None, str(e)

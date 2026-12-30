@@ -1534,15 +1534,24 @@ change has taken, whose words are theirs. Retiring marks the comment retired, ta
 off for `sdlc:retired`, and closes an idea's or a bug's issue (a theme's once it holds no nit).
 Ids are still `YYYY-MM-DD-N`, the next one counted over every comment GitHub holds, a retired or
 closed one's included; an id a teammate filed at the same moment is renamed to the next free
-one, and the report's `renamed` says so. Close files and retires a change's entries on GitHub in
+one, and the report's `renamed` says so. An idea's or a bug's own issue then carries the new id,
+and its title follows the entry from then on; a rename stopped part way is finished by running
+the same edit again, under the same new id. Close files and retires a change's entries on GitHub in
 its `Close` step, which then holds no register path, and `/sdlc:intent <id>` (or the factory's
 `open-seed`) passes `new --seed <id>`, so an idea's or a bug's own issue becomes the change's,
 numbering it; a change dropped from one gives the issue back, open, as the seed.
 
 Every write is recorded first, in `sdlc-register-sends.json` in the git common dir, as `sending`
 and then `done`, so a run stopped at any step and run again writes nothing twice and finishes. A
-value an edit replaced is no longer recorded as sent, so setting an entry back to it writes it
-again. A reading is cached in `sdlc-register.json` there too: `status`, `entries` and the other
+write recorded as sent is skipped only when its issue shows it: the listing first, and the issue
+read directly when the listing disagrees, as it does while GitHub's listing lags a write. So an
+edit another clone or someone on GitHub made since is written over, a label taken off by hand is
+put back, and notes or a verdict set back to earlier text are posted again. When that issue can't
+be read, the write fails, saying which and why, and a rerun finishes it. A run with nothing in
+dispute reads no issue more. A value an edit replaced is no longer recorded as sent, so setting an
+entry back to it writes it again. A move posts the entry on its new issue before it marks the old
+comment moved, so a move stopped between the two and run again ends on one issue; an entry an
+earlier stop left held twice with the same text is cleared by one retire. A reading is cached in `sdlc-register.json` there too: `status`, `entries` and the other
 readers that only show read GitHub again at most every five minutes, and the board never asks,
 showing the copy as `status` last read it. Offline, `status` says how old the copy it shows is and
 why GitHub couldn't be reached, a write refuses, writing nothing, and `next-entry` gives no id. The
