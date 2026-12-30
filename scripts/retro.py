@@ -3170,6 +3170,20 @@ def _by_hand_text(view: dict | None, bugs: dict | None) -> str:
     )
 
 
+def _unknown_fixes_text(bugs: dict | None) -> str:
+    """How many fixed bugs' details stayed unknown, and why (771): the figures they would move are
+    lower bounds, never read as if those bugs weren't there; nothing when every fix was read."""
+    seen = (bugs or {}).get("unknown_details") or {}
+    n = seen.get("count") or 0
+    if not n:
+        return ""
+    noun = "fixed bug has" if n == 1 else "fixed bugs have"
+    return (
+        f"\n\n{n} {noun} unknown details ({seen['why']}): the bugs reported, the days to fix, "
+        "the escapes and their rates, and the declared rework are lower bounds."
+    )
+
+
 def _approval_text(bugs: dict | None) -> str:
     """The escape rate by who approved the introducing change's landing (493), a row each of
     `APPROVALS`; nothing before the split existed."""
@@ -4433,7 +4447,8 @@ def render_report(
                           process.get("landing_catches"), w)
         + _by_hand_text(process.get("by_hand"), figures.get("bugs"))
         + _approval_text(figures.get("bugs"))
-        + _panel_text(figures.get("bugs")),  # fmt: skip
+        + _panel_text(figures.get("bugs"))
+        + _unknown_fixes_text(figures.get("bugs")),  # fmt: skip
 
         "cycle": unmeasured, "time": unmeasured, "capacity": unmeasured,
         "spend": _spend_text(spend, w["closed"]),
@@ -4771,6 +4786,7 @@ def report_figures(home: Path, cfg: dict, today: date, *, surface: bool) -> dict
     since = sdlc.last_retrospective(home, trunk)
     start = sdlc.window_start(since)
     changes = sdlc.closed_changes(home, start, trunk)
+    fixed_bugs(home, changes)
     bases: dict[str, str | None] = {}
     rows: dict[str, list] = {}
     paths: dict[str, list[str]] = {}
@@ -4803,7 +4819,9 @@ def report_figures(home: Path, cfg: dict, today: date, *, surface: bool) -> dict
     value = value_band(home, cfg, since, changes, bases, paths)
     workarounds, unknown = _workarounds(home, cfg, since, changes, dropped, bases)
     subtraction = _subtraction(home, cfg, since, changes, rows, rework)
-    splits = rework_splits(changes, rework, sdlc.closed_changes(home, None, trunk), today)
+    every = sdlc.closed_changes(home, None, trunk)
+    fixed_bugs(home, every)
+    splits = rework_splits(changes, rework, every, today)
     process = process_views(
         changes, dropped, rework, questions, bugs, since, today, previous, splits
     )
@@ -6387,6 +6405,53 @@ def _indicator_rows(home: Path, since: dict | None, ran: list[dict]) -> list[dic
     return ran
 
 
+FIX_DETAILS = ("severity", "reported", "introduced_by", "paths")
+
+
+def fixed_bugs(home: Path, recs: list[dict]) -> dict | None:
+    """The one place the retrospective reads a fixed bug's details (771): each fix `recs` record
+    on their `Close` commits (`metrics.fixes`, from `Sdlc-Fixes:`) gets, in place, each detail
+    it holds as `unknown`, or lacks, from the bug's own entry on GitHub (`entries_of()`, open or
+    retired, `closing.fix_fields()`'s words), never replacing a recorded value. The bugs' figures,
+    the escapes and their rates and the declared rework all read the records after it. Asks
+    GitHub only where the base branch keeps the register on issues and a fix holds an unknown,
+    once a command (`_once()`), and whatever the window, since a rate compares the one before.
+    Gives `count`, the fixes among `recs` still unknown for want of an entry, and `why`, or None
+    with the register in a file, where nothing is asked."""
+    backend, problem = sdlc.register_backend(home)
+    if backend != "issues":
+        return None
+    fixes = [
+        (bug_id, f)
+        for rec in recs
+        for bug_id, f in ((rec.get("metrics") or {}).get("fixes") or {}).items()
+        if isinstance(f, dict) and any(str(f.get(k, "unknown")) == "unknown" for k in FIX_DETAILS)
+    ]
+    if not fixes:
+        return {"count": 0, "why": None}
+    ids = tuple(sorted({bug_id for bug_id, _ in fixes}))
+
+    def read() -> tuple[dict, str | None]:
+        if problem:
+            return {}, problem
+        try:
+            return sdlc.register_github.entries_of(home, ids), None
+        except OSError as e:
+            return {}, str(e)
+
+    entries, why = _once(("fixed", str(home), ids), read)
+    left = 0
+    for bug_id, f in fixes:
+        if bug_id not in entries:
+            left += 1
+            continue
+        known = sdlc.closing.fix_fields(entries[bug_id])
+        for k in FIX_DETAILS:
+            if str(f.get(k, "unknown")) == "unknown":
+                f[k] = known[k]
+    return {"count": left, "why": (why or "GitHub holds no entry for them") if left else None}
+
+
 def bugs_retro(
     home: Path, cfg: dict, since: dict | None, changes: list[dict], today: date, counts=None
 ) -> dict:
@@ -6402,6 +6467,7 @@ def bugs_retro(
     start = since["date"] if since else None
     words = sdlc.severities(home, cfg)
     open_bugs = sdlc.bug_entries(home, words)[0]
+    unknown = fixed_bugs(home, changes)
     fixed = []
     for rec in changes:
         for bug_id, f in ((rec.get("metrics") or {}).get("fixes") or {}).items():
@@ -6445,6 +6511,7 @@ def bugs_retro(
         d for f in fixed if (d := sdlc._days_between(f.get("reported", ""), f["date"])) is not None
     )
     history = {c["name"]: c for c in sdlc.closed_changes(home, None, trunk, read=True)}
+    fixed_bugs(home, list(history.values()))
     reviews: dict[str, dict] = {}
     # Each `Introduced by:` value's change in history, worked out once however many bugs name it.
     introducers: dict[str, str | None] = {}
@@ -6673,6 +6740,8 @@ def bugs_retro(
         ),
         "escapes": [{"change": n, **row} for n, row in sorted(escapes.items())],
         "unattributed": unattributed,
+        # On issues alone (771): a file register's figures are as they were.
+        **({"unknown_details": unknown} if unknown is not None else {}),
         "rate": {
             "window": now,
             "previous": before,

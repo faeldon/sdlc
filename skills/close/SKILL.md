@@ -215,7 +215,8 @@ changes and the issues a push closes, and `/sdlc:publish`. With
 recorded on the `Close` commit, from its `coverage`: which stages this machine's transcripts saw,
 or `none:` and why (transcripts off in `metrics.transcripts`, none for this change, or the reader
 failed), which never stops a close. With `fixes`, name each bug the `Close` commit records as
-fixed, from its `Sdlc-Fixes:` line. With `renumbered`, name each register entry the run filed
+fixed, from its `Sdlc-Fixes:` line; with `fixes_unknown`, say which it records as `unknown`, and
+its `why`. With `renumbered`, name each register entry the run filed
 under another id, the old and the new: the new one is the id it has.
 When the report has `ran`, say which code ran the close:
 `main's code` (the session's own copy of the plugin wasn't the main checkout's) or `merged code`

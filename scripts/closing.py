@@ -827,12 +827,37 @@ def measure_change(
         return from_history(f"capture failed: {type(e).__name__}")
 
 
-def fix_trailers(main: Path, branch: str, intent: str | None = None) -> list[str]:
+def fix_fields(entry: dict | None) -> dict[str, str]:
+    """A fixed bug's details as an `Sdlc-Fixes:` line words them, from its register entry as
+    `parse_entries()` reads it, or None: `severity`, `reported`, `introduced_by` and `paths`, each
+    `unknown` where the entry has none. Close writes them, and the retrospective fills a past
+    line's `unknown` from them (771). Pure."""
+    fields = entry["fields"] if entry else {}
+    # The register loses the entry with the fix, so retro reads its paths here.
+    paths = ",".join(
+        p.strip().strip("`").replace(" ", "")
+        for p in (fields.get("Paths") or "").split(",")
+        if p.strip()
+    )
+    return {
+        "severity": (fields.get("Severity") or "unknown").replace(" ", "-"),
+        "reported": entry["date"] if entry else "unknown",
+        "introduced_by": (fields.get("Introduced by") or "unknown").strip(),
+        "paths": paths or "unknown",
+    }
+
+
+def fix_trailers(
+    main: Path, branch: str, intent: str | None = None, report: dict | None = None
+) -> list[str]:
     """An `Sdlc-Fixes:` line for each bug the change's intent names on `fixes:`, with its
-    severity, reported date and introducing change as the register held them in the newest commit
-    on the branch that still had the entry; `unknown` where none did. Never raises on a git or
-    read failure: a fix that can't be described is still recorded. A coding error raises. The
-    intent is `intent`, close's kept text, or read on the branch."""
+    severity, reported date, introducing change and paths as the register held them: on issues,
+    its entry on GitHub, open or retired (`register_github.entries_of()`, 771); else, or where
+    GitHub holds none, the newest commit on the branch that still had the entry; `unknown` where
+    neither did. On issues, a bug left `unknown` is named in `report["fixes_unknown"]` with why.
+    Never raises on a git, read or GitHub failure: a fix that can't be described is still
+    recorded. A coding error raises. The intent is `intent`, close's kept text, or read on the
+    branch."""
     try:
         rel = sdlc.work_rel(main)
         if intent is None:
@@ -840,6 +865,13 @@ def fix_trailers(main: Path, branch: str, intent: str | None = None) -> list[str
         intent = intent or ""
         fixes = sdlc.frontmatter_list(intent, "fixes") or []
         found: dict[str, dict] = {}
+        on_issues = bool(fixes) and sdlc.register_of(main) is sdlc.register_github
+        unread = None
+        if on_issues:
+            try:
+                found = sdlc.register_github.entries_of(main, fixes)
+            except OSError as e:
+                unread = str(e)
         paths = [f"{rel}/{sdlc.INBOX}", f"{rel}/{sdlc.OLD_INBOX}"]
         shas = (sdlc._git(main, "log", "--format=%H", branch, "--", *paths) or "").split()
         for sha in shas:
@@ -851,21 +883,15 @@ def fix_trailers(main: Path, branch: str, intent: str | None = None) -> list[str
                         found[e["id"]] = e
         lines = []
         for f in fixes:
-            e = found.get(f)
-            fields = e["fields"] if e else {}
-            severity = (fields.get("Severity") or "unknown").replace(" ", "-")
-            introduced = (fields.get("Introduced by") or "unknown").strip()
-            reported = e["date"] if e else "unknown"
-            # The register loses the entry with the fix, so retro reads its paths here.
-            paths = ",".join(
-                p.strip().strip("`").replace(" ", "")
-                for p in (fields.get("Paths") or "").split(",")
-                if p.strip()
-            )
+            d = fix_fields(found.get(f))
             lines.append(
-                f"Sdlc-Fixes: {f} severity={severity} reported={reported} "
-                f"introduced_by={introduced} paths={paths or 'unknown'}"
+                f"Sdlc-Fixes: {f} severity={d['severity']} reported={d['reported']} "
+                f"introduced_by={d['introduced_by']} paths={d['paths']}"
             )
+        missing = [f for f in fixes if f not in found]
+        if on_issues and missing and report is not None:
+            why = unread or "GitHub holds no entry for it"
+            report["fixes_unknown"] = {"ids": missing, "why": why}
         return lines
     except (OSError, ValueError):
         return []
@@ -1992,7 +2018,7 @@ def _step_archive(c: _Close) -> str | None:
 def _step_remove_folder(c: _Close) -> str | None:
     where, closes = c.report["archive"]["location"], c.report["archive"].get("closes")
     intent = _kept(c, "intent.md")
-    fixes = fix_trailers(c.main, c.branch, intent)
+    fixes = fix_trailers(c.main, c.branch, intent, c.report)
     if fixes:
         c.report["fixes"] = fixes
     at = sdlc._git(c.main, "rev-parse", "--verify", "-q", c.start)

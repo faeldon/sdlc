@@ -110,9 +110,9 @@ def _seeded(tmp_path: Path, issues: list[dict]) -> None:
     )
 
 
-def _holders() -> list[dict]:
-    """The register of ENTRIES as issues: the idea and the bug each on its own, the nits on one
-    theme's issue."""
+def _holders(bug: str = BUG) -> list[dict]:
+    """The register of ENTRIES as issues: the idea and the bug (`bug`) each on its own, the nits
+    on one theme's issue."""
     entry = lambda n, cid, text: _comment(n, cid, sdlc.register_github.entry_comment(  # noqa: E731
         sdlc.ENTRY_RE.match(text.splitlines()[0]).group(1) + "-"
         + sdlc.ENTRY_RE.match(text.splitlines()[0]).group(2), text))  # fmt: skip
@@ -120,7 +120,7 @@ def _holders() -> list[dict]:
         _issue(1, "Reopen drafts", ["sdlc:idea", "theme:drafts", "priority:high"],
                "<!-- sdlc:seed:2026-12-01-1 -->\nsummary\n", [entry(1, 1, IDEA)]),
         _issue(2, "Saving a draft loses its title", ["sdlc:bug"],
-               "<!-- sdlc:seed:2026-12-01-2 -->\nsummary\n", [entry(2, 2, BUG)]),
+               "<!-- sdlc:seed:2026-12-01-2 -->\nsummary\n", [entry(2, 2, bug)]),
         _issue(3, "Nits: docs", ["sdlc:nit", "theme:docs"], "<!-- sdlc:nits:docs -->\nsummary\n",
                [entry(3, 3, NIT), _comment(3, 4, "Nice catch.", "NONE", "stranger"),
                 entry(3, 5, NIT2)]),
@@ -753,14 +753,16 @@ def _a_close(
     taken: bool = False,
     said: list | None = None,
     held: str = HELD,
+    bug: str = BUG,
 ) -> tuple[dict, list]:
     """A change fixing the bug and retiring a nit, filing one, landed `land`, with GitHub losing
     its answer to the `stop`th write of the close and the close run again: what GitHub holds, and
     the change's number. With `taken`, a teammate filed first under the id the nit is held as
-    (739); `said` gets the last run's report and how many writes the close made."""
+    (739); `said` gets the last run's report and how many writes the close made. `bug` is the
+    fixed bug's entry as its issue holds it."""
     import test_pull_request as tpr
 
-    holders = [*_holders(), *([_theirs()] if taken else [])]
+    holders = [*_holders(bug), *([_theirs()] if taken else [])]
     root, branch, state, bare = _ready(tmp_path, monkeypatch, land, holders, held)
     number = int(branch[:3])
     if land == "pr":
@@ -806,6 +808,119 @@ def test_close_files_on_issues_once(tmp_path, gh, capsys, monkeypatch, land) -> 
         got, _ = _a_close(tmp_path / f"stop{stop}", capsys, monkeypatch, land, stop)
         assert _register_state(got, number) == _register_state(want, number), stop
         assert _register_writes(got, number) == clean, stop
+
+
+# ---------------------------------------------------------------- 771
+
+TRACED = BUG.replace(
+    "After: 2026-12-01-1\n",
+    "After: 2026-12-01-1\nIntroduced by: 001-start\nPaths: `src/drafts.py`, `src/save.py`\n",
+)
+TRACED_FIX = (
+    "Sdlc-Fixes: 2026-12-01-2 severity=high reported=2026-12-01 introduced_by=001-start "
+    "paths=src/drafts.py,src/save.py"
+)
+UNKNOWN_FIX = (
+    "Sdlc-Fixes: 2026-12-01-2 severity=unknown reported=unknown introduced_by=unknown paths=unknown"
+)
+
+
+def _fixes_on(root: Path) -> list[str]:
+    """Every `Sdlc-Fixes:` line on the base branch's history."""
+    log = _git(root, "log", "--format=%B", "main")
+    return [line for line in log.splitlines() if line.startswith("Sdlc-Fixes:")]
+
+
+@pytest.mark.parametrize("land", ["local", "pr", "direct"])
+def test_a_close_on_issues_records_the_bug_as_its_entry_held_it(
+    tmp_path, gh, capsys, monkeypatch, land
+) -> None:
+    """771: on issues, each way of landing records the fixed bug's severity, report date, origin
+    and paths as its entry on GitHub held them, and says nothing went unread."""
+    said: list = []
+    _a_close(tmp_path, capsys, monkeypatch, land, None, said=said, bug=TRACED)
+    assert _fixes_on(tmp_path / "repo") == [TRACED_FIX]
+    assert "fixes_unknown" not in said[0], said[0]
+
+
+def test_a_close_rerun_after_the_bug_is_retired_still_records_it(
+    tmp_path, gh, capsys, monkeypatch
+) -> None:
+    """771: a close stopped after any write, the bug's retirement included, and run again finds
+    the bug's entry on its closed issue, and records it."""
+    want, (number,) = _a_close(tmp_path / "clean", capsys, monkeypatch, "local", None, bug=TRACED)
+    for stop in range(1, len(_register_writes(want, number)) + 1):
+        _a_close(tmp_path / f"stop{stop}", capsys, monkeypatch, "local", stop, bug=TRACED)
+        assert _fixes_on(tmp_path / f"stop{stop}" / "repo") == [TRACED_FIX], stop
+
+
+def test_a_close_that_can_t_read_the_bug_records_unknown_and_says_why(
+    tmp_path, gh, capsys, monkeypatch
+) -> None:
+    """771: with GitHub unreadable at the fix's step, the close goes on, records `unknown` as
+    before, and its report names the bug and why."""
+
+    def unread(home, ids):
+        raise OSError("GitHub couldn't be read: boom")
+
+    import test_pull_request as tpr
+
+    monkeypatch.setattr(tpr.sdlc.register_github, "entries_of", unread)
+    said: list = []
+    _a_close(tmp_path, capsys, monkeypatch, "local", None, said=said, bug=TRACED)
+    assert _fixes_on(tmp_path / "repo") == [UNKNOWN_FIX]
+    assert said[0]["fixes_unknown"] == {
+        "ids": ["2026-12-01-2"], "why": "GitHub couldn't be read: boom",
+    }, said[0]  # fmt: skip
+
+
+def test_a_bug_github_holds_no_entry_for_is_unknown_and_said(tmp_path, gh) -> None:
+    """771: a fixed bug whose entry isn't on GitHub is recorded `unknown`, and the report says
+    GitHub holds none; the bug it holds is recorded as held."""
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _holders(TRACED))
+    report: dict = {}
+    intent = "---\nid: 001\nfixes: [2026-12-01-2, 2026-12-09-9]\n---\n"
+    lines = sdlc.closing.fix_trailers(root, "main", intent, report)
+    assert lines == [TRACED_FIX, UNKNOWN_FIX.replace("2026-12-01-2", "2026-12-09-9")]
+    assert report["fixes_unknown"] == {
+        "ids": ["2026-12-09-9"], "why": "GitHub holds no entry for it",
+    }  # fmt: skip
+
+
+def _lists_every(state: Path) -> int:
+    """How many listings of issues of any state the fake GitHub took."""
+    calls = json.loads(state.read_text())["calls"]
+    return sum(c[:2] == ["issue", "list"] and "all" in c for c in calls)
+
+
+def test_a_fixed_bug_is_read_by_id_open_or_retired(tmp_path, gh) -> None:
+    """771: `entries_of()` gives each id's entry from a member's newest mark, retired or open,
+    leaves out an id GitHub holds none for (a stranger's mark is none), asks GitHub nothing when
+    the reading just made holds them all, and raises when GitHub can't be read."""
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _holders(TRACED))
+    state = tmp_path / "gh.json"
+    sdlc.register_github.fresh(root)
+    found = sdlc.register_github.entries_of(root, ["2026-12-01-2"])
+    assert found["2026-12-01-2"]["fields"]["Introduced by"] == "001-start"
+    assert _lists_every(state) == 0, "the reading just made held it"
+    _seeded(tmp_path, _history_issues())
+    found = sdlc.register_github.entries_of(root, ["2026-12-06-4", "2026-12-01-2", "2026-12-09-9"])
+    assert _lists_every(state) > 0
+    assert sorted(found) == ["2026-12-06-4"], "taken in a change; the others no member marked"
+    assert (found["2026-12-06-4"]["date"], found["2026-12-06-4"]["fields"]["Severity"]) == (
+        "2026-12-06", "high",
+    )  # fmt: skip
+
+
+def test_entries_of_raises_when_github_can_t_be_read(tmp_path, gh, monkeypatch) -> None:
+    """771: an unreadable GitHub raises, naming why, never an empty answer."""
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _history_issues())
+    monkeypatch.setenv("FAKE_GH_FAIL", "all")
+    with pytest.raises(OSError, match="boom"):
+        sdlc.register_github.entries_of(root, ["2026-12-06-4"])
 
 
 # ---------------------------------------------------------------- 739

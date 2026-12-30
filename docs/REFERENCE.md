@@ -2811,7 +2811,10 @@ commit held the register), and `on_paths` when its `Evidence:` shares a file wit
 (null when they weren't recorded), which says only that it shares a file, never that the review
 saw the bug; each escape's `named` counts the findings that name it. `state` is `trailer` when
 only the `Sdlc-Findings` counts are, and `unknown`, never a clean review, when neither is. Then
-how many no one tied to a change (`unattributed`); `rate`, the escapes per closed change in this
+how many no one tied to a change (`unattributed`); with the register on issues,
+`unknown_details`, the window's fixed bugs whose `Sdlc-Fixes:` line held an `unknown` that no
+entry on GitHub could fill (`count`) and `why`, beside which the bugs reported, the days to fix,
+the escapes and the declared rework are lower bounds; `rate`, the escapes per closed change in this
 window (with `window.by_way`, the same rate for each way: the bugs whose introducing change was
 built that way, over that way's changes closed in the window, null with none, and
 `window.by_approval`, the same for who approved the introducing change's landing, from its
@@ -3842,7 +3845,11 @@ since the session's turns before it moved onto the branch are the base branch's.
 
 The bugs a change fixes are recorded too, one `Sdlc-Fixes: <id> severity=<w> reported=<date>
 introduced_by=<NNN-slug|unknown> paths=<p1>,<p2>|unknown` line each, from its intent's `fixes:`
-and the entry as the branch last held it (a line from before `paths=` reads as paths unknown); a bug
+and the entry as the branch last held it, or, with the register on GitHub issues, as its issue
+holds it, open or already retired (a line from before `paths=` reads as paths unknown). On issues, a
+bug GitHub couldn't be read for, or holds no entry for, is recorded `unknown` and named in close's
+report with why, and the retrospective fills a past line's `unknown` from the bug's entry on
+GitHub, never replacing a recorded value; a bug
 retired without a fix gets `Sdlc-Retired: <id> severity=<w>
 reported=<date> reason=<word>` on its `Retire` commit. A groom of the register gets
 `Sdlc-Groomed: open=<entries before> updated=<n> retired=<n>` on its `Groom register` commit

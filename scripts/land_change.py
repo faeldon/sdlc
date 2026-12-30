@@ -570,7 +570,7 @@ def _pr_commit(
     else:
         sdlc.closing._step_measure(c)
     intent = sdlc.closing._kept(c, "intent.md")
-    fixes = sdlc.closing.fix_trailers(main, branch, intent)
+    fixes = sdlc.closing.fix_trailers(main, branch, intent, c.report)
     if fixes:
         c.report["fixes"] = fixes
     via = f"way=pr commits={count}" if way == "pr" else f"way={way}"

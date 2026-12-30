@@ -79,6 +79,10 @@ Two more readers, the retrospective's alone (590), outside that contract, never 
 raising `OSError` when GitHub can't answer; `retired_ever(home)` gives each entry ever retired,
 open or closed, as `{id, title}`, for a milestone's seeds.
 
+One more, close's and the retrospective's (771): `entries_of(home, ids)`, each id's entry open or
+retired, a fixed bug's details, from the reading a close's register step just made when it holds
+them all, else one listing of every holder; raising `OSError` when GitHub can't answer.
+
 `sdlc.py` loads this file by path and binds `sdlc` here to a live view of its own names, as it does
 `register_file.py`; `tests/test_modules.py` holds the line between the two. The tracker
 (`scripts/trackers/github.py`) gets dicts and calls `gh`. This repo lists the file in `[review]
@@ -1684,6 +1688,32 @@ def retired_ever(home: Path) -> list[dict]:
         {"id": r["id"], "title": (seen["entries"].get(r["id"]) or {}).get("title") or ""}
         for r in seen["retired"]
     ]
+
+
+def entries_of(home: Path, ids: Collection[str]) -> dict[str, dict]:
+    """Each of `ids`' entries, open or retired, as `parse_entries()` reads it from a member's
+    newest mark (`history_of()`'s rule), by id: a fixed bug's details, for close's `Sdlc-Fixes:`
+    and the retrospective (771). From the open holders `REGISTER_CACHE` holds when it holds every
+    one and GitHub answered within `REGISTER_EVERY` seconds, as a close's own register step leaves
+    it, else from one listing of the holders of any state. An id GitHub holds no entry for is left
+    out. Raises `OSError` naming why when GitHub can't answer. Writes nothing but the cache's own
+    reading."""
+    home = sdlc.main_root(home)
+    wanted = set(ids)
+    if not wanted:
+        return {}
+    kept = cached(home)
+    checked = _at(kept.get("checked"))
+    young = checked is not None and 0 <= _now() - checked < REGISTER_EVERY
+    if isinstance(kept.get("holders"), list) and young:
+        seen = history_of([c for h in kept["holders"] for c in h["comments"]])["entries"]
+        if wanted <= set(seen):
+            return {i: seen[i] for i in wanted}
+    found, why = _tracker(home).holders((*KIND_LABELS.values(), RETIRED_LABEL), every=True)
+    if found is None:
+        raise OSError(f"GitHub couldn't be read: {why}")
+    seen = history_of([c for h in found for c in h["comments"]])["entries"]
+    return {i: seen[i] for i in wanted if i in seen}
 
 
 def post_notes(home: Path, ident: str, text: str) -> tuple[str | None, str | None]:

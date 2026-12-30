@@ -138,7 +138,9 @@ What `retro` gives:
   text couldn't be read; and `on_paths` when it only shares a file with a bug, which is never
   evidence the review saw it), `trailer` (only the counts) or `unknown`, which is never a clean
   review; each escape's `named` counts its findings that name it. Then `unattributed`, the bugs
-  no one tied to a change; `rate`, the escapes per closed change in this window by report date
+  no one tied to a change; on issues, `unknown_details`, the fixed bugs whose details no entry on
+  GitHub could fill (`count`, and `why`), which leave the figures that need them lower bounds;
+  `rate`, the escapes per closed change in this window by report date
   (split by the introducing change's way in `window.by_way`, and by who approved its landing in
   `window.by_approval`: `person`, `auto`, `autopilot`, `shipped` (no `Sdlc-Landed`) and
   `unrecorded`, each apart, never folded together; with `older`, those from changes

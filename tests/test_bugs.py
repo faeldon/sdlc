@@ -1849,3 +1849,71 @@ def test_an_unreadable_github_is_said_never_zeroed(tmp_path: Path, gh, monkeypat
     report = sdlc.retro.retro_report(root, cfg, day)
     assert f"| unmeasured: {why} |" in report, "the escapes table's Reported cell"
     assert f"couldn't be read: unmeasured: {why}." in report, "the window's register sentence"
+
+
+# ---------------------------------------------------------- a fixed bug's details on issues (771)
+
+UNKNOWN_FIX = (
+    "Sdlc-Fixes: 2026-11-10-1 severity=unknown reported=unknown introduced_by=unknown paths=unknown"
+)
+
+
+def _fixed_unknown(tmp_path: Path, config: str | None = None) -> Path:
+    """A repo whose `002-fix-drafts` closed recording its bug's details `unknown`, as close did
+    on issues before 771, and whose fake GitHub holds the bug's entry, retired on its closed issue
+    by the close, tied to `001-start`, the change it names."""
+    import issue_history as h
+
+    root = h.repo(tmp_path, config or h.ON_ISSUES)
+    bug = _bug("2026-11-10-1", "Two drafts",
+               extra="Introduced by: 001-start\nPaths: src/drafts.py\n")  # fmt: skip
+    h.seed(tmp_path, [h.issue(12, "Two drafts", ["sdlc:retired"], [h.mark(
+        12, 1, sdlc.register_github.retired_comment("2026-11-10-1", bug, "→ taken in #13"),
+        h.at("2026-11-10"), h.at("2026-11-12"))], state="CLOSED", reason="completed")])  # fmt: skip
+    _reviewed(root, "001-start", "src/drafts.py", FINDINGS, TRAILER)
+    _git(root, "commit", "-q", "--allow-empty", "-m", "Close 002-fix-drafts", "-m", UNKNOWN_FIX)
+    return root
+
+
+def test_a_past_unknown_fix_is_filled_from_its_entry_on_github(tmp_path: Path, gh) -> None:
+    """771: a `Close` commit that recorded its bug `unknown` is read with the bug's severity,
+    report date and origin from its entry on GitHub, in the bugs' figures, the escapes and their
+    rate, and the declared rework; nothing is left unknown."""
+    root = _fixed_unknown(tmp_path)
+    out = sdlc.retro.retro(root, sdlc.load_config(root)[0], date(2026, 11, 25))
+    bugs = out["bugs"]
+    assert bugs["fixed"] == {"high": 1}
+    assert bugs["reported"] == {"high": 1}
+    assert bugs["days_to_fix"]["median"] is not None
+    assert [e["change"] for e in bugs["escapes"]] == ["001-start"] and bugs["unattributed"] == 0
+    assert bugs["escapes"][0]["escaped"][0]["paths"] == ["src/drafts.py"]
+    assert bugs["rate"]["window"]["escapes"] == 1
+    assert out["process"]["rework"]["links"] == 1, "002 reworks 001 through the bug"
+    assert bugs["unknown_details"] == {"count": 0, "why": None}
+
+
+def test_a_fix_github_can_t_fill_is_counted_and_said(tmp_path: Path, gh, monkeypatch) -> None:
+    """771: with GitHub unreadable, a fix recorded `unknown` stays so, and the bugs say how many
+    and why, and the report names the figures it leaves as lower bounds."""
+    root = _fixed_unknown(tmp_path)
+    monkeypatch.setenv("FAKE_GH_FAIL", "all")
+    cfg, day = sdlc.load_config(root)[0], date(2026, 11, 25)
+    bugs = sdlc.retro.retro(root, cfg, day)["bugs"]
+    assert bugs["fixed"] == {"unknown": 1}
+    seen = bugs["unknown_details"]
+    assert seen["count"] == 1 and "boom" in seen["why"], seen
+    report = sdlc.retro.retro_report(root, cfg, day)
+    assert "1 fixed bug has unknown details" in report, report
+    assert seen["why"] in report
+
+
+def test_a_file_register_s_unknown_fix_asks_github_nothing(tmp_path: Path, gh) -> None:
+    """771: with the register in a file, a fix recorded `unknown` is read as recorded, and the
+    retrospective asks GitHub nothing for it."""
+    import issue_history as h
+
+    root = _fixed_unknown(tmp_path, h.ON_FILE)
+    bugs = sdlc.retro.retro(root, sdlc.load_config(root)[0], date(2026, 11, 25))["bugs"]
+    assert bugs["fixed"] == {"unknown": 1} and "unknown_details" not in bugs
+    calls = json.loads((tmp_path / "gh.json").read_text(encoding="utf-8"))["calls"]
+    assert not [c for c in calls if c[:2] == ["issue", "list"]], calls
