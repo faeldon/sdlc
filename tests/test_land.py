@@ -1682,11 +1682,13 @@ def test_an_unbuilt_answer_is_a_signal_and_the_batch_never_passes_itself(
 ) -> None:
     """456 R7: an answer the build doesn't follow is an `unbuilt` signal naming its id and the
     patch round, so the batch is never clear; a builder report of a later round saying `BUILT` for
-    it clears it. A patch round that stopped is one too, until a later round is done."""
+    it clears it (a kept default: a changed one waits for a build sent it, 760). A patch round
+    that stopped is one too, until a later round is done."""
     L = factory.landing
     root, folder = _checked_alone(tmp_path, monkeypatch)
+    kept = factory.run_records.KEPT_ANSWER
     (folder / "decisions.md").write_text(
-        "# Decisions\n\n- [x] D1 (code round 1, default): Page at 50? → decided: 100\n",
+        f"# Decisions\n\n- [x] D1 (code round 1, default): Page at 50? → decided: {kept}\n",
         encoding="utf-8",
         newline="\n",
     )

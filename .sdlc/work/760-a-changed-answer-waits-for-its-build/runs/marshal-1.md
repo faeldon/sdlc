@@ -1,0 +1,4 @@
+I'd keep the order as it is. Neither change overlaps the other, and neither depends on the other, so neither has to go first. The rule is to put large or risky changes last, and that is already where 771 sits. It is the larger of the two (+350 -32 against 760's +266 -25), and it is the only one that edits paths on the sensitive list: `scripts/closing.py`, `scripts/land_change.py` and `scripts/register_github.py`. 760 touches only factory code, `run_records.py` and tests, none of them sensitive. No change has become ready since the train began, so there is nothing to add.
+
+RULING: CONTINUE
+WHY: 760 and 771 share no paths and neither depends on the other, so 760 stays first. 771 is the larger change and the only one editing sensitive paths (closing.py, land_change.py, register_github.py), so it stays last.

@@ -1478,6 +1478,21 @@ def _sent_answers(folder: Path, ledger: Path | None) -> set[str]:
     return found
 
 
+def _restart_answers(folder: Path, ledger: Path | None) -> list[tuple[int, set[str]]]:
+    """Each restart record `ledger` vouches for, as its round and the changed defaults its
+    `ANSWER:` lines name: a copy of `factory.py`'s `restart_answers()` (760), none with no
+    ledger."""
+    found = []
+    for path in (folder / "build").glob("round-*.restart.md"):
+        n = path.name[len("round-") : -len(".restart.md")]
+        text = _vouched_record(folder, f"build/{path.name}", ledger) if n.isdigit() else None
+        lines = (text or "").splitlines()
+        if lines and RESTART_RE.match(lines[0]):
+            ids = {a.group(1) for a in map(PATCH_ANSWER_RE.match, lines[1:]) if a}
+            found.append((int(n), ids))
+    return found
+
+
 def unbuilt(folder: Path, ledger: Path | None = None) -> list[dict]:
     """The decided lines whose answer the build doesn't follow: a copy of `factory.py`'s
     `unbuilt_answers()` (456 R4), pinned by `tests/test_modules.py` over the same fixtures, but
@@ -1486,8 +1501,10 @@ def unbuilt(folder: Path, ledger: Path | None = None) -> list[dict]:
     changed answer (465 R8); the reconsider line never is (R9), nor a before-build step answered
     with one of its options (483, `factory.py`'s `slow_gate_settled()`), nor a kept default naming
     a builder default the build follows (649, `_echoes_followed_builder()`); a settled call the
-    person overturned is changed until a done patch round sent it builds it (693 R14). Each `{id,
-    source, question, why}`."""
+    person overturned is changed until a done patch round sent it builds it (693 R14), and a
+    default answered the other way is built by no `BUILT` line alone (760): only a directed or
+    answered record, a done patch round sent it, or a round from a restart record naming it on
+    (`_restart_answers()`), each vouched. Each `{id, source, question, why}`."""
     try:
         text = _text_or_empty(folder / LEDGER_FILE)
     except OSError:
@@ -1510,6 +1527,7 @@ def unbuilt(folder: Path, ledger: Path | None = None) -> list[dict]:
                 else:
                     rounds[b.group(1)] = max(rounds.get(b.group(1), 0), int(m.group(1)))
     sent: set[str] | None = None
+    restarts: list[tuple[int, set[str]]] | None = None
     found = []
     # A current look answered `fix:` (465 R8): the current decision's looks, of the newest round.
     try:
@@ -1568,13 +1586,21 @@ def unbuilt(folder: Path, ledger: Path | None = None) -> list[dict]:
             why = "kept"
         else:
             continue
-        raised = re.search(r"round (\d+)$", source)
-        if rounds.get(m.group(2), 0) > (int(raised.group(1)) if raised else 0):
-            continue
-        if m.group(2) in patched:
-            continue
-        if _built_after_raise(folder, m.group(2), source, m.group(4), rest.strip()):
-            continue
+        if m.group(4) == "default" and why == "changed":
+            # A `BUILT` line may say the default was built, not the answer (760).
+            if m.group(2) in patched and m.group(2) in to_patch:
+                continue
+            restarts = _restart_answers(folder, ledger) if restarts is None else restarts
+            if any(m.group(2) in ids and rounds.get(m.group(2), 0) >= r for r, ids in restarts):
+                continue
+        else:
+            raised = re.search(r"round (\d+)$", source)
+            if rounds.get(m.group(2), 0) > (int(raised.group(1)) if raised else 0):
+                continue
+            if m.group(2) in patched:
+                continue
+            if _built_after_raise(folder, m.group(2), source, m.group(4), rest.strip()):
+                continue
         if why == "changed":
             sent = _sent_answers(folder, ledger) if sent is None else sent
             if m.group(2) in sent:

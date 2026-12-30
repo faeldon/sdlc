@@ -3569,7 +3569,9 @@ def read_restart_words(folder: Path, ident: str) -> str | None:
 
 def read_restarts(folder: Path) -> tuple[list[dict], list[str]]:
     """Every restart record, `build/round-<R>.restart.md`, oldest first, as its round, the archived
-    decision it names, the id of the person's words (or None) and its own path in the folder; and
+    decision it names, the id of the person's words (or None), the changed defaults it starts from
+    (its `ANSWER: D<n>` lines, `changed_default()`, 760; none in a record from before them) and its
+    own path in the folder; and
     what's wrong with any that won't read: a first line that isn't `RESTART: decision-<n>.md`, an
     archive that doesn't exist, or a `WORDS:` id no `(person, restart)` line holds."""
     found, problems = [], []
@@ -3589,6 +3591,7 @@ def read_restarts(folder: Path) -> tuple[list[dict], list[str]]:
             problems.append(f"{where} names {archive}, which doesn't exist")
             continue
         words = next((w.group(1) for w in map(WORDS_RE.match, lines[1:]) if w), None)
+        answers = [a.group(1) for a in map(run_records.PATCH_ANSWER_RE.match, lines[1:]) if a]
         if words and read_restart_words(folder, words) is None:
             problems.append(
                 f"{where} names {words}, which no `- [x] {words} (person, restart): …` line in "
@@ -3596,7 +3599,9 @@ def read_restarts(folder: Path) -> tuple[list[dict], list[str]]:
             )
             continue
         n = int(path.name[6 : -len(suffix)])
-        found.append({"round": n, "archive": archive, "words": words, "record": where})
+        found.append(
+            {"round": n, "archive": archive, "words": words, "answers": answers, "record": where}
+        )
     return found, problems
 
 
@@ -4717,6 +4722,29 @@ def echoes_followed_builder(d: dict, ledger: dict[str, dict]) -> bool:
     )
 
 
+def changed_default(d: dict) -> bool:
+    """Whether ledger line `d` is a default the person or autopilot answered the other way (760):
+    decided, its words (any ` @ <version>` dropped) neither `KEPT_ANSWER` nor `CONFIRMED`, and no
+    settled call overturned, which keeps 693's rule."""
+    return (
+        d["kind"] == "default"
+        and d["decided"]
+        and not d.get("overturned")
+        and answer_version(d["answer"] or "")[0]
+        not in (run_records.KEPT_ANSWER, run_records.CONFIRMED)
+    )
+
+
+def restart_answers(root: Path, folder: Path) -> list[tuple[int, set[str]]]:
+    """Each restart record the records ledger vouches for, as its round and the changed defaults
+    it names (`read_restarts()`, 760): what that restart's rebuild started from."""
+    return [
+        (r["round"], set(r["answers"]))
+        for r in read_restarts(folder)[0]
+        if vouched(root, folder, folder / r["record"])
+    ]
+
+
 def unbuilt_answers(root: Path, folder: Path) -> list[dict]:
     """The decided lines whose answer the build doesn't follow (456 R1), read from disk alone: a
     blocking or default line the person or autopilot decided that is a *changed answer* (its words,
@@ -4736,12 +4764,17 @@ def unbuilt_answers(root: Path, folder: Path) -> list[dict]:
     answered `fix: <words>` (`LOOK_FIX_RE`, R8), as a changed answer, a restart making it history.
     A settled call the person overturned (`overturned`, 693 R14) is a changed answer built only by
     a done patch round whose ask record was sent it and whose report says `- BUILT:` for it.
+    A changed default (`changed_default()`, 760), whoever raised it, is built by no `BUILT` line
+    alone, since one may say the default was built: only by a vouched directed or answered
+    record, a done patch round sent it whose report says `- BUILT:` for it, or a `BUILT` line of
+    a round from a vouched restart record naming it on (`restart_answers()`).
     Each as `{id, source, question, why}`, `why` `changed` or `kept`, in id order."""
     done = done_patches(root, folder)
     rounds, patched = built_lines(folder, done)
     # The answers a done patch round was sent: only such a round builds an overturned call (693).
     sent = {a for k, ask in patch_asks(root, folder).items() if k in done for a in ask["answers"]}
     directed: set[str] | None = None
+    restarts: list[tuple[int, set[str]]] | None = None
     found = []
     looked = {r["text"] for r in escalation_reasons(folder) if r["kind"] == "look"}
     ledger = {d["id"]: d for d in read_ledger(folder)}
@@ -4772,12 +4805,21 @@ def unbuilt_answers(root: Path, folder: Path) -> list[dict]:
             why = "kept"
         else:
             continue
-        # A source naming no round (a supervisor's) reads as round 0: any `- BUILT:` line counts.
-        raised = re.search(r"round (\d+)$", d["source"])
-        if rounds.get(d["id"], 0) > (int(raised.group(1)) if raised else 0) or d["id"] in patched:
-            continue
-        if built_after_raise(folder, d):
-            continue
+        if changed_default(d):
+            # A `BUILT` line may say the default was built, not the answer (760): it counts only
+            # from a round a builder had the answer in.
+            if d["id"] in patched and d["id"] in sent:
+                continue
+            restarts = restart_answers(root, folder) if restarts is None else restarts
+            if any(d["id"] in ids and rounds.get(d["id"], 0) >= r for r, ids in restarts):
+                continue
+        else:
+            # A source naming no round (a supervisor's) reads as round 0: any `- BUILT:` counts.
+            raised = re.search(r"round (\d+)$", d["source"])
+            if rounds.get(d["id"], 0) > (int(raised.group(1)) if raised else 0):
+                continue
+            if d["id"] in patched or built_after_raise(folder, d):
+                continue
         if why == "changed":
             if directed is None:
                 directed = {*directed_ids(root, folder, 1), *answered_ids(root, folder)}
@@ -9799,7 +9841,9 @@ def cmd_restart(root: Path, ident: str, words: str | None) -> int:
     """Send an escalated change back to the factory, once the person said yes: the checks `start`
     made (`restart_state()`), then `build/round-<R>.restart.md`, then `decision.md` renamed to
     `decision-<n>.md`, byte for byte, then `stage: build`. With `words`, the id of the person's
-    `(person, restart)` line in `decisions.md`, named in the record. Writes only the change's
+    `(person, restart)` line in `decisions.md`, named in the record, as is each changed default
+    decided by then (`changed_default()`, 760), the record vouched before it is written. Writes
+    only the change's
     folder, commits nothing, never writes over an archive; a rerun finishes a restart cut short."""
     folder, refusal = find_change(root, ident)
     if refusal:
@@ -9833,6 +9877,11 @@ def cmd_restart(root: Path, ident: str, words: str | None) -> int:
         record = folder / restart["record"]
         record.parent.mkdir(parents=True, exist_ok=True)
         body = f"RESTART: {restart['archive']}\n" + (f"WORDS: {words}\n" if words else "")
+        body += "".join(f"ANSWER: {d['id']}\n" for d in read_ledger(folder) if changed_default(d))
+        try:
+            _vouch(root, folder, record, body)
+        except OSError as e:
+            return emit({"refusals": [f"couldn't vouch for the restart record: {e}"]}, 1)
         record.write_text(body, encoding="utf-8", newline="\n")
         (folder / "decision.md").rename(archive)
     intent.write_text(text, encoding="utf-8", newline="\n")

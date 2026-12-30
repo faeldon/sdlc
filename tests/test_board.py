@@ -1737,8 +1737,10 @@ BUILT_ALL = "Patched.\n" + "".join(f"- BUILT: D{n}: built\n" for n in range(1, 1
 
 def _patched(root: Path, folder: Path, k: int = 1, report: str = BUILT_ALL) -> None:
     """Patch round `k` of change `folder` done, its ask and done records vouched in `root`'s
-    records ledger, its report `report` (R15: only a done round's `BUILT` lines count)."""
-    _vouch(root, folder, f"build/patch-{k}.ask.md", "BASE-TREE: " + "a" * 40 + "\n")
+    records ledger, its report `report` (R15: only a done round's `BUILT` lines count), its ask
+    sent each answer the report builds (760: only a round sent a changed default builds it)."""
+    sent = "".join(f"ANSWER: {b}\n" for b in re.findall(r"^- BUILT: (D\d+)", report, re.M))
+    _vouch(root, folder, f"build/patch-{k}.ask.md", sent + "BASE-TREE: " + "a" * 40 + "\n")
     _vouch(root, folder, f"build/patch-{k}.done.md", "DONE\nREVIEWED: no\n")
     _write(folder / "build" / f"patch-{k}.md", report)
 

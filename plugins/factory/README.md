@@ -1082,7 +1082,11 @@ waits on code no one has written. Each is **unbuilt**: an answer no builder repo
 `- BUILT: D<n>` for since it was raised (or, for a run from before that rule, no builder was sent
 in the loop), a kept landing line no done patch round has named, a carried fix no done patch round
 made, and a settled call you overturned (`  - OVERTURNED:` under it) until a done patch round sent
-it says `- BUILT: D<n>`, since the loop's builds followed the approver's call. `ask`, `/sdlc:status` and the board name them (`build answers D<n>`, the card's
+it says `- BUILT: D<n>`, since the loop's builds followed the approver's call. A default you
+answered the other way, whoever raised it, is the same: a `- BUILT: D<n>` line may say the default
+was built, so only a builder the record shows had your answer clears it, one the loop sent it to,
+a done patch round sent it, or, after a restart whose record names it, a round of the rebuild.
+`ask`, `/sdlc:status` and the board name them (`build answers D<n>`, the card's
 `Answers not built · build it first`), the landing gives an `unbuilt` signal for each, so a batch
 holding one never approves itself, and the way on is `/sdlc-factory:build NNN`.
 
@@ -1608,8 +1612,9 @@ sets a session's effort.
   decisions.md                  the ledger of the calls that are yours, each one's options under it
   decision.md                   opens DECISION: READY or DECISION: ESCALATE
   decision-<n>.md               an escalated run's decision, kept as it was when it was sent back
-  build/round-<N>.restart.md    RESTART: decision-<n>.md, and WORDS: R<k> with your words: round N
-                                starts the run again
+  build/round-<N>.restart.md    RESTART: decision-<n>.md, WORDS: R<k> with your words, and an
+                                ANSWER: D<k> line for each default you answered the other way
+                                by then: round N starts the run again
   build/round-<N>.upgraded.md   UPGRADED: D<k>, the decision your answer upgraded to Tier 2 by:
                                 round N is the upgraded run's first
   notes.md                      - [ ] lines for what the last round still kept, and pre-existing ones

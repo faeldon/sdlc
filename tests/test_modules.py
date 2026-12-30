@@ -3867,7 +3867,7 @@ def test_core_reads_unbuilt_answers_as_the_factory_does(tmp_path, capsys, monkey
     ledger = Path(factory._slot_dir(root)) / factory.run_records.RECORDS_LEDGER
     assert records.unbuilt(folder, ledger) == factory.unbuilt_answers(root, folder)
     assert records.unbuilt(folder) == factory.unbuilt_answers(root, folder)
-    assert [u["id"] for u in records.unbuilt(folder)] == ["D2", "D3", "D4", "D5"]
+    assert [u["id"] for u in records.unbuilt(folder)] == ["D2", "D3", "D4", "D5", "D6"]
 
     decisions.test_a_run_from_before_built_lines_reads_its_loop_answers_built(
         tmp_path / "r2", capsys, monkeypatch
@@ -3890,6 +3890,49 @@ def test_core_reads_unbuilt_answers_as_the_factory_does(tmp_path, capsys, monkey
     factory._vouch(root, folder, stop, "WHY: red\n")
     assert records.patch_reading(folder, ledger) == factory.patch_state(root, folder)
     assert factory.patch_state(root, folder) == {"round": 1, "state": "stopped", "why": "red"}
+
+
+def test_core_reads_a_changed_default_as_the_factory_does(tmp_path, capsys) -> None:
+    """760: `run_records.unbuilt()` reads a default answered the other way as `factory.py`'s
+    `unbuilt_answers()` does: built in its own round and a later one, by a patch round not sent
+    it and one sent it, by a restart that names it and an answer given after it, and on a restart
+    record written before its `ANSWER:` lines; with no ledger, no record builds it."""
+    import test_factory_decisions as decisions
+    from factory_helpers import NAME, _build_report, factory
+
+    records = _load("run_records_changed_default", RECORDS_PY)
+
+    def agree(root: Path, folder: Path, want: list[str]) -> None:
+        ledger = Path(factory._slot_dir(root)) / factory.run_records.RECORDS_LEDGER
+        assert records.unbuilt(folder, ledger) == factory.unbuilt_answers(root, folder)
+        assert [u["id"] for u in records.unbuilt(folder, ledger)] == want
+
+    root, folder = decisions._changed_default_fixture(tmp_path / "built")
+    agree(root, folder, ["D1", "D2"])
+    decisions._patched(root, folder, 1, "DIRECTION: R1\n", "- BUILT: D2: open\n")
+    agree(root, folder, ["D1", "D2"])
+    decisions._patched(root, folder, 2, "ANSWER: D2\n", "- BUILT: D2: open\n")
+    agree(root, folder, ["D1"])
+    assert [u["id"] for u in records.unbuilt(folder)] == ["D1", "D2"], "no ledger: no patch"
+
+    root, folder = decisions._restarted_with_answers(tmp_path / "restart", capsys)
+    agree(root, folder, ["D1"])
+    _build_report(root, 4, "- BUILT: D1: by name\n")
+    agree(root, folder, [])
+    assert [u["id"] for u in records.unbuilt(folder)] == ["D1"], "no ledger: no restart record"
+    path = folder / "decisions.md"
+    path.write_text(
+        path.read_text(encoding="utf-8")
+        + "- [x] D3 (code round 4, default): Wrap it? Assuming yes. → decided: no\n",
+        encoding="utf-8",
+    )
+    _build_report(root, 5, "- BUILT: D3: unwrapped\n")
+    agree(root, folder, ["D3"])
+    (folder / "build" / "round-4.restart.md").write_text(
+        "RESTART: decision-1.md\n", encoding="utf-8", newline="\n"
+    )
+    agree(root, folder, ["D1", "D3"])
+    assert folder.name == NAME
 
 
 def _reached_from(path: Path, entry: str) -> dict[str, ast.AST]:

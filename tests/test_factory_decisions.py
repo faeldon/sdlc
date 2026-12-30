@@ -1561,7 +1561,8 @@ def test_a_built_line_after_the_raise_in_its_own_round_counts(tmp_path) -> None:
     """456 R28: a line the builder raised counts as built when the report of the round that raised
     it holds an unfenced `- BUILT: D<n>` line after the line that raised it, as the builder's
     reply to `agent --task decided` appends it; one before the raise, inside a fence, with no
-    raising line in that report, or for a line another role raised doesn't."""
+    raising line in that report, or for a line another role raised doesn't. 760: nor for a
+    default answered the other way, whose `BUILT` line may say the default was built."""
     root, folder = _raised_and_built_fixture(tmp_path)
     got = [(u["id"], u["why"]) for u in factory.unbuilt_answers(root, folder)]
     assert got == [
@@ -1569,7 +1570,122 @@ def test_a_built_line_after_the_raise_in_its_own_round_counts(tmp_path) -> None:
         ("D3", "changed"),  # no line in round 1's report raised it
         ("D4", "changed"),  # BUILT only inside a fence
         ("D5", "kept"),  # a reviewer raised it: only a later round's BUILT counts
+        ("D6", "changed"),  # a default answered otherwise: no BUILT line alone builds it (760)
     ], got
+
+
+CHANGED_DEFAULT_LEDGER = (
+    "# Decisions\n\n"
+    "- [x] D1 (builder round 1, default): Page at 50? Going ahead with 50. → decided: 100\n"
+    "- [x] D2 (security round 1, default): Guard the paths? Assuming yes. → decided: no\n"
+    f"- [x] D3 (security round 1, default): Redact the log? Assuming yes. → decided: {KEPT}\n"
+    "- [x] D4 (code round 1, blocking): Keep 30 days? → decided: forever\n"
+)
+
+
+def _changed_default_fixture(tmp_path: Path) -> tuple[Path, Path]:
+    """760's case: D1 a builder's default built in its own round, after its raise, and again in
+    round 2; D2 a reviewer's default built in round 2, then answered the other way; D3 a
+    reviewer's default kept and built in round 2; D4 a blocking line built in round 2."""
+    root = _change(tmp_path, stage="test")
+    folder = root / ".sdlc" / "work" / NAME
+    (folder / "decisions.md").write_text(CHANGED_DEFAULT_LEDGER, encoding="utf-8", newline="\n")
+    _build_report(
+        root, 1, "- DECISION: [default] Page at 50? Going ahead with 50.\n", "- BUILT: D1: 50\n"
+    )
+    _build_report(
+        root, 2, "- BUILT: D1: 50\n", "- BUILT: D2: guarded\n", "- BUILT: D3: redacted\n",
+        "- BUILT: D4: kept forever\n",
+    )  # fmt: skip
+    return root, folder
+
+
+def _patched(root: Path, folder: Path, k: int, ask: str, report: str) -> None:
+    """A done patch round `k`, its vouched ask record `ask` and its report `report`."""
+    (folder / "build" / f"patch-{k}.md").write_text(report, encoding="utf-8", newline="\n")
+    for record, text in (("ask", ask + "BASE-TREE: " + "a" * 40 + "\n"), ("done", "DONE\n")):
+        path = factory.patch_path(folder, k, record)
+        factory._vouch(root, folder, path, text)
+        path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def test_a_changed_default_waits_for_a_build_sent_its_answer(tmp_path) -> None:
+    """760: a default answered the other way after the build followed it is unbuilt whoever raised
+    it, though a later round's, or its own round's, `- BUILT:` line names it; a kept default and a
+    blocking answer read as before."""
+    root, folder = _changed_default_fixture(tmp_path)
+    got = [(u["id"], u["why"]) for u in factory.unbuilt_answers(root, folder)]
+    assert got == [("D1", "changed"), ("D2", "changed")], got
+
+
+def test_a_changed_default_is_built_only_by_a_patch_round_sent_it(tmp_path) -> None:
+    """760: a done patch round's `- BUILT:` line builds a changed default only when its ask
+    record was sent the answer."""
+    root, folder = _changed_default_fixture(tmp_path)
+    _patched(root, folder, 1, "DIRECTION: R1\n", "- BUILT: D1: 100\n- BUILT: D2: open\n")
+    assert [u["id"] for u in factory.unbuilt_answers(root, folder)] == ["D1", "D2"]
+    _patched(root, folder, 2, "ANSWER: D2\n", "- BUILT: D2: open\n")
+    assert [u["id"] for u in factory.unbuilt_answers(root, folder)] == ["D1"]
+
+
+def test_a_changed_default_sent_in_the_loop_is_built(tmp_path) -> None:
+    """760: a vouched directed record naming the changed default still builds it, as before."""
+    root, folder = _changed_default_fixture(tmp_path)
+    assert factory.record_directed(root, folder, 2, ["D1", "D2"])
+    assert factory.unbuilt_answers(root, folder) == []
+
+
+def _restarted_with_answers(tmp_path: Path, capsys) -> tuple[Path, Path]:
+    """An escalated change whose D2 was answered the other way before its restart."""
+    root = _change(tmp_path, 2, "test")
+    folder = _escalated(root)
+    (folder / "decisions.md").write_text(
+        "# Decisions\n\n"
+        "- [x] D1 (code round 1, default): Sort by date? Assuming yes. → decided: by name\n"
+        f"- [x] D2 (code round 1, default): Trim the title? Assuming yes. → decided: {KEPT}\n",
+        encoding="utf-8", newline="\n",
+    )  # fmt: skip
+    _build_report(root, 3, "- BUILT: D1: by date\n- BUILT: D2: trimmed\n")
+    code, out = _restart(root, capsys)
+    assert code == 0, out
+    return root, folder
+
+
+def test_a_restart_records_the_changed_answers_it_starts_from(tmp_path, capsys) -> None:
+    """760: the restart record names each changed default decided by then, vouched; a `BUILT`
+    line of its round or later builds it, one before it doesn't, and an answer given after the
+    restart waits for a patch round."""
+    root, folder = _restarted_with_answers(tmp_path, capsys)
+    record = folder / "build" / "round-4.restart.md"
+    assert record.read_text(encoding="utf-8") == "RESTART: decision-1.md\nANSWER: D1\n"
+    assert factory.vouched(root, folder, record)
+    assert factory.read_restarts(folder)[0][0]["answers"] == ["D1"]
+    assert [u["id"] for u in factory.unbuilt_answers(root, folder)] == ["D1"]
+    _build_report(root, 4, "- BUILT: D1: by name\n")
+    assert factory.unbuilt_answers(root, folder) == []
+    path = folder / "decisions.md"
+    path.write_text(
+        path.read_text(encoding="utf-8")
+        + "- [x] D3 (code round 4, default): Wrap it? Assuming yes. → decided: no\n",
+        encoding="utf-8",
+    )
+    _build_report(root, 5, "- BUILT: D1: by name\n- BUILT: D3: unwrapped\n")
+    assert [u["id"] for u in factory.unbuilt_answers(root, folder)] == ["D3"]
+
+
+@pytest.mark.parametrize(
+    "record",
+    ["RESTART: decision-1.md\n", "RESTART: decision-1.md\nANSWER: D1\nANSWER: D2\n"],
+    ids=["written-before-760", "edited-by-hand"],
+)
+def test_a_restart_record_that_vouches_no_answer_builds_none(tmp_path, capsys, record) -> None:
+    """760: a restart record from before its `ANSWER:` lines, or one the ledger doesn't vouch for,
+    still reads, and builds no changed default."""
+    root, folder = _restarted_with_answers(tmp_path, capsys)
+    (folder / "build" / "round-4.restart.md").write_text(record, encoding="utf-8", newline="\n")
+    assert factory.read_restarts(folder)[1] == []
+    _build_report(root, 4, "- BUILT: D1: by name\n")
+    assert [u["id"] for u in factory.unbuilt_answers(root, folder)] == ["D1"]
 
 
 SLOW_GATE_STEPS = (
