@@ -1,4 +1,0 @@
-# Decisions
-
-- [x] D1 (approver round 1, look): `scripts/closing.py: _direct_key()` / `_land_direct()` — A commit added to the change's branch between `--check` and the run would be pushed straight to the base branch, and no pull request review would see it. The reviewer's fix is to add the change's commit to what `_direct_key()` hashes, as `_commands_key()` does for a fold's tip, and to refuse when `refs/heads/<branch>` no longer matches. You can accept it as built, file it in the register, or send it back for the fix. → decided: fix: add the change's commit to what `_direct_key()` hashes, as `_commands_key()` does for a fold's tip, and refuse when `refs/heads/<branch>` no longer matches
-  - RISK: medium: a commit made on the branch after the yes could reach the base branch unreviewed. Only a local process running as the same user could make it, and `land = "local"` has the same gap.
