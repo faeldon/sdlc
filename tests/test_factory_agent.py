@@ -1043,7 +1043,9 @@ def test_a_bare_changes_is_mended_then_reasked_then_handed(
     assert code == 0, out
     argv = claude()[-1]["argv"]
     assert argv[-2:] == ["--resume", "s-1"], "the reviewer's own session"
-    assert argv[argv.index("-p") + 1] == factory.prompt_part("mend", "no-change")
+    before = factory.prompt_part("common", "before", fork=_git(root, "merge-base", "HEAD", "main"))
+    told = factory.prompt_part("mend", "no-change") + "\n\n" + before  # 747 R8: a shell role's
+    assert argv[argv.index("-p") + 1] == told
     assert (folder / factory.run_records.MEND_CAUSES).read_text(
         encoding="utf-8"
     ) == "code 1 change-lines\n"
@@ -1053,7 +1055,7 @@ def test_a_bare_changes_is_mended_then_reasked_then_handed(
     assert code == 0, out
     argv = claude()[-1]["argv"]
     assert "--session-id" in argv and "--resume" not in argv
-    assert argv[argv.index("-p") + 1].endswith(factory.prompt_part("mend", "no-change"))
+    assert argv[argv.index("-p") + 1].endswith(told), "a fresh session told the part again"
     out = _verdicts(root, capsys)
     assert (out["next"], out["way"], out["mend"], out["reask"]) == ("stop", "hand", [], []), out
 

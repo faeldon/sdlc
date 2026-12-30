@@ -998,11 +998,12 @@ def test_a_landing_reply_with_no_verdict_is_mended_then_reasked_then_stopped(
     code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
     assert (out["next"], out["mend"]) == ("mend", ["behaviour"]), out
     told = factory.prompt_part("mend", "no-verdict")
+    before = factory.prompt_part("common", "before", fork=factory._fork(tree, "land-mend"))
     calls = _replies(monkeypatch, unread)
     code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-mend", "behaviour", None)
     assert code == 0, out
     assert calls[0][-2:] == ["--resume", "s-b"], "the reviewer resumed to give its verdict"
-    assert calls[0][calls[0].index("-p") + 1] == told
+    assert calls[0][calls[0].index("-p") + 1] == told + "\n\n" + before
     code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
     assert (out["next"], out["reask"]) == ("reask", ["behaviour"]), out
     code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-reask", "behaviour", None)
@@ -1010,7 +1011,7 @@ def test_a_landing_reply_with_no_verdict_is_mended_then_reasked_then_stopped(
     argv = calls[1]
     assert "--session-id" in argv and "--resume" not in argv
     prompt = argv[argv.index("-p") + 1]
-    assert "Review landing round 1" in prompt and prompt.endswith(told), prompt
+    assert "Review landing round 1" in prompt and prompt.endswith(told + "\n\n" + before), prompt
     code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
     assert (out["next"], out["mend"], out["reask"]) == ("stop", [], []), out
     assert "/sdlc:ship 001" in out["problems"][-1], out["problems"]
@@ -1035,7 +1036,9 @@ def test_a_landing_bare_changes_is_mended_never_arbitrated(tmp_path, capsys, mon
     code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-mend", "behaviour", None)
     assert code == 0, out
     assert calls[0][-2:] == ["--resume", "s-b"]
-    assert calls[0][calls[0].index("-p") + 1] == factory.prompt_part("mend", "no-change")
+    before = factory.prompt_part("common", "before", fork=factory._fork(tree, "land-mend"))
+    told = factory.prompt_part("mend", "no-change") + "\n\n" + before
+    assert calls[0][calls[0].index("-p") + 1] == told
     code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
     assert (out["next"], out["reask"]) == ("reask", ["behaviour"]), out
     code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-reask", "behaviour", None)
@@ -1075,7 +1078,8 @@ def test_a_landing_unrun_pass_is_mended_not_counted(tmp_path, capsys, monkeypatc
     assert code == 0 and "unrun" not in out, out
     [(argv, commands, weight)] = seen
     assert argv[-2:] == ["--resume", session], "the reviewer keeps what it read"
-    assert argv[argv.index("-p") + 1] == factory.prompt_part("mend", "unrun")
+    before = factory.prompt_part("common", "before", fork=factory._fork(tree, "land-mend"))
+    assert argv[argv.index("-p") + 1] == factory.prompt_part("mend", "unrun") + "\n\n" + before
     assert commands is None and weight > 0, "held whole, with no per-command wrapper"
     code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
     assert out["next"] == "pass" and "behaviour" in out["reviews"], out

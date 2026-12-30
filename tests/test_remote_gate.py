@@ -550,10 +550,13 @@ def _factory():
     return _load("factory_for_remote_gate", ROOT / "plugins" / "factory" / "scripts" / "factory.py")
 
 
-def test_the_runner_leaves_out_what_the_round_would() -> None:
+def test_the_runner_leaves_out_what_the_round_would(monkeypatch) -> None:
     """R8: for any `SDLC_CHANGED`, the inputs the dispatch passes give `shard` an `SDLC_CHANGED`
     under which `left_out()` names the same files as it does here, and `changed` holds trigger
     paths alone."""
+    # A runner's checkout is the round's scratch commit, which may carry an impact map naming the
+    # round's own paths (`carried()`); this asks of the inputs alone, so it reads none.
+    monkeypatch.setattr(remote_gate, "carried", lambda root, env: None)
     every = sorted({p for paths in round_gate.TRIGGERS.values() for p in paths})
     most = _factory().CHANGED_MAX
     mix, size = [], 0

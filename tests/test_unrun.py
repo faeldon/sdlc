@@ -271,7 +271,10 @@ def test_an_unrun_line_without_a_refusal_is_no_verdict(tmp_path, capsys, monkeyp
     seen = _session(monkeypatch, PASS, RAN)
     code, out = _run(capsys, factory.cmd_agent, root, "008", "mend", "code", None)
     assert code == 0, out
-    assert seen[0][seen[0].index("-p") + 1] == factory.prompt_part("mend", "no-verdict")
+    fork = factory._git(root, "merge-base", "HEAD", "main")
+    before = factory.prompt_part("common", "before", fork=fork)  # 747 R8: a shell role's, last
+    told = factory.prompt_part("mend", "no-verdict") + "\n\n" + before
+    assert seen[0][seen[0].index("-p") + 1] == told
 
 
 # ---------------------------------------------------------------- 421: guarded and shown

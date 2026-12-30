@@ -1585,6 +1585,24 @@ sets a session's effort.
                                 remove the record; vouched as a gate record is. The files are
                                 compared before and after each session, which is no sandbox: a
                                 process the agent left running can write after the second look
+  runs/moved.<session>.md       MOVED: <path> (files, index, or files and index) lines, then
+                                DURING: the session of a role that may not edit but has a shell
+                                (the arbiter and the code, behaviour, docs, security and test
+                                reviewers) while which the worktree's files or index moved
+                                outside the change folders, RUNNING: every other session of the
+                                change that ran meanwhile, never named as the mover, RAN: each
+                                git command its own stream shows, STASH: the stash's new top, a
+                                fact only, UNDO: one command a path, HAND: an unmerged entry to
+                                restore yourself, and KEPT: the unreferenced tree the UNDO lines
+                                read, which git gc prunes after gc.pruneExpire; written by agent,
+                                vouched, a stop for the build, a patch round and the landing
+                                until you run the UNDO lines and remove it. The script moves
+                                nothing back itself
+  build/round-<N>.finished      FINISHED: <the reviewers round N was complete against>, written
+                                by verdicts --record the first time it reads the round complete,
+                                vouched: a reviewer joining the run later leaves the round
+                                finished, so carry still files its findings; never read for
+                                whether a review may narrow
   reviews/round-<N>/<role>.md   each opens VERDICT: PASS or VERDICT: CHANGES, then - CHANGE: lines
   reviews/round-<N>/verified.md - KEPT: and - DROPPED: lines, one per change asked for, by its id
   decisions.md                  the ledger of the calls that are yours, each one's options under it
@@ -1595,7 +1613,7 @@ sets a session's effort.
   build/round-<N>.upgraded.md   UPGRADED: D<k>, the decision your answer upgraded to Tier 2 by:
                                 round N is the upgraded run's first
   notes.md                      - [ ] lines for what the last round still kept, and pre-existing ones
-  findings.md                   every agent finding of every complete round, the landing's too,
+  findings.md                   every agent finding of every finished round, the landing's too,
                                 once, By: its role, as fixed, recorded, wrong (the arbiter's
                                 drop) or a nit, a nit to file with its Theme:, Cost: and Value::
                                 the same record ship writes, counted apart from ship's own
@@ -1700,7 +1718,10 @@ Beside them, in the git common dir and never in a tree, each `agent` about a cha
 `check` and `precheck` holds a busy lock, `sdlc-factory-busy-<change>.<token>.lock`, for its whole
 life, on an open descriptor the OS frees however the process ends: what tells a running step from
 one whose exit was missed. Each removes its own file as it exits; `sweep`, `/sdlc:status` and the
-board only try them, read-only.
+board only try them, read-only. `tell`, `decisions` and `answer` hold one lock,
+`sdlc-factory-decisions.lock`, from their read of a change's `decisions.md` to their write, so two
+of them run at once both keep their lines; one that can't take it within 30 seconds writes
+nothing and says so, and `tell` keeps your words in `runs/tell.md` to tell again.
 
 Before a seed's yes, its drafts live in the main checkout, never in a change's folder, ignored by
 git, and `open-seed` moves what the change keeps into it:

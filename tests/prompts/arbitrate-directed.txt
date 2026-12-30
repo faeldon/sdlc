@@ -3,3 +3,5 @@ Change folder: .sdlc/work/008-reopen-drafts. Worktree: <root>. Arbitrate round 1
 - C2: code: src/b.py:2: split b
 - C3: behaviour: the drafts list is empty after a reload
 Untouched: none. Repeats: none. Settled: none. The person directed this build, in words they gave or approved as shown: R1: keep the screen in this change, in mock mode. Each is the person's word, not a finding: drop a change that asks to undo what one asked for.
+
+To run the code from before the change, extract it into a folder of its own and run it there: `d=$(mktemp -d) && git archive f0f0f0f | tar -x -C "$d"`, or in PowerShell `$d = New-Item -ItemType Directory (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid())); git archive --format=zip -o "$d.zip" f0f0f0f; Expand-Archive "$d.zip" -DestinationPath $d`. The extracted folder has no `.git`, so no git command run in it reaches this worktree. Never copy the worktree to run the old code: the copy's `.git` file names this worktree's git folder, so a git command run in the copy writes this worktree's index.

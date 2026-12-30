@@ -3624,3 +3624,126 @@ def test_only_a_done_patch_round_s_words_mark_a_nit_fixed(tmp_path, capsys) -> N
     assert found["code fix 1"]["rank"] == "important", "a kept change, never a nit"
     assert found["src/c.py"]["note"] and found["src/c.py"]["reason"] == factory.HIGH_REASON
     assert found["src/d.py"]["note"] and found["src/d.py"]["reason"] == factory.IDEA_REASON
+
+
+# ---------------------------------------------------------------- a finished round's findings (747)
+
+SENSITIVE = '[review]\nsensitive = ["src/secret/"]\n'
+HIGH_NIT = "src/c.py:3: users hit it {robustness S high}"
+
+
+def _finished_round_1(tmp_path: Path, capsys, stage: str = "build") -> Path:
+    """A light run on a test alone: round 1 reviewed by its panel, `code` asking for a change the
+    arbiter kept and raising a nit weighed `high`, then read by `verdicts --record`, as the loop
+    reads every step. Its folder."""
+    root = _change(tmp_path, 2, stage, config=SENSITIVE)
+    _touch(root, "tests/test_a.py")
+    _build_report(root, 1)
+    out = _verdicts(root, capsys)
+    assert (out["depth"], out["missing"]) == ("light", ["code", "behaviour"]), out
+    _review(root, 1, "code", "VERDICT: CHANGES", "tests/test_a.py:1: name the case")
+    _review(root, 1, "behaviour", "VERDICT: PASS")
+    _nits(root, 1, "code", HIGH_NIT)
+    _verified(root, 1, kept=["code: tests/test_a.py:1: name the case"])
+    code, out = _record(root, capsys, _head(root))
+    assert code == 0 and out["next"] == "rework", out
+    return root / ".sdlc" / "work" / NAME
+
+
+def _joins(root: Path, capsys, case: str) -> None:
+    """Round 2, reviewed whole by the reviewers `verdicts` asks for once `case` has added one."""
+    folder = root / ".sdlc" / "work" / NAME
+    if case == "restart":
+        (folder / "decision.md").write_text(RECONSIDERED, encoding="utf-8")
+        assert _restart(root, capsys)[0] == 0
+    _touch(root, "src/a.py" if case == "docs joins" else "src/secret/key.py")
+    _build_report(root, 2)
+    out = _verdicts(root, capsys)
+    joined = {"docs joins": "docs", "full depth": "security", "restart": "security"}[case]
+    assert joined in out["missing"], out["missing"]
+    for role in out["missing"]:
+        _review(root, 2, role, "VERDICT: PASS")
+
+
+@pytest.mark.parametrize("case", ["docs joins", "full depth", "restart"])
+def test_a_round_that_finished_keeps_its_findings_when_a_reviewer_joins(
+    tmp_path, capsys, case
+) -> None:
+    """747 R12, R14: round 1, complete when `verdicts --record` read it, is marked finished, so a
+    reviewer that joins later (the docs reviewer by a rework's diff, security once the diff
+    reaches a sensitive path, or after a restart) leaves it incomplete and still finished: `carry`
+    puts its findings in findings.md and its high-value nit in notes.md."""
+    folder = _finished_round_1(tmp_path, capsys, "test" if case == "restart" else "build")
+    root = folder.parents[2]
+    mark = folder / "build" / "round-1.finished"
+    assert mark.is_file(), "verdicts --record marks the round it read complete"
+    assert mark.read_text(encoding="utf-8") == "FINISHED: code, behaviour\n"
+    assert factory.vouched(root, folder, mark)
+    _joins(root, capsys, case)
+    rounds = _carried_rounds(root)
+    assert [(r["round"], r["complete"], r["finished"]) for r in rounds] == [
+        (1, False, True),
+        (2, True, True),
+    ], rounds
+    code, out = _run(capsys, factory.cmd_carry, root, "008")
+    assert code == 0, out
+    findings = (folder / "findings.md").read_text(encoding="utf-8")
+    assert "tests/test_a.py:1: name the case" in findings, findings
+    assert "Class: code review, round 1" in findings, findings
+    notes = (folder / "notes.md").read_text(encoding="utf-8")
+    assert "- [ ] code: src/c.py:3: users hit it\n" in notes, notes
+
+
+@pytest.mark.parametrize("spoil", ["by hand", "hollow"])
+def test_an_unvouched_or_hollow_mark_finishes_nothing(tmp_path, capsys, spoil) -> None:
+    """747 R15: a `round-1.finished` written by hand, or one naming a reviewer whose reply is gone,
+    finishes nothing: round 1's findings are left out, as before there was a mark."""
+    folder = _finished_round_1(tmp_path, capsys)
+    root = folder.parents[2]
+    mark = folder / "build" / "round-1.finished"
+    if spoil == "by hand":
+        mark.write_text("FINISHED: code\n", encoding="utf-8")
+    else:
+        (folder / "reviews" / "round-1" / "behaviour.md").unlink()
+    _joins(root, capsys, "full depth")
+    rounds = _carried_rounds(root)
+    assert [(r["round"], r["finished"]) for r in rounds] == [(1, False), (2, True)], rounds
+    _run(capsys, factory.cmd_carry, root, "008")
+    findings = (folder / "findings.md").read_text(encoding="utf-8")
+    assert "tests/test_a.py:1: name the case" not in findings, findings
+    notes = folder / "notes.md"
+    assert "users hit it" not in (notes.read_text(encoding="utf-8") if notes.is_file() else "")
+
+
+def test_a_finished_mark_never_narrows_a_review(tmp_path, capsys, monkeypatch) -> None:
+    """747 R13: `complete` keeps its meaning for an answer's round: one written only for the
+    person's answer, after a round finished but no longer complete, whose delta touches a
+    sensitive path, still reads round 1 as unsettled and asks for the run's whole list, the
+    security reviewer included."""
+    root = _change(tmp_path, config=SENSITIVE)
+    folder = root / ".sdlc" / "work" / NAME
+    _touch(root, "src/a.py")
+    _build_report(root, 1)
+    _run(capsys, factory.cmd_snapshot, root, "008", 1)
+    for role in _verdicts(root, capsys)["missing"]:
+        _review(root, 1, role, "VERDICT: PASS")
+    assert _record(root, capsys, _head(root))[0] == 0
+    assert (folder / "build" / "round-1.finished").is_file()
+    (folder / "decisions.md").write_text(ANSWER_LEDGER, encoding="utf-8")
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "builder.sessions").write_text("s-b\n", encoding="utf-8")
+
+    def session(argv, cwd):
+        _touch(root, "src/secret/key.py")
+        reply = "Answered it.\n" + EVIDENCE
+        return 0, [reply], None, None, said_calls(reply)
+
+    monkeypatch.setattr(factory, "_claude", session)
+    code, out = _run(capsys, factory.cmd_agent, root, "008", "decided", None, "D1")
+    assert code == 0 and out["answered"], out
+    _run(capsys, factory.cmd_snapshot, root, "008", 2)
+    out = _verdicts(root, capsys)
+    [r1] = [r for r in out["rounds"] if r["round"] == 1]
+    assert (r1["complete"], r1["finished"]) == (False, True), r1
+    assert out["answered"]["why"] == "round 1 isn't a settled round of this run", out["answered"]
+    assert out["missing"] == out["reviewers"] and "security" in out["missing"], out

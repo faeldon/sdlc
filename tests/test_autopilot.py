@@ -2168,8 +2168,8 @@ class InFlight(Steps):
 def test_no_ledger_writer_runs_beside_another_step_of_its_change(
     tmp_path, capsys, monkeypatch
 ) -> None:
-    """228 R5: `cmd_answer()` and `cmd_decisions()` rewrite `decisions.md` with no lock, safe
-    because the loop never runs either beside another command of the same change: two changes
+    """228 R5: the loop never runs `cmd_answer()` or `cmd_decisions()` beside another command of
+    the same change, whose lock (747 R10) would then make one wait on the other: two changes
     built at once, one with a blocking line answered and a review of three roles started
     together, and no ledger writer ever overlaps its own change's other steps."""
     root = _repo(tmp_path)

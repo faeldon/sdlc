@@ -9,7 +9,11 @@ on a change branch with its folder, as `/sdlc:intent` leaves one, so nothing her
 from __future__ import annotations
 
 import json
+import os
 import re
+import subprocess
+import sys
+from contextlib import suppress
 from pathlib import Path
 
 import in_process
@@ -3821,3 +3825,123 @@ def test_an_overturned_builder_default_is_no_longer_followed(tmp_path) -> None:
     assert factory.run_records._echoes_followed_builder(
         "D2", ledger["D2"]["text"], path.read_text(encoding="utf-8")
     )
+
+
+# ---------------------------------------------------------------- the ledger's writers (747)
+
+DEFAULT_D1 = "- [ ] D1 (builder round 1, default): Page the list at 50? Going ahead with 50.\n"
+RAISED = "- DECISION: [default] Log the draft id? Assuming no.\n"
+# How long the test holds the first command between its read and its write, waiting for the
+# second to exit: a second that writes inside the window has exited well within it.
+WINDOW = 5.0
+
+
+def _child_env() -> dict[str, str]:
+    """This process's environment as the person's shell has it: no agent's session, no loop."""
+    env = dict(os.environ)
+    for name in (factory.AGENT_SESSION_ENV, factory.AUTOPILOT_RUN_ENV):
+        env.pop(name, None)
+    return env
+
+
+def _words(folder: Path, words: str) -> None:
+    (folder / "runs").mkdir(parents=True, exist_ok=True)
+    (folder / "runs" / "tell.md").write_text(words, encoding="utf-8", newline="\n")
+
+
+def _in_window(monkeypatch, root: Path, argv: list[str]) -> list[subprocess.Popen]:
+    """Stand in for the ledger's write: the first time it is reached, start `argv` as a process of
+    its own and wait up to `WINDOW` for it to exit, then write. The started process, once it is."""
+    real, started = factory._write_decisions, []
+
+    def write(path: Path, text: str) -> None:
+        if not started:
+            child = subprocess.Popen(
+                [sys.executable, str(factory.FACTORY_SCRIPT), *argv], cwd=root,
+                env=_child_env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                encoding="utf-8",
+            )  # fmt: skip
+            started.append(child)
+            with suppress(subprocess.TimeoutExpired):
+                child.wait(timeout=WINDOW)
+        real(path, text)
+
+    monkeypatch.setattr(factory, "_write_decisions", write)
+    return started
+
+
+@pytest.mark.usefixtures("as_the_person")
+@pytest.mark.parametrize("pair", ["tell, decisions", "decisions, tell", "answer, decisions"])
+def test_tell_decisions_and_answer_at_once_keep_every_line(tmp_path, capsys, monkeypatch, pair):
+    """747 R10: `tell`, `decisions` and `answer` each hold `DECISIONS_LOCK` from their read of
+    `decisions.md` to their write. The first of each pair runs here up to the point between its
+    read and its write, where the second starts as a process of its own: it waits on the lock
+    rather than write inside the window, so `decisions.md` ends holding both commands' lines."""
+    root = _change(tmp_path, stage="build")
+    folder = root / ".sdlc" / "work" / NAME
+    first, second = pair.split(", ")
+    if "decisions" in pair:
+        _build_report(root, 1, RAISED)
+    if first == "answer":
+        (folder / "decisions.md").write_text("# Decisions\n\n" + DEFAULT_D1, encoding="utf-8")
+    if "tell" in pair:
+        _words(folder, "Keep the drafts screen.")
+    started = _in_window(
+        monkeypatch, root, [second, "008", *(["--to", "direction"] if second == "tell" else [])]
+    )
+    if first == "tell":
+        code, out = _run(capsys, factory.cmd_tell, root, "008", "direction")
+    elif first == "decisions":
+        code, out = _run(capsys, factory.cmd_decisions, root, "008")
+    else:
+        lock = factory._slot_dir(root) / factory.run_records.AUTOPILOT_RUN_LOCK
+        monkeypatch.setenv(factory.AUTOPILOT_RUN_ENV, str(lock))
+        with factory.autopilot.autopilot_lock(root):
+            code, out = _run(capsys, factory.cmd_answer, root, "008", "D1", "autopilot")
+    assert code == 0, out
+    [child] = started
+    said = child.communicate(timeout=60)
+    assert child.returncode == 0, said
+    ledger = (folder / "decisions.md").read_text(encoding="utf-8")
+    if "tell" in pair:
+        assert "- [x] R1 (person, direction): Keep the drafts screen.\n" in ledger, ledger
+        assert not (folder / "runs" / "tell.md").exists()
+    if "decisions" in pair:
+        assert "(builder round 1, default): Log the draft id? Assuming no." in ledger, ledger
+    if first == "answer":
+        assert "- [x] D1 (builder round 1, default): Page the list at 50?" in ledger, ledger
+
+
+@pytest.mark.usefixtures("as_the_person")
+@pytest.mark.portable
+def test_a_held_decisions_lock_refuses_and_keeps_the_words(tmp_path, capsys, monkeypatch):
+    """747 R11: a lock not taken within `DECISIONS_LOCK_WAIT` is a refusal that writes nothing:
+    each of the three commands exits 1 with it, `decisions.md` as it was and `runs/tell.md`
+    kept for the person to tell again."""
+    root = _change(tmp_path, stage="build")
+    folder = root / ".sdlc" / "work" / NAME
+    _build_report(root, 1, RAISED)
+    ledger = folder / "decisions.md"
+    ledger.write_text("# Decisions\n\n" + DEFAULT_D1, encoding="utf-8")
+    _words(folder, "Keep the drafts screen.")
+    monkeypatch.setattr(factory, "DECISIONS_LOCK_WAIT", 0.2)
+    run_lock = factory._slot_dir(root) / factory.run_records.AUTOPILOT_RUN_LOCK
+    monkeypatch.setenv(factory.AUTOPILOT_RUN_ENV, str(run_lock))
+    fd = os.open(factory._slot_dir(root) / factory.DECISIONS_LOCK, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        assert factory._try_lock(fd)
+        with factory.autopilot.autopilot_lock(root):
+            for name, call in (
+                ("tell", lambda: factory.cmd_tell(root, "008", "direction")),
+                ("decisions", lambda: factory.cmd_decisions(root, "008")),
+                ("answer", lambda: factory.cmd_answer(root, "008", "D1", "autopilot")),
+            ):
+                code, out = _run(capsys, call)
+                assert code == 1, (name, out)
+                [why] = out["refusals"]
+                assert factory.DECISIONS_LOCK in why, (name, why)
+        factory._unlock(fd)
+    finally:
+        os.close(fd)
+    assert ledger.read_text(encoding="utf-8") == "# Decisions\n\n" + DEFAULT_D1
+    assert (folder / "runs" / "tell.md").read_text(encoding="utf-8") == "Keep the drafts screen."

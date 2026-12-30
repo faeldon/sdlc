@@ -1169,3 +1169,48 @@ def test_the_approver_is_told_of_merge_base_checks_only_when_warned(tmp_path, mo
     for name, over in (("none", {"written": False}), ("unwarned", {"warnings": ()}),
                        ("failed", {"code": 1})):  # fmt: skip
         assert told(name, _approve_checks_base, **over) == plain, name
+
+
+def test_every_shell_role_s_prompt_says_how_to_run_the_old_code(tmp_path, monkeypatch) -> None:
+    """747 R8: every session of a role that may not edit but has a shell (`SHELL_ROLES`) is told,
+    last, how to run the code from before the change, the fork filled in (`git merge-base`'s,
+    here `f0f0f0f`, in a build or patch round, the rebase's at the landing): each golden case and
+    each such role's review at the three places it runs, the landing's built as `agent` builds
+    it, through `_task()`; and no other role's prompt holds the part."""
+    roles: list[str] = []
+    real = factory._task
+
+    def task(root, folder, state, name, role, *args, **kw):
+        roles.append(role)
+        return real(root, folder, state, name, role, *args, **kw)
+
+    def land(self: Case, name: str, role: str) -> str:
+        self.write("reviews/land-1/.keep", "")
+        return self.task(_state(), name, role)
+
+    monkeypatch.setattr(factory, "_task", task)
+    monkeypatch.setattr(Case, "land", land)
+    part = factory.prompt_part("common", "before", fork="f0f0f0f")
+    builds = dict(CASES)
+    for role in factory.SHELL_ROLES:
+        if role == "arbiter":
+            continue
+        builds[f"747-review-{role}"] = lambda c, r=role: c.task(
+            _state(next="review", missing=[r]), "review", r
+        )
+        builds[f"747-land-review-{role}"] = lambda c, r=role: c.land("land-review", r)
+        builds[f"747-patch-review-{role}"] = lambda c, r=role: _patch(
+            c, "patch-review", r, missing=[r]
+        )
+    told_to = set()
+    for name, build in sorted(builds.items()):
+        roles.clear()
+        told = build(Case(tmp_path / name, monkeypatch))
+        if not isinstance(told, str):
+            continue
+        if set(roles) & set(factory.SHELL_ROLES):
+            assert told.endswith("\n\n" + part), name
+            told_to |= set(roles)
+        else:
+            assert "git archive" not in told, name
+    assert set(factory.SHELL_ROLES) <= told_to, told_to

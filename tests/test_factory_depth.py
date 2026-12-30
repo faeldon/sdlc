@@ -1042,24 +1042,30 @@ def test_a_change_s_own_factory_toml_never_narrows_its_review_panel(tmp_path, ca
 
 def test_a_change_that_drops_the_base_floor_can_skip_no_reviewer(tmp_path, capsys) -> None:
     """569 R4: the change's own `[light] reviewers = ["behaviour"]` leaves its panel the base's
-    (D8), so the skip of `behaviour` leaves `code`; and a config whose light panel lacks the base
-    branch's floor however it came, handed to `panel_reading()`, refuses every skip with its fixed
-    why, so the run never stands with no reviewer."""
+    (D8), so the skip of `behaviour` leaves `code`, and the run never stands with no reviewer."""
     root = _tests_only(tmp_path)
     own = root / ".sdlc" / "factory.toml"
     own.write_text('[light]\nreviewers = ["behaviour"]\n', encoding="utf-8")
     _panel_round(root, 1, SKIP_BEHAVIOUR)
     out = _verdicts(root, capsys)
     assert out["depth"] == "light" and "code" in out["reviewers"], out["reviewers"]
-    cfg = factory.load_config(root)[0]
-    cfg["light"] = {"reviewers": ["behaviour"], "rounds": 2, "chosen": True}
-    folder = root / ".sdlc" / "work" / NAME
-    reading = factory.panel_reading(root, folder, cfg, 1, 1)
-    assert reading["skipped"] == []
-    assert reading["refused"] == [
-        {"role": "behaviour", "why": "the run's light panel lacks the base branch's floor"}
-    ]
-    assert "lacks the base branch's floor (code)" in reading["why"], reading["why"]
+
+
+def test_the_panel_reading_loads_no_second_config(tmp_path, capsys, monkeypatch) -> None:
+    """747 R16: `panel_reading()` reads the floor and the skippable reviewers from `cfg`, which
+    `load_config()` already set to the base branch's, so it never loads the base's config again:
+    with `base_config()` raising, the light run's skips read as before."""
+    root = _tests_only(tmp_path, 2)
+    _panel_round(root, 1, SKIP_BEHAVIOUR, SKIP_TEST)
+
+    def loaded(*_args, **_kwargs):
+        raise AssertionError("panel_reading() loaded the base branch's config a second time")
+
+    monkeypatch.setattr(factory, "base_config", loaded)
+    out = _verdicts(root, capsys)
+    assert (out["depth"], out["missing"], out["reviewers"]) == ("light", ["code"], ["code"])
+    assert [s["role"] for s in out["panel"]["skipped"]] == ["behaviour"]
+    assert out["panel"]["refused"] == [{"role": "test", "why": factory.REFUSED_ABSENT}]
 
 
 @pytest.mark.parametrize("case", ["no record", "unvouched", "unread", "nothing skippable"])

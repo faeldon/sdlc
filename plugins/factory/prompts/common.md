@@ -17,6 +17,10 @@ A full run of the suite, when you want one, is `uv run --quiet --script ${script
 
 `git diff ${fork}...HEAD`, from the commit this round rebased the change onto. ${base} may have moved since: a commit on it that isn't in that diff is not the change's, and a move is the script's to catch before the close, never a finding.
 
+## before
+
+To run the code from before the change, extract it into a folder of its own and run it there: `d=$$(mktemp -d) && git archive ${fork} | tar -x -C "$$d"`, or in PowerShell `$$d = New-Item -ItemType Directory (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid())); git archive --format=zip -o "$$d.zip" ${fork}; Expand-Archive "$$d.zip" -DestinationPath $$d`. The extracted folder has no `.git`, so no git command run in it reaches this worktree. Never copy the worktree to run the old code: the copy's `.git` file names this worktree's git folder, so a git command run in the copy writes this worktree's index.
+
 ## weigh
 
 Weigh each open default in decisions.md, ${ids}, with exactly one line each: `- SETTLED: D<n>: <the reason, naming where the spec, the code or a round answers it>`; `- CONFIRM: D<n>: <what the build assumed, and why the person's yes at the landing is enough>`, which leaves it open for the landing's question to show and the person's yes to confirm; or `- ESCALATED: D<n>: <why only the person can decide>`. A default with no line counts as escalated. The decision may be READY when every open default is SETTLED or CONFIRM and nothing else escalates; it is ESCALATE while any default is escalated. Never SETTLE a default about scope, policy or cost: CONFIRM it when the build follows it, on any change, one that touches a sensitive path or closes an issue included. Never settle or carry a blocking line, a default the prompt names as unfollowed, or a default about a destructive operation, a secret or a published interface the person hasn't approved: escalate those.

@@ -658,8 +658,8 @@ MEMBER_READERS = {
     "factory.accept_base": (
         lambda root, run: factory.accept_base(root, _folder(root)) is not None,
         _by_live(True, False)),
-    "factory._land_diff": (
-        lambda root, run: _git(root, "rev-parse", "HEAD~1") in factory._land_diff(root, "main"),
+    "factory._land_fork": (
+        lambda root, run: factory._land_fork(root, "main") == _git(root, "rev-parse", "HEAD~1"),
         _by_live(True, False)),
     "factory._land_task": (
         _judged, _by_live("the train names no judgement", "no train under way names")),

@@ -4938,7 +4938,8 @@ def test_an_unrun_mend_holds_its_session_whole(tmp_path, capsys, monkeypatch, sl
     assert call["env"][factory.MACHINE_HELD] == str(call["during"]["weight"])
     assert call["during"]["weight"] > 0 and call["during"]["holds"], "the weight held, whole"
     argv = call["argv"]
-    assert argv[argv.index("-p") + 1] == factory.prompt_part("mend", "unrun")
+    before = factory.prompt_part("common", "before", fork=factory._fork(root, "mend"))
+    assert argv[argv.index("-p") + 1] == factory.prompt_part("mend", "unrun") + "\n\n" + before
     assert argv[argv.index("--resume") + 1] == "s-code"
     assert (folder / factory.run_records.MEND_CAUSES).read_text(
         encoding="utf-8"

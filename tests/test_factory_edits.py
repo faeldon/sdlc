@@ -8,10 +8,26 @@ Windows can't run (214). `factory.py` is loaded by path, once, in `factory_helpe
 from __future__ import annotations
 
 import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
-from factory_helpers import NAME, _build_report, _change, _git, _round, _run, _verdicts, factory
+from factory_helpers import (
+    NAME,
+    _build_report,
+    _change,
+    _from_main,
+    _git,
+    _review,
+    _round,
+    _run,
+    _verdicts,
+    factory,
+)
 
 LEDGER = "# Decisions\n\n- [ ] D1 (builder round 1, default): Page at 50? Going ahead with 50.\n"
 
@@ -438,3 +454,295 @@ def test_a_round_that_edits_the_register_stops_before_review(tmp_path, capsys, c
     [problem] = [p for p in out["problems"] if ".sdlc/work/inbox.md" in p]
     assert "entries.md" in problem, problem
     assert inbox.read_text(encoding="utf-8") == "# Inbox\n", "the check never restores it"
+
+
+# ---------------------------------------------------------------- a session that may not edit (747)
+
+
+def _reviewing(tmp_path: Path, stage: str = "design") -> Path:
+    """Change 008's own worktree, whose `.git` is a file naming the main checkout's git folder as
+    a real run's is: a commit on its branch past the base, round 1 reviewed but for `code`, and
+    `README.md` changed and unstaged, the change's own work. The worktree."""
+    _, tree = _from_main(tmp_path, stage)
+    (tree / "README.md").write_text("a repo, v2\n", encoding="utf-8", newline="\n")
+    _git(tree, "commit", "-q", "-am", "v2")
+    # Another size than v2's: an edit in the same second at the same size can read as none.
+    (tree / "README.md").write_text("a repo, the third version\n", encoding="utf-8", newline="\n")
+    _round(tree, 1, code="PASS")
+    (_folder(tree) / "reviews" / "round-1" / "code.md").unlink()
+    return tree
+
+
+def _stash(tree: Path) -> None:
+    _git(tree, "stash", "-q")
+
+
+def _stage_from_a_copy(tree: Path) -> None:
+    """What a reviewer did to run the old code: copy the worktree, then check an old file out in
+    the copy, whose `.git` file names this worktree's git folder."""
+    copy = tree.parent / "copy"
+    shutil.copytree(tree, copy)
+    _git(copy, "checkout", "HEAD~1", "--", "README.md")
+
+
+def _review_session(monkeypatch, edit, calls: list[dict] | None = None) -> dict:
+    """Stand in for a reviewer's `_claude()`: run `edit`, then reply PASS with `calls` as its
+    stream's. What the worktree held as the session ended, as `left`."""
+    seen: dict = {}
+
+    def session(argv, cwd):
+        edit()
+        seen["left"] = factory.worktree_reading(Path(cwd))
+        return 0, ["VERDICT: PASS\n"], None, None, list(calls or [])
+
+    monkeypatch.setattr(factory, "_claude", session)
+    return seen
+
+
+def _moved(tree: Path) -> Path:
+    [record] = (_folder(tree) / "runs").glob("moved.*.md")
+    return record
+
+
+def _review_code(tree: Path, capsys) -> tuple[int, dict]:
+    return _run(capsys, factory.cmd_agent, tree, "008", "review", "code", None)
+
+
+def test_a_reviewer_that_stashes_stops_the_run(tmp_path, capsys, monkeypatch) -> None:
+    """747 R1: a reviewer's session that runs `git stash` on the change's work outside its folder
+    has its reply filed, leaves the vouched `runs/moved.<session>.md` naming the path as moved in
+    the files, and `agent` exits 1 naming it."""
+    tree = _reviewing(tmp_path)
+    _review_session(monkeypatch, lambda: _stash(tree))
+    code, out = _review_code(tree, capsys)
+    assert code == 1 and "README.md" in out["problem"], out
+    assert (_folder(tree) / "reviews" / "round-1" / "code.md").is_file(), "the reply is filed"
+    record = _moved(tree)
+    assert record.name == f"moved.{out['session']}.md"
+    assert factory.vouched(tree, _folder(tree), record)
+    assert "MOVED: README.md (files)\n" in record.read_text(encoding="utf-8")
+
+
+def test_a_reviewer_that_stages_from_a_copy_stops_the_run(tmp_path, capsys, monkeypatch) -> None:
+    """747 R1: a reviewer that copies the worktree and checks an old file out in the copy stages
+    it in this worktree's index, the file itself left alone: that is a move in the index."""
+    tree = _reviewing(tmp_path)
+    _review_session(monkeypatch, lambda: _stage_from_a_copy(tree))
+    code, out = _review_code(tree, capsys)
+    assert (tree / "README.md").read_text(encoding="utf-8") == "a repo, the third version\n"
+    assert code == 1 and "README.md" in out["problem"], out
+    assert "MOVED: README.md (index)\n" in _moved(tree).read_text(encoding="utf-8")
+
+
+class _Sibling:
+    """A sibling reviewer's `agent` as it runs: its busy lock held and its session record."""
+
+    def __init__(self, tree: Path, row: dict) -> None:
+        common = factory._slot_dir(tree)
+        lock = common / factory.run_records.BUSY_NAME.format(NAME, "aaaaaaaaaaaa")
+        self.fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
+        assert factory._try_lock(self.fd)
+        record = common / factory.SESSION_NAME.format(NAME, "aaaaaaaaaaaa")
+        record.write_text(json.dumps(row) + "\n", encoding="utf-8")
+
+    def close(self) -> None:
+        factory._unlock(self.fd)
+        os.close(self.fd)
+
+
+def test_the_moved_record_names_who_ran_and_its_undo_puts_it_back(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """747 R2: the record names what moved, the session it moved during, every other session that
+    ran meanwhile as running and never as the mover, the git commands its own stream ran, and the
+    undo, each line of which, run, puts both readings back as they were."""
+    tree = _reviewing(tmp_path)
+    folder = _folder(tree)
+    first = factory.worktree_reading(tree)
+    costs = folder / factory.run_records.COSTS
+    rows = [
+        {"session": "s-test", "role": "test", "started": "2000-01-01T00:00:00Z",
+         "ended": "2999-01-01T00:00:00Z"},
+        {"session": "s-old", "role": "docs", "started": "2000-01-01T00:00:00Z",
+         "ended": "2000-01-01T00:00:01Z"},
+    ]  # fmt: skip
+    costs.parent.mkdir(parents=True, exist_ok=True)
+    costs.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    sibling = _Sibling(tree, {"role": "behaviour", "task": "review", "round": 1,
+                              "session": "s-behaviour", "started": "x"})  # fmt: skip
+    ran = [{"command": "git stash", "exit": 0, "why": None, "output": ""},
+           {"command": "ls src", "exit": 0, "why": None, "output": ""}]  # fmt: skip
+    try:
+        _review_session(monkeypatch, lambda: _stash(tree), ran)
+        code, out = _review_code(tree, capsys)
+    finally:
+        sibling.close()
+    assert code == 1, out
+    assert "behaviour" not in out["problem"] and "test" not in out["problem"], out
+    text = _moved(tree).read_text(encoding="utf-8")
+    lines = text.splitlines()
+    assert f"DURING: code, task review, session {out['session']}" in text, text
+    running = [x for x in lines if x.startswith("RUNNING: ")]
+    assert any("behaviour" in x and "s-behaviour" in x for x in running), running
+    assert any("s-test" in x for x in running) and not any("s-old" in x for x in running)
+    assert [x for x in lines if x.startswith("RAN: ")] == ["RAN: git stash"], lines
+    assert any(x.startswith("STASH: ") for x in lines), "the stash's new top, as a fact"
+    undo = [x[len("UNDO: ") :] for x in lines if x.startswith("UNDO: ")]
+    assert undo, text
+    for command in undo:
+        subprocess.run(["sh", "-c", command], cwd=tree, check=True)
+    now = factory.worktree_reading(tree)
+    assert factory.moved_paths(tree, first, now) == {"files": [], "index": []}
+    assert (tree / "README.md").read_text(encoding="utf-8") == "a repo, the third version\n"
+
+
+def test_a_moved_record_is_a_stop_until_the_person_clears_it(tmp_path, capsys, monkeypatch) -> None:
+    """747 R3: `verdicts`, `land-verdicts` and a patch round's verdicts each read a moved record as
+    a stop, never mended, naming the paths; once the person runs its undo and removes it, the
+    step from before comes back; and one written by hand is a stop too."""
+    tree = _reviewing(tmp_path)
+    folder = _folder(tree)
+    _review_session(monkeypatch, lambda: _stash(tree))
+    assert _review_code(tree, capsys)[0] == 1
+    record = _moved(tree)
+    out = _verdicts(tree, capsys)
+    assert out["next"] == "stop" and out["way"] != "mend", out
+    assert any("README.md" in p and record.name in p for p in out["problems"]), out["problems"]
+    (folder / "decision.md").write_text("DECISION: READY\n\nFine.\n", encoding="utf-8")
+    (folder / "reviews" / "land-1").mkdir(parents=True)
+    _, landing = _run(capsys, factory.landing.cmd_land_verdicts, tree, "008")
+    assert landing["next"] == "stop" and any("README.md" in p for p in landing["problems"])
+    monkeypatch.setattr(factory, "patch_state", lambda root, f: {"round": 1, "state": "running"})
+    monkeypatch.setattr(factory, "patch_asks", lambda root, f: {1: {}})
+    cfg = factory.load_config(tree)[0]
+    patch = factory.patch_round.patch_verdicts(tree, folder, cfg)
+    assert patch["next"] == "stop" and "README.md" in patch["why"], patch
+    for line in record.read_text(encoding="utf-8").splitlines():
+        if line.startswith("UNDO: "):
+            subprocess.run(["sh", "-c", line[len("UNDO: ") :]], cwd=tree, check=True)
+    record.unlink()
+    assert factory.edit_problems(tree, folder) == []
+    assert factory.patch_round.patch_verdicts(tree, folder, cfg)["next"] == "build"
+    _, landing = _run(capsys, factory.landing.cmd_land_verdicts, tree, "008")
+    assert not any("moved" in p for p in landing["problems"]), landing
+    (folder / "decision.md").unlink()
+    out = _verdicts(tree, capsys)
+    assert out["next"] != "stop", out
+    record.write_text("MOVED: README.md (files)\n", encoding="utf-8")
+    [problem] = factory.edit_problems(tree, folder)
+    assert "isn't a record the script wrote" in problem, problem
+    assert _verdicts(tree, capsys)["next"] == "stop"
+
+
+@pytest.mark.usefixtures("as_the_person")
+@pytest.mark.portable
+def test_what_the_script_and_a_reading_git_do_never_trip_the_check(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """747 R4: git commands that only read (a `git status` refreshing the index's stat cache
+    among them), a sibling's reply and costs row written in the folder, and the person's
+    direction told meanwhile are no move: the session exits 0 and leaves no record."""
+    tree = _reviewing(tmp_path, stage="build")
+    folder = _folder(tree)
+    clean = tree / "clean.txt"
+    clean.write_text("clean\n", encoding="utf-8")
+    _git(tree, "add", "clean.txt")
+    _git(tree, "commit", "-q", "-m", "a clean file", "--", "clean.txt")
+    index = Path(_git(tree, "rev-parse", "--path-format=absolute", "--git-path", "index"))
+
+    def meanwhile() -> None:
+        was = index.read_bytes()
+        later = clean.stat().st_mtime + 5
+        os.utime(clean, (later, later))
+        for args in (("status",), ("diff",), ("log", "--oneline")):
+            _git(tree, *args)
+        assert index.read_bytes() != was, "git status refreshed the index's stat cache"
+        (folder / "reviews" / "round-1" / "test.md").write_text("VERDICT: PASS\n", "utf-8")
+        with (folder / factory.run_records.COSTS).open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"session": "s-t", "role": "test"}) + "\n")
+        (folder / "runs" / "tell.md").write_text("Keep the screen.", encoding="utf-8")
+        assert _run(capsys, factory.cmd_tell, tree, "008", "direction")[0] == 0
+
+    _review_session(monkeypatch, meanwhile)
+    code, out = _review_code(tree, capsys)
+    assert code == 0 and "problem" not in out, out
+    assert not list((folder / "runs").glob("moved.*")), "nothing moved"
+
+
+def test_the_check_puts_nothing_back_itself(tmp_path, capsys, monkeypatch) -> None:
+    """747 R5: once `agent` returns on R1's stash case, the worktree is as the session left it,
+    and the stash list as it was then: the check names the undo and runs none of it."""
+    tree = _reviewing(tmp_path)
+    seen = _review_session(monkeypatch, lambda: _stash(tree))
+    assert _review_code(tree, capsys)[0] == 1
+    assert factory.moved_paths(tree, seen["left"], factory.worktree_reading(tree)) == {
+        "files": [],
+        "index": [],
+    }
+    assert len(_git(tree, "stash", "list").splitlines()) == 1
+
+
+def test_a_run_in_flight_needs_no_new_record(tmp_path, capsys) -> None:
+    """747 R6: a change folder built before this change, with no moved record and no finished
+    mark, reads the same next step and reviewers before any record is written and after
+    `verdicts --record` writes its marks."""
+    tree = _reviewing(tmp_path)
+    folder = _folder(tree)
+    _round(tree, 1, code="CHANGES")
+    _review(tree, 1, "docs", "VERDICT: PASS")
+    (folder / "reviews" / "round-1" / "verified.md").write_text(
+        "- KEPT: code: code fix 1\n", encoding="utf-8"
+    )
+    _build_report(tree, 2)
+    assert not list(folder.rglob("moved.*")) and not list(folder.rglob("*.finished"))
+    before = _verdicts(tree, capsys)
+    assert _run(capsys, factory.cmd_verdicts, tree, "008", before["head"], True)[0] == 0
+    assert (folder / "build" / "round-1.finished").is_file()
+    after = _verdicts(tree, capsys)
+    keys = ("next", "round", "reviewers", "missing", "depth", "problems")
+    assert {k: after[k] for k in keys} == {k: before[k] for k in keys}, (before, after)
+    assert before["next"] == "review" and before["round"] == 2, before
+
+
+# ---------------------------------------------------------------- the old code, safely (747)
+
+
+def _tools(agent: Path) -> list[str]:
+    line = next(x for x in agent.read_text(encoding="utf-8").splitlines() if x.startswith("tools:"))
+    return [t.strip() for t in line[len("tools:") :].split(",")]
+
+
+def test_shell_roles_are_every_agent_with_a_shell_that_may_not_edit() -> None:
+    """747 R7: `SHELL_ROLES` is every role outside `EDITS_ROLES` whose agent's `tools:` line names
+    `Bash` or `PowerShell`, read from the agents' own files."""
+    agents = factory.FACTORY_SCRIPT.parents[1] / "agents"
+    want = {
+        a.stem.removeprefix("reviewer-")
+        for a in agents.glob("*.md")
+        if {"Bash", "PowerShell"} & set(_tools(a))
+    } - set(factory.EDITS_ROLES)
+    assert sorted(factory.SHELL_ROLES) == sorted(want), want
+    assert set(factory.SHELL_ROLES) == {"arbiter", "code", "behaviour", "docs", "security", "test"}
+
+
+def test_a_git_command_in_the_old_code_s_folder_leaves_the_worktree_alone(tmp_path) -> None:
+    """747 R9: the POSIX command the `before` part gives extracts the base's code into a folder
+    with no `.git`, where `git checkout`, `git stash` and `git add -A` each fail as outside a
+    repository, and the worktree's files and index are as they were."""
+    tree = _reviewing(tmp_path)
+    fork = _git(tree, "merge-base", "HEAD", "main")
+    part = factory.prompt_part("common", "before", fork=fork)
+    [command] = re.findall(r"`(d=\$\(mktemp -d\)[^`]*)`", part)
+    first = factory.worktree_reading(tree)
+    made = subprocess.run(
+        ["sh", "-c", command + ' && printf %s "$d"'], cwd=tree, capture_output=True, text=True,
+        check=True,
+    )  # fmt: skip
+    old = Path(made.stdout)
+    assert (old / "README.md").read_text(encoding="utf-8") == "a repo\n", "the base's code"
+    assert not (old / ".git").exists()
+    for args in (("checkout", "HEAD", "--", "README.md"), ("stash",), ("add", "-A")):
+        done = subprocess.run(["git", *args], cwd=old, capture_output=True, text=True)
+        assert done.returncode != 0 and "not a git repository" in done.stderr, (args, done)
+    now = factory.worktree_reading(tree)
+    assert factory.moved_paths(tree, first, now) == {"files": [], "index": []}
