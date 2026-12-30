@@ -1,8 +1,0 @@
-# Decisions
-
-- [x] D1 (builder round 1, default): A red attempt's line for each failing check reads `<name>: failing, <pr url>/checks`, using the pull request's checks page as the link and `failing` as the word. Going ahead unless told otherwise. → settled by the approver: The spec's R8 asks for each failing check's name, conclusion and a link. The build gives `<name>: failing, <pr url>/checks`, which is the pull request's checks page. That page is the link the spec asks for, and it uses only what `check_runs()` already reads (R6). The record is a note for the patch round's builder and decides nothing about scope, policy or an interface. `notes.md` carries the per-check URL as a follow-up.
-  - OPTION: PR checks page and one word — uses what `check_runs()` already reads; the builder opens the page rather than the job's log
-  - OPTION: each run's own `detailsUrl` and conclusion — links straight to the failing job; makes `check_runs` a dict per check, and every tracker and reader then carries the bigger shape
-  - WHY: the spec names each failing check and its pull request but not a link per check; R6's `check_runs` is one word per name
-  - REASON: spec
-- [x] D2 (behaviour round 1, finding): R1 says `sdlc.py config` resolves both keys. It omits `[git] pr_checks` while it is `[]`, the same way it omits an unset `land` or `direct`, but it prints `pr_rest` as `null`. The build's own test (`test_pr_checks_and_pr_rest_are_config_keys`) pins this, and it shows the key once it is set. The spec's "missing from `config`'s output" wording could be read either way. I count it as a deliberate choice, not a fault. → decided: seen at landing
