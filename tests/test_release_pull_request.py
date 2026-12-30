@@ -15,7 +15,7 @@ import pytest
 import test_pull_request as pr
 import test_release as rel
 
-sdlc, closing = pr.sdlc, pr.sdlc.closing
+sdlc, closing, land_release = pr.sdlc, pr.sdlc.closing, pr.sdlc.land_release
 fake, remote = pr.fake, pr.remote
 _git, _merge, _refs = pr._git, pr._merge, pr._refs
 BRANCH = "sdlc-release"
@@ -355,7 +355,7 @@ def test_a_failed_proposal_removes_what_after_bump_created(
     said = {"commit": "commit failed", "stray": mine}.get(fails, "exited 1")
     with monkeypatch.context() as m:
         if fails == "commit":
-            m.setattr(closing, "_release_commit", lambda r: ("", "commit failed: no"))
+            m.setattr(land_release, "_release_commit", lambda r: ("", "commit failed: no"))
         elif fails == "stray":
             (root / mine).write_text("my own\n", encoding="utf-8")
         out = _refused(root, capsys, said)
@@ -612,11 +612,12 @@ def test_a_proposal_stopped_anywhere_is_proposed_once(
     with monkeypatch.context() as m:
         if stop in SAVES:
             key = SAVES[stop]
-            _killed(m, closing, "_save_release", before,
+            _killed(m, land_release, "_save_release", before,
                     lambda r, **more: more.get(key) is not None)  # fmt: skip
         else:
-            name = {"push": "_push_change", "pull request": "_tell_release"}[stop]
-            _killed(m, closing, name, before)
+            where, name = {"push": (closing, "_push_change"),
+                           "pull request": (land_release, "_tell_release")}[stop]  # fmt: skip
+            _killed(m, where, name, before)
         with pytest.raises(Stopped):
             _release(root, capsys)
     made = (_record(root) or {}).get("commit")
@@ -1110,7 +1111,7 @@ STOPS = {
     "tag": (sdlc, "_make_tag"),
     "tag push": (closing, "_push"),
     "branch": (closing, "_push_change"),
-    "forget": (closing, "_forget_release"),
+    "forget": (land_release, "_forget_release"),
 }
 
 
@@ -1445,7 +1446,7 @@ def test_a_proposal_with_no_pull_request_keeps_its_branch(
     its branch is left and said."""
     root = _repo(tmp_path)
     with monkeypatch.context() as m:
-        _killed(m, closing, "_tell_release", True)
+        _killed(m, land_release, "_tell_release", True)
         with pytest.raises(Stopped):
             _release(root, capsys)
     left = _record(root)["pushed"]
@@ -1543,7 +1544,7 @@ def _stopped_over_a_leftover(tmp_path, fake, capsys, monkeypatch, stop, before) 
     key = _check(root, capsys)["approves"]
     with monkeypatch.context() as m:
         if stop == "record":
-            _killed(m, closing, "_save_release", before, lambda r, **more: "commit" in more)
+            _killed(m, land_release, "_save_release", before, lambda r, **more: "commit" in more)
         else:
             _killed(m, sdlc, "_git_err", before,
                     lambda _, *args: args[:2] == ("update-ref", REF))  # fmt: skip

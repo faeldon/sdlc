@@ -17,7 +17,7 @@ import pytest
 import test_pull_request as pr
 import test_record_pull_request as rec
 
-sdlc, closing = pr.sdlc, pr.sdlc.closing
+sdlc, land_record = pr.sdlc, pr.sdlc.land_record
 TABLES = sdlc.run_records.RECORD_LIFECYCLES
 STATES = lifecycles.states(TABLES["retro"])
 fake = pr.fake  # its fake `gh`, whose state each case starts again
@@ -130,7 +130,7 @@ def test_its_command_makes_its_declared_moves_and_no_other(host, capsys, monkeyp
         ("merged", f"{kind}-commit"): ("rebase", "squash"),
         ("closed", f"{kind}-commit"): ("again", "nothing", "local"),
     }
-    save, trail = closing._save_record, []
+    save, trail = land_record._save_record, []
 
     def saving(r, **more) -> str | None:
         failed = save(r, **more)
@@ -145,7 +145,7 @@ def test_its_command_makes_its_declared_moves_and_no_other(host, capsys, monkeyp
         key = rec._check(root, kind, capsys)["approves"]
         trail[:] = [_state(root, kind)]
         with monkeypatch.context() as m:
-            m.setattr(closing, "_save_record", saving)
+            m.setattr(land_record, "_save_record", saving)
             if way == "local":
                 m.setattr(sdlc, "_base_land", lambda *_: "local")
             code, out = rec._run(root, kind, capsys, **({"approved": key} if key else {}))
@@ -179,12 +179,12 @@ def _step(root: Path, kind: str, capsys, monkeypatch, land: str = "pr") -> str |
 
     with monkeypatch.context() as m, suppress(Stepped):
         for name in STEPS:
-            m.setattr(closing, name, stop(name))
+            m.setattr(land_record, name, stop(name))
         m.setattr(sdlc, "_base_land", lambda *_: land)
-        m.setattr(closing, "_save_record", lambda r, **more: None)
-        whole = closing._record_pr
+        m.setattr(land_record, "_save_record", lambda r, **more: None)
+        whole = land_record._record_pr
         # A local commit is what the command makes when this hands the run back.
-        m.setattr(closing, "_record_pr", lambda *a: whole(*a) if whole(*a) is not None
+        m.setattr(land_record, "_record_pr", lambda *a: whole(*a) if whole(*a) is not None
                   else stop("local")())  # fmt: skip
         if land == "local" and sdlc.record_proposals(root).get(kind) is None:
             return "local"
@@ -255,7 +255,7 @@ def _worded(root: Path, kind: str, state, capsys, monkeypatch) -> str:
 
 
 def _record(root: Path, kind: str, state) -> object:
-    r = closing._RecordPr(root, sdlc.load_config(root)[0], kind, "pr", False, None, {})
+    r = land_record._RecordPr(root, sdlc.load_config(root)[0], kind, "pr", False, None, {})
     r.stands, r.subject, r.tip = state, rec.SUBJECTS[kind], pr._git(root, "rev-parse", "main")
     return r
 
@@ -265,15 +265,15 @@ def _agreed(root: Path, kind: str, state, capsys, monkeypatch) -> tuple[bool, bo
     one did."""
     r = _record(root, kind, state)
     r.key = "another"
-    other = closing._record_agreed(r)
+    other = land_record._record_agreed(r)
     if r.entry:
         r.entry = {**r.entry, "approved": r.key}
-    return other, closing._record_agreed(r)
+    return other, land_record._record_agreed(r)
 
 
 def _clashed(root: Path, kind: str, state, capsys, monkeypatch) -> bool:
     """Whether a conflict sends the person to close a pull request, or to settle it here."""
-    return "on GitHub" in closing._conflicted(_record(root, kind, state), ["a.md"])
+    return "on GitHub" in land_record._conflicted(_record(root, kind, state), ["a.md"])
 
 
 def _beaten(root: Path, kind: str, state, capsys, monkeypatch) -> bool | None:
@@ -282,7 +282,7 @@ def _beaten(root: Path, kind: str, state, capsys, monkeypatch) -> bool | None:
     base = pr._git(root, "rev-parse", "main")
     pr._git(root, "commit", "-q", "--allow-empty", "-m", "Retrospective 2026-12-09")
     try:
-        why = closing._other_retrospective(_record(root, kind, state), base)
+        why = land_record._other_retrospective(_record(root, kind, state), base)
     finally:
         pr._git(root, "reset", "-q", "--hard", base)
     return why and "on GitHub" in why
@@ -292,7 +292,9 @@ def _nothing_left(root: Path, kind: str, state, capsys, monkeypatch) -> bool:
     """The same, of a commit whose every change the base branch holds."""
     r = _record(root, kind, state)
     commit = pr._git(root, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "x")
-    return "on GitHub" in closing._remake_record(r, commit, pr._git(root, "rev-parse", "HEAD"))[1]
+    return (
+        "on GitHub" in land_record._remake_record(r, commit, pr._git(root, "rev-parse", "HEAD"))[1]
+    )
 
 
 PROPOSING = ["commit", "files put back", "push branch", "pull request"]
@@ -311,31 +313,31 @@ READERS = {
         "merged": "merged: /sdlc:<kind> finishes it",
         "closed": "its pull request was closed: /sdlc:<kind> starts afresh",
     }),
-    "closing._record_pr": (_ways, {
+    "land_record._record_pr": (_ways, {
         None: ("_propose_record", "local"), "proposed": ("_wait_record", "_wait_record"),
         "stale": ("_refresh_record", "_refresh_record"),
         "merged": ("_finish_record", "_finish_record"),
         "closed": ("_propose_record", "local"),
     }),
-    "closing._ask_record": (_checked, {
+    "land_record._ask_record": (_checked, {
         None: (True, PROPOSING), "proposed": (False, []), "merged": (False, FINISHING),
         "stale": (False, ["commit", "push branch", "pull request"]), "closed": (True, PROPOSING),
     }),
-    "closing._record_question": (_worded, {
+    "land_record._record_question": (_worded, {
         None: "<it>: commit", "proposed": "Go on", "stale": "Go on", "merged": "Finish <it>,",
         "closed": "<it>: delete",
     }),
-    "closing._record_agreed": (_agreed, {
+    "land_record._record_agreed": (_agreed, {
         None: (False, False), "proposed": (False, True), "stale": (False, True),
         "merged": (False, True), "closed": (False, False),
     }),
-    "closing._conflicted": (_clashed, OPEN),
-    "closing._remade_on_tip": (_nothing_left, OPEN),
+    "land_record._conflicted": (_clashed, OPEN),
+    "land_record._remade_on_tip": (_nothing_left, OPEN),
 }  # fmt: skip
 # The two whose answer is one kind's alone.
 OF_ONE_KIND = {
     "sdlc._setup_proposed": (_nudged, "setup", {**OPEN, "closed": True}),
-    "closing._other_retrospective": (_beaten, "retro", OPEN),
+    "land_record._other_retrospective": (_beaten, "retro", OPEN),
 }
 # The functions that hand a record or its state on, deciding nothing by it, each why.
 PASSES_ON = {
@@ -344,28 +346,21 @@ PASSES_ON = {
     "sdlc.cmd_setup_commit": "goes the pull request's way while one is in flight, whatever its key",
     "sdlc.cmd_register_move": "as `cmd_setup_commit()`, and reads whether one left the checkout",
     "retro._retro_commit": "as `cmd_setup_commit()`",
-    "closing._tell_record": "reads the state it leaves, for the report",
-    "closing._save_record": "keeps the other kind's record beside it",
-    "closing._forget_record": "keeps the other kind's record",
+    "land_record._tell_record": "reads the state it leaves, for the report",
+    "land_record._save_record": "keeps the other kind's record beside it",
+    "land_record._forget_record": "keeps the other kind's record",
 }
 ASKED = {"record_proposals", "record_state", "record_said"}
-MODULES = ("sdlc", "closing", "run_records", "board", "retro")
-
-
-def of_a_record(fn: ast.AST) -> bool:
-    """Whether a function of `closing.py` works on a `_RecordPr`, by its first argument's type: a
-    `_ReleasePr` has the same two names."""
-    args = getattr(fn, "args", None)
-    first = args.args[0].annotation if args and args.args else None
-    return getattr(first, "id", None) == "_RecordPr"
+MODULES = ("sdlc", "closing", "land_record", "run_records", "board", "retro")
 
 
 def _reads(module: str, fn: ast.AST) -> bool:
     """Whether a function reads a record's state: it is or calls one of the readers `ASKED` names,
-    or, on a `_RecordPr`, reads the state it works on (`r.stands`, `r.fresh`)."""
+    or, in a record's landing (`land_record.py`), reads the state it works on (`r.stands`,
+    `r.fresh`)."""
     if module not in MODULES:
         return False
-    states = module == "closing" and of_a_record(fn) and any(
+    states = module == "land_record" and any(
         isinstance(n, ast.Attribute) and n.attr in ("stands", "fresh")
         and isinstance(n.ctx, ast.Load) for n in ast.walk(fn)
     )  # fmt: skip
@@ -407,13 +402,13 @@ def test_no_reader_of_the_state_is_left_out() -> None:
     longer does. The finder is shown to catch a sample, and to leave a release's alone."""
     sample = (
         "def asked(home):\n    return record_proposals(home)\n"
-        "def went(r: _RecordPr):\n    return r.stands == 'stale'\n"
-        "def first(r: _RecordPr):\n    return r.fresh\n"
-        "def other(r: _ReleasePr):\n    return r.fresh\n"
+        "def went(r):\n    return r.stands == 'stale'\n"
+        "def first(r):\n    return r.fresh\n"
     )
-    assert lifecycles.found_in("closing", sample, _reads) == {
-        "closing.asked", "closing.went", "closing.first",
+    assert lifecycles.found_in("land_record", sample, _reads) == {
+        "land_record.asked", "land_record.went", "land_record.first",
     }  # fmt: skip
+    assert lifecycles.found_in("land_release", sample, _reads) == set(), "a release's"
     found = lifecycles.found_in_scripts(_reads)
     left = lifecycles.unlisted(found, READERS, OF_ONE_KIND, PASSES_ON)
     assert not left, "\n".join(left)

@@ -73,15 +73,17 @@ block by block (`doc_units()`). REFERENCE.md, *The docs* and *Templates*.
 
 **Modules loaded by path.** The trackers and every other module in `scripts/` are loaded by path,
 never imported: `uv run --script` and the tests put different directories on `sys.path`. `retro.py`,
-`board.py` (loaded only when `board` runs), `closing.py`, `updates.py`, `ci_reading.py`,
-`pr_reading.py`, `upstream.py`, `pull_review.py`, `register_file.py` and `register_github.py` are
-bound to a live view of `sdlc.py`'s globals and call what they share as `sdlc.<name>`, so a test's
-stand-in reaches them; the factory's modules are bound the same way to `factory.py`'s, as
-`factory.<name>`. `metrics.py`, `indicators.py` and `run_records.py` are pure: no subprocess and no
-import of `sdlc.py`. `run_records.py` is the one reader of a factory run's records, loaded by both
-scripts (*The factory*, below). `closing.py`, `landing.py` and `train.py` are apart so `[review]
-sensitive` can name them: a function lives there when it is that job's named entry, or only code
-there calls it (`tests/test_modules.py`). Each module's docstring is its contract.
+`board.py` (loaded only when `board` runs), `closing.py`, `land_release.py`, `land_record.py`,
+`updates.py`, `ci_reading.py`, `pr_reading.py`, `upstream.py`, `pull_review.py`, `register_file.py`
+and `register_github.py` are bound to a live view of `sdlc.py`'s globals and call what they share
+as `sdlc.<name>`, so a test's stand-in reaches them; the factory's modules are bound the same way
+to `factory.py`'s, as `factory.<name>`. `metrics.py`, `indicators.py` and `run_records.py` are
+pure: no subprocess and no import of `sdlc.py`. `run_records.py` is the one reader of a factory
+run's records, loaded by both scripts (*The factory*, below). `closing.py`, `land_release.py`,
+`land_record.py` (a release's and a record's landing through a pull request, reading close's as
+`sdlc.closing.<name>`, 690), `landing.py` and `train.py` are apart so `[review] sensitive` can name
+them: a function lives there when it is that job's named entry, or only code there calls it
+(`tests/test_modules.py`). Each module's docstring is its contract.
 
 **The base branch: `git.base`.** `main` in this file means the base branch a host names in
 `[git] base`, or that `_resolve_trunk()` detects (`main`, else `origin/HEAD`'s branch). The code
@@ -202,7 +204,7 @@ with uncommitted tracked changes: loosen that and the release commit sweeps up u
 shim in `sdlc.py`, a `RETIRED_KEYS` entry included, gets an entry in `.sdlc/deprecations.toml`; a
 path kept for good (whatever reads what history holds) is not a shim. Where the base branch's `[git]
 land` is `"pr"`, or a release is already proposed, `cmd_release()` hands it to
-`closing._release_pr()` (534), which pushes `sdlc-release` alone and, by
+`land_release._release_pr()` (534), which pushes `sdlc-release` alone and, by
 `run_records.release_state()`, waits, makes the commit again or tags what GitHub merged: only a
 commit the remote's base branch holds, merged as it was proposed. A run on another plan than the one
 `RELEASE_RECORD` says a yes covered asks first (`_release_agreed()`). REFERENCE.md, *Releases*.
@@ -403,7 +405,8 @@ Changing a skill or the script usually means satisfying these, so know them befo
   where `<script>` is the plugin's own: `sdlc.py`, or `factory.py` for `sdlc-factory`. Each skill
   must run its script's `config` and name the config keys listed in `READS_CONFIG`.
 - **Only the named steps push** (`tests/test_skills.py::test_only_the_named_steps_push`): no skill
-  has a `push` rule or runs `git push`; the core's two git pushes are in `closing.py`. `_push()`,
+  has a `push` rule or runs `git push`; the core's two git pushes are in `closing.py`, and
+  `land_release.py` and `land_record.py` reach them as `sdlc.closing.<name>`. `_push()`,
   never forced, is called only by `cmd_publish`, and through `_push_plan()` by `cmd_close`,
   `cmd_release` and, for the tags of a release its pull request landed, release's `_push_tags()`, so
   each pushes only when `git.push` names it, behind the question it already asks; and by

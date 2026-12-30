@@ -37,6 +37,8 @@ CORE = [
     REPO / "scripts" / "retro.py",
     REPO / "scripts" / "closing.py",
     REPO / "scripts" / "updates.py",
+    REPO / "scripts" / "land_release.py",
+    REPO / "scripts" / "land_record.py",
     REPO / "scripts" / "ci_reading.py",
     REPO / "scripts" / "pr_reading.py",
     REPO / "scripts" / "upstream.py",
@@ -2019,12 +2021,13 @@ def test_the_source_guards_reach_closing_py() -> None:
 
 def test_the_source_guards_reach_the_new_modules() -> None:
     """312 R10: the `main` guard, the `gh` guard and the work-path guard each read the modules
-    split out of `sdlc.py`: a bad line planted in each is found, not passed over."""
+    split out of `sdlc.py`, and (690) the two split out of `closing.py`: a bad line planted in each
+    is found, not passed over."""
     from test_work_folder import CORE as WORK_CORE
     from test_work_folder import _work_paths
 
     for name in ("updates.py", "ci_reading.py", "pr_reading.py", "upstream.py", "pull_review.py",
-                 "register_file.py"):  # fmt: skip
+                 "register_file.py", "land_release.py", "land_record.py"):  # fmt: skip
         path = REPO / "scripts" / name
         assert path in CORE and path in WORK_CORE, f"{name} is outside a guard's reach"
         text = path.read_text(encoding="utf-8")

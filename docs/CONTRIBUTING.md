@@ -568,6 +568,8 @@ agent wrote it: no `Co-Authored-By` naming Claude, no session links (`AGENTS.md`
 | `scripts/sdlc.py` | the mechanism, argparse subcommands |
 | `scripts/retro.py` | the retrospective's readers, loaded by `sdlc.py` and reading its names as `sdlc.<name>` |
 | `scripts/closing.py` | close, the push and the main lock, loaded by `sdlc.py` like `retro.py`; apart so `[review] sensitive` names them, and a change touching it is reviewed in depth |
+| `scripts/land_release.py` | a release through a pull request, from `_release_pr()`, loaded by `sdlc.py` like `closing.py` and reading close's names as `sdlc.closing.<name>`; listed in `[review] sensitive`, and its docstring is the contract |
+| `scripts/land_record.py` | a retrospective's, a setup refresh's or a register move's commit through a pull request, from `_record_pr()`, loaded by `sdlc.py` like `closing.py` and reading close's names as `sdlc.closing.<name>`; listed in `[review] sensitive`, and its docstring is the contract |
 | `scripts/updates.py` | the update check, the session-start hook's line and `update`'s steps, loaded by `sdlc.py` like `closing.py`; its docstring is the contract |
 | `scripts/ci_reading.py` | CI on the base branch's tip, read through the tracker and cached, loaded by `sdlc.py` like `closing.py`; its docstring is the contract |
 | `scripts/pr_reading.py` | what GitHub says of a proposed change's pull request, and which others are open into the base branch, read through the tracker and cached, for `status` and the board, loaded by `sdlc.py` like `closing.py`; its docstring is the contract |

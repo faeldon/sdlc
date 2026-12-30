@@ -14,7 +14,7 @@ import pytest
 import test_pull_request as pr
 import test_retro as rt
 
-sdlc, closing = pr.sdlc, pr.sdlc.closing
+sdlc, closing, land_record = pr.sdlc, pr.sdlc.closing, pr.sdlc.land_record
 fake, remote = pr.fake, pr.remote
 _git, _merge, _refs = pr._git, pr._merge, pr._refs
 LOCAL = pr.GITHUB + '[git]\nland = "local"\npush = []\n'
@@ -367,8 +367,10 @@ STOPS = {
 
 
 def _killed(monkeypatch, name: str, before: bool, when) -> None:
-    """End the run at the first call of `closing.<name>` that `when` allows, before or after it."""
-    whole = getattr(closing, name)
+    """End the run at the first call of `name` that `when` allows, before or after it: a record's
+    own step in `land_record.py`, or the push it shares with close."""
+    where = land_record if hasattr(land_record, name) else closing
+    whole = getattr(where, name)
 
     def killed(*args, **more):
         if not when(*args, **more):
@@ -377,7 +379,7 @@ def _killed(monkeypatch, name: str, before: bool, when) -> None:
             whole(*args, **more)
         raise Stopped
 
-    monkeypatch.setattr(closing, name, killed)
+    monkeypatch.setattr(where, name, killed)
 
 
 @both
@@ -1412,7 +1414,7 @@ def test_a_file_written_into_a_record_s_tree_keeps_its_mode(tmp_path):
     _git(root, "update-index", "--add", "--cacheinfo", f"120000,{link},here.sh")
     _git(root, "commit", "-q", "-m", "Add a script and a link to it")
     texts = {"run.sh": "echo 2026-12-10-2\n", "here.sh": "run.sh", "new.md": "# New\n"}
-    tree, why = closing._tree_with(root, "HEAD", texts)
+    tree, why = land_record._tree_with(root, "HEAD", texts)
     assert why is None
     listed = _git(root, "ls-tree", tree).splitlines()
     modes = {row.split("\t")[1]: row.split()[0] for row in listed}

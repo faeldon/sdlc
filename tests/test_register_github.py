@@ -1686,7 +1686,7 @@ def test_a_proposed_retrospective_names_its_seeds_beside_its_count(tmp_path) -> 
             subject="Retrospective 2026-12-02",
             seeds="Sdlc-Seeds: 2026-12-02-1",
         )
-        commit, _, why = sdlc.closing._record_commit(r, head)
+        commit, _, why = sdlc.land_record._record_commit(r, head)
         assert why is None
         said = _git(root, "show", "-s", "--format=%(trailers:key=Sdlc-Seeds,valueonly)", commit)
         counted = _git(root, "show", "-s", "--format=%(trailers:key=Sdlc-Counted,valueonly)",

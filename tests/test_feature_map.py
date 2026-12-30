@@ -35,7 +35,12 @@ DEPENDS_RE = re.compile(r"Depends on: (.+)\.$")
 NODE_RE = re.compile(r"^\s*\w+\[\"([^\"]+)\"\]", re.M)
 # A trailer's key where the code writes it: a string starting `Sdlc-<Key>`.
 TRAILER_RE = re.compile(r"[\"']Sdlc-([A-Z][A-Za-z]*)\b")
-TRAILER_WRITERS = ("scripts/metrics.py", "scripts/sdlc.py", "scripts/closing.py")
+TRAILER_WRITERS = (
+    "scripts/metrics.py",
+    "scripts/sdlc.py",
+    "scripts/closing.py",
+    "scripts/land_record.py",
+)
 COLUMN_RE = re.compile(r'\{ key: "[a-z-]+", label: "([^"]+)"')
 CHANGE_RE = re.compile(r"\b\d{3}-[a-z]")
 

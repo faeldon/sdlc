@@ -1,8 +1,9 @@
-"""153: close, the push and the main lock live in `scripts/closing.py`, and the factory's landing
-in `plugins/factory/scripts/landing.py`, each loaded by path and bound to a live view of its
-script's names, so `[review] sensitive` can name them and a change elsewhere in either script
-stays light. These read source: where the code lives, where the line between script and module
-falls, and that neither module does anything while it loads."""
+"""153: close, the push and the main lock live in `scripts/closing.py`, a release's and a record's
+landing through a pull request in `scripts/land_release.py` and `scripts/land_record.py` (690),
+and the factory's landing in `plugins/factory/scripts/landing.py`, each loaded by path and bound
+to a live view of its script's names, so `[review] sensitive` can name them and a change
+elsewhere in either script stays light. These read source: where the code lives, where the line
+between script and module falls, and that neither module does anything while it loads."""
 
 from __future__ import annotations
 
@@ -23,6 +24,8 @@ pytestmark = pytest.mark.portable
 ROOT = Path(__file__).resolve().parents[1]
 SDLC_PY = ROOT / "scripts" / "sdlc.py"
 CLOSING_PY = ROOT / "scripts" / "closing.py"
+LAND_RELEASE_PY = ROOT / "scripts" / "land_release.py"
+LAND_RECORD_PY = ROOT / "scripts" / "land_record.py"
 UPDATES_PY = ROOT / "scripts" / "updates.py"
 CI_READING_PY = ROOT / "scripts" / "ci_reading.py"
 PR_READING_PY = ROOT / "scripts" / "pr_reading.py"
@@ -90,16 +93,7 @@ CLOSING_NAMES = {
     "_close_preview",
     "_close_steps",
     "_run_close_steps",
-    # 534: a release's own ending through a pull request.
-    "_ReleasePr",
-    "_release_pr",
-    "_leave_proposal",
-    # 554: a retrospective's or setup's commit through a pull request, and a drop's way there.
-    "_RecordPr",
-    "_record_pr",
-    "_leave_record",
-    # 589: a register move's question, in a record's words.
-    "_record_clause",
+    # 554: a drop's way where changes land through a pull request.
     "_drops_apart",
     "drop_clause",
     # 535: what `checkout` asks of close: the remote, and the record of a proposal made elsewhere.
@@ -111,6 +105,12 @@ CLOSING_NAMES = {
     # 685: a local landing's reading of the remote's base, which release makes too.
     "landing_pull",
 }
+
+# 534: a release's own ending through a pull request, in its own module since 690.
+LAND_RELEASE_NAMES = {"_ReleasePr", "_release_pr", "_leave_proposal"}
+# 554: a retrospective's, a setup refresh's or a register move's commit through a pull request;
+# 589: a register move's question, in a record's words. In its own module since 690.
+LAND_RECORD_NAMES = {"_RecordPr", "_record_pr", "_leave_record", "_record_clause"}
 
 # 312 R1: the update check. The readers of the plugin's installs, which `retro.py` and
 # `upstream.py` read too, stay in `sdlc.py` (`SHARED_UPDATE_NAMES`).
@@ -178,6 +178,8 @@ SDLC_BOUND = {
     "retro": ROOT / "scripts" / "retro.py",
     "board": ROOT / "scripts" / "board.py",
     "closing": CLOSING_PY,
+    "land_release": LAND_RELEASE_PY,
+    "land_record": LAND_RECORD_PY,
     "updates": UPDATES_PY,
     "ci_reading": CI_READING_PY,
     "pr_reading": PR_READING_PY,
@@ -489,6 +491,24 @@ PAIRS = [
         id="closing",
     ),
     pytest.param(
+        SDLC_PY,
+        LAND_RELEASE_PY,
+        "land_release",
+        "sdlc",
+        LAND_RELEASE_NAMES,
+        _beside("land_release"),
+        id="land_release",
+    ),
+    pytest.param(
+        SDLC_PY,
+        LAND_RECORD_PY,
+        "land_record",
+        "sdlc",
+        LAND_RECORD_NAMES,
+        _beside("land_record"),
+        id="land_record",
+    ),
+    pytest.param(
         SDLC_PY, UPDATES_PY, "updates", "sdlc", UPDATES_NAMES, _beside("updates"), id="updates"
     ),
     pytest.param(
@@ -635,6 +655,8 @@ def _load(name: str, path: Path):
     "script, module, names",
     [
         pytest.param(SDLC_PY, CLOSING_PY, CLOSING_NAMES, id="closing"),
+        pytest.param(SDLC_PY, LAND_RELEASE_PY, LAND_RELEASE_NAMES, id="land_release"),
+        pytest.param(SDLC_PY, LAND_RECORD_PY, LAND_RECORD_NAMES, id="land_record"),
         pytest.param(SDLC_PY, UPDATES_PY, UPDATES_NAMES, id="updates"),
         pytest.param(SDLC_PY, CI_READING_PY, CI_READING_NAMES, id="ci_reading"),
         pytest.param(SDLC_PY, PR_READING_PY, PR_READING_NAMES, id="pr_reading"),
@@ -776,6 +798,25 @@ def test_the_register_github_docstring_holds_the_rules() -> None:
     assert not missing, f"register_github.py's docstring lacks {missing}"
 
 
+@pytest.mark.parametrize(
+    "path, rules",
+    [
+        pytest.param(LAND_RELEASE_PY, ("_release_pr()", "sdlc.closing.<name>",
+                                       "[review] sensitive"), id="land_release"),
+        pytest.param(LAND_RECORD_PY, ("_record_pr()", "sdlc.closing.<name>",
+                                      "[review] sensitive"), id="land_record"),
+    ],
+)  # fmt: skip
+def test_the_landing_modules_docstrings_hold_their_rules(path: Path, rules: tuple) -> None:
+    """690: each landing module's docstring names its entry, which `closing.py`'s docstring holds
+    to the one contract, and how it reaches what close shares."""
+    doc = _module_doc(path)
+    missing = [rule for rule in rules if rule not in doc] + _binding_said(doc)
+    assert not missing, f"{path.name}'s docstring lacks {missing}"
+    shared = _module_doc(CLOSING_PY)
+    assert "an entry takes its holder" in shared, "closing.py's docstring states the contract"
+
+
 # 553 R12: what else in `scripts/` names the register's file, and why it may. None opens it.
 HISTORY = "reads what a commit held, which stays a file whatever the backend"
 NAMES_IT = "names the path in a message or a report"
@@ -799,7 +840,7 @@ NAMES_THE_REGISTER = {
     ("sdlc.py", "next_entry_ids"): HISTORY,
     ("sdlc.py", "retired_entries"): HISTORY,
     ("closing.py", "fix_trailers"): HISTORY,
-    ("closing.py", "_replayed_register"): HISTORY,
+    ("land_record.py", "_replayed_register"): HISTORY,
     ("closing.py", "cmd_pr_check"): "asks only whether a first setup finds the file there, to "
     "judge the backend its yes would write, and never opens it (603)",
     ("retro.py", "_register_at"): HISTORY,
@@ -872,9 +913,71 @@ def test_the_docs_point_to_the_new_modules() -> None:
         assert not named, f"AGENTS.md names {named}: leave them to {path.name}'s docstring"
 
 
+# The files a landing's code lives in, each held to the 100-line cap (690).
+LANDING_WAYS = (CLOSING_PY, LAND_RELEASE_PY, LAND_RECORD_PY)
+
+
+def _too_long(tree: ast.Module) -> dict[str, int]:
+    """Each top-level function of `tree` over 100 lines, with its length."""
+    return {
+        name: node.end_lineno - node.lineno + 1
+        for name, node in _functions(tree).items()
+        if node.end_lineno - node.lineno + 1 > 100
+    }
+
+
+def test_the_docs_point_to_the_landing_modules() -> None:
+    """690: AGENTS.md's *Modules loaded by path* names both landing modules, and CONTRIBUTING.md's
+    Layout has a row for each. AGENTS.md's push rules still name their pushers, as
+    `tests/test_skills.py` holds them, so the names aren't left to the docstrings here."""
+    agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    para = agents[agents.index("**Modules loaded by path.**") :]
+    para = para[: para.index("\n\n")]
+    layout = (ROOT / "docs" / "CONTRIBUTING.md").read_text(encoding="utf-8")
+    for path in (LAND_RELEASE_PY, LAND_RECORD_PY):
+        assert path.name in para, f"*Modules loaded by path* doesn't name {path.name}"
+        assert f"| `scripts/{path.name}` |" in layout, f"CONTRIBUTING.md has no row for {path.name}"
+
+
+def _defined_again(trees: dict[str, ast.Module]) -> set[tuple[str, str]]:
+    """Each `(file, name)` a file of `trees` defines that another of them defines too, the
+    binding `sdlc` aside."""
+    return {
+        (name, defined)
+        for name, tree in trees.items()
+        for other, theirs in trees.items()
+        if other != name
+        for defined in (_defined(tree) & _defined(theirs)) - {"sdlc"}
+    }
+
+
+def test_no_name_is_defined_twice_across_the_landing_ways() -> None:
+    """690: neither landing module defines a top-level name `closing.py` or the other defines, the
+    binding aside, so no alias keeps an old reach working while the code calls another copy; the
+    check is shown to catch one planted in each file first."""
+    trees = {path.name: _tree(path) for path in LANDING_WAYS}
+    # A name each defines that another of the three does: the record's entry, or close's lock.
+    plants = {
+        "closing.py": "_record_pr",
+        "land_release.py": "_main_lock",
+        "land_record.py": "_ReleasePr",
+    }
+    for name, planted in plants.items():
+        text = LANDING_WAYS[list(trees).index(name)].read_text(encoding="utf-8")
+        seeded = {**trees, name: ast.parse(f"{text}\n{planted} = None\n")}
+        assert (name, planted) in _defined_again(seeded), name
+    both = _defined_again(trees)
+    assert not both, f"defined in two of the landing ways: {sorted(both)}"
+
+
 def test_close_is_a_sequence_of_named_steps() -> None:
     """172 R1, R2: `cmd_close` is a short run of named steps, with no step nested inside it, and
-    no function in `closing.py` is long enough to make a review of it a long read."""
+    no function in `closing.py`, `land_release.py` or `land_record.py` (690) is long enough to
+    make a review of it a long read; the cap is shown to bite on one planted in each first."""
+    planted = "\n\ndef big():\n" + "    x = 1\n" * 100
+    for path in LANDING_WAYS:
+        tree = ast.parse(path.read_text(encoding="utf-8") + planted)
+        assert _too_long(tree).get("big") == 101, path.name
     functions = _functions(_tree(CLOSING_PY))
     close = functions["cmd_close"]
     nested = [n.name for n in ast.walk(close) if n is not close and isinstance(n, ast.FunctionDef)]
@@ -882,11 +985,7 @@ def test_close_is_a_sequence_of_named_steps() -> None:
     body = close.body[1:] if ast.get_docstring(close) else close.body
     lines = body[-1].end_lineno - body[0].lineno + 1
     assert lines <= 40, f"cmd_close's body is {lines} lines, over 40"
-    long = {
-        name: node.end_lineno - node.lineno + 1
-        for name, node in functions.items()
-        if node.end_lineno - node.lineno + 1 > 100
-    }
+    long = {path.name: found for path in LANDING_WAYS if (found := _too_long(_tree(path)))}
     assert not long, f"over 100 lines: {long}"
 
 
@@ -1464,6 +1563,8 @@ def test_the_modules_are_bound_live() -> None:
     a test's stand-in on the script reaches the moved code."""
     sdlc = _load("sdlc_modules_test", SDLC_PY)
     assert sdlc.closing.sdlc.__dict__ is vars(sdlc)
+    assert sdlc.land_release.sdlc.__dict__ is vars(sdlc)
+    assert sdlc.land_record.sdlc.__dict__ is vars(sdlc)
     assert sdlc.updates.sdlc.__dict__ is vars(sdlc)
     assert sdlc.ci_reading.sdlc.__dict__ is vars(sdlc)
     assert sdlc.pr_reading.sdlc.__dict__ is vars(sdlc)
@@ -1503,6 +1604,8 @@ def _at_load(tree: ast.Module):
     "module, binding",
     [
         pytest.param(CLOSING_PY, "sdlc", id="closing"),
+        pytest.param(LAND_RELEASE_PY, "sdlc", id="land_release"),
+        pytest.param(LAND_RECORD_PY, "sdlc", id="land_record"),
         pytest.param(UPDATES_PY, "sdlc", id="updates"),
         pytest.param(CI_READING_PY, "sdlc", id="ci_reading"),
         pytest.param(PR_READING_PY, "sdlc", id="pr_reading"),
@@ -1879,11 +1982,11 @@ GIT_OVERRIDES = {
     ("closing.py", "_pr_tree"): ["{'GIT_INDEX_FILE': str(Path(tmp) / 'index')}"],
     ("closing.py", "_pr_commit"): ["{'GIT_AUTHOR_DATE': proposed}"],
     # 534: a release's commit, made off any index as that one is.
-    ("closing.py", "_release_commit"): ["{'GIT_INDEX_FILE': str(Path(tmp) / 'index')}"],
+    ("land_release.py", "_release_commit"): ["{'GIT_INDEX_FILE': str(Path(tmp) / 'index')}"],
     # 554: a retrospective's or setup's, each tree off any index too, made again as its author's.
-    ("closing.py", "_record_commit"): ["{'GIT_INDEX_FILE': str(Path(tmp) / 'index')}"],
-    ("closing.py", "_tree_with"): ["{'GIT_INDEX_FILE': str(Path(tmp) / 'index')}"],
-    ("closing.py", "_remade_on_tip"): [
+    ("land_record.py", "_record_commit"): ["{'GIT_INDEX_FILE': str(Path(tmp) / 'index')}"],
+    ("land_record.py", "_tree_with"): ["{'GIT_INDEX_FILE': str(Path(tmp) / 'index')}"],
+    ("land_record.py", "_remade_on_tip"): [
         "{'GIT_AUTHOR_NAME': name, 'GIT_AUTHOR_EMAIL': email, 'GIT_AUTHOR_DATE': at}"
     ],
     ("updates.py", "latest_release"): ["{'GIT_TERMINAL_PROMPT': '0'}"],
@@ -2007,11 +2110,11 @@ GIT_PASSED = {
     ("closing.py", "_git_bytes"): [("git_env", "env"), ("run", "sdlc.git_env(env)")],
     ("closing.py", "_pr_tree"): [("_git_bytes", "env")],
     ("closing.py", "_pr_commit"): [("_git_bytes", "dated")],
-    ("closing.py", "_release_commit"): [("_git_bytes", "env")],
-    ("closing.py", "_record_commit"): [("_git_bytes", "env")],
-    ("closing.py", "_tree_with"): [("_git_bytes", "env")] * 3 + [("_git_said", "env")],
-    ("closing.py", "_commit_tree"): [("_git_bytes", "env")],
-    ("closing.py", "_remade_on_tip"): [("_commit_tree", "env")],
+    ("land_release.py", "_release_commit"): [("_git_bytes", "env")],
+    ("land_record.py", "_record_commit"): [("_git_bytes", "env")],
+    ("land_record.py", "_tree_with"): [("_git_bytes", "env")] * 3 + [("_git_said", "env")],
+    ("land_record.py", "_commit_tree"): [("_git_bytes", "env")],
+    ("land_record.py", "_remade_on_tip"): [("_commit_tree", "env")],
     ("updates.py", "latest_release"): [
         ("git_env", "{'GIT_TERMINAL_PROMPT': '0'}"),
         ("run", "sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"),
@@ -2555,6 +2658,54 @@ def test_every_bound_record_name_exists() -> None:
         if gone:
             missing[path.name] = sorted(gone)
     assert not missing, f"read through a binding but defined nowhere: {missing}"
+
+
+def _module_reads(tree: ast.Module, script: bool) -> set[tuple[str, str]]:
+    """Each `(module, name)` that `tree` reads as `sdlc.<module>.<name>`, for a module bound to
+    `sdlc.py`; with `script`, `sdlc.py`'s own `<module>.<name>` too, outside a function that
+    binds the module's name to something else (`closing = …`)."""
+    found = set()
+    scopes = [tree] if not script else [*tree.body]
+    for scope in scopes:
+        local = {
+            n.id
+            for n in ast.walk(scope)
+            if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Load)
+        } | {a.arg for a in ast.walk(scope) if isinstance(a, ast.arg)}
+        for node in ast.walk(scope):
+            if not isinstance(node, ast.Attribute) or node.attr.startswith("__"):
+                continue
+            via = ast.unparse(node.value)
+            mod = via.removeprefix("sdlc.") if via.startswith("sdlc.") else None
+            if script and isinstance(scope, ast.FunctionDef) and via not in local:
+                mod = mod or via
+            if mod in SDLC_BOUND:
+                found.add((mod, node.attr))
+    return found
+
+
+def test_every_name_read_through_a_core_module_exists() -> None:
+    """690: each `sdlc.<module>.<name>` read in `scripts/` (and `sdlc.py`'s `<module>.<name>`), for
+    a module bound to `sdlc.py`, is one that module binds, so a name moved between two of them and
+    still read by its old path fails here, not in a run; the reader is shown to catch a made-up
+    name first."""
+    planted = ast.parse("def f():\n    return sdlc.closing._nope(), sdlc.land_record._RecordPr\n")
+    assert _module_reads(planted, False) == {("closing", "_nope"), ("land_record", "_RecordPr")}
+    shadowed = ast.parse("def f(closing):\n    return closing.x\ndef g():\n    return retro.y\n")
+    assert _module_reads(shadowed, True) == {("retro", "y")}
+    bindings = {mod: _bindings(_tree(path)) | {"sdlc"} for mod, path in SDLC_BOUND.items()}
+    missing = {}
+    for path in [
+        *sorted((ROOT / "scripts").glob("*.py")),
+        *sorted((ROOT / "scripts" / "trackers").glob("*.py")),
+    ]:
+        reads = _module_reads(_tree(path), path == SDLC_PY)
+        gone = sorted(f"{mod}.{name}" for mod, name in reads if name not in bindings[mod])
+        if gone:
+            missing[path.name] = gone
+    assert not missing, f"read through a bound module but defined nowhere: {missing}"
+    fault = {(m, n) for m, n in _module_reads(planted, False) if n not in bindings[m]}
+    assert fault == {("closing", "_nope")}, fault
 
 
 def test_the_board_and_close_read_records_through_sdlc() -> None:

@@ -789,7 +789,7 @@ def test_a_release_s_pull_request_question_is_the_script_s() -> None:
     assert "release --approved <approves>" in side and "`pull-request.md`" in text
     # Worded once, by the script: every kind it asks, none of them in the skill.
     body = _function(
-        (ROOT / "scripts" / "closing.py").read_text(encoding="utf-8"), "_release_question"
+        (ROOT / "scripts" / "land_release.py").read_text(encoding="utf-8"), "_release_question"
     )
     for words in ("afresh: ", "again, in place of the", "Finish {", "on a branch of its own",
                   "does the rest without asking", "merged as"):  # fmt: skip
@@ -821,7 +821,7 @@ def test_a_record_s_pull_request_is_looked_for_before_anything_is_drafted() -> N
         assert f"{RECORD_SCRIPT} {skill}-commit {edits}--approved <approves>" in side, skill
         assert "`commits`" in side and "`asks`" in side, skill
     body = _function(
-        (ROOT / "scripts" / "closing.py").read_text(encoding="utf-8"), "_record_clause"
+        (ROOT / "scripts" / "land_record.py").read_text(encoding="utf-8"), "_record_clause"
     )
     for words in ("and put the files here back as", "does the rest without asking"):
         assert words in body, words
@@ -889,7 +889,7 @@ def _function(source: str, name: str) -> str:
     return _bodies(source)[name]
 
 
-CORE_SOURCES = ("sdlc.py", "retro.py", "closing.py")
+CORE_SOURCES = ("sdlc.py", "retro.py", "closing.py", "land_release.py", "land_record.py")
 # A git call naming push: `_git(home, "push", …)`, `_git_err(…)`, or a `["git", …]` list.
 GIT_PUSH = re.compile(r'_git\w*\(\s*\w+,\s*"push"|\["git",[^\]]*"push"')
 
@@ -968,6 +968,37 @@ def test_the_push_guard_reaches_closing_py(said, planted) -> None:
     closing = (ROOT / "scripts" / "closing.py").read_text(encoding="utf-8")
     assert closing.count(planted[0]) == 1, planted[0]
     faults = _push_faults([closing.replace(*planted)])
+    assert len(faults) == 1 and said in faults[0], faults
+
+
+# A push of its own, planted before a function of a landing module.
+THIRD_PUSH = '\ndef _other(h):\n    sdlc._git(h, "push", "o", "x")\n\n'
+
+
+@pytest.mark.parametrize(
+    "name, said, planted",
+    [
+        ("land_release.py", "pushes in the core",
+         ("\ndef _wait_release(", THIRD_PUSH + "\ndef _wait_release(")),
+        ("land_release.py", "is called by",
+         ("\ndef _wait_release(r: _ReleasePr) -> int:\n",
+          "\ndef _wait_release(r: _ReleasePr) -> int:\n    sdlc.closing._push_change()\n")),
+        ("land_record.py", "pushes in the core",
+         ("\ndef _wait_record(", THIRD_PUSH + "\ndef _wait_record(")),
+        ("land_record.py", "is called by",
+         ("\ndef _wait_record(r: _RecordPr) -> int:\n",
+          "\ndef _wait_record(r: _RecordPr) -> int:\n    sdlc.closing._push_change()\n")),
+    ],
+)  # fmt: skip
+def test_the_push_guard_reaches_the_landing_modules(name, said, planted) -> None:
+    """690: the push guard reads `land_release.py` and `land_record.py` too, and fails on a third
+    push planted in either, or on another caller there of the forced one."""
+    assert name in CORE_SOURCES and _push_faults(_core_sources()) == []
+    sources = _core_sources()
+    at = CORE_SOURCES.index(name)
+    assert sources[at].count(planted[0]) == 1, planted[0]
+    sources[at] = sources[at].replace(*planted)
+    faults = _push_faults(sources)
     assert len(faults) == 1 and said in faults[0], faults
 
 

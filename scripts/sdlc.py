@@ -11510,9 +11510,10 @@ def cmd_release(
     its question didn't show (`_release_pull_refusals()`).
 
     With `[git] land = "pr"` on the base branch, or a release already proposed, the commit goes
-    through a pull request instead (`closing._release_pr()`), and a later run tags what GitHub
+    through a pull request instead (`land_release._release_pr()`), and a later run tags what GitHub
     merged. `approved` is the key of what the question named: that way's plan, or, here, the
-    branch a closed pull request left, which this release deletes (`closing._leave_proposal()`)."""
+    branch a closed pull request left, which this release deletes
+    (`land_release._leave_proposal()`)."""
     home = main_root(root)
     cfg, _, parsed = load_config(home)
     refused = _release_refusals(root, home, cfg)
@@ -11526,8 +11527,8 @@ def cmd_release(
         def plan(version: str | None, unit: str | None) -> _Release:
             return _release_plan(home, cfg, [], version, unit, metrics)
 
-        r = closing._ReleasePr(home, cfg, land, check_only, approved)
-        code = closing._release_pr(r, refused, plan, (version, unit))
+        r = land_release._ReleasePr(home, cfg, land, check_only, approved)
+        code = land_release._release_pr(r, refused, plan, (version, unit))
         if code is not None:
             return code
     pull = None
@@ -11584,7 +11585,7 @@ def cmd_release(
         report["done"].append(name)
     if in_flight:
         # One whose pull request was closed, with the key back at `local`: this release is it.
-        closing._leave_proposal(r, report)
+        land_release._leave_proposal(r, report)
     if report["push"]["on"]:
         # The release is made either way: a push that fails is said, and publish finishes it.
         trunk = cfg["git"]["base"]
@@ -12004,6 +12005,36 @@ def _load_closing():
 closing = _load_closing()
 
 
+def _load_land_release():
+    """`scripts/land_release.py`, a release through a pull request (534), bound like closing:
+    apart so `[review] sensitive` can name it without naming close."""
+    spec = importlib.util.spec_from_file_location(
+        "sdlc_land_release", PLUGIN_DIR / "scripts" / "land_release.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.sdlc = _Names(globals())
+    return mod
+
+
+land_release = _load_land_release()
+
+
+def _load_land_record():
+    """`scripts/land_record.py`, a retrospective's, a setup refresh's or a register move's commit
+    through a pull request (554), bound like closing: apart so `[review] sensitive` can name it."""
+    spec = importlib.util.spec_from_file_location(
+        "sdlc_land_record", PLUGIN_DIR / "scripts" / "land_record.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.sdlc = _Names(globals())
+    return mod
+
+
+land_record = _load_land_record()
+
+
 def _load_register_file():
     """`scripts/register_file.py`, the register kept as a file, bound like closing: the one code
     in `scripts/` that reads or writes it, apart so `[review] sensitive` can name it."""
@@ -12279,7 +12310,7 @@ def _move_record(
     made again from that base's tree, and whose `shown()` words its question."""
     trunk = cfg["git"]["base"]
     reg, conf = f"{work_rel(home)}/{INBOX}", f"{HOST_DIR}/config.toml"
-    r = closing._RecordPr(home, cfg, "register", report["land"], check_only, approved, report)
+    r = land_record._RecordPr(home, cfg, "register", report["land"], check_only, approved, report)
     r.subject = MOVE_SUBJECT
     tracked = _git(home, "cat-file", "-e", f"HEAD:{reg}") is not None
     r.paths = [conf, *([reg] if tracked else [])]
@@ -12330,7 +12361,7 @@ def _move_record(
             return question, preview
         count = _move_count(plan) + (f", retire {len(plan['retire'])}" if plan["retire"] else "")
         if r.fresh:
-            clause = closing._record_clause(r).replace(
+            clause = land_record._record_clause(r).replace(
                 "commit them as", f"commit the config's edit and {reg}'s removal as", 1
             )
             question = f"{MOVE_SUBJECT}: {count} on {repo} as issues, then {clause}? (yes / no)"
@@ -12356,7 +12387,7 @@ def cmd_register_move(
     filed under its own id through `register_github`, then one commit, `MOVE_SUBJECT`, of the
     config with `[register] backend = "issues"` (`_backend_edit()`) and the register file removed,
     on the base branch here, or proposed through a pull request of its own where the base branch's
-    `[git] land` is `"pr"` (`closing._record_pr()`, a record of kind `register`).
+    `[git] land` is `"pr"` (`land_record._record_pr()`, a record of kind `register`).
 
     Every refusal comes before the first write: a tracker that isn't GitHub, a register already
     on issues with no move in flight, a main checkout that isn't clean or on the base branch, a
@@ -12411,7 +12442,7 @@ def cmd_register_move(
     if land != LAND_MODES[0] or in_flight:
         r = _move_record(home, cfg, report, repo, check_only, approved)
         with nullcontext() if check_only else closing._main_lock(home):
-            code = closing._record_pr(r, [], [])
+            code = land_record._record_pr(r, [], [])
         if code is not None:
             if code and not check_only and (r.entry or {}).get("cleared") is not False:
                 # What `before()` wrote and no commit kept goes back as `HEAD` has it.
@@ -12462,7 +12493,7 @@ def cmd_register_move(
             return emit(1)
         code = _move_commit(home, report, made, [conf, *([reg] if tracked else [])])
         if code == 0 and r is not None:
-            closing._leave_record(r, report)
+            land_record._leave_record(r, report)
     _BASE_CONFIGS.clear()
     return emit(code)
 
@@ -16578,8 +16609,8 @@ def cmd_setup_commit(
     question, it is no write before a WAIT.
 
     With `[git] land = "pr"` on the base branch, or a refresh already proposed, the commit goes
-    through a pull request of its own instead (`closing._record_pr()`, 554), `approved` the key of
-    what its question named, and a later run with no path named takes that one on."""
+    through a pull request of its own instead (`land_record._record_pr()`, 554), `approved` the key
+    of what its question named, and a later run with no path named takes that one on."""
     home = main_root(root)
     cfg = load_config(home)[0]
     trunk = cfg["git"]["base"]
@@ -16628,11 +16659,11 @@ def cmd_setup_commit(
     if check_only:
         report["land"] = land
     if land != LAND_MODES[0] or in_flight:
-        r = closing._RecordPr(home, cfg, "setup", land, check_only, approved, report)
+        r = land_record._RecordPr(home, cfg, "setup", land, check_only, approved, report)
         r.subject, r.paths = report["subject"], report["commit"]
         unfit = refusals[len(here) :]
         report.update(refusals=[], done=[])
-        code = closing._record_pr(r, here, unfit)
+        code = land_record._record_pr(r, here, unfit)
         if code is not None:
             return code
         for key in ("done", "state", "pr"):
@@ -16646,7 +16677,7 @@ def cmd_setup_commit(
     with closing._main_lock(home):
         code = _setup_commit(home, report)
         if code == 0 and in_flight:
-            closing._leave_record(r, report)
+            land_record._leave_record(r, report)
         return emit(code)
 
 

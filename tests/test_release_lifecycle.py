@@ -17,9 +17,8 @@ import lifecycles
 import pytest
 import test_pull_request as pr
 import test_release_pull_request as rp
-from test_record_lifecycle import of_a_record
 
-sdlc, closing = pr.sdlc, pr.sdlc.closing
+sdlc, closing, land_release = pr.sdlc, pr.sdlc.closing, pr.sdlc.land_release
 LIFECYCLE = sdlc.run_records.RELEASE_LIFECYCLE
 STATES = lifecycles.states(LIFECYCLE)
 fake = pr.fake  # its fake `gh`, whose state each case starts again
@@ -104,7 +103,7 @@ def test_release_makes_its_declared_moves_and_no_other(host, capsys, monkeypatch
         ("merged", "release"): ("rebase", "squash"),
         ("closed", "release"): ("again", "local"),
     }
-    save, trail = closing._save_release, []
+    save, trail = land_release._save_release, []
 
     def saving(r, **more) -> str | None:
         failed = save(r, **more)
@@ -119,7 +118,7 @@ def test_release_makes_its_declared_moves_and_no_other(host, capsys, monkeypatch
             flags["approved"] = rp._check(root, capsys, **flags)["approves"]
         trail[:] = [_state(root)]
         with monkeypatch.context() as m:
-            m.setattr(closing, "_save_release", saving)
+            m.setattr(land_release, "_save_release", saving)
             if way == "local":
                 m.setattr(sdlc, "_base_land", lambda *_: "local")
             rp._release(root, capsys, **flags)
@@ -149,10 +148,10 @@ def _step(root: Path, capsys, monkeypatch, land: str = "pr") -> str | None:
 
     with monkeypatch.context() as m, suppress(Stepped):
         for name in ("_propose_release", "_wait_release", "_finish_release"):
-            m.setattr(closing, name, stop(name))
+            m.setattr(land_release, name, stop(name))
         m.setattr(sdlc, "_release_edits", stop("local"))
         m.setattr(sdlc, "_base_land", lambda *_: land)
-        m.setattr(closing, "_save_release", lambda r, **more: None)
+        m.setattr(land_release, "_save_release", lambda r, **more: None)
         rp._release(root, capsys)
     return went[0] if went else None
 
@@ -197,7 +196,7 @@ def _asked_by_record(root: Path, state, capsys, monkeypatch) -> bool:
     went: list[int] = []
     with monkeypatch.context() as m, suppress(Stepped):
         m.setattr(sdlc, "_base_land", lambda *_: "local")
-        m.setattr(closing, "_release_pr", lambda *_: went.append(1) or 0)
+        m.setattr(land_release, "_release_pr", lambda *_: went.append(1) or 0)
         m.setattr(sdlc, "_release_edits", lambda *_: (_ for _ in ()).throw(Stepped))
         sdlc.cmd_release(root)
     return bool(went)
@@ -222,12 +221,12 @@ def _worded(root: Path, state, capsys, monkeypatch) -> str:
 def _agreed(root: Path, state, capsys, monkeypatch) -> tuple[bool, bool]:
     """Whether a run with no `--approved` goes ahead on another plan than the one recorded, and on
     that one."""
-    r = closing._ReleasePr(root, sdlc.load_config(root)[0], "pr", False, None)
+    r = land_release._ReleasePr(root, sdlc.load_config(root)[0], "pr", False, None)
     r.stands, r.key = state, "another"
-    other = closing._release_agreed(r)
+    other = land_release._release_agreed(r)
     if r.entry:
         r.entry = {**r.entry, "approved": r.key}
-    return other, closing._release_agreed(r)
+    return other, land_release._release_agreed(r)
 
 
 def _begun(root: Path, state, capsys, monkeypatch) -> bool | None:
@@ -238,9 +237,11 @@ def _begun(root: Path, state, capsys, monkeypatch) -> bool | None:
         entry = {**entry, "approved": "another"}
     with monkeypatch.context() as m:
         m.setattr(sdlc, "release_proposal", lambda _: entry)
-        m.setattr(closing, "_save_release", lambda r, **more: None)
-        m.setattr(closing, "_finish_release", lambda r: closing._emit(r.report, 0))
-        m.setattr(closing, "_make_release", lambda r, e, begun: went.append(bool(begun)) or "no")
+        m.setattr(land_release, "_save_release", lambda r, **more: None)
+        m.setattr(land_release, "_finish_release", lambda r: closing._emit(r.report, 0))
+        m.setattr(
+            land_release, "_make_release", lambda r, e, begun: went.append(bool(begun)) or "no"
+        )
         rp._release(root, capsys)
     return went[0] if went else None
 
@@ -264,25 +265,25 @@ READERS = {
     "sdlc.cmd_release": (_asked_by_record, {
         None: False, "proposed": True, "stale": True, "merged": True, "closed": True,
     }),
-    "closing._release_pr": (_ways, {
+    "land_release._release_pr": (_ways, {
         None: ("_propose_release", "local"), "proposed": ("_wait_release", "_wait_release"),
         "stale": ("_propose_release", "_propose_release"),
         "merged": ("_finish_release", "_finish_release"),
         "closed": ("_propose_release", "local"),
     }),
-    "closing._ask_release": (_checked, {
+    "land_release._ask_release": (_checked, {
         None: (True, PROPOSING), "proposed": (False, []), "stale": (False, PROPOSING),
         "merged": (False, FINISHING), "closed": (True, PROPOSING[2:]),
     }),
-    "closing._release_question": (_worded, {
+    "land_release._release_question": (_worded, {
         None: "Release 0.5.0: set it", "proposed": AGAIN, "stale": AGAIN,
         "merged": "Finish Release 0.5.0, merged", "closed": "#N was closed without",
     }),
-    "closing._release_agreed": (_agreed, {
+    "land_release._release_agreed": (_agreed, {
         None: (True, True), "proposed": (False, True), "stale": (False, True),
         "merged": (False, True), "closed": (True, True),
     }),
-    "closing._propose_release": (_begun, {
+    "land_release._propose_release": (_begun, {
         None: True, "proposed": None, "stale": False, "merged": None, "closed": True,
     }),
 }  # fmt: skip
@@ -291,19 +292,19 @@ PASSES_ON = {
     "sdlc.release_proposal": "reads the record, whatever its state",
     "sdlc.cli_status": "puts `release_said()` in what `print_status()` shows",
     "sdlc.cmd_unreleased": "puts `release_said()` in its JSON, for the release skill",
-    "closing._tell_release": "reads the state it leaves, for the report",
+    "land_release._tell_release": "reads the state it leaves, for the report",
 }
 ASKED = {"release_proposal", "release_state", "release_said"}
 
 
 def _reads(module: str, fn: ast.AST) -> bool:
     """Whether a function reads a release's state: it is or calls one of the readers `ASKED` names,
-    or, in the pull request's ending, reads the state it works on (`r.stands`, `r.fresh`), unless
-    that is a retrospective's or a setup's, which has the same names (`of_a_record()`). The
-    factory's `release_state()` is a hold's."""
-    if module not in ("sdlc", "closing", "run_records", "board", "retro"):
+    or, in close or a release's landing (`land_release.py`), reads the state it works on
+    (`r.stands`, `r.fresh`); a record's (`land_record.py`) has the same names. The factory's
+    `release_state()` is a hold's."""
+    if module not in ("sdlc", "closing", "land_release", "run_records", "board", "retro"):
         return False
-    states = module == "closing" and not of_a_record(fn) and any(
+    states = module in ("closing", "land_release") and any(
         isinstance(n, ast.Attribute) and n.attr in ("stands", "fresh")
         and isinstance(n.ctx, ast.Load) for n in ast.walk(fn)
     )  # fmt: skip
@@ -345,8 +346,9 @@ def test_no_reader_of_the_state_is_left_out() -> None:
         "def first(r):\n    return r.fresh\n"
         "def other(r):\n    return r.state\n"
     )
-    assert lifecycles.found_in("closing", sample, _reads) == {
-        "closing.asked", "closing.went", "closing.first",
+    assert lifecycles.found_in("land_release", sample, _reads) == {
+        "land_release.asked", "land_release.went", "land_release.first",
     }  # fmt: skip
+    assert lifecycles.found_in("land_record", sample, _reads) == set(), "a record's"
     left = lifecycles.unlisted(lifecycles.found_in_scripts(_reads), READERS, PASSES_ON)
     assert not left, "\n".join(left)

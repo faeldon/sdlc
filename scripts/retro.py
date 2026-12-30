@@ -8732,7 +8732,7 @@ def cmd_retro_commit(
     between them.
 
     With `[git] land = "pr"` on the base branch, or one already proposed, the commit goes through a
-    pull request of its own instead (`closing._record_pr`, 554): `approved` is the key of what
+    pull request of its own instead (`land_record._record_pr`, 554): `approved` is the key of what
     its question named, and a later run takes it on. `--check` writes nothing: it says how it
     lands, with that way's `commits` clause, its question or where the one in flight stands."""
     home = sdlc.main_root(root)
@@ -8835,7 +8835,7 @@ def _retro_commit(
     if not in_flight and (why := sdlc._base_land_refusal(home, cfg)):
         refusals.append(why)
     if land != sdlc.LAND_MODES[0] or in_flight:
-        r = sdlc.closing._RecordPr(home, cfg, "retro", land, check_only, approved, report)
+        r = sdlc.land_record._RecordPr(home, cfg, "retro", land, check_only, approved, report)
         r.subject, r.paths = report["commit"], [p for p in changed if p in allowed]
         r.build = lambda: {report_at: retro_report(home, cfg, day, answers, experience)}
         read = ((draft_at, answers), (felt_at, experience))
@@ -8857,7 +8857,7 @@ def _retro_commit(
         unfit = refusals[len(here) :]
         report.update(refusals=[], paths=[*r.paths, report_at] if r.paths else [])
         try:
-            code = sdlc.closing._record_pr(r, here, unfit)
+            code = sdlc.land_record._record_pr(r, here, unfit)
         finally:  # a register written for a commit that wasn't kept goes back, an interrupt too
             if put_back is not None and "commit" not in report["done"]:
                 put_back()
@@ -8913,5 +8913,5 @@ def _retro_commit(
     if source is not None:
         sdlc.drop_edit_file(home, source)
     if in_flight:
-        sdlc.closing._leave_record(r, report)
+        sdlc.land_record._leave_record(r, report)
     return emit(0)

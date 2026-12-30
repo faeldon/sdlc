@@ -85,6 +85,8 @@ CORE = [
     ROOT / "scripts" / "retro.py",
     ROOT / "scripts" / "closing.py",
     ROOT / "scripts" / "updates.py",
+    ROOT / "scripts" / "land_release.py",
+    ROOT / "scripts" / "land_record.py",
     ROOT / "scripts" / "ci_reading.py",
     ROOT / "scripts" / "pr_reading.py",
     ROOT / "scripts" / "upstream.py",

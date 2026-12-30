@@ -1415,8 +1415,8 @@ def test_git_answers_none_when_its_error_names_a_path_that_isn_t_utf_8(tmp_path)
 
 
 def _bare_release(root: Path, files: list[str]):
-    """What `closing._release_unready()` reads of a release through a pull request, the remote's
-    side of it standing clear."""
+    """What `land_release._release_unready()` reads of a release through a pull request, the
+    remote's side of it standing clear."""
     from types import SimpleNamespace
 
     tip = _git(root, "rev-parse", "HEAD")
@@ -1428,12 +1428,12 @@ def test_a_committed_name_that_isn_t_utf_8_is_never_unready(tmp_path, monkeypatc
     UTF-8 neither raises nor is reported as off the base branch."""
     root = _repo(tmp_path)
     odd_name(root, "index")
-    closing = sdlc.closing
+    closing, land_release = sdlc.closing, sdlc.land_release
     monkeypatch.setattr(closing, "_local_ahead", lambda r: [])
-    monkeypatch.setattr(closing, "_release_foreign", lambda r: [])
+    monkeypatch.setattr(land_release, "_release_foreign", lambda r: [])
     monkeypatch.setattr(closing, "_no_rebase_merge", lambda r: None)
     (root / "pkg.json").write_text("{}\n", encoding="utf-8")
-    assert closing._release_unready(_bare_release(root, [ODD, "pkg.json"])) == []
+    assert land_release._release_unready(_bare_release(root, [ODD, "pkg.json"])) == []
 
 
 # ------------------------------------------------------------ a name git would read as a glob (617)

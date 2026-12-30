@@ -76,6 +76,8 @@ sensitive = [
   "tests/remote_gate.py",
   "tests/ci_skip.py",
   "scripts/closing.py",
+  "scripts/land_release.py",
+  "scripts/land_record.py",
   "scripts/register_file.py",
   "scripts/register_github.py",
   "plugins/factory/scripts/landing.py",

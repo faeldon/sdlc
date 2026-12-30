@@ -96,9 +96,9 @@ def test_the_sensitive_list_is_the_base_branch_s_not_the_change_s(tmp_path, caps
 
 def test_the_landing_code_is_reviewed_in_depth(tmp_path, capsys) -> None:
     """153 R10: this repo's own `[review] sensitive` names `closing.py`, `landing.py`,
-    `autopilot.py` and (500 R9) `train.py`, so a diff touching any of them runs full depth, while
-    one elsewhere in
-    `sdlc.py` or `factory.py` stays light; and ship's `risk_paths()` names the same modules and
+    `autopilot.py`, (500 R9) `train.py` and (690) `land_release.py` and `land_record.py`, so a
+    diff touching any of them runs full depth, while one elsewhere in `sdlc.py` or `factory.py`
+    stays light; and ship's `risk_paths()` names the same modules and
     not the scripts."""
     import tomllib
 
@@ -107,6 +107,8 @@ def test_the_landing_code_is_reviewed_in_depth(tmp_path, capsys) -> None:
     config = "[review]\nsensitive = " + json.dumps(sensitive) + "\n"
     modules = [
         "scripts/closing.py",
+        "scripts/land_release.py",
+        "scripts/land_record.py",
         "plugins/factory/scripts/landing.py",
         "plugins/factory/scripts/autopilot.py",
         "plugins/factory/scripts/train.py",
