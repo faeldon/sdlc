@@ -14,7 +14,9 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
+from datetime import timedelta
 from pathlib import Path
 
 import in_process
@@ -2036,8 +2038,9 @@ def test_landing_does_not_wait_past_the_wait() -> None:
 
 def test_cancel_stops_between_steps_and_a_rerun_resumes(tmp_path, capsys, monkeypatch) -> None:
     """R16: `--cancel` with no run refuses; a cancel written while a step runs lets the step end,
-    starts nothing more and ends the run with its summary; a rerun resumes from the state and
-    never opens a seed twice."""
+    starts nothing more and ends the run with its summary; a rerun of the run it ended is refused,
+    naming `--begin` (729 D5); a run whose loop stopped with no end, as a crash leaves it,
+    resumes from the state and never opens a seed twice."""
     root = _repo(tmp_path)
     code, out = _run(capsys, ap.cmd_autopilot, root, "cancel")
     assert code == 1 and "no autopilot --run" in out["refusals"][0]
@@ -2052,6 +2055,11 @@ def test_cancel_stops_between_steps_and_a_rerun_resumes(tmp_path, capsys, monkey
     assert len(steps.log) == gate + 1, "nothing started after the step in flight"
     assert not cancel.exists()
     del steps.hooks["gate"]
+    code, out = _loop(root, capsys)
+    assert code == 1 and "--begin" in out["refusals"][0], out
+    state = ap.read_state(root)
+    del state["ended"]
+    ap.write_state(root, state)
     code, out = _loop(root, capsys)
     assert code == 0 and out["landed"], out
     assert len(steps.ran("agent", "--task", "intent")) == 1, "the seed opened once"
@@ -3960,7 +3968,8 @@ def test_a_run_ends_when_its_code_changes_under_it(tmp_path, capsys, monkeypatch
     assert said["reason"] == why, said
     assert why in (root / out["summary"]).read_text(encoding="utf-8")
     code, out = _loop(root, capsys)
-    assert out["reason"] == why and len(steps.log) == gate + 1, "a resumed run starts nothing"
+    assert code == 1 and out["refusals"] == [ap.ENDED_RUN], out
+    assert len(steps.log) == gate + 1, "the ended run is never run again (729 D5)"
 
 
 def test_a_run_begun_without_digests_runs_as_before(tmp_path, capsys, monkeypatch) -> None:
@@ -4619,3 +4628,312 @@ def test_an_autopilot_landing_pulls_a_base_only_behind(
     assert ["train", "--begin", "001", "--by", "autopilot"] in ran, ran
     assert lp._git(root, "rev-parse", "main") == theirs
     assert fac.read_train(root)["base_tip"] == theirs
+
+
+# ---------------------------------------------------------------- 729: budgets around a landing
+
+
+def _costs(folder: Path, usd: float) -> None:
+    (folder / "runs").mkdir(parents=True, exist_ok=True)
+    row = json.dumps({"session": f"s-{folder.name}", "cost_usd": usd})
+    (folder / "runs" / "costs.jsonl").write_text(row + "\n", encoding="utf-8", newline="\n")
+
+
+def _landed_on_main(root: Path, name: str, usd: float) -> None:
+    """Change `name`'s own commit on main holding its `runs/costs.jsonl`, then its `Close`, which
+    removes the folder, as a landing leaves them."""
+    folder = root / ".sdlc" / "work" / name
+    _costs(folder, usd)
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", f"{name}: built")
+    _git(root, "rm", "-rq", f".sdlc/work/{name}")
+    _git(root, "commit", "-qm", f"Close {name}")
+
+
+def test_two_landed_changes_reach_the_cap(tmp_path, monkeypatch) -> None:
+    """729 (2026-12-30-51): each change's cost is kept in the state as last read, and once it
+    lands is read again from its own commit's `runs/costs.jsonl`, the higher figure kept; with
+    both folders gone, two $15 changes reach a $20 cap, and the summary counts them."""
+    root = _repo(tmp_path)
+    gone = tmp_path / "gone"
+    a, b = "001-aa", "002-bb"
+    trees = {n: gone / n for n in (a, b)}
+    for name, tree in trees.items():
+        _costs(tree / ".sdlc" / "work" / name, 12.0)
+    state = {"id": "20261230T010000Z", "started": ap._stamp(),
+             "bounds": {"usd": 20.0, "hours": 4.0}, "calls": [],
+             "config": {**ap.CONFIG, "debt_weights": dict(ap.DEBT_WEIGHTS),
+                        "risk_weights": dict(ap.RISK_WEIGHTS)},
+             "changes": {n: {"name": n, "worktree": str(t), "place": "ready"}
+                         for n, t in trees.items()}}  # fmt: skip
+    ap.keep_costs(state)
+    assert [m.get("usd") for m in state["changes"].values()] == [12.0, 12.0]
+    for name in (a, b):
+        _landed_on_main(root, name, 15.0)
+    monkeypatch.setattr(ap, "pushed", lambda main, name: False)
+    ap.apply_landing(root, state, {"held": {}, "landed": [a, b], "kinds": {}})
+    shutil.rmtree(gone)
+    assert [m["usd"] for m in state["changes"].values()] == [15.0, 15.0]
+    assert ap.run_usd(root, state) == 30.0
+    assert any("its cap $20.0" in w for w in ap.hard_stops(root, state))
+    assert ap.summary(root, state)["usd"] == 30.0
+    # A run whose state was written before 729 keeps no figure: a folder gone counts nothing.
+    old = {**state, "changes": {n: {k: v for k, v in m.items() if k != "usd"}
+                                for n, m in state["changes"].items()}}  # fmt: skip
+    assert ap.run_usd(root, old) == 0.0
+
+
+def test_a_landed_change_keeps_its_higher_figure(tmp_path, monkeypatch) -> None:
+    """729: a commit's figure lower than the one last read never lowers it."""
+    root = _repo(tmp_path)
+    name = "001-aa"
+    _landed_on_main(root, name, 3.0)
+    state = {"changes": {name: {"name": name, "worktree": str(tmp_path / "gone"), "usd": 9.0,
+                                "place": "ready"}}}  # fmt: skip
+    monkeypatch.setattr(ap, "pushed", lambda main, n: False)
+    ap.apply_landing(root, state, {"held": {}, "landed": [name], "kinds": {}})
+    assert state["changes"][name]["usd"] == 9.0
+
+
+def _stalled_train(steps: Steps, told: threading.Event, trigger) -> None:
+    """`train --run` stands still until the loop sends `train --cancel`, after `trigger` runs;
+    then it reports the cancel's stop."""
+
+    def train(argv, cwd):
+        if argv[1] == "--run":
+            trigger(cwd)
+            assert told.wait(10), "the loop never cancelled the train"
+        if argv[1] == "--cancel":
+            told.set()
+
+    steps.hooks["train"] = train
+    real_reply = steps.reply
+
+    def reply(argv, cwd):
+        if argv[:2] == ["train", "--run"]:
+            stopped = {"next": "cancel", "reason": "cancelled by train --cancel"}
+            return {"landed": [], "ejected": [], "stopped": stopped}
+        return real_reply(argv, cwd)
+
+    steps.reply = reply
+
+
+@pytest.mark.parametrize("cause", ["usd", "hours", "cancel"])
+def test_a_budget_or_cancel_reached_mid_train_stops_it_once(
+    tmp_path, capsys, monkeypatch, cause
+) -> None:
+    """729 (2026-12-30-52): while only the train runs, the loop wakes every `PARK_SLICE` and
+    reads the cancel file and the budgets: the dollar cap, the hours or a cancel reached mid-train
+    sends one `train --cancel`; the run's reason is the real one, and a budget's stop is no
+    cancel: each unlanded change names the budget."""
+    monkeypatch.setattr(ap, "PARK_SLICE", 0.05)
+    root = _repo(tmp_path)
+    steps = Steps(root, monkeypatch, {S1: _draft("keep-drafts")}, [[S1], []])
+    steps.items = SEEDS[:1]
+    told = threading.Event()
+    later = {"s": 0.0}
+    real_now = ap._now
+    monkeypatch.setattr(ap, "_now", lambda: real_now() + timedelta(seconds=later["s"]))
+
+    def trigger(cwd):
+        if cause == "usd":
+            name = steps.batch[0]
+            tree = root / ".claude" / "worktrees" / name
+            _costs(tree / ".sdlc" / "work" / name, 80.0)
+        elif cause == "hours":
+            later["s"] = 5 * 3600
+        else:
+            (_common(root) / ap.AUTOPILOT_CANCEL).write_text("cancel\n", encoding="utf-8")
+
+    _stalled_train(steps, told, trigger)
+    _begin(root, capsys)
+    code, out = _loop(root, capsys)
+    assert code == 0, out
+    assert len(steps.ran("train", "--cancel")) == 1, steps.log
+    want = {"usd": "the run cost $80", "hours": "hours are spent", "cancel": "cancelled"}[cause]
+    assert want in out["reason"], out
+    name, mine, _ = _only(root)
+    assert mine["place"] == "held" and not out["landed"], mine
+    state = ap.read_state(root)
+    if cause != "cancel":
+        assert state["cancel"] is False
+        assert want in mine["why"], mine
+
+
+def test_a_cancelled_train_with_a_proposal_is_left_under_way(tmp_path, monkeypatch) -> None:
+    """729: where a change is already proposed, a train the loop cancelled is left under way, its
+    changes `proposed`, never stopped with `train --stop`."""
+    a, b = "001-aa", "002-bb"
+    pr = {"change": a, "number": 7, "url": "https://github.com/o/r/pull/7"}
+    out = {"landed": [], "proposed": [pr],
+           "stopped": {"next": "cancel", "reason": "cancelled by train --cancel"}}  # fmt: skip
+    ran: list[list[str]] = []
+
+    def step(main, argv, cwd):
+        ran.append(list(argv))
+        return {"argv": list(argv), "code": 0, "out": out, "said": ""}
+
+    monkeypatch.setattr(ap, "run_step", step)
+    got = ap.train_ran(tmp_path, [a, b])
+    assert ["train", "--stop"] not in ran and not got["held"], (ran, got)
+    assert got["proposed"] == {a: {"number": 7, "url": pr["url"]}, b: {}}, got
+    assert not got["cancelled"], got
+
+
+def test_a_spent_budget_never_reads_the_proposed_train_again(tmp_path, monkeypatch) -> None:
+    """729: once a budget is spent, the loop doesn't run the train left waiting again."""
+    a = "001-aa"
+    state = {"id": "r1", "started": ap._stamp(), "planned_out": "spent",
+             "changes": {a: {"place": "proposed", "worktree": str(tmp_path)}},
+             "config": {**ap.CONFIG, "land_batch": 1}}  # fmt: skip
+    monkeypatch.setattr(ap, "spent", lambda main, state: ["the run cost $30, its cap $20"])
+    monkeypatch.setattr(ap, "hard_stops", lambda main, state: ["the run cost $30, its cap $20"])
+    assert "train" not in dict(ap.starts(tmp_path, state, {}, []))
+
+
+def _a_train(root: Path, by: str, order: list[str]) -> None:
+    factory.train.write_train(root, {"base": "main", "by": by, "order": order,
+                                     "changes": {n: {} for n in order}})  # fmt: skip
+
+
+def _ready_state(tmp_path: Path, names: list[str]) -> dict:
+    return {"id": "r1", "started": ap._stamp(), "planned_out": "the plan is spent",
+            "bounds": {"usd": 50.0, "hours": 4.0}, "calls": [], "waves": [],
+            "changes": {n: {"name": n, "place": "ready", "worktree": str(tmp_path / n)}
+                        for n in names},
+            "config": {**ap.CONFIG, "land_batch": 3, "debt_weights": dict(ap.DEBT_WEIGHTS),
+                       "risk_weights": dict(ap.RISK_WEIGHTS)}}  # fmt: skip
+
+
+def _resumed(tmp_path: Path, monkeypatch, check: dict) -> tuple[list[list[str]], dict, dict]:
+    """The run's own train over 001 (landed before the crash) and 002 (live), resumed with
+    `check` as `land-check`'s reply: the commands run, the landing got and the state."""
+    root = _repo(tmp_path)
+    a, b = "001-aa", "002-bb"
+    _a_train(root, "autopilot", [a, b])
+    state = _ready_state(tmp_path, [a, b])
+    monkeypatch.setattr(factory.landing, "accept_due", lambda tree, folder, checks: True)
+    monkeypatch.setattr(factory.train, "train_live", lambda train: [b])
+    ran: list[list[str]] = []
+
+    def step(main, argv, cwd):
+        ran.append(list(argv))
+        out = {"landed": [a, b]} if argv[:2] == ["train", "--run"] else {"verdict": "PASS"}
+        out = check if argv[0] == "land-check" else out
+        return {"argv": list(argv), "code": 0, "out": out, "said": ""}
+
+    monkeypatch.setattr(ap, "run_step", step)
+    found = dict(ap.starts(root, state, {}, []))
+    return ran, found["train"](), state
+
+
+def test_the_runs_own_train_still_there_is_run_again(tmp_path, monkeypatch) -> None:
+    """729 (2026-12-30-53, D3): a train begun by autopilot of this run's own changes, with no loop
+    running, is run again: `land-check` on its live changes first, its signal kinds kept for
+    change risk, then the checks still due, then `train --run`, never `--begin`."""
+    pairs = [{"change": "002-bb", "signals": ["it is big"], "signal_kinds": ["size"]}]
+    ran, got, _ = _resumed(tmp_path, monkeypatch, {"batch": pairs, "excluded": []})
+    assert ran == [["land-check", "002"], ["accept", "002"], ["train", "--run"]], ran
+    assert got["landed"] == ["001-aa", "002-bb"] and not got["held"], got
+    assert got["kinds"]["002-bb"] == [("size", "it is big")], got
+
+
+@pytest.mark.parametrize("why", ["person", "excluded", "absent"])
+def test_a_resumed_train_land_check_would_hold_is_stopped(tmp_path, monkeypatch, why) -> None:
+    """729 D3: where `land-check` would now hold a change in the resumed train (a person's step
+    here, or one it excludes or no longer lists), the loop sends `train --stop`, so the changes
+    go back, and holds that change in `land-check`'s words; nothing runs or lands."""
+    entry = {"change": "002-bb", "signals": ["R4: run it"], "signal_kinds": ["person"]}
+    check = {
+        "person": {"batch": [entry], "excluded": []},
+        "excluded": {"batch": [], "excluded": [{"change": "002-bb", "excluded": ["no decision"]}]},
+        "absent": {"batch": [], "excluded": []},
+    }[why]
+    ran, got, _ = _resumed(tmp_path, monkeypatch, check)
+    assert ran == [["land-check", "002"], ["train", "--stop"]], ran
+    said = {"person": "a person's step is in it", "excluded": "land-check excludes it: no decision",
+            "absent": "land-check no longer lists it"}[why]  # fmt: skip
+    assert said in got["held"]["002-bb"] and not got["landed"], got
+
+
+@pytest.mark.parametrize("by", ["autopilot", "person"])
+def test_a_train_moving_holds_nothing_and_begins_nothing(tmp_path, monkeypatch, by) -> None:
+    """729: a train under way with a loop running, the run's own or another's: nothing begins,
+    the changes stay `ready`, and the run looks again later."""
+    root = _repo(tmp_path)
+    a = "001-aa"
+    _a_train(root, by, [a] if by == "autopilot" else ["009-theirs"])
+    monkeypatch.setattr(factory.train, "train_running", lambda main: True)
+    state = _ready_state(tmp_path, [a])
+    assert "train" not in dict(ap.starts(root, state, {}, []))
+    assert state["changes"][a]["place"] == "ready"
+    assert state["train_there"]["moving"] is True
+
+
+def test_a_train_standing_still_ends_the_run_naming_it(tmp_path, capsys, monkeypatch) -> None:
+    """729: another's train moving is waited out as a park is; once it stands still, with nothing
+    else to do, the run ends naming it and `/sdlc-factory:land`, its changes left `ready`."""
+    root = _repo(tmp_path)
+    steps = Steps(root, monkeypatch, {S1: _draft("keep-drafts")}, [[S1], []])
+    steps.items = SEEDS[:1]
+    _a_train(root, "person", ["009-theirs"])
+    _begin(root, capsys)
+    probes = iter([True, True])
+    monkeypatch.setattr(factory.train, "train_running", lambda main: next(probes, False))
+    paused: list[float] = []
+    monkeypatch.setattr(ap, "_pause", lambda s: paused.append(s))
+    code, out = _loop(root, capsys)
+    assert code == 0, out
+    assert "009-theirs" in out["reason"] and "/sdlc-factory:land" in out["reason"], out
+    assert paused and not steps.ran("train") and not steps.ran("land-check"), steps.log
+    name, mine, _ = _only(root)
+    assert mine["place"] == "ready", mine
+
+
+def test_a_change_landed_during_a_crash_counts_as_landed(tmp_path, monkeypatch) -> None:
+    """729: a `ready` change whose `Close` commit is on the base branch is placed `landed` before
+    any landing, and no train begins for it."""
+    root = _repo(tmp_path)
+    a = "001-aa"
+    _landed_on_main(root, a, 4.0)
+    monkeypatch.setattr(ap, "pushed", lambda main, name: False)
+    state = _ready_state(tmp_path, [a])
+    assert "train" not in dict(ap.starts(root, state, {}, []))
+    assert state["changes"][a]["place"] == "landed" and state["changes"][a]["usd"] == 4.0
+
+
+def test_cancel_ends_a_crashed_run_and_begin_then_works(tmp_path, capsys, monkeypatch) -> None:
+    """729 (2026-12-30-54): with no loop holding the lock and a run with no end, `--cancel` ends
+    it as cancelled, with its summary, naming the train it left and the two ways on; `--begin`
+    then works. With no unfinished run it refuses as before."""
+    root = _repo(tmp_path)
+    Steps(root, monkeypatch, {S1: _draft("keep-drafts")}, [[S1], []])
+    _begin(root, capsys)
+    _a_train(root, "autopilot", ["001-aa"])
+    code, out = _run(capsys, ap.cmd_autopilot, root, "cancel")
+    assert code == 0 and out["state"] == "ended", out
+    assert out["reason"].startswith("cancelled"), out
+    assert (root / out["summary"]).is_file()
+    said = json.dumps(out["train"])
+    assert "001-aa" in said and "/sdlc-factory:land" in said and "train --stop" in said, out
+    assert factory.read_train(root) is not None, "the train is left as it was"
+    assert ap.read_state(root)["ended"]["reason"].startswith("cancelled")
+    # D5: an ended run is never run again, so the train it left is never taken as its own.
+    code, out = _loop(root, capsys)
+    assert code == 1 and "--begin" in out["refusals"][0], out
+    assert factory.read_train(root) is not None
+    _begin(root, capsys)
+    ap.end_run(root, ap.read_state(root))
+    capsys.readouterr()
+    code, out = _run(capsys, ap.cmd_autopilot, root, "cancel")
+    assert code == 1 and "no autopilot --run" in out["refusals"][0], out
+
+
+def test_the_preview_warns_of_a_train_under_way(tmp_path, capsys, fake_sdlc, no_env) -> None:
+    """729: `--preview` warns while a train is under way, for the person to finish first."""
+    root = _change(tmp_path)
+    _on_main(root, ENABLED)
+    _a_train(root, "person", ["009-theirs"])
+    code, out = _run(capsys, ap.cmd_autopilot, root, "preview", None, ["drafts"], 20.0, 6.0, 1)
+    assert code == 0, out
+    assert any("009-theirs" in w and "/sdlc-factory:land" in w for w in out["warnings"]), out

@@ -1,0 +1,5 @@
+plugins/factory/README.md
+plugins/factory/scripts/autopilot.py
+plugins/factory/skills/autopilot/SKILL.md
+tests/test_autopilot.py
+tests/test_train_lifecycle.py

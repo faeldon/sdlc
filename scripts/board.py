@@ -480,17 +480,22 @@ def autopilot_band(home: Path, now: float) -> dict | None:
 
 def _autopilot_running(home: Path, state: dict, now: float) -> dict:
     """A live run's figures: its time against `bounds.hours`, its cost against `bounds.usd` (the
-    run's own sessions and each change it opened, as `run_usd()` sums them), its two budgets,
-    the wave under way, what it opened, built, landed and parked, and the calls it made."""
+    run's own sessions and each change it opened, as `run_usd()` sums them: a change's folder,
+    never below the figure its entry kept, 729), its two budgets, the wave under way, what it
+    opened, built, landed and parked, and the calls it made."""
     records = sdlc.run_records
+
+    def usd_of(folder: Path) -> float:
+        return (records.cost(folder) or {"usd": 0.0})["usd"] if folder.is_dir() else 0.0
+
     bounds, changes = state["bounds"], state["changes"]
     used = max(0.0, (now - _since(state["started"])) / 3600)
     limit = bounds.get("hours") if isinstance(bounds.get("hours"), int | float) else None
-    folders = [home / records.REPORTS / "autopilot" / state["id"]]
+    usd = usd_of(home / records.REPORTS / "autopilot" / state["id"])
     for mine in changes.values():
         tree = Path(mine["worktree"])
-        folders.append(tree / sdlc.work_rel(tree) / mine["name"])
-    usd = sum((records.cost(f) or {"usd": 0.0})["usd"] for f in folders if f.is_dir())
+        kept = mine.get("usd") if isinstance(mine.get("usd"), int | float) else 0.0
+        usd += max(usd_of(tree / sdlc.work_rel(tree) / mine["name"]), kept)
     debt, risk = records.review_debt(state), records.change_risk(state)
     places = [m["place"] for m in changes.values()]
     return {

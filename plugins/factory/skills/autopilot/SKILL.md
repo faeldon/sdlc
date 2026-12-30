@@ -27,7 +27,8 @@ and `/sdlc-factory:land` ask as they always did.
 
 **The script is the scheduler, never this session.** `factory.py autopilot --run` holds the queue,
 the waves, the dependencies, the budgets and the off switch, with its state in the git common dir,
-so a closed terminal or a compacted session loses nothing and a rerun resumes it. Each judgment
+so a closed terminal or a compacted session loses nothing and a rerun resumes a run that hasn't
+ended. Each judgment
 goes to a fresh agent session with no Write, whose reply the script files and checks: the planner
 plans the next wave toward the goal, the intent-writer drafts a seed's intent, and the build's own agents (the
 spec-writer, the builder, the reviewers, the arbiter, the approver) run as `/sdlc-factory:build`
@@ -63,7 +64,9 @@ a model (review debt, its unreviewed calls weighted by kind, and change risk, ea
 signals, weighed more when pushed and when stacked), their weights and limits read from the base
 branch's `.sdlc/factory.toml`; and the register running out of compelling seeds. Once a budget is
 spent nothing new starts and what is in flight is taken on to `stage: test` and left there
-unlanded; once the dollars or the hours are spent, no agent session starts at all. Then it writes
+unlanded; once the dollars or the hours are spent, no agent session starts at all. The dollars
+count every change it opened, a landed one's landing included, and a train under way when a
+budget runs out, or when you cancel, stops after its step in flight. Then it writes
 `.sdlc/reports/autopilot/<started>/summary.md`: how long it ran and what it cost, its goal and its
 plans, what landed, what is mid-build and where, what is held and why, the seeds it left for you,
 every call it made, each budget and what spent it, the risks to weigh, and whether the register
@@ -81,11 +84,19 @@ with `land.auto` off, autopilot refuses to begin, since it would land by another
 `--summary` that refuses has no run to summarise; one that prints `running: true` means a run is
 under way: show its summary (what landed, what is in flight, what is held, the calls made, each
 budget) and offer to stop it, which writes only the cancel file the loop reads between steps, as
-`train --cancel` does, and is no approval of anything:
+`train --cancel` does, and is no approval of anything. One that prints `running: false` with no
+`ended` is a run whose loop stopped, a crash: the same `--cancel` ends it as cancelled, writing its
+summary, and names any train it left, with `/sdlc-factory:land` and `train --stop` as the ways on;
+it starts, stops and lands nothing itself:
 
 ```bash
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py autopilot --cancel
 ```
+
+When its output has a `train`, tell the person, in your reply, which train was left (its `order`,
+and who began it) and its two ways on, its `ways_on`: `/sdlc-factory:land` finishes it, or
+`train --stop` puts every change not landed back. The run it ended is never run again: `--run`
+refuses an ended run, and a new run is a new `--begin` behind this skill's question.
 
 Then stop: one run at a time.
 

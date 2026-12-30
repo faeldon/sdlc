@@ -11598,10 +11598,16 @@ def run_cost(folder: Path) -> dict:
     the sessions that reported no cost and the lines that don't parse, which are skipped. Read as
     bytes, so a line holding a byte that won't decode is one that doesn't parse (401)."""
     path = folder / run_records.COSTS
+    return costs_of(path.read_bytes() if path.is_file() else b"")
+
+
+def costs_of(data: bytes) -> dict:
+    """`run_cost()` of a `runs/costs.jsonl` held as `data`, wherever it was read from: a folder,
+    or a commit's copy of one (729)."""
     last: dict[str, dict] = {}
     tokens = dict.fromkeys(USAGE_FIELDS, 0)
     runs = unknown = 0
-    for line in path.read_bytes().splitlines() if path.is_file() else []:
+    for line in data.splitlines():
         try:
             row = json.loads(line)
         except ValueError:

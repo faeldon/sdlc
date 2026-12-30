@@ -1934,11 +1934,12 @@ yes it begins the run (`factory.py autopilot --begin`, which fixes the goal, the
 ranking and the base branch's `[autopilot]` in `sdlc-factory-autopilot.json` in the git common
 dir) and starts its loop
 in the background (`autopilot --run`, under `sdlc-factory-autopilot-run.lock`). The script is the
-scheduler: a closed terminal or a compacted session loses nothing, and a rerun of `--run` resumes.
+scheduler: a closed terminal or a compacted session loses nothing, and a rerun of `--run` resumes
+a run that hasn't ended; one that has, a cancelled one included, it refuses, naming `--begin`.
 
 Each pass of the loop reads the off switch (`autopilot --cancel` writes
 `sdlc-factory-autopilot.cancel`, read between steps), the clock, the dollars spent and both
-budgets; takes one step for each change in flight, at most `parallel` at once, each as a
+budgets, and while a train runs it wakes at least every `PARK_SLICE` seconds to read them; takes one step for each change in flight, at most `parallel` at once, each as a
 subprocess of `factory.py`: `verdicts`' next step, through the same commands the build skill runs
 (`AUTOPILOT_STEPS`), a change waiting at `stage: plan` until every change it `depends_on` has its
 `Close` commit, a Tier 2's spec drafted and copied (`write-spec --by autopilot`); asks the planner
@@ -1961,6 +1962,16 @@ requests, and a train stopped at `wait` is no stop: each change it proposed is p
 with its pull request, the run builds on, reads the train again at most once in `MERGE_EVERY` and
 begins no other train while it waits. At its end the train is left under way, and the summary
 names each proposed change with its pull request and `/sdlc-factory:land` as the way on.
+Before it lands a batch it reads the train already under way, if any. The run's own (begun by
+autopilot, every change in it one this run opened), standing still as a crash leaves it, is run
+again: `land-check` on its live changes first, then its acceptance checks still due, then `train
+--run`, their signal kinds counted towards change risk. One `land-check` would now hold, or no
+longer lists, stops it with `train --stop` and is held in `land-check`'s words. Any other, or one a `train --run` is
+moving, begins nothing and holds nothing: the ready changes wait, the run looks again on a later
+pass, sleeping as for a parked change when nothing else runs, and once another's train stands
+still with nothing else to do the run ends naming it, `/sdlc-factory:land` the way on. A ready
+change whose `Close` commit is already on the base branch is counted landed. `--preview` warns
+while a train is under way.
 
 **No WAIT stops it, and none of its calls is yours.** An open default is answered as its default,
 a blocking call with its raiser's first option (`answer --by autopilot`), each
@@ -2056,7 +2067,16 @@ a move the hold couldn't make is retried as the run ends.
 (`[autopilot.risk_weights]`, from `land-check`'s `signal_kinds`), times `pushed` and `stacked`.
 Once either reaches its limit nothing new starts (no wave, no intent, no train) and what is in
 flight is taken on to `stage: test` and left there unlanded; once the dollar cap or the hours are
-spent, no agent session starts at all. `--begin` keeps a digest of every file of the code the
+spent, no agent session starts at all. The dollars are each change's `runs/costs.jsonl`, kept in
+the run's state as last read, and once it lands read again from its own commit, its landing agents'
+included, so a change whose folder its close removed still counts. A budget, the dollars or the
+hours spent while a train runs, or a cancel, sends `train --cancel` once: the train stops after its
+step in flight, its unlanded changes put back at `stage: test` and held naming the budget, and the
+run never runs it again; where a change in it is already proposed, it is left under way instead,
+never `train --stop`. A budget's stop is no cancel, so builds in flight still reach `stage: test`.
+`--cancel` with no loop running ends a run its loop left unfinished, a crash, as a cancelled one
+with its summary, and names any train it left, with `/sdlc-factory:land` and `train --stop` as the
+ways on; `--begin` then works. `--begin` keeps a digest of every file of the code the
 run runs, wherever the plugin is read from, and the loop ends the run, starting nothing more, once
 one differs (a landing by hand, an edit, a `claude plugin update`): one run never mixes versions.
 The run ends then, or when no candidate is left, or on a

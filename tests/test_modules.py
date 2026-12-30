@@ -3205,13 +3205,20 @@ def test_preview_cut_keeps_forty_lines(script: Path) -> None:
 
 def test_the_bands_figures_are_autopilots(tmp_path) -> None:
     """245 R13: the board's dollars are autopilot's own: `cost()` summed over the run's folder
-    and its changes' is `run_usd()`."""
+    and its changes' is `run_usd()`, and the board's band gives the same; a landed change whose
+    folder is gone counts the figure its entry kept (729)."""
     records = _load("run_records_band", RECORDS_PY)
     factory = _load("factory_band_theirs", FACTORY_PY)
+    sdlc = _load("sdlc_band_theirs", SDLC_PY)
     main = tmp_path / "main"
-    run = {"id": "20261204T010000Z", "changes": {
-        "040-a": {"name": "040-a", "worktree": str(tmp_path / "t" / "040-a")},
-        "041-b": {"name": "041-b", "worktree": str(tmp_path / "t" / "041-b")},
+    run = {"id": "20261204T010000Z", "started": "2026-12-04T01:00:00Z", "bounds": {"usd": 9},
+           "waves": [], "calls": [],
+           "config": {"debt": 40, "risk": 30, "debt_weights": {}, "risk_weights": {}},
+           "changes": {
+        "040-a": {"name": "040-a", "worktree": str(tmp_path / "t" / "040-a"), "place": "ready"},
+        "041-b": {"name": "041-b", "worktree": str(tmp_path / "t" / "041-b"), "place": "ready"},
+        "042-c": {"name": "042-c", "worktree": str(tmp_path / "t" / "042-c"), "usd": 4.0,
+                  "place": "landed"},
     }}  # fmt: skip
     rows = [(main / records.REPORTS / "autopilot" / run["id"], [0.5, 1.0]),
             (tmp_path / "t" / "040-a" / ".sdlc" / "work" / "040-a", [2.25])]  # fmt: skip
@@ -3224,8 +3231,10 @@ def test_the_bands_figures_are_autopilots(tmp_path) -> None:
     folders = [main / records.REPORTS / "autopilot" / run["id"]] + [
         Path(m["worktree"]) / ".sdlc" / "work" / m["name"] for m in run["changes"].values()
     ]
-    ours = round(sum((records.cost(f) or {"usd": 0.0})["usd"] for f in folders), 4)
-    assert ours == factory.autopilot.run_usd(main, run) == 3.75
+    ours = round(sum((records.cost(f) or {"usd": 0.0})["usd"] for f in folders), 4) + 4.0
+    assert ours == factory.autopilot.run_usd(main, run) == 7.75
+    band = sdlc._load_board()._autopilot_running(main, run, 0.0)
+    assert band["usd"]["spent"] == ours, band
 
 
 def test_autopilot_note_line_copy_matches(tmp_path) -> None:

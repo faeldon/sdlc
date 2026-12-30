@@ -783,6 +783,9 @@ TRAIN_READERS = {
         lambda root, run: factory.train.RUN_UNDER_WAY in _bounds(root),
         {None: False, "under way": False, "running": True}),
     "factory._record_land": (lambda root, run: _placed(root), TREE_STATES),
+    "autopilot.train_there": (
+        lambda root, run: (factory.autopilot.train_there(root, {"changes": {}}) or {}).get(
+            "moving"), {None: None, "under way": False, "running": True}),
 }  # fmt: skip
 
 
@@ -834,6 +837,11 @@ PASSES_ON = {
     "`joined=` (604), deciding nothing by its state",
     "landing.red_at_landing": "reads the train's gate entries for the change, whether one read "
     "red at landing (651 R1), deciding nothing by its state",
+    "autopilot.preview": "warns of a train under way (729), deciding nothing by its state",
+    "autopilot.end_stopped": "names the train a crashed run left, with its ways on (729), "
+    "touching nothing",
+    "autopilot.resume_train": "the run's own train, which `train_there()` found standing still, "
+    "its live changes' `land-check` (D3), checks and `train --run`, or `train --stop` (729)",
 }
 # The train's own steps, each on a train it was handed: they choose or take its next step, record
 # it, or read the gates under it. A schedule from many inputs, not a lifecycle's state.

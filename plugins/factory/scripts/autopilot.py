@@ -5,7 +5,8 @@ and writes nothing but the ignored `.sdlc/reports/` a ranking goes in (520); `--
 the run's bounds, the ranking the preview showed (`RANKING_FILE`, the supervisor's draft, taken by
 its hash and removed, 513) and the base branch's `[autopilot]` in `AUTOPILOT_STATE`, in the git
 common dir, never in a tree; `--run`, the loop, under `run_records.AUTOPILOT_RUN_LOCK`; `--cancel`,
-which writes `AUTOPILOT_CANCEL`, read between steps; and `--summary`, read-only. This repo lists the
+which writes `AUTOPILOT_CANCEL`, read between steps, or ends a run no loop holds
+(`end_stopped()`, 729); and `--summary`, read-only. This repo lists the
 file in `[review] sensitive` beside `landing.py`.
 
 The loop is this script, never an agent. Each judgment goes to a fresh agent session with no
@@ -54,6 +55,10 @@ AUTOPILOT_CANCEL = "sdlc-factory-autopilot.cancel"
 
 
 UNDER_WAY = "an autopilot --run is under way"
+
+
+# Why `--run` refuses a run that has ended (729 D5).
+ENDED_RUN = "the autopilot run has ended: --begin a new one, behind its own question"
 
 
 # The base branch's `[autopilot]` (R28), fixed in the state at `--begin`: off until a host turns
@@ -725,14 +730,39 @@ def alternatives(ranked: list[dict], chosen: str) -> list[dict]:
 
 
 def run_usd(main: Path, state: dict) -> float:
-    """What the run cost: each change it opened's `runs/costs.jsonl`, and its own sessions'."""
+    """What the run cost: its own sessions', and each change it opened's (`change_usd()`)."""
     total = factory.run_cost(run_path(main, state))["usd"]
-    for mine in (state.get("changes") or {}).values():
-        tree = Path(mine["worktree"])
-        folder = tree / factory.work_rel(tree) / mine["name"]
-        if folder.is_dir():
-            total += factory.run_cost(folder)["usd"]
+    for name, mine in (state.get("changes") or {}).items():
+        total += change_usd(mine, name)
     return round(total, 4)
+
+
+def change_usd(mine: dict, name: str | None = None) -> float:
+    """A change's cost: its `runs/costs.jsonl` while its folder stands, never below the figure
+    kept in its entry (`usd`, 729), which is all a landed change's removed folder leaves. A
+    state written before 729 keeps none: a folder gone counts nothing."""
+    tree = Path(mine["worktree"])
+    folder = tree / factory.work_rel(tree) / (name or mine["name"])
+    read = factory.run_cost(folder)["usd"] if folder.is_dir() else 0.0
+    return max(read, mine.get("usd") or 0.0)
+
+
+def keep_costs(state: dict) -> None:
+    """Each change's cost as last read, kept in its entry, each pass of the loop (729)."""
+    for name, mine in (state.get("changes") or {}).items():
+        mine["usd"] = round(change_usd(mine, name), 4)
+
+
+def landed_usd(main: Path, name: str) -> float:
+    """What landed change `name` cost, read from `runs/costs.jsonl` at its own commit, the
+    `Close` commit's parent, which holds its landing agents' runs too (729); 0 when none."""
+    base = factory._base(main)
+    rec = factory.closes(main, base)[0].get(name) if base else None
+    if not rec:
+        return 0.0
+    rel = f"{factory.work_rel(main)}/{name}/{factory.run_records.COSTS.as_posix()}"
+    text = factory._git(main, "show", f"{rec['commit']}:{rel}")
+    return factory.costs_of(text.encode("utf-8"))["usd"] if text else 0.0
 
 
 def spent(main: Path, state: dict) -> list[str]:
@@ -1514,34 +1544,19 @@ CHECKS_TIMED_OUT = "its acceptance checks timed out"
 CHECKS_FAILED = "its acceptance checks didn't pass"
 
 
-def land_batch(main: Path, state: dict, names: list[str]) -> dict:
-    """Land `names` as a train by autopilot: a change whose acceptance checks' newest attempt on
-    the build as it stands ran out of time is held first, never run again (529 R13): only the
-    person weighs another run. Then
-    `land-check` (a change it excludes, or one with skills' cases in scope, a person's step,
-    a signal from the host's probe, 365 R10, a config of its own that sets what a close runs,
-    a `commands` signal, 452 R10, or what the build doesn't follow yet, an `unbuilt` signal,
-    456 R27, held), then `train --begin --by autopilot`, and after it, never before, the checks
-    `--begin`'s `accept` names as still to run on the trees as brought up (`accept_checks()`,
-    635), then `train --run`; a train stop the loop can't take is ended with `train --stop`, which
-    puts every change not landed back, and those are held."""
-    held, results, kinds = {}, [], {}
-    for name in names:
-        tree = Path(state["changes"][name]["worktree"])
-        folder = tree / factory.work_rel(tree) / name
-        last = factory.landing._accept_last(tree, folder) or {}
-        if last.get("timed_out") and factory.landing._checks_now(folder, tree)[0]:
-            held[name] = CHECKS_TIMED_OUT
-    left = [n for n in names if n not in held]
-    if not left:
-        return {"held": held, "landed": [], "results": results, "kinds": kinds}
+def land_checked(main: Path, left: list[str], held: dict, results: list, kinds: dict) -> list[str]:
+    """`land-check` on `left`, read: each change it excludes, or whose signals only the person
+    may land past (skills' cases, a person's step, the probe, `commands`, `unbuilt`), into `held`
+    in its words; each one's signal kinds into `kinds`; the result into `results`. The rest of
+    `left`, which may land, in `land-check`'s order. `land_batch()` reads it before a train
+    begins, and `resume_train()` before a train it left runs again (729 D3)."""
     ids = [n.split("-")[0] for n in left]
     check = run_step(main, ["land-check", *ids], main)
     results.append(check)
     out = check["out"] or {}
     for entry in out.get("excluded") or []:
         held[entry["change"]] = "land-check excludes it: " + "; ".join(entry.get("excluded") or [])
-    batch = []
+    batch: list[str] = []
     for entry in out.get("batch") or []:
         pairs = list(zip(entry.get("signal_kinds") or [], entry.get("signals") or [], strict=False))
         kinds[entry["change"]] = pairs
@@ -1564,6 +1579,31 @@ def land_batch(main: Path, state: dict, names: list[str]) -> dict:
             )
         elif entry["change"] in left:
             batch.append(entry["change"])
+    return batch
+
+
+def land_batch(main: Path, state: dict, names: list[str]) -> dict:
+    """Land `names` as a train by autopilot: a change whose acceptance checks' newest attempt on
+    the build as it stands ran out of time is held first, never run again (529 R13): only the
+    person weighs another run. Then
+    `land-check` (a change it excludes, or one with skills' cases in scope, a person's step,
+    a signal from the host's probe, 365 R10, a config of its own that sets what a close runs,
+    a `commands` signal, 452 R10, or what the build doesn't follow yet, an `unbuilt` signal,
+    456 R27, held), then `train --begin --by autopilot`, and after it, never before, the checks
+    `--begin`'s `accept` names as still to run on the trees as brought up (`accept_checks()`,
+    635), then `train --run`; a train stop the loop can't take is ended with `train --stop`, which
+    puts every change not landed back, and those are held."""
+    held, results, kinds = {}, [], {}
+    for name in names:
+        tree = Path(state["changes"][name]["worktree"])
+        folder = tree / factory.work_rel(tree) / name
+        last = factory.landing._accept_last(tree, folder) or {}
+        if last.get("timed_out") and factory.landing._checks_now(folder, tree)[0]:
+            held[name] = CHECKS_TIMED_OUT
+    left = [n for n in names if n not in held]
+    if not left:
+        return {"held": held, "landed": [], "results": results, "kinds": kinds}
+    batch = land_checked(main, left, held, results, kinds)
     if not batch:
         return {"held": held, "landed": [], "results": results, "kinds": kinds}
     begin = run_step(main, ["train", "--begin", *[n.split("-")[0] for n in batch], "--by",
@@ -1572,13 +1612,75 @@ def land_batch(main: Path, state: dict, names: list[str]) -> dict:
     if why := _failed(begin):
         return {"held": {**held, **dict.fromkeys(batch, f"train --begin: {why}")},
                 "landed": [], "results": results, "kinds": kinds}  # fmt: skip
-    if stopped := accept_checks(main, state, batch, (begin["out"] or {}).get("accept") or [],
-                                held, results):  # fmt: skip
+    due = (begin["out"] or {}).get("accept") or []
+    return _land_train(main, state, batch, due, held, results, kinds)
+
+
+def _land_train(
+    main: Path, state: dict, batch: list[str], due: list[str], held: dict, results: list,
+    kinds: dict,
+) -> dict:  # fmt: skip
+    """The train under way over `batch`, from its acceptance checks still `due` on: those run
+    (`accept_checks()`), then `train --run` (`train_ran()`); an eject refused stops the train."""
+    if stopped := accept_checks(main, state, batch, due, held, results):
         results.append(run_step(main, list(TRAIN_COMMANDS["stop"]), main))
         for name in batch:
             held.setdefault(name, f"the train stopped at {stopped}")
         return {"held": held, "landed": [], "results": results, "kinds": kinds}
     return train_ran(main, batch, held, results, kinds)
+
+
+def train_there(main: Path, state: dict) -> dict | None:
+    """The train under way before the loop lands a batch (729), or None: its `order`, who began
+    it, whether it is the run's `own` (begun by autopilot, every change in it one this run
+    opened) and whether a `train --run` is `moving` it now."""
+    train = factory.read_train(main)
+    if train is None:
+        return None
+    order = [str(n) for n in train["order"]]
+    own = train.get("by") == "autopilot" and all(n in state["changes"] for n in order)
+    return {"order": order, "by": train.get("by"), "own": own,
+            "moving": factory.train.train_running(main)}  # fmt: skip
+
+
+def train_there_said(there: dict) -> str:
+    """The run's end on a train under way that isn't its own and stands still (729)."""
+    return (f"a train of {', '.join(there['order'])}, begun by {there['by']}, is under way and "
+            "standing still: autopilot begins no train past it; /sdlc-factory:land finishes it, "
+            "or train --stop puts it back")  # fmt: skip
+
+
+def resume_train(main: Path, state: dict) -> dict:
+    """The run's own train, still there with no loop running, as a run that stopped mid-landing
+    leaves it (729): `land-check` again on its live changes first (`land_checked()`, D3), since
+    hours may have passed since `--begin`'s. One it would now hold, or no longer lists, stops
+    the train (`train --stop`, which puts every change not landed back) and is held in its
+    words, the rest left to a later batch; otherwise its signal kinds count towards change
+    risk, the acceptance checks still due on it run, as after `--begin`, then `train --run`. A
+    train gone meanwhile lands nothing here: the next pass reads what its closes left."""
+    held, results = {}, []
+    train = factory.read_train(main)
+    if train is None:
+        return {"held": held, "landed": [], "results": results, "kinds": {}}
+    batch = [n for n in train["order"] if n in state["changes"]]
+    kinds = {n: state["changes"][n].get("signals") or [] for n in batch}
+    live = [n for n in factory.train.train_live(train) if n in batch]
+    if live:
+        may = land_checked(main, live, held, results, kinds)
+        for name in live:
+            if name not in may:
+                held.setdefault(name, "land-check no longer lists it as ready to land")
+    if held:
+        results.append(run_step(main, list(TRAIN_COMMANDS["stop"]), main))
+        return {"held": held, "landed": [], "results": results, "kinds": kinds}
+    due = []
+    for name in live:
+        tree = Path(state["changes"][name]["worktree"])
+        folder = tree / factory.work_rel(tree) / name
+        checks = (train["changes"].get(name) or {}).get("checks") or []
+        if factory.landing.accept_due(tree, folder, checks):
+            due.append(name)
+    return _land_train(main, state, batch, due, held, results, kinds)
 
 
 def accept_checks(
@@ -1630,7 +1732,11 @@ def train_ran(
     stopped = run_out.get("stopped")
     prs = {p["change"]: p for p in run_out.get("proposed") or []}
     proposed: dict[str, dict] = {}
-    if stopped and not ran["code"] and stopped.get("waiting"):
+    put_back: list[str] = []
+    # A cancel the loop sent, with a change already proposed, leaves the train under way, as at
+    # a run's end (729): never `train --stop`, which would withdraw what GitHub holds.
+    waits = stopped and not ran["code"] and stopped.get("waiting")
+    if waits or stopped and stopped.get("next") == "cancel" and prs:
         for name in batch:
             if name not in landed and name not in held:
                 pr = prs.get(name)
@@ -1644,8 +1750,9 @@ def train_ran(
         for name in batch:
             if name not in landed and name not in held:
                 held[name] = f"the train stopped at {stopped.get('next')}: {stopped.get('reason')}"
+                put_back.append(name)
     got = {"held": held, "landed": landed, "results": results, "kinds": kinds,
-           "stacked": len(batch) > 1, "proposed": proposed,
+           "stacked": len(batch) > 1, "proposed": proposed, "put_back": put_back,
            "cancelled": (stopped or {}).get("next") == "cancel"}  # fmt: skip
     # A landed change's deploy that stopped (448 R14, 488 R14) ends the run: `sdlc.py close`
     # refuses every later close until the person says `deployed`, so no train after it could land.
@@ -1832,7 +1939,13 @@ def apply_wave(main: Path, state: dict, got: dict) -> None:
 
 
 def apply_landing(main: Path, state: dict, got: dict) -> None:
-    for name, why in got["held"].items():
+    """A landing onto the state. A train the loop stopped on a spent budget (`train_stopped`,
+    729) is no cancel: each change it put back is held naming the budget."""
+    held = dict(got["held"])
+    budget = state.pop("train_stopped", None)
+    if got.get("cancelled") and budget:
+        held.update(dict.fromkeys(got.get("put_back") or [], f"the train was stopped: {budget}"))
+    for name, why in held.items():
         if name in state["changes"]:
             hold(main, state, name, why)
     for name in got["landed"]:
@@ -1840,18 +1953,37 @@ def apply_landing(main: Path, state: dict, got: dict) -> None:
         if mine is None:
             continue
         stacked = mine.get("stacked") if mine.get("place") == "proposed" else got.get("stacked")
-        mine.update(place="landed", signals=got["kinds"].get(name) or [], pr=None,
-                    stacked=bool(stacked), pushed=pushed(main, name))  # fmt: skip
+        landed(main, name, mine, got["kinds"].get(name) or [], bool(stacked))
     for name, pr in (got.get("proposed") or {}).items():
         if (mine := state["changes"].get(name)) is not None:
             stacked = mine.get("stacked") if mine.get("place") == "proposed" else got.get("stacked")
             mine.update(place="proposed", signals=got["kinds"].get(name) or [], pr=pr or None,
                         stacked=bool(stacked))  # fmt: skip
     state["train_read"] = _stamp() if got.get("proposed") else None
-    if got.get("cancelled"):
+    if got.get("cancelled") and not budget:
         state["cancel"] = True
     if got.get("deploy_stop") and not state.get("deploy_stop"):
         state["deploy_stop"] = got["deploy_stop"]
+
+
+def landed(main: Path, name: str, mine: dict, signals: list, stacked: bool) -> None:
+    """Change `name` placed `landed`, its cost the higher of the figure kept and its own
+    commit's (729)."""
+    usd = round(max(change_usd(mine, name), landed_usd(main, name)), 4)
+    mine.update(place="landed", signals=signals, pr=None, stacked=stacked,
+                pushed=pushed(main, name), usd=usd)  # fmt: skip
+
+
+def landed_meanwhile(main: Path, state: dict) -> None:
+    """Each `ready` change whose `Close` commit is already on the base branch, placed `landed`:
+    one a train landed while no loop read it, as after a crash (729)."""
+    ready = [n for n, m in state["changes"].items() if m["place"] == "ready"]
+    base = factory._base(main) if ready else None
+    closed = factory.closes(main, base)[0] if base else {}
+    for name in [n for n in ready if n in closed]:
+        mine = state["changes"][name]
+        landed(main, name, mine, mine.get("signals") or [], bool(mine.get("stacked")))
+        note(main, state, name, "landed while no loop read it: its Close is on the base branch")
 
 
 def starts(main: Path, state: dict, running: dict, items: list[dict]) -> list[tuple[str, object]]:
@@ -1881,18 +2013,26 @@ def starts(main: Path, state: dict, running: dict, items: list[dict]) -> list[tu
     room = state["config"]["parallel"] - in_flight
     if not stops and room > 0 and "wave" not in running and not state.get("planned_out"):
         found.append(("wave", lambda: open_wave(main, state_copy(state), items, room)))
+    state["train_there"] = None
     if "train" in running:
         return found
+    landed_meanwhile(main, state)
     if any(m["place"] == "proposed" for m in state["changes"].values()):
         # The train waits on a pull request: read again at most once in `MERGE_EVERY`, and no
-        # other train begins meanwhile (555 R20).
+        # other train begins meanwhile (555 R20); never once a budget is spent (729).
         read = state.get("train_read")
-        if read is None or _since(read) >= factory.train.MERGE_EVERY:
+        if not stops and (read is None or _since(read) >= factory.train.MERGE_EVERY):
             found.append(("train", lambda: train_wait(main, state_copy(state))))
-    elif not stops:
-        due = landing_due(state, state["config"]["land_batch"])
-        if due:
+    elif not stops and (due := landing_due(state, state["config"]["land_batch"])):
+        # A train already under way begins none (729): the run's own, standing still, is run
+        # again; any other, or one moving, is read again on a later pass.
+        there = train_there(main, state)
+        if there is None:
             found.append(("train", lambda d=due: land_batch(main, state_copy(state), d)))
+        elif there["own"] and not there["moving"]:
+            found.append(("train", lambda: resume_train(main, state_copy(state))))
+        else:
+            state["train_there"] = there
     return found
 
 
@@ -1927,7 +2067,9 @@ def _run_loop(main: Path) -> int:
     state.pop("ended", None)
     state.pop("code_changed", None)  # read again: the code as it is now, against `--begin`'s
     state["cancel"] = False
+    state.pop("train_stopped", None)
     running: dict = {}
+    told = False  # `train --cancel` sent to the train in flight
     workers = state["config"]["parallel"] + 2
     with ThreadPoolExecutor(workers) as pool:
         while True:
@@ -1942,14 +2084,23 @@ def _run_loop(main: Path) -> int:
                     apply_landing(main, state, got)
                 else:
                     apply_change(main, state, key, got)
+            keep_costs(state)
             write_state(main, state)
+            told = told and "train" in running
             if not state.get("code_changed") and (moved := code_changed(state)):
                 state["code_changed"] = moved
             ends = cancelled(main) or state.get("code_changed") or state.get("deploy_stop")
             if ends and not state["cancel"]:
                 state["cancel"] = True
-                if "train" in running:
+                if "train" in running and not told:
                     run_step(main, list(TRAIN_COMMANDS["cancel"]), main)
+                    told = True
+            elif "train" in running and not told and (stops := spent(main, state)):
+                # A budget spent mid-train stops it after its step in flight (729, 216 R27):
+                # no cancel of the run's, so builds in flight still go on to `stage: test`.
+                state["train_stopped"] = "; ".join(stops)
+                run_step(main, list(TRAIN_COMMANDS["cancel"]), main)
+                told = True
             if not state["cancel"]:
                 items = []
                 if "wave" not in running and not state.get("planned_out"):
@@ -1960,10 +2111,16 @@ def _run_loop(main: Path) -> int:
                     running[key] = pool.submit(fn)
                 write_state(main, state)
             retries = [r for m in state["changes"].values() if (r := _retry_in(m)) is not None]
-            parked = bool(retries) and not state["cancel"] and not hard_stops(main, state)
+            # Another train moving is waited out as a park is (729).
+            moving = bool((state.get("train_there") or {}).get("moving"))
+            parked = (
+                (bool(retries) or moving) and not state["cancel"] and not hard_stops(main, state)
+            )
             if not running and not parked:
                 return end_run(main, state)
-            slice_s = min([PARK_SLICE, *retries]) if parked else None
+            # While a train runs, the loop still wakes to read the cancel file and the budgets.
+            timed = parked or "train" in running
+            slice_s = min([PARK_SLICE, *retries]) if timed else None
             if not running:
                 _pause(slice_s)
                 continue
@@ -1979,6 +2136,8 @@ def end_reason(state: dict) -> str:
         return "cancelled by autopilot --cancel"
     if state.get("stops"):
         return "; ".join(state["stops"])
+    if there := state.get("train_there"):
+        return train_there_said(there)
     return state.get("planned_out") or "nothing left to take"
 
 
@@ -2005,7 +2164,7 @@ def hand_back(main: Path, state: dict) -> None:
             note(main, state, name, "handed back at stage: test, held for your landing")
 
 
-def end_run(main: Path, state: dict) -> int:
+def end_run(main: Path, state: dict, extra: dict | None = None) -> int:
     where = factory._slot_dir(main)
     if where:
         (where / AUTOPILOT_CANCEL).unlink(missing_ok=True)
@@ -2017,7 +2176,24 @@ def end_run(main: Path, state: dict) -> int:
     write_state(main, state)
     return factory.emit({"state": "ended", "reason": state["ended"]["reason"],
                          "summary": path.relative_to(main).as_posix(),
-                         **summary(main, state)})  # fmt: skip
+                         **summary(main, state), **(extra or {})})  # fmt: skip
+
+
+# The ways on from a train a run left (729).
+TRAIN_WAYS_ON = ["/sdlc-factory:land finishes it", "train --stop puts every change not landed back"]
+
+
+def end_stopped(main: Path, state: dict) -> int:
+    """`--cancel` on a run no loop holds, as a crashed one leaves it (729): ended as cancelled,
+    through `end_run()`, which writes the summary. A train the run left is named with the two
+    ways on, never touched."""
+    state["cancel"] = True
+    train = factory.read_train(main)
+    extra = None
+    if train is not None:
+        extra = {"train": {"order": list(train["order"]), "by": train.get("by"),
+                           "ways_on": TRAIN_WAYS_ON}}  # fmt: skip
+    return end_run(main, state, extra)
 
 
 # ---------------------------------------------------------------- the summary (R22)
@@ -2271,6 +2447,13 @@ def preview(main: Path, bounds: dict, goal_arg: str | None = None) -> dict:
     elif not found:
         warnings.append(f"the goal {goal['arg']} has no candidate within the bounds")
     warnings += ranking_warnings(ranking, found)
+    if (train := factory.read_train(main)) is not None:
+        # While the person is still there to finish it (729).
+        warnings.append(
+            f"a train of {', '.join(map(str, train['order']))} is under way, begun by "
+            f"{train.get('by')}: autopilot begins no train past it; /sdlc-factory:land "
+            "finishes it, or train --stop puts it back"
+        )
     deploy, cleanup = factory.landing.base_deploy(main), factory.landing.base_cleanup(main)
     asks = goal is not None and not ranking["problems"] and (ranked or not ranking["needed"])
     pr = factory.landing.through_pr(main)
@@ -2396,6 +2579,9 @@ def cmd_autopilot(
     if mode == "cancel":
         where = factory._slot_dir(main)
         with autopilot_lock(main) as held:
+            state = read_state(main) if held and where is not None else None
+            if state is not None and not state.get("ended"):
+                return end_stopped(main, state)
             if held or where is None:
                 return factory.emit({"refusals": ["no autopilot --run is under way"]}, 1)
         (where / AUTOPILOT_CANCEL).write_text("cancel\n", encoding="utf-8", newline="\n")
@@ -2411,4 +2597,8 @@ def cmd_autopilot(
             return factory.emit({"refusals": [UNDER_WAY]}, 1)
         if state is None:
             return factory.emit({"refusals": ["no autopilot run: --begin it first"]}, 1)
+        if state.get("ended"):
+            # An ended run, a cancelled one included, is never run again (729 D5): its bounds were
+            # approved for it alone, and a train it left is the person's, never its own to land.
+            return factory.emit({"refusals": [ENDED_RUN]}, 1)
         return run_loop(main)
