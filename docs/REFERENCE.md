@@ -757,7 +757,19 @@ request's repo. Your own pull request is refused, since `/sdlc:ship` reviewed it
 It posts a review once: a run that stopped part way finds the one GitHub already has, by a hidden
 marker in its body. `sdlc-reviews.json` in the git common dir records each, so a second run on the
 same commit starts by saying so. A no, or `sdlc.py review-pr --clear <n>`, removes what was read. It
-never merges, never comments outside its review, and is never offered as a permission rule by setup.
+never merges, never comments outside its review, and setup never offers a permission rule for
+`review-pr` or `post-review`.
+
+The post is a command of its own, `sdlc.py post-review <n> --key <key>`, which no rule of the skill
+grants, so text planted in a pull request can't post a review by getting a session past the
+skill's question. After your yes, Claude Code decides as it does for any command no rule covers:
+`default` and `acceptEdits` ask you first, `dontAsk` denies it, `auto`'s classifier allows or
+blocks it without asking, and `bypassPermissions` runs it. A prompt you refuse, or a denied post,
+is a no. To have auto mode ask too, add this `ask` rule to `permissions.ask` in your own settings,
+such as `.claude/settings.local.json`:
+`Bash(uv run --quiet --script */scripts/sdlc.py post-review *)`. An allow rule there that covers
+every `sdlc.py` command, or the "always allow" you pick at the prompt, covers this one too, and
+the prompt is gone from then on.
 
 ### Whether the factory is enabled: `config`'s `factory`
 

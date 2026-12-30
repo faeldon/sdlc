@@ -134,11 +134,12 @@ change the draft as it says, render it, show it, and ask again.
 
 ## Step 4 — Post it, or clear it
 
-**On a yes**, post the review under the `key` of the verdict chosen:
-
-```bash
-uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py review-pr --post <n> --key <key>
-```
+**On a yes**, post the review under the `key` of the verdict chosen, with
+`uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py post-review <n> --key <key>`.
+It is a command of its own, and no rule of this skill grants it, so Claude Code asks the person
+before it runs, after this skill's yes, in the modes that ask. A prompt the person refuses, or a
+`post-review` the harness denies, is the no: clear the workspace as below, and report that nothing
+was posted.
 
 It reads the pull request again first, and refuses when it closed, was pushed to, goes into another
 base, had auto-merge turned on, or `gh` is logged in as someone else: say which. After a push, a new
@@ -146,7 +147,7 @@ base or auto-merge, start again from Step 0, since the review or the question wa
 tries again without posting twice. A key the draft no longer renders to is refused too: render it,
 show it, and ask again.
 
-**On a no**, remove what was read:
+**On a no**, or a refused post prompt, remove what was read:
 
 ```bash
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py review-pr --clear <n>

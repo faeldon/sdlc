@@ -621,8 +621,8 @@ def _defused_in_time(text: str, seconds: float = 30) -> str:
 def test_the_plugin_never_names_a_merge_or_a_review() -> None:
     """R5, R6: no script calls `gh pr merge` or `gh pr review`, and none but the GitHub tracker
     calls `gh` at all. 537 R2: the reviews endpoint is named by the tracker's `review()` and
-    `reviewed()` alone, written to by `review()` alone, and `review()` is called by `--post`'s
-    function alone, so nothing else in the plugin reviews a pull request."""
+    `reviewed()` alone, written to by `review()` alone, and `review()` is called by
+    `post-review`'s function alone, so nothing else in the plugin reviews a pull request."""
     calls: dict[str, list[list[str]]] = {}
     trees = _script_trees()
     for path, tree in trees:

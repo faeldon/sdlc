@@ -150,7 +150,8 @@ UPSTREAM_NAMES = {
     "_HELD",
 }  # fmt: skip
 
-# 537 R24: a teammate's pull request, reviewed; `cli_review_pr` stays in `sdlc.py`.
+# 537 R24: a teammate's pull request, reviewed; `cli_review_pr` and `cli_post_review` (722) stay
+# in `sdlc.py`.
 PULL_REVIEW_NAMES = {
     "review_read", "review_render", "review_post", "review_clear",
     "_runs_here", "_workspace", "_gather", "_passes", "_inert", "_write_tree", "_write_diff",
@@ -775,7 +776,8 @@ def test_the_pull_review_docstring_holds_the_rules() -> None:
     """537 R24: `pull_review.py`'s docstring is the contract for reviewing a pull request."""
     doc = _module_doc(PULL_REVIEW_PY)
     rules = ("sdlc-review/<n>/", "sdlc-reviews.json", "refs/sdlc/review/", "sdlc:review:",
-             "--render", "--post", "--clear", "An approval is never proposed")  # fmt: skip
+             "--render", "post-review <n> --key <key>", "--clear", "An approval is never proposed",
+             "`cli_review_pr` and `cli_post_review`")  # fmt: skip
     missing = [rule for rule in rules if rule not in doc] + _binding_said(doc)
     assert not missing, f"pull_review.py's docstring lacks {missing}"
 

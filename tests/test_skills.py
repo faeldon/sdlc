@@ -502,7 +502,10 @@ def test_review_pr_posts_only_after_its_wait() -> None:
     setup never offers a rule that runs it unasked."""
     skill = frontmatter.load(BY_ID["sdlc:review-pr"])
     before, after = re.split(r"(?m)^#+ .*WAIT.*$", skill.content, maxsplit=1)
-    assert "--post" not in before and "sdlc.py review-pr --post <n> --key <key>" in after
+    assert "post-review" not in before and f"`{POST_REVIEW}`" in after
+    assert "review-pr --post" not in skill.content
+    assert not [c for c in _block_commands(skill.content) if "post-review" in c]
+    assert "no rule of this skill grants it" in " ".join(after.split())
     [(question, answers)] = GATE_QUESTION_RE.findall(_wait_section("sdlc:review-pr"))
     verdicts = [answer for _, answer in sdlc.pull_review.VERDICTS.values()]
     assert answers.split(" / ") == ["no", *verdicts]
@@ -518,6 +521,41 @@ def test_review_pr_posts_only_after_its_wait() -> None:
         f"{script} config *)", f"{script} review-pr *)",
     }  # fmt: skip
     assert "review-pr" in sdlc.COMMANDS and "review-pr" not in sdlc.READ_ONLY
+
+
+POST_REVIEW = (
+    'uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py post-review <n> --key <key>'
+)
+
+
+@pytest.mark.parametrize("skill", SKILLS, ids=_id)
+def test_no_skill_grants_the_post(skill: Path) -> None:
+    """722 R4: posting a review is a command of its own, so no skill's rule matches it and the
+    harness asks before it runs; and its name starts with no `review-pr`, so no `review-pr …`
+    rule, written now or later, can match it."""
+    script = 'uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py'
+    rules = _bash_rules(skill)
+    for command in (f"{script} post-review 12 --key abc123", f"{script} post-review"):
+        granted = [r for r in rules if _rule_regex(r).match(command)]
+        assert not granted, f"{_id(skill)} grants {command}: {granted}"
+    assert not "post-review".startswith("review-pr")
+    assert "post-review" in sdlc.COMMANDS and "post-review" not in sdlc.READ_ONLY
+    assert not [r for r in sdlc.ALLOW_RULES + sdlc.ASK_RULES if "post-review" in r]
+
+
+def test_reference_gives_the_ask_rule_for_the_post() -> None:
+    """722 R7: REFERENCE's section on `/sdlc:review-pr` gives the `ask` rule that makes every mode
+    that asks, auto included, ask before a post: it matches the skill's post and none of its reads,
+    renders or clears."""
+    text = (ROOT / "docs" / "REFERENCE.md").read_text(encoding="utf-8")
+    section = text.split("### Reviewing a teammate's pull request", 1)[1].split("\n### ", 1)[0]
+    rule = "Bash(uv run --quiet --script */scripts/sdlc.py post-review *)"
+    assert f"`{rule}`" in section, "REFERENCE gives no ask rule for post-review"
+    skill = BY_ID["sdlc:review-pr"].read_text(encoding="utf-8")
+    assert f"`{POST_REVIEW}`" in skill
+    assert _rule_regex(rule).match(POST_REVIEW)
+    others = [c for c in _block_commands(skill) if "review-pr" in c]
+    assert others and not [c for c in others if _rule_regex(rule).match(c)], others
     assert not any("review-pr" in r for r in sdlc.ALLOW_RULES)
 
 

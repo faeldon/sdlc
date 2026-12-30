@@ -27,13 +27,14 @@ holds, and words the question. A finding on the new side of a hunk is a comment 
 other is in the body under its place. The script adds one hidden marker, `<!-- sdlc:review:<key>
 -->`, and nothing that says an agent wrote it. An approval is never proposed.
 
-**Posting.** `--post <n> --key <key>` (`review_post()`) sends only the review rendered under that
-key, once: under the main lock it records `posting` before the tracker is called and `posted`
-after, in `sdlc-reviews.json` (`REVIEW_RECORD`), so a rerun gives the review already posted, and
-one after a stopped send looks for the marker among the login's own reviews first. It reads the
-pull request again, and refuses one that closed, was pushed to, goes into another base, had
-auto-merge turned on, or would be reviewed under another login. A post and `--clear`
-(`review_clear()`) each remove the workspace; the record stays. Both are state in the git common
+**Posting.** `post-review <n> --key <key>` (`review_post()`), a command of its own so that no rule
+for `review-pr` covers it (722), sends only the review rendered under that key, once: under the
+main lock it records `posting` before the tracker is called and `posted` after, in
+`sdlc-reviews.json` (`REVIEW_RECORD`), so a rerun gives the review already posted, and one after a
+stopped send looks for the marker among the login's own reviews first. It reads the pull request
+again, and refuses one that closed, was pushed to, goes into another base, had auto-merge turned
+on, or would be reviewed under another login. A post and `--clear` (`review_clear()`) each remove
+the workspace; the record stays. Both are state in the git common
 dir, like the main lock, so neither dirties a checkout.
 
 **The person's own** pull request is refused, since ship reviewed it; a teammate's change on a
@@ -42,8 +43,8 @@ dir, like the main lock, so neither dirties a checkout.
 `sdlc.py` loads this file by path, as it loads `closing.py`, and binds `sdlc` here to a live view
 of its own names right after: every name this code shares with the rest of the script is read as
 `sdlc.<name>` when it runs, so a test's stand-in on the loaded `sdlc` module reaches it. `sdlc.py`
-calls this file's names as `pull_review.<name>`, from `cli_review_pr` alone. `sdlc` is unbound
-while this file loads, so nothing evaluated at load may read it.
+calls this file's names as `pull_review.<name>`, from `cli_review_pr` and `cli_post_review`.
+`sdlc` is unbound while this file loads, so nothing evaluated at load may read it.
 
 The line between here and `sdlc.py` is a rule `tests/test_modules.py` holds: a function lives here
 when only code here calls it; anything `sdlc.py` (or another module bound to it) also calls stays
@@ -557,8 +558,9 @@ def _moved(github, got: dict) -> str | None:
 
 
 def review_post(root: Path, number: int, key: str) -> dict:
-    """`review-pr --post <n> --key <key>`: post the review `--render` showed under `key`, once,
-    and remove the workspace: its `url`, and whether it was `already` posted; or `refusals`."""
+    """`post-review <n> --key <key>`: post the review `review-pr --render` showed under `key`,
+    once, and remove the workspace: its `url`, and whether it was `already` posted; or
+    `refusals`."""
     github, _, why = _runs_here(root)
     if why:
         return _no(why)
@@ -580,7 +582,9 @@ def review_post(root: Path, number: int, key: str) -> dict:
             if "refusals" in out:
                 return out
             if key not in sends:
-                return _no(f"the draft no longer renders to {key}: show it with --render first")
+                return _no(
+                    f"the draft no longer renders to {key}: show it with review-pr --render first"
+                )
             if why := _moved(github, got):
                 return _no(why)
             verdict, payload = sends[key]

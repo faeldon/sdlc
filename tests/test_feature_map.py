@@ -212,6 +212,8 @@ RETIRED_NAMES = (
     r"prompts/(land-)?verify\.md",
     # 517: the factory's spec skill, retired; its spec-writer agent keeps its name.
     r"sdlc-factory:spec(?![\w-])",
+    # 722: posting a review is `post-review`, a command of its own.
+    r"review-pr --post\b",
 )
 # The one paragraph that names the old command on purpose, to say it is gone: REFERENCE.md's
 # *After an update*, which a host reads to move its CI. Every line of it is exempt, and it must
@@ -351,7 +353,7 @@ def test_no_file_names_a_retired_name(tmp_path: Path) -> None:
         "uv run --script sdlc.py check --strict", "run `check --strict`",
         "sdlc-factory:verifier", "--task land-verify", "agent 001 --task verify",
         "agents/verifier.md", "prompts/verify.md", "prompts/land-verify.md",
-        "run /sdlc-factory:spec 001",
+        "run /sdlc-factory:spec 001", "sdlc.py review-pr --post 12 --key k",
     ]  # fmt: skip
     (tmp_path / "skills" / "x").mkdir(parents=True)
     (tmp_path / "skills" / "x" / "SKILL.md").write_text(

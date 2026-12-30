@@ -134,11 +134,13 @@ class Host:
         (self.tmp / "gh.json").write_text(json.dumps(state), encoding="utf-8")
         return sha
 
-    def run(self, *args: str, root: Path | None = None) -> tuple[int, dict]:
-        """`sdlc.py review-pr <args>` from the checkout: its exit and its JSON."""
+    def run(
+        self, *args: str, root: Path | None = None, command: str = "review-pr"
+    ) -> tuple[int, dict]:
+        """`sdlc.py <command> <args>` from the checkout: its exit and its JSON."""
         self.capsys.readouterr()
         self.monkeypatch.chdir(root or self.root)
-        self.monkeypatch.setattr("sys.argv", ["sdlc.py", "review-pr", *args])
+        self.monkeypatch.setattr("sys.argv", ["sdlc.py", command, *args])
         try:
             code = sdlc.main()
         except SystemExit as stop:
@@ -163,7 +165,7 @@ class Host:
         return out
 
     def post(self, key: str) -> tuple[int, dict]:
-        return self.run("--post", str(NUMBER), "--key", key)
+        return self.run(str(NUMBER), "--key", key, command="post-review")
 
     def sent(self) -> list[dict]:
         """Each review GitHub was sent, as the JSON it was sent as."""
@@ -951,7 +953,7 @@ def test_a_no_or_a_stale_key_posts_nothing(host) -> None:
     host.pull({"src/drafts.py": EDITED})
     host.read()
     key = host.render(DRAFT)["verdicts"]["comment"]["key"]
-    code, out = host.run("--post", str(NUMBER))
+    code, out = host.run(str(NUMBER), command="post-review")
     assert code == 1 and "--key" in out["refusals"][0]
     assert host.post("0" * 12)[0] == 1
     host.draft(DRAFT.replace("Keep both.", "Keep neither."))
@@ -960,6 +962,17 @@ def test_a_no_or_a_stale_key_posts_nothing(host) -> None:
     code, out = host.run("--clear", str(NUMBER))
     assert code == 0 and out == {"cleared": True}
     assert host.post(key)[0] == 1
+    assert host.writes() == [] and not host.record.exists()
+
+
+def test_the_old_post_flag_posts_nothing(host) -> None:
+    """722 R3: `review-pr` has no `--post` and no `--key`: an old session's call, with the key a
+    real render printed, is refused by argparse, and nothing is sent or recorded."""
+    host.pull({"src/drafts.py": EDITED})
+    host.read()
+    key = host.render(DRAFT)["verdicts"]["comment"]["key"]
+    code, _ = host.run("--post", str(NUMBER), "--key", key)
+    assert code == 2
     assert host.writes() == [] and not host.record.exists()
 
 
@@ -1100,3 +1113,13 @@ def test_an_unclear_call_is_refused(host, args) -> None:
     with pytest.raises(SystemExit) as stop:
         raise SystemExit(sdlc.main())
     assert stop.value.code in (1, 2)
+
+
+def test_post_review_takes_a_number_never_a_path(host) -> None:
+    """722 R2: argparse refuses a number that isn't one, before anything is read or sent."""
+    host.pull({"src/drafts.py": EDITED})
+    host.read()
+    host.render(DRAFT)
+    code, _ = host.run("../../x", "--key", "k", command="post-review")
+    assert code == 2
+    assert host.writes() == [] and not host.record.exists()

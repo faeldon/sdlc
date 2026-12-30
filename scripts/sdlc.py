@@ -17350,28 +17350,39 @@ def cli_upstream(root: Path, home: Path, args) -> int:
 @command(
     "review-pr",
     "read a teammate's pull request for ship's reviewers, as JSON: --render shows the drafted "
-    "review, --post posts it",
+    "review, post-review posts it",
     arg("ref", nargs="?", help="the pull request to read: its number, or its link"),
     exclusive(
         arg("--render", type=int, metavar="N", help="the draft as each verdict would post it"),
-        arg("--post", type=int, metavar="N", help="post the review --render showed under --key"),
         arg("--clear", type=int, metavar="N", help="remove what reading it wrote; posts nothing"),
     ),
-    arg("--key", help="the key --render printed with the review the person saw"),
 )
 def cli_review_pr(root: Path, home: Path, args) -> int:
-    if sum(map(bool, (args.ref, args.render, args.post, args.clear))) != 1:
-        return _refused("name one: a pull request to read, --render, --post or --clear")
-    if args.post and not args.key:
-        return _refused("--post sends only the review --render showed: pass its --key")
+    if sum(map(bool, (args.ref, args.render, args.clear))) != 1:
+        return _refused("name one: a pull request to read, --render or --clear")
     if args.render:
         out = pull_review.review_render(root, args.render)
-    elif args.post:
-        out = pull_review.review_post(root, args.post, args.key)
     elif args.clear:
         out = pull_review.review_clear(root, args.clear)
     else:
         out = pull_review.review_read(root, args.ref)
+    print(json.dumps(out, indent=2, ensure_ascii=False))
+    return 1 if "refusals" in out else 0
+
+
+@command(
+    "post-review",
+    "post the review review-pr --render showed, once, under the person's login, as JSON; a "
+    "command of its own, so no rule for review-pr covers it",
+    arg("number", type=int, metavar="N", help="the pull request's number"),
+    arg("--key", help="the key --render printed with the review the person saw"),
+)
+def cli_post_review(root: Path, home: Path, args) -> int:
+    if not args.key:
+        return _refused(
+            "post-review sends only the review review-pr --render showed: pass its --key"
+        )
+    out = pull_review.review_post(root, args.number, args.key)
     print(json.dumps(out, indent=2, ensure_ascii=False))
     return 1 if "refusals" in out else 0
 
