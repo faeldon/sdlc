@@ -1351,7 +1351,20 @@ its own worktree (`.claude/worktrees/NNN-slug`), so the session working on it wr
 where it works, and `/sdlc:ship` commits them with the code: the review reads the spec next to what
 was built. The factory's spike on a seed keeps a throwaway checkout there too,
 `.claude/worktrees/spike-<id>` on `sdlc-spike/<id>`, which no reader takes for a change and
-numbering never counts. `sdlc.py status` lists the open changes in every worktree, from any of them, and marks
+numbering never counts.
+
+**Beside `claude --worktree`** (697). Claude Code's `--worktree <name>` makes a worktree in the
+same folder, on a branch `worktree-<name>` from the remote's default branch, and removes a clean
+one when its session ends: a session's own scratch tree. Use it for work that isn't a change. A
+change's worktree is the change's: numbered and branched as `NNN-slug` from `git.base`, set up by
+`commands.worktree_setup`, kept across every session and agent that works on it until close or
+drop removes it after your yes, and checked out elsewhere by `sdlc.py checkout`. `/sdlc:intent`
+moves the session in with Claude Code's own `EnterWorktree`. Two things the plugin doesn't read:
+`.worktreeinclude`, so say what it copies again in `worktree_setup`; and `cleanupPeriodDays`,
+whose sweep of old worktrees Claude made may or may not reach a change's, which the docs don't
+settle, so a change waiting long on its pull request, clean and pushed, is the one to watch.
+
+`sdlc.py status` lists the open changes in every worktree, from any of them, and marks
 one whose branch lacks commits `main` has (`behind main by N`). Since close only fast-forwards,
 `/sdlc:ship` brings such a branch up to date before the gate runs (`sdlc.py base`): a
 fast-forward that carries the uncommitted work, or a rebase of the branch's own commits from a

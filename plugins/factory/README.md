@@ -1393,6 +1393,20 @@ checkout, the check in the pool, the one question before its notes are appended,
 Its recorded cost counts a workflow's agents: `sdlc.py branch-figures` reads each run's
 transcripts under a session's `subagents/workflows/`, when its launch is on the spike's branch.
 
+**Why autopilot runs here, not on a schedule** (697). Claude Code's `/schedule` runs a prompt on
+a timer, unattended, from a fresh clone on Anthropic's machines by default, and was weighed against
+autopilot and kept apart from it. A routine's clone holds none of what a run needs: the state, the
+lock and the records ledger in the git common dir, the changes' worktrees, the machine's pool, and
+the factory's plugins, which load from your own settings, where the docs say a routine doesn't
+look. It can't ask you anything, where autopilot's one question, naming the goal and the bounds,
+comes before the run, and it pushes to a `claude/` branch rather than landing a train. Use
+`/schedule` for a self-contained job a clone can do, and autopilot for a factory run you approve
+before you leave. A timer can't begin a run, which needs that yes; it could resume a begun one,
+since `autopilot --run` needs no session and its lock refuses a second loop, and that fits a local
+timer (a desktop scheduled task, or the machine's scheduler), never a clone. Autopilot's record so
+far: two runs on this repo, $8.72 and $23.76, opened seven changes and landed none, each held for
+touching the code it runs or a guarded path, or left mid-build when that code changed under it.
+
 **What each agent is told** for each step is text in `plugins/factory/prompts/`, one file per task
 (`build.md`, `review.md`, `land-review.md` …) and `common.md` for what several share. Each file's
 `## <part>` sections are the pieces the script picks and joins, one line each, and what varies is a
