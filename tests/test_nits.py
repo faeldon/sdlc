@@ -11,6 +11,8 @@ import subprocess
 from datetime import date
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -199,6 +201,11 @@ def test_a_malformed_raised_date_is_never_a_themes_oldest() -> None:
 
 
 def test_this_repos_register_reads_clean() -> None:
+    if sdlc.register_backend(ROOT)[0] == "issues":
+        pytest.skip(
+            "the register is on GitHub issues, which the suite never reads: "
+            "inbox-commit's entry_problems() checks each entry as it is filed"
+        )
     nits, problems = sdlc.nit_entries(ROOT)
     assert problems == []
     assert all(n["by"] and n["raised"] for n in nits)
