@@ -892,14 +892,18 @@ def _run_at(
     tier: int = 2,
     since: str = "2026-11-17T10:00:00Z",
     after: str | None = None,
+    gate: bool = True,
 ) -> Path:
     """A factory run at `stage: build` whose supervisor's last reading named `step`, the record
-    written by `factory.py`'s own writer; `None` leaves no record."""
+    written by `factory.py`'s own writer; `None` leaves no record. With `gate`, its round's gate
+    record is a pass the records ledger vouches for, as a run past its gate has (741)."""
     folder = _change(root, name, tier, "build", "Draft tags")
     _write(folder / "runs" / "builder.sessions", "s-1\n")
     if step is not None:
         out = {"next": step, "round": rnd, "limit": 3, "reviewers": FULL}
         _write(folder / factory.run_records.STEP, factory.step_text(out, since, after))
+    if gate and rnd:
+        _vouch(root, folder, f"build/round-{rnd}.gate.md", "## Attempt 1\n\nVerdict: PASS\n")
     return folder
 
 
@@ -924,7 +928,7 @@ TRACKS = {
 @pytest.mark.parametrize("step", list(TRACKS))
 def test_a_factory_card_shows_its_step_track(repo, step) -> None:
     """R4: the record's step is current, those before it done, those after it to do."""
-    _run_at(repo, step, None if step in ("decide", "done") else 1, after="review")
+    _run_at(repo, step, 1, after="review")
     progress = _cards(repo)["016-draft-tags"]["progress"]
     assert [s["name"] for s in progress["steps"]] == list(board.TRACK)
     assert [s["state"] for s in progress["steps"]] == TRACKS[step]
@@ -1082,7 +1086,7 @@ def test_the_step_record_drops_an_empty_untestable_answer() -> None:
 def test_a_handback_step_fills_the_track(repo) -> None:
     """272: a reading that named `handback` (the decision in, the change still at `stage: build`)
     is every step done, as `done` is: only the move to `stage: test` is owed."""
-    _run_at(repo, "handback", None)  # no decision.md: the step record alone fills the track
+    _run_at(repo, "handback", 1)  # no decision.md: the step record alone fills the track
     assert _states(_cards(repo)["016-draft-tags"]) == ["done"] * 6
 
 
@@ -1091,6 +1095,7 @@ def test_a_decision_or_a_stop_overrides_the_record(repo) -> None:
     """R4: a valid decision is every step done, at the stage it belongs to (098); a stop shown
     has no track at all."""
     folder = _run_at(repo, "review")
+    _write(folder / "build" / "round-1.md", "Built.\n")
     _write(folder / "decision.md", "DECISION: ESCALATE\n\nAsk them.\n")
     intent = folder / "intent.md"
     intent.write_text(intent.read_text(encoding="utf-8").replace("stage: build", "stage: test"),
@@ -1236,6 +1241,7 @@ def test_an_upgraded_runs_spec_keeps_its_paused_track(repo, drafted) -> None:
     _write(
         folder / factory.run_records.STEP, factory.step_text(out, "2026-11-17T10:00:00Z", "review")
     )
+    _vouch(repo, folder, "build/round-2.gate.md", "## Attempt 1\n\nVerdict: PASS\n")
     before = _cards(repo)["029-spec-upgraded"]["progress"]
     assert before["kind"] == "build" and before["step"] == "spec" and before["paused"]
     assert before["round"] == 2 and [s["state"] for s in before["steps"]] == TRACKS["decide"]
@@ -1982,6 +1988,7 @@ def test_a_decision_counts_on_the_track_only_at_its_stage(repo) -> None:
     """Nit 2026-11-17-22: a change put back to `build` with its `decision.md` still there shows
     the step its record names, not every step done; at `test` the decision is the run's end."""
     folder = _run_at(repo, "review")
+    _write(folder / "build" / "round-1.md", "Built.\n")
     _write(folder / "decision.md", "DECISION: ESCALATE\n\nAsk them.\n")
     assert _states(_cards(repo)["016-draft-tags"]) == TRACKS["review"]
     intent = folder / "intent.md"
@@ -3409,6 +3416,12 @@ def test_a_landing_record_counts_only_at_a_landing_stage(repo) -> None:
     )
     assert _cards(repo)["016-draft-tags"]["progress"]["kind"] == "build"
     assert _states(_cards(repo)["016-draft-tags"]) == TRACKS["review"]
+    _vouch(
+        repo,
+        repo / ".sdlc" / "work" / "003-draft-export",
+        "build/round-2.gate.md",
+        "## Attempt 1\n\nVerdict: PASS\n",
+    )
     assert _states(_cards(repo)["003-draft-export"]) == ["done"] * 6
     landing = _landing_at(repo, "gate")
     _write(landing / factory.run_records.LAND_STEP, "landing, probably\n")
@@ -8911,3 +8924,105 @@ def test_a_teammate_s_change_is_in_no_count() -> None:
     bare, shown = _run_page(drive, [_state(*cards),
                                     _state(*cards, remote_changes=[THEIRS])])  # fmt: skip
     assert shown == bare and "2 in flow" in _text(bare[2]) and _text(bare[0]) == "3 open"
+
+
+def _unopenable(path: Path, how: str) -> None:
+    """Leave `path` a file no reader can open: `mode` unreadable, `folder` a folder in its place,
+    `link` a link to nothing."""
+    if how == "mode":
+        _write(path, "VERDICT: PASS\n")
+        path.chmod(0)
+    elif how == "folder":
+        path.unlink(missing_ok=True)
+        path.mkdir(parents=True)
+    else:
+        path.unlink(missing_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.symlink_to(path.parent / "nowhere.md")
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="needs POSIX modes a non-root user can't read past",
+)
+@pytest.mark.parametrize(
+    ("rel", "how"),
+    [
+        ("reviews/round-1/code.md", "mode"),
+        ("reviews/round-2/notes.md", "folder"),
+        ("reviews/round-2/link.md", "link"),
+        ("reviews/round-1/verified.md", "mode"),
+        ("decisions.md", "mode"),
+        ("decision.md", "mode"),
+    ],
+)
+def test_a_file_the_board_can_t_open_is_named_on_its_own_card(repo, rel: str, how: str) -> None:
+    """741 (bug 2026-12-30-66): a review or ledger the board can't open is a problem on its own
+    change's card, naming the file, and every other card shows as usual."""
+    path = repo / ".sdlc" / "work" / "003-draft-export" / rel
+    _unopenable(path, how)
+    try:
+        cards = _cards(repo)
+    finally:
+        if how == "mode":
+            path.chmod(0o644)
+    three = cards["003-draft-export"]
+    assert any(rel.split("/")[-1] in p for p in three["problems"]), three["problems"]
+    assert len(three["rounds"]) == 2, "the rest of the card is read"
+    assert [d["text"] for d in cards["004-draft-purge"]["pending"]] == [
+        "purge after 30 or 90 days?"
+    ]
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="needs POSIX modes a non-root user can't read past",
+)
+def test_a_run_record_the_card_reading_misses_still_leaves_every_card(repo) -> None:
+    """741: a file `card_reading()` has no guard of its own for (the run's costs) is caught as
+    the card's other reads are: a problem on its card, which still shows, beside the rest."""
+    path = repo / ".sdlc" / "work" / "003-draft-export" / "runs" / "costs.jsonl"
+    _write(path, "{}\n")
+    path.chmod(0)
+    try:
+        cards = _cards(repo)
+    finally:
+        path.chmod(0o644)
+    three = cards["003-draft-export"]
+    assert any("costs.jsonl" in p for p in three["problems"]), three["problems"]
+    assert three["mode"] == "factory" and three["rounds"] == []
+    assert cards["004-draft-purge"]["pending"]
+    read = sdlc.run_records.card_reading(repo / ".sdlc" / "work" / "004-draft-purge", [])
+    assert set(sdlc.run_records.empty_card_reading()) == set(read), "the same shape"
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("reviewed", [False, True])
+@pytest.mark.parametrize(
+    ("record", "state", "label"),
+    [
+        (None, "todo", "gate –"),
+        ("unvouched", "todo", "gate –"),
+        ("FAIL", "todo", "gate FAIL"),
+        ("PASS", "done", "gate"),
+    ],
+)
+def test_the_gate_of_the_round_under_way_is_ticked_only_on_its_vouched_pass(
+    repo, record, state, label, reviewed
+) -> None:
+    """741 (bug 2026-12-30-67): past the gate, the round under way's gate step is `done` only
+    while its record is there, vouched for and a pass; otherwise it reads as an earlier round's
+    does, with or without a review yet."""
+    folder = _run_at(repo, "arbitrate", 1, gate=False)
+    if reviewed:
+        _write(folder / "reviews" / "round-1" / "code.md", "VERDICT: PASS\n")
+    if record is not None:
+        vouched: list[str] = []
+        _gate_file(folder, "build/round-1.gate.md", [record if record != "unvouched" else "PASS"],
+                   None if record == "unvouched" else vouched)  # fmt: skip
+        (repo / ".git" / sdlc.run_records.RECORDS_LEDGER).write_text(
+            "".join(vouched), encoding="utf-8"
+        )
+    steps = {s["name"]: s for s in _cards(repo)["016-draft-tags"]["progress"]["steps"]}
+    assert (steps["gate"]["state"], steps["gate"]["label"]) == (state, label), steps["gate"]
+    assert steps["build"]["state"] == "done" and steps["review"]["state"] == "done"

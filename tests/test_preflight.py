@@ -1093,3 +1093,50 @@ def test_preflight_with_no_merge_base_keeps_each_part_none(tmp_path, capsys) -> 
         assert f"{part}: no merge base with 'main'" in out["problems"], out["problems"]
     for name in ("security", "docs"):
         assert out["passes"][name] == {"applies": False, "why": "no merge base with 'main'"}
+
+
+def _docs_config(context: list[str], reviewed: list[str]) -> str:
+    return f"[docs]\ncontext = {json.dumps(context)}\nreviewed = {json.dumps(reviewed)}\n"
+
+
+@pytest.mark.parametrize(
+    ("ours", "docs", "reviewed"),
+    [
+        # The change cuts both lists: the base branch's still stand.
+        (([], []), ["GUIDE.md"], ["site/**"]),
+        # The change adds to them: the base's first, then its own, each once.
+        (
+            (["NEW.md", "GUIDE.md"], ["extra/**", "site/**"]),
+            ["GUIDE.md", "NEW.md"],
+            ["site/**", "extra/**"],
+        ),
+    ],
+)
+def test_ship_s_docs_review_keeps_the_base_branch_s_lists(
+    tmp_path: Path, ours, docs, reviewed
+) -> None:
+    """741 (bug 2026-12-30-65): `preflight`'s `context` reads `[docs] context` and `[docs]
+    reviewed` from the base branch, adding the checkout's, so a change can't take its own docs out
+    of the review."""
+    root = tmp_path / "repo"
+    (root / ".sdlc").mkdir(parents=True)
+    (root / ".sdlc" / "config.toml").write_text(
+        _docs_config(["GUIDE.md"], ["site/**"]), encoding="utf-8"
+    )
+    for name in ("GUIDE.md", "NEW.md", "code.py"):
+        (root / name).write_text(f"{name}\n", encoding="utf-8")
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "init")
+    _git(root, "checkout", "-q", "-b", "001-reopen-drafts")
+    (root / ".sdlc" / "config.toml").write_text(_docs_config(*ours), encoding="utf-8")
+    (root / "code.py").write_text("changed\n", encoding="utf-8")
+    _git(root, "commit", "-q", "-am", "work")
+    out = sdlc._context_report(root, "main")
+    assert [d["path"] for d in out["docs"]] == docs, out
+    assert out["reviewed"] == reviewed, out
+    # With no base branch to read, the checkout's lists alone.
+    alone = sdlc._context_report(root, None, sdlc.changed_paths(root, "main"))
+    assert [d["path"] for d in alone["docs"]] == list(dict.fromkeys(ours[0]))
+    assert alone["reviewed"] == ours[1]
+    assert sdlc._docs_lists_at(root, "gone") is None

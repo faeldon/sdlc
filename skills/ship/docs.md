@@ -10,8 +10,8 @@ change isn't a factory run, whose own docs reviewer ran.
 **A docs review too.** Spawn the plugin's docs reviewer with the `Agent` tool, `subagent_type:
 "sdlc:docs"`, in the same message as any other reviewer this step spawns, so they run at once. Its
 prompt holds the diff (`git diff HEAD`, the untracked files' paths with it), the change's folder,
-`preflight`'s `context` part (its `docs` and `stale` lines), and the docs `docs.reviewed` names
-in `config`. Nothing of this session's reasoning goes in. It reads, returns text and writes
+`preflight`'s `context` part (its `docs` and `stale` lines, and the docs its `reviewed` names,
+the base branch's list with the change's). Nothing of this session's reasoning goes in. It reads, returns text and writes
 nothing.
 
 With it running, pass 4 leaves "does it now say something false" to it, and asks only the other

@@ -30,7 +30,9 @@ changed the same lines, write the lines that carry both meanings, never one side
 other's dropped. In `.sdlc/work/inbox.md`, which only a branch shipped before entries were held
 in `entries.md` edits, keep every entry either side holds, except one that either side deleted (a
 shipped seed, a filed nit), and keep each entry whole. Never take one side
-of a file wholesale, and never leave a conflict marker. Then:
+of a file wholesale, and never leave a conflict marker. Where one side deleted a file the other
+edited, deleting it is an answer when what the edit meant survives elsewhere; `--continue` refuses
+a deleted file both sides kept. Then:
 
 ```bash
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py resolve <NNN> --continue --shipping

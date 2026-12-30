@@ -256,3 +256,77 @@ def test_resolve_pulls_at_its_start_alone(tmp_path: Path, capsys, monkeypatch) -
     fetched.clear()
     _write(tree / "README.md", "one, as both say\ntwo\nthree\n")
     assert resolve("continue")["state"] == "clean" and fetched == []
+
+
+def _deleted_conflict(tmp_path: Path, side: str):
+    """A change whose `notes.txt` conflicts with the base's: `side` names who deleted it, `base`,
+    `change` or `neither` (both edited it). Returns the `resolve` runner, the tree and the start's
+    report."""
+    from factory_helpers import sdlc
+
+    root = tmp_path / "host"
+    _write(root / "notes.txt", "one\ntwo\nthree\n")
+    _write(root / ".gitignore", ".claude/worktrees/\n")
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "init")
+    assert sdlc.cmd_new(root, "thing", 1, None, worktree=True) == 0
+    tree = root / ".claude" / "worktrees" / "001-thing"
+    if side == "change":
+        (tree / "notes.txt").unlink()
+    else:
+        _write(tree / "notes.txt", "one, as the change says\ntwo\nthree\n")
+    if side == "base":
+        _git(root, "rm", "-q", "notes.txt")
+        _git(root, "commit", "-q", "-m", "main deletes it")
+    else:
+        _write(root / "notes.txt", "one, as main says\ntwo\nthree\n")
+        _git(root, "commit", "-q", "-am", "main edits it")
+    return tree
+
+
+def _resolver(capsys, tree: Path):
+    from factory_helpers import sdlc
+
+    def resolve(mode: str) -> dict:
+        capsys.readouterr()
+        sdlc.cmd_resolve(tree, "001", mode)
+        return json.loads(capsys.readouterr().out)
+
+    return resolve
+
+
+@pytest.mark.parametrize("side", ["base", "change"])
+def test_a_conflicted_file_one_side_deleted_resolves_by_deleting_it(
+    tmp_path: Path, capsys, side: str
+) -> None:
+    """741 (bug 2026-12-30-63): when one side deleted a file the other edited, deleting it is an
+    answer: `--continue` stages the deletion and goes on, naming the file in `conflicts.md`."""
+    tree = _deleted_conflict(tmp_path, side)
+    resolve = _resolver(capsys, tree)
+    started = resolve("start")
+    assert started["state"] == "conflict" and started["conflicted"] == ["notes.txt"], started
+    (tree / "notes.txt").unlink(missing_ok=True)
+    done = resolve("continue")
+    assert done["state"] == "clean" and "notes.txt" in done["resolved"], done
+    assert not (tree / "notes.txt").exists()
+    assert _git(tree, "diff", "--name-only", "--diff-filter=U") == ""
+    record = tree / ".sdlc" / "work" / "001-thing" / "conflicts.md"
+    assert "- notes.txt" in record.read_text(encoding="utf-8")
+
+
+def test_a_conflicted_file_both_sides_kept_is_never_resolved_by_deleting_it(
+    tmp_path: Path, capsys
+) -> None:
+    """741: a file both sides edited, then deleted, is refused by name, saying how to go on, and
+    the rebase is still under way with the file unmerged."""
+    tree = _deleted_conflict(tmp_path, "neither")
+    resolve = _resolver(capsys, tree)
+    assert resolve("start")["state"] == "conflict"
+    (tree / "notes.txt").unlink()
+    refused = resolve("continue")
+    assert refused["state"] == "refused", refused
+    assert "notes.txt" in refused["reason"] and "--abort" in refused["reason"], refused
+    assert "notes.txt" in _git(tree, "diff", "--name-only", "--diff-filter=U")
+    _write(tree / "notes.txt", "one, as both say\ntwo\nthree\n")
+    assert resolve("continue")["state"] == "clean"

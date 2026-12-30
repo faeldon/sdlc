@@ -1079,8 +1079,8 @@ the diff deletes or renames.
 **`docs.reviewed`** lists further docs the docs review reads for what a diff made false, beside
 `docs.context`: a user guide, or a documentation site's source folder. An entry ending in `/`
 names every file under it; any other is a glob. Unset, the docs review reads `docs.context`
-alone. Both lists are read from the base branch's config, never the checkout's, so a change can't
-take its own docs out of review. The docs review is `sdlc:docs` at `/sdlc:ship` and the factory's
+alone. Both lists are read from the base branch's config, with any entries the checkout's adds, so
+a change can't take its own docs out of review. The docs review is `sdlc:docs` at `/sdlc:ship` and the factory's
 `reviewer-docs`, and it runs on a diff that touches a listed doc, a path one of them names, a path
 with a `CLAUDE.md` or `AGENTS.md` above it, or any path outside `tests/`. With it running, ship's
 own context pass leaves "does it now say something false?" to it.

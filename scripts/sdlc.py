@@ -8795,6 +8795,19 @@ def _unmerged(tree: Path) -> list[str]:
     return [p for p in done.stdout.split("\0") if p]
 
 
+def _unmerged_stages(tree: Path, path: str) -> set[str]:
+    """The index stages an unmerged `path` holds in `tree` (`1` the common base, `2` and `3` each
+    side's), so a side that deleted it has no stage. Empty when git fails."""
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(tree), "ls-files", "-u", "-z", "--", path],
+            capture_output=True, encoding="utf-8", check=True, env=git_env(),
+        )  # fmt: skip
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return set()
+    return {e.split("\t", 1)[0].split()[-1] for e in done.stdout.split("\0") if "\t" in e}
+
+
 def _unstaged(tree: Path) -> list[str]:
     """The tracked files `tree`'s worktree changed against its index (modified or deleted), as
     `_unmerged()` names them (`-z`, no strip), less the unmerged ones and `.sdlc/last-id`. At a
@@ -8974,17 +8987,30 @@ def cmd_resolve(root: Path, ident: str | None, mode: str = "start") -> int:
                 return finish()  # the rebase finished, and finish() didn't
             return refuse("no resolution is under way: run resolve first")
         files = _unmerged(tree)
+        gone = [f for f in files if not (tree / f).is_file()]
         marked = [
             f for f in files
-            if CONFLICT_MARKER_RE.search((tree / f).read_text(encoding="utf-8", errors="replace"))
+            if f not in gone and CONFLICT_MARKER_RE.search(
+                (tree / f).read_text(encoding="utf-8", errors="replace"))
         ]  # fmt: skip
         if marked:
             report["conflicted"] = files
             return refuse(f"conflict markers left in: {', '.join(marked)}")
+        kept = [f for f in gone if {"2", "3"} <= _unmerged_stages(tree, f)]
+        if kept:
+            report["conflicted"] = files
+            listed = ", ".join(kept)
+            return refuse(
+                f"deleted {listed}, which both sides kept: write it again with the answer, then "
+                f"resolve --continue, or resolve --abort"
+            )
         # Read before any `git add` changes the index it is read against.
         outside = _unstaged(tree)
         for f in files:
-            _git(tree, "add", "--", f)
+            if f in gone:
+                _git(tree, "rm", "-q", "--cached", "--", f)
+            else:
+                _git(tree, "add", "--", f)
         for f in outside:
             _git(tree, "add", "-A", "--", f)
         if outside:
@@ -15103,17 +15129,29 @@ def _docs_list_at(home: Path, trunk: str | None) -> list[str]:
     never the checkout's, so a change can't take its own docs out of the docs review: each
     unset, or not a list of text, is its `CONFIG_KEYS` default. `factory.py`'s `_docs_at()` reads
     the same two."""
-    text = _git(home, "show", f"refs/heads/{trunk}:{HOST_DIR}/config.toml") if trunk else ""
+    lists = _docs_lists_at(home, trunk) or {k: list(CONFIG_KEYS["docs"][k]) for k in DOCS_LISTS}
+    return [p for key in DOCS_LISTS for p in lists[key]]
+
+
+DOCS_LISTS = ("context", "reviewed")
+
+
+def _docs_lists_at(home: Path, trunk: str | None) -> dict[str, list[str]] | None:
+    """`_docs_list_at()`'s two lists apart, keyed by name, or None when there is no base branch
+    `trunk` to read them from."""
+    if not trunk or _git(home, "rev-parse", "--verify", "-q", f"refs/heads/{trunk}") is None:
+        return None
+    text = _git(home, "show", f"refs/heads/{trunk}:{HOST_DIR}/config.toml")
     try:
         table = tomllib.loads(text or "").get("docs", {})
     except tomllib.TOMLDecodeError:
         table = {}
     table = table if isinstance(table, dict) else {}
-    out = []
-    for key in ("context", "reviewed"):
+    out = {}
+    for key in DOCS_LISTS:
         value = table.get(key)
         texts = isinstance(value, list) and all(isinstance(v, str) for v in value)
-        out += list(value) if texts else list(CONFIG_KEYS["docs"][key])
+        out[key] = list(value) if texts else list(CONFIG_KEYS["docs"][key])
     return out
 
 
@@ -16001,10 +16039,13 @@ CANDIDATE_KEYS = {
 
 
 def _task_names(root: Path) -> list[tuple[str, str]]:
-    """(command, source) for every task the repo's own task files define."""
+    """(command, source) for every task the repo's own task files define, each file read under
+    the name the folder holds it by, since a case-insensitive disk opens a `Makefile` as
+    `makefile` too."""
     found: list[tuple[str, str]] = []
+    held = {p.name for p in root.iterdir() if p.is_file()} if root.is_dir() else set()
     for name in ("Makefile", "makefile", "GNUmakefile"):
-        if (root / name).is_file():
+        if name in held:
             text = (root / name).read_text(encoding="utf-8", errors="replace")
             for m in re.finditer(r"^([A-Za-z0-9][\w.-]*)\s*:(?!=)", text, re.M):
                 if not m.group(1).startswith("."):
@@ -16021,7 +16062,7 @@ def _task_names(root: Path) -> list[tuple[str, str]]:
         )  # fmt: skip
         found += [(f"{runner} {s}", "package.json") for s in scripts]
     for name in ("justfile", "Justfile", ".justfile"):
-        if (root / name).is_file():
+        if name in held:
             text = (root / name).read_text(encoding="utf-8", errors="replace")
             # A recipe's parameters may carry defaults (`scan target='x':`); `x := 1` is a variable.
             for m in re.finditer(r"^([A-Za-z0-9_-]+)(?:\s[^:\n]*)?:(?!=)", text, re.M):
@@ -17624,9 +17665,10 @@ def cmd_context(root: Path, base: str | None = None) -> int:
     folder has both: a CLAUDE.md importing AGENTS.md can still say things of its own. `stale`:
     their lines naming a
     path the diff deletes or renames, the way context goes wrong most often and most quietly.
-    Whether anything else in them needs to change is judgment, and the skill's. The diff is taken
-    against `base`, the base branch (`git.base`, from the main checkout's config, so a change
-    can't steer it, 413) unless given."""
+    Whether anything else in them needs to change is judgment, and the skill's. `reviewed`: the
+    `docs.reviewed` entries, the base branch's and the checkout's (`_context_report()`). The diff
+    is taken against `base`, the base branch (`git.base`, from the main checkout's config, so a
+    change can't steer it, 413) unless given."""
     base = base or load_config(main_root(root))[0]["git"]["base"]
     out = _context_report(root, base)
     if out is None:
@@ -17650,15 +17692,20 @@ def cli_context(root: Path, home: Path, args) -> int:
 
 def _context_report(root: Path, base: str | None, found=_UNREAD) -> dict | None:
     """`context`'s report for checkout `root` against `base`, for `context` and `preflight`, its
-    diff `found` when the caller has read it. None when there is no merge base."""
+    diff `found` when the caller has read it. None when there is no merge base. Its docs lists
+    are the base branch's first, then the checkout's, each once (`_docs_lists_at()`), so a
+    change adds to them and never takes from them; `reviewed` is both `[docs] reviewed` lists, as
+    the config writes them, for ship's docs reviewer."""
     cfg, _, _ = load_config(root)
     if found is _UNREAD:
         found = changed_paths(root, base) if base else None
     if found is None:
         return None
     mb, rows = found
+    at = _docs_lists_at(root, base) or {k: [] for k in DOCS_LISTS}
+    lists = {k: list(dict.fromkeys([*at[k], *cfg["docs"][k]])) for k in DOCS_LISTS}
     out = {"base": base, "merge_base": mb, "changed": len(rows)}
-    return out | _context_of(root, cfg["docs"]["context"], rows)
+    return out | _context_of(root, lists["context"], rows) | {"reviewed": lists["reviewed"]}
 
 
 def _context_of(root: Path, listed: list[str], rows: list[tuple[str, str, str | None]]) -> dict:

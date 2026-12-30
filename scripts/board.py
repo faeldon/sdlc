@@ -681,7 +681,11 @@ def _entry(
     where = sdlc._ledger_dir(home)
     ledger = where / sdlc.run_records.RECORDS_LEDGER if where else None
     if entry["mode"] == "factory":
-        entry.update(sdlc.run_records.card_reading(folder, problems, ledger))
+        entry.update(read(
+            "its run's records",
+            lambda: sdlc.run_records.card_reading(folder, problems, ledger),
+            sdlc.run_records.empty_card_reading(),
+        ))  # fmt: skip
         # A stopped run sits at `build`; past it the record is history, and read past.
         entry["stopped"] = (
             read(sdlc.run_records.STOPPED.as_posix(), lambda: _stopped(folder), None)
@@ -715,7 +719,9 @@ def _entry(
         entry["now"] = datetime.fromtimestamp(now, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         entry["progress"] = read(
             sdlc.run_records.STEP.as_posix(),
-            lambda: _progress(entry, folder, problems, history, now),
+            lambda: _gate_as_recorded(
+                _progress(entry, folder, problems, history, now), folder, ledger
+            ),
             None,
         )
         if entry["progress"] and entry["progress"]["kind"] == "build":
@@ -1029,6 +1035,25 @@ def _since(text: str | None) -> float | None:
     if not text:
         return None
     return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp()
+
+
+def _gate_as_recorded(track: dict | None, folder: Path, ledger: Path | None) -> dict | None:
+    """`_progress()`'s `track`, a build's gate step `done` only on the round's own gate record, a
+    `PASS` the records `ledger` vouches for (`run_records.gate_of()`), else said as an earlier
+    round's row says it (`gate –`, `gate FAIL`), since the page has no row of its own for a round
+    with no review yet."""
+    if not track or track["kind"] != "build":
+        return track
+    rnd = track["round"]
+    for step in track["steps"]:
+        if step["name"] == "gate" and step["state"] == "done":
+            verdict = (
+                sdlc.run_records.gate_of(folder, "round", rnd, ledger)
+                if rnd else None
+            )  # fmt: skip
+            if verdict != "PASS":
+                step.update(state="todo", label=f"gate {verdict or '–'}")
+    return track
 
 
 def _progress(

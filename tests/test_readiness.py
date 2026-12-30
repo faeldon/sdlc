@@ -566,3 +566,14 @@ def test_a_local_tracker_gets_no_land_item(tmp_path: Path, capsys) -> None:
     assert "land" not in _items(out) and out["complete"] is True
     (tmp_path / "bare").mkdir()
     assert "land" not in _items(_readiness(_repo(tmp_path / "bare"), capsys))
+
+
+@pytest.mark.portable
+def test_each_task_file_is_read_once_under_the_name_the_folder_holds(tmp_path: Path) -> None:
+    """741 (nit 2026-12-30-68): a case-insensitive disk answers `makefile` and `Justfile` for a
+    `Makefile` and a `justfile`, so each task is listed once, from the file as it is named."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "Makefile").write_text("check:\n\ttrue\n", encoding="utf-8")
+    (root / "justfile").write_text("scan:\n    echo\n", encoding="utf-8")
+    assert sdlc._task_names(root) == [("make check", "Makefile"), ("just scan", "justfile")]

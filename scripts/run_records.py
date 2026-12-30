@@ -2262,15 +2262,16 @@ def card_reading(folder: Path, problems: list[str], ledger: Path | None = None) 
     )
     decision = None
     path = folder / DECISION_FILE
-    if path.is_file():
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    if path.is_file() and (text := _card_text(folder, path, problems)) is not None:
+        lines = text.splitlines()
         answer = opening(lines, DECISION_RE)
         m = answer[1] if answer else None
         decision = m.group(1) if m else None
         if not m:
             problems.append(NO_DECISION)
     pending, assumed, ledger_lines, garbled = [], [], 0, False
-    for line in _text_or_empty(folder / LEDGER_FILE).splitlines():
+    ledger_text = _card_text(folder, folder / LEDGER_FILE, problems, missing="") or ""
+    for line in ledger_text.splitlines():
         m = LEDGER_RE.match(line)
         garbled = garbled or not m and line.startswith(OPEN_BOX)
         # A look line, or the reconsider line (465 R9), is the approver's reason, read with the
@@ -2304,6 +2305,32 @@ def card_reading(folder: Path, problems: list[str], ledger: Path | None = None) 
     }  # fmt: skip
 
 
+def empty_card_reading() -> dict:
+    """`card_reading()`'s shape with nothing read, for a card whose reading raised (`board.py`'s
+    `_entry()`), so the rest of the card still shows."""
+    return {
+        "rounds": [], "built": [], "decision": None, "pending": [], "assumed": [], "cost": None,
+        "reconsider": False, "restart": False, "shown": [], "ledger_lines": 0, "reasons": [],
+        "refs": [], "looks": [], "accept": None, "specifying": False, "findings": [],
+        "land_rounds": [], "unbuilt": [], "patch": None, "patch_rounds": [],
+    }  # fmt: skip
+
+
+def _card_text(
+    folder: Path, path: Path, problems: list[str], missing: str | None = ""
+) -> str | None:
+    """`path`'s text for a card, or None when it won't open (unreadable, a folder in its place, a
+    link to nothing), a line naming it relative to `folder` added to `problems`; `missing` when
+    there is nothing at `path` at all."""
+    if not path.exists() and not path.is_symlink():
+        return missing
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError as e:
+        problems.append(f"{path.relative_to(folder).as_posix()} couldn't be read: {e.strerror}")
+        return None
+
+
 def _round(
     folder: Path, kind: str, n: int, unrun: dict[str, str], problems: list[str],
     ledger: Path | None,
@@ -2320,7 +2347,10 @@ def _round(
         if f"reviews/{path.name}/{file.name}" in unrun:
             reviews[file.stem] = {"verdict": "UNRUN", "changes": 0}
             continue
-        lines = file.read_text(encoding="utf-8", errors="replace").splitlines()
+        text = _card_text(folder, file, problems)
+        if text is None:
+            continue
+        lines = text.splitlines()
         answer = opening(lines, VERDICT_RE)
         if not answer:
             problems.append(no_verdict(n, file.stem, kind))
@@ -2329,15 +2359,22 @@ def _round(
         changes = sum(1 for line in lines[at + 1 :] if CHANGE_RE.match(line))
         reviews[file.stem] = {"verdict": m.group(1), "changes": changes}
     verified = None
-    if (path / VERIFIED).is_file():
-        lines = (path / VERIFIED).read_text(encoding="utf-8", errors="replace").splitlines()
+    text = _card_text(folder, path / VERIFIED, problems, missing=None)
+    if text is not None:
+        lines = text.splitlines()
         verified = {
             "kept": sum(1 for line in lines if KEPT_RE.match(line)),
             "dropped": sum(1 for line in lines if DROPPED_RE.match(line)),
         }
     built = (folder / "build" / f"{kind}-{n}.md").is_file()
-    gate = round_gate(folder, f"build/{kind}-{n}.gate.md", ledger)
+    gate = gate_of(folder, kind, n, ledger)
     return {"round": n, "built": built, "reviews": reviews, "verified": verified, "gate": gate}
+
+
+def gate_of(folder: Path, kind: str, n: int, ledger: Path | None) -> str | None:
+    """`round_gate()` of round `n` of `kind` (`round`, or a landing's `land`), its record
+    `build/<kind>-<n>.gate.md`."""
+    return round_gate(folder, f"build/{kind}-{n}.gate.md", ledger)
 
 
 def round_gate(folder: Path, rel: str, ledger: Path | None) -> str | None:

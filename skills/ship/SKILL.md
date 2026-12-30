@@ -203,7 +203,7 @@ guide stands alone, which is worth saying. Do not skim the diff; read it.
 3. **Cost & simplification** — as the review defines it.
 4. **Context** — whether the docs that give a session its context still tell the truth after this
    diff. This pass is the skill's, not the review's, so it runs whatever review the repo has.
-   `preflight`'s **`context`** part from Step 0 lists the docs to weigh (`docs.context` from `config`, plus any `CLAUDE.md` above a changed
+   `preflight`'s **`context`** part from Step 0 lists the docs to weigh (`docs.context`, the base branch's with the change's, plus any `CLAUDE.md` above a changed
    path, each with why) and `stale`: their lines naming a path this diff deletes or renames. Read
    each listed doc, then ask of it (when `branches` names `docs.md`, its `sdlc:docs` reviewer
    answers the first, and this pass asks only the other two):
