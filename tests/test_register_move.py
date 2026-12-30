@@ -560,7 +560,8 @@ def test_a_proposed_move_follows_the_register_on_its_base(tmp_path, fake, remote
     assert code == 0 and out["state"] == "proposed", out
     issues = {i["title"]: i for i in fake()["issues"]}
     assert "Archive old drafts" in issues
-    assert "Reopen a closed draft" in issues["Reopen drafts"]["comments"][0]["body"]
+    assert "Reopen drafts" not in issues
+    assert "Reopen a closed draft" in issues["Reopen a closed draft"]["comments"][0]["body"]
     gone = issues["Saving a draft loses its title"]
     assert gone["state"] == "CLOSED" and gone["reason"] == "not planned"
     assert theirs[:7] in gone["comments"][0]["body"]

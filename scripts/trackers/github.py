@@ -1232,11 +1232,14 @@ class Tracker:
         add: set[str] = frozenset(),
         remove: set[str] = frozenset(),
         body: str | None = None,
+        title: str | None = None,
     ) -> str | None:
-        """Add and remove labels on issue `number`, and replace its body when `body` is given:
-        None, or why not. Nothing to do calls nothing."""
+        """Add and remove labels on issue `number`, and replace its body and its title when each
+        is given: None, or why not. Nothing to do calls nothing."""
         args = [a for n in sorted(add) for a in ("--add-label", n)]
         args += [a for n in sorted(remove) for a in ("--remove-label", n)]
+        if title is not None:
+            args += ["--title", title]
         if body is not None:
             args += ["--body-file", "-"]
         if not args:

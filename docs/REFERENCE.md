@@ -1515,10 +1515,12 @@ factory's readers. Filing an idea or a bug opens its issue; a nit goes on its th
 opened if there is none. An idea or a bug whose `Issue:` line's first issue someone filed (open,
 carrying none of the register's labels, `sdlc` or `landed`, and holding no entry) is held on that
 issue itself instead: labelled first, then its entry posted, so no second issue is opened. An edit
-edits the comment in place; retiring marks it retired, takes the
-seed label off for `sdlc:retired`, and closes an idea's or a bug's issue (a theme's once it holds no
-nit). Ids are still `YYYY-MM-DD-N`, the next one counted over every comment GitHub holds, a retired
-or closed one's included; an id a teammate filed at the same moment is renamed to the next free
+edits the comment in place, and the labels follow; an idea or a bug left under another title or
+kind has its issue's title and summary rewritten too, except on an issue someone filed or one a
+change has taken, whose words are theirs. Retiring marks the comment retired, takes the seed label
+off for `sdlc:retired`, and closes an idea's or a bug's issue (a theme's once it holds no nit).
+Ids are still `YYYY-MM-DD-N`, the next one counted over every comment GitHub holds, a retired or
+closed one's included; an id a teammate filed at the same moment is renamed to the next free
 one, and the report's `renamed` says so. Close files and retires a change's entries on GitHub in
 its `Close` step, which then holds no register path, and `/sdlc:intent <id>` (or the factory's
 `open-seed`) passes `new --seed <id>`, so an idea's or a bug's own issue becomes the change's,
@@ -1526,10 +1528,11 @@ numbering it; a change dropped from one gives the issue back, open, as the seed.
 
 Every write is recorded first, in `sdlc-register-sends.json` in the git common dir, as `sending`
 and then `done`, so a run stopped at any step and run again writes nothing twice and finishes. A
-reading is cached in `sdlc-register.json` there too: `status`, `entries` and the other readers that
-only show read GitHub again at most every five minutes, and the board never asks, showing the copy
-as `status` last read it. Offline, `status` says how old the copy it shows is and why GitHub
-couldn't be reached, a write refuses, writing nothing, and `next-entry` gives no id. The
+value an edit replaced is no longer recorded as sent, so setting an entry back to it writes it
+again. A reading is cached in `sdlc-register.json` there too: `status`, `entries` and the other
+readers that only show read GitHub again at most every five minutes, and the board never asks,
+showing the copy as `status` last read it. Offline, `status` says how old the copy it shows is and
+why GitHub couldn't be reached, a write refuses, writing nothing, and `next-entry` gives no id. The
 issues filed this way are the register's, never intake's: triage passes over every one. When the
 base branch's `.sdlc/work/inbox.md` still holds entries, `status` and `vet` say how many and the
 way on, a move: set `backend` back to `"file"` there, then run `/sdlc:setup register`. They are

@@ -42,8 +42,12 @@ The calls:
   `REGISTER_SENDS`, `sdlc-register-sends.json` in the git common dir, written only behind a yes
   (`sending` before the call, `done` after), so a rerun writes nothing twice: one `done` is
   skipped, even while GitHub's listing lags it, and one left `sending` is sent again unless
-  `plan()`'s fresh read shows it landed, which each step reads before it writes (587). A caller
-  may name, by id, why each retired entry went: `plan["reasons"]` (a `RETIRE_REASONS` word,
+  `plan()`'s fresh read shows it landed, which each step reads before it writes (587). A write
+  that sets a value forgets, once `done`, the records of the values it replaced (`SETS`), and a
+  holder closed forgets the records that would hand it back, so an entry set back to an earlier
+  value is sent again (715). An update leaving an idea or a bug under another title or kind
+  rewrites its own issue's title and body (`_Run.retitle()`), never a filer's or a change's. A
+  caller may name, by id, why each retired entry went: `plan["reasons"]` (a `RETIRE_REASONS` word,
   closed as not planned) or `plan["taken"]` (the change's issue number, closed as completed). It
   sets `plan["issues"]`, what it wrote with each URL, `plan["unlinked"]`, each "blocked by" link
   it couldn't set, and `plan["renamed"]`, R9's; with `plan["keep_ids"]`, a register move's (589),
@@ -462,6 +466,41 @@ def _record(home: Path, key: str, **fields: object) -> None:
     _save(sdlc.main_root(home), REGISTER_SENDS, held)
 
 
+# The writes that set a value, `<kind>:<target>:<value>`, by kind, each to the kinds whose records
+# of another value for the same target it replaces once it is `done` (715): a post replaces the
+# edits of the comment it leaves behind.
+SETS = {
+    "edit": ("edit",), "post": ("post", "edit"), "move": ("move",), "labels": ("labels",),
+    "body": ("body",), "title": ("title",), "update": ("update", "set"), "set": ("update", "set"),
+}  # fmt: skip
+
+
+def _forget(home: Path, gone) -> None:
+    """Take each record `gone(key, record)` says off `REGISTER_SENDS`."""
+    held = sends(home)
+    kept = {k: v for k, v in held.items() if not gone(k, v)}
+    if len(kept) < len(held):
+        _save(sdlc.main_root(home), REGISTER_SENDS, kept)
+
+
+def _supersede(home: Path, key: str) -> None:
+    """Forget the records of every other value `key`'s write replaced (`SETS`), so a return to
+    one is sent again; `key`'s own stays, so a rerun still skips it."""
+    kind, _, target = key.partition(":")
+    target = target.rpartition(":")[0]
+    if kind not in SETS or key.count(":") != 2:
+        return
+    _forget(home, lambda k, _: k != key and k.count(":") == 2
+            and k.split(":")[0] in SETS[kind] and k.split(":")[1] == target)  # fmt: skip
+
+
+def _forget_holder(home: Path, number: int) -> None:
+    """Forget each record that would hand back issue `number` as an entry's holder, now that it is
+    closed: its `open:`, `open-nits:` or `adopt:` key, so an entry that comes back opens anew."""
+    _forget(home, lambda k, v: (k.startswith(("open:", "open-nits:")) and v.get("number") == number)
+            or (k.startswith("adopt:") and k.rpartition(":")[2] == str(number)))  # fmt: skip
+
+
 def _edit_keys(edits: dict) -> dict[str, str]:
     """Each id an edit names, to the key its own writes are recorded under: what it does, and a
     digest of the text it does it with, so the same edit given again reads as a rerun."""
@@ -587,6 +626,7 @@ class _Run:
         if why:
             return held, why
         _record(self.home, key, state="done", **(found or {}))
+        _supersede(self.home, key)
         return sends(self.home)[key], None
 
     def holder(self, ident: str, entry: dict) -> tuple[int | None, str | None]:
@@ -751,9 +791,36 @@ class _Run:
             if why:
                 self.unlinked.append(f"#{number} blocked by #{by}: {why}")
 
+    def retitle(self, number: int, ident: str, entry: dict, was: dict | None) -> str | None:
+        """An idea's or a bug's own issue: its title and body brought in line with its entry's
+        title and kind, when either differs from the issue as read fresh. Never one whose words
+        aren't the register's: a change's (`CHANGE_LABEL`), or one someone filed, by an `adopt:`
+        record or its entry as it was or becomes (`filed_from_itself()`). Nor one whose body lacks
+        this seed's marker: once an edit drops its `Issue:` line, that is all another machine has
+        to tell a filed issue by, and the body only ever stops a write."""
+        have = self.view["issues"].get(number) or {}
+        said = SEED_RE.search(have.get("body") or "")
+        if (CHANGE_LABEL in (have.get("labels") or []) or number in adopting(self.home)
+                or any(e and filed_from_itself(e, number) for e in (was, entry))
+                or not said or said.group(1) != ident):  # fmt: skip
+            return None
+        title, body = entry["title"].strip(), seed_body(ident, entry)
+        same = lambda a, b: a.replace("\r\n", "\n").strip() == b.strip()  # noqa: E731
+        if same(have.get("title") or "", title) and same(have.get("body") or "", body):
+            return None
+        _, why = self.once(
+            f"title:{number}:{_digest(title, body)}",
+            lambda: (None, self.tracker.edit_holder(number, body=body, title=title)),
+        )
+        if not why and have:
+            have.update(title=title, body=body)
+        return why
+
     def close(self, number: int, reason: str) -> str | None:
         _, why = self.once(f"close:{number}",
                            lambda: (None, self.tracker.close_holder(number, reason)))  # fmt: skip
+        if not why:
+            _forget_holder(self.home, number)
         return why
 
 
@@ -795,6 +862,7 @@ def write(home: Path, plan: dict):
     if not why:
         for key in plan.get("keys", {}).values():
             _record(home, key, state="done")
+            _supersede(home, key)
     with suppress(OSError):
         fresh(home)
     return (None, why) if why else ((lambda: None), None)
@@ -802,9 +870,10 @@ def write(home: Path, plan: dict):
 
 def _update(run: _Run, ident: str, entry: dict, was: dict | None, text: str,
             touched: set[int]) -> str | None:  # fmt: skip
-    """Edit an entry's comment in place, its holder's labels following. A nit whose theme changed,
-    and an entry retagged into or out of `[nit]`, moves to the holder it now belongs on, marked
-    moved on the old one, and a seed's own issue it leaves, holding nothing now, is closed."""
+    """Edit an entry's comment in place, its holder's labels following, and an idea's or a bug's
+    own issue's title and body (`_Run.retitle()`). A nit whose theme changed, and an entry
+    retagged into or out of `[nit]`, moves to the holder it now belongs on, marked moved on the
+    old one, and a seed's own issue it leaves, holding nothing now, is closed."""
     found = run.view["entries"].get(ident)
     if found is None:
         return None  # a rerun's: the edit landed, and the entry moved
@@ -837,7 +906,7 @@ def _update(run: _Run, ident: str, entry: dict, was: dict | None, text: str,
     if kind == "nit":
         touched.add(found["issue"])
         return None
-    return run.labels(found["issue"], entry)
+    return run.labels(found["issue"], entry) or run.retitle(found["issue"], ident, entry, was)
 
 
 def _retire(run: _Run, ident: str, was: dict | None, plan: dict, touched: set[int]) -> str | None:

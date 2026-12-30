@@ -631,8 +631,9 @@ body, comment and marker and keeps the record of what was sent; these only list 
   one with `every`), each `{number, url, state, title, body, labels, comments}`, a comment `{id,
   url, author, association, body, created}`: `(holders, None)` or `(None, why)`;
 - `open_holder(title, labels, body)`, `post(number, body)`, `edit_comment(id, body)`,
-  `edit_holder(number, add, remove, body)`, `block(number, on)` and `close_holder(number,
-  reason)`: each one write, `post` giving the new comment's id and URL, each why it failed or None;
+  `edit_holder(number, add, remove, body, title)`, `block(number, on)` and `close_holder(number,
+  reason)`: each one write, `edit_holder` setting the body and the title only when each is given,
+  `post` giving the new comment's id and URL, each why it failed or None;
   `block` adds a "blocked by" link it finds missing, and is safe to repeat;
 - `verdict_comments()`: the issues a verdict comment may be on, in `holders()`' shape, for
   `_verdicts()`;

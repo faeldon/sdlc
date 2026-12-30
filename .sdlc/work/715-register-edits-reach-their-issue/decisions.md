@@ -1,0 +1,9 @@
+# Decisions
+
+- [x] D1 (builder round 1, default): Rewrite an issue's title and body only when its body carries this seed's own `<!-- sdlc:seed:<id> -->` marker, besides the Approach's label, `adopt:` and entry checks? Going ahead with it. → settled by the approver: The spec's Constraints say an issue's owner comes from the entry and the `sdlc` label, "never by the body alone". The seed marker can only stop a rewrite and never cause one. Security's round 2 review traced `retitle()` and found the boundary held by the entry filter, the `adopt:` record and the change label. Its trace also showed the marker able to rule an issue out but never in.
+  - OPTION: require the marker — another machine can still tell a filed issue once an edit has dropped its `Issue:` line; the body can only stop a write, never cause one
+  - OPTION: the Approach's checks alone — fewer rules; on another machine, a later retitle overwrites the filed issue's title and body
+  - WHY: the Approach's checks miss that case, and the `[another machine's]` test showed the filer's words being overwritten
+  - REASON: spec
+- [x] D2 (builder round 1, finding): The second fault reached further than the intent says. An entry whose holder closed and that later came back (a nit's theme issue emptied, or a seed's own issue closed by a retag into `[nit]`) was posted on the closed issue and dropped out of the register, while `inbox-commit` exited 0. Every record that hands back a holder (`open:`, `open-nits:`, `adopt:`) kept it after the close. `_forget_holder()` fixes it here. → decided: seen at landing
+- [x] D3 (builder round 1, finding): `_post_once()`, used for design notes and triage verdicts, has the same skip-for-good fault. Notes or a verdict set back to text an earlier run posted are skipped, so the replaced one stays newest on GitHub. It's outside this change's files and is listed in `notes.md`. → decided: seen at landing

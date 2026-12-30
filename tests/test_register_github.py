@@ -1695,3 +1695,222 @@ def test_a_proposed_retrospective_names_its_seeds_beside_its_count(tmp_path) -> 
             assert (said.strip(), counted.strip()) == ("2026-12-02-1", head)
         else:
             assert (said, counted) == ("", "")
+
+
+# ---------------------------------------------------------------- 715: edits reach all of an issue
+
+
+def _bodied() -> list[dict]:
+    """`_holders()`, the idea's and the bug's issues holding the bodies the register writes."""
+    rg = sdlc.register_github
+    held = _holders()
+    for issue, text in ((held[0], IDEA), (held[1], BUG)):
+        entry = sdlc.parse_entries(text)[0]
+        issue["body"] = rg.seed_body(entry["id"], entry)
+    return held
+
+
+def _titled(text: str) -> list[list[str]]:
+    return [c for c in _writes(text) if c[:2] == ["issue", "edit"] and "--title" in c]
+
+
+@pytest.mark.parametrize("change", ["title", "kind"])
+def test_a_new_title_or_kind_reaches_the_issue(tmp_path, gh, capsys, change) -> None:
+    """An update that leaves an idea under another title or kind rewrites its issue's title and
+    the body that quotes them, in the same run."""
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _bodied())
+    bug = IDEA.replace("[idea]", "[bug]").replace("Priority:", "Severity: low\nPriority:")
+    edited = {"title": IDEA.replace("Reopen drafts", "Reopen closed drafts"), "kind": bug}[change]
+    code, report = _commit(root, capsys, _edit(root, "Update 2026-12-01-1\n\n" + edited))
+    assert code == 0, report
+    entry = sdlc.parse_entries(edited)[0]
+    issue = _issues(gh())[1]
+    assert issue["title"] == entry["title"]
+    assert issue["body"] == sdlc.register_github.seed_body("2026-12-01-1", entry)
+    assert _labels(issue) == sdlc.register_github.labels_of(entry)
+
+
+def test_an_edit_keeping_title_and_kind_makes_no_extra_call(tmp_path, gh, capsys) -> None:
+    """A `Set` that leaves the title and kind as they were writes the comment and the labels
+    alone: no title or body edit."""
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _bodied())
+    code, report = _commit(root, capsys, _edit(root, "Set 2026-12-01-1 Priority: low\n"))
+    assert code == 0, report
+    assert len(_writes(gh())) == 2, _writes(gh())
+    assert not [c for c in _writes(gh()) if "--body-file" in c or "--title" in c]
+
+
+@pytest.mark.parametrize("issue_line", ["kept", "dropped"])
+@pytest.mark.parametrize("record", ["here", "another machine's"])
+def test_an_issue_someone_filed_keeps_its_words(tmp_path, gh, capsys, issue_line, record) -> None:
+    """An idea held on the issue someone filed keeps that issue's title and body through a
+    retitle: read from its entry as it was, even when the edit drops its `Issue:` line, and from
+    the `adopt:` record, whichever machine made it."""
+    root = _repo(tmp_path)
+    _seeded(tmp_path, [*_holders(), _filed()])
+    assert _commit(root, capsys, _edit(root, FILED_BUG))[0] == 0
+    if record != "here":
+        sends = sdlc.git_common_dir(root) / sdlc.register_github.REGISTER_SENDS
+        sends.unlink()
+    edited = FILED_BUG.replace("Pinned drafts vanish", "Pinned drafts are lost")
+    if issue_line == "dropped":
+        edited = edited.replace("Issue: #10\n", "")
+    code, report = _commit(root, capsys, _edit(root, "Update 2026-12-02-1\n\n" + edited))
+    assert code == 0, report
+    issue = _issues(gh())[10]
+    assert (issue["title"], issue["body"]) == ("pinned drafts gone??", FILED_BODY)
+    assert not _titled(gh())
+    assert issue["comments"][0]["body"] == sdlc.register_github.entry_comment(
+        "2026-12-02-1", edited)  # fmt: skip
+
+
+@pytest.mark.parametrize("record", ["here", "another machine's", "here, a marker planted"])
+def test_a_filed_issue_keeps_its_words_once_its_issue_line_is_gone(
+    tmp_path, gh, capsys, record
+) -> None:
+    """An idea held on the issue someone filed, its `Issue:` line dropped by one edit, keeps the
+    issue's title and body through a later retitle: by the `adopt:` record where it was made, even
+    once its filer planted the seed's marker in the body, and by the body, which holds no marker of
+    the plugin's, where it wasn't."""
+    root = _repo(tmp_path)
+    body = FILED_BODY
+    if record.endswith("planted"):
+        body = "<!-- sdlc:seed:2026-12-02-1 -->\n" + FILED_BODY
+    _seeded(tmp_path, [*_holders(), _filed(body=body)])
+    assert _commit(root, capsys, _edit(root, FILED_BUG))[0] == 0
+    if record == "another machine's":
+        (sdlc.git_common_dir(root) / sdlc.register_github.REGISTER_SENDS).unlink()
+    dropped = FILED_BUG.replace("Issue: #10\n", "")
+    edited = dropped.replace("Pinned drafts vanish", "Pinned drafts are lost")
+    for text in (dropped, edited):
+        code, report = _commit(root, capsys, _edit(root, "Update 2026-12-02-1\n\n" + text))
+        assert code == 0, report
+    issue = _issues(gh())[10]
+    assert (issue["title"], issue["body"]) == ("pinned drafts gone??", body)
+    assert not _titled(gh())
+
+
+def test_a_change_s_issue_keeps_its_words(tmp_path, gh, capsys) -> None:
+    """A seed's issue a change has taken holds the change's title and body: a retitle of the seed
+    leaves both."""
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _bodied())
+    code, said = _new(root, capsys, "reopen-drafts", "2026-12-01-1")
+    assert code == 0, said
+    issue = _issues(gh())[1]
+    assert "sdlc" in _labels(issue)
+    was = (issue["title"], issue["body"])
+    edited = IDEA.replace("Reopen drafts", "Reopen closed drafts")
+    code, report = _commit(root, capsys, _edit(root, "Update 2026-12-01-1\n\n" + edited))
+    assert code == 0, report
+    assert (_issues(gh())[1]["title"], _issues(gh())[1]["body"]) == was
+    assert not _titled(gh())
+
+
+_IDEA_AS = {
+    "text": [IDEA.replace("they closed.", "they closed, from the list."), IDEA],
+    "title": [IDEA.replace("Reopen drafts", "Reopen closed drafts"), IDEA],
+    "priority": [IDEA.replace("Priority: high", "Priority: low"), IDEA],
+    "theme": [IDEA.replace("Theme: drafts", "Theme: ui"), IDEA],
+}
+_NIT_AS = {
+    "nit-theme": [NIT.replace("Theme: docs", "Theme: ui"), NIT],
+    "kind": [
+        "## [2026-12-01-3] [idea] Name the drafts folder in the docs\nTheme: docs\n\nWhere.\n",
+        NIT,
+    ],
+}
+
+
+@pytest.mark.parametrize("what", [*_IDEA_AS, *_NIT_AS])
+def test_an_edit_back_to_an_earlier_value_is_written(tmp_path, gh, capsys, what) -> None:
+    """An entry set to B, A, B, A, its text, title, priority, theme, or kind across the nit line,
+    reaches GitHub each time: `entries` reads what was approved, on an open issue labelled and
+    titled to match."""
+    rg = sdlc.register_github
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _bodied())
+    pair = _IDEA_AS.get(what) or _NIT_AS[what]
+    ident = sdlc.parse_entries(pair[1])[0]["id"]
+    for step, text in enumerate(pair * 2):
+        code, report = _commit(root, capsys, _edit(root, f"Update {ident}\n\n{text}"))
+        assert code == 0, (step, report)
+        want = sdlc.parse_entries(text)[0]
+        got = {e["id"]: e for e in sdlc.inbox_entries(root)}
+        assert got.get(ident) == want, step
+        seen = rg.view(rg.fresh(root))
+        assert seen["entries"][ident]["text"] == text, step
+        issue = _issues(gh())[seen["entries"][ident]["issue"]]
+        assert issue["state"] == "OPEN", step
+        if sdlc.entry_kind(want) == "nit":
+            assert issue["title"] == f"Nits: {sdlc.entry_theme(want)}", step
+        else:
+            assert (issue["title"], _labels(issue)) == (want["title"], rg.labels_of(want)), step
+            assert issue["body"] == rg.seed_body(ident, want), step
+    assert rg.problems(root) == []
+
+
+@pytest.mark.parametrize("lag", [False, True])
+def test_a_stopped_return_to_an_earlier_value_reruns_once(
+    tmp_path, gh, capsys, monkeypatch, lag
+) -> None:
+    """The idea set low, then high, then back to low under a new title, beside the bug retitled:
+    each of that last edit's writes (the comments, the labels, the titles and bodies) in turn lands
+    and loses its answer, and the rerun ends where one clean run does, sending no write that
+    landed before it, even while GitHub's listing lags."""
+    priming = [IDEA.replace("Priority: high", "Priority: low"), IDEA]
+    last = priming[0].replace("Reopen drafts", "Reopen closed drafts")
+    last = "Update 2026-12-01-1\nUpdate 2026-12-01-2\n\n" + last + "\n" + BUG.replace(
+        "loses its title", "drops its title").replace("After: 2026-12-01-1\n", "")  # fmt: skip
+
+    def primed(root: Path, state: Path) -> None:
+        monkeypatch.setenv("FAKE_GH_STATE", str(state))
+        _seeded(tmp_path, _bodied())
+        (tmp_path / "gh.json").rename(state)
+        for text in priming:
+            assert _commit(root, capsys, _edit(root, f"Update 2026-12-01-1\n\n{text}"))[0] == 0
+
+    clean = _repo(tmp_path / "clean")
+    primed(clean, tmp_path / "clean.json")
+    before = len(_writes(json.loads((tmp_path / "clean.json").read_text())))
+    assert _commit(clean, capsys, _edit(clean, last))[0] == 0
+    want = json.loads((tmp_path / "clean.json").read_text())
+    total = len(_writes(want)) - before
+    assert total == 5, _writes(want)[before:]
+    for k in range(1, total + 1):
+        root = _repo(tmp_path / f"run{k}")
+        state = tmp_path / f"run{k}.json"
+        primed(root, state)
+        if lag:
+            monkeypatch.setenv("FAKE_GH_LAG", "1")
+        monkeypatch.setenv("FAKE_GH_FAIL_AFTER", str(before + k))
+        assert _commit(root, capsys, _edit(root, last))[0] == 1, k
+        landed = _writes(json.loads(state.read_text()))[before:]
+        assert len(landed) == k, (k, landed)
+        monkeypatch.delenv("FAKE_GH_FAIL_AFTER")
+        code, report = _commit(root, capsys, _edit(root, last))
+        assert code == 0, (k, report)
+        monkeypatch.delenv("FAKE_GH_LAG", raising=False)
+        got = json.loads(state.read_text())
+        again = _writes(got)[before + k :]
+        assert not [w for w in again if w in landed[: k - 1]], (k, landed, again)
+        if not lag:
+            assert got["issues"] == want["issues"], k
+            assert sorted(map(str, _writes(got))) == sorted(map(str, _writes(want))), k
+
+
+def test_a_set_back_to_an_old_value_is_no_rerun(tmp_path, gh, capsys) -> None:
+    """A `Set` that changes nothing is refused, even when an earlier run sent that same `Set`:
+    the entry has been edited since, so its record is no stopped run's to resume."""
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _bodied())
+    low = IDEA.replace("Priority: high", "Priority: low")
+    for edit in ("Set 2026-12-01-1 Priority: low\n", "Update 2026-12-01-1\n\n" + IDEA,
+                 "Update 2026-12-01-1\n\n" + low):  # fmt: skip
+        assert _commit(root, capsys, _edit(root, edit))[0] == 0, edit
+    writes = len(_writes(gh()))
+    code, report = _commit(root, capsys, _edit(root, "Set 2026-12-01-1 Priority: low\n"))
+    assert code == 1 and any("changes nothing" in r for r in report["refusals"]), report
+    assert len(_writes(gh())) == writes
