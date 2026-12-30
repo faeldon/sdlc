@@ -11,7 +11,7 @@ from pathlib import Path
 
 import lifecycles
 import pytest
-from factory_helpers import NAME, _change, _gate_config, _run, factory, sdlc
+from factory_helpers import NAME, _change, _gate_config, _git, _run, factory, sdlc
 
 # A patch round is the person's: this suite may run inside a builder's own session.
 pytestmark = pytest.mark.usefixtures("as_the_person")
@@ -91,10 +91,12 @@ def _forged(root: Path, folder: Path, capsys) -> None:
 
 def _amended(root: Path, folder: Path, capsys) -> None:
     """Round 1 amended into the landing commit, as a train's step `patch-end` leaves a done one
-    before the train opens the next (581 R9)."""
+    before the train opens the next (581 R9): its record vouched and in `HEAD` (733)."""
     path = factory.patch_path(folder, 1, "amended")
     factory._vouch(root, folder, path, "none\n")
     path.write_text("none\n", encoding="utf-8", newline="\n")
+    _git(root, "add", "--", path.relative_to(root).as_posix())
+    _git(root, "commit", "-q", "-m", "amended")
 
 
 # A running round ends one way or the other by what its records hold: a gate that passed, or a gate

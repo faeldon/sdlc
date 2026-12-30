@@ -4958,10 +4958,15 @@ def _patched(tree: Path, capsys, fixed: str, text: str = "said more\n") -> None:
         assert code == 0, out
         code, out = _run(capsys, factory.patch_round.cmd_patch_verdicts, tree, num, True)
         if out["next"] == "review":  # due on a sensitive path: every reviewer passes
-            where = factory.patch_path(_folder(tree), 1, "reviews")
+            # Each reply as `agent` writes it, for the build it read (733).
+            folder = _folder(tree)
+            read = factory.patch_round.review_build(tree, folder)
+            where = factory.patch_path(folder, 1, "reviews")
             where.mkdir(parents=True, exist_ok=True)
             for role in out["missing"]:
                 (where / f"{role}.md").write_text(verdict(factory, role), encoding="utf-8")
+                reply = where / f"{role}.md"
+                assert factory.patch_round.record_review_build(tree, folder, reply, read) is None
             code, out = _run(capsys, factory.patch_round.cmd_patch_verdicts, tree, num, True)
         assert out["next"] == "done" and out["recorded"], out
     finally:

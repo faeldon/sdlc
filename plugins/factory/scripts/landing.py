@@ -3481,7 +3481,9 @@ def cmd_land_patched(root: Path, ident: str) -> int:
 def _ship_args(root: Path, folder: Path) -> tuple[list[str], str | None, str | None]:
     """What the landing passes `sdlc.py ship` for the untracked files in worktree `root` outside
     change `folder` and `STATE_FILES` (246 R7, R8): `--add` for each the newest build round's
-    snapshot names, which the reviewers and the gate saw. Any other, a stray, is why the landing
+    snapshot names, which the reviewers and the gate saw, or a done patch round's does but for
+    one there before a round opened that no round wrote (`_patch_strays()`, 733). Any other, a
+    stray, is why the landing
     refuses, naming each, as a ship by hand does: left in the worktree it would stop the train at
     its next step and at close anyway, and a file a person added by hand is staged first, when it
     counts as a tracked edit the landing's yes was shown (`land_unreviewed()`). With such files and
@@ -3498,10 +3500,13 @@ def _ship_args(root: Path, folder: Path) -> tuple[list[str], str | None, str | N
     leave = [f"--leave={p}" for p in every if p in ignored]
     if not found:
         return leave, None, None
-    snap = factory.read_snapshot(folder, factory.build_round(folder))
-    # A done patch round's builder wrote the files its snapshot names, as a build round's did (456).
+    built = factory.read_snapshot(folder, factory.build_round(folder))
+    snap = built
+    # A done patch round's builder wrote the files its snapshot names, as a build round's did (456),
+    # but for one there before a round opened that no round wrote (733).
     if (patched := patch_snapshot(root, folder)) is not None:
-        snap = {**(snap or {}), **patched}
+        before = _patch_strays(root, folder, built or {})
+        snap = {**(built or {}), **{p: d for p, d in patched.items() if p not in before}}
     if snap is None:
         why = (
             f"untracked outside the change's folder, with no snapshot of build round "
@@ -3516,6 +3521,30 @@ def _ship_args(root: Path, folder: Path) -> tuple[list[str], str | None, str | N
         return [], why, UNSNAPPED
     # Each path joined to its flag, so a name that starts with `-` is never read as an option.
     return [*leave, *(f"--add={p}" for p in found)], None, None
+
+
+def _patch_strays(root: Path, folder: Path, built: dict[str, str]) -> set[str]:
+    """The paths a patch round's ask record lists as untracked as it opened (`UNTRACKED:`) that the
+    newest build round's snapshot `built` doesn't name and no earlier round wrote (733): a round
+    wrote one when its own ask record doesn't list it and, for a done round, its vouched snapshot
+    names it; a round that stopped or was set aside leaves no snapshot, so its ask alone says."""
+    asks, done = factory.patch_asks(root, folder), factory.done_patches(root, folder)
+    strays: set[str] = set()
+    for k in sorted(asks):
+        for p in set(asks[k]["untracked"]) - set(built):
+            if not any(_patch_wrote(root, folder, j, asks[j], p, j in done) for j in asks if j < k):
+                strays.add(p)
+    return strays
+
+
+def _patch_wrote(root: Path, folder: Path, k: int, ask: dict, path: str, done: bool) -> bool:
+    """Whether patch round `k`, its ask record `ask`, wrote `path` (`_patch_strays()`)."""
+    if path in ask["untracked"]:
+        return False
+    if not done:
+        return True
+    snap = factory.patch_path(folder, k, "snapshot")
+    return factory.vouched(root, folder, snap) and path in (factory.read_snapshot_file(snap) or {})
 
 
 def _stage(root: Path, *paths: str) -> str | None:

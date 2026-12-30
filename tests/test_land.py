@@ -2772,6 +2772,62 @@ def test_land_commits_the_builds_new_file_and_refuses_a_stray(tmp_path, capsys, 
     assert _git(tree, "status", "--porcelain") == ""
 
 
+def _round(tree: Path, k: int, writes: dict[str, str], end: str = "done") -> None:
+    """Patch round `k` on change `tree` at `stage: test`: its ask record as `cmd_patch` writes it,
+    every untracked path outside the folder listed, then `writes` written and the round ended
+    `end`, its records as `_record_patch_end()` leaves them (733)."""
+    folder = _folder(tree)
+    work = factory.work_rel(tree) + "/"
+    there = factory._git_z(tree, "ls-files", "-z", "--others", "--exclude-standard") or []
+    text = f"DIRECTION: R1\nBASE-TREE: {factory.worktree_tree(tree)}\n"
+    text += "".join(f"UNTRACKED: {p}\n" for p in sorted(there) if not p.startswith(work))
+    ask = factory.patch_path(folder, k, "ask")
+    ask.parent.mkdir(parents=True, exist_ok=True)
+    factory._vouch(tree, folder, ask, text)
+    ask.write_text(text, encoding="utf-8", newline="\n")
+    for name, said in writes.items():
+        (tree / name).write_text(said, encoding="utf-8", newline="\n")
+    ended = {"round": k, "next": end, "why": "red", "review": {"due": False}}
+    assert factory.patch_round._record_patch_end(tree, folder, ended) is None
+
+
+@needs_uv
+@pytest.mark.parametrize("when", ["before", "between"])
+def test_a_stray_there_as_a_patch_round_opened_is_refused(tmp_path, capsys, when) -> None:
+    """733: an untracked file there as a patch round opened, which neither the build nor an
+    earlier round wrote, is refused by name at the landing, in the words a landing with no patch
+    round uses, whether it was there before the first round or dropped between two; the file the
+    first round wrote is no stray."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "strays", "strays' one")
+    if when == "before":
+        (tree / "scratch.txt").write_text("mine\n", encoding="utf-8")
+    _round(tree, 1, {"patched.txt": "said more\n"})
+    if when == "between":
+        (tree / "scratch.txt").write_text("mine\n", encoding="utf-8")
+        _round(tree, 2, {"patched.txt": "said it better\n"})
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (1, "refused"), out
+    said = "untracked outside the change's folder, not in the build's snapshot: scratch.txt"
+    assert out["refusals"][0] == said, out
+    assert "stage: test" in (_folder(tree) / "intent.md").read_text(encoding="utf-8")
+
+
+@needs_uv
+@pytest.mark.parametrize("first", ["done", "stop"])
+def test_a_file_an_earlier_patch_round_wrote_lands(tmp_path, capsys, first) -> None:
+    """733: a file an earlier patch round wrote, done or stopped, is still the rounds' own though
+    it is untracked as the next round opens: the landing commits it."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "rounds", "rounds' one")
+    _round(tree, 1, {"made.txt": "made\n"}, end=first)
+    _round(tree, 2, {"made.txt": "made again\n"})
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert _git(tree, "show", "HEAD:made.txt") == "made again"
+    assert _git(tree, "status", "--porcelain") == ""
+
+
 @needs_uv
 def test_land_adds_a_build_file_whose_name_needs_quoting(tmp_path, capsys) -> None:
     """246, F9 at ship: the snapshot is read with `-z`, so a new file whose name git would quote
@@ -6442,6 +6498,59 @@ def test_a_put_back_changes_unreviewed_patch_is_a_signal(tmp_path, capsys) -> No
     patched(3, "said it better\n", reviewed=True)
     assert unreviewed() == [], "a reviewed round, and what came before it"
     amended(3, "said it better")
+
+
+@needs_uv
+@pytest.mark.parametrize("step", ["land", "patched"])
+@pytest.mark.parametrize("refusal", ["hook", "lock"])
+def test_a_refused_amend_is_made_by_the_next_landing(
+    tmp_path, capsys, monkeypatch, step, refusal
+) -> None:
+    """733: a put-back change's done patch round whose amend git refuses, by a refusing hook or
+    an `index.lock` held for the first amend alone, is amended by the next `land` or `land
+    --patched`: its commit holds the patch and one `Patched (patch-1)` paragraph, and the worktree
+    is clean, though the first try had written its `.amended` record."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "patched", "patched's one")
+    folder = _folder(tree)
+    assert _run(capsys, factory.landing.cmd_land, tree, "001", "person")[1]["state"] == "committed"
+    ask, text = factory.patch_path(folder, 1, "ask"), "DIRECTION: R1\nBASE-TREE: "
+    text += f"{factory.worktree_tree(tree)}\n"
+    factory._vouch(tree, folder, ask, text)
+    ask.write_text(text, encoding="utf-8", newline="\n")
+    (tree / "patched.txt").write_text("said more\n", encoding="utf-8", newline="\n")
+    ended = {"round": 1, "next": "done", "review": {"due": False}}
+    assert factory.patch_round._record_patch_end(tree, folder, ended) is None
+    # `--patched` is a train's step: a train that holds the change live, told nothing.
+    monkeypatch.setattr(factory.train, "train_names", lambda *a, **k: ({}, {}))
+    monkeypatch.setattr(factory.train, "_train_fail", lambda *a, **k: None)
+    command = (
+        (factory.landing.cmd_land, tree, "001", "person")
+        if step == "land"
+        else (factory.landing.cmd_land_patched, tree, "001")
+    )
+    head = _git(tree, "rev-parse", "HEAD")
+    lock = tree / _git(tree, "rev-parse", "--git-path", "index.lock")
+    if refusal == "hook":
+        _hook(root, "hook says no")
+    else:
+        lock.write_text("", encoding="utf-8")
+    code, out = _run(capsys, *command)
+    assert code == 1, out
+    assert _git(tree, "rev-parse", "HEAD") == head, "nothing amended"
+    assert factory.patch_path(folder, 1, "amended").is_file(), "the record the first try wrote"
+    if refusal == "hook":
+        _hook(root, None)
+    else:
+        lock.unlink()
+    assert factory.patch_round.patch_unamended(tree, folder) == [1], "not in the commit"
+    code, out = _run(capsys, *command)
+    assert code == 0 and out["state"] in ("committed", "patched"), out
+    assert _git(tree, "show", "HEAD:patched.txt") == "said more"
+    body = _git(tree, "log", "-1", "--format=%B")
+    assert body.count("Patched (patch-1): ") == 1, body
+    assert _git(tree, "status", "--porcelain") == "", "nothing left uncommitted"
+    assert factory.patch_round.patch_unamended(tree, folder) == []
 
 
 @needs_uv

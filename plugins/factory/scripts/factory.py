@@ -12707,8 +12707,8 @@ def cmd_agent(
         rerun = task == "review" and _outside_rerun_due(root, folder, target, role, rnd)
         if rerun:
             _append_line(folder / run_records.MENDED, f"{role} {rnd} {OUTSIDE}")
-        # A train round's reviewer, mend of one or arbiter reads the build as it stands now (581
-        # R6, R8): its reply is recorded for that build, as written.
+        # A patch round's reviewer, mend of one or arbiter reads the build as it stands now (581
+        # R6, R8, 733): its reply is recorded for that build, as written.
         judging = task in ("patch-review", "patch-arbitrate") or (
             task == "patch-mend" and role != "builder"
         )

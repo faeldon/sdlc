@@ -436,11 +436,8 @@ def test_patch_verdicts_walks_a_round_to_done_and_to_each_stop(
         _run(capsys, factory.cmd_gate, one, "008", False, False, True)
         out = _verdicts(one, capsys)
         assert out["next"] == "review" and out["missing"] == ["code"], "D1 is code's (651)"
-        where = factory.patch_path(_folder(one), 1, "reviews")
-        where.mkdir(parents=True)
-        for role in out["missing"]:
-            (where / f"{role}.md").write_text("VERDICT: PASS\n", encoding="utf-8")
-        (where / "code.md").write_text(reply, encoding="utf-8")
+        _replied(one, out["missing"])
+        _replied(one, ["code"], reply)
         out = _verdicts(one, capsys)
         if name == "unread":
             assert (out["next"], out["mend"]) == ("mend", ["code"]), out
@@ -464,6 +461,45 @@ def test_patch_verdicts_walks_a_round_to_done_and_to_each_stop(
     assert "isn't a record the script wrote" in _verdicts(edited, capsys)["why"]
 
 
+def test_a_persons_round_reviews_again_only_after_an_edit(
+    tmp_path, capsys, no_evidence_check
+) -> None:
+    """733: in a person's patch round each reviewer's reply counts for the build it read, as a
+    train round's does: with no edit the round is done and no review is asked twice; an edit after
+    a passing review asks for that review again on the new code, once the gate passes on it."""
+    root = _ready(tmp_path)
+    _on_main(root, "[patch]\nreview_lines = 0\n")
+    assert _patch(root, capsys)[0] == 0
+    _src(root)
+    _report(root, 1, "D1")
+    _run(capsys, factory.cmd_gate, root, "008", False, False, True)
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["missing"]) == ("review", ["code"]), out
+    _replied(root, ["code"])
+    assert _verdicts(root, capsys)["next"] == "done", "no review asked twice"
+    (root / "src" / "a.py").write_text("NAME = 'keep_old_drafts'\n", encoding="utf-8")
+    assert _verdicts(root, capsys)["next"] == "gate"
+    _run(capsys, factory.cmd_gate, root, "008", False, False, True)
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["missing"]) == ("review", ["code"]), out
+    _replied(root, ["code"])
+    assert _verdicts(root, capsys)["next"] == "done"
+
+
+def _replied(root: Path, roles: list[str], text: str = "VERDICT: PASS\n") -> None:
+    """Each of `roles` replied `text` in the running patch round, for the build as it stands, as
+    `cmd_agent` writes and records a reply (`record_review_build()`, 733)."""
+    folder = _folder(root)
+    read = factory.patch_round.review_build(root, folder)
+    assert read is not None, "a running round reads its build"
+    where = factory.patch_path(folder, read[0], "reviews")
+    where.mkdir(parents=True, exist_ok=True)
+    for role in roles:
+        (where / f"{role}.md").write_text(text, encoding="utf-8")
+        reply = where / f"{role}.md"
+        assert factory.patch_round.record_review_build(root, folder, reply, read) is None
+
+
 def test_a_stopped_reviews_changes_are_offered_as_the_next_rounds_kept(
     tmp_path, capsys, no_evidence_check
 ) -> None:
@@ -475,11 +511,7 @@ def test_a_stopped_reviews_changes_are_offered_as_the_next_rounds_kept(
     _src(root)
     _report(root, 1, "D1")
     _run(capsys, factory.cmd_gate, root, "008", False, False, True)
-    where = factory.patch_path(_folder(root), 1, "reviews")
-    where.mkdir(parents=True)
-    for role in ("code",):
-        (where / f"{role}.md").write_text("VERDICT: PASS\n", encoding="utf-8")
-    (where / "code.md").write_text("VERDICT: CHANGES\n- CHANGE: a.py:1: say more\n", "utf-8")
+    _replied(root, ["code"], "VERDICT: CHANGES\n- CHANGE: a.py:1: say more\n")
     assert _verdicts(root, capsys, record=True)["next"] == "stop"
     code, out = _start(root, capsys)
     assert out["patch"]["kept"] == ["patch-1: code: a.py:1: say more"], out["patch"]

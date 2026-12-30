@@ -1118,7 +1118,11 @@ commit takes them in. The landing then commits the patch with the rest
 of the change, or, for a change a train put back, amends it into the landing commit. A round
 done before its first landing goes into that landing's own commit, with its `Patched
 (patch-<k>): …` paragraph and its `build/patch-<k>.amended` record, so one `land` takes it and
-the train stacks it next.
+the train stacks it next. A round is in the commit only once that commit holds its record, so an
+amend git refused, or one cut short, is made by the next `land`. A file untracked outside the change
+folders as a round opened, which neither the build nor an earlier round wrote, is refused by name
+at the landing, as it is with no patch round; each reviewer's reply counts only for the build it
+read, so an edit after it asks for that review again.
 
 <!-- patch steps -->
 
@@ -1128,7 +1132,7 @@ the train stacks it next.
 | `gate` | `gate --patch`'s attempt on the round's build | `GATE_TIMEOUT` plus `SLOT_WAIT` |
 | `check` | a train's round alone: `gate --patch` and each of its reviewers, the roles whose kept lines it builds and security on a sensitive path (`agent --task patch-review`), started together, each reply counted for the build its session read and only as `agent` wrote it (`<role>.build` holds both) | the longer of `GATE_TIMEOUT` plus `SLOT_WAIT` and `AGENT_TIMEOUT` |
 | `fix` | the builder's fix (`agent --task patch-fix`), gated again; a third red gate is a `stop` | `AGENT_TIMEOUT`, twice a round |
-| `review` | every full-depth reviewer's reply (`agent --task patch-review`), when the review is due | `AGENT_TIMEOUT`, the reviewers together |
+| `review` | every full-depth reviewer's reply (`agent --task patch-review`), when the review is due, each counted only for the build its session read and as `agent` wrote it (`<role>.build`) | `AGENT_TIMEOUT`, the reviewers together |
 | `arbitrate` | a train's round alone: the arbiter's `reviews/patch-<k>/verified.md` (`agent --task patch-arbitrate`), when a reviewer asks for changes, weighed only for the build it read and as `agent` wrote it (`verified.build`) | `AGENT_TIMEOUT` |
 | `mend` | one mend of a reply whose session ran nothing, whose record can't be trusted or whose verdict won't read, of a builder's report naming no `- BUILT:` line for an answer the round was given, or of a train round's `verified.md` that won't (`agent --task patch-mend`) | `AGENT_TIMEOUT`, once a role a round |
 | `done` | nothing: `patch-verdicts --record` wrote its done record and snapshot (a train's round, its arbiter's kept lines and `DONE-TREE:` too, and a pair's upper round `GATE: tip`, never gated but at the tip) | terminal |
@@ -1666,7 +1670,8 @@ sets a session's effort.
                                 <path> a line each and ASIDE-TREE: <its tree as set aside>
   build/patch-<k>.amended       the paths a landing took into the change's commit: its first
                                 commit, or an amend of a put-back change's
-  reviews/patch-<k>/<role>.md   each reviewer's reply, when the round's review was due
+  reviews/patch-<k>/<role>.md   each reviewer's reply, when the round's review was due, with
+                                <role>.build, the build it read and the reply's hash
   runs/stopped.md               while the run is stopped: STOPPED: ship, mend, reask, hand,
                                 parked or rerun, the NEXT: step in a few words, a longer
                                 sentence saying why, each

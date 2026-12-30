@@ -18,9 +18,10 @@ and autopilot never does. `decision.md`, `spec.md` and the stage are never touch
 approver runs.
 
 A done round is landed by the landing commit, never here: `patch_unamended()` names the done
-rounds no vouched `build/patch-<k>.amended` record says are in a change's landing commit yet, and
-`patch_amended()` those it does, while `_amend_patch()`, which runs the amend, and the reading of
-what it stages stay in `landing.py`, the factory's one place that commits. Every constant, regex
+rounds whose vouched `build/patch-<k>.amended` record `HEAD` doesn't hold as it stands (733), and
+`patch_amended()` those whose record says they are in it, while `_amend_patch()`, which runs the
+amend, and the reading of what it stages stay in `landing.py`, the factory's one place that
+commits. Every constant, regex
 and record path the round reads (`PATCH_FIXES`, `PATCH_STEPS`, `NO_PATCH_AUTOPILOT` …) and the
 record readers (`patch_state()`, `patch_asks()` …) stay in `factory.py`, where the gate reads
 them, but for a record's names (`PATCH_RECORDS` …), read in `run_records.py`, the one reader both
@@ -455,7 +456,8 @@ def patch_verdicts(root: Path, folder: Path, cfg: dict) -> dict:
     due review (`patch_review_due()`) lacks a reviewer: the roles that raised what the round builds
     (`raised_roles()`), or the run's full panel when none did (651 R5), security added on a
     sensitive path (`with_security()`, D1), and none on a round with no code to read
-    (`no_review_why()`, R7); `done` once the report reads,
+    (`no_review_why()`, R7), each reply counted only for the build it read (`_reply_current()`,
+    733); `done` once the report reads,
     the gate's newest attempt is a vouched PASS on this build and every due reviewer passed; else
     `stop`, with `why`: an agent's edit of `decisions.md` or `spec.md` (`edit_problems()`), an
     unvouched record, a reply still unread after its mend, a third red gate, or a review that asked
@@ -531,7 +533,8 @@ def patch_verdicts(root: Path, folder: Path, cfg: dict) -> dict:
     out["review"] = {"due": due, "why": why, "roles": roles}
     if due:
         where = factory.patch_path(folder, k, "reviews")
-        missing = [r for r in roles if not (where / f"{r}.md").is_file()]
+        # A reply counts only for the build it read, as in a train's round (733).
+        missing = [r for r in roles if not _reply_current(root, folder, where, r, built)]
         if missing:
             return {**out, "next": "review", "missing": missing}
         unread, problems = [], []
@@ -647,7 +650,7 @@ def _train_verdicts(
 
 
 def _reply_current(root: Path, folder: Path, where: Path, name: str, built: str) -> bool:
-    """Whether a train round's reply `<name>.md` (a reviewer's, or the arbiter's `verified`) is
+    """Whether a patch round's reply `<name>.md` (a reviewer's, or the arbiter's `verified`) is
     the one the script wrote for the build as it stands (581 R6): its vouched `<name>.build` names
     `built` and the reply's own hash as `cmd_agent` wrote it, so a reply the round's builder
     rewrote after it counts for nothing and is asked for again."""
@@ -663,20 +666,20 @@ def _reply_current(root: Path, folder: Path, where: Path, name: str, built: str)
 
 
 def review_build(root: Path, folder: Path) -> tuple[int, str] | None:
-    """The running train round and the build its reviewer reads as its session starts (581 R6),
-    `patch_build_id()`; None for a person's round, or none running."""
+    """The running patch round and the build its reviewer reads as its session starts (581 R6),
+    `patch_build_id()`, a person's round as a train's (733); None with none running."""
     state = factory.patch_state(root, folder)
     if not state or state["state"] != "running":
         return None
     ask = factory.patch_asks(root, folder).get(state["round"])
-    if not ask or ask["opened"] is None:
+    if not ask:
         return None
     built = patch_build_id(root, ask["base"])
     return (state["round"], built) if built else None
 
 
 def record_review_build(root: Path, folder: Path, reply: Path, read: tuple[int, str]) -> str | None:
-    """A train round's `reply` (a reviewer's `<role>.md`, a mend of it, or the arbiter's
+    """A patch round's `reply` (a reviewer's `<role>.md`, a mend of it, or a train round's arbiter's
     `verified.md`), just written by `cmd_agent`: the build its session read as it started
     (`review_build()`, 581 R6) and the reply's hash as written, in `<name>.build` beside it,
     vouched before it is written, so the reply counts only for that build and only as the script
@@ -1099,15 +1102,30 @@ def _patch_task(root: Path, folder: Path, task: str, role: str) -> tuple[str, Pa
 
 
 def patch_unamended(root: Path, folder: Path) -> list[int]:
-    """The done patch rounds (`done_patches()`) of change `folder` whose paths no vouched
-    `build/patch-<k>.amended` says are in its landing commit yet (R18), oldest first: at `stage:
-    test`, those its first landing commit takes in (480), and on a change a train put back, those
-    `_amend_patch()` amends into the commit it kept."""
+    """The done patch rounds (`done_patches()`) of change `folder` not in its landing commit yet
+    (R18), oldest first: at `stage: test`, those its first landing commit takes in (480), and on a
+    change a train put back, those `_amend_patch()` amends into the commit it kept. A round is in
+    it only when its vouched `build/patch-<k>.amended` is in `HEAD`'s tree too, at the same path
+    with the same text (733), so an amend git refused, or a process killed after the record was
+    written, reads as unfinished; a `HEAD` git can't read holds none. While a rebase is stopped on
+    a conflict, the commit it replays (`REBASE_HEAD`) is the change's own, and is read instead."""
     return sorted(
         k
         for k in factory.done_patches(root, folder)
-        if not factory.vouched(root, folder, factory.patch_path(folder, k, "amended"))
+        if not _amended_in_head(root, folder, factory.patch_path(folder, k, "amended"))
     )
+
+
+def _amended_in_head(root: Path, folder: Path, record: Path) -> bool:
+    """Whether the `.amended` record at `record` is vouched and the change's commit holds it as
+    it stands (`patch_unamended()`)."""
+    if not factory.vouched(root, folder, record):
+        return False
+    commit = "REBASE_HEAD" if factory._rebasing(root) else "HEAD"
+    code, held = factory._git_call(
+        root, ("cat-file", "blob", f"{commit}:{record.relative_to(root).as_posix()}"), "text"
+    )
+    return code == 0 and held == record.read_text(encoding="utf-8")
 
 
 def patch_amended(root: Path, folder: Path) -> list[int]:
