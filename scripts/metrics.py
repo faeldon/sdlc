@@ -150,7 +150,8 @@ Lead time, from the change's `opened:` to its close, and where it went, on a lin
 
     lead_time(opened, closed, first, ready, landing, intervals) -> dict   seconds by part
     ready_split(ready, end, timed, slot, gate=0)  -> dict      `ready_wait`'s seconds by cause
-    idle_split(first, ready, intervals, timed, gate, slot) -> dict   `idle`'s seconds by cause
+    idle_split(first, ready, intervals, timed, gate, slot, stall_after=None, busy=())
+                                                  -> dict   `idle`'s seconds by cause
     lead_trailer(lead, source, split=None, idle=None) -> line  `Sdlc-Lead`
 
 `Sdlc-Lead: lead=<m> queued=<m> agents=<m> idle=<m> ready_wait=<m> landing=<m> source=<word>`, in
@@ -183,12 +184,17 @@ by cause (343, `IDLE_CAUSES`), as fields right after `idle=`: `idle_decide` (a `
 `idle_asked` (a dialog naming the change), `idle_pool` and `idle_memory` (a step waiting for the
 machine, from 359), `idle_gate` (the round gates' `Seconds:` up to the round that made it ready),
 `idle_slot` (their `Waited:`, only while the branch has no `runs/machine-waits.jsonl`, whose rows
-hold those waits) and `idle_rest`, the minutes the others leave, so they add up to `idle`. Close
-writes all of them or none; a `Close` commit without them is unsplit, never an idle of 0, and one
-from before 359 carries the five but `idle_pool` and `idle_memory`. When reading the records for
-it fails, the line is written without them and `Sdlc-Coverage` gains `idle_split=failed`. Rounded
-cumulatively, each field the minutes its running total adds. `LEAD_PARTS` never holds a cause
-field, so the shares count `idle` and `ready_wait` once.
+hold those waits), `idle_hold` (held on another change, `runs/held.md`'s `SINCE:` to its
+`RELEASED:` or a plain hold's next run, from 692; left out with no readable `SINCE:`),
+`idle_stall` (a gap between runs still longer than `run_records.STALL_MINUTES` once the causes
+before it and the gates' and checks' runs are out, from 692; left out with no run times), each of
+the two claiming only what the causes before them leave, and `idle_rest`, the minutes the others
+leave, so they add up to `idle`. Close writes all of them or none; a `Close` commit without them is
+unsplit, never an idle of 0, one from before 359 carries the five but `idle_pool` and
+`idle_memory`, and one from before 692 neither `idle_hold` nor `idle_stall`. When reading the
+records for it fails, the line is written without them and `Sdlc-Coverage` gains
+`idle_split=failed`. Rounded cumulatively, each field the minutes its running total adds.
+`LEAD_PARTS` never holds a cause field, so the shares count `idle` and `ready_wait` once.
 
 What a change ran on, on a line of its own:
 
@@ -2163,12 +2169,29 @@ def ready_split(
     return out
 
 
-# What a factory change's idle time went on (343, 359), in the order an instant two of the timed
-# ones hold is given: the run waiting on an answer (a blocking decision, a direction, a reask's
-# yes), the person in a dialog, a step waiting for the machine's slots and for memory; then a
-# round's gate running and its slot wait (untimed); and the rest.
-IDLE_CAUSES = ("decide", "asked", "pool", "memory", "gate", "slot", "rest")
+# What a factory change's idle time went on (343, 359, 692), in the order an instant two of the
+# timed ones hold is given: the run waiting on an answer (a blocking decision, a direction, a
+# reask's yes), the person in a dialog, a step waiting for the machine's slots and for memory; then
+# a round's gate running and its slot wait (untimed); then the change held on another (timed, but
+# claimed only from what the ones before it leave) and a step owed that nothing took; and the rest.
+IDLE_CAUSES = ("decide", "asked", "pool", "memory", "gate", "slot", "hold", "stall", "rest")
 IDLE_TIMED = ("decide", "asked", "pool", "memory")
+
+
+def _without(spans, out) -> list[list[datetime]]:
+    """`spans`, merged, less every instant `out` holds."""
+    left = []
+    cut = _union((a, b) for a, b in out)
+    for s, e in _union((a, b) for a, b in spans):
+        for cs, ce in cut:
+            if ce <= s or cs >= e:
+                continue
+            if cs > s:
+                left.append([s, cs])
+            s = max(s, ce)
+        if s < e:
+            left.append([s, e])
+    return left
 
 
 def idle_split(
@@ -2178,20 +2201,39 @@ def idle_split(
     timed: dict[str, list[tuple[datetime, datetime]]],
     gate: float,
     slot: float,
+    stall_after: float | None = None,
+    busy=(),
 ) -> dict[str, float]:
     """`lead_time()`'s `idle`, for the same `first`, `ready` and `intervals`, in seconds by cause
     (`IDLE_CAUSES`): `timed`'s `IDLE_TIMED` intervals clipped to `first`..`ready` with the
     agents' union taken out, an instant counted once, for the first cause that holds it; `gate`
-    and then `slot`, untimed seconds, each capped at what is left; and `rest`, the remainder, so
-    they add up to `idle` exactly."""
+    and then `slot`, untimed seconds, each capped at what is left; `hold`, `timed`'s on the
+    instants none of those took, capped at what is left, and left out when `timed` holds none;
+    `stall`, with `stall_after` seconds and `intervals`, each gap between the agents' runs still
+    longer than `stall_after` once every claimed instant and `busy`'s spans (the gates' and
+    checks' runs) are out, counted whole less them and capped at what is left, and left out
+    without either; and `rest`, the remainder, so they add up to `idle` exactly."""
     agents = _union((max(s, first), min(e, ready)) for s, e in intervals)
-    out = dict.fromkeys(IDLE_CAUSES, 0.0)
+    late = ("hold",) if "hold" in timed else ()
+    stalls = stall_after is not None and bool(agents)
+    kept = (*late, *(("stall",) if stalls else ()))
+    out = dict.fromkeys((c for c in IDLE_CAUSES if c not in ("hold", "stall") or c in kept), 0.0)
+    gaps = _without([(first, ready)], agents)
     left = max(0.0, (ready - first).total_seconds() - _length(agents))
-    out.update(_claim(first, ready, timed, IDLE_TIMED, agents))
+    taken = [list(s) for s in agents]
+    out.update(_claim(first, ready, timed, IDLE_TIMED, taken))
     left -= sum(out[c] for c in IDLE_TIMED)
     for cause, seconds in (("gate", gate), ("slot", slot)):
         out[cause] = min(max(0.0, float(seconds)), left)
         left -= out[cause]
+    for cause, seconds in _claim(first, ready, timed, late, taken).items():
+        out[cause] = min(seconds, max(0.0, left))
+        left -= out[cause]
+    if stalls:
+        out_of = [*taken, *busy]
+        found = [piece for gap in gaps if _length(piece := _without([gap], out_of)) > stall_after]
+        out["stall"] = min(sum(_length(p) for p in found), max(0.0, left))
+        left -= out["stall"]
     out["rest"] = left
     return out
 

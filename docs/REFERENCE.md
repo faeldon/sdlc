@@ -3855,16 +3855,23 @@ or for memory, from the branch's
 `runs/machine-waits.jsonl`), `idle_gate` (the round gates running, the `Seconds:` lines of
 `build/round-<N>.gate.md` for the rounds up to the one that made it ready), `idle_slot` (their
 `Waited:` lines, for a change whose branch has no `runs/machine-waits.jsonl`: with it, those waits
-are the rows', so none counts twice) and `idle_rest`, the minutes the others leave, so they add up
-to `idle`. The rest is time between steps, a park, and nights:
-nothing is guessed from the clock. A change built by hand, one with no events, or one timed from
+are the rows', so none counts twice), `idle_hold` (the change held on another, from
+`runs/held.md`'s `SINCE:` to its `RELEASED:`, or, a plain hold, to the next run's start; left out
+with no readable `SINCE:`), `idle_stall` (a step owed that nothing took: each gap between runs
+still longer than ten minutes, what `status` and the board call stalled, once the causes before it
+and the gates' and checks' runs in `runs/machine-use.jsonl` are out, counted whole less them) and
+`idle_rest`, the minutes the others leave, so they add up to `idle`. The two late ones claim only
+what the causes before them leave, the hold before the stall, so every older cause keeps its
+minutes. A stall can't say why nothing took the step: whether the session was closed, asleep or out
+of its usage limit. The rest is the ordinary handoff between steps, ten minutes or less, and a
+park: nothing is guessed from the clock. A change built by hand, one with no events, or one timed from
 transcripts or git gets none of them, and a `Close` commit without them is unsplit, never an idle
 of 0. When reading the records for it fails, the line is still written without them, and
 `Sdlc-Coverage` gains `idle_split=failed`. The retrospective gives each cause's share of `idle`
 over the changes whose line carries the fields every idle split has had, `idle_decide`,
-`idle_asked`, `idle_gate`, `idle_slot` and `idle_rest` (`process.lead.idle_causes`), `idle_pool`'s
-and `idle_memory`'s over the lines that carry them, and the report names them after the ready
-wait's. A row of `runs/machine-waits.jsonl` holds the seconds its step waited under each
+`idle_asked`, `idle_gate`, `idle_slot` and `idle_rest` (`process.lead.idle_causes`),
+`idle_pool`'s, `idle_memory`'s, `idle_hold`'s and `idle_stall`'s over the lines that carry them,
+each with its count, and the report names them after the ready wait's. A row of `runs/machine-waits.jsonl` holds the seconds its step waited under each
 cause, not when: close lays its span out as the slots' wait first, then memory's, in proportion.
 The retrospective's pipeline also reads those rows as recorded (`pipeline.machine`): each step's
 waits and the spread of their seconds, the seconds by cause, whether the slots or memory dominate,

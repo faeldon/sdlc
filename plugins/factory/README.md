@@ -836,6 +836,8 @@ build against the spec, and against the plan when there is one.
   a change with no `runs/` folder: a `check` on a change built by hand leaves it as it was. Close
   sums the rows by step into `Sdlc-Use` lines, and the retrospective reports, by step, the cores
   used against the share given and the slots held: the evidence for sizing `[machine] slots`.
+  Close also leaves the spans of its `gate`, `check` and `remote-gate` rows out of `idle_stall`,
+  and reads `runs/held.md`'s `SINCE:` and `RELEASED:` into `idle_hold`.
   To put a change's waiting steps (its gates and agent sessions, or per command its agents'
   commands) ahead of other changes' `normal`
   ones, run this from a terminal in the repo (its main checkout or the change's worktree), and the

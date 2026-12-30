@@ -2791,6 +2791,7 @@ def test_close_splits_a_factory_changes_ready_wait(tmp_path, gh, monkeypatch) ->
         # 343 R4: no answered run, round gate or dialog inside idle, so it is all the rest.
         "idle_decide": 0, "idle_asked": 0, "idle_gate": 0, "idle_slot": 0, "idle_rest": 15,
         "idle_pool": 0, "idle_memory": 0,
+        "idle_stall": 0,  # 692: its gaps are 10 and 5 minutes, none past ten
     }  # fmt: skip
 
 
@@ -2959,7 +2960,7 @@ def test_close_splits_a_factory_changes_idle(tmp_path, gh, monkeypatch) -> None:
     lead = _lead([line])
     assert _idle_fields(lead) == {
         "idle_decide": 5, "idle_asked": 3, "idle_gate": 2, "idle_slot": 1, "idle_rest": 4,
-        "idle_pool": 0, "idle_memory": 0,
+        "idle_pool": 0, "idle_memory": 0, "idle_stall": 0,  # 692: no hold, no gap past ten minutes
     }  # fmt: skip
     assert sum(_idle_fields(lead).values()) == lead["idle"]
     assert {k: v for k, v in lead.items() if not k.startswith("idle_")} == {
@@ -2978,8 +2979,56 @@ def test_close_splits_a_factory_changes_idle(tmp_path, gh, monkeypatch) -> None:
     lead = _lead([line])
     assert lead["idle"] == 10 and _idle_fields(lead) == {
         "idle_decide": 5, "idle_asked": 0, "idle_gate": 2, "idle_slot": 1, "idle_rest": 2,
-        "idle_pool": 0, "idle_memory": 0,
+        "idle_pool": 0, "idle_memory": 0, "idle_stall": 0,
     }, line  # fmt: skip
+
+
+def test_close_splits_holds_and_stalls_from_the_branch(tmp_path, gh, monkeypatch) -> None:
+    """692: a hold released at 10:24 takes the two minutes of 10:20 to 10:30 the dialog leaves
+    before it, and every cause there before keeps its minutes; with no `runs/held.md` there is
+    no `idle_hold`. A 25-minute gap, 10:20 to 10:45, less the gate's run in the machine's record
+    and the dialog, is a stall; they still add up to `idle`."""
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    monkeypatch.setattr(sdlc.closing, "datetime", _Frozen)
+    root = _repo(tmp_path)
+    held = "HELD: 674\nSINCE: 2026-10-01T10:20:00Z\nRELEASED: 2026-10-01T10:24:00Z\n"
+    files = {**FACTORY_FILES, "runs/costs.jsonl": IDLE_COSTS, "runs/land-times.jsonl": LAND_TIMES,
+             **ROUND_GATES, "runs/held.md": held}  # fmt: skip
+    name = _lead_shipped(root, monkeypatch, "2026-10-01T09:00Z", files)
+    folder = f".sdlc/work/{name}"
+    text = _git(root, "show", f"{name}:{folder}/intent.md")
+    line, missing = sdlc.closing._lead_line(root, name, folder, text, True, [IDLE_ASKED])
+    assert missing is None
+    lead = _lead([line])
+    assert _idle_fields(lead) == {
+        "idle_decide": 5, "idle_asked": 3, "idle_pool": 0, "idle_memory": 0, "idle_gate": 2,
+        "idle_slot": 1, "idle_hold": 2, "idle_stall": 0, "idle_rest": 2,
+    }, line  # fmt: skip
+    assert sum(_idle_fields(lead).values()) == lead["idle"] == 15
+    assert line.index("idle_slot=") < line.index("idle_hold=") < line.index("idle_rest=")
+
+    (tmp_path / "stall").mkdir()
+    stalled = _repo(tmp_path / "stall")
+    costs = "".join([
+        _tasked("builder", "build", 1, "10:00", "10:20"),
+        _tasked("code", "review", 1, "10:45", "10:50"),
+        _tasked("approver", "approve", 1, "10:50", "10:55"),
+    ])  # fmt: skip
+    use = ('{"step": "gate", "kind": "gate", "since": "2026-10-01T10:20:00Z", '
+           '"until": "2026-10-01T10:22:00Z", "wall": 120, "cpu": 60}\n')  # fmt: skip
+    files = {**FACTORY_FILES, "runs/costs.jsonl": costs, "runs/land-times.jsonl": LAND_TIMES,
+             **ROUND_GATES, "runs/machine-use.jsonl": use}  # fmt: skip
+    name = _lead_shipped(stalled, monkeypatch, "2026-10-01T09:00Z", files)
+    folder = f".sdlc/work/{name}"
+    text = _git(stalled, "show", f"{name}:{folder}/intent.md")
+    line, missing = sdlc.closing._lead_line(stalled, name, folder, text, True, [IDLE_ASKED])
+    assert missing is None
+    lead = _lead([line])
+    assert _idle_fields(lead) == {
+        "idle_decide": 0, "idle_asked": 3, "idle_pool": 0, "idle_memory": 0, "idle_gate": 2,
+        "idle_slot": 1, "idle_stall": 19, "idle_rest": 0,
+    }, line  # fmt: skip
+    assert sum(_idle_fields(lead).values()) == lead["idle"] == 25
 
 
 # 359: a gate's wait inside idle, 10:26 to 10:30, two minutes for slots then two for memory, and
@@ -3010,7 +3059,7 @@ def test_close_splits_the_machines_waits_from_the_branch(tmp_path, gh, monkeypat
     lead = _lead([line])
     assert _idle_fields(lead) == {
         "idle_decide": 5, "idle_asked": 3, "idle_pool": 2, "idle_memory": 2, "idle_gate": 2,
-        "idle_slot": 0, "idle_rest": 1,
+        "idle_slot": 0, "idle_stall": 0, "idle_rest": 1,
     }, line  # fmt: skip
     assert sum(_idle_fields(lead).values()) == lead["idle"] == 15
     waits = {k: v for k, v in lead.items() if k.startswith("wait_")}

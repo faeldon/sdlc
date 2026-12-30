@@ -10222,3 +10222,32 @@ def test_survey_report_gives_a_fresh_ignored_path(tmp_path: Path, capsys) -> Non
     assert _git(root, "status", "--porcelain") == ""
     assert sdlc.retro.cmd_survey_report(root) == 0
     assert json.loads(capsys.readouterr().out)["report"] == first.replace("-1.md", "-2.md")
+
+
+# ---------------------------------------------------------------- 692: holds and stalls
+
+
+def test_holds_and_stalls_are_shared_over_the_lines_that_carry_them() -> None:
+    """692: a line from before 692 is still split; `hold` and `stall` are each shared over the
+    lines that carry them, by their report names, in the sentence and the table of shares, each
+    with its count of changes."""
+    old = {"lead": 100, "idle": 30, "idle_decide": 10, "idle_asked": 5, "idle_gate": 4,
+           "idle_slot": 1, "idle_rest": 10}  # fmt: skip
+    held = {"lead": 100, "idle": 40, "idle_decide": 2, "idle_asked": 2, "idle_pool": 0,
+            "idle_memory": 0, "idle_gate": 2, "idle_slot": 0, "idle_hold": 20, "idle_stall": 10,
+            "idle_rest": 4}  # fmt: skip
+    stalled = {"lead": 100, "idle": 20, "idle_decide": 0, "idle_asked": 0, "idle_pool": 0,
+               "idle_memory": 0, "idle_gate": 0, "idle_slot": 0, "idle_stall": 15,
+               "idle_rest": 5}  # fmt: skip
+    changes = [_led("001-a", 2, "factory", old), _led("002-b", 2, "factory", held),
+               _led("003-c", 2, "factory", stalled)]  # fmt: skip
+    lead = _views(changes)["lead"]
+    assert lead["idle_causes"]["hold"] == {"share": 0.5, "changes": 1}
+    assert lead["idle_causes"]["stall"] == {"share": 0.42, "changes": 2}
+    assert lead["idle_causes"]["decide"]["changes"] == 3
+    assert sdlc.retro.IDLE_NAMES["hold"] == "held on another change"
+    assert sdlc.retro.IDLE_NAMES["stall"] == "a step nothing took"
+    template = (ROOT / "templates" / "retro.md").read_text(encoding="utf-8")
+    text = sdlc.retro.render_report(template, {"process": _views(changes)})
+    assert "held on another change 50% (of 1), a step nothing took 42% (of 2)" in text, text
+    assert set(sdlc.retro.IDLE_NAMES) == set(sdlc.metrics.IDLE_CAUSES)
