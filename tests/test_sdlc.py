@@ -2370,6 +2370,48 @@ def test_test_times_must_be_a_list_of_commands(tmp_path: Path) -> None:
     assert (cfg["retro"]["test_times"], warnings) == (["cat junit.xml"], [])
 
 
+def test_pr_checks_and_pr_rest_are_config_keys(tmp_path: Path, capsys) -> None:
+    """708 R1: `[git] pr_checks`, a list of check names, `[]` unset and then not shown, and
+    `[commands] pr_rest`, null unset; both resolved by `config` once set, and neither a warning
+    where the base lands through pull requests."""
+    assert sdlc.CONFIG_KEYS["git"]["pr_checks"] == []
+    assert sdlc.CONFIG_KEYS["commands"]["pr_rest"] is None
+    capsys.readouterr()
+    sdlc.cmd_config(tmp_path)
+    out = json.loads(capsys.readouterr().out)
+    assert "pr_checks" not in out["git"] and out["commands"]["pr_rest"] is None
+    (tmp_path / ".sdlc").mkdir(exist_ok=True)
+    (tmp_path / ".sdlc" / "config.toml").write_text(
+        '[commands]\npr_rest = "make rest"\n[git]\nland = "pr"\npr_checks = ["check", "lint"]\n',
+        "utf-8",
+    )
+    sdlc.cmd_config(tmp_path)
+    out = json.loads(capsys.readouterr().out)
+    assert out["git"]["pr_checks"] == ["check", "lint"]
+    assert out["commands"]["pr_rest"] == "make rest"
+    assert not [w for w in out["warnings"] if "pr_checks" in w or "pr_rest" in w], out["warnings"]
+
+
+@pytest.mark.parametrize("value", ['"check"', '["check", ""]', '["check", 3]', "[[]]"])
+def test_a_pr_checks_that_is_no_list_of_names_is_a_problem(tmp_path: Path, value: str) -> None:
+    """708 R1: a `pr_checks` not a list of non-empty strings is warned of and read as unset."""
+    (tmp_path / ".sdlc").mkdir(exist_ok=True)
+    (tmp_path / ".sdlc" / "config.toml").write_text(
+        f'[git]\nland = "pr"\npr_checks = {value}\n', "utf-8"
+    )
+    cfg, warnings, _ = sdlc.load_config(tmp_path)
+    assert "git.pr_checks must be a list of check names" in warnings, warnings
+    assert cfg["git"]["pr_checks"] == []
+
+
+def test_pr_checks_off_a_pr_landing_is_a_warning(tmp_path: Path) -> None:
+    """708 R1: `pr_checks` set where `land` isn't `pr` is a warning, and changes nothing."""
+    (tmp_path / ".sdlc").mkdir(exist_ok=True)
+    (tmp_path / ".sdlc" / "config.toml").write_text('[git]\npr_checks = ["check"]\n', "utf-8")
+    _, warnings, _ = sdlc.load_config(tmp_path)
+    assert any("git.pr_checks" in w and 'land = "pr"' in w for w in warnings), warnings
+
+
 @pytest.mark.parametrize(
     ("serves", "stage", "error"),
     [

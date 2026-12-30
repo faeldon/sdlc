@@ -6651,7 +6651,7 @@ def test_the_pipeline_counts_how_landings_were_gated(tmp_path: Path) -> None:
     _close(root, "009-by-hand")
     out = _pipeline(root)
     gated = out["landing"]["gated"]
-    assert gated["kinds"] == {"full": 3, "reused": 1, "rest": 1, "train": 1, "none": 1,
+    assert gated["kinds"] == {"full": 3, "reused": 1, "rest": 1, "train": 1, "pr": 0, "none": 1,
                               "unknown": 1, "n": 8}  # fmt: skip
     assert gated["alone"] == {"changes": 5, "n": 7}
     assert gated["seconds"] == {"check": {"median": 400.0, "n": 2},
@@ -6666,7 +6666,8 @@ def test_the_pipeline_counts_how_landings_were_gated(tmp_path: Path) -> None:
     [reused] = sdlc.run_records.read_gate_attempts(_land_gate(None))
     assert reused["seconds"] is None
     speed = _part(_report(root), "Speed")
-    assert ("- Landings gated: full 3, reused 1, rest 1, train 1, none 1, unknown 1, of 8; alone "
+    assert ("- Landings gated: full 3, reused 1, rest 1, train 1, pr 0, none 1, unknown 1, of 8; "
+            "alone "
             "5 of 7; landing gates ran check median 400s (2), land_rest median 100s (1), "
             "land_remote median 900s (1); saved about 700s (an estimate); ready and waiting alone "
             "median 8 (5), in trains median 40 (2).") in speed, speed  # fmt: skip
@@ -6691,6 +6692,20 @@ def test_gated_leaves_bisect_attempts_out_of_checks_median(tmp_path: Path) -> No
     assert gated["seconds"] == {"check": {"median": 300.0, "n": 1},
                                 "land_rest": {"median": None, "n": 0},
                                 "land_remote": {"median": None, "n": 0}}, gated  # fmt: skip
+
+
+def test_a_landing_gated_by_its_pull_request_counts_as_pr(tmp_path: Path) -> None:
+    """708 R11: `gate=pr` is a kind of its own, never `unknown`, and its `pr_rest` attempt moves
+    neither `check`'s median nor `land_rest`'s."""
+    root = _repo(tmp_path)
+    files = {"decision.md": READY, "runs/land-step.md": _land_step(),
+             "runs/land-train.md": "# 001-pr — landing train\n\nTRAIN: 1 of 1\n",
+             "build/land-1.gate.md": _land_gate(20.0, "pr_rest")}  # fmt: skip
+    _factory(root, "001-pr", files, own=("Sdlc-Landed: by=person gate=pr",))
+    gated = _pipeline(root)["landing"]["gated"]
+    assert (gated["kinds"]["pr"], gated["kinds"]["unknown"], gated["kinds"]["n"]) == (1, 0, 1)
+    assert gated["seconds"]["check"]["n"] == gated["seconds"]["land_rest"]["n"] == 0, gated
+    assert "pr 1, none 0, unknown 0, of 1" in _part(_report(root), "Speed")
 
 
 def test_landings_gated_is_null_with_nothing_to_count(tmp_path: Path) -> None:

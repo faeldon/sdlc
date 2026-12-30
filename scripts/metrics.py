@@ -217,8 +217,10 @@ How the landing was gated (484) is the line's last field, `gate=<kind>`, written
 and read back as `landed["gate"]`: `full`, `[commands] check` ran on the change's own stacked
 commit; `reused`, its round gate passed on the tree that lands and nothing ran; `rest`, the base
 branch's `land_rest` ran what its round check left out; `train`, an earlier gate at the train's tip,
-on a later change's commit, covered it; `none`, the base branch names no `[commands] check`. A
-reader names all five. A line without it, every landing from before, is unknown, never a gate.
+on a later change's commit, covered it; `pr`, the change landed through a pull request whose checks
+the base branch names in `[git] pr_checks` were its gate (708); `none`, the base branch names no
+`[commands] check`. A reader names all six. A line without it, every landing from before, is
+unknown, never a gate.
 
 A change that landed through a pull request (527) says so on its `Close` commit, the last line of
 it: `Sdlc-LandedVia: way=pr commits=<n>`, `n` the change's own commits, those before the `Close` on
@@ -2038,7 +2040,7 @@ def trailers(summary: dict) -> list[str]:
 LEAD_PARTS = ("queued", "agents", "idle", "ready_wait", "landing")
 # How a landing was gated, `Sdlc-Landed`'s `gate=` (484 R11): the factory's `landing.GATE_KINDS`,
 # pinned to it by `tests/test_land.py`.
-LANDED_GATES = ("full", "reused", "rest", "train", "none")
+LANDED_GATES = ("full", "reused", "rest", "train", "pr", "none")
 
 
 def lead_time(

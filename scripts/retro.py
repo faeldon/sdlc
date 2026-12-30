@@ -2213,7 +2213,8 @@ def _gated(window: list[dict], landings: list[dict]) -> dict:
     before) over `landings`, the changes a factory landing made, a run's alone; `alone`, the landed
     changes in a train of one (`TRAIN: 1 of 1`) of those with a train line, a train whose mate was
     ejected not among them; `seconds`, the median seconds of the landing gate attempts that ran,
-    `check`'s and `land_rest`'s apart, a bisect's in neither (564 R10); `saved_s`, an estimate:
+    `check`'s and `land_rest`'s apart, a bisect's and a pull request gate's `pr_rest` in neither
+    (564 R10, 708); `saved_s`, an estimate:
     `reused` times `check`'s median, plus `rest` times `check`'s less `land_rest`'s, null when a
     median it needs is unknown; and
     `ready_wait`'s median for the changes that landed alone and in trains of two or more, from
@@ -2233,7 +2234,7 @@ def _gated(window: list[dict], landings: list[dict]) -> dict:
     # attempt a remote decided ran elsewhere, its time mostly a wait on the runners, so `check`'s
     # median, and the estimate made from it, stay local runs' (572 R9).
     here = [g for g in ran if g.get("remote") is None]
-    check = [g["seconds"] for g in here if g["scope"] not in ("land_rest", "bisect")]
+    check = [g["seconds"] for g in here if g["scope"] not in ("land_rest", "bisect", "pr_rest")]
     rest = [g["seconds"] for g in here if g["scope"] == "land_rest"]
     remote = [g["seconds"] for g in ran
               if g.get("remote") == "land_remote" and g["scope"] == "full"]  # fmt: skip

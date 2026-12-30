@@ -224,7 +224,8 @@ its pull request is open where the base branch lands through pull requests, `lan
 the base branch, and `ejected` once it was taken out. A change the marshal adds mid-train
 comes in `live`, and leaves the train again if it is refused before its commit (604). One a direct
 train has handed to `sdlc.py close --way direct` stays `live`, marked, until close's record settles
-it (686). No build starts on a live or proposed one.
+it (686). One whose pull request's named checks went red goes back to `live`, its pull request
+still open, to be patched and proposed again (708). No build starts on a live or proposed one.
 
 ```mermaid
 stateDiagram-v2
@@ -240,6 +241,7 @@ stateDiagram-v2
     live --> landed: land --close
     proposed --> landed: land --close
     live --> proposed: land --close
+    proposed --> live: land --close
     live --> ejected: train --eject
     any_2 --> [*]: train --stop
 ```

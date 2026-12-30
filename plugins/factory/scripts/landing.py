@@ -184,19 +184,24 @@ def _land_gate_state(root: Path, folder: Path, n: int, settled: bool = False) ->
     the base branch names no check. `settled` reads a round already reviewed: its last attempt's
     verdict stands whatever `HEAD` is now, which the landing's own record and later rebases move.
     In a train, the tip's PASS covers every change stacked under it (`train_names()`). A bisect's
-    attempt is never read as either (`train.covers()`, 564 R9): it only settles the bisect."""
+    attempt is never read as either (`train.covers()`, 564 R9): it only settles the bisect. Where
+    the pull requests' named checks are the gate (`pr_gated()`, 708 R4), its command is the base
+    branch's `[commands] pr_rest`, or the leak scan alone, whatever `check` says."""
     base = factory._base(root)
+    named = factory.train.train_names(root, folder)
+    gated = pr_gated(root, named[0] if named else None)
     command = factory._base_check(root, base) if base else None
+    if gated:
+        command = factory._base_command(root, base, "pr_rest") or PR_SCAN_ONLY
     if command is None:
         return None
     # In a train the tip's gate stands in for each change's own: a PASS on a commit that has the
     # change's stacked commit as an ancestor gated this change as it stands in the stack.
-    named = factory.train.train_names(root, folder)
     if named is not None:
         state, mine = named
         stacked = mine.get("stacked")
         for g in reversed(state["gates"]):
-            if factory.train.covers(g) and _is_ancestor(root, stacked, g["commit"]):
+            if factory.train.covers(g, gated) and _is_ancestor(root, stacked, g["commit"]):
                 return {"command": command, "current": "PASS", "exit": g["exit"]}
     record = factory.read_gate_file(factory.land_gate_path(folder, n)) or {
         "attempts": [],
@@ -1364,6 +1369,37 @@ def through_pr(root: Path) -> bool:
     return _base_land(root)[0] == "pr"
 
 
+# A pull request gate's command where the base branch names no `[commands] pr_rest` (708 R4): its
+# leak scan alone, run before every push.
+PR_SCAN_ONLY = "(the leak scan alone: the base names no [commands] pr_rest)"
+
+
+def pr_gated(root: Path, state: dict | None = None) -> bool:
+    """Whether a landing's gate is its pull requests' named checks (708 R2): `gate_checks()` names
+    some."""
+    return bool(gate_checks(root, state))
+
+
+def gate_checks(root: Path, state: dict | None = None) -> list[str]:
+    """The checks a landing's pull requests are gated by (708 R2), or []: the base branch's
+    committed config says `[git] land = "pr"` and names a `pr_checks` list of check names, and
+    the train, `state`, wasn't begun `--way direct`. Read at the branch on every call, as
+    `through_pr()` reads it, never stored in the train's state, so a change can't set its own
+    gate; a config that won't parse names none, and `pr_refusals()` refuses it."""
+    if (state or {}).get("way") == "direct":
+        return []
+    base = (state or {}).get("base") or factory._base(root)
+    text = factory._git(root, "show", f"{base}:{factory.SDLC_CONFIG.as_posix()}") if base else None
+    try:
+        git = tomllib.loads(text or "").get("git")
+    except tomllib.TOMLDecodeError:
+        return []
+    checks = git.get("pr_checks") if isinstance(git, dict) else None
+    if not checks or not isinstance(checks, list) or git.get("land") != "pr":
+        return []
+    return checks if all(isinstance(c, str) and c.strip() for c in checks) else []
+
+
 # What a prerequisite `sdlc.py pr-check` doesn't find `met` refuses (555 R2, R8), with its way on.
 PR_UNMET = "pr-check: {name} is {state}: {do}"
 
@@ -1925,6 +1961,7 @@ def land_question(
     pr: bool = False,
     joins: bool = False,
     direct: dict | None = None,
+    pr_gate: dict | None = None,
 ) -> str:
     """The batch's question, worded here so the skill never words its own: each change shipped
     with its approver's impact or the one the person gives; a clause for the checks
@@ -1961,7 +1998,11 @@ def land_question(
     ready since, with no signal, where `joins` (`[land] auto` on, `MARSHAL_JOINS_SAID`, 604 R16).
     With `pr` and `direct` offered (pr-check's, 686 R3), the proposal's terms are followed by the
     direct answer's (`DIRECT_SAID`, and `DIRECT_JOINS` where the marshal may add a change), and
-    `yes, land directly` joins the answers after the other yeses."""
+    `yes, land directly` joins the answers after the other yeses. With `pr_gate`, where the pull
+    requests' named checks are the gate (`pr_gated()`, 708 R13), `{rest, checks}`, the gate's
+    clause says the local remainder runs once at the tip and each change is gated by its pull
+    request's named checks, which the base requires (`PR_GATE_SAID`), never `gated once at the
+    tip`."""
     if moves is None:
         moves = factory.DEFAULTS["land"]["moves"]
     n = len(batch)
@@ -2032,6 +2073,11 @@ def land_question(
         else f"not gated, since {base} names no [commands] check ({resolved}; "
         f"{PATCHED_KEPT_SAID.format(n=factory.TRAIN_PATCHES)})"
     )
+    if pr_gate:
+        gate = PR_GATE_SAID.format(
+            rest=pr_gate["rest"], checks=", ".join(pr_gate["checks"]), base=base,
+            patched=PATCHED_SAID.format(n=factory.TRAIN_PATCHES), resolved=resolved,
+        )  # fmt: skip
     verb = "Propose" if pr else "Land"
     closed = PR_CLOSED.format(base=base) if pr else "closed in order, pushed as git.push says"
     marshal = f"{MARSHAL_JOINS_SAID if joins else MARSHAL_SAID}, " if n >= 2 else ""
@@ -2052,6 +2098,21 @@ def land_question(
         f"landing, up to {moves} times (a move that touches only the register rebased as each "
         f"change closes, never gated or reviewed again), and {closed}?{directly} ({answers})"
     )
+
+
+# How the question says the gate runs where the pull requests' named checks are it (708 R13): the
+# details' clause, in place of `gated once at the tip`, and the short form's, `{rest}` the base's
+# `pr_rest` or `PR_REST_NONE`.
+PR_GATE_SAID = (
+    "its local remainder ({rest}) run once at the tip ({patched}; {resolved}), and each change "
+    "gated by its pull request's named checks ({checks}), which {base} requires before it merges, "
+    "a change whose checks fail patched in place and proposed again"
+)
+PR_GATE_SHORT = (
+    "its local remainder ({rest}) run once at the tip, each gated by its pull request's named "
+    "checks, "
+)
+PR_REST_NONE = "the leak scan alone"
 
 
 # How the question says a batch ends where the base branch lands through pull requests (555 R3),
@@ -2133,6 +2194,7 @@ def land_short(
     pr: bool = False,
     joins: bool = False,
     direct: dict | None = None,
+    pr_gate: dict | None = None,
 ) -> tuple[str, list[str]]:
     """The batch's short form (499 R4), from the batch `land_question()` reads: the opening line
     naming each change in order, then a `⚠ ` line for each change's signals, joined by `; ` and
@@ -2143,10 +2205,13 @@ def land_short(
     saying a red or a kept change is patched in place (`PATCHED_SHORT`, 581 R16), and, for two
     or more, what the marshal may do (`MARSHAL_SHORT`, 596 R17), adding a change that became ready
     since where `joins` (`[land] auto` on, `MARSHAL_JOINS_SHORT`, 604 R16). With `pr` and `direct`
-    offered, the opening says what `yes, land directly` does instead (`DIRECT_SHORT`, 686 R4)."""
+    offered, the opening says what `yes, land directly` does instead (`DIRECT_SHORT`, 686 R4).
+    With `pr_gate`, `land_question()`'s, the gate is said as `PR_GATE_SHORT` (708 R13)."""
     n = len(batch)
     names = ", ".join(c["change"] for c in batch)
     gate = "gated once at the tip, " if gated else ""
+    if pr_gate:
+        gate = PR_GATE_SHORT.format(rest=pr_gate["rest"])
     opening = (
         f"Yes lands {n} change{'s' if n != 1 else ''} in this order, {names}: each committed, "
         f"stacked on {base}, {gate}and closed in order."
@@ -2310,6 +2375,11 @@ def cmd_land_check(root: Path, idents: list[str], asking: bool = False) -> int:
     trunk = factory._base(root)
     base = trunk or "the base branch"
     gated = bool(trunk) and factory._base_check(root, trunk) is not None
+    # 708 R13: where the pull requests' named checks are the gate, the question says so.
+    checks = gate_checks(root)
+    rest = factory._base_command(root, trunk, "pr_rest") if checks and trunk else None
+    pr_gate = {"rest": rest or PR_REST_NONE, "checks": checks} if checks else None
+    gated = gated or bool(pr_gate)
     deploy, cleanup = base_deploy(root), base_cleanup(root)
     # The question in its two texts (499 R1): the short form and the details, from one batch.
     asked = {"question": None, "details": None, "typed": None}
@@ -2319,9 +2389,10 @@ def cmd_land_check(root: Path, idents: list[str], asking: bool = False) -> int:
         pr = through_pr(root)
         joins = bool(cfg["land"]["auto"])  # the marshal may add a clear change (604 R16)
         long = land_question(
-            batch, base, cfg["land"]["moves"], gated, deploy, cleanup, pr, joins, offer
+            batch, base, cfg["land"]["moves"], gated, deploy, cleanup, pr, joins, offer, pr_gate
         )
-        asked = factory.ask_fields(long, *land_short(batch, base, gated, pr, joins, offer))
+        short = land_short(batch, base, gated, pr, joins, offer, pr_gate)
+        asked = factory.ask_fields(long, *short)
     # What changed since each change was last asked, leading the preview (510 R4, R6): read from
     # the record always, written only as the question is asked, and only one that asks (R2).
     warnings = list(warnings)
@@ -3934,7 +4005,9 @@ def _pr_propose(root: Path, main: Path, folder: Path, named: tuple | None) -> in
     commits of its own it proposed (R13). `proposing` is set before close runs, so a rerun after
     a kill resumes close's own proposal and never writes in the worktree again (R16): a `stale`
     one only when `--check` says `unfinished`, close's own push or text left undone, and any other
-    stale stops for `/sdlc:close NNN` (588)."""
+    stale stops for `/sdlc:close NNN` (588). A change put back on a red check (`reproposes`, 708
+    R9) is proposed again only by close's own refresh of its stale proposal, the same pull
+    request: never recorded `proposed` from the stale reading."""
     name, num = folder.name, folder.name.split("-")[0]
     state, mine = named
     code, shown, said = _close_check(main, num)
@@ -3942,6 +4015,7 @@ def _pr_propose(root: Path, main: Path, folder: Path, named: tuple | None) -> in
         return _close_here(root, main, folder, num, named)
     stand = shown.get("state") if shown else None
     resuming = bool(mine.get("proposing"))
+    again = bool(mine.get("reproposes"))
 
     def stop(why: str) -> int:
         if stand is None and not resuming:
@@ -3952,16 +4026,17 @@ def _pr_propose(root: Path, main: Path, folder: Path, named: tuple | None) -> in
         return stop(f"sdlc.py close {num} --check couldn't be read: {said.strip()[-300:]}")
     if code or shown.get("refusals"):
         return stop("; ".join(shown.get("refusals") or []) or f"close --check exited {code}")
-    if stand == "stale" and resuming and not shown.get("unfinished"):
+    if stand == "stale" and resuming and not again and not shown.get("unfinished"):
         # Close's own push left unfinished is resumed below; a stale for anything else is a base
         # or a branch that moved under a proposal the yes didn't see (588).
         return stop(f"close --check calls {name}'s proposal stale for more than its own "
                     "unfinished push: the base or the branch moved under what the landing's yes "
                     f"saw, so /sdlc:close {num} asks about it")  # fmt: skip
-    if stand is not None and not (stand == "stale" and resuming):
+    if stand is not None and not (stand == "stale" and (resuming or again)):
         # Proposed already, by close's own record: the train records it and waits (R16).
         mine["proposed"] = {**_proposal(shown), "commits": _own_commits(root, state["base"])}
         mine.pop("proposing", None)
+        mine.pop("reproposes", None)
         factory.train.write_train(main, state)
         return _pr_waiting(root, folder, state, shown)
     if shown.get("fold"):
@@ -3979,6 +4054,7 @@ def _pr_propose(root: Path, main: Path, folder: Path, named: tuple | None) -> in
                              "way_on": _way_on(num)}, 1)  # fmt: skip
     mine["proposed"] = {**_proposal(closed), "commits": commits}
     mine.pop("proposing", None)
+    mine.pop("reproposes", None)
     factory.train.write_train(main, state)
     return factory.emit({"change": name, "state": "proposed", "pr": closed.get("pr"),
                          "next": closed.get("next"), "done": closed.get("done") or []})  # fmt: skip
@@ -3996,7 +4072,10 @@ def _pr_waiting(root: Path, folder: Path, state: dict, shown: dict | None = None
     which GitHub's rebase merge may still take, R11), it is `waiting`, exit 0; closed unmerged, a
     stop with close's two ways on, nothing put back (R14); a refusal or a fold, a stop; merged, it
     is finished by `close`, `--approved` only as `_approved()` allows, and recorded `landed`
-    (`finished()`), the holds it released reported then and only then (R21)."""
+    (`finished()`), the holds it released reported then and only then (R21). Where the pull
+    requests' named checks are the gate (`pr_gated()`, 708), close's `pr_gate` decides: an open
+    one at `red` is put back in line (`_pr_red()`, R8), and a merged one is finished only at
+    `passed`, else a stop naming each check's state, close run for nothing (R7)."""
     name, num = folder.name, folder.name.split("-")[0]
     mine = state["changes"][name]
     main = factory.worktrees(root)[0][0] if factory.worktrees(root) else root
@@ -4019,12 +4098,20 @@ def _pr_waiting(root: Path, folder: Path, state: dict, shown: dict | None = None
         return stop("; ".join(shown["refusals"]))
     if shown.get("fold"):
         return stop(f"others pushed to {name}'s branch: /sdlc:close {num} asks to fold them in")
+    gate = shown.get("pr_gate") if pr_gated(root, state) else None
+    if stand in ("proposed", "stale") and gate == "red":
+        return _pr_red(root, main, folder, state, shown)
     if stand in ("proposed", "stale"):
         return factory.emit({"change": name, "state": "waiting", "pr": pr,
                              "stale": stand == "stale", "next": shown.get("next")})  # fmt: skip
     if stand != "merged":
         return stop(f"close has no pull request for {name}, which the train recorded as #"
                     f"{pr.get('number')}")  # fmt: skip
+    if pr_gated(root, state) and gate != "passed":
+        # Merged past its gate, by an admin or a rule that didn't hold: never finished here (R7).
+        return stop(f"#{pr.get('number')} merged with its named checks {_checks_said(shown)}, "
+                    f"not all passing, so the train doesn't finish {name}",
+                    f"/sdlc:close {num} finishes it by hand once you have read them")  # fmt: skip
     flags, why = _approved(state, name, shown)
     if why:
         return stop(why)
@@ -4036,6 +4123,65 @@ def _pr_waiting(root: Path, folder: Path, state: dict, shown: dict | None = None
     if closed is None:
         return stop(said.strip()[-500:] or f"close exited {code}")
     return factory.emit({**closed, "change": name}, code)
+
+
+def _checks_said(shown: dict) -> str:
+    """Close's `pr_checks` as a stop names them, each with its state (708)."""
+    checks = shown.get("pr_checks") or {}
+    return ", ".join(f"{n} {s}" for n, s in checks.items()) or "unread"
+
+
+def _pr_red(root: Path, main: Path, folder: Path, state: dict, shown: dict) -> int:
+    """A named check red on an open pull request (708 R8): the change put back in line, three
+    writes in this order, so a rerun after a kill finds a state it resumes from. It is recorded
+    `live` with its pull request under `reproposes`, a train write alone; then a FAIL attempt,
+    `Scope: pr`, naming each failing check, is appended to its landing gate record on its stacked
+    commit, vouched as `train._reuse_gate()` vouches one, which the train's next reading reads as
+    its red; then `state: red`, exit 0. Nothing is pushed, nothing on GitHub changes and close's
+    record is left as it is: a train of the person's or a self-approving batch patches it in place
+    (R9), autopilot's stops (R10)."""
+    name = folder.name
+    mine = state["changes"][name]
+    pr = {k: v for k, v in (mine.get("proposed") or {}).items() if k != "commits"}
+    checks = shown.get("pr_checks") or {}
+    mine["reproposes"] = {**pr, "checks": checks}
+    mine.pop("proposed", None)
+    factory.train.write_train(main, state)
+    out = {"change": name, "state": "red", "pr": pr, "checks": checks}
+    if why := _pr_red_attempt(root, folder, mine.get("stacked"), pr, checks):
+        out["problems"] = [why]
+    return factory.emit(out)
+
+
+def _pr_red_attempt(
+    tree: Path, folder: Path, stacked: str | None, pr: dict, checks: dict
+) -> str | None:
+    """Append the red a pull request's named checks gave as a FAIL attempt, `Scope: pr`, to change
+    `folder`'s landing gate record on its `stacked` commit (708 R8), vouched before it is written;
+    `Exit: red`, nothing run here. Each failing check by its name, its state and where GitHub shows
+    it, the pull request's checks. Why it couldn't, or None."""
+    path = factory.land_gate_path(folder, factory.land_round(folder) or 1)
+    built = stacked or factory._git(tree, "rev-parse", "HEAD") or ""
+    attempt = len((factory.read_gate_file(path) or {"attempts": []})["attempts"]) + 1
+    link = f"{pr['url']}/checks" if pr.get("url") else f"#{pr.get('number')}"
+    red = [f"    {n}: {s}, {link}\n" for n, s in checks.items() if s == "failing"]
+    section = (
+        f"## Attempt {attempt}\n\nVerdict: FAIL\nCommand: the named checks of #{pr.get('number')}\n"
+        f"Scope: pr\nBuild: {built[:16]}\nExit: red\nTree: unchanged\n\n"
+        f"Last {factory.GATE_TAIL} lines of its output:\n\n"
+        f"    gate: #{pr.get('number')}'s named checks are red on the commit close pushed\n"
+        + "".join(red)
+    )
+    earlier = path.read_text(encoding="utf-8").partition("\n")[2] if path.is_file() else ""
+    earlier = earlier.rstrip("\n") + "\n" if earlier.strip() else ""
+    text = f"GATE: FAIL\n{earlier}\n{section}"
+    try:
+        factory._vouch(tree, folder, path, text)
+    except OSError as e:
+        return f"couldn't vouch for {path.relative_to(folder).as_posix()}, so recorded no red: {e}"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return None
 
 
 # ---------------------------------------------------------------- landing directly (686)
@@ -4285,7 +4431,7 @@ def _relanded_by_person(root: Path, folder: Path) -> str | None:
 
 
 # How a landed change was gated (484 R11), the last field of its `Sdlc-Landed` line.
-GATE_KINDS = ("full", "reused", "rest", "train", "none")
+GATE_KINDS = ("full", "reused", "rest", "train", "pr", "none")
 GATE_FIELD_RE = re.compile(r" gate=\S*")
 
 
@@ -4300,8 +4446,11 @@ def gate_kind(root: Path, folder: Path) -> str | None:
     in a train, the newest PASS among the gates it took part in (`_train_took_part()`), `train`
     when that one is on a later change's commit; outside one, the newest PASS in its own
     `build/land-<n>.gate.md`. With none, `none` when the base branch names no `[commands] check`
-    (asked only then, 326), else None: no covering attempt to read."""
+    (asked only then, 326), else None: no covering attempt to read. Where the pull requests' named
+    checks are the gate (`pr_gated()`), `pr`, whatever covered it at the tip (708 R11)."""
     named = factory.train.train_names(root, folder)
+    if pr_gated(root, named[0] if named else None):
+        return "pr"
     if named:
         took = factory.train._train_took_part(root, named[0], folder.name)
         # A bisect's pass covers nothing (564 R9).
@@ -4454,7 +4603,7 @@ def register_only(root: Path, old: str, new: str, live: list[dict]) -> bool:
 
 def _write_train_record(root: Path, folder: Path, state: dict, name: str) -> None:
     text = factory.train.train_record(
-        state, name, factory.train._train_took_part(root, state, name)
+        state, name, factory.train._train_took_part(root, state, name), pr_gated(root, state)
     )
     (folder / factory.run_records.LAND_TRAIN).parent.mkdir(parents=True, exist_ok=True)
     (folder / factory.run_records.LAND_TRAIN).write_text(text, encoding="utf-8", newline="\n")

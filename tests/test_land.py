@@ -1833,6 +1833,7 @@ def test_the_question_names_the_reused_gate_when_gated() -> None:
 def test_the_landed_gate_kinds_are_the_trailers() -> None:
     """484 R11: the factory's kinds are the ones the metrics contract names, in order."""
     assert factory.landing.GATE_KINDS == sdlc.metrics.LANDED_GATES
+    assert "pr" in factory.landing.GATE_KINDS, "708 R11: a pull request's checks gated it"
 
 
 INTENT = """---

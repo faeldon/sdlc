@@ -293,6 +293,10 @@ CONFIG_KEYS: dict[str, dict[str, object]] = {
         # was red: told that record (`SDLC_RED_GATE`, `SDLC_RED_ATTEMPT`); its pass only settles
         # the bisect, never a landing (564).
         "bisect_check": None,
+        # What a pull request's named checks (`[git] pr_checks`) leave out, run once at a factory
+        # landing's tip in `check`'s place where they are the gate (708); unset, the leak scan
+        # alone.
+        "pr_rest": None,
         "build": None,  # the slow gate /sdlc:ship runs when a changed path matches build_when
         "build_when": None,  # a regex over the changed paths
         "scan": None,  # drift across the whole repo, run by /sdlc:health: findings, not a pass
@@ -436,6 +440,10 @@ CONFIG_KEYS: dict[str, dict[str, object]] = {
         # nobody. Read from the base branch, and only decides the offer: GitHub's reply to the push
         # is the authority, so the key is no boundary.
         "direct": None,
+        # Where `land` is `pr`, the GitHub checks a pull request's own CI runs, by name, that are
+        # a factory landing's gate in place of a full local `check` (708): read from the base
+        # branch, and refused by `pr-check` until a ruleset or protection requires each one.
+        "pr_checks": [],
         # `status` and close's report suggest a push once this many closed changes sit on the base
         # branch and not on the remote; 0 turns the nudge off.
         "nudge_after_changes": 1,
@@ -708,6 +716,8 @@ def load_config(root: Path) -> tuple[dict, list[str], bool]:
     warnings = _apply_config(cfg, data)
     if cfg["archive"]["target"] not in ARCHIVE_TARGETS:
         warnings.append(f"archive.target must be one of {'|'.join(ARCHIVE_TARGETS)}")
+    if cfg["git"]["pr_checks"] and cfg["git"]["land"] != "pr":
+        warnings.append('git.pr_checks is set with no [git] land = "pr": nothing reads it')
     if cfg["commands"]["close_cleanup_runs"] and not cfg["commands"]["close_cleanup"]:
         warnings.append("commands.close_cleanup_runs is on with no close_cleanup: nothing runs")
     if bool(cfg["cases"]["scope"]) != bool(cfg["cases"]["run"]):
@@ -779,6 +789,12 @@ def _apply_config(cfg: dict, data: dict) -> list[str]:
                 cfg[section][key] = str(value)
                 if value not in LAND_MODES:
                     warnings.append(f"git.land must be {' or '.join(LAND_MODES)}, got {value!s}")
+            elif (section, key) == ("git", "pr_checks"):
+                names = value if isinstance(value, list) else None
+                if names is not None and all(isinstance(v, str) and v.strip() for v in names):
+                    cfg[section][key] = names
+                else:
+                    warnings.append(f"{section}.{key} must be a list of check names")
             elif (section, key) == ("git", "direct"):
                 if value in DIRECT_FLOORS:
                     cfg[section][key] = value
@@ -1128,11 +1144,12 @@ def cmd_config(root: Path) -> int:
         "metrics": cfg["metrics"],
         # This checkout's lists; ship's `risk` reads the base branch's, which a change can't edit.
         "review": cfg["review"],
-        # `land` and `direct` only once set, so a host that never set them sees nothing new.
+        # `land`, `direct` and `pr_checks` only once set, so a host that never set them sees
+        # nothing new.
         "git": {
             k: v
             for k, v in cfg["git"].items()
-            if (k, v) not in (("land", LAND_MODES[0]), ("direct", None))
+            if (k, v) not in (("land", LAND_MODES[0]), ("direct", None), ("pr_checks", []))
         },  # fmt: skip
         # This checkout's; `_limited()` and `_cases_report()` read the base branch's, which a change
         # can't edit.

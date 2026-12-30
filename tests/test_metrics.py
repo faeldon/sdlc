@@ -1081,6 +1081,15 @@ def test_landed_by_autopilot_is_its_own_value() -> None:
     assert counted and by_person["of"] - first["of"] == counted, (by_person, first)
 
 
+def test_a_landing_gated_by_its_pull_request_reads_back_as_pr() -> None:
+    """708 R11: `gate=pr`, a landing whose pull request's named checks were its gate, is one of
+    `LANDED_GATES`, read back as written, and the module's contract names it."""
+    assert "pr" in metrics.LANDED_GATES
+    assert metrics.parse_trailers("Sdlc-Landed: by=person gate=pr")["landed"]["gate"] == "pr"
+    doc = " ".join(metrics.__doc__.split())
+    assert "`pr`, " in doc.split("`gate=<kind>`", 1)[1], "documented"
+
+
 def test_sdlc_landed_reads_back_impact_and_proposed() -> None:
     """275 R5: a landing whose person changed the impact says so on `Sdlc-Landed`, `impact=` and
     `proposed=` before any `unreviewed=`, read back as fields of `landed`, and the module's
