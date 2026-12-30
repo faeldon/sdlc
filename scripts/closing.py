@@ -1,28 +1,29 @@
 """closing — close, the push and the main lock, apart from `sdlc.py` so a review can name them.
 
-What lives here is where a mistake costs a host its work or its history: `cmd_close()` (the
-merge, the `Close` commit, the register's entries filed and retired in it, the measure step's
-trailers, the cleanup, the handoff to the merged script), run as named steps (`_step_merge()` …
-`_step_cleanup()`, each taking the `_Close` that holds what they share, listed by
-`_close_steps()` and run under the lock by `_run_close_steps()`, which then tells the issues and
-removes the filed notes of what the change retired, `_step_remove_notes()`), `_main_lock()` and
-its family (`_lock_path()`, `_lock_depth()`, `_inherit_lock()`, `LOCK_HELD_ENV`,
-`LOCK_RELEASE_ENV`, `_hand_back()`), and `_push()` with `_push_plan()`. Landing through a pull
-request (527, `[git] land = "pr"`) is here too, from `_through_pr()` down: `cmd_close()` hands such
-a change to `_close_pr()`, which proposes it (`_propose()`), waits on it, or finishes it once GitHub
-merged it (`_finish()`, whose steps are `_finish_steps()`). A local close runs none of it, and
-`cmd_pr_check()` says what a repo needs first. A release through one (534) is here for the same
-reason, from `_release_pr()` down: `sdlc.cmd_release()` hands it a `_ReleasePr` and the plan, and it
-proposes (`_propose_release()`), waits (`_wait_release()`) or tags what GitHub merged
-(`_finish_release()`), or gives the release back to be made locally, which ends a closed one with
-`_leave_proposal()` (543). A retrospective and a setup refresh through one (554) share one path,
-from `_record_pr()` down: `retro.cmd_retro_commit()` and `sdlc.cmd_setup_commit()` each hand it a
-`_RecordPr`, and it proposes the commit (`_propose_record()`), waits (`_wait_record()`), makes it
-again on a base branch that moved (`_refresh_record()`) or finishes it (`_finish_record()`). A drop
-where changes land that way makes no commit at all (`_close_apart()`): its issue is the record, and
-`sdlc.KEPT_REF` keeps its commits. This repo lists the file in
-`[review] sensitive`, read from the base branch, so a change touching it is reviewed at full depth
-with the security reviewer, while a change elsewhere in `sdlc.py` can stay light.
+What lives here is where a mistake costs a host its work or its history: `cmd_close()` (the merge,
+the `Close` commit, the register's entries filed and retired in it, the measure step's trailers, the
+cleanup, the handoff to the merged script), run as named steps (`_step_merge()` … `_step_cleanup()`,
+each taking the `_Close` that holds what they share, listed by `_close_steps()` and run under the
+lock by `_run_close_steps()`, which then tells the issues and removes the filed notes of what the
+change retired, `_step_remove_notes()`), `_main_lock()` and its family (`_lock_path()`,
+`_lock_depth()`, `_inherit_lock()`, `LOCK_HELD_ENV`, `LOCK_RELEASE_ENV`, `_hand_back()`), and
+`_push()` with `_push_plan()`. Landing through a pull request (527, `[git] land = "pr"`) is here
+too, from `_through_pr()` down: `cmd_close()` hands such a change to `_close_pr()`, which proposes
+it (`_propose()`), waits on it, or finishes it once GitHub merged it (`_finish()`, whose steps are
+`_finish_steps()`), or, on `yes, land it directly` (682), pushes its `Close` to the base branch
+itself and then finishes it (`_land_direct()`). A local close runs none of it, and `cmd_pr_check()`
+says what a repo needs first. A release through one (534) is here for the same reason, from
+`_release_pr()` down: `sdlc.cmd_release()` hands it a `_ReleasePr` and the plan, and it proposes
+(`_propose_release()`), waits (`_wait_release()`) or tags what GitHub merged (`_finish_release()`),
+or gives the release back to be made locally, which ends a closed one with `_leave_proposal()`
+(543). A retrospective and a setup refresh through one (554) share one path, from `_record_pr()`
+down: `retro.cmd_retro_commit()` and `sdlc.cmd_setup_commit()` each hand it a `_RecordPr`, and it
+proposes the commit (`_propose_record()`), waits (`_wait_record()`), makes it again on a base branch
+that moved (`_refresh_record()`) or finishes it (`_finish_record()`). A drop where changes land that
+way makes no commit at all (`_close_apart()`): its issue is the record, and `sdlc.KEPT_REF` keeps
+its commits. This repo lists the file in `[review] sensitive`, read from the base branch, so a
+change touching it is reviewed at full depth with the security reviewer, while a change elsewhere in
+`sdlc.py` can stay light.
 
 The line between here and `sdlc.py` is a rule `tests/test_modules.py` holds: a function lives
 here when it is one of the named entries of close, the push, the lock, or a release or a record
@@ -39,26 +40,26 @@ the tests as `sdlc.closing.<name>`. `sdlc` is unbound while this file loads, so 
 at load (a default argument, a module-level statement) may read it.
 
 What it keeps: the core pushes in two functions. `_push()` is never forced, called only by
-`cmd_publish`, and by `cmd_close`, `cmd_release` and `_push_tags()` through `_push_plan()`.
-`_push_change()` is the one forced push, called by `_propose()` for a change's own branch, and by
-`_propose_release()` and `_drop_release_branch()` for `sdlc.RELEASE_BRANCH`, and by `_push_record()`
-and `_drop_record_branch()` for a record's own (`sdlc.RECORD_BRANCH_RE`): never the base's, with a
-lease naming the exact commit expected there. The branch a release's closed pull request left is
-deleted only by the local release after it, on a yes that named it and with `git.push` naming
-release. On a change's branch that may be a teammate's: plain commits on top of what close pushed
-are folded into the change's own commit first (`_folded()`, 533), only behind a yes that named each
-(`_agreed()`), and any other is refused (`_sort_fixups()`). While a change waits on its pull
-request, its `Close` commit is on its remote branch and under `sdlc.PROPOSED_REF` alone, never on
-the local branch, whose folder every reader still needs; `sdlc.PROPOSALS` holds how far close got,
-so any stop is safe to rerun, and close never merges, approves or rebases on GitHub. `sdlc.py
-checkout` (535) writes that record too, on another machine: `proposed_entry()` reads it back from
-the `Close` commit close made, and `adopt_proposal()` keeps it. Close holds `_main_lock()` from its
-merge to its `Close` commit, reentrant within a thread and inherited by a handed-off close through
-`LOCK_HELD_ENV` until that child's `Close` commit, when, asked by `LOCK_RELEASE_ENV`, it says so and
-the parent lets its own lock go; `fcntl` and `msvcrt` are imported only inside the functions that
-need them.
-The measure step reads a factory run's files on the change's branch through
-`sdlc.run_records` (`scripts/run_records.py`): the git reads are here (`_branch_files()`),
+`cmd_publish`, by `cmd_close`, `cmd_release` and `_push_tags()` through `_push_plan()`, and by
+`_push_direct()`, a direct landing's (682) one push of its `Close` to the base branch, behind
+close's own answer. `_push_change()` is the one forced push, called by `_propose()` for a change's
+own branch, and by `_propose_release()` and `_drop_release_branch()` for `sdlc.RELEASE_BRANCH`, and
+by `_push_record()` and `_drop_record_branch()` for a record's own (`sdlc.RECORD_BRANCH_RE`): never
+the base's, with a lease naming the exact commit expected there. The branch a release's closed pull
+request left is deleted only by the local release after it, on a yes that named it and with
+`git.push` naming release. On a change's branch that may be a teammate's: plain commits on top of
+what close pushed are folded into the change's own commit first (`_folded()`, 533), only behind a
+yes that named each (`_agreed()`), and any other is refused (`_sort_fixups()`). While a change waits
+on its pull request, its `Close` commit is on its remote branch and under `sdlc.PROPOSED_REF` alone,
+never on the local branch, whose folder every reader still needs; `sdlc.PROPOSALS` holds how far
+close got, so any stop is safe to rerun, and close never merges, approves or rebases on GitHub.
+`sdlc.py checkout` (535) writes that record too, on another machine: `proposed_entry()` reads it
+back from the `Close` commit close made, and `adopt_proposal()` keeps it. Close holds `_main_lock()`
+from its merge to its `Close` commit, reentrant within a thread and inherited by a handed-off close
+through `LOCK_HELD_ENV` until that child's `Close` commit, when, asked by `LOCK_RELEASE_ENV`, it
+says so and the parent lets its own lock go; `fcntl` and `msvcrt` are imported only inside the
+functions that need them. The measure step reads a factory run's files on the change's branch
+through `sdlc.run_records` (`scripts/run_records.py`): the git reads are here (`_branch_files()`),
 the parsing is the module's.
 """
 
@@ -1340,6 +1341,9 @@ class _Close:
         self.foreign: list[str] = []  # the refusal for commits there that can't be folded
         self.shown: dict = {}  # the deploy and cleanup plans `--check` could show
         self.asked: str | None = None  # `--approved`: the commands its question named, a key
+        self.way = "pr"  # `--way`: `direct` for the answer `yes, land it directly` (682)
+        # Whether a direct landing is offered (682), `_direct_offer()`'s; None with the key unset.
+        self.direct: dict | None = None
         # The branch's tip `--unrecorded`, or a drop recorded on its issue alone, read at `verify`.
         self.verified: str | None = None
         self.apart = False  # a drop with no commit on the base branch (554), `_drops_apart()`'s
@@ -1354,6 +1358,7 @@ def cmd_close(
     check_only: bool = False,
     unrecorded: bool = False,
     approved: str | None = None,
+    way: str = "pr",
 ) -> int:
     """Land a shipped change, mirror it, remove its folder, its worktree and its branch; or, for
     a dropped one, mirror it, record it on main in a `Drop` commit, and remove its worktree and
@@ -1402,7 +1407,8 @@ def cmd_close(
     other change on the base branch with no `Close`.
 
     With `[git] land = "pr"` on the base branch, or a change already proposed, it goes through a
-    pull request instead (`_close_pr()`); `unrecorded` and `approved` are that way's flags."""
+    pull request instead (`_close_pr()`); `unrecorded` and `approved` are that way's flags, and
+    `way` `direct` its answer `yes, land it directly` (682, `_land_direct()`)."""
     # Before `main_root()`'s own git: no process this close starts carries either variable.
     held = os.environ.pop(LOCK_HELD_ENV, None)
     token = os.environ.pop(LOCK_RELEASE_ENV, None)
@@ -1413,13 +1419,20 @@ def cmd_close(
         argv = [*([ident] if ident else []), *(["--check"] if check_only else [])]
         argv += ["--unrecorded"] if unrecorded else []
         argv += ["--approved", approved] if approved else []
+        argv += ["--way", way] if way != "pr" else []
         report = {"change": ident, "main_checkout": str(main), "refusals": [], "done": []}
         return _handoff(main, argv, "home", report | {"skipped": []})
     c = _close_target(root, main, ident, check_only, own)
-    c.tidy, c.asked = unrecorded, approved
+    c.tidy, c.asked, c.way = unrecorded, approved, way
     if not c.branch:
         return _emit(c.report, 1)
-    return _close_pr(c) if _through_pr(c) else _close_here(c)
+    if _through_pr(c):
+        return _close_pr(c)
+    if way == "direct":
+        return _refuse(c, f"--way direct is a way to land a change where {c.cfg['git']['base']} "
+                          "lands through a pull request, and it lands here: close it without "
+                          "--way. Nothing was written")  # fmt: skip
+    return _close_here(c)
 
 
 def _close_here(c: _Close) -> int:
@@ -1795,8 +1808,10 @@ def _step_archive(c: _Close) -> str | None:
     if c.unavailable:
         return None
     change = sdlc._tracker_change(c.main, c.folder, c.sha)
-    # Its `Close` commit is on the remote already, so no push is coming to close its issues.
-    change["pull_request"] = c.state == "merged"
+    # Its `Close` commit is on the remote already, so no push is coming to close its issues: merged
+    # by GitHub, or pushed there by a direct landing (682).
+    change["pull_request"] = c.state in ("merged", "direct")
+    change["direct"] = c.state == "direct"
     mirror_to = sdlc.tracker(c.main, c.cfg)
     where, err = mirror_to.archive(change)
     c.report["archive"]["location"] = where
@@ -2146,6 +2161,7 @@ def _same_run(c: _Close) -> list[str]:
     return [
         c.branch, *(["--unrecorded"] if c.tidy else []),
         *(["--approved", c.asked] if c.asked else []),
+        *(["--way", c.way] if c.way != "pr" else []),
     ]  # fmt: skip
 
 
@@ -2164,7 +2180,9 @@ def _merged_scripts(main: Path, before: str | None, trunk: str) -> bool:
 
 def _push(home: Path, remote: str, ref: str) -> str | None:
     """Push one ref; why not, or None. The plugin's only push of the base branch and tags, called
-    by publish, and by close and release when `git.push` names them. Never --force: a remote that
+    by publish, by close and release when `git.push` names them, and by a direct landing's
+    `_push_direct`, of its `Close` to the base branch alone, whatever `git.push` says (682).
+    Never --force: a remote that
     has moved refuses, and that refusal is the answer. It never asks: no terminal prompt for
     credentials and stdin closed, so a remote that wants a password fails at once and is
     reported, rather than waiting on nobody."""
@@ -2236,7 +2254,8 @@ def _through_pr(c: _Close) -> bool:
         return True
     if c.kind != "shipped":
         return c.apart
-    at = sdlc._config_at(main, sdlc.BASE_REF + branch if landed else trunk)
+    # The branch's full name: a tag with its name would win over it (682 R7).
+    at = sdlc._config_at(main, sdlc.BASE_REF + branch if landed else f"refs/heads/{trunk}")
     land = at["git"]["land"] if at else "local"
     if land == "local":
         return False
@@ -2264,12 +2283,15 @@ def _close_pr(c: _Close) -> int:
     waits (`_wait()`), `merged` finishes (`_finish()`), `closed` says the two ways on
     (`_say_closed()`). A dropped change withdraws its pull request first (`_close_dropped()`). Every
     stop is safe to run again: the record says how far it got, and the remote and GitHub are read
-    before they are written."""
+    before they are written. With nothing proposed and `--way direct`, it lands the change directly
+    instead (`_land_direct()`, 682), and a rerun on that record finishes it (`_resume_direct()`)."""
     c.report["land"] = "pr"  # said on a refusal too, so the skill knows which way this is
     if c.report["refusals"]:
         return _emit(c.report, 1)
     if c.kind == "dropped":
         return _close_dropped(c)
+    if c.way == "direct" and (why := _direct_unasked(c)):
+        return _refuse(c, why)
     if not _checkout_refusals(c):
         c.report["refusals"] += _tracker_refusals(c)
     if c.report["refusals"] or (why := _read_proposal(c)):
@@ -2282,7 +2304,7 @@ def _close_pr(c: _Close) -> int:
     entry = c.entry or {}
     commit = sdlc._git(c.main, "rev-parse", f"refs/heads/{c.branch}")
     said = (c.answer or {}).get("state")
-    if said not in ("merged", "closed"):
+    if said not in ("merged", "closed") and not entry.get("direct"):
         _read_fixups(c)
     shifted = (c.tip, commit) != (entry.get("base"), entry.get("commit")) or c.fold is not None
     moved = shifted or _unfinished(entry)
@@ -2299,6 +2321,10 @@ def _close_pr(c: _Close) -> int:
     if c.check_only:
         return _check_pr(c)
     table = sdlc.run_records.PROPOSAL_LIFECYCLE
+    if c.state == "direct":
+        return _resume_direct(c)
+    if c.state is None and c.way == "direct":
+        return _land_direct(c)
     if c.state is None or c.state in table["refreshes"]:
         return _propose(c)
     if c.state in table["finishes"]:
@@ -2540,7 +2566,12 @@ def _plans(c: _Close) -> dict:
     until it has, the newest base branch this repo holds."""
     merged = (c.answer or {}).get("state") == "merged"
     held = c.tip if _held_here(c.main, c.tip) else c.trunk
-    at = sdlc._config_at(c.main, (_landed_on(c) if merged else None) or held)
+    return _plans_at(c, (_landed_on(c) if merged else None) or held)
+
+
+def _plans_at(c: _Close, ref: str) -> dict:
+    """`_plans()` from the config the commit `ref` holds."""
+    at = sdlc._config_at(c.main, ref)
     return {
         "deploy": _deploy_plan(at, c.cfg, _number(c)),
         "cleanup": _cleanup_plan(at, c.cfg, _number(c)),
@@ -2792,9 +2823,17 @@ def _proposal_refusals(c: _Close) -> list[str]:
     """Everything that stops the change from being proposed or brought up to date, read before any
     commit or push."""
     found = _local_ahead(c) + _foreign_commits(c)
-    mirror = sdlc.tracker(c.main, c.cfg)
     if why := _no_rebase_merge(c):
         found.append(why)
+    return found + _landing_refusals(c)
+
+
+def _landing_refusals(c: _Close) -> list[str]:
+    """What stops the change from landing either way, a pull request or directly (682), read before
+    any commit or push: an issue it wasn't numbered from, another change's open deploy, a branch
+    carrying another change, the output checks' gaps, and what its register plan refuses."""
+    found: list[str] = []
+    mirror = sdlc.tracker(c.main, c.cfg)
     if c.entry is None and hasattr(mirror, "owns"):
         # Its number would close somebody else's issue as the pull request merged.
         change = {"id": _number(c), "name": c.branch, "slug": c.branch.partition("-")[2]}
@@ -2886,10 +2925,13 @@ def _kept_trailers(main: Path, close: str) -> list[str]:
     ]  # fmt: skip
 
 
-def _pr_commit(c: _Close, commit: str, again: bool) -> tuple[dict, str | None]:
+def _pr_commit(c: _Close, commit: str, again: bool, way: str = "pr") -> tuple[dict, str | None]:
     """(the record's `{commit, commits, base, close}` for the change at `commit` on `c.tip`, why
     not). Its `Close` commit is made on `commit` with the message, the register edits and the
     trailers a local close writes, and a last trailer saying how many commits to count back past.
+    For a direct landing (682, `way` `direct`), its message closes the change's issues, as the push
+    of a local close's does, and its last trailer says `way=direct`, with nothing to count: it sits
+    right on its `Sdlc-Base:`.
     With `again`, only the base moved: the numbers and the author date stay the first `Close`'s, the
     day the change was proposed. One a stopped run already made for the same two commits is used."""
     main, branch, entry = c.main, c.branch, c.entry or {}
@@ -2915,14 +2957,15 @@ def _pr_commit(c: _Close, commit: str, again: bool) -> tuple[dict, str | None]:
     fixes = fix_trailers(main, branch, intent)
     if fixes:
         c.report["fixes"] = fixes
+    via = f"way=pr commits={count}" if way == "pr" else f"way={way}"
     trailers = [*c.captured, f"{sdlc.BASE_KEY}: {c.tip}", *fixes,
-                *origin_trailer(main, branch, intent),
-                f"{LANDED_VIA}: way=pr commits={count}"]  # fmt: skip
+                *origin_trailer(main, branch, intent), f"{LANDED_VIA}: {via}"]  # fmt: skip
     # Never a sha: GitHub gives every commit it rebases a new one.
     said = "Its artifacts are in the commit before it."
     for old, new in renamed.items():
         said += f"\nFiled {old} as {new}: the register had given {old} to another entry."
-    message = _close_message(branch, said, None, trailers)
+    closes = _closing_lines(c, intent or "") if way == "direct" else None
+    message = _close_message(branch, said, closes, trailers)
     args = ["commit-tree", tree, "-p", commit, *message]
     if again:
         proposed = sdlc._git(main, "show", "-s", "--format=%aI", entry["close"]) or ""
@@ -3060,10 +3103,8 @@ def _pr_text(c: _Close) -> tuple[str, str]:
     intent = sdlc._body_of(text).strip()
     heading = next((ln[2:] for ln in intent.splitlines() if ln.startswith("# ")), branch)
     title = sdlc.TITLE_ID_RE.sub("", heading.strip()) or branch
-    issues = [int(_number(c)), *(int(n) for n in sdlc.frontmatter_list(text, "closes") or []
-                                 if n.isdigit())]  # fmt: skip
+    closes = _closing_lines(c, text)
     mirror = sdlc.tracker(main, c.cfg)
-    closes = mirror.closing(list(dict.fromkeys(issues))) if hasattr(mirror, "closing") else ""
     # Without the heading, which is the title, and the template's note under it on the file itself.
     intent = re.sub(rf"\A# {re.escape(heading)}\n+(?:>.*\n)*\n*", "", intent)
     found = sdlc._git(main, "show", f"{branch}:{folder}/{sdlc.FINDINGS}")
@@ -3075,6 +3116,15 @@ def _pr_text(c: _Close) -> tuple[str, str]:
     # Theirs to write, never to close an issue by: only the lines on top do that (532).
     prose = mirror.defused(prose) if hasattr(mirror, "defused") else prose
     return title, _fitted(f"{closes}\n\n{prose}".lstrip(), folder)
+
+
+def _closing_lines(c: _Close, text: str) -> str:
+    """The tracker's lines closing the change's own issue and those its intent's `closes:` line
+    names, from the intent's `text`: "" where the tracker has none."""
+    issues = [int(_number(c)), *(int(n) for n in sdlc.frontmatter_list(text, "closes") or []
+                                 if n.isdigit())]  # fmt: skip
+    mirror = sdlc.tracker(c.main, c.cfg)
+    return mirror.closing(list(dict.fromkeys(issues))) if hasattr(mirror, "closing") else ""
 
 
 def _fitted(body: str, folder: str) -> str:
@@ -3608,6 +3658,8 @@ def _step_record_landing(c: _Close) -> str | None:
         return None
     if c.deploy and c.branch not in sdlc.deploy_record(c.main):
         _note_deploying(c)
+    if c.entry.get("direct"):
+        return _save(c, landed=c.entry["direct"])
     return _save(c, landed=c.answer["sha"], seen=_seen(c.answer))
 
 
@@ -3653,6 +3705,9 @@ def _close_dropped(c: _Close) -> int:
     drop."""
     if c.apart and (why := _no_issue(c)):
         return _refuse(c, why)
+    if (c.entry or {}).get("direct"):
+        return _refuse(c, f"{c.branch} is landing directly on {c.cfg['git']['base']}, so it "
+                          f"isn't a drop: /sdlc:close {_number(c)} finishes it")  # fmt: skip
     unread = None if c.unavailable else _read_proposal(c)  # said below, with the rest
     entry = c.entry or {}
     said = (c.answer or {}).get("state") or ("unknown" if unread else None)
@@ -3790,6 +3845,270 @@ def drop_clause(main: Path, cfg: dict, branch: str) -> str:
     )
 
 
+# ------------------------------------------------ landing directly
+#
+# 682: where the base branch lands through pull requests and `[git] direct` names a role the
+# signed-in account holds, close's question offers `yes, land it directly`. Its run pushes the
+# change's `Close` commit to the remote's base branch before anything here moves, recorded first as
+# `direct` in the change's `sdlc.PROPOSALS` entry, then finishes as a merged pull request's close
+# does. GitHub's reply to the push is the authority: `[git] direct` only decides who is asked.
+
+DIRECT_ANSWER = "yes, land it directly"
+ROLE_TIMEOUT = 10.0  # seconds the role's read may take; past them nothing is offered
+
+
+def _direct_offer(c: _Close) -> None:
+    """Whether `yes, land it directly` is offered, into `c.direct`: `{floor, role, offered, why}`,
+    or None with `[git] direct` unset. The key and `land` are read at the remote's base tip when
+    this repo holds it, else at the base branch here, never the change's own config or the main
+    checkout's file; the role through the tracker, now, never from a cache. Only for a change with
+    nothing proposed: one proposed finishes through its pull request."""
+    held = _held_here(c.main, c.tip)
+    ref, where = (c.tip, f"{c.remote}'s {c.trunk}") if held else (f"refs/heads/{c.trunk}", c.trunk)
+    at = sdlc._config_at(c.main, ref)
+    if at is None:
+        c.direct = {"floor": None, "role": None, "offered": False,
+                    "why": f"{sdlc.HOST_DIR}/config.toml on {where} won't parse, so who may land "
+                           "directly can't be read"}  # fmt: skip
+        return
+    floor = at["git"]["direct"]
+    if floor is None:
+        c.direct = None
+        return
+    c.direct = {"floor": floor, "role": None, "offered": False, "why": None}
+    found = sdlc.tracker(c.main, c.cfg)
+    if at["git"]["land"] != "pr":
+        why = f"{where} lands changes here, not through a pull request"
+    elif c.entry is not None:
+        why = f"{c.branch} is proposed already, so it finishes through its pull request"
+    elif not hasattr(found, "permission"):
+        why = "the tracker can't read the account's role on the repo"
+    else:
+        read = found.permission(ROLE_TIMEOUT)
+        role = read["role"] if read["role"] in sdlc.ROLES else None
+        c.direct["role"] = role
+        if role is None:
+            why = f"the account's role on the repo couldn't be read: {read['why']}"
+        elif sdlc.ROLES.index(role) < sdlc.ROLES.index(floor):
+            why = f"the account's role on the repo is {role}, below {floor}, [git] direct's floor"
+        else:
+            why = None
+    c.direct.update(offered=why is None, why=why)
+
+
+def _direct_key(commands: dict, commit: str) -> str:
+    """The key `--check` prints with `yes, land it directly`: the same deploy and cleanup as the
+    proposal's, the way, so it never equals `approves`, and the change's `commit`, so a commit
+    added to its branch after the question is never pushed on that yes."""
+    return _commands_key({**commands, "way": "direct", "commit": commit})
+
+
+def _direct_preview(c: _Close, ran: dict) -> str:
+    """What `yes, land it directly` approves, for its preview: what the push sends, the coming
+    `Close` first, then the change's own commits; what the landing deletes from the main checkout;
+    then the deploy and the cleanup it runs."""
+    since = c.tip if _held_here(c.main, c.tip) else c.trunk
+    ours = sdlc._git(c.main, "log", "--format=%h %s", f"{since}..{c.branch}") or ""
+    lines = [f"Pushed to {c.remote}'s {c.trunk} now, whatever [git] push says, never forced:",
+             f"(new) Close {c.branch}", *ours.splitlines(), *_base_moves(c)]  # fmt: skip
+    lines += [f"Then runs its deploy: {ran['deploy']}"] if ran["deploy"] else []
+    lines += [f"Then runs: {ran['cleanup']}"] if ran["cleanup"] else []
+    return sdlc._preview_cut("\n".join(lines), None)
+
+
+def _direct_unasked(c: _Close) -> str | None:
+    """Why a `--way direct` run refuses before anything is read, or None: a change already proposed,
+    `--unrecorded` beside it, or no key from `yes, land it directly`. A rerun on a direct record,
+    which a handoff makes, goes on."""
+    if (c.entry or {}).get("direct"):
+        return None
+    if c.entry is not None:
+        return (f"{c.branch} is proposed already, so it finishes through its pull request: close "
+                "it without --way. Nothing was written")  # fmt: skip
+    if c.tidy:
+        return "--unrecorded finishes a merged pull request, never a direct landing"
+    if not c.asked:
+        return (f"--way direct runs only with the key `--check` printed with `{DIRECT_ANSWER}`. "
+                "Nothing was written: close --check again and ask")  # fmt: skip
+    return None
+
+
+def _land_direct(c: _Close) -> int:
+    """Land the change directly (682): refuse what no yes named, a role that no longer qualifies,
+    a local base ahead of the remote's, a change behind it, and what refuses either way to land
+    (`_landing_refusals()`); then, under `_main_lock()`, build its `Close` commit on the change's
+    own without moving a branch and record it, and with the lock free push it (`_push_direct()`).
+    Nothing here moves before that push. Never a rebase: ship's gate and review ran on this base."""
+    ran = _commands(c.shown)
+    commit = sdlc._git(c.main, "rev-parse", f"refs/heads/{c.branch}") or ""
+    if c.asked != _direct_key(ran, commit):
+        return _refuse(c, f"--approved isn't the key `--check` printed with `{DIRECT_ANSWER}`: "
+                          f"it names another deploy or cleanup, or {c.branch} moved since the "
+                          "question. Nothing was written: close --check again and ask")  # fmt: skip
+    _direct_offer(c)
+    if not (c.direct or {}).get("offered"):
+        why = (c.direct or {}).get("why") or f"[git] direct isn't set on {c.trunk}"
+        return _refuse(c, f"a direct landing isn't offered: {why}. Nothing was written; `yes` "
+                          "proposes it")  # fmt: skip
+    found = _local_ahead(c)
+    if sdlc._git(c.main, "merge-base", "--is-ancestor", c.tip, commit) is None:
+        found.append(
+            f"{c.branch} doesn't hold {c.remote}'s {c.trunk} ({c.tip[:10]}), which moved since it "
+            f"was shipped, and a direct landing never rebases what ship gated. Nothing was "
+            f"written: ship it again on the new base (/sdlc:ship {_number(c)}), or answer `yes` "
+            "to propose it"
+        )
+    if found := found + _landing_refusals(c):
+        return _refuse(c, *found)
+    with _main_lock(c.main):
+        if held := _open_deploys(c):
+            return _refuse(c, *held)
+        if sdlc._git(c.main, "rev-parse", f"refs/heads/{c.branch}") != commit:
+            return _refuse(c, f"{c.branch} moved since the question named {commit[:10]}. Nothing "
+                              "was written: close --check again and ask")  # fmt: skip
+        if err := _step_verify(c):
+            return _refuse(c, err)
+        made, why = _pr_commit(c, commit, again=False, way="direct")
+        if why:
+            return _refuse(c, f"its Close commit wasn't made: {why}")
+        c.report["done"].append("commit")
+        made = {k: made[k] for k in ("commit", "commits", "base")} | {"direct": made["close"]}
+        if err := _save(c, **made, approved=ran):
+            return _refuse(c, err)
+    c.state = c.report["state"] = "direct"  # as the record now says
+    return _push_direct(c)
+
+
+def _push_direct(c: _Close) -> int:
+    """Push the change's recorded `Close` to the remote's base branch, unforced, whatever `git.push`
+    says: the answer that ran this named the push. A push git calls failed is checked against the
+    remote before anything is forgotten: the `Close` there finishes, absent it is forgotten and
+    refused in git's words, and an unread remote keeps the record for a rerun to settle."""
+    close, n = c.entry["direct"], _number(c)
+    if err := _push(c.main, c.remote, f"{close}:refs/heads/{c.trunk}"):
+        ref = f"refs/remotes/{c.remote}/{c.trunk}"
+        made = _ask_remote(c.main, "fetch", "-q", c.remote, f"+refs/heads/{c.trunk}:{ref}")
+        if made.returncode != 0:
+            return _refuse(
+                c, f"pushing {c.branch}'s Close commit to {c.remote}'s {c.trunk} failed ({err}), "
+                   f"and {c.remote} couldn't be read after it ({made.stderr.strip()}), so whether "
+                   f"it landed isn't known. Its record is kept: close again (/sdlc:close {n}), "
+                   f"which reads {c.remote} and settles it",
+            )  # fmt: skip
+        tip = sdlc._git(c.main, "rev-parse", "--verify", "-q", ref) or ""
+        if sdlc._git(c.main, "merge-base", "--is-ancestor", close, tip) is None:
+            _forget_proposal(c)
+            return _refuse(
+                c, f"{c.remote} refused the push of {c.branch}'s Close commit to {c.trunk}: "
+                   f"{err.rstrip('.')}. "
+                   f"Nothing changed here or there. Run /sdlc:close {n} again, or answer `yes` to "
+                   "propose it",
+            )  # fmt: skip
+    c.report["done"].append("push base")
+    return _finish_direct(c)
+
+
+def _resume_direct(c: _Close) -> int:
+    """A rerun on a direct record (682), the remote's base just fetched: finish it when that holds
+    the recorded `Close`, else forget the record, so the next `--check` asks afresh."""
+    close = c.entry["direct"]
+    if sdlc._git(c.main, "merge-base", "--is-ancestor", close, c.tip or "") is not None:
+        return _finish_direct(c)
+    _forget_proposal(c)
+    return _refuse(c, f"nothing landed: {c.remote}'s {c.trunk} doesn't hold {c.branch}'s Close "
+                      f"commit {close[:10]}, so its direct landing is forgotten. Close again, and "
+                      "it asks afresh")  # fmt: skip
+
+
+def _finish_direct(c: _Close) -> int:
+    """Finish a change whose `Close` the remote's base holds, as `_finish()` does a merged one:
+    the local base fast-forwarded to the remote's, the landing checked, the register on issues
+    written, the change archived and its landing recorded, its worktree and branch removed, then
+    the deploy and the cleanup the yes named, read from the base before the change. It pushes and
+    commits nothing, and a fast-forward git refuses keeps the record for a rerun."""
+    entry = c.entry
+    plans = _plans_at(c, entry["base"])
+    ran = _commands(plans)
+    if ran != (entry.get("approved") or {"deploy": None, "cleanup": None}):
+        return _refuse(c, f"{c.trunk} came with another deploy or cleanup than the yes named: "
+                          "run them by hand if they are wanted, then close again")  # fmt: skip
+    c.deploy, c.wipe = plans["deploy"], plans["cleanup"]
+    c.report.update({k: v for k, v in plans.items() if v}, way="direct")
+    c.plan = {"on": False, "remote": c.remote, "branch": c.trunk,
+              "off_because": "pushed directly, before the finish"}  # fmt: skip
+    c.report["push"] = c.plan
+    c.start = sdlc.BASE_REF + c.branch
+    sdlc._git(c.main, "update-ref", c.start, entry["base"])
+    c.sha = sdlc._git(c.main, "rev-parse", "--short", c.branch) or "?"
+    register = (
+        [("register", _step_register)] if sdlc.register_of(c.main) is sdlc.register_github else []
+    )
+    steps = [
+        ("merge", _step_take_direct),
+        ("verify", _step_direct_shape),
+        *register,
+        ("archive", _step_archive),
+        ("record landing", _step_record_landing),
+        ("remove worktree", _step_remove_worktree),
+        ("delete branch", _step_delete_branch),
+    ]
+    try:
+        return _run_close_steps(c, steps)
+    finally:
+        _let_deploy_go(c)
+
+
+def _step_take_direct(c: _Close) -> str | None:
+    # The remote's base, read again: what others pushed since comes in with the change's `Close`.
+    if not c.entry.get("landed") and (held := _open_deploys(c)):
+        return "; ".join(held)
+    if why := _read_base(c):
+        return why
+    if ahead := _local_ahead(c):
+        return ahead[0]
+    return _move_base(c)
+
+
+def _step_direct_shape(c: _Close) -> str | None:
+    # The `Close` on the base's own line, the change's commits right before it, and the branch
+    # still at the commit it was built on.
+    entry = c.entry
+    close, commit, base = entry["direct"], entry["commit"], entry["base"]
+    line = (sdlc._git(c.main, "rev-list", "--first-parent", f"{base}..{c.tip}") or "").split()
+    ours = (sdlc._git(c.main, "rev-list", f"{base}..{commit}") or "").split()
+    if close not in line or line[line.index(close) + 1 :] != ours:
+        return (f"{close[:10]} isn't on {c.trunk}'s own line with {c.branch}'s commits right "
+                f"before it, so release and the retrospective wouldn't count it")  # fmt: skip
+    if sdlc._git(c.main, "rev-parse", f"refs/heads/{c.branch}") != commit:
+        return (f"{c.branch} got a commit since its Close was pushed: keep it on a branch of its "
+                f"own (`git -C {c.tree} branch <name>`), put {c.branch} back with `git -C {c.tree} "
+                f"reset --keep {commit}`, and close again")  # fmt: skip
+    return _step_verify(c)
+
+
+def _check_direct(c: _Close) -> int:
+    """`--check` on a direct record: the finish, asking nothing while the deploy and the cleanup
+    are the ones the yes named, or, once the remote's base is read and lacks the `Close`, the record
+    forgotten by the run."""
+    entry, report = c.entry, c.report
+    close = entry["direct"]
+    held = _held_here(c.main, c.tip)
+    lacks = held and sdlc._git(c.main, "merge-base", "--is-ancestor", close, c.tip) is None
+    ran = _commands(_plans_at(c, entry["base"]))
+    if lacks:
+        names = ["forget"]
+    else:
+        names = ["merge", "verify", "archive", "record landing", "remove worktree",
+                 "delete branch", *(name for name, command in ran.items() if command)]  # fmt: skip
+        report.update({k: v for k, v in _plans_at(c, entry["base"]).items() if v})
+        if ran != (entry.get("approved") or {"deploy": None, "cleanup": None}):
+            report["refusals"].append(f"{c.trunk} came with another deploy or cleanup than the "
+                                      "yes named")  # fmt: skip
+    report["skipped"] = [f"{name} (--check)" for name in names]
+    report["asks"] = False
+    return _emit(report, 1 if report["refusals"] else 0)
+
+
 # ------------------------------------------------ the question
 
 
@@ -3846,11 +4165,15 @@ def _question(c: _Close, step: str) -> str:
         ran = {"deploy": None, "cleanup": wipe["command"] if wipe and wipe["runs"] else None}
     else:
         ran = _commands(c.shown)
-    if ran["deploy"]:
-        asked += f", then run its deploy {ran['deploy']} from the main checkout"
-    if ran["cleanup"]:
-        asked += f", then run {ran['cleanup']}"
-    return f"{asked}? (yes / no)"
+    runs = f", then run its deploy {ran['deploy']} from the main checkout" if ran["deploy"] else ""
+    runs += f", then run {ran['cleanup']}" if ran["cleanup"] else ""
+    if step == "propose" and (c.direct or {}).get("offered"):
+        return (
+            f'{asked}{runs}? Or land it directly: push its "Close {b}" commit to {remote}\'s '
+            f"{base} now, whatever [git] push says and never forced, then fast-forward {base}, "
+            f"{tidy}{runs} (yes / {DIRECT_ANSWER} / no)"
+        )
+    return f"{asked}{runs}? (yes / no)"
 
 
 def _covered(c: _Close, again: bool) -> bool:
@@ -3873,11 +4196,17 @@ def _check_pr(c: _Close) -> int:
     if c.state == "closed":
         report["asks"] = False
         return _say_closed(c)
+    if c.state == "direct":
+        return _check_direct(c)
     proposing = c.state is None or c.state in table["refreshes"]
     again = not _shipped_again(c)
     if proposing:
         report["refusals"] += _proposal_refusals(c)
         step = "again" if c.state else "propose"
+        if c.state is None:
+            _direct_offer(c)
+        if c.direct:
+            report["direct"] = dict(c.direct)
         names = ["commit", "push branch", "pull request"]
         if c.fold:
             step, names = "fold" if again else "fold again", ["fold", *names]
@@ -3926,6 +4255,9 @@ def _check_pr(c: _Close) -> int:
         report["question"] = _question(c, step)
         report["approves"] = _commands_key(ran, c.fold)
         report["preview"] = sdlc._preview_cut("\n".join(lines), None)
+    if report["asks"] and step == "propose" and (c.direct or {}).get("offered"):
+        commit = sdlc._git(c.main, "rev-parse", f"refs/heads/{c.branch}") or ""
+        report["direct"].update(approves=_direct_key(ran, commit), preview=_direct_preview(c, ran))
     return _emit(report, 0)
 
 

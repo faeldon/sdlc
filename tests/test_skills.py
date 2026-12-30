@@ -766,7 +766,11 @@ def test_a_pull_request_s_question_is_the_script_s() -> None:
     assert [c for c in step3.splitlines() if c.startswith("uv run")] == [
         f"{script} --approved <approves>",
         f"{script} --unrecorded --approved <approves>",
+        # 682 R20: `yes, land it directly` carries its own key.
+        f"{script} --way direct --approved <direct.approves>",
     ]
+    step2 = " ".join(side.split("## Step 2")[1].split("## Step 3")[0].split())
+    assert "`yes, land it directly`, with `direct.preview`" in step2
 
 
 def test_a_release_s_pull_request_question_is_the_script_s() -> None:
@@ -974,7 +978,9 @@ def test_only_the_named_steps_push() -> None:
     is called by close, of the change's own branch, and by release (534), of `sdlc-release`, for
     what lands through a pull request, or was closed there (543 R13), whose branch only
     `_leave_proposal()` deletes, once it has read `git.push`; and by retro-commit and setup-commit
-    (554), of `sdlc-retro-<date>` or `sdlc-setup-<date>` alone. Ship never pushes."""
+    (554), of `sdlc-retro-<date>` or `sdlc-setup-<date>` alone. `_push()` is called too by
+    `_push_direct()` (682), of a direct landing's `Close` to the base branch alone, whatever
+    `git.push` says, behind close's own answer. Ship never pushes."""
     for skill in SKILLS:
         rules = [r for r in _bash_rules(skill) if "push" in r]
         pushes = [c for c in _block_commands(_skill_text(skill)) if "git push" in c]
@@ -1003,7 +1009,14 @@ def test_only_the_named_steps_push() -> None:
     # `_close_preview()` has read `git.push` through `_push_plan()`. Release pushes the tags of one
     # its pull request landed in `_push_tags()`, which only the finish calls.
     callers = _callers_of(sources, "_push")
-    assert callers == {"cmd_publish", "_step_push", "cmd_release", "_push_tags"}, callers
+    assert callers == {"cmd_publish", "_step_push", "cmd_release", "_push_tags", "_push_direct"}, (
+        callers
+    )
+    # 682 R19: a direct landing's one push, of its `Close` to the base branch alone, behind close's
+    # own answer, whatever `git.push` says.
+    assert _callers_of(sources, "_push_direct") == {"_land_direct"}
+    direct = _function(_defining(sources, "_push_direct"), "_push_direct")
+    assert 'f"{close}:refs/heads/{c.trunk}"' in direct, direct
     assert _callers_of(sources, "_push_tags") == {"_finish_release"}
     assert _callers_of(sources, "_step_push") == {"_run_close_steps"}
     for name in ("_close_preview", "_release_plan", "_push_tags", "_leave_proposal"):

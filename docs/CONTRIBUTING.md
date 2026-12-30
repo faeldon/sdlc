@@ -673,7 +673,11 @@ first two, and close and release refuse a tracker without them by name:
   window ends or `enough` are seen, `capped` when a bound on the reads stopped it short of both,
   and `why` the reason under each fact's name that couldn't be read, which is then None.
   A `base` the host doesn't have yet has none and needs no pull request. Only `pr-check --setup`
-  calls it; a tracker without it gives every fact as None.
+  calls it; a tracker without it gives every fact as None;
+- `permission(timeout)`: the signed-in account's role on the repo, `{role, why}`, `role` one of
+  `read`, `triage`, `write`, `maintain` or `admin`, or None with `why` for anything else, a failed
+  read or one past `timeout` seconds. Close reads it, in the run itself, to offer a direct landing
+  where `[git] direct` names a floor (682); a tracker without it offers none.
 
 `/sdlc:review-pr` needs five more, and refuses a tracker without them:
 

@@ -148,7 +148,9 @@ on GitHub issues` (the ids, leaving out a part that is empty, and the clause whe
 before the commit's clause.
 
 When the JSON's `land` is `pr`, ask its `question` instead, word for word, with its `preview` as the
-`preview` of each yes option: the script words it from what that run and the ones after it do. Only
+`preview` of each yes option: the script words it from what that run and the ones after it do. With
+`direct.offered` true, it has a third answer, `yes, land it directly`, previewed with
+`direct.preview` (`pull-request.md`). Only
 when its `asks` is `false` is there nothing to ask, since an earlier yes covers the run: say so, and
 go on to Step 3.
 

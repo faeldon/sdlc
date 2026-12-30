@@ -1805,13 +1805,17 @@ def moves_to(table: dict, source: str | None, command: str) -> tuple[str | None,
 # A change landing through a pull request (527), in the same shape. Its record is its entry in
 # `sdlc.py`'s `PROPOSALS`; `stale` is a proposal another change's landing, a new ship of this one or
 # a teammate's commits on its branch (533) left behind. `None` is no pull request yet, so a stopped
-# first run is simply run again. `by hand` is a move no command of the plugin makes. `refreshes`
-# holds the states close pushes again from, `finishes` the ones it tidies up from.
-# `tests/test_proposal_lifecycle.py`.
+# first run is simply run again. `direct` is a direct landing (682): its `Close` built and recorded,
+# pushed to the base branch or on its way there, and the local finish not yet run, which a rerun
+# does once the remote holds it, or forgets it when it doesn't. `by hand` is a move no command of
+# the plugin makes. `refreshes` holds the states close pushes again from, `finishes` the ones it
+# tidies up from. `tests/test_proposal_lifecycle.py`.
 PROPOSAL_LIFECYCLE = {
-    "states": ("proposed", "stale", "merged", "closed"),
+    "states": ("proposed", "stale", "merged", "closed", "direct"),
     "transitions": (
         (None, "proposed", "close"),
+        (None, "direct", "close"),
+        ("direct", None, "close"),
         ("proposed", "stale", "by hand"),  # another landed, this one shipped again, a fixup pushed
         ("stale", "proposed", "close"),
         ("proposed", "merged", "by hand"),  # on GitHub, as each of these four
@@ -1834,8 +1838,11 @@ def proposal_state(entry: dict | None, answer: str | None, moved: bool) -> str |
     (None with none), the tracker's `answer` for its pull request (`open`, `merged`, `closed`, or
     anything else for one not read now, when the record's last reading stands), and whether the
     base, the change, a teammate's commits to fold or an unfinished push `moved` it on from what was
-    proposed. An answer that couldn't be read never makes a change merged or closed. Pure: the
-    caller reads all three."""
+    proposed. An answer that couldn't be read never makes a change merged or closed. An entry
+    holding `direct` is a direct landing, whatever else it holds (682). Pure: the caller reads all
+    three."""
+    if entry and entry.get("direct"):
+        return "direct"
     if not entry or entry.get("number") is None:
         return None
     if answer not in ("open", "merged", "closed"):

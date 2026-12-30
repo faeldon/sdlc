@@ -479,6 +479,17 @@ def _answer(args, read_stdin, env, hang, stdout, stderr) -> None:
                 warn("boom")
                 done(1)
             done(out=json.dumps({"isInOrganization": land.get("org", False)}))
+        if "viewerPermission" in args:
+            # The signed-in account's role (682), as GitHub names it, `role` in the state;
+            # `fail`, `signed out` and `not json` answer as a broken call would.
+            role = st.get("role", "ADMIN")
+            if role == "fail":
+                warn("boom")
+                done(1)
+            if role == "signed out":
+                warn("To get started with GitHub CLI, please run:  gh auth login")
+                done(4)
+            done(out="nope" if role == "not json" else json.dumps({"viewerPermission": role}))
         done(out="o")
     if args[:2] == ["project", "list"]:
         if fail == "project":

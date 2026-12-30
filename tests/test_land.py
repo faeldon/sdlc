@@ -8183,6 +8183,19 @@ def test_a_close_key_shows_its_control_characters_escaped() -> None:
     assert not any(c in got for c in "\x7f\x85\t")
 
 
+def test_a_change_that_sets_who_lands_directly_names_it(tmp_path) -> None:
+    """682 R3: a change that sets `[git] direct` in its own config is named by `close_keys_set()`,
+    so the landing question shows it as it shows every other close key."""
+    root = _repo(tmp_path)
+    tree = tmp_path / "001-thing"
+    _git(root, "worktree", "add", "-q", "-b", "001-thing", str(tree))
+    (tree / ".sdlc").mkdir()
+    (tree / ".sdlc" / "config.toml").write_text('[git]\ndirect = "write"\n', encoding="utf-8")
+    assert factory.landing.close_keys_set(tree) == (
+        [{"key": "git.direct", "base": "unset", "lands": '"write"'}], None,
+    )  # fmt: skip
+
+
 @needs_uv
 def test_a_change_that_sets_a_close_key_carries_a_signal(tmp_path, capsys) -> None:
     """452 R1, R6: a change whose own config sets `land_deploy` and `git.push` carries one

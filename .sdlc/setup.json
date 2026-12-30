@@ -36,6 +36,7 @@
     "docs.reviewed",
     "git.attribution",
     "git.base",
+    "git.direct",
     "git.land",
     "git.nudge_after_changes",
     "git.push",

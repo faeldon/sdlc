@@ -175,7 +175,10 @@ decides from it and its own reading alone, while `status` and the board also say
 now (`proposal_said()`, `scripts/pr_reading.py`). `sdlc.py checkout` rebuilds that record on
 another machine (`cmd_checkout()`). One yes covers the later runs unless what it named changed
 (`_covered()`, `_question()`). A factory train proposes this way, one change at a time
-(`landing._pr_propose()`). REFERENCE.md, *Landing through a pull request*; `closing.py`'s docstring.
+(`landing._pr_propose()`). Where the base branch's `[git] direct` names a role the account holds,
+close also offers `yes, land it directly` (682, `_land_direct()`): its `Close` recorded as `direct`
+in `PROPOSALS`, pushed unforced to the base branch, then finished as a merged one is.
+REFERENCE.md, *Landing through a pull request*; `closing.py`'s docstring.
 
 **A train patches in place** (581), bar autopilot's, halting on a fourth round, a loop or new terms;
 a marshal's `FAULT` proving two changes patches both as paired rounds, gated once at the tip (614).
@@ -395,21 +398,23 @@ Changing a skill or the script usually means satisfying these, so know them befo
   `uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/<script>`, never a host interpreter,
   where `<script>` is the plugin's own: `sdlc.py`, or `factory.py` for `sdlc-factory`. Each skill
   must run its script's `config` and name the config keys listed in `READS_CONFIG`.
-- **Only the named steps push** (`tests/test_skills.py::test_only_the_named_steps_push`): no
-  skill has a `push` rule or runs `git push`; the core's two git pushes are in `closing.py`.
-  `_push()`, never forced, is called only by `cmd_publish`, and through `_push_plan()` by
-  `cmd_close`, `cmd_release` and, for the tags of a release its pull request landed, release's
-  `_push_tags()`, so each pushes only when `git.push` names it, behind the question it already
-  asks. `_push_change()`, the one forced push, is called only for what lands, or was proposed,
-  through a pull request: by close's `_propose()`, for the change's own branch alone, and by
-  release's `_propose_release()` and `_drop_release_branch()`, for `sdlc-release` alone, which the
-  second deletes: once a release has merged, or, in the local release made after its pull request
-  was closed unmerged (`_leave_proposal()`), when `git.push` names release and the question named
-  the deletion; and by `_push_record()` and `_drop_record_branch()`, for a retrospective's, a
+- **Only the named steps push** (`tests/test_skills.py::test_only_the_named_steps_push`): no skill
+  has a `push` rule or runs `git push`; the core's two git pushes are in `closing.py`. `_push()`,
+  never forced, is called only by `cmd_publish`, and through `_push_plan()` by `cmd_close`,
+  `cmd_release` and, for the tags of a release its pull request landed, release's `_push_tags()`, so
+  each pushes only when `git.push` names it, behind the question it already asks; and by
+  `_push_direct()`, called only by `_land_direct()`, which pushes a direct landing's `Close` to
+  `refs/heads/<base>` alone whatever `git.push` says, behind close's own answer `yes, land it
+  directly` (682). `_push_change()`, the one forced push, is called only for what lands, or was
+  proposed, through a pull request: by close's `_propose()`, for the change's own branch alone, and
+  by release's `_propose_release()` and `_drop_release_branch()`, for `sdlc-release` alone, which
+  the second deletes: once a release has merged, or, in the local release made after its pull
+  request was closed unmerged (`_leave_proposal()`), when `git.push` names release and the question
+  named the deletion; and by `_push_record()` and `_drop_record_branch()`, for a retrospective's, a
   setup refresh's or a register move's own branch alone (`RECORD_BRANCH_RE`), which the second
-  deletes once merged, or as a new one replaces one closed unmerged, only while it holds the
-  commit pushed there. Each names in its lease the exact commit expected there, and the base
-  branch is always refused. Ship never pushes.
+  deletes once merged, or as a new one replaces one closed unmerged, only while it holds the commit
+  pushed there. Each names in its lease the exact commit expected there, and the base branch is
+  always refused. Ship never pushes.
 - **Narrow `allowed-tools`** (`tests/test_skills.py`): a skill's `allowed-tools` *grants* each tool
   without a prompt for the turn that runs it; it restricts nothing. So no skill lists plain `Bash`:
   each lists a `Bash(...)` rule per command it runs, written exactly as the skill runs it (quotes

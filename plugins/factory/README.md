@@ -322,8 +322,9 @@ reviewing, and deciding whether to escalate.
   Since a close reads what it runs from the config an earlier change in the batch already landed,
   a change whose own `.sdlc/config.toml` sets, changes or removes `land_deploy`,
   `land_deploy_handover` (how its deploy's exit is read), `close_cleanup`, `close_cleanup_runs`,
-  `archive.target`, `archive.command`, `git.push`, `release.remote` (where a close pushes) or
-  `git.land` (whether a close lands here at all) carries
+  `archive.target`, `archive.command`, `git.push`, `release.remote` (where a close pushes),
+  `git.land` (whether a close lands here at all) or `git.direct` (who may land one directly)
+  carries
   a `commands` signal naming each key with its value on the base and once it lands
   (`What a close runs, as it sets it:` under the change), measured against where the
   change forked, so a key only the base moved is never its; a config that won't parse is the same

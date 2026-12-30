@@ -16,6 +16,7 @@ teammate's pull request and posts the review the person said yes to (`pull()`, `
 edited since a time (`register_history()`) and the changes dropped through a pull request, each a
 closed `stage: dropped` issue (`dropped_issues()`), and, for setup's landing question, whether the
 base branch requires pull requests, who owns the repo and who commits to it (`land_facts()`),
+and, for close's direct landing (682), the signed-in account's role on the repo (`permission()`),
 reads alone. It never
 imports `sdlc.py` and never reads `work/` or `.sdlc/`: what it needs crosses as a `change` dict.
 Only the stdlib and the script's PEP 723 dependencies are available here.
@@ -129,6 +130,8 @@ AUTO_MERGE = (
 # most how many pages, so a long history is ten reads at worst.
 LAND_PAGE = 100
 LAND_PAGES = 10
+# The roles GitHub gives an account on a repo (682), as `viewerPermission` names them, lowest first.
+ROLES = ("READ", "TRIAGE", "WRITE", "MAINTAIN", "ADMIN")
 # A check's or a commit status's words that are not a pass: still going, and failed.
 PR_PENDING = ("PENDING", "EXPECTED")
 PR_PASSED = ("SUCCESS", "NEUTRAL", "SKIPPED")
@@ -443,6 +446,20 @@ class Tracker:
         else:
             why["organisation"] = said or "GitHub said nothing of the repo's owner"
         return {**facts, "why": why}
+
+    def permission(self, timeout: float) -> dict:
+        """The signed-in account's role on the repo, `{role, why}` (682): `role` one of `ROLES`,
+        lower-cased, from one `gh repo view --json viewerPermission` given `timeout` seconds; None,
+        with why, for any other value, a timeout, a `gh` that fails or is signed out, or no JSON.
+        Close offers a direct landing by it; GitHub's reply to the push is still the authority.
+        Reads alone."""
+        seen, said = self._read("repo", "view", "--json", "viewerPermission", timeout=timeout)
+        role = seen.get("viewerPermission") if isinstance(seen, dict) else None
+        if role in ROLES:
+            return {"role": role.lower(), "why": None}
+        if seen is not None:
+            said = f"GitHub gave {role!r} as the account's role, not one of {', '.join(ROLES)}"
+        return {"role": None, "why": said or "GitHub said nothing of the account's role"}
 
     def _requires_pr(
         self, repo: str, branch: str, protected: bool | None, timeout: float
@@ -1641,8 +1658,13 @@ class Tracker:
             return False
         if change.get("pull_request"):
             # Its `Close` commit is on the base branch already: GitHub closed the issue as the
-            # pull request merged, and close closes one it left open.
-            self.closed_because = "its pull request has merged"
+            # pull request merged, or as a direct landing's push reached it (682), and close
+            # closes one it left open.
+            self.closed_because = (
+                "its Close commit was pushed to the base branch already"
+                if change.get("direct")
+                else "its pull request has merged"
+            )
             return False
         branch, why = self._default_branch()
         base = change.get("base")

@@ -105,6 +105,7 @@ irreversible = ["migrations/"]              # optional: paths a revert doesn't u
 base = "master"                             # optional: the branch changes start from and land on; unset = detected
 attribution = false                         # unset until setup asks: false hides the agent's lines, true keeps them
 land = "local"                              # the default: close and release land on the local base branch; "pr" = through a pull request; setup asks on GitHub
+direct = "admin"                            # optional, with land = "pr": the lowest GitHub role close also offers "yes, land it directly"; unset = nobody
 push = ["close", "release"]                 # optional: the steps that push main, inside their own approval; unset = both with archive.target github, else []
 nudge_after_changes = 1                     # the default: status says Unpushed once this many closed changes aren't on the remote; 0 = off
 
@@ -161,8 +162,8 @@ question names the cleanup too, beside the deploy, for each change it closes, as
 question does for each change it lands; it is never a signal. A change whose own config sets,
 changes or removes a key a close reads for what it runs (these two, `land_deploy`,
 `land_deploy_handover`, which decides how the deploy's exit is read, `archive.target`,
-`archive.command`, `git.push` and `release.remote`, where it pushes, and `git.land`, whether it
-lands here at all) carries a `commands` signal at the factory's landing instead, naming each key with its value on the base and once it lands,
+`archive.command`, `git.push` and `release.remote`, where it pushes, `git.land`, whether it
+lands here at all, and `git.direct`, who may land one directly) carries a `commands` signal at the factory's landing instead, naming each key with its value on the base and once it lands,
 since a later close reads it.
 
 `commands.land_deploy` names a landed change's deploy, `{id}` its number. Unset by default, and
@@ -488,6 +489,36 @@ it: close refuses it, says so, and `close <NNN> --unrecorded` then finishes the 
 record. The `Close` commit carries `Sdlc-LandedVia: way=pr commits=<n>`; its author date is the day
 the change was proposed, where its measured time ends, and its committer date the day it landed. The
 retrospective reports how many changes landed this way and their median wait between the two.
+
+**Landing directly: `[git] direct`.** A base branch on `land = "pr"` may also name the lowest GitHub
+role whose account may land a change directly: `"admin"`, `"maintain"` or `"write"`. Unset, nobody
+may, and close is as above; any other value is a config warning, and reads as unset. For an account
+at or above that role, close's question keeps `yes`, which proposes the change as for everyone, and
+adds `yes, land it directly`, previewed with what the push sends; every other account sees the
+question word for word as before. The key is read from the base branch as `land` is (the remote's
+tip once this repo holds it), never from the change's own config or an edit in the main checkout,
+and the factory's landing names a change that sets it. The role is read through the tracker (`gh
+repo view --json viewerPermission`, within ten seconds) by the run that asks and again by the run
+that lands, never from a cache; one that can't be read offers nothing. The key decides only who is
+offered the answer, and is no boundary: GitHub's reply to the push is the authority, so a ruleset
+that refuses the push is a refusal like any other, and a ruleset stays optional.
+
+The direct answer puts the change on the remote's base branch before anything here moves. It names
+the change's commit as the question saw it, so a commit added to the branch after the question is
+refused, and asked about again, never pushed unreviewed. It refuses a local base branch ahead of the
+remote's and a change behind it, which it never rebases, since ship's gate and review ran on the
+base it has; then it makes the `Close` commit on the change's own, with a `Closes #N` line for its
+issue and each on its `closes:` line and `Sdlc-LandedVia: way=direct` last, records it, and pushes
+it, unforced, to the base branch, whatever `[git] push` says. Only once the remote holds it does
+close fast-forward the base branch here, archive the change, run its deploy and cleanup, and remove
+the worktree and the branch. A refused push, because the remote moved or a rule refused it, changes
+nothing here or there: close says why in git's words, which carry GitHub's, and names the two ways
+on, closing again or answering `yes` to propose it. A run that stops past the push, or a push git
+called failed that landed, is finished by the next `/sdlc:close`, which reads the remote first and
+forgets a landing the remote lacks; until then `status` and the board say `landing directly:
+/sdlc:close NNN finishes it`, and `/sdlc:drop` refuses it. A change already proposed always finishes
+through its pull request. Release, the retrospective and the metrics count a direct landing as
+landed, from its `Sdlc-Base:`; the review wait leaves it out.
 
 **A release goes the same way,** from the next `/sdlc:release` on: *Releases*, *Through a pull
 request*.
@@ -3847,7 +3878,8 @@ merged it, which close keeps in `refs/sdlc/base/<branch>` between its runs and r
 branch. Retro's sizes, the rework `final` counts and `bugs --introduced` measure a change from
 it, so a commit the change made before its folder is counted. One that landed through a pull request
 is measured from its commits as they landed, counted back from its `Close` by `Sdlc-LandedVia`'s
-`commits=`, since GitHub gives each a new sha on a base that may have moved. A `Close` commit from before the
+`commits=`, since GitHub gives each a new sha on a base that may have moved; one landed directly
+(`way=direct`) sits right on its `Sdlc-Base:`. A `Close` commit from before the
 trailer existed is measured from the parent of the commit that first holds the change's intent. A
 dropped change has none.
 

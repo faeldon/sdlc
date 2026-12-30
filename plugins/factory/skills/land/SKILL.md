@@ -161,7 +161,7 @@ each change from a fresh checkout of the base branch, its reason in the host's w
 the change as `Host's probe:`, and which autopilot never lands), the base branch's deploy
 (`deploy`), the change's own config setting what a close runs (`commands`: `land_deploy`,
 `land_deploy_handover`, `close_cleanup`, `close_cleanup_runs`, `archive.target`,
-`archive.command`, `git.push`, `git.land` or `release.remote`, each with its base and landed values, or a
+`archive.command`, `git.push`, `git.land`, `git.direct` or `release.remote`, each with its base and landed values, or a
 config that won't parse; which autopilot never lands), undone notes, nits to file (and
 how many fell past the cap of 5), or `land.auto` off. A change landed with
 paths no review read says so on its commit (`Sdlc-Landed: by=person

@@ -303,7 +303,13 @@ PASSES_ON = {
     "board.state": "puts `deploys_of()` in `/state.json`, for the page",
     "closing._close_refusals": "adds `_open_deploys()`'s refusals to close's",
     "closing._step_merge": "asks `_open_deploys()` again under the lock",
-    "closing._proposal_refusals": "adds `_open_deploys()`'s refusals to a proposal's",
+    "closing._landing_refusals": "adds `_open_deploys()`'s refusals to a proposal's or a direct "
+    "landing's",
+    "closing._land_direct": "asks `_open_deploys()` again under the lock",
+    "closing._step_take_direct": "asks `_open_deploys()` again under the lock",
+    "closing._direct_preview": "names the base branch's deploy command, never how one stands",
+    "closing._finish_direct": "compares the base branch's deploy command with the one the yes "
+    "named, never a deploy's state",
     "closing._make_proposal": "asks `_open_deploys()` again under the lock",
     "closing._check_pr": "adds `_open_deploys()`'s refusals to `--check`'s",
     "closing._finish": "adds `_open_deploys()`'s refusals to a merged change's",

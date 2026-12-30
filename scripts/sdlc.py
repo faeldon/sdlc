@@ -431,6 +431,11 @@ CONFIG_KEYS: dict[str, dict[str, object]] = {
         # branch here; `pr` opens a pull request GitHub merges by rebase. Read by close from the
         # base branch's commit, so a change can't choose its own way in.
         "land": "local",
+        # Where `land` is `pr`, the lowest GitHub role (`DIRECT_FLOORS`) close also offers `yes,
+        # land it directly` (682): its `Close` pushed to the base branch, no pull request. Unset,
+        # nobody. Read from the base branch, and only decides the offer: GitHub's reply to the push
+        # is the authority, so the key is no boundary.
+        "direct": None,
         # `status` and close's report suggest a push once this many closed changes sit on the base
         # branch and not on the remote; 0 turns the nudge off.
         "nudge_after_changes": 1,
@@ -514,6 +519,9 @@ BOOL_KEYS = ("transcripts", "attribution", "close_cleanup_runs")
 PUSH_POINTS = ("close", "release")
 # How close lands a change, `[git] land`: here, or through a pull request (527).
 LAND_MODES = ("local", "pr")
+# GitHub's roles on a repo, lowest first (682), and those `[git] direct` may name as its floor.
+ROLES = ("read", "triage", "write", "maintain", "admin")
+DIRECT_FLOORS = ROLES[2:]
 # Where the register is, `[register] backend` (558): the file, or GitHub issues.
 REGISTER_BACKENDS = ("file", "issues")
 
@@ -771,6 +779,12 @@ def _apply_config(cfg: dict, data: dict) -> list[str]:
                 cfg[section][key] = str(value)
                 if value not in LAND_MODES:
                     warnings.append(f"git.land must be {' or '.join(LAND_MODES)}, got {value!s}")
+            elif (section, key) == ("git", "direct"):
+                if value in DIRECT_FLOORS:
+                    cfg[section][key] = value
+                else:
+                    warnings.append(f"git.direct must be {', '.join(DIRECT_FLOORS[:-1])} or "
+                                    f"{DIRECT_FLOORS[-1]}, got {value!s}")  # fmt: skip
             elif key in BOOL_KEYS:
                 if isinstance(value, bool):
                     cfg[section][key] = value
@@ -1114,8 +1128,12 @@ def cmd_config(root: Path) -> int:
         "metrics": cfg["metrics"],
         # This checkout's lists; ship's `risk` reads the base branch's, which a change can't edit.
         "review": cfg["review"],
-        # `land` only once it isn't the default, so a host that never set it sees nothing new.
-        "git": {k: v for k, v in cfg["git"].items() if (k, v) != ("land", LAND_MODES[0])},
+        # `land` and `direct` only once set, so a host that never set them sees nothing new.
+        "git": {
+            k: v
+            for k, v in cfg["git"].items()
+            if (k, v) not in (("land", LAND_MODES[0]), ("direct", None))
+        },  # fmt: skip
         # This checkout's; `_limited()` and `_cases_report()` read the base branch's, which a change
         # can't edit.
         "checks": cfg["checks"],
@@ -6012,7 +6030,10 @@ def proposal_said(
     now = (reading or {}).get("state")
     state = run_records.proposal_state(entry, now, False)
     again = f"/sdlc:close {number}"
-    if state is None and url:
+    if state == "direct":
+        # Its `Close` is pushed, or on its way (682): only close knows which, and finishes it.
+        said = f"landing directly: {again} finishes it"
+    elif state is None and url:
         # A checkout's own entry (535): close reads the number, and asks, the first time it runs.
         said = f"its pull request was opened from another checkout: {again} goes on with it"
     elif state is None:
@@ -8234,6 +8255,9 @@ def _undroppable(home: Path, name: str) -> str | None:
     entry = proposals(home).get(name)
     if entry is None:
         return f"{name} is shipped: close it with /sdlc:close"
+    if entry.get("direct"):
+        # Its `Close` may be on the remote's base branch already (682): close reads which.
+        return f"{name} is landing directly on its base branch: finish it with /sdlc:close"
     ref = entry.get("number") or (name if entry.get("pushed") else None)
     found = tracker(home, load_config(home)[0]) if ref else None
     if ref is None:
@@ -12500,9 +12524,15 @@ def _load_board():
         help="--check's `approves`, once its question was answered yes: the deploy and cleanup "
         "commands it named, and the commits it named to fold",
     ),
+    arg(
+        "--way",
+        choices=("pr", "direct"),
+        default="pr",
+        help="`direct` for the answer `yes, land it directly`, with its `direct.approves` (682)",
+    ),
 )
 def cli_close(root: Path, home: Path, args) -> int:
-    return closing.cmd_close(root, args.id, args.check, args.unrecorded, args.approved)
+    return closing.cmd_close(root, args.id, args.check, args.unrecorded, args.approved, args.way)
 
 
 @command(

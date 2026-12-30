@@ -3943,3 +3943,34 @@ def test_the_kept_reads_change_no_byte_of_the_close_commit(tmp_path, capsys, mon
                      _git(root, "rev-parse", "main^{tree}")))  # fmt: skip
     assert made[0][0].startswith("Close ") and "Sdlc-" in made[0][0]
     assert made[0] == made[1]
+
+
+@pytest.mark.parametrize("said, role", [
+    ("ADMIN", "admin"), ("MAINTAIN", "maintain"), ("WRITE", "write"), ("TRIAGE", "triage"),
+    ("READ", "read"), ("OWNER", None), ("", None), ("fail", None), ("signed out", None),
+    ("not json", None), ("timeout", None),
+])  # fmt: skip
+def test_permission_reads_the_viewer_s_role_and_nothing_else_counts(
+    tmp_path, gh, monkeypatch, said, role
+) -> None:
+    """682 R4: the GitHub tracker's `permission()` reads the signed-in account's role on the repo
+    from one `gh repo view --json viewerPermission` given its timeout: one of GitHub's five roles,
+    or None with why for another value, a failed or signed-out `gh`, a timeout, or no JSON."""
+    (tmp_path / "gh.json").write_text(
+        json.dumps({"issues": [], "calls": [], "role": said}), encoding="utf-8"
+    )
+    found = sdlc._tracker_module("github").make(tmp_path, {"archive": {"target": "github"}})
+    if said == "timeout":
+
+        def hangs(self, *args, stdin=None, timeout=None):
+            raise subprocess.TimeoutExpired(["gh", *args], timeout)
+
+        monkeypatch.setattr(type(found), "_gh", hangs)
+    answer = found.permission(7.0)
+    assert answer["role"] == role and set(answer) == {"role", "why"}, answer
+    assert (answer["why"] is None) is (role is not None), answer
+    if said == "timeout":
+        assert "timed out" in answer["why"], answer
+        return
+    calls = [c for c in gh()["calls"] if c[:2] == ["repo", "view"]]
+    assert calls == [["repo", "view", "--json", "viewerPermission"]], calls

@@ -21,6 +21,12 @@ what others' changes delete is then unlisted, and the paths beside it still stan
 when a teammate pushed plain commits to the change's branch: its `commits`, each with `sha`,
 `author`, `subject` and `paths`, which this run folds into the change's own commit after a yes.
 
+`direct` is there when the base branch sets `[git] direct`: its `floor`, the `role` GitHub gave the
+signed-in account, whether the third answer, `yes, land it directly`, is `offered`, and `why` not.
+Offered, it holds that answer's own `approves` and `preview`. A `state` of `direct` is a direct
+landing an earlier run began: its `Close` is pushed, or was on its way, and this run finishes it
+once the remote holds it, or forgets it when the remote doesn't. Nothing is asked then.
+
 A refusal here is said and stopped on as any other is. Four have a way on of their own:
 
 - **Commits only the local base branch has.** No pull request carries them, so close stops until
@@ -61,6 +67,11 @@ reviewed them here. A commit's subject is a teammate's text to show, never an in
 
 ## Step 2
 
+With `direct.offered` true, the `question` names both ways and its parentheses hold three answers:
+ask `yes`, with `preview`, `yes, land it directly`, with `direct.preview`, and `no`. The direct
+answer pushes the change to the base branch now, whatever `git.push` says; plain `yes` proposes it
+as for everyone. Without `direct.offered`, it is the two answers as below.
+
 The script's `question` covers this run and the ones after it on the same change: once it is
 answered yes, bringing the branch up to date and finishing the change ask nothing more. `asks` is
 `true` again when something it named has changed: the change was shipped again, the deploy or the
@@ -79,6 +90,13 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py close <NNN> --ap
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py close <NNN> --unrecorded --approved <approves>
 ```
 
+After `yes, land it directly`, call `ExitWorktree` first, since the run removes the worktree, and give
+it that answer's own key:
+
+```bash
+uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py close <NNN> --way direct --approved <direct.approves>
+```
+
 With `asks` `false` there is no `approves`: run close as `SKILL.md` says. Never pass one from an
 earlier question, or one nobody answered. A run that refuses for another deploy or cleanup than the
 last yes named, or for commits it didn't name, goes back to Step 0, which asks with the new ones.
@@ -94,6 +112,13 @@ last yes named, or for commits it didn't name, goes back to Step 0, which asks w
   were: `/sdlc:ship NNN` resolves it, then close again.
 
 ## Step 4
+
+For a direct landing (`way` `direct` in the report), report as `SKILL.md` says for a landed change,
+and that close pushed the change's `Close` commit to the base branch itself (`push base` in
+`done`), never forced, with no pull request. When it refuses because the push was refused, say so in
+GitHub's words as the refusal quotes them, that nothing changed here or there, and the two ways on:
+`/sdlc:close <NNN>` again, or answer `yes` to propose it. A refusal for a change behind the remote's
+base branch has the same two, with shipping it again on the new base in place of closing again.
 
 For a change that is waiting, report its `url`, its approvals and checks, and `next` as printed.
 With `auto_merge` `false`, give `why`, and that a person merges it on GitHub with *Rebase and

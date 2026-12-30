@@ -276,7 +276,10 @@ it waits on GitHub, and `stale` once another change landed first, the change was
 teammate pushed commits to its branch that close can fold in, or a push stopped part way. `status`
 and the board go by the record alone, so they don't show those commits until close runs. `merged`
 and `closed` are GitHub's word, and a closed one reopened is proposed again. Close finishes a merged
-change, and ends one in any other state only once it is dropped.
+change, and ends one in any other state only once it is dropped. Where `[git] direct` offers it,
+`yes, land it directly` makes a change `direct` instead: its `Close` recorded, then pushed to the
+base branch, and a rerun finishes it once the remote holds that commit, or forgets the record when
+the remote doesn't.
 
 ```mermaid
 stateDiagram-v2
@@ -284,16 +287,18 @@ stateDiagram-v2
     stale
     merged
     closed
-    state "merged, proposed, stale or closed" as any_1
+    direct
+    state "direct, merged, proposed, stale or closed" as any_1
     [*] --> proposed: close
     stale --> proposed: close
+    [*] --> direct: close
+    any_1 --> [*]: close
     proposed --> stale: by hand
     proposed --> merged: by hand
     stale --> merged: by hand
     proposed --> closed: by hand
     stale --> closed: by hand
     closed --> proposed: by hand
-    any_1 --> [*]: close
 ```
 
 ### A release's pull request: `RELEASE_LIFECYCLE`

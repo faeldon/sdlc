@@ -261,6 +261,7 @@ def _remade(bare: Path, tree_of: str, *parents: str, body: str) -> None:
         ("two parents", "2 parents"),
         ("no trailers", "Sdlc-LandedVia"),
         ("way", "Sdlc-LandedVia"),
+        ("way direct", "Sdlc-LandedVia"),
         ("count unread", "Sdlc-LandedVia"),
         ("no base", "Sdlc-Base"),
         ("base elsewhere", "Sdlc-Base"),
@@ -287,6 +288,8 @@ def test_a_close_that_isn_t_a_proposal_is_refused(
     body = {
         "no trailers": "Nothing.",
         "way": body.replace("way=pr", "way=local"),
+        # 682 R17: a direct landing's `Close` is never one to adopt.
+        "way direct": body.replace("way=pr commits=1", "way=direct"),
         "count unread": body.replace("commits=1", "commits=one"),
         "no base": via,
         "base elsewhere": body.replace(main, "0" * 40),

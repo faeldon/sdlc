@@ -713,6 +713,28 @@ def test_git_push_names_only_close_and_release(tmp_path: Path):
     assert cfg["git"]["push"] == [] and "git.push must be a list of close and release" in warnings
 
 
+@pytest.mark.parametrize("value, kept", [
+    (None, None), ('"admin"', "admin"), ('"maintain"', "maintain"), ('"write"', "write"),
+    ('"triage"', None), ('"read"', None), ('"owner"', None), ("true", None), ("3", None),
+])  # fmt: skip
+def test_git_direct_takes_three_roles_and_warns_on_any_other(tmp_path: Path, capsys, value, kept):
+    """682 R1: `[git] direct` is unset by default and takes `admin`, `maintain` or `write`; any
+    other value is a warning naming the three, and the key reads as unset. `config` shows it only
+    once set."""
+    (tmp_path / ".sdlc").mkdir()
+    text = "" if value is None else f"[git]\ndirect = {value}\n"
+    (tmp_path / ".sdlc" / "config.toml").write_text(text, encoding="utf-8")
+    cfg, warnings, _ = sdlc.load_config(tmp_path)
+    assert cfg["git"]["direct"] == kept
+    warned = [w for w in warnings if "git.direct" in w]
+    if kept is not None or value is None:
+        assert not warned, warned
+    else:
+        assert len(warned) == 1 and all(r in warned[0] for r in ("admin", "maintain", "write"))
+    _, out = _config(tmp_path, capsys)
+    assert out["git"].get("direct") == kept and ("direct" in out["git"]) is (kept is not None)
+
+
 # ── 313: a host's own skills' cases ──────────────────────────────────────────────────────────
 
 

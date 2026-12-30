@@ -1314,14 +1314,15 @@ def base_cleanup(root: Path) -> str | None:
 # its deploy and cleanup (read from the base branch before its merge) and its archive, push and
 # the remote it pushes to (read from the main checkout as it starts; `release.remote`, D2), or how
 # its deploy's exit is read (`land_deploy_handover`, read with the deploy, 522), or whether a
-# change lands through a pull request at all (`git.land`, 527), so an earlier
+# change lands through a pull request at all (`git.land`, 527) and who may land one directly
+# there (`git.direct`, 682), so an earlier
 # change in a batch sets them for a later close. Copies of `sdlc.py`'s `CONFIG_KEYS`
 # names, pinned by a test.
 CLOSE_KEYS = (
     ("commands", "land_deploy"), ("commands", "land_deploy_handover"),
     ("commands", "close_cleanup"), ("commands", "close_cleanup_runs"),
     ("archive", "target"), ("archive", "command"), ("git", "push"), ("git", "land"),
-    ("release", "remote"),
+    ("git", "direct"), ("release", "remote"),
 )  # fmt: skip
 
 

@@ -216,6 +216,23 @@ def test_the_change_that_turns_it_on_lands_here(
     assert _line(root, "main")[0] == f"Close {first}"
 
 
+def test_a_tag_named_as_the_base_branch_never_decides_the_route(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """682 R7: `land` is read at `refs/heads/<base>`, so a tag `main` on a commit whose config says
+    `local`, beside the branch `main` that says `pr`, never sends the change the local way."""
+    root = _repo(tmp_path)
+    _shipped(root)
+    _git(root, "checkout", "-q", "-b", "side")
+    (root / ".sdlc" / "config.toml").write_text(GITHUB, encoding="utf-8")
+    _git(root, "commit", "-q", "-am", "local on the side")
+    _git(root, "tag", "main")
+    _git(root, "checkout", "-q", "main")
+    _git(root, "branch", "-q", "-D", "side")
+    _, out = _close(root, "001", capsys, monkeypatch, check_only=True)
+    assert out.get("land") == "pr", out
+
+
 def test_a_local_close_that_stopped_past_its_merge_stays_local(
     tmp_path, fake, remote, capsys, monkeypatch
 ) -> None:

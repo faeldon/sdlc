@@ -34,9 +34,17 @@ def host(tmp_path, fake, capsys, monkeypatch) -> Callable[[str | None, str | Non
         bare = pr._bare(where)
         monkeypatch.setenv("FAKE_GH_REMOTE", str(bare))
         fake.set(prs=[], issues=[])
-        root = pr._repo(where)
+        root = pr._repo(where, DIRECT if "direct" in (state, way) else pr.PR)
         if state is None:
             pr._shipped(root)
+            return root
+        if state == "direct":
+            # 682: the `Close` pushed to the base, and the finish stopped before its first step.
+            pr._shipped(root)
+            with monkeypatch.context() as m:
+                m.setattr(closing, "_finish_direct", _stopped)
+                with suppress(Stepped):
+                    _direct(root, capsys, monkeypatch)
             return root
         tree, _ = pr._proposed(root, capsys, monkeypatch)
         if way == "dropped":
@@ -61,6 +69,19 @@ def host(tmp_path, fake, capsys, monkeypatch) -> Callable[[str | None, str | Non
 
 # How a merged change was merged when its record can't count it, and close run on it either way.
 WRONG = ("squash", "unrecorded")
+# A base branch whose qualifying account is offered a direct landing (682).
+DIRECT = pr.PR + 'direct = "write"\n'
+
+
+def _direct(root: Path, capsys, monkeypatch) -> tuple[int, dict]:
+    """Close as the skill runs `yes, land it directly`: `--check`, then the run with its key."""
+    _, shown = pr._close(root, "001", capsys, monkeypatch, check_only=True)
+    key = shown["direct"]["approves"]
+    return pr._close(root, "001", capsys, monkeypatch, way="direct", approved=key)
+
+
+def _stopped(c) -> int:
+    raise Stepped
 
 
 def _state(root: Path) -> str | None:
@@ -70,6 +91,8 @@ def _state(root: Path) -> str | None:
     entry = sdlc.proposals(root).get(NAME)
     if entry is None:
         return None
+    if entry.get("direct"):  # no pull request to read (682)
+        return sdlc.run_records.proposal_state(entry, None, False)
     number = entry.get("number")
     said = sdlc.tracker(root, sdlc.load_config(root)[0]).proposal(number) if number else {}
     tree = root / ".claude" / "worktrees" / NAME
@@ -125,6 +148,7 @@ def test_close_makes_its_declared_moves_and_no_other(host, capsys, monkeypatch) 
     alone, each write of the record on the way read as well as the end; every declared one is
     seen. A run that is refused, or that only says how the pull request stands, moves nothing."""
     ways = {
+        (None, "close"): (None, "direct"),
         ("proposed", "close"): ("shipped", "dropped"),
         ("stale", "close"): ("moved", "again", "fixup", "dropped"),
         ("merged", "close"): ("shipped", "dropped", *WRONG),
@@ -145,6 +169,8 @@ def test_close_makes_its_declared_moves_and_no_other(host, capsys, monkeypatch) 
             m.setattr(closing, "_save", saving)
             if way == "fixup":  # nothing is folded without its yes
                 assert pr._yes(root, "001", capsys, monkeypatch)[0] == 0
+            elif way == "direct":
+                assert _direct(root, capsys, monkeypatch)[0] == 0
             else:
                 pr._close(root, "001", capsys, monkeypatch, unrecorded=way == "unrecorded")
         monkeypatch.chdir(lifecycles.ROOT)
@@ -173,7 +199,7 @@ def _step(root: Path, state, capsys, monkeypatch) -> str | None:
         return stopped
 
     with monkeypatch.context() as m, suppress(Stepped):
-        for name in ("_propose", "_wait", "_finish", "_say_closed"):
+        for name in ("_propose", "_wait", "_finish", "_say_closed", "_resume_direct"):
             m.setattr(closing, name, stop(name))
         pr._close(root, "001", capsys, monkeypatch)
     return went[0] if went else None
@@ -286,6 +312,7 @@ SAID = {
     "stale": "waiting on review, behind by 1: /sdlc:close 001 brings it up to date",
     "merged": "merged: /sdlc:close 001 finishes it",
     "closed": "pull request closed: /sdlc:drop 001 ends it, or reopen it, then /sdlc:close 001",
+    "direct": "landing directly: /sdlc:close 001 finishes it",
 }  # fmt: skip
 PROPOSING = ["commit", "push branch", "pull request"]
 FINISHING = [
@@ -296,38 +323,43 @@ FINISHING = [
 READERS = {
     "run_records.proposal_state": (
         lambda root, state, capsys, monkeypatch: _state(root),
-        {state: state for state in (None, "proposed", "stale", "merged", "closed")}),
+        {state: state for state in (None, "proposed", "stale", "merged", "closed", "direct")}),
     "sdlc.proposal_said": (_said, SAID),
     "sdlc._close_line": (_line, SAID | {None: "/sdlc:close 001"}),
     "board.next_action": (_card, SAID | {None: "/sdlc:close 001"}),
     "sdlc._undroppable": (_droppable, {
         None: False, "proposed": True, "stale": True, "merged": False, "closed": True,
+        "direct": False,
     }),
     "closing._through_pr": (_by_record, {
         None: False, "proposed": True, "stale": True, "merged": True, "closed": True,
+        "direct": True,
     }),
     "closing._close_pr": (_step, {
         None: "_propose", "proposed": "_wait", "stale": "_propose", "merged": "_finish",
-        "closed": "_say_closed",
+        "closed": "_say_closed", "direct": "_resume_direct",
     }),
     "closing._check_pr": (_checked, {
         None: (True, PROPOSING), "proposed": (False, []), "stale": (False, PROPOSING),
-        "merged": (False, FINISHING), "closed": (False, []),
+        "merged": (False, FINISHING), "closed": (False, []), "direct": (False, FINISHING),
     }),
     "closing._covered": (_covers, {
         None: (False, False), "proposed": (True, True), "stale": (True, False),
-        "merged": (True, True), "closed": (True, True),
+        "merged": (True, True), "closed": (True, True), "direct": (False, False),
     }),
     # Whether the drop goes on, and withdraws first: one with no record may still have one open.
+    # One landing directly is no drop (682).
     "closing._close_dropped": (_withdrawn, {
         None: (True, True), "proposed": (True, True), "stale": (True, True),
-        "merged": (False, False), "closed": (True, False),
+        "merged": (False, False), "closed": (True, False), "direct": (False, False),
     }),
     "closing._base_moves": (_moving, {
         None: True, "proposed": False, "stale": True, "merged": True, "closed": True,
+        "direct": True,
     }),
     "closing._step_archive": (_told_landed, {
         None: False, "proposed": False, "stale": False, "merged": True, "closed": False,
+        "direct": True,
     }),
 }  # fmt: skip
 # The functions that hand a proposal on, or write one, deciding nothing by its state, each why.
