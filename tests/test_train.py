@@ -10199,6 +10199,30 @@ def test_eject_takes_checks_still_due_as_the_fault(tmp_path, capsys, attempt) ->
 
 
 @needs_uv
+def test_a_bring_up_that_pulled_begins_on_the_pulled_tip(tmp_path, capsys) -> None:
+    """681 R17: a far-behind change's `base` pulls the remote's tip in, and the train begins on
+    that tip, `moves` 0, the pull listed in begin's JSON."""
+    root = _repo(tmp_path)
+    _behind_one(root)
+    tree = _ready(root, "aa", {"aa.txt": "aa\n"})
+    _move(root, 1)
+    bare, mate = tmp_path / "origin.git", tmp_path / "mate"
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(bare))
+    _git(root, "remote", "add", "origin", str(bare))
+    _git(root, "push", "-q", "origin", "main")
+    _git(tmp_path, "clone", "-q", str(bare), str(mate))
+    _move(mate, 2)
+    _git(mate, "push", "-q", "origin", "main")
+    tip = _git(mate, "rev-parse", "HEAD")
+    code, out = _begun(root, capsys, tree)
+    assert code == 0 and list(out["brought_up"]) == [tree.name], out
+    assert _git(root, "rev-parse", "main") == tip == out["tip"]
+    state = factory.read_train(root)
+    assert (state["base_tip"], state["expected"], state["moves"]) == (tip, tip, 0), state
+    assert [p["state"] for p in out["pull"]] == ["pulled"], out
+
+
+@needs_uv
 def test_an_ejected_brought_up_change_offers_its_bring_up_undo(tmp_path, capsys) -> None:
     """635 R7: a far-behind change `--begin` brought up, ejected on its checks still due, which
     the eject can't undo, offers the bring-up's recorded undo as `moved_undo`, by `--stop`'s
@@ -10243,7 +10267,7 @@ def test_begin_refuses_a_batch_whose_every_change_couldnt_be_brought_up(
     trees = [_ready(root, slug, {f"{slug}.txt": f"{slug}\n"}) for slug in ("aa", "bb")]
     _move(root, 1)
     monkeypatch.setattr(
-        factory, "fresh_branch", lambda tree, name, base: ("refused", None, "it is dirty")
+        factory, "fresh_branch", lambda tree, name, base: ("refused", None, "it is dirty", None)
     )
     code, out = _begun(root, capsys, *trees)
     assert code == 1 and factory.read_train(root) is None, out

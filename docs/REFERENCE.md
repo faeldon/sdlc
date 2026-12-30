@@ -334,6 +334,24 @@ command that needs the base branch refuses, until it is fixed. `/sdlc:setup` wri
 the branch it detects isn't `main`, so a later change to `origin/HEAD` can't move it, and asks for
 it when nothing is detected.
 
+**Starting from the remote's base.** Before `new --worktree` branches a change, and before `base`
+and `resolve`'s start bring one up to date, the script pulls the local base branch from
+`[release] remote`: it fetches the branch, bounded to 30 seconds and never asking for a password,
+and fast-forwards the local one when it is strictly behind, the main checkout has it out and holds
+no uncommitted change to a tracked file. The local base moves only forward, only to what the
+remote already holds, by `merge --ff-only`, never forced, rebased or stashed. Every other case
+leaves it where it is and says why, never a refusal: a base ahead of the remote's or diverged
+from it, a main checkout on another branch or with uncommitted work, a remote that can't be read,
+`new --base` naming another branch, and, in the plugin's own repo, a pull that would change code
+the running process loads, which it leaves to the printed hand command. `base` and `resolve`
+report it as `pull` in their JSON (`state`: `current`, `pulled`, `ahead` or `left`, with
+`commits`, `why` and the hand `command`), and `new` prints one line for any but `current`. With
+no remote by that name nothing is fetched and nothing is said. A pull is not a landing: it runs
+no deploy and no host command, and makes no push. The commits it brings in are the remote's, so
+later steps read the pulled base's config (`[review] sensitive`, close's deploy and cleanup) as a
+teammate's landing left it. The factory gets the pull through these commands (`fresh`,
+`open-seed` and a train's bring-up report it), and makes no network call of its own.
+
 **`git.attribution`** is the host's answer to whether a session's commits and pull requests name
 the agent (the harness's `Co-Authored-By:` line and "Generated with" footer; the commits
 `sdlc.py` makes carry only `Sdlc-*` trailers either way). It has no default:

@@ -211,3 +211,48 @@ def test_a_conflict_in_a_non_ascii_path_is_resolved(tmp_path: Path) -> None:
     done = _json(_run(tree, "resolve", "001", "--continue"))
     assert done["state"] == "clean" and name in done["resolved"], done
     assert (tree / name).read_text(encoding="utf-8").startswith("one, as main says and as")
+
+
+def test_resolve_pulls_at_its_start_alone(tmp_path: Path, capsys, monkeypatch) -> None:
+    """681 R3: `resolve` pulls the base from the remote at its start, and never on `--continue`
+    or `--abort`."""
+    from factory_helpers import sdlc
+
+    root, bare, mate = tmp_path / "host", tmp_path / "origin.git", tmp_path / "mate"
+    _write(root / "README.md", "one\ntwo\nthree\n")
+    _write(root / ".gitignore", ".claude/worktrees/\n")
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "init")
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(bare))
+    _git(root, "remote", "add", "origin", str(bare))
+    _git(root, "push", "-q", "origin", "main")
+    assert sdlc.cmd_new(root, "thing", 1, None, worktree=True) == 0
+    tree = root / ".claude" / "worktrees" / "001-thing"
+    _write(tree / "README.md", "one, as the change says\ntwo\nthree\n")
+    _git(tmp_path, "clone", "-q", str(bare), str(mate))
+    _write(mate / "README.md", "one, as the remote says\ntwo\nthree\n")
+    _git(mate, "commit", "-q", "-am", "the remote moves")
+    _git(mate, "push", "-q", "origin", "main")
+    fetched, ask = [], sdlc.closing._ask_remote
+
+    def spy(main, *args, **more):
+        fetched.append(args[0])
+        return ask(main, *args, **more)
+
+    monkeypatch.setattr(sdlc.closing, "_ask_remote", spy)
+
+    def resolve(mode: str) -> dict:
+        capsys.readouterr()
+        sdlc.cmd_resolve(tree, "001", mode)
+        return json.loads(capsys.readouterr().out)
+
+    started = resolve("start")
+    assert started["state"] == "conflict" and started["pull"]["state"] == "pulled", started
+    assert fetched == ["fetch"]
+    fetched.clear()
+    assert resolve("abort")["state"] == "aborted" and fetched == []
+    assert resolve("start")["state"] == "conflict" and fetched == ["fetch"]
+    fetched.clear()
+    _write(tree / "README.md", "one, as both say\ntwo\nthree\n")
+    assert resolve("continue")["state"] == "clean" and fetched == []

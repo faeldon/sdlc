@@ -1052,6 +1052,33 @@ def test_open_seed_reports_head_and_removes_the_seed_folder_last(
     assert not folder.exists()
 
 
+def test_open_seed_reports_the_pull_new_made(tmp_path, capsys, monkeypatch) -> None:
+    """681 R15: `open-seed` carries `new`'s pull line, read through `PULL_LINE_RE`, the change
+    made on the remote's tip."""
+    root, _ = _opened(tmp_path, capsys, monkeypatch, 1, FILED)
+    bare, mate = tmp_path / "origin.git", tmp_path / "mate"
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(bare))
+    _git(root, "remote", "add", "origin", str(bare))
+    _git(root, "push", "-q", "origin", "main")
+    _git(tmp_path, "clone", "-q", str(bare), str(mate))
+    (mate / "theirs.txt").write_text("a teammate's\n", encoding="utf-8")
+    _git(mate, "add", "theirs.txt")
+    _git(mate, "commit", "-q", "-m", "a teammate's change")
+    _git(mate, "push", "-q", "origin", "main")
+    code, out = _run(capsys, factory.cmd_open_seed, root, FILED)
+    assert code == 0, out
+    assert (out["pull"] or "").startswith("pulled   main to origin's: 1 commit(s), "), out
+    tree, _ = _change_of(root, out["change"])
+    assert _git(tree, "rev-parse", "HEAD") == _git(mate, "rev-parse", "HEAD")
+
+
+def test_open_seed_reports_no_pull_without_a_remote(tmp_path, capsys, monkeypatch) -> None:
+    """681 R15: with no remote, `new` prints no pull line, and `pull` is null."""
+    root, _ = _opened(tmp_path, capsys, monkeypatch, 1, FILED)
+    code, out = _run(capsys, factory.cmd_open_seed, root, FILED)
+    assert (code, out["pull"]) == (0, None), out
+
+
 @needs_uv
 def test_open_seed_rerun_never_runs_new_twice(tmp_path, capsys, monkeypatch) -> None:
     """R11: a stop after `new` leaves `opened`; a rerun skips `new` and finishes the opening."""

@@ -1655,6 +1655,28 @@ def test_fresh_fast_forwards_a_change_behind_the_base(tmp_path, capsys, monkeypa
     assert (code, out["state"], out["behind"]) == (0, "current", 0), out
 
 
+@needs_uv
+def test_fresh_reports_the_base_it_pulled(tmp_path, capsys, monkeypatch) -> None:
+    """681 R15: `fresh` carries the pull `sdlc.py base` made, the change moved onto the remote's
+    tip; null where the repo has no remote."""
+    in_process.in_process(monkeypatch, factory, sdlc)
+    root, tree = _behind(tmp_path)
+    code, out = _run(capsys, factory.cmd_fresh, tree, "001")
+    assert (code, out["state"], out["pull"]) == (0, "current", None), out
+    bare, mate = tmp_path / "origin.git", tmp_path / "mate"
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(bare))
+    _git(root, "remote", "add", "origin", str(bare))
+    _git(root, "push", "-q", "origin", "main")
+    _git(tmp_path, "clone", "-q", str(bare), str(mate))
+    _commit_on_main(mate, "theirs.txt", "a teammate's\n")
+    _git(mate, "push", "-q", "origin", "main")
+    code, out = _run(capsys, factory.cmd_fresh, tree, "001")
+    assert (code, out["state"]) == (0, "fast-forwarded"), out
+    pull = out["pull"] or {}
+    assert pull.get("state") == "pulled" and pull.get("commits") == 1, out
+    assert _git(tree, "rev-parse", "HEAD") == _git(mate, "rev-parse", "HEAD")
+
+
 def test_fresh_holds_a_run_that_stopped_part_way(tmp_path, capsys, monkeypatch) -> None:
     """101 R3: at `stage: build` its rounds were gated and reviewed on the base they had, so
     nothing moves, and `sdlc.py` isn't run at all."""
@@ -1733,7 +1755,7 @@ def test_fresh_refuses_a_real_conflict_for_the_person(tmp_path, capsys, monkeypa
     _commit_on_main(root, "README.md", "main's one\ntwo\nthree\n")
     head = _git(tree, "rev-parse", "HEAD")
     said = f"{tree.name} conflicts with main in README.md"
-    assert factory.fresh_branch(tree, tree.name, "main") == ("conflict", None, said)
+    assert factory.fresh_branch(tree, tree.name, "main") == ("conflict", None, said, None)
     assert _git(tree, "rev-parse", "HEAD") == head, "aborted: as it was"
     code, out = _run(capsys, factory.cmd_fresh, tree, "001")
     assert (code, out["state"]) == (1, "refused"), out
@@ -1750,7 +1772,7 @@ def test_fresh_refuses_a_real_conflict_for_the_person(tmp_path, capsys, monkeypa
         return 1, {"state": "conflict", "conflicted": ["README.md"], "undo": "the undo"}, ""
 
     monkeypatch.setattr(factory, "_sdlc", stand)
-    state, undo, why = factory.fresh_branch(tree, tree.name, "main")
+    state, undo, why, _ = factory.fresh_branch(tree, tree.name, "main")
     assert (state, undo) == ("refused", None) and why.startswith(f"{said}: left as it was"), why
     assert "resolve --abort refused (no rebase to abort): undo: the undo" in why
 

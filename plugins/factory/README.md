@@ -2074,7 +2074,8 @@ branch's `[land] probe` for each change from a fresh base tree, read-only and wi
 `[machine] slots` (`machine_slots()`), OS locks on `sdlc-factory-gate-<k>.lock` in the git common
 dir that the OS frees however the step ends, and that `sdlc.py gate`, the gate run by hand, takes
 too, through pinned copies; the change brought up to the base before a run (`fresh`, through `sdlc`'s own `base` and
-`resolve`); a seed's private draft folder before its yes (`seed`, and `seed --discard`), and the
+`resolve`, which first pull the local base from the remote's, 681: the factory makes no network
+call of its own); a seed's private draft folder before its yes (`seed`, and `seed --discard`), and the
 change opened from it after (`open-seed`, through `sdlc`'s own `new` and `sync`); each agent
 session, its prompt, model and reply's file, and the session ids under `runs/` that measuring reads
 (`agent`: a session runs only through `_claude()`, reached from `agent`, which calls

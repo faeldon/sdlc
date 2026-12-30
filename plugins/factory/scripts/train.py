@@ -911,7 +911,10 @@ def _train_begin(
             ways[r["change"]] = factory.landing.CASES_WAY.format(id=r["change"].split("-")[0])
     moving = [r for r in picked if r["change"] not in unseen]
     # Each far-behind change's undo is in the state before its branch moves (422).
-    brought, refused, kept = _bring_up_behind(main, cfg, state, moving, base)
+    brought, refused, kept, pulls = _bring_up_behind(main, cfg, state, moving, base)
+    # A bring-up's `base` may have pulled the base forward (681): the train begins on that tip.
+    tip = factory._git(main, "rev-parse", f"refs/heads/{base}") or tip
+    state["base_tip"] = state["expected"] = tip
     left = {r["change"]: unseen.get(r["change"]) or refused[r["change"]]
             for r in picked if r["change"] in unseen or r["change"] in refused}  # fmt: skip
     said = {n: f"{why}: {ways[n]}" if n in ways else why for n, why in left.items()}
@@ -937,6 +940,8 @@ def _train_begin(
         out["brought_up"] = brought
         out["left_out"] = [{"change": n, "reason": why} for n, why in said.items()]
         out["to_resolve"] = [{"change": n, "reason": why} for n, why in kept.items()]
+    if pulls:
+        out["pull"] = pulls
     # The checks still to run before each commit, read on the trees as brought up (632 R3).
     out["accept"] = []
     for name in train_live(state):
@@ -1009,7 +1014,7 @@ def _record_left_out(
 
 def _bring_up_behind(
     main: Path, cfg: dict, state: dict, picked: list[dict], base: str
-) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
+) -> tuple[dict[str, str], dict[str, str], dict[str, str], list[dict]]:
     """Each picked change at or past `[land] behind` commits behind `base` (`_behind_base()`),
     brought up to date in its worktree before the train's first stack, by `fresh`'s own move
     (`factory.fresh_branch()`), so what git can settle is settled once, before the stack (415).
@@ -1020,7 +1025,8 @@ def _bring_up_behind(
     `fresh`'s state by change; why by change for one left out, every refusal but a conflict; and
     why by change for one kept (580), whose conflict git can't settle, aborted and left as it was,
     its move recorded as never made: its first stack meets the conflict, where the landing agent
-    resolves it and the landing round reviews it again. No agent runs here."""
+    resolves it and the landing round reviews it again. Then each pull of the base its `base`
+    made that moved it or carried a why (681), in order. No agent runs here."""
     bound = cfg["land"].get("behind", factory.DEFAULTS["land"]["behind"])
     due = [r for r in picked if factory.landing._behind_base(Path(r["worktree"]), base)[0] >= bound]
     for r in due:
@@ -1032,10 +1038,12 @@ def _bring_up_behind(
         }  # fmt: skip
     if due:
         write_train(main, state)
-    brought, left, kept = {}, {}, {}
+    brought, left, kept, pulls = {}, {}, {}, []
     for r in due:
         moved = state["changes"][r["change"]]["moved"]
-        done, undo, why = factory.fresh_branch(Path(r["worktree"]), r["change"], base)
+        done, undo, why, pull = factory.fresh_branch(Path(r["worktree"]), r["change"], base)
+        if pull and (pull["state"] == "pulled" or pull.get("why")):
+            pulls.append({"change": r["change"], **pull})
         if why and done == "conflict":
             kept[r["change"]] = f"{why}{KEPT_FOR_THE_STACK}"
             moved.update(state="refused", undo=None)
@@ -1046,7 +1054,7 @@ def _bring_up_behind(
             brought[r["change"]] = done
             moved.update(state=done, undo=undo or moved["undo"])
         write_train(main, state)
-    return brought, left, kept
+    return brought, left, kept, pulls
 
 
 # What begin says of a far-behind change it keeps (580), after `fresh_branch()`'s words.

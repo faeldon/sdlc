@@ -106,6 +106,8 @@ CLOSING_NAMES = {
     "_ask_remote",
     "proposed_entry",
     "adopt_proposal",
+    # 681: the pull of the base from the remote's, which `new`, `base` and `resolve` make first.
+    "pull_base",
 }
 
 # 312 R1: the update check. The readers of the plugin's installs, which `retro.py` and
@@ -1854,8 +1856,9 @@ GIT_OVERRIDES = {
     ],
     ("sdlc.py", "_fetch_notes"): ["{'GIT_TERMINAL_PROMPT': '0'}"],
     ("closing.py", "_push"): ["{'GIT_TERMINAL_PROMPT': '0'}"],
-    # 527: a pull request's own reads and its one push, and its `Close` commit made off any index.
-    ("closing.py", "_ask_remote"): ["{'GIT_TERMINAL_PROMPT': '0', **(env or {})}"],
+    # 527: a pull request's own reads and its one push, and its `Close` commit made off any index;
+    # 681: the second, a read bounded in time.
+    ("closing.py", "_ask_remote"): ["{'GIT_TERMINAL_PROMPT': '0', **(env or {})}"] * 2,
     # 533: `--check` reads a teammate's commits into a folder of their own, and a fold keeps the
     # change's own author.
     ("closing.py", "_read_fixups"): [
@@ -1902,7 +1905,8 @@ GIT_ENV_GIVEN = {
     ("sdlc.py", "_go_on"): ["git_env(over)"],
     ("sdlc.py", "_fetch_notes"): ["git_env({'GIT_TERMINAL_PROMPT': '0'})"],
     ("closing.py", "_push"): ["sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"],
-    ("closing.py", "_ask_remote"): ["sdlc.git_env({'GIT_TERMINAL_PROMPT': '0', **(env or {})})"],
+    ("closing.py", "_ask_remote"): ["sdlc.git_env({'GIT_TERMINAL_PROMPT': '0', **(env or {})})"]
+    * 2,
     ("closing.py", "_push_change"): ["sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"],
     ("closing.py", "_git_bytes"): ["sdlc.git_env(env)"],
     ("updates.py", "latest_release"): ["sdlc.git_env({'GIT_TERMINAL_PROMPT': '0'})"],
@@ -1978,6 +1982,9 @@ GIT_PASSED = {
     ("closing.py", "_ask_remote"): [
         ("git_env", "{'GIT_TERMINAL_PROMPT': '0', **(env or {})}"),
         ("run", "sdlc.git_env({'GIT_TERMINAL_PROMPT': '0', **(env or {})})"),
+        # 681: the read bounded in time, its git in a process group of its own.
+        ("git_env", "{'GIT_TERMINAL_PROMPT': '0', **(env or {})}"),
+        ("Popen", "sdlc.git_env({'GIT_TERMINAL_PROMPT': '0', **(env or {})})"),
     ],
     ("closing.py", "_read_fixups"): [("_ask_remote", "apart"), ("_sort_fixups", "apart")],
     ("closing.py", "_sort_fixups"): [("_git_said", "env")] * 4
@@ -2036,7 +2043,7 @@ def _passed(fn: ast.FunctionDef) -> list[tuple[str, ast.expr]]:
             env = node.args[GIT_PASSED_AT[name]]
         if name == "git_env" and node.args:
             env = node.args[0]
-        if name == "run":
+        if name in ("run", "Popen"):
             # Only a git call with overrides: `git_env(<something>)`, never a bare `git_env()`.
             called = getattr(env, "func", None)
             if (getattr(called, "id", None) or getattr(called, "attr", None)) != "git_env":
@@ -3587,3 +3594,61 @@ def test_core_reads_unbuilt_answers_as_the_factory_does(tmp_path, capsys, monkey
     factory._vouch(root, folder, stop, "WHY: red\n")
     assert records.patch_reading(folder, ledger) == factory.patch_state(root, folder)
     assert factory.patch_state(root, folder) == {"round": 1, "state": "stopped", "why": "red"}
+
+
+def _reached_from(path: Path, entry: str) -> dict[str, ast.AST]:
+    """`entry` and every function of the file at `path` it calls, however deep, by name."""
+    defined = _functions(_tree(path))
+    found, todo = {}, [entry]
+    while todo:
+        name = todo.pop()
+        if name in found or name not in defined:
+            continue
+        found[name] = defined[name]
+        todo += [n for n in _named(defined[name]) if n in defined]
+    return found
+
+
+def test_pull_base_never_forces() -> None:
+    """681 R11: the pull's one write to the base is `merge --ff-only`: no reset, force,
+    `update-ref`, rebase or stash in `pull_base()` or anything it calls in `closing.py`, and no
+    `merge` without `--ff-only` beside it."""
+    reached = _reached_from(CLOSING_PY, "pull_base")
+    assert {"pull_base", "_fetch_base", "_ff_base", "_ask_remote"} <= set(reached), reached
+    banned = {"reset", "--force", "-f", "update-ref", "rebase", "stash", "--hard"}
+    wrong = []
+    for name, fn in reached.items():
+        for call in (n for n in ast.walk(fn) if isinstance(n, ast.Call)):
+            words = {
+                n.value for n in ast.walk(call)
+                if isinstance(n, ast.Constant) and isinstance(n.value, str)
+            }  # fmt: skip
+            if hit := words & banned:
+                wrong.append(f"{name}: {sorted(hit)}")
+            if "merge" in words and "--ff-only" not in words:
+                wrong.append(f"{name}: a merge without --ff-only")
+    assert not wrong, wrong
+
+
+NETWORK_GIT = {"fetch", "pull", "ls-remote", "push", "clone"}
+
+
+def test_the_factory_makes_no_network_git_call() -> None:
+    """681 R16: the factory reaches the remote only through `sdlc.py`'s commands: no git call in
+    `plugins/factory/scripts/`, an argv list or a `_git`-like helper's arguments, names a verb
+    that reaches the network."""
+    found = []
+    for path in sorted((ROOT / "plugins" / "factory" / "scripts").glob("*.py")):
+        for call in (n for n in ast.walk(_tree(path)) if isinstance(n, ast.Call)):
+            name = getattr(call.func, "id", None) or getattr(call.func, "attr", None) or ""
+            first = call.args[0] if call.args else None
+            argv = first.elts if first is not None and _git_argv(first) else None
+            if argv is None and "git" not in name.lower():
+                continue
+            words = {
+                n.value for n in [*(argv or []), *call.args]
+                if isinstance(n, ast.Constant) and isinstance(n.value, str)
+            }  # fmt: skip
+            if hit := words & NETWORK_GIT:
+                found.append(f"{path.name}:{call.lineno} {sorted(hit)}")
+    assert not found, f"the factory reaches the network itself: {found}"

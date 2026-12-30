@@ -235,7 +235,8 @@ def test_each_command_makes_a_changes_declared_moves_and_no_other(
                 # git can't settle, kept for its first stack (580).
                 patched.setattr(factory.landing, "_behind_base", lambda tree, base: (99, None))
                 patched.setattr(factory, "fresh_branch", lambda tree, name, base: (
-                    ("stacked", None, None) if name == NEXT else (way, None, "it didn't move")
+                    ("stacked", None, None, None) if name == NEXT
+                    else (way, None, "it didn't move", None)
                 ))  # fmt: skip
             if state is None and not begins:
                 _only_next(root)

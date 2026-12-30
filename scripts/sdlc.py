@@ -3449,6 +3449,25 @@ def _with_opened(text: str, stamp: str) -> str:
     return "".join(lines)
 
 
+# The line `new` prints for a pull of the base that moved it or couldn't (681 R14), never for one
+# already current. `factory.py` keeps a copy, pinned by a test, to read it from `open-seed`.
+PULL_LINE_RE = re.compile(r"^  (pulled|ahead|left) +(\S.*)$")
+
+
+def pull_line(pull: dict | None) -> str | None:
+    """`new`'s one line for `closing.pull_base()`'s report, or None for none to print."""
+    if not pull or pull["state"] == "current":
+        return None
+    base, remote, n = pull["branch"], pull["remote"], pull.get("commits")
+    if pull["state"] == "pulled":
+        span = f"{pull['from'][:7]}..{pull['to'][:7]}"
+        return f"  pulled   {base} to {remote}'s: {n} commit(s), {span}"
+    if pull["state"] == "ahead":
+        return f"  ahead    {base} has {n} commit(s) {remote} lacks: left as it is"
+    command = f": {pull['command']}" if pull.get("command") else ""
+    return f"  left     {base} as it is: {' '.join(str(pull['why']).split())}{command}"
+
+
 def cmd_new(
     root: Path,
     given_slug: str,
@@ -3494,6 +3513,17 @@ def cmd_new(
     if missing:
         print(f"⚠  missing template(s) in {TEMPLATE_DIR}: {', '.join(missing)}", file=sys.stderr)
         return 1
+    # The base the worktree branches from, brought up to the remote's first (681): before the
+    # number, so a remote that won't answer opens no issue while it waits.
+    trunk, remote = cfg["git"]["base"], cfg["release"]["remote"]
+    pull = None
+    if worktree and base == trunk:
+        pull = closing.pull_base(home, cfg)
+    elif worktree and _git(home, "remote", "get-url", remote) is not None:
+        why = f"--base names {base}, not {trunk}: nothing was pulled"
+        pull = {"remote": remote, "branch": trunk, "state": "left", "why": why, "command": None}
+    if line := pull_line(pull):
+        print(line)
 
     # The number first, then the worktree and branch named after it, then the folder inside: the
     # id is settled before anything in git can claim one, by the change's GitHub issue or by the
@@ -8516,12 +8546,16 @@ def cmd_base(root: Path, ident: str | None) -> int:
     will fast-forward.
 
     One of the writes a skill makes before its WAIT, by a named exception (004's spec): it moves
-    only the change's own local branch onto the base, only when nothing conflicts, and prints the
-    command that undoes it. A branch with no commits of its own, the usual case at ship and always
-    after a factory run, fast-forwards, and git carries the uncommitted work or refuses to
-    overwrite it. One with commits rebases, from a clean tree only, and a conflict is aborted.
-    Never a stash: the stack is shared with every worktree. Never a merge of the base into the
-    branch: close would put it on the base's first-parent line, which `closed_changes()` walks.
+    the change's own local branch onto the base, only when nothing conflicts, and prints the
+    command that undoes it. First it pulls the local base branch from the remote's
+    (`closing.pull_base()`, 681, reported as `pull`): the local base moves only forward, only to
+    what the remote already holds, from a clean main checkout that has it out; a teammate's
+    landing it brings in is the remote's, never deployed from here. A branch with no commits of
+    its own, the usual case at ship and always after a factory run, fast-forwards, and git carries
+    the uncommitted work or refuses to overwrite it. One with commits rebases, from a clean tree
+    only, and a conflict is aborted. Never a stash: the stack is shared with every worktree. Never
+    a merge of the base into the branch: close would put it on the base's first-parent line,
+    which `closed_changes()` walks.
 
     A conflict it refuses is `resolvable` when `resolve` can take it on: ship then resolves it
     (`cmd_resolve()`) rather than stopping. The factory's landing reads the same refusal and
@@ -8545,10 +8579,10 @@ def cmd_base(root: Path, ident: str | None) -> int:
         return emit(0)
     tree, branch = found[0]
     before = _git(tree, "rev-parse", "HEAD")
-    git_cfg = load_config(main)[0]["git"]
+    cfg = load_config(main)[0]
+    git_cfg = cfg["git"]
     trunk = git_cfg["base"]
-    behind = behind_trunk(main, branch, trunk)
-    report.update(change=branch, branch=branch, behind=behind, **{"from": before, "to": before})
+    report.update(change=branch, branch=branch, **{"from": before, "to": before})
 
     def refuse(reason: str, resolvable: bool = False) -> int:
         """`resolvable`: a conflict `resolve` can take on, so ship resolves instead of stopping."""
@@ -8558,6 +8592,10 @@ def cmd_base(root: Path, ident: str | None) -> int:
 
     if why := trunk_refusal(main, trunk, git_cfg["base_source"]):
         return refuse(why)
+    if (pull := closing.pull_base(main, cfg)) is not None:
+        report["pull"] = pull
+    behind = behind_trunk(main, branch, trunk)
+    report["behind"] = behind
     if behind is None:
         return refuse(f"no local {trunk} branch to bring it up to date with")
     if behind == 0:
@@ -8818,7 +8856,8 @@ def cmd_resolve(root: Path, ident: str | None, mode: str = "start") -> int:
     if len(found) != 1 or found[0][0].resolve() == main.resolve():
         return refuse("not in a change's worktree: nothing to resolve")
     tree, branch = found[0]
-    git_cfg = load_config(main)[0]["git"]
+    cfg = load_config(main)[0]
+    git_cfg = cfg["git"]
     trunk = git_cfg["base"]
     report.update(change=branch, base=trunk)
     if why := trunk_refusal(main, trunk, git_cfg["base_source"]):
@@ -8919,6 +8958,8 @@ def cmd_resolve(root: Path, ident: str | None, mode: str = "start") -> int:
         return refuse("a resolution is under way: resolve --continue, or resolve --abort")
     if _pending(tree, branch) is not None:
         return refuse("an earlier resolution didn't finish: resolve --abort, then resolve again")
+    if (pull := closing.pull_base(main, cfg)) is not None:
+        report["pull"] = pull
     before = _git(tree, "rev-parse", "HEAD") or ""
     behind = behind_trunk(main, branch, trunk)
     if behind is None:

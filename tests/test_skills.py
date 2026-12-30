@@ -1933,16 +1933,18 @@ def test_ship_s_skill_stays_under_its_budget() -> None:
     """Every ship run reads `SKILL.md` whole: what only some runs need goes in a branch file.
     210's preview clause and `--preview` call bind every run, so they stay: the budget rose by 5.
     245's `--shipping` marks every run's steps for the board, so it stays too: by 3 more. 254's
-    pointers to `assumed.md` and `--confirmed` sit in the steps that read every branch: by 5."""
+    pointers to `assumed.md` and `--confirmed` sit in the steps that read every branch: by 5.
+    681's pull of the base, which Step 0's `base` makes and relays on every run: by 3."""
     lines = len(BY_ID["sdlc:ship"].read_text(encoding="utf-8").splitlines())
-    assert lines <= 488, f"ship's SKILL.md is {lines} lines"
+    assert lines <= 491, f"ship's SKILL.md is {lines} lines"
 
 
 # 508 R8: each ceiling in bytes, the size the split left rounded up to the next 500.
 # 552 R3: build's came down from 51,000 when its prose was cut to 31,466 bytes.
 # 629: build's rose by 200 for the `rerun` rule and the pointers that name a stopped step.
 # 651: build's rose by 100 for the UI reviewers' left-out clause its quoted question gained (R16).
-FACTORY_BUDGETS = {"sdlc-factory:build": 31_800, "sdlc-factory:land": 33_000}
+# 681: build's rose by 100 for `fresh`'s pull of the base, named where it runs and shown at Step 1.
+FACTORY_BUDGETS = {"sdlc-factory:build": 31_900, "sdlc-factory:land": 33_000}
 
 
 def test_the_factory_build_and_land_skills_stay_under_their_budgets() -> None:

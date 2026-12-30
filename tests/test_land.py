@@ -5702,7 +5702,7 @@ def test_a_begin_move_refused_otherwise_is_left_out(tmp_path, capsys, monkeypatc
             patched.setattr(factory, "_sdlc", lambda args, cwd, said=said, **more: (
                 1, said["--abort" if "--abort" in args else args[0]], "it didn't run"
             ))  # fmt: skip
-            state, undo, why = factory.fresh_branch(tmp_path, "001-stale", "main")
+            state, undo, why, _ = factory.fresh_branch(tmp_path, "001-stale", "main")
         assert (state, undo) == ("refused", None) and why, (kind, state, why)
     L = factory.train
     root = _repo(tmp_path)
@@ -5710,7 +5710,7 @@ def test_a_begin_move_refused_otherwise_is_left_out(tmp_path, capsys, monkeypatc
     late = _ready(root, "late", "late's one")
     why = "sdlc.py base refused: a merge under way"
     monkeypatch.setattr(factory, "fresh_branch", lambda tree, name, base: (
-        ("refused", None, why) if name == stale.name else ("current", None, None)
+        ("refused", None, why, None) if name == stale.name else ("current", None, None, None)
     ))  # fmt: skip
     code, out = _run(capsys, L.cmd_train, root, begin=["001", "002"], by="person")
     assert code == 0 and out["to_resolve"] == [], out
@@ -5763,7 +5763,7 @@ def test_a_change_left_out_at_begin_records_its_stop(tmp_path, capsys, monkeypat
     folder = _folder(stale)
     _behind_by(root, 25, start=1)
     why = "sdlc.py base refused: it broke"
-    monkeypatch.setattr(factory, "fresh_branch", lambda *a, **k: ("refused", None, why))
+    monkeypatch.setattr(factory, "fresh_branch", lambda *a, **k: ("refused", None, why, None))
     code, out = _run(capsys, L.cmd_train, root, begin=["001"], by="person")
     assert code == 1, out
     assert factory.run_records.read_land_stop(folder) is None, "a refused begin records nothing"

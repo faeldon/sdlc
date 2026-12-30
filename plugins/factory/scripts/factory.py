@@ -13166,11 +13166,15 @@ FRESH_FOR_THE_PERSON = (
 )
 
 
-def fresh_branch(root: Path, name: str, base: str | None) -> tuple[str, str | None, str | None]:
+def fresh_branch(
+    root: Path, name: str, base: str | None
+) -> tuple[str, str | None, str | None, dict | None]:
     """`fresh`'s move of change `name`'s branch onto `base` in its worktree `root`, whatever its
     stage: `sdlc.py base`, and `sdlc.py resolve` when `base` refuses on a conflict it can take on,
     a real conflict aborted (`resolve --abort`), no agent run. Its state (`current`,
-    `fast-forwarded`, `rebased` or `resolved`), the undo, and why it didn't move, or None. A real
+    `fast-forwarded`, `rebased` or `resolved`), the undo, why it didn't move, or None, and the
+    pull of the local base from the remote's those commands made first (681): `resolve`'s when it
+    ran, else `base`'s, or None. A real
     conflict aborted cleanly is `conflict`, its words naming the files and nothing of who settles
     it: `cmd_fresh()` before a run leaves it for the person, and the landing train's begin keeps a
     far-behind change for its first stack, where the landing agent resolves it (415, 580). Every
@@ -13178,28 +13182,30 @@ def fresh_branch(root: Path, name: str, base: str | None) -> tuple[str, str | No
     _, based, said = _sdlc(["base", name], root)
     action = (based or {}).get("action")
     if based is None:
-        return "refused", None, f"sdlc.py base didn't run: {said.strip()[-500:]}"
+        return "refused", None, f"sdlc.py base didn't run: {said.strip()[-500:]}", None
+    pull = based.get("pull")
     if action in ("current", "fast-forwarded", "rebased"):
-        return action, based.get("undo"), None
+        return action, based.get("undo"), None, pull
     reason = str(based.get("reason") or said).strip()
     if not based.get("resolvable"):
-        return "refused", None, f"sdlc.py base refused: {reason[-500:]}"
+        return "refused", None, f"sdlc.py base refused: {reason[-500:]}", pull
     _, resolved, said = _sdlc(["resolve", name], root)
+    pull = (resolved or {}).get("pull") or pull
     state = (resolved or {}).get("state")
     if state in ("clean", "current"):
-        return "resolved", resolved.get("undo"), None
+        return "resolved", resolved.get("undo"), None, pull
     if state != "conflict":
         why = (resolved or {}).get("reason") or said
-        return "refused", None, f"sdlc.py resolve refused: {str(why).strip()[-500:]}"
+        return "refused", None, f"sdlc.py resolve refused: {str(why).strip()[-500:]}", pull
     files = ", ".join(resolved.get("conflicted") or [])
     said_of = f"{name} conflicts with {base or 'the base branch'} in {files}"
     _, aborted, said = _sdlc(["resolve", name, "--abort"], root)
     if (aborted or {}).get("state") == "aborted":
-        return "conflict", None, said_of
+        return "conflict", None, said_of, pull
     why = str((aborted or {}).get("reason") or said).strip()[-300:]
     undo = resolved.get("undo")
     way = f"{said_of}{FRESH_FOR_THE_PERSON}; resolve --abort refused ({why}): undo: {undo}"
-    return "refused", None, way
+    return "refused", None, way, pull
 
 
 @memo_call
@@ -13213,9 +13219,11 @@ def cmd_fresh(root: Path, ident: str) -> int:
     gated and reviewed on the base they had; or `refused`, with why, the worktree as `fresh` found
     it, as for a change not `held` that a landing train still has to land (`train_refusal()`). A
     real conflict is aborted (`resolve --abort`), left for the person: no agent runs before the
-    run's yes."""
+    run's yes. Its `pull` is the report of the local base pulled from the remote's that those
+    commands made first (681), null for a held change, which runs neither, or a repo with no
+    remote: the factory itself makes no network call."""
     out: dict = {"change": None, "state": "refused", **behind_base(root), "from": None}
-    out.update(head=None, undo=None, refusals=[])
+    out.update(head=None, undo=None, pull=None, refusals=[])
     out["from"] = out["head"] = _git(root, "rev-parse", "--short", "HEAD")
 
     def refuse(why: str) -> int:
@@ -13265,7 +13273,7 @@ def cmd_fresh(root: Path, ident: str) -> int:
         return refuse(f"build starts from {allowed}; {here}")
     if why := train_refusal(root, folder):
         return refuse(why)
-    state, undo, why = fresh_branch(root, folder.name, out["base"])
+    state, undo, why, out["pull"] = fresh_branch(root, folder.name, out["base"])
     if why:
         return refuse(why + (FRESH_FOR_THE_PERSON if state == "conflict" else ""))
     out.update(state=state, undo=undo)
@@ -14161,6 +14169,8 @@ def notes_refusal(checkout: Path, path: Path) -> str | None:
 # test.
 CREATED_RE = re.compile(r"^■ (\d{3,}-[a-z0-9][a-z0-9-]*) — tier")
 ISSUE_OPENED_RE = re.compile(r"^\s*(?:opened|took)\s+(\S+)\s*$")
+# The line `new` prints for its pull of the base (681 R14): a copy of `sdlc.py`'s, pinned by a test.
+PULL_LINE_RE = re.compile(r"^  (pulled|ahead|left) +(\S.*)$")
 # The template's heading, `# NNN — TITLE`, as a draft keeps it, and its title. A copy of
 # autopilot's `NNN_HEADING_RE`, pinned by a test.
 NNN_HEADING_RE = re.compile(r"^# NNN\b", re.M)
@@ -15307,11 +15317,11 @@ def cmd_open_seed(root: Path, seed: str) -> int:
     (`_group_closed()`), or a nit its drafts take in beyond the group is no longer free
     (`beyond_refusals()`, 412), the two reading `sdlc.py nits` once between them (423). Then
     `sdlc.py new` makes the change (its worktree, branch and,
-    with GitHub numbering, its issue), `opened` records its name in the seed folder at once, so a
-    rerun after a stop never runs `new` twice, and the rest follows, each step safe to repeat: the
-    setup
-    command shown run once (`_run_setup()`, the `setup` marker written first, so a rerun never
-    runs it again; a failure reported, never a stop), the approved intent written
+    with GitHub numbering, its issue; its line for the base it pulled first, 681, is `pull`, read
+    by `PULL_LINE_RE`, null on a rerun past it), `opened` records its name in the seed folder at
+    once, so a rerun after a stop never runs `new` twice, and the rest follows, each step safe to
+    repeat: the setup command shown run once (`_run_setup()`, the `setup` marker written first,
+    so a rerun never runs it again; a failure reported, never a stop), the approved intent written
     (`seeded_intent()`, the group on `idea:`, `fixes:` and `closes:`), a Tier 2's spec draft moved
     into the change's `runs/` (`seeded_spec()`), the spec-writer's run records and the revisions'
     words moved (`SEED_MOVES`), the design notes moved to the worktree's ignored
@@ -15322,7 +15332,8 @@ def cmd_open_seed(root: Path, seed: str) -> int:
     main = main_checkout(root)
     folder = seed_folder(main, seed)
     out: dict = {"seed": seed, "change": None, "worktree": None, "head": None, "issue": None,
-                 "sync": None, "setup": None, "setup_ok": None, "refusals": []}  # fmt: skip
+                 "pull": None, "sync": None, "setup": None, "setup_ok": None,
+                 "refusals": []}  # fmt: skip
     if autopilot_running(main):
         out["refusals"].append("autopilot never opens a seed through build: run it yourself")
         return emit(out, 1)
@@ -15349,6 +15360,7 @@ def cmd_open_seed(root: Path, seed: str) -> int:
         lines = said.splitlines()
         name = next((m.group(1) for ln in lines if (m := CREATED_RE.match(ln))), None)
         issue = next((m.group(1) for ln in lines if (m := ISSUE_OPENED_RE.match(ln))), None)
+        out["pull"] = next((ln.strip() for ln in lines if PULL_LINE_RE.match(ln)), None)
         if code or not name:
             out["refusals"].append(f"sdlc.py new refused: {said.strip()[-300:]}")
             return emit(out, 1)

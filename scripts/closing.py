@@ -2342,13 +2342,29 @@ def _tracker_refusals(c: _Close) -> list[str]:
     return []
 
 
-def _ask_remote(main: Path, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
+def _ask_remote(
+    main: Path, *args: str, env: dict | None = None, timeout: float | None = None
+) -> subprocess.CompletedProcess:
     """A git command that reads the remote. As a push does, it never asks: no terminal prompt and
-    stdin closed, so a remote that wants a password fails at once."""
-    return subprocess.run(
-        ["git", "-C", str(main), *args], capture_output=True, encoding="utf-8", errors="replace",
-        stdin=subprocess.DEVNULL, env=sdlc.git_env({"GIT_TERMINAL_PROMPT": "0", **(env or {})}),
+    stdin closed, so a remote that wants a password fails at once. With `timeout`, git runs in a
+    process group of its own, ended whole past it (`sdlc._communicate_whole()`), so a transport
+    helper git started can't hold the wait open; that run answers exit -1, saying so."""
+    if timeout is None:
+        return subprocess.run(
+            ["git", "-C", str(main), *args], capture_output=True, encoding="utf-8",
+            errors="replace", stdin=subprocess.DEVNULL,
+            env=sdlc.git_env({"GIT_TERMINAL_PROMPT": "0", **(env or {})}),
+        )  # fmt: skip
+    proc = subprocess.Popen(
+        ["git", "-C", str(main), *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
+        env=sdlc.git_env({"GIT_TERMINAL_PROMPT": "0", **(env or {})}), **sdlc._own_group(),
     )  # fmt: skip
+    try:
+        stdout, stderr = sdlc._communicate_whole(proc, timeout)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(proc.args, -1, "", f"timed out after {timeout}s")
+    return subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
 
 
 def _remote_tip(c: _Close, branch: str) -> tuple[str | None, str | None]:
@@ -2405,12 +2421,106 @@ def _read_base(c: _Close) -> str | None:
     if c.check_only:
         c.tip, why = _remote_tip(c, c.trunk)
         return why or (None if c.tip else f"{c.remote} has no {c.trunk}")
-    ref = f"refs/remotes/{c.remote}/{c.trunk}"
-    made = _ask_remote(c.main, "fetch", "-q", c.remote, f"+refs/heads/{c.trunk}:{ref}")
+    c.tip, why = _fetch_base(c.main, c.remote, c.trunk)
+    return why
+
+
+def _fetch_base(
+    main: Path, remote: str, trunk: str, timeout: float | None = None
+) -> tuple[str | None, str | None]:
+    """Fetch the base branch from `remote` into its remote-tracking ref: (its tip, why it
+    couldn't be read), past `timeout` seconds stopped when one is given."""
+    ref = f"refs/remotes/{remote}/{trunk}"
+    made = _ask_remote(main, "fetch", "-q", remote, f"+refs/heads/{trunk}:{ref}", timeout=timeout)
     if made.returncode != 0:
-        return f"couldn't fetch {c.trunk} from {c.remote}: {made.stderr.strip()}"
-    c.tip = sdlc._git(c.main, "rev-parse", "--verify", "-q", ref)
-    return None if c.tip else f"{c.remote} has no {c.trunk}"
+        return None, f"couldn't fetch {trunk} from {remote}: {made.stderr.strip()}"
+    tip = sdlc._git(main, "rev-parse", "--verify", "-q", ref)
+    return tip, None if tip else f"{remote} has no {trunk}"
+
+
+# 681: how long the pull's fetch may take before it leaves the base as it is, with a note.
+PULL_BASE_TIMEOUT = 30
+# 681 R12: what a process of the plugin's own, read in place, runs from its main checkout: every
+# directory autopilot's `code_digests()` hashes, the factory's included, so a pull never changes
+# the code under a running process.
+RUNNING_CODE = ("scripts/", "guide/", "templates/", "hooks/", ".claude-plugin/", "plugins/factory/")
+
+
+def pull_base(main: Path, cfg: dict) -> dict | None:
+    """Bring the local base branch up to the remote's before a change starts from it (681): `new
+    --worktree`, `base` and `resolve`'s start call it. None, having done nothing, where
+    `[release] remote` isn't a remote here. Else the report: `state` `current`, `pulled`, `ahead`
+    or `left`, `from` and `to` the local base before and after, `commits` (pulled in; for `ahead`
+    those the remote lacks; for `left` those the remote has beyond the local base), `why` for
+    `ahead` and `left`, and `command`, the hand command where there is one.
+
+    One of the writes made before a WAIT, by a named exception: the local base moves only
+    forward, only to what the remote already holds, only from a main checkout that has it out with
+    no uncommitted tracked change, by `merge --ff-only` (`_ff_base()`, close's own). It decides
+    nothing a yes hasn't seen: every landing brings the same commits in, and nothing of the
+    person's is touched. The fetch runs outside `_main_lock()`, bounded by `PULL_BASE_TIMEOUT`;
+    what it read is checked again under the lock before the move. A base that is ahead, has
+    diverged, or can't be read is left as it is, with why, never a refusal. In the plugin's own
+    repo read in place, a range touching `RUNNING_CODE` is left for the person, with the command.
+    No push, no deploy, no host command: a pull is not a landing, and there is no undo, since the
+    next pull would bring the same commits in again."""
+    remote, trunk = cfg["release"]["remote"], cfg["git"]["base"]
+    if not trunk or sdlc._git(main, "remote", "get-url", remote) is None:
+        return None
+    head = f"refs/heads/{trunk}"
+    before = sdlc._git(main, "rev-parse", "--verify", "-q", head)
+    report = {"remote": remote, "branch": trunk, "state": "current", "from": before,
+              "to": before, "commits": 0, "why": None, "command": None}  # fmt: skip
+
+    def count(span: str) -> int:
+        said = sdlc._git(main, "rev-list", "--count", span) or "0"
+        return int(said) if said.isdigit() else 0
+
+    def holds(older: str, newer: str) -> bool:
+        return sdlc._git(main, "merge-base", "--is-ancestor", older, newer) is not None
+
+    def left(why: str, commits: int = 0, command: str | None = None) -> dict:
+        now = sdlc._git(main, "rev-parse", "--verify", "-q", head)
+        report.update(state="left", why=why, commits=commits, command=command, to=now)
+        return report
+
+    tip, why = _fetch_base(main, remote, trunk, timeout=PULL_BASE_TIMEOUT)
+    if why:
+        return left(why)
+    if before is None:
+        return left(f"there is no local {trunk} to bring up to {remote}'s")
+    with _main_lock(main):
+        local = sdlc._git(main, "rev-parse", "--verify", "-q", head) or before
+        report["from"] = report["to"] = local
+        if local == tip:
+            return report
+        if holds(tip, local):
+            n = count(f"{tip}..{local}")
+            report.update(state="ahead", commits=n,
+                          why=f"{trunk} has {n} commit(s) {remote} lacks")  # fmt: skip
+            return report
+        if not holds(local, tip):
+            return left(
+                f"{trunk} and {remote}'s have diverged: publish {trunk}'s own commits "
+                "(/sdlc:publish) or set them aside, and the next pull brings it up",
+                count(f"{local}..{tip}"),
+            )  # fmt: skip
+        n = count(f"{local}..{tip}")
+        on = sdlc._git(main, "symbolic-ref", "-q", "--short", "HEAD")
+        if on != trunk:
+            return left(f"the main checkout has {on or 'no branch'} out, not {trunk}", n)
+        if any(code != "??" for code, _ in sdlc._status_entries(main)):
+            return left("the main checkout has uncommitted changes to tracked files", n)
+        own = sdlc.PLUGIN_DIR.resolve() == main.resolve() and sdlc._own_repo(main)
+        if own and sdlc._git(main, "diff", "--name-only", local, tip, "--", *RUNNING_CODE):
+            return left(
+                f"{remote}'s brings new code under the running plugin: pull it by hand",
+                n, f"git -C {main.as_posix()} merge --ff-only {remote}/{trunk}",
+            )  # fmt: skip
+        if err := _ff_base(main, trunk, tip):
+            return left(f"git refused the fast-forward: {err}", n)
+    report.update(state="pulled", commits=n, to=tip)
+    return report
 
 
 def _landed_on(c: _Close) -> str | None:
@@ -3131,9 +3241,16 @@ def _move_base(c: _Close) -> str | None:
     """Fast-forward the local base branch to the remote's: why not, or None. Under the lock, as
     every write to it."""
     with _main_lock(c.main):
-        if sdlc._git(c.main, "rev-parse", c.trunk) == c.tip:
-            return None
-        return sdlc._git_err(c.main, "merge", "--ff-only", "-q", c.tip)
+        return _ff_base(c.main, c.trunk, c.tip)
+
+
+def _ff_base(main: Path, trunk: str, tip: str | None) -> str | None:
+    """Fast-forward the base branch the main checkout has out to `tip`: why not, or None, and
+    nothing when it is there already. Under the caller's `_main_lock()`. Close's move and the
+    pull's (`pull_base()`) alike, never forced."""
+    if sdlc._git(main, "rev-parse", trunk) == tip:
+        return None
+    return sdlc._git_err(main, "merge", "--ff-only", "-q", tip)
 
 
 def _rebased(c: _Close) -> tuple[str, str | None]:

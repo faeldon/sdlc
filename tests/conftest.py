@@ -264,7 +264,8 @@ def git_identity(tmp_path_factory):
     Nor does git's default global ignore or attributes file, which it reads whatever config it
     is given (413): the config names empty ones. Nor does a scratch repo run git's automatic gc or
     maintenance (420), which detaches after a commit and repacks while the test's next git call
-    reads `HEAD`."""
+    reads `HEAD`. Nor does git reach the network (681 R18): every network transport is refused,
+    so `new` and `base` pulling from a remote a test named by URL fail at once, never wait."""
     folder = tmp_path_factory.mktemp("git")
     for name in ("ignore", "attributes"):
         (folder / name).write_text("", encoding="utf-8", newline="\n")
@@ -272,7 +273,8 @@ def git_identity(tmp_path_factory):
     path.write_text(
         f"[core]\n\texcludesFile = {(folder / 'ignore').as_posix()}\n"
         f"\tattributesFile = {(folder / 'attributes').as_posix()}\n"
-        "[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n",
+        "[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n"
+        + "".join(f'[protocol "{p}"]\n\tallow = never\n' for p in ("http", "https", "ssh", "git")),
         encoding="utf-8",
         newline="\n",
     )

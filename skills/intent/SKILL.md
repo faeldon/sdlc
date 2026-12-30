@@ -319,7 +319,8 @@ its `idea:` or `fixes:` line will hold); leave it out for a change from no seed.
 becomes the change's, one someone filed included, whose number then stays off `closes:`.
 
 It prints the folder's path, the worktree's and the main checkout's, and the issue's URL when it
-opened one, or took the seed's. If it refuses because GitHub can't be reached, stop and say so: it never falls back to
+opened one, or took the seed's. A `pulled`, `ahead` or `left` line is the pull of `git.base`
+from the remote's it made first, the base moved only forward: relay it as it is. If it refuses because GitHub can't be reached, stop and say so: it never falls back to
 a local number, which could later collide with an issue's. If `config` named a
 `commands.worktree_setup`, run it from the **main checkout** next, in a subshell, `(<command>)`,
 with `{worktree}` replaced by the worktree's path and `{main}` by the main checkout's — a

@@ -4567,3 +4567,14 @@ def test_autopilot_reads_the_register_through_sdlc_on_issues(tmp_path, monkeypat
     assert ap.register_ids(root) == ["2026-12-02-1"]
     assert "Issues." in ap.seed_text(root, "2026-12-02-1")
     assert ap.seed_text(root, "2026-12-01-1").strip() == ""
+
+
+def test_running_code_covers_what_autopilot_watches() -> None:
+    """681 R12: the pull holds back every path autopilot's `code_digests()` hashes, so a pull at
+    its unattended `new` never ends its run: each `SDLC_OWN` entry is in `RUNNING_CODE`, and
+    `plugins/factory/` holds every `FACTORY_OWN` one."""
+    running = sdlc.closing.RUNNING_CODE
+    assert set(ap.SDLC_OWN) <= set(running), running
+    home = Path(factory.FACTORY_ROOT).resolve().relative_to(ROOT.resolve()).as_posix()
+    assert f"{home}/" in running, (home, running)
+    assert ap.FACTORY_OWN and not any(own.startswith(("/", "..")) for own in ap.FACTORY_OWN)

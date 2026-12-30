@@ -71,10 +71,13 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py base <NNN> --shi
 spent on code that never lands, and run again after the rebase. This is one of three writes this
 skill makes before its WAIT, without asking (with a conflict's resolution and Step 3's
 `findings.md`), because it touches nothing unless it is clean: a fast-forward that carries the
-uncommitted work, or a rebase of the branch's own commits from a clean tree. `--shipping`, here and
-on each script step below, marks the step for the board and `status`: state in the git common dir,
-like the CI cache, never in a checkout, and not one of those writes. `current` needs no mention. `fast-forwarded` or `rebased`: say so, with `behind` (the
-commits that came in) and the `undo` line, and carry on. **`refused`, `resolvable: true`: resolve
+uncommitted work, or a rebase of the branch's own commits from a clean tree, after it pulls the
+base only forward, to the remote's, from a clean main checkout that has it out. `--shipping`, here
+and on each script step below, marks the step for the board and `status`: state in the git common
+dir, like the CI cache, never in a checkout, and not one of those writes. Its `pull`: `pulled`,
+one line with `commits`; `ahead` or `left`, its `why` and any `command`, and carry on. `current`,
+of either, needs no mention. `fast-forwarded` or `rebased`: say so, with `behind` (the commits
+that came in) and the `undo` line, and carry on. **`refused`, `resolvable: true`: resolve
 it now, by `conflict.md`;** otherwise **stop,** with its `reason`. Never stash, merge or reset.
 
 **`.sdlc/work/` in this skill is `work.dir` from `config`**: this checkout's. The change's folder,

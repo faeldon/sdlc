@@ -131,7 +131,8 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py fresh <NNN>
 
 It is a write before this skill's WAIT, by a named exception to confirm-before-writing, as ship's
 `base` is: it moves only the change's own branch, never stashes, merges the base or forces, and
-prints the command that undoes it. A conflict git can't settle is refused, naming its files: the
+prints the command that undoes it; `sdlc.py base` first pulls the base from the remote's, only
+forward (`pull`). A conflict git can't settle is refused, naming its files: the
 person resolves it with `/sdlc:ship` from the worktree, or `sdlc.py resolve`, never an agent before
 the run's yes. **If `fresh` refuses, show its refusal and stop.** Keep `fresh`'s `head`, not
 `start`'s: it is the `--head` every `verdicts` is given, and a run stops when `HEAD` moves.
@@ -178,7 +179,7 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py agent <NNN> -
 
 Then show, after the change's own words: the spec draft and its questions, when there is one, with
 the path and line count of the `notes` its writer was given; and what `fresh` did, its state,
-`from` → `head` and its `undo`, or, when it `held`, that the run resumes `<behind>` (`behind`)
+`from` → `head`, its `undo` and any `pull` not `current`, or, when it `held`, that the run resumes `<behind>` (`behind`)
 commits behind `<base>`. Then the run, as `start`'s `preview` prints it, and what that leaves out:
 its `mode`, and `ui`'s `serve` and `paths` when set. Say that it writes the code and this change's
 folder, and commits nothing.

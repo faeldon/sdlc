@@ -124,7 +124,8 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py open-seed <id
 
 When it refuses, show the refusal and stop. Otherwise show the setup's result, and a failed one
 (`setup_ok` false) with its exit and output, then carry on; a failed `sync` and any `notes_failed`
-are reported, not a stop either. A stop part way is finished by running it again. From here the
+are reported, not a stop either; its `pull`, when set, is `new`'s line for the base it pulled
+from the remote's first: relay it. A stop part way is finished by running it again. From here the
 change is `<NNN>`, `change`'s number: carry on with `SKILL.md`'s Step 3, from its spec draft's
 `write-spec`, as for a change with a spec draft (Tier 2) or without one (Tier 1), with `open-seed`'s
 `head` as every `verdicts`'s `--head`, and with the yes's words, if any, written into the change's
