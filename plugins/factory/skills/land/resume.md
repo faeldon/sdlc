@@ -119,7 +119,8 @@ for, and this skill runs that one command, then the loop again in the background
 - `wait`: the loop reads the pull request again, once, and finishes the change when GitHub has
   merged it, then goes on to the next. A rerun with nothing merged reads it once and waits again.
   `train --stop` leaves a proposed change as it is, out of the train, naming `/sdlc:close <NNN>`
-  (its `left_proposed`), and `train --eject` refuses one.
+  (its `left_proposed`), and `train --eject` refuses one; it leaves a change handed to a direct
+  close the same way (its `left_direct`, `pr.md`).
 - anything else: the loop takes it.
 
 Then `train --run` with `run_in_background`, as `SKILL.md`'s Step 3 says.

@@ -278,7 +278,12 @@ reviewing, and deciding whether to escalate.
   named, or about a teammate's commits to fold, stops it for `/sdlc:close NNN`. `train --eject`
   refuses a proposed change, and `train --stop` leaves it as it is, for `/sdlc:close NNN`. The
   holds a change releases are reported once it is finished, never once it is proposed. The plugin
-  never merges, approves or reviews a pull request, and the base branch is never pushed. When the
+  never merges, approves or reviews a pull request, and on the plain `yes` the base branch is never
+  pushed. Where the base branch's `[git] direct` names a role your account holds, the question also
+  offers `yes, land directly` (686): the train then closes each change, but one the marshal adds,
+  through `sdlc.py close --way direct`, which pushes its `Close` to the remote's base itself, with no
+  pull request and no `wait`; a push refused or a race lost stops it with nothing landed, and the
+  factory still pushes nothing of its own. When the
   base branch moves under the
   train, every change not landed re-stacks onto it and the tip is gated again, up to `[land] moves`
   times, but past a move that touches only the register it rebases each change as it closes, with

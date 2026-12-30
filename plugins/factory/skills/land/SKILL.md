@@ -237,6 +237,9 @@ impacts, with `--by person` only):
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py train --begin <NNN…> --by <auto or person>
 ```
 
+On `yes, land directly`, add `--way direct` (`pr.md`). A clear batch, which approves itself, never
+passes `--way`.
+
 Its `brought_up` names each far-behind change it brought up to date, `to_resolve` each kept for
 its first stack's landing agent, and `left_out` each refused otherwise, ejected (a change whose
 skills' cases gave a result the question never showed among them, its way on

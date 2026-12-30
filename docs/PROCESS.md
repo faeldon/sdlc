@@ -222,8 +222,9 @@ stateDiagram-v2
 The change's own entry in that file: `live` while the train still has it to land, `proposed` once
 its pull request is open where the base branch lands through pull requests, `landed` once it is on
 the base branch, and `ejected` once it was taken out. A change the marshal adds mid-train
-comes in `live`, and leaves the train again if it is refused before its commit (604). No build
-starts on a live or proposed one.
+comes in `live`, and leaves the train again if it is refused before its commit (604). One a direct
+train has handed to `sdlc.py close --way direct` stays `live`, marked, until close's record settles
+it (686). No build starts on a live or proposed one.
 
 ```mermaid
 stateDiagram-v2

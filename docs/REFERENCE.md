@@ -533,7 +533,9 @@ called failed that landed, is finished by the next `/sdlc:close`, which reads th
 forgets a landing the remote lacks; until then `status` and the board say `landing directly:
 /sdlc:close NNN finishes it`, and `/sdlc:drop` refuses it. A change already proposed always finishes
 through its pull request. Release, the retrospective and the metrics count a direct landing as
-landed, from its `Sdlc-Base:`; the review wait leaves it out.
+landed, from its `Sdlc-Base:`; the review wait leaves it out. `sdlc.py pr-check` says the same offer
+as its `direct` part, read as close reads it, or null with the key unset or a base landing here; it
+changes neither pr-check's prerequisites nor its exit.
 
 **A release goes the same way,** from the next `/sdlc:release` on: *Releases*, *Through a pull
 request*.
@@ -568,6 +570,19 @@ the first is proposed only once GitHub has merged the one before and close has f
 - **A pull request closed unmerged** stops it with close's two ways on, and nothing is put back.
 - **`train --eject` refuses a proposed change.** `train --stop` leaves it as it is, for
   `/sdlc:close NNN`, and puts the rest back.
+
+**A direct train** (686). Where `[git] direct` names a role your account holds, the landing's
+question also offers `yes, land directly`, never on a clear batch, nor to autopilot. On it the train
+records `way: direct` and closes each change, but one the marshal adds, through `sdlc.py close NNN
+--way direct` with the key close's `--check` printed: each `Close` pushed to the remote's base
+before anything here moves, with no pull request and no `wait` between changes, and `Sdlc-LandedVia:
+way=direct` on each. `train --begin --way direct` refuses `--by auto` or `autopilot`, an agent's
+session, a base landing here, a question that didn't offer it for every change named, and an offer
+pr-check no longer makes. It never falls back to proposing: an offer gone, another deploy or cleanup, or a fold stops
+the train for `/sdlc:close NNN`. A push refused, or a race lost for the base, stops it with nothing
+landed and `git pull --ff-only` as the way on; the next run counts the move and gates again. A
+close stopped past its push is finished by the next run, and `train --stop` and `--eject` leave it
+for `/sdlc:close NNN`.
 
 Each change closes the way close decides, so the change that sets `land = "pr"` lands locally and
 the next one in the same train is proposed. Its `Sdlc-Landed:` line still says who approved the

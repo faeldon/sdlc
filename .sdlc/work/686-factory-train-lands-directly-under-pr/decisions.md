@@ -1,0 +1,21 @@
+# Decisions
+
+- [x] D1 (builder round 1, default): When a change handed to a direct close has lost its worktree, the train reading finishes it if its `Close` is on the base, and records it landed. That is a live → landed move by `train`, which `MEMBER_LIFECYCLE` doesn't declare, the same as today's finish of a proposed change in the same step. Going ahead with it. → settled by the approver: The spec's *Design* and *Contracts touched* ("every way out of a direct close clears the mark") and the `_direct_resume()` tests of round 2 cover finishing a change whose `Close` is already on the base. The train already finishes a proposed change in the same step, and `MEMBER_LIFECYCLE` is unchanged on purpose.
+  - OPTION: finish it in the reading — the train goes on after a kill between close's finish and the train's write; the table still understates this move, as it already does for a proposed change
+  - OPTION: stop with "worktree is gone" — the table stays exact; the person must run `train --stop` to free the train
+  - WHY: REVIEW.md's rule against a state no step clears, and the spec's "every way out clears the mark"
+- [x] D2 (builder round 1, default): pr-check's `direct` is null where the base branch lands here, even with `[git] direct` set. Going ahead with null. → settled by the approver: R1 requires pr-check and close `--check` to agree in the `land = "local"` case. Its test `test_pr_check_and_close_check_read_direct_alike` covers that case, and close `--check` reports no `direct` there.
+  - OPTION: null — matches close `--check`, which reports no `direct` on a local landing, so R1's `local` case agrees
+  - OPTION: `direct_reading()`'s not-offered part — says why, but disagrees with close `--check`
+  - WHY: R1 requires the two readings to agree in the `land = "local"` case
+- [x] D3 (builder round 1, default): `land-check` carries `direct` only when pr-check gives one. Going ahead. → settled by the approver: R15 forbids changing `test_land.py`'s pinned keys, so `land-check` carries `direct` only when pr-check gives one. The gate passed with that file untouched.
+  - OPTION: only when given — `test_land.py`'s pinned keys stay as they are, which R15 requires
+  - OPTION: always, null on a repo with none — one fixed shape, but it changes an assertion R15 forbids changing
+  - WHY: R15
+- [x] D4 (builder round 1, default): `train --stop` lists a change handed to a direct close under its own key, `left_direct`, not inside `left_proposed`. Going ahead. → settled by the approver: R13 asks only that a change handed to a direct close is listed with `/sdlc:close <NNN>` as the way on. `left_direct` is a new, additive key. It leaves `left_proposed`, which autopilot reads and which words "#<number>", untouched.
+  - OPTION: `left_direct` — autopilot's reading of `left_proposed` (which words "#<number>") is untouched
+  - OPTION: inside `left_proposed` with no number — one list, but its words would read "#None"
+  - WHY: R13 asks only that the change be listed with `/sdlc:close <NNN>` as the way on
+- [x] D5 (builder round 1, finding): R9's fold case can't come from close for a change that was never proposed: `_sort_fixups()` sets no fold without a pull request number, and gives a `foreign` refusal instead. The test stands in for `--check`'s reading to show the guard holds, but no real run reaches it. → decided: seen
+- [x] D6 (approver round 2, look): `plugins/factory/scripts/train.py: way_refusal()` — an agent session can begin a direct train, and so push to the remote's base, on a stale `LAND_SHOWN` record of `direct: true`. The fix is one line (the `AGENT_SESSION_ENV` check in `asking_refusal()`) plus one case in `test_way_direct_refuses_at_begin`. Decide whether to accept it as built, file it, or send it back for the fix. → decided: fix: refuse --way direct in an agent's session, with the same AGENT_SESSION_ENV check asking_refusal() has, plus one case in test_way_direct_refuses_at_begin
+  - RISK: medium: an agent session could push changes the person declined onto the remote's base, with no pull request. It needs a session that can already run `factory.py`, and AGENTS.md calls these markers guards, not a boundary.

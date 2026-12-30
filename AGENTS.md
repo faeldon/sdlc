@@ -179,7 +179,9 @@ another machine (`cmd_checkout()`). One yes covers the later runs unless what it
 (`_covered()`, `_question()`). A factory train proposes this way, one change at a time
 (`landing._pr_propose()`). Where the base branch's `[git] direct` names a role the account holds,
 close also offers `yes, land it directly` (682, `_land_direct()`): its `Close` recorded as `direct`
-in `PROPOSALS`, pushed unforced to the base branch, then finished as a merged one is.
+in `PROPOSALS`, pushed unforced to the base branch, then finished as a merged one is. A train begun
+on the landing's `yes, land directly` closes each change it didn't add through that way instead
+(686, `landing._direct_close()`), handing close the key its `--check` printed.
 REFERENCE.md, *Landing through a pull request*; `closing.py`'s docstring.
 
 **A train patches in place** (581), bar autopilot's, halting on a fourth round, a loop or new terms;
@@ -371,10 +373,10 @@ guard against inheriting the marker by accident, not a boundary against a same-u
 calls are always its own, never the person's: `Sdlc-Landed: by=autopilot`, `→ decided by
 autopilot:` (`DECIDED_AUTOPILOT`) and `opened_by: autopilot`. It never upgrades a change, moves,
 changes or drops a requirement, runs cases, reasks an agent, starts a session on Fable, opens or
-steps a patch round (`NO_PATCH_AUTOPILOT`), marks a change urgent or runs a check the read-only
-list refuses. It holds what touches `[autopilot] guards` or its own code (`hold_causes()`), and ends
-a run whose own code changes under it (`code_changed()`). Its docstring and the factory README's
-*Autopilot* say the rest.
+steps a patch round (`NO_PATCH_AUTOPILOT`), marks a change urgent, lands a change directly (686,
+`train.way_refusal()`) or runs a check the read-only list refuses. It holds what touches
+`[autopilot] guards` or its own code (`hold_causes()`), and ends a run whose own code changes under
+it (`code_changed()`). Its docstring and the factory README's *Autopilot* say the rest.
 
 ## Invariants the tests enforce
 
@@ -407,16 +409,17 @@ Changing a skill or the script usually means satisfying these, so know them befo
   each pushes only when `git.push` names it, behind the question it already asks; and by
   `_push_direct()`, called only by `_land_direct()`, which pushes a direct landing's `Close` to
   `refs/heads/<base>` alone whatever `git.push` says, behind close's own answer `yes, land it
-  directly` (682). `_push_change()`, the one forced push, is called only for what lands, or was
-  proposed, through a pull request: by close's `_propose()`, for the change's own branch alone, and
-  by release's `_propose_release()` and `_drop_release_branch()`, for `sdlc-release` alone, which
-  the second deletes: once a release has merged, or, in the local release made after its pull
-  request was closed unmerged (`_leave_proposal()`), when `git.push` names release and the question
-  named the deletion; and by `_push_record()` and `_drop_record_branch()`, for a retrospective's, a
-  setup refresh's or a register move's own branch alone (`RECORD_BRANCH_RE`), which the second
-  deletes once merged, or as a new one replaces one closed unmerged, only while it holds the commit
-  pushed there. Each names in its lease the exact commit expected there, and the base branch is
-  always refused. Ship never pushes.
+  directly` (682), or a factory train's `yes, land directly`, which approves one such push for each
+  change in its batch (686). `_push_change()`, the one forced push, is called only for what lands,
+  or was proposed, through a pull request: by close's `_propose()`, for the change's own branch
+  alone, and by release's `_propose_release()` and `_drop_release_branch()`, for `sdlc-release`
+  alone, which the second deletes: once a release has merged, or, in the local release made after
+  its pull request was closed unmerged (`_leave_proposal()`), when `git.push` names release and the
+  question named the deletion; and by `_push_record()` and `_drop_record_branch()`, for a
+  retrospective's, a setup refresh's or a register move's own branch alone (`RECORD_BRANCH_RE`),
+  which the second deletes once merged, or as a new one replaces one closed unmerged, only while it
+  holds the commit pushed there. Each names in its lease the exact commit expected there, and the
+  base branch is always refused. Ship never pushes.
 - **Narrow `allowed-tools`** (`tests/test_skills.py`): a skill's `allowed-tools` *grants* each tool
   without a prompt for the turn that runs it; it restricts nothing. So no skill lists plain `Bash`:
   each lists a `Bash(...)` rule per command it runs, written exactly as the skill runs it (quotes

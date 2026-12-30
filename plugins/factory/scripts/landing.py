@@ -55,7 +55,11 @@ which land-check lets through and begin pulls first by `sdlc.py pull-base` (683)
 and run with `--approved` only for the deploy and cleanup the yes named (`_pr_propose()`,
 `_approved()`), then reads it once a step and finishes it with the same close once GitHub has
 merged it (`_pr_waiting()`, `finished()`). Once proposed, nothing here writes in its worktree or
-moves its branch; it pushes nothing, and never merges, approves or reviews a pull request.
+moves its branch; it pushes nothing, and never merges, approves or reviews a pull request. A train
+begun on the person's `yes, land directly` (686) closes each change it didn't add through `sdlc.py
+close --way direct` instead, with the key close's own `--check` printed, the change marked in the
+train's state until close's record settles it (`_direct_close()`, `_direct_resume()`): close
+pushes, never this file.
 """
 
 from __future__ import annotations
@@ -1097,13 +1101,20 @@ def shown_changes(names: list[str], blocks: list[str], record: dict | None) -> s
 
 
 def write_shown(
-    root: Path, names: list[str], blocks: list[str], text: str, record: dict | None
+    root: Path,
+    names: list[str],
+    blocks: list[str],
+    text: str,
+    record: dict | None,
+    direct: bool = False,
 ) -> tuple[str | None, str | None]:
     """Record what the question asked now shows (510 R2, R3): `text`, its preview uncut, in
     `LAND_SHOWN_TEXT`, then `LAND_SHOWN`, each written atomically in the git common dir, each
     change of `names` with its block's lines and the time, every other entry kept while its change
-    is still open (`find_change()` from its own worktree finds it). The text file's path as the
-    preview names it (`shown_path()`), or None and a warning when a write fails (R8)."""
+    is still open (`find_change()` from its own worktree finds it), and `direct: true` when the
+    question offered `yes, land directly` (686 R5), which `train --begin --way direct` reads. The
+    text file's path as the preview names it (`shown_path()`), or None and a warning when a write
+    fails (R8)."""
     where = factory._slot_dir(root)
     if where is None:
         return None, None
@@ -1116,6 +1127,8 @@ def write_shown(
     }
     asked = {n: {"asked": now, "lines": b.splitlines()} for n, b in zip(names, blocks, strict=True)}
     new = {"asked": now, "batch": names, "changes": {**kept, **asked}}
+    if direct:
+        new["direct"] = True
     try:
         factory._write_atomic(where / LAND_SHOWN_TEXT, text)
         factory._write_atomic(where / LAND_SHOWN, json.dumps(new, indent=2, ensure_ascii=False))
@@ -1367,21 +1380,23 @@ def pr_refusals(root: Path, *, behind_ok: bool = False, pull: dict | None = None
 
 def _pr_reading(
     root: Path, *, behind_ok: bool = False, pull: dict | None = None
-) -> tuple[list[str], dict | None]:
-    """`pr_refusals()`'s refusals, and the `base branch` line it let through, or None. With
-    `behind_ok`, land-check's alone (683 R10), a base line pr-check marks `behind` refuses
-    nothing: `train --begin` pulls it first. `pull`, begin's own pull's entry (683 R7): where it
-    left the base as it was or found it ahead, the `base branch` refusal is followed by its
-    `line`, which carries its why and any hand command."""
+) -> tuple[list[str], dict | None, dict | None]:
+    """`pr_refusals()`'s refusals, the `base branch` line it let through, or None, and pr-check's
+    `direct`, whether a direct landing is offered (686 R1), or None. With `behind_ok`,
+    land-check's alone (683 R10), a base line pr-check marks `behind` refuses nothing: `train
+    --begin` pulls it first. `pull`, begin's own pull's entry (683 R7): where it left the base as
+    it was or found it ahead, the `base branch` refusal is followed by its `line`, which carries
+    its why and any hand command."""
     land, unread = _base_land(root)
     if unread:
-        return [unread], None
+        return [unread], None, None
     if land != "pr":
-        return [], None
+        return [], None, None
     main = factory.worktrees(root)[0][0] if factory.worktrees(root) else root
     _, out, said = factory._sdlc(["pr-check"], main)
     if not isinstance((out or {}).get("prerequisites"), list):
-        return [f"sdlc.py pr-check couldn't be read: {said.strip()[-300:]}"], None
+        return [f"sdlc.py pr-check couldn't be read: {said.strip()[-300:]}"], None, None
+    direct = out.get("direct") if isinstance(out.get("direct"), dict) else None
     refusals, passed = [], None
     for p in out["prerequisites"]:
         if p.get("state") == "met":
@@ -1394,7 +1409,7 @@ def _pr_reading(
         if p.get("name") == BASE_LINE and left:
             text += f"; pull-base: {' '.join(str(pull['line']).split())}"
         refusals.append(text)
-    return refusals, passed
+    return refusals, passed, direct
 
 
 # pr-check's line on the local base branch against the remote's: the one marked `behind` (683).
@@ -1909,6 +1924,7 @@ def land_question(
     cleanup: str | None = None,
     pr: bool = False,
     joins: bool = False,
+    direct: dict | None = None,
 ) -> str:
     """The batch's question, worded here so the skill never words its own: each change shipped
     with its approver's impact or the one the person gives; a clause for the checks
@@ -1942,7 +1958,10 @@ def land_question(
     time in order and finished as GitHub merges it, never merged by the plugin and the base never
     pushed, in place of the close and its push (`PR_CLOSED`, 555 R3). A batch of two or more
     says what the marshal may do to it (`MARSHAL_SAID`, 596 R17), adding a change that became
-    ready since, with no signal, where `joins` (`[land] auto` on, `MARSHAL_JOINS_SAID`, 604 R16)."""
+    ready since, with no signal, where `joins` (`[land] auto` on, `MARSHAL_JOINS_SAID`, 604 R16).
+    With `pr` and `direct` offered (pr-check's, 686 R3), the proposal's terms are followed by the
+    direct answer's (`DIRECT_SAID`, and `DIRECT_JOINS` where the marshal may add a change), and
+    `yes, land directly` joins the answers after the other yeses."""
     if moves is None:
         moves = factory.DEFAULTS["land"]["moves"]
     n = len(batch)
@@ -2016,13 +2035,22 @@ def land_question(
     verb = "Propose" if pr else "Land"
     closed = PR_CLOSED.format(base=base) if pr else "closed in order, pushed as git.push says"
     marshal = f"{MARSHAL_JOINS_SAID if joins else MARSHAL_SAID}, " if n >= 2 else ""
+    answers, directly = "yes / yes, with a change / leave one out / no", ""
+    if pr and (direct or {}).get("offered"):
+        answers = f"yes / yes, with a change / {DIRECT_LAND_ANSWER} / leave one out / no"
+        runs = [k for k, command in (("deploy", deploy), ("cleanup", cleanup)) if command]
+        directly = (
+            f" Or, on {DIRECT_LAND_ANSWER}: {DIRECT_SAID.format(base=base)}"
+            + (f", then its {' and '.join(runs)} run as named above" if runs else "")
+            + (DIRECT_JOINS if joins and n >= 2 else "")
+            + "?"
+        )
     return (
         f"{verb} {n} change{'s' if n != 1 else ''} in this order, {names}, {', '.join(parts)}, "
         f"committed, stacked in this order on {base}, {gate}, {marshal}"
         f"brought up to date as often as {base} moves while "
         f"landing, up to {moves} times (a move that touches only the register rebased as each "
-        f"change closes, never gated or reviewed again), and {closed}? "
-        "(yes / yes, with a change / leave one out / no)"
+        f"change closes, never gated or reviewed again), and {closed}?{directly} ({answers})"
     )
 
 
@@ -2034,6 +2062,23 @@ PR_CLOSED = (
     "merged and been finished, each finished as it merges ({base} fast-forwarded to the remote's, "
     "archived, its worktree and branch removed); the plugin never merges a pull request, and "
     "{base} is never pushed"
+)
+
+
+# The answer that lands a batch directly where the base lands through pull requests (686 R3), and
+# what it does (R4): the details' terms after the proposal's, the clause for a change the marshal
+# adds, and the short form's sentence. `{base}` is the base branch.
+DIRECT_LAND_ANSWER = "yes, land directly"
+DIRECT_SAID = (
+    "each change closed in this order with no pull request, through sdlc's own close, which "
+    "pushes its Close commit to the remote's {base} before anything here moves, whatever "
+    "git.push says and never forced, then fast-forwards {base} to it, the change archived and "
+    "its worktree and branch removed"
+)
+DIRECT_JOINS = "; a change the marshal adds proposed and waited on as the plain yes would"
+DIRECT_SHORT = (
+    "Yes, land directly closes each instead with no pull request, its Close pushed to the "
+    "remote's {base} first."
 )
 
 
@@ -2082,7 +2127,12 @@ MARSHAL_JOINS_SHORT = (
 
 
 def land_short(
-    batch: list[dict], base: str, gated: bool = True, pr: bool = False, joins: bool = False
+    batch: list[dict],
+    base: str,
+    gated: bool = True,
+    pr: bool = False,
+    joins: bool = False,
+    direct: dict | None = None,
 ) -> tuple[str, list[str]]:
     """The batch's short form (499 R4), from the batch `land_question()` reads: the opening line
     naming each change in order, then a `⚠ ` line for each change's signals, joined by `; ` and
@@ -2092,7 +2142,8 @@ def land_short(
     pull request at a time, and finished once GitHub merges it (555 R3). Either way it ends
     saying a red or a kept change is patched in place (`PATCHED_SHORT`, 581 R16), and, for two
     or more, what the marshal may do (`MARSHAL_SHORT`, 596 R17), adding a change that became ready
-    since where `joins` (`[land] auto` on, `MARSHAL_JOINS_SHORT`, 604 R16)."""
+    since where `joins` (`[land] auto` on, `MARSHAL_JOINS_SHORT`, 604 R16). With `pr` and `direct`
+    offered, the opening says what `yes, land directly` does instead (`DIRECT_SHORT`, 686 R4)."""
     n = len(batch)
     names = ", ".join(c["change"] for c in batch)
     gate = "gated once at the tip, " if gated else ""
@@ -2106,6 +2157,8 @@ def land_short(
             f"committed, stacked on {base}, {gate}and proposed one pull request at a time, each "
             "finished once GitHub merges it."
         )
+        if (direct or {}).get("offered"):
+            opening += " " + DIRECT_SHORT.format(base=base)
     opening += " " + PATCHED_SHORT.format(n=factory.TRAIN_PATCHES)
     if n >= 2:
         opening += " " + (MARSHAL_JOINS_SHORT if joins else MARSHAL_SHORT)
@@ -2241,7 +2294,7 @@ def cmd_land_check(root: Path, idents: list[str], asking: bool = False) -> int:
         for r in factory.parking.ready(root)
         if not idents or any(factory.names_change(r["change"], i) for i in idents)
     ]
-    refused, behind = _pr_reading(root, behind_ok=True)
+    refused, behind, direct = _pr_reading(root, behind_ok=True)
     if refused:
         return factory.emit({"refusals": refused}, 1)
     batch, left_out, over = [], [], []
@@ -2260,11 +2313,15 @@ def cmd_land_check(root: Path, idents: list[str], asking: bool = False) -> int:
     deploy, cleanup = base_deploy(root), base_cleanup(root)
     # The question in its two texts (499 R1): the short form and the details, from one batch.
     asked = {"question": None, "details": None, "typed": None}
+    # The direct answer, only on a question a person is asked (686 R2, R3): never a clear batch.
+    offer = direct if batch and not clear and (direct or {}).get("offered") else None
     if batch:
         pr = through_pr(root)
         joins = bool(cfg["land"]["auto"])  # the marshal may add a clear change (604 R16)
-        long = land_question(batch, base, cfg["land"]["moves"], gated, deploy, cleanup, pr, joins)
-        asked = factory.ask_fields(long, *land_short(batch, base, gated, pr, joins))
+        long = land_question(
+            batch, base, cfg["land"]["moves"], gated, deploy, cleanup, pr, joins, offer
+        )
+        asked = factory.ask_fields(long, *land_short(batch, base, gated, pr, joins, offer))
     # What changed since each change was last asked, leading the preview (510 R4, R6): read from
     # the record always, written only as the question is asked, and only one that asks (R2).
     warnings = list(warnings)
@@ -2276,11 +2333,13 @@ def cmd_land_check(root: Path, idents: list[str], asking: bool = False) -> int:
     text = shown if changed is None else f"{changed}\n\n{shown}"
     path = None
     if asking and batch and not clear:
-        path, wrote = write_shown(root, names, blocks, text, record)
+        path, wrote = write_shown(root, names, blocks, text, record, offer is not None)
         warnings += [wrote] if wrote else []
     return factory.emit({
         "batch": batch, "excluded": left_out, "over_limit": over, "clear": clear,
         **asked, "shown": shown, "changed": changed,
+        # Only as pr-check gave it (686 R3), so a repo with none prints today's keys.
+        **({"direct": direct} if direct is not None else {}),
         "preview": factory._preview_cut(text, path) if text else None,
         "auto": cfg["land"]["auto"], "limit": cfg["land"]["batch"],
         "warnings": warnings + ([said] if said else []),
@@ -3639,6 +3698,11 @@ def _land_close_step(root: Path, ident: str) -> int:
     pr = through_pr(root)
     resuming = False
     if pr:
+        mine = (state or {}).get("changes", {}).get(folder.name) or {}
+        # Handed to a direct close before: close's own record decides first (686 R11).
+        handed = member == "live" and mine.get("direct")
+        if handed and (code := _direct_resume(root, folder, state)) is not None:
+            return code
         if (code := _pr_first(root, folder, state, member)) is not None:
             return code
         resuming = bool(state["changes"][folder.name].get("proposing"))
@@ -3646,6 +3710,8 @@ def _land_close_step(root: Path, ident: str) -> int:
         return code
     main = factory.worktrees(root)[0][0] if factory.worktrees(root) else root
     named = factory.train.train_names(root, folder)
+    if pr and named and named[0].get("way") == "direct" and not named[1].get("joined"):
+        return _direct_close(root, main, folder, named)
     if pr:
         return _pr_propose(root, main, folder, named)
     return _close_here(root, main, folder, ident, named)
@@ -3972,6 +4038,107 @@ def _pr_waiting(root: Path, folder: Path, state: dict, shown: dict | None = None
     return factory.emit({**closed, "change": name}, code)
 
 
+# ---------------------------------------------------------------- landing directly (686)
+#
+# A train begun on the person's `yes, land directly` (`way: direct` in its state) closes each
+# change it didn't add through `sdlc.py close --way direct`, core's own direct landing (682),
+# which pushes the change's `Close` to the remote's base before anything here moves. The factory
+# pushes nothing: it hands close the key close's own `--check` printed. A change handed to close
+# carries `direct` in the train's state until close's record settles it.
+
+
+def _direct_way_on(num: str) -> str:
+    return f"/sdlc:close {num}, which asks, or train --stop"
+
+
+def _direct_close(root: Path, main: Path, folder: Path, named: tuple) -> int:
+    """Land the change directly (686 R8, R9, R12): `close --check` read straight after the train's
+    guards and rebase; a close that goes the local way followed, one proposed by hand left to
+    `_pr_propose()`; a refusal, a fold, an offer gone or another deploy or cleanup than the yes
+    named stopped before anything is handed to close, never proposed instead; then the mark,
+    with the change's own commits, and `close --way direct --approved <direct.approves>`."""
+    name, num = folder.name, folder.name.split("-")[0]
+    state, mine = named
+    code, shown, said = _close_check(main, num)
+    if shown is not None and shown.get("land") != "pr":
+        return _close_here(root, main, folder, num, named)
+    if shown is not None and shown.get("state") not in (None, "direct"):
+        return _pr_propose(root, main, folder, named)
+
+    def stop(why: str) -> int:
+        return _close_stopped(root, folder, f"{why}: {_direct_way_on(num)}")
+
+    if shown is None:
+        return stop(f"sdlc.py close {num} --check couldn't be read: {said.strip()[-300:]}")
+    if code or shown.get("refusals"):
+        return stop("; ".join(shown.get("refusals") or []) or f"close --check exited {code}")
+    if shown.get("fold"):
+        return stop(f"others pushed to {name}'s branch, which close asks to fold in")
+    offer = shown.get("direct") or {}
+    if shown.get("state") is None:
+        if not (shown.get("asks") and offer.get("offered") and offer.get("approves")):
+            why = offer.get("why") or "close --check doesn't offer it"
+            return stop(f"a direct landing of {name} isn't offered now: {why}")
+        _, why = _approved(state, name, shown)
+        if why:
+            return stop(why)
+        flags = ["--way", "direct", "--approved", offer["approves"]]
+    else:
+        flags = []  # close's own record of a direct landing, which it finishes asking nothing
+    mine["direct"] = {"commits": _own_commits(root, state["base"])}
+    factory.train.write_train(main, state)
+    code, closed, said = factory._sdlc(["close", num, *flags], main)
+    return _direct_closed(root, main, folder, state, code, closed, said)
+
+
+def _direct_closed(
+    root: Path, main: Path, folder: Path, state: dict, code: int, closed: dict | None, said: str
+) -> int:
+    """After a direct close: landed once the base holds its `Close` (`finished()`, the holds it
+    released reported); else `--check` read again: with no record nothing landed, so the mark goes
+    and the stop is recorded with `git pull --ff-only` as the way on (R12); with a record, or
+    none readable, the mark stays for close to settle (R11)."""
+    name, num = folder.name, folder.name.split("-")[0]
+    mine = state["changes"][name]
+    if close := closed_on_base(main, state, name):
+        finished(main, state, mine, close)
+        if closed is not None and (not code or closed.get("done")):
+            _report_released(main, name, closed)
+        return factory.emit({**(closed or {}), "change": name}, code)
+    why = "; ".join((closed or {}).get("refusals") or []) or said.strip()[-300:]
+    why = why or f"close exited {code}"
+    _, shown, _ = _close_check(main, num)
+    nothing = shown is not None and not shown.get("refusals") and shown.get("state") is None
+    if nothing and folder.is_dir():
+        mine.pop("direct", None)
+        factory.train.write_train(main, state)
+        return _close_stopped(root, folder, f"{why}. Nothing landed: run `git pull --ff-only` in "
+                              "the main checkout, then /sdlc-factory:land again")  # fmt: skip
+    return factory.emit({"change": name, "refusals": [why], "way_on": f"/sdlc:close {num}"}, 1)
+
+
+def _direct_resume(root: Path, folder: Path, state: dict) -> int | None:
+    """A change the train handed to a direct close, read again (686 R11), before `_pr_first()` and
+    `_close_guards()`: close's `direct` record finished by plain `close <NNN>`, with no second
+    push or question; no record, the mark cleared and None, so the step goes on as a first direct
+    close; an unreadable reading, the mark kept and a stop naming `/sdlc:close <NNN>`."""
+    name, num = folder.name, folder.name.split("-")[0]
+    main = factory.worktrees(root)[0][0] if factory.worktrees(root) else root
+    mine = state["changes"][name]
+    code, shown, said = _close_check(main, num)
+    stand = (shown or {}).get("state")
+    if shown is not None and stand is None and not shown.get("refusals"):
+        mine.pop("direct", None)
+        factory.train.write_train(main, state)
+        return None
+    if shown is None or stand != "direct":
+        why = (shown or {}).get("refusals") or [said.strip()[-300:] or f"--check exited {code}"]
+        return factory.emit({"change": name, "refusals": ["; ".join(why)],
+                             "way_on": f"/sdlc:close {num}"}, 1)  # fmt: skip
+    code, closed, said = factory._sdlc(["close", num], main)
+    return _direct_closed(root, main, folder, state, code, closed, said)
+
+
 # The trailer close writes on a `Close` it proposes (`closing.LANDED_VIA`), read here by
 # `factory._words()`, as `closing.proposed_entry()` reads it with `metrics.parse_trailers`.
 LANDED_VIA = "Sdlc-LandedVia"
@@ -3983,11 +4150,13 @@ def closed_on_base(main: Path, state: dict, name: str) -> str | None:
     worktree gone (R12, R16). A subject alone isn't enough (580 R10, nit 2026-12-25-25): the
     commit has one parent and `Sdlc-LandedVia: way=pr commits=<n>`, `n` the train's
     `proposed.commits` where that is recorded and not 0, the shape `closing.proposed_entry()`
-    checks on the remote's."""
+    checks on the remote's; for a change handed to a direct close (`direct`, 686 R8),
+    `way=direct`, as close writes it."""
     base, since = state["base"], state.get("expected")
     span = f"{since}..refs/heads/{base}" if since else f"refs/heads/{base}"
     lines = factory._git(main, "log", "--first-parent", "--format=%H %s", span) or ""
-    proposed = ((state.get("changes") or {}).get(name) or {}).get("proposed") or {}
+    mine = (state.get("changes") or {}).get(name) or {}
+    proposed, direct = mine.get("proposed") or {}, bool(mine.get("direct"))
     want = str(proposed.get("commits") or "")
     for line in lines.splitlines():
         sha, _, subject = line.partition(" ")
@@ -4003,23 +4172,27 @@ def closed_on_base(main: Path, state: dict, name: str) -> str | None:
                 continue
             fields = factory._words(rest)[1]
             count = fields.get("commits", "")
+            if direct and fields.get("way") == "direct":
+                return sha
             if fields.get("way") == "pr" and count.isdigit() and want in ("", "0", count):
                 return sha
     return None
 
 
 def finished(main: Path, state: dict, mine: dict, close: str) -> None:
-    """A proposed change GitHub merged and close finished, recorded `landed` at its merged `Close`
-    commit (R12). The train expects that commit as the base's tip only when the change's merged
-    commits sit right on the tip it expected before and nothing came after (R13), or only a move
-    of the register alone (`register_only()`); else the base moved under it, counted against
-    `[land] moves`, and every live change stacks and is gated again on the new tip, as
-    `_train_moved()` does, before the next is proposed."""
+    """A proposed change GitHub merged and close finished, or one a direct close landed (686 R8),
+    recorded `landed` at its `Close` commit (R12), the direct close's mark gone. The train expects
+    that commit as the base's tip only when the change's merged commits sit right on the tip it
+    expected before and nothing came after (R13), or only a move of the register alone
+    (`register_only()`); else the base moved under it, counted against `[land] moves`, and every
+    live change stacks and is gated again on the new tip, as `_train_moved()` does, before the
+    next is proposed."""
     base = state["base"]
     tip = factory._git(main, "rev-parse", f"refs/heads/{base}") or ""
-    k = int((mine.get("proposed") or {}).get("commits") or 0)
+    k = int((mine.get("proposed") or mine.get("direct") or {}).get("commits") or 0)
     on = factory._git(main, "rev-parse", f"{close}~{k + 1}") if k else None
     mine["landed"] = close
+    mine.pop("direct", None)
     live = [state["changes"][n] for n in factory.train.train_live(state)]
     if on and on == state["expected"] and (tip == close or register_only(main, close, tip, live)):
         if tip != close:

@@ -16973,6 +16973,7 @@ def cli_resolve(root: Path, args) -> int:
         metavar="NNN=<part>",
         help="with --begin: the impact the person gives a change",
     ),
+    arg("--way", choices=["direct"], help="with --begin: land each change directly (686)"),
 )
 def cli_train(root: Path, args) -> int:
     return train.cmd_train(
@@ -16986,6 +16987,7 @@ def cli_train(root: Path, args) -> int:
         args.impact,
         args.patch,
         args.aside,
+        args.way,
     )
 
 

@@ -25,6 +25,16 @@ finished as it merges (<base> fast-forwarded to the remote's, archived, its work
 removed); the plugin never merges a pull request, and <base> is never pushed`. The yes covers
 proposing, waiting and finishing each change, its deploy and cleanup included.
 
+**`yes, land directly`** is offered only where the base branch's `[git] direct` names a role the
+signed-in account holds (`land-check`'s `direct`, read by `sdlc.py pr-check`), and never on a clear
+batch. The dialog then holds `yes`, `yes, with a change`, `yes, land directly` and `show the
+details`, with `leave one out` typed. Its terms end `details`: `Or, on yes, land directly: …`. On
+that answer Step 3 begins the train with `--way direct` added: `train --begin <NNN…> --by person
+--way direct`, which begin refuses unless this question offered it for every change named and
+pr-check still does. Each change it didn't add then closes with no pull request, through `sdlc.py
+close <NNN> --way direct`, whose push of its `Close` to the remote's base is the one the answer
+approved; a change the marshal adds is proposed and waited on as on `yes`.
+
 ## The train's steps
 
 - **`close`**: `land <NNN> --close`, as `SKILL.md` says, up to the close: the change's own commits
@@ -34,7 +44,11 @@ proposing, waiting and finishing each change, its deploy and cleanup included.
   is never pushed. A remote base that moved since the gate stops it, with `git pull --ff-only` as
   the way on; the next run restacks and gates again, as for any move. A close that would ask about
   another deploy or cleanup than the yes named, or about a teammate's commits to fold, stops it for
-  `/sdlc:close <NNN>`, which asks.
+  `/sdlc:close <NNN>`, which asks. In a direct train it runs `sdlc.py close <NNN> --way direct`
+  instead, and the next change follows with no `wait`. One the remote refused, or that lost the race
+  for the base, stops with nothing landed, `git pull --ff-only` its way on; one stopped after its
+  push is finished by the next run, and `train --stop` leaves it for `/sdlc:close <NNN>` (its
+  `left_direct`). It never falls back to proposing.
 - **`wait`**: `land <NNN> --close` again, for the change waiting on its pull request. It reads the
   pull request once through `close --check` and writes nothing in the change's worktree. Once
   GitHub has merged it, `sdlc.py close <NNN>` finishes it (the base branch fast-forwarded to the

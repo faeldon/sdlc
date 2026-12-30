@@ -4008,42 +4008,54 @@ ROLE_TIMEOUT = 10.0  # seconds the role's read may take; past them nothing is of
 
 
 def _direct_offer(c: _Close) -> None:
-    """Whether `yes, land it directly` is offered, into `c.direct`: `{floor, role, offered, why}`,
-    or None with `[git] direct` unset. The key and `land` are read at the remote's base tip when
-    this repo holds it, else at the base branch here, never the change's own config or the main
-    checkout's file; the role through the tracker, now, never from a cache. Only for a change with
-    nothing proposed: one proposed finishes through its pull request."""
-    held = _held_here(c.main, c.tip)
-    ref, where = (c.tip, f"{c.remote}'s {c.trunk}") if held else (f"refs/heads/{c.trunk}", c.trunk)
-    at = sdlc._config_at(c.main, ref)
+    """Whether `yes, land it directly` is offered, into `c.direct`: `direct_reading()`'s, but for a
+    change already proposed, which finishes through its pull request."""
+    proposed = c.entry is not None
+    c.direct = direct_reading(
+        c.main, c.cfg, c.trunk, c.remote, c.tip,
+        f"{c.branch} is proposed already, so it finishes through its pull request" if proposed
+        else None,
+    )  # fmt: skip
+
+
+def direct_reading(
+    main: Path, cfg: dict, trunk: str, remote: str, tip: str | None, before: str | None = None
+) -> dict | None:
+    """Whether a direct landing is offered: `{floor, role, offered, why}`, or None with `[git]
+    direct` unset. The key and `land` are read at the remote's base tip, `tip`, when this repo
+    holds it, else at the base branch here, never a change's own config or the main checkout's
+    file; the role through the tracker, now, never from a cache. `before`, why nothing is offered
+    in place of reading the role. Close's `--check` and run (`_direct_offer()`) and `pr-check`
+    (686) read it alike."""
+    held = _held_here(main, tip)
+    ref, where = (tip, f"{remote}'s {trunk}") if held else (f"refs/heads/{trunk}", trunk)
+    at = sdlc._config_at(main, ref)
     if at is None:
-        c.direct = {"floor": None, "role": None, "offered": False,
-                    "why": f"{sdlc.HOST_DIR}/config.toml on {where} won't parse, so who may land "
-                           "directly can't be read"}  # fmt: skip
-        return
+        return {"floor": None, "role": None, "offered": False,
+                "why": f"{sdlc.HOST_DIR}/config.toml on {where} won't parse, so who may land "
+                       "directly can't be read"}  # fmt: skip
     floor = at["git"]["direct"]
     if floor is None:
-        c.direct = None
-        return
-    c.direct = {"floor": floor, "role": None, "offered": False, "why": None}
-    found = sdlc.tracker(c.main, c.cfg)
+        return None
+    direct = {"floor": floor, "role": None, "offered": False, "why": None}
+    found = sdlc.tracker(main, cfg)
     if at["git"]["land"] != "pr":
         why = f"{where} lands changes here, not through a pull request"
-    elif c.entry is not None:
-        why = f"{c.branch} is proposed already, so it finishes through its pull request"
+    elif before:
+        why = before
     elif not hasattr(found, "permission"):
         why = "the tracker can't read the account's role on the repo"
     else:
         read = found.permission(ROLE_TIMEOUT)
         role = read["role"] if read["role"] in sdlc.ROLES else None
-        c.direct["role"] = role
+        direct["role"] = role
         if role is None:
             why = f"the account's role on the repo couldn't be read: {read['why']}"
         elif sdlc.ROLES.index(role) < sdlc.ROLES.index(floor):
             why = f"the account's role on the repo is {role}, below {floor}, [git] direct's floor"
         else:
             why = None
-    c.direct.update(offered=why is None, why=why)
+    return {**direct, "offered": why is None, "why": why}
 
 
 def _direct_key(commands: dict, commit: str) -> str:
@@ -6136,19 +6148,26 @@ def _part_closed(main: Path, trunk: str) -> list[str]:
     return sorted({*(n for n in held if sdlc.DIR_RE.match(n)), *left})
 
 
-def _base_line(main: Path, trunk: str, remote: str) -> dict:
+def _base_line(main: Path, trunk: str, remote: str) -> tuple[dict, str | None]:
     """Whether the local base branch is where the remote's is, by `ls-remote`: nothing is
     fetched. A remote with no such branch yet says to push it there first (603 R6). A local base
     only behind is the one line marked `behind` (683 R9), which `land-check` lets through and
-    `train --begin` pulls first."""
+    `train --begin` pulls first. With it, the remote's tip, or None where it can't be read."""
     name = "base branch"
     made = _ask_remote(main, "ls-remote", remote, f"refs/heads/{trunk}")
     if made.returncode != 0:
-        return _found(name, None, f"{remote} couldn't be read: {made.stderr.strip()}")
+        return _found(name, None, f"{remote} couldn't be read: {made.stderr.strip()}"), None
     if not made.stdout.strip():
         first = f"`git push -u {remote} {trunk}`, so a pull request has a base to go into"
-        return _found(name, False, f"{remote} has no {trunk} yet: push it there first, {first}")
+        said = f"{remote} has no {trunk} yet: push it there first, {first}"
+        return _found(name, False, said), None
     theirs, ours = made.stdout.split()[0], sdlc._git(main, "rev-parse", trunk)
+    return _base_said(main, trunk, remote, theirs, ours), theirs
+
+
+def _base_said(main: Path, trunk: str, remote: str, theirs: str, ours: str | None) -> dict:
+    """`_base_line()`'s line once the remote's tip, `theirs`, is read."""
+    name = "base branch"
     if theirs == ours:
         return _found(name, True, "")
     since = theirs if _held_here(main, theirs) else f"refs/remotes/{remote}/{trunk}"
@@ -6227,6 +6246,8 @@ def cmd_pr_check(root: Path, setup: bool = False) -> int:
     """What a repo needs before `[git] land = "pr"` (527 R29), each `met`, `unmet` or `unknown`
     with what to do; then `advice`, what only helps. It reads the remote and GitHub, and changes
     nothing in either or here. Exit 1 when a prerequisite is unmet, whatever the advice says.
+    `direct`, whether a direct landing is offered (`direct_reading()`, close's own reading), or
+    null with `[git] direct` unset or the base landing here (686 R1): it changes neither.
 
     With `setup`, the evidence for setup's landing question as well (603 R5): `facts`
     (`_land_facts()`), `recommend` and `recommend_why` (`land_advice()`), and `assumed`. With no
@@ -6255,10 +6276,11 @@ def cmd_pr_check(root: Path, setup: bool = False) -> int:
              for name, entry in sorted(sdlc.deploy_record(main).items())]  # fmt: skip
     signed = allows.get("signed_in")
     stands = sdlc.backend_problem(cfg)
+    tip = None
     if based:
         base = _found("base branch", False, based)
     elif here:
-        base = _base_line(main, trunk, remote)
+        base, tip = _base_line(main, trunk, remote)
     else:
         base = _found("base branch", None, f"there is no remote {remote!r} to compare it with")
     required = [
@@ -6298,6 +6320,10 @@ def cmd_pr_check(root: Path, setup: bool = False) -> int:
         _found("land_deploy", None if cfg["commands"]["land_deploy"] else True, twice),
     ]
     report = {"land": cfg["git"]["land"], "prerequisites": required, "advice": advice}
+    # Whether a direct landing is offered, as close's `--check` reads it, and only where close
+    # would go the pull request's way, by the base branch's committed `land` (686 R1).
+    through = trunk and not based and sdlc._base_land(main, cfg) == "pr"
+    report["direct"] = direct_reading(main, cfg, trunk, remote, tip) if through else None
     if setup:
         facts = _land_facts(found, trunk, away, target)
         recommend, because = land_advice(facts)

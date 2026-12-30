@@ -756,10 +756,13 @@ def cmd_train(
     impacts: list[str] | None = None,
     patch: str | None = None,
     aside: str | None = None,
+    way: str | None = None,
 ) -> int:
     """The landing train. `--begin <NNN…> --by auto|person` starts one over the named ready
     changes in `ready`'s order, refused while one is under way (R19), with the person's own
-    impact for any change (`--impact <NNN>=<part>`, `--by person` only, 275 R3), the base pulled
+    impact for any change (`--impact <NNN>=<part>`, `--by person` only, 275 R3), on the person's
+    `yes, land directly` with `--way direct`, each change then landed directly (`way_refusal()`,
+    686), the base pulled
     first where it lands through pull requests (`_begin_pull()`, 683): a change whose
     skills' cases gave a result the question never showed left out before any branch moves
     (`landing.cases_unseen()`, 632 R6), each far-behind one brought up (`_bring_up_behind()`), and
@@ -794,7 +797,7 @@ def cmd_train(
     nothing, but in the loop's own children (`TRAIN_RUN_ENV`). Each call keeps git's answers for
     itself alone (`factory.memo_call`, 310, 388 R1): each fact asked once, nothing kept past its
     return, and `--run`'s loop none at all (`factory.git_memo_off()`)."""
-    return _train_command(root, begin, by, eject, stop, run, cancel, impacts, patch, aside)
+    return _train_command(root, begin, by, eject, stop, run, cancel, impacts, patch, aside, way)
 
 
 def _train_command(
@@ -808,6 +811,7 @@ def _train_command(
     impacts: list[str] | None = None,
     patch: str | None = None,
     aside: str | None = None,
+    way: str | None = None,
 ) -> int:
     trees = factory.worktrees(root)
     main = trees[0][0] if trees else root
@@ -822,8 +826,10 @@ def _train_command(
         return factory.emit({"under_way": factory.read_train(main) is not None, "running": True})
     if run:
         return _train_run(main)
+    if way and not begin:
+        return factory.emit({"refusals": ["--way goes with --begin alone"]}, 1)
     if begin:
-        return _train_begin(main, cfg, begin, by, impacts)
+        return _train_begin(main, cfg, begin, by, impacts, way)
     state = factory.read_train(main)
     if state is None:
         if eject or stop or patch or aside:
@@ -846,6 +852,7 @@ def _train_begin(
     idents: list[str],
     by: str | None,
     impacts: list[str] | None = None,
+    way: str | None = None,
 ) -> int:
     if why := factory.by_refusal(main, by):
         return factory.emit({"refusals": [why]}, 1)
@@ -858,12 +865,20 @@ def _train_begin(
         return factory.emit({"refusals": [why]}, 1)
     if by not in factory.BY_VALUES:
         return factory.emit({"refusals": ["train --begin needs --by auto|person|autopilot"]}, 1)
+    if way and (why := way_refusal(main, idents, by)):
+        return factory.emit({"refusals": [why]}, 1)
     # Where the base branch lands through pull requests, the base pulled (683), then what it
     # needs first (555 R2); the tip below is read after the pull, so it is never a move.
     pull = _begin_pull(main) if factory.landing.through_pr(main) else None
     pulls = [pull] if pull and (pull.get("state") == "pulled" or pull.get("why")) else []
-    if refused := factory.landing.pr_refusals(main, pull=pull):
+    refused, _, direct = factory.landing._pr_reading(main, pull=pull)
+    if refused:
         return factory.emit({"refusals": refused, "pull": pulls}, 1)
+    if way and not (direct or {}).get("offered"):
+        why = (direct or {}).get("why") or f"[git] direct isn't set on {factory._base(main)}"
+        said = (f"--way direct: a direct landing isn't offered now: {why}. Nothing moved: ask "
+                "again (/sdlc-factory:land), whose plain yes proposes each change")  # fmt: skip
+        return factory.emit({"refusals": [said], "pull": pulls}, 1)
     base = factory._base(main)
     if base is None:
         return factory.emit(
@@ -903,6 +918,9 @@ def _train_begin(
                         "cleanup": factory.landing.base_cleanup(main)},
         "began": factory._utc_now(),
     }  # fmt: skip
+    if way:
+        # Each change it doesn't add then lands directly (686 R7, R8).
+        state["way"] = way
     # A change whose cases gave a result the question never showed is left out before any branch
     # moves (632 R6): the yes approved running them, never a result nobody read.
     shown, ways = factory.landing.read_shown(main)[0], {}
@@ -957,6 +975,33 @@ def _train_begin(
     if problems := _record_left_out(state, left, ways):
         out["problems"] = problems
     return factory.emit(out)
+
+
+def way_refusal(main: Path, idents: list[str], by: str) -> str | None:
+    """Why `--begin --way direct` may not begin, read before the base is pulled or the state
+    written (686 R6), or None: only on a person's `yes, land directly`, so never `--by auto` or
+    `autopilot`, never in an agent's session (D6), whatever `LAND_SHOWN` holds, as
+    `landing.asking_refusal()` refuses one, only where the base lands through pull requests, and
+    only for changes the question `land-check --asking` recorded (`LAND_SHOWN`) offered it for.
+    pr-check's offer is read again after the pull."""
+    if by != "person":
+        return (f"--way direct lands on a person's `{factory.landing.DIRECT_LAND_ANSWER}`: a "
+                f"batch begun --by {by} is proposed")  # fmt: skip
+    if os.environ.get(factory.AGENT_SESSION_ENV):
+        return ("--way direct lands on a person's answer, never in an agent's session: "
+                f"{factory.AGENT_SESSION_ENV} is set")  # fmt: skip
+    if not factory.landing.through_pr(main):
+        return ("--way direct lands a batch directly where the base branch lands through pull "
+                "requests, and it lands here: begin without --way")  # fmt: skip
+    record = factory.landing.read_shown(main)[0] or {}
+    asked = record.get("batch") or []
+    if record.get("direct") is not True or not all(
+        any(factory.names_change(n, i) for n in asked) for i in idents
+    ):
+        return (f"--way direct follows a landing question that offered "
+                f"`{factory.landing.DIRECT_LAND_ANSWER}` for each change named, and the one "
+                "recorded didn't: ask again (/sdlc-factory:land)")  # fmt: skip
+    return None
 
 
 def _begin_pull(main: Path) -> dict:
@@ -1230,6 +1275,18 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
             f"{name}'s worktree is gone while it waits on #{mine['proposed'].get('number')}, and "
             f"{base} has no Close {name} that close proposed: /sdlc:close {name.split('-')[0]} by "
             "hand"
+        )
+    # A change handed to a direct close whose worktree is gone: close finished it before the
+    # train heard, or the person did (686 R11). Any other is `land --close`'s to settle.
+    for name in [n for n in train_live(state) if state["changes"][n].get("direct")]:
+        if name in trees:
+            continue
+        if close := factory.landing.closed_on_base(main, state, name):
+            factory.landing.finished(main, state, state["changes"][name], close)
+            continue
+        return stopping(
+            f"{name}'s worktree is gone while a direct close of it was under way, and {base} has "
+            f"no Close {name} that close landed: /sdlc:close {name.split('-')[0]} by hand"
         )
     live = train_live(state)
     if not live:
@@ -2635,6 +2692,12 @@ def _train_eject(main: Path, state: dict, ident: str) -> int:
                f"back: train --stop leaves it as it is, and /sdlc:close {num} finishes it once "
                "GitHub merges it")  # fmt: skip
         return factory.emit({"refusals": [why]}, 1)
+    if name is not None and name in train_live(state) and state["changes"][name].get("direct"):
+        # Handed to a direct close (686 R13): its `Close` may be on the remote already.
+        num = name.split("-")[0]
+        why = (f"{name} was handed to a direct close, which no ejection can take back: train "
+               f"--stop leaves it as it is, and /sdlc:close {num} settles it")  # fmt: skip
+        return factory.emit({"refusals": [why]}, 1)
     if name is None or name not in train_live(state):
         return factory.emit({"refusals": [f"{ident} isn't a live change of the train"]}, 1)
     mine = state["changes"][name]
@@ -2720,7 +2783,10 @@ def _amend_left(tree: Path, folder: Path, edits: dict | None) -> str | None:
 def _train_stop(main: Path, state: dict) -> int:
     reason = state.get("stop_reason") or "the train was stopped"
     put_back, problems = [], []
-    for name in train_live(state):
+    # A change handed to a direct close is left as it is, out of the train, for close's own record
+    # to settle (686 R13).
+    handed = [n for n in train_live(state) if state["changes"][n].get("direct")]
+    for name in [n for n in train_live(state) if n not in handed]:
         mine = state["changes"][name]
         tree = Path(mine["worktree"] or "")
         if not tree.is_dir():
@@ -2754,8 +2820,12 @@ def _train_stop(main: Path, state: dict) -> int:
         for n in state["order"] if factory.run_records.member_state(state, n) == "proposed"
     ]  # fmt: skip
     write_train(main, None)
-    return factory.emit({"state": "stopped", "reason": reason, "put_back": put_back,
-                         "left_proposed": left, "problems": problems})  # fmt: skip
+    out = {"state": "stopped", "reason": reason, "put_back": put_back, "left_proposed": left,
+           "problems": problems}  # fmt: skip
+    if handed:
+        out["left_direct"] = [{"change": n, "way_on": f"/sdlc:close {n.split('-')[0]}"}
+                              for n in handed]  # fmt: skip
+    return factory.emit(out)
 
 
 # ---------------------------------------------------------------- the marshal (596)
