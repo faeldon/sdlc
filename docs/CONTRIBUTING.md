@@ -578,9 +578,11 @@ agent wrote it: no `Co-Authored-By` naming Claude, no session links (`AGENTS.md`
 | `scripts/pull_review.py` | a teammate's pull request read into the git common dir, its drafted review rendered, and posted once, for `/sdlc:review-pr`; loaded by `sdlc.py` like `closing.py`; its docstring is the contract |
 | `scripts/register_file.py` | the register kept as a file, `.sdlc/work/inbox.md`: the one code in `scripts/` that reads or writes it (the factory's scripts have their own readers, and a train's `drop_entries()` edits it), and one of the two backends of `sdlc.py`'s `register_of()`, with `register_github.py`; loaded by `sdlc.py` like `closing.py`; its docstring is the contract the other keeps |
 | `scripts/register_github.py` | the register kept as GitHub issues (558), the second backend of `register_of()`, chosen where the base branch sets `[register] backend = "issues"` with the GitHub tracker: each entry a comment on a holder issue, read as untrusted, its reads cached in `sdlc-register.json` and its writes recorded in `sdlc-register-sends.json`, both in the git common dir; loaded by `sdlc.py` like `closing.py`; its docstring is its contract |
+| `scripts/board.py` | the board, loaded by `sdlc.py` like `closing.py`, only when `board` runs |
 | `scripts/trackers/` | one module per tracker, loaded by path only when `archive.target` names it |
-| `scripts/metrics.py` | what a change cost, measured at close |
-| `scripts/indicators.py` | what the retrospective's architecture pass counts, from git's output |
+| `scripts/metrics.py` | what a change cost, measured at close; pure: no subprocess and no import of `sdlc.py` |
+| `scripts/indicators.py` | what the retrospective's architecture pass counts, from git's output; pure, as `metrics.py` is |
+| `scripts/run_records.py` | the one reader of a factory run's records and the lifecycle tables, loaded by both `sdlc.py` and `factory.py`; pure, as `metrics.py` is |
 | `docs/RETRO-SCORECARD.md` | the framework `/sdlc:retro` reports against: its pillars, what each metric means and where it comes from; a reference, read by nothing |
 | `templates/` | the shape of a file the plugin writes itself, each time it creates or rewrites one (the change artifacts, direction doc, issue, `inbox.md`, `notes.md`); a host overrides one in `.sdlc/templates/`; one shape, see `AGENTS.md` |
 | `guide/` | the process and review guides, read in place from the plugin and never copied; a host's `.sdlc/SDLC.md` and `REVIEW.md` hold only its answers to them; one shape, see `AGENTS.md` |

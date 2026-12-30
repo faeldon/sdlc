@@ -629,7 +629,10 @@ def _register_history(home: Path, cfg: dict, since: dict | None) -> dict:
     issues span's start, or None with `why` it couldn't be (a span whose config can't stand, or
     GitHub unreadable); `edge`, the window's start as an instant; and, where `[git] land` is
     `"pr"`, `drops`, every change dropped with no commit (`_issue_drops()`, R14), or [] with
-    `drops_why`. A file register landing locally reads nothing from GitHub (R2)."""
+    `drops_why`. A file register landing locally reads nothing from GitHub (R2). The register's
+    history is read span by span from where it was, git for a file and GitHub's marks for issues,
+    and drops through a pull request back from their issues; an unreadable GitHub nulls what
+    needed it, never zeroes it."""
 
     def read() -> dict:
         spans, switched = _spans(home, cfg, since)
@@ -3601,9 +3604,10 @@ def _indicators_text(host: list[dict] | None) -> str:
 
 # ---------------------------------------------------------------- the Tests section (674)
 
-# The test times `sdlc.py retro`'s JSON run keeps for the report to render (674 R6): aggregates
-# alone, in the git common dir, state like the CI cache, never in a tree. Its `day` is what keeps
-# an old one out of a later report, so it is never removed.
+# The test times `sdlc.py retro`'s JSON run keeps for the report to render, never run again (674
+# R6), the host's `retro.test_times` having run once in `_evidence()`: aggregates
+# alone, in the git common dir, never in a tree: a write with no WAIT, state like the main lock.
+# Its `day` is what keeps an old one out of a later report, so it is never removed.
 TESTS_READING = "sdlc-retro-tests.json"
 TESTS_VERSION = 1
 # The Tests table's header line, which the next retrospective reads back (`_last_rows()`).

@@ -356,12 +356,14 @@ def test_the_build_skill_says_docs_joins_on_its_own() -> None:
     assert "`docs`, which joins on its own" in _read("plugins/factory/skills/build/SKILL.md")
 
 
-def test_agents_md_names_every_core_agent() -> None:
-    """R12.6: each `agents/*.md` as `sdlc:<stem>`."""
-    text = _read("AGENTS.md")
+def test_the_reference_names_every_core_agent() -> None:
+    """R12.6: REFERENCE.md names each `agents/*.md` as `sdlc:<stem>` (695: AGENTS.md, which listed
+    them, points there and to `agents/`)."""
+    text = _read("docs/REFERENCE.md")
     stems = [p.stem for p in sorted((ROOT / "agents").glob("*.md"))]
     assert "docs" in stems and [s for s in stems if f"sdlc:{s}" not in text] == []
-    assert "four more core agents, `sdlc:security`, `sdlc:docs`, `sdlc:ui` and `sdlc:ux`" in text
+    agents = " ".join(_read("AGENTS.md").split())
+    assert "Every core agent, one `agents/*.md` each and named in REFERENCE.md" in agents
 
 
 def _tree_path(path: str) -> re.Pattern:

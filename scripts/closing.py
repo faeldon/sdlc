@@ -2427,7 +2427,8 @@ def pull_base(main: Path, cfg: dict) -> dict | None:
     those the remote lacks; for `left` those the remote has beyond the local base), `why` for
     `ahead` and `left`, and `command`, the hand command where there is one.
 
-    One of the writes made before a WAIT, by a named exception: the local base moves only
+    For `new`, `base`, `resolve` and `pull-base`, a write before its WAIT, by a named exception
+    (a landing's, after its yes, is inside its approval): the local base moves only
     forward, only to what the remote already holds, only from a main checkout that has it out with
     no uncommitted tracked change, by `merge --ff-only` (`_ff_base()`, close's own). It decides
     nothing a yes hasn't seen: every landing brings the same commits in, and nothing of the

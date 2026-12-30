@@ -62,6 +62,8 @@ from pathlib import Path
 sdlc = None  # sdlc.py's own names, bound by sdlc.py right after it loads this file
 
 
+# The review's workspace in the git common dir: a write before its WAIT, by a named exception,
+# since only the review the WAIT showed is posted.
 REVIEW_DIR = "sdlc-review"
 REVIEW_REFS = "refs/sdlc/review"
 REVIEW_RECORD = "sdlc-reviews.json"

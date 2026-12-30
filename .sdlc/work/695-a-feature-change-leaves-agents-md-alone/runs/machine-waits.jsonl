@@ -1,0 +1,5 @@
+{"step": "command", "kind": "agent", "since": "2026-12-30T16:22:10Z", "until": "2026-12-30T16:25:11Z", "pool": 181.1, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-30T16:25:30Z", "until": "2026-12-30T16:25:35Z", "pool": 5.0, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-30T16:28:09Z", "until": "2026-12-30T16:30:40Z", "pool": 151.0, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2026-12-30T16:32:57Z", "until": "2026-12-30T16:37:48Z", "pool": 251.2, "memory": 40.6, "took": true}
+{"step": "remote-gate", "kind": "agent", "since": "2026-12-30T17:19:55Z", "until": "2026-12-30T17:20:30Z", "pool": 35.1, "memory": 0.0, "took": true}

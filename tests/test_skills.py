@@ -1057,7 +1057,25 @@ def test_only_the_named_steps_push() -> None:
     `_leave_proposal()` deletes, once it has read `git.push`; and by retro-commit and setup-commit
     (554), of `sdlc-retro-<date>` or `sdlc-setup-<date>` alone. `_push()` is called too by
     `_push_direct()` (682), of a direct landing's `Close` to the base branch alone, whatever
-    `git.push` says, behind close's own answer. Ship never pushes."""
+    `git.push` says, behind close's own answer. Ship never pushes.
+
+    The callers, as AGENTS.md listed them before 695 left the list here: `_push()`, never forced,
+    is called only by `cmd_publish`, and through `_push_plan()` by `cmd_close`, `cmd_release` and,
+    for the tags of a release its pull request landed, release's `_push_tags()`, so each pushes
+    only when `git.push` names it, behind the question it already asks; and by `_push_direct()`,
+    called only by `_land_direct()`, which pushes a direct landing's `Close` to `refs/heads/<base>`
+    alone whatever `git.push` says, behind close's own answer `yes, land it directly` (682), or a
+    factory train's `yes, land directly`, which approves one such push for each change in its
+    batch (686). `_push_change()`, the one forced push, is called only for what lands, or was
+    proposed, through a pull request: by close's `_propose()`, for the change's own branch alone,
+    and by release's `_propose_release()` and `_drop_release_branch()`, for `sdlc-release` alone,
+    which the second deletes: once a release has merged, or, in the local release made after its
+    pull request was closed unmerged (`_leave_proposal()`), when `git.push` names release and the
+    question named the deletion; and by `_push_record()` and `_drop_record_branch()`, for a
+    retrospective's, a setup refresh's or a register move's own branch alone (`RECORD_BRANCH_RE`),
+    which the second deletes once merged, or as a new one replaces one closed unmerged, only while
+    it holds the commit pushed there. Each names in its lease the exact commit expected there, and
+    the base branch is always refused."""
     for skill in SKILLS:
         rules = [r for r in _bash_rules(skill) if "push" in r]
         pushes = [c for c in _block_commands(_skill_text(skill)) if "git push" in c]

@@ -1011,7 +1011,8 @@ def land_blocks(batch: list[dict]) -> list[str]:
 
 # What the landing last showed, by change, and the text its last question's preview names (510):
 # the factory's own state in the git common dir, read here alone, written only by `land-check
-# --asking` (`write_shown()`), never committed. A way to read the terms, never the terms.
+# --asking` (`write_shown()`), never committed: a write with no WAIT, state like the main lock. A
+# way to read the terms, never the terms.
 LAND_SHOWN = "sdlc-factory-land-shown.json"
 LAND_SHOWN_TEXT = "sdlc-factory-land-shown.md"
 SHOWN_CHANGED = "What changed since each change's last landing question (its full terms below):"

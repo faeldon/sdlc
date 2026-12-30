@@ -411,8 +411,9 @@ def candidates(
 # The supervisor's draft of the run's order, in the main checkout's `.sdlc/reports/`, which
 # ignores itself (`preview()` makes it so before the file is written, 520): written by the skill's
 # session before the WAIT, shown in `shown`, fixed into the state by `--begin` by the hash the
-# person was shown, then removed. A literal, since `factory` is unbound while this file loads;
-# `test_the_ranking_reads_in_several_shapes` pins it to `run_records.REPORTS`.
+# person was shown, then removed: a write before its WAIT, by a named exception. A literal, since
+# `factory` is unbound while this file loads; `test_the_ranking_reads_in_several_shapes` pins it
+# to `run_records.REPORTS`.
 RANKING_FILE = Path(".sdlc") / "reports" / "autopilot-ranking.md"
 RANK_NUMBER_RE = re.compile(r"^\s*(\d+)\s*[.)]\s+(.*)$")
 RANK_BULLET_RE = re.compile(r"^\s*(?:[-*+]\s+)?(.*)$")

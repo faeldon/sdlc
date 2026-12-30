@@ -1667,17 +1667,19 @@ def test_build_skill_opens_a_group_and_reports_its_setup() -> None:
 
 @pytest.mark.portable
 def test_seed_commands_are_documented() -> None:
-    """R16: AGENTS.md names the seed draft folder among the writes before a WAIT, and the factory
-    README names both commands and the folder."""
+    """R16: the seed draft folder says it is a write before its WAIT (695: in `cmd_seed()`'s
+    docstring, where AGENTS.md's list pointed), and the factory README names both commands, the
+    folder and the seed path."""
     agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
     readme = (ROOT / "plugins" / "factory" / "README.md").read_text(encoding="utf-8")
-    assert ".sdlc/reports/seeds/" in agents and "open-seed" in agents
+    seed = " ".join(factory.cmd_seed.__doc__.split())
+    assert ".sdlc/reports/seeds/" in seed and "a write before its WAIT" in seed, seed
     for word in ("`seed`", "`open-seed`", ".sdlc/reports/seeds/"):
         assert word in readme, word
     factory_paragraph = agents.split("**The factory: `plugins/factory/`.**", 1)[1].split("\n\n")[0]
     for word in ("worktree_setup", "open-seed"):
         assert word in factory_paragraph, f"285 R14: {word}"
-    assert "/sdlc-factory:build <register id> …" in agents
+    assert "/sdlc-factory:build <register id> …" in readme
     assert not factory.re.search(r"worktree_setup`, goes through", readme), "285 R14"
     reference = (ROOT / "docs" / "REFERENCE.md").read_text(encoding="utf-8")
     setup = next(ln for ln in reference.splitlines() if ln.startswith("worktree_setup ="))

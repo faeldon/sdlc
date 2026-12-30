@@ -94,6 +94,8 @@ from pathlib import Path
 # Bound by `sdlc.py` right after it loads this file.
 sdlc = None
 
+# The issues register's reading (558): a write with no WAIT, state like the main lock, in the git
+# common dir, dirtying no checkout.
 REGISTER_CACHE = "sdlc-register.json"
 REGISTER_SENDS = "sdlc-register-sends.json"
 REGISTER_EVERY = 300  # seconds a reading serves the readers that only show

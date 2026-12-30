@@ -42,6 +42,8 @@ from pathlib import Path
 sdlc = None  # sdlc.py's own names, bound by sdlc.py right after it loads this file
 
 
+# The update check's answer: a write with no WAIT, state like the main lock, in the git common
+# dir, dirtying no checkout.
 UPDATE_CACHE = "sdlc-update.json"
 UPDATE_EVERY = 24 * 3600  # seconds between two network checks
 RELEASE_TAG_RE = re.compile(r"^refs/tags/v?(\d+\.\d+\.\d+)$")

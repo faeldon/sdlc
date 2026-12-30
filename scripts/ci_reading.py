@@ -37,6 +37,8 @@ from pathlib import Path
 sdlc = None  # sdlc.py's own names, bound by sdlc.py right after it loads this file
 
 
+# The base branch's CI reading: a write with no WAIT, state like the main lock, in the git common
+# dir, dirtying no checkout.
 CI_CACHE = "sdlc-ci.json"
 CI_EVERY = 600  # seconds a reading serves `status`
 CI_FRESH = 60  # seconds a reading serves ship's preflight and question, one landing's worth

@@ -2700,8 +2700,8 @@ def cmd_start(root: Path, ident: str, purpose: str, model: str | None = None) ->
     answers now is the answer, and a cause that clears later starts nothing. A hold whose only
     reason is that it still waits on its changes (`only_waiting()`) is left unspent, so
     it still starts by itself once they land (421). Never under autopilot, which asks nothing.
-    Spending it is a write before the build question's WAIT, by a named exception: it only takes
-    the earlier yes away.
+    Spending it, before the build question, is a write before its WAIT, by a named exception: it
+    only takes the earlier yes away.
     `model` `fable` shows the run with the builder on Fable (454 R8), recorded by `fable` after the
     yes, never here. A build that may start gives `notes`, the design notes' absolute
     path in this checkout (`run_records.CHANGE_NOTES`), whether they exist and their lines,
@@ -10410,7 +10410,12 @@ def _claude(
     its whole life (355 R11), so a builder's own runs leave room for the steps beside it, and
     that weight in `MACHINE_HELD` (R7), so a `check` it runs counts it. Either way `--by
     autopilot` and a train's in-loop steps stay the loops' alone, whatever a session runs with
-    its `Bash`."""
+    its `Bash`.
+
+    The one way the factory starts a `claude` session, reached from `agent`, which calls
+    `cmd_seed_spec()` for a seed's spec draft and `cmd_autopilot_agent()` for autopilot's
+    sessions; the only other runs of `claude` are the read-only `claude --version` and `sweep`'s
+    `claude agents --json` (`live_sessions()`)."""
     slots = load_config(cwd)[0]["machine"]["slots"]
     plan = AGENT_HOLD.get("commands")
     log = prefix = hook = stages = None
@@ -13331,7 +13336,8 @@ def cmd_fresh(root: Path, ident: str) -> int:
     real conflict is aborted (`resolve --abort`), left for the person: no agent runs before the
     run's yes. Its `pull` is the report of the local base pulled from the remote's that those
     commands made first (681), null for a held change, which runs neither, or a repo with no
-    remote: the factory itself makes no network call."""
+    remote: the factory itself makes no network call. Before a run's question, a write before its
+    WAIT, by a named exception: it moves only the change's own branch, with the undo."""
     out: dict = {"change": None, "state": "refused", **behind_base(root), "from": None}
     out.update(head=None, undo=None, pull=None, refusals=[])
     out["from"] = out["head"] = _git(root, "rev-parse", "--short", "HEAD")
@@ -14605,10 +14611,10 @@ def cmd_seed(
     `without_spike` goes on past it (R6). With the register on GitHub issues, where no spike runs,
     each is a warning instead (R7).
 
-    The seed path's writes before its WAIT, by a named exception: the folder, which ignores
-    itself, takes the group's intent, its notes, a Tier 2's spec (the spec-writer's run) and the
-    hashes of what the question shows, and nothing makes a branch, worktree, issue, commit or
-    number or runs a host command until `open-seed` runs after the yes (`cmd_open_seed()`)."""
+    The seed path's folder is a write before its WAIT, by a named exception: the folder, which
+    ignores itself, takes the group's intent, its notes, a Tier 2's spec (the spec-writer's run)
+    and the hashes of what the question shows, and nothing makes a branch, worktree, issue, commit
+    or number or runs a host command until `open-seed` runs after the yes (`cmd_open_seed()`)."""
     main = main_checkout(root)
     ids = list(dict.fromkeys([ids] if isinstance(ids, str) else ids))
     ident = ids[0]
@@ -16104,10 +16110,11 @@ def cmd_spike(root: Path, seed: str, mode: str | None, discard: bool = False) ->
     `discard` appends nothing (`_spike_end()`). It starts no process but git and `sdlc.py`, and
     the check under `check` alone, and never edits the register.
 
-    A named write before the WAIT, `begin`'s worktree, branch and `state.json` (with `question`'s
-    `shown` in the same ignored folder): a checkout of the base branch as it is, ignored, holding
-    nothing the question approves, and removed on every way out, a no included; it decides
-    nothing the yes hasn't seen. The one write that persists in prose, the notes, waits for it."""
+    `begin`'s worktree, branch and `state.json` are a write before its WAIT, by a named exception
+    (with `question`'s `shown` in the same ignored folder): a checkout of the base branch as it
+    is, ignored, holding nothing the question approves, and removed on every way out, a no
+    included; it decides nothing the yes hasn't seen. The one write that persists in prose, the
+    notes, waits for it."""
     main = main_checkout(root)
     if mode == "begin":
         return _spike_begin(root, main, seed)

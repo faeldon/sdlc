@@ -14,6 +14,20 @@ any other is refused (`_sort_fixups()`). It pushes only through `closing.py`'s t
 change's own branch, forced with a lease, by `_propose()` through `_push_change()`, and a direct
 landing's `Close` to the base branch by `_push_direct()` through `_push()`.
 
+A later run, by `run_records.proposal_state()`, waits, brings the branch up to date, or finishes
+it once GitHub merged it by rebase, committing and pushing nothing. While it waits, the `Close`
+commit is only on the remote branch and under `PROPOSED_REF`, never on the local branch, whose
+folder every reader needs; `PROPOSALS` says how far close got, and close decides from it and its
+own reading alone, while `status` and the board also say what GitHub says now (`proposal_said()`,
+a reading close never names). `sdlc.py checkout` rebuilds that record on another machine
+(`cmd_checkout()`). One yes covers the later runs unless what it named changed (`_covered()`,
+`_question()`). A factory train proposes this way, one change at a time (`landing._pr_propose()`).
+Where the base branch's `[git] direct` names a role the account holds, close also offers `yes,
+land it directly` (682, `_land_direct()`): its `Close` recorded as `direct` in `PROPOSALS`, pushed
+unforced to the base branch, then finished as a merged one is. A train begun on the landing's
+`yes, land directly` closes each change it didn't add through that way instead (686,
+`landing._direct_close()`), handing close the key its `--check` printed.
+
 `sdlc.py` loads this file by path and binds `sdlc` here to a live view of its own names right
 after, as it does `closing.py`; what this code shares with close is read as `sdlc.closing.<name>`,
 so the main lock stays one module's state and a test's stand-in reaches it; `tests/test_modules.py`

@@ -45,6 +45,8 @@ from pathlib import Path
 sdlc = None  # sdlc.py's own names, bound by sdlc.py right after it loads this file
 
 
+# The person's words, written by `/sdlc:bug` before it asks: a write before its WAIT, by a named
+# exception, since `--send` files only the body the WAIT showed.
 UPSTREAM_INPUT = "sdlc-upstream-input.md"
 UPSTREAM_RECORD = "sdlc-upstream.json"
 # The input's sections the body may hold, in the order the person tells them.

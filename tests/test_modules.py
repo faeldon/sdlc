@@ -912,12 +912,10 @@ def test_only_the_backend_opens_the_register_s_file() -> None:
 
 
 def test_the_docs_point_to_the_new_modules() -> None:
-    """312 R12: AGENTS.md's *Modules loaded by path* names the four modules, and AGENTS.md
-    names none of their functions but those `sdlc.py` calls into; CONTRIBUTING.md's Layout has a
-    row for each."""
+    """312 R12: CONTRIBUTING.md's Layout has a row for each module, and AGENTS.md names none of
+    their functions but those `sdlc.py` calls into (695: AGENTS.md no longer lists the modules,
+    and every module in `scripts/` has its Layout row, so a new one is on the map there)."""
     agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-    para = agents[agents.index("**Modules loaded by path.**") :]
-    para = para[: para.index("\n\n")]
     script = _tree(SDLC_PY)
     layout = (ROOT / "docs" / "CONTRIBUTING.md").read_text(encoding="utf-8")
     for modvar, path in (("updates", UPDATES_PY), ("ci_reading", CI_READING_PY),
@@ -925,11 +923,15 @@ def test_the_docs_point_to_the_new_modules() -> None:
                          ("pull_review", PULL_REVIEW_PY),
                          ("register_file", REGISTER_FILE_PY),
                          ("register_github", REGISTER_GITHUB_PY)):  # fmt: skip
-        assert path.name in para, f"*Modules loaded by path* doesn't name {path.name}"
         assert f"| `scripts/{path.name}` |" in layout, f"CONTRIBUTING.md has no row for {path.name}"
         functions = set(_functions(_tree(path))) - _reached(script, modvar)
         named = sorted(f for f in functions if re.search(rf"(?<![\w.]){re.escape(f)}\(\)", agents))
         assert not named, f"AGENTS.md names {named}: leave them to {path.name}'s docstring"
+    rowless = [
+        p.name for p in sorted((ROOT / "scripts").glob("*.py"))
+        if f"| `scripts/{p.name}` |" not in layout
+    ]  # fmt: skip
+    assert not rowless, f"CONTRIBUTING.md's Layout has no row for {rowless}"
 
 
 # The files a landing's code lives in, each held to the 100-line cap (690).
@@ -946,16 +948,11 @@ def _too_long(tree: ast.Module) -> dict[str, int]:
 
 
 def test_the_docs_point_to_the_landing_modules() -> None:
-    """690: AGENTS.md's *Modules loaded by path* names each landing module (726: `land_change.py`
-    too), and CONTRIBUTING.md's Layout has a row for each. AGENTS.md's push rules still name their
-    pushers, as `tests/test_skills.py` holds them, so the names aren't left to the docstrings
-    here."""
-    agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-    para = agents[agents.index("**Modules loaded by path.**") :]
-    para = para[: para.index("\n\n")]
+    """690: CONTRIBUTING.md's Layout has a row for each landing module (726: `land_change.py`
+    too); 695 left the names out of AGENTS.md, whose push rules point at `tests/test_skills.py`,
+    which holds the pushers."""
     layout = (ROOT / "docs" / "CONTRIBUTING.md").read_text(encoding="utf-8")
     for path in (LAND_CHANGE_PY, LAND_RELEASE_PY, LAND_RECORD_PY):
-        assert path.name in para, f"*Modules loaded by path* doesn't name {path.name}"
         assert f"| `scripts/{path.name}` |" in layout, f"CONTRIBUTING.md has no row for {path.name}"
 
 
@@ -1282,12 +1279,14 @@ def test_the_evidence_docstring_holds_the_rules() -> None:
 
 
 def test_the_docs_point_to_the_evidence_module() -> None:
-    """292 R10: the factory README and AGENTS.md name `evidence.py` and leave its rules to its
-    docstring: neither names a function it defines but `evidence_problems()`."""
+    """292 R10: the factory README names `evidence.py` (695: AGENTS.md points there), and both
+    leave its rules to its docstring: neither names a function it defines but
+    `evidence_problems()`."""
     functions = set(_functions(_tree(EVIDENCE_PY))) - {"evidence_problems"}
     for path in (ROOT / "plugins" / "factory" / "README.md", ROOT / "AGENTS.md"):
         text = path.read_text(encoding="utf-8")
-        assert "evidence.py" in text, f"{path.name} doesn't name evidence.py"
+        if path.name == "README.md":  # 695: AGENTS.md points at the README's Mechanism
+            assert "evidence.py" in text, f"{path.name} doesn't name evidence.py"
         named = sorted(f for f in functions if re.search(rf"(?<![\w.]){re.escape(f)}\(\)", text))
         assert not named, f"{path.name} names {named}: leave them to evidence.py's docstring"
 
@@ -1339,13 +1338,15 @@ def test_the_parking_docstring_holds_the_rules() -> None:
 
 
 def test_the_docs_point_to_the_parking_module() -> None:
-    """293 R12, 332 R10, 333 R9: the factory README and AGENTS.md name `parking.py`, `child_env()`
-    and `host_env()`, AGENTS.md `git_env()` too, and leave the park's rules to the module's
+    """293 R12, 332 R10, 333 R9: the factory README and AGENTS.md name `child_env()` and
+    `host_env()`, AGENTS.md `git_env()` too, the README `parking.py` (695: AGENTS.md points there),
+    and both leave the park's rules to the module's
     docstring: neither names a function it defines."""
     functions = set(_functions(_tree(PARKING_PY)))
     for path in (ROOT / "plugins" / "factory" / "README.md", ROOT / "AGENTS.md"):
         text = path.read_text(encoding="utf-8")
-        assert "parking.py" in text, f"{path.name} doesn't name parking.py"
+        if path.name == "README.md":  # 695: AGENTS.md points at the README's Mechanism
+            assert "parking.py" in text, f"{path.name} doesn't name parking.py"
         assert "child_env()" in text, f"{path.name} doesn't name child_env()"
         assert "host_env()" in text, f"{path.name} doesn't name host_env() (332 R10)"
         named = sorted(f for f in functions if re.search(rf"(?<![\w.]){re.escape(f)}\(\)", text))
@@ -1409,12 +1410,14 @@ def test_the_holding_docstring_holds_the_rules() -> None:
 
 
 def test_the_docs_point_to_the_holding_module() -> None:
-    """338 R9: the factory README and AGENTS.md name `holding.py` and leave the hold's rules to
-    its docstring: neither names a function it defines but `waits_on()` and `spend_hold()`."""
+    """338 R9: the factory README names `holding.py` (695: AGENTS.md points there), and both leave
+    the hold's rules to its docstring: neither names a function it defines but `waits_on()` and
+    `spend_hold()`."""
     functions = set(_functions(_tree(HOLDING_PY))) - {"waits_on", "spend_hold"}
     for path in (ROOT / "plugins" / "factory" / "README.md", ROOT / "AGENTS.md"):
         text = path.read_text(encoding="utf-8")
-        assert "holding.py" in text, f"{path.name} doesn't name holding.py"
+        if path.name == "README.md":  # 695: AGENTS.md points at the README's Mechanism
+            assert "holding.py" in text, f"{path.name} doesn't name holding.py"
         named = sorted(f for f in functions if re.search(rf"(?<![\w.]){re.escape(f)}\(\)", text))
         assert not named, f"{path.name} names {named}: leave them to holding.py's docstring"
 
@@ -1473,28 +1476,28 @@ MACHINE_DOC_NAMES = {
 
 
 def test_the_docs_point_to_the_machine_pool_module() -> None:
-    """491 R11: the factory README and AGENTS.md name `machine_pool.py` and leave the machine's
-    rules to its docstring: neither names a function it defines but the eight they named before."""
+    """491 R11: the factory README names `machine_pool.py` (695: AGENTS.md points there), and both
+    leave the machine's rules to its docstring: neither names a function it defines but the eight
+    they named before."""
     functions = set(_functions(_tree(MACHINE_PY))) - MACHINE_DOC_NAMES
     for path in (ROOT / "plugins" / "factory" / "README.md", ROOT / "AGENTS.md"):
         text = path.read_text(encoding="utf-8")
-        assert "machine_pool.py" in text, f"{path.name} doesn't name machine_pool.py"
+        if path.name == "README.md":  # 695: AGENTS.md points at the README's Mechanism
+            assert "machine_pool.py" in text, f"{path.name} doesn't name machine_pool.py"
         named = sorted(f for f in functions if re.search(rf"(?<![\w.]){re.escape(f)}\(\)", text))
         assert not named, f"{path.name} names {named}: leave them to machine_pool.py's docstring"
 
 
 def test_the_docs_name_every_factory_module() -> None:
-    """507 R2: AGENTS.md names every module in `plugins/factory/scripts/`, and the factory README's
-    `## Mechanism` names each one too, with its docstring as its rules, so a new module is on the
-    map and in the README before it lands."""
-    agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    """507 R2: the factory README's `## Mechanism` names every module in `plugins/factory/scripts/`,
+    with its docstring as its rules, so a new module is in the README before it lands (695: and
+    AGENTS.md, which points there, no longer lists them)."""
     readme = (ROOT / "plugins" / "factory" / "README.md").read_text(encoding="utf-8")
     mechanism = readme.split("\n## Mechanism\n", 1)[1].split("\n## ", 1)[0]
     flat = " ".join(mechanism.split())
     modules = sorted((ROOT / "plugins" / "factory" / "scripts").glob("*.py"))
     assert len(modules) > 1, modules
     for path in modules:
-        assert path.name in agents, f"AGENTS.md doesn't name {path.name}"
         assert path.name in mechanism, f"the README's Mechanism doesn't name {path.name}"
     assert "Each docstring is its module's rules" in flat, "the README leaves no rule to them"
 
@@ -3256,25 +3259,79 @@ def test_autopilot_note_line_copy_matches(tmp_path) -> None:
     assert found == [("D3", "default", "50, one screen (a list)")], text
 
 
-def test_agents_md_names_every_state_write() -> None:
-    """245 R19: AGENTS.md names the ship marker among the writes made with no WAIT (251 R17: with
-    its review rounds)."""
-    agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-    for name in ("SHIP_MARKER", "UPDATE_CACHE", "CI_CACHE", "PR_CACHE", "REGISTER_CACHE"):
-        assert name in agents, name
-    updates = agents[agents.index("**Updates:") :]
-    updates = " ".join(updates[: updates.index("\n\n")].split())
-    assert "SHIP_MARKER" in updates and "six writes made with no WAIT" in updates
-    assert "five writes made with no WAIT" not in updates
-    # 558 R22: the register on GitHub issues' reading is the fifth.
-    assert "PR_CACHE" in updates and "REGISTER_CACHE" in updates
-    # 674 R12: the retrospective's test times reading is the sixth, and *Retrospectives* says so.
-    assert "TESTS_READING" in updates
-    retros = agents[agents.index("**Retrospectives:") :]
-    retros = " ".join(retros[: retros.index("\n\n")].split())
-    assert "TESTS_READING" in retros
-    # 251 R17: the marker also holds ship's review rounds, and a deep diff's blobs are said.
-    assert "review rounds" in updates and "hash-object -w" in updates
+def _said_of(path: Path, name: str) -> str:
+    """What the file at `path` says of its top-level `name`, its spaces squeezed: a function's
+    docstring, or the `#` lines right above a constant's assignment."""
+    for node in _tree(path).body:
+        if isinstance(node, ast.FunctionDef) and node.name == name:
+            return " ".join((ast.get_docstring(node) or "").split())
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == name for t in node.targets
+        ):
+            lines = _lines(path)[: node.lineno - 1]
+            above = []
+            while lines and lines[-1].lstrip().startswith("#"):
+                above.insert(0, lines.pop().lstrip()[1:])
+            return " ".join(" ".join(above).split())
+    raise AssertionError(f"{path.name} defines no {name}")
+
+
+# 695: the words AGENTS.md tells a reader to search for, in place of its lists, and where each of
+# today's holders is. A new one is added here and tagged in its own docstring or comment.
+BEFORE_WAIT = "a write before its WAIT, by a named exception"
+NO_WAIT = "a write with no WAIT, state like the main lock"
+WRITES_BEFORE_A_WAIT = (
+    (SDLC_PY, "cmd_base"),
+    (SDLC_PY, "cmd_resolve"),
+    (FACTORY_PY, "cmd_fresh"),
+    (CLOSING_PY, "pull_base"),
+    (SDLC_PY, "findings_entries"),
+    (UPSTREAM_PY, "UPSTREAM_INPUT"),
+    (PULL_REVIEW_PY, "REVIEW_DIR"),
+    (FACTORY_PY, "cmd_seed"),
+    (FACTORY_PY, "cmd_start"),
+    (AUTOPILOT_PY, "RANKING_FILE"),
+    (FACTORY_PY, "cmd_spike"),
+)
+WRITES_WITH_NO_WAIT = (
+    (UPDATES_PY, "UPDATE_CACHE"),
+    (CI_READING_PY, "CI_CACHE"),
+    (PR_READING_PY, "PR_CACHE"),
+    (SDLC_PY, "SHIP_MARKER"),
+    (SDLC_PY, "SHIP_ROUNDS"),
+    (REGISTER_GITHUB_PY, "REGISTER_CACHE"),
+    (ROOT / "scripts" / "retro.py", "TESTS_READING"),
+    (LANDING_PY, "LAND_SHOWN"),
+)
+
+
+def test_each_write_before_a_wait_says_so() -> None:
+    """695 (was 245 R19's AGENTS.md list): each write a skill makes before its WAIT says so in
+    the words AGENTS.md gives to search for, so `git grep` prints the list."""
+    missing = [
+        f"{path.name}: {name}"
+        for path, name in WRITES_BEFORE_A_WAIT
+        if BEFORE_WAIT not in _said_of(path, name)
+    ]
+    assert not missing, f"no {BEFORE_WAIT!r} in {missing}"
+    agents = " ".join((ROOT / "AGENTS.md").read_text(encoding="utf-8").split())
+    assert BEFORE_WAIT in agents, "AGENTS.md gives the words to search for"
+
+
+def test_each_write_with_no_wait_says_so() -> None:
+    """695 (was 245 R19, 251 R17, 558 R22, 674 R12 on AGENTS.md's list): each write made with no
+    WAIT at all says so beside its constant, the ship marker's review rounds and a deep diff's
+    blobs included, in the words AGENTS.md gives to search for."""
+    missing = [
+        f"{path.name}: {name}"
+        for path, name in WRITES_WITH_NO_WAIT
+        if NO_WAIT not in _said_of(path, name)
+    ]
+    assert not missing, f"no {NO_WAIT!r} in {missing}"
+    rounds = _said_of(SDLC_PY, "SHIP_ROUNDS")
+    assert "review rounds" in rounds and "hash-object -w" in rounds, rounds
+    agents = " ".join((ROOT / "AGENTS.md").read_text(encoding="utf-8").split())
+    assert NO_WAIT in agents, "AGENTS.md gives the words to search for"
 
 
 CORES_READS_HEADING = "### What sdlc reads and writes of the factory's"

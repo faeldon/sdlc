@@ -2492,7 +2492,8 @@ def ship_findings(entries: list[dict]) -> list[dict]:
 def findings_entries(folder: Path) -> dict:
     """A change's review findings, in file order, the ones still `open`, and what's wrong with its
     findings.md. Never raises: an unreadable or malformed file is a problem, and a section with
-    one is left out of the entries."""
+    one is left out of the entries. Ship writes the file, a write before its WAIT, by a named
+    exception: it records the reviews and decides nothing."""
     path = folder / FINDINGS
     out: dict = {"path": FINDINGS, "exists": path.is_file(), "entries": [], "open": [],
                  "fix": [], "fresh": None, "cases": None, "passes": dict.fromkeys(PASS_LINES),
@@ -4745,11 +4746,11 @@ def _findings_report(path: Path) -> dict:
 
 
 # A ship run by hand, step by step (245): `/sdlc:ship` passes `--shipping` to each script step it
-# runs, which writes the change's marker in the git common dir (`SHIP_MARKER`), state like the CI
-# cache, never in a tree, one file per change, so two ships never race on one. Its `step` is one
-# of `SHIP_STEPS`, in ship's order; `ship` removes it once it stamps the folder, and one an
-# interrupted ship left stops counting after `SHIP_STALE` seconds (`shipping_of()`). The factory
-# runs the same commands without the flag, so its runs write none.
+# runs, which writes the change's marker in the git common dir (`SHIP_MARKER`), never in a tree:
+# a write with no WAIT, state like the main lock, one file per change, so two ships never race.
+# Its `step` is one of `SHIP_STEPS`, in ship's order; `ship` removes it once it stamps the folder,
+# and one an interrupted ship left stops counting after `SHIP_STALE` seconds (`shipping_of()`).
+# The factory runs the same commands without the flag, so its runs write none.
 SHIP_MARKER = "sdlc-ship.{change}.json"
 SHIP_STEPS = ("rebase", "gate", "review", "asking")
 SHIP_STALE = 3 * 3600
@@ -8586,7 +8587,7 @@ def cmd_base(root: Path, ident: str | None) -> int:
     or refuse, as JSON. /sdlc:ship runs it at Step 0, so the gate and the review see what close
     will fast-forward.
 
-    One of the writes a skill makes before its WAIT, by a named exception (004's spec): it moves
+    Ship's, a write before its WAIT, by a named exception (004's spec): it moves
     the change's own local branch onto the base, only when nothing conflicts, and prints the
     command that undoes it. First it pulls the local base branch from the remote's
     (`closing.pull_base()`, 681, reported as `pull`): the local base moves only forward, only to
@@ -8913,7 +8914,10 @@ def cmd_resolve(root: Path, ident: str | None, mode: str = "start") -> int:
     back where `start` found it, at any point before ship commits, keeping the resolved work under
     `refs/sdlc/end/<branch>` (`RESOLVE_REFS`). Ship's side file for it is
     `skills/ship/conflict.md`. `.sdlc/last-id` is settled by the script, never the agent. Never a
-    stash, a merge of the base, `--force` or `--hard`; only the change's own branch moves."""
+    stash, a merge of the base, `--force` or `--hard`; only the change's own branch moves.
+
+    Ship's, a write before its WAIT, by a named exception, as `base` is (`cmd_base()`): it moves
+    only the change's own branch, and `abort` is its undo."""
     trees = _change_trees(root)
     if ident is None:
         here = _git(root, "branch", "--show-current") or _rebase_branch(root) or ""
@@ -9227,6 +9231,7 @@ def shipping_of(home: Path, change: str, stage: str | None, now: float) -> dict 
 # round once one raises only Nits, or at `SHIP_ROUNDS` (`_question_head()`). On a deep diff a round
 # keeps each path's content as an unreferenced blob in the object store (`hash-object -w`), never a
 # stash or a commit: `git gc` prunes them in its own time, and a scope then falls back to full.
+# Both the rounds and the blobs are a write with no WAIT, state like the main lock.
 SHIP_ROUNDS = 3
 SHIP_STAMP = "%Y-%m-%dT%H:%M:%SZ"
 

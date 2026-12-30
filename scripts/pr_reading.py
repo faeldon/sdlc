@@ -50,6 +50,8 @@ from pathlib import Path
 sdlc = None  # sdlc.py's own names, bound by sdlc.py right after it loads this file
 
 
+# Each proposed change's pull request as GitHub has it: a write with no WAIT, state like the main
+# lock, in the git common dir, dirtying no checkout.
 PR_CACHE = "sdlc-pull-requests.json"
 PR_EVERY = 300  # seconds a reading serves
 PR_TIMEOUT = 10  # seconds all the reads of one refresh share
