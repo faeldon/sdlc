@@ -1,4 +1,0 @@
-684 goes first and 683 last. The two changes overlap each other in `scripts/sdlc.py`, so overlap doesn't decide which goes first. Size and risk do. 684 is small (+6 -11) and touches no sensitive path. 683 is large (+474 -48) and edits three sensitive paths: `landing.py`, `train.py` and `closing.py`. Neither depends on the other, so either order is allowed. With 683 last, 684 can land on top of the base it was built on. A conflict in `scripts/sdlc.py` would then fall on 683's rebase, which is under heavier review anyway. No change has become ready since the train began, so there is nothing to add.
-
-RULING: ORDER 684-drop-dead-id-less-entry-guards, 683-train-begin-syncs-the-base
-WHY: they overlap only in scripts/sdlc.py and neither depends on the other, so the small change with no sensitive paths (684, +6 -11) goes first and the large one that edits landing.py, train.py and closing.py (683, +474 -48) goes last

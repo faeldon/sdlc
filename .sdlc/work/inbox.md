@@ -22,15 +22,6 @@ After: 2026-12-30-3
 Theme: landing
 Raised 2026-12-30.
 
-## [2026-12-30-7] [idea] A train's begin syncs the base instead of asking for a hand pull
-
-Under `land = "pr"` a train refuses to begin on a base that is behind and tells the person to run
-`git pull --ff-only`; an autopilot run stops there. Give the shared sync a command of its own and
-call it before the train reads its tip.
-After: 2026-12-30-4
-Theme: landing
-Raised 2026-12-30.
-
 ## [2026-12-30-8] [idea] A factory train may land directly under land = "pr"
 
 The owner of a mixed repo lands through factory trains, so a direct landing that only works by hand
@@ -50,15 +41,3 @@ Paths: scripts/closing.py
 Cost: S
 Value: med
 Raised by: 679-broken-base-config-refuses-a-landing (contract)
-
-## [2026-12-30-12] [nit] /sdlc:survey refuses a bare path
-
-`/sdlc:survey tests/test_train.py` fails with "unrecognized arguments": `sdlc.py survey` takes
-a path only as `--paths <path>…`. The skill's hint says so, but the bare form is the natural
-thing to type. Take bare paths as `--paths`.
-
-Theme: skills
-Paths: scripts/sdlc.py, skills/survey/SKILL.md
-Cost: S
-Value: low
-Raised by: 676-survey-of-tests-and-structure (a session using the skill, 2026-12-30)
